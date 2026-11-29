@@ -2,6 +2,12 @@
 
 > **TL;DR** — 所有 HTTP 請求走 `fetchTouka()`（FETCH_SSOT）；`localStorage.*` 必須用 `useLocalStorage` hook（LOCALSTORAGE_SSOT）；`console.*` 禁止，`error_handler.ts` 靠行內 noqa（CONSOLE_BAN）；來回計算 SSOT：`countRounds()` in `export-utils.ts`；模型輸出的 Markdown 只經 `SafeMarkdown` 顯示（外部圖片不自動載入，ADR-0294）；ToukaChat 跑在 port 3001（`npm run dev` 只開網頁）。
 
+## 網頁換成後端的本機名字（login-refresh PR 1）
+
+- `lib/canonical_host.ts` 的 `settleLoopbackHost(activeProxyUrl, defaultProxyUrl)` 在 `AuthContext` 登入啟動、打 `/auth/refresh` 之前呼叫。網頁與生效的後端（`getActiveProxyUrl()`）都是 `localhost` 或 `127.0.0.1`、名字不同、協定相同，而且生效的後端網址經 `normalizeProxyUrl` 等於 `CONFIG.PROXY_URL` 時，`location.replace` 到後端的名字（埠、路徑、查詢、`#` 原樣），加一次性記號 `touka_loopback=1`，這次不續期、保持載入中。到了新網址看到記號只用 `history.replaceState` 拿掉，不再換，所以最多換一次。
+- 原因：兩個名字在瀏覽器是不同網站，refresh cookie（SameSite=Lax）在跨網站的回應裡存不下，重新整理就登出。`[::1]`、區網、公開網域、`vscode-webview://`、使用者在設定頁改過的後端網址都不換。本機名字清單在 `lib/loopback.ts`（`markdownImagePolicy` 共用）。實際驗證：`e2e-real/loopback-host.spec.ts`。
+- 已知限制：換過去的來源不在後端 CSRF 信任清單（`localhost:3000`、`localhost:3001`、`127.0.0.1:3001`、`UI_DEFAULT_URL`）裡時，部分設定功能回 403，例如換到 `127.0.0.1:3000`，或自訂 `CHAT_PORT` 又只設一種名字的 `UI_DEFAULT_URL`。預設 Docker 換到 `localhost:3001`，在清單裡。舊名字底下存在瀏覽器的東西（主題、草稿）不會跟過去。
+
 ## 專案頁的下載按鈕（ADR-0332 PR B）
 
 - 每張專案卡片都有一直看得到的「下載」按鈕（`projects.projects_view.download_aria` 帶專案名稱）。按下先跳 `confirmToast`：zip 裡是代理人寫的程式，用 VS Code 開時選「不信任」（`download_confirm_message`）；確認後才下載；打包時按鈕停用並顯示 `download_in_progress`。
@@ -296,7 +302,7 @@ SNS 設定由單一 `useSnsBotSettings` 實例管理純記憶體表單。只有�
 
 ### 1. AuthProvider (狀態中樞)
 - 負責管理 `accessToken`、`isAuthenticated` 與 `isLoading` 狀態。
-- **靜默刷新**: 頁面重新整理或初始載入時，自動呼叫 `/auth/refresh` 嘗試從 Cookie 恢復會話。
+- **靜默刷新**: 頁面重新整理或初始載入時，自動呼叫 `/auth/refresh` 嘗試從 Cookie 恢復會話（網頁和後端的本機名字不一致時先換名字，見「網頁換成後端的本機名字」）。
 - **Credentials**: 所有的 `authService` 調用均強制帶入 `{ credentials: 'include' }`。
 
 ### 2. AuthGuard (組件級攔截)

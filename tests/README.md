@@ -69,6 +69,13 @@ tests/
 
 ## 一、單元測試 (`tests/unit/`)
 
+### 重新整理不再登出（login-refresh）
+
+| 檔案 | 說明 |
+|---|---|
+| `canonical_host.test.ts`、`AuthContext.loopback-host.test.tsx`（ToukaChat） | **網頁換成後端的本機名字**（PR 1）：`localhost` 與 `127.0.0.1` 兩個方向都換，埠、路徑、查詢（不重新編碼）、`#` 原樣；名字一樣、後端同源、和建置預設不同、`[::1]`、區網、公開網域、`vscode-webview://`、http 對 https、帶記號、網址壞掉都不換；到了新網址只拿掉記號；要換時 `AuthContext` 不打 `/auth/refresh`、保持載入中 |
+| `ToukaChat/e2e-real/loopback-host.spec.ts` | **實際驗證**（PR 1）：用 `localhost` 打開（後端在 `127.0.0.1`），網址換成 `127.0.0.1`、記號拿掉；登入後重新整理還在登入狀態 |
+
 ### 專用空間的專案在執行器裡跑（ADR-0332）
 
 | 檔案 | 說明 |
