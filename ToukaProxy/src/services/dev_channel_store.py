@@ -436,8 +436,10 @@ class DevChannelStore:
             state = self._state_for_write()
             if enabled:
                 keep = state.token_hash if state.enabled_by == human_id else None
-                update = {"enabled_by": human_id, "enabled_at": get_current_epoch()}
-                state = state.model_copy(update={**update, "token_hash": keep})
+                now = get_current_epoch()
+                state = state.model_copy(
+                    update={"enabled_by": human_id, "enabled_at": now, "token_hash": keep}
+                )
             state = state.model_copy(update={"enabled": enabled})
             self._write_state(state)
             return Outcome(value=state)

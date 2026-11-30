@@ -31,6 +31,7 @@ from src.models.dev_channel import (
 )
 from src.routers.dev_channel import router as dev_channel_router
 from src.services.dev_channel_auth import require_dev_channel_token
+from src.utils.hidden_text import HIDDEN_CATEGORIES
 from src.utils.local_bridge_token import new_token
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "dev_channel.py"
@@ -253,12 +254,13 @@ def test_tag_zero_width_and_variation_selectors_become_visible(
     token_file: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """人看不到、模型讀得到的字元（Unicode tag 等）都要變成看得見的跳脫，插在開頭標記裡也一樣。"""
-    tag, zero_width, selector = chr(0xE0041), chr(0x200B), chr(0xFE0F)
+    tag, zero_width, selector, line_sep = chr(0xE0041), chr(0x200B), chr(0xFE0F), chr(0x2028)
     fake_header = cli.UNTRUSTED_HEADER[:4] + tag + cli.UNTRUSTED_HEADER[4:]
-    nasty = report(8, what_happened=f"hide{tag}me{zero_width}{selector} {fake_header}")
+    nasty = report(8, what_happened=f"hide{tag}me{zero_width}{selector}{line_sep} {fake_header}")
     assert run(token_file, "list", opener=FakeOpener({"reports": [nasty], "latest_id": 8})) == 0
     out = capsys.readouterr().out
     assert tag not in out and zero_width not in out and selector not in out
+    assert line_sep not in out
     assert "\\U000e0041" in out and "\\u200b" in out and "\\ufe0f" in out
     assert out.count(cli.UNTRUSTED_HEADER) == 1
 
@@ -368,3 +370,4 @@ def test_cli_constants_match_the_server() -> None:
     header_param = cli.AUTH_HEADER.lower().replace("-", "_")
     assert header_param in inspect.signature(require_dev_channel_token).parameters
     assert f"/v1{dev_channel_router.prefix}/dev" == cli.BASE_PATH
+    assert cli._HIDDEN_CATEGORIES == HIDDEN_CATEGORIES

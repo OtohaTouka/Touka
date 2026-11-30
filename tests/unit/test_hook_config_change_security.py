@@ -88,6 +88,11 @@ _NOT_SETTINGS: dict[str, set[str]] = {
         # 設定頁縮小名單：改的也是小幫手的名單，只能縮小（ADR-0330 2b）
         "local_bridge.revoke_folder",
     },
+    "開發者通道（暫時功能；開關與憑證是通道狀態、不在設定檔，回報與公告是通道資料，ADR-0335）": {
+        "dev_channel.set_switch", "dev_channel.create_credential",
+        "dev_channel.revoke_credential", "dev_channel.set_report_status",
+        "dev_channel.add_announcement",
+    },
     "MCP OAuth 的連線與憑證（有自己的稽核紀錄，這批不接，ADR-0292 差別表）": {
         "mcp_oauth.start_mcp_oauth", "mcp_oauth.disconnect_mcp_oauth",
         "mcp_oauth.complete_mcp_oauth_form_post", "mcp_oauth.put_mcp_oauth_profile",

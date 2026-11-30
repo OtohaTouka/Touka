@@ -289,6 +289,10 @@ async def test_reports_status_announcements_and_activity(
         {"text": "tag" + chr(0xE0041)},
         {"text": chr(0xFEFF) + "bom"},
         {"text": "word" + chr(0x2060) + "joiner"},
+        {"text": "line" + chr(0x2028) + "separator"},  # Zl
+        {"text": "paragraph" + chr(0x2029) + "separator"},  # Zp
+        {"text": "private" + chr(0xE000) + "use"},  # Co
+        {"text": "unassigned" + chr(0x0378)},  # Cn
         {"text": "ok", "targets": ["Ha" + chr(0x200D) + "na"]},
         {"text": "ok", "targets": ["Ha" + chr(9) + "na"]},
         {"text": "ok", "targets": []},
