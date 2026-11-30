@@ -34,8 +34,10 @@ interface AuthContextType {
   login: (email: string, password: string) => Promise<void>;
   /** 只登出這一處（ADR-0336）；一律清本機、回登入頁。 */
   logout: () => Promise<void>;
-  /** 登出所有地方（ADR-0336）；只有成功（或這處本來就失效）才清本機、回登入頁，結果交給畫面提示。 */
+  /** 登出所有地方（ADR-0336）；只有這次真的清了卡（成功，或這處本來就失效）才回登入頁，結果留在 logoutNotice。 */
   logoutEverywhere: () => Promise<LogoutEverywhereOutcome>;
+  /** 回到登入頁時要顯示的「登出所有地方」結果；提示元件會隨畫面卸載，所以由登入頁自己顯示（ADR-0297 決定 8）。 */
+  logoutNotice: LogoutNotice | null;
   refreshUser: () => Promise<void>;
 }
 
@@ -62,11 +64,15 @@ function validProfile(value: unknown, principal: string | undefined): value is U
     (Array.isArray(value.owned_agents) && value.owned_agents.every(id => typeof id === 'string'));
 }
 
+/** 登入頁要說的「登出所有地方」結果：everywhere＝已登出所有地方；stale＝這處本來就失效，沒能確認其他地方。 */
+export type LogoutNotice = 'everywhere' | 'stale';
+
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
+  const [logoutNotice, setLogoutNotice] = useState<LogoutNotice | null>(null);
   const router = useRouter();
   const active = useRef<AuthOperation | null>(null);
   const ownCardWrite = useRef(false);
@@ -132,6 +138,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       active.current = null;
       clearAccessToken();
       clearView();
+      setLogoutNotice(null);
       setIsLoading(false);
       toast.warning(i18n.t('error.auth.session_expired'));
       router.push('/login');
@@ -164,6 +171,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (getAccessToken()) void logoutTouka(proxyUrl, undefined, 'everywhere');
       proxyUrl = nextUrl;
       invalidate();
+      setLogoutNotice(null);
       clearAccessToken();
     };
     const onStorage = (event: StorageEvent) => {
@@ -210,6 +218,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   }, [beginOperation, current, requireCurrent, writeCard, fetchUserProfile, clearView]);
 
   const login = async (email: string, password: string) => {
+    setLogoutNotice(null);
     const operation = beginOperation();
     writeCard(operation, () => clearAccessToken());
     setAccessToken(null);
@@ -240,6 +249,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const logout = async () => {
+    setLogoutNotice(null);
     const operation = beginOperation();
     // Capture the old card before invalidation; late completion cannot clear a new card.
     const pending = logoutTouka();
@@ -258,12 +268,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const logoutEverywhere = async (): Promise<LogoutEverywhereOutcome> => {
-    const outcome = await logoutEverywhereTouka();
+    const { outcome, cleared } = await logoutEverywhereTouka();
     // 沒成功就留在原畫面：其他地方都還登入著，讓使用者看到提示、再試或改密碼。
-    // 成功時卡已由 logoutEverywhereTouka 清掉；送出中換過卡（重新登入）就不動新的登入。
-    if ((outcome !== 'revoked' && outcome !== 'stale') || getAccessToken() !== null) return outcome;
-    active.current?.controller.abort();
-    active.current = null;
+    // 送出中別的動作先動了卡（重新登入、登出、換後端）也不跟進，不中止那之後開始的操作。
+    if (!cleared) return outcome;
+    // 清卡時 invalidate 已中止進行中的操作；提示元件會隨畫面卸載，結果留給登入頁顯示。
+    setLogoutNotice(outcome === 'revoked' ? 'everywhere' : 'stale');
     clearView();
     setIsLoading(false);
     router.push('/login');
@@ -283,7 +293,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (current(operation)) logSSOTError(safeAuthError(error), 'AuthContext:refreshUser');
     }
   };
-  return <AuthContext.Provider value={{ isAuthenticated, isLoading, accessToken, user, login, logout, logoutEverywhere, refreshUser }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ isAuthenticated, isLoading, accessToken, user, login, logout, logoutEverywhere, logoutNotice, refreshUser }}>{children}</AuthContext.Provider>;
 };
 
 export const useAuth = () => {

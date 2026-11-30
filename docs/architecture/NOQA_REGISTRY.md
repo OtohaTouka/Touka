@@ -146,7 +146,7 @@ ADR-0293 移除個人空間的備援 I/O：`MemoryManager.get_personal_drive_dir
 
 | 檔案 | 行號 | 規則 | 狀態 | 原因 |
 |------|------|------|------|------|
-| `routers/auth.py` | L27-L360 | `B008` | 🔴 不可修復 | FastAPI 依賴注入專用模式，將 `Depends()`／`File()` 置於參數預設值符合框架慣例（含 DA25 `/auth/change-password`、P3 自助個資端點 `PATCH /auth/me`、ADR-0106 `/auth/avatar` 上傳/刪除、ADR-0107 `/auth/clear-my-data` 自助清空、ADR-0110 `/auth/export-my-data` 自助 GDPR 匯出、ADR-0336 `/auth/logout/all` 登出所有地方）|
+| `routers/auth.py` | L72-L428 | `B008` | 🔴 不可修復 | FastAPI 依賴注入專用模式，將 `Depends()`／`File()` 置於參數預設值符合框架慣例（含 DA25 `/auth/change-password`、P3 自助個資端點 `PATCH /auth/me`、ADR-0106 `/auth/avatar` 上傳/刪除、ADR-0107 `/auth/clear-my-data` 自助清空、ADR-0110 `/auth/export-my-data` 自助 GDPR 匯出、ADR-0336 `/auth/logout/all` 登出所有地方）|
 | `routers/custom_models.py` | L41, L58, L75, L95 | `IDENTITY_SSOT` | 🔴 不可修復 | FastAPI 路由層端點簽章：`model_id: str` 由 URL path parameter 提取，類型轉換在函式體內完成 |
 | `routers/observability.py` | L165 | `LOCAL_IMPORT_BAN` | 🟡 可修復（低） | `get_memory_list` 在函式內 `from memory_server.tools import get_manager`。原本的理由（ToukaProxy 不含 ToukaMemory 時靠 `except ImportError` 降級）已不成立：ADR-0116 後 Proxy 一律整合 ToukaMemory，ADR-0253 起本檔頂層也匯入 `memory_server.factual`，缺 ToukaMemory 時整個模組就載入失敗，走不到這個分支。改成頂層匯入即可拿掉這個 noqa 與 `except ImportError` 分支（`memory_server.tools` 對 `src` 只有型別檢查用的匯入；未實測，待改程式時驗證） |
 | `routers/observability.py` | memory/list、logs（×2 別名＋×2 實體）、events 端點 | `B008` | 🔴 不可修復 | FastAPI 依賴注入：2026-07-07 權限稽查收緊——五端點三元組閘＋`/events` 需已驗證身分的 get_verified_identity 注入 |

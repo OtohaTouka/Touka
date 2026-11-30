@@ -1,9 +1,12 @@
-"""登出與停權加嚴（session-revoke PR A，ADR-0334 修訂）.
+"""登出與停權加嚴（session-revoke PR A，ADR-0334 修訂）與只登出這裡、登出所有地方（PR B，ADR-0336）.
 
 ADR-0334「之後另排」的三項：
 - 停權或解除停權時撤銷這個帳號所有的續期卡並設水位：解除停權後，之前被偷的卡與登入卡都不會復活；
 - 判定重用（卡被偷）時也設水位：攻擊者手上的登入卡立刻失效，殘留的升級前舊卡只回無效、不再反覆撤銷；
-- ``/auth/logout`` 只在卡是「現存的一處」（過得了水位、sid 還在，或對得上的舊卡）時才撤銷全部。
+- 登出只在卡是「現存的一處」（過得了水位、sid 還在，或對得上的舊卡）時才動手。
+
+PR B：``/auth/logout`` 只拿掉那一處、``/auth/logout/all`` 撤銷全部；access token 帶 sid，
+那一處不在了就立刻失效。上半部 PR A 的登出測試直接呼叫 ``everywhere=True``（登出所有地方）。
 
 時間：業務時鐘用 patch ``get_current_epoch`` 控制（auth_service 與 user_service 兩處一起）。
 """
@@ -22,7 +25,7 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.core.security import AuthSecretManager
 from src.main import app
 from src.routers.auth import get_auth_service
-from src.services.auth_service import AuthService, access_token_is_stale
+from src.services.auth_service import MAX_REFRESH_SESSIONS, AuthService, access_token_is_stale
 from src.services.permission_service import permission_service
 from src.services.user_service import UserService
 from src.utils.time_utils import get_current_epoch
@@ -507,6 +510,21 @@ def test_access_token_with_an_unknown_or_non_string_sid_is_stale(tmp_path):
     assert access_token_is_stale({**claims, "sid": None}, user) is True
 
 
+def test_an_evicted_place_loses_its_access_token_at_once(tmp_path):
+    """第 11 處登入擠掉最久沒用的那處：那處手上的登入卡立刻失效。
+
+    ADR-0334 決定 2 原本讓它最多再活 1 小時。
+    """
+    svc = _service(tmp_path)
+    first = _tokens(svc, 0)
+    for offset in range(1, MAX_REFRESH_SESSIONS):
+        _tokens(svc, offset)
+    assert _stale(svc, first["access_token"]) is False
+    newest = _tokens(svc, MAX_REFRESH_SESSIONS)
+    assert _stale(svc, first["access_token"]) is True
+    assert _stale(svc, newest["access_token"]) is False
+
+
 def test_access_token_without_a_sid_still_only_checks_the_watermark(tmp_path):
     """升級前發的 access token 沒有 sid（最多 1 小時）：照舊只看水位，升級不會把人登出。"""
     svc = _service(tmp_path)
@@ -562,9 +580,9 @@ def test_logout_all_endpoint_with_a_dead_card_does_nothing(client_for):
     assert _user(svc).tokens_revoked_at is None
 
 
-def test_logout_all_has_v1_parity_and_a_declared_model():
+def test_both_logouts_have_v1_parity_and_a_declared_model():
     paths = app.openapi()["paths"]
-    for path in ("/v1/auth/logout/all", "/auth/logout/all"):
+    for path in ("/v1/auth/logout", "/auth/logout", "/v1/auth/logout/all", "/auth/logout/all"):
         schema = paths[path]["post"]["responses"]["200"]["content"]["application/json"]["schema"]
         assert schema["$ref"].endswith("/LogoutResult")
 

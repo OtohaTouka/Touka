@@ -93,7 +93,7 @@ describe('logoutTouka 的範圍', () => {
 describe('logoutEverywhereTouka', () => {
   it('打登出所有地方、帶卡與 cookie、有逾時；成功就清卡', async () => {
     const timeout = vi.spyOn(AbortSignal, 'timeout');
-    await expect(logoutEverywhereTouka()).resolves.toBe('revoked');
+    await expect(logoutEverywhereTouka()).resolves.toEqual({ outcome: 'revoked', cleared: true });
     expect(sentUrls()).toEqual([`${A}/v1/auth/logout/all`]);
     expect(sentInit()?.method).toBe('POST');
     expect(sentInit()?.credentials).toBe('include');
@@ -105,7 +105,7 @@ describe('logoutEverywhereTouka', () => {
 
   it('這處本來就失效（revoked: false）：回 stale，也清卡', async () => {
     fetchMock.mockImplementation(async () => json({ message: 'ok', revoked: false }));
-    await expect(logoutEverywhereTouka()).resolves.toBe('stale');
+    await expect(logoutEverywhereTouka()).resolves.toEqual({ outcome: 'stale', cleared: true });
     expect(getAccessToken()).toBeNull();
   });
 
@@ -117,19 +117,29 @@ describe('logoutEverywhereTouka', () => {
     ['revoked 不是布林', () => json({ message: 'ok', revoked: 'yes' })],
   ])('%s：回 failed，卡留著讓使用者再試', async (_name, answer) => {
     fetchMock.mockImplementation(async () => answer());
-    await expect(logoutEverywhereTouka()).resolves.toBe('failed');
+    await expect(logoutEverywhereTouka()).resolves.toEqual({ outcome: 'failed', cleared: false });
     expect(getAccessToken()).toBe(CARD);
   });
 
   it('連不上：回 failed，卡留著', async () => {
     fetchMock.mockImplementation(async () => { throw new TypeError('Failed to fetch'); });
-    await expect(logoutEverywhereTouka()).resolves.toBe('failed');
+    await expect(logoutEverywhereTouka()).resolves.toEqual({ outcome: 'failed', cleared: false });
     expect(getAccessToken()).toBe(CARD);
   });
 
   it.each(['TimeoutError', 'AbortError'])('送出後 %s：不確定後端有沒有處理，回 uncertain，卡留著', async (name) => {
     fetchMock.mockImplementation(async () => { throw new DOMException('stopped', name); });
-    await expect(logoutEverywhereTouka()).resolves.toBe('uncertain');
+    await expect(logoutEverywhereTouka()).resolves.toEqual({ outcome: 'uncertain', cleared: false });
+    expect(getAccessToken()).toBe(CARD);
+  });
+
+  it.each(['TimeoutError', 'AbortError'])('收到狀態碼後讀內容時才 %s：後端可能已處理完，回 uncertain，卡留著', async (name) => {
+    fetchMock.mockImplementation(async () => {
+      const res = new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+      vi.spyOn(res, 'json').mockRejectedValue(new DOMException('stopped', name));
+      return res;
+    });
+    await expect(logoutEverywhereTouka()).resolves.toEqual({ outcome: 'uncertain', cleared: false });
     expect(getAccessToken()).toBe(CARD);
   });
 
@@ -137,7 +147,7 @@ describe('logoutEverywhereTouka', () => {
     const expired = `${b64({ alg: 'none' })}.${b64({ type: 'access', sub: 'u1', exp: 1 })}.sig`;
     setAccessToken(expired);
     fetchMock.mockImplementation(async () => json({ detail: 'no' }, { status: 401 }));
-    await expect(logoutEverywhereTouka()).resolves.toBe('failed');
+    await expect(logoutEverywhereTouka()).resolves.toEqual({ outcome: 'failed', cleared: false });
     expect(sentUrls()).toEqual([`${A}/v1/auth/logout/all`]);
     expect(getAccessToken()).toBe(expired);
   });
@@ -147,7 +157,7 @@ describe('logoutEverywhereTouka', () => {
       setAccessToken(OTHER_CARD);
       return json({ message: 'ok', revoked: true });
     });
-    await expect(logoutEverywhereTouka()).resolves.toBe('revoked');
+    await expect(logoutEverywhereTouka()).resolves.toEqual({ outcome: 'revoked', cleared: false });
     expect(getAccessToken()).toBe(OTHER_CARD);
   });
 
@@ -156,7 +166,7 @@ describe('logoutEverywhereTouka', () => {
       useLocal(B);
       return json({ message: 'ok', revoked: true });
     });
-    await expect(logoutEverywhereTouka()).resolves.toBe('revoked');
+    await expect(logoutEverywhereTouka()).resolves.toEqual({ outcome: 'revoked', cleared: false });
     expect(getAccessToken()).toBe(CARD);
   });
 });

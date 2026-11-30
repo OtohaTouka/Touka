@@ -72,8 +72,8 @@ def _in_grace(since: int | None, now_sec: int) -> bool:
 def revoke_all_sessions(user: User, now_sec: int) -> None:
     """撤銷這個帳號所有登入：每個裝置的 session、升級前的舊欄位，並設撤銷水位。
 
-    重用（卡被偷）、停權與解除停權、登出共用這一個入口（ADR-0334 修訂）。水位讓此刻之前簽發的
-    access token 與殘留的舊卡一起失效；只往後移，時鐘往回跳也不會放寬。
+    重用（卡被偷）、停權與解除停權、登出所有地方共用這一個入口（ADR-0334 修訂、ADR-0336）。
+    水位讓此刻之前簽發的 access token 與殘留的舊卡一起失效；只往後移，時鐘往回跳也不會放寬。
     """
     user.refresh_sessions = []
     _clear_legacy_fields(user)

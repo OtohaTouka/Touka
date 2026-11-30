@@ -90,14 +90,14 @@ describe('NavigationArea — 登出按鈕', () => {
         const select = createEvent.click(logout);
         fireEvent(logout, select);
         expect(select.defaultPrevented).toBe(true);
-        expect(item('確認登出？')).toBeTruthy();
+        expect(item('確認登出這個瀏覽器？')).toBeTruthy();
         expect(mockLogout).not.toHaveBeenCalled();
     });
 
     it('第二次選呼叫 useAuth().logout()，選單仍不自動關（登出後整頁會換掉）', () => {
         render(<NavigationArea {...defaultProps} />);
         fireEvent.click(item('登出'));
-        const confirm = item('確認登出？');
+        const confirm = item('確認登出這個瀏覽器？');
         const select = createEvent.click(confirm);
         fireEvent(confirm, select);
         expect(select.defaultPrevented).toBe(true);
@@ -107,7 +107,7 @@ describe('NavigationArea — 登出按鈕', () => {
     it('不直接呼叫 connections.logoutTouka()', () => {
         render(<NavigationArea {...defaultProps} />);
         fireEvent.click(item('登出'));
-        fireEvent.click(item('確認登出？'));
+        fireEvent.click(item('確認登出這個瀏覽器？'));
         expect(mockLogoutTouka).not.toHaveBeenCalled();
     });
 
@@ -125,7 +125,7 @@ describe('NavigationArea — 登出按鈕', () => {
         render(<NavigationArea {...defaultProps} />);
         fireEvent.click(item('登出'));
         act(() => menu.onOpenChange?.(true));
-        expect(item('確認登出？')).toBeTruthy();
+        expect(item('確認登出這個瀏覽器？')).toBeTruthy();
     });
 
     it('確認狀態 3 秒後自己消失', () => {
@@ -190,7 +190,7 @@ describe('NavigationArea — 登出所有地方（ADR-0336）', () => {
         fireEvent.click(item('登出所有地方'));
         fireEvent.click(item('登出'));
         expect(item('登出所有地方')).toBeTruthy();
-        fireEvent.click(item('確認登出？'));
+        fireEvent.click(item('確認登出這個瀏覽器？'));
         expect(mockLogout).toHaveBeenCalledTimes(1);
         expect(mockLogoutEverywhere).not.toHaveBeenCalled();
     });
@@ -215,7 +215,8 @@ describe('NavigationArea — 登出所有地方（ADR-0336）', () => {
         expect(item('登出所有地方')).toBeTruthy();
     });
 
-    it('成功時不跳提示（畫面會換成登入頁）', async () => {
+    it.each(['revoked', 'stale'] as const)('結果是 %s 時不跳提示（畫面換成登入頁，提示會跟著卸載，結果顯示在登入頁）', async (outcome) => {
+        mockLogoutEverywhere.mockResolvedValue(outcome);
         render(<NavigationArea {...defaultProps} />);
         fireEvent.click(item('登出所有地方'));
         await act(async () => { fireEvent.click(item('確認登出所有地方？')); });
@@ -225,7 +226,6 @@ describe('NavigationArea — 登出所有地方（ADR-0336）', () => {
     it.each([
         ['failed', 'error', '登出所有地方沒有成功'],
         ['uncertain', 'warning', '不確定有沒有登出所有地方'],
-        ['stale', 'info', '這個瀏覽器的登入已經失效'],
     ] as const)('結果是 %s 時用 toast.%s 告訴使用者', async (outcome, kind, text) => {
         mockLogoutEverywhere.mockResolvedValue(outcome);
         render(<NavigationArea {...defaultProps} />);
@@ -247,16 +247,21 @@ describe('NavigationArea — 登出所有地方（ADR-0336）', () => {
         expect(mockLogoutEverywhere).toHaveBeenCalledTimes(2);
     });
 
-    it('送出中再按不會重送', async () => {
+    it('送出中兩種登出都不動、項目顯示處理中；回來後恢復', async () => {
         let resolve: (value: string) => void = () => {};
         mockLogoutEverywhere.mockReturnValue(new Promise((r) => { resolve = r; }));
         render(<NavigationArea {...defaultProps} />);
         fireEvent.click(item('登出所有地方'));
         fireEvent.click(item('確認登出所有地方？'));
-        fireEvent.click(item('登出所有地方'));
-        fireEvent.click(item('確認登出所有地方？'));
+        const sending = item('正在登出所有地方…');
+        fireEvent.click(sending);
+        fireEvent.click(sending);
+        fireEvent.click(item('登出'));
+        fireEvent.click(item('登出'));
         expect(mockLogoutEverywhere).toHaveBeenCalledTimes(1);
+        expect(mockLogout).not.toHaveBeenCalled();
         await act(async () => { resolve('failed'); });
+        expect(item('登出所有地方')).toBeTruthy();
     });
 });
 

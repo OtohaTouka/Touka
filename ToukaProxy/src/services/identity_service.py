@@ -113,10 +113,11 @@ class JWTAuthenticationProvider(IIdentityService):
                     logger.warning("Rejected token for suspended user %s.", agent_id)
                     return None
                 # 修復 1：改密碼即撤——與 routers/auth.get_current_user 同判準
-                # （SSOT），兩道 Bearer 閘一致拒絕改密碼前簽發的 token。
+                # （SSOT），兩道 Bearer 閘一致拒絕改密碼或撤銷前簽發的 token，以及
+                # 那一處已登出、被擠掉或被撤銷的 token（ADR-0336）。
                 if auth_service_module.access_token_is_stale(payload, user):
                     logger.warning(
-                        "Rejected pre-password-change token for user %s.", agent_id
+                        "Rejected a revoked or logged-out access token for user %s.", agent_id
                     )
                     return None
                 return AgentIdentity(

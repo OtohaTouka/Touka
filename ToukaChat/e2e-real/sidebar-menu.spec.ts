@@ -101,7 +101,7 @@ test("每個項目都到得了；按鈕標出目前畫面；點對話或新對�
 test("登出：第一下不關選單；關掉再開確認就清掉；按兩下才登出", async ({ page }, info) => {
   await openSideMenu(page);
   await page.getByRole("menuitem", { name: "登出", exact: true }).click();
-  const confirm = page.getByRole("menuitem", { name: "確認登出？", exact: true });
+  const confirm = page.getByRole("menuitem", { name: "確認登出這個瀏覽器？", exact: true });
   await expect(confirm).toBeVisible();
   await shot(page, info, "confirm");
   expect(page.url()).not.toContain("login");

@@ -566,6 +566,25 @@ export async function logoutTouka(
  */
 export type LogoutEverywhereOutcome = 'revoked' | 'stale' | 'failed' | 'uncertain';
 
+/** 「登出所有地方」的結果，加上這次有沒有清掉本機的卡（送出中重新登入或換後端時不清）。 */
+export interface LogoutEverywhereResult {
+    outcome: LogoutEverywhereOutcome;
+    cleared: boolean;
+}
+
+const isInterrupted = (e: unknown): boolean =>
+    e instanceof DOMException && (e.name === 'AbortError' || e.name === 'TimeoutError');
+
+/** 讀回應內容；讀到一半被中止或逾時要往外丟（後端可能已處理完），看不懂的內容回 null。 */
+async function readLogoutBody(res: Response): Promise<unknown> {
+    try {
+        return await res.json();
+    } catch (e) {
+        if (isInterrupted(e)) throw e;
+        return null;
+    }
+}
+
 function logoutEverywhereOutcome(body: unknown): LogoutEverywhereOutcome {
     const revoked = typeof body === 'object' && body !== null ? (body as Partial<LogoutResult>).revoked : undefined;
     if (typeof revoked !== 'boolean') return 'failed';
@@ -576,7 +595,7 @@ function logoutEverywhereOutcome(body: unknown): LogoutEverywhereOutcome {
  * 登出所有地方（ADR-0336）：和 logoutTouka 不同，失敗不假裝成功——
  * 只有後端回 revoked（或 stale：這處本來就失效）才清本機的卡，其餘情況留著讓使用者再試。
  */
-export async function logoutEverywhereTouka(proxyUrl: string = getActiveProxyUrl()): Promise<LogoutEverywhereOutcome> {
+export async function logoutEverywhereTouka(proxyUrl: string = getActiveProxyUrl()): Promise<LogoutEverywhereResult> {
     const generation = _tokenGeneration;
     let outcome: LogoutEverywhereOutcome;
     try {
@@ -585,15 +604,15 @@ export async function logoutEverywhereTouka(proxyUrl: string = getActiveProxyUrl
             nonStreaming: true,
             signal: AbortSignal.timeout(LOGOUT_EVERYWHERE_TIMEOUT_MS),
         });
-        outcome = res.ok ? logoutEverywhereOutcome(await res.json().catch(() => null)) : 'failed';
+        outcome = res.ok ? logoutEverywhereOutcome(await readLogoutBody(res)) : 'failed';
     } catch (e) {
         logSSOTError(e, "Connections:logoutEverywhereTouka");
-        const interrupted = e instanceof DOMException && (e.name === 'AbortError' || e.name === 'TimeoutError');
-        outcome = interrupted ? 'uncertain' : 'failed';
+        outcome = isInterrupted(e) ? 'uncertain' : 'failed';
     }
     const done = outcome === 'revoked' || outcome === 'stale';
-    if (done && generation === _tokenGeneration && proxyUrl === getActiveProxyUrl()) clearAccessToken();
-    return outcome;
+    const cleared = done && generation === _tokenGeneration && proxyUrl === getActiveProxyUrl();
+    if (cleared) clearAccessToken();
+    return { outcome, cleared };
 }
 
 export async function fetchChatStream(

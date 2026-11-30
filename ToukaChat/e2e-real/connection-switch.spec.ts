@@ -1,7 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { LOOPBACK } from "./lib/constants";
+import { LOOPBACK, WEB_ORIGIN } from "./lib/constants";
 import { loginInBrowser, openChat, openSideMenu, shot } from "./lib/ui";
 
 const REFRESH_COOKIE = "refresh_token";
@@ -91,8 +91,12 @@ test.afterEach(async () => {
   await backend.close();
 });
 
-test("換後端：確認後兩個分頁都回登入頁，新後端收不到憑證、cookie 與清單", async ({ page, context }, info) => {
+test("換後端：確認後兩個分頁都回登入頁，新後端收不到憑證、cookie 與清單", async ({ page, context, browser }, info) => {
   await loginInBrowser(page);
+  // 換後端＝登出舊後端的所有地方（ADR-0297 決定 4、ADR-0336）：另一個瀏覽器也要被登出
+  const elsewhereContext = await browser.newContext({ baseURL: WEB_ORIGIN, locale: "zh-TW" });
+  const elsewhere = await elsewhereContext.newPage();
+  await loginInBrowser(elsewhere);
   const otherTab = await context.newPage();
   await openChat(otherTab);
   expect(await refreshCookie(context)).toBeTruthy();
@@ -118,6 +122,10 @@ test("換後端：確認後兩個分頁都回登入頁，新後端收不到憑�
   expect(backend.seen.filter((request) => request.cookie?.includes(REFRESH_COOKIE))).toEqual([]);
   expect(backend.seen.filter((request) => request.path === LIST_PATH)).toEqual([]);
   await otherTab.close();
+
+  await elsewhere.reload();
+  await elsewhere.waitForURL(/\/login/, { timeout: 30_000 });
+  await elsewhereContext.close();
 });
 
 test("換後端：新網址連不上就不換，人還在、可以重試", async ({ page, context }, info) => {

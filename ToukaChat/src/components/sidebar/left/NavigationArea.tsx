@@ -49,8 +49,9 @@ export function NavigationArea({
   // 哪一種登出正在等第二下；同時只有一種
   const [pendingLogout, setPendingLogout] = React.useState<LogoutKind | null>(null);
   const logoutTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  // 登出所有地方送出中，再按兩下也不重送
-  const sendingEverywhere = React.useRef(false);
+  // 登出所有地方送出中（最多 10 秒）：兩種登出都不動，項目顯示處理中；ref 擋重送，state 給畫面
+  const sending = React.useRef(false);
+  const [sendingEverywhere, setSendingEverywhere] = React.useState(false);
   const { logout, logoutEverywhere, user } = useAuth();
 
   const clearLogoutTimer = React.useCallback(() => {
@@ -61,25 +62,28 @@ export function NavigationArea({
   React.useEffect(() => clearLogoutTimer, [clearLogoutTimer]);
 
   const notifyLogoutEverywhere = (outcome: LogoutEverywhereOutcome) => {
-    // 成功時畫面會換成登入頁，不用提示；其他結果都要讓使用者知道其他地方可能還登入著
+    // 成功或這處本來就失效時畫面換成登入頁，提示會跟著卸載，結果由登入頁顯示（logoutNotice）；
+    // 留在原畫面的這兩種要讓使用者知道其他地方可能還登入著
     if (outcome === 'failed') toast.error(t('sidebar.navigation_area.logout_everywhere_failed'));
     else if (outcome === 'uncertain') toast.warning(t('sidebar.navigation_area.logout_everywhere_uncertain'));
-    else if (outcome === 'stale') toast.info(t('sidebar.navigation_area.logout_everywhere_stale'));
   };
 
   const runLogoutEverywhere = async () => {
-    if (sendingEverywhere.current) return;
-    sendingEverywhere.current = true;
+    if (sending.current) return;
+    sending.current = true;
+    setSendingEverywhere(true);
     try {
       notifyLogoutEverywhere(await logoutEverywhere());
     } finally {
-      sendingEverywhere.current = false;
+      sending.current = false;
+      setSendingEverywhere(false);
     }
   };
 
   const handleLogout = (kind: LogoutKind) => (event: Event) => {
     // 確認型選項（§4 UX Sovereignty）：第一下要留在選單裡顯示確認，不能讓選單自動關掉。
     event.preventDefault();
+    if (sending.current) return;
     clearLogoutTimer();
     if (pendingLogout !== kind) {
       // 第一下，或從另一種登出換過來：重新等第二下
@@ -103,7 +107,7 @@ export function NavigationArea({
     {
       kind: 'everywhere',
       icon: MonitorX,
-      label: t('sidebar.navigation_area.logout_everywhere'),
+      label: sendingEverywhere ? t('sidebar.navigation_area.logout_everywhere_sending') : t('sidebar.navigation_area.logout_everywhere'),
       confirm: t('sidebar.navigation_area.logout_everywhere_confirm'),
     },
   ];
@@ -157,6 +161,7 @@ export function NavigationArea({
           {logoutItems.map(({ kind, icon: Icon, label, confirm }) => (
             <DropdownMenuItem
               key={kind}
+              disabled={sendingEverywhere}
               onSelect={handleLogout(kind)}
               className={cn(MENU_ITEM_CLASS, 'text-muted-foreground hover:text-foreground hover:bg-accent')}
             >
