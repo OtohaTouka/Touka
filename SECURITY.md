@@ -198,7 +198,7 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 
 | 弱點 | 修正與驗證 |
 |---|---|
-| 停權只在停權期間擋下續期，解除停權後所有續期卡與 1 小時內的 access token 都恢復，包括被偷的 | 停權與解除停權都經 `revoke_all_sessions` 撤銷全部並設水位；登入在鎖內再查停權；心跳守衛 B 擋停權中的擁有者。`tests/unit/test_session_revoke_security.py` |
+| 停權只在停權期間擋下續期，解除停權後所有續期卡與 1 小時內的 access token 都恢復，包括被偷的 | 停權與解除停權都經 `revoke_all_sessions` 撤銷全部並設水位；登入在鎖內再查停權與水位；心跳守衛 B 擋停權中的擁有者。`tests/unit/test_session_revoke_security.py` |
 | 判定重用（卡被偷）時不設水位，攻擊者手上的 access token 還能用到 1 小時；殘留的升級前舊卡每拿一次就把帳號全部撤銷一次 | 判定重用時設水位：access token 立刻失效，殘留舊卡之後只回無效。同上 |
 | `/auth/logout` 只驗簽章與到期，任何一張簽章有效的舊卡（例如那一處早已重新登入）都能把人登出所有地方 | 登出只認帳號裡現存那一處的卡（過得了水位、`sid` 還在，或對得上的升級前舊卡），回 `LogoutResult.revoked`。同上 |
 
