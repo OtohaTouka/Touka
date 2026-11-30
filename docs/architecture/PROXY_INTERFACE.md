@@ -660,8 +660,8 @@ edit_soul沿既有0-based/min50/protected delete；dispatch_subagent_group每批
     - **登入速率限制 (H2 fix)** ⭐：`/auth/login` 採 IP 滑動視窗（預設 10 次/15 分），超限回 HTTP 429 `AUTH_RATE_LIMITED`；成功登入後計數歸零。
     - **註冊/刷新速率限制 (P6 fix)** ⭐：`/auth/register` 與 `/auth/refresh` 同樣採 IP 滑動視窗速率限制，防止暴力攻擊。
     - **換發機制**: `/auth/refresh` 支援靜默刷新，前提是 `users.json` 中的 Refresh Token 尚未過期。
-    - **Token Rotation (H6 fix)** ⭐：每次 `/auth/refresh` 同時簽發新 access token + **新 refresh token**，舊 token 立即失效（限制竊取後的曝險窗口）。例外：同一處上一次換卡後 30 秒內，回的是這處目前那張（同一個 jti）（ADR-0335）。
-    - **jti Replay Detection (P13 fix)** ⭐：Refresh token 包含唯一 `jti` claim（UUID）與裝置的 `sid`；`users.json` 的 `refresh_sessions` 每個裝置各存一個合法 jti（最多 10 處，超過時最久沒用的那處要重新登入）；重用舊 token 觸發 `AUTH_REFRESH_TOKEN_REUSE`（HTTP 401）並撤銷全部裝置的 session。寬限內（30 秒，同一處多分頁）改發這處目前的卡。同一個瀏覽器重新登入（`/auth/login` 帶著原本的 refresh cookie）換掉它原本那筆。找不到 `sid`（被擠掉、已撤銷）只回 `AUTH_INVALID_TOKEN`。升級前沒有 `sid` 的卡第一次續期時轉換。回應格式不變：`refresh_token_exp` 是所有裝置裡最晚的（ADR-0335）。
+    - **Token Rotation (H6 fix)** ⭐：每次 `/auth/refresh` 同時簽發新 access token + **新 refresh token**，舊 token 立即失效（限制竊取後的曝險窗口）。例外：同一處上一次換卡後 30 秒內，回的是這處目前那張（同一個 jti）（ADR-0334）。
+    - **jti Replay Detection (P13 fix)** ⭐：Refresh token 包含唯一 `jti` claim（UUID）與裝置的 `sid`；`users.json` 的 `refresh_sessions` 每個裝置各存一個合法 jti（最多 10 處，超過時最久沒用的那處要重新登入）；重用舊 token 觸發 `AUTH_REFRESH_TOKEN_REUSE`（HTTP 401）並撤銷全部裝置的 session。寬限內（30 秒，同一處多分頁）改發這處目前的卡。同一個瀏覽器重新登入（`/auth/login` 帶著原本的 refresh cookie）換掉它原本那筆。找不到 `sid`（被擠掉、已撤銷）只回 `AUTH_INVALID_TOKEN`。升級前沒有 `sid` 的卡第一次續期時轉換。回應格式不變：`refresh_token_exp` 是所有裝置裡最晚的（ADR-0334）。
     - **自助改密碼 (DA25)** ⭐：`POST /v1/auth/change-password`（`get_current_user`，僅能改自己）——驗當前密碼→設新密碼（`min_length=8`）→清 `is_temp_password`→撤銷 refresh token→刪 bootstrap 一次性密碼檔。補上臨時/一般密碼使用者原本缺失的自助改密通道。
     - **帳號停權強制 (DA23)** ⭐：`User.is_active`（`status=="active"`，SSOT property）在四閘門強制——`authenticate_user`（登入→403）、`verify_token`（中央 Bearer 閘→token 失效）、`get_current_user`（拒絕）、`refresh_access_token`（不換發、不誤觸 replay 撤銷）。停權即時生效、解除即恢復。
 - **代理人身分 (Agent Identity)**：
@@ -1165,7 +1165,7 @@ Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**�
 ### 1. 使用者管理 (Admin Only)
 - **端點路徑**: `/v1/admin/users`
 - **角色限制**: 僅限 `role="admin"` 的使用者存取。
-- **回傳模型 (DA22)** ⭐：四個端點全部 `response_model=UserOut`（消毒投影）——**不**回傳 `hashed_password`、`refresh_token_jti`/`previous_refresh_jti`/`refresh_jti_rotated_at`、`refresh_sessions`/`legacy_converted_at`（ADR-0335；`refresh_token_exp` 是所有裝置裡最晚的）。完整 `User` schema 已退出 API 契約；前端 `lib/types.User` 指向 `UserOut`、`api.ts` 重生。
+- **回傳模型 (DA22)** ⭐：四個端點全部 `response_model=UserOut`（消毒投影）——**不**回傳 `hashed_password`、`refresh_token_jti`/`previous_refresh_jti`/`refresh_jti_rotated_at`、`refresh_sessions`/`legacy_converted_at`（ADR-0334；`refresh_token_exp` 是所有裝置裡最晚的）。完整 `User` schema 已退出 API 契約；前端 `lib/types.User` 指向 `UserOut`、`api.ts` 重生。
 - **功能**:
     - `GET /`: 列出系統所有使用者及其指派的代理人。
     - `POST /`: 建立新使用者並設定初始代理人擁有權。

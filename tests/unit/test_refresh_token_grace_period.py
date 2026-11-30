@@ -129,7 +129,7 @@ def test_replay_from_unrelated_old_jti_triggers_reuse(tmp_path):
     with patch("src.services.auth_service.get_current_epoch", return_value=_now_plus(1)):
         round1 = svc.refresh_access_token(stale_refresh)
 
-    # 輪換鏈：J1 → J2（previous 改為 J1，J0 已不在 previous 中）。ADR-0335：上一次換卡後 30 秒內
+    # 輪換鏈：J1 → J2（previous 改為 J1，J0 已不在 previous 中）。ADR-0334：上一次換卡後 30 秒內
     # 不再換卡，所以第二次換卡放在寬限之後。
     t_second = 2 + AUTH_REFRESH_GRACE_PERIOD_SEC
     with patch("src.services.auth_service.get_current_epoch", return_value=_now_plus(t_second)):

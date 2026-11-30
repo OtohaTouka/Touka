@@ -163,7 +163,7 @@ async def login(
         raise ToukaException(ErrorCode.AUTH_RATE_LIMITED)
 
     try:
-        # 同一個瀏覽器重新登入：換掉它原本那張續期卡，不另外多一處（ADR-0335）
+        # 同一個瀏覽器重新登入：換掉它原本那張續期卡，不另外多一處（ADR-0334）
         tokens = auth_service.authenticate_user(
             req.email, req.password, replaces_refresh_token=request.cookies.get("refresh_token")
         )

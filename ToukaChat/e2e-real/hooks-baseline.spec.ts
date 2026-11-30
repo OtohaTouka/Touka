@@ -44,7 +44,7 @@ const EXPECTED_KEYS: Record<string, string[]> = {
 
 let adminToken = "";
 
-// API 準備排在瀏覽器登入之前（以前再登入會換掉瀏覽器的 refresh token；ADR-0335 之後每次登入各算一處，順序照舊）。
+// API 準備排在瀏覽器登入之前（以前再登入會換掉瀏覽器的 refresh token；ADR-0334 之後每次登入各算一處，順序照舊）。
 test.beforeEach(async ({ page }) => {
   adminToken = await adminLogin();
   await disableHooks(adminToken);
