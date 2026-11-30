@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING, Any
 import uvicorn
 from anthropic import AsyncAnthropic, DefaultAsyncHttpxClient
 from fastapi import Depends, FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from memory_server.factual import FactualStore
 from memory_server.utils.zone_paths import is_zone_segment
@@ -25,7 +24,6 @@ from src.core.exceptions import ErrorCode, ToukaException
 
 from . import config  # noqa: F401 # 確保環境變數在任何其他 import 之前載入
 from .config import (
-    ALLOWED_ORIGINS,
     ANTHROPIC_API_BASE_URL,
     CONFIG_DIR,
     MAX_REQUEST_BODY_BYTES,
@@ -51,6 +49,7 @@ if TYPE_CHECKING:
 from .handlers.adapters.stream_timeout import liveness_event_hooks
 from .middleware.request_size_limit import RequestSizeLimitMiddleware
 from .middleware.security_headers import SecurityHeadersMiddleware
+from .middleware.ui_origin_cors import UiOriginCORSMiddleware
 from .protocols.client import ProtocolManager
 from .protocols.mcp.oauth.bootstrap import (
     McpOAuthAuthorizationFence,
@@ -137,6 +136,7 @@ from .tools.builtin import builtin_tools_schema, tool_registry
 from .tools.plugin_loader import load_plugins
 from .utils.async_db import init_db_async, session_service
 from .utils.task_utils import cancel_all_background_tasks, spawn_logged
+from .utils.ui_origin import UI_ORIGIN_POLICY, log_ignored_settings
 
 # 初始化日誌
 logger = setup_logging()
@@ -689,23 +689,14 @@ async def get_user_avatar(user_id: str):
     return FileResponse(path, media_type=media)
 
 
-_base_origins = ["http://localhost:3000", "http://localhost:3001"]
-_extra_origins = [o.strip() for o in ALLOWED_ORIGINS.split(",") if o.strip()]
-# E#17：本機/私網/webview 一律經 regex 放行——精確字串比對只列 localhost:*，會把
-# 127.0.0.1 與區網 IP（手機/第二台裝置連自架）全數 CORS 擋死；vscode-webview://* 這種
-# 萬用字元在 allow_origins 也無效。公開網域仍以 ALLOWED_ORIGINS 精確列舉。
-_LOCAL_ORIGIN_REGEX = (
-    r"^(https?://("
-    r"localhost|127\.0\.0\.1|\[::1\]|"  # 本機
-    r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"  # 私網 10.0.0.0/8
-    r"192\.168\.\d{1,3}\.\d{1,3}|"  # 私網 192.168.0.0/16
-    r"172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"  # 私網 172.16.0.0/12
-    r")(:\d+)?|vscode-webview://.*)$"  # 任意埠；含 VS Code webview
-)
+# ADR-0337：只對 Touka 自己的網頁放行（本機或私網、開在網頁埠，加上明列網址；名單在
+# utils/ui_origin.py，和 csrf_guard 共用）。E#17（ADR-0118）的「本機與私網任意埠」讓同一台電腦
+# 其他埠的網頁能帶 cookie 續期、讀到登入卡，已收窄。
+log_ignored_settings(UI_ORIGIN_POLICY)
 app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_base_origins + _extra_origins,
-    allow_origin_regex=_LOCAL_ORIGIN_REGEX,
+    UiOriginCORSMiddleware,
+    allow_origins=(),
+    allow_origin_regex=None,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

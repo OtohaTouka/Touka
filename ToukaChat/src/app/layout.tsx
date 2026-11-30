@@ -10,6 +10,7 @@ import { AuthGuard } from "@/components/AuthGuard";
 import { SetupNoticesProvider } from "@/components/setup/SetupNoticesProvider";
 import { RetiredSnsStorageCleanup } from "@/components/security/RetiredSnsStorageCleanup";
 import { StoredConnectionKeyCleanup } from "@/components/security/StoredConnectionKeyCleanup";
+import { FrameGuard } from "@/components/security/FrameGuard";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -33,6 +34,8 @@ export default function RootLayout({
         <a href="#main-content" className="skip-link">
           跳至主內容
         </a>
+        {/* 最外層：被其他網頁框住時只顯示提示，底下（含 AuthProvider）一律不掛上（ADR-0337） */}
+        <FrameGuard>
         <AuthProvider>
           <I18nProvider>
             <RetiredSnsStorageCleanup />
@@ -57,6 +60,7 @@ export default function RootLayout({
             </NextThemesProvider>
           </I18nProvider>
         </AuthProvider>
+        </FrameGuard>
       </body>
     </html>
   );

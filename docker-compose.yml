@@ -63,6 +63,8 @@ services:
       - TZ=Asia/Taipei
       # 指向同網路的 Heartbeat 容器
       - HEARTBEAT_EXTERNAL_URL=${HEARTBEAT_INTERNAL_URL:-http://touka-heartbeat:8082/trigger}
+      # ADR-0337：後端只信任開在網頁埠的網頁；和上面 touka-chat 發布的埠同一個值
+      - CHAT_PORT=${CHAT_PORT:-3001}
       # 整合模式：新佈局 WORKDIR=/app/ToukaProxy、Memory 於 /app/ToukaMemory
       - PYTHONPATH=.:/app/ToukaMemory:/app/ToukaMemory/src
       - MEMORY_APP_DATA_DIR=/app/data

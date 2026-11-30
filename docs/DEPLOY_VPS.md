@@ -113,7 +113,7 @@ docker compose logs --tail=20
 
 ```bash
 curl http://localhost:8000/health   # Proxy
-curl http://localhost:3000          # Chat
+curl http://localhost:3001          # Chat
 ```
 
 ---

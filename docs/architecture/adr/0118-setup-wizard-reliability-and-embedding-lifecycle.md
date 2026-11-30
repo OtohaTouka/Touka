@@ -67,7 +67,7 @@ Step5 改雙欄位，`SANCTUARY_DATA_PATH`（資料）與 `WORKSPACE_ROOT`（工
 
 ### D#15 / E#17 / E#21
 - **D#15**（延伸 ADR-0099）：`setup_service._get_configured_api_keys` 的 provider 清單改由 `registry.discoverable_specs()` 衍生（原硬編碼漏 deepseek→DeepSeek 永顯未設定），值仍讀 live `os.environ`，tavily 另納入。
-- **E#17**（安全）：`main.py` CORS 改 `allow_origin_regex` 涵蓋 localhost／127.0.0.1／`[::1]`／私網（10/8、172.16–31、192.168/16）任意埠＋`vscode-webview://.*`，保留 `allow_origins`＝`ALLOWED_ORIGINS` 給公開網域。
+- **E#17**（安全）：`main.py` CORS 改 `allow_origin_regex` 涵蓋 localhost／127.0.0.1／`[::1]`／私網（10/8、172.16–31、192.168/16）任意埠＋`vscode-webview://.*`，保留 `allow_origins`＝`ALLOWED_ORIGINS` 給公開網域。（2026-11-30 由 [ADR-0337](0337-trust-only-touka-web-pages.md) 收窄：任意埠讓同一台電腦其他埠的網頁能帶 cookie 讀到登入卡；改成只信任開在 Touka 網頁埠的本機與私網網頁，加上明列網址，不再放行 webview。）
 - **E#21**（安全）：`routers/config.py` 寫檔失敗的 500 不再回傳 `error_output=str(e)`，改 `logger.exception` 只進 log。
 
 ### 已驗證免修 / 保留

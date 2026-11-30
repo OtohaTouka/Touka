@@ -75,6 +75,7 @@ tests/
 |---|---|
 | `unit/test_refresh_sessions.py` | **每個裝置一張續期卡**（login-refresh PR 2）：登入建一筆、refresh token 帶 sid、access token 也帶同一個 sid（ADR-0336）；兩處各自續期、別處登入不讓這裡過期；寬限內拿到這處目前的卡（jti、exp 一樣，不拉長寬限）、回應先後順序不影響；重用撤銷全部（含舊欄位）；登出、改密碼、管理員改密碼、刪帳號；舊卡轉換、30 秒內寬限、超過算重用、攻擊者先轉換、轉換前的重用連 session 一起清；第 11 處擠掉最久沒用的且只回無效；登入清掉過期的；sid 不是字串或不存在只回無效；停權先於重用；最晚到期時間；心跳守衛 B；`/auth/me` 與 `/admin/users` 的 `refresh_token_exp`；回應與個資匯出不帶 session；30 秒內不再換卡、同一秒與時鐘往回跳時新的留下、同一個瀏覽器重新登入換掉原本那筆（服務與端點）、舊寬限內的上一張舊卡、沒有新欄位的舊 `users.json`、只有舊欄位的 `/auth/me` |
 | `unit/test_session_revoke_security.py` | **登出與停權加嚴**（session-revoke PR A，ADR-0334 修訂）：停權與解除停權都撤銷全部並設水位（含升級前就停權的帳號）、只改其他欄位不撤銷、登入與停權同時發生不留 session、判定重用設水位與殘留舊卡只回無效、水位不往回、水位超前時登入作廢、登出只認現存那一處的卡（各種作廢卡、舊卡兩種狀態、轉換後的另一張舊卡）、`LogoutResult` 回應與 cookie、心跳擋停權中的擁有者並在日誌寫停權；**只登出這裡與登出所有地方**（session-revoke PR B，ADR-0336）：access token 帶 sid、只登出這一處只移除那一筆且那處的 access token 立刻失效、作廢與舊卡、sid 不對的 access token、兩個端點（另一個瀏覽器還在登入或被登出）與 `/v1` 對等 |
+| `unit/test_ui_origin_security.py` | **後端只信任 Touka 自己的網頁**（ui-origin，ADR-0337）：名單（沒設定時本機三種名字與區網 IP 的 3001 放行、其他埠與形狀不對的不放行；`CHAT_PORT` 取代 3001；明列網址正規化；`*`、`null` 等壞條目丟掉並記名稱；`UI_DEFAULT_URL` 只在明確設定時算）、埠的解析（`parse_port`、`url_port` 不補預設埠）、真 app 的 CORS（網頁埠的預檢與一般回應放行，其他埠、webview、`null` 不放行，`*` 設定不會全開，只有一層 CORS 中介層）、設定頁的來源檢查用同一份名單、四個 cookie 入口（根路徑與 `/v1`）從其他埠來的 403 且 session 不動、不用掉續期與登入次數，網頁埠與沒帶 Origin 的照常 |
 
 ### 專用空間的專案在執行器裡跑（ADR-0332）
 
@@ -445,7 +446,7 @@ tests/
 | `test_security_policies.py` | PermissionService 安全政策讀取、`auth_level` 三模式矩陣判定（退役的 ReadOnly 當 Manual） |
 | `test_cloud_mode.py` | `CLOUD_MODE` 旗標：雲端部署時 LDH 不對私有 IP 自動發卡、`X-Real-IP` 識別、`ALLOWED_ORIGINS` CORS 合併 |
 | `test_config_env_selection.py` | `.env` 檔案環境感知與互斥載入邏輯驗證，支援整合/解耦模式切換 |
-| `test_cors_origins.py` ⭐ | **E#17 / ADR-0118**：`main.py` CORS 改 `allow_origin_regex` 放行 localhost / 127.0.0.1 / 私網區網 IP（手機/第二台裝置）/ vscode-webview，外來網域仍擋（經 TestClient 驗 `access-control-allow-origin`）|
+| `test_cors_origins.py` ⭐ | **E#17 / ADR-0118**：CORS 放行 localhost / 127.0.0.1 / 私網區網 IP（手機/第二台裝置）開在網頁埠的網頁；ADR-0337 收窄後其他埠與 vscode-webview 不放行，外來網域仍擋（經 TestClient 驗 `access-control-allow-origin`；完整案例在 `test_ui_origin_security.py`）|
 | `test_config_env_error_leak.py` ⭐ | **E#21 / ADR-0118**：`POST /config/env` 寫檔失敗的 500 不得洩漏原始例外字串（路徑/`error_output`）——`str(e)` 只進 log，回應維持乾淨 SYSTEM_ERROR（admin-only 端點仍防路徑外洩）|
 
 ### 隔離執行環境（ADR-0272）
@@ -1339,9 +1340,12 @@ python scripts/guard_all.py
 | `src/lib/__tests__/session_tree.test.ts`、`src/hooks/__tests__/useSessionTreeState.test.ts`、`src/hooks/__tests__/useSessionTreeKeyboard.test.tsx`、`unit/SessionTree.test.tsx` | 對話清單：靈魂資料夾分組（不分大小寫、`toukasoul:`、舊前綴、別名、清單讀不到時只信前綴與家）、「設為家」規則與後端相同、先列 5 筆且開著的不收；收合狀態各帳號分開、只有無痕的資料夾不寫瀏覽器；鍵盤只算一個 Tab 站、方向鍵與左右收合、Shift+F10、輸入框與 portal 選單的按鍵不動清單、列消失時焦點交給同位置 |
 | `src/lib/providers/__tests__/ChatProvider.setHome.test.tsx` | 設家與取消家：後端只收正式靈魂 ID；舊家是前綴或正式 ID 都算同一個靈魂、別的靈魂的家不動；沒綁模型不送請求；後端拒絕時畫面不動 |
 | `e2e-real/refresh-sessions.spec.ts` ⭐ | ADR-0334 實際驗證：兩個瀏覽器環境登入同一帳號，各自重新整理、輪流續期都還在登入狀態；session-revoke：那一處重新登入後的舊卡打兩個登出端點都沒效果（專用帳號）、選單「登出」只登出這個瀏覽器、「登出所有地方」兩邊都登出且登入頁寫已登出所有地方、這處已失效時登入頁說沒辦法確認（ADR-0334 修訂、ADR-0336） |
+| `e2e-real/other-port.spec.ts` ⭐ | ADR-0337 實際驗證：同一台電腦另一個埠（主機名稱和後端相同）的網頁讀不到登入卡；用 no-cors 送續期、登出、登出所有地方之後續期卡沒變；把 Touka 框起來只看到提示、卡仍沒變；最後重新整理 Touka 仍是登入狀態（專用帳號） |
 | `src/lib/__tests__/connections.logout-scope.security.test.ts` | ADR-0336 兩種登出的連線層：預設只登出這裡、換後端打登出所有地方且舊後端 404 時改打舊登出、其他錯誤不改打；`logoutEverywhereTouka` 四種結果、只有成功與失效清卡、讀內容時逾時算不確定、10 秒上限、算認證端點（不先續期）、送出中重新登入或換後端時不清卡 |
 | `src/contexts/__tests__/AuthContext.logout-everywhere.test.tsx` | ADR-0336 `AuthContext.logoutEverywhere`：這次清了卡才回登入頁並留結果（`logoutNotice`）、失敗與不確定留在原畫面、送出中按了登出又開始登入時不中止那次登入、下一次登入與一般登出清掉結果 |
 | `auth/LoginLogoutNotice.test.tsx` | ADR-0336 登入頁顯示「登出所有地方」的結果：成功、這處本來就失效兩種說法（提示會隨 Toaster 卸載，ADR-0297 決定 8），沒有結果時不顯示 |
+| `src/components/security/__tests__/FrameGuard.test.tsx`、`src/lib/__tests__/framed.test.ts` | ADR-0337 不讓框住：被框（不分來源）時只顯示提示，底下不畫、不掛上、不打 API；沒被框時照常；`isFramed` 看自己是不是最上層 |
+| `tests/unit/serveConfig.test.ts` | ADR-0337 `public/serve.json`：用 `serve` 自己的 Ajv 與 schema、同樣的選項檢查格式（寫錯 `serve` 會結束、網頁容器一直重啟），並釘住所有回應帶 `X-Frame-Options: DENY` 與 `frame-ancestors 'none'` |
 | `src/lib/__tests__/canonical_host.test.ts`、`src/contexts/__tests__/AuthContext.loopback-host.test.tsx` | login-refresh PR 1 **網頁換成後端的本機名字**：`localhost` 與 `127.0.0.1` 兩個方向都換，埠、路徑、查詢（不重新編碼）、`#` 原樣；名字一樣、後端同源、和建置預設不同、`[::1]`、區網、公開網域、`vscode-webview://`、http 對 https、帶記號、網址壞掉都不換；到了新網址只拿掉記號；拿掉記號時保留 history 原本的狀態；要換時 `AuthContext` 不打 `/auth/refresh`、保持載入中 |
 | `e2e-real/loopback-host.spec.ts` ⭐ | login-refresh PR 1 實際驗證：用 `localhost` 打開（後端在 `127.0.0.1`），網址換成 `127.0.0.1`、記號拿掉；登入後重新整理還在登入狀態 |
 | `e2e-real/session-tree.spec.ts` ⭐ | ADR-0295 實際驗證：資料夾與家對話、「還有 N 個」、點名字與箭頭、收合重新整理還在且換帳號不殘留、其他對話標模型、冒號格式、只有無痕的資料夾不寫瀏覽器、設為家只給靈魂且舊家回子對話、專案畫面、排序、只用鍵盤與從選單改名、關掉「⋯」後馬上去輸入框焦點不被拉回 |

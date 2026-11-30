@@ -154,7 +154,9 @@ async def login(
 
     H2 fix: enforces IP-based sliding-window rate limiting.
     H1 fix: sets Cookie secure flag from SECURE_COOKIES config.
+    ADR-0337：先查來源（其他埠的網頁不能換掉這個瀏覽器的續期卡，也不用掉次數）。
     """
+    verify_origin(request)
     client_ip = request.client.host if request.client else "unknown"
     now = get_current_epoch()
 
@@ -194,7 +196,10 @@ async def refresh(
     """重新整理 Access Token.
 
     H6 fix: also rotates the refresh token (issues a new one in the cookie).
+    ADR-0337：先查來源、再算次數與讀 cookie——同一台電腦其他埠的網頁會帶著這個瀏覽器的 cookie，
+    不擋的話能讀到登入卡、換掉續期卡，或用掉你的續期次數（和你共用 127.0.0.1）。
     """
+    verify_origin(request)
     client_ip = request.client.host if request.client else "unknown"
     now = get_current_epoch()
     if not refresh_rate_limiter.is_allowed(client_ip, now):
@@ -225,7 +230,9 @@ def _logout_with_cookie(
     （access 過期）點登出即得 401 → revoke 從未執行 → 30 天 refresh cookie 完好 → 下次開頁
     session 自動復活（「登出了其實沒登出」）。ADR-0334 修訂：只有帳號裡現存的一處的卡才動手，
     作廢的舊卡不能再拿來把人登出；回應的 ``revoked`` 說有沒有真的登出。
+    ADR-0337：先查來源，其他埠的網頁不能經由後端把你登出。
     """
+    verify_origin(request)
     revoked = auth_service.logout_with_refresh_token(
         request.cookies.get("refresh_token"), everywhere=everywhere
     )
@@ -251,8 +258,8 @@ async def logout_all(
 ) -> LogoutResult:
     """登出所有地方（ADR-0336）：撤銷這個帳號所有登入並設水位；換後端也走這裡（ADR-0297）。
 
-    不驗 Origin：和登出、續期一樣靠 refresh cookie 的 SameSite=lax，其他網站送不出 cookie；
-    ``UI_DEFAULT_URL`` 沒設對的部署若驗 Origin 會一律 403，讓這顆按鈕失效。
+    其他網站靠 refresh cookie 的 SameSite=lax 送不出 cookie；同一台電腦其他埠的網頁算同站、
+    送得出，所以和另外三個 cookie 入口一樣先查來源（ADR-0337，名單和 CORS 共用）。
     """
     return _logout_with_cookie(request, response, auth_service, everywhere=True)
 

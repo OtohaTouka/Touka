@@ -686,7 +686,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | 開放名單什麼時候回報、新舊怎麼比（ADR-0330） | 小幫手 `ToukaLocal/touka_local/folder_report.py`（`FOLDER_REPORT_SECONDS`）與 `grants.py` 的 `revision`、`snapshot()`；Touka `services/local_bridge.py` 的 `accept_report`、`folder_list`（`FOLDER_REPORT_MAX_AGE_SECONDS`）、`version_problem` |
 | 縮小名單的章與驗章（ADR-0330 2b） | Touka `utils/local_bridge_signing.py` 與小幫手 `touka_local/signing.py` 的 `sign_revoke`（`act` 是 `revoke`，三方用同一組固定測資）；小幫手驗章與回報格式在 `touka_local/revoke.py`，縮小在 `grants.py` 的 `shrink`；Touka 怎麼讀回報在 `services/local_bridge.py` 的 `revoke_result_from`、`apply_revoke` |
 | 已開放的直接回、包住上一層（ADR-0330 2b） | 小幫手 `touka_local/open_request.py` 的 `already_open`、`contained_by`、`MAX_CONTAINED_NAMES`（與 Touka `models/local_bridge.py` 的同名常數由 parity 測試核對）；Touka 怎麼讀在 `services/local_bridge.py` 的 `open_result_from` |
-| 一定要帶信任 Origin 的端點 | `ToukaProxy/src/utils/csrf_guard.py` 的 `require_trusted_origin`（開放請求，以及舊的終端核准與拒絕，ADR-0033 修訂 2026-11-24；其他端點照舊 `verify_origin`） |
+| 一定要帶信任 Origin 的端點 | `ToukaProxy/src/utils/csrf_guard.py` 的 `require_trusted_origin`（開放請求，以及舊的終端核准與拒絕，ADR-0033 修訂 2026-11-24；其他端點照舊 `verify_origin`；信任的來源是 ADR-0337 的 Touka 網頁名單） |
 | 核准前的預覽 | `ToukaProxy/src/services/tool_previews.py`（註冊表 `PREVIEWERS`） |
 | 小幫手沒做成時的說法 | `ToukaProxy/src/services/local_bridge_results.py` |
 | 風險下限 | `ToukaProxy/src/models/safety.py` 的 `MIN_TOOL_RISK` |
@@ -770,6 +770,14 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/services/authorization_gateway.py` 的 `is_active_admin` | 開啟者現在是不是啟用中的管理員（開發者閘與 `owned_only_by_active_admin` 共用）。 |
 | `ToukaProxy/src/utils/hidden_text.py` 的 `has_hidden_characters` | 看不見的字元（控制、格式、私用、代理對、未指派、行與段落分隔）判斷；開發者通道的公告與對象用它拒收。命令列小工具只用標準函式庫，自己有一份同樣的類別清單。 |
 | `ToukaProxy/src/services/active_work.py` 的 `active_work_counts` | 正在跑的工作數量（七類加合計；串流含還沒開始串流的網頁請求，要在事件迴圈上呼叫）；開發者入口與遊戲開發期間更新 Docker 前的檢查都用它，各類數字只從各自的登記表算。 |
+
+### 3-K. 資訊安全守衛層：只信任 Touka 自己的網頁（ADR-0337）
+
+| 來源 | 責任與使用邊界 |
+|---|---|
+| `ToukaProxy/src/utils/ui_origin.py` 的 `is_ui_origin`、`UI_ORIGIN_POLICY` | 哪些網頁算 Touka 自己的唯一判斷：本機或私網、開在 Touka 網頁埠（`CHAT_PORT`，沒設就是 `DEFAULT_UI_PORT`），加上明確設定的 `UI_DEFAULT_URL` 與 `ALLOWED_ORIGINS`。CORS（`middleware/ui_origin_cors.py` 的 `UiOriginCORSMiddleware`）與 `csrf_guard` 的 `verify_origin`、`require_trusted_origin` 都用它，不另外列名單。`UI_DEFAULT_URL` 有沒有明確設定只看 `explicit_ui_default_url`。 |
+| `ToukaProxy/src/utils/ports.py` 的 `parse_port`、`url_port` | 設定值與網址裡的埠號（範圍上限沿用 `sandbox_kernel/spec.py` 的 `MAX_PORT`；`url_port` 不補預設埠）；名單與隔離層 `profiles.blocked_ports` 共用。 |
+| `ToukaChat/src/lib/framed.ts` 的 `isFramed` | 網頁有沒有被放在框裡（不分來源）；`components/security/FrameGuard.tsx` 在模組載入時用它決定要不要掛上整個網頁。正式映像另由 `ToukaChat/public/serve.json` 回不准框住的標頭。 |
 
 ### 4. 工具調用大一統 (Unified Tooling SSOT)
 *   **調用模式**: 系統全面收攏為 **Command-Action Dispatcher** 模式。

@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
 ADMIN = AgentIdentity.for_role("owner-1", "admin", is_human=True)
 OTHER_ADMIN = AgentIdentity.for_role("owner-2", "admin", is_human=True)
-ORIGIN = {"Origin": "http://localhost:3000"}
+ORIGIN = {"Origin": "http://localhost:3001"}
 ADMIN_BASE = "/v1/dev-channel/admin"
 DEV_BASE = "/v1/dev-channel/dev"
 _CHAT = {"model": "m", "messages": [{"role": "user", "content": "hi"}]}

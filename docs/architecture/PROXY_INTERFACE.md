@@ -685,14 +685,14 @@ edit_soul沿既有0-based/min50/protected delete；dispatch_subagent_group每批
 - **優雅降級 (Local Dynamic Handshake)** ⭐: 僅限**完全未附 Authorization** 的 `is_private`／`is_loopback` 來源請求，系統自動在回應標頭 `X-New-Auth-Token` 發放新 Token。**帶失效 token（過期/簽章不符）一律 401**（不分本地/外部、不降級、不發卡），客戶端應走 `/auth/refresh` 續期；前端已登入時亦不採納 `X-New-Auth-Token`（ADR-0131／禁令 60，杜絕 DebugAgent 降級卡挾持）。發出的卡帶首裝卡記號，系統認領後驗卡一律 401（ADR-0304）。
 - **Query Token 降級驗證 (H3 fix)** ⭐: 針對無法手動注入 `Authorization` Header 的客戶端（例如瀏覽器原生 `EventSource` 的 SSE 串流連線），後端認證核心中介 `get_optional_identity` 支援從 URL Query 參數 `token` 中提取 JWT Token 並執行合法性與效期驗證。
 - **會話終止 (Logout)**:
-    - **端點**: `POST /v1/auth/logout`（只登出這一處）、`POST /v1/auth/logout/all`（登出所有地方；ADR-0336）
+    - **端點**: `POST /v1/auth/logout`（只登出這一處）、`POST /v1/auth/logout/all`（登出所有地方；ADR-0336）。兩個都先查來源，只收 Touka 自己的網頁或沒帶 Origin 的呼叫（ADR-0337）
     - **行為**: 伺服器會發送 `Set-Cookie` 標頭撤銷 `refresh_token`。`/auth/logout` 只拿掉這張卡那一處的 session（升級前還沒轉換的舊卡就清舊欄位），不設水位；那一處的 access token 帶 `sid`，跟著立刻失效。`/auth/logout/all` 撤銷這個帳號全部登入並設水位。兩個都憑 refresh cookie、只認帳號裡現存那一處的卡（過得了水位、`sid` 還在，或對得上的升級前舊卡）；作廢的舊卡什麼都不做。回應 `LogoutResult`：`{"message": "Logged out", "revoked": true|false}`，處理完成時不論有沒有撤銷都清 cookie；讀寫 `users.json` 失敗時回錯誤、cookie 不清（ADR-0334 修訂）。access token 帶 `sid` 時，`sid` 已不在 `refresh_sessions` 就當作失效（401）；沒有 `sid` 的照舊只看水位（ADR-0336）。
     - **SSOT**: Cookie 必須設為 `path="/"`, 前端請求必須帶入 `credentials: 'include'`。
 
 ### 1.5 終端機審核 API 安全 (Terminal Approval Security) ⭐
 - **端點**: `POST /terminal/approve/{exec_id}` / `POST /terminal/reject/{exec_id}`；`GET /terminal/stream`、`GET /terminal/history`
 - **C8 fix（2026-11-24 收緊，外部審查第 12 項）**：四個端點都掛 `Depends(require_admin_human)`，只收人類管理員本人；admin 代打、靈魂權杖、Debugger、首次安裝前的本機開發卡一律 403 `AUTH_ADMIN_REQUIRED`。身分在查 `exec_id` 之前驗，沒權限的人對不存在的編號也是 403。
-- **M1 fix（2026-11-24 收緊）**：核准與拒絕改用 `require_trusted_origin()` — 一定要帶 `Origin`，而且在 `{localhost:3000/3001, UI_DEFAULT_URL}` 內，否則 403。
+- **M1 fix（2026-11-24 收緊）**：核准與拒絕改用 `require_trusted_origin()` — 一定要帶 `Origin`，而且是 Touka 自己的網頁，否則 403。信任的來源 2026-11-30 起是 ADR-0337 的名單（`utils/ui_origin.py`：本機或私網、開在 `CHAT_PORT`（沒設就是 3001），加上明確設定的 `UI_DEFAULT_URL` 與 `ALLOWED_ORIGINS`；不再信任 3000 埠），和 CORS 共用。
 - **M2/N5 fix**：`pending_approvals` 佇列上限 `MAX_PENDING_APPROVALS = 50`；所有佇列修改在 `_approval_lock`（asyncio.Lock）內執行。
 
 ### 1.6 MCP 配置端點安全 (M4/N3 fix) ⭐
@@ -866,7 +866,8 @@ edit_soul沿既有0-based/min50/protected delete；dispatch_subagent_group每批
   - `X-Frame-Options: DENY`
   - `Referrer-Policy: strict-origin-when-cross-origin`
 - **RequestSizeLimitMiddleware**（`ToukaProxy/src/middleware/request_size_limit.py`）：讀取 `Content-Length`，超過 `MAX_REQUEST_BODY_BYTES`（預設 10MB，由 `config.py` 定義）回 HTTP 413 `REQUEST_TOO_LARGE`。
-- **CORS 來源正則放行（2026-07-02，E#17 security，ADR-0118）** ⭐：`main.py` 的 CORS 現以 `allow_origin_regex` 放行 `localhost` / `127.0.0.1` / `[::1]` / 私網 LAN（`10/8`、`172.16-31`、`192.168/16`）任意埠 ＋ `vscode-webview://.*`，同時保留 `allow_origins` 給 `ALLOWED_ORIGINS` 中的公開網域。修正：先前經 `127.0.0.1:PORT` 或 LAN IP（手機／第二裝置）開啟 UI 時所有 API 呼叫被 CORS 阻擋的問題。
+- **CORS 來源正則放行（2026-07-02，E#17 security，ADR-0118）** ⭐（已由下一條 ADR-0337 收窄）：`main.py` 的 CORS 當時以 `allow_origin_regex` 放行 `localhost` / `127.0.0.1` / `[::1]` / 私網 LAN（`10/8`、`172.16-31`、`192.168/16`）任意埠 ＋ `vscode-webview://.*`，同時保留 `allow_origins` 給 `ALLOWED_ORIGINS` 中的公開網域。修正：先前經 `127.0.0.1:PORT` 或 LAN IP（手機／第二裝置）開啟 UI 時所有 API 呼叫被 CORS 阻擋的問題。
+- **只信任 Touka 自己的網頁（2026-11-30，ADR-0337）** ⭐：上一條的「任意埠」讓同一台電腦其他埠的網頁能帶 cookie 續期、讀到登入卡，已收窄。CORS 改用 `middleware/ui_origin_cors.py` 的 `UiOriginCORSMiddleware`，判斷全交給 `utils/ui_origin.py` 的 `is_ui_origin`（和 `csrf_guard` 同一份名單）：本機（`localhost`、`127.0.0.1`、`[::1]`）或私網 IP，而且埠是 `CHAT_PORT`（沒設就是 3001）；加上明確設定的 `UI_DEFAULT_URL` 與 `ALLOWED_ORIGINS` 列的網址。其他一律不放行，包括 3000 埠、`vscode-webview://`、`null`。寫壞的 `CHAT_PORT`、`ALLOWED_ORIGINS` 條目啟動時記一次怎麼修。`login`、`refresh`、`logout`、`logout/all`（含 `/v1`）一開始就 `verify_origin`：其他埠來的 403，不換卡、不用掉續期次數、不登出；沒帶 Origin 的非瀏覽器呼叫照舊。把網頁開在 3001 以外要設 `CHAT_PORT`；網頁與後端同網址的反向代理要把網址寫進 `ALLOWED_ORIGINS`。
 
 ### 1.10 觀測端點認證 (P22 fix) ⭐
 - `/logs`、`/logs/recent`、`/logs/proxy`、`/memory`、`/memory/list`、`/memory/health`、`/tools`、`/tools_stats`、`/system_logs` 均需帶有效 `Depends(get_verified_identity)`。

@@ -2499,6 +2499,9 @@
     "home_page": {
       "nav_menu_title": "Navigation Menu",
       "tool_panel_title": "Tool Panel"
+    },
+    "frame_guard": {
+      "open_directly": "Touka can't be opened inside another page. Please open this address directly in your browser."
     }
   },
   "ui": {

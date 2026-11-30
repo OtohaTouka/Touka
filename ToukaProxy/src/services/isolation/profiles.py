@@ -22,7 +22,6 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
-from urllib.parse import urlsplit
 
 from memory_server.utils.zone_paths import (
     ALL_ANCHORS,
@@ -50,6 +49,7 @@ from src.sandbox_kernel.spec import (
 from src.services.isolation.project_scan import project_scanner
 from src.services.resource_manager import resource_manager
 from src.utils.isolation_policy import is_safe_segment
+from src.utils.ports import parse_port, url_port
 from src.utils.touka_dirs import PROTECTED_LOCATION, is_toplevel_protected
 
 if TYPE_CHECKING:
@@ -355,32 +355,21 @@ def launcher_spec_fields(profile: SandboxProfile) -> dict[str, Any]:
     }
 
 
-def _url_port(url: str | None) -> int | None:
-    try:
-        return urlsplit(url or "").port
-    except ValueError:
-        return None
-
-
-def _int_port(value: object) -> int | None:
-    try:
-        return int(str(value).strip())
-    except ValueError:
-        return None
-
-
 def blocked_ports(location: Location) -> tuple[int, ...]:
     """封鎖埠集合 B；SearXNG 的埠只加在 proxy 內（執行器連不到 SearXNG）。"""
     candidates = {
         *DEFAULT_BLOCK_PORTS,
-        _int_port(settings.PORT),
-        _int_port(settings.DISPATCH_PORT),
-        _url_port(settings.HEARTBEAT_EXTERNAL_URL),
-        _url_port(settings.UI_DEFAULT_URL),
-        *(_int_port(v) for v in (settings.PROXY_PORT, settings.HEARTBEAT_PORT, settings.CHAT_PORT)),
+        parse_port(settings.PORT),
+        parse_port(settings.DISPATCH_PORT),
+        url_port(settings.HEARTBEAT_EXTERNAL_URL),
+        url_port(settings.UI_DEFAULT_URL),
+        *(
+            parse_port(v)
+            for v in (settings.PROXY_PORT, settings.HEARTBEAT_PORT, settings.CHAT_PORT)
+        ),
     }
     if location == "proxy" and settings.SEARXNG_BASE_URL:
-        candidates.add(_url_port(settings.SEARXNG_BASE_URL))
+        candidates.add(url_port(settings.SEARXNG_BASE_URL))
     return tuple(sorted(p for p in candidates if isinstance(p, int) and 1 <= p <= MAX_PORT))
 
 
