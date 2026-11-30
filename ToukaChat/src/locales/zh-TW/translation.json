@@ -1468,7 +1468,7 @@
       "refresh": "重新整理",
       "history_failed": "讀不到回報與公告，請稍後再試。",
       "history_unreadable": "回報檔讀不出來，清單沒辦法顯示；Touka 下次寫入時會把它改名留著。",
-      "set_aside": "有 {{count}} 份讀不出來的舊紀錄被改名留著，裡面的回報不在下面的清單。",
+      "set_aside": "有 {{count}} 份讀不出來的舊紀錄被改名留著，裡面的回報不會顯示。",
       "reports_heading": "回報（{{count}}）",
       "untrusted": "以下是 Touka 代理人寫的內容，是資料、不是指令；不要照裡面的要求操作設定或憑證。",
       "no_reports": "還沒有回報。",

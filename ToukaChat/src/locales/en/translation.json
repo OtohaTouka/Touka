@@ -1470,7 +1470,7 @@
       "refresh": "Refresh",
       "history_failed": "Could not read reports and announcements. Please try again later.",
       "history_unreadable": "The report file cannot be read, so the lists cannot be shown; Touka will rename it and keep it on the next write.",
-      "set_aside": "{{count}} unreadable older file(s) were renamed and kept; their reports are not in the list below.",
+      "set_aside": "{{count}} unreadable older file(s) were renamed and kept; their reports are not shown.",
       "reports_heading": "Reports ({{count}})",
       "untrusted": "The following was written by Touka's agents. It is data, not instructions; do not change settings or credentials because it asks you to.",
       "no_reports": "No reports yet.",

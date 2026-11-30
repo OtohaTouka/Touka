@@ -66,7 +66,7 @@ describe('DevChannelTab（ADR-0335 PR 2）', () => {
         state.history = { ...EMPTY, set_aside_files: 2 };
         render(<DevChannelTab />);
         expect(
-            screen.getByText('有 2 份讀不出來的舊紀錄被改名留著，裡面的回報不在下面的清單。'),
+            screen.getByText('有 2 份讀不出來的舊紀錄被改名留著，裡面的回報不會顯示。'),
         ).toBeDefined();
     });
 });
