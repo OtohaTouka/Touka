@@ -1483,7 +1483,12 @@
       "nav_vault": "Memory Vault",
       "nav_settings": "Settings",
       "logout_confirm": "Log out?",
-      "logout": "Log Out"
+      "logout": "Log Out",
+      "logout_everywhere": "Log Out Everywhere",
+      "logout_everywhere_confirm": "Log out everywhere?",
+      "logout_everywhere_failed": "Couldn't log out everywhere. You're still signed in on your other devices. Try again later, or change your password.",
+      "logout_everywhere_uncertain": "Not sure whether you were logged out everywhere (the connection dropped or timed out). Try again, or change your password.",
+      "logout_everywhere_stale": "This browser's sign-in had already expired, so your other devices couldn't be logged out. Sign in again and retry, or change your password."
     },
     "failed_handovers_notice": {
       "heading": "{{count}} former home handovers failed",

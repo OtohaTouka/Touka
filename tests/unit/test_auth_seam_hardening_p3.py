@@ -143,7 +143,7 @@ def test_revoke_sets_tokens_revoked_at_and_stales_access(auth):
     fresh = auth.get_user_by_id(user.id)
     assert access_token_is_stale(payload, fresh) is False  # 撤銷前有效
 
-    assert auth.logout_with_refresh_token(tokens["refresh_token"]) is True
+    assert auth.logout_with_refresh_token(tokens["refresh_token"], everywhere=True) is True
     revoked = auth.get_user_by_id(user.id)
     assert revoked.tokens_revoked_at is not None
     # 既有 access 於登出前簽發（生產中隔一段使用時間）——iat 早於登出水位即失效。
@@ -156,7 +156,7 @@ def test_relogin_after_logout_issues_valid_access(auth):
     """登出設水位後重新登入 → 新 access（iat 較新）不得被水位判死。"""
     user = auth.create_user("seam-relogin@test.com", PW)
     first = auth.authenticate_user("seam-relogin@test.com", PW)
-    assert auth.logout_with_refresh_token(first["refresh_token"]) is True
+    assert auth.logout_with_refresh_token(first["refresh_token"], everywhere=True) is True
     new_tokens = auth.authenticate_user("seam-relogin@test.com", PW)
     payload = jwt.decode(
         new_tokens["access_token"], AuthSecretManager.get_secret(), algorithms=["HS256"]
@@ -165,7 +165,9 @@ def test_relogin_after_logout_issues_valid_access(auth):
 
 
 def test_logout_endpoint_revokes_via_refresh_cookie_when_access_expired(auth):
-    """過期 access 卡點登出：logout 端點憑 refresh cookie 撤銷（不再靜默跳過）。
+    """過期 access 卡點登出所有地方：端點憑 refresh cookie 撤銷（不再靜默跳過）。
+
+    session-revoke PR B：撤銷全部改走 /auth/logout/all；/auth/logout 只登出這一處（ADR-0336）。
 
     現況紅：logout 依賴 get_current_user（需有效 Bearer）→ 過期卡得 401 → revoke
     從未執行 → refresh cookie 完好 → 下次開頁 session 復活。
@@ -175,7 +177,7 @@ def test_logout_endpoint_revokes_via_refresh_cookie_when_access_expired(auth):
     with TestClient(app, raise_server_exceptions=False) as c:
         c.cookies.set("refresh_token", tokens["refresh_token"])
         # 不帶 Authorization（模擬 access 已過期）
-        r = c.post("/v1/auth/logout")
+        r = c.post("/v1/auth/logout/all")
         assert r.status_code == 200, r.text
         assert r.json()["revoked"] is True
     # 後端撤銷確有執行：所有裝置的續期卡清空、水位已設（ADR-0334：登入只建 session，不寫舊欄位）

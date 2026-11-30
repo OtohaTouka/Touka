@@ -45,7 +45,7 @@ _ADMIN = AgentIdentity.for_role(agent_id="zz-config-admin", role="admin", is_hum
 _NOT_SETTINGS: dict[str, set[str]] = {
     "帳號與登入（不含帳號是刻意的，ADR-0292 差別表）": {
         "admin.create_user", "admin.update_user", "admin.delete_user", "auth.register",
-        "auth.login", "auth.refresh", "auth.logout", "auth.change_password", "auth.update_me",
+        "auth.login", "auth.refresh", "auth.logout", "auth.logout_all", "auth.change_password", "auth.update_me",
         "auth.upload_avatar", "auth.remove_avatar", "auth.clear_my_data", "auth.export_my_data",
     },
     "聊天、對話與專案資料": {

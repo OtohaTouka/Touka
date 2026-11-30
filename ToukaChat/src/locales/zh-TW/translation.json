@@ -1479,7 +1479,12 @@
       "nav_vault": "記憶寶庫",
       "nav_settings": "設定",
       "logout_confirm": "確認登出？",
-      "logout": "登出"
+      "logout": "登出",
+      "logout_everywhere": "登出所有地方",
+      "logout_everywhere_confirm": "確認登出所有地方？",
+      "logout_everywhere_failed": "登出所有地方沒有成功，其他地方都還登入著。請稍後再試，或改密碼。",
+      "logout_everywhere_uncertain": "不確定有沒有登出所有地方（連線中斷或太久沒回應）。請再按一次，或改密碼。",
+      "logout_everywhere_stale": "這個瀏覽器的登入已經失效，沒辦法替你登出其他地方。要確保都登出，請重新登入後再按一次，或改密碼。"
     },
     "failed_handovers_notice": {
       "heading": "有 {{count}} 段舊家交接失敗",

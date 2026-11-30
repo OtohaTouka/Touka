@@ -12,7 +12,7 @@ import threading
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import bcrypt
 import jwt
@@ -76,11 +76,16 @@ def revoke_all_sessions(user: User, now_sec: int) -> None:
     access token 與殘留的舊卡一起失效；只往後移，時鐘往回跳也不會放寬。
     """
     user.refresh_sessions = []
+    _clear_legacy_fields(user)
+    user.tokens_revoked_at = max(user.tokens_revoked_at or 0, now_sec)
+
+
+def _clear_legacy_fields(user: User) -> None:
+    """清掉升級前「帳號只記一張卡」的舊欄位（撤銷全部、舊卡轉換、只登出舊卡那一處共用）。"""
     user.refresh_token_exp = None
     user.refresh_token_jti = None
     user.previous_refresh_jti = None
     user.refresh_jti_rotated_at = None
-    user.tokens_revoked_at = max(user.tokens_revoked_at or 0, now_sec)
 
 
 def _admit_session(
@@ -148,24 +153,43 @@ def _mark_reuse(user: User, outcome: _RefreshOutcome, now_sec: int) -> None:
     outcome.reuse = True
 
 
-def _holds_live_session(user: User, payload: dict[str, Any], now_sec: int) -> bool:
-    """這張（已驗過簽章、type、到期的）續期卡是不是帳號裡現存的一處；登出靠它判斷。
+# 還沒轉換的升級前舊卡那一處：存在帳號的舊欄位裡，沒有 RefreshSession
+_LEGACY_FIELDS: Literal["legacy-fields"] = "legacy-fields"
+_LivePlace = RefreshSession | Literal["legacy-fields"]
+
+
+def _live_place(user: User, payload: dict[str, Any], now_sec: int) -> _LivePlace | None:
+    """這張（已驗過簽章、type、到期的）續期卡是帳號裡現存的哪一處；作廢的卡回 None。登出靠它判斷。
 
     有 sid：sid 要是字串而且還在 ``refresh_sessions``（同一處被換掉的舊副本也算，
     和拿去續期被判重用的結果相同）。沒有 sid（升級前的舊卡）：對得上某筆轉換過的 session，
-    或對得上還沒轉換、沒過期的舊欄位。
+    或對得上還沒轉換、沒過期的舊欄位（``_LEGACY_FIELDS``）。
     停權不擋登出。
     """
     if not _passes_watermark(user, payload.get("iat")):
-        return False
+        return None
     jti = payload.get("jti")
     if "sid" in payload:
         sid = payload["sid"]
-        return isinstance(sid, str) and any(s.sid == sid for s in user.refresh_sessions)
-    if any(_jti_matches(jti, s.legacy_jti) for s in user.refresh_sessions):
-        return True
+        if not isinstance(sid, str):
+            return None
+        return next((s for s in user.refresh_sessions if s.sid == sid), None)
+    converted = next((s for s in user.refresh_sessions if _jti_matches(jti, s.legacy_jti)), None)
+    if converted is not None:
+        return converted
     legacy_live = user.refresh_token_exp is not None and now_sec <= user.refresh_token_exp
-    return legacy_live and _jti_matches(jti, user.refresh_token_jti)
+    return _LEGACY_FIELDS if legacy_live and _jti_matches(jti, user.refresh_token_jti) else None
+
+
+def _log_out_place(user: User, place: _LivePlace) -> None:
+    """只登出這一處（ADR-0336）：移除那筆 session，或清掉還沒轉換的舊欄位；不設全域水位。
+
+    這處的 access token 帶著 sid，session 不在了就由 ``access_token_is_stale`` 立刻判失效。
+    """
+    if place == _LEGACY_FIELDS:
+        _clear_legacy_fields(user)
+        return
+    user.refresh_sessions = [s for s in user.refresh_sessions if s is not place]
 
 
 def _refresh_with_sid(
@@ -200,10 +224,7 @@ def _refresh_legacy(user: User, jti: Any, now_sec: int, outcome: _RefreshOutcome
         session = _new_session(now_sec, legacy_jti=jti)
         _admit_session(user, session, now_sec)
         user.legacy_converted_at = now_sec
-        user.refresh_token_exp = None
-        user.refresh_token_jti = None
-        user.previous_refresh_jti = None
-        user.refresh_jti_rotated_at = None
+        _clear_legacy_fields(user)
         outcome.session = session
     elif _jti_matches(jti, user.previous_refresh_jti) and _in_grace(
         user.refresh_jti_rotated_at, now_sec
@@ -261,10 +282,17 @@ def _decode_refresh_token(refresh_token: str) -> dict[str, Any]:
 
 
 def _token_pair(user_id: str, now_sec: int, session: RefreshSession) -> dict[str, str]:
-    """發一組卡。access token 不帶 sid；refresh token 帶這處的 sid、jti 與 exp。"""
+    """發一組卡。兩張都帶這處的 sid；refresh token 另帶 jti 與 exp。
+
+    access token 帶 sid（ADR-0336）：這處登出後 session 不在了，``access_token_is_stale``
+    立刻判它失效。sid 本身不能拿來做任何事，登出要靠簽過章的續期卡。
+    """
     secret = AuthSecretManager.get_secret()
     # 修復 1：iat＝access／refresh 撤銷判準（access_token_is_stale／水位閘）的載體。
-    access_payload = {"sub": user_id, "type": "access", "iat": now_sec, "exp": now_sec + 3600}
+    access_payload = {
+        "sub": user_id, "type": "access", "iat": now_sec, "exp": now_sec + 3600,
+        "sid": session.sid,
+    }
     refresh_payload = {
         "sub": user_id, "type": "refresh", "iat": now_sec, "exp": session.exp,
         "jti": session.jti, "sid": session.sid,
@@ -300,6 +328,12 @@ def access_token_is_stale(payload: dict[str, Any], user: User) -> bool:
     密碼立即重新登入不受阻。兩道 Bearer 閘（routers/auth.get_current_user 與
     identity_service.verify_token 人類分支）共用本判準（SSOT）。
     """
+    # ADR-0336：帶 sid 的 access token，那一處登出、被擠掉或被撤銷（session 不在了）就失效。
+    # 沒有 sid 的（升級前發的，最多 1 小時）照舊只看水位，升級不會把人登出。
+    if "sid" in payload:
+        sid = payload["sid"]
+        if not (isinstance(sid, str) and any(s.sid == sid for s in user.refresh_sessions)):
+            return True
     # P3（認證縫）：撤銷水位＝max(改密碼戳, 登出/撤銷戳)。登出（tokens_revoked_at）與
     # 改密碼（password_changed_at）共用同一「此刻之前的 access 全失效」判準（SSOT）。
     watermark = max(user.password_changed_at or 0, user.tokens_revoked_at or 0)
@@ -618,15 +652,17 @@ class AuthService:
             raise ToukaException(ErrorCode.AUTH_INVALID_TOKEN, detail_override=_INVALID_REFRESH_MSG)
         return _token_pair(user_id, now_sec, outcome.session)
 
-    def logout_with_refresh_token(self, refresh_token: str | None) -> bool:
-        """登出：這張續期卡是帳號裡現存的一處，才撤銷這個帳號所有登入（ADR-0334 修訂）。
+    def logout_with_refresh_token(self, refresh_token: str | None, *, everywhere: bool) -> bool:
+        """登出：這張續期卡是帳號裡現存的一處才動手（ADR-0334 修訂、ADR-0336）。
 
-        登出、換後端都走這裡。作廢的舊卡（那一處已重新登入、被擠掉或已登出、簽發於水位之前、
-        讀不出來或已到期）什麼都不做，不能再拿來把人登出；呼叫端照樣清 cookie。
-        撤銷時一併設水位（P3：既有 access token 立即失效，對齊 ADR-0144 的「改密碼即撤」）。
+        ``everywhere=False``（只登出這一處）：移除那一處，不設全域水位；這處的 access token
+        因為 sid 不在了立刻失效，別處不受影響。``everywhere=True``（登出所有地方、換後端）：
+        撤銷這個帳號所有登入並設水位（P3：既有 access token 立即失效，對齊 ADR-0144）。
+        作廢的舊卡（那一處已重新登入、被擠掉或已登出、簽發於水位之前、讀不出來或已到期）
+        什麼都不做，不能再拿來把人登出；呼叫端照樣清 cookie。
 
         Returns:
-            有沒有真的撤銷。
+            有沒有真的登出（撤銷）。
         """
         if not refresh_token:
             return False
@@ -640,11 +676,17 @@ class AuthService:
 
         def _mutate(users: list[User]) -> None:
             target = next((u for u in users if u.id == user_id), None)
-            if target is not None and _holds_live_session(target, payload, now_sec):
+            place = None if target is None else _live_place(target, payload, now_sec)
+            if target is None or place is None:
+                return
+            if everywhere:
                 revoke_all_sessions(target, now_sec)
-                revoked.append(True)
+            else:
+                _log_out_place(target, place)
+            revoked.append(True)
 
         self._atomic_users_write(_mutate)
         if revoked:
-            logger.info(f"🛡️ Tokens revoked for user {user_id}")
+            scope = "every session" if everywhere else "this session"
+            logger.info(f"🛡️ Tokens revoked for user {user_id} ({scope})")
         return bool(revoked)

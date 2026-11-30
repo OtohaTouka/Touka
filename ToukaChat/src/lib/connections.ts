@@ -6,7 +6,7 @@
  *       其他模組必須透過這兩個函式發送請求。同檔例外：認證續期 refreshAccessToken()
  *       （避免遞迴）與換網址前的探測 isProxyReachable()（不能帶任何憑證）。
  */
-import { BackendProtocol, Connection, StreamStartedEvent, StreamTerminalEvent, UiPersistence } from './types';
+import { BackendProtocol, Connection, LogoutResult, StreamStartedEvent, StreamTerminalEvent, UiPersistence } from './types';
 import { CONFIG } from './config';
 import { logSSOTError, ToukaApiError } from './error_handler';
 import { getLocalStorageItem, replaceLocalStorageItem, setLocalStorageItem } from '../hooks/useLocalStorage';
@@ -519,16 +519,35 @@ export async function fetchToolSchemas(): Promise<Record<string, unknown>[]> {
     return data.tools || [];
 }
 
+/** 登出的範圍：只登出這一處，或這個帳號所有地方（ADR-0336）。 */
+export type LogoutScope = 'here' | 'everywhere';
+
+const LOGOUT_PATHS: Record<LogoutScope, string> = {
+    here: '/v1/auth/logout',
+    everywhere: '/v1/auth/logout/all',
+};
+
+/** 「登出所有地方」最多等多久；連線設定沒有逾時也不會一直轉圈。 */
+export const LOGOUT_EVERYWHERE_TIMEOUT_MS = 10_000;
+
 /**
- * 執行登出邏輯：通知後端廢止 Token 並清除記憶體中的 accessToken。
+ * 執行登出邏輯：通知後端（預設只登出這一處）並清除記憶體中的 accessToken。
+ * 不丟錯、一律清本機：登出不能卡住使用者，失敗只記錄。
  * 導向 /login 的責任由呼叫端 AuthContext.logout() 負責，
  * 確保 React state 正確清空後再觸發 AuthGuard 路由跳轉。
- * 換網址時用 proxyUrl 指定舊後端、用 signal 限制最多等多久。
+ * 換網址時用 proxyUrl 指定舊後端、用 signal 限制最多等多久，scope 用 'everywhere'（ADR-0297）；
+ * 舊版後端沒有 /auth/logout/all（404）時改打 /auth/logout，舊版的登出就是登出所有地方。
  */
-export async function logoutTouka(proxyUrl: string = getActiveProxyUrl(), signal?: AbortSignal): Promise<void> {
+export async function logoutTouka(
+    proxyUrl: string = getActiveProxyUrl(),
+    signal?: AbortSignal,
+    scope: LogoutScope = 'here',
+): Promise<void> {
     const generation = _tokenGeneration;
     try {
-        await fetchTouka(proxyUrl, "/v1/auth/logout", { method: 'POST', ...(signal ? { signal } : {}) });
+        const init = { method: 'POST', ...(signal ? { signal } : {}) };
+        const res = await fetchTouka(proxyUrl, LOGOUT_PATHS[scope], init);
+        if (scope === 'everywhere' && res.status === 404) await fetchTouka(proxyUrl, LOGOUT_PATHS.here, init);
     } catch (e) {
         logSSOTError(e, "Connections:logoutTouka");
     } finally {
@@ -536,6 +555,45 @@ export async function logoutTouka(proxyUrl: string = getActiveProxyUrl(), signal
         // 不再裸設 _accessToken=null——否則登出時的在途 refresh 晚到會復活記憶體卡。
         if (generation === _tokenGeneration && proxyUrl === getActiveProxyUrl()) clearAccessToken();
     }
+}
+
+/**
+ * 「登出所有地方」的結果（ADR-0336）：
+ * - revoked：已登出所有地方；
+ * - stale：這個瀏覽器的登入本來就已失效，沒能登出其他地方；
+ * - failed：沒有成功（網路斷了、後端拒絕、回應看不懂），其他地方都還登入著；
+ * - uncertain：送出後被中止或逾時，不確定後端有沒有處理。
+ */
+export type LogoutEverywhereOutcome = 'revoked' | 'stale' | 'failed' | 'uncertain';
+
+function logoutEverywhereOutcome(body: unknown): LogoutEverywhereOutcome {
+    const revoked = typeof body === 'object' && body !== null ? (body as Partial<LogoutResult>).revoked : undefined;
+    if (typeof revoked !== 'boolean') return 'failed';
+    return revoked ? 'revoked' : 'stale';
+}
+
+/**
+ * 登出所有地方（ADR-0336）：和 logoutTouka 不同，失敗不假裝成功——
+ * 只有後端回 revoked（或 stale：這處本來就失效）才清本機的卡，其餘情況留著讓使用者再試。
+ */
+export async function logoutEverywhereTouka(proxyUrl: string = getActiveProxyUrl()): Promise<LogoutEverywhereOutcome> {
+    const generation = _tokenGeneration;
+    let outcome: LogoutEverywhereOutcome;
+    try {
+        const res = await fetchTouka(proxyUrl, LOGOUT_PATHS.everywhere, {
+            method: 'POST',
+            nonStreaming: true,
+            signal: AbortSignal.timeout(LOGOUT_EVERYWHERE_TIMEOUT_MS),
+        });
+        outcome = res.ok ? logoutEverywhereOutcome(await res.json().catch(() => null)) : 'failed';
+    } catch (e) {
+        logSSOTError(e, "Connections:logoutEverywhereTouka");
+        const interrupted = e instanceof DOMException && (e.name === 'AbortError' || e.name === 'TimeoutError');
+        outcome = interrupted ? 'uncertain' : 'failed';
+    }
+    const done = outcome === 'revoked' || outcome === 'stale';
+    if (done && generation === _tokenGeneration && proxyUrl === getActiveProxyUrl()) clearAccessToken();
+    return outcome;
 }
 
 export async function fetchChatStream(

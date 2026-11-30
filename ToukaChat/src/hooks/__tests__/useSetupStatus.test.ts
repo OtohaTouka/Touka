@@ -37,7 +37,7 @@ describe('useSetupStatus', () => {
     vi.mocked(useAuth).mockReturnValue({
       user: { role: 'normal', email: 'u@test.com', id: '1', status: 'active' },
       isAuthenticated: true, isLoading: false, accessToken: null,
-      login: vi.fn(), logout: vi.fn(), refreshUser: vi.fn(),
+      login: vi.fn(), logout: vi.fn(), logoutEverywhere: vi.fn(), refreshUser: vi.fn(),
     });
 
     const { result } = renderHook(() => useSetupStatus());
@@ -49,7 +49,7 @@ describe('useSetupStatus', () => {
     vi.mocked(useAuth).mockReturnValue({
       user: { role: 'admin', email: 'admin@test.com', id: '1', status: 'active' },
       isAuthenticated: true, isLoading: false, accessToken: null,
-      login: vi.fn(), logout: vi.fn(), refreshUser: vi.fn(),
+      login: vi.fn(), logout: vi.fn(), logoutEverywhere: vi.fn(), refreshUser: vi.fn(),
     });
     vi.mocked(fetchTouka).mockResolvedValue({
       ok: true,
@@ -67,7 +67,7 @@ describe('useSetupStatus', () => {
     vi.mocked(useAuth).mockReturnValue({
       user: { role: 'admin', email: 'admin@test.com', id: '1', status: 'active' },
       isAuthenticated: true, isLoading: false, accessToken: null,
-      login: vi.fn(), logout: vi.fn(), refreshUser: vi.fn(),
+      login: vi.fn(), logout: vi.fn(), logoutEverywhere: vi.fn(), refreshUser: vi.fn(),
     });
     vi.mocked(fetchTouka).mockResolvedValue({
       ok: true,
@@ -91,7 +91,7 @@ describe('useSetupStatus', () => {
     vi.mocked(useAuth).mockReturnValue({
       user: { role: 'admin', email: 'admin@test.com', id: '1', status: 'active' },
       isAuthenticated: true, isLoading: false, accessToken: null,
-      login: vi.fn(), logout: vi.fn(), refreshUser: vi.fn(),
+      login: vi.fn(), logout: vi.fn(), logoutEverywhere: vi.fn(), refreshUser: vi.fn(),
     });
     // First call resolves immediately; second call we control manually
     let resolveSecond!: (v: Response) => void;
@@ -118,7 +118,7 @@ describe('useSetupStatus', () => {
     vi.mocked(useAuth).mockReturnValue({
       user: adminUser,
       isAuthenticated: true, isLoading: false, accessToken: null,
-      login: vi.fn(), logout: vi.fn(), refreshUser: vi.fn(),
+      login: vi.fn(), logout: vi.fn(), logoutEverywhere: vi.fn(), refreshUser: vi.fn(),
     });
     vi.mocked(fetchTouka).mockResolvedValue({
       ok: true,
@@ -133,7 +133,7 @@ describe('useSetupStatus', () => {
     vi.mocked(useAuth).mockReturnValue({
       user: { ...adminUser, id: 'user-2' },
       isAuthenticated: true, isLoading: false, accessToken: null,
-      login: vi.fn(), logout: vi.fn(), refreshUser: vi.fn(),
+      login: vi.fn(), logout: vi.fn(), logoutEverywhere: vi.fn(), refreshUser: vi.fn(),
     });
     rerender();
 
@@ -145,7 +145,7 @@ describe('useSetupStatus', () => {
     vi.mocked(useAuth).mockReturnValue({
       user: { role: 'admin', email: 'admin@test.com', id: '1', status: 'active' },
       isAuthenticated: true, isLoading: false, accessToken: null,
-      login: vi.fn(), logout: vi.fn(), refreshUser: vi.fn(),
+      login: vi.fn(), logout: vi.fn(), logoutEverywhere: vi.fn(), refreshUser: vi.fn(),
     });
     vi.mocked(fetchTouka).mockRejectedValue(new Error('Network error'));
 

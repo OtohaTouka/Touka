@@ -194,6 +194,13 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 
 以下是歷次內部審計與修補的紀錄。C1–N12、P1–P34、DA1–DA28、SP1–SP8 這類編號是當時審計批次裡的項目代號；設計與取捨寫在各項附的 ADR。開源之前的修補發生在私人 repo，文中的 PR 編號與 commit 在這個 repo 找不到。
 
+### 被擠掉的那處 access token 還能用、只登出一處時那處的 access token 不失效（2026-11-30，session-revoke PR B，ADR-0336）
+
+| 弱點 | 修正與驗證 |
+|---|---|
+| 被 10 處上限擠掉的那處，手上的 access token 還能用到 1 小時（ADR-0334 決定 2 接受的限制） | access token 帶那一處的 `sid`，`sid` 已不在 `refresh_sessions` 就當作失效。`tests/unit/test_session_revoke_security.py` |
+| 「登出」改成只登出一處、不設水位後，那一處的 access token 會留到到期 | 同一個 `sid` 檢查：只登出一處時那處的 access token 立刻失效，別處照樣能用；要讓偷到的卡失效改按「登出所有地方」（撤銷全部並設水位）或改密碼。同上，另有端點測試驗另一個瀏覽器還在登入 |
+
 ### 解除停權後被偷的卡復活、作廢的舊卡能把人登出（2026-11-30，session-revoke PR A，ADR-0334 修訂）
 
 | 弱點 | 修正與驗證 |

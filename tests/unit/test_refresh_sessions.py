@@ -107,7 +107,8 @@ def test_login_creates_a_session_and_the_refresh_token_carries_its_sid(tmp_path)
     assert refresh["sid"] == session.sid
     assert refresh["jti"] == session.jti
     assert refresh["exp"] == session.exp
-    assert "sid" not in _claims(tokens["access_token"])
+    # session-revoke PR B（ADR-0336）：access token 也帶這處的 sid，這處登出後立刻失效
+    assert _claims(tokens["access_token"])["sid"] == session.sid
     # 登入不動舊欄位（升級前的舊卡還要能轉換）
     assert user.refresh_token_jti is None
     assert user.refresh_token_exp is None
@@ -219,7 +220,7 @@ def test_logout_revokes_every_session(tmp_path):
     a = _login(svc, 0)
     b = _login(svc, 0)
     with at(0):
-        assert svc.logout_with_refresh_token(a) is True
+        assert svc.logout_with_refresh_token(a, everywhere=True) is True
     assert _user(svc).refresh_sessions == []
     # 同一秒登入的卡過得了水位閘（iat == 水位），要靠清空 session 擋下
     assert _error(svc, a, 0) == ErrorCode.AUTH_INVALID_TOKEN

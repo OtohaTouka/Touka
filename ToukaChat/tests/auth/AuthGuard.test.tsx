@@ -26,7 +26,7 @@ describe('AuthGuard', () => {
       user: null,
       login: vi.fn(),
       logout: vi.fn(),
-      refreshUser: vi.fn(),
+      logoutEverywhere: vi.fn(), refreshUser: vi.fn(),
     });
 
     render(
@@ -47,7 +47,7 @@ describe('AuthGuard', () => {
       user: null,
       login: vi.fn(),
       logout: vi.fn(),
-      refreshUser: vi.fn(),
+      logoutEverywhere: vi.fn(), refreshUser: vi.fn(),
     });
 
     render(
@@ -70,7 +70,7 @@ describe('AuthGuard', () => {
       user: null,
       login: vi.fn(),
       logout: vi.fn(),
-      refreshUser: vi.fn(),
+      logoutEverywhere: vi.fn(), refreshUser: vi.fn(),
     });
 
     render(

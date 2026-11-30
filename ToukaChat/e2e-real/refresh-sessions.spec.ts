@@ -1,6 +1,8 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { logOut, newSoulAccount, PASSWORD } from "./lib/activity";
+import { adminLogin } from "./lib/api";
 import { API_ORIGIN, ENV_EMAIL, ENV_PASSWORD, WEB_ORIGIN } from "./lib/constants";
-import { composer, loginInBrowser, shot } from "./lib/ui";
+import { composer, loginInBrowser, shot, sideMenuButton } from "./lib/ui";
 
 const REFRESH_COOKIE = "refresh_token";
 
@@ -11,6 +13,11 @@ async function reloadStillLoggedIn(page: Page): Promise<void> {
   // 登出時會停在載入或登入頁，不用等到整個測試的時限
   await composer(page).waitFor({ timeout: 30_000 });
   expect(new URL(page.url()).pathname).not.toContain("login");
+}
+
+async function reloadLoggedOut(page: Page): Promise<void> {
+  await page.reload();
+  await page.waitForURL((url) => url.pathname.includes("login"), { timeout: 30_000 });
 }
 
 async function refreshCookie(context: BrowserContext): Promise<string | undefined> {
@@ -32,6 +39,47 @@ test("同一個帳號在兩個瀏覽器登入，各自重新整理都不會登�
     await reloadStillLoggedIn(b);
     await shot(a, info, "first-browser");
     await shot(b, info, "second-browser");
+  } finally {
+    await first.close();
+    await second.close();
+  }
+});
+
+// session-revoke PR B（ADR-0336）：選單的「登出」只登出這個瀏覽器，別處照樣登入著。
+test("選單的登出只登出這個瀏覽器，另一個瀏覽器照樣登入", async ({ browser }, info) => {
+  const first = await browser.newContext({ baseURL: WEB_ORIGIN, locale: "zh-TW" });
+  const second = await browser.newContext({ baseURL: WEB_ORIGIN, locale: "zh-TW" });
+  try {
+    const a = await first.newPage();
+    const b = await second.newPage();
+    await loginInBrowser(a);
+    await loginInBrowser(b);
+    await logOut(a);
+    await reloadLoggedOut(a);
+    await reloadStillLoggedIn(b);
+    await shot(b, info, "other-browser-after-logout-here");
+  } finally {
+    await first.close();
+    await second.close();
+  }
+});
+
+// 「登出所有地方」會讓這個帳號所有地方都登出，用專用帳號，不影響其他測試共用的帳號。
+test("登出所有地方：兩個瀏覽器都登出", async ({ browser }, info) => {
+  const { email } = await newSoulAccount(await adminLogin(), "logout-all", ["LogoutAllSoul"]);
+  const first = await browser.newContext({ baseURL: WEB_ORIGIN, locale: "zh-TW" });
+  const second = await browser.newContext({ baseURL: WEB_ORIGIN, locale: "zh-TW" });
+  try {
+    const a = await first.newPage();
+    const b = await second.newPage();
+    await loginInBrowser(a, email, PASSWORD);
+    await loginInBrowser(b, email, PASSWORD);
+    await sideMenuButton(a).click();
+    await a.getByRole("menuitem", { name: "登出所有地方", exact: true }).click();
+    await a.getByRole("menuitem", { name: "確認登出所有地方？", exact: true }).click();
+    await a.waitForURL((url) => url.pathname.includes("login"));
+    await reloadLoggedOut(b);
+    await shot(b, info, "other-browser-after-logout-everywhere");
   } finally {
     await first.close();
     await second.close();

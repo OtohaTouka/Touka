@@ -17,7 +17,9 @@ import {
   captureRequestScope,
   subscribeCredentialScope,
   logoutTouka,
+  logoutEverywhereTouka,
   CONNECTIONS_STORAGE_KEY,
+  type LogoutEverywhereOutcome,
 } from '../lib/connections';
 import { settleLoopbackHost } from '../lib/canonical_host';
 import { CONFIG } from '../lib/config';
@@ -30,7 +32,10 @@ interface AuthContextType {
   accessToken: string | null;
   user: User | null;
   login: (email: string, password: string) => Promise<void>;
+  /** 只登出這一處（ADR-0336）；一律清本機、回登入頁。 */
   logout: () => Promise<void>;
+  /** 登出所有地方（ADR-0336）；只有成功（或這處本來就失效）才清本機、回登入頁，結果交給畫面提示。 */
+  logoutEverywhere: () => Promise<LogoutEverywhereOutcome>;
   refreshUser: () => Promise<void>;
 }
 
@@ -155,8 +160,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const changeOrigin = () => {
       const nextUrl = getActiveProxyUrl();
       if (nextUrl === proxyUrl) return;
-      // 換網址等於登出舊後端。設定頁的流程已經先登出（沒卡）；別的分頁與舊頁走到這裡。
-      if (getAccessToken()) void logoutTouka(proxyUrl);
+      // 換網址等於登出舊後端的所有地方（ADR-0297）。設定頁的流程已經先登出（沒卡）；別的分頁與舊頁走到這裡。
+      if (getAccessToken()) void logoutTouka(proxyUrl, undefined, 'everywhere');
       proxyUrl = nextUrl;
       invalidate();
       clearAccessToken();
@@ -252,6 +257,19 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
+  const logoutEverywhere = async (): Promise<LogoutEverywhereOutcome> => {
+    const outcome = await logoutEverywhereTouka();
+    // 沒成功就留在原畫面：其他地方都還登入著，讓使用者看到提示、再試或改密碼。
+    // 成功時卡已由 logoutEverywhereTouka 清掉；送出中換過卡（重新登入）就不動新的登入。
+    if ((outcome !== 'revoked' && outcome !== 'stale') || getAccessToken() !== null) return outcome;
+    active.current?.controller.abort();
+    active.current = null;
+    clearView();
+    setIsLoading(false);
+    router.push('/login');
+    return outcome;
+  };
+
   const refreshUser = async () => {
     if (!getAccessToken() || !isAuthenticated) return;
     const operation = beginOperation();
@@ -265,7 +283,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (current(operation)) logSSOTError(safeAuthError(error), 'AuthContext:refreshUser');
     }
   };
-  return <AuthContext.Provider value={{ isAuthenticated, isLoading, accessToken, user, login, logout, refreshUser }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ isAuthenticated, isLoading, accessToken, user, login, logout, logoutEverywhere, refreshUser }}>{children}</AuthContext.Provider>;
 };
 
 export const useAuth = () => {

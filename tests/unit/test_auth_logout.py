@@ -40,7 +40,7 @@ def test_logout_removes_refresh_token_exp(auth_service):
     assert user.latest_refresh_exp() is not None
     
     # 執行登出 (這裡測試 Service 層邏輯；憑這處的續期卡)
-    assert auth_service.logout_with_refresh_token(tokens["refresh_token"]) is True
+    assert auth_service.logout_with_refresh_token(tokens["refresh_token"], everywhere=True) is True
     
     logged_out_user = auth_service.get_user_by_id(user.id)
     assert logged_out_user.latest_refresh_exp() is None
@@ -55,7 +55,7 @@ def test_refresh_token_fails_after_logout(auth_service):
     refresh_token = tokens["refresh_token"]
     
     # 登出
-    assert auth_service.logout_with_refresh_token(refresh_token) is True
+    assert auth_service.logout_with_refresh_token(refresh_token, everywhere=True) is True
     
     # 嘗試重新整理 Token，應拋出異常
     with pytest.raises(ToukaException):

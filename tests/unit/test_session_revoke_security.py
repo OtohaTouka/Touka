@@ -100,7 +100,7 @@ def _admin_update(svc: AuthService, offset: int, data: dict) -> None:
 
 def _logout(svc: AuthService, token: str | None, offset: int) -> bool:
     with at(offset):
-        return svc.logout_with_refresh_token(token)
+        return svc.logout_with_refresh_token(token, everywhere=True)
 
 
 def _legacy_card(svc: AuthService, jti: str, iat: int = BASE) -> str:
@@ -420,6 +420,153 @@ def test_logout_response_is_a_declared_model():
     schema = app.openapi()["paths"]["/v1/auth/logout"]["post"]["responses"]["200"]
     ref = schema["content"]["application/json"]["schema"]["$ref"]
     assert ref.endswith("/LogoutResult")
+
+
+# --- 只登出這一處、登出所有地方（session-revoke PR B，ADR-0336） ----------------------
+
+
+def _logout_here(svc: AuthService, token: str | None, offset: int) -> bool:
+    with at(offset):
+        return svc.logout_with_refresh_token(token, everywhere=False)
+
+
+def _stale(svc: AuthService, access: str) -> bool:
+    return access_token_is_stale(_claims(access), _user(svc))
+
+
+def test_access_token_carries_the_same_sid_as_the_refresh_token(tmp_path):
+    svc = _service(tmp_path)
+    tokens = _tokens(svc, 0)
+    assert _claims(tokens["access_token"])["sid"] == _claims(tokens["refresh_token"])["sid"]
+    rotated = _refresh_pair(svc, tokens["refresh_token"], 100)
+    assert _claims(rotated["access_token"])["sid"] == _claims(tokens["refresh_token"])["sid"]
+
+
+def _refresh_pair(svc: AuthService, token: str, offset: int) -> dict[str, str]:
+    with at(offset):
+        return svc.refresh_access_token(token)
+
+
+def test_logout_here_removes_only_this_session_and_its_access_token(tmp_path):
+    svc = _service(tmp_path)
+    a = _tokens(svc, 0)
+    b = _tokens(svc, 1)
+    assert _logout_here(svc, a["refresh_token"], 10) is True
+    user = _user(svc)
+    assert [s.sid for s in user.refresh_sessions] == [_claims(b["refresh_token"])["sid"]]
+    assert user.tokens_revoked_at is None  # 不設全域水位
+    assert _stale(svc, a["access_token"]) is True  # 這處的登入卡立刻失效
+    assert _stale(svc, b["access_token"]) is False  # 別處不受影響
+    assert _error(svc, a["refresh_token"], 11) == ErrorCode.AUTH_INVALID_TOKEN
+    assert _refresh(svc, b["refresh_token"], 12)
+
+
+def test_logout_here_with_a_dead_card_does_nothing(tmp_path):
+    svc = _service(tmp_path)
+    old = _login(svc, 0)
+    _tokens(svc, 1, replaces=old)
+    other = _login(svc, 2)
+    assert _logout_here(svc, old, 10) is False
+    assert len(_user(svc).refresh_sessions) == 2
+    assert _refresh(svc, other, 11)
+
+
+def test_logout_here_with_an_unconverted_legacy_card_clears_only_the_legacy_fields(tmp_path):
+    svc = _service(tmp_path)
+    _set(svc, refresh_token_jti="legacy-a", refresh_token_exp=BASE + 30 * DAY)
+    other = _login(svc, 1)
+    assert _logout_here(svc, _legacy_card(svc, "legacy-a"), 10) is True
+    user = _user(svc)
+    assert user.refresh_token_jti is None
+    assert user.refresh_token_exp is None
+    assert len(user.refresh_sessions) == 1
+    assert user.tokens_revoked_at is None
+    assert _refresh(svc, other, 11)
+
+
+def test_logout_here_with_a_converted_legacy_card_removes_that_session(tmp_path):
+    svc = _service(tmp_path)
+    _set(svc, refresh_token_jti="legacy-a", refresh_token_exp=BASE + 30 * DAY)
+    legacy = _legacy_card(svc, "legacy-a")
+    _refresh(svc, legacy, 1)  # 轉換成 session（legacy_jti == "legacy-a"）
+    other = _login(svc, 2)
+    assert _logout_here(svc, legacy, 10) is True
+    user = _user(svc)
+    assert len(user.refresh_sessions) == 1
+    assert all(s.legacy_jti is None for s in user.refresh_sessions)
+    assert _refresh(svc, other, 11)
+
+
+def test_access_token_with_an_unknown_or_non_string_sid_is_stale(tmp_path):
+    svc = _service(tmp_path)
+    access = _tokens(svc, 0)["access_token"]
+    claims = _claims(access)
+    user = _user(svc)
+    assert access_token_is_stale({**claims, "sid": "not-a-session"}, user) is True
+    assert access_token_is_stale({**claims, "sid": 123}, user) is True
+    assert access_token_is_stale({**claims, "sid": None}, user) is True
+
+
+def test_access_token_without_a_sid_still_only_checks_the_watermark(tmp_path):
+    """升級前發的 access token 沒有 sid（最多 1 小時）：照舊只看水位，升級不會把人登出。"""
+    svc = _service(tmp_path)
+    claims = {k: v for k, v in _claims(_tokens(svc, 0)["access_token"]).items() if k != "sid"}
+    assert access_token_is_stale(claims, _user(svc)) is False
+    _set(svc, tokens_revoked_at=BASE + 5)
+    assert access_token_is_stale(claims, _user(svc)) is True
+
+
+def test_logout_here_endpoint_keeps_the_other_browser(client_for):
+    client, svc = client_for
+    a = _tokens(svc, 0)
+    b = _tokens(svc, 1)
+    client.cookies.set("refresh_token", a["refresh_token"])
+    response = client.post("/v1/auth/logout")
+    assert response.status_code == 200
+    assert response.json() == {"message": "Logged out", "revoked": True}
+    assert "refresh_token=" in response.headers.get("set-cookie", "")
+    client.cookies.clear()
+    gone = client.get("/v1/auth/me", headers={"Authorization": f"Bearer {a['access_token']}"})
+    still = client.get("/v1/auth/me", headers={"Authorization": f"Bearer {b['access_token']}"})
+    assert gone.status_code == 401
+    assert still.status_code == 200
+    assert len(_user(svc).refresh_sessions) == 1
+
+
+def test_logout_all_endpoint_logs_out_every_browser(client_for):
+    client, svc = client_for
+    a = _tokens(svc, 0)
+    b = _tokens(svc, 1)
+    client.cookies.set("refresh_token", a["refresh_token"])
+    response = client.post("/v1/auth/logout/all")
+    assert response.status_code == 200
+    assert response.json() == {"message": "Logged out", "revoked": True}
+    assert "refresh_token=" in response.headers.get("set-cookie", "")
+    client.cookies.clear()
+    other = client.get("/v1/auth/me", headers={"Authorization": f"Bearer {b['access_token']}"})
+    assert other.status_code == 401
+    user = _user(svc)
+    assert user.refresh_sessions == []
+    assert user.tokens_revoked_at is not None
+
+
+def test_logout_all_endpoint_with_a_dead_card_does_nothing(client_for):
+    client, svc = client_for
+    old = _login(svc, 0)
+    _tokens(svc, 1, replaces=old)
+    client.cookies.set("refresh_token", old)
+    response = client.post("/v1/auth/logout/all")
+    assert response.status_code == 200
+    assert response.json() == {"message": "Logged out", "revoked": False}
+    assert len(_user(svc).refresh_sessions) == 1
+    assert _user(svc).tokens_revoked_at is None
+
+
+def test_logout_all_has_v1_parity_and_a_declared_model():
+    paths = app.openapi()["paths"]
+    for path in ("/v1/auth/logout/all", "/auth/logout/all"):
+        schema = paths[path]["post"]["responses"]["200"]["content"]["application/json"]["schema"]
+        assert schema["$ref"].endswith("/LogoutResult")
 
 
 # --- 心跳：停權中的擁有者 -----------------------------------------------------------
