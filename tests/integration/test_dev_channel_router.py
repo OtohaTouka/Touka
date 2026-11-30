@@ -5,7 +5,10 @@
 
 from __future__ import annotations
 
+import inspect
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,12 +16,17 @@ from src.main import app
 from src.models.identity import AgentIdentity
 from src.routers import dev_channel as router_module
 from src.services import dev_channel_auth
-from src.services.dev_channel_store import DevChannelStore
+from src.services.dev_channel_store import (
+    REFUSED_BUSY,
+    REFUSED_CLOSED,
+    REFUSED_STORAGE,
+    DevChannelStore,
+    Outcome,
+)
 from src.services.identity_router import get_verified_identity
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
 
 ADMIN = AgentIdentity.for_role("owner-1", "admin", is_human=True)
 OTHER_ADMIN = AgentIdentity.for_role("owner-2", "admin", is_human=True)
@@ -276,6 +284,13 @@ async def test_reports_status_announcements_and_activity(
         {"text": "bell \u0007"},
         {"text": "flip \u202e text"},
         {"text": "x" * 2001},
+        {"text": "zero" + chr(0x200B) + "width"},
+        {"text": "arabic mark" + chr(0x061C)},
+        {"text": "tag" + chr(0xE0041)},
+        {"text": chr(0xFEFF) + "bom"},
+        {"text": "word" + chr(0x2060) + "joiner"},
+        {"text": "ok", "targets": ["Ha" + chr(0x200D) + "na"]},
+        {"text": "ok", "targets": ["Ha" + chr(9) + "na"]},
         {"text": "ok", "targets": []},
         {"text": "ok", "targets": [""]},
         {"text": "ok", "targets": [f"s{i}" for i in range(21)]},
@@ -306,3 +321,42 @@ def test_activity_counts_a_restore_in_progress(
     monkeypatch.setattr(router_module, "restore_in_progress", lambda: True)
     activity = client.get(f"{DEV_BASE}/activity", headers=_dev(token)).json()
     assert activity["maintenance"] >= 1
+
+
+def test_activity_runs_on_the_event_loop() -> None:
+    """串流與核准的登記表只能在事件迴圈上碰；同步 def 會被丟到執行緒池。"""
+    assert inspect.iscoroutinefunction(router_module.activity)
+
+
+@pytest.mark.parametrize(
+    ("refusal", "status", "code"),
+    [
+        (REFUSED_BUSY, 503, "DEV_CHANNEL_BUSY"),
+        (REFUSED_STORAGE, 500, "SYSTEM_ERROR"),
+        (REFUSED_CLOSED, 404, "DEV_CHANNEL_OFF"),
+    ],
+)
+def test_store_refusals_map_to_error_codes(
+    store: DevChannelStore,
+    as_who: Any,
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    refusal: str,
+    status: int,
+    code: str,
+) -> None:
+    token = _turn_on_with_token(client, as_who)
+    monkeypatch.setattr(store, "add_announcement", AsyncMock(return_value=Outcome(refusal=refusal)))
+    response = client.post(f"{DEV_BASE}/announcements", json={"text": "hi"}, headers=_dev(token))
+    assert (response.status_code, response.json()["detail"]["code"]) == (status, code)
+
+
+def test_only_the_dev_gate_reads_the_credential_header() -> None:
+    """憑證標頭只有開發者閘讀；別的地方讀到就可能把它當成身分（禁令 16）。"""
+    source_root = Path(router_module.__file__).resolve().parents[1]
+    readers = sorted(
+        path.relative_to(source_root).as_posix()
+        for path in source_root.rglob("*.py")
+        if "x_touka_dev_token" in path.read_text(encoding="utf-8").lower().replace("-", "_")
+    )
+    assert readers == ["services/dev_channel_auth.py"]

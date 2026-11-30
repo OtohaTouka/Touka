@@ -1,8 +1,10 @@
 """正在跑的工作，只有數量（開發者通道，ADR-0335 PR 1b）.
 
-第 2 題甲的 Docker 更新只在合計是零時做：串流、背景活動、SNS 回覆、子代理、代理人行程、待核准，
-加上維護作業（備份工作、還原）。還原的狀態在 ``routers/system``，由呼叫端傳進來。
-``stream_buffer_service.list_active`` 會順手收掉逾時的串流，這是它既有的行為，數量是收完後的。
+第 2 題甲的 Docker 更新只在合計是零時做：串流（含還沒開始串流的網頁請求）、背景活動、SNS 回覆、
+子代理、代理人行程、待核准，加上維護作業（備份工作、還原）。
+還原的狀態在 ``routers/system``，由呼叫端傳進來。
+``stream_buffer_service.list_active`` 會順手收掉逾時的串流，這是它既有的行為，數量是收完後的；
+所以只能在事件迴圈上呼叫（入口是 ``async def``）。IDE／API 不串流的聊天沒有登記，算不到。
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from src.services.system_backup import running_backup_jobs
 def active_work_counts(*, restoring: bool) -> ActiveWork:
     """七類各自的數量與合計。"""
     counts = {
-        "streams": len(stream_buffer_service.list_active()),
+        "streams": len(stream_buffer_service.list_active()) + stream_buffer_service.pending_total(),
         "activities": len(activity_registry.snapshot()),
         "sns_replies": reply_in_flight.total(),
         "subagents": subagent_registry.count(),

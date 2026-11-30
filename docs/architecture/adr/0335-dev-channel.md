@@ -5,7 +5,7 @@
 - 決策者：維護者
 - 相關（本 ADR 修訂）：[ADR-0245](0245-model-layer-stage-2a.md) P4：Subagent 的工具再多 `dev_channel`；[ADR-0214](0214-standalone-smoke-data-and-metered-api-boundaries.md)：`AGENTS.md` DATA_PROTECTION 多一段開發者通道例外（PR 1b，§8）。
 - 其他相關：[ADR-0124](0124-structured-success-and-applied-state-echo.md) 決定 2（成功判定抽成共用函式，行為不變）、[ADR-0257](0257-memory-continuity-and-historical-data-boundary.md)（請求尾端區塊）、[ADR-0325](0325-mission-board-system-folder.md) §3（資料生命週期逐項決定）、[ADR-0326](0326-deleted-soul-leftovers-not-inherited.md)（同名新靈魂）、[ADR-0331](0331-complexity-ratchet.md)（複雜度棘輪）、[ADR-0312](0312-local-helper-for-host-files.md)（`local_files` 的列出方式）
-- 影響範圍：新 `models/dev_channel.py`、`services/dev_channel_store.py`、`services/dev_channel_failures.py`、`utils/dev_channel_gate.py`、`utils/dev_channel_redact.py`、`utils/tool_outcome.py`、`tools/builtin/dev_channel_tool.py`、`middleware/layers/dev_channel.py`；接線 `handlers/react_core.py`（一行）、`routers/heartbeat.py`（提醒層）、`middleware/layers/tool.py`（迴圈來源）、`services/tool_executor.py`（成功判定改用 `tool_outcome`、`CRITICAL_TOOLS`）、`services/authorization_gateway.py`（`owned_only_by_active_admin`）、`models/safety.py` 與 `auth_policies.json.example`（風險）、`tools/contracts.py`、`tools/builtin/schemas.py` 與 `__init__.py`、`services/prompt_blocks.py`、`services/context_snapshot_service.py`、`services/proxy_service.py`、`config/permissions.json` 與 `.example`、Guard #45 基準
+- 影響範圍：新 `models/dev_channel.py`、`services/dev_channel_store.py`、`services/dev_channel_failures.py`、`utils/dev_channel_gate.py`、`utils/dev_channel_redact.py`、`utils/tool_outcome.py`、`tools/builtin/dev_channel_tool.py`、`middleware/layers/dev_channel.py`；接線 `handlers/react_core.py`（一行）、`routers/heartbeat.py`（提醒層）、`middleware/layers/tool.py`（迴圈來源）、`services/tool_executor.py`（成功判定改用 `tool_outcome`、`CRITICAL_TOOLS`）、`services/authorization_gateway.py`（`owned_only_by_active_admin`）、`models/safety.py` 與 `auth_policies.json.example`（風險）、`tools/contracts.py`、`tools/builtin/schemas.py` 與 `__init__.py`、`services/prompt_blocks.py`、`services/context_snapshot_service.py`、`services/proxy_service.py`、`config/permissions.json` 與 `.example`、Guard #45 基準；PR 1b：新 `routers/dev_channel.py`、`services/dev_channel_auth.py`、`services/active_work.py`、`utils/hidden_text.py`、`scripts/dev_channel.py`，接線 `main.py`、`scripts/endpoint_auth_admin_required.py`、`authorization_gateway.is_active_admin`、四個登記表與串流服務的計數（`reply_in_flight`、`subagent_registry`、`process_registry`、`system_backup`、`stream_buffer_service.pending_total`）、錯誤碼與翻譯
 
 ## 背景
 
@@ -49,16 +49,16 @@ pipeline 最後一層 `DevChannelLayer`（心跳的脈衝在 continuity 之後�
 
 ### 7. 入口與憑證（PR 1b）
 
-- 管理員入口 `/dev-channel/admin/{status,switch,credential}`：`require_admin_human`（管理員代打不算），寫入另查 CSRF Origin。換一位管理員打開開關時清掉憑證雜湊；產生憑證只給開啟者、開關要開著；作廢任何人類管理員都可以（降低風險）。開關、開啟者、在職管理員的檢查都在存檔的鎖裡做，存檔回結果種類（成功、關著、不是開啟者、找不到、往回、忙），router 只對錯誤碼。三個動作記 log（哪位管理員，不記憑證）。
+- 管理員入口 `/dev-channel/admin/{status,switch,credential}`：`require_admin_human`（管理員代打不算），寫入另查 CSRF Origin。換一位管理員打開開關時清掉憑證雜湊；產生憑證只給開啟者、開關要開著；作廢任何人類管理員都可以（降低風險）。開關與開啟者的檢查在存檔的鎖裡做；管理員身分由入口的閘查。開發者的兩個寫入（標狀態、發公告）在鎖裡再確認開關還開著、憑證沒換（閘看過之後、拿到鎖之前可能被關或作廢），不符回 404 `DEV_CHANNEL_OFF`、什麼都不寫；在職管理員由開發者閘每次請求查。存檔回結果種類（成功、關著、不是開啟者、找不到、往回、通道已關、忙、存不了），router 只對錯誤碼（存不了是 500 `SYSTEM_ERROR`）。三個動作記 log（哪位管理員，不記憑證）。
 - 憑證：`secrets.token_urlsafe(32)`，`state.json` 只存 SHA-256（沿用小幫手的 `local_bridge_token`），明文只在產生的回應出現一次、`Cache-Control: no-store`。作廢就是清掉雜湊，沒有世代號。
 - 開發者入口 `/dev-channel/dev/*`：閘 `dev_channel_auth.require_dev_channel_token` 只讀一次開關，沒帶或不對一律 401（不透露開關，錯誤憑證只記一次 log）；對了但開關關著、沒有開啟者、或開啟者已不是啟用中的管理員，404。閘只回開關狀態，不產生任何 `AgentIdentity`（禁令 16），憑證打其他入口都沒用。管理員看狀態與開發者閘都不建出 `data/dev_channel/`。
-- 回報：`after`／`limit`（1～200）／`status` 篩選，回 `{reports, latest_id}`；狀態只往前（`new→seen→handled`），設同一個不做事。公告：文字 1～2000 字、可換行，不收其他 C0／C1 控制字元、改變顯示方向與零寬的字元；`targets` 不收空串列、去重、最多 20 個、每個 1～100 字；超過 200 則丟最舊的。
+- 回報：`after`／`limit`（1～200）／`status` 篩選，回 `{reports, latest_id}`；狀態只往前（`new→seen→handled`），設同一個不做事。公告：文字 1～2000 字、可換行與 tab，其他看不見的字元一律不收（`utils.hidden_text`：Unicode 類別是控制、格式〔零寬、改變顯示方向、tag〕、私用、代理對、未指派、行與段落分隔的）；`targets` 不收空串列、去重、最多 20 個、每個 1～100 字、不收看不見的字元；超過 200 則丟最舊的。
 - 存檔拆成 agent、管理員、開發者三個 Protocol，同一個類別實作。
 
 ### 8. 查有沒有工作在跑、命令列小工具、`AGENTS.md` 例外（PR 1b）
 
-- `active_work.active_work_counts` 是唯一來源：串流、背景活動、SNS 回覆、子代理、代理人行程（兩張表聯集）、待核准、維護作業（備份工作數，加上還原進行中；還原狀態由 router 傳入，服務不匯入 router），只有數量。遊戲開發期間更新維護者的 Docker 前看 `total` 是不是零（第 2 題甲）。
-- `scripts/dev_channel.py`：只用標準函式庫、不載入專案程式；`--token-file` 必填，檔案在任何 git repo 裡就拒絕、限大小、`utf-8-sig` 讀；只收 `--port`，主機寫死 `127.0.0.1`；不走系統代理、不跟隨轉址；回應有大小上限（大於最大一頁，測試綁住）。輸出加固定開頭標明回報是不可信資料、每個欄位有標籤、續行縮排，印出前把終端控制字元改成看得見的跳脫，內容裡的開頭標記也改掉。`wait` 連不上、逾時、5xx、忙時安靜重試，有新回報只印編號、分類、靈魂與截短摘要後結束；通道關著、憑證不對、回應不像 Touka 各用自己的結束碼。
+- `active_work.active_work_counts` 是唯一來源：串流（含還沒開始串流的網頁請求）、背景活動、SNS 回覆、子代理、代理人行程（兩張表聯集）、待核准、維護作業（備份工作數，加上還原進行中；還原狀態由 router 傳入，服務不匯入 router），只有數量。入口是 `async def`：串流與核准的登記表只能在事件迴圈上碰。遊戲開發期間更新維護者的 Docker 前看 `total` 是不是零（第 2 題甲）；這只是盡力而為：IDE／API 不串流的聊天沒有登記、算不到，查完之後也可能有新請求進來。
+- `scripts/dev_channel.py`：只用標準函式庫、不載入專案程式；`--token-file` 必填，檔案在任何 git repo 裡就拒絕、限大小、`utf-8-sig` 讀；只收 `--port`，主機寫死 `127.0.0.1`；不走系統代理、不跟隨轉址；回應有大小上限（大於最大一頁，測試綁住）。輸出加固定開頭標明回報是不可信資料、每個欄位有標籤、續行縮排，印出前把看不見的字元（同上的 Unicode 類別，加變體選擇符；模型讀得到、人看不到）改成看得見的跳脫，內容裡的開頭標記也改掉。`wait` 連不上、逾時、5xx、忙時安靜重試，有新回報只印編號、分類、靈魂與截短摘要後結束；通道關著、憑證不對、回應不像 Touka 各用自己的結束碼。
 - `AGENTS.md` DATA_PROTECTION 多一段開發者通道例外（修訂 ADR-0214 的「人工 live probe 逐次同意」）：開關打開期間，継初、継燈帶憑證從本機呼叫開發者入口是常設同意；只限這幾個入口，不直接讀寫 `data/dev_channel/`，憑證不交給子代理或外部工人；更新 Docker 另依計畫；開關關掉、憑證作廢或維護者宣布遊戲開發結束就結束。名字跟著對話走，主代理重開後的新對話要先問維護者（總覽板第 126 項沒回覆，照字面）。
 
 ## 不採用

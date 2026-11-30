@@ -1,7 +1,8 @@
 """開發者通道的入口（ADR-0335 PR 1b，暫時功能）.
 
 - 管理員入口 ``/dev-channel/admin/*``：只給人類管理員（管理員代打不算），寫入另查 CSRF Origin。
-- 開發者入口 ``/dev-channel/dev/*``：只認 ``X-Touka-Dev-Token`` 憑證，不認登入身分；憑證不轉成身分。
+- 開發者入口 ``/dev-channel/dev/*``：只認開發者憑證（標頭由 ``dev_channel_auth`` 讀），
+  不認登入身分；憑證不轉成身分。
 檢查（開關、開啟者）都在存檔服務的鎖裡做，這裡只把結果對到錯誤碼。
 """
 
@@ -34,6 +35,7 @@ from src.services.dev_channel_auth import require_dev_channel_token
 from src.services.dev_channel_store import (
     REFUSED_BACKWARDS,
     REFUSED_BUSY,
+    REFUSED_CLOSED,
     REFUSED_NOT_ENABLER,
     REFUSED_NOT_FOUND,
     REFUSED_OFF,
@@ -56,6 +58,7 @@ _REFUSAL_CODES: Final = {
     REFUSED_NOT_FOUND: ErrorCode.DEV_CHANNEL_REPORT_NOT_FOUND,
     REFUSED_BACKWARDS: ErrorCode.DEV_CHANNEL_STATUS_BACKWARDS,
     REFUSED_BUSY: ErrorCode.DEV_CHANNEL_BUSY,
+    REFUSED_CLOSED: ErrorCode.DEV_CHANNEL_OFF,
 }
 
 
@@ -157,24 +160,30 @@ def get_report(
 async def set_report_status(
     report_id: int,
     body: DevReportStatusIn,
-    _state: Annotated[DevChannelState, Depends(_require_dev_token)],
+    state: Annotated[DevChannelState, Depends(_require_dev_token)],
 ) -> DevReport:
     """標狀態，只往前。"""
-    return _value(await get_dev_channel_dev_store().set_report_status(report_id, body.status))
+    store = get_dev_channel_dev_store()
+    return _value(
+        await store.set_report_status(report_id, body.status, credential_hash=state.token_hash)
+    )
 
 
 @router.post("/dev/announcements", response_model=DevAnnouncementCreated)
 async def add_announcement(
-    body: DevAnnouncementIn, _state: Annotated[DevChannelState, Depends(_require_dev_token)]
+    body: DevAnnouncementIn, state: Annotated[DevChannelState, Depends(_require_dev_token)]
 ) -> DevAnnouncementCreated:
     """發公告給全部或指定的靈魂。"""
     store = get_dev_channel_dev_store()
-    return DevAnnouncementCreated(
-        announcement_id=_value(await store.add_announcement(body.text, body.targets))
+    created = await store.add_announcement(
+        body.text, body.targets, credential_hash=state.token_hash
     )
+    return DevAnnouncementCreated(announcement_id=_value(created))
 
 
 @router.get("/dev/activity", response_model=ActiveWork)
-def activity(_state: Annotated[DevChannelState, Depends(_require_dev_token)]) -> ActiveWork:
-    """正在跑的工作，只有數量。"""
+async def activity(
+    _state: Annotated[DevChannelState, Depends(_require_dev_token)],
+) -> ActiveWork:
+    """正在跑的工作，只有數量。要在事件迴圈上跑：串流、核准的登記表只能在那裡碰。"""
     return active_work_counts(restoring=restore_in_progress())

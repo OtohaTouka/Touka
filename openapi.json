@@ -17146,7 +17146,7 @@
           "dev-channel"
         ],
         "summary": "Activity",
-        "description": "正在跑的工作，只有數量。",
+        "description": "正在跑的工作，只有數量。要在事件迴圈上跑：串流、核准的登記表只能在那裡碰。",
         "operationId": "activity_v1_dev_channel_dev_activity_get",
         "parameters": [
           {
@@ -17574,7 +17574,7 @@
           "dev-channel"
         ],
         "summary": "Activity",
-        "description": "正在跑的工作，只有數量。",
+        "description": "正在跑的工作，只有數量。要在事件迴圈上跑：串流、核准的登記表只能在那裡碰。",
         "operationId": "activity_dev_channel_dev_activity_get",
         "parameters": [
           {

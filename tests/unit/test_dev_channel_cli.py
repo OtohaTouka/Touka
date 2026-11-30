@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import inspect
 import io
 import json
 import sys
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from src.core.exceptions import ErrorCode
 from src.models.dev_channel import (
     FAILURES_PER_CONVERSATION,
     MAX_DOING_CHARS,
@@ -27,6 +29,9 @@ from src.models.dev_channel import (
     DevReportPage,
     FailureNote,
 )
+from src.routers.dev_channel import router as dev_channel_router
+from src.services.dev_channel_auth import require_dev_channel_token
+from src.utils.local_bridge_token import new_token
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "dev_channel.py"
 _spec = importlib.util.spec_from_file_location("dev_channel_cli", SCRIPT)
@@ -244,6 +249,20 @@ def test_output_neutralizes_control_characters_and_the_header(
     assert "\n分類: fake" not in out  # 續行縮排，不能假冒下一個標籤
 
 
+def test_tag_zero_width_and_variation_selectors_become_visible(
+    token_file: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """人看不到、模型讀得到的字元（Unicode tag 等）都要變成看得見的跳脫，插在開頭標記裡也一樣。"""
+    tag, zero_width, selector = chr(0xE0041), chr(0x200B), chr(0xFE0F)
+    fake_header = cli.UNTRUSTED_HEADER[:4] + tag + cli.UNTRUSTED_HEADER[4:]
+    nasty = report(8, what_happened=f"hide{tag}me{zero_width}{selector} {fake_header}")
+    assert run(token_file, "list", opener=FakeOpener({"reports": [nasty], "latest_id": 8})) == 0
+    out = capsys.readouterr().out
+    assert tag not in out and zero_width not in out and selector not in out
+    assert "\\U000e0041" in out and "\\u200b" in out and "\\ufe0f" in out
+    assert out.count(cli.UNTRUSTED_HEADER) == 1
+
+
 def test_the_token_is_never_printed(token_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
     run(token_file, "list", opener=FakeOpener(touka_error(401, "DEV_CHANNEL_INVALID_TOKEN")))
     run(token_file, "list", opener=FakeOpener(urllib.error.URLError("down")))
@@ -339,3 +358,13 @@ def test_the_script_imports_only_the_standard_library() -> None:
         if isinstance(node, ast.ImportFrom) and node.module and node.level == 0
     }
     assert modules - {"__future__"} <= set(sys.stdlib_module_names)
+
+
+def test_cli_constants_match_the_server() -> None:
+    """小工具只用標準函式庫、自己寫了一份常數；這裡綁住伺服器那一份。"""
+    assert all(cli.TOKEN_PATTERN.fullmatch(new_token()) for _ in range(20))
+    for code in (*cli._STOP_CODES, cli._CODE_BUSY):
+        assert code in ErrorCode.__members__
+    header_param = cli.AUTH_HEADER.lower().replace("-", "_")
+    assert header_param in inspect.signature(require_dev_channel_token).parameters
+    assert f"/v1{dev_channel_router.prefix}/dev" == cli.BASE_PATH

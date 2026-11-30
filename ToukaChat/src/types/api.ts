@@ -7136,7 +7136,7 @@ export interface paths {
         };
         /**
          * Activity
-         * @description 正在跑的工作，只有數量。
+         * @description 正在跑的工作，只有數量。要在事件迴圈上跑：串流、核准的登記表只能在那裡碰。
          */
         get: operations["activity_v1_dev_channel_dev_activity_get"];
         put?: never;
@@ -7300,7 +7300,7 @@ export interface paths {
         };
         /**
          * Activity
-         * @description 正在跑的工作，只有數量。
+         * @description 正在跑的工作，只有數量。要在事件迴圈上跑：串流、核准的登記表只能在那裡碰。
          */
         get: operations["activity_dev_channel_dev_activity_get"];
         put?: never;

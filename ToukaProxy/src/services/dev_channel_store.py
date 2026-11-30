@@ -71,6 +71,8 @@ REFUSED_OFF: Final = "off"
 REFUSED_NOT_ENABLER: Final = "not_enabler"
 REFUSED_NOT_FOUND: Final = "not_found"
 REFUSED_BACKWARDS: Final = "backwards"
+# 開發者寫入在鎖裡重新確認時，開關已關或憑證已換
+REFUSED_CLOSED: Final = "closed"
 
 
 def dev_channel_dir() -> Path:
@@ -139,12 +141,16 @@ class DevChannelDevStore(Protocol):
         """一則回報。"""
         ...
 
-    async def set_report_status(self, report_id: int, status: ReportStatus) -> Outcome[DevReport]:
-        """標狀態。"""
+    async def set_report_status(
+        self, report_id: int, status: ReportStatus, *, credential_hash: str | None
+    ) -> Outcome[DevReport]:
+        """標狀態（``credential_hash`` 是閘看到的憑證雜湊，鎖裡再對一次）。"""
         ...
 
-    async def add_announcement(self, text: str, targets: list[str] | None) -> Outcome[int]:
-        """發公告。"""
+    async def add_announcement(
+        self, text: str, targets: list[str] | None, *, credential_hash: str | None
+    ) -> Outcome[int]:
+        """發公告（同上）。"""
         ...
 
 
@@ -440,6 +446,8 @@ class DevChannelStore:
 
     async def create_credential(self, human_id: str) -> Outcome[str]:
         """開關開著、而且是開啟者本人才產生；舊憑證立刻失效，明文只回這一次。"""
+        if not resource_manager.exists(self._dir() / STATE_FILE):
+            return Outcome(refusal=REFUSED_OFF)  # 沒打開過：不建資料夾
 
         def _create() -> Outcome[str]:
             state = self._state_for_write()
@@ -477,10 +485,19 @@ class DevChannelStore:
         """一則回報；沒有回 None。"""
         return next((r for r in self._channel_for_read().reports if r.id == report_id), None)
 
-    async def set_report_status(self, report_id: int, status: ReportStatus) -> Outcome[DevReport]:
+    def _closed_for(self, credential_hash: str | None) -> bool:
+        """開發者寫入在鎖裡再確認一次：開關還開著、憑證沒換（閘到拿到鎖之間可能被關或作廢）。"""
+        state = self._state_for_write()
+        return not state.enabled or not state.token_hash or state.token_hash != credential_hash
+
+    async def set_report_status(
+        self, report_id: int, status: ReportStatus, *, credential_hash: str | None
+    ) -> Outcome[DevReport]:
         """只往前（new → seen → handled）；同一個狀態不做事、不更新時間。"""
 
         def _set() -> Outcome[DevReport]:
+            if self._closed_for(credential_hash):
+                return Outcome(refusal=REFUSED_CLOSED)
             data = self._channel_for_write(get_current_epoch())
             report = next((r for r in data.reports if r.id == report_id), None)
             if report is None:
@@ -498,10 +515,14 @@ class DevChannelStore:
 
         return await self._locked("set a dev report status", _set)
 
-    async def add_announcement(self, text: str, targets: list[str] | None) -> Outcome[int]:
+    async def add_announcement(
+        self, text: str, targets: list[str] | None, *, credential_hash: str | None
+    ) -> Outcome[int]:
         """存一則公告；超過 ``MAX_ANNOUNCEMENTS`` 時去掉最舊的（公告不是使用者資料）。"""
 
         def _add() -> Outcome[int]:
+            if self._closed_for(credential_hash):
+                return Outcome(refusal=REFUSED_CLOSED)
             now = get_current_epoch()
             data = self._channel_for_write(now)
             new = Announcement(

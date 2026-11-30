@@ -9,9 +9,11 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from src.models.identity import AgentIdentity
 from src.services import active_work, reply_in_flight, system_backup
 from src.services.active_work import active_work_counts
 from src.services.process_registry import ProcessRegistry
+from src.services.stream_buffer_service import StreamBufferService
 from src.services.subagent_registry import subagent_registry
 
 _ZERO = {
@@ -29,7 +31,9 @@ _ZERO = {
 def quiet(monkeypatch: pytest.MonkeyPatch) -> dict[str, MagicMock]:
     """七個來源都換成空的，各測試再放一筆。"""
     doubles = {
-        "stream_buffer_service": MagicMock(list_active=MagicMock(return_value=[])),
+        "stream_buffer_service": MagicMock(
+            list_active=MagicMock(return_value=[]), pending_total=MagicMock(return_value=0)
+        ),
         "activity_registry": MagicMock(snapshot=MagicMock(return_value={})),
         "subagent_registry": MagicMock(count=MagicMock(return_value=0)),
         "process_registry": MagicMock(total=MagicMock(return_value=0)),
@@ -53,6 +57,10 @@ def test_nothing_running_is_zero(quiet: dict[str, MagicMock]) -> None:
         (
             "streams",
             lambda d, m: d["stream_buffer_service"].list_active.configure_mock(return_value=[{}]),
+        ),
+        (
+            "streams",
+            lambda d, m: d["stream_buffer_service"].pending_total.configure_mock(return_value=1),
         ),
         (
             "activities",
@@ -92,6 +100,19 @@ def test_sns_reply_total_counts_running_replies() -> None:
     ):
         assert reply_in_flight.total() == 3
     assert reply_in_flight.total() == 0
+
+
+def test_pending_requests_are_counted_until_they_leave() -> None:
+    """網頁請求還沒開始串流時（例如在跑 hook）也算在跑。"""
+    service = StreamBufferService()
+    user = AgentIdentity.for_role("user-1", "normal", is_human=True)
+    with (
+        service.pending_request("s1", user),
+        service.pending_request("s1", user),
+        service.pending_request("s2", user),
+    ):
+        assert service.pending_total() == 3  # 同一個對話兩則也要各算
+    assert service.pending_total() == 0
 
 
 def test_subagent_count() -> None:

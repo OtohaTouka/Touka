@@ -246,16 +246,16 @@ tests/
 | `unit/test_tool_previews.py` | ADR-0317：核准前的預覽：誰會被預覽、預覽失敗不跳卡、卡片放得下才有確認值、核准之後誰算決定的人 |
 | `unit/test_local_files_mode_approval.py` | ADR-0317：走真的工具執行器：卡片帶清單、三種模式各是誰決定、預覽失敗擋在卡片前、模型寫不進誰決定的、章驗得過 |
 | `lint/test_touka_local_boundary.py` | ADR-0312：小幫手能用的模組是允許清單，沒有執行程式與開網路入口的管道 |
-| `integration/test_dev_channel_router.py` | ADR-0335 PR 1b：開發者通道的入口：管理員入口只給人類管理員（代打、靈魂、一般使用者都不行）、CSRF、只有開啟者能產生憑證、換開啟者或作廢後舊憑證 401、開關關著 404、憑證不是身分、回報分頁與狀態只往前、公告的拒收條件 |
+| `integration/test_dev_channel_router.py` | ADR-0335 PR 1b：開發者通道的入口：管理員入口只給人類管理員（代打、靈魂、一般使用者都不行）、CSRF、只有開啟者能產生憑證、換開啟者或作廢後舊憑證 401、開關關著 404、憑證不是身分、回報分頁與狀態只往前、公告的拒收條件（含看不見的字元）、存檔拒收對錯誤碼、查工作在事件迴圈上跑、只有開發者閘讀憑證標頭 |
 | `integration/test_local_bridge_router.py` | ADR-0312：配對只給人類管理員、權杖不等於身分、工作經端點來回 |
 | `unit/test_local_files_tool.py` | ADR-0312：誰拿得到本機檔案工具、結果怎麼交給模型、參數合約、內建風險分類只在設定檔成功載入時生效 |
 | `unit/test_dev_channel_store.py` | ADR-0335：開發者通道的存檔：開關關著不建任何東西、上限與拒收、壞檔改名與編號接續、遮罩、公告只給指定的靈魂 |
 | `unit/test_dev_channel_gate.py` | ADR-0335：誰能用開發者通道，每個條件逐一拿掉；子代理換成派它的靈魂；標頭不算身分 |
 | `unit/test_dev_channel_tool.py` | ADR-0335：工具列不列、硬叫被拒、回報附這段對話的失敗、子代理只能回報、三種模式的核准、公告是資料 |
 | `unit/test_dev_channel_failures.py` | ADR-0335：最近工具失敗：哪些算失敗（和執行器同一條規則）、以對話分開、排除無痕群聊 SNS、出錯不影響對話 |
-| `unit/test_dev_channel_admin_store.py` | ADR-0335 PR 1b：開關、憑證、標狀態、發公告都在存檔的鎖裡檢查：只有開啟者能產生憑證、換開啟者作廢、狀態只往前、公告存量上限、開關關著不建檔 |
-| `unit/test_active_work.py` | ADR-0335 PR 1b：查有沒有工作在跑：七類各自從登記表算、合計是總和、還原中算維護作業；三個登記表新加的計數 |
-| `unit/test_dev_channel_cli.py` | ADR-0335 PR 1b：命令列小工具（換掉 opener、不開網路）：repo 裡的憑證檔拒絕、只連本機不走代理不跟隨轉址、等待時連不上安靜重試、各種停止狀態的結束碼、印出前中和控制字元、不印憑證、回應上限大於最大一頁、只用標準函式庫 |
+| `unit/test_dev_channel_admin_store.py` | ADR-0335 PR 1b：開關、憑證、標狀態、發公告的存檔：只有開啟者能產生憑證、換開啟者作廢、狀態只往前、公告存量上限、開關關著不建檔、開發者寫入在鎖裡再確認開關與憑證、等鎖逾時與存不了 |
+| `unit/test_active_work.py` | ADR-0335 PR 1b：查有沒有工作在跑：七類各自從登記表算（串流含還沒開始串流的請求）、合計是總和、還原中算維護作業；各登記表新加的計數 |
+| `unit/test_dev_channel_cli.py` | ADR-0335 PR 1b：命令列小工具（換掉 opener、不開網路）：repo 裡的憑證檔拒絕、只連本機不走代理不跟隨轉址、等待時連不上安靜重試、各種停止狀態的結束碼、印出前把看不見的字元（含 Unicode tag、變體選擇符）改成跳脫、不印憑證、回應上限大於最大一頁、只用標準函式庫、常數和伺服器一致 |
 | `unit/test_dev_channel_notice.py` | ADR-0335：公告提醒只在有沒看的公告時附一行、子代理不附、是請求尾端區塊、快取斷點在它之前 |
 | `unit/test_local_files_turn_cancel.py` | ADR-0312：走真的工具迴圈，按停止時小幫手上的工作跟著取消，其他工具不受影響 |
 | `unit/test_local_bridge_pairing.py` | ADR-0312：配對只存雜湊、換新與解除、檔案壞掉算沒配對 |

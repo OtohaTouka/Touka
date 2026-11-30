@@ -6,10 +6,10 @@
 
 from __future__ import annotations
 
-import re
 from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from src.utils.hidden_text import has_hidden_characters
 
 MAX_DOING_CHARS: Final = 500
 MAX_EXPECTED_CHARS: Final = 500
@@ -33,10 +33,8 @@ DEFAULT_REPORT_PAGE: Final = 50
 MAX_REPORT_PAGE: Final = 200
 MAX_ANNOUNCEMENT_TARGETS: Final = 20
 MAX_AGENT_ID_CHARS: Final = 100
-# 公告會進靈魂的工具結果：換行與 tab 可以，其他控制字元、雙向控制字元、行／段分隔一律拒收
-UNSAFE_ANNOUNCEMENT_TEXT: Final = re.compile(
-    "[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]"
-)
+# 公告會進靈魂的工具結果：內文可以有換行與 tab，其他看不見的字元（utils.hidden_text）一律拒收
+ANNOUNCEMENT_ALLOWED_SPACING: Final = "\n\t"
 
 ReportCategory = Literal["awkward_tool", "bug", "missing_feature", "workflow"]
 ReportStatus = Literal["new", "seen", "handled"]
@@ -103,7 +101,7 @@ class DevAnnouncementIn(_Strict):
     @field_validator("text")
     @classmethod
     def _safe_text(cls, value: str) -> str:
-        if UNSAFE_ANNOUNCEMENT_TEXT.search(value) or not value.strip():
+        if has_hidden_characters(value, allowed=ANNOUNCEMENT_ALLOWED_SPACING) or not value.strip():
             msg = "contains characters that cannot be shown, or is blank"
             raise ValueError(msg)
         return value
@@ -115,8 +113,7 @@ class DevAnnouncementIn(_Strict):
             return None
         unique = list(dict.fromkeys(value))
         if len(unique) > MAX_ANNOUNCEMENT_TARGETS or any(
-            not 1 <= len(t) <= MAX_AGENT_ID_CHARS or UNSAFE_ANNOUNCEMENT_TEXT.search(t)
-            for t in unique
+            not 1 <= len(t) <= MAX_AGENT_ID_CHARS or has_hidden_characters(t) for t in unique
         ):
             msg = "too many targets, or a target id is empty, too long or unsafe"
             raise ValueError(msg)

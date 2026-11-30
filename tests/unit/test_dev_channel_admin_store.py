@@ -14,9 +14,12 @@ from src.models.dev_channel import MAX_ANNOUNCEMENTS
 from src.services import dev_channel_store as store_module
 from src.services.dev_channel_store import (
     REFUSED_BACKWARDS,
+    REFUSED_BUSY,
+    REFUSED_CLOSED,
     REFUSED_NOT_ENABLER,
     REFUSED_NOT_FOUND,
     REFUSED_OFF,
+    REFUSED_STORAGE,
     DevChannelStore,
 )
 from src.utils.local_bridge_token import token_matches
@@ -52,6 +55,24 @@ def _report(report_id: int, status: str = "new") -> dict[str, Any]:
         "what_happened": f"report {report_id}",
         "status": status,
     }
+
+
+async def _open(store: DevChannelStore) -> str:
+    """打開開關、產生憑證，回傳雜湊（開發者寫入要帶，存檔在鎖裡再對一次）。"""
+    await store.set_switch(ADMIN, enabled=True)
+    await store.create_credential(ADMIN)
+    return store.state().token_hash or ""
+
+
+class _FailingLock:
+    def __init__(self, error: BaseException) -> None:
+        self.error = error
+
+    async def __aenter__(self) -> None:
+        raise self.error
+
+    async def __aexit__(self, *_args: object) -> bool:
+        return False
 
 
 def _write_reports(tmp_path: Path, reports: list[dict[str, Any]]) -> None:
@@ -102,6 +123,7 @@ async def test_turning_off_without_a_file_creates_nothing(tmp_path: Path) -> Non
 async def test_only_the_enabler_gets_a_credential_while_it_is_on(tmp_path: Path) -> None:
     store = _store(tmp_path)
     assert (await store.create_credential(ADMIN)).refusal == REFUSED_OFF
+    assert not (tmp_path / "dev_channel").exists()  # 沒打開過：不建資料夾
     await store.set_switch(ADMIN, enabled=True)
     assert (await store.create_credential(OTHER)).refusal == REFUSED_NOT_ENABLER
     first = (await store.create_credential(ADMIN)).value
@@ -163,15 +185,18 @@ def test_listing_without_a_file_creates_nothing(tmp_path: Path) -> None:
 async def test_status_only_moves_forward(tmp_path: Path) -> None:
     _write_reports(tmp_path, [_report(1)])
     store = _store(tmp_path)
-    seen = (await store.set_report_status(1, "seen")).value
+    hashed = await _open(store)
+    seen = (await store.set_report_status(1, "seen", credential_hash=hashed)).value
     assert (seen.status, seen.status_at) == ("seen", NOW)
     with patch.object(store_module, "get_current_epoch", return_value=NOW + 99):
-        again = (await store.set_report_status(1, "seen")).value
+        again = (await store.set_report_status(1, "seen", credential_hash=hashed)).value
         assert again.status_at == NOW  # 同一個狀態不更新時間（保留期不被延長）
-        handled = (await store.set_report_status(1, "handled")).value
+        handled = (await store.set_report_status(1, "handled", credential_hash=hashed)).value
     assert handled.status_at == NOW + 99
-    assert (await store.set_report_status(1, "seen")).refusal == REFUSED_BACKWARDS
-    assert (await store.set_report_status(7, "seen")).refusal == REFUSED_NOT_FOUND
+    back = await store.set_report_status(1, "seen", credential_hash=hashed)
+    assert back.refusal == REFUSED_BACKWARDS
+    missing = await store.set_report_status(7, "seen", credential_hash=hashed)
+    assert missing.refusal == REFUSED_NOT_FOUND
 
 
 # --- 公告 ---
@@ -180,8 +205,9 @@ async def test_status_only_moves_forward(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_announcements_get_increasing_ids_and_the_oldest_are_dropped(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    first = (await store.add_announcement("hello", None)).value
-    second = (await store.add_announcement("for Hana", ["Hana"])).value
+    hashed = await _open(store)
+    first = (await store.add_announcement("hello", None, credential_hash=hashed)).value
+    second = (await store.add_announcement("for Hana", ["Hana"], credential_hash=hashed)).value
     assert (first, second) == (1, 2)
     saved = json.loads((tmp_path / "dev_channel" / "channel.json").read_text(encoding="utf-8"))
     assert saved["announcements"][1]["targets"] == ["Hana"]
@@ -190,9 +216,51 @@ async def test_announcements_get_increasing_ids_and_the_oldest_are_dropped(tmp_p
     ]
     saved["next_announcement_id"] = MAX_ANNOUNCEMENTS + 1
     (tmp_path / "dev_channel" / "channel.json").write_text(json.dumps(saved), encoding="utf-8")
-    await store.add_announcement("newest", None)
+    await store.add_announcement("newest", None, credential_hash=hashed)
     kept = json.loads((tmp_path / "dev_channel" / "channel.json").read_text(encoding="utf-8"))
     ids = [a["id"] for a in kept["announcements"]]
     assert len(ids) == MAX_ANNOUNCEMENTS
     assert ids[0] == 2
     assert ids[-1] == MAX_ANNOUNCEMENTS + 1
+
+
+# --- 開發者寫入在鎖裡再確認、等鎖逾時與存不了 ---
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["revoke", "new_credential", "switch_off", "other_admin"])
+async def test_dev_writes_recheck_the_switch_and_credential_inside_the_lock(
+    tmp_path: Path, change: str
+) -> None:
+    """閘看過之後、拿到鎖之前被關掉或作廢：寫入要被拒絕，什麼都不寫。"""
+    _write_reports(tmp_path, [_report(1)])
+    store = _store(tmp_path)
+    hashed = await _open(store)
+    if change == "revoke":
+        await store.revoke_credential()
+    elif change == "new_credential":
+        await store.create_credential(ADMIN)
+    elif change == "switch_off":
+        await store.set_switch(ADMIN, enabled=False)
+    else:
+        await store.set_switch(OTHER, enabled=True)
+    before = (tmp_path / "dev_channel" / "channel.json").read_bytes()
+    status = await store.set_report_status(1, "seen", credential_hash=hashed)
+    assert status.refusal == REFUSED_CLOSED
+    announced = await store.add_announcement("hi", None, credential_hash=hashed)
+    assert announced.refusal == REFUSED_CLOSED
+    assert (tmp_path / "dev_channel" / "channel.json").read_bytes() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "refusal"),
+    [(store_module.Timeout("lock"), REFUSED_BUSY), (OSError("disk full"), REFUSED_STORAGE)],
+    ids=["timeout", "storage"],
+)
+async def test_lock_timeout_is_busy_and_storage_errors_are_reported(
+    tmp_path: Path, error: BaseException, refusal: str
+) -> None:
+    store = _store(tmp_path)
+    with patch.object(store, "_lock", lambda: _FailingLock(error)):
+        assert (await store.set_switch(ADMIN, enabled=True)).refusal == refusal
