@@ -21,9 +21,28 @@ describe("artifact security invariants (static source scan, ADR-0114)", () => {
     expect(read("../sandbox.ts")).not.toMatch(/["'][^"'\n]*allow-same-origin/);
   });
 
-  it("#2 ArtifactView never hardcodes allow-same-origin in a sandbox value", () => {
-    expect(read("../../../components/artifacts/ArtifactView.tsx")).not.toMatch(
-      /["'][^"'\n]*allow-same-origin/,
-    );
+  it.each([
+    "../../../components/artifacts/ArtifactView.tsx",
+    "../../../components/artifacts/CheckedFrame.tsx",
+  ])("#2 %s never hardcodes allow-same-origin in a sandbox value", (file) => {
+    expect(read(file)).not.toMatch(/["'][^"'\n]*allow-same-origin/);
+  });
+
+  // ADR-0339：預覽結果的父層程式只讀框送來的訊息，絕不執行成品程式
+  it.each([
+    "../renderCheck.ts",
+    "../renderCheckResults.ts",
+    "../../../hooks/useArtifactRenderReport.ts",
+    "../../../components/artifacts/CheckedFrame.tsx",
+  ])("#1 %s never executes code (no eval(...) / new Function(...) call)", (file) => {
+    const src = read(file);
+    expect(src).not.toMatch(/\beval\s*\(/);
+    expect(src).not.toMatch(/\bnew\s+Function\s*\(/);
+  });
+
+  it("ADR-0339: the frame is the one ARTIFACT_SANDBOX frame, with no extra permissions", () => {
+    const src = read("../../../components/artifacts/CheckedFrame.tsx");
+    expect(src).toMatch(/sandbox=\{ARTIFACT_SANDBOX\}/);
+    expect(src).not.toMatch(/\ballow=/);
   });
 });

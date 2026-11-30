@@ -2486,6 +2486,14 @@
       "no_component": "找不到要渲染的元件：請用 export default 匯出一個元件，或將元件命名為 App。",
       "no_import_prefix": "此預覽為離線沙箱，不支援匯入外部模組：",
       "runtime_unavailable": "React runtime 未載入，無法渲染。"
+    },
+    "check": {
+      "checking": "正在檢查預覽…",
+      "ok": "這次檢查：沒有錯誤",
+      "error": "這次檢查：出錯（{{count}} 則）",
+      "unchecked": "這次檢查：沒能檢查",
+      "navigated": "這次檢查：預覽換到了別的網址",
+      "navigated_notice": "預覽換到了別的網址（可能是點了連結），已移除預覽框。"
     }
   },
   "ui": {

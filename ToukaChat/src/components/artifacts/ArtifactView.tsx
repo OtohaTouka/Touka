@@ -1,15 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useArtifacts } from '@/hooks/useArtifacts';
+import { useArtifacts, type Artifact } from '@/hooks/useArtifacts';
 import { Button } from '@/components/ui/button';
 import { 
   Monitor, Code, ChevronLeft, ChevronRight, Rocket, 
   CheckCircle2, AlertCircle, Loader2, Save, X
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { ARTIFACT_SANDBOX, buildWebSrcDoc, buildReactSrcDoc } from '@/lib/artifacts/sandbox';
+import { buildWebSrcDoc, buildReactSrcDoc } from '@/lib/artifacts/sandbox';
+import { recordRenderCheck } from '@/lib/artifacts/renderCheckResults';
+import type { ArtifactCheckStatus } from '@/lib/artifacts/renderCheck';
+import type { CheckTarget } from '@/hooks/useArtifactRenderReport';
+import { CheckedFrame } from './CheckedFrame';
+import { PreviewCheckStatus } from './PreviewCheckStatus';
 import { getActiveProxyUrl, fetchTouka } from '@/lib/connections';
 import { bridgeApplyArtifact, isIDE } from '@/lib/bridge';
-import { renderMermaidInSandbox } from '@/lib/artifacts/mermaidSandbox';
+import { MermaidSyntaxError, renderMermaidInSandbox } from '@/lib/artifacts/mermaidSandbox';
 import { sanitizeMermaidSvg } from '@/lib/artifacts/sanitizeMermaidSvg';
 import { SafeMarkdown } from '@/components/markdown/SafeMarkdown';
 import { logSSOTError, errorMsg } from '@/lib/error_handler';
@@ -183,9 +188,9 @@ export default function ArtifactView() {
         {viewMode === 'preview' ? (
           <div className="h-full">
             <ErrorBoundary key={currentArtifact.id} fallback={<div className="p-8 text-center text-xs text-status-error">{t('artifacts.artifact_view.render_fatal_error')}</div>}>
-              {currentArtifact.type === 'web' && <WebRenderer content={currentArtifact.content} scaleMode={scaleMode} />}
-              {currentArtifact.type === 'react' && <ReactRenderer content={currentArtifact.content} scaleMode={scaleMode} />}
-              {currentArtifact.type === 'mermaid' && <MermaidRenderer content={currentArtifact.content} scaleMode={scaleMode} />}
+              {currentArtifact.type === 'web' && <WebRenderer artifact={currentArtifact} scaleMode={scaleMode} />}
+              {currentArtifact.type === 'react' && <ReactRenderer artifact={currentArtifact} scaleMode={scaleMode} />}
+              {currentArtifact.type === 'mermaid' && <MermaidRenderer artifact={currentArtifact} scaleMode={scaleMode} />}
               {currentArtifact.type === 'markdown' && <MarkdownRenderer content={currentArtifact.content} />}
             </ErrorBoundary>
           </div>
@@ -230,26 +235,24 @@ export default function ArtifactView() {
 // Renderers
 // ----------------------------------------------------------------------------
 
-function WebRenderer({ content, scaleMode }: { content: string, scaleMode: 'fit' | 'original' }) {
-  const iframeRef = useRef<HTMLIFrameElement>(null);
+/** 檢查結果要記在哪個成品（ADR-0339）；串流中還沒綁到回覆節點時 nodeId 是 undefined。 */
+const checkTarget = (artifact: Artifact, kind: CheckTarget['kind']): CheckTarget =>
+  ({ nodeId: artifact.nodeId, kind, title: artifact.title, content: artifact.content });
 
-  useEffect(() => {
-    if (!iframeRef.current) return;
-    // CSP / sandbox / doc-shell 皆出自 sandbox.ts 的 SSOT（ADR-0114；沿襲 P12/DA10）：
-    // connect-src 'none'（無外連/無外洩）、無外部 script（無 CDN）、sandbox 永無 same-origin。
-    iframeRef.current.srcdoc = buildWebSrcDoc(content, scaleMode);
-  }, [content, scaleMode]);
-
+function WebRenderer({ artifact, scaleMode }: { artifact: Artifact, scaleMode: 'fit' | 'original' }) {
+  const { content } = artifact;
   return (
     <div className={cn(
       "w-full h-full overflow-auto custom-scrollbar",
       scaleMode === 'fit' ? "overflow-hidden" : "overflow-auto"
     )}>
-      <iframe
-        ref={iframeRef}
+      {/* CSP / sandbox / doc-shell 皆出自 sandbox.ts 的 SSOT（ADR-0114；沿襲 P12/DA10）：
+          connect-src 'none'（無外連/無外洩）、無外部 script（無 CDN）、sandbox 永無 same-origin。 */}
+      <CheckedFrame
         title="Web Artifact"
-        className="w-full h-full border-0 bg-transparent"
-        sandbox={ARTIFACT_SANDBOX}
+        target={checkTarget(artifact, 'web')}
+        docKey={`${scaleMode}\u0000${content}`}
+        build={(nonce) => buildWebSrcDoc(content, scaleMode, nonce)}
       />
     </div>
   );
@@ -262,9 +265,10 @@ function WebRenderer({ content, scaleMode }: { content: string, scaleMode: 'fit'
  * 組成 srcdoc 注入沙箱 iframe（同 WebRenderer 的 CSP/sandbox：離線、無 same-origin）由 React
  * 渲染、可互動。轉譯失敗顯示父層 i18n 錯誤；iframe 內執行錯誤由內嵌 error 顯示器處理。
  */
-function ReactRenderer({ content, scaleMode }: { content: string, scaleMode: 'fit' | 'original' }) {
+function ReactRenderer({ artifact, scaleMode }: { artifact: Artifact, scaleMode: 'fit' | 'original' }) {
   const { t } = useTranslation();
-  const [srcDoc, setSrcDoc] = useState<string | null>(null);
+  const { content, nodeId, title } = artifact;
+  const [prepared, setPrepared] = useState<{ runtime: string; code: string; source: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -272,7 +276,7 @@ function ReactRenderer({ content, scaleMode }: { content: string, scaleMode: 'fi
     let cancelled = false;
     setLoading(true);
     setError(null);
-    setSrcDoc(null);
+    setPrepared(null);
     // 防抖：串流期間 content 每個 chunk 都變，若每次都轉譯＝主執行緒 O(n²) 凍結（ADR-0114 複審
     // DoS）。延後到 content 穩定 ~300ms（通常＝串流結束）才轉譯；期間僅顯示 spinner，也避免對
     // 未完成的 JSX 反覆報轉譯錯誤。
@@ -287,20 +291,15 @@ function ReactRenderer({ content, scaleMode }: { content: string, scaleMode: 'fi
         const result = await transpileArtifact(content);
         if (cancelled) return;
         if ('error' in result) {
+          // 轉譯失敗（語法錯）也是這次預覽的結果，靈魂下一輪看得到（ADR-0339）
+          if (nodeId !== undefined) {
+            recordRenderCheck(nodeId, content, { kind: 'react', title, status: 'error', problems: [result.error] });
+          }
           setError(t('artifacts.react.transpile_failed', { error: result.error }));
           setLoading(false);
           return;
         }
-        setSrcDoc(buildReactSrcDoc({
-          runtime: ARTIFACT_RUNTIME,
-          code: result.code,
-          scaleMode,
-          messages: {
-            noComponent: t('artifacts.react.no_component'),
-            noImportPrefix: t('artifacts.react.no_import_prefix'),
-            runtimeUnavailable: t('artifacts.react.runtime_unavailable'),
-          },
-        }));
+        setPrepared({ runtime: ARTIFACT_RUNTIME, code: result.code, source: content });
         setLoading(false);
       } catch (e) {
         if (cancelled) return;
@@ -311,12 +310,12 @@ function ReactRenderer({ content, scaleMode }: { content: string, scaleMode: 'fi
     })();
     }, 300);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [content, scaleMode, t]);
+  }, [content, scaleMode, t, nodeId, title]);
 
   if (error) {
     return <div className="p-4 text-xs text-destructive font-mono whitespace-pre-wrap break-all">{error}</div>;
   }
-  if (loading || !srcDoc) {
+  if (loading || !prepared) {
     return (
       <div className="h-full flex items-center justify-center text-muted-foreground">
         <Loader2 className="h-5 w-5 animate-spin" />
@@ -329,35 +328,58 @@ function ReactRenderer({ content, scaleMode }: { content: string, scaleMode: 'fi
       "w-full h-full",
       scaleMode === 'fit' ? "overflow-hidden" : "overflow-auto custom-scrollbar"
     )}>
-      <iframe
+      <CheckedFrame
         title="React Artifact"
-        className="w-full h-full border-0 bg-transparent"
-        sandbox={ARTIFACT_SANDBOX}
-        srcDoc={srcDoc}
+        target={{ ...checkTarget(artifact, 'react'), content: prepared.source }} // 記在產生這個框的內容名下
+        docKey={`${scaleMode}\u0000${prepared.code}`}
+        build={(nonce) => buildReactSrcDoc({
+          runtime: prepared.runtime,
+          code: prepared.code,
+          scaleMode,
+          nonce,
+          messages: {
+            noComponent: t('artifacts.react.no_component'),
+            noImportPrefix: t('artifacts.react.no_import_prefix'),
+            runtimeUnavailable: t('artifacts.react.runtime_unavailable'),
+          },
+        })}
       />
     </div>
   );
 }
 
-function MermaidRenderer({ content, scaleMode }: { content: string, scaleMode: 'fit' | 'original' }) {
+function MermaidRenderer({ artifact, scaleMode }: { artifact: Artifact, scaleMode: 'fit' | 'original' }) {
   const { t } = useTranslation();
+  const { content, nodeId, title } = artifact;
   const [svg, setSvg] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
+  // 這次檢查（ADR-0339）：語法錯附原文；逾時、框不見、太短都算沒能檢查。翻譯字串不進給模型的文字。
+  const [check, setCheck] = useState<{ status: ArtifactCheckStatus | null; problems: string[] }>({ status: null, problems: [] });
   const lastSuccessSvg = useRef<string>('');
   const [uniqueId] = useState(() => `mermaid-${Math.random().toString(36).substring(7)}`);
 
   useEffect(() => {
+    const settle = (status: ArtifactCheckStatus, problems: string[]) => {
+      setCheck({ status, problems });
+      if (nodeId !== undefined) recordRenderCheck(nodeId, content, { kind: 'mermaid', title, status, problems });
+    };
     const render = async () => {
       try {
-        if (content.length < 10) return;
-        
+        if (content.length < 10) {
+          settle('unchecked', []);
+          return;
+        }
+
         // 在沙箱框裡畫（ADR-0294）；回來的 SVG 放進頁面前再經 sanitizeMermaidSvg
         const renderedSvg = await renderMermaidInSandbox(uniqueId, content);
         setSvg(renderedSvg);
         lastSuccessSvg.current = renderedSvg;
         setError(null);
+        settle('ok', []);
       } catch (err) {
         logSSOTError(err, "ArtifactView:MermaidRenderer");
+        if (err instanceof MermaidSyntaxError) settle('error', [err.message]);
+        else settle('unchecked', []);
         // 如果渲染失敗且之前有成功過，繼續顯示舊的圖
         if (lastSuccessSvg.current) {
           setSvg(lastSuccessSvg.current);
@@ -367,13 +389,19 @@ function MermaidRenderer({ content, scaleMode }: { content: string, scaleMode: '
       }
     };
     render();
-  }, [content, uniqueId]);
+  }, [content, uniqueId, nodeId, title]);
 
-  if (error && !svg) return <div className="p-4 text-xs text-muted-foreground font-mono animate-pulse">{error}</div>;
-  
+  if (error && !svg) return (
+    <div className="flex h-full flex-col">
+      <div className="flex-1 p-4 text-xs text-muted-foreground font-mono animate-pulse">{error}</div>
+      <PreviewCheckStatus status={check.status} problems={check.problems} />
+    </div>
+  );
+
   return (
+    <div className="flex h-full flex-col">
     <div className={cn(
-      "p-4 flex min-h-full bg-muted/5 transition-opacity duration-300 custom-scrollbar",
+      "p-4 flex flex-1 min-h-0 bg-muted/5 transition-opacity duration-300 custom-scrollbar",
       scaleMode === 'fit' ? "items-center justify-center overflow-hidden" : "items-start justify-start overflow-auto"
     )}>
       <div 
@@ -384,6 +412,8 @@ function MermaidRenderer({ content, scaleMode }: { content: string, scaleMode: '
         style={scaleMode === 'fit' ? { maxWidth: '100%' } : {}}
         dangerouslySetInnerHTML={{ __html: sanitizeMermaidSvg(svg) }}
       />
+    </div>
+    <PreviewCheckStatus status={check.status} problems={check.problems} />
     </div>
   );
 }

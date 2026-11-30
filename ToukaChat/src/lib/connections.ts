@@ -16,6 +16,7 @@ import { getSystemEpoch } from './time_utils';
 import { parseSaveResult } from './session_persistence';
 import { INTERJECTION_EVENT_TYPES, ROUND_INTERRUPTED_EVENT } from './chat/interjections';
 import { TURN_NOTICE_EVENT } from './chat/turnNotices';
+import type { ArtifactRenderReports } from './artifacts/renderCheck';
 import { validHealth } from './healthResponse';
 
 // BackendProvider 由供應商目錄 SSOT 衍生（providerCatalog.ts），不再各自維護一份清單。
@@ -285,6 +286,8 @@ export interface ChatOptions {
     deepResearch?: boolean;
     /** ADR-0161：MCP 動態掛載模式——觸發後端漸進揭露＋connect_mcp_server 工具。 */
     mcpDispatcher?: boolean;
+    /** ADR-0339：上一則回覆的成品預覽結果；只送給 Touka 後端。 */
+    artifactChecks?: ArtifactRenderReports;
 }
 
 export const CONNECTIONS_STORAGE_KEY = "touka_connections";
@@ -691,6 +694,7 @@ export async function fetchChatStream(
     }
 
     if (provider === 'proxy' && options.ui_persistence) body.ui_persistence = options.ui_persistence;
+    if (provider === 'proxy' && options.artifactChecks) body.artifact_checks = options.artifactChecks;
 
     // --- [除錯攔截點] ---
     if (onBeforeSend) {

@@ -4,6 +4,7 @@ import { extractArtifacts, ExtractedArtifact } from '../lib/parsers/artifact-ext
 import { TreeHistory, getLinearMessages } from '../lib/tree_history';
 import { logSSOTError } from '@/lib/error_handler';
 import { captureRequestScope, isRequestScopeCurrent, subscribeCredentialScope } from '@/lib/connections';
+import { clearRenderChecks } from '@/lib/artifacts/renderCheckResults';
 
 export function useArtifactExtractor(activeSessionId: string, isSending: boolean, history: TreeHistory) {
   const activeStreamingArtifacts = useRef<Map<number, string>>(new Map());
@@ -16,6 +17,7 @@ export function useArtifactExtractor(activeSessionId: string, isSending: boolean
       if (!isRequestScopeCurrent(scope.current)) {
         activeStreamingArtifacts.current.clear();
         useArtifacts.getState().clearArtifacts(true);
+        clearRenderChecks(); // 換帳號、換後端：預覽結果不帶過去（ADR-0339）
       }
     };
     const unsubscribe = subscribeCredentialScope(invalidate);

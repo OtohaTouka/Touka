@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from memory_server.utils.historical_data import neutralize_tags
-from src.adapters.content_normalize import append_text_part
+from src.adapters.content_normalize import append_text_part, append_to_last_user
 from src.adapters.schemas import OpenAIMessage
 from src.middleware.base import ProxyLayer
 from src.models.context import PipelineContext
@@ -14,12 +14,14 @@ from src.services.isolation.project_space import structural_scope
 from src.services.mission_status import task_reason, task_status_parts
 from src.services.prompt_blocks import (
     ALL_BLOCK_TAGS,
+    ARTIFACT_CHECKS,
     IDE_CONTEXT,
     MISSION_AWARENESS,
     PROJECT_CONTEXT,
     wrap_block,
 )
 from src.services.resource_manager import resource_manager
+from src.utils.artifact_checks import artifact_checks_note
 from src.utils.async_db import get_project_context, get_project_root_path
 from src.utils.model_text import single_line
 
@@ -162,6 +164,13 @@ class ContextLayer(ProxyLayer):
                 if role == "user":
                     self._append_context(msg, context_note)
                     break
+
+        # 2b. 上一則回覆的成品預覽結果（ADR-0339）：只在網頁那條路、不是群聊；
+        # 只附在這一次請求最後一則 user 尾端。排在 MonitorLayer 取使用者原意與
+        # HookLayer 之後，審查員與 hook 看不到。
+        checks_note = artifact_checks_note(request, ctx)
+        if checks_note:
+            append_to_last_user(request, "\n\n" + wrap_block(ARTIFACT_CHECKS, checks_note))
 
         # 3. 專案上下文注入：只帶聊天端點核對過、請求的人看得到的專案（ADR-0304 2026-11-16 補記）
         project_id = getattr(request, "project_id", None)

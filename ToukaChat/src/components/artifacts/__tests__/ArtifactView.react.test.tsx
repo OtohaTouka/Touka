@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import ArtifactView from "../ArtifactView";
 import { useArtifacts } from "@/hooks/useArtifacts";
+import { clearRenderChecks, renderChecksBefore } from "@/lib/artifacts/renderCheckResults";
+import type { TreeHistory } from "@/lib/tree_history";
 
 // lazy 依賴以 mock 取代（不需真的 Babel/真的 runtime bundle）。
 vi.mock("@/lib/artifacts/transpile", () => ({
@@ -44,6 +46,28 @@ describe("ArtifactView — React artifact (ADR-0114)", () => {
     expect(srcdoc).toContain("__touka_mount"); // 掛載呼叫
     expect(srcdoc).toContain("module.exports.default"); // 轉譯後使用者碼
     expect(srcdoc).toContain("connect-src 'none'"); // 安全不變式 #3：無網路
+  });
+
+  it("內容變了時，舊框的結果不記到新內容名下（ADR-0339）", async () => {
+    clearRenderChecks();
+    const tree = {
+      messages: {
+        n1: { id: "n1", parentId: null, role: "assistant", content: "", childrenIds: ["u2"], timestamp: 1 },
+        u2: { id: "u2", parentId: "n1", role: "user", content: "", childrenIds: [], timestamp: 2 },
+      },
+      currentId: "u2",
+    } as TreeHistory;
+    const show = (content: string) => useArtifacts.setState({
+      artifacts: [{ id: "a1", nodeId: "n1", title: "Demo", type: "react", content }],
+      currentArtifactId: "a1", isOpen: true, activeTab: "artifacts",
+    });
+    const recorded = () => renderChecksBefore(tree, "u2", { group: false, incognito: false })?.items ?? [];
+    show("export default () => <div/>; // v1");
+    render(<ArtifactView />);
+    // jsdom 會執行框裡的回報程式：等它回報、記下 v1 的結果
+    await waitFor(() => expect(recorded()).toHaveLength(1), { timeout: 3000 });
+    act(() => show("export default () => <span/>; // v2"));
+    expect(recorded()).toHaveLength(1); // v2 還沒轉譯、還沒有自己的框
   });
 
   it("shows a friendly transpile error instead of crashing", async () => {

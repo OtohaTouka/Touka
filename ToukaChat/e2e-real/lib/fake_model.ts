@@ -153,14 +153,14 @@ export function createFakeModel(): http.Server {
 /**
  * 最後一則 user 裡最新的那一段。沒有標記的空白回覆（例如網路錯誤那則）送出前會被拿掉，前後兩則
  * user 用空行併成一則（ADR-0231 決定 6；被停止或出錯的那則帶記號、會保留，ADR-0318），尾端還附著
- * Touka 加的區塊（`<continuity>`、hook 輸出、IDE 內容）；
+ * Touka 加的區塊（`<continuity>`、hook 輸出、IDE 內容、開發者公告提醒、成品預覽結果）；
  * 先去掉這些區塊，再照最新那一段的要求回，不照上一則失敗的。測試訊息本身不含空行。
  * 工具與扣住的觸發字仍看整段（目前沒有測試在失敗後接著送這兩種）：失敗後同一段再送一則時兩則 user
  * 會併成一則，上一則含扣住的觸發字的話，這一則也會被扣。
  */
 function newestUserText(call: ModelCall): string {
   if (call.lastRole !== "user") return "";
-  const body = call.lastText.split(/\n\n<(?:continuity|hook_output|ide_context)>/)[0];
+  const body = call.lastText.split(/\n\n<(?:continuity|hook_output|ide_context|dev_channel_notice|artifact_checks)>/)[0];
   return body.trimEnd().split("\n\n").at(-1) ?? "";
 }
 

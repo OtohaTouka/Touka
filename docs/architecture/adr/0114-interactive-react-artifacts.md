@@ -55,6 +55,7 @@ claude.ai 的互動能力來自**跨來源隔離**（artifact 跑在獨立 cooki
   - 只在名稱完全等於 `react` 時交出；`window.React` 不存在就丟「runtime 沒載入」，不回 `undefined`。
   - 其他名稱一律照舊丟「不支援匯入」，包括 `react-dom`、`react-dom/client`（掛載由 `__touka_mount` 做）與 `react/jsx-runtime`（原始碼寫了 `@jsxRuntime automatic` 時才會出現，交出 React 只會變成看不懂的錯）。
   - 隔離不變：沒有網路、沒有 same-origin、沒有外部資源。
+- 之後：框裡的錯誤與被擋的資源由回報程式送回父層，下一輪給靈魂看（ADR-0339）；框的隔離與這四條不變式都不變。
 - 驗證：`src/lib/artifacts/__tests__/sandbox.reactImport.test.ts`（只跑沙箱文件裡那一行 require 的定義）、`transpile.test.ts`（`import React, { useState }` 轉成 `require("react")`，接上沒有 `__esModule` 的命名空間物件也拿得到 React 與 `useState`）、實際驗證 `e2e-real/artifact-panel.spec.ts`（`import React, { useState }` 的計數器真的掛上去、按得動）。
 
 ## 驗證

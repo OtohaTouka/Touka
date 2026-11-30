@@ -17,6 +17,12 @@
 - 串流中記的成品 id 只在送出中使用：`ChatProvider` 只在 `isSending` 時餵 `processStreamChunk`，記著的 id 不在清單了（已被重新擷取換掉）就不重加、不選，換對話時清掉；`finalizeStream` 不再用這些 id 加、改或選，免得選到失效的 id 讓預覽變空白。
 - React 成品：框裡的 `require` 只在名稱完全是 `react` 時交出已載入的 React，所以照一般寫法開頭 `import React from 'react'` 的元件能預覽；其他匯入（圖表庫、圖示庫、`react-dom`）照舊顯示「不支援匯入」（ADR-0114 修訂）。實際驗證：`e2e-real/artifact-panel.spec.ts`。
 
+## 成品預覽結果給靈魂看（ADR-0339，artifact-feedback PR 2）
+
+- 網頁、React 預覽用 `components/artifacts/CheckedFrame.tsx`（`hooks/useArtifactRenderReport.ts`）：框的文件用 `srcDoc` 在掛上前設好，最前面是 `sandbox.ts` 的回報程式（`buildCheckReporter`）。只收 `event.source` 是這個框的訊息（監聽在 commit 時註冊）；nonce 每次換，只分辨同一個框的不同次渲染。同一份文件最多認 `MAX_FRAME_RUNS` 次執行（超過就不理、也不判斷換頁）、每次執行只收第一則回報。React 成品的結果記在產生那個框的內容名下。
+- 狀態：有問題是出錯、`REPORT_TIMEOUT_MS` 內沒回報是沒能檢查；框 load 的次數比執行次數多、`RELOAD_HELLO_WAIT_MS` 內沒有新的執行就算換頁，移除框並說明（成品還沒綁到回覆節點時不判斷）。流程圖的語法錯是 `MermaidSyntaxError`，其他失敗算沒能檢查；React 轉譯失敗算出錯。預覽下方一行小字（`PreviewCheckStatus`，`artifacts.check.*`）。
+- 結果只放記憶體（`lib/artifacts/renderCheckResults.ts`），換帳號、換後端時清掉。`StreamRegistryProvider` 送新訊息時，用 `renderChecksBefore` 帶它前面那一則 assistant 回覆的結果（最多 5 筆，其餘算 `more`），群聊、無痕、被停止或出錯的回覆不帶；`fetchChatStream` 只在送給 Touka 後端時放進 `artifact_checks`。前端型別 `ArtifactRenderReport` 寫在 `lib/artifacts/renderCheck.ts`（欄位寬鬆接收，合約裡沒有 schema）。實際驗證：`e2e-real/artifact-checks.spec.ts`。
+
 ## 網頁不能被其他網頁框住（ADR-0337）
 
 - 兩層：正式映像（`serve -s out`）由 `public/serve.json` 讓每個回應帶 `X-Frame-Options: DENY` 與 `Content-Security-Policy: frame-ancestors 'none'`；`npm run dev` 等不經過 serve 的情況由網頁最外層（`AuthProvider` 外面）的 `components/security/FrameGuard.tsx` 擋。

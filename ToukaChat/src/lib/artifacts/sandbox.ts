@@ -7,6 +7,13 @@
  * 沿襲歷次資安加固 P2 / P12 / DA10。
  */
 
+import {
+  CHECK_CHANNEL,
+  MAX_FRAME_PROBLEM_CHARS,
+  MAX_FRAME_PROBLEMS,
+  REPORT_DELAY_MS,
+} from './renderCheck';
+
 // 預覽 iframe 的 CSP（離線、無外連、僅 inline）。
 // ADR-0114 複審：img/font/media-src 不放行 `https:`——否則惡意 artifact 可把資料編碼進
 // 遠端 GET（Image().src / @font-face / <video>）外洩，繞過 connect-src 'none'；而 Option A 的
@@ -46,12 +53,41 @@ body{background:transparent;padding:20px;font-family:sans-serif;color:#333;margi
 img,svg{max-width:100%;height:auto}
 ${scaleMode === "original" ? "body{width:max-content}" : ""}`;
 
+/** 框裡的程式回報問題用的事件名稱（React 文件的錯誤顯示器也發這個）。 */
+const PROBLEM_EVENT = "touka-artifact-problem";
+
+/**
+ * 預覽框裡的回報程式（ADR-0339），放在框文件最前面、比成品的程式先跑。
+ *
+ * - 一開始就把 `window.parent` 存進區域變數，成品改不到；先送「我在」（每次執行自己產生 run）。
+ * - 記沒接住的錯誤、沒處理的 Promise 拒絕、被離線規則擋下的資源（只記主機名稱）、React 文件的錯誤
+ *   顯示器；同一則只記一次，先設上限再送。
+ * - `load` 之後等 REPORT_DELAY_MS 再回報一次。
+ *
+ * 成品的程式和它跑在同一個框裡，可以謊報或發假的問題事件；父層只認自己那個框，結果只當資料。
+ */
+export function buildCheckReporter(nonce: string): string {
+  return `<script>
+(function(){var P=window.parent,C=${JSON.stringify(CHECK_CHANNEL)},N=${JSON.stringify(nonce)},R=Math.random().toString(36).slice(2,12),L=[];
+function post(o){o.channel=C;o.nonce=N;o.run=R;try{P.postMessage(o,"*");}catch(x){}}
+function add(m){m=String(m).slice(0,${MAX_FRAME_PROBLEM_CHARS});if(L.length<${MAX_FRAME_PROBLEMS}&&L.indexOf(m)<0)L.push(m);}
+window.addEventListener("error",function(e){add(e&&e.message?e.message:"Script error");});
+window.addEventListener("unhandledrejection",function(e){var r=e&&e.reason;add("Unhandled promise rejection: "+(r&&r.message?r.message:String(r)));});
+window.addEventListener(${JSON.stringify(PROBLEM_EVENT)},function(e){add(e&&e.detail);});
+document.addEventListener("securitypolicyviolation",function(e){var h="";try{h=new URL(e.blockedURI).host;}catch(x){}add("Blocked by the offline preview policy ("+e.effectiveDirective+")"+(h?": "+h:""));});
+post({type:"hello"});
+window.addEventListener("load",function(){setTimeout(function(){post({type:"report",problems:L.slice()});},${REPORT_DELAY_MS});});
+})();
+</script>`;
+}
+
 /** 純 HTML/SVG 片段預覽文件（WebRenderer 用；維持既有行為，改吃共用 CSP）。 */
-export function buildWebSrcDoc(content: string, scaleMode: "fit" | "original"): string {
+export function buildWebSrcDoc(content: string, scaleMode: "fit" | "original", nonce: string): string {
   return `<!DOCTYPE html>
 <html><head>
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="${ARTIFACT_CSP}">
+${buildCheckReporter(nonce)}
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <style>${SHARED_BODY_STYLE(scaleMode)}</style>
 </head><body>
@@ -83,6 +119,8 @@ export function buildReactSrcDoc(opts: {
   code: string;
   scaleMode: "fit" | "original";
   messages: ReactDocMessages;
+  /** 這次渲染的 nonce（回報程式用，ADR-0339）。 */
+  nonce: string;
 }): string {
   const rt = escapeForScript(opts.runtime);
   const code = escapeForScript(opts.code);
@@ -97,6 +135,7 @@ export function buildReactSrcDoc(opts: {
 <html><head>
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="${ARTIFACT_CSP}">
+${buildCheckReporter(opts.nonce)}
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <style>${SHARED_BODY_STYLE(opts.scaleMode)}
 #__artifact_error{display:none;white-space:pre-wrap;font-family:monospace;font-size:12px;color:#dc2626;padding:8px;border:1px solid #dc262633;border-radius:6px}</style>
@@ -104,7 +143,7 @@ export function buildReactSrcDoc(opts: {
 <div id="root"></div>
 <div id="__artifact_error"></div>
 <script>
-window.__artifactError=function(m){var e=document.getElementById("__artifact_error");if(e){e.style.display="block";e.textContent=String(m);}var r=document.getElementById("root");if(r)r.style.display="none";};
+window.__artifactError=function(m){window.dispatchEvent(new CustomEvent(${JSON.stringify(PROBLEM_EVENT)},{detail:String(m)}));var e=document.getElementById("__artifact_error");if(e){e.style.display="block";e.textContent=String(m);}var r=document.getElementById("root");if(r)r.style.display="none";};
 window.onerror=function(m){window.__artifactError(m);return true;};
 </script>
 <script>${rt}</script>

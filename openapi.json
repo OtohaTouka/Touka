@@ -19354,6 +19354,9 @@
             "type": "boolean",
             "title": "Mcp Dispatcher",
             "default": false
+          },
+          "artifact_checks": {
+            "title": "Artifact Checks"
           }
         },
         "type": "object",
@@ -26281,6 +26284,9 @@
             "type": "boolean",
             "title": "Mcp Dispatcher",
             "default": false
+          },
+          "artifact_checks": {
+            "title": "Artifact Checks"
           }
         },
         "type": "object",

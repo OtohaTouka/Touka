@@ -115,6 +115,11 @@
 - 開發者用（標頭 `X-Touka-Dev-Token`，只代表這條通道，不轉成身分）：沒帶或不對一律 401 `DEV_CHANNEL_INVALID_TOKEN`（不透露開關）；憑證對但開關關著、或開啟者已不是啟用中的管理員，404 `DEV_CHANNEL_OFF`。`GET /v1/dev-channel/dev/reports?after=&limit=&status=`（`limit` 1～200、預設 50）回 `{reports, latest_id}`，舊到新；`GET .../reports/{id}`（沒有 404 `DEV_CHANNEL_REPORT_NOT_FOUND`）；`POST .../reports/{id}/status` body `{"status": "seen"|"handled"}`，只往前（往回 409 `DEV_CHANNEL_STATUS_BACKWARDS`）；`POST .../announcements` body `{"text", "targets"?}`（文字 1～2000 字、可換行與 tab，不收其他看不見的字元〔控制、零寬、改變顯示方向、Unicode tag 等〕；`targets` 不收空串列、去重、最多 20 個、每個 1～100 字、不收看不見的字元；否則 422），回 `{"announcement_id"}`，超過 200 則丟最舊的；標狀態與發公告在存檔的鎖裡再確認開關與憑證，閘看過之後才被關或作廢時回 404 `DEV_CHANNEL_OFF`、不寫入。`GET .../activity` 回七類正在跑的工作數量與 `total`（串流〔含還沒開始串流的網頁請求〕、背景活動、SNS 回覆、子代理、代理人行程、待核准、維護作業），只有數量。
 - 等鎖逾時 503 `DEV_CHANNEL_BUSY`，存不了 500 `SYSTEM_ERROR`。命令列小工具 `scripts/dev_channel.py`（只用標準函式庫、只連 `127.0.0.1`、不走代理、不跟隨轉址）。
 
+## 成品預覽結果（2026-12-01，ADR-0339）
+
+- 請求欄位 `artifact_checks`（`/messages`、`/chat/completions`，含 `/v1`）：`{items: [{kind, title, status, problems}], more}`，`kind` 是 `web`／`react`／`mermaid`，`status` 是 `ok`／`error`／`unchecked`／`navigated`。合約裡是寬鬆的 `Any`、`exclude=True`，也列在 `_TOUKA_FIELDS`，不送給廠商；不合格的那一筆丟掉、整則不會 422。
+- 只在網頁那條路（`ui_authorized`）而且不是群聊時，`ContextLayer` 在最後一則 user 尾端附 `<artifact_checks>`（`REQUEST_TAIL_TAGS`，不進歷史；審查員看的使用者原意與 hook 都沒有它）。驗證、上限與組字在 `utils/artifact_checks.py`；文字用工具紀錄同一套清理（`utils/tool_records.py` 的 `clean_record_text`）再截斷。任何已登入的呼叫端帶 `ui_persistence` 都能送這個欄位（不是提權）。
+
 ## 開發者通道（暫時功能，2026-11-30，ADR-0335 PR 1a）
 
 - 沒有新 HTTP 入口（入口見上一節 PR 1b）。開關在 `data/dev_channel/state.json`，預設關。
