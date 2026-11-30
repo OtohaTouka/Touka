@@ -136,21 +136,24 @@ async def test_add_report_stores_it_with_increasing_ids(tmp_path: Path) -> None:
     store = _store(tmp_path)
     first = await _add(store)
     second = await _add(store, via_subagent=True)
-    assert (first.report_id, second.report_id) == (int(NOW), int(NOW) + 1)
+    assert (first.report_id, second.report_id) == (1, 2)
     saved = _read_channel(tmp_path)["reports"]
-    assert [r["id"] for r in saved] == [int(NOW), int(NOW) + 1]
+    assert [r["id"] for r in saved] == [1, 2]
     assert saved[0]["status"] == "new"
     assert saved[0]["created_at"] == NOW
     assert saved[1]["via_subagent"] is True
 
 
 @pytest.mark.asyncio
-async def test_ids_start_from_the_clock_so_a_lost_file_never_reuses_them(tmp_path: Path) -> None:
-    """新檔的編號從 epoch 秒數開始：壞檔改名後寫入失敗、或檔案被刪，之後的編號仍比舊的大。"""
+async def test_ids_keep_increasing_when_writing_fails_after_setting_aside(tmp_path: Path) -> None:
+    """壞檔改名後寫新檔失敗：下次看到改名的壞檔，照壞檔重建從 epoch 秒數接續，不從 1 重來。"""
+    folder = tmp_path / "dev_channel"
+    folder.mkdir()
+    (folder / "channel.json").write_text("{broken", encoding="utf-8")
     store = _store(tmp_path)
-    await _add(store)
-    await _add(store)
-    (tmp_path / "dev_channel" / "channel.json").unlink()
+    with patch.object(store, "_write", side_effect=OSError("disk full")):
+        assert (await _add(store)).report_id is None
+    assert not (folder / "channel.json").exists()
     with patch.object(store_module, "get_current_epoch", return_value=NOW + 60):
         later = await _add(store)
     assert later.report_id == int(NOW) + 60

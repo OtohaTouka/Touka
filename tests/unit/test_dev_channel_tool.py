@@ -279,7 +279,7 @@ async def test_report_attaches_this_conversations_failures(
     payload = json.loads(result)
     assert payload["ok"] is True
     report = _saved(tmp_path)["reports"][0]
-    assert payload["report_id"] == report["id"]
+    assert payload["report_id"] == report["id"] == 1
     assert (report["agent_id"], report["session_id"], report["via_subagent"]) == (
         "Hana",
         "s1",

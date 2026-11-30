@@ -5,8 +5,9 @@
 - 讀：不拿鎖、不建資料夾（開關關著時 data 裡不會多出任何東西），用不跟隨連結的方法。
 - 寫：先確認路上沒有連結、建資料夾、拿 ``AsyncFileLock``，原子置換寫入（禁令 21、37）。
 - ``channel.json`` 讀不出來：讀取當成空的、同一個壞檔只記一次；寫入時把壞檔改名成
-  ``channel.json.corrupt-<epoch>`` 留著給人救，從空的開始，編號從當下的 epoch 秒數接續，
-  一定比之前的大，開發者那邊「某編號之後」不會漏。
+  ``channel.json.corrupt-<epoch>`` 留著給人救，從空的開始，編號從當下的 epoch 秒數接續
+  （改名後寫入失敗也一樣：資料夾裡留著改名的壞檔就這樣接續），實際上比之前的大，開發者那邊
+  「某編號之後」不會漏。其他新檔從 1 開始。
 - ``state.json`` 讀不出來：當成關。
 - 靈魂一律用逐字的正式編號（``identity.agent_id``），指定公告與已看紀錄都不 casefold。
 """
@@ -134,8 +135,8 @@ def _clean_failure(note: FailureNote | dict[str, Any]) -> FailureNote:
     )
 
 
-def _fresh(now: float) -> ChannelData:
-    """新檔的編號從 epoch 秒數開始：檔案不見或壞掉重建，編號都比之前的大（每小時最多 60 則）。"""
+def _after_corruption(now: float) -> ChannelData:
+    """壞檔重建時編號從 epoch 秒數接續：實際上比之前的大（回報每小時最多 60 則，時鐘走 3600）。"""
     return ChannelData(next_report_id=int(now), next_announcement_id=int(now))
 
 
@@ -250,7 +251,13 @@ class DevChannelStore:
             data = self._parse_channel()
         except ValueError:
             return self._set_aside(now)
-        return data or _fresh(now)
+        return data or self._new_channel(now)
+
+    def _new_channel(self, now: float) -> ChannelData:
+        """沒有檔：從 1 開始；留著改名的壞檔（改名後寫入失敗）時照壞檔重建接續編號。"""
+        if resource_manager.glob_search(self._dir(), f"{CHANNEL_FILE}{CORRUPT_INFIX}*"):
+            return _after_corruption(now)
+        return ChannelData()
 
     def _set_aside(self, now: float) -> ChannelData:
         """壞檔改名留著，從空的開始；編號從 epoch 秒數接續，一定比之前的大。"""
@@ -259,7 +266,7 @@ class DevChannelStore:
         resource_manager.move_file(path, aside)
         logger.error("The dev channel file was unreadable; moved it aside to %s.", aside.name)
         self._warned.discard(CHANNEL_FILE)
-        return _fresh(now)
+        return _after_corruption(now)
 
     async def add_report(
         self,
