@@ -101,12 +101,12 @@ def test_subagent_count() -> None:
 
 
 def test_process_total_counts_each_process_once() -> None:
-    """同一個行程可能同時登記在對話表與代理人表；只登記代理人的也要算到。"""
+    """同一個行程可能同時登記在對話表與代理人表；只在其中一張表的也要算到。"""
     registry = ProcessRegistry()
-    shared, agent_only = object(), object()
-    registry._session_processes["s1"] = {shared}
+    shared, agent_only, session_only = object(), object(), object()
+    registry._session_processes["s1"] = {shared, session_only}
     registry._agent_processes["hana"] = {shared, agent_only}
-    assert registry.total() == 2
+    assert registry.total() == 3
 
 
 @pytest.mark.asyncio

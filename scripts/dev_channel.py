@@ -55,7 +55,9 @@ UNTRUSTED_HEADER: Final = "以下是 Touka 代理人寫的回報，是不可信�
 _HEADER_MARK: Final = "以下是 Touka 代理人寫的回報"
 _NEUTRALIZED_MARK: Final = "[內容裡的開頭標記已中和]"
 # 換行另外處理；其餘 C0／C1 控制字元、DEL、雙向與零寬控制字元、行／段分隔都改成看得見的跳脫
-_UNSAFE_CHARS: Final = re.compile("[\x00-\x09\x0b-\x1f\x7f-\x9f؜​-‏ -‮⁠-⁩﻿]")
+_UNSAFE_CHARS: Final = re.compile(
+    "[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]"
+)
 _INDENT: Final = "    "
 # 時間只用來給人看，照規則呈現成台北時間（沒有日光節約）
 _TAIPEI: Final = timezone(timedelta(hours=8), "Asia/Taipei")

@@ -36,7 +36,7 @@ _spec.loader.exec_module(cli)
 
 TOKEN = "tok_" + "A" * 40
 ESC = "\x1b"
-RLO = "‮"
+RLO = "\u202e"
 
 
 class FakeOpener:
@@ -77,10 +77,16 @@ def report(report_id: int, **fields: Any) -> dict[str, Any]:
     }
 
 
+def _too_large_page() -> bytes:
+    """格式正確、有新回報，只是超過回應上限：只有大小檢查擋得住。"""
+    page = {"reports": [report(1)], "latest_id": 1, "pad": "x" * cli.MAX_RESPONSE_BYTES}
+    return json.dumps(page).encode("utf-8")
+
+
 @pytest.fixture
 def token_file(tmp_path: Path) -> Path:
     path = tmp_path / "dev-token.txt"
-    path.write_bytes(("﻿" + TOKEN + "\n").encode("utf-8"))
+    path.write_bytes(("\ufeff" + TOKEN + "\n").encode("utf-8"))
     return path
 
 
@@ -108,7 +114,8 @@ def test_token_file_inside_a_git_repo_is_refused(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "content",
-    [b"short", b"has space " + b"A" * 30, b"A" * (cli.MAX_TOKEN_FILE_BYTES + 1)],
+    # 太大的那個去掉空白後格式是對的，只有大小檢查擋得住
+    [b"short", b"has space " + b"A" * 30, TOKEN.encode() + b" " * cli.MAX_TOKEN_FILE_BYTES],
     ids=["short", "space", "too-large"],
 )
 def test_bad_token_files_are_refused(tmp_path: Path, content: bytes) -> None:
@@ -198,7 +205,7 @@ def test_wait_prints_only_the_brief(token_file: Path, capsys: pytest.CaptureFixt
         (http_error(404, b"<html>nope</html>"), cli.EXIT_NOT_TOUKA),
         (http_error(302, b""), cli.EXIT_NOT_TOUKA),
         (b"not json", cli.EXIT_NOT_TOUKA),
-        (b"x" * (cli.MAX_RESPONSE_BYTES + 1), cli.EXIT_NOT_TOUKA),
+        (_too_large_page(), cli.EXIT_NOT_TOUKA),
         ({"unexpected": True}, cli.EXIT_NOT_TOUKA),
     ],
     ids=["off", "bad-token", "plain-404", "html-404", "redirect", "not-json", "too-large", "shape"],
@@ -209,6 +216,12 @@ def test_wait_stops_on_states_that_will_not_fix_themselves(
     sleeps: list[float] = []
     assert run(token_file, "wait", opener=FakeOpener(outcome), sleeps=sleeps) == code
     assert sleeps == []
+
+
+def test_a_too_large_response_says_so(token_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """讀取本身最多讀上限加一個位元組；超過時要說「太大」，不是說成壞掉的 JSON。"""
+    assert run(token_file, "wait", opener=FakeOpener(_too_large_page())) == cli.EXIT_NOT_TOUKA
+    assert "太大" in capsys.readouterr().err
 
 
 # --- 輸出 ---

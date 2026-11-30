@@ -34,7 +34,9 @@ MAX_REPORT_PAGE: Final = 200
 MAX_ANNOUNCEMENT_TARGETS: Final = 20
 MAX_AGENT_ID_CHARS: Final = 100
 # 公告會進靈魂的工具結果：換行與 tab 可以，其他控制字元、雙向控制字元、行／段分隔一律拒收
-UNSAFE_ANNOUNCEMENT_TEXT: Final = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f‎‏  ‪-‮⁦-⁩]")
+UNSAFE_ANNOUNCEMENT_TEXT: Final = re.compile(
+    "[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]"
+)
 
 ReportCategory = Literal["awkward_tool", "bug", "missing_feature", "workflow"]
 ReportStatus = Literal["new", "seen", "handled"]

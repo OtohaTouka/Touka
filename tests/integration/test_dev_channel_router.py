@@ -123,14 +123,22 @@ def test_status_creates_nothing_and_hides_the_hash(
     assert "token_hash" not in body
 
 
+@pytest.mark.parametrize(
+    ("method", "path"), [("post", "/switch"), ("post", "/credential"), ("delete", "/credential")]
+)
 def test_untrusted_origin_is_refused(
-    store: DevChannelStore, as_who: Any, client: TestClient
+    store: DevChannelStore, as_who: Any, client: TestClient, method: str, path: str
 ) -> None:
+    """三個寫入都查 Origin；開關先開著，確保被擋的是 Origin 而不是開關。"""
+    token = _turn_on_with_token(client, as_who)
     as_who(ADMIN)
     bad = {"Origin": "https://evil.example"}
-    assert (
-        client.post(f"{ADMIN_BASE}/switch", json={"enabled": True}, headers=bad).status_code == 403
-    )
+    kwargs: dict[str, Any] = {"headers": bad}
+    if path == "/switch":
+        kwargs["json"] = {"enabled": False}
+    assert client.request(method.upper(), f"{ADMIN_BASE}{path}", **kwargs).status_code == 403
+    as_who(None)
+    assert client.get(f"{DEV_BASE}/reports", headers=_dev(token)).status_code == 200
 
 
 def test_credential_needs_the_switch_and_the_enabler(
@@ -266,7 +274,7 @@ async def test_reports_status_announcements_and_activity(
         {"text": ""},
         {"text": "   "},
         {"text": "bell \u0007"},
-        {"text": "flip ‮ text"},
+        {"text": "flip \u202e text"},
         {"text": "x" * 2001},
         {"text": "ok", "targets": []},
         {"text": "ok", "targets": [""]},
@@ -289,3 +297,12 @@ def test_report_page_limit_is_bounded(
     token = _turn_on_with_token(client, as_who)
     too_many = client.get(f"{DEV_BASE}/reports", params={"limit": 201}, headers=_dev(token))
     assert too_many.status_code == 422
+
+
+def test_activity_counts_a_restore_in_progress(
+    store: DevChannelStore, as_who: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = _turn_on_with_token(client, as_who)
+    monkeypatch.setattr(router_module, "restore_in_progress", lambda: True)
+    activity = client.get(f"{DEV_BASE}/activity", headers=_dev(token)).json()
+    assert activity["maintenance"] >= 1
