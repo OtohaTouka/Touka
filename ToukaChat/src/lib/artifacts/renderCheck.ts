@@ -42,6 +42,8 @@ export const MAX_FRAME_PROBLEMS = 10;
 export const MAX_FRAME_PROBLEM_CHARS = 500;
 /** 同一份框文件最多認幾次執行；一直送新的「我在」就不再理會，算「沒能檢查」。 */
 export const MAX_FRAME_RUNS = 20;
+/** 每次執行的 run 最長幾個字（回報程式產生的約 10 字）。 */
+export const MAX_RUN_CHARS = 32;
 /** 送給後端的上限（後端會再驗一次）。 */
 export const MAX_SENT_ITEMS = 5;
 export const MAX_SENT_PROBLEMS = 3;
@@ -71,7 +73,7 @@ export function readFrameMessage(data: unknown, nonce: string): FrameMessage | n
   const message = data as Record<string, unknown>;
   if (message.channel !== CHECK_CHANNEL || message.nonce !== nonce) return null;
   const run = message.run;
-  if (typeof run !== 'string' || !run) return null;
+  if (typeof run !== 'string' || !run || run.length > MAX_RUN_CHARS) return null;
   if (message.type === 'hello') return { type: 'hello', run };
   if (message.type !== 'report' || !Array.isArray(message.problems)) return null;
   const problems = message.problems

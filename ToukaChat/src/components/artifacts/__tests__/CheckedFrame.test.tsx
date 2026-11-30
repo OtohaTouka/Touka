@@ -95,6 +95,16 @@ describe('CheckedFrame', () => {
     expect(f.status()).toBe('artifacts.check.unchecked');
   });
 
+  it('自己重新載入超過 MAX_FRAME_RUNS 次之後再 load，不算換頁（之後都不理）', () => {
+    const f = setup();
+    for (let i = 0; i <= MAX_FRAME_RUNS; i += 1) { f.hello(`r${i}`); f.load(); }
+    expect(f.status()).toBe('artifacts.check.unchecked');
+    f.load();
+    act(() => { vi.advanceTimersByTime(RELOAD_HELLO_WAIT_MS); });
+    expect(f.frame()).not.toBeNull();
+    expect(f.status()).toBe('artifacts.check.unchecked');
+  });
+
   it('等不到回報 → 沒能檢查', () => {
     const f = setup();
     f.hello('r1');

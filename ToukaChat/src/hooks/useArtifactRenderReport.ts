@@ -120,7 +120,7 @@ export function useArtifactRenderReport(target: CheckTarget, docKey: string, bui
   const onLoad = useCallback(() => {
     const t = track.current;
     t.loads += 1;
-    if (!watchNavigation.current || keptUp(t.loads, t.runs.size)) return;
+    if (!watchNavigation.current || t.runs.size > MAX_FRAME_RUNS || keptUp(t.loads, t.runs.size)) return;
     clearTimeout(t.wait);
     t.wait = setTimeout(() => {
       t.wait = undefined;
