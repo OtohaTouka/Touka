@@ -61,8 +61,8 @@ HEARTBEAT_TOKEN=
 # ── 雲端模式 ──────────────────────────────────────
 CLOUD_MODE=true
 
-# 你的域名（前端）
-ALLOWED_ORIGINS=https://yourdomain.com
+# 你的域名（前端）；每個用來開網頁的網址都要列，含 www（逗號分隔）。沒列的網址連登入都會被拒（ADR-0337）
+ALLOWED_ORIGINS=https://yourdomain.com,https://www.yourdomain.com
 NEXT_PUBLIC_PROXY_URL=https://api.yourdomain.com
 NEXT_PUBLIC_HEARTBEAT_URL=   # 通常不對外暴露，可留空
 

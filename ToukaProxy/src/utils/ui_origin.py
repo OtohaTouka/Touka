@@ -19,8 +19,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from src.config import settings
-from src.sandbox_kernel.spec import MAX_PORT
-from src.utils.ports import MIN_PORT, parse_port
+from src.utils.ports import MAX_PORT, MIN_PORT, parse_port
 
 if TYPE_CHECKING:
     from src.config import Settings
@@ -55,7 +54,10 @@ class UiOriginPolicy:
 
 
 def _origin_key(value: str, allowed_paths: frozenset[str] | None) -> OriginKey | None:
-    """``scheme://host[:port]`` 拆成 (scheme, host, port)；形狀不對回 None."""
+    """``scheme://host[:port]`` 拆成 (scheme, host, port)；形狀不對回 None.
+
+    主機名稱含 ``*`` 也回 None：名單不支援萬用字元，寫了要在啟動記錄看得到，不能默默比對不到。
+    """
     try:
         parts = urlsplit(value)
         port = parts.port
@@ -63,7 +65,7 @@ def _origin_key(value: str, allowed_paths: frozenset[str] | None) -> OriginKey |
         return None
     scheme = parts.scheme.lower()
     host = parts.hostname
-    if scheme not in WEB_SCHEMES or not host:
+    if scheme not in WEB_SCHEMES or not host or "*" in host:
         return None
     if parts.username is not None or parts.password is not None:
         return None
@@ -145,7 +147,17 @@ def is_ui_origin(origin: str | None, policy: UiOriginPolicy | None = None) -> bo
 
 
 def log_ignored_settings(policy: UiOriginPolicy) -> None:
-    """啟動時記一次被丟掉的設定與怎麼修（``main.py`` 在 ``setup_logging()`` 之後呼叫）."""
+    """啟動時記一次信任的網頁埠、被丟掉的設定與怎麼修.
+
+    ``main.py`` 在 ``setup_logging()`` 之後呼叫。網頁開在別的埠時，瀏覽器的預檢在 CORS 就被擋，
+    後端不會再有記錄，所以先把網頁埠記下來。
+    """
+    logger.info(
+        "🌐 [UI origin] Trusting Touka web pages on port %s (plus %d listed origins). "
+        "If the web page runs on another port, set CHAT_PORT.",
+        ", ".join(str(port) for port in sorted(policy.ports)),
+        len(policy.origins),
+    )
     for name in policy.dropped:
         logger.warning(
             "⚠️ [UI origin] Ignored %s: not a valid web port or scheme://host[:port] origin. "

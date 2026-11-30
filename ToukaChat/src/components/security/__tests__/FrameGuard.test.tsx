@@ -15,12 +15,11 @@ vi.mock('@/lib/i18n', () => ({ default: { t: (key: string) => key } }));
 const rendered = vi.fn();
 const mounted = vi.fn();
 
+// 扮演 AuthProvider：掛上後就會續期（打 API），所以「沒掛上」就代表沒打 API
 function Inner() {
     rendered();
     useEffect(() => {
         mounted();
-        // eslint-disable-next-line no-restricted-globals -- 扮演被框住時不該跑的 API 呼叫（fetch 已換成假的）
-        void fetch('http://localhost:8000/v1/auth/refresh', { method: 'POST', credentials: 'include' });
     }, []);
     return <p>inner app</p>;
 }
@@ -31,18 +30,13 @@ async function loadGuard(isFramed: boolean) {
     return (await import('../FrameGuard')).FrameGuard;
 }
 
-const fetchSpy = vi.fn(async () => new Response('{}'));
-
 beforeEach(() => {
     rendered.mockClear();
     mounted.mockClear();
-    fetchSpy.mockClear();
-    vi.stubGlobal('fetch', fetchSpy);
 });
 
 afterEach(() => {
     cleanup();
-    vi.unstubAllGlobals();
 });
 
 describe('FrameGuard', () => {
@@ -54,7 +48,6 @@ describe('FrameGuard', () => {
         expect(screen.queryByText('inner app')).toBeNull();
         expect(rendered).not.toHaveBeenCalled();
         expect(mounted).not.toHaveBeenCalled();
-        expect(fetchSpy).not.toHaveBeenCalled();
     });
 
     it('沒被框時照常顯示', async () => {

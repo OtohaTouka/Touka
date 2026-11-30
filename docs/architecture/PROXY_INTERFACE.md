@@ -565,7 +565,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 
 ABI≥4 但 Fast Open 或 MPTCP 沒關時，上表前兩列改成 `none`（`net_tcp_fastopen`／`net_mptcp`），核准後是隔離降級（檔案照樣隔離、一般 TCP 仍擋封鎖埠，但擋不住這兩種連線）。
 
-- 設定：`TOUKA_SANDBOX_STATE_DIR`（compose 設成 named volume `touka-sandbox-state` 的掛載點）、`TOUKA_SANDBOX_KERNEL_DIR`（映像 `ENV`）、`TOUKA_EXECUTOR_DIR`（有值時預期是執行器層，見下一節）；`PROXY_PORT`、`HEARTBEAT_PORT`、`CHAT_PORT` 是字串，只用來算封鎖埠。
+- 設定：`TOUKA_SANDBOX_STATE_DIR`（compose 設成 named volume `touka-sandbox-state` 的掛載點）、`TOUKA_SANDBOX_KERNEL_DIR`（映像 `ENV`）、`TOUKA_EXECUTOR_DIR`（有值時預期是執行器層，見下一節）；`PROXY_PORT`、`HEARTBEAT_PORT`、`CHAT_PORT` 是字串，用來算封鎖埠（解析在 `utils/ports.py`）；`CHAT_PORT` 另外決定後端信任的網頁埠（ADR-0337）。
 
 ## 隔離第二批（iso-c2）第二段：執行器容器與隔離狀態（ADR-0272）
 
@@ -669,6 +669,7 @@ edit_soul沿既有0-based/min50/protected delete；dispatch_subagent_group每批
 ### 1. 雙軌認證機制 (Dual-Track Auth)
 - **人類使用者 (Human Auth)**：
     - **登入端點**: `/auth/login` (核發 Access & Refresh Token)。
+    - **先查來源 (ADR-0337)** ⭐：login、refresh、logout、logout/all（含 `/v1`）一開始就 `verify_origin`：帶了 Origin 而不是 Touka 網頁就 403，在次數限制與讀 cookie 之前；沒帶 Origin 的非瀏覽器呼叫照舊。
     - **憑證儲存**: Access Token 存於前端記憶體；Refresh Token 存於 `HttpOnly` Cookie。
     - **Cookie Secure 旗標 (H1/P15 fix)** ⭐：`SECURE_COOKIES` 預設值為 `True`（生產安全優先）；開發環境透過 `.env` 明確覆蓋 `SECURE_COOKIES=false`。
     - **登入速率限制 (H2 fix)** ⭐：`/auth/login` 採 IP 滑動視窗（預設 10 次/15 分），超限回 HTTP 429 `AUTH_RATE_LIMITED`；成功登入後計數歸零。

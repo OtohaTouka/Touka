@@ -98,6 +98,7 @@ jobs:
                 ToukaProxy/src/utils/isolation_policy.py) changed=true ;;
                 ToukaProxy/src/utils/touka_dirs.py) changed=true ;;
                 ToukaProxy/src/utils/permission_repair.py) changed=true ;;
+                ToukaProxy/src/utils/ports.py) changed=true ;;
                 ToukaProxy/src/models/mcp_isolation.py) changed=true ;;
                 ToukaProxy/src/services/mcp_isolation_store.py) changed=true ;;
                 ToukaProxy/Dockerfile) changed=true ;;

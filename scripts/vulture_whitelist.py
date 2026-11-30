@@ -21,3 +21,6 @@ artifact_md
 
 # ADR-0312：urllib 處理轉址時呼叫的覆寫方法，程式裡沒有人直接呼叫。
 redirect_request
+
+# ADR-0337：Starlette CORSMiddleware 在預檢與一般回應時呼叫的覆寫方法，程式裡沒有人直接呼叫。
+is_allowed_origin

@@ -59,6 +59,7 @@ ISOLATION_PATHS = (
     "ToukaProxy/src/utils/isolation_policy.py",
     "ToukaProxy/src/utils/touka_dirs.py",
     "ToukaProxy/src/utils/permission_repair.py",
+    "ToukaProxy/src/utils/ports.py",
     "ToukaProxy/src/models/mcp_isolation.py",
     "ToukaProxy/src/services/mcp_isolation_store.py",
     "ToukaProxy/Dockerfile",

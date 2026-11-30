@@ -22,7 +22,7 @@ from src.config import Settings
 from src.core.exceptions import ToukaException
 from src.main import app
 from src.middleware.ui_origin_cors import UiOriginCORSMiddleware
-from src.routers.auth import get_auth_service
+from src.routers.auth import get_auth_service, login_rate_limiter, refresh_rate_limiter
 from src.services.auth_service import AuthService
 from src.utils import ui_origin
 from src.utils.csrf_guard import require_trusted_origin, verify_origin
@@ -138,12 +138,12 @@ def test_broken_listed_origins_are_dropped_and_never_open_everything():
         "",
         None,
         "*, null, ftp://x.example.com, https://x.example.com/path, https://user@x.example.com, "
-        "https://x.example.com?q=1, https://ok.example.com",
+        "https://x.example.com?q=1, https://*.example.com, https://ok.example.com",
     )
     assert is_ui_origin("https://ok.example.com", built)
     for origin in ("https://anything.example.com", "null", "https://x.example.com", "ftp://x.example.com"):
         assert not is_ui_origin(origin, built), origin
-    assert len(built.dropped) == 6
+    assert len(built.dropped) == 7
     assert all("ALLOWED_ORIGINS" in entry for entry in built.dropped)
 
 
@@ -168,6 +168,26 @@ def test_ignored_settings_are_logged_with_how_to_fix(caplog):
         caplog.clear()
         log_ignored_settings(DEFAULT)
     assert caplog.text == ""
+
+
+def test_startup_log_names_the_trusted_web_port(caplog):
+    # 網頁開在別的埠時預檢在 CORS 就被擋、後端沒有記錄，所以啟動時先記下信任哪個埠
+    with caplog.at_level(logging.INFO, logger="src.utils.ui_origin"):
+        log_ignored_settings(build_ui_origin_policy("4000", None, ""))
+    assert "port 4000" in caplog.text
+    assert "CHAT_PORT" in caplog.text
+
+
+def test_the_module_list_without_settings_is_the_default():
+    # conftest 清掉 CHAT_PORT、UI_DEFAULT_URL、ALLOWED_ORIGINS：沒有任何設定時，模組層的名單
+    # 只有網頁埠 3001、沒有明列網址（UI_DEFAULT_URL 的預設值不算明確設定）
+    assert ui_origin.UI_ORIGIN_POLICY.origins == frozenset()
+    assert ui_origin.UI_ORIGIN_POLICY.ports == frozenset({DEFAULT_UI_PORT})
+    with TestClient(app) as client:
+        allowed = client.get("/health", headers={"Origin": "http://localhost:3001"})
+        refused = client.get("/health", headers={"Origin": "http://localhost:3000"})
+    assert allowed.headers.get("access-control-allow-origin") == "http://localhost:3001"
+    assert "access-control-allow-origin" not in refused.headers
 
 
 # --- 埠的解析（隔離層擋埠也用這兩個） ---------------------------------------------------
@@ -292,6 +312,8 @@ def signed_in(tmp_path):
     svc.create_user(EMAIL, LOGIN_WORD)
     card = svc.authenticate_user(EMAIL, LOGIN_WORD)["refresh_token"]
     app.dependency_overrides[get_auth_service] = lambda: svc
+    refresh_rate_limiter.reset("testclient")
+    login_rate_limiter.reset("testclient")
     try:
         with policy(DEFAULT), TestClient(app) as client:
             client.cookies.set("refresh_token", card)

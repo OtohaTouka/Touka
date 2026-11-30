@@ -13,7 +13,7 @@ export const LOOPBACK_REDIRECT_MARKER = "touka_loopback";
 
 const MARKER_PARAM = `${LOOPBACK_REDIRECT_MARKER}=1`;
 const WEB_PROTOCOLS: ReadonlySet<string> = new Set(["http:", "https:"]);
-// 只在後端 CSRF 信任的兩種寫法之間換；`[::1]` 不換，換過去設定功能會被擋。
+// 只在 localhost 與 127.0.0.1 之間換；`[::1]` 不換（後端名單也信任它，換名字只處理這兩種常見寫法）。
 const SWITCHABLE_HOSTS: ReadonlySet<string> = new Set(CSRF_LOOPBACK_HOSTS);
 
 function parseUrl(value: string): URL | null {

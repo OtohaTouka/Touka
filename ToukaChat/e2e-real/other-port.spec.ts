@@ -85,8 +85,10 @@ test("同一台電腦其他埠的網頁拿不到登入卡，也不能經由後�
       document.body.appendChild(frame);
     }, WEB_ORIGIN);
     const framed = otherPage.frameLocator("#touka");
-    await expect(framed.getByRole("alert")).toContainText("Touka", { timeout: 30_000 });
-    await expect(framed.getByPlaceholder("Email")).toHaveCount(0);
+    // Next 每頁另有一個 role="alert" 的換頁播報元素（空的），所以用文字挑出 FrameGuard 的提示
+    await expect(framed.getByRole("alert").filter({ hasText: "Touka" })).toBeVisible({ timeout: 30_000 });
+    // 已登入的 Touka 沒被框住時會出現輸入框；被框時什麼都不掛上
+    await expect(framed.getByRole("textbox")).toHaveCount(0);
     await shot(otherPage, info, "framed-touka");
     expect(await refreshCookie(context)).toBe(before);
 
