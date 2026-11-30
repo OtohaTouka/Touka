@@ -680,7 +680,7 @@ edit_soul沿既有0-based/min50/protected delete；dispatch_subagent_group每批
 - **Query Token 降級驗證 (H3 fix)** ⭐: 針對無法手動注入 `Authorization` Header 的客戶端（例如瀏覽器原生 `EventSource` 的 SSE 串流連線），後端認證核心中介 `get_optional_identity` 支援從 URL Query 參數 `token` 中提取 JWT Token 並執行合法性與效期驗證。
 - **會話終止 (Logout)**:
     - **端點**: `POST /v1/auth/logout`
-    - **行為**: 伺服器會發送 `Set-Cookie` 標頭撤銷 `refresh_token`。憑 refresh cookie 撤銷這個帳號全部登入並設水位，但只認帳號裡現存那一處的卡（過得了水位、`sid` 還在，或對得上的升級前舊卡）；作廢的舊卡什麼都不做。回應 `LogoutResult`：`{"message": "Logged out", "revoked": true|false}`，不論結果都清 cookie（ADR-0334 修訂）。
+    - **行為**: 伺服器會發送 `Set-Cookie` 標頭撤銷 `refresh_token`。憑 refresh cookie 撤銷這個帳號全部登入並設水位，但只認帳號裡現存那一處的卡（過得了水位、`sid` 還在，或對得上的升級前舊卡）；作廢的舊卡什麼都不做。回應 `LogoutResult`：`{"message": "Logged out", "revoked": true|false}`，處理完成時不論有沒有撤銷都清 cookie；讀寫 `users.json` 失敗時回錯誤、cookie 不清（ADR-0334 修訂）。
     - **SSOT**: Cookie 必須設為 `path="/"`, 前端請求必須帶入 `credentials: 'include'`。
 
 ### 1.5 終端機審核 API 安全 (Terminal Approval Security) ⭐

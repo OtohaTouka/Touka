@@ -174,6 +174,18 @@ def test_login_racing_a_suspension_leaves_no_session(tmp_path):
     assert _user(svc).refresh_sessions == []
 
 
+def test_login_is_refused_when_the_watermark_is_ahead_of_the_clock(tmp_path, caplog):
+    """時鐘曾經快過頭時寫下的水位：登入作廢，不發一出生就失效的卡、不留永遠用不了的 session。"""
+    svc = _service(tmp_path)
+    _set(svc, tokens_revoked_at=BASE + 5)
+    with at(0), pytest.raises(ToukaException) as exc:
+        svc.authenticate_user(EMAIL, PASSWORD)
+    assert exc.value.code == ErrorCode.AUTH_INVALID_CREDENTIALS
+    assert _user(svc).refresh_sessions == []
+    assert "watermark is ahead of the clock" in caplog.text
+    assert _login(svc, 5)  # 時間追上水位（同秒放行）就能登入
+
+
 # --- 判定重用時設水位 -------------------------------------------------------------
 
 
@@ -341,6 +353,16 @@ def test_logout_with_a_converted_legacy_card_counts(tmp_path):
     assert _user(svc).refresh_sessions == []
 
 
+def test_logout_with_another_legacy_card_after_conversion_does_nothing(tmp_path):
+    """帳號轉換之後，另一張沒有 sid 的舊卡對不上任何 legacy_jti，舊欄位也已清掉：不算現存的一處。"""
+    svc = _service(tmp_path)
+    _set(svc, refresh_token_jti="legacy-a", refresh_token_exp=BASE + 30 * DAY)
+    _refresh(svc, _legacy_card(svc, "legacy-a"), 1)  # 轉換
+    assert _logout(svc, _legacy_card(svc, "legacy-b"), 10) is False
+    assert len(_user(svc).refresh_sessions) == 1
+    assert _user(svc).tokens_revoked_at is None
+
+
 def test_suspended_account_can_still_log_out(tmp_path):
     """升級前就停權、session 還在的帳號：登出照樣撤銷（停權不擋登出）。"""
     svc = _service(tmp_path)
@@ -429,7 +451,7 @@ def _awaken(client: TestClient):
         )
 
 
-def test_heartbeat_denied_for_a_suspended_owner_with_a_live_session(heartbeat_client):
+def test_heartbeat_denied_for_a_suspended_owner_with_a_live_session(heartbeat_client, caplog):
     client, svc = heartbeat_client
     svc.authenticate_user("hb@test.io", PASSWORD)
     users = svc._read_users()
@@ -437,6 +459,9 @@ def test_heartbeat_denied_for_a_suspended_owner_with_a_live_session(heartbeat_cl
     svc._write_users(users)
     assert svc.get_user_by_email("hb@test.io").latest_refresh_exp()
     assert _awaken(client).status_code == 403
+    # 日誌寫停權，不寫成卡過期（拒絕原因仍記 owner_login_expired）
+    assert "is suspended" in caplog.text
+    assert "refresh token expired" not in caplog.text
 
 
 def test_heartbeat_still_passes_for_an_active_owner(heartbeat_client):

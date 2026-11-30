@@ -570,6 +570,14 @@ class AuthService:
             # 密碼於驗證期間被改，或帳號在鎖外檢查之後被停權（停權會撤銷全部）→ 這次登入作廢
             if target is None or target.hashed_password != pw_snapshot or not target.is_active:
                 return
+            if not _passes_watermark(target, now_sec):
+                # 水位在這次登入的時間之後（時鐘曾經快過頭、或撤銷落在取時間與取鎖之間）：發出去的卡
+                # 一出生就失效，還會留下一筆永遠用不了的 session，所以作廢這次登入
+                logger.warning(
+                    "🛡️ Login for user %s refused: the revocation watermark is ahead of the clock",
+                    target.id,
+                )
+                return
             _admit_session(target, session, now_sec, replaces=replaced_sid)
             target.last_active_at = now_sec
             rearmed.append(True)

@@ -30,7 +30,7 @@
 *   **多使用者主權 (Human & Agent Dual-Track)**：系統區分「人類使用者 (Human User)」與「代理人 (Agent)」。人類擁有系統入口權，並透過 `users.json` (SSOT) 綁定其所屬的 Agent 擁有權。
 *   **憑證化認證 (Gate 1)**：全系統採用 JWT (JSON Web Token) 認證機制。
 *   **Bcrypt 安全盾 (Pre-hashing)**：密碼驗證實施 `SHA256 -> Bcrypt` 流程，解決 bcrypt 原生 72-byte 限制並確保密碼處理的強健性。
-*   **Refresh Token 自主閥**：Agent 的背景脈衝 (Heartbeat) 受人類授權效期控制。若使用者超過 30 天未登入，系統將暫停 Agent 的離線自主權。
+*   **Refresh Token 自主閥**：Agent 的背景脈衝 (Heartbeat) 受人類授權效期控制。若使用者超過 30 天未登入，或帳號停權中，系統將暫停 Agent 的離線自主權（ADR-0334 修訂）。
 *   **Refresh Token Replay 防護 (P13 fix)** ⭐：Refresh token 包含唯一 `jti` claim（UUID）與裝置的 `sid`。`users.json` 為每個裝置各存一個合法 jti（`refresh_sessions`，每帳號最多 10 處）；某處重用舊 token（超過 30 秒寬限）時，系統立即撤銷**全部**裝置的 session，並回傳 `AUTH_REFRESH_TOKEN_REUSE`（HTTP 401）。同一個瀏覽器重新登入換掉它原本那張。別處登入不再讓其他裝置的卡失效：卡被偷而原本那處一直沒再用時，偷到的卡可續用到登出、改密碼或停權。重用、停權與解除停權、登出都經 `revoke_all_sessions` 撤銷全部並設水位；登出只認帳號裡現存那一處的卡，作廢的舊卡不能再拿來把人登出（ADR-0334 修訂）。
 *   **自動領卡握手 (Auto-Handshake)**：只在系統尚未認領（首次安裝前）時，對完全沒帶 Authorization 的受信任私有網路 (含 Docker 內網) 請求實施「優雅降級」：當場核發通行證（預設 DebugAgent），放在回傳標頭 `X-New-Auth-Token`，讓首裝流程能建立認證鏈。沒登入的聊天見禁令 16。
 *   **身分主權物件 (AgentIdentity)**：認證通過後，系統會生成不可變的 `AgentIdentity` 物件。所有權限判定與路徑解析必須依賴此物件，而非原始字串 ID。
