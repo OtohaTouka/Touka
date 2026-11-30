@@ -14,6 +14,7 @@ from src.adapters.openai_to_claude import convert_openai_to_anthropic
 from src.adapters.schemas import OpenAIChatRequest, OpenAIMessage
 from src.middleware.layers import dev_channel as layer_module
 from src.middleware.layers.dev_channel import DevChannelLayer
+from src.models.advertised_tools import AdvertisedTools
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.services import continuity_service as cs
@@ -55,6 +56,7 @@ def _request(last: Any = "hi", *, tools: list[dict[str, Any]] | None = None) -> 
 def _ctx(**overrides: Any) -> PipelineContext:
     ctx = PipelineContext(identity=SOUL)
     ctx["agent_id"] = "Hana"
+    ctx["advertised_tools"] = AdvertisedTools(native=frozenset({"dev_channel"}))
     for key, value in overrides.items():
         ctx[key] = value
     return ctx
@@ -80,7 +82,9 @@ async def test_one_line_with_only_the_count(unread: dict[str, int]) -> None:
     ("request_kwargs", "ctx_kwargs", "counts"),
     [
         ({}, {}, {"Hana": 0}),
-        ({"tools": []}, {}, None),
+        # 請求自己帶了同名工具（_request 預設），但伺服器這一輪沒列：不附
+        ({}, {"advertised_tools": AdvertisedTools()}, None),
+        ({}, {"advertised_tools": None}, None),
         ({}, {"subagent_run": True}, None),
         ({"last": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}, {}, None),
     ],

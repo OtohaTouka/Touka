@@ -54,7 +54,11 @@ _RISK_ORDER: tuple[str, ...] = ("read_only", "safe", "dangerous")
 _UNISOLATED_HUMAN_ONLY_MODES: frozenset[str] = frozenset({"Auto", "YOLO"})
 # 執行時的風險至少是這一級，設定檔寫得再鬆也一樣（ADR-0317）：小幫手照 Touka 的模式核准，
 # 清單在 Manual 要跳卡、在 Auto 要給審查員。廣告不套，list、read 照樣看得到
-MIN_TOOL_RISK: dict[tuple[str, str], RiskClass] = {("local_files", "propose"): "dangerous"}
+# 開發者通道的回報同理（ADR-0335）：Manual 每則要人按、Auto 交審查員
+MIN_TOOL_RISK: dict[tuple[str, str], RiskClass] = {
+    ("local_files", "propose"): "dangerous",
+    ("dev_channel", "report"): "dangerous",
+}
 _raised_once: set[tuple[str, str]] = set()
 
 

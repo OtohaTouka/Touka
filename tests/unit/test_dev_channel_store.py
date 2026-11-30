@@ -26,7 +26,9 @@ from src.services.dev_channel_store import (
     REFUSED_RATE_TOTAL,
     DevChannelStore,
 )
+from src.utils import dev_channel_redact as redact_module
 from src.utils.dev_channel_redact import redact_report_text
+from src.utils.tool_records import MAX_SCAN_CHARS
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -134,12 +136,24 @@ async def test_add_report_stores_it_with_increasing_ids(tmp_path: Path) -> None:
     store = _store(tmp_path)
     first = await _add(store)
     second = await _add(store, via_subagent=True)
-    assert (first.report_id, second.report_id) == (1, 2)
+    assert (first.report_id, second.report_id) == (int(NOW), int(NOW) + 1)
     saved = _read_channel(tmp_path)["reports"]
-    assert [r["id"] for r in saved] == [1, 2]
+    assert [r["id"] for r in saved] == [int(NOW), int(NOW) + 1]
     assert saved[0]["status"] == "new"
     assert saved[0]["created_at"] == NOW
     assert saved[1]["via_subagent"] is True
+
+
+@pytest.mark.asyncio
+async def test_ids_start_from_the_clock_so_a_lost_file_never_reuses_them(tmp_path: Path) -> None:
+    """新檔的編號從 epoch 秒數開始：壞檔改名後寫入失敗、或檔案被刪，之後的編號仍比舊的大。"""
+    store = _store(tmp_path)
+    await _add(store)
+    await _add(store)
+    (tmp_path / "dev_channel" / "channel.json").unlink()
+    with patch.object(store_module, "get_current_epoch", return_value=NOW + 60):
+        later = await _add(store)
+    assert later.report_id == int(NOW) + 60
 
 
 @pytest.mark.asyncio
@@ -152,7 +166,7 @@ async def test_report_text_is_redacted_before_it_is_stored(tmp_path: Path) -> No
         recent_failures=[
             {
                 "tool": "bash",
-                "error_class": "failed",
+                "error_class": "password=hunter3hunter3 " + "X" * 5000,
                 "args": "curl -H 'Authorization: Bearer abcdefghijklmnop'",
                 "result": "",
                 "at": NOW,
@@ -163,6 +177,8 @@ async def test_report_text_is_redacted_before_it_is_stored(tmp_path: Path) -> No
     assert "sk-ant-abcdefghijklmnop" not in text
     assert "hunter2hunter2" not in text
     assert "abcdefghijklmnop" not in text
+    assert "hunter3hunter3" not in text
+    assert _read_channel(tmp_path)["reports"][0]["recent_failures"][0]["error_class"] == "failed"
     assert "DEBUG=true" in text
 
 
@@ -301,6 +317,20 @@ async def test_linked_folder_is_refused(tmp_path: Path) -> None:
     assert not (real / "channel.json").exists()
 
 
+def test_data_root_is_resolved_but_the_channel_folder_is_not(tmp_path: Path) -> None:
+    """data 根路徑上可以有連結（同 get_retired_dir）；dev_channel 這一段不解析，連結由讀寫拒絕。"""
+    real = tmp_path / "real-data"
+    real.mkdir()
+    try:
+        (tmp_path / "linked-data").symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip("this system cannot create symlinks")
+    with patch.object(
+        store_module.resource_manager, "get_base_path", return_value=str(tmp_path / "linked-data")
+    ):
+        assert store_module.dev_channel_dir() == real.resolve() / "dev_channel"
+
+
 # --- 公告 ---
 
 
@@ -389,3 +419,16 @@ def test_redaction_keeps_ordinary_values_and_newlines() -> None:
 
 def test_redaction_truncates_by_code_point() -> None:
     assert redact_report_text("遊戲畫面" * 10, 5) == "遊戲畫面…"
+
+
+def test_redaction_scans_only_a_bounded_prefix() -> None:
+    """正規式只掃前面一段（超大參數或結果不會卡住事件迴圈）。"""
+    seen: list[int] = []
+
+    def _spy(text: str) -> tuple[str, bool]:
+        seen.append(len(text))
+        return text, False
+
+    with patch.object(redact_module, "redact_secrets_from_content", _spy):
+        assert redact_report_text("x" * 1_000_000, 80).endswith("…")
+    assert seen == [80 + MAX_SCAN_CHARS]

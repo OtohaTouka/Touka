@@ -32,7 +32,7 @@
 
 - `report`：類別（`awkward_tool`／`bug`／`missing_feature`／`workflow`）、在做什麼、發生什麼、工具名、預期。存下時遮掉金鑰形狀的內容（`dev_channel_redact`），帶伺服器端的靈魂與對話編號，自動附上這段對話最近的工具失敗。子代理的回報記成「經子代理」，算在派它的靈魂名下。
 - `read_announcements`（回沒看過的並標已看）、`list_announcements`（最近 10 則）：只有靈魂本人能用，子代理不行。公告前加資料聲明、區塊 tag 中和。指定靈魂的公告只有那個靈魂看得到。
-- 風險：`report` 是 `dangerous`（Manual 每則跳卡、Auto 交審查員、YOLO 直接送）；兩個讀是 `read_only`。列工具時取最低風險，所以照常列出。live `auth_policies.json` 不改，由內建分類補上。
+- 風險：`report` 是 `dangerous`（Manual 每則跳卡、Auto 交審查員、YOLO 直接送），也是 `MIN_TOOL_RISK` 的下限，設定檔寫鬆也一樣；兩個讀是 `read_only`。列工具時取最低風險，所以照常列出。live `auth_policies.json` 不改，由內建分類補上。
 - 列出方式比照 `local_files`：schema 在 `builtin_tools_schema`，由 `offered_builtin_schemas` 濾掉不符條件的。
 
 ### 4. 最近工具失敗
@@ -57,7 +57,10 @@ pipeline 最後一層 `DevChannelLayer`（心跳的脈衝在 continuity 之後�
 - 不備份、不在個人資料匯出裡：是只有管理員看得到的開發紀錄。拿掉功能時 `data/dev_channel` 依 DATA_PROTECTION 由維護者手動刪。
 - 同名新靈魂看得到指定給舊靈魂的公告、承接已看紀錄。和 ADR-0326 的原則不同：公告是開發者寫的用法說明，不是舊靈魂的資料；開發者發指定公告時不引用回報內容。
 - 沒有隔離時、ToukaDispatch 叫起的外部 AI、或專案登記在涵蓋 data 的位置，代理人可能偽造 `state.json` 或公告（同 ADR-0325 §1 的受保護路徑前提）。
-- Manual 的核准卡看不到自動附上的失敗紀錄（建議用 Auto；PR 2 的分頁看得到全文）。
+- Manual 的核准卡和 Auto 審查員都看不到自動附上的失敗紀錄（PR 2 的分頁看得到全文）。
+- 失敗紀錄只以（靈魂、對話）分開，不分在場的人：別的管理員在開啟者靈魂的對話裡用工具失敗，之後開啟者在同一段對話回報時會附上（已遮罩、各 80 字；開啟者本來就看得到自己靈魂的對話）。
+- 心跳裡沒有在場的人，任何管理員建的排程都能讓靈魂回報或讀公告（管理員本來就能管所有排程）。
+- 回報與失敗片段會有網頁、MCP 來的不可信文字：PR 1b 的命令列小工具印出時要中和終端控制字元，開發者讀回報時當成資料。
 - 每個靈魂的工具勾選清單都看得到這個工具名稱（同 `local_files`）。
 - 子代理回報時，Auto 審查員的費用記在子代理身上，不算進父靈魂的上限。
 

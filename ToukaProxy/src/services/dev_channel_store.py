@@ -39,7 +39,7 @@ from src.models.dev_channel import (
     FailureNote,
 )
 from src.services.resource_manager import resource_manager
-from src.utils.dev_channel_redact import redact_report_text
+from src.utils.dev_channel_redact import known_error_class, redact_report_text
 from src.utils.time_utils import get_current_epoch
 
 if TYPE_CHECKING:
@@ -64,8 +64,12 @@ REFUSED_STORAGE: Final = "storage"
 
 
 def dev_channel_dir() -> Path:
-    """開發者通道資料夾的唯一來源（data 根底下，代理人碰不到）。"""
-    return Path(resource_manager.get_base_path()) / "dev_channel"
+    """開發者通道資料夾的唯一來源（data 根底下，代理人碰不到）.
+
+    只解析 data 根（路徑上可以有人做的連結，同 ``get_retired_dir``）；``dev_channel`` 這一段不解析，
+    它是連結時由不跟隨的讀寫拒絕。
+    """
+    return Path(resource_manager.get_base_path()).resolve() / "dev_channel"
 
 
 @dataclass(frozen=True)
@@ -123,10 +127,16 @@ def _clean_failure(note: FailureNote | dict[str, Any]) -> FailureNote:
     return failure.model_copy(
         update={
             "tool": redact_report_text(failure.tool, MAX_TOOL_NAME_CHARS),
+            "error_class": known_error_class(failure.error_class),
             "args": redact_report_text(failure.args, FAILURE_SNIPPET_CHARS),
             "result": redact_report_text(failure.result, FAILURE_SNIPPET_CHARS),
         }
     )
+
+
+def _fresh(now: float) -> ChannelData:
+    """新檔的編號從 epoch 秒數開始：檔案不見或壞掉重建，編號都比之前的大（每小時最多 60 則）。"""
+    return ChannelData(next_report_id=int(now), next_announcement_id=int(now))
 
 
 def _within_retention(report: DevReport, now: float) -> bool:
@@ -240,7 +250,7 @@ class DevChannelStore:
             data = self._parse_channel()
         except ValueError:
             return self._set_aside(now)
-        return data or ChannelData()
+        return data or _fresh(now)
 
     def _set_aside(self, now: float) -> ChannelData:
         """壞檔改名留著，從空的開始；編號從 epoch 秒數接續，一定比之前的大。"""
@@ -249,7 +259,7 @@ class DevChannelStore:
         resource_manager.move_file(path, aside)
         logger.error("The dev channel file was unreadable; moved it aside to %s.", aside.name)
         self._warned.discard(CHANNEL_FILE)
-        return ChannelData(next_report_id=int(now), next_announcement_id=int(now))
+        return _fresh(now)
 
     async def add_report(
         self,

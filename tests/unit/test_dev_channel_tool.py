@@ -108,6 +108,25 @@ def test_approval_per_mode(mode: str, action: str, effect: str) -> None:
     assert _policies().evaluate(context).effect == effect
 
 
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "read_only",
+        {
+            "action_param": "action",
+            "actions": {"report": "read_only", "list_announcements": "read_only"},
+        },
+    ],
+)
+def test_a_loose_policy_file_cannot_lower_report(entry: object) -> None:
+    """設定檔把回報寫成 read_only 也照樣要核准（MIN_TOOL_RISK 的下限）；讀公告照樣是 read_only。"""
+    data = json.loads(REPO_EXAMPLE.read_text(encoding="utf-8"))
+    data["tool_risk"]["tools"]["dev_channel"] = entry
+    risk = with_builtin_tool_risk(AuthPoliciesConfig.model_validate(data)).tool_risk
+    assert risk.class_for("dev_channel", "report") == "dangerous"
+    assert risk.class_for("dev_channel", "list_announcements") == "read_only"
+
+
 def test_listing_uses_the_lowest_risk_and_read_only_subagents_cannot_report() -> None:
     policies = _policies()
     listed = PolicyContext(
@@ -260,7 +279,7 @@ async def test_report_attaches_this_conversations_failures(
     payload = json.loads(result)
     assert payload["ok"] is True
     report = _saved(tmp_path)["reports"][0]
-    assert payload["report_id"] == report["id"] == 1
+    assert payload["report_id"] == report["id"]
     assert (report["agent_id"], report["session_id"], report["via_subagent"]) == (
         "Hana",
         "s1",

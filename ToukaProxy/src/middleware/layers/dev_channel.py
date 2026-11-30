@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from src.adapters.content_normalize import append_to_last_user
 from src.middleware.base import ProxyLayer
+from src.models.advertised_tools import AdvertisedTools
 from src.models.identity import AgentIdentity
 from src.services.dev_channel_store import get_dev_channel_store
 from src.services.hooks.events import last_user_prompt
@@ -31,11 +32,10 @@ NOTICE_TEMPLATE: Final = (
 _logged_errors: set[str] = set()
 
 
-def _offers_the_tool(request: Any) -> bool:
-    return any(
-        isinstance(tool, dict) and tool.get("function", {}).get("name") == DEV_CHANNEL_TOOL
-        for tool in getattr(request, "tools", None) or ()
-    )
+def _offers_the_tool(ctx: Any) -> bool:
+    """伺服器這一輪真的列出了（ToolLayer 記的清單；客戶端自己送的同名工具不算）。"""
+    advertised = ctx.get("advertised_tools")
+    return isinstance(advertised, AdvertisedTools) and DEV_CHANNEL_TOOL in advertised.native
 
 
 def notice_text(request: Any, ctx: Any) -> str | None:
@@ -44,7 +44,7 @@ def notice_text(request: Any, ctx: Any) -> str | None:
     if (
         ctx.get("subagent_run")
         or not isinstance(identity, AgentIdentity)
-        or not _offers_the_tool(request)
+        or not _offers_the_tool(ctx)
         or last_user_prompt(request) is None
     ):
         return None

@@ -23,8 +23,9 @@ from src.models.dev_channel import (
 from src.models.identity import AgentIdentity
 from src.services import tool_errors
 from src.utils.dev_channel_gate import conversation_excluded
-from src.utils.dev_channel_redact import redact_report_text
+from src.utils.dev_channel_redact import known_error_class, redact_report_text
 from src.utils.presence import PARENT_IDENTITY, PARENT_SESSION_ID
+from src.utils.secrets import mask_record_secret_keys
 from src.utils.time_utils import get_current_epoch
 from src.utils.tool_outcome import result_counts_as_success
 
@@ -34,7 +35,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 DEV_CHANNEL_TOOL = "dev_channel"
-_UNKNOWN_FAILURE = "failed"
 
 _recent: OrderedDict[tuple[str, str], deque[FailureNote]] = OrderedDict()
 _logged_errors: set[str] = set()
@@ -51,10 +51,22 @@ def conversation_of(ctx: Any) -> tuple[str, str] | None:
     return owner.agent_id, session_id
 
 
+def _redact_values(value: Any) -> Any:
+    """每個字串值各自遮（每個值的開頭就是行首，金鑰樣的「名稱＝值」才遮得到）。"""
+    if isinstance(value, str):
+        return redact_report_text(value, FAILURE_SNIPPET_CHARS)
+    if isinstance(value, dict):
+        return {key: _redact_values(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_redact_values(item) for item in value]
+    return value
+
+
 def _args_text(args: Any) -> str:
     if isinstance(args, str):
         return args
-    return json.dumps(args, ensure_ascii=False, default=str)
+    masked = _redact_values(mask_record_secret_keys(args))
+    return json.dumps(masked, ensure_ascii=False, default=str)
 
 
 def _record(ctx: Any, tool_calls: Sequence[Any], results: Sequence[tuple[str, str, str]]) -> None:
@@ -69,7 +81,7 @@ def _record(ctx: Any, tool_calls: Sequence[Any], results: Sequence[tuple[str, st
             continue
         note = FailureNote(
             tool=redact_report_text(name, MAX_TOOL_NAME_CHARS),
-            error_class=tool_errors.extract_error_class(text) or _UNKNOWN_FAILURE,
+            error_class=known_error_class(tool_errors.extract_error_class(text)),
             args=redact_report_text(_args_text(args_by_call.get(call_id)), FAILURE_SNIPPET_CHARS),
             result=redact_report_text(text, FAILURE_SNIPPET_CHARS),
             at=now,

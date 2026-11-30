@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -129,6 +130,32 @@ def test_snippets_are_redacted_and_short() -> None:
     assert "plainvalue42" not in note.args
     assert len(note.args) <= 80
     assert len(note.result) <= 80
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"command": "AWS_ACCESS_KEY=abc123 ./deploy.sh"},
+        {"path": "a.txt", "content": "x\nDEPLOY_CREDENTIAL=abc123\n"},
+        {"headers": {"X-Api-Key": "abc123"}},
+        {"headers": {"Authorization": ["abc123"]}},  # 不是字串的值只有鍵名那一步遮得到
+    ],
+)
+def test_secret_shaped_arguments_are_masked(args: dict[str, Any]) -> None:
+    """參數的每個字串值各自遮（值的開頭算行首），紀錄要遮的鍵名整個值換掉。"""
+    failures.record_tool_outcomes(
+        _ctx(), [_call("c0", "bash", args)], [("c0", "bash", "Error: failed")]
+    )
+    assert "abc123" not in failures.recent_for(_ctx())[0].args
+
+
+def test_unknown_error_classes_are_not_stored_verbatim() -> None:
+    """結果開頭是 {"error_class" 的任何文字都會被當成結構化錯誤：只收已知的種類。"""
+    hostile = json.dumps({"error_class": "password=hunter2 sk-" + "A" * 30 + " " + "X" * 30000})
+    failures.record_tool_outcomes(_ctx(), [_call("c0", "fetch")], [("c0", "fetch", hostile)])
+    note = failures.recent_for(_ctx())[0]
+    assert note.error_class == "failed"
+    assert "hunter2" not in note.result
 
 
 def test_errors_inside_the_recorder_never_escape(caplog: pytest.LogCaptureFixture) -> None:
