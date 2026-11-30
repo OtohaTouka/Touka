@@ -215,12 +215,15 @@ def test_login_in_the_same_second_as_the_reuse_still_works(tmp_path):
     assert _refresh(svc, fresh["refresh_token"], reuse_at + 1)
 
 
-def test_reuse_never_lowers_an_existing_watermark(tmp_path):
+def test_revoking_never_lowers_an_existing_watermark(tmp_path):
+    """已有較晚的水位（例如時鐘往回跳）時，撤銷全部不把水位往回拉。
+
+    重用的路徑在水位閘之後才走到（較晚的水位會先把卡擋成無效），所以用停權這條直接撤銷的路徑驗。
+    """
     svc = _service(tmp_path)
-    a = _login(svc, 0)
-    _refresh(svc, a, 2)
-    _set(svc, tokens_revoked_at=BASE + 500)  # 已有較晚的水位（例如時鐘往回跳）
-    _error(svc, a, 2 + AUTH_REFRESH_GRACE_PERIOD_SEC + 1)
+    _login(svc, 0)
+    _set(svc, tokens_revoked_at=BASE + 500)
+    _admin_update(svc, 10, {"status": "suspended"})
     assert _user(svc).tokens_revoked_at == BASE + 500
 
 
