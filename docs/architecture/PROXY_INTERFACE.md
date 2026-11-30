@@ -685,8 +685,8 @@ edit_soul沿既有0-based/min50/protected delete；dispatch_subagent_group每批
 - **優雅降級 (Local Dynamic Handshake)** ⭐: 僅限**完全未附 Authorization** 的 `is_private`／`is_loopback` 來源請求，系統自動在回應標頭 `X-New-Auth-Token` 發放新 Token。**帶失效 token（過期/簽章不符）一律 401**（不分本地/外部、不降級、不發卡），客戶端應走 `/auth/refresh` 續期；前端已登入時亦不採納 `X-New-Auth-Token`（ADR-0131／禁令 60，杜絕 DebugAgent 降級卡挾持）。發出的卡帶首裝卡記號，系統認領後驗卡一律 401（ADR-0304）。
 - **Query Token 降級驗證 (H3 fix)** ⭐: 針對無法手動注入 `Authorization` Header 的客戶端（例如瀏覽器原生 `EventSource` 的 SSE 串流連線），後端認證核心中介 `get_optional_identity` 支援從 URL Query 參數 `token` 中提取 JWT Token 並執行合法性與效期驗證。
 - **會話終止 (Logout)**:
-    - **端點**: `POST /v1/auth/logout`
-    - **行為**: 伺服器會發送 `Set-Cookie` 標頭撤銷 `refresh_token`。憑 refresh cookie 撤銷這個帳號全部登入並設水位，但只認帳號裡現存那一處的卡（過得了水位、`sid` 還在，或對得上的升級前舊卡）；作廢的舊卡什麼都不做。回應 `LogoutResult`：`{"message": "Logged out", "revoked": true|false}`，處理完成時不論有沒有撤銷都清 cookie；讀寫 `users.json` 失敗時回錯誤、cookie 不清（ADR-0334 修訂）。
+    - **端點**: `POST /v1/auth/logout`（只登出這一處）、`POST /v1/auth/logout/all`（登出所有地方；ADR-0336）
+    - **行為**: 伺服器會發送 `Set-Cookie` 標頭撤銷 `refresh_token`。`/auth/logout` 只拿掉這張卡那一處的 session（升級前還沒轉換的舊卡就清舊欄位），不設水位；那一處的 access token 帶 `sid`，跟著立刻失效。`/auth/logout/all` 撤銷這個帳號全部登入並設水位。兩個都憑 refresh cookie、只認帳號裡現存那一處的卡（過得了水位、`sid` 還在，或對得上的升級前舊卡）；作廢的舊卡什麼都不做。回應 `LogoutResult`：`{"message": "Logged out", "revoked": true|false}`，處理完成時不論有沒有撤銷都清 cookie；讀寫 `users.json` 失敗時回錯誤、cookie 不清（ADR-0334 修訂）。access token 帶 `sid` 時，`sid` 已不在 `refresh_sessions` 就當作失效（401）；沒有 `sid` 的照舊只看水位（ADR-0336）。
     - **SSOT**: Cookie 必須設為 `path="/"`, 前端請求必須帶入 `credentials: 'include'`。
 
 ### 1.5 終端機審核 API 安全 (Terminal Approval Security) ⭐

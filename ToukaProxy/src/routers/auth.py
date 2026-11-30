@@ -216,23 +216,45 @@ async def refresh(
     }
 
 
+def _logout_with_cookie(
+    request: Request, response: Response, auth_service: AuthService, *, everywhere: bool
+) -> LogoutResult:
+    """兩個登出端點共用：憑 refresh cookie 登出，處理完成時不論有沒有登出都清 cookie。
+
+    P3（認證縫）：憑 refresh cookie、不靠 get_current_user（需有效 Bearer）——使用者閒置逾 1h
+    （access 過期）點登出即得 401 → revoke 從未執行 → 30 天 refresh cookie 完好 → 下次開頁
+    session 自動復活（「登出了其實沒登出」）。ADR-0334 修訂：只有帳號裡現存的一處的卡才動手，
+    作廢的舊卡不能再拿來把人登出；回應的 ``revoked`` 說有沒有真的登出。
+    """
+    revoked = auth_service.logout_with_refresh_token(
+        request.cookies.get("refresh_token"), everywhere=everywhere
+    )
+    response.delete_cookie("refresh_token", path="/")
+    return LogoutResult(message="Logged out", revoked=revoked)
+
+
 @router.post("/logout", response_model=LogoutResult)
 async def logout(
     request: Request,
     response: Response,
     auth_service: AuthService = Depends(get_auth_service),  # noqa: B008
 ) -> LogoutResult:
-    """使用者登出：撤銷後端 token 並清除 Cookie。
+    """只登出這一處（ADR-0336）：別處的登入不受影響，這處的登入卡立刻失效。"""
+    return _logout_with_cookie(request, response, auth_service, everywhere=False)
 
-    P3（認證縫）：改為**憑 refresh cookie** 撤銷——舊制依賴 get_current_user
-    （需有效 Bearer），使用者閒置逾 1h（access 過期）點登出即得 401 → revoke 從未執行
-    → 30 天 refresh cookie 完好 → 下次開頁 session 自動復活（「登出了其實沒登出」）。
-    ADR-0334 修訂：只有帳號裡現存的一處的卡才撤銷，作廢的舊卡不能再拿來把人登出；
-    不論結果都清 cookie，回應的 ``revoked`` 說有沒有真的撤銷。
+
+@router.post("/logout/all", response_model=LogoutResult)
+async def logout_all(
+    request: Request,
+    response: Response,
+    auth_service: AuthService = Depends(get_auth_service),  # noqa: B008
+) -> LogoutResult:
+    """登出所有地方（ADR-0336）：撤銷這個帳號所有登入並設水位；換後端也走這裡（ADR-0297）。
+
+    不驗 Origin：和登出、續期一樣靠 refresh cookie 的 SameSite=lax，其他網站送不出 cookie；
+    ``UI_DEFAULT_URL`` 沒設對的部署若驗 Origin 會一律 403，讓這顆按鈕失效。
     """
-    revoked = auth_service.logout_with_refresh_token(request.cookies.get("refresh_token"))
-    response.delete_cookie("refresh_token", path="/")
-    return LogoutResult(message="Logged out", revoked=revoked)
+    return _logout_with_cookie(request, response, auth_service, everywhere=True)
 
 
 @router.get("/me", response_model=UserOut)

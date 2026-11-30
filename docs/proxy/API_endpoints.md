@@ -13,7 +13,8 @@
 ### 核心服務
 - `GET /` - 服務識別
 - `POST /v1/auth/login` - 使用者登入
-- `POST /v1/auth/logout` - 使用者登出 ⭐
+- `POST /v1/auth/logout` - 使用者登出（只登出這一處，ADR-0336）⭐
+- `POST /v1/auth/logout/all` - 登出所有地方（ADR-0336）
 - `POST /v1/auth/refresh` - Token 刷新
 - `POST /v1/auth/change-password` - 自助修改密碼（驗當前密碼→清臨時旗標→撤銷 refresh token，DA25）⭐
 - `GET /stats` - 統計數據

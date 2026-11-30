@@ -293,7 +293,7 @@ test("換帳號：活動與小點不殘留，舊身分的查詢丟掉；換回�
   await shot(page, info, "other-account");
 
   await releaseModel();
-  // 登出之後這個帳號原本的權杖不能用了
+  // 用管理員權杖查完成時間：瀏覽器登出只登出那一處，但這裡不依賴這個帳號的其他權杖（ADR-0336）
   await waitForFinished(adminToken, finished.session_id, finished.finished_at);
   await logOut(page);
   await submitLogin(page, first.email, PASSWORD);

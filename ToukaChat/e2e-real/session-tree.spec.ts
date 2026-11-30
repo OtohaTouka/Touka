@@ -134,7 +134,7 @@ test("收合後重新整理還在；換一個帳號不受影響、沒有殘留",
 
   await openSideMenu(page);
   await page.getByRole("menuitem", { name: "登出", exact: true }).click();
-  await page.getByRole("menuitem", { name: "確認登出？", exact: true }).click();
+  await page.getByRole("menuitem", { name: "確認登出這個瀏覽器？", exact: true }).click();
   await page.waitForURL((url) => url.pathname.includes("login"));
 
   // 同一頁換帳號：登出、登入都不重新載入，頁面上的狀態要自己換掉
@@ -144,7 +144,7 @@ test("收合後重新整理還在；換一個帳號不受影響、沒有殘留",
 
   await openSideMenu(page);
   await page.getByRole("menuitem", { name: "登出", exact: true }).click();
-  await page.getByRole("menuitem", { name: "確認登出？", exact: true }).click();
+  await page.getByRole("menuitem", { name: "確認登出這個瀏覽器？", exact: true }).click();
   await page.waitForURL((url) => url.pathname.includes("login"));
 
   await submitLogin(page, first.email, PASSWORD);

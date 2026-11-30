@@ -250,6 +250,7 @@ def verify_heartbeat_token(
 - 驗證 Agent 所屬人類擁有者（`users.json` SSOT）
 - 驗證 Refresh Token 效期（超過 30 天未登入則拒絕喚醒）
 - 擁有者停權中一律拒絕喚醒（停權會撤銷全部；升級前就停權、session 還留著的帳號也擋下；原因記成 `owner_login_expired`，ADR-0334 修訂）
+- 擁有者只登出一處時，別處還登入著就照常喚醒；登出最後一處或「登出所有地方」之後才擋（ADR-0336）
 - 驗證 Agent 是否具有 `heartbeat_awakening` capability
 
 ### 3. 安全策略映射 (Security Level) — DA24 加固 ⭐

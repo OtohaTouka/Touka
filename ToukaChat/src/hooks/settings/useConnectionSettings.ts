@@ -103,7 +103,8 @@ export function useConnectionSettings(onConnectionsUpdated?: () => void) {
                 return;
             }
             // 舊後端刪掉 cookie 才切，新網址第一個請求就不帶 cookie；舊後端連不上時等到上限照樣切。
-            await logoutTouka(scope.proxyOrigin, AbortSignal.timeout(PROXY_PROBE_TIMEOUT_MS));
+            // 換網址就是登出舊後端的所有地方（ADR-0297）；不丟錯，舊後端連不上時等到上限照樣切
+            await logoutTouka(scope.proxyOrigin, AbortSignal.timeout(PROXY_PROBE_TIMEOUT_MS), 'everywhere');
             toast.dismiss(toastId);
             if (getActiveProxyUrl() !== scope.proxyOrigin) return;
             publishConnections(newConns);

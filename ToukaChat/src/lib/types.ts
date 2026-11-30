@@ -127,6 +127,8 @@ export type SandboxPathGrant = components["schemas"]["SandboxPathGrant"];
 // /auth/me, /auth/register) — never the internal User with password hash / refresh JTIs.
 export type User = components["schemas"]["UserOut"];
 export type UserCreate = components["schemas"]["UserCreate"];
+// 兩個登出端點的回應：revoked 說有沒有真的登出（ADR-0334 修訂、ADR-0336）
+export type LogoutResult = components["schemas"]["LogoutResult"];
 
 export interface Skill {
     id: string;
