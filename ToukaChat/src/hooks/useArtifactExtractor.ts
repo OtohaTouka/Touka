@@ -60,7 +60,7 @@ export function useArtifactExtractor(activeSessionId: string, isSending: boolean
 
   /**
    * 回覆結束：不再用串流中記的 id 加、改或選（重新擷取可能已經換掉清單，那些 id 會失效、畫面變空白）。
-   * 只指定「這則回覆的最後一個成品」，清單裡已有就馬上選，沒有就等完整歷史重新擷取出現再選。
+   * 只把「這則回覆的最後一個成品」（連節點 id）設成待選，由之後照完整歷史的重新擷取選它。
    */
   const finalizeStream = useCallback((aiText: string, nodeId?: string) => {
     if (!mounted.current || !isRequestScopeCurrent(scope.current)) return;
@@ -70,8 +70,9 @@ export function useArtifactExtractor(activeSessionId: string, isSending: boolean
     window.dispatchEvent(new CustomEvent("touka_open_artifacts"));
   }, []);
 
-  // 換對話：上一段對話等著要選的成品作廢
+  // 換對話：上一段對話等著要選的成品作廢；串流中記的 id 也是上一段對話的，不能拿來改這段的成品
   useEffect(() => {
+    activeStreamingArtifacts.current.clear();
     useArtifacts.getState().selectWhenLoaded(null);
   }, [activeSessionId]);
 

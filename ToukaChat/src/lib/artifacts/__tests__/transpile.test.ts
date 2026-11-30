@@ -50,10 +50,16 @@ describe("transpileArtifact", () => {
     // 框裡的 window.React 是 esbuild 打包的命名空間物件（import * as React），沒有 __esModule：
     // Babel 的 interop 要能從它拿到 default（React 本身）與具名的 useState。
     // 這裡只在測試裡跑固定字串；父層程式本身仍只產生字串（見下方 SECURITY 測試）。
-    const fakeReact = {
+    // 形狀照 esbuild 的 __toESM：具名匯出是 getter，另有 default 指向原模組
+    const reactModule = {
       createElement: (...args: unknown[]) => args,
       useState: (v: unknown) => [v, () => undefined],
     };
+    const fakeReact = Object.defineProperties({}, {
+      createElement: { get: () => reactModule.createElement, enumerable: true },
+      useState: { get: () => reactModule.useState, enumerable: true },
+      default: { value: reactModule, enumerable: true },
+    });
     const mod: { exports: Record<string, unknown> } = { exports: {} };
     const requireReact = (n: string) => {
       if (n === "react") return fakeReact;

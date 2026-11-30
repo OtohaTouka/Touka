@@ -14,7 +14,7 @@
 - 來源：重新擷取（`hooks/useArtifactExtractor.ts`）時每個成品記著來源回覆的節點 id（`nodeId`）。去重只在同一則回覆裡（`extractArtifacts` 做），不同回覆一字不差的成品各留一個。
 - 編號：重新擷取時節點 id、種類、內容都相同的成品沿用原本的 id，預覽框（`key` 是 id）不重掛，React 成品的狀態不會因為打字等重畫而歸零；什麼都沒變時 `loadArtifacts` 回傳原本的 state，不通知畫面。串流中加的成品沒有節點 id，回覆結束後的第一次重新擷取會換成帶節點 id 的新編號（預覽框重掛一次）。
 - 選取只有一條規則（store 的 `loadArtifacts`）：回覆結束時 `finalizeStream(文字, 節點 id)` 用 `selectWhenLoaded` 指定這則回覆的最後一個成品（連節點 id 一起比），之後的重新擷取出現它就選它，換對話時作廢；沒有指定時，原本選的還在（節點 id、種類、內容都相同）就保留，不在就選最新的。回覆裡沒有成品時不指定，保留原本選的。
-- 串流中記的成品 id 只在送出中使用：`ChatProvider` 只在 `isSending` 時餵 `processStreamChunk`，記著的 id 不在清單了（已被重新擷取換掉）就不重加、不選；`finalizeStream` 不再用這些 id 加、改或選，免得選到失效的 id 讓預覽變空白。
+- 串流中記的成品 id 只在送出中使用：`ChatProvider` 只在 `isSending` 時餵 `processStreamChunk`，記著的 id 不在清單了（已被重新擷取換掉）就不重加、不選，換對話時清掉；`finalizeStream` 不再用這些 id 加、改或選，免得選到失效的 id 讓預覽變空白。
 - React 成品：框裡的 `require` 只在名稱完全是 `react` 時交出已載入的 React，所以照一般寫法開頭 `import React from 'react'` 的元件能預覽；其他匯入（圖表庫、圖示庫、`react-dom`）照舊顯示「不支援匯入」（ADR-0114 修訂）。實際驗證：`e2e-real/artifact-panel.spec.ts`。
 
 ## 網頁不能被其他網頁框住（ADR-0337）

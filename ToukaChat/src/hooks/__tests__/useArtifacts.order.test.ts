@@ -221,6 +221,19 @@ describe('成品清單的順序與選取（擷取＋store）', () => {
     expect(state().pendingSelection).toBeNull();
   });
 
+  it('串流中換到另一段也在串流的對話：不拿上一段記的 id 改上一段的成品', () => {
+    const { result, rerender } = renderHook(
+      ({ s }) => useArtifactExtractor(s, true, history(['一'])),
+      { initialProps: { s: 's1' } },
+    );
+    act(() => result.current.processStreamChunk(html('甲')));
+    const first = state().artifacts[0];
+    rerender({ s: 's2' });
+    act(() => result.current.processStreamChunk(html('乙')));
+    expect(state().artifacts.find((a) => a.id === first.id)?.content).toBe(first.content);
+    expect(state().artifacts).toHaveLength(2);
+  });
+
   it('沒有回覆結束時的重新擷取（例如別處存檔）保留使用者選的', () => {
     const tree = history(['一', '二', '三']);
     const { rerender } = renderHook(({ t }) => useArtifactExtractor('s1', false, t), { initialProps: { t: tree } });

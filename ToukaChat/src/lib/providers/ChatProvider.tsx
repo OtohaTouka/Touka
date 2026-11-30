@@ -172,7 +172,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   // ── ADR-0080 artifact 協調：active session 串流即時更新 + 完成回填 staticHistory ──
   // 即時 artifact 只對 active session 生效（背景串流不打擾面板），且只在還在送的時候餵
   // （結束或出錯後 entry 可能還留著，那時清單已照歷史重新擷取，不能再用串流中記的 id）；
-  // 串流完成（active 的 entry 消失）時 finalize（指定這則回覆的成品、開面板）並把已寫回
+  // 串流完成（active 的 entry 消失）時 finalize（指定這則回覆的成品）並把已寫回
   // sessions 的完成樹回填 staticHistory，使顯示無縫接續。
   const prevStreamRef = useRef<{ had: boolean; aiText: string; nodeId?: string }>({ had: false, aiText: '' });
   useEffect(() => {
