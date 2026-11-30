@@ -2520,6 +2520,9 @@
     "home_page": {
       "nav_menu_title": "導覽選單",
       "tool_panel_title": "工具面板"
+    },
+    "frame_guard": {
+      "open_directly": "Touka 不能放在其他網頁裡開。請直接用瀏覽器開這個網址。"
     }
   },
   "hooks": {

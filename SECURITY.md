@@ -77,9 +77,16 @@ Touka 為本機部署系統（localhost），安全邊界設計如下：
 
 ## Known Open Vulnerabilities
 
-### 同一台主機其他埠的網頁能拿到登入卡（2026-11-30 審查找到，改動前就有；ADR-0336「代價與限制」）
+### 其他埠的伺服器程式、讓你被登出、首裝前的領卡（ADR-0337「修不到的」）
 
-後端對本機（`localhost`、`127.0.0.1`、`[::1]`）與私有網段 IP 的任意埠、以及 `vscode-webview://`，放行帶憑證的跨來源請求（`ToukaProxy/src/main.py` 的 `_LOCAL_ORIGIN_REGEX`，`allow_credentials=True`），`/auth/refresh` 也不驗 Origin。refresh cookie 是 SameSite=Lax，同一台主機只差埠號算同站，所以跑在那台主機其他埠的網頁（自己的開發伺服器、本機模式下代理人起的預覽頁）能帶 cookie 打 `/auth/refresh` 並讀到登入卡，cookie 也跟著換新、不會被認成偷卡；「登出所有地方」擋不住常駐的這種網頁。修法（帶憑證的跨來源只放行 UI 來源，或認證端點驗 Origin，同時不弄壞用 127.0.0.1、區網 IP、手機連自架）要另外寫計畫。在那之前，不要在跑 Touka 的主機上開來路不明的網頁服務。
+後端已經只信任 Touka 自己的網頁（見下方 Known Resolved 的 ADR-0337 那段），其他埠網頁裡的腳本讀不到登入卡，也不能經由後端換卡或把你登出。還有幾點修不到：
+
+- 只擋網頁裡的腳本，擋不了那個埠上的伺服器程式：cookie 不分埠，你用瀏覽器開同一台電腦其他埠的網頁時，瀏覽器會把續期 cookie 送給那個埠的伺服器程式，它也能用自己的回應覆寫這張。所以在這台電腦上跑的開發伺服器、代理人寫的預覽伺服器，只要你用瀏覽器開過，就拿得到卡。
+- 信任靠埠號：Touka 網頁沒在跑時，別的程式占用網頁埠（例如開發伺服器自動跳到 3001），它的網頁就被當成 Touka。
+- 其他埠網頁裡的腳本能替這台主機寫 cookie。HttpOnly 讓腳本讀不到、也蓋不掉這張，但擋不住「塞滿 cookie，讓瀏覽器把 Touka 的擠掉」，所以你可能被登出。擠掉以後，對方如果在同一個 Touka 也有帳號，還能寫一張自己帳號的續期卡，讓你在不知情下用對方的帳號。這是瀏覽器規則，後端改不了。
+- 首次安裝完成前的領卡（LDH）只看來源 IP、不看 Origin：區網其他電腦開在 Touka 網頁埠的網頁，或用 DNS 重新綁定的網頁，還能拿到首裝的卡；也能用掉領卡的次數，讓首裝精靈暫時拿不到卡。只在裝好以前，改動前就有。
+
+在跑 Touka 的電腦上，不要用瀏覽器開來路不明的網頁服務（代理人起的預覽伺服器也一樣，要和你的電腦一樣可信才開）；裝好之前不要讓區網其他人連進來。Heartbeat 的 CORS 仍放行任何網站，但它不用 cookie 登入、排程要另外的金鑰，任何網站只讀得到 `/status`，列為之後的候選。
 
 ### 目前只適合一個人或互相信任的人使用
 
@@ -206,6 +213,15 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 ## Known Resolved Vulnerabilities
 
 以下是歷次內部審計與修補的紀錄。C1–N12、P1–P34、DA1–DA28、SP1–SP8 這類編號是當時審計批次裡的項目代號；設計與取捨寫在各項附的 ADR。開源之前的修補發生在私人 repo，文中的 PR 編號與 commit 在這個 repo 找不到。
+
+### 同一台電腦其他埠的網頁能拿到登入卡（2026-11-30，ui-origin，ADR-0337）
+
+| 弱點 | 修正與驗證 |
+|---|---|
+| 後端對本機與私網「任意埠」以及 `vscode-webview://` 放行帶憑證的跨來源請求，`/auth/refresh` 也不查來源；續期 cookie 是 SameSite=Lax，同一台主機只差埠號算同站，所以那台電腦其他埠的網頁（開發伺服器、下載來的網頁專案、代理人起的預覽頁）能帶 cookie 續期、讀到登入卡，續期卡也跟著換新，「登出所有地方」擋不住 | 只有一份網頁來源名單（`ToukaProxy/src/utils/ui_origin.py`）：本機或私網、開在 Touka 網頁埠（`CHAT_PORT`，沒設就是 3001），加上明確設定的 `UI_DEFAULT_URL` 與 `ALLOWED_ORIGINS`。CORS（`middleware/ui_origin_cors.py`）只對它放行，3000 埠與 webview 不再放行。`tests/unit/test_ui_origin_security.py`、`tests/unit/test_cors_origins.py`、實際驗證 `ToukaChat/e2e-real/other-port.spec.ts` |
+| 讀不到回應也照樣送得出的請求（no-cors、表單、sendBeacon）能讓後端換掉你的續期卡、用掉你的續期次數（和你共用 127.0.0.1）、讓你被誤判成偷卡，或把你登出 | login、refresh、logout、logout/all（含 `/v1`）一開始就查來源（`verify_origin`），refresh 在次數限制與讀 cookie 之前；瀏覽器送 POST 一定帶 Origin，沒帶 Origin 的非瀏覽器呼叫照舊。同上；實際驗證比對續期卡前後相同 |
+| 其他埠的網頁能把已登入的 Touka 框起來，騙你點「登出所有地方」或核准審批（同站的框會帶 cookie，請求的 Origin 又是 Touka 自己） | 正式映像的 `serve` 用 `ToukaChat/public/serve.json` 回 `X-Frame-Options: DENY` 與 `frame-ancestors 'none'`（`ToukaChat/tests/unit/serveConfig.test.ts` 用 serve 自己的格式檢查把關，寫錯會讓網頁容器一直重啟）；網頁最外層的 `FrameGuard` 被框時只顯示提示、不掛上登入那一層、不打 API（`src/components/security/__tests__/FrameGuard.test.tsx`、實際驗證） |
+| 設定頁的來源檢查名單太窄（不含區網 IP、`[::1]`、`CHAT_PORT`、`ALLOWED_ORIGINS`），區網或自訂埠開網頁、雲端只設 `ALLOWED_ORIGINS` 時寫入被拒 | `csrf_guard` 改用同一份名單。`tests/unit/test_ui_origin_security.py` |
 
 ### 被擠掉的那處 access token 還能用、只登出一處時那處的 access token 不失效（2026-11-30，session-revoke PR B，ADR-0336）
 
@@ -900,7 +916,7 @@ BK1–BK3 為備份運維強化，BK4 為下載時即時加密（ADR-0108），B
 
 | 編號 | 位置 | 類型 | 嚴重度 | 修復摘要 |
 |----|------|------|--------|---------|
-| **E17** | `ToukaProxy/src/main.py`（CORS 中介層） | 本機/區網 UI 存取遭 CORS 全面封鎖（可用性） | 🟡 Medium | 新增 `allow_origin_regex` 涵蓋 localhost／`127.0.0.1`／`[::1]`／私有區網任意埠 ＋ `vscode-webview://.*`；公網網域仍走顯式 `ALLOWED_ORIGINS` 白名單 |
+| **E17** | `ToukaProxy/src/main.py`（CORS 中介層） | 本機/區網 UI 存取遭 CORS 全面封鎖（可用性） | 🟡 Medium | 新增 `allow_origin_regex` 涵蓋 localhost／`127.0.0.1`／`[::1]`／私有區網任意埠 ＋ `vscode-webview://.*`；公網網域仍走顯式 `ALLOWED_ORIGINS` 白名單（2026-11-30 由 ADR-0337 收窄：只放行開在 Touka 網頁埠的本機與私網網頁，加上明列網址，不再放行 webview） |
 | **E21** | `ToukaProxy/src/routers/config.py`（`update_env` 500 分支） | 500 回應洩漏原始例外字串 | 🟢 Low | 移除 `error_output=str(e)`，細節只經 `logger.exception` 進伺服器日誌 |
 | **EnvSSOT** | `routers/config.py`＋`src/config.py`（`resolve_env_file_path`）＋`docker-compose.yml` | 精靈寫入密鑰的持久化路徑主權 | 🔵 Architecture | 密鑰只寫入 `resolve_env_file_path()` 解析出的 `.env`，移除裸相對 `".env"`；新增最高優先 `TOUKA_ENV_FILE`；絕不烤進映像；`apply_runtime_env()` 即時同步（compose 掛載點後由 ADR-0151 改為穩定的 `/app/host_root/.env`） |
 

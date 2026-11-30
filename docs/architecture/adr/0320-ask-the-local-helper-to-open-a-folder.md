@@ -19,7 +19,7 @@
 
 - 新端點 `POST /local-bridge/open-requests`（`/v1` 也有），參數只有路徑（1～1024 字，不能有控制字元）。路徑規則（絕對路徑、不能開放的位置）全部由小幫手判斷，Touka 不重複一份。
 - 只給人類管理員（`require_admin_human`），而且要是產生配對碼的那個人（`LOCAL_HELPER_NOT_PAIRED_HUMAN`，403）；還沒配對回 `LOCAL_HELPER_NOT_PAIRED`（409）。人和鑰匙從配對紀錄的同一次讀取拿。
-- 一定要帶信任的 Origin（新的純函式 `require_trusted_origin`；其他端點用的 `verify_origin` 不變）。這只是多一層防護：不是瀏覽器的程式可以自己帶 Origin，真正的關卡是身分加上比對配對的人。
+- 一定要帶信任的 Origin（新的純函式 `require_trusted_origin`；其他端點用的 `verify_origin` 不變）。信任的來源 2026-11-30 起是 [ADR-0337](0337-trust-only-touka-web-pages.md) 的 Touka 網頁名單（和 CORS 共用）。這只是多一層防護：不是瀏覽器的程式可以自己帶 Origin，真正的關卡是身分加上比對配對的人。
 - 模型的工具合約沒有 `request_open`，測試釘住。
 
 ### 2. 協議不升版，請求帶章

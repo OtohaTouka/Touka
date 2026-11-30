@@ -4042,6 +4042,7 @@ export interface paths {
          *
          *     H2 fix: enforces IP-based sliding-window rate limiting.
          *     H1 fix: sets Cookie secure flag from SECURE_COOKIES config.
+         *     ADR-0337：先查來源（其他埠的網頁不能換掉這個瀏覽器的續期卡，也不用掉次數）。
          */
         post: operations["login_v1_auth_login_post"];
         delete?: never;
@@ -4064,6 +4065,8 @@ export interface paths {
          * @description 重新整理 Access Token.
          *
          *     H6 fix: also rotates the refresh token (issues a new one in the cookie).
+         *     ADR-0337：先查來源、再算次數與讀 cookie——同一台電腦其他埠的網頁會帶著這個瀏覽器的 cookie，
+         *     不擋的話能讀到登入卡、換掉續期卡，或用掉你的續期次數（和你共用 127.0.0.1）。
          */
         post: operations["refresh_v1_auth_refresh_post"];
         delete?: never;
@@ -4105,8 +4108,8 @@ export interface paths {
          * Logout All
          * @description 登出所有地方（ADR-0336）：撤銷這個帳號所有登入並設水位；換後端也走這裡（ADR-0297）。
          *
-         *     不驗 Origin：和登出、續期一樣靠 refresh cookie 的 SameSite=lax，其他網站送不出 cookie；
-         *     ``UI_DEFAULT_URL`` 沒設對的部署若驗 Origin 會一律 403，讓這顆按鈕失效。
+         *     其他網站靠 refresh cookie 的 SameSite=lax 送不出 cookie；同一台電腦其他埠的網頁算同站、
+         *     送得出，所以和另外三個 cookie 入口一樣先查來源（ADR-0337，名單和 CORS 共用）。
          */
         post: operations["logout_all_v1_auth_logout_all_post"];
         delete?: never;
@@ -4288,6 +4291,7 @@ export interface paths {
          *
          *     H2 fix: enforces IP-based sliding-window rate limiting.
          *     H1 fix: sets Cookie secure flag from SECURE_COOKIES config.
+         *     ADR-0337：先查來源（其他埠的網頁不能換掉這個瀏覽器的續期卡，也不用掉次數）。
          */
         post: operations["login_auth_login_post"];
         delete?: never;
@@ -4310,6 +4314,8 @@ export interface paths {
          * @description 重新整理 Access Token.
          *
          *     H6 fix: also rotates the refresh token (issues a new one in the cookie).
+         *     ADR-0337：先查來源、再算次數與讀 cookie——同一台電腦其他埠的網頁會帶著這個瀏覽器的 cookie，
+         *     不擋的話能讀到登入卡、換掉續期卡，或用掉你的續期次數（和你共用 127.0.0.1）。
          */
         post: operations["refresh_auth_refresh_post"];
         delete?: never;
@@ -4351,8 +4357,8 @@ export interface paths {
          * Logout All
          * @description 登出所有地方（ADR-0336）：撤銷這個帳號所有登入並設水位；換後端也走這裡（ADR-0297）。
          *
-         *     不驗 Origin：和登出、續期一樣靠 refresh cookie 的 SameSite=lax，其他網站送不出 cookie；
-         *     ``UI_DEFAULT_URL`` 沒設對的部署若驗 Origin 會一律 403，讓這顆按鈕失效。
+         *     其他網站靠 refresh cookie 的 SameSite=lax 送不出 cookie；同一台電腦其他埠的網頁算同站、
+         *     送得出，所以和另外三個 cookie 入口一樣先查來源（ADR-0337，名單和 CORS 共用）。
          */
         post: operations["logout_all_auth_logout_all_post"];
         delete?: never;

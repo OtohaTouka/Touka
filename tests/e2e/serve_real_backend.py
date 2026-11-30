@@ -16,6 +16,7 @@ import os
 import sys
 import threading
 from pathlib import Path
+from urllib.parse import urlsplit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "tests" / "smoke"))
@@ -42,6 +43,8 @@ os.environ.update(  # noqa: ENV_SSOT_VIOLATION - 沙盒建好之後、載入產�
         "ENABLE_DYNAMIC_MODELS": "true",
         "SECURE_COOKIES": "false",
         "UI_DEFAULT_URL": args.web_origin,
+        # 後端只信任開在網頁埠的本機網頁（ADR-0337）；localhost 與 127.0.0.1 兩種名字都要能用
+        "CHAT_PORT": str(urlsplit(args.web_origin).port),
         "AUTH_RATE_LIMIT_MAX": AUTH_RATE_LIMIT_MAX_FOR_E2E,
         # 排程服務沒有跑，測試自己帶這個權杖打喚醒端點
         "HEARTBEAT_TOKEN": args.heartbeat_token,

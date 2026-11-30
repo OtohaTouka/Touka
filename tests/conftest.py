@@ -89,6 +89,9 @@ os.environ["HEARTBEAT_CONFIG_FILE"] = str(_SESSION_TMP_ROOT / "heartbeat-config.
 os.environ["TOUKA_BOOTSTRAP_ENABLED"] = "false"
 os.environ["QDRANT_FORCE_DISABLE_MMAP"] = "true"
 os.environ["DISPATCH_AUTOSPAWN"] = "false"
+# ADR-0337：Touka 網頁來源名單在匯入時讀這三個設定；開發者 shell 匯出的值不得改變測試看到的預設名單
+for _ui_origin_setting in ("CHAT_PORT", "UI_DEFAULT_URL", "ALLOWED_ORIGINS"):
+    os.environ.pop(_ui_origin_setting, None)
 
 # Heartbeat 的延後 FileHandler 不得在測試首個 log event 開啟 repo 日誌。
 # 保留 pytest capture 或已存在的 logging 接線；只補沒有 handler 的情況。

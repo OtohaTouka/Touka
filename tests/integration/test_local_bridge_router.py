@@ -316,7 +316,7 @@ def test_result_body_is_strict(client: TestClient) -> None:
 
 # --- 從 Touka 請小幫手開放資料夾（ADR-0320） ---
 
-ORIGIN = {"Origin": "http://localhost:3000"}
+ORIGIN = {"Origin": "http://localhost:3001"}
 OPEN_URL = "/v1/local-bridge/open-requests"
 # 路徑不以磁碟代號開頭：Touka 不判斷路徑，規則都在小幫手（PATH_LITERAL_SSOT）
 WANTED = "相片/家 2026"

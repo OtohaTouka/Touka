@@ -65,7 +65,8 @@
 *   **背景**：2026-05 完成 C1~N12 共 33 項弱點修復（詳見 `SECURITY.md` + ADR-0033）；並建立 Guard #24 端點認證守衛（ADR-0034），清零 52 個技術債端點。
 *   **守衛模組**（純函式，可獨立單元測試）：
     - **`ToukaProxy/src/core/security.py`** `AuthSecretManager` — JWT 密鑰主權，無設定時 `secrets.token_hex(32)` 自動生成
-    - **`ToukaProxy/src/utils/csrf_guard.py`** `verify_origin()` — CSRF Origin 標頭白名單驗證
+    - **`ToukaProxy/src/utils/csrf_guard.py`** `verify_origin()` — CSRF Origin 標頭白名單驗證（名單來自 `ui_origin.py`）
+    - **`ToukaProxy/src/utils/ui_origin.py`** `is_ui_origin()` — 哪些網頁算 Touka 自己的唯一判斷，CORS 與 `csrf_guard` 共用（ADR-0337）
     - **`ToukaProxy/src/utils/rate_limiter.py`** `RateLimiter` — IP 滑動視窗速率限制
     - **`ToukaProxy/src/tools/terminal.py`** `_classify_command_strategy()` — Shell metachar 偵測與升級
     - **`ToukaProxy/src/tools/builtin/evolution.py`** `_build_jail_code()` — 演化沙箱用 `json.dumps()` 轉義動態程式碼

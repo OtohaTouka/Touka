@@ -6,7 +6,13 @@
 
 - `lib/canonical_host.ts` 的 `settleLoopbackHost(activeProxyUrl, defaultProxyUrl)` 在 `AuthContext` 登入啟動、打 `/auth/refresh` 之前呼叫。網頁與生效的後端（`getActiveProxyUrl()`）都是 `localhost` 或 `127.0.0.1`、名字不同、協定相同，而且生效的後端網址經 `normalizeProxyUrl` 等於 `CONFIG.PROXY_URL` 時，`location.replace` 到後端的名字（埠、路徑、查詢、`#` 原樣），加一次性記號 `touka_loopback=1`，這次不續期、保持載入中。到了新網址看到記號只用 `history.replaceState` 拿掉，不再換，所以最多換一次。
 - 原因：兩個名字在瀏覽器是不同網站，refresh cookie（SameSite=Lax）在跨網站的回應裡存不下，重新整理就登出。`[::1]`、區網、公開網域、`vscode-webview://`、使用者在設定頁改過的後端網址都不換。本機名字清單在 `lib/loopback.ts`（`markdownImagePolicy` 共用）。實際驗證：`e2e-real/loopback-host.spec.ts`。
-- 已知限制：換過去的來源不在後端 CSRF 信任清單（`localhost:3000`、`localhost:3001`、`127.0.0.1:3001`、`UI_DEFAULT_URL`）裡時，部分設定功能回 403，例如換到 `127.0.0.1:3000`，或自訂 `CHAT_PORT` 又只設一種名字的 `UI_DEFAULT_URL`。預設 Docker 換到 `localhost:3001`，在清單裡。舊名字底下存在瀏覽器的東西（主題、草稿）不會跟過去；新名字底下另外存過的後端設定照那邊的生效（例如那邊存的是另一種名字，換過去之後名字又不一致，重新整理照樣登出、也不再換）。
+- 已知限制：後端只信任開在 Touka 網頁埠（`CHAT_PORT`，沒設就是 3001）的本機與私網網頁，加上明列網址（ADR-0337）；兩種本機名字在網頁埠都算，所以換名字不會讓設定頁被拒。網頁開在別的埠又沒設 `CHAT_PORT` 時，連後端都會被拒。舊名字底下存在瀏覽器的東西（主題、草稿）不會跟過去；新名字底下另外存過的後端設定照那邊的生效（例如那邊存的是另一種名字，換過去之後名字又不一致，重新整理照樣登出、也不再換）。
+
+## 網頁不能被其他網頁框住（ADR-0337）
+
+- 兩層：正式映像（`serve -s out`）由 `public/serve.json` 讓每個回應帶 `X-Frame-Options: DENY` 與 `Content-Security-Policy: frame-ancestors 'none'`；`npm run dev` 等不經過 serve 的情況由網頁最外層（`AuthProvider` 外面）的 `components/security/FrameGuard.tsx` 擋。
+- `FrameGuard` 在模組載入時同步判斷（`lib/framed.ts` 的 `isFramed()`：`window.top !== window.self`，不分來源）。被框時只顯示一行提示（`app.frame_guard.open_directly`），`AuthProvider` 那一層從來不掛上、不續期、不打 API。主控台會出現一次 React 418（和預先產生的 HTML 不同），是預期的；**不能**把判斷移到 `useEffect` 或 `useSyncExternalStore`，那樣第一輪會照預先產生的 HTML 掛上 `AuthProvider`，被框的那份就會去續期換卡。
+- `serve` 啟動時用 Ajv 檢查 `serve.json`，格式不對網頁容器會一直重啟：`tests/unit/serveConfig.test.ts` 用 serve 自己的 schema 把關。Touka 自己的框（成品預覽、流程圖）用 `srcdoc`，不受影響。VS Code 內建的簡易瀏覽器把網頁放在框裡，開不了 Touka。實際驗證：`e2e-real/other-port.spec.ts`。
 
 ## 專案頁的下載按鈕（ADR-0332 PR B）
 
