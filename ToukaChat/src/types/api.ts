@@ -6983,6 +6983,334 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/dev-channel/admin/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Channel Status
+         * @description 開關與有沒有憑證（不含雜湊）。
+         */
+        get: operations["channel_status_v1_dev_channel_admin_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dev-channel/admin/switch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Switch
+         * @description 打開或關閉；換一位管理員打開時舊憑證作廢。
+         */
+        post: operations["set_switch_v1_dev_channel_admin_switch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dev-channel/admin/credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Credential
+         * @description 產生開發者憑證：只有開啟者、開關開著；明文只在這次回應出現。
+         */
+        post: operations["create_credential_v1_dev_channel_admin_credential_post"];
+        /**
+         * Revoke Credential
+         * @description 作廢開發者憑證（降低風險的動作，任何人類管理員都可以）。
+         */
+        delete: operations["revoke_credential_v1_dev_channel_admin_credential_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dev-channel/dev/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Reports
+         * @description 編號大於 ``after`` 的回報（舊到新）與目前最新的編號。
+         */
+        get: operations["list_reports_v1_dev_channel_dev_reports_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dev-channel/dev/reports/{report_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Report
+         * @description 一則回報。
+         */
+        get: operations["get_report_v1_dev_channel_dev_reports__report_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dev-channel/dev/reports/{report_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Report Status
+         * @description 標狀態，只往前。
+         */
+        post: operations["set_report_status_v1_dev_channel_dev_reports__report_id__status_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dev-channel/dev/announcements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Announcement
+         * @description 發公告給全部或指定的靈魂。
+         */
+        post: operations["add_announcement_v1_dev_channel_dev_announcements_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dev-channel/dev/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Activity
+         * @description 正在跑的工作，只有數量。
+         */
+        get: operations["activity_v1_dev_channel_dev_activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dev-channel/admin/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Channel Status
+         * @description 開關與有沒有憑證（不含雜湊）。
+         */
+        get: operations["channel_status_dev_channel_admin_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dev-channel/admin/switch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Switch
+         * @description 打開或關閉；換一位管理員打開時舊憑證作廢。
+         */
+        post: operations["set_switch_dev_channel_admin_switch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dev-channel/admin/credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Credential
+         * @description 產生開發者憑證：只有開啟者、開關開著；明文只在這次回應出現。
+         */
+        post: operations["create_credential_dev_channel_admin_credential_post"];
+        /**
+         * Revoke Credential
+         * @description 作廢開發者憑證（降低風險的動作，任何人類管理員都可以）。
+         */
+        delete: operations["revoke_credential_dev_channel_admin_credential_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dev-channel/dev/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Reports
+         * @description 編號大於 ``after`` 的回報（舊到新）與目前最新的編號。
+         */
+        get: operations["list_reports_dev_channel_dev_reports_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dev-channel/dev/reports/{report_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Report
+         * @description 一則回報。
+         */
+        get: operations["get_report_dev_channel_dev_reports__report_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dev-channel/dev/reports/{report_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Report Status
+         * @description 標狀態，只往前。
+         */
+        post: operations["set_report_status_dev_channel_dev_reports__report_id__status_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dev-channel/dev/announcements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Announcement
+         * @description 發公告給全部或指定的靈魂。
+         */
+        post: operations["add_announcement_dev_channel_dev_announcements_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dev-channel/dev/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Activity
+         * @description 正在跑的工作，只有數量。
+         */
+        get: operations["activity_dev_channel_dev_activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tools/approve/{exec_id}": {
         parameters: {
             query?: never;
@@ -7393,6 +7721,28 @@ export interface components {
             revision: string;
             /** Session */
             session: null;
+        };
+        /**
+         * ActiveWork
+         * @description 正在跑的工作，只有數量（第 2 題甲的 Docker 更新看 ``total`` 是不是零）。
+         */
+        ActiveWork: {
+            /** Streams */
+            streams: number;
+            /** Activities */
+            activities: number;
+            /** Sns Replies */
+            sns_replies: number;
+            /** Subagents */
+            subagents: number;
+            /** Processes */
+            processes: number;
+            /** Pending Approvals */
+            pending_approvals: number;
+            /** Maintenance */
+            maintenance: number;
+            /** Total */
+            total: number;
         };
         /**
          * AdminUpdateUserRequest
@@ -8116,6 +8466,129 @@ export interface components {
             confirm_agent_id: string;
         };
         /**
+         * DevAnnouncementCreated
+         * @description 新公告的編號。
+         */
+        DevAnnouncementCreated: {
+            /** Announcement Id */
+            announcement_id: number;
+        };
+        /**
+         * DevAnnouncementIn
+         * @description 發公告；``targets`` 是 None 時給全部靈魂。
+         */
+        DevAnnouncementIn: {
+            /** Text */
+            text: string;
+            /** Targets */
+            targets?: string[] | null;
+        };
+        /**
+         * DevChannelStatus
+         * @description 管理員看的開關狀態（不含雜湊）。
+         */
+        DevChannelStatus: {
+            /** Enabled */
+            enabled: boolean;
+            /** Enabled By */
+            enabled_by: string | null;
+            /** Enabled At */
+            enabled_at: number | null;
+            /** Has Credential */
+            has_credential: boolean;
+        };
+        /**
+         * DevChannelSwitch
+         * @description 打開或關閉。
+         */
+        DevChannelSwitch: {
+            /** Enabled */
+            enabled: boolean;
+        };
+        /**
+         * DevCredentialCreated
+         * @description 新憑證：明文只在這次回應出現。
+         */
+        DevCredentialCreated: {
+            /** Token */
+            token: string;
+        };
+        /**
+         * DevReport
+         * @description agent 寫的一則回報；靈魂與對話一律是伺服器端的值。
+         */
+        DevReport: {
+            /** Id */
+            id: number;
+            /** Created At */
+            created_at: number;
+            /** Agent Id */
+            agent_id: string;
+            /** Session Id */
+            session_id?: string | null;
+            /**
+             * Via Subagent
+             * @default false
+             */
+            via_subagent: boolean;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "awkward_tool" | "bug" | "missing_feature" | "workflow";
+            /**
+             * Doing
+             * @default
+             */
+            doing: string;
+            /**
+             * What Happened
+             * @default
+             */
+            what_happened: string;
+            /**
+             * Tool Name
+             * @default
+             */
+            tool_name: string;
+            /**
+             * Expected
+             * @default
+             */
+            expected: string;
+            /** Recent Failures */
+            recent_failures?: components["schemas"]["FailureNote"][];
+            /**
+             * Status
+             * @default new
+             * @enum {string}
+             */
+            status: "new" | "seen" | "handled";
+            /** Status At */
+            status_at?: number | null;
+        };
+        /**
+         * DevReportPage
+         * @description 一頁回報（舊到新）與目前最新的編號。
+         */
+        DevReportPage: {
+            /** Reports */
+            reports: components["schemas"]["DevReport"][];
+            /** Latest Id */
+            latest_id: number;
+        };
+        /**
+         * DevReportStatusIn
+         * @description 標狀態：只往前（new → seen → handled）。
+         */
+        DevReportStatusIn: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "seen" | "handled";
+        };
+        /**
          * DispatchCallbackPayload
          * @description ToukaDispatch 任務完成通知的 payload 結構。
          */
@@ -8183,6 +8656,28 @@ export interface components {
             status: "failed";
             /** Error Code */
             error_code: number;
+        };
+        /**
+         * FailureNote
+         * @description 這段對話最近一次工具沒成功（內容已遮罩、截短）。
+         */
+        FailureNote: {
+            /** Tool */
+            tool: string;
+            /** Error Class */
+            error_class: string;
+            /**
+             * Args
+             * @default
+             */
+            args: string;
+            /**
+             * Result
+             * @default
+             */
+            result: string;
+            /** At */
+            at: number;
         };
         /**
          * FeedbackItem
@@ -23339,6 +23834,534 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LocalJobAck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    channel_status_v1_dev_channel_admin_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevChannelStatus"];
+                };
+            };
+        };
+    };
+    set_switch_v1_dev_channel_admin_switch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DevChannelSwitch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevChannelStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_credential_v1_dev_channel_admin_credential_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevCredentialCreated"];
+                };
+            };
+        };
+    };
+    revoke_credential_v1_dev_channel_admin_credential_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevChannelStatus"];
+                };
+            };
+        };
+    };
+    list_reports_v1_dev_channel_dev_reports_get: {
+        parameters: {
+            query?: {
+                after?: number;
+                limit?: number;
+                status?: ("new" | "seen" | "handled") | null;
+            };
+            header?: {
+                "x-touka-dev-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevReportPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_report_v1_dev_channel_dev_reports__report_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-dev-token"?: string;
+            };
+            path: {
+                report_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_report_status_v1_dev_channel_dev_reports__report_id__status_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-dev-token"?: string;
+            };
+            path: {
+                report_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DevReportStatusIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_announcement_v1_dev_channel_dev_announcements_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-dev-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DevAnnouncementIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevAnnouncementCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    activity_v1_dev_channel_dev_activity_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-dev-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActiveWork"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    channel_status_dev_channel_admin_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevChannelStatus"];
+                };
+            };
+        };
+    };
+    set_switch_dev_channel_admin_switch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DevChannelSwitch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevChannelStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_credential_dev_channel_admin_credential_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevCredentialCreated"];
+                };
+            };
+        };
+    };
+    revoke_credential_dev_channel_admin_credential_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevChannelStatus"];
+                };
+            };
+        };
+    };
+    list_reports_dev_channel_dev_reports_get: {
+        parameters: {
+            query?: {
+                after?: number;
+                limit?: number;
+                status?: ("new" | "seen" | "handled") | null;
+            };
+            header?: {
+                "x-touka-dev-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevReportPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_report_dev_channel_dev_reports__report_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-dev-token"?: string;
+            };
+            path: {
+                report_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_report_status_dev_channel_dev_reports__report_id__status_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-dev-token"?: string;
+            };
+            path: {
+                report_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DevReportStatusIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_announcement_dev_channel_dev_announcements_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-dev-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DevAnnouncementIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevAnnouncementCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    activity_dev_channel_dev_activity_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-dev-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActiveWork"];
                 };
             };
             /** @description Validation Error */

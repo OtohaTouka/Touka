@@ -6,9 +6,10 @@
 
 from __future__ import annotations
 
+import re
 from typing import Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 MAX_DOING_CHARS: Final = 500
 MAX_EXPECTED_CHARS: Final = 500
@@ -27,21 +28,116 @@ RECENT_ANNOUNCEMENTS: Final = 10
 FAILURES_PER_CONVERSATION: Final = 5
 MAX_TRACKED_CONVERSATIONS: Final = 200
 FAILURE_SNIPPET_CHARS: Final = 80
+# PR 1b 開發者入口
+DEFAULT_REPORT_PAGE: Final = 50
+MAX_REPORT_PAGE: Final = 200
+MAX_ANNOUNCEMENT_TARGETS: Final = 20
+MAX_AGENT_ID_CHARS: Final = 100
+# 公告會進靈魂的工具結果：換行與 tab 可以，其他控制字元、雙向控制字元、行／段分隔一律拒收
+UNSAFE_ANNOUNCEMENT_TEXT: Final = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f‎‏  ‪-‮⁦-⁩]")
 
 ReportCategory = Literal["awkward_tool", "bug", "missing_feature", "workflow"]
 ReportStatus = Literal["new", "seen", "handled"]
+REPORT_STATUS_ORDER: Final[tuple[ReportStatus, ...]] = ("new", "seen", "handled")
 
 
 class _Stored(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
 
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
 class DevChannelState(_Stored):
-    """開關：打開時記下是哪位管理員（只有他擁有的靈魂能用）。"""
+    """開關：打開時記下是哪位管理員（只有他擁有的靈魂能用）；開發者憑證只存雜湊（PR 1b）。"""
 
     enabled: bool = False
     enabled_by: str | None = None
     enabled_at: float | None = None
+    token_hash: str | None = None
+
+
+class DevChannelStatus(_Strict):
+    """管理員看的開關狀態（不含雜湊）。"""
+
+    enabled: bool
+    enabled_by: str | None
+    enabled_at: float | None
+    has_credential: bool
+
+
+class DevChannelSwitch(_Strict):
+    """打開或關閉。"""
+
+    enabled: bool
+
+
+class DevCredentialCreated(_Strict):
+    """新憑證：明文只在這次回應出現。"""
+
+    token: str = Field(repr=False)
+
+
+class DevReportPage(_Strict):
+    """一頁回報（舊到新）與目前最新的編號。"""
+
+    reports: list[DevReport]
+    latest_id: int
+
+
+class DevReportStatusIn(_Strict):
+    """標狀態：只往前（new → seen → handled）。"""
+
+    status: Literal["seen", "handled"]
+
+
+class DevAnnouncementIn(_Strict):
+    """發公告；``targets`` 是 None 時給全部靈魂。"""
+
+    text: str = Field(min_length=1, max_length=MAX_ANNOUNCEMENT_CHARS)
+    targets: list[str] | None = Field(default=None, min_length=1)
+
+    @field_validator("text")
+    @classmethod
+    def _safe_text(cls, value: str) -> str:
+        if UNSAFE_ANNOUNCEMENT_TEXT.search(value) or not value.strip():
+            msg = "contains characters that cannot be shown, or is blank"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("targets")
+    @classmethod
+    def _clean_targets(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        unique = list(dict.fromkeys(value))
+        if len(unique) > MAX_ANNOUNCEMENT_TARGETS or any(
+            not 1 <= len(t) <= MAX_AGENT_ID_CHARS or UNSAFE_ANNOUNCEMENT_TEXT.search(t)
+            for t in unique
+        ):
+            msg = "too many targets, or a target id is empty, too long or unsafe"
+            raise ValueError(msg)
+        return unique
+
+
+class DevAnnouncementCreated(_Strict):
+    """新公告的編號。"""
+
+    announcement_id: int
+
+
+class ActiveWork(_Strict):
+    """正在跑的工作，只有數量（第 2 題甲的 Docker 更新看 ``total`` 是不是零）。"""
+
+    streams: int
+    activities: int
+    sns_replies: int
+    subagents: int
+    processes: int
+    pending_approvals: int
+    maintenance: int
+    total: int
 
 
 class FailureNote(_Stored):

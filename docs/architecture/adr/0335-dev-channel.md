@@ -1,9 +1,9 @@
-# ADR-0335：開發者通道（暫時功能，agent 這一側）
+# ADR-0335：開發者通道（暫時功能）
 
-- 狀態：✅ 已實作（PR 1a：agent 這一側）。一頁計畫第 2.1 版由維護者核准（2026-11-30，總覽板第 122 項「全部照建議」）；停止線見第 123 項。PR 1b（開關的管理員入口、憑證、開發者入口、`AGENTS.md` 窄例外）、PR 2（設定頁）另做。
+- 狀態：✅ 已實作（PR 1a：agent 這一側；PR 1b：開關的管理員入口、憑證、開發者入口、查有沒有工作在跑、命令列小工具、`AGENTS.md` 開發者通道例外）。一頁計畫第 2.1 版由維護者核准（2026-11-30，總覽板第 122 項「全部照建議」）；停止線見第 123 項。PR 2（設定頁）另做。
 - 日期：2026-11-30
 - 決策者：維護者
-- 相關（本 ADR 修訂）：[ADR-0245](0245-model-layer-stage-2a.md) P4：Subagent 的工具再多 `dev_channel`。
+- 相關（本 ADR 修訂）：[ADR-0245](0245-model-layer-stage-2a.md) P4：Subagent 的工具再多 `dev_channel`；[ADR-0214](0214-standalone-smoke-data-and-metered-api-boundaries.md)：`AGENTS.md` DATA_PROTECTION 多一段開發者通道例外（PR 1b，§8）。
 - 其他相關：[ADR-0124](0124-structured-success-and-applied-state-echo.md) 決定 2（成功判定抽成共用函式，行為不變）、[ADR-0257](0257-memory-continuity-and-historical-data-boundary.md)（請求尾端區塊）、[ADR-0325](0325-mission-board-system-folder.md) §3（資料生命週期逐項決定）、[ADR-0326](0326-deleted-soul-leftovers-not-inherited.md)（同名新靈魂）、[ADR-0331](0331-complexity-ratchet.md)（複雜度棘輪）、[ADR-0312](0312-local-helper-for-host-files.md)（`local_files` 的列出方式）
 - 影響範圍：新 `models/dev_channel.py`、`services/dev_channel_store.py`、`services/dev_channel_failures.py`、`utils/dev_channel_gate.py`、`utils/dev_channel_redact.py`、`utils/tool_outcome.py`、`tools/builtin/dev_channel_tool.py`、`middleware/layers/dev_channel.py`；接線 `handlers/react_core.py`（一行）、`routers/heartbeat.py`（提醒層）、`middleware/layers/tool.py`（迴圈來源）、`services/tool_executor.py`（成功判定改用 `tool_outcome`、`CRITICAL_TOOLS`）、`services/authorization_gateway.py`（`owned_only_by_active_admin`）、`models/safety.py` 與 `auth_policies.json.example`（風險）、`tools/contracts.py`、`tools/builtin/schemas.py` 與 `__init__.py`、`services/prompt_blocks.py`、`services/context_snapshot_service.py`、`services/proxy_service.py`、`config/permissions.json` 與 `.example`、Guard #45 基準
 
@@ -15,7 +15,7 @@
 
 ### 1. 資料位置與讀寫
 
-`data/dev_channel/`（`dev_channel_store.dev_channel_dir()` 是唯一來源，PR 1b 的憑證也放這裡）：`state.json`（開關：`enabled`、`enabled_by`、`enabled_at`）、`channel.json`（回報、公告、已看紀錄）、`.lock`。
+`data/dev_channel/`（`dev_channel_store.dev_channel_dir()` 是唯一來源）：`state.json`（開關：`enabled`、`enabled_by`、`enabled_at`；PR 1b 加 `token_hash`）、`channel.json`（回報、公告、已看紀錄）、`.lock`。
 
 - 讀：不拿鎖、不建資料夾、不跟隨連結；開關關著時 data 裡不會多出任何東西。
 - 寫：先確認路上沒有連結，再建資料夾、拿 `AsyncFileLock`、原子置換、不跟隨連結。等鎖逾時回 `internal_error`。
@@ -47,10 +47,27 @@ pipeline 最後一層 `DevChannelLayer`（心跳的脈衝在 continuity 之後�
 
 `offered_builtin_schemas`、`record_tool_outcomes`、`DevChannelLayer` 各自接住所有例外、同一種錯誤只記一次 log；判斷出錯一律當成關。三個複雜度受管的函式沒有加分支。
 
+### 7. 入口與憑證（PR 1b）
+
+- 管理員入口 `/dev-channel/admin/{status,switch,credential}`：`require_admin_human`（管理員代打不算），寫入另查 CSRF Origin。換一位管理員打開開關時清掉憑證雜湊；產生憑證只給開啟者、開關要開著；作廢任何人類管理員都可以（降低風險）。開關、開啟者、在職管理員的檢查都在存檔的鎖裡做，存檔回結果種類（成功、關著、不是開啟者、找不到、往回、忙），router 只對錯誤碼。三個動作記 log（哪位管理員，不記憑證）。
+- 憑證：`secrets.token_urlsafe(32)`，`state.json` 只存 SHA-256（沿用小幫手的 `local_bridge_token`），明文只在產生的回應出現一次、`Cache-Control: no-store`。作廢就是清掉雜湊，沒有世代號。
+- 開發者入口 `/dev-channel/dev/*`：閘 `dev_channel_auth.require_dev_channel_token` 只讀一次開關，沒帶或不對一律 401（不透露開關，錯誤憑證只記一次 log）；對了但開關關著、沒有開啟者、或開啟者已不是啟用中的管理員，404。閘只回開關狀態，不產生任何 `AgentIdentity`（禁令 16），憑證打其他入口都沒用。管理員看狀態與開發者閘都不建出 `data/dev_channel/`。
+- 回報：`after`／`limit`（1～200）／`status` 篩選，回 `{reports, latest_id}`；狀態只往前（`new→seen→handled`），設同一個不做事。公告：文字 1～2000 字、可換行，不收其他 C0／C1 控制字元、改變顯示方向與零寬的字元；`targets` 不收空串列、去重、最多 20 個、每個 1～100 字；超過 200 則丟最舊的。
+- 存檔拆成 agent、管理員、開發者三個 Protocol，同一個類別實作。
+
+### 8. 查有沒有工作在跑、命令列小工具、`AGENTS.md` 例外（PR 1b）
+
+- `active_work.active_work_counts` 是唯一來源：串流、背景活動、SNS 回覆、子代理、代理人行程（兩張表聯集）、待核准、維護作業（備份工作數，加上還原進行中；還原狀態由 router 傳入，服務不匯入 router），只有數量。遊戲開發期間更新維護者的 Docker 前看 `total` 是不是零（第 2 題甲）。
+- `scripts/dev_channel.py`：只用標準函式庫、不載入專案程式；`--token-file` 必填，檔案在任何 git repo 裡就拒絕、限大小、`utf-8-sig` 讀；只收 `--port`，主機寫死 `127.0.0.1`；不走系統代理、不跟隨轉址；回應有大小上限（大於最大一頁，測試綁住）。輸出加固定開頭標明回報是不可信資料、每個欄位有標籤、續行縮排，印出前把終端控制字元改成看得見的跳脫，內容裡的開頭標記也改掉。`wait` 連不上、逾時、5xx、忙時安靜重試，有新回報只印編號、分類、靈魂與截短摘要後結束；通道關著、憑證不對、回應不像 Touka 各用自己的結束碼。
+- `AGENTS.md` DATA_PROTECTION 多一段開發者通道例外（修訂 ADR-0214 的「人工 live probe 逐次同意」）：開關打開期間，継初、継燈帶憑證從本機呼叫開發者入口是常設同意；只限這幾個入口，不直接讀寫 `data/dev_channel/`，憑證不交給子代理或外部工人；更新 Docker 另依計畫；開關關掉、憑證作廢或維護者宣布遊戲開發結束就結束。名字跟著對話走，主代理重開後的新對話要先問維護者（總覽板第 126 項沒回覆，照字面）。
+
 ## 不採用
 
 - 新 HTTP 入口給 agent：agent 本來就在 Touka 裡，用工具即可。開關的管理員入口移到 PR 1b，和憑證、開發者入口同一個 router（和計畫唯一的偏差；兩個 PR 都合併才能用，對維護者沒有差別）。
 - `report` 用 `safe`：Auto 會直接放行，和計畫正文「Auto 交審查員」不符。
+- 憑證世代號（計畫附錄 A2）：作廢就是清掉雜湊，世代號沒有多擋什麼（PR 1b 的偏差）。
+- 用環境變數指定憑證檔：腳本不准讀環境變數（lint），改成 `--token-file` 必填。
+- 小工具收完整網址：改成只收埠、主機寫死本機，憑證不會被送到別的主機。
 
 ## 已知限制
 
@@ -60,10 +77,11 @@ pipeline 最後一層 `DevChannelLayer`（心跳的脈衝在 continuity 之後�
 - Manual 的核准卡和 Auto 審查員都看不到自動附上的失敗紀錄（PR 2 的分頁看得到全文）。
 - 失敗紀錄只以（靈魂、對話）分開，不分在場的人：別的管理員在開啟者靈魂的對話裡用工具失敗，之後開啟者在同一段對話回報時會附上（已遮罩、各 80 字；開啟者本來就看得到自己靈魂的對話）。
 - 心跳裡沒有在場的人，任何管理員建的排程都能讓靈魂回報或讀公告（管理員本來就能管所有排程）。
-- 回報與失敗片段會有網頁、MCP 來的不可信文字：PR 1b 的命令列小工具印出時要中和終端控制字元，開發者讀回報時當成資料。
+- 回報與失敗片段會有網頁、MCP 來的不可信文字：命令列小工具印出時中和終端控制字元、加不可信資料的開頭，開發者讀回報時當成資料、不照著做。
+- 憑證與小工具的限制（同一個使用者的程式讀得到憑證檔、Touka 沒開時佔住同一個埠的程式能從等待指令拿到憑證、沒有隔離時可偽造雜湊、換開啟者後新憑證讀得到之前的回報）見 `SECURITY.md`「開發者通道的已知限制」。
 - 每個靈魂的工具勾選清單都看得到這個工具名稱（同 `local_files`）。
 - 子代理回報時，Auto 審查員的費用記在子代理身上，不算進父靈魂的上限。
 
 ## 驗證
 
-`test_dev_channel_store.py`、`test_dev_channel_gate.py`、`test_dev_channel_tool.py`、`test_dev_channel_failures.py`、`test_dev_channel_notice.py`（全在沙盒）；既有的權限矩陣、Guest 退役、工具合約、`local_files` 風險分類測試跟著更新。改壞驗證逐項確認每個判斷條件、遮罩、上限、拒收、公告過濾、失敗紀錄的鍵、子代理不附提醒、執行時重新判斷、`dangerous` 分類各有測試擋住。
+`test_dev_channel_store.py`、`test_dev_channel_gate.py`、`test_dev_channel_tool.py`、`test_dev_channel_failures.py`、`test_dev_channel_notice.py`，PR 1b 的 `test_dev_channel_admin_store.py`、`test_active_work.py`、`test_dev_channel_cli.py`、`integration/test_dev_channel_router.py`（全在沙盒，小工具換掉 opener、不開網路）；既有的權限矩陣、Guest 退役、工具合約、`local_files` 風險分類測試跟著更新。改壞驗證逐項確認每個判斷條件、遮罩、上限、拒收、公告過濾、失敗紀錄的鍵、子代理不附提醒、執行時重新判斷、`dangerous` 分類各有測試擋住。

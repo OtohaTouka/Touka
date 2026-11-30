@@ -25,6 +25,7 @@ from filelock import AsyncFileLock, Timeout
 from src.models.dev_channel import (
     FAILURE_SNIPPET_CHARS,
     HANDLED_RETENTION_SECONDS,
+    MAX_ANNOUNCEMENTS,
     MAX_DOING_CHARS,
     MAX_EXPECTED_CHARS,
     MAX_REPORTS,
@@ -32,8 +33,10 @@ from src.models.dev_channel import (
     MAX_WHAT_HAPPENED_CHARS,
     RATE_WINDOW_SECONDS,
     RECENT_ANNOUNCEMENTS,
+    REPORT_STATUS_ORDER,
     REPORTS_PER_HOUR_TOTAL,
     REPORTS_PER_SOUL_PER_HOUR,
+    Announcement,
     ChannelData,
     DevChannelState,
     DevReport,
@@ -41,12 +44,13 @@ from src.models.dev_channel import (
 )
 from src.services.resource_manager import resource_manager
 from src.utils.dev_channel_redact import known_error_class, redact_report_text
+from src.utils.local_bridge_token import hash_token, new_token
 from src.utils.time_utils import get_current_epoch
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
-    from src.models.dev_channel import Announcement
+    from src.models.dev_channel import ReportStatus
     from src.models.identity import AgentIdentity
 
 logger = logging.getLogger(__name__)
@@ -62,6 +66,11 @@ REFUSED_RATE_TOTAL: Final = "rate_total"
 REFUSED_FULL: Final = "full"
 REFUSED_BUSY: Final = "busy"
 REFUSED_STORAGE: Final = "storage"
+# PR 1b
+REFUSED_OFF: Final = "off"
+REFUSED_NOT_ENABLER: Final = "not_enabler"
+REFUSED_NOT_FOUND: Final = "not_found"
+REFUSED_BACKWARDS: Final = "backwards"
 
 
 def dev_channel_dir() -> Path:
@@ -83,6 +92,60 @@ class AddResult:
 
     report_id: int | None = None
     refusal: str | None = None
+
+
+@dataclass(frozen=True)
+class Outcome[T]:
+    """寫入的結果：成功有 ``value``；沒做有 ``refusal``（本模組的 ``REFUSED_*``）。"""
+
+    value: T | None = None
+    refusal: str | None = None
+
+
+class DevChannelAdminStore(Protocol):
+    """管理員入口用：開關與憑證。"""
+
+    def state(self) -> DevChannelState:
+        """開關。"""
+        ...
+
+    async def set_switch(self, human_id: str, *, enabled: bool) -> Outcome[DevChannelState]:
+        """打開或關閉。"""
+        ...
+
+    async def create_credential(self, human_id: str) -> Outcome[str]:
+        """產生開發者憑證。"""
+        ...
+
+    async def revoke_credential(self) -> Outcome[bool]:
+        """作廢開發者憑證。"""
+        ...
+
+
+class DevChannelDevStore(Protocol):
+    """開發者入口用：回報與公告。"""
+
+    def state(self) -> DevChannelState:
+        """開關。"""
+        ...
+
+    def list_reports(
+        self, *, after: int, limit: int, status: str | None = None
+    ) -> tuple[list[DevReport], int]:
+        """某編號之後的回報與最新編號。"""
+        ...
+
+    def get_report(self, report_id: int) -> DevReport | None:
+        """一則回報。"""
+        ...
+
+    async def set_report_status(self, report_id: int, status: ReportStatus) -> Outcome[DevReport]:
+        """標狀態。"""
+        ...
+
+    async def add_announcement(self, text: str, targets: list[str] | None) -> Outcome[int]:
+        """發公告。"""
+        ...
 
 
 class DevChannelStoreProtocol(Protocol):
@@ -333,6 +396,124 @@ class DevChannelStore:
         _log_failure("read dev channel announcements", failure)
         return None
 
+    # --- PR 1b：開關、憑證、回報與公告（檢查都在鎖裡）---
+
+    async def _locked[T](self, what: str, operation: Callable[[], Outcome[T]]) -> Outcome[T]:
+        try:
+            async with self._lock():
+                return operation()
+        except Timeout:
+            return Outcome(refusal=REFUSED_BUSY)
+        except OSError as exc:
+            failure = exc
+        _log_failure(what, failure)
+        return Outcome(refusal=REFUSED_STORAGE)
+
+    def _state_for_write(self) -> DevChannelState:
+        try:
+            text = self._read_text(STATE_FILE)
+            return DevChannelState() if text is None else DevChannelState.model_validate_json(text)
+        except ValueError:
+            return DevChannelState()  # 壞檔：照關著處理，這次寫入覆蓋
+
+    def _write_state(self, state: DevChannelState) -> None:
+        resource_manager.write_file_text_no_follow(
+            self._dir() / STATE_FILE, state.model_dump_json(indent=1)
+        )
+
+    async def set_switch(self, human_id: str, *, enabled: bool) -> Outcome[DevChannelState]:
+        """打開記下這位管理員；換一位管理員打開時舊憑證作廢。關閉留著憑證（關著時沒用）。"""
+        if not enabled and not resource_manager.exists(self._dir() / STATE_FILE):
+            return Outcome(value=DevChannelState())
+
+        def _switch() -> Outcome[DevChannelState]:
+            state = self._state_for_write()
+            if enabled:
+                keep = state.token_hash if state.enabled_by == human_id else None
+                update = {"enabled_by": human_id, "enabled_at": get_current_epoch()}
+                state = state.model_copy(update={**update, "token_hash": keep})
+            state = state.model_copy(update={"enabled": enabled})
+            self._write_state(state)
+            return Outcome(value=state)
+
+        return await self._locked("switch the dev channel", _switch)
+
+    async def create_credential(self, human_id: str) -> Outcome[str]:
+        """開關開著、而且是開啟者本人才產生；舊憑證立刻失效，明文只回這一次。"""
+
+        def _create() -> Outcome[str]:
+            state = self._state_for_write()
+            if not state.enabled:
+                return Outcome(refusal=REFUSED_OFF)
+            if state.enabled_by != human_id:
+                return Outcome(refusal=REFUSED_NOT_ENABLER)
+            token = new_token()
+            self._write_state(state.model_copy(update={"token_hash": hash_token(token)}))
+            return Outcome(value=token)
+
+        return await self._locked("create a dev channel credential", _create)
+
+    async def revoke_credential(self) -> Outcome[bool]:
+        """作廢憑證（清掉雜湊）。"""
+        if not resource_manager.exists(self._dir() / STATE_FILE):
+            return Outcome(value=True)
+
+        def _revoke() -> Outcome[bool]:
+            self._write_state(self._state_for_write().model_copy(update={"token_hash": None}))
+            return Outcome(value=True)
+
+        return await self._locked("revoke the dev channel credential", _revoke)
+
+    def list_reports(
+        self, *, after: int, limit: int, status: str | None = None
+    ) -> tuple[list[DevReport], int]:
+        """編號大於 ``after`` 的回報（舊到新，最多 ``limit`` 則）與目前最新的編號。"""
+        reports = sorted(self._channel_for_read().reports, key=lambda r: r.id)
+        latest = reports[-1].id if reports else 0
+        picked = [r for r in reports if r.id > after and (status is None or r.status == status)]
+        return picked[:limit], latest
+
+    def get_report(self, report_id: int) -> DevReport | None:
+        """一則回報；沒有回 None。"""
+        return next((r for r in self._channel_for_read().reports if r.id == report_id), None)
+
+    async def set_report_status(self, report_id: int, status: ReportStatus) -> Outcome[DevReport]:
+        """只往前（new → seen → handled）；同一個狀態不做事、不更新時間。"""
+
+        def _set() -> Outcome[DevReport]:
+            data = self._channel_for_write(get_current_epoch())
+            report = next((r for r in data.reports if r.id == report_id), None)
+            if report is None:
+                return Outcome(refusal=REFUSED_NOT_FOUND)
+            current = REPORT_STATUS_ORDER.index(report.status)
+            wanted = REPORT_STATUS_ORDER.index(status)
+            if wanted < current:
+                return Outcome(refusal=REFUSED_BACKWARDS)
+            if wanted == current:
+                return Outcome(value=report)
+            updated = report.model_copy(update={"status": status, "status_at": get_current_epoch()})
+            data.reports = [updated if r.id == report_id else r for r in data.reports]
+            self._write(data)
+            return Outcome(value=updated)
+
+        return await self._locked("set a dev report status", _set)
+
+    async def add_announcement(self, text: str, targets: list[str] | None) -> Outcome[int]:
+        """存一則公告；超過 ``MAX_ANNOUNCEMENTS`` 時去掉最舊的（公告不是使用者資料）。"""
+
+        def _add() -> Outcome[int]:
+            now = get_current_epoch()
+            data = self._channel_for_write(now)
+            new = Announcement(
+                id=data.next_announcement_id, created_at=now, text=text, targets=targets
+            )
+            data.announcements = [*data.announcements, new][-MAX_ANNOUNCEMENTS:]
+            data.next_announcement_id += 1
+            self._write(data)
+            return Outcome(value=new.id)
+
+        return await self._locked("store a dev announcement", _add)
+
     def _read_unread_locked(self, identity: AgentIdentity) -> list[Announcement]:
         try:
             data = self._parse_channel()
@@ -351,6 +532,20 @@ class DevChannelStore:
 
 
 @lru_cache(maxsize=1)
-def get_dev_channel_store() -> DevChannelStoreProtocol:
-    """程序裡共用的那一份。"""
+def _shared_store() -> DevChannelStore:
     return DevChannelStore()
+
+
+def get_dev_channel_store() -> DevChannelStoreProtocol:
+    """程序裡共用的那一份（agent 這一側：工具、提醒層、憑證閘讀開關）。"""
+    return _shared_store()
+
+
+def get_dev_channel_admin_store() -> DevChannelAdminStore:
+    """同一份，管理員入口只看得到開關與憑證。"""
+    return _shared_store()
+
+
+def get_dev_channel_dev_store() -> DevChannelDevStore:
+    """同一份，開發者入口只看得到回報與公告。"""
+    return _shared_store()
