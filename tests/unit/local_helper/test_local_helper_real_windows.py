@@ -34,7 +34,13 @@ from touka_local.presence import AttentionTracker
 from touka_local.service import CLOSE_BLOCKED, CLOSE_WAIT, STATE_UNPAIRED, HelperService
 from touka_local.settings import ModeSwitches, Settings, load_settings
 from touka_local.tray import ICON_ALERT, MENU, Tray, icon_kind
-from touka_local.view import QUIT_LABEL, TRAY_TITLE, tray_notice, tray_tooltip
+from touka_local.view import (
+    QUIT_LABEL,
+    TRAY_TITLE,
+    close_hint_text,
+    tray_notice,
+    tray_tooltip,
+)
 from touka_local.winapi import (
     acquire_single_instance,
     consume_show_event,
@@ -509,6 +515,27 @@ def _fake_tray(_root, on_left, on_right) -> _FakeTray:
     return _FakeTray(on_left, on_right)
 
 
+class _NoTray(_FakeTray):
+    """建不起來的系統匣。"""
+
+    def create(self, _make_image, tooltip: str) -> bool:
+        self.created_with = tooltip
+        return False
+
+
+def _no_tray(_root, on_left, on_right) -> _NoTray:
+    return _NoTray(on_left, on_right)
+
+
+def _has_systray(root) -> bool:
+    """這個 Tk 有沒有 tk systray（3.12 的 Tk 8.6 沒有，小幫手的 Tk 9.0 有）。"""
+    try:
+        root.tk.call("tk", "systray", "exists")
+    except tkinter.TclError:
+        return False
+    return True
+
+
 class _ShowRequests:
     """代替命名事件：測試把「再開一次」放進來，主視窗每一輪取一次。"""
 
@@ -522,7 +549,7 @@ class _ShowRequests:
         return False
 
 
-def _build_main_window(real, tmp_path: Path, *, show_ready: bool = True):
+def _build_main_window(real, tmp_path: Path, *, show_ready: bool = True, make_tray=_fake_tray):
     operations, book, _open_dir, _trash = real
     switches = ModeSwitches(tmp_path / "helper")
     gate = ApprovalGate(clock=lambda: 0.0)
@@ -554,7 +581,7 @@ def _build_main_window(real, tmp_path: Path, *, show_ready: bool = True):
         show_requested=requests,
         show_ready=show_ready,
         tracker=AttentionTracker(clock=lambda: 0.0),
-        make_tray=_fake_tray,
+        make_tray=make_tray,
     )
     return window, switches, tmp_path / "helper", requests
 
@@ -882,11 +909,7 @@ def test_the_real_tray_icon_is_created_or_cleanly_refused() -> None:
     root = tkinter.Tk()
     root.withdraw()
     try:
-        try:
-            root.tk.call("tk", "systray", "exists")
-            has_systray = True
-        except tkinter.TclError:
-            has_systray = False
+        has_systray = _has_systray(root)
         made = Tray(root, (tkinter.TclError,), on_left=lambda: None, on_right=lambda: None)
         created = made.create(lambda data: tkinter.PhotoImage(master=root, data=data), "測試")
         assert created is has_systray
@@ -896,3 +919,54 @@ def test_the_real_tray_icon_is_created_or_cleanly_refused() -> None:
             root.tk.call("tk", "systray", "destroy")
     finally:
         root.destroy()
+
+
+@pytest.mark.parametrize(("make_tray", "ready"), [(_fake_tray, True), (_no_tray, False)])
+def test_the_close_hint_follows_whether_the_tray_exists(
+    real, tmp_path: Path, make_tray, *, ready: bool
+) -> None:
+    window, _switches, _helper, _requests = _build_main_window(real, tmp_path, make_tray=make_tray)
+    try:
+        # 建不起來時和 0.6.0 一字不差
+        expected = close_hint_text(show_ready=True, tray_ready=ready)
+        assert window._close_hint.cget("text") == expected
+    finally:
+        window._root.destroy()
+
+
+def test_the_real_tray_is_wired_into_the_main_window(real, tmp_path: Path) -> None:
+    # 用 main() 的 _make_tray：Tk 8.6 建不起來、Tk 9.0 建得起來（主視窗銷毀時 Tk 會拿掉圖示）
+    window, _switches, _helper, _requests = _build_main_window(
+        real, tmp_path, make_tray=app_module._make_tray
+    )
+    try:
+        has_systray = _has_systray(window._root)
+        assert window._tray_ready is has_systray
+        assert window._close_hint.cget("text") == close_hint_text(
+            show_ready=True, tray_ready=has_systray
+        )
+    finally:
+        window._root.destroy()
+
+
+def test_the_tray_buttons_and_menu_are_the_planned_ones(main_window) -> None:
+    window, _switches, _helper = main_window
+    assert window._tray.on_left == window._show_window
+    assert window._tray.on_right == window._popup_tray_menu
+    menu = window._tray_menu
+    assert menu.index("end") == len(MENU) - 1
+    assert [menu.entrycget(i, "label") for i in range(len(MENU))] == [label for label, _ in MENU]
+
+
+def test_the_open_item_brings_the_window_back_without_asking(shown_window, monkeypatch) -> None:
+    window, _requests = shown_window
+    _press_close(window, monkeypatch)
+    window._root.update()
+    asked: list[str] = []
+    monkeypatch.setattr(
+        app_module.messagebox, "askokcancel", lambda title, *_a, **_k: asked.append(title)
+    )
+    window._tray_menu.invoke(0)
+    window._root.update()
+    assert window._root.state() == "normal"
+    assert asked == []

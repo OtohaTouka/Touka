@@ -4,13 +4,14 @@
 ``tk sysnotify``，寫法由 ``tests/lint/test_touka_local_boundary.py`` 釘住。給人看的字都在
 ``view.py``，視窗的動作在 ``app.py``；這裡不匯入 tkinter（CI 的 Linux 上不一定有）。
 
-圖示建不起來（Tcl 出錯、Tk 太舊沒有 ``tk systray``）時整個系統匣不做事，其他行為和沒有
-系統匣時一樣；之後的每個動作都接住 Tcl 錯誤，不會擋到主視窗。
+圖示建不起來（Tcl 出錯、Tk 太舊沒有 ``tk systray``、按鈕的指令名稱不對）時整個系統匣不做事，
+其他行為和沒有系統匣時一樣；之後的每個動作都接住 Tcl 錯誤，不會擋到主視窗。
 """
 
 from __future__ import annotations
 
 import logging
+import re
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
 from touka_local.view import QUIT_LABEL, TRAY_OPEN_LABEL
@@ -19,6 +20,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
+
+# tkinter 註冊的指令名稱是「數字＋函式名稱」。systray.tcl 用 uplevel #0 執行按鈕的值，
+# 名稱只要不是這個樣子（例如函式名稱被換成含 [ ] 或空白的字），就可能藏著 Tcl 腳本
+_OWN_COMMAND: Final = re.compile(r"\d+_(?:left|right)")
 
 ICON_NORMAL: Final = "normal"
 ICON_ALERT: Final = "alert"
@@ -68,6 +73,17 @@ class TrayView(Protocol):
         ...
 
 
+class UnsafeCommandError(Exception):
+    """按鈕的指令名稱不是小幫手自己的方法。"""
+
+
+def _checked(name: str) -> str:
+    """按鈕的值交給 Tk 之前再核對一次：只放行「數字＋_left／_right」。"""
+    if not _OWN_COMMAND.fullmatch(name):
+        raise UnsafeCommandError
+    return name
+
+
 def icon_kind(reasons: frozenset[str]) -> str:
     """有需要人處理的狀況就用提醒樣式。"""
     return ICON_ALERT if reasons else ICON_NORMAL
@@ -91,6 +107,8 @@ class Tray:
         # Python 回收圖片物件時 Tcl 的圖也會被刪，要一直留著
         self._images: dict[str, object] = {}
         self._shown: tuple[str, str] | None = None
+        # 換圖示失敗時每輪都會再試；紀錄只寫第一次
+        self._update_failed = False
 
     def create(self, make_image: Callable[[str], object], tooltip: str) -> bool:
         """建立圖示；建不起來回 False，之後的動作都不做。"""
@@ -105,12 +123,17 @@ class Tray:
                 "-text",
                 tooltip,
                 "-button1",
-                self._root.register(self._left),
+                _checked(self._root.register(self._left)),
                 "-button3",
-                self._root.register(self._right),
+                _checked(self._root.register(self._right)),
             )
         except self._errors:
-            logger.warning("the tray icon could not be created; the helper runs without it")
+            logger.warning(
+                "the tray icon could not be created; the helper runs without it", exc_info=True
+            )
+            return False
+        except UnsafeCommandError:
+            logger.warning("a tray button command name looked unsafe; the tray is off")
             return False
         self._shown = (tooltip, ICON_NORMAL)
         return True
@@ -124,7 +147,11 @@ class Tray:
                 "tk", "systray", "configure", "-image", self._images[icon], "-text", tooltip
             )
         except self._errors:
+            if not self._update_failed:
+                logger.warning("the tray icon could not be updated", exc_info=True)
+            self._update_failed = True
             return
+        self._update_failed = False
         self._shown = (tooltip, icon)
 
     def notify(self, title: str, message: str) -> None:
@@ -134,7 +161,7 @@ class Tray:
         try:
             self._root.tk.call("tk", "sysnotify", title, message)
         except self._errors:
-            logger.warning("the tray notification could not be shown")
+            logger.warning("the tray notification could not be shown", exc_info=True)
 
     def _left(self) -> None:
         self._on_left()

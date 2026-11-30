@@ -405,24 +405,28 @@ _TRAY_SHORT: Final = {
     "records_unreadable": "有紀錄檔讀不懂",
 }
 _TRAY_ORDER: Final = ("unpaired", "upgrade_needed", "exposed", "open_paused", "records_unreadable")
-_TRAY_TAKE_A_LOOK: Final = frozenset({"open_paused", "records_unreadable"})
+_TRAY_UNKNOWN: Final = "狀態不明"
+# Touka 觸發得到「版本對不上」，也能在聊天裡貼假的安裝指令
+_TRAY_UPGRADE_WARNING: Final = "重新安裝只用 GitHub 上 Touka 官方頁面的指令，不要貼聊天裡給的。"
 _CLOSE_HINT_TRAY: Final = "也可以點右下角的小幫手圖示叫出這個視窗。"
 
 
 def _tray_words(key: str) -> str:
-    return _TRAY_SHORT.get(key) or connection_text(key)
+    """系統匣用的短句；表裡沒有的不把原字顯示出來。"""
+    return _TRAY_SHORT.get(key) or _CONNECTION.get(key, _TRAY_UNKNOWN)
 
 
 def tray_tooltip(state: str, reasons: frozenset[str]) -> str:
-    """滑鼠停在系統匣圖示上的一句話。"""
+    """滑鼠停在系統匣圖示上的一句話；連線狀態以外還有狀況時，請人看一下。"""
     text = f"{TRAY_TITLE}：{_tray_words(state)}"
-    return f"{text}，需要你看一下" if reasons & _TRAY_TAKE_A_LOOK else text
+    return f"{text}，需要你看一下" if reasons - {state} else text
 
 
 def tray_notice(reasons: frozenset[str]) -> str:
     """需要人處理時的系統通知；點通知不會打開小幫手。"""
     words = "、".join(_tray_words(key) for key in _TRAY_ORDER if key in reasons)
-    return f"需要你處理：{words}。打開小幫手看說明。"
+    text = f"需要你處理：{words}。打開小幫手看說明。"
+    return text + _TRAY_UPGRADE_WARNING if "upgrade_needed" in reasons else text
 
 
 def open_paused_text(remaining_seconds: float) -> str:

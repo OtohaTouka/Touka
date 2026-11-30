@@ -450,6 +450,8 @@ class MainWindow:
         self._records_readable = True
         self._attention: frozenset[str] = frozenset()
         self._dialogs = NativeDialogs()
+        # Windows 通知的來源顯示的是這個標題；在建立系統匣之前設好
+        root.title(TRAY_TITLE)
         # 系統匣（ADR-0338）：建不起來時整個不做事，× 與叫出主視窗的規則照舊只看命名事件
         self._tray = make_tray(root, self._show_window, self._popup_tray_menu)
         self._tray_ready = self._tray.create(
@@ -458,8 +460,6 @@ class MainWindow:
         )
         self._tray_menu = self._build_tray_menu(root)
 
-        # Windows 通知的來源顯示的是這個標題
-        root.title(TRAY_TITLE)
         root.protocol("WM_DELETE_WINDOW", self._close_button)
         width, height = _MAIN_WINDOW_SIZE
         root.geometry(f"{display.px(width)}x{display.px(height)}")
@@ -494,11 +494,12 @@ class MainWindow:
             pairing, text="停止目前這批", command=self._service.stop_running, state="disabled"
         )
         self._stop.pack(side="right", padx=4)
-        ttk.Label(
+        self._close_hint = ttk.Label(
             frame,
             text=close_hint_text(show_ready=self._show_ready, tray_ready=self._tray_ready),
             wraplength=self._display.px(_MAIN_WRAP),
-        ).pack(anchor="w", pady=(0, 6))
+        )
+        self._close_hint.pack(anchor="w", pady=(0, 6))
 
     def _build_mode(self, frame: ttk.Frame) -> None:
         row = ttk.Frame(frame)
@@ -994,7 +995,7 @@ def main() -> int:
     background = wants_background(sys.argv[1:])
     if not winapi.acquire_single_instance():
         if second_instance(background=background, signal=winapi.signal_show_event) == ALREADY_OPEN:
-            messagebox.showinfo("Touka 本機小幫手", "小幫手已經開著了。")
+            messagebox.showinfo(TRAY_TITLE, "小幫手已經開著了。")
             return 1
         return 0
     show_event = winapi.create_show_event()
@@ -1004,7 +1005,7 @@ def main() -> int:
     try:
         environment = load_environment(environ, settings.touka_folder)
     except Refused:
-        messagebox.showerror("Touka 本機小幫手", "小幫手的設定不完整，請重新安裝。")
+        messagebox.showerror(TRAY_TITLE, "小幫手的設定不完整，請重新安裝。")
         return 1
     helper_dir = Path(environment.helper_dir)
     _setup_logging(helper_dir)

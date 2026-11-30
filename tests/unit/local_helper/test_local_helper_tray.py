@@ -7,12 +7,13 @@
 from __future__ import annotations
 
 import base64
+import logging
 import struct
 from itertools import combinations
 
 import pytest
 from touka_local import tray, view
-from touka_local.presence import REASON_OPEN_PAUSED, REASON_RECORDS_UNREADABLE
+from touka_local.presence import REASON_OPEN_PAUSED, REASON_RECORDS_UNREADABLE, attention_reasons
 from touka_local.service import (
     STATE_EXPOSED,
     STATE_OFFLINE,
@@ -43,14 +44,18 @@ STATES = (
     STATE_UPGRADE_NEEDED,
     STATE_EXPOSED,
 )
-ATTENTION = (
-    STATE_UNPAIRED,
-    STATE_UPGRADE_NEEDED,
-    STATE_EXPOSED,
-    REASON_OPEN_PAUSED,
-    REASON_RECORDS_UNREADABLE,
-)
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def _attention() -> tuple[str, ...]:
+    """presence 會回報的全部狀況：每個狀態加上兩種狀態以外的狀況。"""
+    found: set[str] = set()
+    for state in STATES:
+        found |= attention_reasons(state=state, open_paused=True, records_readable=False)
+    return tuple(sorted(found))
+
+
+ATTENTION = _attention()
 
 
 class _TclError(Exception):
@@ -58,25 +63,31 @@ class _TclError(Exception):
 
 
 class _FakeTk:
-    def __init__(self, fail: str | None) -> None:
+    def __init__(self, fail: str | None, error: type[Exception]) -> None:
         self.calls: list[tuple[str, ...]] = []
         self._fail = fail
+        self._error = error
 
     def call(self, *args: str) -> str:
         self.calls.append(args)
         if self._fail is not None and self._fail in args:
-            raise _TclError
+            raise self._error
         return ""
 
 
 class _FakeRoot:
-    def __init__(self, fail: str | None = None) -> None:
-        self.tk = _FakeTk(fail)
-        self.registered: list[object] = []
+    """tkinter 的 register 回傳「數字＋函式名稱」；這裡照樣做。"""
 
-    def register(self, function: object) -> str:
+    def __init__(
+        self, fail: str | None = None, error: type[Exception] = _TclError, names: str = ""
+    ) -> None:
+        self.tk = _FakeTk(fail, error)
+        self.registered: list[object] = []
+        self._names = names
+
+    def register(self, function) -> str:
         self.registered.append(function)
-        return f"cmd{len(self.registered)}"
+        return self._names or f"{len(self.registered)}{function.__name__}"
 
 
 def _image(data: str) -> str:
@@ -87,8 +98,8 @@ NORMAL_IMAGE = "image-False"
 ALERT_IMAGE = "image-True"
 
 
-def _tray(fail: str | None = None) -> tuple[Tray, _FakeRoot, list[str]]:
-    root = _FakeRoot(fail)
+def _tray(root: _FakeRoot | None = None) -> tuple[Tray, _FakeRoot, list[str]]:
+    root = root or _FakeRoot()
     clicks: list[str] = []
     made = Tray(
         root,
@@ -112,15 +123,27 @@ def test_create_puts_one_icon_with_both_buttons() -> None:
             "-text",
             "提示",
             "-button1",
-            "cmd1",
+            "1_left",
             "-button3",
-            "cmd2",
+            "2_right",
         )
     ]
     left, right = root.registered
     left()
     right()
     assert clicks == ["left", "right"]
+
+
+@pytest.mark.parametrize(
+    "name", ["exec calc", "1[exec calc]_left", "1 _left", "1_left;exec calc", "_left", "1_up"]
+)
+def test_a_command_name_that_could_hide_a_script_turns_the_tray_off(name: str) -> None:
+    # systray.tcl 用 uplevel #0 執行按鈕的值；名字不是「數字＋_left／_right」就不交給 Tk
+    made, root, _clicks = _tray(_FakeRoot(names=name))
+    assert made.create(_image, "提示") is False
+    made.update("另一句", ICON_ALERT)
+    made.notify("標題", "內容")
+    assert root.tk.calls == []
 
 
 def test_the_icons_are_small_pngs() -> None:
@@ -156,7 +179,7 @@ def test_notify_sends_the_title_and_message() -> None:
 
 
 def test_a_failed_create_turns_the_tray_off_quietly() -> None:
-    made, root, _clicks = _tray(fail="create")
+    made, root, _clicks = _tray(_FakeRoot(fail="create"))
     assert made.create(_image, "提示") is False
     made.update("另一句", ICON_ALERT)
     made.notify("標題", "內容")
@@ -177,22 +200,25 @@ def test_a_failed_image_turns_the_tray_off_quietly() -> None:
 
 @pytest.mark.parametrize("fail", ["configure", "sysnotify"])
 def test_tk_errors_after_create_never_escape(fail: str) -> None:
-    made, root, _clicks = _tray(fail=fail)
+    made, root, _clicks = _tray(_FakeRoot(fail=fail))
     assert made.create(_image, "提示") is True
     made.update("另一句", ICON_ALERT)
     made.notify("標題", "內容")
     assert len(root.tk.calls) == 3
 
 
-def test_a_failed_update_is_tried_again_next_round() -> None:
-    made, root, _clicks = _tray(fail="configure")
+def test_a_failed_update_is_tried_again_and_logged_once(caplog) -> None:
+    made, root, _clicks = _tray(_FakeRoot(fail="configure"))
     made.create(_image, "提示")
-    made.update("另一句", ICON_ALERT)
-    made.update("另一句", ICON_ALERT)
+    with caplog.at_level(logging.WARNING, logger="touka_local.tray"):
+        made.update("另一句", ICON_ALERT)
+        made.update("另一句", ICON_ALERT)
     assert len(root.tk.calls) == 3
+    # 失效不沉默，但每 300 毫秒一輪，不能洗版
+    assert len(caplog.records) == 1
 
 
-def test_other_errors_are_not_swallowed() -> None:
+def test_other_errors_are_not_swallowed_by_create() -> None:
     # 只接 app.py 給的 Tcl 錯誤；程式寫錯要照樣看得到
     made, _root, _clicks = _tray()
 
@@ -201,6 +227,15 @@ def test_other_errors_are_not_swallowed() -> None:
 
     with pytest.raises(KeyError):
         made.create(broken, "提示")
+
+
+@pytest.mark.parametrize("fail", ["configure", "sysnotify"])
+def test_other_errors_are_not_swallowed_later(fail: str) -> None:
+    made, _root, _clicks = _tray(_FakeRoot(fail=fail, error=KeyError))
+    made.create(_image, "提示")
+    with pytest.raises(KeyError):
+        made.update("另一句", ICON_ALERT)
+        made.notify("標題", "內容")
 
 
 def test_the_icon_turns_to_alert_while_something_needs_a_person() -> None:
@@ -235,9 +270,16 @@ def test_long_states_get_a_short_tooltip(state: str, short: str) -> None:
 
 
 @pytest.mark.parametrize("reason", [REASON_OPEN_PAUSED, REASON_RECORDS_UNREADABLE])
-def test_other_conditions_ask_for_a_look(reason: str) -> None:
-    text = tray_tooltip(STATE_ONLINE, frozenset({reason}))
-    assert text == f"{TRAY_TITLE}：{connection_text(STATE_ONLINE)}，需要你看一下"
+@pytest.mark.parametrize("state", [STATE_ONLINE, STATE_UPGRADE_NEEDED])
+def test_other_conditions_ask_for_a_look(state: str, reason: str) -> None:
+    own = frozenset({state}) if state in ATTENTION else frozenset()
+    text = tray_tooltip(state, own | {reason})
+    assert text == f"{tray_tooltip(state, own)}，需要你看一下"
+
+
+def test_an_unknown_state_is_not_shown_as_is() -> None:
+    # 狀態字串不直接顯示：只顯示表裡寫死的字
+    assert "made-up-state" not in tray_tooltip("made-up-state", frozenset())
 
 
 def _every_reason_set() -> list[frozenset[str]]:
@@ -264,18 +306,31 @@ def test_every_notice_fits_the_windows_limits() -> None:
 
 
 def test_the_notice_lists_every_reason_in_a_fixed_order() -> None:
-    reasons = frozenset({REASON_RECORDS_UNREADABLE, STATE_UPGRADE_NEEDED})
-    assert tray_notice(reasons) == "需要你處理：版本對不上、有紀錄檔讀不懂。打開小幫手看說明。"
+    reasons = frozenset({REASON_RECORDS_UNREADABLE, STATE_EXPOSED})
+    assert tray_notice(reasons) == (
+        "需要你處理：為了安全已停止服務、有紀錄檔讀不懂。打開小幫手看說明。"
+    )
     assert tray_notice(frozenset({STATE_UNPAIRED})) == (
         f"需要你處理：{connection_text(STATE_UNPAIRED)}。打開小幫手看說明。"
     )
 
 
-def test_every_condition_has_short_words() -> None:
+def test_a_version_notice_warns_about_commands_from_chat() -> None:
+    # Touka 觸發得到「版本對不上」，也能在聊天裡貼假的安裝指令
+    text = tray_notice(frozenset({STATE_UPGRADE_NEEDED}))
+    assert text.startswith("需要你處理：版本對不上。")
+    assert "GitHub" in text
+    assert "聊天" in text
+
+
+def test_every_condition_has_its_own_words_in_the_notice() -> None:
+    # 狀況和順序表要一一對上，少一個就會變成空的通知
+    assert set(view._TRAY_ORDER) == set(ATTENTION)
     for reason in ATTENTION:
-        words = tray_notice(frozenset({reason}))
-        assert reason not in words
-        assert "{" not in words
+        words = view._tray_words(reason)
+        assert words
+        assert words in tray_notice(frozenset({reason}))
+        assert reason not in tray_notice(frozenset({reason}))
 
 
 def test_the_close_hint_mentions_the_icon_only_when_it_exists() -> None:
