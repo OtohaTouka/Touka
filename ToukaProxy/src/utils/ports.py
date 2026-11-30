@@ -10,12 +10,11 @@ MIN_PORT = 1
 
 
 def parse_port(value: object) -> int | None:
-    """設定值轉成埠號；不是 ``MIN_PORT``～``MAX_PORT`` 的整數（含 bool）回 None.
+    """設定值轉成埠號；不是 ``MIN_PORT``～``MAX_PORT`` 的整數回 None.
 
-    沿用 ``int(str(value).strip())``：前後空白、``+3001``、``3_001`` 的結果和隔離層原本相同。
+    沿用 ``int(str(value).strip())``：前後空白、``+3001``、``3_001`` 的結果和隔離層原本相同；
+    先轉成字串，所以 ``True`` 是 ``"True"``，不會被當成 1。
     """
-    if isinstance(value, bool):
-        return None
     try:
         port = int(str(value).strip())
     except ValueError:
