@@ -778,5 +778,47 @@
     "status": 403,
     "msg": "只有產生配對碼的人可以請小幫手開放資料夾",
     "i18n": "error.local_helper.not_paired_human"
+  },
+  "DEV_CHANNEL_INVALID_TOKEN": {
+    "id": 8001,
+    "status": 401,
+    "msg": "開發者通道憑證無效",
+    "i18n": "error.dev_channel.invalid_token"
+  },
+  "DEV_CHANNEL_OFF": {
+    "id": 8002,
+    "status": 404,
+    "msg": "開發者通道沒有打開",
+    "i18n": "error.dev_channel.off"
+  },
+  "DEV_CHANNEL_SWITCH_OFF": {
+    "id": 8003,
+    "status": 409,
+    "msg": "開發者通道沒有打開，不能產生憑證",
+    "i18n": "error.dev_channel.switch_off"
+  },
+  "DEV_CHANNEL_NOT_ENABLER": {
+    "id": 8004,
+    "status": 403,
+    "msg": "只有打開開發者通道的管理員可以產生憑證",
+    "i18n": "error.dev_channel.not_enabler"
+  },
+  "DEV_CHANNEL_REPORT_NOT_FOUND": {
+    "id": 8005,
+    "status": 404,
+    "msg": "找不到這則回報",
+    "i18n": "error.dev_channel.report_not_found"
+  },
+  "DEV_CHANNEL_STATUS_BACKWARDS": {
+    "id": 8006,
+    "status": 409,
+    "msg": "回報狀態只能往前（new → seen → handled）",
+    "i18n": "error.dev_channel.status_backwards"
+  },
+  "DEV_CHANNEL_BUSY": {
+    "id": 8007,
+    "status": 503,
+    "msg": "開發者通道正忙，請稍後再試",
+    "i18n": "error.dev_channel.busy"
   }
 }

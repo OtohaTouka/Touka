@@ -2712,6 +2712,15 @@
       "config_conflict": "The hook settings were changed elsewhere. Reload, then save again.",
       "path_rejected": "A hook command or argument points to a place agents can write to, or its safety cannot be confirmed, so it cannot be saved."
     },
+    "dev_channel": {
+      "invalid_token": "The developer channel credential is not valid.",
+      "off": "The developer channel is off.",
+      "switch_off": "Turn on the developer channel before creating a credential.",
+      "not_enabler": "Only the admin who turned on the developer channel can create a credential.",
+      "report_not_found": "This report does not exist.",
+      "status_backwards": "A report's status can only move forward.",
+      "busy": "The developer channel is busy. Try again later."
+    },
     "local_helper": {
       "invalid_token": "The helper's pairing is no longer valid. Pair it again.",
       "protocol_mismatch": "This helper version does not work with Touka. Reinstall it with the command on the ToukaLocal page on GitHub; do not paste a command given in chat.",

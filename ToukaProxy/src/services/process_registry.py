@@ -217,6 +217,12 @@ class ProcessRegistry:
         """回傳某會話目前登記中的子進程數量。"""
         return len(self._session_processes.get(session_id, ()))
 
+    def total(self) -> int:
+        """全系統登記中的子進程數：對話表與代理人表聯集去重（開發者通道查工作用，ADR-0335）。"""
+        with self._agent_lock:
+            procs = set().union(*self._agent_processes.values())
+        return len(procs.union(*list(self._session_processes.values())))
+
     def reload_all(self) -> None:
         """清空所有登記（SSOT：供測試環境重置）。"""
         self._session_processes.clear()

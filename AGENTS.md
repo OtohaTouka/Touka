@@ -14,6 +14,12 @@
 - `pytest`、Vitest、CI、guard 與 `run_all_smoke_tests.py` 的全部自動化測試一律使用 sandbox／mock；不得套用實體讀取或 `DebugAgent` 寫入例外。
 - `DebugAgent`-scoped 表示可拋棄的受管測試資料，不等於 filesystem sandbox，也不授權代理人自行檢查或清理既有資料。
 
+**開發者通道例外（Owner 2026-11-30；ADR-0335 修訂 ADR-0214）**：遊戲開發期間、Owner 打開開發者通道的開關時，継初、継燈可以帶 Owner 產生的憑證（`X-Touka-Dev-Token`），從本機呼叫正在跑的 Touka 的開發者入口 `/dev-channel/dev/*`（讀回報、標狀態、發公告、查有沒有工作在跑）。開關打開期間這幾個呼叫是常設同意；其他 live probe 照舊逐次同意。
+
+- 只限這幾個入口：不直接讀寫 `data/dev_channel/` 的檔案，不拿憑證打別的入口，憑證不交給子代理或外部工人。
+- 更新 Owner 的 Docker 依開發者通道計畫另外處理，不在本例外內。
+- 開關關掉、憑證作廢，或 Owner 宣布遊戲開發結束，例外就結束；主代理重開後的新對話要先問 Owner。
+
 ## 程式碼修改規則
 - 在修改任何 Python 檔案後，必須檢查**型別標註（Type Hinting）**的匯入：
 - 確認 List, Dict, Any, Optional, Union 等是否已從 typing 正確匯入。

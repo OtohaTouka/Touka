@@ -78,6 +78,7 @@ from .routers.connections import router as connections_router
 from .routers.creation import router as creation_router
 from .routers.custom_models import router as custom_models_router
 from .routers.debug import router as debug_router
+from .routers.dev_channel import router as dev_channel_router
 from .routers.dispatch_callback import router as dispatch_callback_router
 from .routers.editor import router as editor_router
 from .routers.feedback import router as feedback_router
@@ -772,6 +773,7 @@ CORE_ROUTERS = [
     feedback_router,
     ask_user_router,
     local_bridge_router,
+    dev_channel_router,  # ADR-0335：開發者通道（暫時功能）
     tools_approval_router,
 ]
 

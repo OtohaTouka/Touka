@@ -1,6 +1,7 @@
 # ADR-0214：Standalone smoke 資料隔離與計量 API 人工閘
 
 - 狀態：✅ 已實作；經維護者人工審查後提交為 `a8f63e33`
+- 被修訂：2026-11-30 `AGENTS.md` DATA_PROTECTION 多一段開發者通道例外（by [ADR-0335](0335-dev-channel.md) §8）
 - 日期：2026-08-14
 - 決策者：維護者（計畫與成果都由維護者親自審查）
 - 影響範圍：`tests/smoke/`、manual live probes、tool eval／scorecard CLI、
@@ -147,3 +148,5 @@ production repairs、focused tests 與本 ADR／文件索引。回滾不得恢�
 逐次人類同意。
 
 > **補記（2026-10-11，[ADR-0241](0241-model-layer-stage-0.md)）**：pytest 與自動 smoke 另加外部網路封鎖（`tests/network_guard.py`）；上文「不等於 OS-level egress jail」仍成立（子程序不在封鎖內）。
+
+> **補記（2026-11-30，[ADR-0335](0335-dev-channel.md) §8）**：`AGENTS.md` DATA_PROTECTION 多一段開發者通道例外：遊戲開發期間、開關打開時，継初、継燈帶開發者憑證從本機呼叫 `/dev-channel/dev/*` 是常設同意，不再逐次問；只限這幾個入口，其他 live probe 照本 ADR 逐次同意，自動化測試照舊全在沙盒。

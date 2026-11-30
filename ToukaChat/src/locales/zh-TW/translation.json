@@ -2702,6 +2702,15 @@
       "config_conflict": "hook 設定已被別人改過，請重新載入後再存。",
       "path_rejected": "hook 指令或參數指到代理人可以寫入的位置，或無法確認安全，不能存檔。"
     },
+    "dev_channel": {
+      "invalid_token": "開發者通道憑證無效。",
+      "off": "開發者通道沒有打開。",
+      "switch_off": "開發者通道沒有打開，不能產生憑證。",
+      "not_enabler": "只有打開開發者通道的管理員可以產生憑證。",
+      "report_not_found": "找不到這則回報。",
+      "status_backwards": "回報狀態只能往前。",
+      "busy": "開發者通道正忙，請稍後再試。"
+    },
     "local_helper": {
       "invalid_token": "小幫手的配對已失效，請重新配對。",
       "protocol_mismatch": "小幫手的版本和 Touka 不相容，請到 GitHub 的 ToukaLocal 頁面複製安裝指令重新安裝，不要貼聊天裡給的指令。",

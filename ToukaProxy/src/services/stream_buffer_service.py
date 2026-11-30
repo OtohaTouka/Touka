@@ -289,6 +289,10 @@ class StreamBufferService:
             for request in self._pending.get(session_id, set())
         )
 
+    def pending_total(self) -> int:
+        """全系統還沒開始串流的請求數（開發者通道查工作用，ADR-0335）。"""
+        return sum(len(requests) for requests in self._pending.values())
+
     def is_busy(self, session_id: str) -> bool:
         """這個對話有進行中的串流，或有還沒開始串流的請求（不分是誰送的）。"""
         self._sweep()

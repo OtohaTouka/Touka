@@ -760,12 +760,16 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 
 | 來源 | 責任與使用邊界 |
 |---|---|
-| `ToukaProxy/src/services/dev_channel_store.py` 的 `dev_channel_dir`、`get_dev_channel_store` | 通道資料位置（`data/dev_channel/`）與唯一讀寫者：讀不拿鎖、不建資料夾；寫在 `AsyncFileLock` 裡原子置換、不跟隨連結；壞檔改名留著。PR 1b 的憑證也放這裡。 |
+| `ToukaProxy/src/services/dev_channel_store.py` 的 `dev_channel_dir`、`get_dev_channel_store` | 通道資料位置（`data/dev_channel/`）與唯一讀寫者：讀不拿鎖、不建資料夾；寫在 `AsyncFileLock` 裡原子置換、不跟隨連結；壞檔改名留著。開關、開啟者、憑證雜湊也在這裡（`state.json`）；開關與開啟者在鎖裡檢查，開發者的標狀態、發公告在鎖裡再確認開關與憑證沒換（PR 1b）。 |
 | `ToukaProxy/src/models/dev_channel.py` | 長度、次數、存量上限的常數；`tools/contracts.py` 與存檔邏輯都引用，不重寫數字。 |
 | `ToukaProxy/src/utils/dev_channel_gate.py` 的 `channel_soul`、`conversation_excluded` | 誰能用通道的唯一判斷（列出、執行、提醒都用它）；無痕、群聊、SNS 的排除條件失敗紀錄也共用。 |
 | `ToukaProxy/src/utils/tool_outcome.py` 的 `result_counts_as_success` | 工具結果算不算成功：畫面、hook、失敗紀錄共用（原本寫在 `tool_executor` 裡）。 |
 | `ToukaProxy/src/utils/dev_channel_redact.py` 的 `redact_report_text` | 回報與失敗片段存下前的遮罩。 |
 | `ToukaProxy/src/services/dev_channel_failures.py` | 最近工具失敗（只在記憶體，以靈魂與對話分開）；只由 `react_core.run_react_loop` 寫。 |
+| `ToukaProxy/src/services/dev_channel_auth.py` 的 `require_dev_channel_token` | 開發者入口唯一的閘：憑證錯一律 401、開關關著或開啟者已不是啟用中的管理員 404；只回開關狀態，不產生身分。 |
+| `ToukaProxy/src/services/authorization_gateway.py` 的 `is_active_admin` | 開啟者現在是不是啟用中的管理員（開發者閘與 `owned_only_by_active_admin` 共用）。 |
+| `ToukaProxy/src/utils/hidden_text.py` 的 `has_hidden_characters` | 看不見的字元（控制、格式、私用、代理對、未指派、行與段落分隔）判斷；開發者通道的公告與對象用它拒收。命令列小工具只用標準函式庫，自己有一份同樣的類別清單。 |
+| `ToukaProxy/src/services/active_work.py` 的 `active_work_counts` | 正在跑的工作數量（七類加合計；串流含還沒開始串流的網頁請求，要在事件迴圈上呼叫）；開發者入口與遊戲開發期間更新 Docker 前的檢查都用它，各類數字只從各自的登記表算。 |
 
 ### 4. 工具調用大一統 (Unified Tooling SSOT)
 *   **調用模式**: 系統全面收攏為 **Command-Action Dispatcher** 模式。
