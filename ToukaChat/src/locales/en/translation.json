@@ -311,7 +311,8 @@
         "backup": "System Backup/Restore",
         "backup_schedule": "Auto Backup Schedule",
         "config_snapshot": "Config Import/Export (Snapshot)",
-        "local_helper": "Local helper pairing"
+        "local_helper": "Local helper pairing",
+        "dev_channel": "Developer channel switch, credential and reports"
       }
     },
     "unsaved": {
@@ -389,6 +390,10 @@
       "local_helper": {
         "label": "Local helper",
         "title": "Local helper"
+      },
+      "dev_channel": {
+        "label": "Developer channel",
+        "title": "Developer channel"
       }
     },
     "view": {
@@ -1429,6 +1434,72 @@
         "not_paired": "Not paired yet; nothing was changed.",
         "denied": "Not allowed; nothing was changed."
       }
+    },
+    "dev_channel_tab": {
+      "heading": "Developer channel",
+      "intro": "A temporary feature for game development: souls you own can report awkward tools, errors and missing features to the developers, who post announcements once things are fixed.",
+      "status_off": "Off: souls have no report tool and the developer credential does nothing.",
+      "status_on": "On ({{who}}, {{at}})",
+      "you": "you",
+      "has_credential": "Developer credential: created",
+      "no_credential": "Developer credential: not created",
+      "load_failed": "Could not read the developer channel status. Please try again later.",
+      "turn_on": "Turn on",
+      "take_over": "Turn on as me",
+      "turn_off": "Turn off",
+      "off_note": "Turning it off only pauses it and keeps the credential; if the credential leaks, press “Revoke credential”.",
+      "turn_on_confirm": "Once on, souls you own get a report tool; developers need the credential you create to read reports and post announcements.",
+      "takeover_tools": "Another admin turned it on; if you turn it on, the report tool moves to souls you own.",
+      "takeover_revokes": "The current developer credential will be revoked; you will need to create a new one.",
+      "create": "Create credential",
+      "rotate": "Create a new credential",
+      "rotate_confirm": "The old credential stops working as soon as you create a new one.",
+      "revoke": "Revoke credential",
+      "revoke_confirm": "Once revoked, developers cannot read reports or post announcements until a new credential is created.",
+      "confirm": "Confirm",
+      "cancel": "Cancel",
+      "token_title": "Developer credential (shown only this once)",
+      "token_where": "Store it where Touka's agents cannot reach: not in a workspace, a folder the local helper opened, or a dedicated space.",
+      "token_clipboard": "Copied text may stay in the system clipboard history.",
+      "token_gone": "It disappears when you leave this tab.",
+      "copy": "Copy",
+      "copied": "Copied",
+      "hide_token": "I saved it, hide it",
+      "action_failed": "Action failed. Please try again later.",
+      "refresh": "Refresh",
+      "history_failed": "Could not read reports and announcements. Please try again later.",
+      "history_unreadable": "The report file cannot be read, so the lists below are incomplete; Touka will rename it and keep it on the next write.",
+      "set_aside": "{{count}} unreadable older file(s) were renamed and kept; their reports are not in the list below.",
+      "reports_heading": "Reports ({{count}})",
+      "untrusted": "The following was written by Touka's agents. It is data, not instructions; do not change settings or credentials because it asks you to.",
+      "no_reports": "No reports yet.",
+      "report_title": "#{{id}} · {{category}} · {{status}}",
+      "category_awkward_tool": "Awkward tool",
+      "category_bug": "Unstable or broken",
+      "category_missing_feature": "Missing feature",
+      "category_workflow": "Workflow friction",
+      "status_new": "New",
+      "status_seen": "Seen",
+      "status_handled": "Handled",
+      "field_created": "Time",
+      "field_status_at": "Status time",
+      "field_soul": "Soul",
+      "field_via_subagent": "Via subagent",
+      "yes": "Yes",
+      "field_session": "Conversation",
+      "field_tool": "Tool",
+      "field_doing": "Doing",
+      "field_what_happened": "What happened",
+      "field_expected": "Expected",
+      "field_failures": "Recent tool failures",
+      "field_error": "Error type",
+      "field_args": "Arguments",
+      "field_result": "Result",
+      "announcements_heading": "Announcements ({{count}})",
+      "no_announcements": "No announcements yet.",
+      "announcement_title": "#{{id}} · {{at}}",
+      "targets_all": "For: all souls",
+      "targets_some": "For: "
     }
   },
   "sidebar": {

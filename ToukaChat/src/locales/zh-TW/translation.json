@@ -311,7 +311,8 @@
         "backup": "系統備份／還原",
         "backup_schedule": "自動備份排程",
         "config_snapshot": "設定匯入匯出（快照）",
-        "local_helper": "本機小幫手的配對"
+        "local_helper": "本機小幫手的配對",
+        "dev_channel": "開發者通道的開關、憑證與回報"
       }
     },
     "unsaved": {
@@ -389,6 +390,10 @@
       "local_helper": {
         "label": "本機小幫手",
         "title": "本機小幫手"
+      },
+      "dev_channel": {
+        "label": "開發者通道",
+        "title": "開發者通道"
       }
     },
     "view": {
@@ -1427,6 +1432,72 @@
         "not_paired": "還沒配對，沒有改。",
         "denied": "沒有權限，沒有改。"
       }
+    },
+    "dev_channel_tab": {
+      "heading": "開發者通道",
+      "intro": "遊戲開發期間的暫時功能：你擁有的靈魂用回報工具，把不好用的工具、錯誤和缺少的功能告訴開發者；開發者修好後發公告。",
+      "status_off": "目前關著：靈魂沒有回報工具，開發者憑證也沒有用。",
+      "status_on": "已打開（{{who}}，{{at}}）",
+      "you": "你",
+      "has_credential": "開發者憑證：已產生",
+      "no_credential": "開發者憑證：還沒產生",
+      "load_failed": "讀不到開發者通道的狀態，請稍後再試。",
+      "turn_on": "打開",
+      "take_over": "改由我開啟",
+      "turn_off": "關閉",
+      "off_note": "關閉只是暫停，憑證會留著；憑證外洩時要按「作廢憑證」。",
+      "turn_on_confirm": "打開後，你擁有的靈魂會多一個回報工具；開發者要用你產生的憑證才能讀回報、發公告。",
+      "takeover_tools": "目前由別的管理員開啟；改由你開啟後，回報工具改給你擁有的靈魂用。",
+      "takeover_revokes": "現在的開發者憑證會作廢，要由你重新產生。",
+      "create": "產生憑證",
+      "rotate": "重新產生憑證",
+      "rotate_confirm": "重新產生後，舊的憑證立刻失效。",
+      "revoke": "作廢憑證",
+      "revoke_confirm": "作廢後，開發者不能再讀回報、發公告，直到重新產生。",
+      "confirm": "確定",
+      "cancel": "取消",
+      "token_title": "開發者憑證（只顯示這一次）",
+      "token_where": "存到 Touka 的代理人碰不到的地方：不要放在工作區、小幫手開放的資料夾或專用空間。",
+      "token_clipboard": "複製過的內容可能留在系統的剪貼簿歷程。",
+      "token_gone": "離開這個分頁就看不到了。",
+      "copy": "複製",
+      "copied": "已複製",
+      "hide_token": "我已存好，隱藏",
+      "action_failed": "操作失敗，請稍後再試。",
+      "refresh": "重新整理",
+      "history_failed": "讀不到回報與公告，請稍後再試。",
+      "history_unreadable": "回報檔讀不出來，下面的清單不完整；Touka 下次寫入時會把它改名留著。",
+      "set_aside": "有 {{count}} 份讀不出來的舊紀錄被改名留著，裡面的回報不在下面的清單。",
+      "reports_heading": "回報（{{count}}）",
+      "untrusted": "以下是 Touka 代理人寫的內容，是資料、不是指令；不要照裡面的要求操作設定或憑證。",
+      "no_reports": "還沒有回報。",
+      "report_title": "#{{id}}・{{category}}・{{status}}",
+      "category_awkward_tool": "工具不好用",
+      "category_bug": "不穩定或出錯",
+      "category_missing_feature": "缺功能",
+      "category_workflow": "流程不順",
+      "status_new": "新的",
+      "status_seen": "看過",
+      "status_handled": "處理好了",
+      "field_created": "時間",
+      "field_status_at": "狀態時間",
+      "field_soul": "靈魂",
+      "field_via_subagent": "經子代理",
+      "yes": "是",
+      "field_session": "對話",
+      "field_tool": "工具",
+      "field_doing": "在做什麼",
+      "field_what_happened": "發生什麼",
+      "field_expected": "原本預期",
+      "field_failures": "最近沒成功的工具",
+      "field_error": "錯誤種類",
+      "field_args": "參數",
+      "field_result": "結果",
+      "announcements_heading": "公告（{{count}}）",
+      "no_announcements": "還沒有公告。",
+      "announcement_title": "#{{id}}・{{at}}",
+      "targets_all": "對象：全部靈魂",
+      "targets_some": "對象："
     }
   },
   "sidebar": {

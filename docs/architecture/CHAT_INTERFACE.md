@@ -27,6 +27,12 @@
 - 匯出（`formatToOpenWebUI`）的模型名依序 `agent_id`、`home_for_agent`、`former_agent_id`、目前選擇。
 - 打開這種對話不自動切模型；送出前照舊先把 `agent_id` 存成目前選的模型（`useChatStream`），等於改綁。
 
+## 開發者通道設定頁（ADR-0335 PR 2，暫時功能）
+
+- 分頁 `dev_channel`，只有 admin 看得到。資料層 `useDevChannel`（開關、憑證）與 `useDevChannelHistory`（`GET /v1/dev-channel/admin/history`，手動重新整理，只採用最後一次請求的結果）。
+- 憑證明文只在 hook 的記憶體，不寫瀏覽器儲存；可複製、可隱藏，離開頁面或狀態顯示沒有憑證時就清掉。打開、重新產生、作廢先確認；關閉直接送。失敗時照錯誤碼顯示原因。
+- 回報與公告只當純文字（`whitespace-pre-wrap`），看不見的字元用 `lib/visible_text.ts` 換成跳脫碼；回報上方固定標示是代理人寫的資料。讀不到或檔案壞掉時照實顯示，不當成沒有回報。
+
 ## 本機小幫手設定頁（ADR-0312）
 
 - 分頁 `local_helper`，只有 admin 看得到。資料層是 `useLocalHelper`，每 10 秒更新狀態。

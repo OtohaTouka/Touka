@@ -257,6 +257,7 @@ tests/
 | `unit/test_dev_channel_admin_store.py` | ADR-0335 PR 1b：開關、憑證、標狀態、發公告的存檔：只有開啟者能產生憑證、換開啟者作廢、狀態只往前、公告存量上限、開關關著不建檔、開發者寫入在鎖裡再確認開關與憑證、等鎖逾時與存不了 |
 | `unit/test_active_work.py` | ADR-0335 PR 1b：查有沒有工作在跑：七類各自從登記表算（串流含還沒開始串流的請求）、合計是總和、還原中算維護作業；各登記表新加的計數 |
 | `unit/test_dev_channel_cli.py` | ADR-0335 PR 1b：命令列小工具（換掉 opener、不開網路）：repo 裡的憑證檔拒絕、只連本機不走代理不跟隨轉址、等待時連不上安靜重試、各種停止狀態的結束碼、印出前把看不見的字元（含 Unicode tag、變體選擇符）改成跳脫、不印憑證、回應上限大於最大一頁、只用標準函式庫、常數和伺服器一致 |
+| `unit/test_dev_channel_visible_text_sync.py` | ADR-0335 PR 2：設定頁的看不見字元規則（讀前端原始碼）和後端類別、命令列小工具的變體選擇符、公告保留的空白一致 |
 | `unit/test_dev_channel_notice.py` | ADR-0335：公告提醒只在有沒看的公告時附一行、子代理不附、是請求尾端區塊、快取斷點在它之前 |
 | `unit/test_local_files_turn_cancel.py` | ADR-0312：走真的工具迴圈，按停止時小幫手上的工作跟著取消，其他工具不受影響 |
 | `unit/test_local_bridge_pairing.py` | ADR-0312：配對只存雜湊、換新與解除、檔案壞掉算沒配對 |
@@ -1361,6 +1362,7 @@ python scripts/guard_all.py
 | `e2e-real/hooks-tool-events.spec.ts` ⭐ | ADR-0295 實際驗證：工具失敗、審批與通知四個事件走到底；hook 回放行時卡照樣跳、參數不被改；hook 拒絕不跳卡；工具缺參數回一般錯誤；無痕只記時間、事件、結果 |
 | `e2e-real/hooks-lifecycle.spec.ts` ⭐ | ADR-0295 實際驗證（`npm run test:e2e:real`，不是 Vitest）：其餘十一個事件走到底（設定走畫面、hook 收到的內容鍵固定、紀錄看得到）；模型失敗時畫面標示且不跑 Stop；hook 回代填時 MCP 表單照樣跳、回拒絕不跳；PreCompact 卡住不拖住聊天與 PostCompact；聊天側剪裁真的存好、摘要只叫一次、下一則不用恢復，收尾保存拖慢在上限內與超過上限各一條（ADR-0302）；ConfigChange 回擋下設定照樣存好、關閉 hooks 成功；心跳；無痕提示 |
 | `e2e-real/session-save.spec.ts` ⭐ | ADR-0295 實際驗證：這一頁新建的對話點一下再送、切走再點回來再送、設家後下一則與改名、設家又取消、輪流換家後舊家再送、連續換兩次家（清單只剩最後一段是家）、回覆還在跑時設家或把家換走、收尾保存延後期間設家（都不跳提示，ADR-0301）、回覆後重新整理（存檔不變、沒有提示、下一則直接送出）、有工具步驟的回覆重新整理後完整、原頁沒存完整內容時重播補回、模型失敗恢復後重新整理 |
+| `src/lib/__tests__/visible_text.test.ts`、`src/hooks/settings/__tests__/useDevChannel.test.ts`、`useDevChannelHistory.test.ts`、`src/components/settings/tabs/__tests__/DevChannelSwitchCard.test.tsx`、`DevChannelReports.test.tsx`、`DevChannelAnnouncements.test.tsx`、`DevChannelTab.test.tsx` | ADR-0335 PR 2：開發者通道設定頁：每一類看不見的字元跳脫、回報與公告保留的空白不同；憑證只在記憶體、作廢或換人時清掉；打開與換人的確認文案條件、關閉直接送；錯誤碼對到訊息；不可信標示、純文字、最新的在上；讀不到或壞檔照實顯示；晚回來的舊請求不蓋新結果 |
 | `src/components/chat/__tests__/IncognitoHookNotice.test.tsx` ⭐ | ADR-0292 無痕提示：有 hook 才提示、一般對話不查、中途打開下一則就提示、查不到維持上次 |
 | `e2e/mcp-oauth.spec.ts` ⭐ | ADR-0206 P8-A Playwright：callback 當前 URL 無 state/code canary、local/session storage 與 console/message surface 無秘密、exact origin/source opaque message。 |
 

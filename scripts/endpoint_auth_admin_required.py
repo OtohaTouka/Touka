@@ -112,4 +112,5 @@ ADMIN_REQUIRED: list[dict[str, str]] = [
     {"method": "post", "path": "/dev-channel/admin/switch"},
     {"method": "post", "path": "/dev-channel/admin/credential"},
     {"method": "delete", "path": "/dev-channel/admin/credential"},
+    {"method": "get", "path": "/dev-channel/admin/history"},
 ]

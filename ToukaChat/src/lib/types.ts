@@ -28,6 +28,13 @@ export type LocalRevokeRequest = components['schemas']['LocalRevokeRequest'];
 export type LocalRevokeResult = components['schemas']['LocalRevokeResult'];
 export type LocalFolderEntry = components['schemas']['LocalFolderEntry'];
 
+// ADR-0335：開發者通道設定頁
+export type DevChannelStatus = components['schemas']['DevChannelStatus'];
+export type DevChannelHistory = components['schemas']['DevChannelHistory'];
+export type DevCredentialCreated = components['schemas']['DevCredentialCreated'];
+export type DevReport = components['schemas']['DevReport'];
+export type DevAnnouncement = components['schemas']['Announcement'];
+
 // ADR-0292：Hook 設定頁
 export type HooksConfig = components['schemas']['HooksConfig-Input'];
 export type HookMatcherGroup = components['schemas']['HookMatcherGroup'];

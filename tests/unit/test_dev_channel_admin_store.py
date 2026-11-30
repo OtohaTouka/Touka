@@ -264,3 +264,71 @@ async def test_lock_timeout_is_busy_and_storage_errors_are_reported(
     store = _store(tmp_path)
     with patch.object(store, "_lock", lambda: _FailingLock(error)):
         assert (await store.set_switch(ADMIN, enabled=True)).refusal == refusal
+
+
+# --- 管理員看的歷史（PR 2）---
+
+
+def test_history_without_files_is_empty_and_creates_nothing(tmp_path: Path) -> None:
+    history = _store(tmp_path).history()
+    assert (history.reports, history.announcements) == ([], [])
+    assert (history.unreadable, history.set_aside_files) == (False, 0)
+    assert not (tmp_path / "dev_channel").exists()
+
+
+def test_history_lists_everything_old_to_new_without_the_read_marks(tmp_path: Path) -> None:
+    folder = tmp_path / "dev_channel"
+    folder.mkdir()
+    channel = {
+        "next_report_id": 3,
+        "reports": [_report(2, "seen"), _report(1)],
+        "next_announcement_id": 3,
+        "announcements": [
+            {"id": 2, "created_at": NOW, "text": "b", "targets": ["Hana"]},
+            {"id": 1, "created_at": NOW, "text": "a"},
+        ],
+        "seen": {"Hana": [1]},
+    }
+    (folder / "channel.json").write_text(json.dumps(channel), encoding="utf-8")
+    history = _store(tmp_path).history()
+    assert [r.id for r in history.reports] == [1, 2]
+    assert [a.id for a in history.announcements] == [1, 2]
+    assert (history.unreadable, history.set_aside_files) == (False, 0)
+    assert set(history.model_dump()) == {
+        "reports",
+        "announcements",
+        "unreadable",
+        "set_aside_files",
+    }
+
+
+@pytest.mark.parametrize("content", ["{broken", '{"reports": "not a list"}'])
+def test_history_says_when_the_file_is_unreadable(tmp_path: Path, content: str) -> None:
+    folder = tmp_path / "dev_channel"
+    folder.mkdir()
+    (folder / "channel.json").write_text(content, encoding="utf-8")
+    history = _store(tmp_path).history()
+    assert history.unreadable is True
+    assert (history.reports, history.announcements) == ([], [])
+    assert sorted(p.name for p in folder.iterdir()) == ["channel.json"]  # 讀取不搬、不建
+
+
+def test_history_says_when_the_file_cannot_be_read(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    with patch.object(store, "_read_text", side_effect=OSError("denied")):
+        assert store.history().unreadable is True
+
+
+def test_history_counts_channel_files_set_aside(tmp_path: Path) -> None:
+    folder = tmp_path / "dev_channel"
+    folder.mkdir()
+    for name in (
+        "channel.json.corrupt-1",
+        "channel.json.corrupt-2",
+        "state.json.corrupt-3",
+        "other.txt",
+    ):
+        (folder / name).write_text("x", encoding="utf-8")
+    history = _store(tmp_path).history()
+    assert (history.unreadable, history.set_aside_files) == (False, 2)
+    assert len(list(folder.iterdir())) == 4  # 讀取不建任何東西

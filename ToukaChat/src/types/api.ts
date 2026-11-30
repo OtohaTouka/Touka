@@ -7049,6 +7049,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/dev-channel/admin/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Channel History
+         * @description 全部回報與公告（設定頁用，開關關著也能看歷史）；回報是代理人寫的不可信文字。
+         */
+        get: operations["channel_history_v1_dev_channel_admin_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/dev-channel/dev/reports": {
         parameters: {
             query?: never;
@@ -7208,6 +7228,26 @@ export interface paths {
          * @description 作廢開發者憑證（降低風險的動作，任何人類管理員都可以）。
          */
         delete: operations["revoke_credential_dev_channel_admin_credential_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dev-channel/admin/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Channel History
+         * @description 全部回報與公告（設定頁用，開關關著也能看歷史）；回報是代理人寫的不可信文字。
+         */
+        get: operations["channel_history_dev_channel_admin_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -7878,6 +7918,20 @@ export interface components {
             scrub?: components["schemas"]["MemoryScrubReport"] | null;
         };
         /**
+         * Announcement
+         * @description 開發者公告；``targets`` 是 None 時給全部靈魂。
+         */
+        Announcement: {
+            /** Id */
+            id: number;
+            /** Created At */
+            created_at: number;
+            /** Text */
+            text: string;
+            /** Targets */
+            targets?: string[] | null;
+        };
+        /**
          * AnthropicMessage
          * @description Anthropic 相容的訊息資料結構。
          */
@@ -8484,6 +8538,23 @@ export interface components {
             text: string;
             /** Targets */
             targets?: string[] | null;
+        };
+        /**
+         * DevChannelHistory
+         * @description 管理員看的全部回報與公告（舊到新，PR 2）；不含各靈魂的「看過」紀錄。
+         *
+         *     ``unreadable``：``channel.json`` 讀不到或格式不對（清單是空的不代表沒有回報）。
+         *     ``set_aside_files``：先前壞掉、被改名留在旁邊的檔有幾份（裡面的舊回報不在清單裡）。
+         */
+        DevChannelHistory: {
+            /** Reports */
+            reports: components["schemas"]["DevReport"][];
+            /** Announcements */
+            announcements: components["schemas"]["Announcement"][];
+            /** Unreadable */
+            unreadable: boolean;
+            /** Set Aside Files */
+            set_aside_files: number;
         };
         /**
          * DevChannelStatus
@@ -23950,6 +24021,26 @@ export interface operations {
             };
         };
     };
+    channel_history_v1_dev_channel_admin_history_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevChannelHistory"];
+                };
+            };
+        };
+    };
     list_reports_v1_dev_channel_dev_reports_get: {
         parameters: {
             query?: {
@@ -24210,6 +24301,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DevChannelStatus"];
+                };
+            };
+        };
+    };
+    channel_history_dev_channel_admin_history_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevChannelHistory"];
                 };
             };
         };

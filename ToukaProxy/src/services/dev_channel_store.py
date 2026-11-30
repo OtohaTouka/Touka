@@ -38,6 +38,7 @@ from src.models.dev_channel import (
     REPORTS_PER_SOUL_PER_HOUR,
     Announcement,
     ChannelData,
+    DevChannelHistory,
     DevChannelState,
     DevReport,
     FailureNote,
@@ -121,6 +122,10 @@ class DevChannelAdminStore(Protocol):
 
     async def revoke_credential(self) -> Outcome[bool]:
         """作廢開發者憑證。"""
+        ...
+
+    def history(self) -> DevChannelHistory:
+        """全部回報與公告（只讀、不建檔）。"""
         ...
 
 
@@ -305,6 +310,27 @@ class DevChannelStore:
         """這個靈魂看得到的最近公告（新的在前，看過的也列）。"""
         visible = [a for a in self._channel_for_read().announcements if _visible(a, identity)]
         return sorted(visible, key=lambda a: a.id, reverse=True)[:limit]
+
+    def history(self) -> DevChannelHistory:
+        """管理員看的全部回報與公告（舊到新）；讀不到時標 ``unreadable``，不當成沒有回報。"""
+        unreadable = False
+        try:
+            data = self._parse_channel() or ChannelData()
+        except (OSError, ValueError):
+            self._warn_once(CHANNEL_FILE)
+            data, unreadable = ChannelData(), True
+        folder = self._dir()
+        set_aside = (
+            len(resource_manager.glob_search(folder, f"{CHANNEL_FILE}{CORRUPT_INFIX}*"))
+            if resource_manager.exists(folder)
+            else 0
+        )
+        return DevChannelHistory(
+            reports=sorted(data.reports, key=lambda r: r.id),
+            announcements=sorted(data.announcements, key=lambda a: a.id),
+            unreadable=unreadable,
+            set_aside_files=set_aside,
+        )
 
     # --- 寫（拿鎖）---
 

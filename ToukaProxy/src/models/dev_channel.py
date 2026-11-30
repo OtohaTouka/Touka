@@ -184,3 +184,16 @@ class ChannelData(_Stored):
     next_announcement_id: int = 1
     announcements: list[Announcement] = Field(default_factory=list)
     seen: dict[str, list[int]] = Field(default_factory=dict)
+
+
+class DevChannelHistory(_Strict):
+    """管理員看的全部回報與公告（舊到新，PR 2）；不含各靈魂的「看過」紀錄。
+
+    ``unreadable``：``channel.json`` 讀不到或格式不對（清單是空的不代表沒有回報）。
+    ``set_aside_files``：先前壞掉、被改名留在旁邊的檔有幾份（裡面的舊回報不在清單裡）。
+    """
+
+    reports: list[DevReport]
+    announcements: list[Announcement]
+    unreadable: bool
+    set_aside_files: int

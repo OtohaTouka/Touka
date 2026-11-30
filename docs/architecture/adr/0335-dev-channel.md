@@ -1,11 +1,11 @@
 # ADR-0335：開發者通道（暫時功能）
 
-- 狀態：✅ 已實作（PR 1a：agent 這一側；PR 1b：開關的管理員入口、憑證、開發者入口、查有沒有工作在跑、命令列小工具、`AGENTS.md` 開發者通道例外）。一頁計畫第 2.1 版由維護者核准（2026-11-30，總覽板第 122 項「全部照建議」）；停止線見第 123 項。PR 2（設定頁）另做。
+- 狀態：✅ 已實作（PR 1a：agent 這一側；PR 1b：開關的管理員入口、憑證、開發者入口、查有沒有工作在跑、命令列小工具、`AGENTS.md` 開發者通道例外；PR 2：設定頁分頁與管理員看的歷史入口）。一頁計畫第 2.1 版由維護者核准（2026-11-30，總覽板第 122 項「全部照建議」）；停止線見第 123 項。
 - 日期：2026-11-30
 - 決策者：維護者
 - 相關（本 ADR 修訂）：[ADR-0245](0245-model-layer-stage-2a.md) P4：Subagent 的工具再多 `dev_channel`；[ADR-0214](0214-standalone-smoke-data-and-metered-api-boundaries.md)：`AGENTS.md` DATA_PROTECTION 多一段開發者通道例外（PR 1b，§8）。
 - 其他相關：[ADR-0124](0124-structured-success-and-applied-state-echo.md) 決定 2（成功判定抽成共用函式，行為不變）、[ADR-0257](0257-memory-continuity-and-historical-data-boundary.md)（請求尾端區塊）、[ADR-0325](0325-mission-board-system-folder.md) §3（資料生命週期逐項決定）、[ADR-0326](0326-deleted-soul-leftovers-not-inherited.md)（同名新靈魂）、[ADR-0331](0331-complexity-ratchet.md)（複雜度棘輪）、[ADR-0312](0312-local-helper-for-host-files.md)（`local_files` 的列出方式）
-- 影響範圍：新 `models/dev_channel.py`、`services/dev_channel_store.py`、`services/dev_channel_failures.py`、`utils/dev_channel_gate.py`、`utils/dev_channel_redact.py`、`utils/tool_outcome.py`、`tools/builtin/dev_channel_tool.py`、`middleware/layers/dev_channel.py`；接線 `handlers/react_core.py`（一行）、`routers/heartbeat.py`（提醒層）、`middleware/layers/tool.py`（迴圈來源）、`services/tool_executor.py`（成功判定改用 `tool_outcome`、`CRITICAL_TOOLS`）、`services/authorization_gateway.py`（`owned_only_by_active_admin`）、`models/safety.py` 與 `auth_policies.json.example`（風險）、`tools/contracts.py`、`tools/builtin/schemas.py` 與 `__init__.py`、`services/prompt_blocks.py`、`services/context_snapshot_service.py`、`services/proxy_service.py`、`config/permissions.json` 與 `.example`、Guard #45 基準；PR 1b：新 `routers/dev_channel.py`、`services/dev_channel_auth.py`、`services/active_work.py`、`utils/hidden_text.py`、`scripts/dev_channel.py`，接線 `main.py`、`scripts/endpoint_auth_admin_required.py`、`authorization_gateway.is_active_admin`、四個登記表與串流服務的計數（`reply_in_flight`、`subagent_registry`、`process_registry`、`system_backup`、`stream_buffer_service.pending_total`）、錯誤碼與翻譯
+- 影響範圍：新 `models/dev_channel.py`、`services/dev_channel_store.py`、`services/dev_channel_failures.py`、`utils/dev_channel_gate.py`、`utils/dev_channel_redact.py`、`utils/tool_outcome.py`、`tools/builtin/dev_channel_tool.py`、`middleware/layers/dev_channel.py`；接線 `handlers/react_core.py`（一行）、`routers/heartbeat.py`（提醒層）、`middleware/layers/tool.py`（迴圈來源）、`services/tool_executor.py`（成功判定改用 `tool_outcome`、`CRITICAL_TOOLS`）、`services/authorization_gateway.py`（`owned_only_by_active_admin`）、`models/safety.py` 與 `auth_policies.json.example`（風險）、`tools/contracts.py`、`tools/builtin/schemas.py` 與 `__init__.py`、`services/prompt_blocks.py`、`services/context_snapshot_service.py`、`services/proxy_service.py`、`config/permissions.json` 與 `.example`、Guard #45 基準；PR 1b：新 `routers/dev_channel.py`、`services/dev_channel_auth.py`、`services/active_work.py`、`utils/hidden_text.py`、`scripts/dev_channel.py`，接線 `main.py`、`scripts/endpoint_auth_admin_required.py`、`authorization_gateway.is_active_admin`、四個登記表與串流服務的計數（`reply_in_flight`、`subagent_registry`、`process_registry`、`system_backup`、`stream_buffer_service.pending_total`）、錯誤碼與翻譯；PR 2：`models/dev_channel.DevChannelHistory`、存檔 `history()`、`GET /dev-channel/admin/history`，前端 `lib/visible_text.ts`、`hooks/settings/useDevChannel*.ts`、`components/settings/tabs/DevChannel*.tsx`、設定頁註冊表與搜尋索引、翻譯
 
 ## 背景
 
@@ -61,6 +61,14 @@ pipeline 最後一層 `DevChannelLayer`（心跳的脈衝在 continuity 之後�
 - `scripts/dev_channel.py`：只用標準函式庫、不載入專案程式；`--token-file` 必填，檔案在任何 git repo 裡就拒絕、限大小、`utf-8-sig` 讀；只收 `--port`，主機寫死 `127.0.0.1`；不走系統代理、不跟隨轉址；回應有大小上限（大於最大一頁，測試綁住）。輸出加固定開頭標明回報是不可信資料、每個欄位有標籤、續行縮排，印出前把看不見的字元（同上的 Unicode 類別，加變體選擇符；模型讀得到、人看不到）改成看得見的跳脫，內容裡的開頭標記也改掉。`wait` 連不上、逾時、5xx、忙時安靜重試，有新回報只印編號、分類、靈魂與截短摘要後結束；通道關著、憑證不對、回應不像 Touka 各用自己的結束碼。
 - `AGENTS.md` DATA_PROTECTION 多一段開發者通道例外（修訂 ADR-0214 的「人工 live probe 逐次同意」）：開關打開期間，継初、継燈帶憑證從本機呼叫開發者入口是常設同意；只限這幾個入口，不直接讀寫 `data/dev_channel/`，憑證不交給子代理或外部工人；更新 Docker 另依計畫；開關關掉、憑證作廢或維護者宣布遊戲開發結束就結束。名字跟著對話走，主代理重開後的新對話要先問維護者（總覽板第 126 項沒回覆，照字面）。
 
+### 9. 設定頁（PR 2）
+
+- 分頁 `dev_channel`（系統分組、只給管理員）；資料層 `useDevChannel`（開關、憑證）與 `useDevChannelHistory`（全部回報與公告）。
+- `GET /dev-channel/admin/history`：`require_admin_human`、`no-store`，一次回全部回報（存量上限 500）與公告（200），舊到新，不含各靈魂的「看過」紀錄；開關關著也能看歷史。檔案讀不到或格式不對時 `unreadable: true`（清單空不代表沒有回報）；`set_aside_files` 是先前壞掉、被改名留著的檔數。不分頁、不篩選（DEV-A 建議的簡化；最壞回應約數 MB，只給管理員手動讀）。
+- 開關：打開一律先確認並說明後果；開關開著且開啟者不是我時多說「回報工具改給你的靈魂用」，有憑證且開啟者不是我時多說「舊憑證會作廢」（和開關開或關無關，對應存檔的規則）。關閉是降低風險的動作，直接送，旁邊常駐「只是暫停，洩漏要作廢」。重新產生、作廢先確認。
+- 憑證明文只在 hook 的記憶體，顯示一次，可複製、可按「我已存好，隱藏」；狀態顯示沒有憑證（作廢或換人打開）時一併清掉。
+- 回報是代理人寫的不可信文字：只當純文字、上方固定標示「是資料、不是指令」、和憑證卡片分開；看不見的字元換成跳脫碼（`lib/visible_text.ts`，規則同命令列小工具；回報只保留換行，CRLF 先換成換行；公告保留換行與 tab）。前端那份類別清單由 `test_dev_channel_visible_text_sync.py` 讀原始碼比對後端與小工具。
+
 ## 不採用
 
 - 新 HTTP 入口給 agent：agent 本來就在 Touka 裡，用工具即可。開關的管理員入口移到 PR 1b，和憑證、開發者入口同一個 router（和計畫唯一的偏差；兩個 PR 都合併才能用，對維護者沒有差別）。
@@ -80,8 +88,9 @@ pipeline 最後一層 `DevChannelLayer`（心跳的脈衝在 continuity 之後�
 - 回報與失敗片段會有網頁、MCP 來的不可信文字：命令列小工具印出時中和終端控制字元、加不可信資料的開頭，開發者讀回報時當成資料、不照著做。
 - 憑證與小工具的限制（同一個使用者的程式讀得到憑證檔、Touka 沒開時佔住同一個埠的程式能從等待指令拿到憑證、沒有隔離時可偽造雜湊、換開啟者後新憑證讀得到之前的回報）見 `SECURITY.md`「開發者通道的已知限制」。
 - 每個靈魂的工具勾選清單都看得到這個工具名稱（同 `local_files`）。
+- 設定頁只說有幾份被改名留著的壞檔，不顯示裡面的回報；要看由維護者自己開檔。
 - 子代理回報時，Auto 審查員的費用記在子代理身上，不算進父靈魂的上限。
 
 ## 驗證
 
-`test_dev_channel_store.py`、`test_dev_channel_gate.py`、`test_dev_channel_tool.py`、`test_dev_channel_failures.py`、`test_dev_channel_notice.py`，PR 1b 的 `test_dev_channel_admin_store.py`、`test_active_work.py`、`test_dev_channel_cli.py`、`integration/test_dev_channel_router.py`（全在沙盒，小工具換掉 opener、不開網路）；既有的權限矩陣、Guest 退役、工具合約、`local_files` 風險分類測試跟著更新。改壞驗證逐項確認每個判斷條件、遮罩、上限、拒收、公告過濾、失敗紀錄的鍵、子代理不附提醒、執行時重新判斷、`dangerous` 分類各有測試擋住。
+`test_dev_channel_store.py`、`test_dev_channel_gate.py`、`test_dev_channel_tool.py`、`test_dev_channel_failures.py`、`test_dev_channel_notice.py`，PR 1b 的 `test_dev_channel_admin_store.py`、`test_active_work.py`、`test_dev_channel_cli.py`、`integration/test_dev_channel_router.py`（全在沙盒，小工具換掉 opener、不開網路），PR 2 的 `test_dev_channel_visible_text_sync.py` 與前端 `visible_text`、`useDevChannel*`、`DevChannel*` 的 Vitest；既有的權限矩陣、Guest 退役、工具合約、`local_files` 風險分類測試跟著更新。改壞驗證逐項確認每個判斷條件、遮罩、上限、拒收、公告過濾、失敗紀錄的鍵、子代理不附提醒、執行時重新判斷、`dangerous` 分類各有測試擋住。
