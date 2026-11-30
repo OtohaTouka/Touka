@@ -65,12 +65,16 @@ REFUSED_STORAGE: Final = "storage"
 
 
 def dev_channel_dir() -> Path:
-    """開發者通道資料夾的唯一來源（data 根底下，代理人碰不到）.
+    """開發者通道資料夾的唯一來源（data 根底下，代理人碰不到）。"""
+    return channel_dir_under(resource_manager.get_base_path())
 
-    只解析 data 根（路徑上可以有人做的連結，同 ``get_retired_dir``）；``dev_channel`` 這一段不解析，
-    它是連結時由不跟隨的讀寫拒絕。
+
+def channel_dir_under(base: str) -> Path:
+    """只解析 data 根（路徑上可以有人做的連結，同 ``get_retired_dir``）；``dev_channel`` 不解析.
+
+    ``dev_channel`` 是連結時由不跟隨的讀寫拒絕。
     """
-    return Path(resource_manager.get_base_path()).resolve() / "dev_channel"
+    return Path(base).resolve() / "dev_channel"
 
 
 @dataclass(frozen=True)
@@ -260,7 +264,7 @@ class DevChannelStore:
         return ChannelData()
 
     def _set_aside(self, now: float) -> ChannelData:
-        """壞檔改名留著，從空的開始；編號從 epoch 秒數接續，一定比之前的大。"""
+        """壞檔改名留著，從空的開始；編號從 epoch 秒數接續（實際上比之前的大）。"""
         path = self._dir() / CHANNEL_FILE
         aside = path.with_name(f"{CHANNEL_FILE}{CORRUPT_INFIX}{int(now)}")
         resource_manager.move_file(path, aside)

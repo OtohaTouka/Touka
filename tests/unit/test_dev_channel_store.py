@@ -328,10 +328,8 @@ def test_data_root_is_resolved_but_the_channel_folder_is_not(tmp_path: Path) -> 
         (tmp_path / "linked-data").symlink_to(real, target_is_directory=True)
     except OSError:
         pytest.skip("this system cannot create symlinks")
-    with patch.object(
-        store_module.resource_manager, "get_base_path", return_value=str(tmp_path / "linked-data")
-    ):
-        assert store_module.dev_channel_dir() == real.resolve() / "dev_channel"
+    folder = store_module.channel_dir_under(str(tmp_path / "linked-data"))
+    assert folder == real.resolve() / "dev_channel"
 
 
 # --- 公告 ---
