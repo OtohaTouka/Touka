@@ -97,7 +97,13 @@ def _dev(token: str) -> dict[str, str]:
 )
 @pytest.mark.parametrize(
     ("method", "path"),
-    [("get", "/status"), ("post", "/switch"), ("post", "/credential"), ("delete", "/credential")],
+    [
+        ("get", "/status"),
+        ("post", "/switch"),
+        ("post", "/credential"),
+        ("delete", "/credential"),
+        ("get", "/history"),
+    ],
 )
 def test_admin_endpoints_are_for_human_admins_only(
     store: DevChannelStore, as_who: Any, client: TestClient, who: Any, method: str, path: str
@@ -236,6 +242,71 @@ def test_the_credential_is_not_an_identity(
     )
     assert client.get("/v1/local-bridge/status", headers=headers).status_code in (401, 403)
     assert client.get(f"{ADMIN_BASE}/status", headers=headers).status_code in (401, 403)
+    assert client.get(f"{ADMIN_BASE}/history", headers=headers).status_code in (401, 403)
+
+
+# --- 管理員看的歷史（PR 2）---
+
+
+def test_history_without_files_is_empty_creates_nothing_and_is_not_cached(
+    store: DevChannelStore, as_who: Any, client: TestClient
+) -> None:
+    as_who(ADMIN)
+    response = client.get(f"{ADMIN_BASE}/history")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == {
+        "reports": [],
+        "announcements": [],
+        "unreadable": False,
+        "set_aside_files": 0,
+    }
+    assert not store._dir().exists()
+
+
+@pytest.mark.asyncio
+async def test_history_shows_reports_and_announcements_even_when_switched_off(
+    store: DevChannelStore, as_who: Any, client: TestClient
+) -> None:
+    token = _turn_on_with_token(client, as_who)
+    soul = AgentIdentity.for_role("Hana", "Owner")
+    for text in ("first", "second"):
+        await store.add_report(
+            soul, session_id="s1", via_subagent=True, category="bug", doing="",
+            what_happened=text, tool_name="", expected="", recent_failures=[],
+        )  # fmt: skip
+    client.post(f"{DEV_BASE}/announcements", json={"text": "fixed"}, headers=_dev(token))
+    assert await store.read_unread(soul)  # 有「看過」紀錄，歷史也不帶出來
+    as_who(ADMIN)
+    client.post(f"{ADMIN_BASE}/switch", json={"enabled": False}, headers=ORIGIN)
+    body = client.get(f"{ADMIN_BASE}/history").json()
+    assert [(r["id"], r["what_happened"], r["via_subagent"]) for r in body["reports"]] == [
+        (1, "first", True),
+        (2, "second", True),
+    ]
+    assert [(a["id"], a["text"]) for a in body["announcements"]] == [(1, "fixed")]
+    assert "seen" not in body
+    assert (body["unreadable"], body["set_aside_files"]) == (False, 0)
+
+
+@pytest.mark.asyncio
+async def test_history_shows_an_unreadable_file_then_the_copy_set_aside(
+    store: DevChannelStore, as_who: Any, client: TestClient
+) -> None:
+    folder = store._dir()
+    folder.mkdir(parents=True)
+    (folder / "channel.json").write_text("{broken", encoding="utf-8")
+    as_who(ADMIN)
+    body = client.get(f"{ADMIN_BASE}/history").json()
+    assert (body["reports"], body["unreadable"], body["set_aside_files"]) == ([], True, 0)
+    await store.add_report(
+        AgentIdentity.for_role("Hana", "Owner"), session_id=None, via_subagent=False,
+        category="bug", doing="", what_happened="after", tool_name="", expected="",
+        recent_failures=[],
+    )  # fmt: skip
+    body = client.get(f"{ADMIN_BASE}/history").json()
+    assert [r["what_happened"] for r in body["reports"]] == ["after"]
+    assert (body["unreadable"], body["set_aside_files"]) == (False, 1)
 
 
 @pytest.mark.asyncio
