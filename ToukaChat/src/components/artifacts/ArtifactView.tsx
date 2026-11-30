@@ -18,7 +18,8 @@ import { useTranslation } from 'react-i18next';
 export default function ArtifactView() {
   const { t } = useTranslation();
   const { artifacts, currentArtifactId, setCurrentArtifact } = useArtifacts();
-  const currentArtifact = artifacts.find(a => a.id === currentArtifactId);
+  const currentIndex = artifacts.findIndex(a => a.id === currentArtifactId);
+  const currentArtifact = currentIndex >= 0 ? artifacts[currentIndex] : undefined;
   
   const [viewMode, setViewMode] = useState<'preview' | 'code'>('preview');
   const [scaleMode, setScaleMode] = useState<'fit' | 'original'>('fit');
@@ -100,7 +101,7 @@ export default function ArtifactView() {
                   scaleMode === 'fit' ? "bg-background shadow-sm text-primary" : "text-muted-foreground hover:text-foreground"
                 )}
               >
-                FIT
+                {t('artifacts.artifact_view.scale_fit')}
               </button>
               <button
                 onClick={() => setScaleMode('original')}
@@ -109,7 +110,7 @@ export default function ArtifactView() {
                   scaleMode === 'original' ? "bg-background shadow-sm text-primary" : "text-muted-foreground hover:text-foreground"
                 )}
               >
-                SIZE
+                {t('artifacts.artifact_view.scale_original')}
               </button>
             </div>
           )}
@@ -131,10 +132,10 @@ export default function ArtifactView() {
              status === 'error' ? <AlertCircle className="w-3.5 h-3.5" /> :
              <Save className="w-3.5 h-3.5" />}
             
-            {status === 'loading' ? "Applying..." : 
-             status === 'success' ? "Applied" : 
-             status === 'error' ? "Retry" :
-             "Apply to Project"}
+            {status === 'loading' ? t('artifacts.artifact_view.applying') :
+             status === 'success' ? t('artifacts.artifact_view.applied') :
+             status === 'error' ? t('artifacts.artifact_view.retry') :
+             t('artifacts.artifact_view.apply_to_project')}
           </Button>
         </div>
       </div>
@@ -164,7 +165,7 @@ export default function ArtifactView() {
             viewMode === 'preview' ? "bg-background shadow-sm text-primary" : "text-muted-foreground hover:text-foreground"
           )}
         >
-          PREVIEW
+          {t('artifacts.artifact_view.view_preview')}
         </button>
         <button 
           onClick={() => setViewMode('code')}
@@ -173,7 +174,7 @@ export default function ArtifactView() {
             viewMode === 'code' ? "bg-background shadow-sm text-primary" : "text-muted-foreground hover:text-foreground"
           )}
         >
-          CODE
+          {t('artifacts.artifact_view.view_code')}
         </button>
       </div>
 
@@ -195,35 +196,29 @@ export default function ArtifactView() {
         )}
       </div>
 
-      {/* Artifact Navigation (if multiple) */}
+      {/* 成品導覽：清單一律舊的在前，編號 1～N 由舊到新；左邊較舊、右邊較新 */}
       {artifacts.length > 1 && (
         <div className="p-2 border-t border-border flex items-center justify-between bg-muted/30 shrink-0">
-          <Button 
-            variant="ghost" 
-            size="sm" 
+          <Button
+            variant="ghost"
+            size="sm"
             className="h-7 text-xs px-2"
-            onClick={() => {
-              const idx = artifacts.findIndex(a => a.id === currentArtifactId);
-              if (idx < artifacts.length - 1) setCurrentArtifact(artifacts[idx + 1].id);
-            }}
-            disabled={artifacts.findIndex(a => a.id === currentArtifactId) === artifacts.length - 1}
+            onClick={() => { if (currentIndex > 0) setCurrentArtifact(artifacts[currentIndex - 1].id); }}
+            disabled={currentIndex <= 0}
           >
-            <ChevronLeft className="w-3 h-3 mr-1" /> Older
+            <ChevronLeft className="w-3 h-3 mr-1" /> {t('artifacts.artifact_view.older')}
           </Button>
           <span className="text-xs text-muted-foreground font-bold">
-            {artifacts.findIndex(a => a.id === currentArtifactId) + 1} / {artifacts.length}
+            {currentIndex + 1} / {artifacts.length}
           </span>
-          <Button 
-            variant="ghost" 
-            size="sm" 
+          <Button
+            variant="ghost"
+            size="sm"
             className="h-7 text-xs px-2"
-            onClick={() => {
-              const idx = artifacts.findIndex(a => a.id === currentArtifactId);
-              if (idx > 0) setCurrentArtifact(artifacts[idx - 1].id);
-            }}
-            disabled={artifacts.findIndex(a => a.id === currentArtifactId) === 0}
+            onClick={() => { if (currentIndex < artifacts.length - 1) setCurrentArtifact(artifacts[currentIndex + 1].id); }}
+            disabled={currentIndex >= artifacts.length - 1}
           >
-            Newer <ChevronRight className="w-3 h-3 ml-1" />
+            {t('artifacts.artifact_view.newer')} <ChevronRight className="w-3 h-3 ml-1" />
           </Button>
         </div>
       )}
