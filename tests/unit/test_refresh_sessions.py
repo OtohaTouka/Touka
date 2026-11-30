@@ -219,7 +219,7 @@ def test_logout_revokes_every_session(tmp_path):
     a = _login(svc, 0)
     b = _login(svc, 0)
     with at(0):
-        svc.revoke_user_tokens(_user(svc).id)
+        assert svc.logout_with_refresh_token(a) is True
     assert _user(svc).refresh_sessions == []
     # 同一秒登入的卡過得了水位閘（iat == 水位），要靠清空 session 擋下
     assert _error(svc, a, 0) == ErrorCode.AUTH_INVALID_TOKEN

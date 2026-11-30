@@ -218,6 +218,7 @@ Proxy 在接收到 `awaken` 請求時，會檢查 `config/identity_map.json`。
 *   Proxy 在執行 `/heartbeat/awaken` 時，比對擁有者最晚的續期卡到期時間（`owner.latest_refresh_exp()`：所有裝置的 session 與升級前的舊欄位取最晚，ADR-0334）是否仍有效。
 *   **Grace Period**：比對條件為 `now_sec >= (owner.latest_refresh_exp() + 30)`（加入 30 秒容錯），避免時鐘偏差（clock skew）在臨界點誤拒合法請求。
 *   超過 grace period 回傳 `HEARTBEAT_ORPHAN_AGENT`（HTTP 403）。
+*   擁有者停權中同樣回 403（原因記成 `owner_login_expired`，日誌寫停權；ADR-0334 修訂）。只看 `users.json` 裡第一位擁有者；只擋新的喚醒，已經在跑的多脈衝會跑完。
 
 ### 3. 診斷日誌等級 (P29 fix)
 *   Heartbeat 流程中的「驗證通過」等正常狀態訊息必須使用 `logger.debug()`，不得使用 `logger.info()`。
@@ -248,6 +249,7 @@ def verify_heartbeat_token(
 
 - 驗證 Agent 所屬人類擁有者（`users.json` SSOT）
 - 驗證 Refresh Token 效期（超過 30 天未登入則拒絕喚醒）
+- 擁有者停權中一律拒絕喚醒（停權會撤銷全部；升級前就停權、session 還留著的帳號也擋下；原因記成 `owner_login_expired`，ADR-0334 修訂）
 - 驗證 Agent 是否具有 `heartbeat_awakening` capability
 
 ### 3. 安全策略映射 (Security Level) — DA24 加固 ⭐

@@ -4085,10 +4085,11 @@ export interface paths {
          * Logout
          * @description 使用者登出：撤銷後端 token 並清除 Cookie。
          *
-         *     P3（認證縫）：改為**憑 refresh cookie** 解出使用者撤銷——舊制依賴 get_current_user
+         *     P3（認證縫）：改為**憑 refresh cookie** 撤銷——舊制依賴 get_current_user
          *     （需有效 Bearer），使用者閒置逾 1h（access 過期）點登出即得 401 → revoke 從未執行
          *     → 30 天 refresh cookie 完好 → 下次開頁 session 自動復活（「登出了其實沒登出」）。
-         *     cookie 也失效＝session 本已死，best-effort 清 cookie 即可。
+         *     ADR-0334 修訂：只有帳號裡現存的一處的卡才撤銷，作廢的舊卡不能再拿來把人登出；
+         *     不論結果都清 cookie，回應的 ``revoked`` 說有沒有真的撤銷。
          */
         post: operations["logout_v1_auth_logout_post"];
         delete?: never;
@@ -4313,10 +4314,11 @@ export interface paths {
          * Logout
          * @description 使用者登出：撤銷後端 token 並清除 Cookie。
          *
-         *     P3（認證縫）：改為**憑 refresh cookie** 解出使用者撤銷——舊制依賴 get_current_user
+         *     P3（認證縫）：改為**憑 refresh cookie** 撤銷——舊制依賴 get_current_user
          *     （需有效 Bearer），使用者閒置逾 1h（access 過期）點登出即得 401 → revoke 從未執行
          *     → 30 天 refresh cookie 完好 → 下次開頁 session 自動復活（「登出了其實沒登出」）。
-         *     cookie 也失效＝session 本已死，best-effort 清 cookie 即可。
+         *     ADR-0334 修訂：只有帳號裡現存的一處的卡才撤銷，作廢的舊卡不能再拿來把人登出；
+         *     不論結果都清 cookie，回應的 ``revoked`` 說有沒有真的撤銷。
          */
         post: operations["logout_auth_logout_post"];
         delete?: never;
@@ -9735,6 +9737,18 @@ export interface components {
             email: string;
             /** Password */
             password: string;
+        };
+        /**
+         * LogoutResult
+         * @description 登出的回應：``revoked`` 說這張續期卡有沒有真的撤銷了登入（ADR-0334 修訂）。
+         *
+         *     作廢的舊卡（那一處已重新登入、被擠掉或已登出）照樣清 cookie，但 ``revoked`` 是 false。
+         */
+        LogoutResult: {
+            /** Message */
+            message: string;
+            /** Revoked */
+            revoked: boolean;
         };
         /**
          * MCPConfigResponse
@@ -19101,9 +19115,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["LogoutResult"];
                 };
             };
         };
@@ -19433,9 +19445,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["LogoutResult"];
                 };
             };
         };

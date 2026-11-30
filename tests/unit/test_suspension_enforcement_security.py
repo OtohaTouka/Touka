@@ -91,6 +91,11 @@ class TestRefreshEnforcement:
         user = svc.create_user("r@test.com", "StrongPass1!", role="normal")
         refresh = svc.authenticate_user("r@test.com", "StrongPass1!")["refresh_token"]
 
-        UserService(auth_service=svc).admin_update_user(user.id, {"status": "suspended"})
+        # 管理員停權現在會撤銷全部（ADR-0334 修訂），那樣續期失敗不再證明續期時有查停權；
+        # 這裡直接改檔停權、session 留著，單獨驗續期時的停權檢查
+        users = svc._read_users()
+        target = next(u for u in users if u.id == user.id)
+        target.status = "suspended"
+        svc._write_users(users)
         with pytest.raises(ToukaException):
             svc.refresh_access_token(refresh)

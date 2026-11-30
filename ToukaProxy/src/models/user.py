@@ -96,3 +96,13 @@ class UserOut(UserBase):
         sessions = [RefreshSession.model_validate(s) for s in data.get("refresh_sessions") or []]
         latest = latest_refresh_exp(sessions, data.get("refresh_token_exp"))
         return {**data, "refresh_token_exp": latest}
+
+
+class LogoutResult(BaseModel):
+    """登出的回應：``revoked`` 說這張續期卡有沒有真的撤銷了登入（ADR-0334 修訂）。
+
+    作廢的舊卡（那一處已重新登入、被擠掉或已登出）照樣清 cookie，但 ``revoked`` 是 false。
+    """
+
+    message: str
+    revoked: bool

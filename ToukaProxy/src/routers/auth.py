@@ -31,7 +31,7 @@ from src.config import (
 )
 from src.core.exceptions import ErrorCode, ToukaException
 from src.core.security import AuthSecretManager
-from src.models.user import User, UserCreate, UserOut  # noqa: TC001
+from src.models.user import LogoutResult, User, UserCreate, UserOut  # noqa: TC001
 from src.services.auth_service import AuthService, access_token_is_stale
 from src.services.avatar_service import delete_avatar, save_avatar
 from src.services.gdpr_export_service import create_encrypted_export
@@ -216,39 +216,23 @@ async def refresh(
     }
 
 
-def _user_id_from_refresh_cookie(request: Request) -> str | None:
-    """從 HttpOnly refresh cookie 解出 user_id（驗簽＋type 檢查）；無效回 None。"""
-    token = request.cookies.get("refresh_token")
-    if not token:
-        return None
-    try:
-        payload = jwt.decode(token, AuthSecretManager.get_secret(), algorithms=["HS256"])
-    except jwt.InvalidTokenError:
-        return None
-    if payload.get("type") != "refresh":
-        return None
-    sub = payload.get("sub")
-    return sub if isinstance(sub, str) else None
-
-
-@router.post("/logout")
+@router.post("/logout", response_model=LogoutResult)
 async def logout(
     request: Request,
     response: Response,
     auth_service: AuthService = Depends(get_auth_service),  # noqa: B008
-) -> dict:
+) -> LogoutResult:
     """使用者登出：撤銷後端 token 並清除 Cookie。
 
-    P3（認證縫）：改為**憑 refresh cookie** 解出使用者撤銷——舊制依賴 get_current_user
+    P3（認證縫）：改為**憑 refresh cookie** 撤銷——舊制依賴 get_current_user
     （需有效 Bearer），使用者閒置逾 1h（access 過期）點登出即得 401 → revoke 從未執行
     → 30 天 refresh cookie 完好 → 下次開頁 session 自動復活（「登出了其實沒登出」）。
-    cookie 也失效＝session 本已死，best-effort 清 cookie 即可。
+    ADR-0334 修訂：只有帳號裡現存的一處的卡才撤銷，作廢的舊卡不能再拿來把人登出；
+    不論結果都清 cookie，回應的 ``revoked`` 說有沒有真的撤銷。
     """
-    user_id = _user_id_from_refresh_cookie(request)
-    if user_id:
-        auth_service.revoke_user_tokens(user_id)
+    revoked = auth_service.logout_with_refresh_token(request.cookies.get("refresh_token"))
     response.delete_cookie("refresh_token", path="/")
-    return {"message": "Logged out"}
+    return LogoutResult(message="Logged out", revoked=revoked)
 
 
 @router.get("/me", response_model=UserOut)
