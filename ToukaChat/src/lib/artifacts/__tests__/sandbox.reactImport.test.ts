@@ -14,7 +14,7 @@ type RequireFn = (name: string) => unknown;
 
 /** 沙箱文件裡 `function require(...){...}` 那一行，在給定的 window 下建出來。 */
 function sandboxRequire(fakeWindow: Record<string, unknown>): RequireFn {
-  const doc = buildReactSrcDoc({ runtime: "", code: "", scaleMode: "fit", messages: MSGS });
+  const doc = buildReactSrcDoc({ runtime: "", code: "", scaleMode: "fit", messages: MSGS, nonce: "nonce-1" });
   const line = doc.split("\n").find((l) => l.startsWith("function require("));
   expect(line).toBeDefined();
   // 測試裡只跑沙箱文件自己的 require 定義，看它怎麼對應名稱（不執行成品程式）

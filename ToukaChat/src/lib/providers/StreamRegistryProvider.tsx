@@ -37,6 +37,7 @@ import { toast } from "sonner";
 import type { ChatAttachment } from "@/lib/chat/attachment";
 import { buildApiHistory } from "@/lib/chat/buildApiMessage";
 import { GROUP_CHAT_ID } from "@/lib/chat/messageNavigation";
+import { renderChecksBefore } from "@/lib/artifacts/renderCheckResults";
 import { isSaved, isOldHomeRefused, unknownSave, parseBufferedStreamState, savedPastTerminal } from '../session_persistence';
 import { useTranslation } from 'react-i18next';
 
@@ -359,8 +360,11 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
 
     // 組 API 訊息序列（線性路徑去掉待填的 assistant；user 節點以 resolvedInput 送出）。
     // 訊息組裝、插話標註（ADR-0249）與工具紀錄（ADR-0319，群聊不加）集中於 buildApiHistory（SSOT、純函式）。
+    const isGroup = model.toLowerCase() === GROUP_CHAT_ID.toLowerCase();
     const messagesForStream: ChatMessage[] = buildApiHistory(getLinearMessages(tree).slice(0, -1), userMsgId, resolvedInput,
-      { toolRecords: model.toLowerCase() !== GROUP_CHAT_ID.toLowerCase() });
+      { toolRecords: !isGroup });
+    // 上一則回覆的成品預覽結果（ADR-0339）
+    const artifactChecks = renderChecksBefore(tree, userMsgId, { group: isGroup, incognito: !!incognito });
 
     const { onChunk, onThinking, onEvent, onDone, onError } = createStreamCallbacks(sessionId, controller, onSkillInstallRequest, onAskUser,
       onHookBlocked);
@@ -371,7 +375,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     void fetchChatStream(
       messagesForStream,
       { provider: "proxy", baseUrl: proxyUrl, model, protocol, project_id: projectId, session_id: sessionId,
-        auth_level: authLevel, active_skills: activeSkills, incognito, deepResearch, mcpDispatcher, requestScope,
+        auth_level: authLevel, active_skills: activeSkills, incognito, deepResearch, mcpDispatcher, requestScope, artifactChecks,
         ui_persistence: incognito ? { mode: 'incognito', user_parent_id: userMsgId, assistant_node_id: assistantMsgId } :
           { mode: 'persistent', revision: saved.status === 'saved' ? saved.revision : '',
             user_parent_id: userMsgId, assistant_node_id: assistantMsgId } },

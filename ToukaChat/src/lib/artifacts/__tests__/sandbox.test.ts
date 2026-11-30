@@ -38,7 +38,7 @@ describe("artifact sandbox SSOT", () => {
   });
 
   it("buildWebSrcDoc embeds content under the shared CSP", () => {
-    const doc = buildWebSrcDoc("<p>hi</p>", "fit");
+    const doc = buildWebSrcDoc("<p>hi</p>", "fit", "nonce-1");
     expect(doc).toContain(ARTIFACT_CSP);
     expect(doc).toContain("<p>hi</p>");
   });
@@ -49,6 +49,7 @@ describe("artifact sandbox SSOT", () => {
       code: "module.exports.default = function(){return null;};",
       scaleMode: "fit",
       messages: MSGS,
+      nonce: "nonce-1",
     });
     expect(doc).toContain(ARTIFACT_CSP);
     expect(doc).toContain("/*RUNTIME*/");
@@ -64,6 +65,7 @@ describe("artifact sandbox SSOT", () => {
       scaleMode: "fit",
       // 縱深防禦：即便 i18n 文案含 </script> 也不得逸出
       messages: { noComponent: "x</script>y", noImportPrefix: "no import", runtimeUnavailable: "no rt" },
+      nonce: "nonce-1",
     });
     expect(doc).toContain("<\\/script>");
     expect(doc).not.toContain("</script><img");

@@ -8067,6 +8067,8 @@ export interface components {
              * @default false
              */
             mcp_dispatcher: boolean;
+            /** Artifact Checks */
+            artifact_checks?: unknown;
         };
         /**
          * AnthropicThinking
@@ -11163,6 +11165,8 @@ export interface components {
              * @default false
              */
             mcp_dispatcher: boolean;
+            /** Artifact Checks */
+            artifact_checks?: unknown;
         };
         /**
          * OpenAIMessage

@@ -25,6 +25,7 @@ from src.services.models.context_window_registry import get_context_window
 from src.services.prompt_blocks import (
     ALL_BLOCK_TAGS,
     APPROVAL_CONTEXT,
+    ARTIFACT_CHECKS,
     CAPABILITIES,
     CONTINUITY,
     CONVERSATION_SUMMARY,
@@ -157,6 +158,13 @@ BLOCK_META: dict[str, dict[str, str]] = {
         "source": "開發者通道沒看的公告則數（ADR-0335；暫時功能，只有則數）",
         "kind": "per_request",
         "mock": "（開關打開、有列出開發者通道、有沒看的公告時才注入）",
+    },
+    ARTIFACT_CHECKS: {
+        "name": "Artifact Checks",
+        "layer": "ContextLayer（附在最後一則 user 訊息尾端，非 system）",
+        "source": "網頁送來的上一則回覆成品預覽結果（ADR-0339；只看有沒有出錯，錯誤文字是資料）",
+        "kind": "per_request",
+        "mock": "（網頁送出、上一則回覆有顯示過的成品預覽時才注入）",
     },
 }
 

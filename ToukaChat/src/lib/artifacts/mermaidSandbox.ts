@@ -127,6 +127,9 @@ function loadFrame(): Promise<HTMLIFrameElement> {
   return frame;
 }
 
+/** 框裡的 mermaid 說圖有錯（語法錯）；訊息是它的原文。逾時、框不見等其他失敗不是這種（ADR-0339）。 */
+export class MermaidSyntaxError extends Error {}
+
 /** 在沙箱框裡畫一張圖，回傳 mermaid 的 SVG 字串（還沒消毒）。 */
 export function renderMermaidInSandbox(id: string, text: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -181,5 +184,6 @@ async function renderOnce(id: string, text: string, switched = false): Promise<s
     throw err;
   }
   if (typeof message.svg === "string") return message.svg;
-  throw new Error(typeof message.error === "string" ? message.error : errorMsg("SYSTEM_ERROR"));
+  if (typeof message.error === "string") throw new MermaidSyntaxError(message.error);
+  throw new Error(errorMsg("SYSTEM_ERROR"));
 }

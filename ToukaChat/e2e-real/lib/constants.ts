@@ -133,6 +133,10 @@ export const ARTIFACT_REACT_REQUEST = "E2E_ARTIFACT_REACT 給我計數器";
 export const ARTIFACT_HTML_REQUEST = "E2E_ARTIFACT_HTML 給我網頁";
 export const ARTIFACT_REACT_BUTTON = "計數器按了";
 export const ARTIFACT_HTML_TEXT = "這是網頁成品";
+// 預覽結果給靈魂看（ADR-0339）：一則回覆裡五種會出問題的成品，下一輪送給模型時要看得到
+export const ARTIFACT_CHECKS_REQUEST = "E2E_ARTIFACT_CHECKS 給我五個成品";
+export const ARTIFACT_BOOM = "E2E_BOOM 網頁丟錯";
+export const ARTIFACT_BLOCKED_HOST = "cdn.example.com";
 export const ARTIFACT_REPLIES: ReadonlyArray<readonly [string, string]> = [
   [ARTIFACT_REACT_REQUEST, [
     "計數器：",
@@ -147,6 +151,32 @@ export const ARTIFACT_REPLIES: ReadonlyArray<readonly [string, string]> = [
     "```",
   ].join("\n")],
   [ARTIFACT_HTML_REQUEST, ["網頁：", "", "```html", `<p>${ARTIFACT_HTML_TEXT}</p>`, "```"].join("\n")],
+  [ARTIFACT_CHECKS_REQUEST, [
+    "五個會出問題的成品：",
+    "",
+    "```html",
+    `<p>會丟錯</p><script>throw new Error("${ARTIFACT_BOOM}");</script>`,
+    "```",
+    "",
+    "```tsx",
+    "import { LineChart } from 'recharts';",
+    "export default function Chart() { return <LineChart />; }",
+    "```",
+    "",
+    "```mermaid",
+    "graph TD",
+    "  A -->",
+    "  --> -->",
+    "```",
+    "",
+    "```html",
+    `<p>外部資源</p><script src="https://${ARTIFACT_BLOCKED_HOST}/lib.js"></script>`,
+    "```",
+    "",
+    "```html",
+    "<p>會跳走</p><script>addEventListener(\"load\",function(){setTimeout(function(){location.href=\"about:blank\";},800);});</script>",
+    "```",
+  ].join("\n")],
 ];
 
 // global-setup 交給測試行程的環境變數（只有沙盒帳號）。

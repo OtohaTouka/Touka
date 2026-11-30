@@ -2619,6 +2619,14 @@
       "no_component": "No component to render: export default a component, or name your component App.",
       "no_import_prefix": "This preview is an offline sandbox; importing external modules is not supported: ",
       "runtime_unavailable": "React runtime failed to load; cannot render."
+    },
+    "check": {
+      "checking": "Checking the preview…",
+      "ok": "This check: no errors",
+      "error": "This check: errors ({{count}})",
+      "unchecked": "This check: could not be checked",
+      "navigated": "This check: the preview moved to another address",
+      "navigated_notice": "The preview moved to another address (maybe a link was clicked), so it was removed."
     }
   },
   "markdown": {

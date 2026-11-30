@@ -128,12 +128,13 @@ describe("mermaid sandbox frame — bridge inside the frame", () => {
 
 describe("mermaid sandbox frame — parent page", () => {
   let renderMermaidInSandbox: typeof import("../mermaidSandbox").renderMermaidInSandbox;
+  let MermaidSyntaxError: typeof import("../mermaidSandbox").MermaidSyntaxError;
 
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     vi.resetModules();
     document.body.innerHTML = "";
-    ({ renderMermaidInSandbox } = await import("../mermaidSandbox"));
+    ({ renderMermaidInSandbox, MermaidSyntaxError } = await import("../mermaidSandbox"));
   });
 
   afterEach(() => {
@@ -209,6 +210,9 @@ describe("mermaid sandbox frame — parent page", () => {
     message({ type: RESULT, request: 2 }, frame.contentWindow);
     await expect(bad).rejects.toThrow("Parse error");
     await expect(empty).rejects.toThrow(errorMsg("SYSTEM_ERROR"));
+    // ADR-0339：只有框裡 mermaid 說的錯算語法錯，回報給靈魂；其他失敗算沒能檢查
+    await expect(bad).rejects.toBeInstanceOf(MermaidSyntaxError);
+    await expect(empty).rejects.not.toBeInstanceOf(MermaidSyntaxError);
   });
 
   it("waits up to a minute for the frame to load, then removes it and builds a new one next time", async () => {
