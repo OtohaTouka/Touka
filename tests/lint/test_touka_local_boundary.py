@@ -115,6 +115,7 @@ BANNED_NAMES = frozenset(
         "TypeVar",
         "ParamSpec",
         "TypeAliasType",
+        "TypeVarTuple",
     }
 )
 # 任何物件上都不行，換個變數名就看不出來了。.tk 能拿到 Tcl 直譯器
@@ -148,6 +149,7 @@ BANNED_ATTRIBUTES = frozenset(
         "TypeVar",
         "ParamSpec",
         "TypeAliasType",
+        "TypeVarTuple",
         "new_class",
         "__new__",
         # 換掉函式的程式碼或預設值，不必重新指定名字
@@ -215,6 +217,8 @@ COMMAND_OPTIONS = (
     "yscrollcommand",
     "postcommand",
     "tearoffcommand",
+    "vcmd",
+    "invcmd",
 )
 NOT_COMMAND_OPTIONS = frozenset({"validate", "tearoff"})
 # 這幾個選項給字串，是指定元件讀寫哪個 Tcl 變數（text 本身是別的選項）
@@ -222,7 +226,8 @@ VARIABLE_OPTIONS = ("textvariable", "variable", "listvariable")
 NOT_VARIABLE_OPTIONS = frozenset({"text"})
 # 關鍵字、字典鍵、下標的規則套在所有程式，看不出是不是給 tkinter；
 # 協議訊息要用 command、create 這類鍵名配字串時，先改這裡並經審查
-# Tcl 命名空間裡的名字（::tk::systray::_current 這種）；"::1" 這類位址不算
+# Tcl 命名空間裡的名字（::tk::systray::_current 這種）。"::1" 不算，但 :: 後面接英文字母的
+# 位址（"::ffff:127.0.0.1"）或說明文字也會被擋，要用時先改這裡並經審查
 TCL_NAMESPACED = re.compile(r"::[A-Za-z_]")
 
 
@@ -1076,6 +1081,8 @@ def test_guard_allows_setting_attributes_on_its_own_objects(tmp_path: Path) -> N
         # 名字是任意字串的物件不必能呼叫：Tcl 在呼叫前就先替換
         "from typing import TypeVar\nX = TypeVar('[exec calc]')",
         "import typing\nX = typing.ParamSpec('[exec calc]')",
+        "import typing\nX = typing.TypeVarTuple('[exec calc]')",
+        "from typing import TypeVarTuple\nX = TypeVarTuple('[exec calc]')",
         "from typing import TypeAliasType\nX = TypeAliasType('[exec calc]', int)",
         "import typing\nX = typing.types.new_class('[exec calc]')",
         "X = type.__new__(type, '[exec calc]', (), {})",
@@ -1157,6 +1164,8 @@ def test_guard_allows_reading_a_name(tmp_path: Path) -> None:
         "w.configure(xscroll='exec calc')",
         "tk.Entry(vcmd='exec calc')",
         "tk.Entry(invcmd='exec calc')",
+        "tk.Entry(vcm='exec calc')",
+        "tk.Entry(invc='exec calc')",
         "text.window_create('end', create='exec calc')",
         "ttk.Button(f, command_='exec calc')",
         "w['command'] += '; exec calc'",
