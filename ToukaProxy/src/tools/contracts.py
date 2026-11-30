@@ -12,6 +12,7 @@ from memory_server.tools.contracts import (
     public_parameters,
 )
 from pydantic import Field, ValidationError, field_validator, model_validator
+from src.models import dev_channel as dev_channel_model
 from src.services.tool_errors import VALIDATION_ERROR, build_tool_error
 from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
 
@@ -360,6 +361,49 @@ class LocalProposeInput(PublicToolInput):
     )
 
 
+class DevReportInput(PublicToolInput):
+    """Public input model for DevReport（開發者通道，ADR-0335）。"""
+
+    action: Literal["report"]
+    category: dev_channel_model.ReportCategory = Field(
+        description="awkward_tool＝工具不好用；bug＝不穩定或出錯；missing_feature＝缺功能；"
+        "workflow＝流程不順"
+    )
+    what_happened: str = Field(
+        min_length=1,
+        max_length=dev_channel_model.MAX_WHAT_HAPPENED_CHARS,
+        description="發生什麼事（可貼錯誤訊息）",
+    )
+    doing: str = Field(
+        "", max_length=dev_channel_model.MAX_DOING_CHARS, description="當時在做什麼"
+    )
+    tool_name: str = Field(
+        "", max_length=dev_channel_model.MAX_TOOL_NAME_CHARS, description="和哪個工具有關"
+    )
+    expected: str = Field(
+        "", max_length=dev_channel_model.MAX_EXPECTED_CHARS, description="原本預期怎樣"
+    )
+
+
+class DevReadInput(PublicToolInput):
+    """Public input model for DevRead."""
+
+    action: Literal["read_announcements"]
+
+
+class DevListInput(PublicToolInput):
+    """Public input model for DevList."""
+
+    action: Literal["list_announcements"]
+
+
+DEV_CHANNEL_ACTION_CONTRACTS = {
+    "report": DevReportInput,
+    "read_announcements": DevReadInput,
+    "list_announcements": DevListInput,
+}
+
+
 LOCAL_FILES_ACTION_CONTRACTS = {
     "list": LocalListInput,
     "read": LocalReadInput,
@@ -378,6 +422,7 @@ PUBLIC_TOOL_CONTRACTS = {
     "edit_soul": SOUL_ACTION_CONTRACTS,
     "dispatch_subagent_group": SubagentGroupInput,
     "local_files": LOCAL_FILES_ACTION_CONTRACTS,
+    "dev_channel": DEV_CHANNEL_ACTION_CONTRACTS,
 }
 
 

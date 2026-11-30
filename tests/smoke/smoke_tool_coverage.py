@@ -61,6 +61,7 @@ SAFE_INVOKE: dict[str, dict] = {
 WIRED_ONLY: dict[str, str] = {
     "ask_user": "阻塞等待人類回答",
     "local_files": "需要已配對的小幫手，會碰使用者電腦",
+    "dev_channel": "會寫入開發者通道（smoke 不做實寫；行為由 pytest 沙盒覆蓋）",
     "sns_control": "外部發送（Discord/Telegram）",
     "send_message": "外部發送（Discord/Telegram；sns_control 正名）",
     "stop_command": "會終止真實指令執行狀態",

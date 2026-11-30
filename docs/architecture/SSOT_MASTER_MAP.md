@@ -756,6 +756,17 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/models/context.py` 的 `PipelineContext.sns_soul` | 只由 SNS 閘道寫入（機器人綁的靈魂，正式化過）；群聊沒有呼叫者身分時的檢查依據，有身分時不讀。 |
 | `ToukaProxy/src/services/dispatchers/group.py` 的 `_refusal` | 群聊名單的唯一放行判斷：有身分用 `can_drive_soul`，沒有身分照 `sns_soul` 用 `sns_may_reach`，兩者都沒有就不派發。 |
 
+### 3-K. 資訊安全守衛層：開發者通道（ADR-0335）
+
+| 來源 | 責任與使用邊界 |
+|---|---|
+| `ToukaProxy/src/services/dev_channel_store.py` 的 `dev_channel_dir`、`get_dev_channel_store` | 通道資料位置（`data/dev_channel/`）與唯一讀寫者：讀不拿鎖、不建資料夾；寫在 `AsyncFileLock` 裡原子置換、不跟隨連結；壞檔改名留著。PR 1b 的憑證也放這裡。 |
+| `ToukaProxy/src/models/dev_channel.py` | 長度、次數、存量上限的常數；`tools/contracts.py` 與存檔邏輯都引用，不重寫數字。 |
+| `ToukaProxy/src/utils/dev_channel_gate.py` 的 `channel_soul`、`conversation_excluded` | 誰能用通道的唯一判斷（列出、執行、提醒都用它）；無痕、群聊、SNS 的排除條件失敗紀錄也共用。 |
+| `ToukaProxy/src/utils/tool_outcome.py` 的 `result_counts_as_success` | 工具結果算不算成功：畫面、hook、失敗紀錄共用（原本寫在 `tool_executor` 裡）。 |
+| `ToukaProxy/src/utils/dev_channel_redact.py` 的 `redact_report_text` | 回報與失敗片段存下前的遮罩。 |
+| `ToukaProxy/src/services/dev_channel_failures.py` | 最近工具失敗（只在記憶體，以靈魂與對話分開）；只由 `react_core.run_react_loop` 寫。 |
+
 ### 4. 工具調用大一統 (Unified Tooling SSOT)
 *   **調用模式**: 系統全面收攏為 **Command-Action Dispatcher** 模式。
 *   **身份感知執行**: 所有工具執行前必須通過 `PermissionService` 的二次驗證，並強制將 `AgentIdentity` 注入操作上下文，防止參數劫持。

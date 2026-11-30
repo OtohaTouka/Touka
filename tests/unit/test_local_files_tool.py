@@ -612,7 +612,10 @@ def test_the_floor_only_raises_and_does_not_hide_the_tool(tmp_path: Path) -> Non
     risk = _service(tmp_path, _file_with("read_only")).policies.tool_risk
     assert risk.class_for("local_files", "list") == "read_only"
     assert risk.class_for("local_files", "propose", advertisement=True) == "read_only"
-    assert MIN_TOOL_RISK == {("local_files", "propose"): "dangerous"}
+    assert MIN_TOOL_RISK == {
+        ("local_files", "propose"): "dangerous",
+        ("dev_channel", "report"): "dangerous",  # ADR-0335
+    }
 
 
 @pytest.mark.parametrize("content", [None, "", "{}", "not json"])
@@ -632,7 +635,7 @@ def test_bad_hot_reload_never_loosens(tmp_path: Path) -> None:
 
 
 def test_builtin_only_covers_this_tool() -> None:
-    assert set(BUILTIN_TOOL_RISK) == {"local_files"}
+    assert set(BUILTIN_TOOL_RISK) == {"local_files", "dev_channel"}
 
 
 def test_shipped_example_matches_builtin() -> None:

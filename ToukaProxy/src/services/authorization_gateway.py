@@ -130,6 +130,15 @@ def has_another_owner(identity: AgentIdentity, human_id: str) -> bool:
     )
 
 
+def owned_only_by_active_admin(identity: AgentIdentity, human_id: str) -> bool:
+    """這個人現在是啟用中的管理員、擁有這個代理人，而且沒有別人擁有（開發者通道，ADR-0335）。"""
+    users = AuthService().get_all_users()
+    owner = next((user for user in users if user.id == human_id), None)
+    if owner is None or owner.role != "admin" or not owner.is_active:
+        return False
+    return identity.agent_id in owner.owned_agents and not has_another_owner(identity, human_id)
+
+
 def shares_human_owner(target: AgentIdentity, caller: AgentIdentity) -> bool:
     """有一位人類使用者同時擁有 ``target`` 與 ``caller``（``owned_agents`` 逐字比對）。
 

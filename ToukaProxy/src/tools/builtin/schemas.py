@@ -464,6 +464,20 @@ LOCAL_FILES_SCHEMA = {
     },
 }
 
+DEV_CHANNEL_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "dev_channel",
+        "description": (
+            "開發者通道（管理員在設定頁打開的暫時功能）：把 Touka 本身的問題回報給 Touka 的開發者"
+            "（工具不好用、不穩定或出錯、缺功能、流程不順），以及看開發者的公告（修好了什麼、新功能怎麼用）。"
+            "回報只給開發者看，系統會自動附上這段對話最近幾次工具失敗；不要放使用者的私人內容或金鑰。"
+            "送出後繼續做事，不用等回覆；開發者會用公告回覆。同一件事合併成一則。"
+        ),
+        "parameters": native_parameters("dev_channel"),
+    },
+}
+
 ASK_USER_SCHEMA = {
     "type": "function",
     "function": {
@@ -611,6 +625,7 @@ builtin_tools_schema = [
     MISSION_TOOLS_SCHEMA,
     ASK_USER_SCHEMA,
     LOCAL_FILES_SCHEMA,
+    DEV_CHANNEL_SCHEMA,
     DISPATCH_SUBAGENT_SCHEMA,
     DISPATCH_SUBAGENT_GROUP_SCHEMA,
 ]

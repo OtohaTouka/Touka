@@ -37,6 +37,7 @@ CONTINUITY = "continuity"  # 現在時間／距上一輪多久／任務看板時
 MCP_UNAVAILABLE = "mcp_unavailable"  # ADR-0281 T1：設定好但現在沒連上的共用 MCP（每輪會變）
 HOOK_OUTPUT = "hook_output"  # ADR-0292：管理員設定的 hook 給模型的補充說明（資料，不是指令）
 APPROVAL_CONTEXT = "approval_context"  # ADR-0316：這一輪的模式、在場與核准（有列工具就有）
+DEV_CHANNEL_NOTICE = "dev_channel_notice"  # ADR-0335：有沒看的開發者公告時一行提醒（只有則數）
 
 # 全部已知的 system-prompt 區塊 tag（供 Phase B breakdown parser 列舉）。
 ALL_BLOCK_TAGS: tuple[str, ...] = (
@@ -54,6 +55,7 @@ ALL_BLOCK_TAGS: tuple[str, ...] = (
     MCP_UNAVAILABLE,
     HOOK_OUTPUT,
     APPROVAL_CONTEXT,
+    DEV_CHANNEL_NOTICE,
 )
 
 # 每回合會變動的區塊（P4c 穩定前綴細分用）：只有排在「最早一個波動區塊」**之前**的
@@ -67,7 +69,7 @@ VOLATILE_SYSTEM_TAGS: tuple[str, ...] = (
 
 # 只在這一次請求附在最後一則 user 訊息尾端（"\n\n<tag>…</tag>"）、不進下一輪歷史的區塊：
 # Claude 的對話歷史快取斷點要打在它們之前，下一輪的前綴才對得上。
-REQUEST_TAIL_TAGS: tuple[str, ...] = (IDE_CONTEXT, CONTINUITY, HOOK_OUTPUT)
+REQUEST_TAIL_TAGS: tuple[str, ...] = (IDE_CONTEXT, CONTINUITY, HOOK_OUTPUT, DEV_CHANNEL_NOTICE)
 
 # 不隨回合變動、可跨回合快取的 system 區塊。ALL_BLOCK_TAGS 每個標籤都要剛好歸進
 # 這組、VOLATILE_SYSTEM_TAGS 或 REQUEST_TAIL_TAGS 其中一組（ADR-0316，測試把關）。
