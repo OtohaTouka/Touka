@@ -35,7 +35,8 @@ BUTTON_METHODS = frozenset({"_left", "_right"})
 COMMAND_CHECK = "_checked"
 # tkinter 用函式的 __name__ 組 Tcl 指令名稱：改得了名字、換得掉 register，就能把腳本塞進按鈕
 NAME_FIELDS = frozenset({"__name__", "__qualname__"})
-RENAME_ATTRIBUTES = NAME_FIELDS | {"register", "_register"}
+# Variable 的 _name 是它對到的 Tcl 變數，改得到就改得到系統匣按下時執行的值
+RENAME_ATTRIBUTES = NAME_FIELDS | {"register", "_register", "_name"}
 # 遮得住核對的名字：tray.py 裡只准有模組層那一個定義（def _checked、re.compile(字面值)、import re）
 PATTERN_NAME = "_OWN_COMMAND"
 GUARDED_NAMES = frozenset({COMMAND_CHECK, PATTERN_NAME, "re"})
@@ -111,6 +112,9 @@ BANNED_NAMES = frozenset(
         "NewType",
         "TypedDict",
         "make_dataclass",
+        "TypeVar",
+        "ParamSpec",
+        "TypeAliasType",
     }
 )
 # 任何物件上都不行，換個變數名就看不出來了。.tk 能拿到 Tcl 直譯器
@@ -141,6 +145,16 @@ BANNED_ATTRIBUTES = frozenset(
         "make_dataclass",
         "__setattr__",
         "__delattr__",
+        "TypeVar",
+        "ParamSpec",
+        "TypeAliasType",
+        "new_class",
+        "__new__",
+        # 換掉函式的程式碼或預設值，不必重新指定名字
+        "__code__",
+        "__defaults__",
+        "__kwdefaults__",
+        "__closure__",
         # Tk 把查不到的屬性轉給 Tcl 直譯器（Tk.__getattr__），不寫 .tk 也碰得到
         "exprstring",
         "exprlong",
@@ -165,6 +179,10 @@ BANNED_ATTRIBUTES = frozenset(
         # 選項資料庫塞得進 postCommand 這類腳本
         "option_add",
         "option_readfile",
+        # ttk 把樣式設定拼成 Tcl 腳本；tk_setPalette 會對每個元件 configure 給的選項
+        "theme_settings",
+        "theme_create",
+        "tk_setPalette",
     }
 )
 # Tk 也會把這兩個交給 Tcl（record 轉給直譯器、send 把腳本送給直譯器），只准用在小幫手自己的物件上
@@ -199,6 +217,13 @@ COMMAND_OPTIONS = (
     "tearoffcommand",
 )
 NOT_COMMAND_OPTIONS = frozenset({"validate", "tearoff"})
+# 這幾個選項給字串，是指定元件讀寫哪個 Tcl 變數（text 本身是別的選項）
+VARIABLE_OPTIONS = ("textvariable", "variable", "listvariable")
+NOT_VARIABLE_OPTIONS = frozenset({"text"})
+# 關鍵字、字典鍵、下標的規則套在所有程式，看不出是不是給 tkinter；
+# 協議訊息要用 command、create 這類鍵名配字串時，先改這裡並經審查
+# Tcl 命名空間裡的名字（::tk::systray::_current 這種）；"::1" 這類位址不算
+TCL_NAMESPACED = re.compile(r"::[A-Za-z_]")
 
 
 def _sources() -> list[Path]:
@@ -339,15 +364,22 @@ def _opens_for_writing(path: Path, node: ast.Call) -> bool:
     return mode is not None and _is_text(mode) and bool(WRITE_MODE_LETTERS & set(mode.value))
 
 
+def _abbreviates(name: str, options: tuple[str, ...], others: frozenset[str]) -> bool:
+    """Tk 接受的縮寫：只看三個字以上，本身是別的選項的不算。"""
+    return (
+        len(name) >= 3 and name not in others and any(option.startswith(name) for option in options)
+    )
+
+
 def _is_script_option(name: str) -> bool:
-    """給字串會被 tkinter 當 Tcl 腳本的參數或選項名稱，含 Tk 接受的縮寫。"""
+    """給字串會被 tkinter 當 Tcl 腳本或 Tcl 變數名稱的參數或選項名稱，含縮寫。"""
+    # tkinter 會去掉關鍵字結尾的一個底線（command_ 等於 command）
+    name = name.removesuffix("_")
     if name.endswith("command") or name in SCRIPT_OPTIONS:
         return True
-    return (
-        len(name) >= 3
-        and name not in NOT_COMMAND_OPTIONS
-        and any(option.startswith(name) for option in COMMAND_OPTIONS)
-    )
+    if _abbreviates(name, COMMAND_OPTIONS, NOT_COMMAND_OPTIONS):
+        return True
+    return _abbreviates(name, VARIABLE_OPTIONS, NOT_VARIABLE_OPTIONS)
 
 
 def _passes_tcl_script(node: ast.Call) -> bool:
@@ -371,14 +403,19 @@ def _sets_a_script_option(node: ast.AST) -> bool:
             key is not None and _is_text(key) and _is_script_option(key.value) and _is_text(value)
             for key, value in zip(node.keys, node.values, strict=True)
         )
-    if isinstance(node, ast.Assign) and _is_text(node.value):
+    if isinstance(node, ast.Assign | ast.AugAssign | ast.AnnAssign) and _is_text(node.value):
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
         return any(
             isinstance(target, ast.Subscript)
             and _is_text(target.slice)
             and _is_script_option(target.slice.value)
-            for target in node.targets
+            for target in targets
         )
     return False
+
+
+def _names_a_tcl_namespace(value: object) -> bool:
+    return isinstance(value, str) and TCL_NAMESPACED.search(value) is not None
 
 
 def _names_a_tcl_variable(node: ast.Call) -> bool:
@@ -414,7 +451,7 @@ def _call_violations(path: Path, node: ast.Call) -> list[str]:
     if _opens_for_writing(path, node):
         return [f"{where} 只有 {sorted(WRITE_FILES)} 能寫檔"]
     if _passes_tcl_script(node):
-        return [f"{where} 不能把字串當 Tcl 腳本傳給 tkinter"]
+        return [f"{where} 不能把字串當 Tcl 腳本或變數名稱傳給 tkinter"]
     if _names_a_tcl_variable(node):
         return [f"{where} 不能指定 Tcl 變數的名字"]
     if _makes_a_named_class(node):
@@ -426,12 +463,16 @@ def _other_violations(path: Path, node: ast.AST) -> list[str]:
     where = f"{path.name}:{getattr(node, 'lineno', 0)}"
     if isinstance(node, ast.Constant) and node.value in NAME_FIELDS:
         return [f"{where} 不能用字串指到 {node.value}"]
+    if isinstance(node, ast.Constant) and _names_a_tcl_namespace(node.value):
+        return [f"{where} 不能寫 Tcl 命名空間裡的名字"]
+    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name in NAME_FIELDS:
+        return [f"{where} 不能定義叫 {node.name} 的方法"]
     if isinstance(node, ast.ClassDef) and _extends_the_tray(node):
         return [f"{where} 不能繼承 {TRAY_CLASS}：子類別換得掉按鈕"]
     if isinstance(node, ast.keyword) and node.arg in NAME_FIELDS:
         return [f"{where} 不能用關鍵字指到 {node.arg}"]
     if _sets_a_script_option(node):
-        return [f"{where} 不能把字串當 Tcl 腳本傳給 tkinter"]
+        return [f"{where} 不能把字串當 Tcl 腳本或變數名稱傳給 tkinter"]
     return []
 
 
@@ -1032,6 +1073,13 @@ def test_guard_allows_setting_attributes_on_its_own_objects(tmp_path: Path) -> N
         "import typing\nX = typing.TypedDict('[exec calc]', {})",
         "object.__setattr__(f, key, value)",
         "object.__delattr__(f, key)",
+        # 名字是任意字串的物件不必能呼叫：Tcl 在呼叫前就先替換
+        "from typing import TypeVar\nX = TypeVar('[exec calc]')",
+        "import typing\nX = typing.ParamSpec('[exec calc]')",
+        "from typing import TypeAliasType\nX = TypeAliasType('[exec calc]', int)",
+        "import typing\nX = typing.types.new_class('[exec calc]')",
+        "X = type.__new__(type, '[exec calc]', (), {})",
+        "class Named:\n    @property\n    def __name__(self):\n        return '[exec calc]'\n",
         "root.register = f",
         "del root._register",
         "class MyTray(Tray):\n    pass\n",
@@ -1110,6 +1158,28 @@ def test_guard_allows_reading_a_name(tmp_path: Path) -> None:
         "tk.Entry(vcmd='exec calc')",
         "tk.Entry(invcmd='exec calc')",
         "text.window_create('end', create='exec calc')",
+        "ttk.Button(f, command_='exec calc')",
+        "w['command'] += '; exec calc'",
+        "w['command']: str = 'exec calc'",
+        "ttk.Style(root).theme_settings('default', settings)",
+        "ttk.Style(root).theme_create('x', settings=settings)",
+        "root.tk_setPalette('background', 'gray', 'command', 'exec calc')",
+        # 元件讀寫的 Tcl 變數：系統匣按下時執行的值就在其中一個裡
+        "ttk.Entry(f, textvariable='name')",
+        "ttk.Entry(f, textvar='name')",
+        "tk.Checkbutton(f, variable='name', onvalue='x')",
+        "tk.Listbox(f, listvariable='name')",
+        "w['textvariable'] = 'name'",
+        "w.configure({'variable': 'name'})",
+        "v._name = name",
+        "x = '::tk::systray::_current'",
+        "x = 'tk::systray::_current'",
+        "x = f'{a}::tk::systray::_current'",
+        # 換掉函式的程式碼或預設值
+        "_checked.__code__ = other.__code__",
+        "f.__defaults__ = (1,)",
+        "f.__kwdefaults__",
+        "f.__closure__",
     ],
 )
 def test_guard_catches_other_ways_to_reach_tcl_or_modules(source: str, tmp_path: Path) -> None:
@@ -1142,6 +1212,10 @@ def test_guard_allows_callbacks_that_are_functions(source: str, tmp_path: Path) 
         "tk.Menu(root, tearoff=0)",
         "w['text'] = 'x'",
         "x = {'state': 'normal', 'command': handler}",
+        "ttk.Entry(f, textvariable=self._code)",
+        "ttk.Checkbutton(f, variable=self._writable, text='x', command=self._show)",
+        "host = '::1'",
+        "ttk.Style(root).configure('TButton', padding=4)",
     ],
 )
 def test_guard_allows_the_tkinter_the_helper_uses(source: str, tmp_path: Path) -> None:
