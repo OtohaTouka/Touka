@@ -21,6 +21,7 @@ from touka_local.presence import (
     SHOWN,
     SURFACE,
     AttentionTracker,
+    NativeDialogs,
     attention_reasons,
     close_button_action,
     second_instance,
@@ -229,12 +230,12 @@ def test_the_cooldown_is_ten_minutes() -> None:
 
 
 def test_the_close_hint_says_what_the_x_does() -> None:
-    hidden = close_hint_text(show_ready=True)
+    hidden = close_hint_text(show_ready=True, tray_ready=False)
     assert "收起來" in hidden
     assert "桌面" in hidden
     # 桌面上找不到啟動檔時的備用入口
     assert r"%LOCALAPPDATA%\ToukaLocal" in hidden
-    minimized = close_hint_text(show_ready=False)
+    minimized = close_hint_text(show_ready=False, tray_ready=False)
     assert "工作列" in minimized
     # 叫不出來時不能叫人「再開一次就會叫出來」
     assert "叫出" not in minimized
@@ -247,3 +248,28 @@ def test_the_paused_notice_does_not_say_open_it_again() -> None:
     text = open_paused_text(600)
     assert "重開小幫手" not in text
     assert "結束小幫手" in text
+
+
+# --- 原生對話框開著時（ADR-0338）：系統匣的回呼照樣會跑 ---
+
+
+def test_no_dialog_is_showing_at_first() -> None:
+    assert NativeDialogs().active is False
+
+
+def test_a_dialog_counts_while_it_is_showing() -> None:
+    dialogs = NativeDialogs()
+    with dialogs.showing():
+        assert dialogs.active is True
+        with dialogs.showing():
+            assert dialogs.active is True
+        assert dialogs.active is True
+    assert dialogs.active is False
+
+
+def test_a_dialog_that_fails_still_stops_counting() -> None:
+    # 卡住的話，主視窗的「結束小幫手」也會跟著失效
+    dialogs = NativeDialogs()
+    with pytest.raises(RuntimeError), dialogs.showing():
+        raise RuntimeError
+    assert dialogs.active is False

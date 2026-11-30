@@ -228,6 +228,7 @@ tests/
 | `unit/local_helper/test_local_helper_grants.py` | ADR-0312：哪些資料夾能開放、重疊與掛載根、每次使用重新核對 |
 | `unit/local_helper/test_local_helper_operations.py` | ADR-0312：固定動作、核准清單與快照、執行前重驗、紀錄與復原 |
 | `unit/local_helper/test_local_helper_connection.py` | ADR-0312：協議未知欄位拒絕、只連本機、不跟隨轉址 |
+| `unit/local_helper/test_local_helper_tray.py` | ADR-0338：系統匣送出的 Tcl 指令、沒變不重設、出錯不往外丟、提示與通知的字與長度、選單只有打開與結束 |
 | `unit/local_helper/test_local_helper_approval_view.py` | ADR-0312：一次一個核准視窗、冷卻、自動拒絕、畫面文字消毒 |
 | `unit/local_helper/test_local_helper_service.py` | ADR-0312：工作分派、按核准才確認、確認成功才動手、取消 |
 | `unit/local_helper/test_local_helper_install.py` | ADR-0312：Windows 呼叫的純函式、設定檔、安裝規則；ADR-0329：問 Touka 資料夾、開機自動啟動、app 整個換過去 |

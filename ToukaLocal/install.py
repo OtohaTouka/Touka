@@ -41,6 +41,7 @@ ALLOWED_FILES: Final = (
     "touka_local/rules.py",
     "touka_local/service.py",
     "touka_local/settings.py",
+    "touka_local/tray.py",
     "touka_local/view.py",
     "touka_local/winapi.py",
 )

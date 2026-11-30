@@ -4,6 +4,10 @@
 沒有列在這裡的一律不能匯入，也就沒有執行程式、開網路入口的管道。
 
 這是擋開發時不小心加進能力的檢查，不是沙箱；刻意繞過的寫法要靠審查擋。
+
+Tcl 直譯器（``.tk``）一律不准碰，只有一個窄例外（ADR-0338）：``touka_local/tray.py`` 可以直接寫
+``self._root.tk.call("tk", "systray"|"sysnotify", ...)``，指令、子指令與選項名稱都要是字面值，
+按鈕只能接 ``self._root.register(self.<方法>)``。用 tkinter 其他方法變相繞過，一樣靠審查擋。
 """
 
 from __future__ import annotations
@@ -16,6 +20,15 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2] / "ToukaLocal"
+# 只有這一個檔能叫系統匣與通知（ADR-0338）；比完整路徑，子資料夾裡同名的檔不算
+TRAY_FILE = ROOT / "touka_local" / "tray.py"
+TCL_OWNER = "self._root"
+SYSTRAY_ACTIONS = frozenset({"create", "configure", "destroy"})
+SYSTRAY_OPTIONS = frozenset({"-image", "-text", "-button1", "-button3"})
+# systray.tcl 用 uplevel #0 執行這兩個值：給字串就是執行腳本
+SYSTRAY_SCRIPTS = frozenset({"-button1", "-button3"})
+# tkinter 用函式的 __name__ 組 Tcl 指令名稱，改得了名字就能把腳本塞進按鈕
+NAME_ATTRIBUTES = frozenset({"__name__", "__qualname__"})
 WINDOWS_ONLY_FILE = "winapi.py"
 WINDOWS_ONLY_MODULES = frozenset({"ctypes"})
 
@@ -71,7 +84,19 @@ NO_ALIAS_MODULES = frozenset({"os", "ctypes"})
 BANNED_OS_ATTRIBUTES = frozenset({"system", "popen", "startfile", "replace", "open"})
 BANNED_OS_PREFIXES = ("exec", "spawn")
 BANNED_NAMES = frozenset(
-    {"eval", "exec", "__import__", "importlib", "getattr", "vars", "globals", "locals", "compile"}
+    {
+        "eval",
+        "exec",
+        "__import__",
+        "importlib",
+        "getattr",
+        "setattr",
+        "delattr",
+        "vars",
+        "globals",
+        "locals",
+        "compile",
+    }
 )
 # 任何物件上都不行，換個變數名就看不出來了。.tk 能拿到 Tcl 直譯器
 # tkinter.font.Font 把 Tcl 直譯器存成 _call、_tk，名字剛好避開 call、tk
@@ -198,6 +223,8 @@ def _attribute_violations(path: Path, node: ast.Attribute, usage: _Usage) -> lis
     owner = node.value
     if isinstance(owner, ast.Name) and owner.id == "os" and _is_banned_os_name(attribute):
         return [f"{where} 不能使用 os.{attribute}"]
+    if attribute in NAME_ATTRIBUTES and isinstance(node.ctx, ast.Store | ast.Del):
+        return [f"{where} 不能改 .{attribute}"]
     if attribute in BANNED_ATTRIBUTES or PROCESS_STARTERS.fullmatch(attribute):
         return [f"{where} 不能使用 .{attribute}"]
     if attribute == "ctypes" and path.name != WINDOWS_ONLY_FILE:
@@ -255,16 +282,103 @@ def _call_violations(path: Path, node: ast.Call) -> list[str]:
     return []
 
 
+def _is_tcl_call(node: ast.AST) -> bool:
+    """``self._root.tk.call(...)``，直接呼叫、沒存起來。"""
+    if not isinstance(node, ast.Call):
+        return False
+    function = node.func
+    return (
+        isinstance(function, ast.Attribute)
+        and function.attr == "call"
+        and isinstance(function.value, ast.Attribute)
+        and function.value.attr == "tk"
+        and ast.unparse(function.value.value) == TCL_OWNER
+    )
+
+
+def _button_methods(tree: ast.AST) -> frozenset[str]:
+    """類別裡用 def 定義、之後沒被換掉的方法：它們的 __name__ 一定是合法識別字。"""
+    defined = {
+        item.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ClassDef)
+        for item in node.body
+        if isinstance(item, ast.FunctionDef)
+    }
+    replaced = {
+        node.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store | ast.Del)
+    }
+    return frozenset(defined - replaced)
+
+
+def _is_registered_method(value: ast.expr, methods: frozenset[str]) -> bool:
+    if not isinstance(value, ast.Call) or value.keywords or len(value.args) != 1:
+        return False
+    method = value.args[0]
+    return (
+        ast.unparse(value.func) == f"{TCL_OWNER}.register"
+        and isinstance(method, ast.Attribute)
+        and isinstance(method.value, ast.Name)
+        and method.value.id == "self"
+        and method.attr in methods
+    )
+
+
+def _systray_problem(action: str, options: list[ast.expr], methods: frozenset[str]) -> str | None:
+    if action == "destroy":
+        return "systray destroy 不收選項" if options else None
+    if len(options) % 2:
+        return "systray 的選項和值要成對"
+    for option, value in zip(options[::2], options[1::2], strict=True):
+        if not _is_text(option) or option.value not in SYSTRAY_OPTIONS:
+            return f"systray 只准 {sorted(SYSTRAY_OPTIONS)}"
+        if option.value in SYSTRAY_SCRIPTS and not _is_registered_method(value, methods):
+            return f"按鈕只能接 {TCL_OWNER}.register(self.<方法>)"
+    return None
+
+
+def _tcl_problem(node: ast.Call, methods: frozenset[str]) -> str | None:
+    if node.keywords or any(isinstance(argument, ast.Starred) for argument in node.args):
+        return "Tcl 呼叫不能用 * 或 ** 傳參數"
+    words = [argument.value if _is_text(argument) else None for argument in node.args[:3]]
+    if words[:1] != ["tk"] or len(words) < 2:
+        return "Tcl 呼叫的第一個參數要是字面的 tk"
+    if words[1] == "sysnotify":
+        return None if len(node.args) == 4 else "sysnotify 只收標題與內容"
+    if words[1] != "systray" or len(words) < 3 or words[2] not in SYSTRAY_ACTIONS:
+        return f"只准 tk sysnotify 與 tk systray {sorted(SYSTRAY_ACTIONS)}"
+    return _systray_problem(str(words[2]), node.args[3:], methods)
+
+
+def _tray_tcl_calls(path: Path, tree: ast.AST) -> tuple[frozenset[int], list[str]]:
+    """系統匣檔案裡准用的 ``.tk``／``.call`` 節點，以及這些呼叫的違規。"""
+    if path != TRAY_FILE:
+        return frozenset(), []
+    methods = _button_methods(tree)
+    allowed: set[int] = set()
+    problems: list[str] = []
+    for node in ast.walk(tree):
+        if not _is_tcl_call(node):
+            continue
+        allowed |= {id(node.func), id(node.func.value)}
+        problem = _tcl_problem(node, methods)
+        if problem is not None:
+            problems.append(f"{path.name}:{node.lineno} {problem}")
+    return frozenset(allowed), problems
+
+
 def violations_in(path: Path, source: str) -> list[str]:
     """掃一個檔案，回傳違規清單。"""
     tree = ast.parse(source)
     usage = _usage_of(tree)
-    problems: list[str] = []
+    tcl_allowed, problems = _tray_tcl_calls(path, tree)
     for node in ast.walk(tree):
         problems += _import_violations(path, node)
         if isinstance(node, ast.Name):
             problems += _name_violations(path, node, usage)
-        elif isinstance(node, ast.Attribute):
+        elif isinstance(node, ast.Attribute) and id(node) not in tcl_allowed:
             problems += _attribute_violations(path, node, usage)
         elif isinstance(node, ast.Call):
             problems += _call_violations(path, node)
@@ -413,3 +527,173 @@ def test_guard_allows_writes_in_the_files_that_write(
 
 def test_guard_allows_ctypes_attribute_in_the_windows_file(tmp_path: Path) -> None:
     assert violations_in(tmp_path / WINDOWS_ONLY_FILE, "import ctypes\nx = ctypes.WinDLL") == []
+
+
+# --- 系統匣的窄例外（ADR-0338）---
+
+
+def _tray_source(body: str, extra: str = "") -> str:
+    """把一行 Tcl 呼叫包進跟 tray.py 一樣的類別，按鈕接的方法用 def 定義。"""
+    return (
+        "class Tray:\n"
+        "    def act(self):\n"
+        f"        {body}\n"
+        f"{extra}"
+        "    def _left(self):\n"
+        "        pass\n"
+    )
+
+
+_GOOD_CREATE = (
+    'self._root.tk.call("tk", "systray", "create", "-image", image, "-text", text, '
+    '"-button1", self._root.register(self._left), "-button3", self._root.register(self._left))'
+)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        _GOOD_CREATE,
+        'self._root.tk.call("tk", "systray", "configure", "-image", image, "-text", text)',
+        'self._root.tk.call("tk", "systray", "destroy")',
+        'self._root.tk.call("tk", "sysnotify", title, message)',
+    ],
+)
+def test_guard_allows_the_tray_calls(body: str) -> None:
+    assert violations_in(TRAY_FILE, _tray_source(body)) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        'self._root.tk.call("exec", "calc")',
+        'self._root.tk.call("tk", "exec", "calc")',
+        'self._root.tk.call("tk", name, "create")',
+        'self._root.tk.call("tk", "systray", action)',
+        'self._root.tk.call("tk", "systray", "eval", "x")',
+        'self._root.tk.call("tk", "systray", "create", "-button1", "exec calc")',
+        'self._root.tk.call("tk", "systray", "create", "-button3", script)',
+        'self._root.tk.call("tk", "systray", "create", "-button1", other.register(self._left))',
+        'self._root.tk.call("tk", "systray", "create", "-button1", self._root.register(lambda: 1))',
+        'self._root.tk.call("tk", "systray", "create", "-button1", self._root.register(left))',
+        'self._root.tk.call("tk", "systray", "create", "-button1", self._root.register(self._x))',
+        'self._root.tk.call("tk", "systray", "create", "-button1", self._root.register())',
+        'self._root.tk.call("tk", "systray", "create", "-command", x)',
+        'self._root.tk.call("tk", "systray", "create", option, x)',
+        'self._root.tk.call("tk", "systray", "create", "-image")',
+        'self._root.tk.call("tk", "systray", "destroy", "-image", x)',
+        'self._root.tk.call("tk", "sysnotify", title)',
+        'self._root.tk.call("tk", "sysnotify", title, message, extra)',
+        'self._root.tk.call("tk", "sysnotify", *parts)',
+        "self._root.tk.call(*args)",
+        'self._root.tk.call("tk", "systray", "create", **options)',
+        'self._root.tk.call(f"tk", "sysnotify", title, message)',
+        'other.tk.call("tk", "sysnotify", title, message)',
+        'self.root.tk.call("tk", "sysnotify", title, message)',
+        "t = self._root.tk",
+        "f = self._root.tk.call",
+        'self._root.tk.eval("exec calc")',
+        'self._root.tk.createcommand("x", f)',
+    ],
+)
+def test_guard_catches_tray_calls_that_could_run_tcl(body: str) -> None:
+    assert violations_in(TRAY_FILE, _tray_source(body)) != []
+
+
+def test_guard_catches_a_button_method_that_is_replaced_later() -> None:
+    # tkinter 用函式的 __name__ 組 Tcl 指令名稱：換成別的物件就可能塞進腳本
+    extra = "    def reset(self):\n        self._left = thing\n"
+    assert violations_in(TRAY_FILE, _tray_source(_GOOD_CREATE, extra)) != []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ROOT / "touka_local" / "app.py",
+        ROOT / "touka_local" / "sub" / "tray.py",
+        ROOT / "tray.py",
+        Path("elsewhere") / "touka_local" / "tray.py",
+    ],
+)
+def test_guard_allows_tcl_calls_only_in_the_tray_file(path: Path) -> None:
+    source = _tray_source('self._root.tk.call("tk", "sysnotify", title, message)')
+    assert violations_in(path, source) != []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'f.__name__ = "x;exec calc"',
+        'f.__qualname__ = "x"',
+        "del f.__name__",
+        'setattr(f, "__name__", "x")',
+        'delattr(f, "x")',
+    ],
+)
+@pytest.mark.parametrize("file_name", ["other.py", "tray.py"])
+def test_guard_catches_renaming_a_function(source: str, file_name: str) -> None:
+    assert violations_in(ROOT / "touka_local" / file_name, source) != []
+
+
+def test_guard_allows_reading_a_name(tmp_path: Path) -> None:
+    source = "import logging\nlogger = logging.getLogger(__name__)\nx = f.__name__\n"
+    assert violations_in(tmp_path / "other.py", source) == []
+
+
+# --- 原生對話框開著時要標記（ADR-0338）：系統匣的回呼在對話框開著時照樣會跑 ---
+
+_DIALOG_MODULES = frozenset({"messagebox", "filedialog"})
+
+
+def _marks_a_dialog(node: ast.AST) -> bool:
+    if not isinstance(node, ast.With):
+        return False
+    return any(ast.unparse(item.context_expr) == "self._dialogs.showing()" for item in node.items)
+
+
+def _is_dialog(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id in _DIALOG_MODULES
+    )
+
+
+def _dialogs_in(tree: ast.AST, *, marked: bool = False) -> tuple[int, list[int]]:
+    """回傳（看到幾個對話框、沒標記的行號）。"""
+    seen, unmarked = 0, []
+    for child in ast.iter_child_nodes(tree):
+        if _is_dialog(child):
+            seen += 1
+            if not marked:
+                unmarked.append(child.lineno)
+        more_seen, more_unmarked = _dialogs_in(child, marked=marked or _marks_a_dialog(child))
+        seen += more_seen
+        unmarked += more_unmarked
+    return seen, unmarked
+
+
+def _main_window(source: str) -> ast.ClassDef:
+    tree = ast.parse(source)
+    return next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "MainWindow")
+
+
+def test_every_dialog_in_the_main_window_is_marked() -> None:
+    main_window = _main_window((ROOT / "touka_local" / "app.py").read_text(encoding="utf-8"))
+    seen, unmarked = _dialogs_in(main_window)
+    # 結束確認、重新計算確認、選資料夾三個；少了表示這個檢查找不到它們
+    assert seen >= 3
+    assert unmarked == []
+
+
+def test_the_dialog_check_catches_an_unmarked_dialog() -> None:
+    source = (
+        "class MainWindow:\n"
+        "    def a(self):\n"
+        "        with self._dialogs.showing():\n"
+        "            messagebox.askokcancel('t', 'x')\n"
+        "    def b(self):\n"
+        "        filedialog.askdirectory()\n"
+    )
+    assert _dialogs_in(_main_window(source)) == (2, [6])
