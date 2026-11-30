@@ -194,6 +194,14 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 
 以下是歷次內部審計與修補的紀錄。C1–N12、P1–P34、DA1–DA28、SP1–SP8 這類編號是當時審計批次裡的項目代號；設計與取捨寫在各項附的 ADR。開源之前的修補發生在私人 repo，文中的 PR 編號與 commit 在這個 repo 找不到。
 
+### 解除停權後被偷的卡復活、作廢的舊卡能把人登出（2026-11-30，session-revoke PR A，ADR-0334 修訂）
+
+| 弱點 | 修正與驗證 |
+|---|---|
+| 停權只在停權期間擋下續期，解除停權後所有續期卡與 1 小時內的 access token 都恢復，包括被偷的 | 停權與解除停權都經 `revoke_all_sessions` 撤銷全部並設水位；登入在鎖內再查停權與水位；心跳守衛 B 擋停權中的擁有者。`tests/unit/test_session_revoke_security.py` |
+| 判定重用（卡被偷）時不設水位，攻擊者手上的 access token 還能用到 1 小時；殘留的升級前舊卡每拿一次就把帳號全部撤銷一次 | 判定重用時設水位：access token 立刻失效，殘留舊卡之後只回無效。同上 |
+| `/auth/logout` 只驗簽章與到期，任何一張簽章有效的舊卡（例如那一處早已重新登入）都能把人登出所有地方 | 登出只認帳號裡現存那一處的卡（過得了水位、`sid` 還在，或對得上的升級前舊卡），回 `LogoutResult.revoked`。同上 |
+
 ### 一般使用者能核准別人的技能安裝、看到所有代理人的指令（2026-11-24，外部審查第 12 項，ADR-0033 修訂）
 
 | 弱點 | 修正與驗證 |
@@ -733,7 +741,7 @@ dep1 順帶修好一個既有錯誤：被隔離的 MCP 工具（標頭政策）�
 | **RequestSizeLimitMiddleware** | 請求體大小守門員；超過 10MB 回 413；防止記憶體耗盡攻擊 |
 | **uv workspace 單一鎖檔** | root＋各 member `pyproject.toml` 以 `~=`／`==` 宣告，單一 `uv.lock` 固定全圖與 artifact identity（ADR-0117） |
 | **Docker non-root** | 三個服務容器（Proxy / Heartbeat / Chat）均加入 `USER appuser`，符合 CIS Docker 基準 |
-| **jti Replay Detection** | Refresh token 輪換加入 jti 機制，每個裝置各記一個合法 jti；重用舊 token 立即撤銷全部裝置的 session。別處登入不再讓偷到的卡失效（代價見 ADR-0334） |
+| **jti Replay Detection** | Refresh token 輪換加入 jti 機制，每個裝置各記一個合法 jti；重用舊 token 立即撤銷全部裝置的 session 並設水位。別處登入不再讓偷到的卡失效（代價見 ADR-0334）；停權與解除停權也撤銷全部，登出只認現存那一處的卡（ADR-0334 修訂） |
 | **Guard #22** (pip-audit) | 從 frozen 單一 lock 建立 repo 外 runtime＋build/test 兩 scope；invalid evidence、tool error 與無權威 severity fail-closed，缺 tool 不自動安裝；合法 skip row 保留名稱／原因並以 INCOMPLETE 停止，不放行未查核依賴（ADR-0222） |
 | **Guard #23** (npm audit) | ToukaChat／ToukaIDE 各掃 runtime＋full graph；直接 Node＋npm-cli argv、public-registry lock（official registry＋SHA-512）與無憑證 child env，掃描途中 npm 來源被改即中止；invalid evidence／high／critical 阻斷，失敗時列出阻擋套件與 GHSA（ADR-0222、ADR-0282）；維護者核准、單一公告、最多 14 天、只限 full 範圍的例外另列 `excused`（ADR-0321） |
 | **Guard #24** (Endpoint Auth Dependency Guard) | AST 掃描所有 FastAPI router 端點，強制每個非豁免端點必須帶有至少一個認證 Depends；grandfather 清單（52 個歷史技術債端點）全部補修完畢（ADR-0034） |

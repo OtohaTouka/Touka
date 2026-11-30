@@ -118,12 +118,16 @@ def test_update_profile_race_does_not_overwrite_jti(user_service, user_with_toke
 
 
 def test_admin_update_preserves_token_jti(user_service, user_with_token):
-    """admin_update_user（非密碼變更）不得清除已存在的 refresh_token_jti。"""
+    """admin_update_user（非密碼、非停權的變更）不得清除已存在的 refresh_token_jti。
+
+    停權與解除停權會刻意撤銷全部（ADR-0334 修訂，見 test_session_revoke_security.py），
+    所以這裡用改名字檢查「舊快照不會蓋掉卡號」。
+    """
     user_id, expected_jti = user_with_token
 
-    updated = user_service.admin_update_user(user_id, {"status": "suspended"})
+    updated = user_service.admin_update_user(user_id, {"display_name": "Renamed"})
 
-    assert updated.status == "suspended"
+    assert updated.display_name == "Renamed"
     assert updated.refresh_token_jti == expected_jti, (
         f"admin_update_user 不得覆蓋 refresh_token_jti，"
         f"期望 {expected_jti!r}，實際 {updated.refresh_token_jti!r}"
@@ -132,7 +136,7 @@ def test_admin_update_preserves_token_jti(user_service, user_with_token):
 
     reloaded = user_service.get_user(user_id)
     assert reloaded.refresh_token_jti == expected_jti
-    assert reloaded.status == "suspended"
+    assert reloaded.display_name == "Renamed"
 
 
 def test_admin_password_reset_intentionally_clears_token(user_service, user_with_token):

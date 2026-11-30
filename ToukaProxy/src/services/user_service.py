@@ -13,7 +13,7 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity  # noqa: TC001
 from src.models.user import User  # noqa: TC001
 from src.services import avatar_service
-from src.services.auth_service import AuthService, validate_new_password
+from src.services.auth_service import AuthService, revoke_all_sessions, validate_new_password
 from src.services.resource_manager import resource_manager
 from src.utils.time_utils import get_current_epoch
 
@@ -213,9 +213,14 @@ class UserService:
                         ErrorCode.VALIDATION_ERROR,
                         detail_override="Cannot demote or suspend the last administrator",
                     )
+            was_active = user.is_active
             for field in admin_fields:
                 if field in data:
                     setattr(user, field, data[field])
+            if user.is_active != was_active:
+                # 停權或解除停權都撤銷全部並設水位：解除後，之前被偷的卡與登入卡不會復活
+                #（升級前就停權、session 還留著的帳號也一樣；ADR-0334 修訂）
+                revoke_all_sessions(user, int(get_current_epoch()))
             if new_hashed_password is not None:
                 user.hashed_password = new_hashed_password
                 user.is_temp_password = False

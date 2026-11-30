@@ -134,7 +134,7 @@ def test_create_user_is_single_atomic_write(auth, monkeypatch):
 
 
 def test_revoke_sets_tokens_revoked_at_and_stales_access(auth):
-    """revoke_user_tokens 設 tokens_revoked_at → 既有 access token（iat 較早）即失效。"""
+    """登出（logout_with_refresh_token）設 tokens_revoked_at → 既有 access token（iat 較早）即失效。"""
     user = auth.create_user("seam-revoke@test.com", PW)
     tokens = auth.authenticate_user("seam-revoke@test.com", PW)
     payload = jwt.decode(
@@ -143,7 +143,7 @@ def test_revoke_sets_tokens_revoked_at_and_stales_access(auth):
     fresh = auth.get_user_by_id(user.id)
     assert access_token_is_stale(payload, fresh) is False  # 撤銷前有效
 
-    auth.revoke_user_tokens(user.id)
+    assert auth.logout_with_refresh_token(tokens["refresh_token"]) is True
     revoked = auth.get_user_by_id(user.id)
     assert revoked.tokens_revoked_at is not None
     # 既有 access 於登出前簽發（生產中隔一段使用時間）——iat 早於登出水位即失效。
@@ -155,8 +155,8 @@ def test_revoke_sets_tokens_revoked_at_and_stales_access(auth):
 def test_relogin_after_logout_issues_valid_access(auth):
     """登出設水位後重新登入 → 新 access（iat 較新）不得被水位判死。"""
     user = auth.create_user("seam-relogin@test.com", PW)
-    auth.authenticate_user("seam-relogin@test.com", PW)
-    auth.revoke_user_tokens(user.id)
+    first = auth.authenticate_user("seam-relogin@test.com", PW)
+    assert auth.logout_with_refresh_token(first["refresh_token"]) is True
     new_tokens = auth.authenticate_user("seam-relogin@test.com", PW)
     payload = jwt.decode(
         new_tokens["access_token"], AuthSecretManager.get_secret(), algorithms=["HS256"]
@@ -177,6 +177,7 @@ def test_logout_endpoint_revokes_via_refresh_cookie_when_access_expired(auth):
         # 不帶 Authorization（模擬 access 已過期）
         r = c.post("/v1/auth/logout")
         assert r.status_code == 200, r.text
+        assert r.json()["revoked"] is True
     # 後端撤銷確有執行：所有裝置的續期卡清空、水位已設（ADR-0334：登入只建 session，不寫舊欄位）
     after = auth.get_user_by_id(user.id)
     assert after.refresh_sessions == []

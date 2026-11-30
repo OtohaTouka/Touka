@@ -826,11 +826,11 @@ async def awaken_agent(
 
     now_sec = int(get_current_epoch())
     owner_refresh_exp = owner.latest_refresh_exp()  # 所有裝置裡最晚的續期卡
-    if not owner_refresh_exp or now_sec >= (owner_refresh_exp + 30):  # P26: 30s grace
-        logger.warning(
-            f"🚨 [Heartbeat] Owner {owner.email} refresh token expired. "
-            f"Denying pulse for {agent_id}."
-        )
+    # 停權中的擁有者一律拒絕（停權會撤銷全部；升級前就停權、session 還留著的帳號也擋下）
+    expired = not owner_refresh_exp or now_sec >= (owner_refresh_exp + 30)  # P26: 30s grace
+    if not owner.is_active or expired:
+        why = "is suspended" if not owner.is_active else "refresh token expired"
+        logger.warning(f"🚨 [Heartbeat] Owner {owner.id} {why}. Denying pulse for {agent_id}.")
         # 常見的靜默停擺：記下來，下一次心跳看得到（ADR-0318）
         _record_refusal(req.agent_id, "owner_login_expired")
         raise ToukaException(ErrorCode.HEARTBEAT_ORPHAN_AGENT)
