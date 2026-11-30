@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { CheckedFrame } from '../CheckedFrame';
 import type { CheckTarget } from '@/hooks/useArtifactRenderReport';
-import { CHECK_CHANNEL, RELOAD_HELLO_WAIT_MS, REPORT_TIMEOUT_MS } from '@/lib/artifacts/renderCheck';
+import { CHECK_CHANNEL, MAX_FRAME_RUNS, RELOAD_HELLO_WAIT_MS, REPORT_TIMEOUT_MS } from '@/lib/artifacts/renderCheck';
 import { clearRenderChecks, renderChecksBefore } from '@/lib/artifacts/renderCheckResults';
 import type { TreeHistory } from '@/lib/tree_history';
 
@@ -75,6 +75,24 @@ describe('CheckedFrame', () => {
     f.send({ type: 'report', run: 'r1', problems: ['fake'], nonce: 'other' });
     f.report('r-other', ['fake']);
     expect(f.status()).toBe('artifacts.check.checking');
+  });
+
+  it('同一次執行只收第一則回報', () => {
+    const f = setup();
+    f.hello('r1');
+    f.load();
+    f.report('r1', []);
+    f.report('r1', ['later']);
+    expect(f.status()).toBe('artifacts.check.ok');
+  });
+
+  it('一直送新的「我在」（超過 MAX_FRAME_RUNS 次）→ 之後都不理，算沒能檢查', () => {
+    const f = setup();
+    f.load();
+    for (let i = 0; i <= MAX_FRAME_RUNS; i += 1) f.hello(`r${i}`);
+    expect(f.status()).toBe('artifacts.check.unchecked');
+    f.report(`r${MAX_FRAME_RUNS}`, []);
+    expect(f.status()).toBe('artifacts.check.unchecked');
   });
 
   it('等不到回報 → 沒能檢查', () => {

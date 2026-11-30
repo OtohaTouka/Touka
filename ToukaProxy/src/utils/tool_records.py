@@ -103,14 +103,19 @@ def _truncate(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + _ELLIPSIS
 
 
-def _field(text: str, limit: int) -> str:
-    """壓成一行、只留前 MAX_SCAN_CHARS 字、遮金鑰、角括號與〔〕換全形，再截斷.
+def clean_record_text(text: str) -> str:
+    """壓成一行、只留前 MAX_SCAN_CHARS 字、遮金鑰、角括號與〔〕換全形（不截斷）.
 
-    遮金鑰包括紀錄專用的寫法（ADR-0324）。
+    遮金鑰包括紀錄專用的寫法（ADR-0324）。模型影響得到、又要帶進下一輪的文字共用這套
+    （成品預覽結果，ADR-0339）。
     """
     flat = SPACE_RUN_RE.sub(" ", text).strip(" ")[:MAX_SCAN_CHARS]
     redacted = mask_record_key_values(redact_secrets_from_content(flat)[0])
-    return _truncate(redacted.translate(_FULLWIDTH), limit)
+    return redacted.translate(_FULLWIDTH)
+
+
+def _field(text: str, limit: int) -> str:
+    return _truncate(clean_record_text(text), limit)
 
 
 def _as_text(value: Any) -> str:

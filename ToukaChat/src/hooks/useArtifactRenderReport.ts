@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   keptUp,
+  MAX_FRAME_RUNS,
   newCheckNonce,
   readFrameMessage,
   RELOAD_HELLO_WAIT_MS,
@@ -34,11 +35,12 @@ interface Tracking {
   loads: number;
   runs: Set<string>;
   latestRun: string;
+  reported: boolean; // 這次執行的回報收過了（每次執行只收第一則）
   wait?: ReturnType<typeof setTimeout>;
   timeout?: ReturnType<typeof setTimeout>;
 }
 
-const fresh = (nonce: string): Tracking => ({ nonce, loads: 0, runs: new Set(), latestRun: '' });
+const fresh = (nonce: string): Tracking => ({ nonce, loads: 0, runs: new Set(), latestRun: '', reported: false });
 
 export function useArtifactRenderReport(target: CheckTarget, docKey: string, build: (nonce: string) => string) {
   const [doc, setDoc] = useState(() => {
@@ -75,17 +77,25 @@ export function useArtifactRenderReport(target: CheckTarget, docKey: string, bui
     return () => { clearTimeout(t.wait); clearTimeout(t.timeout); };
   }, [doc.nonce, waitForReport]);
 
-  useEffect(() => {
+  // 在 commit 時就開始聽，框的「我在」不會比這早到
+  useLayoutEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const frame = frameRef.current;
       if (!frame || event.source !== frame.contentWindow) return;
       const t = track.current;
       const message = readFrameMessage(event.data, t.nonce);
-      if (!message) return;
+      if (!message || t.runs.size > MAX_FRAME_RUNS) return;
       if (message.type === 'hello') {
         if (t.runs.has(message.run)) return;
         t.runs.add(message.run);
         t.latestRun = message.run;
+        t.reported = false;
+        if (t.runs.size > MAX_FRAME_RUNS) { // 一直送新的「我在」：之後都不理
+          clearTimeout(t.timeout);
+          setProblems([]);
+          setStatus(statusFromProblems(null));
+          return;
+        }
         if (t.runs.size > 1) { // 成品自己重新載入：這次執行重新檢查
           setStatus(null);
           setProblems([]);
@@ -97,7 +107,8 @@ export function useArtifactRenderReport(target: CheckTarget, docKey: string, bui
         }
         return;
       }
-      if (message.run !== t.latestRun) return;
+      if (message.run !== t.latestRun || t.reported) return;
+      t.reported = true;
       clearTimeout(t.timeout);
       setProblems(message.problems);
       setStatus(statusFromProblems(message.problems));

@@ -118,7 +118,7 @@
 ## 成品預覽結果（2026-12-01，ADR-0339）
 
 - 請求欄位 `artifact_checks`（`/messages`、`/chat/completions`，含 `/v1`）：`{items: [{kind, title, status, problems}], more}`，`kind` 是 `web`／`react`／`mermaid`，`status` 是 `ok`／`error`／`unchecked`／`navigated`。合約裡是寬鬆的 `Any`、`exclude=True`，也列在 `_TOUKA_FIELDS`，不送給廠商；不合格的那一筆丟掉、整則不會 422。
-- 只在網頁那條路（`ui_authorized`）而且不是群聊時，`ContextLayer` 在最後一則 user 尾端附 `<artifact_checks>`（`REQUEST_TAIL_TAGS`，不進歷史；審查員看的使用者原意與 hook 都沒有它）。驗證、上限與組字在 `utils/artifact_checks.py`。
+- 只在網頁那條路（`ui_authorized`）而且不是群聊時，`ContextLayer` 在最後一則 user 尾端附 `<artifact_checks>`（`REQUEST_TAIL_TAGS`，不進歷史；審查員看的使用者原意與 hook 都沒有它）。驗證、上限與組字在 `utils/artifact_checks.py`；文字用工具紀錄同一套清理（`utils/tool_records.py` 的 `clean_record_text`）再截斷。任何已登入的呼叫端帶 `ui_persistence` 都能送這個欄位（不是提權）。
 
 ## 開發者通道（暫時功能，2026-11-30，ADR-0335 PR 1a）
 

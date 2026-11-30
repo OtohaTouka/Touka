@@ -5,9 +5,10 @@
 
 - 逐筆驗證（``extra="forbid"``、種類與狀態用列舉），不合格的那一筆丟掉並記 log（不記內容），
   整則請求照常送出；
-- 標題、問題超長就截斷（照 code point，單獨的代理字元換成 U+FFFD）；問題取前 3 則、成品取前 5 筆，
-  多的算進 ``more``（0～50）；
-- 每個成品一行、欄位加引號；文字先壓成一行再中和區塊 tag，引號與分隔符號換成全形。
+- 標題、問題先照工具紀錄的規則清理（``clean_record_text``：看不見的字元換空白、遮金鑰、角括號與
+  〔〕換全形；單獨的代理字元換成 U+FFFD），引號與分隔符號換成全形，再照 code point 截斷；問題取前
+  3 則、成品取前 5 筆，多的算進 ``more``（0～50）；
+- 每個成品一行、欄位加引號。
 
 只在網頁那條路（``ui_authorized``）而且不是群聊時附，見 ``artifact_checks_note``。純函式、沒有 I/O
 （禁令 18）。
@@ -20,12 +21,10 @@ import re
 from enum import StrEnum
 from typing import Any, Final
 
-from memory_server.utils.historical_data import neutralize_historical_tags, neutralize_tags
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from src.services.prompt_blocks import ALL_BLOCK_TAGS
 from src.utils.mcp_request_identity import is_group_model
-from src.utils.model_text import single_line
+from src.utils.tool_records import clean_record_text
 
 logger = logging.getLogger(__name__)
 
@@ -75,8 +74,9 @@ STATUS_TEXT: Final[dict[CheckStatus, str]] = {
 
 
 def clip(text: str, limit: int) -> str:
-    """單獨的代理字元換成 U+FFFD；超過 ``limit`` 個 code point 就截斷，最後一個字換成「…」。"""
-    text = _LONE_SURROGATE.sub("�", text)
+    """先清理（見模組說明；在截斷之前，金鑰才遮得完整），超過 ``limit`` 個 code point 就截斷。"""
+    text = clean_record_text(_LONE_SURROGATE.sub("�", text))
+    text = text.replace('"', "＂").replace("|", "｜")
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
@@ -130,19 +130,13 @@ def parse_artifact_checks(raw: Any) -> tuple[list[ArtifactCheck], int]:
     return valid[:MAX_ITEMS], min(_count(raw.get("more", 0)) + overflow, MAX_MORE)
 
 
-def _field(text: str) -> str:
-    """放進引號裡的一個欄位：一行、區塊 tag 中和，引號與分隔符號換成全形。"""
-    flat = neutralize_tags(neutralize_historical_tags(single_line(text)), ALL_BLOCK_TAGS)
-    return flat.replace('"', "＂").replace("|", "｜")
-
-
 def build_artifact_checks_text(items: list[ArtifactCheck], more: int) -> str:
-    """區塊內文：開頭說明，接著每個成品一行，最後是沒列出的數量。"""
+    """區塊內文：開頭說明，接著每個成品一行，最後是沒列出的數量（文字在驗證時已清理）。"""
     lines = [INTRO]
     for item in items:
-        line = f'- {item.kind.value} "{_field(item.title)}": {STATUS_TEXT[item.status]}'
+        line = f'- {item.kind.value} "{item.title}": {STATUS_TEXT[item.status]}'
         if item.problems:
-            line += " — " + " | ".join(f'"{_field(problem)}"' for problem in item.problems)
+            line += " — " + " | ".join(f'"{problem}"' for problem in item.problems)
         lines.append(line)
     if more:
         lines.append(f"- {more} more artifact(s) not listed")

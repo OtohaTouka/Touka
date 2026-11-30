@@ -26,6 +26,18 @@ const NONCE = 'n1';
 const msg = (extra: Record<string, unknown>) => ({ channel: CHECK_CHANNEL, nonce: NONCE, run: 'r1', ...extra });
 
 describe('readFrameMessage', () => {
+  it('問題陣列只看前 MAX_FRAME_PROBLEMS 筆（先截再挑字串，很大的陣列不會整個掃）', () => {
+    const problems = [...Array(MAX_FRAME_PROBLEMS).fill(1), 'late'];
+    expect(readFrameMessage(msg({ type: 'report', problems }), NONCE))
+      .toEqual({ type: 'report', run: 'r1', problems: [] });
+  });
+
+  it('很長的文字照 code point 截斷，剛好在上限的不截', () => {
+    expect(clip('😀'.repeat(50), 5)).toBe('😀😀😀😀…');
+    expect(clip('ab'.repeat(30), 10)).toBe('abababab' + 'a…');
+    expect(clip('a'.repeat(9) + '😀', 10)).toBe('a'.repeat(9) + '😀');
+  });
+
   it('收「我在」與回報', () => {
     expect(readFrameMessage(msg({ type: 'hello' }), NONCE)).toEqual({ type: 'hello', run: 'r1' });
     expect(readFrameMessage(msg({ type: 'report', problems: ['a'] }), NONCE))
@@ -50,7 +62,7 @@ describe('readFrameMessage', () => {
     const parsed = readFrameMessage(msg({ type: 'report', problems: [1, null, ...many, 'x'.repeat(5000)] }), NONCE);
     expect(parsed?.type).toBe('report');
     if (parsed?.type !== 'report') return;
-    expect(parsed.problems).toHaveLength(MAX_FRAME_PROBLEMS);
+    expect(parsed.problems).toHaveLength(MAX_FRAME_PROBLEMS - 2); // 前兩筆不是字串，也佔名額
     expect(parsed.problems[0]).toBe('p0');
     const long = readFrameMessage(msg({ type: 'report', problems: ['x'.repeat(5000)] }), NONCE);
     expect(long?.type === 'report' && Array.from(long.problems[0]).length).toBe(MAX_FRAME_PROBLEM_CHARS);

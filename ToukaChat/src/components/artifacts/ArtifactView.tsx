@@ -268,7 +268,7 @@ function WebRenderer({ artifact, scaleMode }: { artifact: Artifact, scaleMode: '
 function ReactRenderer({ artifact, scaleMode }: { artifact: Artifact, scaleMode: 'fit' | 'original' }) {
   const { t } = useTranslation();
   const { content, nodeId, title } = artifact;
-  const [prepared, setPrepared] = useState<{ runtime: string; code: string } | null>(null);
+  const [prepared, setPrepared] = useState<{ runtime: string; code: string; source: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -299,7 +299,7 @@ function ReactRenderer({ artifact, scaleMode }: { artifact: Artifact, scaleMode:
           setLoading(false);
           return;
         }
-        setPrepared({ runtime: ARTIFACT_RUNTIME, code: result.code });
+        setPrepared({ runtime: ARTIFACT_RUNTIME, code: result.code, source: content });
         setLoading(false);
       } catch (e) {
         if (cancelled) return;
@@ -330,7 +330,7 @@ function ReactRenderer({ artifact, scaleMode }: { artifact: Artifact, scaleMode:
     )}>
       <CheckedFrame
         title="React Artifact"
-        target={checkTarget(artifact, 'react')}
+        target={{ ...checkTarget(artifact, 'react'), content: prepared.source }} // 記在產生這個框的內容名下
         docKey={`${scaleMode}\u0000${prepared.code}`}
         build={(nonce) => buildReactSrcDoc({
           runtime: prepared.runtime,

@@ -40,6 +40,8 @@ export const RELOAD_HELLO_WAIT_MS = 1500;
 /** 框裡最多記幾則、每則最多幾個字（父層收到時再限一次）。 */
 export const MAX_FRAME_PROBLEMS = 10;
 export const MAX_FRAME_PROBLEM_CHARS = 500;
+/** 同一份框文件最多認幾次執行；一直送新的「我在」就不再理會，算「沒能檢查」。 */
+export const MAX_FRAME_RUNS = 20;
 /** 送給後端的上限（後端會再驗一次）。 */
 export const MAX_SENT_ITEMS = 5;
 export const MAX_SENT_PROBLEMS = 3;
@@ -53,10 +55,10 @@ export function newCheckNonce(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** 照 code point 截斷（不會把 emoji 切成一半），最後一個字換成「…」。 */
+/** 照 code point 截斷（不會把 emoji 切成一半），最後一個字換成「…」；只拆前 max×2 個字元。 */
 export function clip(text: string, max: number): string {
-  const points = Array.from(text);
-  return points.length <= max ? text : points.slice(0, max - 1).join('') + '…';
+  const points = Array.from(text.slice(0, max * 2));
+  return points.length <= max && text.length <= max * 2 ? text : points.slice(0, max - 1).join('') + '…';
 }
 
 export type FrameMessage =
@@ -73,8 +75,8 @@ export function readFrameMessage(data: unknown, nonce: string): FrameMessage | n
   if (message.type === 'hello') return { type: 'hello', run };
   if (message.type !== 'report' || !Array.isArray(message.problems)) return null;
   const problems = message.problems
-    .filter((p): p is string => typeof p === 'string')
     .slice(0, MAX_FRAME_PROBLEMS)
+    .filter((p): p is string => typeof p === 'string')
     .map((p) => clip(p, MAX_FRAME_PROBLEM_CHARS));
   return { type: 'report', run, problems };
 }
