@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   LOOPBACK_REDIRECT_MARKER,
+  browserNavigation,
   loopbackRedirectTarget,
   settleLoopbackHost,
   type PageNavigation,
@@ -109,5 +110,21 @@ describe('settleLoopbackHost', () => {
     expect(settleLoopbackHost(DEFAULT, DEFAULT, nav)).toBe(false);
     expect(nav.replace).not.toHaveBeenCalled();
     expect(nav.replaceUrl).not.toHaveBeenCalled();
+  });
+});
+
+describe('browserNavigation', () => {
+  it('拿掉記號只改網址、保留 history 原本的狀態（Next.js 寫進去的），不重新載入', () => {
+    const state = { __NA: true, tree: 'kept' };
+    window.history.replaceState(state, '', `/?view=chat&${MARK}`);
+    const spy = vi.spyOn(window.history, 'replaceState');
+    try {
+      browserNavigation().replaceUrl('http://localhost:3000/?view=chat');
+      expect(spy).toHaveBeenCalledWith(state, '', 'http://localhost:3000/?view=chat');
+      expect(window.location.search).toBe('?view=chat');
+    } finally {
+      spy.mockRestore();
+      window.history.replaceState(null, '', '/');
+    }
   });
 });

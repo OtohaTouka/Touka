@@ -69,13 +69,6 @@ tests/
 
 ## 一、單元測試 (`tests/unit/`)
 
-### 重新整理不再登出（login-refresh）
-
-| 檔案 | 說明 |
-|---|---|
-| `canonical_host.test.ts`、`AuthContext.loopback-host.test.tsx`（ToukaChat） | **網頁換成後端的本機名字**（PR 1）：`localhost` 與 `127.0.0.1` 兩個方向都換，埠、路徑、查詢（不重新編碼）、`#` 原樣；名字一樣、後端同源、和建置預設不同、`[::1]`、區網、公開網域、`vscode-webview://`、http 對 https、帶記號、網址壞掉都不換；到了新網址只拿掉記號；要換時 `AuthContext` 不打 `/auth/refresh`、保持載入中 |
-| `ToukaChat/e2e-real/loopback-host.spec.ts` | **實際驗證**（PR 1）：用 `localhost` 打開（後端在 `127.0.0.1`），網址換成 `127.0.0.1`、記號拿掉；登入後重新整理還在登入狀態 |
-
 ### 專用空間的專案在執行器裡跑（ADR-0332）
 
 | 檔案 | 說明 |
@@ -1329,6 +1322,8 @@ python scripts/guard_all.py
 | `src/components/dashboard/__tests__/VaultDashboard.listError.test.tsx`、`VaultDashboard.test.tsx` ⭐ | ADR-0256 記憶寶庫列表讀取失敗（新檔）：顯示錯誤、不顯示成空的記憶寶庫，並叫側欄重抓記憶提示；權限不足照錯誤原文顯示、不叫人看側欄。既有的 `VaultDashboard.test.tsx` 只補 `useSystemStatus` 的替身 |
 | `src/lib/__tests__/session_tree.test.ts`、`src/hooks/__tests__/useSessionTreeState.test.ts`、`src/hooks/__tests__/useSessionTreeKeyboard.test.tsx`、`unit/SessionTree.test.tsx` | 對話清單：靈魂資料夾分組（不分大小寫、`toukasoul:`、舊前綴、別名、清單讀不到時只信前綴與家）、「設為家」規則與後端相同、先列 5 筆且開著的不收；收合狀態各帳號分開、只有無痕的資料夾不寫瀏覽器；鍵盤只算一個 Tab 站、方向鍵與左右收合、Shift+F10、輸入框與 portal 選單的按鍵不動清單、列消失時焦點交給同位置 |
 | `src/lib/providers/__tests__/ChatProvider.setHome.test.tsx` | 設家與取消家：後端只收正式靈魂 ID；舊家是前綴或正式 ID 都算同一個靈魂、別的靈魂的家不動；沒綁模型不送請求；後端拒絕時畫面不動 |
+| `src/lib/__tests__/canonical_host.test.ts`、`src/contexts/__tests__/AuthContext.loopback-host.test.tsx` | login-refresh PR 1 **網頁換成後端的本機名字**：`localhost` 與 `127.0.0.1` 兩個方向都換，埠、路徑、查詢（不重新編碼）、`#` 原樣；名字一樣、後端同源、和建置預設不同、`[::1]`、區網、公開網域、`vscode-webview://`、http 對 https、帶記號、網址壞掉都不換；到了新網址只拿掉記號；拿掉記號時保留 history 原本的狀態；要換時 `AuthContext` 不打 `/auth/refresh`、保持載入中 |
+| `e2e-real/loopback-host.spec.ts` ⭐ | login-refresh PR 1 實際驗證：用 `localhost` 打開（後端在 `127.0.0.1`），網址換成 `127.0.0.1`、記號拿掉；登入後重新整理還在登入狀態 |
 | `e2e-real/session-tree.spec.ts` ⭐ | ADR-0295 實際驗證：資料夾與家對話、「還有 N 個」、點名字與箭頭、收合重新整理還在且換帳號不殘留、其他對話標模型、冒號格式、只有無痕的資料夾不寫瀏覽器、設為家只給靈魂且舊家回子對話、專案畫面、排序、只用鍵盤與從選單改名、關掉「⋯」後馬上去輸入框焦點不被拉回 |
 | `e2e-real/local-helper.spec.ts` ⭐ | ADR-0312 實際驗證：設定頁產生配對碼只顯示一次、小幫手連上看得到、解除後舊碼失效；ADR-0320：設定頁請小幫手開放資料夾，用配對鑰匙驗章，開放與沒開放都照實顯示 |
 | `e2e-real/sidebar-menu.spec.ts` ⭐ | ADR-0295 實際驗證：底部選單列出全部項目、鍵盤開關、每個項目到得了（看畫面標題）並標出目前畫面、點對話或新對話回聊天、回聊天後內容還在且再送一則存得進去、登出第一下不關選單；手機頂列沒有設定鈕，選單選了之後抽屜關掉、畫面還點得動，選單開著按 Esc 只關選單，新對話回聊天時抽屜關掉 |

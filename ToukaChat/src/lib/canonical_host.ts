@@ -2,8 +2,9 @@
  * 網頁和後端都在這台電腦、只是一邊寫 localhost、一邊寫 127.0.0.1 時，網頁換成後端的名字（login-refresh）。
  *
  * 瀏覽器把兩個名字當成不同網站，後端給的續期 cookie（SameSite=Lax）存不下，重新整理就登出。
- * 只在生效的後端網址等於建置預設時換（使用者在設定頁改過就不動，換過去用的後端才會和原本一樣），
- * 換過去的網址帶一次性記號，到了新名字只拿掉記號、不再換，所以最多換一次、不會來回跳。
+ * 只在這個名字底下生效的後端網址等於建置預設時換（使用者在設定頁改過就不動）。新名字底下的瀏覽器資料
+ * 是另一份，那邊另外存過的後端設定會照那邊的生效。換過去的網址帶一次性記號，到了新名字只拿掉記號、
+ * 不再換，所以最多換一次、不會來回跳。
  */
 import { normalizeProxyUrl } from "./connections";
 import { CSRF_LOOPBACK_HOSTS } from "./loopback";
@@ -59,11 +60,13 @@ export interface PageNavigation {
   replaceUrl(url: string): void;
 }
 
-function browserNavigation(): PageNavigation {
+export function browserNavigation(): PageNavigation {
   return {
     href: window.location.href,
     replace: (url) => window.location.replace(url),
-    replaceUrl: (url) => window.history.replaceState(null, "", url),
+    // 這時 Next.js 還沒接手 history（它在根元件的 effect 才改寫），保留它寫進去的狀態，
+    // 否則之後按「上一頁」回到這一筆時路由器不會動。
+    replaceUrl: (url) => window.history.replaceState(window.history.state, "", url),
   };
 }
 

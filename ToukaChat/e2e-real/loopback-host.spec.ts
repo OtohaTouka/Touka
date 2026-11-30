@@ -13,7 +13,8 @@ test("用 localhost 打開會換成後端的名字，登入後重新整理不會
 
   await submitLogin(page, process.env[ENV_EMAIL] ?? "", process.env[ENV_PASSWORD] ?? "");
   await page.reload();
-  await composer(page).waitFor();
+  // 登出時會停在載入或登入頁，不用等到整個測試的時限
+  await composer(page).waitFor({ timeout: 30_000 });
   expect(new URL(page.url()).hostname).toBe(LOOPBACK);
   expect(new URL(page.url()).pathname).not.toContain("login");
   await shot(page, info, "after-reload");
