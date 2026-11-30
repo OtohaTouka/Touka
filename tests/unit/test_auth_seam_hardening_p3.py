@@ -177,9 +177,10 @@ def test_logout_endpoint_revokes_via_refresh_cookie_when_access_expired(auth):
         # 不帶 Authorization（模擬 access 已過期）
         r = c.post("/v1/auth/logout")
         assert r.status_code == 200, r.text
-    # 後端撤銷確有執行：refresh_token_exp 清空、水位已設
+    # 後端撤銷確有執行：所有裝置的續期卡清空、水位已設（ADR-0335：登入只建 session，不寫舊欄位）
     after = auth.get_user_by_id(user.id)
-    assert after.refresh_token_exp is None
+    assert after.refresh_sessions == []
+    assert after.latest_refresh_exp() is None
     assert after.tokens_revoked_at is not None
 
 
@@ -218,5 +219,7 @@ def test_authenticate_rejects_if_password_changed_mid_verify(auth, monkeypatch):
     monkeypatch.setattr(auth, "verify_password", _verify_then_change)
     with pytest.raises(ToukaException):
         auth.authenticate_user("seam-midverify@test.com", PW)
-    # 舊密碼未能重新武裝：refresh_token_jti 仍為 None（改密碼那筆 _change 沒設 jti）
-    assert auth.get_user_by_id(user.id).refresh_token_jti is None
+    # 舊密碼未能重新武裝：沒有新增任何裝置的續期卡（ADR-0335），舊欄位也沒寫
+    after = auth.get_user_by_id(user.id)
+    assert after.refresh_sessions == []
+    assert after.refresh_token_jti is None

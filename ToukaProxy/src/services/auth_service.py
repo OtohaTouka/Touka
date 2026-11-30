@@ -78,12 +78,36 @@ def _revoke_all_refresh(user: User) -> None:
     user.refresh_jti_rotated_at = None
 
 
-def _admit_session(user: User, session: RefreshSession, now_sec: int) -> None:
-    """加一處登入：清掉過期的，超過上限時移除最久沒用的（同時間的保留後加的）。"""
-    live = [s for s in user.refresh_sessions if s.exp >= now_sec]
-    live.append(session)
-    live.sort(key=lambda s: s.last_used_at)
-    user.refresh_sessions = live[-MAX_REFRESH_SESSIONS:]
+def _admit_session(
+    user: User, session: RefreshSession, now_sec: int, replaces: str | None = None
+) -> None:
+    """加一處登入：拿掉這個瀏覽器原本那筆（replaces）與過期的，超過上限時移除既有裡最久沒用的。
+
+    新的一定留下（不靠排序，時鐘往回跳也一樣）。
+    """
+    live = sorted(
+        (s for s in user.refresh_sessions if s.exp >= now_sec and s.sid != replaces),
+        key=lambda s: s.last_used_at,
+    )
+    keep = MAX_REFRESH_SESSIONS - 1
+    user.refresh_sessions = [*live[max(0, len(live) - keep):], session]
+
+
+def _session_id_in(refresh_token: str | None, user_id: str) -> str | None:
+    """這個瀏覽器原本那張續期卡的 sid（要是同一個使用者、簽章對）；讀不出來回 None。"""
+    if not refresh_token:
+        return None
+    try:
+        payload = jwt.decode(
+            refresh_token, AuthSecretManager.get_secret(), algorithms=["HS256"],
+            options={"verify_exp": False, "verify_iat": False},
+        )
+    except jwt.InvalidTokenError:
+        return None
+    sid = payload.get("sid")
+    if payload.get("type") != "refresh" or payload.get("sub") != user_id:
+        return None
+    return sid if isinstance(sid, str) else None
 
 
 def _new_session(now_sec: int, legacy_jti: str | None = None) -> RefreshSession:
@@ -121,10 +145,13 @@ def _refresh_with_sid(
     if session is None or now_sec > session.exp:
         return  # 被擠掉、過期被清或已撤銷：只是無效，不算重用
     if _jti_matches(jti, session.jti):
-        session.previous_jti = session.jti
-        session.rotated_at = now_sec
-        session.jti = str(uuid.uuid4())
-        session.exp = now_sec + REFRESH_TOKEN_TTL_SEC
+        # 上一次輪替後 30 秒內不再輪替：這處的請求都拿同一張卡，上一張的寬限保留整整 30 秒，
+        # 晚到的請求或回應不會因為中間又換了一次卡而被判成重用
+        if not _in_grace(session.rotated_at, now_sec):
+            session.previous_jti = session.jti
+            session.rotated_at = now_sec
+            session.jti = str(uuid.uuid4())
+            session.exp = now_sec + REFRESH_TOKEN_TTL_SEC
     elif not (_jti_matches(jti, session.previous_jti) and _in_grace(session.rotated_at, now_sec)):
         if isinstance(jti, str) and jti:
             _mark_reuse(user, outcome)
@@ -478,8 +505,14 @@ class AuthService:
 
         return self._atomic_users_write(_mutate)
 
-    def authenticate_user(self, email: str, password: str) -> dict[str, Any]:
-        """Authenticate user and return access and refresh tokens."""
+    def authenticate_user(
+        self, email: str, password: str, replaces_refresh_token: str | None = None
+    ) -> dict[str, Any]:
+        """Authenticate user and return access and refresh tokens.
+
+        replaces_refresh_token：這個瀏覽器原本帶著的續期卡。是同一個使用者的話，原本那筆 session
+        換成新的這筆（一個瀏覽器一張卡；被複製走的舊卡也跟著失效）。
+        """
         user = self.get_user_by_email(email)
         if not user or not self.verify_password(password, user.hashed_password):
             msg = "Invalid credentials or password"
@@ -495,6 +528,7 @@ class AuthService:
         now_sec = int(get_current_epoch())
         # 每次登入是一處新的裝置（P13：jti 給重用偵測用）。升級前的舊欄位不動，舊卡還能轉換。
         session = _new_session(now_sec)
+        replaced_sid = _session_id_in(replaces_refresh_token, user.id)
         # P3（認證縫 #7）：verify 在鎖外（bcrypt CPU-bound），若合法使用者於 verify 之後、
         # 本 _mutate 之前改了密碼，舊密碼登入者不得重新武裝 refresh。鎖內比對 hashed_password
         # 快照未變＝這次登入用的密碼仍是當前密碼；不符即這次登入作廢（不寫 refresh 欄位）。
@@ -505,7 +539,7 @@ class AuthService:
             target = next((u for u in users if u.id == user.id), None)
             if target is None or target.hashed_password != pw_snapshot:
                 return  # 密碼於驗證期間被改 → 這次登入作廢
-            _admit_session(target, session, now_sec)
+            _admit_session(target, session, now_sec, replaces=replaced_sid)
             target.last_active_at = now_sec
             rearmed.append(True)
 

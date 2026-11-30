@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
@@ -499,3 +500,150 @@ def test_gdpr_export_has_no_session_details():
     exported = repr(_sanitize_user(_user_with_sessions()))
     for marker in SESSION_SECRETS:
         assert marker not in exported
+
+
+# --- 對抗式複審後補的 -----------------------------------------------------------
+
+
+def test_no_second_rotation_within_grace_so_late_requests_are_not_reuse(tmp_path):
+    """分頁 1 換卡後 30 秒內，分頁 3 帶新卡、分頁 2 帶舊卡晚到：都拿到同一張，不算重用。"""
+    svc = _service(tmp_path)
+    j0 = _login(svc, 0)
+    j1 = _refresh(svc, j0, 1)  # 分頁 1：換卡
+    from_new = _refresh(svc, j1, 2)  # 分頁 3：帶新卡，30 秒內不再換
+    from_old = _refresh(svc, j0, 3)  # 分頁 2：帶舊卡晚到，走寬限
+    assert _claims(from_new)["jti"] == _claims(j1)["jti"] == _claims(from_old)["jti"]
+    session = _user(svc).refresh_sessions[0]
+    assert session.rotated_at == BASE + 1
+    # 過了寬限，帶目前這張照常換新
+    later = _refresh(svc, from_new, 40)
+    assert _claims(later)["jti"] != _claims(j1)["jti"]
+
+
+def test_late_response_that_restores_the_card_still_refreshes_after_grace(tmp_path):
+    """晚到的回應把 cookie 蓋回同一張卡：那張仍是目前的卡，過了寬限照常換新。"""
+    svc = _service(tmp_path)
+    j0 = _login(svc, 0)
+    j1 = _refresh(svc, j0, 1)
+    _refresh(svc, j1, 2)
+    assert "sid" in _claims(_refresh(svc, j1, 3600))
+
+
+def test_eleventh_login_in_the_same_second_keeps_the_new_session(tmp_path):
+    svc = _service(tmp_path)
+    for _ in range(MAX_REFRESH_SESSIONS):
+        _login(svc, 0)
+    newest = _login(svc, 0)
+    assert len(_user(svc).refresh_sessions) == MAX_REFRESH_SESSIONS
+    assert "sid" in _claims(_refresh(svc, newest, 1))
+
+
+def test_new_session_is_kept_even_if_the_clock_went_back(tmp_path):
+    svc = _service(tmp_path)
+    users = svc._read_users()
+    users[0].refresh_sessions = [
+        RefreshSession(sid=f"s{i}", jti=f"j{i}", exp=BASE + 10**6, created_at=BASE + 1000, last_used_at=BASE + 1000)
+        for i in range(MAX_REFRESH_SESSIONS)
+    ]
+    svc._write_users(users)
+    newest = _login(svc, 0)
+    sids = [s.sid for s in _user(svc).refresh_sessions]
+    assert _claims(newest)["sid"] in sids
+    assert len(sids) == MAX_REFRESH_SESSIONS
+
+
+def test_login_in_the_same_browser_replaces_its_session(tmp_path):
+    """同一個瀏覽器重新登入：原本那筆換成新的，被複製走的舊卡只回無效。"""
+    svc = _service(tmp_path)
+    first = _login(svc, 0)
+    with at(10):
+        second = svc.authenticate_user(EMAIL, PASSWORD, replaces_refresh_token=first)["refresh_token"]
+    sessions = _user(svc).refresh_sessions
+    assert [s.sid for s in sessions] == [_claims(second)["sid"]]
+    assert _error(svc, first, 11) == ErrorCode.AUTH_INVALID_TOKEN
+    assert "sid" in _claims(_refresh(svc, second, 12))
+
+
+def test_login_with_another_users_card_leaves_that_user_alone(tmp_path):
+    svc = _service(tmp_path)
+    svc.create_user("other@test.io", PASSWORD)
+    with at(0):
+        others = svc.authenticate_user("other@test.io", PASSWORD)["refresh_token"]
+    with at(1):
+        svc.authenticate_user(EMAIL, PASSWORD, replaces_refresh_token=others)
+    other = svc.get_user_by_email("other@test.io")
+    assert other is not None
+    assert len(other.refresh_sessions) == 1
+    assert len(_user(svc).refresh_sessions) == 1
+
+
+@pytest.mark.parametrize("cookie", ["", "not-a-jwt", None])
+def test_login_with_an_unreadable_card_still_adds_a_session(tmp_path, cookie):
+    svc = _service(tmp_path)
+    _login(svc, 0)
+    with at(1):
+        svc.authenticate_user(EMAIL, PASSWORD, replaces_refresh_token=cookie)
+    assert len(_user(svc).refresh_sessions) == 2
+
+
+def test_login_endpoint_replaces_the_session_of_the_cookie_it_carries(tmp_path):
+    svc = _service(tmp_path)
+    first = _login(svc, 0)
+    app.dependency_overrides[get_auth_service] = lambda: svc
+    try:
+        with TestClient(app) as client:
+            client.cookies.set("refresh_token", first)
+            response = client.post("/v1/auth/login", json={"email": EMAIL, "password": PASSWORD})
+    finally:
+        app.dependency_overrides.clear()
+    assert response.status_code == 200, response.text
+    sessions = _user(svc).refresh_sessions
+    assert len(sessions) == 1
+    assert sessions[0].sid != _claims(first)["sid"]
+
+
+def test_legacy_previous_card_within_old_grace_is_invalid_and_changes_nothing(tmp_path):
+    """升級那一刻剛好在舊寬限內的上一張舊卡：只回無效，不轉換、不撤銷。"""
+    svc = _service(tmp_path)
+    users = svc._read_users()
+    users[0].refresh_token_jti = "current-legacy"
+    users[0].previous_refresh_jti = "previous-legacy"
+    users[0].refresh_jti_rotated_at = BASE
+    users[0].refresh_token_exp = BASE + 30 * 24 * 3600
+    svc._write_users(users)
+    previous = _legacy_token_for(svc, "previous-legacy")
+    assert _error(svc, previous, 5) == ErrorCode.AUTH_INVALID_TOKEN
+    user = _user(svc)
+    assert user.refresh_sessions == []
+    assert user.refresh_token_jti == "current-legacy"
+    assert user.legacy_converted_at is None
+
+
+def test_users_file_from_before_the_upgrade_reads_converts_and_writes_back(tmp_path):
+    """直接寫一份沒有新欄位的 users.json：讀得進來、舊卡能轉換、寫回後有新欄位。"""
+    svc = _service(tmp_path)
+    path = tmp_path / "users.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    record = data["users"][0]
+    for key in ("refresh_sessions", "legacy_converted_at"):
+        record.pop(key, None)
+    record["refresh_token_jti"] = "legacy-jti"
+    record["refresh_token_exp"] = BASE + 30 * 24 * 3600
+    path.write_text(json.dumps(data), encoding="utf-8")
+    old = _legacy_token_for(svc, "legacy-jti")
+    assert "sid" in _claims(_refresh(svc, old, 1))
+    written = json.loads(path.read_text(encoding="utf-8"))["users"][0]
+    assert len(written["refresh_sessions"]) == 1
+    assert written["legacy_converted_at"] == BASE + 1
+    assert written["refresh_token_jti"] is None
+
+
+def test_me_reports_the_legacy_expiry_for_a_user_without_sessions():
+    user = User(id="u1", email="me@test.io", hashed_password="x", refresh_token_exp=BASE + 77)
+    app.dependency_overrides[get_current_user] = lambda: user
+    try:
+        with TestClient(app) as client:
+            response = client.get("/v1/auth/me")
+    finally:
+        app.dependency_overrides.clear()
+    assert response.json()["refresh_token_exp"] == BASE + 77

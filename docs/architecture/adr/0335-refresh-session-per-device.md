@@ -3,7 +3,7 @@
 - 狀態：✅ 已實作
 - 日期：2026-11-30
 - 決策者：維護者（總覽板第 121 項「全部照建議」：login-refresh 一頁計畫 PR 2，DEV-B 加一次對抗式複審）
-- 相關：[ADR-0297](0297-proxy-switch-credentials.md)（換後端要登出，照舊撤銷全部）、[ADR-0144](0144-auth-seam-hardening.md)（改密碼撤銷既有卡）、`SECURITY.md` P13（jti 重用偵測）、P30（多分頁寬限）、P3（水位閘）、DA23（停權）
+- 相關：[ADR-0295](0295-real-e2e-verification.md)（實際驗證決定 4 的理由已改，見那份的補記）、[ADR-0297](0297-proxy-switch-credentials.md)（換後端要登出，照舊撤銷全部）、[ADR-0144](0144-auth-seam-hardening.md)（改密碼撤銷既有卡）、`SECURITY.md` P13（jti 重用偵測）、P30（多分頁寬限）、P3（水位閘）、DA23（停權）
 - 影響範圍：`ToukaProxy/src/models/user.py`（`RefreshSession`、`User.refresh_sessions`、`User.legacy_converted_at`、`latest_refresh_exp`、`UserOut` 驗證器）、`services/auth_service.py`（登入、續期、`revoke_user_tokens`）、`services/user_service.py`（改密碼、管理員改密碼、刪帳號）、`routers/heartbeat.py`（守衛 B）、`tests/unit/test_refresh_sessions.py`、`ToukaChat/e2e-real/refresh-sessions.spec.ts`、`tests/lint/complexity_baseline.json`
 
 ## 背景
@@ -13,24 +13,34 @@
 ## 決定
 
 1. **每處一筆 `RefreshSession`**（`sid`、`jti`、`previous_jti`、`rotated_at`、`exp`、`created_at`、`last_used_at`、`legacy_jti`）。登入建一筆（`sid` 是 uuid4），refresh token 帶 `sid`；access token 不變、不帶 `sid`。
-2. **上限 10 處**（`MAX_REFRESH_SESSIONS`）：登入時先清掉過期的，超過時移除 `last_used_at` 最舊的。被擠掉的那處手上的 access token 照舊最多活 1 小時。
+2. **上限 10 處**（`MAX_REFRESH_SESSIONS`）：登入時先清掉過期的，超過時在既有的裡面移除 `last_used_at` 最舊的；新的一定留下（時鐘往回跳也一樣）。被擠掉的那處手上的 access token 照舊最多活 1 小時。
+2a. **同一個瀏覽器重新登入換掉原本那筆**：`/auth/login` 把請求帶著的 refresh cookie 交給 `authenticate_user`，簽章對、是同一個使用者而且有 `sid` 時，那筆 session 在同一次寫入裡換成新的（一個瀏覽器一張卡；被複製走的那張只回無效）。cookie 讀不出來或是別的使用者的，照常多加一處。
 3. **續期判斷順序照舊**：簽章與 type → 停權（DA23）→ 水位閘（P3）→ 重用判定。
-   - 有 `sid`：`sid` 不是字串、找不到這筆（被擠掉、過期被清、已撤銷）→ `AUTH_INVALID_TOKEN`，不算重用。找到時只看這一筆：jti 對上就輪替；是上一張而且在 30 秒寬限內 → 改發這處**目前的**卡（沿用 jti 與 exp，不更新 `rotated_at`，寬限不會被拉長，修 P30 的先後順序問題）；其他 → 重用。
+   - 有 `sid`：`sid` 不是字串、找不到這筆（被擠掉、過期被清、已撤銷）→ `AUTH_INVALID_TOKEN`，不算重用。找到時只看這一筆：jti 對上就輪替，但上一次輪替後 30 秒內不再輪替、改發同一張（這處的請求都拿同一張卡，上一張的寬限保留整整 30 秒，晚到的請求或回應不會因為中間又換了一次卡被判成重用）；是上一張而且在 30 秒寬限內 → 改發這處**目前的**卡（沿用 jti 與 exp，不更新 `rotated_at`，寬限不會被拉長，修 P30 的先後順序問題）；其他 → 重用。
    - 沒有 `sid`（升級前的舊卡）：先找 `legacy_jti` 等於這張 jti 的那筆，從它的 `created_at` 算 30 秒內走寬限（發那筆目前的卡），超過算重用；找不到而帳號已轉換過（`legacy_converted_at` 有值）→ 重用；還沒轉換過 → 舊規則（舊欄位的 jti 對上就轉換成新的一筆、記 `legacy_jti`、設 `legacy_converted_at`、清掉舊欄位；不符算重用）。
-4. **撤銷全部的情形照舊**：重用、登出與換後端（`revoke_user_tokens`）、自己改密碼、管理員改密碼、刪帳號，都清空所有 session 與舊欄位。停權照舊在續期時擋下。
+4. **撤銷全部的情形照舊**：重用、登出與換後端（`revoke_user_tokens`）、自己改密碼、管理員改密碼、刪帳號，都清空所有 session 與舊欄位。停權照舊只在停權期間擋下續期，不清 session；解除停權後所有裝置（含偷到的卡）恢復。
 5. **最晚到期時間只有一個算法**：`models/user.py` 的 `latest_refresh_exp(sessions, legacy_exp)`。心跳守衛 B 用 `User.latest_refresh_exp()`；`UserOut.refresh_token_exp`（`/auth/me`、`/admin/users`）由 `UserOut` 的 before 驗證器算（FastAPI 讀 `User` 的屬性驗成 `UserOut`，不會呼叫 `User` 的方法）。session 不進 API 回應、日誌與個資匯出（`_sanitize_user` 是白名單）。
 
 ## 代價與限制
 
-- **別處登入不再讓偷到的卡失效**：以前只要在別處登入，被偷的卡就過期。現在卡被偷、而原本那處一直沒再用時，偷到的卡可以一直續用，直到按登出（登出所有地方）、改密碼或管理員停權。原本那處只要再用一次，就會被認出來、全部作廢（照舊）。這是業界常見的取捨。
-- 升級前就被另一處擠掉的舊卡，升級後第一次續期仍會被判成重用、全部登出一次；重新登入後不再互踢。
-- 升級那一刻剛好有 30 秒內的並行續期：舊欄位的寬限不會帶過來，晚到的那個請求只回無效，已轉換之後才到的會被判成重用。一秒內連換兩次卡又有延遲請求帶最舊那張，仍會被判成重用（既有限制）。
+- **別處登入不再讓偷到的卡失效**：以前只要在別處登入，被偷的卡就過期。現在卡被偷、而原本那處一直沒再用時，偷到的卡可以一直續用，直到按登出（登出所有地方）或改密碼（自己改或管理員重設）。停權只在停權期間擋下，解除後偷到的卡也恢復。原本那處拿舊卡續期（超過 30 秒寬限）會被認出來、全部作廢（照舊）；在原本那處重新登入會換掉那處的卡，偷到的副本跟著失效；清掉瀏覽器資料後再登入則不會。這是業界常見的取捨。
+- 偵測可能晚一輪：攻擊者換卡後 30 秒內原本那處回來，兩邊拿到同一張卡（寬限），要等之後一邊換卡、另一邊超過 30 秒才回來時才認得出。
+- 判定重用後，攻擊者手上的 access token 照舊最多活 1 小時（`_mark_reuse` 不設水位，和改前一樣）。
+- 升級前就被另一處擠掉的舊卡，每一處在升級後第一次續期時都會被判成重用、全部登出一次（舊卡在它自己 30 天效期內都可能觸發，要在那一處重新登入才會停）。要避免：升級後先按一次登出，再到每處重新登入；登出設了水位，之後舊卡只會被水位閘擋成無效。
+- 升級那一刻剛好有 30 秒內的並行續期：舊欄位的寬限不會帶過來，晚到的那個請求只回無效，已轉換之後才到的會被判成重用。
 - 登出照舊登出所有地方；「只登出這一處」另外排。
-- **退回舊映像**：舊版讀 `users.json` 時不認得 `refresh_sessions`，下次寫入就丟掉。轉換過的使用者要重新登入；擁有者重新登入前，心跳守衛 B 會擋下排程。
+- **退回舊映像**：舊版一啟動（`ensure_admin_user` 整份寫回）就丟掉 `refresh_sessions` 與 `legacy_converted_at`。升級後登入或轉換過的使用者都要重新登入；其中升級前的舊卡還沒轉換的，那人的新卡在舊版會被判成重用、連舊卡一起作廢。舊欄位已清掉的擁有者，心跳會擋到重新登入為止。再升級回來時，退回前發的新卡全部失效，要再登入一次。
+
+## 之後另排（對抗式複審找到、和改前行為相同）
+
+- 停權時一併撤銷所有 session 並設水位（現在解除停權後全部恢復）。
+- 判定重用時也設水位（攻擊者的 access token 立刻失效，殘留的舊卡之後只回無效、不會反覆觸發全部登出）。
+- `/auth/logout` 只在卡過得了水位、而且 sid 還在時才撤銷全部（現在任何一張簽章有效的舊卡都能把人登出所有地方）。
 
 ## 驗證
 
 - `tests/unit/test_refresh_sessions.py`：兩處各自續期、寬限內拿到同一張卡且不拉長寬限、回應先後順序不影響、重用撤銷全部（含舊欄位）、登出／改密碼／管理員改密碼／刪帳號、舊卡轉換與寬限與重用、攻擊者先轉換、轉換前舊規則的重用連 session 一起清、第 11 處擠掉最久沒用的且只回無效、登入清掉過期的、`sid` 不是字串或不存在、停權先於重用、最晚到期時間、心跳、`/auth/me` 與 `/admin/users` 的 `refresh_token_exp`、回應與匯出不帶 session。
-- 既有測試改成看 `latest_refresh_exp()`：`test_auth_service`、`test_refresh_token_grace_period`、`test_password_change_safety`、`test_sec_batch_gamma`、`test_auth_logout`；`test_h1_h2_h6_security` 的假使用者補上 session 欄位的預設值。
+- 對抗式複審後補：30 秒內不再換卡（晚到的新舊卡都不算重用）、同一秒第 11 處與時鐘往回跳時新的留下、同一個瀏覽器重新登入換掉原本那筆（服務與端點）、別的使用者的 cookie 不動、讀不出來的 cookie 照常加一處、舊寬限內的上一張舊卡只回無效、沒有新欄位的舊 `users.json` 讀進來能轉換並寫回、只有舊欄位的使用者 `/auth/me`。
+- 既有測試改成看 `latest_refresh_exp()`：`test_auth_service`、`test_refresh_token_grace_period`、`test_password_change_safety`、`test_sec_batch_gamma`、`test_auth_logout`；`test_h1_h2_h6_security` 的假使用者補上 session 欄位的預設值；`test_auth_seam_hardening_p3` 兩條登出與登入作廢的斷言改看 session（原本變成永遠成立）。
 - 實際驗證 `e2e-real/refresh-sessions.spec.ts`：兩個瀏覽器環境登入同一帳號，各自重新整理、輪流續期都還在登入狀態。
 - 複雜度：`AuthService.refresh_access_token` 拆成幾個小函式後降到 15 以下，從基準移除。
