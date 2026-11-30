@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import re
 import struct
 from itertools import combinations
 
@@ -144,6 +145,12 @@ def test_a_command_name_that_could_hide_a_script_turns_the_tray_off(name: str) -
     made.update("另一句", ICON_ALERT)
     made.notify("標題", "內容")
     assert root.tk.calls == []
+
+
+def test_the_command_name_check_keeps_its_planned_pattern() -> None:
+    # 邊界測試只看得到「是 re.compile(字面值)」，樣子本身釘在這裡
+    assert tray._OWN_COMMAND.pattern == r"\d+_(?:left|right)"
+    assert tray._OWN_COMMAND.flags == re.UNICODE
 
 
 def test_the_icons_are_small_pngs() -> None:

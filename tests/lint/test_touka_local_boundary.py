@@ -8,7 +8,8 @@
 Tcl 直譯器（``.tk``）一律不准碰，只有一個窄例外（ADR-0338）：``touka_local/tray.py`` 可以直接寫
 ``self._root.tk.call("tk", "systray"|"sysnotify", ...)``，指令、子指令與選項名稱都要是字面值，
 按鈕只能接 ``_checked(self._root.register(self._left|self._right))``：``Tray`` 類別裡沒有裝飾器、
-沒被換掉的那兩個方法，執行時再核對指令名稱。用 tkinter 其他方法變相繞過，一樣靠審查擋。
+沒被換掉的那兩個方法，執行時再核對指令名稱；核對用的 ``_checked``、``_OWN_COMMAND`` 與 ``re``
+在 tray.py 模組層只准定義一次。用 tkinter 其他方法變相繞過，一樣靠審查擋。
 """
 
 from __future__ import annotations
@@ -35,6 +36,9 @@ COMMAND_CHECK = "_checked"
 # tkinter 用函式的 __name__ 組 Tcl 指令名稱：改得了名字、換得掉 register，就能把腳本塞進按鈕
 NAME_FIELDS = frozenset({"__name__", "__qualname__"})
 RENAME_ATTRIBUTES = NAME_FIELDS | {"register", "_register"}
+# 遮得住核對的名字：tray.py 裡只准有模組層那一個定義（def _checked、re.compile(字面值)、import re）
+PATTERN_NAME = "_OWN_COMMAND"
+GUARDED_NAMES = frozenset({COMMAND_CHECK, PATTERN_NAME, "re"})
 WINDOWS_ONLY_FILE = "winapi.py"
 WINDOWS_ONLY_MODULES = frozenset({"ctypes"})
 
@@ -103,8 +107,10 @@ BANNED_NAMES = frozenset(
         "locals",
         "compile",
         "__builtins__",
-        # 函式名稱可以是任意字串
+        # 函式或類別名稱可以是任意字串
         "NewType",
+        "TypedDict",
+        "make_dataclass",
     }
 )
 # 任何物件上都不行，換個變數名就看不出來了。.tk 能拿到 Tcl 直譯器
@@ -131,8 +137,38 @@ BANNED_ATTRIBUTES = frozenset(
         "__bases__",
         "__mro__",
         "NewType",
+        "TypedDict",
+        "make_dataclass",
+        "__setattr__",
+        "__delattr__",
+        # Tk 把查不到的屬性轉給 Tcl 直譯器（Tk.__getattr__），不寫 .tk 也碰得到
+        "exprstring",
+        "exprlong",
+        "exprdouble",
+        "exprboolean",
+        "evalfile",
+        "createcommand",
+        "createtimerhandler",
+        "createfilehandler",
+        "interpaddr",
+        "loadtk",
+        "settrace",
+        "_tkinter",
+        "Tcl",
+        # bind 底下那一層，給字串就是腳本
+        "_bind",
+        # 改得到 Tcl 變數，就改得到系統匣按下時執行的值（::tk::systray::_current）
+        "setvar",
+        "globalsetvar",
+        "unsetvar",
+        "globalunsetvar",
+        # 選項資料庫塞得進 postCommand 這類腳本
+        "option_add",
+        "option_readfile",
     }
 )
+# Tk 也會把這兩個交給 Tcl（record 轉給直譯器、send 把腳本送給直譯器），只准用在小幫手自己的物件上
+OWNED_ATTRIBUTES = {"record": "self._reporter", "send": "self._trash"}
 # 啟動程式的那些函式（sys.executable 這種名字不算）
 PROCESS_STARTERS = re.compile(r"(exec|spawn)[lv]p?e?")
 # 只有這兩個檔案能寫檔
@@ -144,10 +180,25 @@ TK_CALLBACK_METHODS = {
     "bind": 1,
     "after": 1,
     "protocol": 1,
+    "wm_protocol": 1,
     "bind_all": 1,
     "bind_class": 2,
     "tag_bind": 2,
 }
+# 名稱以 command 結尾的選項以外，這些給字串也會被當腳本：回呼參數 func、callback，
+# 同義選項 vcmd、invcmd，Text.window_create 的 create
+SCRIPT_OPTIONS = frozenset({"func", "callback", "vcmd", "invcmd", "create"})
+# Tk 接受選項名稱的縮寫：三個字以上、是這些選項開頭的也算（validate、tearoff 本身是別的選項）
+COMMAND_OPTIONS = (
+    "command",
+    "validatecommand",
+    "invalidcommand",
+    "xscrollcommand",
+    "yscrollcommand",
+    "postcommand",
+    "tearoffcommand",
+)
+NOT_COMMAND_OPTIONS = frozenset({"validate", "tearoff"})
 
 
 def _sources() -> list[Path]:
@@ -253,6 +304,8 @@ def _attribute_violations(path: Path, node: ast.Attribute, usage: _Usage) -> lis
         return [f"{where} 不能改 .{attribute}"]
     if attribute in BANNED_ATTRIBUTES or PROCESS_STARTERS.fullmatch(attribute):
         return [f"{where} 不能使用 .{attribute}"]
+    if attribute in OWNED_ATTRIBUTES and ast.unparse(owner) != OWNED_ATTRIBUTES[attribute]:
+        return [f"{where} .{attribute} 只能用在 {OWNED_ATTRIBUTES[attribute]}"]
     if attribute == "ctypes" and path.name != WINDOWS_ONLY_FILE:
         return [f"{where} ctypes 只能在 {WINDOWS_ONLY_FILE}"]
     if attribute in WRITE_ATTRIBUTES and path.name not in WRITE_FILES:
@@ -286,10 +339,21 @@ def _opens_for_writing(path: Path, node: ast.Call) -> bool:
     return mode is not None and _is_text(mode) and bool(WRITE_MODE_LETTERS & set(mode.value))
 
 
+def _is_script_option(name: str) -> bool:
+    """給字串會被 tkinter 當 Tcl 腳本的參數或選項名稱，含 Tk 接受的縮寫。"""
+    if name.endswith("command") or name in SCRIPT_OPTIONS:
+        return True
+    return (
+        len(name) >= 3
+        and name not in NOT_COMMAND_OPTIONS
+        and any(option.startswith(name) for option in COMMAND_OPTIONS)
+    )
+
+
 def _passes_tcl_script(node: ast.Call) -> bool:
     # command、validatecommand、postcommand 這類選項給字串都會被當腳本
     if any(
-        (keyword.arg or "").endswith("command") and _is_text(keyword.value)
+        _is_script_option(keyword.arg or "") and _is_text(keyword.value)
         for keyword in node.keywords
     ):
         return True
@@ -298,6 +362,45 @@ def _passes_tcl_script(node: ast.Call) -> bool:
         return False
     position = TK_CALLBACK_METHODS[function.attr]
     return any(_is_text(argument) for argument in node.args[position : position + 1])
+
+
+def _sets_a_script_option(node: ast.AST) -> bool:
+    """用字典或下標給選項：``{"command": "腳本"}``、``w["command"] = "腳本"``。"""
+    if isinstance(node, ast.Dict):
+        return any(
+            key is not None and _is_text(key) and _is_script_option(key.value) and _is_text(value)
+            for key, value in zip(node.keys, node.values, strict=True)
+        )
+    if isinstance(node, ast.Assign) and _is_text(node.value):
+        return any(
+            isinstance(target, ast.Subscript)
+            and _is_text(target.slice)
+            and _is_script_option(target.slice.value)
+            for target in node.targets
+        )
+    return False
+
+
+def _names_a_tcl_variable(node: ast.Call) -> bool:
+    """``StringVar(name=...)`` 指得到任何 Tcl 變數，包括系統匣按下時讀的那一個。"""
+    function = node.func
+    callee = function.attr if isinstance(function, ast.Attribute) else ast.unparse(function)
+    if not (callee.endswith("Var") or callee == "Variable"):
+        return False
+    # 第三個位置參數就是 name；用 * 或 ** 傳的看不出來
+    return (
+        len(node.args) >= 3
+        or any(isinstance(argument, ast.Starred) for argument in node.args)
+        or any(keyword.arg in {"name", None} for keyword in node.keywords)
+    )
+
+
+def _makes_a_named_class(node: ast.Call) -> bool:
+    """``type("名字", 父類別, 內容)``：類別名稱可以是任意字串。"""
+    function = node.func
+    if not isinstance(function, ast.Name) or function.id != "type":
+        return False
+    return len(node.args) != 1 or bool(node.keywords) or isinstance(node.args[0], ast.Starred)
 
 
 def _extends_the_tray(node: ast.ClassDef) -> bool:
@@ -312,6 +415,10 @@ def _call_violations(path: Path, node: ast.Call) -> list[str]:
         return [f"{where} 只有 {sorted(WRITE_FILES)} 能寫檔"]
     if _passes_tcl_script(node):
         return [f"{where} 不能把字串當 Tcl 腳本傳給 tkinter"]
+    if _names_a_tcl_variable(node):
+        return [f"{where} 不能指定 Tcl 變數的名字"]
+    if _makes_a_named_class(node):
+        return [f"{where} 不能用 type() 造類別：名字可以是任意字串"]
     return []
 
 
@@ -321,6 +428,10 @@ def _other_violations(path: Path, node: ast.AST) -> list[str]:
         return [f"{where} 不能用字串指到 {node.value}"]
     if isinstance(node, ast.ClassDef) and _extends_the_tray(node):
         return [f"{where} 不能繼承 {TRAY_CLASS}：子類別換得掉按鈕"]
+    if isinstance(node, ast.keyword) and node.arg in NAME_FIELDS:
+        return [f"{where} 不能用關鍵字指到 {node.arg}"]
+    if _sets_a_script_option(node):
+        return [f"{where} 不能把字串當 Tcl 腳本傳給 tkinter"]
     return []
 
 
@@ -414,13 +525,91 @@ def _tcl_problem(node: ast.Call, methods: frozenset[str]) -> str | None:
     return _systray_problem(str(words[2]), node.args[3:], methods)
 
 
+_NAMED_DEFINITIONS = (
+    ast.FunctionDef,
+    ast.AsyncFunctionDef,
+    ast.ClassDef,
+    ast.TypeVar,
+    ast.ParamSpec,
+    ast.TypeVarTuple,
+)
+
+
+def _bindings(tree: ast.AST) -> list[tuple[str, ast.AST]]:
+    """讓名字指到東西的每一個地方：指定、刪除、參數、匯入、def、class、global、except、match。"""
+    found: list[tuple[str, ast.AST]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store | ast.Del):
+            found.append((node.id, node))
+        elif isinstance(node, ast.arg):
+            found.append((node.arg, node))
+        elif isinstance(node, ast.alias):
+            found.append((node.asname or node.name.split(".", 1)[0], node))
+        elif isinstance(node, _NAMED_DEFINITIONS):
+            found.append((node.name, node))
+        elif isinstance(node, ast.Global | ast.Nonlocal):
+            found += [(name, node) for name in node.names]
+        elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar) and node.name:
+            found.append((node.name, node))
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            found.append((node.rest, node))
+    return found
+
+
+def _is_compiled_pattern(value: ast.expr | None) -> bool:
+    """``re.compile("字面值")``：樣子本身由單元測試釘住。"""
+    return (
+        isinstance(value, ast.Call)
+        and ast.unparse(value.func) == "re.compile"
+        and len(value.args) == 1
+        and not value.keywords
+        and _is_text(value.args[0])
+    )
+
+
+def _guarded_definitions(tree: ast.Module) -> dict[str, int]:
+    """模組層合格的那一個定義：沒有裝飾器的 def _checked、re.compile(字面值)、import re。"""
+    found: dict[str, int] = {}
+    for statement in tree.body:
+        if (
+            isinstance(statement, ast.FunctionDef)
+            and statement.name == COMMAND_CHECK
+            and not statement.decorator_list
+        ):
+            found[COMMAND_CHECK] = id(statement)
+        elif isinstance(statement, ast.Assign | ast.AnnAssign) and _is_compiled_pattern(
+            statement.value
+        ):
+            targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+            if len(targets) == 1 and isinstance(targets[0], ast.Name):
+                found[targets[0].id] = id(targets[0])
+        elif isinstance(statement, ast.Import):
+            for alias in statement.names:
+                if alias.name == "re" and alias.asname is None:
+                    found["re"] = id(alias)
+    return found
+
+
+def _guard_problems(tree: ast.AST) -> list[str]:
+    """核對指令名稱用的名字，tray.py 裡只准有模組層那一個定義，別處不能再指到別的東西。"""
+    if not isinstance(tree, ast.Module):
+        return []
+    allowed = _guarded_definitions(tree)
+    bindings = _bindings(tree)
+    return [
+        f"{TRAY_FILE.name} 的 {name} 要在模組層定義一次，之後不能再指定"
+        for name in sorted(GUARDED_NAMES)
+        if [id(node) for bound, node in bindings if bound == name] != [allowed.get(name)]
+    ]
+
+
 def _tray_tcl_calls(path: Path, tree: ast.AST) -> tuple[frozenset[int], list[str]]:
     """系統匣檔案裡准用的 ``.tk``／``.call`` 節點，以及這些呼叫的違規。"""
     if path != TRAY_FILE:
         return frozenset(), []
     methods = _button_methods(tree)
     allowed: set[int] = set()
-    problems: list[str] = []
+    problems = _guard_problems(tree)
     for node in ast.walk(tree):
         if not _is_tcl_call(node):
             continue
@@ -431,11 +620,39 @@ def _tray_tcl_calls(path: Path, tree: ast.AST) -> tuple[frozenset[int], list[str
     return frozenset(allowed), problems
 
 
+def _imported_names(tree: ast.AST) -> frozenset[str]:
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            names |= {alias.asname or alias.name.split(".", 1)[0] for alias in node.names}
+    return frozenset(names)
+
+
+def _root_of(node: ast.expr) -> ast.expr:
+    while isinstance(node, ast.Attribute | ast.Subscript):
+        node = node.value
+    return node
+
+
+def _patch_violations(path: Path, tree: ast.AST) -> list[str]:
+    """改匯入的模組或物件的屬性，例如換掉 ``re.compile``、``tray._checked``。"""
+    imported = _imported_names(tree)
+    problems: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute) or not isinstance(node.ctx, ast.Store | ast.Del):
+            continue
+        root = _root_of(node.value)
+        if isinstance(root, ast.Name) and root.id in imported:
+            problems.append(f"{path.name}:{node.lineno} 不能改匯入的模組或物件的屬性")
+    return problems
+
+
 def violations_in(path: Path, source: str) -> list[str]:
     """掃一個檔案，回傳違規清單。"""
     tree = ast.parse(source)
     usage = _usage_of(tree)
     tcl_allowed, problems = _tray_tcl_calls(path, tree)
+    problems += _patch_violations(path, tree)
     for node in ast.walk(tree):
         problems += _import_violations(path, node)
         if isinstance(node, ast.Name):
@@ -595,10 +812,14 @@ def test_guard_allows_ctypes_attribute_in_the_windows_file(tmp_path: Path) -> No
 # --- 系統匣的窄例外（ADR-0338）---
 
 
+# tray.py 模組層核對指令名稱的定義（樣子本身由單元測試釘住）
+_TRAY_HEADER = 'import re\n_OWN_COMMAND = re.compile("x")\ndef _checked(name):\n    return name\n'
+
+
 def _tray_source(body: str, extra: str = "") -> str:
     """把一行 Tcl 呼叫包進跟 tray.py 一樣的 Tray 類別，按鈕接的方法用 def 定義。"""
     return (
-        "class Tray:\n"
+        _TRAY_HEADER + "class Tray:\n"
         "    def act(self):\n"
         f"        {body}\n"
         f"{extra}"
@@ -687,7 +908,7 @@ def test_guard_catches_tray_calls_that_could_run_tcl(body: str) -> None:
     ],
 )
 def test_guard_catches_a_button_method_that_is_replaced(extra: str) -> None:
-    source = _tray_source(_GOOD_CREATE) + extra.replace("    ", "    ", 1)
+    source = _tray_source(_GOOD_CREATE) + extra
     assert violations_in(TRAY_FILE, source) != []
 
 
@@ -699,7 +920,7 @@ def test_guard_catches_a_decorated_button_method() -> None:
 
 
 def test_guard_catches_button_methods_from_another_class() -> None:
-    source = (
+    source = _TRAY_HEADER + (
         "class Other:\n"
         "    def _left(self):\n"
         "        pass\n"
@@ -725,6 +946,69 @@ def test_guard_allows_tcl_calls_only_in_the_tray_file(path: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    "extra",
+    [
+        # 參數、區域變數、匯入別名、global、except、迴圈變數、第二個定義都遮得住核對
+        "def other(_checked=str):\n    pass\n",
+        "def other():\n    _checked = str\n",
+        "from touka_local.view import connection_text as _checked\n",
+        "def other():\n    global _checked\n",
+        "try:\n    pass\nexcept Exception as _checked:\n    pass\n",
+        "def _checked(name):\n    return name\n",
+        '_OWN_COMMAND = re.compile("(?s).*")\n',
+        "del _OWN_COMMAND\n",
+        "for _OWN_COMMAND in x:\n    pass\n",
+        "re = other\n",
+        "import re\n",
+    ],
+)
+def test_guard_catches_a_shadowed_command_check(extra: str) -> None:
+    assert violations_in(TRAY_FILE, _tray_source(_GOOD_CREATE) + extra) != []
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ('re.compile("x")', "re.compile(pattern)"),
+        ('re.compile("x")', 'other.compile("x")'),
+        ('re.compile("x")', 're.compile("x", flags)'),
+        ("def _checked(name):", "@wrap\ndef _checked(name):"),
+        ("def _checked(name):\n    return name\n", ""),
+        ("import re\n", "import re as re\n"),
+    ],
+)
+def test_guard_catches_a_command_check_of_another_shape(old: str, new: str) -> None:
+    source = _tray_source(_GOOD_CREATE)
+    assert source.count(old) == 1
+    assert violations_in(TRAY_FILE, source.replace(old, new)) != []
+
+
+def test_guard_allows_an_annotated_pattern() -> None:
+    source = _tray_source(_GOOD_CREATE).replace("_OWN_COMMAND =", "_OWN_COMMAND: Final =")
+    assert violations_in(TRAY_FILE, source) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "re.compile = f",
+        "from touka_local import tray\ntray._checked = str",
+        "from touka_local import tray\ndel tray._OWN_COMMAND",
+        "from touka_local import tray\ntray.Tray._left = f",
+        "import tkinter\ntkinter.Misc.after = f",
+    ],
+)
+@pytest.mark.parametrize("file_name", ["other.py", "tray.py"])
+def test_guard_catches_patching_an_import(source: str, file_name: str) -> None:
+    assert violations_in(ROOT / "touka_local" / file_name, _TRAY_HEADER + source) != []
+
+
+def test_guard_allows_setting_attributes_on_its_own_objects(tmp_path: Path) -> None:
+    source = "import logging\nlogger = logging.getLogger(__name__)\nlogger.propagate = False\n"
+    assert violations_in(tmp_path / "other.py", source + "self.x = 1\nitem.y = 2\n") == []
+
+
+@pytest.mark.parametrize(
     "source",
     [
         'f.__name__ = "x;exec calc"',
@@ -739,6 +1023,15 @@ def test_guard_allows_tcl_calls_only_in_the_tray_file(path: Path) -> None:
         'X = type("X", (), {"__name__": "[exec calc]"})',
         "from typing import NewType\nf = NewType('[exec calc]', int)",
         "import typing\nf = typing.NewType('[exec calc]', int)",
+        # 不寫 __name__ 也造得出名字是任意字串的類別
+        'X = type("[exec calc]", (), {})',
+        'ns = dict(__name__="[exec calc]")',
+        "from dataclasses import make_dataclass\nX = make_dataclass('[exec calc]', [])",
+        "import dataclasses\nX = dataclasses.make_dataclass('[exec calc]', [])",
+        "from typing import TypedDict\nX = TypedDict('[exec calc]', {})",
+        "import typing\nX = typing.TypedDict('[exec calc]', {})",
+        "object.__setattr__(f, key, value)",
+        "object.__delattr__(f, key)",
         "root.register = f",
         "del root._register",
         "class MyTray(Tray):\n    pass\n",
@@ -747,7 +1040,7 @@ def test_guard_allows_tcl_calls_only_in_the_tray_file(path: Path) -> None:
 )
 @pytest.mark.parametrize("file_name", ["other.py", "tray.py"])
 def test_guard_catches_renaming_a_function(source: str, file_name: str) -> None:
-    assert violations_in(ROOT / "touka_local" / file_name, source) != []
+    assert violations_in(ROOT / "touka_local" / file_name, _TRAY_HEADER + source) != []
 
 
 def test_guard_allows_reading_a_name(tmp_path: Path) -> None:
@@ -775,6 +1068,48 @@ def test_guard_allows_reading_a_name(tmp_path: Path) -> None:
         "w.bind_all('<Key>', 'exec calc')",
         "w.bind_class('Entry', '<Key>', 'exec calc')",
         "c.tag_bind('t', '<Key>', 'exec calc')",
+        # Tk 把查不到的屬性轉給 Tcl 直譯器
+        "root.exprstring('[exec calc]')",
+        "root.exprlong('1')",
+        "root.exprdouble('1')",
+        "root.exprboolean('1')",
+        "root.evalfile(path)",
+        "root.record('exec calc')",
+        "root.createcommand('x', f)",
+        "root.createtimerhandler(1, f)",
+        "root.createfilehandler(f, 1, g)",
+        "root.interpaddr()",
+        "root.loadtk()",
+        "root.settrace(f)",
+        "root._tkinter",
+        "tkinter.Tcl()",
+        "root.send('app', 'exec calc')",
+        "w._bind(('bind', w._w), '<Map>', 'exec calc', None)",
+        "root.option_add('*Menu.postCommand', 'exec calc')",
+        "root.option_readfile(path)",
+        # 系統匣按下時讀的值存在 Tcl 變數裡
+        "root.setvar('::tk::systray::_current', 'x')",
+        "root.globalsetvar('x', 'y')",
+        "root.unsetvar('x')",
+        "root.globalunsetvar('x')",
+        "tk.StringVar(master=root, name='::tk::systray::_current', value='x')",
+        "tk.StringVar(root, 'x', '::tk::systray::_current')",
+        "tk.Variable(root, 'x', 'y')",
+        "tk.StringVar(**options)",
+        "tk.StringVar(*parts)",
+        # 其他把字串交給 Tcl 的寫法
+        "w.bind('<Map>', func='exec calc')",
+        "root.protocol('WM_DELETE_WINDOW', func='exec calc')",
+        "root.wm_protocol('WM_DELETE_WINDOW', 'exec calc')",
+        "v.trace_add('write', callback='exec calc')",
+        "ttk.Button(frame, {'command': 'exec calc'})",
+        "w.configure({'postcommand': 'exec calc'})",
+        "w['command'] = 'exec calc'",
+        "ttk.Button(frame, comm='exec calc')",
+        "w.configure(xscroll='exec calc')",
+        "tk.Entry(vcmd='exec calc')",
+        "tk.Entry(invcmd='exec calc')",
+        "text.window_create('end', create='exec calc')",
     ],
 )
 def test_guard_catches_other_ways_to_reach_tcl_or_modules(source: str, tmp_path: Path) -> None:
@@ -791,6 +1126,25 @@ def test_guard_catches_other_ways_to_reach_tcl_or_modules(source: str, tmp_path:
     ],
 )
 def test_guard_allows_callbacks_that_are_functions(source: str, tmp_path: Path) -> None:
+    assert violations_in(tmp_path / "other.py", source) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "x = type(value) is int",
+        "v = tk.StringVar(value='x')",
+        "v = tk.BooleanVar(master=root, value=True)",
+        "self._reporter.record(1, exposed=False, ok=True)",
+        "self._trash.send(path)",
+        "ttk.Button(frame, text='x', compound='left', command=handler)",
+        "tk.Entry(frame, validate='key', validatecommand=(check, '%P'))",
+        "tk.Menu(root, tearoff=0)",
+        "w['text'] = 'x'",
+        "x = {'state': 'normal', 'command': handler}",
+    ],
+)
+def test_guard_allows_the_tkinter_the_helper_uses(source: str, tmp_path: Path) -> None:
     assert violations_in(tmp_path / "other.py", source) == []
 
 
@@ -844,17 +1198,36 @@ def test_every_dialog_in_the_windows_is_marked() -> None:
     assert unmarked == []
 
 
+def _is_indirect_dialog(node: ast.AST, usage: _Usage) -> bool:
+    if isinstance(node, ast.ImportFrom):
+        # from tkinter.messagebox import X、from tkinter import messagebox as mb
+        if node.module in {f"tkinter.{name}" for name in _DIALOG_MODULES}:
+            return True
+        return node.module == "tkinter" and any(
+            alias.name in _DIALOG_MODULES and alias.asname not in (None, alias.name)
+            for alias in node.names
+        )
+    if isinstance(node, ast.Import):
+        # import tkinter.messagebox（as mb）：只准 from tkinter import messagebox
+        return any(alias.name.rsplit(".", 1)[-1] in _DIALOG_MODULES for alias in node.names)
+    if isinstance(node, ast.Attribute):
+        if node.attr in _DIALOG_MODULES:
+            return True
+        if not isinstance(node.value, ast.Name) or node.value.id not in _DIALOG_MODULES:
+            return False
+        # ask = messagebox.askokcancel：存起來再叫
+        return id(node) not in usage.called
+    if isinstance(node, ast.Name) and node.id in _DIALOG_MODULES:
+        # m = messagebox、messagebox = 別的東西
+        return isinstance(node.ctx, ast.Store | ast.Del) or id(node) not in usage.owners
+    return False
+
+
 def _indirect_dialogs(source: str) -> list[int]:
     """不是 ``messagebox.X(...)``、``filedialog.X(...)`` 這種直接寫法的對話框（行號）。"""
-    lines: list[int] = []
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.ImportFrom) and node.module in {
-            f"tkinter.{name}" for name in _DIALOG_MODULES
-        }:
-            lines.append(node.lineno)
-        if isinstance(node, ast.Attribute) and node.attr in _DIALOG_MODULES:
-            lines.append(node.lineno)
-    return lines
+    tree = ast.parse(source)
+    usage = _usage_of(tree)
+    return [node.lineno for node in ast.walk(tree) if _is_indirect_dialog(node, usage)]
 
 
 def test_dialogs_are_only_used_through_their_modules() -> None:
@@ -874,6 +1247,12 @@ def test_dialogs_are_only_used_through_their_modules() -> None:
         "from tkinter.filedialog import askdirectory",
         "tk.messagebox.askokcancel('t', 'x')",
         "tkinter.filedialog.askdirectory()",
+        "import tkinter.messagebox as mb\nmb.askokcancel('t', 'x')",
+        "from tkinter import messagebox as mb\nmb.askokcancel('t', 'x')",
+        "ask = messagebox.askokcancel",
+        "m = messagebox",
+        "handler(filedialog)",
+        "messagebox = other",
     ],
 )
 def test_the_indirect_dialog_check_catches_other_spellings(source: str) -> None:

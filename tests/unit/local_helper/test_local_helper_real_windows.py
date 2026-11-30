@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 
 from touka_local import grants as grants_module
 from touka_local import settings as settings_module
+from touka_local import tray as tray_module
 from touka_local.approval import ApprovalGate, PendingApproval
 from touka_local.display import DisplayScale
 from touka_local.errors import Refused
@@ -917,6 +918,25 @@ def test_the_real_tray_icon_is_created_or_cleanly_refused() -> None:
         if created:
             assert root.tk.call("tk", "systray", "exists")
             root.tk.call("tk", "systray", "destroy")
+    finally:
+        root.destroy()
+
+
+def test_tkinter_names_the_tray_buttons_the_way_the_check_expects(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Tk 8.6 沒有系統匣，分不出「名稱被擋」和「建不起來」：直接拿 tkinter 真的取的名稱核對
+    root = tkinter.Tk()
+    root.withdraw()
+    try:
+        made = Tray(root, (tkinter.TclError,), on_left=lambda: None, on_right=lambda: None)
+        for method in (made._left, made._right):
+            name = root.register(method)
+            assert tray_module._checked(name) == name
+        with caplog.at_level(logging.WARNING):
+            if made.create(lambda data: tkinter.PhotoImage(master=root, data=data), "測試"):
+                root.tk.call("tk", "systray", "destroy")
+        assert not any("looked unsafe" in record.getMessage() for record in caplog.records)
     finally:
         root.destroy()
 
