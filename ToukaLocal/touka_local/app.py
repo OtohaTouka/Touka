@@ -33,6 +33,7 @@ from touka_local.presence import (
     SHOW,
     SURFACE,
     AttentionTracker,
+    NativeDialogs,
     attention_reasons,
     close_button_action,
     second_instance,
@@ -60,6 +61,7 @@ from touka_local.settings import (
     save_settings,
 )
 from touka_local.signing import split_pairing_code
+from touka_local.tray import MENU, STEP_QUIT, STEP_SHOW, Tray, icon_kind
 from touka_local.view import (
     APPROVAL_COLUMNS,
     APPROVAL_WINDOW_WIDTH,
@@ -73,6 +75,8 @@ from touka_local.view import (
     OPEN_TITLE,
     OPEN_WRITABLE,
     OPEN_WRITABLE_WARNING,
+    QUIT_LABEL,
+    TRAY_TITLE,
     WINDOW_OPEN,
     all_paths_text,
     approval_counts,
@@ -92,6 +96,8 @@ from touka_local.view import (
     report_text,
     requester_text,
     row_values,
+    tray_notice,
+    tray_tooltip,
     undo_result_text,
     unreadable_records_text,
     window_reason_text,
@@ -102,6 +108,7 @@ if TYPE_CHECKING:
 
     from touka_local.approval import PendingApproval
     from touka_local.open_request import OpenRequest
+    from touka_local.tray import TrayView
     from touka_local.view import ApprovalRow
 
 logger = logging.getLogger(__name__)
@@ -115,7 +122,6 @@ _FRAME_PADDING: Final = 12
 _NAMED_FONTS: Final = ("TkDefaultFont", "TkTextFont", "TkHeadingFont", "TkMenuFont")
 _CLOSE_CONFIRM_TITLE: Final = "結束小幫手"
 _CLOSE_CONFIRM_TEXT: Final = "結束之後，靈魂就不能用你電腦上的檔案。確定要結束嗎？"
-_QUIT_LABEL: Final = "結束小幫手"
 _CLOSE_CANCELLED: Final = "有一份清單在等你決定，小幫手先不關。"
 _PATHS_PANEL_LINES: Final = 6
 _OPEN_WINDOW_SIZE: Final = (640, 380)
@@ -421,6 +427,7 @@ class MainWindow:
         show_requested: Callable[[], bool],
         show_ready: bool,
         tracker: AttentionTracker,
+        make_tray: Callable[[tk.Tk, Callable[[], None], Callable[[], None]], TrayView],
     ) -> None:
         self._root = root
         self._display = display
@@ -441,8 +448,18 @@ class MainWindow:
         self._closing = False
         # 「紀錄讀不懂」要掃全部紀錄，跟著常駐提示一起算，不每一輪算
         self._records_readable = True
+        self._attention: frozenset[str] = frozenset()
+        self._dialogs = NativeDialogs()
+        # Windows 通知的來源顯示的是這個標題；在建立系統匣之前設好
+        root.title(TRAY_TITLE)
+        # 系統匣（ADR-0338）：建不起來時整個不做事，× 與叫出主視窗的規則照舊只看命名事件
+        self._tray = make_tray(root, self._show_window, self._popup_tray_menu)
+        self._tray_ready = self._tray.create(
+            lambda data: tk.PhotoImage(master=root, data=data),
+            tray_tooltip(service.state, frozenset()),
+        )
+        self._tray_menu = self._build_tray_menu(root)
 
-        root.title("Touka 本機小幫手")
         root.protocol("WM_DELETE_WINDOW", self._close_button)
         width, height = _MAIN_WINDOW_SIZE
         root.geometry(f"{display.px(width)}x{display.px(height)}")
@@ -471,17 +488,18 @@ class MainWindow:
         self._port = tk.StringVar(value=str(self._settings.port))
         ttk.Entry(pairing, textvariable=self._port, width=7).pack(side="left", padx=4)
         ttk.Button(pairing, text="儲存", command=self._save_pairing).pack(side="left")
-        self._quit_button = ttk.Button(pairing, text=_QUIT_LABEL, command=self._close)
+        self._quit_button = ttk.Button(pairing, text=QUIT_LABEL, command=self._close)
         self._quit_button.pack(side="right")
         self._stop = ttk.Button(
             pairing, text="停止目前這批", command=self._service.stop_running, state="disabled"
         )
         self._stop.pack(side="right", padx=4)
-        ttk.Label(
+        self._close_hint = ttk.Label(
             frame,
-            text=close_hint_text(show_ready=self._show_ready),
+            text=close_hint_text(show_ready=self._show_ready, tray_ready=self._tray_ready),
             wraplength=self._display.px(_MAIN_WRAP),
-        ).pack(anchor="w", pady=(0, 6))
+        )
+        self._close_hint.pack(anchor="w", pady=(0, 6))
 
     def _build_mode(self, frame: ttk.Frame) -> None:
         row = ttk.Frame(frame)
@@ -609,8 +627,9 @@ class MainWindow:
         )
 
     def _reset_hourly(self) -> None:
-        if not messagebox.askokcancel(_RESET_TITLE, _RESET_TEXT, parent=self._root):
-            return
+        with self._dialogs.showing():
+            if not messagebox.askokcancel(_RESET_TITLE, _RESET_TEXT, parent=self._root):
+                return
         try:
             self._switches.reset_now(self._operations.wall_time())
         except OSError:
@@ -619,7 +638,8 @@ class MainWindow:
         self._say("已重新計算，最近一小時的總量從現在算起。")
 
     def _add(self, *, writable: bool) -> None:
-        chosen = filedialog.askdirectory(title="選要開放的資料夾")
+        with self._dialogs.showing():
+            chosen = filedialog.askdirectory(title="選要開放的資料夾")
         if not chosen:
             return
         try:
@@ -712,6 +732,35 @@ class MainWindow:
         if selected is not None and table.exists(selected):
             table.selection_set(selected)
 
+    # --- 系統匣（ADR-0338） ---
+
+    def _build_tray_menu(self, root: tk.Tk) -> tk.Menu:
+        menu = tk.Menu(root, tearoff=False)
+        for label, steps in MENU:
+            # command 只接函式：給字串的話 Tk 會當腳本執行
+            menu.add_command(label=label, command=lambda steps=steps: self._run_tray_steps(steps))
+        return menu
+
+    def _popup_tray_menu(self) -> None:
+        x, y = self._root.winfo_pointerxy()
+        try:
+            self._tray_menu.tk_popup(x, y)
+        finally:
+            self._tray_menu.grab_release()
+
+    def _run_tray_steps(self, steps: tuple[str, ...]) -> None:
+        for step in steps:
+            if step == STEP_SHOW:
+                self._show_window()
+            elif step == STEP_QUIT:
+                # 等主視窗先畫出來，確認框才不會藏在收起來的視窗後面
+                self._root.after_idle(self._close)
+
+    def _show_window(self) -> None:
+        self._root.deiconify()
+        self._root.lift()
+        self._root.focus_force()
+
     def _close_button(self) -> None:
         """按 ×：收起來，小幫手繼續服務；叫不出來時只最小化。"""
         if close_button_action(show_ready=self._show_ready) == HIDE:
@@ -721,11 +770,18 @@ class MainWindow:
 
     def _close(self) -> None:
         """「結束小幫手」：真的結束。"""
+        if self._dialogs.active:
+            # 確認框或選資料夾開著時又從系統匣按了「結束」：主視窗已經拉到前面，不再疊一個
+            return
         if self._service.close_blocked():
             self._say("有一份清單在等你決定，請先核准或拒絕。")
             return
         # 先問再 request_close：它會順手停掉執行中的批，按取消就不該停
-        if not messagebox.askokcancel(_CLOSE_CONFIRM_TITLE, _CLOSE_CONFIRM_TEXT, parent=self._root):
+        with self._dialogs.showing():
+            confirmed = messagebox.askokcancel(
+                _CLOSE_CONFIRM_TITLE, _CLOSE_CONFIRM_TEXT, parent=self._root
+            )
+        if not confirmed:
             return
         decision = self._service.request_close()
         if decision == CLOSE_NOW:
@@ -772,6 +828,10 @@ class MainWindow:
         if now - self._last_hint >= _MODE_HINT_REFRESH_SECONDS:
             self._last_hint = now
             self._refresh_mode_hint()
+        # 系統匣排最後：它出了什麼事都擋不到上面的叫出主視窗與核准視窗
+        self._tray.update(
+            tray_tooltip(self._service.state, self._attention), icon_kind(self._attention)
+        )
 
     def _refresh_mode_hint(self) -> None:
         """配對碼是舊的、或有紀錄檔讀不懂時，常駐在主視窗。"""
@@ -794,6 +854,7 @@ class MainWindow:
             open_paused=self._service.open_paused_until is not None,
             records_readable=self._records_readable,
         )
+        self._attention = reasons
         # 每一輪都要問：主視窗開著時出現的狀況也算提醒過
         attention = self._tracker.check(reasons)
         action = window_action(
@@ -802,11 +863,11 @@ class MainWindow:
             withdrawn=self._root.state() == "withdrawn",
         )
         if action == SHOW:
-            self._root.deiconify()
-            self._root.lift()
-            self._root.focus_force()
+            self._show_window()
         elif action == SURFACE:
             self._root.iconify()
+            # 浮出之後才通知：勿擾模式可能把通知藏起來，浮出是保底
+            self._tray.notify(TRAY_TITLE, tray_notice(reasons))
 
     def _refresh_grants_status(self) -> None:
         selected = self._selected(self._grant_table)
@@ -915,6 +976,11 @@ def _show_requests(show_event: int | None) -> Callable[[], bool]:
     return lambda: winapi.consume_show_event(show_event)
 
 
+def _make_tray(root: tk.Tk, on_left: Callable[[], None], on_right: Callable[[], None]) -> Tray:
+    """右下角的系統匣圖示（ADR-0338）；只接 Tcl 錯誤，程式寫錯照樣看得到。"""
+    return Tray(root, (tk.TclError,), on_left=on_left, on_right=on_right)
+
+
 def _prepare_main_window(root: tk.Tk, *, background: bool, paired: bool, show_ready: bool) -> None:
     """主視窗建好就馬上決定要不要收起來，在排版之前，才不會閃一下。"""
     if not show_ready:
@@ -929,7 +995,7 @@ def main() -> int:
     background = wants_background(sys.argv[1:])
     if not winapi.acquire_single_instance():
         if second_instance(background=background, signal=winapi.signal_show_event) == ALREADY_OPEN:
-            messagebox.showinfo("Touka 本機小幫手", "小幫手已經開著了。")
+            messagebox.showinfo(TRAY_TITLE, "小幫手已經開著了。")
             return 1
         return 0
     show_event = winapi.create_show_event()
@@ -939,7 +1005,7 @@ def main() -> int:
     try:
         environment = load_environment(environ, settings.touka_folder)
     except Refused:
-        messagebox.showerror("Touka 本機小幫手", "小幫手的設定不完整，請重新安裝。")
+        messagebox.showerror(TRAY_TITLE, "小幫手的設定不完整，請重新安裝。")
         return 1
     helper_dir = Path(environment.helper_dir)
     _setup_logging(helper_dir)
@@ -991,6 +1057,7 @@ def main() -> int:
         show_requested=_show_requests(show_event),
         show_ready=show_ready,
         tracker=AttentionTracker(clock=time.monotonic),
+        make_tray=_make_tray,
     )
     root.mainloop()
     stop.set()

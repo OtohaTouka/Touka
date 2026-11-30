@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 
 from touka_local import grants as grants_module
 from touka_local import settings as settings_module
+from touka_local import tray as tray_module
 from touka_local.approval import ApprovalGate, PendingApproval
 from touka_local.display import DisplayScale
 from touka_local.errors import Refused
@@ -31,8 +32,16 @@ from touka_local.grants import Environment, GrantBook
 from touka_local.open_request import STATE_NOT_OPENABLE, STATE_OPENABLE, checking
 from touka_local.operations import ApplyLimits, Operations, Plan, PlanItem
 from touka_local.presence import AttentionTracker
-from touka_local.service import CLOSE_BLOCKED, CLOSE_WAIT, HelperService
+from touka_local.service import CLOSE_BLOCKED, CLOSE_WAIT, STATE_UNPAIRED, HelperService
 from touka_local.settings import ModeSwitches, Settings, load_settings
+from touka_local.tray import ICON_ALERT, MENU, Tray, icon_kind
+from touka_local.view import (
+    QUIT_LABEL,
+    TRAY_TITLE,
+    close_hint_text,
+    tray_notice,
+    tray_tooltip,
+)
 from touka_local.winapi import (
     acquire_single_instance,
     consume_show_event,
@@ -482,6 +491,52 @@ def test_approval_window_says_which_floor_opened_it(reason: str, *, shown: bool)
         root.destroy()
 
 
+class _FakeTray:
+    """代替系統匣：記下主視窗送來的提示、圖示與通知。"""
+
+    def __init__(self, on_left, on_right) -> None:
+        self.on_left = on_left
+        self.on_right = on_right
+        self.created_with: str | None = None
+        self.updates: list[tuple[str, str]] = []
+        self.notices: list[tuple[str, str]] = []
+
+    def create(self, _make_image, tooltip: str) -> bool:
+        self.created_with = tooltip
+        return True
+
+    def update(self, tooltip: str, icon: str) -> None:
+        self.updates.append((tooltip, icon))
+
+    def notify(self, title: str, message: str) -> None:
+        self.notices.append((title, message))
+
+
+def _fake_tray(_root, on_left, on_right) -> _FakeTray:
+    return _FakeTray(on_left, on_right)
+
+
+class _NoTray(_FakeTray):
+    """建不起來的系統匣。"""
+
+    def create(self, _make_image, tooltip: str) -> bool:
+        self.created_with = tooltip
+        return False
+
+
+def _no_tray(_root, on_left, on_right) -> _NoTray:
+    return _NoTray(on_left, on_right)
+
+
+def _has_systray(root) -> bool:
+    """這個 Tk 有沒有 tk systray（3.12 的 Tk 8.6 沒有，小幫手的 Tk 9.0 有）。"""
+    try:
+        root.tk.call("tk", "systray", "exists")
+    except tkinter.TclError:
+        return False
+    return True
+
+
 class _ShowRequests:
     """代替命名事件：測試把「再開一次」放進來，主視窗每一輪取一次。"""
 
@@ -495,7 +550,7 @@ class _ShowRequests:
         return False
 
 
-def _build_main_window(real, tmp_path: Path, *, show_ready: bool = True):
+def _build_main_window(real, tmp_path: Path, *, show_ready: bool = True, make_tray=_fake_tray):
     operations, book, _open_dir, _trash = real
     switches = ModeSwitches(tmp_path / "helper")
     gate = ApprovalGate(clock=lambda: 0.0)
@@ -527,6 +582,7 @@ def _build_main_window(real, tmp_path: Path, *, show_ready: bool = True):
         show_requested=requests,
         show_ready=show_ready,
         tracker=AttentionTracker(clock=lambda: 0.0),
+        make_tray=make_tray,
     )
     return window, switches, tmp_path / "helper", requests
 
@@ -751,3 +807,186 @@ def test_unreadable_records_are_named_in_the_main_window(main_window, tmp_path: 
     broken.write_text("{not json", encoding="utf-8")
     window._refresh_mode_hint()
     assert str(broken) in window._mode_hint.cget("text")
+
+
+# --- 系統匣（ADR-0338）：主視窗這一側用假的系統匣；真的圖示在最後一條 ---
+
+
+def test_the_main_window_creates_the_tray_with_its_two_buttons(main_window) -> None:
+    window, _switches, _helper = main_window
+    fake = window._tray
+    assert fake.created_with == tray_tooltip(STATE_UNPAIRED, frozenset())
+    assert fake.on_left is not None
+    assert fake.on_right is not None
+
+
+def test_a_left_click_on_the_tray_brings_the_window_back(shown_window, monkeypatch) -> None:
+    window, _requests = shown_window
+    _press_close(window, monkeypatch)
+    window._root.update()
+    window._tray.on_left()
+    window._root.update()
+    assert window._root.state() == "normal"
+
+
+def test_the_tray_tooltip_and_icon_follow_the_state(main_window) -> None:
+    window, _switches, _helper = main_window
+    window._refresh()
+    reasons = frozenset({STATE_UNPAIRED})
+    assert window._tray.updates[-1] == (tray_tooltip(STATE_UNPAIRED, reasons), icon_kind(reasons))
+
+
+def test_a_new_condition_notifies_while_the_window_is_hidden(main_window) -> None:
+    window, _switches, _helper = main_window
+    window._refresh()
+    assert window._tray.notices == [(TRAY_TITLE, tray_notice(frozenset({STATE_UNPAIRED})))]
+
+
+def test_no_notice_while_the_window_is_open(shown_window) -> None:
+    window, _requests = shown_window
+    window._refresh()
+    assert window._tray.notices == []
+
+
+def test_a_tray_failure_never_blocks_the_approval_window(shown_window, monkeypatch) -> None:
+    window, _requests = shown_window
+    synced: list[bool] = []
+    monkeypatch.setattr(window, "_sync_approval", lambda: synced.append(True))
+
+    def broken(_tooltip: str, _icon: str) -> None:
+        raise _RoundFailed
+
+    # 真的 Tray 不會丟例外；萬一寫錯，核准視窗也要先處理好
+    monkeypatch.setattr(window._tray, "update", broken)
+    with pytest.raises(_RoundFailed):
+        window._refresh()
+    assert synced == [True]
+
+
+def _quit_steps() -> tuple[str, ...]:
+    return next(steps for label, steps in MENU if label == QUIT_LABEL)
+
+
+def test_quitting_from_the_tray_shows_the_window_then_asks(shown_window, monkeypatch) -> None:
+    window, _requests = shown_window
+    _press_close(window, monkeypatch)
+    window._root.update()
+    asked: list[str] = []
+
+    def answer(title: str, _text: str, **_kwargs: object) -> bool:
+        # 問的時候主視窗已經叫出來了，確認框才不會被藏在收起來的視窗後面
+        asked.append(window._root.state())
+        return False
+
+    monkeypatch.setattr(app_module.messagebox, "askokcancel", answer)
+    window._run_tray_steps(_quit_steps())
+    window._root.update()
+    assert asked == ["normal"]
+    assert window._root.winfo_exists()
+
+
+def test_quitting_from_the_tray_while_a_dialog_is_open_asks_only_once(
+    shown_window, monkeypatch
+) -> None:
+    window, _requests = shown_window
+    asked: list[str] = []
+
+    def answer(title: str, _text: str, **_kwargs: object) -> bool:
+        asked.append(title)
+        # 確認框開著時，又從系統匣按了一次「結束」
+        window._run_tray_steps(_quit_steps())
+        window._root.update()
+        return False
+
+    monkeypatch.setattr(app_module.messagebox, "askokcancel", answer)
+    window._quit_button.invoke()
+    window._root.update()
+    assert len(asked) == 1
+
+
+def test_the_real_tray_icon_is_created_or_cleanly_refused() -> None:
+    # 3.12 的 Tk 8.6 沒有 tk systray：要安靜地建不起來；小幫手的 3.14.10（Tk 9.0）要建得起來。
+    # 不呼叫 sysnotify：會跳出真的通知
+    root = tkinter.Tk()
+    root.withdraw()
+    try:
+        has_systray = _has_systray(root)
+        made = Tray(root, (tkinter.TclError,), on_left=lambda: None, on_right=lambda: None)
+        created = made.create(lambda data: tkinter.PhotoImage(master=root, data=data), "測試")
+        assert created is has_systray
+        made.update("測試二", ICON_ALERT)
+        if created:
+            assert root.tk.call("tk", "systray", "exists")
+            root.tk.call("tk", "systray", "destroy")
+    finally:
+        root.destroy()
+
+
+def test_tkinter_names_the_tray_buttons_the_way_the_check_expects(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Tk 8.6 沒有系統匣，分不出「名稱被擋」和「建不起來」：直接拿 tkinter 真的取的名稱核對
+    root = tkinter.Tk()
+    root.withdraw()
+    try:
+        made = Tray(root, (tkinter.TclError,), on_left=lambda: None, on_right=lambda: None)
+        for method in (made._left, made._right):
+            name = root.register(method)
+            assert tray_module._checked(name) == name
+        with caplog.at_level(logging.WARNING):
+            if made.create(lambda data: tkinter.PhotoImage(master=root, data=data), "測試"):
+                root.tk.call("tk", "systray", "destroy")
+        assert not any("looked unsafe" in record.getMessage() for record in caplog.records)
+    finally:
+        root.destroy()
+
+
+@pytest.mark.parametrize(("make_tray", "ready"), [(_fake_tray, True), (_no_tray, False)])
+def test_the_close_hint_follows_whether_the_tray_exists(
+    real, tmp_path: Path, make_tray, *, ready: bool
+) -> None:
+    window, _switches, _helper, _requests = _build_main_window(real, tmp_path, make_tray=make_tray)
+    try:
+        # 建不起來時和 0.6.0 一字不差
+        expected = close_hint_text(show_ready=True, tray_ready=ready)
+        assert window._close_hint.cget("text") == expected
+    finally:
+        window._root.destroy()
+
+
+def test_the_real_tray_is_wired_into_the_main_window(real, tmp_path: Path) -> None:
+    # 用 main() 的 _make_tray：Tk 8.6 建不起來、Tk 9.0 建得起來（主視窗銷毀時 Tk 會拿掉圖示）
+    window, _switches, _helper, _requests = _build_main_window(
+        real, tmp_path, make_tray=app_module._make_tray
+    )
+    try:
+        has_systray = _has_systray(window._root)
+        assert window._tray_ready is has_systray
+        assert window._close_hint.cget("text") == close_hint_text(
+            show_ready=True, tray_ready=has_systray
+        )
+    finally:
+        window._root.destroy()
+
+
+def test_the_tray_buttons_and_menu_are_the_planned_ones(main_window) -> None:
+    window, _switches, _helper = main_window
+    assert window._tray.on_left == window._show_window
+    assert window._tray.on_right == window._popup_tray_menu
+    menu = window._tray_menu
+    assert menu.index("end") == len(MENU) - 1
+    assert [menu.entrycget(i, "label") for i in range(len(MENU))] == [label for label, _ in MENU]
+
+
+def test_the_open_item_brings_the_window_back_without_asking(shown_window, monkeypatch) -> None:
+    window, _requests = shown_window
+    _press_close(window, monkeypatch)
+    window._root.update()
+    asked: list[str] = []
+    monkeypatch.setattr(
+        app_module.messagebox, "askokcancel", lambda title, *_a, **_k: asked.append(title)
+    )
+    window._tray_menu.invoke(0)
+    window._root.update()
+    assert window._root.state() == "normal"
+    assert asked == []
