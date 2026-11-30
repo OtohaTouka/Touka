@@ -60,20 +60,23 @@ export function useArtifactExtractor(activeSessionId: string, isSending: boolean
   const finalizeStream = useCallback((aiText: string) => {
     if (!mounted.current || !isRequestScopeCurrent(scope.current)) return;
     const discovered = extractArtifacts(aiText);
-    const { addArtifact, updateArtifact, setCurrentArtifact } = useArtifacts.getState();
+    const { addArtifact, updateArtifact, setCurrentArtifact, selectWhenLoaded } = useArtifacts.getState();
     let lastAid = null;
     discovered.forEach((art, idx) => {
-      if (!activeStreamingArtifacts.current.has(idx)) { 
-        const aid = addArtifact(art); 
-        activeStreamingArtifacts.current.set(idx, aid); 
+      if (!activeStreamingArtifacts.current.has(idx)) {
+        const aid = addArtifact(art);
+        activeStreamingArtifacts.current.set(idx, aid);
         lastAid = aid;
-      } else { 
-        const aid = activeStreamingArtifacts.current.get(idx)!; 
-        updateArtifact(aid, art.content); 
-        lastAid = aid; 
+      } else {
+        const aid = activeStreamingArtifacts.current.get(idx)!;
+        updateArtifact(aid, art.content);
+        lastAid = aid;
       }
     });
     if (lastAid) setCurrentArtifact(lastAid);
+    // 接著會照完整歷史重新擷取（id 全換）：讓那次停在這則回覆的最後一個成品，不跳回別的
+    const newest = discovered.at(-1);
+    if (newest) selectWhenLoaded({ type: newest.type, content: newest.content });
     window.dispatchEvent(new CustomEvent("touka_open_artifacts"));
     activeStreamingArtifacts.current.clear();
   }, []);
@@ -87,15 +90,13 @@ export function useArtifactExtractor(activeSessionId: string, isSending: boolean
       return;
     }
     if (isSending) return;
-    clearArtifacts();
+    // 由舊到新、每個記著來源回覆；去重只在同一則回覆裡（extractArtifacts 已做），
+    // 不同回覆的成品一字不差也各留一個。loadArtifacts 整批換掉並決定選哪一個。
     const linear = getLinearMessages(history);
-    const allExtracted: ExtractedArtifact[] = [];
+    const allExtracted: (ExtractedArtifact & { nodeId: string })[] = [];
     linear.forEach(m => {
       if (m.role === 'assistant' && m.content) {
-        const found = extractArtifacts(m.content);
-        found.forEach(art => { 
-            if (!allExtracted.find(ea => ea.content === art.content)) allExtracted.push(art); 
-        });
+        extractArtifacts(m.content).forEach(art => allExtracted.push({ ...art, nodeId: m.id }));
       }
     });
     loadArtifacts(allExtracted);

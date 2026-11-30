@@ -49,6 +49,14 @@ claude.ai 的互動能力來自**跨來源隔離**（artifact 跑在獨立 cooki
 - ⚠️ **已知限制（文件化）**：Tailwind class 不生效（無建置/CDN→引導 AI 用 inline style）；外部函式庫不可用（屬 L3/選項 B）；僅單檔元件；`@babel/standalone` 為新增 runtime 相依（lazy）；**遠端圖片/字型/媒體不載入**（複審後 CSP 收斂為 `img-src data: blob:` 等、移除 `https:` 使「離線」名副其實——含既有 WebRenderer；請用 `data:` 內嵌資源）。
 - ⚠️ 乾淨 clone 首次須跑 `npm run dev`/`build`（或 `gen:artifact-runtime`）生成 runtime bundle，否則 `@/generated/artifactRuntime` 不存在。
 
+## 修訂（2026-12-01，artifact-feedback PR 1）
+
+- **不變式 4 的說法修正：`require("react")` 交出框裡已載入的 React。** 轉譯用 `transform-modules-commonjs`，照一般寫法開頭寫 `import React from 'react'`（或 `import { useState } from 'react'`）的元件會變成 `require("react")`，原本的 shim 對任何名稱都丟離線錯誤，所以這類元件一律失敗。React 本來就由預建 runtime 放在框裡的 `window.React`，交出它不多給成品任何能力。
+  - 只在名稱完全等於 `react` 時交出；`window.React` 不存在就丟「runtime 沒載入」，不回 `undefined`。
+  - 其他名稱一律照舊丟「不支援匯入」，包括 `react-dom`、`react-dom/client`（掛載由 `__touka_mount` 做）與 `react/jsx-runtime`（原始碼寫了 `@jsxRuntime automatic` 時才會出現，交出 React 只會變成看不懂的錯）。
+  - 隔離不變：沒有網路、沒有 same-origin、沒有外部資源。
+- 驗證：`src/lib/artifacts/__tests__/sandbox.reactImport.test.ts`（只跑沙箱文件裡那一行 require 的定義）、實際驗證 `e2e-real/artifact-panel.spec.ts`（`import React, { useState }` 的計數器真的掛上去、按得動）。
+
 ## 驗證
 
 - TDD：transpile（6）、sandbox/SSOT＋逸出（7）、extractor 偵測（8）、ReactRenderer 整合（2）、安全不變式靜態掃描（3）。

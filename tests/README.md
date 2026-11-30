@@ -1341,6 +1341,10 @@ python scripts/guard_all.py
 | `src/lib/__tests__/session_tree.test.ts`、`src/hooks/__tests__/useSessionTreeState.test.ts`、`src/hooks/__tests__/useSessionTreeKeyboard.test.tsx`、`unit/SessionTree.test.tsx` | 對話清單：靈魂資料夾分組（不分大小寫、`toukasoul:`、舊前綴、別名、清單讀不到時只信前綴與家）、「設為家」規則與後端相同、先列 5 筆且開著的不收；收合狀態各帳號分開、只有無痕的資料夾不寫瀏覽器；鍵盤只算一個 Tab 站、方向鍵與左右收合、Shift+F10、輸入框與 portal 選單的按鍵不動清單、列消失時焦點交給同位置 |
 | `src/lib/providers/__tests__/ChatProvider.setHome.test.tsx` | 設家與取消家：後端只收正式靈魂 ID；舊家是前綴或正式 ID 都算同一個靈魂、別的靈魂的家不動；沒綁模型不送請求；後端拒絕時畫面不動 |
 | `e2e-real/refresh-sessions.spec.ts` ⭐ | ADR-0334 實際驗證：兩個瀏覽器環境登入同一帳號，各自重新整理、輪流續期都還在登入狀態；session-revoke：那一處重新登入後的舊卡打兩個登出端點都沒效果（專用帳號）、選單「登出」只登出這個瀏覽器、「登出所有地方」兩邊都登出且登入頁寫已登出所有地方、這處已失效時登入頁說沒辦法確認（ADR-0334 修訂、ADR-0336） |
+| `src/hooks/__tests__/useArtifacts.order.test.ts` | artifact-feedback PR 1：真的 store 加真的擷取——成品舊的在前、每個記著來源回覆、不同回覆一字不差各留一個；回覆結束停在這則回覆的成品、其他重新擷取保留使用者選的、同內容但別則回覆不算原本那個 |
+| `src/components/artifacts/__tests__/ArtifactView.navigation.test.tsx` | artifact-feedback PR 1：成品區下方「較舊／較新」和編號同方向、兩端灰掉的條件、面板按鈕不再寫死英文 |
+| `src/lib/artifacts/__tests__/sandbox.reactImport.test.ts` | ADR-0114 修訂：框裡的 `require` 只在名稱完全是 `react` 時交出 React，其他名稱（含 `react-dom`、`react/jsx-runtime`）照舊丟「不支援匯入」，React 沒載入丟 runtime 錯誤 |
+| `e2e-real/artifact-panel.spec.ts` ⭐ | artifact-feedback PR 1 實際驗證：`import React, { useState }` 的計數器真的掛上去、按得動；第二個成品出來後停在「2 / 2」、較新灰掉，按較舊回到「1 / 2」 |
 | `e2e-real/other-port.spec.ts` ⭐ | ADR-0337 實際驗證：同一台電腦另一個埠（主機名稱和後端相同）的網頁讀不到登入卡；用 no-cors 送續期、登出、登出所有地方之後續期卡沒變；把 Touka 框起來只看到提示、卡仍沒變；最後重新整理 Touka 仍是登入狀態（專用帳號） |
 | `src/lib/__tests__/connections.logout-scope.security.test.ts` | ADR-0336 兩種登出的連線層：預設只登出這裡、換後端打登出所有地方且舊後端 404 時改打舊登出、其他錯誤不改打；`logoutEverywhereTouka` 四種結果、只有成功與失效清卡、讀內容時逾時算不確定、10 秒上限、算認證端點（不先續期）、送出中重新登入或換後端時不清卡 |
 | `src/contexts/__tests__/AuthContext.logout-everywhere.test.tsx` | ADR-0336 `AuthContext.logoutEverywhere`：這次清了卡才回登入頁並留結果（`logoutNotice`）、失敗與不確定留在原畫面、送出中按了登出又開始登入時不中止那次登入、下一次登入與一般登出清掉結果 |

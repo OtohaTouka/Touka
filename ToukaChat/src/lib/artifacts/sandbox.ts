@@ -73,7 +73,9 @@ export interface ReactDocMessages {
  * 組裝互動式 React artifact 的 iframe srcdoc（純函式、可單元測試）。
  *
  * 順序：error 顯示器 → 預建 runtime（設 window.React / __touka_mount）→ commonjs shim
- * （module/exports/require，require 對任何匯入丟出離線錯誤）＋ 轉譯後使用者碼 ＋ 掛載。
+ * （module/exports/require）＋ 轉譯後使用者碼 ＋ 掛載。require 只在名稱完全是 `react` 時交出框裡
+ * 已載入的 React（`import React from 'react'` 轉譯後就是它；ADR-0114 修訂），React 沒載入就丟
+ * runtime 錯誤；其他名稱（含 `react/jsx-runtime`、`react-dom`）一律丟離線錯誤。
  * runtime 與使用者碼皆過 `escapeForScript` 防 `</script>` 逸出。
  */
 export function buildReactSrcDoc(opts: {
@@ -109,7 +111,7 @@ window.onerror=function(m){window.__artifactError(m);return true;};
 <script>
 (function(){"use strict";
 var module={exports:{}};var exports=module.exports;
-function require(n){throw new Error(${JSON.stringify(m.noImportPrefix)}+n);}
+function require(n){if(n==="react"){if(window.React)return window.React;throw new Error(${JSON.stringify(m.runtimeUnavailable)});}throw new Error(${JSON.stringify(m.noImportPrefix)}+n);}
 try{
 ${code}
 var C=module.exports.default||module.exports.App||(typeof App!=="undefined"?App:null);

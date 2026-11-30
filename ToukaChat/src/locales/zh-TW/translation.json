@@ -2469,7 +2469,17 @@
       "empty_no_artifact": "尚無可選的 Artifact",
       "empty_hint": "AI 生成的程式碼或圖表會顯示在此處",
       "render_fatal_error": "渲染器發生嚴重錯誤，請嘗試切換 Artifact 或檢查語法。",
-      "mermaid_awaiting_valid_syntax": "等待合法語法輸入..."
+      "mermaid_awaiting_valid_syntax": "等待合法語法輸入...",
+      "older": "較舊",
+      "newer": "較新",
+      "scale_fit": "縮放",
+      "scale_original": "原尺寸",
+      "view_preview": "預覽",
+      "view_code": "程式碼",
+      "apply_to_project": "套用到專案",
+      "applying": "套用中…",
+      "applied": "已套用",
+      "retry": "重試"
     },
     "react": {
       "transpile_failed": "編譯失敗：{{error}}",

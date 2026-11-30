@@ -8,6 +8,13 @@
 - 原因：兩個名字在瀏覽器是不同網站，refresh cookie（SameSite=Lax）在跨網站的回應裡存不下，重新整理就登出。`[::1]`、區網、公開網域、`vscode-webview://`、使用者在設定頁改過的後端網址都不換。本機名字清單在 `lib/loopback.ts`（`markdownImagePolicy` 共用）。實際驗證：`e2e-real/loopback-host.spec.ts`。
 - 已知限制：後端只信任開在 Touka 網頁埠（`CHAT_PORT`，沒設就是 3001）的本機與私網網頁，加上明列網址（ADR-0337）；兩種本機名字在網頁埠都算，所以換名字不會讓設定頁被拒。網頁開在別的埠又沒設 `CHAT_PORT` 時，連後端都會被拒。舊名字底下存在瀏覽器的東西（主題、草稿）不會跟過去；新名字底下另外存過的後端設定照那邊的生效（例如那邊存的是另一種名字，換過去之後名字又不一致，重新整理照樣登出、也不再換）。
 
+## 成品區的順序與 React 成品（artifact-feedback PR 1）
+
+- 順序：成品清單（`hooks/useArtifacts.ts`）一律舊的在前，編號 1～N 由舊到新；下方左邊「較舊」、右邊「較新」，按鈕與面板上的 FIT／SIZE／PREVIEW／CODE／套用到專案都走翻譯（`artifacts.artifact_view.*`）。串流中的新成品加在最後。
+- 來源：重新擷取（`hooks/useArtifactExtractor.ts`）時每個成品記著來源回覆的節點 id（`nodeId`）。去重只在同一則回覆裡（`extractArtifacts` 做），不同回覆一字不差的成品各留一個。
+- 選取只有一條規則（store 的 `loadArtifacts`）：回覆結束時 `finalizeStream` 用 `selectWhenLoaded` 指定這則回覆的最後一個成品，之後的重新擷取出現它就選它；沒有指定時，原本選的還在（節點 id、種類、內容都相同）就保留，不在就選最新的。
+- React 成品：框裡的 `require` 只在名稱完全是 `react` 時交出已載入的 React，所以照一般寫法開頭 `import React from 'react'` 的元件能預覽；其他匯入（圖表庫、圖示庫、`react-dom`）照舊顯示「不支援匯入」（ADR-0114 修訂）。實際驗證：`e2e-real/artifact-panel.spec.ts`。
+
 ## 網頁不能被其他網頁框住（ADR-0337）
 
 - 兩層：正式映像（`serve -s out`）由 `public/serve.json` 讓每個回應帶 `X-Frame-Options: DENY` 與 `Content-Security-Policy: frame-ancestors 'none'`；`npm run dev` 等不經過 serve 的情況由網頁最外層（`AuthProvider` 外面）的 `components/security/FrameGuard.tsx` 擋。
