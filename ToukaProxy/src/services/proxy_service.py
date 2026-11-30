@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from src.core.exceptions import ErrorCode, ToukaException
+from src.middleware.layers.dev_channel import DevChannelLayer
 from src.middleware.layers.hooks import HookLayer
 from src.middleware.layers.monitor import turn_session_id
 from src.models.identity import AgentIdentity
@@ -43,7 +44,8 @@ pipeline = ProxyPipeline([
     CustomModelLayer(), # Level 2 自定義模型注入
     SoulLayer(),        # Level 1 靈魂注入
     SkillLayer(),
-    ToolLayer()
+    ToolLayer(),
+    DevChannelLayer(),  # ADR-0335：有沒看的開發者公告時附一行提醒（暫時功能）
 ])
 
 # Note: get_project_context lives in src/utils/async_db.py; home messages come from the mainline

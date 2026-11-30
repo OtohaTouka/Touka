@@ -1189,6 +1189,8 @@ _FIELD_RULES: dict[str, tuple[str, ...]] = {  # 白名單：每個檔恰好這�
     # ADR-0316 PR 2 補記）。屬性讀取仍不准（下面的 subagent-reads）
     "ToukaProxy/src/tools/subagent_tools.py": ("attribute-store", "get-read"),
     _EXECUTOR_MODULE: ("get-read",),
+    # ADR-0335：開發者通道的提醒層讀一次，只用來決定要不要附公告提醒（不寫、不影響核對）
+    "ToukaProxy/src/middleware/layers/dev_channel.py": ("get-read",),
     _LIVE_EPISODE: ("subscript-store",),
 }
 

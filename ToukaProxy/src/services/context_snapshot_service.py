@@ -28,6 +28,7 @@ from src.services.prompt_blocks import (
     CAPABILITIES,
     CONTINUITY,
     CONVERSATION_SUMMARY,
+    DEV_CHANNEL_NOTICE,
     HARNESS_CONTEXT,
     HOOK_OUTPUT,
     IDE_CONTEXT,
@@ -149,6 +150,13 @@ BLOCK_META: dict[str, dict[str, str]] = {
         "source": "管理員設定的 UserPromptSubmit hook（ADR-0292；資料，不是指令）",
         "kind": "per_request",
         "mock": "（有 hook 回補充說明時才注入；預覽不執行 hook）",
+    },
+    DEV_CHANNEL_NOTICE: {
+        "name": "Dev Channel Notice",
+        "layer": "DevChannelLayer（附在最後一則 user 訊息尾端，非 system）",
+        "source": "開發者通道沒看的公告則數（ADR-0335；暫時功能，只有則數）",
+        "kind": "per_request",
+        "mock": "（開關打開、有列出開發者通道、有沒看的公告時才注入）",
     },
 }
 

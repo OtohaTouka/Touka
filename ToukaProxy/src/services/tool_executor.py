@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 from collections import OrderedDict
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -87,6 +86,12 @@ from src.utils.tool_events import (
     tool_error_event,
     tool_start_event,
 )
+from src.utils.tool_outcome import (
+    TERMINAL_EXIT_CODE,
+    TERMINAL_REPAIR_TOOLS,
+    result_counts_as_success,
+    unstructured_failure,
+)
 from src.utils.tool_result_cap import cap_tool_result
 from src.utils.tool_usage import record_tool_executed, record_tool_succeeded, record_tool_usage
 from src.utils.turn_notices import (
@@ -133,6 +138,7 @@ CRITICAL_TOOLS = frozenset(
         "edit_soul",
         "send_message",
         "local_files",
+        "dev_channel",
         # 非同步指令執行（ADR-0119 遞延項）：皆有必填參數
         "bash",
         "execute_command",
@@ -144,31 +150,10 @@ CRITICAL_TOOLS = frozenset(
     }
 )
 
-# 終端自我修復（結果裡的 [EXIT_CODE: N]）：現在廣告的 execute_command、背景指令的結果
-# get_command_result，以及舊名稱。只附提示文字給模型，下一次執行仍照常過政策。
-TERMINAL_REPAIR_TOOLS = frozenset(
-    {"execute_command", "get_command_result", "bash", "terminal__bash", "execute_terminal"}
-)
-# 結束碼是輸出區塊的第一行（terminal._wrap_output）。指令文字排在它前面，
-# 只比對這個位置，指令裡的同樣字串才不會被當成結果。
-_TERMINAL_EXIT_CODE = re.compile(r"(?:\A|^```\n)\[EXIT_CODE: (-?\d+)\]", re.MULTILINE)
-_LEGACY_FAILURE_PREFIXES = ("Error:", "❌")
 # get_command_result 對同一個 execution_id 每次都回同一份結果：只計第一次。記住已計過的
 # (session, execution_id)，超過上限淘汰最舊的（行程記憶體、不落地）。
 MAX_TRACKED_REPAIR_RESULTS = 1024
 _counted_repair_results: OrderedDict[tuple[str, str], None] = OrderedDict()
-
-
-def _unstructured_failure(name: str, result_text: str) -> bool:
-    """沒有結構的結果算不算失敗（畫面與 hook 共用，ADR-0124 決定 2、ADR-0292）.
-
-    終端看結束碼；其他工具（含沒標 ``isError`` 的 MCP 結果）看開頭（舊工具的慣例）。內容中段出現
-    ``Error:``／``❌`` 不算，不然讀到含這些字的輸出（例如 grep 找到的行）就會誤判。
-    """
-    exit_code = _TERMINAL_EXIT_CODE.search(result_text) if name in TERMINAL_REPAIR_TOOLS else None
-    if exit_code:
-        return int(exit_code.group(1)) != 0
-    return result_text.lstrip().startswith(_LEGACY_FAILURE_PREFIXES)
 
 
 def _counts_as_tool_failure(name: str, result_text: str) -> bool:
@@ -181,7 +166,7 @@ def _counts_as_tool_failure(name: str, result_text: str) -> bool:
         return tool_errors.extract_error_class(result_text) != tool_errors.PERMISSION_DENIED
     if tool_errors.is_tool_success(result_text):
         return False
-    return _unstructured_failure(name, result_text)
+    return unstructured_failure(name, result_text)
 
 
 def _first_repair_report(session_id: str, name: str, args: dict[str, Any]) -> bool:
@@ -1315,14 +1300,11 @@ class ToolExecutor:
                 result_text = inject_time_to_result(result_text, name)
             # P2a-2：結構化結果為準（結構化的權限拒絕也算失敗）；沒有結構的和 hook 用
             # 同一條規則（終端看結束碼、其他看開頭），中段出現 ❌／Error: 不算失敗。
-            is_success = tool_errors.is_tool_success(result_text) or (
-                not tool_errors.is_tool_error(result_text)
-                and not _unstructured_failure(name, result_text)
-            )
+            is_success = result_counts_as_success(name, result_text)
 
             # --- [終端機自動修復邏輯] ---
             if name in TERMINAL_REPAIR_TOOLS:
-                exit_code_match = _TERMINAL_EXIT_CODE.search(result_text)
+                exit_code_match = TERMINAL_EXIT_CODE.search(result_text)
                 if exit_code_match and session_id and _first_repair_report(session_id, name, args):
                     exit_code = int(exit_code_match.group(1))
                     if exit_code != 0 and session_id:

@@ -30,6 +30,7 @@ from src.services.prompt_blocks import (
     wrap_block,
 )
 from src.tools.builtin import builtin_tools_schema
+from src.tools.builtin.dev_channel_tool import offered_builtin_schemas
 from src.tools.builtin.schemas import (
     ACTIVATE_SKILL_SCHEMA,
     CONNECT_MCP_SERVER_SCHEMA,
@@ -212,7 +213,7 @@ class ToolLayer(ProxyLayer):
         active_builtin_schemas = []
         denied_tools: list[dict[str, str]] = []
         builtin_filtered = False
-        for schema in () if is_group_round else builtin_tools_schema:
+        for schema in () if is_group_round else offered_builtin_schemas(ctx, request):
              tool_name = schema["function"]["name"]
              # G10（ADR-0085）：ask_user 僅互動式（UI 對話）請求注入——心跳/SNS 等自主情境
              # 無真人可問，注入會導致逾時掛住。resumable_stream 旗標僅 proxy.py 的 UI 端點設。

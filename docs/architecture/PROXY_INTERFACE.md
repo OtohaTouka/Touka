@@ -109,6 +109,14 @@
 - 協議第 3 版與開放名單（2026-11-24，ADR-0330）：輪詢的欄位不變，只改版本號；版本不同時回 409，Touka 先記下小幫手送的版本號，`GET /v1/local-bridge/status` 多一個 `version_problem`（`helper_older`、`touka_older` 或 `null`；連線中一律 `null`），設定頁據此說要更新哪一邊。小幫手用權杖 `POST /v1/local-bridge/folder-report` 回報開放名單 `{protocol, instance, revision, exposed, folders: [{name, path, writable, usable}], omitted}`（最多 64 筆、路徑 1024 字、不收控制字元與改變顯示方向的字元，否則 422；協議不對 409；回 `{"ok": true}`，同一個 `instance` 裡較舊的 `revision` 不存）。只放記憶體，換配對清掉。`GET /v1/local-bridge/folders` 只給產生配對碼的人類管理員本人（別人 403 `LOCAL_HELPER_NOT_PAIRED_HUMAN`、沒配對 409 `LOCAL_HELPER_NOT_PAIRED`），回 `{state: "offline"|"waiting"|"stale"|"ok", exposed, folders, omitted}`，只有 `ok` 有清單（超過 75 秒沒有新回報算 `stale`），帶 `Cache-Control: no-store`；完整路徑不給模型、不寫日誌。
 - 協議第 4 版：縮小開放名單、已開放的直接回（2026-11-25，ADR-0330 2b）：`POST /v1/local-bridge/folders/revoke`，body `{"name", "path", "change"}`（`change` 只能是 `remove` 或 `read_only`；名稱、路徑的上限與不收的字元同開放名單回報，否則 422）。只給產生配對碼的人類管理員本人（別人 403 `LOCAL_HELPER_NOT_PAIRED_HUMAN`、沒配對 409 `LOCAL_HELPER_NOT_PAIRED`），一定要帶信任的 Origin。Touka 用配對鑰匙蓋章（`act` 是 `revoke`，和開放請求、清單的章不能互用），小幫手不跳視窗，最多等 30 秒：`{status: "done"|"error", code, name, removed, writable}`。`done` 帶名稱與 `removed: true`（拿掉）或 `writable: false`（只能讀），Touka 同步改記憶體裡的清單與修改次數，縮小之前送出的舊回報晚到會被丟掉；手上的回報已經比這次縮小新時照它不動。`error` 的 `code`：小幫手回的 `not_found`、`helper_exposed`、`bad_signature`、`needs_new_pairing`、`io_error`，與 Touka 的 `helper_offline`、`helper_busy`、`timed_out`、`pairing_changed`（這些都沒有改；後兩個只在還沒交出去時出現）；`result_unknown`（交出去之後逾時、離線或換配對）與 `bad_result`（其他代碼、格式不對、成功卻帶代碼）表示不確定有沒有改。開放請求多兩種回答：路徑已經在某個開放資料夾裡時，小幫手不跳視窗，`status` 是 `already_open`，帶 `name`、`writable`、`usable`；路徑包住已開放的資料夾時照舊跳「不能開放」的視窗，回 `not_opened`／`no_decision` 時多一個 `contains`（最多 64 個名稱）。
 
+## 開發者通道（暫時功能，2026-11-30，ADR-0335 PR 1a）
+
+- 沒有新 HTTP 入口（開關的管理員入口與開發者入口在 PR 1b）。開關在 `data/dev_channel/state.json`，預設關。
+- 工具 `dev_channel`：`action` 是 `report`（`category`、`doing`、`what_happened`，選填 `tool_name`、`expected`；成功回 `{"ok": true, "report_id": N}`）、`read_announcements`、`list_announcements`。只列給開關打開、開啟的管理員是唯一擁有者的正式靈魂（在場的人要是開啟者或沒有人在場），以及它派的子代理（只能 `report`）；無痕、群聊、SNS、管理員代打、自訂模型、系統身分都不列，硬叫回 `permission_denied`。長度、次數、存量超過回 `validation_error`，等鎖逾時回 `internal_error`。
+- 風險：`report` 是 `dangerous`，兩個讀是 `read_only`。
+- 有沒看的公告時，最後一則 user 訊息尾端附 `<dev_channel_notice>`（只有則數；屬 `REQUEST_TAIL_TAGS`，不進歷史）。
+- 回應 schema、OpenAPI 與錯誤碼都不變。
+
 ## 子代理的專案與只能看（2026-11-10，ADR-0309）
 
 - `dispatch_subagent`、`dispatch_subagent_group` 派出的子代理看得到對話綁定的專案（`scope=project`）；專案只來自綁定，派出時算一次。

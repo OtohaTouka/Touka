@@ -34,6 +34,8 @@ PRE_RENAME_GUEST_TOOLS = frozenset({
 PRE_RENAME_GUEST_DENIED = frozenset({"update_my_soul", "edit_soul"})
 # ADR-0333（修訂 P4）：Subagent 在照抄的清單之外只多這三個指令工具；能不能真的跑由窄開關決定
 SUBAGENT_COMMAND_TOOLS = frozenset({"execute_command", "get_command_result", "stop_command"})
+# ADR-0335：開發者通道（暫時功能）；只有開關打開、派它的靈魂能用時列得出，只能回報
+SUBAGENT_DEV_CHANNEL = frozenset({"dev_channel"})
 
 # 改名前的出貨版面（Owner 繼承 Guest），代表尚未手動更新的 live 設定。
 _LEGACY_ROLES = {
@@ -86,8 +88,8 @@ def _retirement_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
 
 
 def test_subagent_tools_equal_pre_rename_guest_list(build):
-    """P4 照抄 Guest，再加 ADR-0333 的三個指令工具（只多這三個，其他不變）."""
-    expected = PRE_RENAME_GUEST_TOOLS | SUBAGENT_COMMAND_TOOLS
+    """P4 照抄 Guest，再加 ADR-0333 的三個指令工具與 ADR-0335 的開發者通道（其他不變）."""
+    expected = PRE_RENAME_GUEST_TOOLS | SUBAGENT_COMMAND_TOOLS | SUBAGENT_DEV_CHANNEL
     svc = build(_layout("example"))
     grants = svc.resolve_grants("Subagent")
     assert grants.tools.open_ended is False
