@@ -57,7 +57,7 @@ Touka 為本機部署系統（localhost），安全邊界設計如下：
 | **創建端點（Creation Engine）** | `/v1/creation/*` 限 Owner/admin（`_require_creation_role`）；scaffold 生成以識別字校驗 + `repr()` 轉義 + `ast.parse()` 兜底 + 單段 slug 防穿越；CREATE 不覆寫既有 id；由 Creation Sovereignty Guard #29 執法（ADR-0069） |
 | **安全標頭** | 全域 `SecurityHeadersMiddleware`：X-Content-Type-Options / X-Frame-Options / Referrer-Policy |
 | **請求體大小** | `RequestSizeLimitMiddleware`：超過 10MB 回 413，防 DoS |
-| **Refresh Token Replay** | jti 輪換機制：重用舊 token 立即撤銷全部 session |
+| **Refresh Token Replay** | jti 輪換機制，每個裝置一張卡：重用舊 token 立即撤銷全部裝置的 session（ADR-0334） |
 | **Access Token 撤銷（改密碼）** | access token 帶 `iat`；密碼變更（自助或 admin 代改）蓋 `User.password_changed_at`，兩道 Bearer 閘（`get_current_user`＋`verify_token`）一致拒絕改前簽發的 token——無 1h 殘活窗，被竊 token 隨改密碼即死（ADR-0144） |
 | **LDH（本機優雅降級）** | 僅「系統未認領」（首裝：尚無任何完成真密碼設定的使用者）可降級發卡；認領後無卡本機請求一律 401 fail-loud、永不再鑄 DebugAgent 卡；前端「曾登入過的瀏覽器」永不採納降級卡（雙保險；ADR-0131→ADR-0144） |
 | **依賴與映像** | Python／Node 依賴由 Guard #22／#23 稽核（HIGH／CRITICAL 阻擋，ADR-0222／0223）；映像的 Node／npm 取自 digest 釘版官方 node 映像，Debian 套件於建置時以 `apt-get upgrade` 取官方安全更新（ADR-0238） |
@@ -733,7 +733,7 @@ dep1 順帶修好一個既有錯誤：被隔離的 MCP 工具（標頭政策）�
 | **RequestSizeLimitMiddleware** | 請求體大小守門員；超過 10MB 回 413；防止記憶體耗盡攻擊 |
 | **uv workspace 單一鎖檔** | root＋各 member `pyproject.toml` 以 `~=`／`==` 宣告，單一 `uv.lock` 固定全圖與 artifact identity（ADR-0117） |
 | **Docker non-root** | 三個服務容器（Proxy / Heartbeat / Chat）均加入 `USER appuser`，符合 CIS Docker 基準 |
-| **jti Replay Detection** | Refresh token 輪換加入 jti 機制，重用舊 token 立即撤銷全部 session |
+| **jti Replay Detection** | Refresh token 輪換加入 jti 機制，每個裝置各記一個合法 jti；重用舊 token 立即撤銷全部裝置的 session。別處登入不再讓偷到的卡失效（代價見 ADR-0334） |
 | **Guard #22** (pip-audit) | 從 frozen 單一 lock 建立 repo 外 runtime＋build/test 兩 scope；invalid evidence、tool error 與無權威 severity fail-closed，缺 tool 不自動安裝；合法 skip row 保留名稱／原因並以 INCOMPLETE 停止，不放行未查核依賴（ADR-0222） |
 | **Guard #23** (npm audit) | ToukaChat／ToukaIDE 各掃 runtime＋full graph；直接 Node＋npm-cli argv、public-registry lock（official registry＋SHA-512）與無憑證 child env，掃描途中 npm 來源被改即中止；invalid evidence／high／critical 阻斷，失敗時列出阻擋套件與 GHSA（ADR-0222、ADR-0282）；維護者核准、單一公告、最多 14 天、只限 full 範圍的例外另列 `excused`（ADR-0321） |
 | **Guard #24** (Endpoint Auth Dependency Guard) | AST 掃描所有 FastAPI router 端點，強制每個非豁免端點必須帶有至少一個認證 Depends；grandfather 清單（52 個歷史技術債端點）全部補修完畢（ADR-0034） |

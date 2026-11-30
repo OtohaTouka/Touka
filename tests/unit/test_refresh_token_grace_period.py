@@ -72,7 +72,7 @@ def test_concurrent_second_request_within_grace_succeeds(tmp_path):
     assert "refresh_token" in tab2_tokens
 
     user = svc.get_user_by_email("tab@test.io")
-    assert user.refresh_token_exp is not None, "Session must NOT be revoked for concurrent request"
+    assert user.latest_refresh_exp() is not None, "Session must NOT be revoked for concurrent request"
 
 
 def test_three_concurrent_tabs_within_grace_all_succeed(tmp_path):
@@ -93,7 +93,7 @@ def test_three_concurrent_tabs_within_grace_all_succeed(tmp_path):
     assert "access_token" in tokens3
 
     user = svc.get_user_by_email("tab@test.io")
-    assert user.refresh_token_exp is not None
+    assert user.latest_refresh_exp() is not None
 
 
 def test_previous_jti_after_grace_triggers_reuse(tmp_path):
@@ -116,7 +116,7 @@ def test_previous_jti_after_grace_triggers_reuse(tmp_path):
     assert exc_info.value.code == ErrorCode.AUTH_REFRESH_TOKEN_REUSE
 
     user = svc.get_user_by_email("tab@test.io")
-    assert user.refresh_token_exp is None, "Session must be revoked after grace-expired replay"
+    assert user.latest_refresh_exp() is None, "Session must be revoked after grace-expired replay"
 
 
 def test_replay_from_unrelated_old_jti_triggers_reuse(tmp_path):
@@ -129,13 +129,15 @@ def test_replay_from_unrelated_old_jti_triggers_reuse(tmp_path):
     with patch("src.services.auth_service.get_current_epoch", return_value=_now_plus(1)):
         round1 = svc.refresh_access_token(stale_refresh)
 
-    # 輪換鏈：J1 → J2（previous 改為 J1，J0 已不在 previous 中）
-    with patch("src.services.auth_service.get_current_epoch", return_value=_now_plus(2)):
+    # 輪換鏈：J1 → J2（previous 改為 J1，J0 已不在 previous 中）。ADR-0334：上一次換卡後 30 秒內
+    # 不再換卡，所以第二次換卡放在寬限之後。
+    t_second = 2 + AUTH_REFRESH_GRACE_PERIOD_SEC
+    with patch("src.services.auth_service.get_current_epoch", return_value=_now_plus(t_second)):
         svc.refresh_access_token(round1["refresh_token"])
 
     # 攻擊者重播 J0（current=J2, previous=J1，J0 不符）→ 撤銷
     with (
-        patch("src.services.auth_service.get_current_epoch", return_value=_now_plus(3)),
+        patch("src.services.auth_service.get_current_epoch", return_value=_now_plus(t_second + 1)),
         pytest.raises(ToukaException) as exc_info,
     ):
         svc.refresh_access_token(stale_refresh)
@@ -143,4 +145,4 @@ def test_replay_from_unrelated_old_jti_triggers_reuse(tmp_path):
     assert exc_info.value.code == ErrorCode.AUTH_REFRESH_TOKEN_REUSE
 
     user = svc.get_user_by_email("tab@test.io")
-    assert user.refresh_token_exp is None, "Session must be revoked for stale JTI replay"
+    assert user.latest_refresh_exp() is None, "Session must be revoked for stale JTI replay"

@@ -44,7 +44,7 @@ export async function login(email: string, password: string): Promise<string> {
   return body.access_token;
 }
 
-/** 這個帳號在 global-setup 準備好；瀏覽器登入之前才能用（再登入會換掉瀏覽器的 refresh token）。 */
+/** 這個帳號在 global-setup 準備好。每次登入都算一處裝置（ADR-0334，每帳號最多 10 處，超過時最久沒用的那處要重新登入）。 */
 export function adminLogin(): Promise<string> {
   return login(process.env[ENV_EMAIL] ?? "", process.env[ENV_PASSWORD] ?? "");
 }

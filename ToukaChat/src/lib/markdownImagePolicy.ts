@@ -5,11 +5,12 @@
  * `data:image/*` 與頁面自己的 `blob:`。其餘不載入，改由呼叫端顯示佔位連結；帶帳號密碼或不是 http(s) 的
  * 網址連結也不給。網址一律先用 `new URL` 解析再比來源，字串開頭判斷擋不住 `//evil`、`/\evil`、夾 tab 的寫法。
  */
+import { LOOPBACK_HOSTS } from "./loopback";
+
 export type MarkdownImageDecision =
   | { kind: "load"; src: string }
   | { kind: "blocked"; host: string; href: string | null };
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const WEB_PROTOCOLS = new Set(["http:", "https:"]);
 
 function parseUrl(value: string, base?: string): URL | null {

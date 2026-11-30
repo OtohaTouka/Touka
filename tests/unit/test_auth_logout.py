@@ -37,13 +37,13 @@ def test_logout_removes_refresh_token_exp(auth_service):
     # 登入獲取 Refresh Token 效期
     auth_service.authenticate_user(email, password)
     user = auth_service.get_user_by_email(email)
-    assert user.refresh_token_exp is not None
+    assert user.latest_refresh_exp() is not None
     
     # 執行登出 (這裡測試 Service 層邏輯)
     auth_service.revoke_user_tokens(user.id)
     
     logged_out_user = auth_service.get_user_by_id(user.id)
-    assert logged_out_user.refresh_token_exp is None
+    assert logged_out_user.latest_refresh_exp() is None
 
 def test_refresh_token_fails_after_logout(auth_service):
     """驗證登出後，使用舊的 Refresh Token 進行 refresh 會失敗。"""

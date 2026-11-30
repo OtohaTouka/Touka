@@ -133,6 +133,7 @@ class UserService:
                 target.hashed_password = new_hashed_password
                 target.is_temp_password = False
                 target.refresh_token_exp = None  # revoke existing refresh tokens
+                target.refresh_sessions = []  # 每個裝置的續期卡也一起作廢
                 # 修復 1：連既有 access token 一併撤銷（iat < 此戳記＝拒絕）。時間戳
                 # 在鎖內取（而非 bcrypt 前），把「舊密碼並發登入搶到不死 token」的
                 # 競態窗從數百 ms 縮到鎖粒度。
@@ -219,6 +220,7 @@ class UserService:
                 user.hashed_password = new_hashed_password
                 user.is_temp_password = False
                 user.refresh_token_exp = None  # Force logout on password change
+                user.refresh_sessions = []
                 # 修復 1：同步撤銷既有 access token（見 change_own_password 說明）。
                 user.password_changed_at = int(get_current_epoch())
             result.append(user)
@@ -258,6 +260,7 @@ class UserService:
                 if u.id == user_id:
                     users[i].refresh_token_exp = 0
                     users[i].refresh_token_jti = None
+                    users[i].refresh_sessions = []
                     break
 
             users[:] = [u for u in users if u.id != user_id]

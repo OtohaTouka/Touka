@@ -215,8 +215,8 @@ Proxy 在接收到 `awaken` 請求時，會檢查 `config/identity_map.json`。
 *   **SSOT**：`identity_map.json` 是唯一的身分權限源碼，原有的 `heartbeat_whitelist.json` 已正式廢除。
 
 ### 2. 擁有者 Token 效期檢查 (P26 fix) ⭐
-*   Proxy 在執行 `/heartbeat/awaken` 時，比對擁有者的 `refresh_token_exp` 是否仍有效。
-*   **Grace Period**：比對條件為 `now_sec >= (owner.refresh_token_exp + 30)`（加入 30 秒容錯），避免時鐘偏差（clock skew）在臨界點誤拒合法請求。
+*   Proxy 在執行 `/heartbeat/awaken` 時，比對擁有者最晚的續期卡到期時間（`owner.latest_refresh_exp()`：所有裝置的 session 與升級前的舊欄位取最晚，ADR-0334）是否仍有效。
+*   **Grace Period**：比對條件為 `now_sec >= (owner.latest_refresh_exp() + 30)`（加入 30 秒容錯），避免時鐘偏差（clock skew）在臨界點誤拒合法請求。
 *   超過 grace period 回傳 `HEARTBEAT_ORPHAN_AGENT`（HTTP 403）。
 
 ### 3. 診斷日誌等級 (P29 fix)
