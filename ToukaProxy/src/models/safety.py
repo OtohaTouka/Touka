@@ -257,6 +257,15 @@ BUILTIN_TOOL_RISK: dict[str, ToolRiskEntry] = {
             "create_file": "safe",
         },
     ),
+    # 開發者通道（ADR-0335）：回報 dangerous，Manual 要人按、Auto 交審查員、YOLO 直接送
+    "dev_channel": ToolRiskEntry(
+        action_param="action",
+        actions={
+            "report": "dangerous",
+            "read_announcements": "read_only",
+            "list_announcements": "read_only",
+        },
+    ),
 }
 
 

@@ -28,6 +28,7 @@ from src.models.identity import AgentIdentity
 from src.models.session_persistence import UiGenerationStopped
 from src.services.autonomy import autonomy_service
 from src.services.context_breakdown import compute_context_breakdown
+from src.services.dev_channel_failures import record_tool_outcomes
 from src.services.guard_service import guard_service
 from src.services.hooks.lifecycle import notify_stop_failure
 from src.services.hooks.stop_hooks import schedule_stop_hooks
@@ -621,6 +622,8 @@ async def run_react_loop(  # noqa: PLR0915
                 _cancel_turn_bound_tools(
                     execution_tasks, everything=bool(context.get("subagent_run"))
                 )
+            # 開發者通道的最近工具失敗（ADR-0335）：不看開關、自己接住例外
+            record_tool_outcomes(context, turn.tool_calls, results)
             await adapter.append_tool_results(state, results)
             # 問使用者問題沒等到回答：這一輪到此為止，不再呼叫模型（沒回覆不算同意）
             ask_stop = ask_user_stop_text(context, executed_tools(actually_used_tools))

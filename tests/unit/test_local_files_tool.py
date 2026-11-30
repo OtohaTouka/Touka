@@ -632,7 +632,7 @@ def test_bad_hot_reload_never_loosens(tmp_path: Path) -> None:
 
 
 def test_builtin_only_covers_this_tool() -> None:
-    assert set(BUILTIN_TOOL_RISK) == {"local_files"}
+    assert set(BUILTIN_TOOL_RISK) == {"local_files", "dev_channel"}
 
 
 def test_shipped_example_matches_builtin() -> None:

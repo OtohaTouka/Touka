@@ -32,16 +32,19 @@ _PROD_PERMISSIONS = _REPO / "ToukaProxy" / "config" / "permissions.json"
 # ——後者是為了「零 import 副作用」而做的近似，測試沒有那個限制，直接讀本體更忠實。
 ALL_TOOLS = frozenset(tool_registry)
 
-# Subagent 的 16 項白名單：**刻意硬編**——它是一份人工維護的清單，任何增減都是權限變更，
+# Subagent 的 17 項白名單：**刻意硬編**——它是一份人工維護的清單，任何增減都是權限變更，
 # 必須讓本檔紅。（相對地 `ALL_TOOLS` 由 registry 推導：新增工具自動落進 Owner 的開放式授權
 # 是既定語意，不該讓基線假紅。）
 # - 前 13 項：ADR-0245 逐項照抄改名前的 Guest。
-# - 後 3 項：ADR-0333（融合段 3）加的指令工具。角色只是第一道；程式另外限制，只有窄開關打開的
+# - 第 14～16 項：ADR-0333（融合段 3）加的指令工具。角色只是第一道；程式另外限制，只有窄開關打開的
 #   子代理（專用空間的專案、派它的那一輪有人在場且還在回覆、Auto 或 YOLO）列得出、跑得動。
+# - 第 17 項：ADR-0335 的開發者通道（暫時功能）。程式另外限制：只有開關打開、派它的靈魂能用時
+#   列得出，只能回報、讀不到公告；只能看的子代理不列。
 SUBAGENT_TOOLS = frozenset({
     "delete", "edit", "find", "grep", "ide_open_diff", "insert", "list",
     "project_tools", "read", "research", "undo", "vault_tools", "write",
     "execute_command", "get_command_result", "stop_command",
+    "dev_channel",
 })
 
 ROLES = ["Owner", "Debugger", "Subagent", "Base", None]
@@ -216,8 +219,9 @@ def test_mcp_matrix(service, case, server, tool):
 
 
 def test_registry_tool_count_is_frozen():
-    """41 個工具。新增工具會讓這條紅——那是提醒你覆核新工具該落在哪些角色，不是誤報。"""
-    assert len(ALL_TOOLS) == 41
+    """42 個工具（11/30 加開發者通道，ADR-0335）。新增工具會讓這條紅——那是提醒你覆核新工具
+    該落在哪些角色，不是誤報。"""
+    assert len(ALL_TOOLS) == 42
     assert SOUL_TOOLS <= ALL_TOOLS
     assert SUBAGENT_TOOLS <= ALL_TOOLS
 

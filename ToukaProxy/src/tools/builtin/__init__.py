@@ -26,6 +26,7 @@ from .creation import (
 from .creation import (
     scaffold_mcp as scaffold_mcp,
 )
+from .dev_channel_tool import dev_channel as dev_channel
 from .evolution import (
     evolution_define as evolution_define,
 )
@@ -102,6 +103,7 @@ tool_registry = {
     "research": research,
     "ask_user": ask_user,
     "local_files": local_files,
+    "dev_channel": dev_channel,
     "vault_tools": vault_tools,
     "project_tools": project_tools,
     "memory_tools": memory_tools,

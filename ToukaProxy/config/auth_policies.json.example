@@ -91,6 +91,14 @@
           "create_file": "safe"
         }
       },
+      "dev_channel": {
+        "action_param": "action",
+        "actions": {
+          "report": "dangerous",
+          "read_announcements": "read_only",
+          "list_announcements": "read_only"
+        }
+      },
       "project_tools": {
         "action_param": "action",
         "actions": {

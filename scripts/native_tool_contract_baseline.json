@@ -25,6 +25,7 @@
         "research": "Name(id='research', ctx=Load())",
         "ask_user": "Name(id='ask_user', ctx=Load())",
         "local_files": "Name(id='local_files', ctx=Load())",
+        "dev_channel": "Name(id='dev_channel', ctx=Load())",
         "vault_tools": "Name(id='vault_tools', ctx=Load())",
         "project_tools": "Name(id='project_tools', ctx=Load())",
         "memory_tools": "Name(id='memory_tools', ctx=Load())",
@@ -61,6 +62,7 @@
         "ImportFrom(module='creation', names=[alias(name='create_mcp', asname='create_mcp')], level=1)",
         "ImportFrom(module='creation', names=[alias(name='create_skill', asname='create_skill')], level=1)",
         "ImportFrom(module='creation', names=[alias(name='scaffold_mcp', asname='scaffold_mcp')], level=1)",
+        "ImportFrom(module='dev_channel_tool', names=[alias(name='dev_channel', asname='dev_channel')], level=1)",
         "ImportFrom(module='evolution', names=[alias(name='evolution_define', asname='evolution_define')], level=1)",
         "ImportFrom(module='evolution', names=[alias(name='evolution_implement_and_verify', asname='evolution_implement_and_verify')], level=1)",
         "ImportFrom(module='evolution', names=[alias(name='propose_new_capability', asname='propose_new_capability')], level=1)",
@@ -114,6 +116,7 @@
     "create_mcp": "existing_public",
     "create_skill": "typed",
     "delete": "existing_public",
+    "dev_channel": "typed",
     "dispatch_subagent": "existing_public",
     "dispatch_subagent_group": "typed",
     "edit": "existing_public",
@@ -559,6 +562,26 @@
         "LocalCreateFolderInput",
         "LocalCreateFileInput",
         "LocalProposeInput"
+      ],
+      "aliases": {},
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/builtin/dev_channel_tool.py",
+      "function": "dev_channel",
+      "models": [
+        "DevReportInput",
+        "DevReadInput",
+        "DevListInput"
       ],
       "aliases": {},
       "trusted": [
@@ -4196,6 +4219,104 @@
         ],
         "kwargs": null,
         "reads": [],
+        "dynamic": []
+      }
+    },
+    "ToukaProxy/src/tools/builtin/dev_channel_tool.py": {
+      "_soul_for": {
+        "parameters": [
+          "ctx",
+          "request_model",
+          "request_incognito"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_safe_soul_for": {
+        "parameters": [
+          "ctx",
+          "request_model",
+          "request_incognito"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "offered_builtin_schemas": {
+        "parameters": [
+          "ctx",
+          "request"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_error": {
+        "parameters": [
+          "error_class",
+          "message",
+          "suggestion"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_format": {
+        "parameters": [
+          "announcements",
+          "empty"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_report": {
+        "parameters": [
+          "ctx",
+          "soul",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "subagent_run"
+          ],
+          [
+            "kwargs",
+            "doing"
+          ],
+          [
+            "kwargs",
+            "expected"
+          ],
+          [
+            "kwargs",
+            "tool_name"
+          ]
+        ],
+        "dynamic": []
+      },
+      "dev_channel": {
+        "parameters": [
+          "action"
+        ],
+        "kwargs": "kwargs",
+        "reads": [
+          [
+            "ctx",
+            "subagent_run"
+          ],
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "model"
+          ]
+        ],
         "dynamic": []
       }
     }

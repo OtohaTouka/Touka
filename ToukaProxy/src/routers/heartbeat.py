@@ -32,6 +32,7 @@ from src.adapters.schemas import OpenAIChatRequest, OpenAIMessage
 from src.config import HEARTBEAT_EXTERNAL_URL, HEARTBEAT_TOKEN
 from src.core.exceptions import ErrorCode, ToukaException
 from src.core.security import AuthSecretManager
+from src.middleware.layers.dev_channel import DevChannelLayer
 from src.middleware.layers.tool import ToolLayer
 from src.models.context import PipelineContext
 from src.models.heartbeat_schedule import HeartbeatSchedule
@@ -210,6 +211,8 @@ router.include_router(schedule_router)
 _SECURITY_LEVEL_TO_AUTH = {"safe": "Auto", "full": "YOLO"}
 # 心跳只跑 ToolLayer（KF-4）；不跑 MonitorLayer：它會清掉中斷旗標、改寫 session 與原意
 _HEARTBEAT_TOOL_LAYER = ToolLayer()
+# ADR-0335：有沒看的開發者公告時附一行（同聊天 pipeline 的最後一層；暫時功能）
+_HEARTBEAT_DEV_CHANNEL_LAYER = DevChannelLayer()
 
 
 def _resolve_auth_level(security_level: str) -> str:
@@ -477,6 +480,7 @@ async def _execute_single_pulse(
         await inject_continuity(chat_req, ctx, identity, now_s=now_s)
     else:
         inject_heartbeat_minimal_continuity(chat_req, ctx, now_s=now_s)
+    await _HEARTBEAT_DEV_CHANNEL_LAYER.process(chat_req, ctx)
 
     response = await dispatch_request(
         model_name=model_name,

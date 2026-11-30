@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi.testclient import TestClient
 from src.main import app
+from src.middleware.layers import dev_channel as dev_channel_layer
 from src.middleware.layers import soul as soul_layer
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
@@ -28,7 +29,7 @@ from src.routers import heartbeat
 from src.services import continuity_service, dialogue_summarizer
 from src.services.auto_reviewer import _intent_payload
 from src.services.identity_router import get_verified_identity
-from src.services.prompt_blocks import CONTINUITY
+from src.services.prompt_blocks import CONTINUITY, DEV_CHANNEL_NOTICE
 from src.services.soul_service import SoulService, soul_service
 from src.utils import user_intent
 from src.utils.async_db import SessionSnapshot, session_service
@@ -272,6 +273,22 @@ async def test_heartbeat_gets_continuity_without_persisting(
     service.conditional_save_session.assert_not_called()  # 最後一則是 user：不補 nudge、不存檔
     payload = _intent_payload(ctx.get("user_intent"))  # 審查員的原意不含它
     assert payload is not None and OPEN not in json.dumps(payload, ensure_ascii=False)
+
+
+async def test_heartbeat_also_gets_the_dev_channel_notice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-0335：心跳也附開發者公告提醒，接在 continuity 後面，只在這次請求、不寫回對話樹。"""
+    captured, service = _pulse_doubles(monkeypatch, [{"role": "user", "content": "hi"}])
+    monkeypatch.setattr(dev_channel_layer, "notice_text", lambda _request, _ctx: "1 unread")
+
+    await _pulse()
+
+    last = captured["request"].messages[-1].content
+    tag = f"<{DEV_CHANNEL_NOTICE}>"
+    assert last.count(tag) == 1
+    assert last.index(OPEN) < last.index(tag)
+    service.conditional_save_session.assert_not_called()
 
 
 async def test_heartbeat_nudge_and_continuity_share_one_time(

@@ -242,6 +242,11 @@ tests/
 | `lint/test_touka_local_boundary.py` | ADR-0312：小幫手能用的模組是允許清單，沒有執行程式與開網路入口的管道 |
 | `integration/test_local_bridge_router.py` | ADR-0312：配對只給人類管理員、權杖不等於身分、工作經端點來回 |
 | `unit/test_local_files_tool.py` | ADR-0312：誰拿得到本機檔案工具、結果怎麼交給模型、參數合約、內建風險分類只在設定檔成功載入時生效 |
+| `unit/test_dev_channel_store.py` | ADR-0335：開發者通道的存檔：開關關著不建任何東西、上限與拒收、壞檔改名與編號接續、遮罩、公告只給指定的靈魂 |
+| `unit/test_dev_channel_gate.py` | ADR-0335：誰能用開發者通道，每個條件逐一拿掉；子代理換成派它的靈魂；標頭不算身分 |
+| `unit/test_dev_channel_tool.py` | ADR-0335：工具列不列、硬叫被拒、回報附這段對話的失敗、子代理只能回報、三種模式的核准、公告是資料 |
+| `unit/test_dev_channel_failures.py` | ADR-0335：最近工具失敗：哪些算失敗（和執行器同一條規則）、以對話分開、排除無痕群聊 SNS、出錯不影響對話 |
+| `unit/test_dev_channel_notice.py` | ADR-0335：公告提醒只在有沒看的公告時附一行、子代理不附、是請求尾端區塊、快取斷點在它之前 |
 | `unit/test_local_files_turn_cancel.py` | ADR-0312：走真的工具迴圈，按停止時小幫手上的工作跟著取消，其他工具不受影響 |
 | `unit/test_local_bridge_pairing.py` | ADR-0312：配對只存雜湊、換新與解除、檔案壞掉算沒配對 |
 | `unit/test_local_bridge_service.py` | ADR-0312：小幫手的工作佇列：來回、上限、逾時、兩段確認、取消、換配對、輪詢取代 |
