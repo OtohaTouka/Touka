@@ -10,6 +10,7 @@ import logging
 import secrets
 import threading
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +24,7 @@ from src.config import (
 )
 from src.core.exceptions import ErrorCode, ToukaException, load_error_definitions
 from src.core.security import AuthSecretManager
-from src.models.user import User
+from src.models.user import RefreshSession, User
 from src.services.resource_manager import resource_manager
 from src.utils.time_utils import get_current_epoch
 
@@ -41,6 +42,207 @@ _users_file_lock: threading.Lock = threading.Lock()
 # 端點的 pydantic min_length=8 同值；服務層為最終防線，涵蓋所有寫入呼叫者
 # （create_user／admin_update_user／change_own_password），前端驗證只是 UX。
 MIN_PASSWORD_LENGTH = 8
+
+# 續期卡效期。
+REFRESH_TOKEN_TTL_SEC = 30 * 24 * 3600
+# 每個帳號最多同時登入幾處（每處一筆 RefreshSession）；超過時最久沒用的那處要重新登入。
+MAX_REFRESH_SESSIONS = 10
+_INVALID_REFRESH_MSG = "Invalid credentials or password"
+
+
+@dataclass
+class _RefreshOutcome:
+    """一次續期的結果：要發的卡，或判定為重用（卡被偷）。"""
+
+    session: RefreshSession | None = None
+    reuse: bool = False
+
+
+def _jti_matches(presented: Any, stored: str | None) -> bool:
+    """DA26：常數時間比對（在驗過簽章之後）；兩邊都要是非空字串。"""
+    if not (isinstance(presented, str) and presented and stored):
+        return False
+    return secrets.compare_digest(presented, stored)
+
+
+def _in_grace(since: int | None, now_sec: int) -> bool:
+    return since is not None and now_sec - since <= AUTH_REFRESH_GRACE_PERIOD_SEC
+
+
+def _revoke_all_refresh(user: User) -> None:
+    """撤銷這個帳號所有續期卡：每個裝置的 session 與升級前的舊欄位。"""
+    user.refresh_sessions = []
+    user.refresh_token_exp = None
+    user.refresh_token_jti = None
+    user.previous_refresh_jti = None
+    user.refresh_jti_rotated_at = None
+
+
+def _admit_session(
+    user: User, session: RefreshSession, now_sec: int, replaces: str | None = None
+) -> None:
+    """加一處登入：拿掉這個瀏覽器原本那筆（replaces）與過期的，超過上限時移除既有裡最久沒用的。
+
+    新的一定留下（不靠排序，時鐘往回跳也一樣）。
+    """
+    live = sorted(
+        (s for s in user.refresh_sessions if s.exp >= now_sec and s.sid != replaces),
+        key=lambda s: s.last_used_at,
+    )
+    keep = MAX_REFRESH_SESSIONS - 1
+    user.refresh_sessions = [*live[max(0, len(live) - keep):], session]
+
+
+def _session_id_in(refresh_token: str | None, user_id: str) -> str | None:
+    """這個瀏覽器原本那張續期卡的 sid（要是同一個使用者、簽章對）；讀不出來回 None。"""
+    if not refresh_token:
+        return None
+    try:
+        payload = jwt.decode(
+            refresh_token, AuthSecretManager.get_secret(), algorithms=["HS256"],
+            options={"verify_exp": False, "verify_iat": False},
+        )
+    except jwt.InvalidTokenError:
+        return None
+    sid = payload.get("sid")
+    if payload.get("type") != "refresh" or payload.get("sub") != user_id:
+        return None
+    return sid if isinstance(sid, str) else None
+
+
+def _new_session(now_sec: int, legacy_jti: str | None = None) -> RefreshSession:
+    return RefreshSession(
+        sid=str(uuid.uuid4()),
+        jti=str(uuid.uuid4()),
+        exp=now_sec + REFRESH_TOKEN_TTL_SEC,
+        created_at=now_sec,
+        last_used_at=now_sec,
+        legacy_jti=legacy_jti,
+    )
+
+
+def _refresh_allowed(user: User, presented_iat: Any) -> bool:
+    """停權（DA23）與水位閘，都在重用判定之前。"""
+    if not user.is_active:
+        return False
+    # P3（認證縫 #7）：簽發於改密碼／登出（max 水位）之前的 refresh token 一律拒輪替。
+    # 無 iat 的舊制 token 在水位已設時 fail-closed；同秒放行（比照 access_token_is_stale）。
+    watermark = max(user.password_changed_at or 0, user.tokens_revoked_at or 0)
+    if watermark <= 0:
+        return True
+    return isinstance(presented_iat, int | float) and presented_iat >= watermark
+
+
+def _mark_reuse(user: User, outcome: _RefreshOutcome) -> None:
+    _revoke_all_refresh(user)
+    outcome.reuse = True
+
+
+def _refresh_with_sid(
+    user: User, sid: str, jti: Any, now_sec: int, outcome: _RefreshOutcome
+) -> None:
+    session = next((s for s in user.refresh_sessions if s.sid == sid), None)
+    if session is None or now_sec > session.exp:
+        return  # 被擠掉、過期被清或已撤銷：只是無效，不算重用
+    if _jti_matches(jti, session.jti):
+        # 上一次輪替後 30 秒內不再輪替：這處的請求都拿同一張卡，上一張的寬限保留整整 30 秒，
+        # 晚到的請求或回應不會因為中間又換了一次卡而被判成重用
+        if not _in_grace(session.rotated_at, now_sec):
+            session.previous_jti = session.jti
+            session.rotated_at = now_sec
+            session.jti = str(uuid.uuid4())
+            session.exp = now_sec + REFRESH_TOKEN_TTL_SEC
+    elif not (_jti_matches(jti, session.previous_jti) and _in_grace(session.rotated_at, now_sec)):
+        if isinstance(jti, str) and jti:
+            _mark_reuse(user, outcome)
+        return
+    # 正常輪替，或寬限內（同一處多個分頁）改發這處目前的卡：沿用 jti 與 exp，不拉長寬限
+    session.last_used_at = now_sec
+    outcome.session = session
+
+
+def _refresh_legacy(user: User, jti: Any, now_sec: int, outcome: _RefreshOutcome) -> None:
+    """升級前的規則（帳號只記一張卡）；對上就轉換成這處的 session。"""
+    if not user.refresh_token_exp or now_sec > user.refresh_token_exp:
+        return
+    stored = user.refresh_token_jti
+    if _jti_matches(jti, stored):
+        session = _new_session(now_sec, legacy_jti=jti)
+        _admit_session(user, session, now_sec)
+        user.legacy_converted_at = now_sec
+        user.refresh_token_exp = None
+        user.refresh_token_jti = None
+        user.previous_refresh_jti = None
+        user.refresh_jti_rotated_at = None
+        outcome.session = session
+    elif _jti_matches(jti, user.previous_refresh_jti) and _in_grace(
+        user.refresh_jti_rotated_at, now_sec
+    ):
+        return  # 升級那一刻剛好在舊寬限內的並行續期：只當無效（已知限制）
+    elif stored and isinstance(jti, str) and jti:
+        _mark_reuse(user, outcome)
+
+
+def _refresh_without_sid(user: User, jti: Any, now_sec: int, outcome: _RefreshOutcome) -> None:
+    """升級前沒有 sid 的舊卡。"""
+    converted = next((s for s in user.refresh_sessions if _jti_matches(jti, s.legacy_jti)), None)
+    if converted is not None:
+        # 同一張舊卡從轉換那一刻算 30 秒內走寬限（多分頁），超過當成重用
+        if _in_grace(converted.created_at, now_sec):
+            converted.last_used_at = now_sec
+            outcome.session = converted
+        else:
+            _mark_reuse(user, outcome)
+    elif user.legacy_converted_at is not None:
+        # 轉換前只有一張合法的舊卡，其他沒有 sid 的卡在舊規則下也算重用
+        if isinstance(jti, str) and jti:
+            _mark_reuse(user, outcome)
+    else:
+        _refresh_legacy(user, jti, now_sec, outcome)
+
+
+def _rotate_refresh(
+    user: User, payload: dict[str, Any], now_sec: int, outcome: _RefreshOutcome
+) -> None:
+    jti = payload.get("jti")
+    if "sid" not in payload:
+        _refresh_without_sid(user, jti, now_sec, outcome)
+    elif isinstance(payload["sid"], str):
+        _refresh_with_sid(user, payload["sid"], jti, now_sec, outcome)
+    if outcome.session is not None:
+        user.last_active_at = now_sec
+
+
+def _decode_refresh_token(refresh_token: str) -> dict[str, Any]:
+    try:
+        # verify_iat=False：iat 用於水位閘（業務時鐘 get_current_epoch），不走 jwt 的 UTC iat
+        # 「未成熟」驗證——避免與業務時鐘偏移衝突。簽章/exp 仍驗。
+        payload = jwt.decode(
+            refresh_token, AuthSecretManager.get_secret(), algorithms=["HS256"],
+            options={"verify_iat": False},
+        )
+    except jwt.InvalidTokenError as e:  # 含 ExpiredSignatureError
+        raise ToukaException(
+            ErrorCode.AUTH_INVALID_TOKEN, detail_override=_INVALID_REFRESH_MSG
+        ) from e
+    if payload.get("type") != "refresh":
+        raise ToukaException(ErrorCode.AUTH_INVALID_TOKEN, detail_override=_INVALID_REFRESH_MSG)
+    return payload
+
+
+def _token_pair(user_id: str, now_sec: int, session: RefreshSession) -> dict[str, str]:
+    """發一組卡。access token 不帶 sid；refresh token 帶這處的 sid、jti 與 exp。"""
+    secret = AuthSecretManager.get_secret()
+    # 修復 1：iat＝access／refresh 撤銷判準（access_token_is_stale／水位閘）的載體。
+    access_payload = {"sub": user_id, "type": "access", "iat": now_sec, "exp": now_sec + 3600}
+    refresh_payload = {
+        "sub": user_id, "type": "refresh", "iat": now_sec, "exp": session.exp,
+        "jti": session.jti, "sid": session.sid,
+    }
+    return {
+        "access_token": jwt.encode(access_payload, secret, algorithm="HS256"),
+        "refresh_token": jwt.encode(refresh_payload, secret, algorithm="HS256"),
+    }
 
 
 def validate_new_password(password: str) -> None:
@@ -303,8 +505,14 @@ class AuthService:
 
         return self._atomic_users_write(_mutate)
 
-    def authenticate_user(self, email: str, password: str) -> dict[str, Any]:
-        """Authenticate user and return access and refresh tokens."""
+    def authenticate_user(
+        self, email: str, password: str, replaces_refresh_token: str | None = None
+    ) -> dict[str, Any]:
+        """Authenticate user and return access and refresh tokens.
+
+        replaces_refresh_token：這個瀏覽器原本帶著的續期卡。是同一個使用者的話，原本那筆 session
+        換成新的這筆（一個瀏覽器一張卡；被複製走的舊卡也跟著失效）。
+        """
         user = self.get_user_by_email(email)
         if not user or not self.verify_password(password, user.hashed_password):
             msg = "Invalid credentials or password"
@@ -316,10 +524,11 @@ class AuthService:
                 ErrorCode.AUTH_PERMISSION_DENIED, detail_override="Account is suspended."
             )
 
-        # N4 fix: update token expiry atomically under the lock
+        # N4 fix: update token state atomically under the lock
         now_sec = int(get_current_epoch())
-        refresh_exp = now_sec + (30 * 24 * 3600)
-        jti = str(uuid.uuid4())  # P13 fix: unique token ID for replay detection
+        # 每次登入是一處新的裝置（P13：jti 給重用偵測用）。升級前的舊欄位不動，舊卡還能轉換。
+        session = _new_session(now_sec)
+        replaced_sid = _session_id_in(replaces_refresh_token, user.id)
         # P3（認證縫 #7）：verify 在鎖外（bcrypt CPU-bound），若合法使用者於 verify 之後、
         # 本 _mutate 之前改了密碼，舊密碼登入者不得重新武裝 refresh。鎖內比對 hashed_password
         # 快照未變＝這次登入用的密碼仍是當前密碼；不符即這次登入作廢（不寫 refresh 欄位）。
@@ -327,17 +536,12 @@ class AuthService:
         rearmed: list[bool] = []
 
         def _mutate(users: list[User]) -> None:
-            for i, u in enumerate(users):
-                if u.id == user.id:
-                    if u.hashed_password != pw_snapshot:
-                        return  # 密碼於驗證期間被改 → 這次登入作廢
-                    users[i].refresh_token_exp = refresh_exp
-                    users[i].refresh_token_jti = jti
-                    users[i].previous_refresh_jti = None
-                    users[i].refresh_jti_rotated_at = None
-                    users[i].last_active_at = now_sec
-                    rearmed.append(True)
-                    break
+            target = next((u for u in users if u.id == user.id), None)
+            if target is None or target.hashed_password != pw_snapshot:
+                return  # 密碼於驗證期間被改 → 這次登入作廢
+            _admit_session(target, session, now_sec, replaces=replaced_sid)
+            target.last_active_at = now_sec
+            rearmed.append(True)
 
         self._atomic_users_write(_mutate)
         if not rearmed:
@@ -345,154 +549,35 @@ class AuthService:
                 ErrorCode.AUTH_INVALID_CREDENTIALS,
                 detail_override="Invalid credentials or password",
             )
-
-        # 修復 1：iat＝access／refresh 撤銷判準（access_token_is_stale／水位閘）的載體。
-        access_payload = {"sub": user.id, "type": "access", "iat": now_sec, "exp": now_sec + 3600}
-        refresh_payload = {
-            "sub": user.id, "type": "refresh", "iat": now_sec, "exp": refresh_exp, "jti": jti,
-        }
-
-        access_token = jwt.encode(
-            access_payload, AuthSecretManager.get_secret(), algorithm="HS256"
-        )
-        refresh_token = jwt.encode(
-            refresh_payload, AuthSecretManager.get_secret(), algorithm="HS256"
-        )
-
-        return {
-            "access_token": access_token,
-            "refresh_token": refresh_token,
-            "token_type": "bearer"
-        }
+        return {**_token_pair(user.id, now_sec, session), "token_type": "bearer"}
 
     def refresh_access_token(self, refresh_token: str) -> dict[str, str]:
         """Issue new access AND refresh tokens (H6 fix: token rotation).
 
-        Issuing a new refresh token on every use ensures that a stolen token
-        becomes invalid after the legitimate owner uses it once, limiting the
-        exposure window to a single rotation cycle.
+        每個裝置一筆 RefreshSession，各自輪替、各自寬限；在別處登入或續期不會讓這處的卡過期。
+        重用（舊卡超過寬限再拿來換）照舊撤銷這個帳號全部的卡（P13）。判斷順序：簽章與 type →
+        停權（DA23）→ 水位閘 → 重用判定。
 
         Returns:
             dict with 'access_token' and 'refresh_token' keys.
         """
-        try:
-            # verify_iat=False：iat 用於本函式的水位閘（業務時鐘 get_current_epoch），
-            # 不走 jwt 的 UTC iat「未成熟」驗證——避免與業務時鐘偏移衝突（且時鐘微幅
-            # 超前不該把合法 refresh 判為 immature）。簽章/exp 仍驗。
-            payload = jwt.decode(
-                refresh_token, AuthSecretManager.get_secret(), algorithms=["HS256"],
-                options={"verify_iat": False},
-            )
-            if payload.get("type") != "refresh":
-                msg = "Invalid credentials or password"
-                raise ToukaException(ErrorCode.AUTH_INVALID_TOKEN, detail_override=msg)
-            user_id = payload.get("sub")
-            presented_jti = payload.get("jti")
-            presented_iat = payload.get("iat")
-        except jwt.ExpiredSignatureError as e:
-            msg = "Invalid credentials or password"
-            raise ToukaException(ErrorCode.AUTH_INVALID_TOKEN, detail_override=msg) from e
-        except jwt.InvalidTokenError as e:
-            msg = "Invalid credentials or password"
-            raise ToukaException(ErrorCode.AUTH_INVALID_TOKEN, detail_override=msg) from e
-
-        # N4 + H6 + P13: verify token expiry, jti, AND rotate atomically
+        payload = _decode_refresh_token(refresh_token)
+        user_id = payload.get("sub")
+        # N4 + H6 + P13: verify, detect reuse AND rotate atomically
         now_sec = int(get_current_epoch())
-        new_refresh_exp = now_sec + (30 * 24 * 3600)
-        new_jti = str(uuid.uuid4())
-        user_snapshot: list[User] = []
-        reuse_detected: list[bool] = []
+        outcome = _RefreshOutcome()
 
         def _mutate_refresh(users: list[User]) -> None:
             target = next((u for u in users if u.id == user_id), None)
-            if not target or not target.refresh_token_exp:
-                return
-            if now_sec > target.refresh_token_exp:
-                return
-            if not target.is_active:  # DA23: suspended users cannot refresh tokens
-                return
-            # P3（認證縫 #7）：refresh 水位閘——簽發於改密碼／登出（max 水位）之前的
-            # refresh token 一律拒輪替（否則改密碼前已持有的 refresh token 可持續換新卡、
-            # 繞過踢人）。無 iat 的舊制 refresh token 在水位已設時 fail-closed。同秒放行
-            # （iat == watermark）＝比照 access_token_is_stale，利改密碼後立即重登。
-            watermark = max(target.password_changed_at or 0, target.tokens_revoked_at or 0)
-            if watermark > 0 and (
-                not isinstance(presented_iat, int | float) or presented_iat < watermark
-            ):
-                return
-
-            stored_jti = target.refresh_token_jti
-
-            # Case 1: Normal rotation — presented JTI matches current stored JTI
-            # DA26: constant-time JTI comparison (gated behind the verified JWT signature).
-            if presented_jti and stored_jti and secrets.compare_digest(presented_jti, stored_jti):
-                for i, u in enumerate(users):
-                    if u.id == user_id:
-                        users[i].previous_refresh_jti = presented_jti
-                        users[i].refresh_jti_rotated_at = now_sec
-                        users[i].refresh_token_jti = new_jti
-                        users[i].refresh_token_exp = new_refresh_exp
-                        users[i].last_active_at = now_sec
-                        user_snapshot.append(users[i])
-                        break
-                return
-
-            # Case 2: Grace period — concurrent request with the same old JTI
-            # previous_refresh_jti is preserved (not updated) so N concurrent tabs can all pass
-            # refresh_jti_rotated_at is also preserved so the window does not extend
-            prev_jti = target.previous_refresh_jti
-            rotated_at = target.refresh_jti_rotated_at
-            if (
-                presented_jti
-                and prev_jti
-                and secrets.compare_digest(presented_jti, prev_jti)
-                and rotated_at is not None
-                and now_sec - rotated_at <= AUTH_REFRESH_GRACE_PERIOD_SEC
-            ):
-                for i, u in enumerate(users):
-                    if u.id == user_id:
-                        users[i].refresh_token_jti = new_jti
-                        users[i].refresh_token_exp = new_refresh_exp
-                        users[i].last_active_at = now_sec
-                        user_snapshot.append(users[i])
-                        break
-                return
-
-            # Case 3: JTI mismatch outside grace — genuine replay attack, revoke all
-            if presented_jti and stored_jti and not secrets.compare_digest(presented_jti, stored_jti):
-                reuse_detected.append(True)
-                for i, u in enumerate(users):
-                    if u.id == user_id:
-                        users[i].refresh_token_exp = None
-                        users[i].refresh_token_jti = None
-                        users[i].previous_refresh_jti = None
-                        users[i].refresh_jti_rotated_at = None
-                        break
+            if target is not None and _refresh_allowed(target, payload.get("iat")):
+                _rotate_refresh(target, payload, now_sec, outcome)
 
         self._atomic_users_write(_mutate_refresh)
-
-        if reuse_detected:
+        if outcome.reuse:
             raise ToukaException(ErrorCode.AUTH_REFRESH_TOKEN_REUSE)
-
-        if not user_snapshot:
-            msg = "Invalid credentials or password"
-            raise ToukaException(ErrorCode.AUTH_INVALID_TOKEN, detail_override=msg)
-
-        confirmed_user = user_snapshot[0]
-        secret = AuthSecretManager.get_secret()
-        # 修復 1：iat＝access token 撤銷判準（access_token_is_stale）的載體。
-        access_payload = {
-            "sub": confirmed_user.id, "type": "access", "iat": now_sec, "exp": now_sec + 3600,
-        }
-        refresh_payload = {
-            "sub": confirmed_user.id, "type": "refresh",
-            "iat": now_sec, "exp": new_refresh_exp, "jti": new_jti,
-        }
-
-        return {
-            "access_token": jwt.encode(access_payload, secret, algorithm="HS256"),
-            "refresh_token": jwt.encode(refresh_payload, secret, algorithm="HS256"),
-        }
+        if outcome.session is None or not isinstance(user_id, str):
+            raise ToukaException(ErrorCode.AUTH_INVALID_TOKEN, detail_override=_INVALID_REFRESH_MSG)
+        return _token_pair(user_id, now_sec, outcome.session)
 
     def revoke_user_tokens(self, user_id: str) -> None:
         """Invalidate user session by clearing refresh token expiration.
@@ -505,10 +590,8 @@ class AuthService:
         def _mutate(users: list[User]) -> None:
             for i, u in enumerate(users):
                 if u.id == user_id:
-                    users[i].refresh_token_exp = None
-                    users[i].refresh_token_jti = None
-                    users[i].previous_refresh_jti = None
-                    users[i].refresh_jti_rotated_at = None
+                    # 登出、換後端都走這裡：所有裝置的續期卡一起作廢
+                    _revoke_all_refresh(users[i])
                     # P3（認證縫）：設 access 撤銷水位——登出即撤既有 access token
                     # （不再殘活至 1h）。對齊 ADR-0144 的「改密碼即撤」語意。
                     users[i].tokens_revoked_at = now_sec

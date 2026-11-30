@@ -94,7 +94,7 @@ async function reloadAndSettle(page: Page): Promise<void> {
   await page.waitForLoadState("networkidle");
 }
 
-// API 準備要排在瀏覽器登入之前：再登入會換掉瀏覽器的 refresh token。
+// API 準備排在瀏覽器登入之前（以前再登入會換掉瀏覽器的 refresh token；ADR-0334 之後每次登入各算一處，順序照舊）。
 test.beforeEach(async ({ page }) => {
   adminToken = await adminLogin();
   await disableHooks(adminToken);

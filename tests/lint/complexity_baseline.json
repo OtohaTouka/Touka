@@ -20,7 +20,6 @@
   "ToukaProxy/src/routers/models.py::check_model_health": 16,
   "ToukaProxy/src/routers/souls.py::update_soul": 23,
   "ToukaProxy/src/services/agent_detector.py::detect_target_agent": 19,
-  "ToukaProxy/src/services/auth_service.py::AuthService.refresh_access_token": 20,
   "ToukaProxy/src/services/completion.py::complete_once": 19,
   "ToukaProxy/src/services/dispatcher.py::dispatch_request": 28,
   "ToukaProxy/src/services/dispatchers/group.py::dispatch_group_stream": 27,

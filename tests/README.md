@@ -69,6 +69,12 @@ tests/
 
 ## 一、單元測試 (`tests/unit/`)
 
+### 每個裝置一張續期卡（ADR-0334）
+
+| 檔案 | 說明 |
+|---|---|
+| `unit/test_refresh_sessions.py` | **每個裝置一張續期卡**（login-refresh PR 2）：登入建一筆、refresh token 帶 sid、access token 不帶；兩處各自續期、別處登入不讓這裡過期；寬限內拿到這處目前的卡（jti、exp 一樣，不拉長寬限）、回應先後順序不影響；重用撤銷全部（含舊欄位）；登出、改密碼、管理員改密碼、刪帳號；舊卡轉換、30 秒內寬限、超過算重用、攻擊者先轉換、轉換前的重用連 session 一起清；第 11 處擠掉最久沒用的且只回無效；登入清掉過期的；sid 不是字串或不存在只回無效；停權先於重用；最晚到期時間；心跳守衛 B；`/auth/me` 與 `/admin/users` 的 `refresh_token_exp`；回應與個資匯出不帶 session；30 秒內不再換卡、同一秒與時鐘往回跳時新的留下、同一個瀏覽器重新登入換掉原本那筆（服務與端點）、舊寬限內的上一張舊卡、沒有新欄位的舊 `users.json`、只有舊欄位的 `/auth/me` |
+
 ### 專用空間的專案在執行器裡跑（ADR-0332）
 
 | 檔案 | 說明 |
@@ -1322,6 +1328,7 @@ python scripts/guard_all.py
 | `src/components/dashboard/__tests__/VaultDashboard.listError.test.tsx`、`VaultDashboard.test.tsx` ⭐ | ADR-0256 記憶寶庫列表讀取失敗（新檔）：顯示錯誤、不顯示成空的記憶寶庫，並叫側欄重抓記憶提示；權限不足照錯誤原文顯示、不叫人看側欄。既有的 `VaultDashboard.test.tsx` 只補 `useSystemStatus` 的替身 |
 | `src/lib/__tests__/session_tree.test.ts`、`src/hooks/__tests__/useSessionTreeState.test.ts`、`src/hooks/__tests__/useSessionTreeKeyboard.test.tsx`、`unit/SessionTree.test.tsx` | 對話清單：靈魂資料夾分組（不分大小寫、`toukasoul:`、舊前綴、別名、清單讀不到時只信前綴與家）、「設為家」規則與後端相同、先列 5 筆且開著的不收；收合狀態各帳號分開、只有無痕的資料夾不寫瀏覽器；鍵盤只算一個 Tab 站、方向鍵與左右收合、Shift+F10、輸入框與 portal 選單的按鍵不動清單、列消失時焦點交給同位置 |
 | `src/lib/providers/__tests__/ChatProvider.setHome.test.tsx` | 設家與取消家：後端只收正式靈魂 ID；舊家是前綴或正式 ID 都算同一個靈魂、別的靈魂的家不動；沒綁模型不送請求；後端拒絕時畫面不動 |
+| `e2e-real/refresh-sessions.spec.ts` ⭐ | ADR-0334 實際驗證：兩個瀏覽器環境登入同一帳號，各自重新整理、輪流續期都還在登入狀態 |
 | `src/lib/__tests__/canonical_host.test.ts`、`src/contexts/__tests__/AuthContext.loopback-host.test.tsx` | login-refresh PR 1 **網頁換成後端的本機名字**：`localhost` 與 `127.0.0.1` 兩個方向都換，埠、路徑、查詢（不重新編碼）、`#` 原樣；名字一樣、後端同源、和建置預設不同、`[::1]`、區網、公開網域、`vscode-webview://`、http 對 https、帶記號、網址壞掉都不換；到了新網址只拿掉記號；拿掉記號時保留 history 原本的狀態；要換時 `AuthContext` 不打 `/auth/refresh`、保持載入中 |
 | `e2e-real/loopback-host.spec.ts` ⭐ | login-refresh PR 1 實際驗證：用 `localhost` 打開（後端在 `127.0.0.1`），網址換成 `127.0.0.1`、記號拿掉；登入後重新整理還在登入狀態 |
 | `e2e-real/session-tree.spec.ts` ⭐ | ADR-0295 實際驗證：資料夾與家對話、「還有 N 個」、點名字與箭頭、收合重新整理還在且換帳號不殘留、其他對話標模型、冒號格式、只有無痕的資料夾不寫瀏覽器、設為家只給靈魂且舊家回子對話、專案畫面、排序、只用鍵盤與從選單改名、關掉「⋯」後馬上去輸入框焦點不被拉回 |
