@@ -105,6 +105,15 @@ describe('CheckedFrame', () => {
     expect(f.status()).toBe('artifacts.check.unchecked');
   });
 
+  it('到上限時，等待中的換頁判斷也取消', () => {
+    const f = setup();
+    for (let i = 0; i <= MAX_FRAME_RUNS + 1; i += 1) f.load();
+    for (let i = 0; i <= MAX_FRAME_RUNS; i += 1) f.hello(`r${i}`);
+    act(() => { vi.advanceTimersByTime(RELOAD_HELLO_WAIT_MS); });
+    expect(f.frame()).not.toBeNull();
+    expect(f.status()).toBe('artifacts.check.unchecked');
+  });
+
   it('等不到回報 → 沒能檢查', () => {
     const f = setup();
     f.hello('r1');

@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { buildCheckReporter, buildReactSrcDoc, buildWebSrcDoc } from '../sandbox';
-import { CHECK_CHANNEL, MAX_FRAME_PROBLEMS, REPORT_DELAY_MS } from '../renderCheck';
+import { CHECK_CHANNEL, MAX_FRAME_PROBLEMS, readFrameMessage, REPORT_DELAY_MS } from '../renderCheck';
 
 type Listener = (event: Record<string, unknown>) => void;
 
@@ -45,6 +45,16 @@ describe('回報程式', () => {
     expect(target).toBe('*');
     expect(hello).toMatchObject({ type: 'hello', channel: CHECK_CHANNEL, nonce: 'abc' });
     expect(typeof hello.run).toBe('string');
+  });
+
+  it('run 長度固定，不管瀏覽器把亂數轉成多長的字串，父層都收', () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(1e-300); // 轉成 36 進位有幾百字
+    try {
+      const { parent } = runReporter('abc');
+      expect(readFrameMessage(parent.postMessage.mock.calls[0][0], 'abc')).not.toBeNull();
+    } finally {
+      random.mockRestore();
+    }
   });
 
   it('load 之後等一下才回報，同一次執行的 run 相同；沒有問題就是空清單', () => {

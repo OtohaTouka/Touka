@@ -1346,10 +1346,10 @@ python scripts/guard_all.py
 | `src/components/artifacts/__tests__/ArtifactView.navigation.test.tsx` | artifact-feedback PR 1：成品區下方「較舊／較新」和編號同方向、兩端灰掉的條件、面板按鈕不再寫死英文 |
 | `src/lib/artifacts/__tests__/sandbox.reactImport.test.ts` | ADR-0114 修訂：框裡的 `require` 只在名稱完全是 `react` 時交出 React，其他名稱（含 `react-dom`、`react/jsx-runtime`）照舊丟「不支援匯入」，React 沒載入丟 runtime 錯誤 |
 | `src/lib/artifacts/__tests__/renderCheck.test.ts` | ADR-0339：框送來的訊息格式（別的 nonce、頻道、run 不收）、狀態只由問題清單推出、換頁判斷、時間常數的關係、送出上限與 code point 截斷（很長的文字只拆前段）、問題陣列先截再挑字串、run 太長不收 |
-| `src/lib/artifacts/__tests__/checkReporter.test.ts` | ADR-0339：在測試裡跑一次框裡的回報程式——先送「我在」、load 之後回報、記錯誤／Promise 拒絕／React 錯誤顯示器／被擋資源只記主機名稱、去重與上限；兩種預覽文件都放在成品程式之前 |
+| `src/lib/artifacts/__tests__/checkReporter.test.ts` | ADR-0339：在測試裡跑一次框裡的回報程式——先送「我在」（run 長度固定）、load 之後回報、記錯誤／Promise 拒絕／React 錯誤顯示器／被擋資源只記主機名稱、去重與上限；兩種預覽文件都放在成品程式之前 |
 | `src/lib/artifacts/__tests__/renderCheckResults.test.ts` | ADR-0339：結果只放記憶體，只附前一則 assistant 回覆的結果、照記下的順序、同一個成品覆蓋；被停止、出錯、前面不是 assistant、群聊、無痕都不附 |
 | `src/hooks/__tests__/useArtifactExtractor.scope.test.ts` | ADR-0339：換帳號、換後端時清掉記憶體裡的預覽結果，同一個帳號重新擷取時保留 |
-| `src/components/artifacts/__tests__/CheckedFrame.test.tsx` | ADR-0339：預覽框只收自己那個框與這個 nonce 的回報、逾時是沒能檢查、多一次 load 沒有新的執行是換頁（移除框、記成中性）、成品自己重新載入與 FIT／SIZE 不算、串流中不判斷、解析時就跳走是已知限制；每次執行只收第一則回報、一直送新的「我在」就放棄（之後也不判斷換頁） |
+| `src/components/artifacts/__tests__/CheckedFrame.test.tsx` | ADR-0339：預覽框只收自己那個框與這個 nonce 的回報、逾時是沒能檢查、多一次 load 沒有新的執行是換頁（移除框、記成中性）、成品自己重新載入與 FIT／SIZE 不算、串流中不判斷、解析時就跳走是已知限制；每次執行只收第一則回報、一直送新的「我在」就放棄（之後也不判斷換頁，等待中的換頁判斷也取消） |
 | `tests/unit/connections.artifactChecks.test.ts` | ADR-0339：`artifact_checks` 兩種協定都只送給 Touka 後端，直連其他廠商不帶 |
 | `e2e-real/artifact-panel.spec.ts` ⭐ | artifact-feedback PR 1 實際驗證：`import React, { useState }` 的計數器真的掛上去、按得動；第二個成品出來後停在「2 / 2」、較新灰掉，按較舊回到「1 / 2」 |
 | `e2e-real/artifact-checks.spec.ts` ⭐ | ADR-0339 實際驗證：一則回覆裡五種會出問題的成品（網頁丟錯、React 匯入 recharts、流程圖語法錯、外部資源被擋、框自己換頁）逐一顯示後送下一則，假模型收到的最後一則 user 有 `<artifact_checks>` 列出這五種；第一輪不附 |

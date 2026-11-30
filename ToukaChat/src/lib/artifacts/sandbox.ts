@@ -68,7 +68,7 @@ const PROBLEM_EVENT = "touka-artifact-problem";
  */
 export function buildCheckReporter(nonce: string): string {
   return `<script>
-(function(){var P=window.parent,C=${JSON.stringify(CHECK_CHANNEL)},N=${JSON.stringify(nonce)},R=Math.random().toString(36).slice(2),L=[];
+(function(){var P=window.parent,C=${JSON.stringify(CHECK_CHANNEL)},N=${JSON.stringify(nonce)},R=Math.random().toString(36).slice(2,12),L=[];
 function post(o){o.channel=C;o.nonce=N;o.run=R;try{P.postMessage(o,"*");}catch(x){}}
 function add(m){m=String(m).slice(0,${MAX_FRAME_PROBLEM_CHARS});if(L.length<${MAX_FRAME_PROBLEMS}&&L.indexOf(m)<0)L.push(m);}
 window.addEventListener("error",function(e){add(e&&e.message?e.message:"Script error");});

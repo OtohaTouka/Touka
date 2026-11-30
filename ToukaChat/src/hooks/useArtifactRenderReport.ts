@@ -92,6 +92,7 @@ export function useArtifactRenderReport(target: CheckTarget, docKey: string, bui
         t.reported = false;
         if (t.runs.size > MAX_FRAME_RUNS) { // 一直送新的「我在」：之後都不理
           clearTimeout(t.timeout);
+          clearTimeout(t.wait);
           setProblems([]);
           setStatus(statusFromProblems(null));
           return;
