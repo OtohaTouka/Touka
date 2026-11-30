@@ -6,12 +6,13 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Final
 
 from touka_local.service import STATE_EXPOSED, STATE_UNPAIRED, STATE_UPGRADE_NEEDED
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Iterable, Iterator
 
 # 只有開機啟動檔帶這個旗標
 BACKGROUND_FLAG: Final = "--background"
@@ -110,3 +111,27 @@ def window_action(*, show_requested: bool, attention: bool, withdrawn: bool) -> 
 def close_button_action(*, show_ready: bool) -> str:
     """按 ×：叫得出來才收起；叫不出來只最小化，免得小幫手在背景卻再也找不到。"""
     return HIDE if show_ready else MINIMIZE
+
+
+class NativeDialogs:
+    """主視窗的原生對話框開著幾層（ADR-0338）。
+
+    對話框開著時，系統匣的回呼照樣會跑；「結束小幫手」看到有對話框開著，就不再疊一個確認框。
+    """
+
+    def __init__(self) -> None:
+        self._depth = 0
+
+    @property
+    def active(self) -> bool:
+        """現在有沒有原生對話框開著。"""
+        return self._depth > 0
+
+    @contextmanager
+    def showing(self) -> Iterator[None]:
+        """包住一個原生對話框；裡面出錯也會清掉，免得「結束小幫手」從此失效。"""
+        self._depth += 1
+        try:
+            yield
+        finally:
+            self._depth -= 1
