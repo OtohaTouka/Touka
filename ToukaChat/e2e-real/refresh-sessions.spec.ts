@@ -1,6 +1,8 @@
-import { expect, test, type Page } from "@playwright/test";
-import { WEB_ORIGIN } from "./lib/constants";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { API_ORIGIN, ENV_EMAIL, ENV_PASSWORD, WEB_ORIGIN } from "./lib/constants";
 import { composer, loginInBrowser, shot } from "./lib/ui";
+
+const REFRESH_COOKIE = "refresh_token";
 
 // 同一個帳號在兩個瀏覽器登入（login-refresh PR 2）。以前一個帳號只記一張續期卡：後登入的那處讓先登入那處的卡過期，
 // 先登入那處重新整理時被當成卡被偷，兩邊一起登出。現在每處一張卡，各自重新整理、輪流續期都還在登入狀態。
@@ -9,6 +11,10 @@ async function reloadStillLoggedIn(page: Page): Promise<void> {
   // 登出時會停在載入或登入頁，不用等到整個測試的時限
   await composer(page).waitFor({ timeout: 30_000 });
   expect(new URL(page.url()).pathname).not.toContain("login");
+}
+
+async function refreshCookie(context: BrowserContext): Promise<string | undefined> {
+  return (await context.cookies()).find((cookie) => cookie.name === REFRESH_COOKIE)?.value;
 }
 
 test("同一個帳號在兩個瀏覽器登入，各自重新整理都不會登出", async ({ browser }, info) => {
@@ -27,6 +33,43 @@ test("同一個帳號在兩個瀏覽器登入，各自重新整理都不會登�
     await shot(a, info, "first-browser");
     await shot(b, info, "second-browser");
   } finally {
+    await first.close();
+    await second.close();
+  }
+});
+
+// session-revoke PR A（ADR-0334 修訂）：登出只認帳號裡現存那一處的卡。那一處重新登入之後，手上留下的舊卡
+// 再拿去登出，後端回 revoked: false、什麼都不做，別處照樣登入著。這裡不測真的撤銷全部（會連帶登出共用
+// 這個帳號的其他測試），那一半在 tests/unit/test_session_revoke_security.py。
+test("那一處重新登入之後，留下的舊卡不能再把別處登出", async ({ browser, playwright }, info) => {
+  const first = await browser.newContext({ baseURL: WEB_ORIGIN, locale: "zh-TW" });
+  const second = await browser.newContext({ baseURL: WEB_ORIGIN, locale: "zh-TW" });
+  const outsider = await playwright.request.newContext();
+  try {
+    const a = await first.newPage();
+    const b = await second.newPage();
+    await loginInBrowser(a);
+    await loginInBrowser(b);
+    const old = await refreshCookie(first);
+    expect(old).toBeTruthy();
+    // 同一個瀏覽器重新登入：帶著原本的 cookie，後端換掉那處原本那筆，舊卡作廢
+    const relogin = await first.request.post(`${API_ORIGIN}/v1/auth/login`, {
+      data: { email: process.env[ENV_EMAIL] ?? "", password: process.env[ENV_PASSWORD] ?? "" },
+    });
+    expect(relogin.ok()).toBe(true);
+    expect(await refreshCookie(first)).not.toBe(old);
+
+    const logout = await outsider.post(`${API_ORIGIN}/v1/auth/logout`, {
+      headers: { cookie: `${REFRESH_COOKIE}=${old}` },
+    });
+    expect(logout.ok()).toBe(true);
+    expect(await logout.json()).toEqual({ message: "Logged out", revoked: false });
+
+    await reloadStillLoggedIn(b);
+    await reloadStillLoggedIn(a);
+    await shot(b, info, "other-browser-after-stale-logout");
+  } finally {
+    await outsider.dispose();
     await first.close();
     await second.close();
   }

@@ -42,7 +42,7 @@ LDH 只服務「系統尚未被人類認領」的首裝窗口：
     - `verify_token`（中央 Bearer 閘）：停權→token 立即失效（回 `None`）。
     - `get_current_user`（舊閘）：停權→拒絕。
     - `refresh_access_token`：停權→不換發、且不誤觸 replay 撤銷。
-- **效果**：停權後既有 access/refresh token 一併失效；解除停權後恢復。修復前 `status` 欄位形同虛設（無任何路徑讀取）。
+- **效果**：停權後既有 access/refresh token 一併失效；停權與解除停權都撤銷全部登入並設水位，解除後要重新登入，之前的卡不會復活（ADR-0334 修訂）。修復前 `status` 欄位形同虛設（無任何路徑讀取）。
 
 ### 1.5 自助改密碼 (DA25) ⭐
 - **端點**：`POST /v1/auth/change-password`（`get_current_user`，僅能改自己）。
