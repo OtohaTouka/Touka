@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from src.models.dev_channel import DevChannelState
 from src.models.identity import AgentIdentity
-from src.services.authorization_gateway import owned_only_by_active_admin
+from src.services.authorization_gateway import is_active_admin, owned_only_by_active_admin
 from src.utils.dev_channel_gate import channel_soul
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG, GROUP_MODEL
 from src.utils.presence import PARENT_IDENTITY, PARENT_SESSION_ID
@@ -211,3 +211,22 @@ def test_owned_only_by_active_admin(monkeypatch, users: list[Any], expected: boo
         lambda: SimpleNamespace(get_all_users=lambda: users),
     )
     assert owned_only_by_active_admin(SOUL, OWNER) is expected
+
+
+@pytest.mark.parametrize(
+    ("users", "expected"),
+    [
+        ([_user(OWNER, owned=[])], True),
+        ([_user(OWNER, role="normal", owned=[])], False),
+        ([_user(OWNER, status="suspended", owned=[])], False),
+        ([_user("someone-else", owned=[])], False),
+        ([], False),
+    ],
+)
+def test_is_active_admin(monkeypatch, users: list[Any], expected: bool) -> None:
+    """開發者閘用它判斷開啟者是不是還在職的管理員。"""
+    monkeypatch.setattr(
+        "src.services.authorization_gateway.AuthService",
+        lambda: SimpleNamespace(get_all_users=lambda: users),
+    )
+    assert is_active_admin(OWNER) is expected

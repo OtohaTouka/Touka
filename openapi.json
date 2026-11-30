@@ -16752,6 +16752,862 @@
         }
       }
     },
+    "/v1/dev-channel/admin/status": {
+      "get": {
+        "tags": [
+          "dev-channel"
+        ],
+        "summary": "Channel Status",
+        "description": "開關與有沒有憑證（不含雜湊）。",
+        "operationId": "channel_status_v1_dev_channel_admin_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevChannelStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/dev-channel/admin/switch": {
+      "post": {
+        "tags": [
+          "dev-channel"
+        ],
+        "summary": "Set Switch",
+        "description": "打開或關閉；換一位管理員打開時舊憑證作廢。",
+        "operationId": "set_switch_v1_dev_channel_admin_switch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DevChannelSwitch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevChannelStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/dev-channel/admin/credential": {
+      "post": {
+        "tags": [
+          "dev-channel"
+        ],
+        "summary": "Create Credential",
+        "description": "產生開發者憑證：只有開啟者、開關開著；明文只在這次回應出現。",
+        "operationId": "create_credential_v1_dev_channel_admin_credential_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevCredentialCreated"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "dev-channel"
+        ],
+        "summary": "Revoke Credential",
+        "description": "作廢開發者憑證（降低風險的動作，任何人類管理員都可以）。",
+        "operationId": "revoke_credential_v1_dev_channel_admin_credential_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevChannelStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/dev-channel/dev/reports": {
+      "get": {
+        "tags": [
+          "dev-channel"
+        ],
+        "summary": "List Reports",
+        "description": "編號大於 ``after`` 的回報（舊到新）與目前最新的編號。",
+        "operationId": "list_reports_v1_dev_channel_dev_reports_get",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "After"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "new",
+                    "seen",
+                    "handled"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "x-touka-dev-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "X-Touka-Dev-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevReportPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dev-channel/dev/reports/{report_id}": {
+      "get": {
+        "tags": [
+          "dev-channel"
+        ],
+        "summary": "Get Report",
+        "description": "一則回報。",
+        "operationId": "get_report_v1_dev_channel_dev_reports__report_id__get",
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Report Id"
+            }
+          },
+          {
+            "name": "x-touka-dev-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "X-Touka-Dev-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevReport"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dev-channel/dev/reports/{report_id}/status": {
+      "post": {
+        "tags": [
+          "dev-channel"
+        ],
+        "summary": "Set Report Status",
+        "description": "標狀態，只往前。",
+        "operationId": "set_report_status_v1_dev_channel_dev_reports__report_id__status_post",
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Report Id"
+            }
+          },
+          {
+            "name": "x-touka-dev-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "X-Touka-Dev-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DevReportStatusIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevReport"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dev-channel/dev/announcements": {
+      "post": {
+        "tags": [
+          "dev-channel"
+        ],
+        "summary": "Add Announcement",
+        "description": "發公告給全部或指定的靈魂。",
+        "operationId": "add_announcement_v1_dev_channel_dev_announcements_post",
+        "parameters": [
+          {
+            "name": "x-touka-dev-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "X-Touka-Dev-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DevAnnouncementIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevAnnouncementCreated"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dev-channel/dev/activity": {
+      "get": {
+        "tags": [
+          "dev-channel"
+        ],
+        "summary": "Activity",
+        "description": "正在跑的工作，只有數量。要在事件迴圈上跑：串流、核准的登記表只能在那裡碰。",
+        "operationId": "activity_v1_dev_channel_dev_activity_get",
+        "parameters": [
+          {
+            "name": "x-touka-dev-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "X-Touka-Dev-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActiveWork"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dev-channel/admin/status": {
+      "get": {
+        "tags": [
+          "dev-channel"
+        ],
+        "summary": "Channel Status",
+        "description": "開關與有沒有憑證（不含雜湊）。",
+        "operationId": "channel_status_dev_channel_admin_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevChannelStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/dev-channel/admin/switch": {
+      "post": {
+        "tags": [
+          "dev-channel"
+        ],
+        "summary": "Set Switch",
+        "description": "打開或關閉；換一位管理員打開時舊憑證作廢。",
+        "operationId": "set_switch_dev_channel_admin_switch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DevChannelSwitch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevChannelStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/dev-channel/admin/credential": {
+      "post": {
+        "tags": [
+          "dev-channel"
+        ],
+        "summary": "Create Credential",
+        "description": "產生開發者憑證：只有開啟者、開關開著；明文只在這次回應出現。",
+        "operationId": "create_credential_dev_channel_admin_credential_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevCredentialCreated"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "dev-channel"
+        ],
+        "summary": "Revoke Credential",
+        "description": "作廢開發者憑證（降低風險的動作，任何人類管理員都可以）。",
+        "operationId": "revoke_credential_dev_channel_admin_credential_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevChannelStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/dev-channel/dev/reports": {
+      "get": {
+        "tags": [
+          "dev-channel"
+        ],
+        "summary": "List Reports",
+        "description": "編號大於 ``after`` 的回報（舊到新）與目前最新的編號。",
+        "operationId": "list_reports_dev_channel_dev_reports_get",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "After"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "new",
+                    "seen",
+                    "handled"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "x-touka-dev-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "X-Touka-Dev-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevReportPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dev-channel/dev/reports/{report_id}": {
+      "get": {
+        "tags": [
+          "dev-channel"
+        ],
+        "summary": "Get Report",
+        "description": "一則回報。",
+        "operationId": "get_report_dev_channel_dev_reports__report_id__get",
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Report Id"
+            }
+          },
+          {
+            "name": "x-touka-dev-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "X-Touka-Dev-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevReport"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dev-channel/dev/reports/{report_id}/status": {
+      "post": {
+        "tags": [
+          "dev-channel"
+        ],
+        "summary": "Set Report Status",
+        "description": "標狀態，只往前。",
+        "operationId": "set_report_status_dev_channel_dev_reports__report_id__status_post",
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Report Id"
+            }
+          },
+          {
+            "name": "x-touka-dev-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "X-Touka-Dev-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DevReportStatusIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevReport"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dev-channel/dev/announcements": {
+      "post": {
+        "tags": [
+          "dev-channel"
+        ],
+        "summary": "Add Announcement",
+        "description": "發公告給全部或指定的靈魂。",
+        "operationId": "add_announcement_dev_channel_dev_announcements_post",
+        "parameters": [
+          {
+            "name": "x-touka-dev-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "X-Touka-Dev-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DevAnnouncementIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevAnnouncementCreated"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dev-channel/dev/activity": {
+      "get": {
+        "tags": [
+          "dev-channel"
+        ],
+        "summary": "Activity",
+        "description": "正在跑的工作，只有數量。要在事件迴圈上跑：串流、核准的登記表只能在那裡碰。",
+        "operationId": "activity_dev_channel_dev_activity_get",
+        "parameters": [
+          {
+            "name": "x-touka-dev-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "X-Touka-Dev-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActiveWork"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/tools/approve/{exec_id}": {
       "post": {
         "tags": [
@@ -17770,6 +18626,56 @@
         ],
         "title": "AbsentSessionSnapshot",
         "type": "object"
+      },
+      "ActiveWork": {
+        "properties": {
+          "streams": {
+            "type": "integer",
+            "title": "Streams"
+          },
+          "activities": {
+            "type": "integer",
+            "title": "Activities"
+          },
+          "sns_replies": {
+            "type": "integer",
+            "title": "Sns Replies"
+          },
+          "subagents": {
+            "type": "integer",
+            "title": "Subagents"
+          },
+          "processes": {
+            "type": "integer",
+            "title": "Processes"
+          },
+          "pending_approvals": {
+            "type": "integer",
+            "title": "Pending Approvals"
+          },
+          "maintenance": {
+            "type": "integer",
+            "title": "Maintenance"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "streams",
+          "activities",
+          "sns_replies",
+          "subagents",
+          "processes",
+          "pending_approvals",
+          "maintenance",
+          "total"
+        ],
+        "title": "ActiveWork",
+        "description": "正在跑的工作，只有數量（第 2 題甲的 Docker 更新看 ``total`` 是不是零）。"
       },
       "AdminUpdateUserRequest": {
         "properties": {
@@ -19181,6 +20087,268 @@
         "title": "DebugResetRequest",
         "description": "DebugAgent 破壞性重置請求（雙重確認，防誤觸）。\n\n`confirm_agent_id` 為字面字串確認（須恰為 \"DebugAgent\"），非身分傳遞——故不適用\nIDENTITY_SSOT（其僅禁恰名 agent_id；此處 confirm_ 前綴且僅作確認比對）。"
       },
+      "DevAnnouncementCreated": {
+        "properties": {
+          "announcement_id": {
+            "type": "integer",
+            "title": "Announcement Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "announcement_id"
+        ],
+        "title": "DevAnnouncementCreated",
+        "description": "新公告的編號。"
+      },
+      "DevAnnouncementIn": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Text"
+          },
+          "targets": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targets"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "DevAnnouncementIn",
+        "description": "發公告；``targets`` 是 None 時給全部靈魂。"
+      },
+      "DevChannelStatus": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "enabled_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled By"
+          },
+          "enabled_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled At"
+          },
+          "has_credential": {
+            "type": "boolean",
+            "title": "Has Credential"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "enabled",
+          "enabled_by",
+          "enabled_at",
+          "has_credential"
+        ],
+        "title": "DevChannelStatus",
+        "description": "管理員看的開關狀態（不含雜湊）。"
+      },
+      "DevChannelSwitch": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "title": "DevChannelSwitch",
+        "description": "打開或關閉。"
+      },
+      "DevCredentialCreated": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "DevCredentialCreated",
+        "description": "新憑證：明文只在這次回應出現。"
+      },
+      "DevReport": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "created_at": {
+            "type": "number",
+            "title": "Created At"
+          },
+          "agent_id": {
+            "type": "string",
+            "title": "Agent Id"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "via_subagent": {
+            "type": "boolean",
+            "title": "Via Subagent",
+            "default": false
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "awkward_tool",
+              "bug",
+              "missing_feature",
+              "workflow"
+            ],
+            "title": "Category"
+          },
+          "doing": {
+            "type": "string",
+            "title": "Doing",
+            "default": ""
+          },
+          "what_happened": {
+            "type": "string",
+            "title": "What Happened",
+            "default": ""
+          },
+          "tool_name": {
+            "type": "string",
+            "title": "Tool Name",
+            "default": ""
+          },
+          "expected": {
+            "type": "string",
+            "title": "Expected",
+            "default": ""
+          },
+          "recent_failures": {
+            "items": {
+              "$ref": "#/components/schemas/FailureNote"
+            },
+            "type": "array",
+            "title": "Recent Failures"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "new",
+              "seen",
+              "handled"
+            ],
+            "title": "Status",
+            "default": "new"
+          },
+          "status_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "created_at",
+          "agent_id",
+          "category"
+        ],
+        "title": "DevReport",
+        "description": "agent 寫的一則回報；靈魂與對話一律是伺服器端的值。"
+      },
+      "DevReportPage": {
+        "properties": {
+          "reports": {
+            "items": {
+              "$ref": "#/components/schemas/DevReport"
+            },
+            "type": "array",
+            "title": "Reports"
+          },
+          "latest_id": {
+            "type": "integer",
+            "title": "Latest Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reports",
+          "latest_id"
+        ],
+        "title": "DevReportPage",
+        "description": "一頁回報（舊到新）與目前最新的編號。"
+      },
+      "DevReportStatusIn": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "seen",
+              "handled"
+            ],
+            "title": "Status"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "DevReportStatusIn",
+        "description": "標狀態：只往前（new → seen → handled）。"
+      },
       "DispatchCallbackPayload": {
         "properties": {
           "task_id": {
@@ -19297,6 +20465,40 @@
         ],
         "title": "FailedResult",
         "type": "object"
+      },
+      "FailureNote": {
+        "properties": {
+          "tool": {
+            "type": "string",
+            "title": "Tool"
+          },
+          "error_class": {
+            "type": "string",
+            "title": "Error Class"
+          },
+          "args": {
+            "type": "string",
+            "title": "Args",
+            "default": ""
+          },
+          "result": {
+            "type": "string",
+            "title": "Result",
+            "default": ""
+          },
+          "at": {
+            "type": "number",
+            "title": "At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tool",
+          "error_class",
+          "at"
+        ],
+        "title": "FailureNote",
+        "description": "這段對話最近一次工具沒成功（內容已遮罩、截短）。"
       },
       "FeedbackItem": {
         "properties": {

@@ -107,4 +107,9 @@ ADMIN_REQUIRED: list[dict[str, str]] = [
 
     # ── 工作區設定（ui_sessions.py）─────────────────────────────────────────
     {"method": "post", "path": "/ui/settings/workspace"},
+    # ── 開發者通道（dev_channel.py，人類 admin，ADR-0335）
+    {"method": "get", "path": "/dev-channel/admin/status"},
+    {"method": "post", "path": "/dev-channel/admin/switch"},
+    {"method": "post", "path": "/dev-channel/admin/credential"},
+    {"method": "delete", "path": "/dev-channel/admin/credential"},
 ]

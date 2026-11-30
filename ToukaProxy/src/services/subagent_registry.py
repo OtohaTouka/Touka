@@ -61,6 +61,10 @@ class SubagentRegistry:
         """結束時移除（重複移除不報錯）。"""
         self._running.pop(key, None)
 
+    def count(self) -> int:
+        """全系統正在跑的子代理數（開發者通道查工作用，ADR-0335）。"""
+        return len(self._running)
+
     def running_in(self, parent_agent_id: str, session_id: str | None) -> list[RunningSubagent]:
         """這個靈魂在這段對話派出、還在跑的子代理（早派的在前；ID 不分大小寫）。
 

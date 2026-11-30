@@ -33,6 +33,7 @@ from fastapi import Depends
 
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
+from src.models.user import User
 from src.services.auth_service import AuthService
 from src.services.identity_router import get_verified_identity
 from src.services.resource_manager import resource_manager
@@ -130,11 +131,21 @@ def has_another_owner(identity: AgentIdentity, human_id: str) -> bool:
     )
 
 
+def _active_admin(human_id: str) -> User | None:
+    users = AuthService().get_all_users()
+    user = next((u for u in users if u.id == human_id), None)
+    return user if user is not None and user.role == "admin" and user.is_active else None
+
+
+def is_active_admin(human_id: str) -> bool:
+    """這個人現在是啟用中的管理員（開發者通道的開啟者，ADR-0335）。"""
+    return _active_admin(human_id) is not None
+
+
 def owned_only_by_active_admin(identity: AgentIdentity, human_id: str) -> bool:
     """這個人現在是啟用中的管理員、擁有這個代理人，而且沒有別人擁有（開發者通道，ADR-0335）。"""
-    users = AuthService().get_all_users()
-    owner = next((user for user in users if user.id == human_id), None)
-    if owner is None or owner.role != "admin" or not owner.is_active:
+    owner = _active_admin(human_id)
+    if owner is None:
         return False
     return identity.agent_id in owner.owned_agents and not has_another_owner(identity, human_id)
 
