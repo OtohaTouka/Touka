@@ -77,7 +77,8 @@ vi.mock('@/hooks/useArtifacts', () => ({
       addArtifact: vi.fn(),
       setManuallyClosed: vi.fn(),
       setCurrentArtifact: vi.fn(),
-      updateArtifact: vi.fn()
+      updateArtifact: vi.fn(),
+      selectWhenLoaded: vi.fn()
     })
   }
 }));
