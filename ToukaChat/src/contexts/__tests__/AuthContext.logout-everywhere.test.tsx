@@ -47,7 +47,7 @@ vi.mock('@/lib/i18n', () => ({ default: { t: (k: string) => k } }));
 vi.mock('@/lib/error_handler', () => ({ logSSOTError: vi.fn() }));
 
 import { AuthProvider, useAuth } from '../AuthContext';
-import { clearAccessToken, getAccessToken } from '@/lib/connections';
+import { clearAccessToken, getAccessToken, getActiveProxyUrl } from '@/lib/connections';
 
 const wrapper = ({ children }: { children: React.ReactNode }) =>
     React.createElement(AuthProvider, null, children);
@@ -137,6 +137,32 @@ describe('AuthContext.logoutEverywhere()', () => {
         await act(async () => { await result.current.login('a@b.c', 'pw'); });
 
         expect(result.current.logoutNotice).toBeNull();
+    });
+
+    it('登入失敗時結果留著（說明正是叫人重新登入再按一次）', async () => {
+        mockLogoutEverywhereTouka.mockImplementation(async () => { clearAccessToken(); return { outcome: 'stale', cleared: true }; });
+        mockLogin.mockRejectedValue(new Error('bad password'));
+        const { result } = await signedIn();
+        await act(async () => { await result.current.logoutEverywhere(); });
+
+        await act(async () => { await result.current.login('a@b.c', 'wrong').catch(() => undefined); });
+
+        expect(result.current.logoutNotice).toBe('stale');
+    });
+
+    it('換後端時清掉結果（登入頁不在新網址旁邊留著舊後端的結果）', async () => {
+        mockLogoutEverywhereTouka.mockImplementation(async () => { clearAccessToken(); return { outcome: 'revoked', cleared: true }; });
+        const { result } = await signedIn();
+        await act(async () => { await result.current.logoutEverywhere(); });
+        expect(result.current.logoutNotice).toBe('everywhere');
+
+        try {
+            vi.mocked(getActiveProxyUrl).mockReturnValue('http://other.test:9000');
+            act(() => { window.dispatchEvent(new Event('touka_connections_updated')); });
+            expect(result.current.logoutNotice).toBeNull();
+        } finally {
+            vi.mocked(getActiveProxyUrl).mockReturnValue('http://localhost:8000');
+        }
     });
 
     it('一般登出不留結果，也清掉之前留下的', async () => {

@@ -218,7 +218,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   }, [beginOperation, current, requireCurrent, writeCard, fetchUserProfile, clearView]);
 
   const login = async (email: string, password: string) => {
-    setLogoutNotice(null);
     const operation = beginOperation();
     writeCard(operation, () => clearAccessToken());
     setAccessToken(null);
@@ -238,6 +237,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       setAccessToken(getAccessToken());
       setUser(profile);
       setIsAuthenticated(true);
+      // 登入成功才清「登出所有地方」的結果：打錯密碼時說明要留著（它正是叫人重新登入再按一次）
+      setLogoutNotice(null);
       markHasLoggedIn();
     } catch (error) {
       if (!current(operation)) throw new DOMException('Authentication operation changed', 'AbortError');

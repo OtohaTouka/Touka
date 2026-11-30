@@ -95,6 +95,7 @@ test("換後端：確認後兩個分頁都回登入頁，新後端收不到憑�
   await loginInBrowser(page);
   // 換後端＝登出舊後端的所有地方（ADR-0297 決定 4、ADR-0336）：另一個瀏覽器也要被登出
   const elsewhereContext = await browser.newContext({ baseURL: WEB_ORIGIN, locale: "zh-TW" });
+  try {
   const elsewhere = await elsewhereContext.newPage();
   await loginInBrowser(elsewhere);
   const otherTab = await context.newPage();
@@ -125,7 +126,9 @@ test("換後端：確認後兩個分頁都回登入頁，新後端收不到憑�
 
   await elsewhere.reload();
   await elsewhere.waitForURL(/\/login/, { timeout: 30_000 });
-  await elsewhereContext.close();
+  } finally {
+    await elsewhereContext.close();
+  }
 });
 
 test("換後端：新網址連不上就不換，人還在、可以重試", async ({ page, context }, info) => {

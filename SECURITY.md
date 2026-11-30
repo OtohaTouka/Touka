@@ -77,6 +77,10 @@ Touka 為本機部署系統（localhost），安全邊界設計如下：
 
 ## Known Open Vulnerabilities
 
+### 同一台主機其他埠的網頁能拿到登入卡（2026-11-30 審查找到，改動前就有；ADR-0336「代價與限制」）
+
+後端對本機（`localhost`、`127.0.0.1`、`[::1]`）與私有網段 IP 的任意埠、以及 `vscode-webview://`，放行帶憑證的跨來源請求（`ToukaProxy/src/main.py` 的 `_LOCAL_ORIGIN_REGEX`，`allow_credentials=True`），`/auth/refresh` 也不驗 Origin。refresh cookie 是 SameSite=Lax，同一台主機只差埠號算同站，所以跑在那台主機其他埠的網頁（自己的開發伺服器、本機模式下代理人起的預覽頁）能帶 cookie 打 `/auth/refresh` 並讀到登入卡，cookie 也跟著換新、不會被認成偷卡；「登出所有地方」擋不住常駐的這種網頁。修法（帶憑證的跨來源只放行 UI 來源，或認證端點驗 Origin，同時不弄壞用 127.0.0.1、區網 IP、手機連自架）要另外寫計畫。在那之前，不要在跑 Touka 的主機上開來路不明的網頁服務。
+
 ### 目前只適合一個人或互相信任的人使用
 
 Touka 的權限是以「使用者都互相信任」來設計的：擁有靈魂的使用者權限很大，帳號之間的隔離也不完整。請不要把帳號開給不信任的人，也不要在沒有額外防護的情況下把服務開到網路上（預設只綁本機）。

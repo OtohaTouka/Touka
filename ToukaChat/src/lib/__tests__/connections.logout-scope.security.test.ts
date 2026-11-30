@@ -9,6 +9,7 @@ import {
   getAccessToken,
   logoutEverywhereTouka,
   logoutTouka,
+  refreshAccessToken,
   setAccessToken,
 } from '../connections';
 import type { Connection } from '../types';
@@ -150,6 +151,18 @@ describe('logoutEverywhereTouka', () => {
     await expect(logoutEverywhereTouka()).resolves.toEqual({ outcome: 'failed', cleared: false });
     expect(sentUrls()).toEqual([`${A}/v1/auth/logout/all`]);
     expect(getAccessToken()).toBe(expired);
+  });
+
+  it('送出中同一個帳號續期換了卡：照樣清卡（後端先換卡、再撤銷全部，新卡也已失效）', async () => {
+    const renewed = `${b64({ alg: 'none' })}.${b64({ type: 'access', sub: 'u1', exp: 4_000_000_001 })}.sig`;
+    fetchMock.mockImplementation(async (url) => {
+      if (String(url).endsWith('/v1/auth/refresh')) return json({ access_token: renewed, token_type: 'bearer' });
+      await refreshAccessToken(A);
+      expect(getAccessToken()).toBe(renewed);
+      return json({ message: 'ok', revoked: true });
+    });
+    await expect(logoutEverywhereTouka()).resolves.toEqual({ outcome: 'revoked', cleared: true });
+    expect(getAccessToken()).toBeNull();
   });
 
   it('送出中重新登入：成功也不清掉新的卡', async () => {
