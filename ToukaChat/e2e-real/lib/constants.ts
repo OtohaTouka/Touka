@@ -127,6 +127,27 @@ export const MODEL_EMPTY_REPLY_REQUEST = "E2E_MODEL_EMPTY_REPLY 這則會失敗"
 export const MODEL_HOLD_REQUEST = "E2E_MODEL_HOLD 等一下再回";
 export const FAKE_TEXT_REPLY = "假模型的回覆：收到。";
 export const FAKE_AFTER_TOOL_REPLY = "假模型的回覆：工具結果收到。";
+// 假模型看到就回一個成品（artifact-feedback）：React 計數器開頭照一般寫法 import React，
+// 驗框裡的 require 交得出 React；HTML 那個拿來看成品區的順序與較舊／較新。
+export const ARTIFACT_REACT_REQUEST = "E2E_ARTIFACT_REACT 給我計數器";
+export const ARTIFACT_HTML_REQUEST = "E2E_ARTIFACT_HTML 給我網頁";
+export const ARTIFACT_REACT_BUTTON = "計數器按了";
+export const ARTIFACT_HTML_TEXT = "這是網頁成品";
+export const ARTIFACT_REPLIES: ReadonlyArray<readonly [string, string]> = [
+  [ARTIFACT_REACT_REQUEST, [
+    "計數器：",
+    "",
+    "```tsx",
+    "import React, { useState } from 'react';",
+    "",
+    "export default function Counter() {",
+    "  const [n, setN] = useState(0);",
+    `  return <button onClick={() => setN(n + 1)}>${ARTIFACT_REACT_BUTTON} {n} 次</button>;`,
+    "}",
+    "```",
+  ].join("\n")],
+  [ARTIFACT_HTML_REQUEST, ["網頁：", "", "```html", `<p>${ARTIFACT_HTML_TEXT}</p>`, "```"].join("\n")],
+];
 
 // global-setup 交給測試行程的環境變數（只有沙盒帳號）。
 export const ENV_EMAIL = "E2E_REAL_EMAIL";

@@ -1,5 +1,6 @@
 import http from "node:http";
 import {
+  ARTIFACT_REPLIES,
   CANARY_API_KEY,
   FAKE_AFTER_TOOL_REPLY,
   FAKE_MODEL_ID,
@@ -62,6 +63,9 @@ function assistantReply(call: ModelCall): AssistantMessage {
       ],
     };
   }
+  const newest = newestUserText(call);
+  const artifact = ARTIFACT_REPLIES.find(([request]) => newest.includes(request));
+  if (artifact) return { role: "assistant", content: artifact[1] };
   return { role: "assistant", content: FAKE_TEXT_REPLY };
 }
 

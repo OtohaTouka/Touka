@@ -2602,7 +2602,17 @@
       "empty_no_artifact": "No artifact to select yet",
       "empty_hint": "AI-generated code or diagrams will appear here",
       "render_fatal_error": "The renderer hit a fatal error. Try switching artifacts or checking the syntax.",
-      "mermaid_awaiting_valid_syntax": "Waiting for valid syntax..."
+      "mermaid_awaiting_valid_syntax": "Waiting for valid syntax...",
+      "older": "Older",
+      "newer": "Newer",
+      "scale_fit": "FIT",
+      "scale_original": "SIZE",
+      "view_preview": "PREVIEW",
+      "view_code": "CODE",
+      "apply_to_project": "Apply to Project",
+      "applying": "Applying...",
+      "applied": "Applied",
+      "retry": "Retry"
     },
     "react": {
       "transpile_failed": "Compile failed: {{error}}",

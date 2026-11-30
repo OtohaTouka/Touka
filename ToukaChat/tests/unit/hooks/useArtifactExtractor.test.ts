@@ -30,6 +30,7 @@ describe('useArtifactExtractor', () => {
   let mockAddArtifact: ReturnType<typeof vi.fn>;
   let mockUpdateArtifact: ReturnType<typeof vi.fn>;
   let mockSetCurrentArtifact: ReturnType<typeof vi.fn>;
+  let mockSelectWhenLoaded: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     mockClearArtifacts = vi.fn();
@@ -37,13 +38,16 @@ describe('useArtifactExtractor', () => {
     mockAddArtifact = vi.fn().mockReturnValue('art-1');
     mockUpdateArtifact = vi.fn();
     mockSetCurrentArtifact = vi.fn();
+    mockSelectWhenLoaded = vi.fn();
 
     (useArtifacts.getState as any).mockReturnValue({
+      artifacts: [{ id: 'art-1' }],
       clearArtifacts: mockClearArtifacts,
       loadArtifacts: mockLoadArtifacts,
       addArtifact: mockAddArtifact,
       updateArtifact: mockUpdateArtifact,
       setCurrentArtifact: mockSetCurrentArtifact,
+      selectWhenLoaded: mockSelectWhenLoaded,
     });
   });
 
@@ -57,8 +61,9 @@ describe('useArtifactExtractor', () => {
 
     renderHook(() => useArtifactExtractor('session-1', false, history as any));
 
-    expect(mockClearArtifacts).toHaveBeenCalled();
-    expect(mockLoadArtifacts).toHaveBeenCalledWith([{ content: '```\ncode\n```', type: 'code' }]);
+    // 整批換掉由 loadArtifacts 做（它要先看原本選的是哪個），所以不先清空；每個成品記著來源回覆
+    expect(mockClearArtifacts).not.toHaveBeenCalled();
+    expect(mockLoadArtifacts).toHaveBeenCalledWith([{ content: '```\ncode\n```', type: 'code', nodeId: '1' }]);
   });
 
   it('processes stream chunk and adds artifact', () => {
@@ -76,8 +81,12 @@ describe('useArtifactExtractor', () => {
     const { result } = renderHook(() => useArtifactExtractor('session-1', true, { messages: {}, currentId: null }));
     const dispatchSpy = vi.spyOn(window, 'dispatchEvent');
 
-    result.current.finalizeStream('```\nfinal code');
-    expect(mockAddArtifact).toHaveBeenCalledWith({ content: '```\nfinal code', type: 'code' });
+    result.current.finalizeStream('```\nfinal code', 'n9');
+    // 回覆結束不再用串流中記的 id 加、改、選（可能已失效）；只指定這則回覆的最後一個成品
+    expect(mockAddArtifact).not.toHaveBeenCalled();
+    expect(mockUpdateArtifact).not.toHaveBeenCalled();
+    expect(mockSetCurrentArtifact).not.toHaveBeenCalled();
+    expect(mockSelectWhenLoaded).toHaveBeenCalledWith({ content: '```\nfinal code', type: 'code', nodeId: 'n9' });
     expect(dispatchSpy).toHaveBeenCalled();
   });
 });
