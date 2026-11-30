@@ -170,21 +170,23 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   });
 
   // ── ADR-0080 artifact 協調：active session 串流即時更新 + 完成回填 staticHistory ──
-  // 即時 artifact 只對 active session 生效（背景串流不打擾面板）；串流完成（active 的 entry
-  // 消失）時 finalize（開面板）並把已寫回 sessions 的完成樹回填 staticHistory，使顯示無縫接續。
-  const prevStreamRef = useRef<{ had: boolean; aiText: string }>({ had: false, aiText: '' });
+  // 即時 artifact 只對 active session 生效（背景串流不打擾面板），且只在還在送的時候餵
+  // （結束或出錯後 entry 可能還留著，那時清單已照歷史重新擷取，不能再用串流中記的 id）；
+  // 串流完成（active 的 entry 消失）時 finalize（指定這則回覆的成品、開面板）並把已寫回
+  // sessions 的完成樹回填 staticHistory，使顯示無縫接續。
+  const prevStreamRef = useRef<{ had: boolean; aiText: string; nodeId?: string }>({ had: false, aiText: '' });
   useEffect(() => {
     if (activeStream) {
-      if (activeStream.aiText) processStreamChunk(activeStream.aiText);
-      prevStreamRef.current = { had: true, aiText: activeStream.aiText };
+      if (isSending && activeStream.aiText) processStreamChunk(activeStream.aiText);
+      prevStreamRef.current = { had: true, aiText: activeStream.aiText, nodeId: activeStream.assistantMsgId };
     } else if (prevStreamRef.current.had && activeSessionId) {
-      finalizeStream(prevStreamRef.current.aiText);
+      finalizeStream(prevStreamRef.current.aiText, prevStreamRef.current.nodeId);
       const sess = sessions.find(s => s.id === activeSessionId);
       // eslint-disable-next-line react-hooks/set-state-in-effect -- 同步串流完成結果回 staticHistory
       if (sess) setStaticHistory(migrateFlatToTree(sess.messages));
       prevStreamRef.current = { had: false, aiText: '' };
     }
-  }, [activeStream, activeSessionId, sessions, processStreamChunk, finalizeStream]);
+  }, [activeStream, activeSessionId, isSending, sessions, processStreamChunk, finalizeStream]);
 
   const activeIdRef = useRef(activeSessionId);
   useEffect(() => { activeIdRef.current = activeSessionId; }, [activeSessionId]);

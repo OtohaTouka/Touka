@@ -41,6 +41,7 @@ describe('useArtifactExtractor', () => {
     mockSelectWhenLoaded = vi.fn();
 
     (useArtifacts.getState as any).mockReturnValue({
+      artifacts: [{ id: 'art-1' }],
       clearArtifacts: mockClearArtifacts,
       loadArtifacts: mockLoadArtifacts,
       addArtifact: mockAddArtifact,
@@ -80,10 +81,12 @@ describe('useArtifactExtractor', () => {
     const { result } = renderHook(() => useArtifactExtractor('session-1', true, { messages: {}, currentId: null }));
     const dispatchSpy = vi.spyOn(window, 'dispatchEvent');
 
-    result.current.finalizeStream('```\nfinal code');
-    expect(mockAddArtifact).toHaveBeenCalledWith({ content: '```\nfinal code', type: 'code' });
-    // 接著的重新擷取要停在這則回覆的最後一個成品
-    expect(mockSelectWhenLoaded).toHaveBeenCalledWith({ content: '```\nfinal code', type: 'code' });
+    result.current.finalizeStream('```\nfinal code', 'n9');
+    // 回覆結束不再用串流中記的 id 加、改、選（可能已失效）；只指定這則回覆的最後一個成品
+    expect(mockAddArtifact).not.toHaveBeenCalled();
+    expect(mockUpdateArtifact).not.toHaveBeenCalled();
+    expect(mockSetCurrentArtifact).not.toHaveBeenCalled();
+    expect(mockSelectWhenLoaded).toHaveBeenCalledWith({ content: '```\nfinal code', type: 'code', nodeId: 'n9' });
     expect(dispatchSpy).toHaveBeenCalled();
   });
 });

@@ -12,7 +12,7 @@ export interface Artifact {
   nodeId?: string;
 }
 
-/** 認同一個成品用的鍵：來源回覆、種類、內容（id 每次重新擷取都會換，不能拿來認）。 */
+/** 認同一個成品用的鍵：來源回覆、種類、內容（串流中加的成品重新擷取後 id 會換，不能拿 id 來認）。 */
 export type ArtifactKey = Pick<Artifact, 'type' | 'content'> & { nodeId?: string };
 
 const sameArtifact = (a: Omit<Artifact, 'id'>, key: ArtifactKey): boolean =>
@@ -32,6 +32,27 @@ function pickSelection(
     : undefined;
   return { chosen: keep ?? list.at(-1), pendingLeft: pending };
 }
+
+const newArtifactId = () => Math.random().toString(36).substring(2, 9);
+
+/**
+ * 重新擷取時沿用舊編號：來源回覆、種類、內容都相同的就是同一個成品，id 不換，
+ * 預覽框才不會因 key 改變而重新掛載（React 成品的狀態不歸零）。串流中加的沒有來源回覆，一律給新 id。
+ */
+function keepIds(previous: Artifact[], incoming: Omit<Artifact, 'id'>[]): Artifact[] {
+  const used = new Set<string>();
+  return incoming.map((a) => {
+    const old = a.nodeId === undefined ? undefined
+      : previous.find((p) => !used.has(p.id) && sameArtifact(p, { type: a.type, content: a.content, nodeId: a.nodeId }));
+    if (!old) return { ...a, id: newArtifactId() };
+    used.add(old.id);
+    return { ...a, id: old.id };
+  });
+}
+
+const sameFields = (a: Artifact, b: Artifact): boolean =>
+  a.id === b.id && a.title === b.title && a.type === b.type && a.content === b.content
+  && a.language === b.language && a.nodeId === b.nodeId;
 
 export interface MissionTask {
   id: string;
@@ -59,7 +80,7 @@ interface ArtifactState {
   isOpen: boolean;
   activeTab: 'system' | 'artifacts' | 'project' | 'mission' | 'debug';
   missionData: MissionData | null;
-  /** 回覆結束時要選的成品；下一次重新擷取出現了就選它，沒出現就留到出現或清空為止。 */
+  /** 回覆結束時要選的成品；下一次重新擷取出現了就選它，沒出現就留到出現、清空或換對話為止。 */
   pendingSelection: ArtifactKey | null;
 
   // Actions
@@ -71,7 +92,7 @@ interface ArtifactState {
   updateArtifact: (id: string, content: string) => void;
   clearArtifacts: (scopeReset?: boolean) => void;
   loadArtifacts: (artifacts: Omit<Artifact, 'id'>[]) => void;
-  selectWhenLoaded: (key: ArtifactKey) => void;
+  selectWhenLoaded: (key: ArtifactKey | null) => void;
   isManuallyClosed: boolean;
   setManuallyClosed: (closed: boolean) => void;
 }
@@ -87,7 +108,7 @@ export const useArtifacts = create<ArtifactState>((set) => ({
 
   // 清單一律舊的在前：新的加在最後，編號 1～N 由舊到新（artifact-feedback PR 1）
   addArtifact: (artifactData) => {
-    const id = Math.random().toString(36).substring(2, 9);
+    const id = newArtifactId();
     const newArtifact = { ...artifactData, id };
 
     set((state) => ({
@@ -116,15 +137,16 @@ export const useArtifacts = create<ArtifactState>((set) => ({
     ...(scopeReset ? { missionData: null, isOpen: false, activeTab: 'system' as const, isManuallyClosed: false } : {}),
   }),
   loadArtifacts: (newArtifacts) => set((state) => {
-    const mappedArtifacts = newArtifacts.map(a => ({ ...a, id: Math.random().toString(36).substring(2, 9) }));
+    const mapped = keepIds(state.artifacts, newArtifacts);
+    const unchanged = mapped.length === state.artifacts.length && mapped.every((a, i) => sameFields(a, state.artifacts[i]));
+    const artifacts = unchanged ? state.artifacts : mapped;
     const previous = state.artifacts.find((a) => a.id === state.currentArtifactId);
-    const { chosen, pendingLeft } = pickSelection(mappedArtifacts, state.pendingSelection, previous);
-    return {
-      artifacts: mappedArtifacts,
-      currentArtifactId: chosen?.id ?? null,
-      pendingSelection: pendingLeft,
-    };
+    const { chosen, pendingLeft } = pickSelection(artifacts, state.pendingSelection, previous);
+    const currentArtifactId = chosen?.id ?? null;
+    // 什麼都沒變就回傳原本的 state：不通知訂閱者，畫面不重畫（每打一個字都會重新擷取一次）
+    if (unchanged && currentArtifactId === state.currentArtifactId && pendingLeft === state.pendingSelection) return state;
+    return { artifacts, currentArtifactId, pendingSelection: pendingLeft };
   }),
-  selectWhenLoaded: (key) => set({ pendingSelection: key }),
+  selectWhenLoaded: (key) => set((state) => (key === null && state.pendingSelection === null ? state : { pendingSelection: key })),
   setManuallyClosed: (closed) => set({ isManuallyClosed: closed }),
 }));

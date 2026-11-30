@@ -94,6 +94,45 @@ describe('成品清單的順序與選取（store）', () => {
     expect(state().pendingSelection).toBeNull();
   });
 
+  it('回覆結束指定的成品要對到來源回覆：別則回覆一字不差的不算', () => {
+    state().selectWhenLoaded({ type: 'web', content: 'same', nodeId: 'a1' });
+    state().loadArtifacts([
+      { title: 'A', type: 'web', content: 'same', nodeId: 'a1' },
+      { title: 'B', type: 'web', content: 'same', nodeId: 'a2' },
+    ]);
+    expect(current()?.nodeId).toBe('a1');
+  });
+
+  it('重新載入同一批成品沿用原本的編號；什麼都沒變就不通知畫面', () => {
+    const list = [
+      { title: 'A', type: 'web' as const, content: 'a', nodeId: 'a1' },
+      { title: 'B', type: 'web' as const, content: 'b', nodeId: 'a2' },
+    ];
+    state().loadArtifacts(list);
+    const before = state();
+    const ids = before.artifacts.map((a) => a.id);
+    let notified = 0;
+    const unsubscribe = useArtifacts.subscribe(() => { notified += 1; });
+    state().loadArtifacts(list.map((a) => ({ ...a })));
+    unsubscribe();
+    expect(state().artifacts.map((a) => a.id)).toEqual(ids);
+    expect(state()).toBe(before);
+    expect(notified).toBe(0);
+  });
+
+  it('多了新成品時舊的沿用編號、新的拿新編號；串流中加的（沒有來源回覆）不沿用', () => {
+    state().addArtifact({ title: 'S', type: 'web', content: 'b' });
+    const streamed = state().artifacts[0].id;
+    state().loadArtifacts([{ title: 'A', type: 'web', content: 'a', nodeId: 'a1' }]);
+    const first = state().artifacts[0].id;
+    state().loadArtifacts([
+      { title: 'A', type: 'web', content: 'a', nodeId: 'a1' },
+      { title: 'B', type: 'web', content: 'b', nodeId: 'a2' },
+    ]);
+    expect(state().artifacts[0].id).toBe(first);
+    expect([first, streamed]).not.toContain(state().artifacts[1].id);
+  });
+
   it('清空時一併清掉待選的', () => {
     state().selectWhenLoaded({ type: 'web', content: 'new' });
     state().clearArtifacts();
@@ -129,6 +168,57 @@ describe('成品清單的順序與選取（擷取＋store）', () => {
     rerender({ sending: false, tree: history(['一', '二', '三']) });
     expect(current()?.nodeId).toBe('a3');
     expect(position()).toBe('3 / 3');
+  });
+
+  it('回覆結束的實際順序（完整歷史→結束→完整歷史）：每一步選的都在清單裡，最後停在這則回覆', () => {
+    const before = history(['一', '二']);
+    const after = () => history(['一', '二', '三']);
+    const { result, rerender } = renderHook(
+      ({ sending, tree }) => useArtifactExtractor('s1', sending, tree),
+      { initialProps: { sending: false, tree: before } },
+    );
+    const inList = () => state().artifacts.some((a) => a.id === state().currentArtifactId);
+    state().setCurrentArtifact(state().artifacts[0].id);
+    rerender({ sending: true, tree: before });
+    act(() => result.current.processStreamChunk(html('三')));
+    // ChatProvider：entry 消失那次重畫先照完整歷史重新擷取，接著才 finalize，再回填一次
+    rerender({ sending: false, tree: after() });
+    expect(inList()).toBe(true);
+    act(() => result.current.finalizeStream(html('三'), 'a3'));
+    expect(inList()).toBe(true);
+    expect(current()?.nodeId).toBe('a3');
+    rerender({ sending: false, tree: after() });
+    expect(current()?.nodeId).toBe('a3');
+    expect(position()).toBe('3 / 3');
+  });
+
+  it('清單被重新擷取換掉後才到的串流內容：不重加、不選失效的編號', () => {
+    const before = history(['一', '二']);
+    const { result, rerender } = renderHook(
+      ({ sending, tree }) => useArtifactExtractor('s1', sending, tree),
+      { initialProps: { sending: false, tree: before } },
+    );
+    rerender({ sending: true, tree: before });
+    act(() => result.current.processStreamChunk(html('三')));
+    rerender({ sending: false, tree: history(['一', '二', '三']) });
+    act(() => result.current.processStreamChunk(html('三')));
+    expect(state().artifacts).toHaveLength(3);
+    expect(state().artifacts.some((a) => a.id === state().currentArtifactId)).toBe(true);
+  });
+
+  it('打字等重畫造成的重新擷取不換編號（預覽框不重掛）', () => {
+    const { rerender } = renderHook(({ t }) => useArtifactExtractor('s1', false, t), { initialProps: { t: history(['一', '二']) } });
+    const ids = state().artifacts.map((a) => a.id);
+    rerender({ t: history(['一', '二']) });
+    expect(state().artifacts.map((a) => a.id)).toEqual(ids);
+  });
+
+  it('換對話時，上一段對話等著要選的成品作廢', () => {
+    const { rerender } = renderHook(({ s }) => useArtifactExtractor(s, false, history(['一'])), { initialProps: { s: 's1' } });
+    act(() => state().selectWhenLoaded({ type: 'web', content: 'x', nodeId: 'zz' }));
+    expect(state().pendingSelection).not.toBeNull();
+    rerender({ s: 's2' });
+    expect(state().pendingSelection).toBeNull();
   });
 
   it('沒有回覆結束時的重新擷取（例如別處存檔）保留使用者選的', () => {
