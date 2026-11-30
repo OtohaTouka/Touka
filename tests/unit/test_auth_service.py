@@ -63,8 +63,8 @@ def test_login_token_generation(tmp_path):
     assert "refresh_token" in tokens
     
     user = auth_service.get_user_by_email("test@touka.io")
-    assert user.refresh_token_exp is not None
-    assert user.refresh_token_exp > get_current_epoch()
+    assert user.latest_refresh_exp() is not None
+    assert user.latest_refresh_exp() > get_current_epoch()
 def test_refresh_token_validation(tmp_path):
     users_file = tmp_path / "users.json"
     auth_service = AuthService(users_file_path=str(users_file))

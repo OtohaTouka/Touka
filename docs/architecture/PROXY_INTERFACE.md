@@ -661,7 +661,7 @@ edit_soul沿既有0-based/min50/protected delete；dispatch_subagent_group每批
     - **註冊/刷新速率限制 (P6 fix)** ⭐：`/auth/register` 與 `/auth/refresh` 同樣採 IP 滑動視窗速率限制，防止暴力攻擊。
     - **換發機制**: `/auth/refresh` 支援靜默刷新，前提是 `users.json` 中的 Refresh Token 尚未過期。
     - **Token Rotation (H6 fix)** ⭐：每次 `/auth/refresh` 同時簽發新 access token + **新 refresh token**，舊 token 立即失效（限制竊取後的曝險窗口）。
-    - **jti Replay Detection (P13 fix)** ⭐：Refresh token 包含唯一 `jti` claim（UUID）；`users.json` 的 `refresh_token_jti` 欄位儲存當前合法 jti；重用舊 token 觸發 `AUTH_REFRESH_TOKEN_REUSE`（HTTP 401）並撤銷全部 session。
+    - **jti Replay Detection (P13 fix)** ⭐：Refresh token 包含唯一 `jti` claim（UUID）與裝置的 `sid`；`users.json` 的 `refresh_sessions` 每個裝置各存一個合法 jti（最多 10 處，超過時最久沒用的那處要重新登入）；重用舊 token 觸發 `AUTH_REFRESH_TOKEN_REUSE`（HTTP 401）並撤銷全部裝置的 session。寬限內（30 秒，同一處多分頁）改發這處目前的卡。找不到 `sid`（被擠掉、已撤銷）只回 `AUTH_INVALID_TOKEN`。升級前沒有 `sid` 的卡第一次續期時轉換。回應格式不變：`refresh_token_exp` 是所有裝置裡最晚的（ADR-0335）。
     - **自助改密碼 (DA25)** ⭐：`POST /v1/auth/change-password`（`get_current_user`，僅能改自己）——驗當前密碼→設新密碼（`min_length=8`）→清 `is_temp_password`→撤銷 refresh token→刪 bootstrap 一次性密碼檔。補上臨時/一般密碼使用者原本缺失的自助改密通道。
     - **帳號停權強制 (DA23)** ⭐：`User.is_active`（`status=="active"`，SSOT property）在四閘門強制——`authenticate_user`（登入→403）、`verify_token`（中央 Bearer 閘→token 失效）、`get_current_user`（拒絕）、`refresh_access_token`（不換發、不誤觸 replay 撤銷）。停權即時生效、解除即恢復。
 - **代理人身分 (Agent Identity)**：

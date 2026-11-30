@@ -72,7 +72,7 @@ def test_concurrent_second_request_within_grace_succeeds(tmp_path):
     assert "refresh_token" in tab2_tokens
 
     user = svc.get_user_by_email("tab@test.io")
-    assert user.refresh_token_exp is not None, "Session must NOT be revoked for concurrent request"
+    assert user.latest_refresh_exp() is not None, "Session must NOT be revoked for concurrent request"
 
 
 def test_three_concurrent_tabs_within_grace_all_succeed(tmp_path):
@@ -93,7 +93,7 @@ def test_three_concurrent_tabs_within_grace_all_succeed(tmp_path):
     assert "access_token" in tokens3
 
     user = svc.get_user_by_email("tab@test.io")
-    assert user.refresh_token_exp is not None
+    assert user.latest_refresh_exp() is not None
 
 
 def test_previous_jti_after_grace_triggers_reuse(tmp_path):
@@ -116,7 +116,7 @@ def test_previous_jti_after_grace_triggers_reuse(tmp_path):
     assert exc_info.value.code == ErrorCode.AUTH_REFRESH_TOKEN_REUSE
 
     user = svc.get_user_by_email("tab@test.io")
-    assert user.refresh_token_exp is None, "Session must be revoked after grace-expired replay"
+    assert user.latest_refresh_exp() is None, "Session must be revoked after grace-expired replay"
 
 
 def test_replay_from_unrelated_old_jti_triggers_reuse(tmp_path):
@@ -143,4 +143,4 @@ def test_replay_from_unrelated_old_jti_triggers_reuse(tmp_path):
     assert exc_info.value.code == ErrorCode.AUTH_REFRESH_TOKEN_REUSE
 
     user = svc.get_user_by_email("tab@test.io")
-    assert user.refresh_token_exp is None, "Session must be revoked for stale JTI replay"
+    assert user.latest_refresh_exp() is None, "Session must be revoked for stale JTI replay"

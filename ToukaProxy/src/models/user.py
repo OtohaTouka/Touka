@@ -1,6 +1,9 @@
 """User models for ToukaProxy."""
 
-from pydantic import BaseModel, EmailStr, Field  # noqa: TC002
+from collections.abc import Iterable
+from typing import Any
+
+from pydantic import BaseModel, EmailStr, Field, model_validator  # noqa: TC002
 
 
 class UserBase(BaseModel):
@@ -23,6 +26,28 @@ class UserCreate(UserBase):
     """Model for creating a new user."""
     password: str
 
+
+class RefreshSession(BaseModel):
+    """一個裝置（瀏覽器）的續期卡：每處各自輪替、各自寬限（login-refresh PR 2）."""
+
+    sid: str
+    jti: str
+    previous_jti: str | None = None  # 上一次輪替前的 jti，給同一處多分頁的寬限用
+    rotated_at: int | None = None
+    exp: int
+    created_at: int
+    last_used_at: int
+    legacy_jti: str | None = None  # 從升級前沒有 sid 的舊卡轉換來時，那張舊卡的 jti
+
+
+def latest_refresh_exp(sessions: Iterable[RefreshSession], legacy_exp: int | None) -> int | None:
+    """所有裝置與升級前舊欄位裡最晚的續期卡到期時間；都沒有回 None（SSOT：心跳、UserOut 共用）."""
+    candidates = [session.exp for session in sessions]
+    if legacy_exp:
+        candidates.append(legacy_exp)
+    return max(candidates) if candidates else None
+
+
 class User(UserBase):
     """Full user model including sensitive and internal fields."""
     id: str
@@ -34,13 +59,20 @@ class User(UserBase):
     # P3（認證縫）：最近一次登出/撤銷的 epoch 秒＝access 撤銷水位（與 password_changed_at
     # 取 max）。此前簽發的 access token 立即失效——登出即撤，不再殘活至 1h 自然過期。
     tokens_revoked_at: int | None = None
+    # 以下四個是升級前「一個帳號一張續期卡」的欄位，只給升級前沒有 sid 的舊卡轉換用。
     refresh_token_exp: int | None = None
     refresh_token_jti: str | None = None      # P13 fix: jti for replay detection
     previous_refresh_jti: str | None = None   # Grace period: JTI before last rotation
     refresh_jti_rotated_at: int | None = None # Grace period: epoch when current JTI was issued
+    refresh_sessions: list[RefreshSession] = Field(default_factory=list)
+    legacy_converted_at: int | None = None  # 第一張舊卡轉換成 session 的時間
     last_active_at: int | None = None
     created_at: int | None = None
     owned_agents: list[str] = Field(default_factory=list)
+
+    def latest_refresh_exp(self) -> int | None:
+        """這個帳號最晚的續期卡到期時間。"""
+        return latest_refresh_exp(self.refresh_sessions, self.refresh_token_exp)
 
 class UserOut(UserBase):
     """User model for public API responses, excluding sensitive data."""
@@ -49,3 +81,18 @@ class UserOut(UserBase):
     last_active_at: int | None = None
     created_at: int | None = None
     owned_agents: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _latest_refresh_exp(cls, data: Any) -> Any:
+        """回應的 refresh_token_exp 是所有裝置裡最晚的；session 本身不進回應。
+
+        端點回傳 User、由 FastAPI 驗成 UserOut（讀屬性），不會經過 User 自己的方法，所以在這裡算。
+        """
+        if isinstance(data, User):
+            return data.model_copy(update={"refresh_token_exp": data.latest_refresh_exp()})
+        if not isinstance(data, dict) or "refresh_sessions" not in data:
+            return data
+        sessions = [RefreshSession.model_validate(s) for s in data.get("refresh_sessions") or []]
+        latest = latest_refresh_exp(sessions, data.get("refresh_token_exp"))
+        return {**data, "refresh_token_exp": latest}
