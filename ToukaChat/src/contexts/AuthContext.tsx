@@ -19,6 +19,8 @@ import {
   logoutTouka,
   CONNECTIONS_STORAGE_KEY,
 } from '../lib/connections';
+import { settleLoopbackHost } from '../lib/canonical_host';
+import { CONFIG } from '../lib/config';
 import { logSSOTError } from '../lib/error_handler';
 import i18n from '../lib/i18n';
 
@@ -166,6 +168,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     window.addEventListener('touka_connections_updated', changeOrigin);
     window.addEventListener('storage', onStorage);
     const initAuth = async () => {
+      // 網頁和後端的本機名字不一致時先換成後端的名字，續期卡才存得下；換頁中不續期、保持載入中。
+      if (settleLoopbackHost(proxyUrl, CONFIG.PROXY_URL)) return;
       const operation = beginOperation();
       try {
         const data = await authService.refresh({
