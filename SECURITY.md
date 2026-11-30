@@ -77,6 +77,10 @@ Touka 為本機部署系統（localhost），安全邊界設計如下：
 
 ## Known Open Vulnerabilities
 
+### 同一台主機其他埠的網頁能拿到登入卡（2026-11-30 審查找到，改動前就有；ADR-0336「代價與限制」）
+
+後端對本機（`localhost`、`127.0.0.1`、`[::1]`）與私有網段 IP 的任意埠、以及 `vscode-webview://`，放行帶憑證的跨來源請求（`ToukaProxy/src/main.py` 的 `_LOCAL_ORIGIN_REGEX`，`allow_credentials=True`），`/auth/refresh` 也不驗 Origin。refresh cookie 是 SameSite=Lax，同一台主機只差埠號算同站，所以跑在那台主機其他埠的網頁（自己的開發伺服器、本機模式下代理人起的預覽頁）能帶 cookie 打 `/auth/refresh` 並讀到登入卡，cookie 也跟著換新、不會被認成偷卡；「登出所有地方」擋不住常駐的這種網頁。修法（帶憑證的跨來源只放行 UI 來源，或認證端點驗 Origin，同時不弄壞用 127.0.0.1、區網 IP、手機連自架）要另外寫計畫。在那之前，不要在跑 Touka 的主機上開來路不明的網頁服務。
+
 ### 目前只適合一個人或互相信任的人使用
 
 Touka 的權限是以「使用者都互相信任」來設計的：擁有靈魂的使用者權限很大，帳號之間的隔離也不完整。請不要把帳號開給不信任的人，也不要在沒有額外防護的情況下把服務開到網路上（預設只綁本機）。
@@ -202,6 +206,14 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 ## Known Resolved Vulnerabilities
 
 以下是歷次內部審計與修補的紀錄。C1–N12、P1–P34、DA1–DA28、SP1–SP8 這類編號是當時審計批次裡的項目代號；設計與取捨寫在各項附的 ADR。開源之前的修補發生在私人 repo，文中的 PR 編號與 commit 在這個 repo 找不到。
+
+### 被擠掉的那處 access token 還能用、只登出一處時那處的 access token 不失效（2026-11-30，session-revoke PR B，ADR-0336）
+
+| 弱點 | 修正與驗證 |
+|---|---|
+| 被 10 處上限擠掉的那處，手上的 access token 還能用到 1 小時（ADR-0334 決定 2 接受的限制） | access token 帶那一處的 `sid`，`sid` 已不在 `refresh_sessions` 就當作失效。`tests/unit/test_session_revoke_security.py` |
+| 「登出」改成只登出一處、不設水位後，那一處的 access token 會留到到期 | 同一個 `sid` 檢查：只登出一處時那處的 access token 立刻失效，別處照樣能用；要讓偷到的卡失效改按「登出所有地方」（撤銷全部並設水位）或改密碼。同上，另有端點測試驗另一個瀏覽器還在登入 |
+| 這處的登入早已失效時按「登出所有地方」，後端認不出是誰、其實沒登出其他地方，回登入頁時提示又跟著畫面消失，看起來和成功一樣 | 結果由登入頁自己顯示（`AuthContext.logoutNotice`）：失效時說沒辦法確認其他地方、建議重新登入再按或改密碼。`ToukaChat/tests/auth/LoginLogoutNotice.test.tsx`、`AuthContext.logout-everywhere.test.tsx`、實際驗證 `e2e-real/refresh-sessions.spec.ts` |
 
 ### 解除停權後被偷的卡復活、作廢的舊卡能把人登出（2026-11-30，session-revoke PR A，ADR-0334 修訂）
 

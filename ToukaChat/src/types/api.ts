@@ -4083,15 +4083,32 @@ export interface paths {
         put?: never;
         /**
          * Logout
-         * @description 使用者登出：撤銷後端 token 並清除 Cookie。
-         *
-         *     P3（認證縫）：改為**憑 refresh cookie** 撤銷——舊制依賴 get_current_user
-         *     （需有效 Bearer），使用者閒置逾 1h（access 過期）點登出即得 401 → revoke 從未執行
-         *     → 30 天 refresh cookie 完好 → 下次開頁 session 自動復活（「登出了其實沒登出」）。
-         *     ADR-0334 修訂：只有帳號裡現存的一處的卡才撤銷，作廢的舊卡不能再拿來把人登出；
-         *     不論結果都清 cookie，回應的 ``revoked`` 說有沒有真的撤銷。
+         * @description 只登出這一處（ADR-0336）：別處的登入不受影響，這處的登入卡立刻失效。
          */
         post: operations["logout_v1_auth_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/logout/all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Logout All
+         * @description 登出所有地方（ADR-0336）：撤銷這個帳號所有登入並設水位；換後端也走這裡（ADR-0297）。
+         *
+         *     不驗 Origin：和登出、續期一樣靠 refresh cookie 的 SameSite=lax，其他網站送不出 cookie；
+         *     ``UI_DEFAULT_URL`` 沒設對的部署若驗 Origin 會一律 403，讓這顆按鈕失效。
+         */
+        post: operations["logout_all_v1_auth_logout_all_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4312,15 +4329,32 @@ export interface paths {
         put?: never;
         /**
          * Logout
-         * @description 使用者登出：撤銷後端 token 並清除 Cookie。
-         *
-         *     P3（認證縫）：改為**憑 refresh cookie** 撤銷——舊制依賴 get_current_user
-         *     （需有效 Bearer），使用者閒置逾 1h（access 過期）點登出即得 401 → revoke 從未執行
-         *     → 30 天 refresh cookie 完好 → 下次開頁 session 自動復活（「登出了其實沒登出」）。
-         *     ADR-0334 修訂：只有帳號裡現存的一處的卡才撤銷，作廢的舊卡不能再拿來把人登出；
-         *     不論結果都清 cookie，回應的 ``revoked`` 說有沒有真的撤銷。
+         * @description 只登出這一處（ADR-0336）：別處的登入不受影響，這處的登入卡立刻失效。
          */
         post: operations["logout_auth_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/logout/all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Logout All
+         * @description 登出所有地方（ADR-0336）：撤銷這個帳號所有登入並設水位；換後端也走這裡（ADR-0297）。
+         *
+         *     不驗 Origin：和登出、續期一樣靠 refresh cookie 的 SameSite=lax，其他網站送不出 cookie；
+         *     ``UI_DEFAULT_URL`` 沒設對的部署若驗 Origin 會一律 403，讓這顆按鈕失效。
+         */
+        post: operations["logout_all_auth_logout_all_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -19191,6 +19225,26 @@ export interface operations {
             };
         };
     };
+    logout_all_v1_auth_logout_all_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogoutResult"];
+                };
+            };
+        };
+    };
     get_me_v1_auth_me_get: {
         parameters: {
             query?: never;
@@ -19502,6 +19556,26 @@ export interface operations {
         };
     };
     logout_auth_logout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogoutResult"];
+                };
+            };
+        };
+    };
+    logout_all_auth_logout_all_post: {
         parameters: {
             query?: never;
             header?: never;

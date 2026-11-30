@@ -2,11 +2,13 @@
 
 import React from 'react';
 import {
-  Folder, UserCircle, Wrench, Activity, Database, Settings, LogOut, Menu
+  Folder, UserCircle, Wrench, Activity, Database, Settings, LogOut, MonitorX, Menu
 } from "lucide-react";
+import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTranslation } from "react-i18next";
+import type { LogoutEverywhereOutcome } from '@/lib/connections';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,6 +18,9 @@ import {
 
 /** 按下登出後，確認狀態留多久。 */
 const LOGOUT_CONFIRM_MS = 3000;
+
+/** 兩種登出（ADR-0336）：只登出這裡，或登出所有地方。各自要按兩下。 */
+type LogoutKind = 'here' | 'everywhere';
 
 const MENU_ITEM_CLASS = "flex items-center gap-2 px-2 py-2 text-sm font-bold rounded-lg cursor-pointer transition-colors";
 
@@ -41,9 +46,13 @@ export function NavigationArea({
   onSettingsClick
 }: NavigationAreaProps) {
   const { t } = useTranslation();
-  const [logoutConfirm, setLogoutConfirm] = React.useState(false);
+  // 哪一種登出正在等第二下；同時只有一種
+  const [pendingLogout, setPendingLogout] = React.useState<LogoutKind | null>(null);
   const logoutTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const { logout, user } = useAuth();
+  // 登出所有地方送出中（最多 10 秒）：兩種登出都不動，項目顯示處理中；ref 擋重送，state 給畫面
+  const sending = React.useRef(false);
+  const [sendingEverywhere, setSendingEverywhere] = React.useState(false);
+  const { logout, logoutEverywhere, user } = useAuth();
 
   const clearLogoutTimer = React.useCallback(() => {
     if (logoutTimer.current !== null) clearTimeout(logoutTimer.current);
@@ -52,23 +61,56 @@ export function NavigationArea({
 
   React.useEffect(() => clearLogoutTimer, [clearLogoutTimer]);
 
-  const handleLogout = (event: Event) => {
+  const notifyLogoutEverywhere = (outcome: LogoutEverywhereOutcome) => {
+    // 成功或這處本來就失效時畫面換成登入頁，提示會跟著卸載，結果由登入頁顯示（logoutNotice）；
+    // 留在原畫面的這兩種要讓使用者知道其他地方可能還登入著
+    if (outcome === 'failed') toast.error(t('sidebar.navigation_area.logout_everywhere_failed'));
+    else if (outcome === 'uncertain') toast.warning(t('sidebar.navigation_area.logout_everywhere_uncertain'));
+  };
+
+  const runLogoutEverywhere = async () => {
+    if (sending.current) return;
+    sending.current = true;
+    setSendingEverywhere(true);
+    try {
+      notifyLogoutEverywhere(await logoutEverywhere());
+    } finally {
+      sending.current = false;
+      setSendingEverywhere(false);
+    }
+  };
+
+  const handleLogout = (kind: LogoutKind) => (event: Event) => {
     // 確認型選項（§4 UX Sovereignty）：第一下要留在選單裡顯示確認，不能讓選單自動關掉。
     event.preventDefault();
-    if (!logoutConfirm) {
-      setLogoutConfirm(true);
-      logoutTimer.current = setTimeout(() => setLogoutConfirm(false), LOGOUT_CONFIRM_MS);
+    if (sending.current) return;
+    clearLogoutTimer();
+    if (pendingLogout !== kind) {
+      // 第一下，或從另一種登出換過來：重新等第二下
+      setPendingLogout(kind);
+      logoutTimer.current = setTimeout(() => setPendingLogout(null), LOGOUT_CONFIRM_MS);
       return;
     }
-    clearLogoutTimer();
-    void logout();
+    setPendingLogout(null);
+    if (kind === 'here') void logout();
+    else void runLogoutEverywhere();
   };
 
   const handleOpenChange = (open: boolean) => {
     if (open) return;
     clearLogoutTimer();
-    setLogoutConfirm(false);
+    setPendingLogout(null);
   };
+
+  const logoutItems: { kind: LogoutKind; icon: typeof LogOut; label: string; confirm: string }[] = [
+    { kind: 'here', icon: LogOut, label: t('sidebar.navigation_area.logout'), confirm: t('sidebar.navigation_area.logout_confirm') },
+    {
+      kind: 'everywhere',
+      icon: MonitorX,
+      label: sendingEverywhere ? t('sidebar.navigation_area.logout_everywhere_sending') : t('sidebar.navigation_area.logout_everywhere'),
+      confirm: t('sidebar.navigation_area.logout_everywhere_confirm'),
+    },
+  ];
 
   // Configuration matrix for navigation (SOLID: OCP)
   const navItems = [
@@ -116,13 +158,17 @@ export function NavigationArea({
               {item.label}
             </DropdownMenuItem>
           ))}
-          <DropdownMenuItem
-            onSelect={handleLogout}
-            className={cn(MENU_ITEM_CLASS, 'text-muted-foreground hover:text-foreground hover:bg-accent')}
-          >
-            <LogOut className={cn("w-4 h-4 transition-colors", logoutConfirm ? "text-status-error" : "text-muted-foreground")} />
-            {logoutConfirm ? t('sidebar.navigation_area.logout_confirm') : t('sidebar.navigation_area.logout')}
-          </DropdownMenuItem>
+          {logoutItems.map(({ kind, icon: Icon, label, confirm }) => (
+            <DropdownMenuItem
+              key={kind}
+              disabled={sendingEverywhere}
+              onSelect={handleLogout(kind)}
+              className={cn(MENU_ITEM_CLASS, 'text-muted-foreground hover:text-foreground hover:bg-accent')}
+            >
+              <Icon className={cn("w-4 h-4 transition-colors", pendingLogout === kind ? "text-status-error" : "text-muted-foreground")} />
+              {pendingLogout === kind ? confirm : label}
+            </DropdownMenuItem>
+          ))}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

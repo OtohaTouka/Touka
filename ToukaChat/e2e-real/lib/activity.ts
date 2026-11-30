@@ -141,7 +141,7 @@ export async function setTabVisibility(page: Page, state: "hidden" | "visible"):
 export async function logOut(page: Page): Promise<void> {
   await page.getByRole("button", { name: /^選單：/ }).click();
   await page.getByRole("menuitem", { name: "登出", exact: true }).click();
-  await page.getByRole("menuitem", { name: "確認登出？", exact: true }).click();
+  await page.getByRole("menuitem", { name: "確認登出這個瀏覽器？", exact: true }).click();
   await page.waitForURL((url) => url.pathname.includes("login"));
 }
 

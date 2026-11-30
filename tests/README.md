@@ -73,8 +73,8 @@ tests/
 
 | 檔案 | 說明 |
 |---|---|
-| `unit/test_refresh_sessions.py` | **每個裝置一張續期卡**（login-refresh PR 2）：登入建一筆、refresh token 帶 sid、access token 不帶；兩處各自續期、別處登入不讓這裡過期；寬限內拿到這處目前的卡（jti、exp 一樣，不拉長寬限）、回應先後順序不影響；重用撤銷全部（含舊欄位）；登出、改密碼、管理員改密碼、刪帳號；舊卡轉換、30 秒內寬限、超過算重用、攻擊者先轉換、轉換前的重用連 session 一起清；第 11 處擠掉最久沒用的且只回無效；登入清掉過期的；sid 不是字串或不存在只回無效；停權先於重用；最晚到期時間；心跳守衛 B；`/auth/me` 與 `/admin/users` 的 `refresh_token_exp`；回應與個資匯出不帶 session；30 秒內不再換卡、同一秒與時鐘往回跳時新的留下、同一個瀏覽器重新登入換掉原本那筆（服務與端點）、舊寬限內的上一張舊卡、沒有新欄位的舊 `users.json`、只有舊欄位的 `/auth/me` |
-| `unit/test_session_revoke_security.py` | **登出與停權加嚴**（session-revoke PR A，ADR-0334 修訂）：停權與解除停權都撤銷全部並設水位（含升級前就停權的帳號）、只改其他欄位不撤銷、登入與停權同時發生不留 session、判定重用設水位與殘留舊卡只回無效、水位不往回、水位超前時登入作廢、登出只認現存那一處的卡（各種作廢卡、舊卡兩種狀態、轉換後的另一張舊卡）、`LogoutResult` 回應與 cookie、心跳擋停權中的擁有者並在日誌寫停權 |
+| `unit/test_refresh_sessions.py` | **每個裝置一張續期卡**（login-refresh PR 2）：登入建一筆、refresh token 帶 sid、access token 也帶同一個 sid（ADR-0336）；兩處各自續期、別處登入不讓這裡過期；寬限內拿到這處目前的卡（jti、exp 一樣，不拉長寬限）、回應先後順序不影響；重用撤銷全部（含舊欄位）；登出、改密碼、管理員改密碼、刪帳號；舊卡轉換、30 秒內寬限、超過算重用、攻擊者先轉換、轉換前的重用連 session 一起清；第 11 處擠掉最久沒用的且只回無效；登入清掉過期的；sid 不是字串或不存在只回無效；停權先於重用；最晚到期時間；心跳守衛 B；`/auth/me` 與 `/admin/users` 的 `refresh_token_exp`；回應與個資匯出不帶 session；30 秒內不再換卡、同一秒與時鐘往回跳時新的留下、同一個瀏覽器重新登入換掉原本那筆（服務與端點）、舊寬限內的上一張舊卡、沒有新欄位的舊 `users.json`、只有舊欄位的 `/auth/me` |
+| `unit/test_session_revoke_security.py` | **登出與停權加嚴**（session-revoke PR A，ADR-0334 修訂）：停權與解除停權都撤銷全部並設水位（含升級前就停權的帳號）、只改其他欄位不撤銷、登入與停權同時發生不留 session、判定重用設水位與殘留舊卡只回無效、水位不往回、水位超前時登入作廢、登出只認現存那一處的卡（各種作廢卡、舊卡兩種狀態、轉換後的另一張舊卡）、`LogoutResult` 回應與 cookie、心跳擋停權中的擁有者並在日誌寫停權；**只登出這裡與登出所有地方**（session-revoke PR B，ADR-0336）：access token 帶 sid、只登出這一處只移除那一筆且那處的 access token 立刻失效、作廢與舊卡、sid 不對的 access token、兩個端點（另一個瀏覽器還在登入或被登出）與 `/v1` 對等 |
 
 ### 專用空間的專案在執行器裡跑（ADR-0332）
 
@@ -1265,7 +1265,7 @@ python scripts/guard_all.py
 | `unit/hooks/useSessionActions.test.ts` | P11翻譯回呼：切換語言後家對話禁止刪除、過短對話不分割提示更新，且不刪除、不送出匯出或修改訊息。 |
 | `unit/ChatProvider.backgroundStream.test.tsx` | ADR-0080 背景續跑端到端：切走不中止、per-session isSending、背景 chunk 不污染、切回看到累積、完成寫回 session；兩對話同時背景生成互不污染 |
 | `unit/LeftSidebar.test.tsx` | 驗證 `LeftSidebar` 內部不讀取 localStorage，完全依賴外部傳入的 `isCollapsed` 決定是否隱藏；2026-10-28：有傳 `onCollapse`（桌面版）才有頂端的收合鈕，側欄剛展開而焦點掉在 body 時交給收合鈕（交不到就下一個畫面再試，最多 30 個畫面；焦點已到別處、或這次展開不是按鈕要求的就不搶） |
-| `src/components/sidebar/left/__tests__/NavigationArea.test.tsx` | 左側邊欄底部的選單（2026-11-05 起其他選項都收在這裡）：按鈕顯示名稱並標出目前畫面；登出要按兩次、走 `useAuth().logout()`，關選單清掉確認與計時器；目前分頁標 `aria-current="page"`；整合模式才有靈魂核心、系統脈搏、記憶寶庫 |
+| `src/components/sidebar/left/__tests__/NavigationArea.test.tsx` | 左側邊欄底部的選單（2026-11-05 起其他選項都收在這裡）：按鈕顯示名稱並標出目前畫面；「登出」與「登出所有地方」各要按兩次（ADR-0336），分別走 `useAuth().logout()` 與 `logoutEverywhere()`，換確認對象重算 3 秒，失敗與不確定用提示、成功與失效不提示（登入頁顯示），送出中兩種都不動並顯示處理中；關選單清掉確認與計時器；目前分頁標 `aria-current="page"`；整合模式才有靈魂核心、系統脈搏、記憶寶庫 |
 | `unit/SessionItem.test.tsx` | 模擬對話刪除狀態激活，並在 DropdownMenu 觸發關閉事件時，驗證 `onClearDeleteConfirm` 必須被呼叫；同時驗證新合約下的 `onSaveTitle` 與 `onDelete` 編譯相容性 |
 | `src/components/sidebar/left/__tests__/SessionItem.closeFocus.test.tsx` | 對話清單「⋯」選單關掉後的焦點：焦點沒被移走或還在那一列裡（例如「⋯」）時回到那一列；選單淡出期間焦點已經移到輸入框時留在輸入框（Radix 的預設仍擋下）；選了重命名給改名輸入框 |
 | `unit/lib/tree_history.test.ts` | `migrateFlatToTree`／`getLinearMessages`；含環路防禦（parent/children/self-loop 成環皆安全終止、正常深鏈不被誤砍）|
@@ -1339,7 +1339,10 @@ python scripts/guard_all.py
 | `src/components/dashboard/__tests__/VaultDashboard.listError.test.tsx`、`VaultDashboard.test.tsx` ⭐ | ADR-0256 記憶寶庫列表讀取失敗（新檔）：顯示錯誤、不顯示成空的記憶寶庫，並叫側欄重抓記憶提示；權限不足照錯誤原文顯示、不叫人看側欄。既有的 `VaultDashboard.test.tsx` 只補 `useSystemStatus` 的替身 |
 | `src/lib/__tests__/session_tree.test.ts`、`src/hooks/__tests__/useSessionTreeState.test.ts`、`src/hooks/__tests__/useSessionTreeKeyboard.test.tsx`、`unit/SessionTree.test.tsx` | 對話清單：靈魂資料夾分組（不分大小寫、`toukasoul:`、舊前綴、別名、清單讀不到時只信前綴與家）、「設為家」規則與後端相同、先列 5 筆且開著的不收；收合狀態各帳號分開、只有無痕的資料夾不寫瀏覽器；鍵盤只算一個 Tab 站、方向鍵與左右收合、Shift+F10、輸入框與 portal 選單的按鍵不動清單、列消失時焦點交給同位置 |
 | `src/lib/providers/__tests__/ChatProvider.setHome.test.tsx` | 設家與取消家：後端只收正式靈魂 ID；舊家是前綴或正式 ID 都算同一個靈魂、別的靈魂的家不動；沒綁模型不送請求；後端拒絕時畫面不動 |
-| `e2e-real/refresh-sessions.spec.ts` ⭐ | ADR-0334 實際驗證：兩個瀏覽器環境登入同一帳號，各自重新整理、輪流續期都還在登入狀態 |
+| `e2e-real/refresh-sessions.spec.ts` ⭐ | ADR-0334 實際驗證：兩個瀏覽器環境登入同一帳號，各自重新整理、輪流續期都還在登入狀態；session-revoke：那一處重新登入後的舊卡打兩個登出端點都沒效果（專用帳號）、選單「登出」只登出這個瀏覽器、「登出所有地方」兩邊都登出且登入頁寫已登出所有地方、這處已失效時登入頁說沒辦法確認（ADR-0334 修訂、ADR-0336） |
+| `src/lib/__tests__/connections.logout-scope.security.test.ts` | ADR-0336 兩種登出的連線層：預設只登出這裡、換後端打登出所有地方且舊後端 404 時改打舊登出、其他錯誤不改打；`logoutEverywhereTouka` 四種結果、只有成功與失效清卡、讀內容時逾時算不確定、10 秒上限、算認證端點（不先續期）、送出中重新登入或換後端時不清卡 |
+| `src/contexts/__tests__/AuthContext.logout-everywhere.test.tsx` | ADR-0336 `AuthContext.logoutEverywhere`：這次清了卡才回登入頁並留結果（`logoutNotice`）、失敗與不確定留在原畫面、送出中按了登出又開始登入時不中止那次登入、下一次登入與一般登出清掉結果 |
+| `auth/LoginLogoutNotice.test.tsx` | ADR-0336 登入頁顯示「登出所有地方」的結果：成功、這處本來就失效兩種說法（提示會隨 Toaster 卸載，ADR-0297 決定 8），沒有結果時不顯示 |
 | `src/lib/__tests__/canonical_host.test.ts`、`src/contexts/__tests__/AuthContext.loopback-host.test.tsx` | login-refresh PR 1 **網頁換成後端的本機名字**：`localhost` 與 `127.0.0.1` 兩個方向都換，埠、路徑、查詢（不重新編碼）、`#` 原樣；名字一樣、後端同源、和建置預設不同、`[::1]`、區網、公開網域、`vscode-webview://`、http 對 https、帶記號、網址壞掉都不換；到了新網址只拿掉記號；拿掉記號時保留 history 原本的狀態；要換時 `AuthContext` 不打 `/auth/refresh`、保持載入中 |
 | `e2e-real/loopback-host.spec.ts` ⭐ | login-refresh PR 1 實際驗證：用 `localhost` 打開（後端在 `127.0.0.1`），網址換成 `127.0.0.1`、記號拿掉；登入後重新整理還在登入狀態 |
 | `e2e-real/session-tree.spec.ts` ⭐ | ADR-0295 實際驗證：資料夾與家對話、「還有 N 個」、點名字與箭頭、收合重新整理還在且換帳號不殘留、其他對話標模型、冒號格式、只有無痕的資料夾不寫瀏覽器、設為家只給靈魂且舊家回子對話、專案畫面、排序、只用鍵盤與從選單改名、關掉「⋯」後馬上去輸入框焦點不被拉回 |
@@ -1356,7 +1359,7 @@ python scripts/guard_all.py
 | `src/contexts/__tests__/AuthContext.proxy-switch.security.test.tsx` ⭐ | ADR-0297 換後端網址：真的 AuthProvider、設定頁與 `connections.ts`，只假 fetch 與提示框，攔每個請求的憑證與內容。存檔換網址走確認→探測→向舊後端登出→切換，新網址收不到憑證與清單；取消、連不上、不是 Touka、舊後端連不上或不回、重複確認、留下來的提示、探測中別的分頁換網址；後端清單不能改網址；別的分頁改網址時登出；舊 `/connections` 頁事件晚於寫入；同網址存檔照舊 |
 | `src/lib/__tests__/connections.token-origin.security.test.ts` ⭐ | ADR-0297 統一出口：`fetchTouka`、`fetchChatStream` 對非發卡後端不帶卡、不續期、不重送，對發卡後端照帶（含各種網址寫法）；領卡與續期綁回應的網址；`activeProxyUrlOf`、`keepActiveProxy`、`publishConnections`、`isProxyReachable` |
 | `tests/auth/AuthPagesProxyUrl.test.tsx` | ADR-0297 登入與註冊頁顯示目前的網址，別的分頁改網址時跟著變，沒有設定時顯示前端來源 |
-| `e2e-real/connection-switch.spec.ts` ⭐ | ADR-0297 實際驗證：真瀏覽器、真後端、一支放行 CORS 的小伺服器當新後端。確認後兩個分頁都回登入頁，小伺服器沒收到憑證、預檢沒要求憑證、沒收到 refresh cookie（同主機換埠）、沒收到清單；連不上時不換、可以重試 |
+| `e2e-real/connection-switch.spec.ts` ⭐ | ADR-0297 實際驗證：真瀏覽器、真後端、一支放行 CORS 的小伺服器當新後端。確認後兩個分頁都回登入頁、另一個瀏覽器也被登出（ADR-0336：換後端打登出所有地方），小伺服器沒收到憑證、預檢沒要求憑證、沒收到 refresh cookie（同主機換埠）、沒收到清單；連不上時不換、可以重試 |
 | `unit/LeftSidebar.switch.test.tsx` | 點對話：在其他畫面點開著的這段只回聊天、不重新載入；點另一段會切過去也回聊天；已經在聊天時照常切換 |
 | `e2e-real/hooks-baseline.spec.ts` ⭐ | ADR-0295 實際驗證（`npm run test:e2e:real`，不是 Vitest）：真前端、真後端（沙盒）、假模型走 Hook 現有四個事件：設定走畫面、hook 收到的內容鍵固定且不含設定值、執行紀錄看得到；hook 回放行時審批卡照樣跳；hook 失敗不擋動作；UserPromptSubmit 擋下時模型收不到；無痕紀錄只有時間、事件、結果。 |
 | `e2e-real/hooks-tool-events.spec.ts` ⭐ | ADR-0295 實際驗證：工具失敗、審批與通知四個事件走到底；hook 回放行時卡照樣跳、參數不被改；hook 拒絕不跳卡；工具缺參數回一般錯誤；無痕只記時間、事件、結果 |

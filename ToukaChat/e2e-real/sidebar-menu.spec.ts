@@ -44,7 +44,7 @@ test("底部選單：其他選項都收進去，鍵盤打得開也關得掉", as
   await sideMenuButton(page).focus();
   await page.keyboard.press("Enter");
   const items = page.getByRole("menuitem");
-  await expect(items).toHaveText([...PAGES, "登出"]);
+  await expect(items).toHaveText([...PAGES, "登出", "登出所有地方"]);
   await expect(items.first()).toBeFocused();
   await shot(page, info, "open");
 
@@ -101,7 +101,7 @@ test("每個項目都到得了；按鈕標出目前畫面；點對話或新對�
 test("登出：第一下不關選單；關掉再開確認就清掉；按兩下才登出", async ({ page }, info) => {
   await openSideMenu(page);
   await page.getByRole("menuitem", { name: "登出", exact: true }).click();
-  const confirm = page.getByRole("menuitem", { name: "確認登出？", exact: true });
+  const confirm = page.getByRole("menuitem", { name: "確認登出這個瀏覽器？", exact: true });
   await expect(confirm).toBeVisible();
   await shot(page, info, "confirm");
   expect(page.url()).not.toContain("login");
@@ -137,7 +137,7 @@ test.describe("手機", () => {
     await header.getByRole("button").first().tap();
     await expect(drawer).toBeVisible();
     await sideMenuButton(page).tap();
-    await expect(page.getByRole("menuitem")).toHaveText([...PAGES, "登出"]);
+    await expect(page.getByRole("menuitem")).toHaveText([...PAGES, "登出", "登出所有地方"]);
     await shot(page, info, "menu");
 
     await page.getByRole("menuitem", { name: "設定", exact: true }).tap();
