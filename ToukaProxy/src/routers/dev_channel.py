@@ -18,6 +18,7 @@ from src.models.dev_channel import (
     ActiveWork,
     DevAnnouncementCreated,
     DevAnnouncementIn,
+    DevChannelHistory,
     DevChannelState,
     DevChannelStatus,
     DevChannelSwitch,
@@ -126,6 +127,16 @@ async def revoke_credential(
     _value(await store.revoke_credential())
     logger.info("Dev channel credential revoked by %s.", admin.agent_id)
     return _status(store.state())
+
+
+@router.get("/admin/history", response_model=DevChannelHistory)
+def channel_history(
+    response: Response,
+    _admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
+) -> DevChannelHistory:
+    """全部回報與公告（設定頁用，開關關著也能看歷史）；回報是代理人寫的不可信文字。"""
+    response.headers["Cache-Control"] = "no-store"
+    return get_dev_channel_admin_store().history()
 
 
 # --- 開發者入口 ---

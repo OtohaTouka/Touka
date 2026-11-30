@@ -1,6 +1,6 @@
-import { HardDrive, Settings2, Cable, Monitor, Wrench, Box, Zap, MessageSquare, Shield, Settings, LucideIcon, Users, Palette, History, KeyRound, Webhook } from "lucide-react";
+import { HardDrive, Settings2, Cable, Monitor, Wrench, Box, Zap, MessageSquare, MessagesSquare, Shield, Settings, LucideIcon, Users, Palette, History, KeyRound, Webhook } from "lucide-react";
 
-export type SettingsTabId = "local_helper" | "general" | "theme" | "connections" | "models" | "tools" | "mcp" | "skills" | "vscode" | "security" | "sns_bots" | "env" | "group" | "users" | "sliding_window" | "provider_keys" | "hooks";
+export type SettingsTabId = "local_helper" | "general" | "theme" | "connections" | "models" | "tools" | "mcp" | "skills" | "vscode" | "security" | "sns_bots" | "env" | "group" | "users" | "sliding_window" | "provider_keys" | "hooks" | "dev_channel";
 
 /** 設定頁 IA 分組（側邊欄以此分類標題聚合分頁，減少 15 分頁平鋪蔓延）。 */
 export type SettingsGroupId = "personal" | "models" | "capabilities" | "conversation" | "system";
@@ -56,6 +56,7 @@ export const SETTINGS_TABS: SettingsTabConfig[] = [
     { id: "users", label: "settings.tabs.users.label", title: "settings.tabs.users.title", icon: Users, group: "system", adminOnly: true },
     { id: "security", label: "settings.tabs.security.label", title: "settings.tabs.security.title", icon: Shield, group: "system", adminOnly: true },
     { id: "hooks", label: "settings.tabs.hooks.label", title: "settings.tabs.hooks.title", icon: Webhook, group: "system", adminOnly: true },
+    { id: "dev_channel", label: "settings.tabs.dev_channel.label", title: "settings.tabs.dev_channel.title", icon: MessagesSquare, group: "system", adminOnly: true },
     { id: "vscode", label: "settings.tabs.vscode.label", title: "settings.tabs.vscode.title", icon: Monitor, group: "system", adminOnly: true },
     { id: "env", label: "settings.tabs.env.label", title: "settings.tabs.env.title", icon: Settings, group: "system", adminOnly: true },
 ];

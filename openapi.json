@@ -16922,6 +16922,33 @@
         ]
       }
     },
+    "/v1/dev-channel/admin/history": {
+      "get": {
+        "tags": [
+          "dev-channel"
+        ],
+        "summary": "Channel History",
+        "description": "全部回報與公告（設定頁用，開關關著也能看歷史）；回報是代理人寫的不可信文字。",
+        "operationId": "channel_history_v1_dev_channel_admin_history_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevChannelHistory"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/v1/dev-channel/dev/reports": {
       "get": {
         "tags": [
@@ -17338,6 +17365,33 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DevChannelStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/dev-channel/admin/history": {
+      "get": {
+        "tags": [
+          "dev-channel"
+        ],
+        "summary": "Channel History",
+        "description": "全部回報與公告（設定頁用，開關關著也能看歷史）；回報是代理人寫的不可信文字。",
+        "operationId": "channel_history_dev_channel_admin_history_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevChannelHistory"
                 }
               }
             }
@@ -18996,6 +19050,44 @@
         "title": "AgentResetResponse",
         "description": "重置報告；勾選清除連備份時多一個 scrub."
       },
+      "Announcement": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "created_at": {
+            "type": "number",
+            "title": "Created At"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "targets": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targets"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "created_at",
+          "text"
+        ],
+        "title": "Announcement",
+        "description": "開發者公告；``targets`` 是 None 時給全部靈魂。"
+      },
       "AnthropicMessage": {
         "properties": {
           "role": {
@@ -20177,6 +20269,42 @@
         ],
         "title": "DevAnnouncementIn",
         "description": "發公告；``targets`` 是 None 時給全部靈魂。"
+      },
+      "DevChannelHistory": {
+        "properties": {
+          "reports": {
+            "items": {
+              "$ref": "#/components/schemas/DevReport"
+            },
+            "type": "array",
+            "title": "Reports"
+          },
+          "announcements": {
+            "items": {
+              "$ref": "#/components/schemas/Announcement"
+            },
+            "type": "array",
+            "title": "Announcements"
+          },
+          "unreadable": {
+            "type": "boolean",
+            "title": "Unreadable"
+          },
+          "set_aside_files": {
+            "type": "integer",
+            "title": "Set Aside Files"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reports",
+          "announcements",
+          "unreadable",
+          "set_aside_files"
+        ],
+        "title": "DevChannelHistory",
+        "description": "管理員看的全部回報與公告（舊到新，PR 2）；不含各靈魂的「看過」紀錄。\n\n``unreadable``：``channel.json`` 讀不到或格式不對（清單是空的不代表沒有回報）。\n``set_aside_files``：先前壞掉、被改名留在旁邊的檔有幾份（裡面的舊回報不在清單裡）。"
       },
       "DevChannelStatus": {
         "properties": {
