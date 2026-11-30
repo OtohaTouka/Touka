@@ -25,6 +25,7 @@ describe('showHidden（ADR-0335 PR 2）', () => {
         ['異體字選擇符結尾', 0xfe0f, short('fe0f')],
         ['補充異體字選擇符開頭', 0xe0100, long('000e0100')],
         ['補充異體字選擇符結尾', 0xe01ef, long('000e01ef')],
+        ['補充異體字選擇符之後（未指派，依類別跳脫）', 0xe01f0, long('000e01f0')],
     ])('%s 換成跳脫碼', (_name, code, escaped) => {
         expect(showHidden(`a${ch(code)}b`, REPORT_KEEP)).toBe(`a${escaped}b`);
     });

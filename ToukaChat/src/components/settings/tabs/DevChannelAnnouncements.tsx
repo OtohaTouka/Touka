@@ -9,15 +9,16 @@ const K = "settings.dev_channel_tab";
 /** 開發者通道的全部公告（ADR-0335 PR 2），最新的在上；保留換行與 tab，其他看不見的字元換成跳脫碼。 */
 export function DevChannelAnnouncements({ announcements }: { announcements: DevAnnouncement[] }) {
     const { t } = useTranslation();
+    const separator = t(`${K}.targets_separator`);
     const items = useMemo(
         () =>
             [...announcements].reverse().map((a) => ({
                 id: a.id,
                 at: formatToTaipeiTime(a.created_at * 1000),
                 text: showHidden(a.text, ANNOUNCEMENT_KEEP),
-                targets: a.targets ? showHidden(a.targets.join("、"), ANNOUNCEMENT_KEEP) : null,
+                targets: a.targets ? showHidden(a.targets.join(separator), ANNOUNCEMENT_KEEP) : null,
             })),
-        [announcements],
+        [announcements, separator],
     );
 
     return (

@@ -15,6 +15,7 @@ const channel = {
     createCredential: vi.fn(async (): Promise<Result> => ({ ok: true })),
     revokeCredential: vi.fn(async (): Promise<Result> => ({ ok: true })),
     hideToken: vi.fn(),
+    reload: vi.fn(async () => undefined),
 };
 vi.mock('@/hooks/settings/useDevChannel', () => ({ useDevChannel: () => channel }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
@@ -43,12 +44,31 @@ describe('DevChannelSwitchCard（ADR-0335 PR 2）', () => {
         channel.revokeCredential.mockResolvedValue({ ok: true });
     });
 
-    it('讀不到狀態：照實說，不給按鈕', () => {
+    it('讀不到狀態：照實說，只給重新讀取', () => {
         channel.status = MINE;
         channel.failed = true;
         render(<DevChannelSwitchCard />);
         expect(screen.getByText('讀不到開發者通道的狀態，請稍後再試。')).toBeDefined();
-        expect(screen.queryByRole('button')).toBeNull();
+        expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['重新讀取']);
+        fireEvent.click(screen.getByRole('button', { name: '重新讀取' }));
+        expect(channel.reload).toHaveBeenCalledOnce();
+    });
+
+    it('開啟者編號裡看不見的字元也顯示出來', () => {
+        channel.status = { ...OTHERS, enabled_by: `ev${String.fromCodePoint(0x202e)}il` };
+        render(<DevChannelSwitchCard />);
+        const text = document.body.textContent ?? '';
+        expect(text).not.toContain(String.fromCodePoint(0x202e));
+        expect(text).toContain(`ev${String.fromCharCode(92)}u202eil`);
+    });
+
+    it('開啟者不明（檔案被改過）但開著、有憑證：照換人處理', () => {
+        channel.status = { ...MINE, enabled_by: null, has_credential: true };
+        render(<DevChannelSwitchCard />);
+        expect(screen.queryByRole('button', { name: '重新產生憑證' })).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: '改由我開啟' }));
+        expect(screen.getByText(TOOLS_MOVE)).toBeDefined();
+        expect(screen.getByText(REVOKES)).toBeDefined();
     });
 
     it('關著：打開要先確認並說明後果，確認後才送', async () => {

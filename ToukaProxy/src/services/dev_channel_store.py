@@ -319,6 +319,8 @@ class DevChannelStore:
         except (OSError, ValueError):
             self._warn_once(CHANNEL_FILE)
             data, unreadable = ChannelData(), True
+        else:
+            self._warned.discard(CHANNEL_FILE)  # 讀得到了：之後再壞要再記一次
         folder = self._dir()
         set_aside = (
             len(resource_manager.glob_search(folder, f"{CHANNEL_FILE}{CORRUPT_INFIX}*"))

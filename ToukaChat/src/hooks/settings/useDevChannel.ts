@@ -104,7 +104,10 @@ export function useDevChannel() {
         () =>
             perform(CREDENTIAL_PATH, { method: 'POST' }, 'create', async (res) => {
                 setToken(((await res.json()) as DevCredentialCreated).token);
-                applyStatus(await requestStatus());
+                const next = await requestStatus();
+                // 補讀失敗時不改成「讀取失敗」：明文已產生、舊的已作廢，要讓人看得到這唯一一次
+                if (next) applyStatus(next);
+                else setStatus((prev) => (prev ? { ...prev, has_credential: true } : prev));
             }),
         [perform, applyStatus],
     );
@@ -120,5 +123,7 @@ export function useDevChannel() {
 
     const hideToken = useCallback(() => setToken(null), []);
 
-    return { status, failed, token, busy, setSwitch, createCredential, revokeCredential, hideToken };
+    const reload = useCallback(async () => applyStatus(await requestStatus()), [applyStatus]);
+
+    return { status, failed, token, busy, setSwitch, createCredential, revokeCredential, hideToken, reload };
 }

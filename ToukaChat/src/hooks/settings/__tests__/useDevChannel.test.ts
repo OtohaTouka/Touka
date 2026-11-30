@@ -12,9 +12,11 @@ vi.mock('@/lib/error_handler', () => ({
 }));
 
 import { fetchTouka } from '@/lib/connections';
+import { logSSOTError } from '@/lib/error_handler';
 import { useDevChannel } from '../useDevChannel';
 
 const mockFetch = fetchTouka as ReturnType<typeof vi.fn>;
+const mockLog = logSSOTError as ReturnType<typeof vi.fn>;
 const OFF = { enabled: false, enabled_by: null, enabled_at: null, has_credential: false };
 const ON = { enabled: true, enabled_by: 'owner-1', enabled_at: 1, has_credential: false };
 const WITH_TOKEN = { ...ON, has_credential: true };
@@ -113,6 +115,51 @@ describe('useDevChannel（ADR-0335 PR 2）', () => {
         act(() => result.current.hideToken());
         expect(result.current.token).toBeNull();
         setItem.mockRestore();
+    });
+
+    it('產生成功但補讀狀態失敗：明文照樣看得到，不變成讀取失敗', async () => {
+        route({ status: ON, post: () => reply({ token: TOKEN }) });
+        const { result } = await loaded();
+        mockFetch.mockImplementation((_url: string, _path: string, init?: RequestInit) =>
+            init?.method === 'POST' ? reply({ token: TOKEN }) : reply({}, false, 503),
+        );
+        let outcome: unknown;
+        await act(async () => {
+            outcome = await result.current.createCredential();
+        });
+        expect(outcome).toEqual({ ok: true });
+        expect(result.current.token).toBe(TOKEN);
+        expect(result.current.failed).toBe(false);
+        expect(result.current.status).toEqual(WITH_TOKEN);
+    });
+
+    it('重新讀取狀態', async () => {
+        mockFetch.mockImplementation(() => reply({}, false, 503));
+        const { result } = renderHook(() => useDevChannel());
+        await waitFor(() => expect(result.current.failed).toBe(true));
+        route({ status: ON });
+        await act(async () => {
+            await result.current.reload();
+        });
+        expect(result.current.failed).toBe(false);
+        expect(result.current.status).toEqual(ON);
+    });
+
+    it('出錯記 log 時不會帶到明文', async () => {
+        route({ status: ON, post: () => reply({ token: TOKEN }) });
+        const { result } = await loaded();
+        route({ status: WITH_TOKEN, post: () => reply({ token: TOKEN }) });
+        await act(async () => {
+            await result.current.createCredential();
+        });
+        mockFetch.mockImplementation(() => Promise.reject(new Error('down')));
+        await act(async () => {
+            await result.current.revokeCredential();
+            await result.current.setSwitch(false);
+            await result.current.reload();
+        });
+        expect(mockLog).toHaveBeenCalled();
+        expect(JSON.stringify(mockLog.mock.calls.map((call) => call.map(String)))).not.toContain(TOKEN);
     });
 
     it('作廢後明文也清掉', async () => {

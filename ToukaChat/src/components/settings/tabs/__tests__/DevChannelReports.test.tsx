@@ -57,6 +57,29 @@ describe('DevChannelReports（ADR-0335 PR 2）', () => {
         expect(screen.getByText('狀態時間')).toBeDefined();
     });
 
+    const RLO = String.fromCodePoint(0x202e);
+    const TAG = String.fromCodePoint(0xe0041);
+    const failure = { tool: 't', error_class: 'E', args: 'a', result: 'r', at: 1_800_000_050 };
+    it.each<[string, Partial<DevReport>]>([
+        ['靈魂', { agent_id: `Ha${RLO}na${TAG}` }],
+        ['對話', { session_id: `s${RLO}1${TAG}` }],
+        ['工具', { tool_name: `vault${RLO}${TAG}` }],
+        ['在做什麼', { doing: `讀${RLO}檔${TAG}` }],
+        ['發生什麼', { what_happened: `壞${RLO}了${TAG}` }],
+        ['原本預期', { expected: `好${RLO}的${TAG}` }],
+        ['失敗的工具', { recent_failures: [{ ...failure, tool: `sh${RLO}${TAG}` }] }],
+        ['失敗的錯誤種類', { recent_failures: [{ ...failure, error_class: `Time${RLO}${TAG}` }] }],
+        ['失敗的參數', { recent_failures: [{ ...failure, args: `ls${RLO}${TAG}` }] }],
+        ['失敗的結果', { recent_failures: [{ ...failure, result: `slow${RLO}${TAG}` }] }],
+    ])('欄位「%s」的看不見字元也跳脫', (_field, extra) => {
+        const { container } = render(<DevChannelReports reports={[report(5, extra)]} />);
+        const text = container.textContent ?? '';
+        expect(text).not.toContain(RLO);
+        expect(text).not.toContain(TAG);
+        expect(text).toContain(`${BS}u202e`);
+        expect(text).toContain(`${BS}U000e0041`);
+    });
+
     it('代理人寫的內容只當純文字，看不見的字元變成跳脫碼，tab 也跳脫、換行保留', () => {
         const sneaky = `<b>粗</b>${String.fromCodePoint(0x202e)}x\ty\nz${String.fromCodePoint(0xe0041)}`;
         const { container } = render(<DevChannelReports reports={[report(4, { what_happened: sneaky })]} />);

@@ -313,6 +313,25 @@ def test_history_says_when_the_file_is_unreadable(tmp_path: Path, content: str) 
     assert sorted(p.name for p in folder.iterdir()) == ["channel.json"]  # 讀取不搬、不建
 
 
+def test_history_warns_once_per_breakage(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    folder = tmp_path / "dev_channel"
+    folder.mkdir()
+    channel = folder / "channel.json"
+    store = _store(tmp_path)
+
+    def broken_reads() -> int:
+        caplog.clear()
+        channel.write_text("{broken", encoding="utf-8")
+        store.history()
+        store.history()
+        return sum("unreadable" in r.getMessage() for r in caplog.records)
+
+    assert broken_reads() == 1
+    channel.write_text("{}", encoding="utf-8")
+    assert store.history().unreadable is False
+    assert broken_reads() == 1  # 修好後再壞，要再記一次
+
+
 def test_history_says_when_the_file_cannot_be_read(tmp_path: Path) -> None:
     store = _store(tmp_path)
     with patch.object(store, "_read_text", side_effect=OSError("denied")):

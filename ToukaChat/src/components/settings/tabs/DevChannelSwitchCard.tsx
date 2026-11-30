@@ -6,6 +6,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useDevChannel, type DevChannelActionResult } from "@/hooks/settings/useDevChannel";
 import { errorMsg, logSSOTError } from "@/lib/error_handler";
 import { formatToTaipeiTime } from "@/lib/time_utils";
+import { showHidden } from "@/lib/visible_text";
 
 type PendingAction = "turn_on" | "rotate" | "revoke" | null;
 
@@ -18,7 +19,8 @@ const K = "settings.dev_channel_tab";
 export function DevChannelSwitchCard() {
     const { t } = useTranslation();
     const { user } = useAuth();
-    const { status, failed, token, busy, setSwitch, createCredential, revokeCredential, hideToken } = useDevChannel();
+    const { status, failed, token, busy, setSwitch, createCredential, revokeCredential, hideToken, reload } =
+        useDevChannel();
     const [pending, setPending] = useState<PendingAction>(null);
 
     const run = async (action: () => Promise<DevChannelActionResult>) => {
@@ -39,11 +41,20 @@ export function DevChannelSwitchCard() {
     };
 
     if (failed || !status) {
-        return failed ? <p className="text-sm text-destructive">{t(`${K}.load_failed`)}</p> : null;
+        if (!failed) return null;
+        return (
+            <div className="space-y-2">
+                <p className="text-sm text-destructive">{t(`${K}.load_failed`)}</p>
+                <Button variant="outline" size="sm" onClick={() => void reload()}>
+                    {t(`${K}.retry`)}
+                </Button>
+            </div>
+        );
     }
 
     const me = user?.id ?? null;
-    const someoneElse = status.enabled_by !== null && status.enabled_by !== me;
+    // 和存檔 set_switch 的規則逐字對應：開啟者不是我，打開就會換人、作廢舊憑證
+    const someoneElse = status.enabled_by !== me;
     const mine = status.enabled && !someoneElse;
     const confirmations: Record<Exclude<PendingAction, null>, string[]> = {
         turn_on: [
@@ -59,7 +70,8 @@ export function DevChannelSwitchCard() {
         rotate: createCredential,
         revoke: revokeCredential,
     };
-    const who = status.enabled_by === me ? t(`${K}.you`) : (status.enabled_by ?? "");
+    // 開啟者編號來自 state.json；沒有隔離時可能被偽造，一樣把看不見的字元顯示出來
+    const who = status.enabled_by === me ? t(`${K}.you`) : showHidden(status.enabled_by ?? "", "");
     const at = status.enabled_at ? formatToTaipeiTime(status.enabled_at * 1000) : "";
 
     return (

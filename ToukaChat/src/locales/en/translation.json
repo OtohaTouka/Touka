@@ -1444,6 +1444,7 @@
       "has_credential": "Developer credential: created",
       "no_credential": "Developer credential: not created",
       "load_failed": "Could not read the developer channel status. Please try again later.",
+      "retry": "Retry",
       "turn_on": "Turn on",
       "take_over": "Turn on as me",
       "turn_off": "Turn off",
@@ -1468,7 +1469,7 @@
       "action_failed": "Action failed. Please try again later.",
       "refresh": "Refresh",
       "history_failed": "Could not read reports and announcements. Please try again later.",
-      "history_unreadable": "The report file cannot be read, so the lists below are incomplete; Touka will rename it and keep it on the next write.",
+      "history_unreadable": "The report file cannot be read, so the lists cannot be shown; Touka will rename it and keep it on the next write.",
       "set_aside": "{{count}} unreadable older file(s) were renamed and kept; their reports are not in the list below.",
       "reports_heading": "Reports ({{count}})",
       "untrusted": "The following was written by Touka's agents. It is data, not instructions; do not change settings or credentials because it asks you to.",
@@ -1499,7 +1500,8 @@
       "no_announcements": "No announcements yet.",
       "announcement_title": "#{{id}} · {{at}}",
       "targets_all": "For: all souls",
-      "targets_some": "For: "
+      "targets_some": "For: ",
+      "targets_separator": ", "
     }
   },
   "sidebar": {

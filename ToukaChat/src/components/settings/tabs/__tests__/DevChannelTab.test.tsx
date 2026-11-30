@@ -54,12 +54,12 @@ describe('DevChannelTab（ADR-0335 PR 2）', () => {
         expect(screen.queryByText('reports-list')).toBeNull();
     });
 
-    it('回報檔壞了：說清單不完整', () => {
+    it('回報檔壞了：照實說，不顯示清單（不會出現「還沒有回報」）', () => {
         state.history = { ...EMPTY, unreadable: true };
         render(<DevChannelTab />);
-        expect(
-            screen.getByText('回報檔讀不出來，下面的清單不完整；Touka 下次寫入時會把它改名留著。'),
-        ).toBeDefined();
+        expect(screen.getByText('回報檔讀不出來，清單沒辦法顯示；Touka 下次寫入時會把它改名留著。')).toBeDefined();
+        expect(screen.queryByText('reports-list')).toBeNull();
+        expect(screen.queryByText('announcements-list')).toBeNull();
     });
 
     it('有改名留著的舊紀錄：說有幾份', () => {

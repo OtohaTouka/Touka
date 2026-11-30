@@ -34,16 +34,20 @@ export function DevChannelTab() {
                 ) : (
                     history && (
                         <>
-                            {history.unreadable && (
-                                <p className="text-sm text-destructive">{t(`${K}.history_unreadable`)}</p>
-                            )}
                             {history.set_aside_files > 0 && (
                                 <p className="text-sm text-destructive">
                                     {t(`${K}.set_aside`, { count: history.set_aside_files })}
                                 </p>
                             )}
-                            <DevChannelReports reports={history.reports} />
-                            <DevChannelAnnouncements announcements={history.announcements} />
+                            {/* 讀不出來時清單一定是空的，不顯示「還沒有回報」 */}
+                            {history.unreadable ? (
+                                <p className="text-sm text-destructive">{t(`${K}.history_unreadable`)}</p>
+                            ) : (
+                                <>
+                                    <DevChannelReports reports={history.reports} />
+                                    <DevChannelAnnouncements announcements={history.announcements} />
+                                </>
+                            )}
                         </>
                     )
                 )}
