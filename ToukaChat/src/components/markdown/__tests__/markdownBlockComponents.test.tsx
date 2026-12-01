@@ -51,10 +51,24 @@ describe("MARKDOWN_BLOCK_COMPONENTS", () => {
     }
   });
 
+  // 項目裡的區塊後面接文字（技術回答常見的步驟清單）：區塊前後都不能多一行空白
+  it.each([
+    ["a code block", "1. 執行指令：\n   ```bash\n   npm install\n   ```\n   然後重新啟動。\n2. 下一步"],
+    ["a heading", "- a\n  ## 小標\n  b"],
+    ["a rule", "- a\n  ***\n  b"],
+    ["a quote", "- a\n  > q\n\n  b"],
+    ["a table", "- a\n\n  | x |\n  |---|\n  | 1 |\n\n  b"],
+  ])("leaves no blank line around %s inside a list item", (_name, markdown) => {
+    const li = show(markdown).querySelector("li")!;
+    expect(li.children.length).toBeGreaterThan(0);
+    expect(blankTextNodes(li)).toEqual([]);
+  });
+
   it("keeps a non-breaking space and spaces between words next to a block", () => {
     const { li: ListItem } = MARKDOWN_BLOCK_COMPONENTS;
-    const li = render(<ListItem>{["a", " ", <ul key="u" />]}</ListItem>).container.querySelector("li")!;
-    expect(li.textContent).toBe("a ");
+    const nbsp = String.fromCharCode(0xa0);
+    const li = render(<ListItem>{["a", nbsp, <ul key="u" />]}</ListItem>).container.querySelector("li")!;
+    expect(li.textContent).toBe("a" + nbsp);
     expect(show("- **a** *b*\n  - c").querySelector("li")!.textContent).toBe("a bc");
   });
 
@@ -72,10 +86,11 @@ describe("MARKDOWN_BLOCK_COMPONENTS", () => {
     expect(show("- a\\\n  b").querySelector("li")!.innerHTML).toBe("a<br>b");
   });
 
+  // 線條用字色加透明度：使用者泡泡是彩色底白字，主題的淡框線在上面幾乎看不見
   it("gives tables borders and cell padding", () => {
     const box = show("| a | b |\n|---|---|\n| 1 | 2 |");
     for (const cell of box.querySelectorAll("th, td")) {
-      expect(cell).toHaveClass("border", "border-border", "px-2", "py-1");
+      expect(cell).toHaveClass("border", "border-current/30", "px-2", "py-1");
     }
   });
 
@@ -84,13 +99,14 @@ describe("MARKDOWN_BLOCK_COMPONENTS", () => {
     expect(show(`${"#".repeat(level)} 標題`).querySelector(tag)).toHaveClass("font-bold");
   });
 
-  it("marks quotes and rules with the theme border and keeps the quote readable on any bubble", () => {
+  it("marks quotes and rules with a line in the text colour and keeps the quote text as is", () => {
     const box = show("> 引用\n\n---");
     const quote = box.querySelector("blockquote")!;
-    expect(quote).toHaveClass("border-l-2", "border-border", "pl-3", "opacity-80");
-    // 使用者泡泡是藍底白字，灰字會幾乎看不見（審查員實測對比 1.2:1）
+    expect(quote).toHaveClass("border-l-2", "border-current/30", "pl-3");
+    // 使用者泡泡是彩色底白字，灰字或降透明度都會低於可讀的對比（審查員實測）
     expect(quote).not.toHaveClass("text-muted-foreground");
-    expect(box.querySelector("hr")).toHaveClass("border-border");
+    expect(quote).not.toHaveClass("opacity-80");
+    expect(box.querySelector("hr")).toHaveClass("border-current/30");
   });
 
   it("does not leak the markdown node into the page", () => {

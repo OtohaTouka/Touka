@@ -38,12 +38,12 @@ const isBlock = (child: React.ReactNode | undefined) => BLOCK_TAGS.has(tagOf(chi
 const isBlank = (child: React.ReactNode | undefined) => typeof child === "string" && BLANK_RE.test(child);
 
 /**
- * 拿掉「後面接著區塊、或在最後」的空白字串（Markdown 只在區塊前面與容器結尾放這種換行字元）；
- * 字和行內元素之間的空白、換行照留。
+ * 拿掉緊鄰區塊的空白字串：Markdown 轉換時在區塊前後插的換行字元，不是內容（例如清單項目裡
+ * 程式碼區塊後面接文字時，中間那個）。字和行內元素之間的空白、換行照留。
  */
 function withoutBlockWhitespace(children: React.ReactNode): React.ReactNode[] {
   const list = React.Children.toArray(children);
-  return list.filter((child, i) => !(isBlank(child) && (i === list.length - 1 || isBlock(list[i + 1]))));
+  return list.filter((child, i) => !(isBlank(child) && (isBlock(list[i - 1]) || isBlock(list[i + 1]))));
 }
 
 /** 硬換行（行尾兩個空白或反斜線）是 `<br>` 後面再跟一個換行字元；保留換行時會換兩次，拿掉那個字元。 */
@@ -91,20 +91,23 @@ function ListItem({ node: _node, className, children, ...rest }: BlockProps<"li"
   );
 }
 
+// 線條用字色加透明度：使用者泡泡是彩色底白字，主題的淡框線在上面幾乎看不見（審查員實測對比約 1.1:1）
+const LINE_CLASS = "border-current/30";
+
 function Quote({ node: _node, className, children, ...rest }: BlockProps<"blockquote">) {
-  // 不換成灰字：使用者泡泡是藍底白字，灰字會看不見；只用左線與淡一點的透明度區分
+  // 字不變灰、不降透明度：使用者泡泡上會低於可讀的對比；只用左線區分
   return (
-    <blockquote {...rest} className={cn("border-l-2 border-border pl-3 opacity-80 space-y-2", className)}>
+    <blockquote {...rest} className={cn("border-l-2 pl-3 space-y-2", LINE_CLASS, className)}>
       {withoutBlockWhitespace(children)}
     </blockquote>
   );
 }
 
 function Rule({ node: _node, className, ...rest }: BlockProps<"hr">) {
-  return <hr {...rest} className={cn("border-border", className)} />;
+  return <hr {...rest} className={cn(LINE_CLASS, className)} />;
 }
 
-const CELL_CLASS = "border border-border px-2 py-1";
+const CELL_CLASS = cn("border px-2 py-1", LINE_CLASS);
 function HeaderCell({ node: _node, className, ...rest }: BlockProps<"th">) {
   return <th {...rest} className={cn(CELL_CLASS, "font-bold text-left", className)} />;
 }
