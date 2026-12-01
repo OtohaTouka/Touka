@@ -974,7 +974,9 @@ def _inline_commands(tokens: list[str]) -> list[str]:
 
 def _inline_value(owner: str, token: str, following: list[str]) -> str:
     flag, equals, value = token.partition("=")
-    skip = {i + 1 for i, p in enumerate(following) if p[:1] in "-+" and p.endswith(("o", "O"))}
+    words = [token, *following] if owner in _F8_SHELLS and owner not in _PS_WORDS else []
+    owed = [p.lower().count("o") * (p[:1] in "-+" and p[1:].isalpha()) for p in words]  # -co x
+    skip = {i + k for i, n in enumerate(owed) for k in range(n)}  # 每個 o／O 各帶一個值
     first = next((t for i, t in enumerate(following) if t[:1] not in "-+" and i not in skip), "")
     if owner == "env" and len(flag) > 2 and "--split-string".startswith(flag):
         return value if equals else first

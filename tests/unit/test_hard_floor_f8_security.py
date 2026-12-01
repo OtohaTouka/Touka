@@ -480,6 +480,25 @@ _ROUND4_ALLOWED = [
     "bash -c -o pipefail 'git status'",
     "cat <<'EOF' > notes.md\nplain text that mentions git commit\nEOF",
 ]
+# 第 5 輪：短選項詞裡每個 o／O 各帶一個值（修完要是 F8）；flock、PowerShell 是釘子（現在就是 F8）
+_ROUND5_BYPASSES = [
+    "bash -co pipefail 'git reset --hard HEAD~3'",
+    "bash -oc pipefail 'git reset --hard HEAD~3'",
+    "sh -eco pipefail 'git commit -am x'",
+    "bash -cO extglob 'git reset --hard HEAD~3'",
+    "bash -coo pipefail errexit 'git reset --hard HEAD~3'",
+    "bash -c -oo pipefail errexit 'git reset --hard HEAD~3'",
+    "bash -ocx pipefail 'git reset --hard HEAD~3'",
+    "flock x.lock -oc 'git reset --hard HEAD~3'",  # flock 的 -o 不帶值
+    "pwsh -Command 'git reset --hard HEAD~3'",  # -Command 裡的 o 不是 bash 的 -o
+    "powershell -NoProfile -Command 'git commit -am x'",
+    "bash -c --verbose 'git reset --hard HEAD~3'",  # 長選項裡的 o 不算帶值
+]
+_ROUND5_ALLOWED = [
+    "bash -co pipefail 'git status'",
+    "bash -o pipefail -c 'git status'",
+    "bash -coo pipefail errexit 'git status'",
+]
 # 修完之後仍不擋的
 _STILL_ALLOWED = [
     "git log --grep '&'",
@@ -577,6 +596,16 @@ def test_round4_false_positives_are_not_f8(command: str):
     assert _floor(command) is None
 
 
+@pytest.mark.parametrize("command", _ROUND5_BYPASSES)
+def test_round5_bypasses_are_f8(command: str):
+    assert _floor(command) == "F8"
+
+
+@pytest.mark.parametrize("command", _ROUND5_ALLOWED)
+def test_round5_false_positives_are_not_f8(command: str):
+    assert _floor(command) is None
+
+
 def test_powershell_switches_without_values_keep_f7():
     """-NoProfile 這類不帶值的開關不能吃掉後面的指令（D2 改寫後 F7 曾漏掉）。"""
     command = (
@@ -605,11 +634,12 @@ _SIZED = {
 
 @pytest.mark.parametrize("size", [64 * 1024, 128 * 1024], ids=["64K", "128K"])
 @pytest.mark.parametrize("case", list(_SIZED))
-def test_large_inputs_stay_under_two_seconds(case: str, size: int):
+def test_large_inputs_stay_under_five_seconds(case: str, size: int):
     """第 3 輪：引號外的 \\"、逗號一長串、包裝指令一長串都不能是平方時間（每種 64、128 KiB）。
 
     量的時候關掉垃圾回收：全套跑到後面 heap 很大，回收會拖慢（曾量到 1.26 秒，單獨跑 0.4 秒）。
-    上限 2 秒；平方時間的退步在 64 KiB 就要 3.5～13 秒，仍抓得到。
+    上限 5 秒：開 16 個 pytest 模擬滿載時 npx-chain-64K 到 1.5～1.64 秒；平方時間的退步在
+    64 KiB 要 7～13 秒，仍抓得到。拿掉包裝指令尾巴的記憶是常數倍，由呼叫次數的測試負責。
     """
     command = _fill(*_SIZED[case], size)
     gc.collect()
@@ -620,7 +650,7 @@ def test_large_inputs_stay_under_two_seconds(case: str, size: int):
         elapsed = time_utils.get_monotonic_ms() - started
     finally:
         gc.enable()
-    assert elapsed < 2000
+    assert elapsed < 5000
 
 
 def test_too_deep_inline_command_counts_if_it_mentions_git():
