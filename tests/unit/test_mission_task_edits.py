@@ -1020,3 +1020,70 @@ async def test_finalize_and_review_refusals_are_rule_errors(zone_data_root: Path
             ALICE, "t1", review_status="APPROVED", reviewer_id="Alice", conversation=C1
         )
 
+
+# --------------------------------------------------------------------------- #
+# 12. 審查修正（PR 2 第 3 批）
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    ("path", "status"),
+    [
+        ((TaskStatus.DOING, TaskStatus.DONE), TaskStatus.DONE),
+        ((TaskStatus.DOING, TaskStatus.FAILED), TaskStatus.FAILED),
+        ((TaskStatus.DOING,), TaskStatus.DOING),
+        ((), TaskStatus.TODO),
+    ],
+)
+async def test_the_same_status_without_content_changes_nothing(
+    zone_data_root: Path, path: tuple[TaskStatus, ...], status: TaskStatus
+) -> None:
+    """同一個狀態再標一次、不帶內容：當成沒事、不寫（失敗再標失敗不會蓋掉第一次的原因）."""
+    _ = zone_data_root
+    await _start("t1", "t2")
+    if path:
+        await _set("t1", *path)
+    before = _bytes()
+    manager = MissionManager()
+    await manager.update_task(ALICE, "t1", status, conversation=C1)
+    assert manager.last_update_written is False
+    assert _bytes() == before
+
+
+@pytest.mark.parametrize(
+    "content",
+    [{"artifact_refs": ["out.txt"]}, {"artifact_ref": "out.txt"}, {"test_log": "1 passed"}],
+)
+async def test_content_on_a_todo_step_counts_as_started(
+    zone_data_root: Path, content: dict[str, Any]
+) -> None:
+    """TODO 時帶產出或測試紀錄也算開始過：不然拿掉或整張換新，產出紀錄就消失."""
+    _ = zone_data_root
+    await _start("t1", "t2")
+    manager = MissionManager()
+    state = await manager.update_task(ALICE, "t1", TaskStatus.TODO, conversation=C1, **content)
+    assert state.tasks[0].started_at is not None
+    assert manager.last_update_written is True
+    before = _bytes()
+    with pytest.raises(TaskListRuleError, match="started before"):
+        await manager.remove_task(ALICE, "t1", conversation=C1)
+    with pytest.raises(TaskListRuleError, match="in progress"):
+        await _start("n1")
+    assert _bytes() == before
+
+
+async def test_a_step_started_before_is_told_it_can_still_be_done(zone_data_root: Path) -> None:
+    """開始過、現在是 TODO 的步驟：拒絕訊息說它仍可照常做完，不要叫模型直接丟掉."""
+    _ = zone_data_root
+    await _start("t1", "t2")
+    await _set("t1", TaskStatus.DOING, TaskStatus.TODO)
+    await _set("t2", TaskStatus.DOING)
+    manager = MissionManager()
+    with pytest.raises(TaskListRuleError) as todo:
+        await manager.remove_task(ALICE, "t1", conversation=C1)
+    message = str(todo.value)
+    assert "started before" in message and "can still be started and finished" in message
+    assert "FAILED only if it will not be done" in message and "counts as failed" in message
+    with pytest.raises(TaskListRuleError) as doing:
+        await manager.remove_task(ALICE, "t2", conversation=C1)
+    assert "is DOING" in str(doing.value) and "can still be started" not in str(doing.value)

@@ -601,10 +601,7 @@ def _todo_step(state: MissionState, task_id: str) -> Task:
     """改、拿掉的步驟：只限沒開始過、沒有考卷的（改回 TODO 不算沒開始過：產出紀錄會跟著消失）."""
     task = _find_task(state, task_id)
     if not _never_started(task):
-        raise TaskListRuleError(
-            f"Task '{task_id}' has been started ({task.status}); only tasks never started "
-            "can be edited or removed. Mark it FAILED if it will not be done."
-        )
+        raise TaskListRuleError(_started_refusal(task))
     if _has_exam(task):
         raise TaskListRuleError(
             f"Task '{task_id}' has a verification command or needs review; "
@@ -613,9 +610,32 @@ def _todo_step(state: MissionState, task_id: str) -> Task:
     return task
 
 
-def _mark_started(task: Task, status: TaskStatus, now: float) -> None:
-    """第一次離開 TODO 時記下開始時間（舊資料從別的狀態改回 TODO 時補記）."""
-    if task.started_at is None and (task.status, status) != (TaskStatus.TODO, TaskStatus.TODO):
+_GIVE_UP_HINT = (
+    " Mark it FAILED only if it will not be done; the task list then counts as failed."
+)
+
+
+def _started_refusal(task: Task) -> str:
+    """開始過的步驟不能改寫、拿掉：說清楚還能做什麼，別讓模型把還能做的步驟丟掉."""
+    if task.status == TaskStatus.TODO:
+        return (
+            f"Task '{task.id}' was started before (it is TODO now): it can still be started "
+            "and finished as usual, but it can no longer be edited or removed." + _GIVE_UP_HINT
+        )
+    hint = _GIVE_UP_HINT if task.status == TaskStatus.DOING else ""
+    return (
+        f"Task '{task.id}' is {task.status}; only tasks never started can be edited or removed."
+        + hint
+    )
+
+
+def _mark_started(task: Task, status: TaskStatus, changes: dict[str, Any], now: float) -> None:
+    """第一次離開 TODO、或 TODO 時帶了產出或紀錄，記下開始時間.
+
+    舊資料（沒有 ``started_at``）從別的狀態改回 TODO 時也補記。建立時帶的內容不走這裡。
+    """
+    leaves_todo = (task.status, status) != (TaskStatus.TODO, TaskStatus.TODO)
+    if task.started_at is None and (leaves_todo or changes):
         task.started_at = now
 
 
@@ -1201,7 +1221,7 @@ class MissionManager:
         """更新單一任務狀態與關聯產出物，並自動重新判定 Mission 總進度.
 
         這次傳進來的測試紀錄、產出檔案、卡住原因截到存檔上限，路徑超過上限就拒絕（ADR-0340；
-        其他步驟不動）。已做完的步驟再標一次完成、沒帶內容時當成沒事、不寫；帶內容就拒絕（禁令 30）。
+        其他步驟不動）。同一個狀態再標一次、沒帶內容時當成沒事、不寫；已做完的步驟帶內容就拒絕（禁令 30）。
         """
         self.last_update_written = False
         changes = _task_changes(artifact_ref, artifact_refs, test_log, blocker_detail)
@@ -1212,7 +1232,7 @@ class MissionManager:
                 msg = f"No active mission found for agent {agent_id}"
                 raise ValueError(msg)
             task = _find_task(state, task_id)
-            if task.status == status == TaskStatus.DONE and not changes:
+            if task.status == status and not changes:  # 同一個狀態再標一次：沒事，不寫
                 return state
             check_transition(identity, state, task, status, changes)
 
@@ -1222,7 +1242,7 @@ class MissionManager:
             if changes.keys() & _REVIEWED_CONTENT and task.review_status in REVIEW_PASSING_STATES:
                 task.review_status = None
             now = get_current_epoch()
-            _mark_started(task, status, now)
+            _mark_started(task, status, changes, now)
             task.status = status
             for name, value in changes.items():
                 setattr(task, name, value)

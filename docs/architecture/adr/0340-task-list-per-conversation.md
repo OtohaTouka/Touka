@@ -71,7 +71,7 @@
 
 ### 8. 工具一個動作一個函式
 
-- `mission_tools` 的每個動作拆成自己的函式（`_initialize`、`_update_status`、`_get_board`、`_add_tasks`、`_edit_task`、`_remove_task`、`_finalize`、`_request_review`、`_await_dispatch_result`），都回 `ActionOutcome(text, board)`：寫入類動作成功時帶寫好的那張清單，只讀類帶 `None`。`request_review` 只改審查欄位、精簡版畫面用不到，也帶 `None`；已做完的步驟再標一次完成是沒事，帶 `None`。
+- `mission_tools` 的每個動作拆成自己的函式（`_initialize`、`_update_status`、`_get_board`、`_add_tasks`、`_edit_task`、`_remove_task`、`_finalize`、`_request_review`、`_await_dispatch_result`），都回 `ActionOutcome(text, board)`：寫入類動作成功時帶寫好的那張清單，只讀類帶 `None`。`request_review` 只改審查欄位、精簡版畫面用不到，也帶 `None`；同一個狀態再標一次（例如已做完的步驟再標完成）是沒事，帶 `None`。
 - 分派保留字面比對、留在 `mission_tools` 本體（守衛 #45 只看它，動作集合等於合約的鍵）；比對之後無條件呼叫 `_finish_action`（這次只回文字；PR 3 在這裡送清單事件，判斷都放在它裡面，`mission_tools` 不再加分支）。錯誤包裝集中在 `_error_result` 一處。複雜度 `mission_tools` 43 → 12、`MissionManager.update_task` 21 → 5，基準重拍。
 - 讀不懂的清單檔改成結構化的工具錯誤（`reason: task_list_unreadable`，建議告訴使用者、不要重試、不要另建清單）。規則擋下（`TaskListRuleError`）是模型可以修正的事，記 INFO、不記 ERROR 堆疊，回結構化的 `validation_error`（禁令 59，和 `_request_review` 擋做完的步驟一致；建議照訊息改這次的呼叫）；三個新動作缺參數也一樣（`_missing`）。舊動作缺參數的 `"Error: ..."` 文字不動。
 
@@ -79,8 +79,10 @@
 
 - `add_tasks`（`tasks`，`after_task_id` 選填，插在它後面，否則接在最後）、`edit_task`（`task_id` 加上 `description`、`dependency_task_ids` 至少一個）、`remove_task`（`task_id`）。`MissionManager` 有同名方法，共用一個「鎖內讀 → 改 → 重算總體狀態 → 寫回」的流程，改的時候出錯什麼都不寫。
 - 共同規則：這段對話要有清單、還沒做完（總體不是 DONE）、沒有驗收結論。改、拿掉只限沒開始過的步驟；帶 `verification_cmd` 或 `review_required` 的步驟不能改、不能拿掉（考卷不能自己改，ADR-0137）。
-- 「沒開始過」（審查修正）：`Task.started_at` 在步驟第一次離開 TODO 時由 `update_task` 記下，改回 TODO 也留著；否則把進行中、卡住或（有權限時）失敗的步驟改回 TODO，就能改寫、拿掉或整張換新，產出紀錄跟著消失。舊資料沒有這個欄位（None），照現在的狀態看；從別的狀態改回 TODO 時補記。
+- 「沒開始過」（審查修正）：`Task.started_at` 在步驟第一次離開 TODO、或 TODO 時帶了產出或測試紀錄時由 `update_task` 記下（第 3 批：只帶內容不改狀態也算，不然拿掉或換新會讓產出紀錄消失；建立時帶的內容不走這裡），改回 TODO 也留著；否則把進行中、卡住或（有權限時）失敗的步驟改回 TODO，就能改寫、拿掉或整張換新，產出紀錄跟著消失。舊資料沒有這個欄位（None），照現在的狀態看；從別的狀態改回 TODO 時補記。
 - 開始過、後來不做的步驟的收尾路（既有動作，不加新規則）：標 `FAILED`（進行中可以直接標；卡住的先回 DOING 再標，狀態圖不變）；沒開始過的可以拿掉；剩下的都做完或失敗時，`can_replace` 准許整張換新。一般身分不能把 FAILED 改回 TODO（禁令 31），所以失敗的步驟留在清單上、總體是 FAILED，清單不會卡著：換新或之後不再寫它都可以。
+- 這條收尾路的後果（継初 12/02 決定維持計畫核准的規則「改、拿掉只限沒開始過的步驟」，不放寬）：放棄一個開始過的步驟只能標 FAILED，清單之後總體是 FAILED、再也不能驗收；只卡住過（TODO → BLOCKED → TODO）的步驟也算開始過。開始過、現在是 TODO 的步驟仍可照常開始、做完；拒絕改寫或拿掉時的訊息會這樣說，提醒確定不做才標 FAILED、清單會算失敗。
+- 換新之後，舊清單步驟的測試紀錄與產出路徑不留（不是存成歷史），只剩活動紀錄裡的狀態事件；產出檔本身還在。
 - 加的步驟規則和建立一樣（帶驗證指令就上鎖）；`task_id` 必填，不能和現有的、也不能和拿掉過的撞。改相依、加步驟都重跑相依存在與找環（純函式 `check_dependency_graph`，建立也用它；改成不遞迴的寫法，順便擋重複編號）。
 - 拿掉：有別的步驟依賴它就拒絕、訊息列出是哪幾步；只剩一步時不能拿掉（要換整張就照換新規則）。記在 `metadata["removed_tasks"]`（`{id, description, removed_at}`，留最新 50 筆，完整版畫面顯示、不放進給靈魂的區塊），編號另外留在 `metadata["removed_task_ids"]`，不能再給新步驟用；它的互審暫存 `review_fixes:<id>` 一起刪。
 - hook：加步驟每新增一步發一次 TaskCreated（`notify_tasks_created` 多一個 `task_ids`）；改、拿掉不發（沒有對應的事件種類），也不記活動紀錄。
@@ -94,7 +96,7 @@
 
 ### 11. 已做完的步驟（禁令 30 補擋）
 
-- `update_task` 對 DONE 的步驟：再標一次 DONE、沒帶任何內容時當成沒事，不寫；帶產出、測試紀錄或原因就拒絕。有沒有真的寫在鎖裡決定，記在實例欄位 `last_update_written`（比照 `idle_lists_cleared`；每次呼叫都用新的 `MissionManager`）。工具照舊回成功，但沒寫就不發 TaskCompleted、不記活動紀錄；外部派工沒寫就不送回呼（不會把第一次的結果摘要蓋成空字串）。審查修正：原本工具在鎖外先讀那一步原本的狀態，並行兩次標完成會發兩次 TaskCompleted、記兩筆活動。
+- `update_task`：同一個狀態再標一次、沒帶任何內容時當成沒事，不寫（第 3 批從「只有 DONE」放寬到每個狀態：失敗再標一次失敗原本會再寫一次、外部派工再送一次摘要空白的回呼，蓋掉第一次的失敗原因；轉 BLOCKED 一定帶原因，不受影響）。已做完的步驟帶產出、測試紀錄或原因就拒絕。有沒有真的寫在鎖裡決定，記在實例欄位 `last_update_written`（比照 `idle_lists_cleared`；每次呼叫都用新的 `MissionManager`）。工具照舊回成功，但沒寫就不發 TaskCompleted、不記活動紀錄；外部派工沒寫就不送回呼（不會把第一次的結果摘要蓋成空字串）。審查修正：原本工具在鎖外先讀那一步原本的狀態，並行兩次標完成會發兩次 TaskCompleted、記兩筆活動。
 - `record_review` 對 DONE 的步驟拒絕；`_request_review` 拿到步驟後先擋 DONE，才蒐證、跑驗證指令、呼叫審查模型（不先花錢才失敗；不加在 `run_review_round` 裡）。正常流程互審在標完成之前跑，不受影響。
 - 狀態檢查拆成純函式 `check_transition`（狀態圖、FAILED 重設權限、BLOCKED 必填原因、相依做完）。狀態圖、權限、互審閘本身不改。
 - 總體狀態一處重算（純函式 `recompute_status`，更新、加、拿掉共用）：0 步是 TODO；全部做完而且審過是 DONE；有進行中是 DOING；有失敗是 FAILED；其他是 TODO（修掉「失敗的步驟重設回待辦後總體不回 TODO」）。
@@ -102,7 +104,7 @@
 ### 12. 上限（PR 2 補上的）
 
 - 超過就拒絕（截了會變成錯的值）：每張 50 步、步驟描述 500 字、步驟編號 64 字、驗證指令 2,000 字、每個產出檔案路徑 512 字（建立、加步驟、改寫、更新產出都檢查）。描述與步數也寫進公開合約的 `max_length`（讀同一個常數）。
-- 新步驟的編號（審查修正）：1～64 字、可印字元、不含空白（`str.isprintable()` 擋控制字元與零寬字元）。清單畫面一行一步、編號原樣顯示，換行能偽造一行「✅ 做完」。純函式 `check_task_id`，`_new_task`（建立、加步驟）與公開合約的 `MissionTaskInput.task_id` 共用。
+- 新步驟的編號（審查修正）：1～64 字、可印字元、不含空白（`str.isprintable()` 擋控制字元與零寬字元）。清單畫面一行一步、編號原樣顯示，換行能偽造一行「✅ 做完」。純函式 `check_task_id`，`_new_task`（建立、加步驟）與公開合約的 `MissionTaskInput.task_id` 共用。`get_board` 的完整畫面照原文印步驟描述與測試紀錄，描述裡的換行仍能看起來像多一行；每輪注入的 `<mission_awareness>` 每一步已壓成一行（`_board_text`），不受影響；完整畫面在 PR 3 換畫面時處理。
 - 開發規範 `boundary_rules` 最多 20 筆、每筆 500 字；相依步驟 `dependency_task_ids` 最多 50 個（每張步數）、重複的只留一個（保留順序）。純函式 `check_boundary_rules`、`unique_dependencies`，建立、加、改與公開合約共用同一組常數。
 - 截斷：驗收結論 2,000 字（和目標一樣是文字）。
 - 「已拿掉的步驟」紀錄 50 筆、拿掉過的編號 500 個（更舊的編號可以再用，見已知限制）。
@@ -152,6 +154,9 @@ ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案
 - 步驟編號只擋不可印字元與空白：全形字長得像半形字（例如全形的 ｔ１）這類 Unicode 相似字照收，畫面上可能和另一步看起來一樣。
 - 舊清單裡不合規則的編號照樣能操作，新步驟才檢查（継初 12/02 確認）：編號規則只套用在新步驟（建立、加步驟）；參照既有步驟的欄位（更新、互審、改寫、拿掉、`after_task_id`、相依步驟）不套用，因為 PR 2 之前建的清單可能有不合規則的編號（例如含空白），套用了那幾步就再也改不了狀態、清單會卡著做不完。參照的編號要對上既有步驟才有作用，偽造不了新的一行。
 - 每輪注入的 `<mission_awareness>` 還沒提示加、改、拿掉的用法（工具說明有寫；留到之後）。
+- 放棄一個開始過的步驟只能標 FAILED，清單之後總體是 FAILED、不能驗收；只卡住過（TODO → BLOCKED → TODO）或 TODO 時帶過內容的步驟也算開始過（§9，継初 12/02 維持不放寬）。
+- 照收尾路換新之後，舊清單步驟的測試紀錄與產出路徑不留，只剩活動紀錄裡的狀態事件；產出檔本身還在（§9）。
+- `get_board` 完整畫面裡，描述或測試紀錄的換行仍能看起來像多一行（§12）；PR 3 換畫面時處理。
 - 拿掉過的步驟編號最多記 500 個；更舊的編號可以再給新步驟用（那時它的拿掉紀錄也早已不在完整版裡）。
 - 規則只檢查這次傳進來的值：既有超過上限的內容（例如舊清單超過 50 步、描述超過 500 字）照舊讀得到，也照舊能更新狀態。
 - 清孤兒的保險在孤兒超過一半時整批不清：一個代理人只有一兩張清單、其中一張的對話已經刪了（例如刪對話時剛好在跑的那一輪又寫回來），那張孤兒會一直留著，直到這個代理人的清單多到孤兒不到一半。它占額度、匯出看得到，不會出現在任何對話裡。
@@ -180,3 +185,4 @@ ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案
 - 守衛與棘輪：Guard #45 基準重拍（新函式、三個新合約、Memory 拆掉的登記）；複雜度 `mission_tools` 43 → 12、`MissionManager.update_task` 21 → 5、`dispatch_update_task` 19 → 17、`ToolLayer.process` 51 → 49，基準重拍；NOQA 登記表拿掉 7 處 `RAISE_STRING_BAN`。
 - 全套（Windows、Node 24.22.3）：`pytest tests/` 25,514 passed、6 failed（`test_local_compose_bindings.py`，Windows 已知）；`guard_all.py` 43／44，只有 Guard #23（外部 npm 公告 cross-spawn、engine.io）。
 - 審查修正（第 2 輪）：新測試加在 `test_mission_task_edits.py`（鎖裡說有沒有寫、並行兩次標完成只寫一次、`started_at`、開始過的步驟改回 TODO 也不能改寫拿掉換新、舊資料照狀態看、標 FAILED 的收尾路、編號規則、兩個欄位上限、驗收與互審的拒絕是 `TaskListRuleError`）、`test_mission_tools_actions.py`（並行兩次標完成只發一次 TaskCompleted：barrier 包 `get_current_mission`；規則擋下與新動作缺參數是結構化 `validation_error`；合約的編號與兩個欄位）、`test_mission_book_room.py`（驗不過的那張不清；共用沙盒不留清單，兩條做一樣的事，pytest-randomly 打亂順序也抓得到）、`test_dispatch_callback_trigger.py`（沒寫入不送回呼）。改壞 22 條都有對應的測試變紅；conftest 那條第一次批次跑是綠的，因為 pytest-randomly 把「看下一條有沒有清單」排在「寫清單」前面，改成兩條成對、順序無關之後才每次都紅。Guard #45 消費者基準重拍（新純函式與 `_missing`）；`dispatch_update_task` 複雜度 17 → 14，離開棘輪基準；NOQA 登記表 `RAISE_STRING_BAN` 23 → 17。
+- 審查修正（第 3 批）：`test_the_same_status_without_content_changes_nothing`（DONE、FAILED、DOING、TODO 再標一次都不寫）、`test_failing_twice_sends_one_callback_with_the_first_reason`（真的 `MissionManager`，連標兩次失敗只送一次回呼、摘要是第一次的原因）、`test_content_on_a_todo_step_counts_as_started`、`test_a_step_started_before_is_told_it_can_still_be_done`；工具層並行測試的會合點改到 `board_conversation`、斷言兩個呼叫都到。改壞 4 條都紅（含把鎖外先讀放回去）。

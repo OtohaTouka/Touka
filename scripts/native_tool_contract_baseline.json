@@ -1554,10 +1554,19 @@
         "reads": [],
         "dynamic": []
       },
+      "_started_refusal": {
+        "parameters": [
+          "task"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "_mark_started": {
         "parameters": [
           "task",
           "status",
+          "changes",
           "now"
         ],
         "kwargs": null,

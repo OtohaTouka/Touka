@@ -324,30 +324,32 @@ async def test_two_concurrent_done_marks_fire_one_completion(
 ) -> None:
     """並行兩次標完成：只有真的寫進去的那次發 TaskCompleted、記活動（判斷在鎖裡）.
 
-    兩個呼叫讀清單之後在 barrier 會合，鎖外先讀原本狀態的寫法會讓兩次都以為還沒做完。
+    兩個呼叫在 ``board_conversation``（``_prepare_call`` 一定會走）會合之後才更新：鎖外先讀
+    原本狀態的寫法會讓兩次都以為還沒做完。
     """
-    _ = on_c1
     await mission_tools(action="initialize", identity=ALICE, goal="g", tasks=TASKS)
     await mission_tools(action="update_status", identity=ALICE, task_id="t1", status="DOING")
     recorded, completed = MagicMock(), MagicMock()
     monkeypatch.setattr(mt.continuity_events, "record_task_update", recorded)
     monkeypatch.setattr(mt, "notify_task_completed", completed)
     barrier = asyncio.Barrier(2)
-    real = MissionManager.get_current_mission
+    arrived: list[int] = []
 
-    async def gated(self: MissionManager, *args: Any, **kwargs: Any) -> Any:
-        state = await real(self, *args, **kwargs)
+    async def gated(*args: Any, **kwargs: Any) -> str:
+        _ = (args, kwargs)
+        arrived.append(1)
         with contextlib.suppress(TimeoutError, asyncio.BrokenBarrierError):
             await asyncio.wait_for(barrier.wait(), 1.0)
-        return state
+        return "c1"
 
-    monkeypatch.setattr(MissionManager, "get_current_mission", gated)
+    on_c1.side_effect = gated
     texts = await asyncio.gather(
         *[
             mission_tools(action="update_status", identity=ALICE, task_id="t1", status="DONE")
             for _ in range(2)
         ]
     )
+    assert len(arrived) == 2  # 兩個呼叫真的在會合點碰頭
     assert all(text.startswith("✅") for text in texts)
     assert (recorded.call_count, completed.call_count) == (1, 1)
 
