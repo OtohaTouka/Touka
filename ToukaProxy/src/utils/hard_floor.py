@@ -210,8 +210,8 @@ _DOUBLE_QUOTED_RE: Final = re.compile(r'[^"\\]+')
 _DOUBLE_QUOTE_ESCAPES: Final = frozenset('"\\$`')  # 雙引號裡反斜線只跳脫這幾個
 _REDIRECT_OP_RE: Final = re.compile(r"&?[<>]+[&|-]?")  # 2>&1、> out、<<-EOF、<<<'x'、&>
 _HEREDOC_RE: Final = re.compile(  # 引號、跳脫、註解裡的 << 不算（先吃掉）
-    r"\\.|'[^']*(?:'|\Z)|\"(?:[^\"\\]|\\.)*(?:\"|\Z)|(?<![^\s;&|(])#[^\n]*"
-    r"|(?<!<)<<(?!<)-?[ \t]*(['\"]?)([\w.-]+)\1"
+    r"\\.|'[^']*(?:'|\Z)|\"(?:[^\"\\]|\\.)*(?:\"|\Z)|(?<![^\s;&|()])#[^\n]*"
+    r"|(?<!<)<<(?!<)-?[ \t]*(['\"]?)([\w.-]+)\1(?![^\s;&|<>()])"
 )
 _SHELL_RESERVED: Final = frozenset({"if", "then", "else", "elif", "do", "while", "until", "!", "{"})
 _F8_SHELLS: Final = _SHELL_WORDS | frozenset(
@@ -772,7 +772,7 @@ def _is_git_floor(command: str, depth: int = 0) -> bool:
     raw = _CONTINUATION_RE.sub("", command)
     text = _executed_text(raw) if len(raw) <= _F8_PARSE_MAX else raw
     seen = len(_GIT_WORD_RE.findall(text))
-    bare = _QUOTED_RE.sub(" ", text)
+    bare = _QUOTED_RE.sub(lambda m: re.sub(r"[\s{},]", " ", m[0].strip("$'\"\\")), text)
     expanded = _BRACE_RE.sub(_brace_first, bare)  # 展開後才看得到的 git（g{i..i}t）
     hidden = len(_GIT_WORD_RE.findall(_UNQUOTE_RE.sub("", text))) > seen
     if hidden or len(_GIT_WORD_RE.findall(expanded)) > len(_GIT_WORD_RE.findall(bare)):
@@ -795,7 +795,7 @@ def _is_git_floor(command: str, depth: int = 0) -> bool:
     if (lines := _command_statements(text, statements)) is None:  # 子指令太深或拆不了，又有 git
         return True
     commands = [(s, _f8_candidates(s)) for s in lines]
-    if seen and any(_reads_stdin(c) for s, found in commands for c in [s, *found]):
+    if _GIT_WORD_RE.search(raw) and any(_reads_stdin(c) for s, f in commands for c in [s, *f]):
         return True
     return any(_command_floor(c) for _s, found in commands for c in found)
 
@@ -808,7 +808,7 @@ def _command_statements(
     for inner in _substitutions(text):
         parsed = _shell_statements(inner) if depth < _F8_DEPTH else None
         nested = None if parsed is None else _command_statements(inner, parsed, depth + 1)
-        if nested is None and _GIT_WORD_RE.search(inner):
+        if nested is None and _GIT_WORD_RE.search(text):  # 配對錯了，內容可能不完整
             return None
         found += nested or []
     if _WINDOWS_GIT_RE.search(text):
@@ -974,7 +974,8 @@ def _inline_commands(tokens: list[str]) -> list[str]:
 
 def _inline_value(owner: str, token: str, following: list[str]) -> str:
     flag, equals, value = token.partition("=")
-    first = next((t for t in following if not t.startswith("-")), "")  # bash -c -- '…'
+    skip = {i + 1 for i, p in enumerate(following) if p[:1] in "-+" and p.endswith(("o", "O"))}
+    first = next((t for i, t in enumerate(following) if t[:1] not in "-+" and i not in skip), "")
     if owner == "env" and len(flag) > 2 and "--split-string".startswith(flag):
         return value if equals else first
     if owner == "env":
@@ -1076,15 +1077,15 @@ def _f8_candidates(tokens: list[str]) -> list[list[str]]:
     return _candidates(tokens[start:])
 
 
-def _command_floor(words: list[str], depth: int = 0, seen: set[int] | None = None) -> bool:
-    """指令位置：本身或包裝指令後面那幾段是 F8（同一串尾巴只看一次；太深看有沒有 git）。"""
-    seen = set() if seen is None else seen
-    if len(words) in seen or _git_command_floor(words):
-        return len(words) not in seen
-    seen.add(len(words))
+def _command_floor(words: list[str], depth: int = 0, seen: dict[int, int] | None = None) -> bool:
+    """指令位置：本身或包裝指令後面那幾段是 F8（同一串尾巴在同層或更淺看過就跳過；太深看 git）。"""
+    seen = {} if seen is None else seen
+    if (skip := seen.get(len(words), depth + 1) <= depth) or _git_command_floor(words):
+        return not skip
+    seen[len(words)] = depth
     wrapped = _f8_wrapped(words)
     if depth >= _F8_DEPTH:
-        return any(_GIT_WORD_RE.search(" ".join(w)) for w in wrapped)
+        return any(_GIT_WORD_RE.search(j := " ".join(w)) or _GLOB_RE.search(j) for w in wrapped)
     return any(_command_floor(w, depth + 1, seen) for w in wrapped)
 
 
@@ -1132,7 +1133,7 @@ def _git_subcommand_floor(sub: str, args: list[str]) -> bool:
         return False
     if sub == "stash":
         return bool(args) and args[0] not in GIT_STASH_READ_ACTIONS
-    if sub == "config" and any(a == "--" or a.startswith("--com") for a in args):
+    if sub == "config" and any(a == "--" or a.startswith("--c") for a in args):
         return True  # --comment、-- 讓讀取的寫法也能寫設定
     if sub in GIT_READ_ACTIONS:  # 第一個不是選項（也不是數字）的參數是動作
         action = next((a for a in args if not (a.startswith("-") or a.isdigit())), "")

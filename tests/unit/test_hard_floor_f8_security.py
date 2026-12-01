@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -28,7 +29,7 @@ from src.services import tool_executor as executor_module
 from src.services.approval_service import approval_service
 from src.services.permission_service import permission_service
 from src.services.tool_executor import ToolExecutor
-from src.utils import git_command, time_utils
+from src.utils import git_command, hard_floor, time_utils
 from src.utils.hard_floor import HUMAN_ONLY_CATEGORIES, classify_hard_floor
 
 _EXAMPLE = (
@@ -444,6 +445,41 @@ _ROUND3_ALLOWED = [
     "x=$(git rev-parse --show-toplevel)",
     "echo \"$(git log -1 --format='%h (%s)')\"",
 ]
+# 第 4 輪：第 3 輪新程式本身的繞法（修完要是 F8）
+_ROUND4_BYPASSES = [
+    # 大括號的項目加了引號或跳脫
+    '{"git",push} origin main',
+    "{'git',push} origin main",
+    '{git"",push} origin main',
+    '{"gh",pr,create,--fill}',
+    # config 的 --comment 縮寫
+    "git config --co --get core.fsmonitor 'touch x'",
+    "git config --c --get core.pager X",
+    "git config set --co --get core.editor X",
+    # $(…) 配對錯誤
+    "x=$(echo ')'; git reset --hard HEAD~3; echo \\')",
+    "echo $(echo ')') ; git reset --hard HEAD~3 ; echo \\'",
+    # heredoc 在下一行才接給 shell
+    "cat <<EOF |\ngit reset --hard HEAD~3\nEOF\nbash",
+    # 包裝指令一長串後面的萬用字元 git（同一串尾巴先在較深的層看過）
+    *("watch " * n + "/usr/bin/gi[t] reset --hard HEAD~3" for n in (7, 9, 12, 13, 20)),
+    # shell 的 -c 後面還有 -o 的值、+ 開頭的詞
+    "bash -c -o pipefail 'git reset --hard HEAD~3'",
+    "bash -c +x 'git reset --hard HEAD~3'",
+    "bash -c +o pipefail 'git commit -am x'",
+    # ) 後面的 # 是註解；結尾標記中間有引號或其他字元
+    "(true)#<<EOF\ngit reset --hard HEAD~3\nEOF",
+    'cat <<E"O"F\nhello\nEOF\ngit reset --hard HEAD~3\nE',
+    "cat <<EOF+\nEOF+\ngit reset --hard HEAD~3\nEOF",
+]
+# 第 4 輪：引號裡的大括號不是展開（修完仍不算 F8）
+_ROUND4_ALLOWED = [
+    'git log --pretty=format:\'{"hash":"%h","subject":"%s"}\'',
+    "git log --format='{%h,%s}'",
+    "echo '{a,b}'",
+    "bash -c -o pipefail 'git status'",
+    "cat <<'EOF' > notes.md\nplain text that mentions git commit\nEOF",
+]
 # 修完之後仍不擋的
 _STILL_ALLOWED = [
     "git log --grep '&'",
@@ -531,6 +567,16 @@ def test_round3_false_positives_are_not_f8(command: str):
     assert _floor(command) is None
 
 
+@pytest.mark.parametrize("command", _ROUND4_BYPASSES)
+def test_round4_bypasses_are_f8(command: str):
+    assert _floor(command) == "F8"
+
+
+@pytest.mark.parametrize("command", _ROUND4_ALLOWED)
+def test_round4_false_positives_are_not_f8(command: str):
+    assert _floor(command) is None
+
+
 def test_powershell_switches_without_values_keep_f7():
     """-NoProfile 這類不帶值的開關不能吃掉後面的指令（D2 改寫後 F7 曾漏掉）。"""
     command = (
@@ -559,19 +605,22 @@ _SIZED = {
 
 @pytest.mark.parametrize("size", [64 * 1024, 128 * 1024], ids=["64K", "128K"])
 @pytest.mark.parametrize("case", list(_SIZED))
-def test_large_inputs_stay_under_a_second(case: str, size: int):
+def test_large_inputs_stay_under_two_seconds(case: str, size: int):
     """第 3 輪：引號外的 \\"、逗號一長串、包裝指令一長串都不能是平方時間（每種 64、128 KiB）。
 
-    取三次裡最快的一次：機器忙時單次會變慢（全套曾量到 1.26 秒，單獨跑 0.4 秒）；平方時間三次都慢。
+    量的時候關掉垃圾回收：全套跑到後面 heap 很大，回收會拖慢（曾量到 1.26 秒，單獨跑 0.4 秒）。
+    上限 2 秒；平方時間的退步在 64 KiB 就要 3.5～13 秒，仍抓得到。
     """
     command = _fill(*_SIZED[case], size)
-
-    def elapsed() -> float:
+    gc.collect()
+    gc.disable()
+    try:
         started = time_utils.get_monotonic_ms()
         _floor(command)
-        return time_utils.get_monotonic_ms() - started
-
-    assert min(elapsed() for _ in range(3)) < 1000
+        elapsed = time_utils.get_monotonic_ms() - started
+    finally:
+        gc.enable()
+    assert elapsed < 2000
 
 
 def test_too_deep_inline_command_counts_if_it_mentions_git():
@@ -588,6 +637,19 @@ def test_too_deep_wrapper_counts_if_it_mentions_git():
     assert _floor("npx npx npx npx git status") == "F8"
     assert _floor("npx npx npx npx ls -la") is None
     assert _floor("npx npx git status") is None
+    assert _floor("npx npx npx npx ls *.py") == "F8"  # 太深又有萬用字元：多擋
+
+
+def test_wrapper_chain_tails_are_looked_at_once_per_depth(monkeypatch):
+    """同一串尾巴在同層或更淺看過就跳過：每層最多 4×層數+1 段（1+4+7+10），加上 git status 那句。
+
+    不記的話每種走法都試（200 個 npx 要 86 次，64 KiB 約 2 秒），計時測試的 2 秒上限抓不到。
+    """
+    calls: list[list[str]] = []
+    real = hard_floor._git_command_floor
+    monkeypatch.setattr(hard_floor, "_git_command_floor", lambda w: calls.append(w) or real(w))
+    assert _floor("git status; " + "npx " * 200 + "ls") is None
+    assert len(calls) <= 23
 
 
 def test_too_deep_substitution_counts_if_it_mentions_git():
