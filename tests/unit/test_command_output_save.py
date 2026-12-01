@@ -573,7 +573,8 @@ async def test_stop_does_not_wait_forever_for_a_slow_save(
         stopped = await terminal.stop_command(execution_id=handle["execution_id"], identity=ALICE)
         assert "saved_output" not in json.loads(stopped)  # 還沒寫完：先回停止結果
         slow.release.set()
-        await asyncio.sleep(0.1)
+        # 放行之後等存檔寫完（不靠固定的短暫停頓，忙的機器上才不會不穩）
+        monkeypatch.setattr(terminal, "_SAVE_WAIT_SECONDS", 10.0)
         final = await terminal.get_command_result(
             execution_id=handle["execution_id"], identity=ALICE
         )
