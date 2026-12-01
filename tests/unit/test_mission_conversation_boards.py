@@ -27,6 +27,7 @@ from memory_server.services.mission_manager import (
 from src.models.identity import AgentIdentity
 from src.services.review.evidence import has_passing_assertions
 from src.tools.mission_tools import mission_tools
+from src.utils.session_scope import channel_session_id
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -105,6 +106,21 @@ async def test_two_conversations_of_one_agent_do_not_touch_each_other(
     book = _book()
     assert book["format"] == 2
     assert set(book["boards"]) == {"c1", "c2"}
+
+
+async def test_a_review_is_recorded_on_the_given_conversations_board(
+    zone_data_root: Path,
+) -> None:
+    _ = zone_data_root
+    manager = MissionManager()
+    await _start("c1")
+    await manager.record_review(
+        ALICE, "t1", review_status="REVISING", reviewer_id="critic", conversation="c1"
+    )
+    book = _book()
+    assert set(book["boards"]) == {"c1"}  # 沒有多出 ""
+    steps = {task["id"]: task["review_status"] for task in book["boards"]["c1"]["tasks"]}
+    assert steps == {"t1": "REVISING", "t2": None}
 
 
 async def test_no_conversation_is_the_empty_key(zone_data_root: Path) -> None:
@@ -340,9 +356,12 @@ async def test_too_many_open_boards_refuse_a_new_one(
     path = _write("Alice", json.dumps({"format": 2, "boards": boards}))
     before = path.read_bytes()
 
-    with pytest.raises(MissionBookFullError):
+    with pytest.raises(MissionBookFullError) as raised:
         await _start("c-new")
     assert path.read_bytes() == before
+    # 請使用者處理，不叫靈魂去別的對話收（DEV-B 修正）
+    assert "Tell the user" in str(raised.value)
+    assert "finish or finalize" not in str(raised.value)
     # 已經在的對話照常寫
     await MissionManager().update_task(ALICE, "t1", TaskStatus.DOING, conversation="a")
 
@@ -401,7 +420,7 @@ async def test_the_longest_key_and_the_real_formats_are_accepted(zone_data_root:
     keys = [
         "k" * mm.MAX_CONVERSATION_KEY_CHARS,
         "session-1764570000000",  # 網頁新對話
-        "touka.heartbeat." + "a" * 64,  # 排程頻道（完整雜湊）
+        channel_session_id("heartbeat", "Alice"),  # 排程頻道（完整雜湊）
         "home_Alice_1a2b3c4d",  # 排程建的家
     ]
     for key in keys:

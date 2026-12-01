@@ -384,6 +384,9 @@ async def test_ui_persistence_marks_only_the_persistent_user_node(sandbox_db: Pa
 
     assert saved_ctx.get("source_message_id") == "user"
     assert private_ctx.get("source_message_id") is None
+    # 任務清單換靈魂後第一輪的放寬只認持久模式這一輪（ADR-0340）
+    assert saved_ctx.get("ui_persistent_turn") is True
+    assert private_ctx.get("ui_persistent_turn") is None
 
 
 # --- the model cannot provide or change the source ------------------------------

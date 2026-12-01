@@ -3278,6 +3278,14 @@
         ],
         "dynamic": []
       },
+      "_render_board": {
+        "parameters": [
+          "mission"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "mission_tools": {
         "parameters": [
           "action"

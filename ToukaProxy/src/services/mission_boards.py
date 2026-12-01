@@ -36,8 +36,8 @@ logger = logging.getLogger(__name__)
 # 列不出名稱、讀不到登記表或使用者清單時丟的例外（RegistryUnreadableError 是 ValueError；
 # users.json 壞掉時 AuthService 丟 ToukaException）
 _LISTING_ERRORS = (OSError, ValueError, ZoneRootsUnavailableError, ToukaException)
-# 清孤兒的保險：一個代理人一次要清的超過這個比例、而且多於這個張數時那次不清（可能是資料庫換了
-# 位置或還原中，ADR-0340）
+# 清孤兒的保險：一個代理人一次要清的超過這個比例、或多於這個張數時那次不清（可能是資料庫換了、
+# 用了舊備份或還原中；刪了就回不來，寧可留著，ADR-0340 DEV-B 修正）
 ORPHAN_PRUNE_MAX_RATIO: Final = 0.5
 ORPHAN_PRUNE_MAX_COUNT: Final = 10
 
@@ -321,7 +321,7 @@ async def _prune_owner(manager: MissionManager, owner_id: str) -> int:
                 gone.append(key)
         except SessionPersistenceError:
             logger.warning("Task lists of %s: a conversation lookup failed; kept", owner_id)
-    if len(gone) > ORPHAN_PRUNE_MAX_COUNT and len(gone) > ORPHAN_PRUNE_MAX_RATIO * len(keys):
+    if len(gone) > ORPHAN_PRUNE_MAX_COUNT or len(gone) > ORPHAN_PRUNE_MAX_RATIO * len(keys):
         logger.warning(
             "Task lists of %s: %d of %d conversations missing; nothing pruned this time",
             owner_id,

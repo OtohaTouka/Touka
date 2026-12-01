@@ -1,7 +1,8 @@
 """任務清單用哪段對話、各呼叫點都傳這段、跟著對話走（ADR-0340）.
 
-- ``board_conversation``：對話要存在、綁的是看板擁有者、呼叫者能驅動它；對不上、查詢出錯一律
-  落到 ``""``（不屬於任何對話那張）。唯一的放寬是持久模式的網頁回合（換靈魂後的第一輪）。
+- ``board_conversation``：對話要存在、綁的是看板擁有者、呼叫者能驅動它；對不上落到 ``""``
+  （不屬於任何對話那張）。查詢出錯另丟例外：工具一律拒絕、不寫任何一張，只讀的路徑當成沒有
+  清單（DEV-B 修正）。唯一的放寬是持久模式的網頁回合（換靈魂後的第一輪）。
 - 工具、每輪注入、現在時間區塊、互審都用這段對話；無痕不列工具；匯出全部清單。
 - 刪對話一起刪清單、換家搬過去、啟動時綁家與清孤兒（資料庫準備好之後）。
 
@@ -35,8 +36,9 @@ from src.routers.proxy import _require_authenticated
 from src.services import continuity_service as cs
 from src.services import gdpr_export_service as gx
 from src.services import mission_boards, mission_conversation
-from src.services.mission_conversation import board_conversation
+from src.services.mission_conversation import ConversationLookupError, board_conversation
 from src.services.review import review_loop
+from src.services.tool_errors import INTERNAL_ERROR
 from src.tools import mission_tools as mission_tools_module
 from src.tools.builtin.offered_schemas import offered_builtin_schemas
 from src.tools.mission_tools import mission_tools
@@ -131,8 +133,71 @@ async def test_a_lookup_error_is_not_taken_as_a_match(
     boards: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await seed("chat", A)
+    ctx = _ctx(A, "chat")
+    real = service.session_binding
     monkeypatch.setattr(service, "session_binding", AsyncMock(side_effect=SessionPersistenceError))
-    assert await board_conversation(_ctx(A, "chat"), A) is None
+    with pytest.raises(ConversationLookupError):
+        await board_conversation(ctx, A)
+    monkeypatch.setattr(service, "session_binding", real)  # 出錯不記進快取：好了就重查
+    assert await board_conversation(ctx, A) == "chat"
+
+
+async def test_a_lookup_error_writes_nothing_and_answers_an_error(
+    boards: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """查詢出錯不落到 "" 再寫（DEV-B 修正）：每個動作都回結構化錯誤，兩張都原樣."""
+    await seed("chat", A)
+    manager = MissionManager()
+    await manager.initialize_mission(
+        A, "in chat", [{"id": "t1", "description": "x"}], conversation="chat"
+    )
+    await manager.initialize_mission(A, "plain", [{"id": "t1", "description": "y"}])
+    before = mission_board_path(A.agent_id).read_bytes()
+    monkeypatch.setattr(service, "session_binding", AsyncMock(side_effect=SessionPersistenceError))
+    ctx = _ctx(A, "chat")
+    for call in (
+        {"action": "update_status", "task_id": "t1", "status": "DOING"},
+        {"action": "initialize", "goal": "replace", "tasks": TASKS},
+        {"action": "request_review", "task_id": "t1"},
+        {"action": "finalize", "verdict": "ok"},
+        {"action": "get_board"},
+    ):
+        error = json.loads(await mission_tools(identity=A, _ctx=ctx, **call))
+        assert error["error_class"] == INTERNAL_ERROR, call
+        assert error["message"] == ConversationLookupError.MESSAGE, call
+    assert mission_board_path(A.agent_id).read_bytes() == before
+
+
+async def test_waiting_for_a_sub_agent_does_not_look_up_the_conversation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    finder = AsyncMock(side_effect=ConversationLookupError)
+    monkeypatch.setattr(mission_tools_module, "board_conversation", finder)
+    output = await mission_tools("await_dispatch_result", identity=A, _ctx=_ctx(A, "c1"))
+    assert output == "Error: 'callback_token' is required for await_dispatch_result."
+    finder.assert_not_awaited()
+
+
+async def test_a_lookup_error_shows_no_board_in_the_read_paths(
+    zone_data_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """只讀的路徑不中斷：每輪注入不拿 "" 那張充數，現在時間區塊寫讀取失敗."""
+    _ = zone_data_root
+    await MissionManager().initialize_mission(
+        A, "GOAL-PLAIN", [{"id": "t1", "description": "x"}]
+    )
+    finder = AsyncMock(side_effect=ConversationLookupError)
+    monkeypatch.setattr("src.middleware.layers.tool.board_conversation", finder)
+    monkeypatch.setattr(cs, "board_conversation", finder)
+    request = AnthropicRequest(
+        model="m", messages=[AnthropicMessage(role="user", content="hi")], system="Base."
+    )
+    ctx = _ctx(A, None)
+    with patch("src.middleware.layers.tool.permission_service", _allow_all()):
+        await ToolLayer().process(request, ctx)
+    assert "GOAL-PLAIN" not in request.system
+    assert "read failed" in await cs._mission_line(A, 0.0, ctx)
+    assert finder.await_count == 2
 
 
 async def test_session_binding_reads_only_the_binding(boards: None) -> None:
@@ -346,6 +411,34 @@ async def test_the_review_round_reads_and_writes_the_same_board() -> None:
     assert (record["target_agent_id"], record["conversation"]) == ("DispatchAgent", "c1")
 
 
+async def test_a_real_review_round_records_on_this_conversations_board(
+    zone_data_root: Path,
+) -> None:
+    _ = zone_data_root
+    manager = MissionManager()
+    await manager.initialize_mission(
+        A, "g", [{"id": "t1", "description": "x"}], conversation="c1"
+    )
+    outcome = await review_loop.run_review_round(
+        task=SimpleNamespace(id="t1"),
+        goal="g",
+        producer_claims="",
+        artifact_root=MagicMock(),
+        parent_identity=A,
+        mission_id="m",
+        manager=manager,
+        completer=None,
+        critic_model=None,
+        producer_model=None,
+        review_depth=99,  # 深度超出：只記一筆就結束
+        conversation="c1",
+    )
+    assert outcome.review_status == "BLOCKED_FOR_HUMAN"
+    board = _book(A.agent_id)["boards"]
+    assert set(board) == {"c1"}
+    assert board["c1"]["tasks"][0]["review_status"] == "BLOCKED_FOR_HUMAN"
+
+
 def _allow_all() -> MagicMock:
     perm = MagicMock()
     perm.get_allowed_tools.return_value = NameGrant.from_lists(["*"])
@@ -379,7 +472,9 @@ async def test_each_turn_injects_only_this_conversations_board(
     finder.assert_awaited_with(ctx, A)
 
 
-async def test_the_now_block_reads_this_conversations_board(zone_data_root: Path) -> None:
+async def test_the_now_block_reads_this_conversations_board(
+    zone_data_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _ = zone_data_root
     manager = MissionManager()
     await manager.initialize_mission(
@@ -390,21 +485,41 @@ async def test_the_now_block_reads_this_conversations_board(zone_data_root: Path
         A, "g", [{"id": "there", "description": "y"}], conversation="c2"
     )
     await manager.update_task(A, "there", TaskStatus.DOING, conversation="c2")
-    line = await cs._mission_line(A, 0.0, "c1")
-    assert "here" in line and "there" not in line
-    assert cs.NO_ACTIVE_MISSION in await cs._mission_line(A, 0.0, None)
-
-
-async def test_inject_continuity_passes_the_conversation(monkeypatch: pytest.MonkeyPatch) -> None:
     finder = AsyncMock(return_value="c1")
-    build = AsyncMock(return_value="<continuity></continuity>")
     monkeypatch.setattr(cs, "board_conversation", finder)
+    ctx = _ctx(A, "c1")
+    line = await cs._mission_line(A, 0.0, ctx)
+    assert "here" in line and "there" not in line
+    finder.assert_awaited_with(ctx, A)
+    finder.return_value = None
+    assert cs.NO_ACTIVE_MISSION in await cs._mission_line(A, 0.0, ctx)
+
+
+async def test_inject_continuity_passes_the_request_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    build = AsyncMock(return_value="<continuity></continuity>")
     monkeypatch.setattr(cs, "build_continuity_block", build)
     request = AnthropicRequest(model="m", messages=[AnthropicMessage(role="user", content="hi")])
     ctx = _ctx(A, "c1")
     await cs.inject_continuity(request, ctx, A)
-    finder.assert_awaited_with(ctx, A)
-    assert build.await_args.kwargs["mission_conversation"] == "c1"
+    assert build.await_args.kwargs["mission_ctx"] is ctx
+
+
+@pytest.mark.parametrize(
+    ("flags", "looked_up"), [({"incognito": True}, False), ({"sns": True}, False), ({}, True)]
+)
+async def test_the_now_block_looks_up_the_conversation_only_to_read_a_board(
+    boards: None, monkeypatch: pytest.MonkeyPatch, flags: dict[str, bool], looked_up: bool
+) -> None:
+    """無痕與 SNS 回合不讀清單，也就不查對話（兩位審查員的 L5）."""
+    finder = AsyncMock(return_value=None)
+    monkeypatch.setattr(cs, "board_conversation", finder)
+    await cs.build_continuity_block(
+        soul=A, session_id=None, identity=A, mission_ctx=_ctx(A, None),
+        **{"incognito": False, **flags},
+    )
+    assert finder.await_count == (1 if looked_up else 0)
 
 
 # --------------------------------------------------------------------------- #
@@ -665,24 +780,38 @@ async def test_orphan_boards_of_listed_agents_are_pruned(
     assert set(_book("Stranger")["boards"]) == {"gone"}
 
 
-async def test_nothing_is_pruned_when_the_database_fails(
+async def test_a_board_whose_lookup_fails_is_kept(
     boards: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """只有一段查詢出錯（比例與張數的保險都不會擋）：那一張照樣留著."""
     _only_souls(monkeypatch, ["ScopeA"])
-    await seed("alive", A)
-    await _boards_for(A, ["alive", "gone"])
-    monkeypatch.setattr(service, "session_binding", AsyncMock(side_effect=SessionPersistenceError))
+    alive = [f"alive-{n}" for n in range(3)]
+    for key in alive:
+        await seed(key, A)
+    await _boards_for(A, [*alive, "flaky"])
+    real = service.session_binding
+
+    async def flaky(session_id: str) -> Any:
+        if session_id == "flaky":
+            raise SessionPersistenceError
+        return await real(session_id)
+
+    monkeypatch.setattr(service, "session_binding", flaky)
     await mission_boards.prune_orphan_boards()
-    assert set(_book("ScopeA")["boards"]) == {"alive", "gone"}
+    assert set(_book("ScopeA")["boards"]) == {*alive, "flaky"}
 
 
-async def test_nothing_is_pruned_without_any_conversation(
+async def test_nothing_is_looked_up_without_any_conversation(
     boards: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """資料庫一段對話都沒有：不刪，也不逐張查（全都對不上時比例的保險本來也會擋）."""
     _only_souls(monkeypatch, ["ScopeA"])
     await _boards_for(A, ["gone"])
+    lookup = AsyncMock(return_value=None)
+    monkeypatch.setattr(service, "session_binding", lookup)
     await mission_boards.prune_orphan_boards()
     assert set(_book("ScopeA")["boards"]) == {"gone"}
+    lookup.assert_not_awaited()
 
 
 async def test_too_many_orphans_at_once_are_kept(
@@ -696,14 +825,41 @@ async def test_too_many_orphans_at_once_are_kept(
     assert set(_book("ScopeA")["boards"]) == {"alive", *gone}
 
 
+async def test_a_database_with_none_of_its_conversations_prunes_nothing(
+    boards: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """換了資料庫：裡面有別人的對話，這個代理人的 4 張一張都對不上（少於 10 張也不清）."""
+    _only_souls(monkeypatch, ["ScopeA"])
+    await seed("someone-else", B)
+    mine = [f"c-{n}" for n in range(4)]
+    await _boards_for(A, ["", *mine])
+    await mission_boards.prune_orphan_boards()
+    assert set(_book("ScopeA")["boards"]) == {"", *mine}
+
+
+async def test_an_old_backup_missing_many_recent_conversations_prunes_nothing(
+    boards: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """用了舊備份：30 張裡較新的 11 張對不上（不到一半，但多於 10 張也不清）."""
+    _only_souls(monkeypatch, ["ScopeA"])
+    older = [f"old-{n}" for n in range(19)]
+    for key in older:
+        await seed(key, A)
+    newer = [f"new-{n}" for n in range(11)]
+    await _boards_for(A, [*older, *newer])
+    await mission_boards.prune_orphan_boards()
+    assert set(_book("ScopeA")["boards"]) == {*older, *newer}
+
+
 async def test_a_few_orphans_among_many_are_pruned(
     boards: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """兩個保險的邊界：21 張裡 10 張對不上（不多於 10 張、也不超過一半）就清."""
     _only_souls(monkeypatch, ["ScopeA"])
-    alive = [f"alive-{n}" for n in range(12)]
+    alive = [f"alive-{n}" for n in range(11)]
     for key in alive:
         await seed(key, A)
-    gone = [f"gone-{n}" for n in range(11)]
+    gone = [f"gone-{n}" for n in range(10)]
     await _boards_for(A, [*alive, *gone])
     await mission_boards.prune_orphan_boards()
     assert set(_book("ScopeA")["boards"]) == set(alive)

@@ -13,12 +13,13 @@ from typing import TYPE_CHECKING, Any, Final
 
 from src.tools.builtin.dev_channel_tool import DEV_CHANNEL_TOOL, dev_channel_offered
 from src.tools.builtin.schemas import builtin_tools_schema
+from src.tools.mission_tools import MISSION_TOOLS_SCHEMA
 from src.utils.auth_mode import request_is_incognito
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-MISSION_TOOL: Final = "mission_tools"
+MISSION_TOOL: Final = MISSION_TOOLS_SCHEMA["function"]["name"]
 
 
 def _dev_channel_unavailable(ctx: Any, request: Any) -> frozenset[str]:

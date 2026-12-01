@@ -7,7 +7,9 @@ SoulLayer 的 ``session_bound``（排程叫醒不經它，自訂模型的對話�
   呼叫者能驅動它（和 SoulLayer 同一個 ``can_drive_soul``）。
 - 唯一的放寬：持久模式的網頁回合、執行的靈魂就是看板擁有者時，當成綁在它身上。換靈魂後的第一輪，
   對話要等 dispatcher 准入時才改綁；准入失敗這一輪就不會開始，工具也不會跑。
-- 對不上、查不到都回 ``None``，落到不屬於任何對話的那張，免得把清單塞進別人的對話。
+- 對不上回 ``None``，落到不屬於任何對話的那張，免得把清單塞進別人的對話。
+- 查詢出錯丟 ``ConversationLookupError``，不當成對不上（DEV-B 修正）：落到 ``""`` 再寫入會改到
+  別張還回成功。寫入的工具一律拒絕；只讀的路徑（每輪注入、現在時間區塊）當成沒有清單。
 
 結果記在 ctx（鍵含看板擁有者、對話與請求），同一次請求只查一次。
 """
@@ -27,6 +29,17 @@ from src.utils.async_db import SessionPersistenceError, session_service
 logger = logging.getLogger(__name__)
 
 CACHE_KEY: Final = "mission_conversation_cache"
+
+
+class ConversationLookupError(Exception):
+    """查不到這段對話綁給誰（資料庫出錯）；訊息固定、給模型看."""
+
+    MESSAGE: Final = (
+        "The conversation of this task list could not be checked, so nothing was read or saved."
+    )
+
+    def __init__(self) -> None:
+        super().__init__(self.MESSAGE)
 
 
 def _switching_turn(ctx: Any, owner: AgentIdentity) -> bool:
@@ -59,9 +72,9 @@ async def _checked_conversation(ctx: Any, owner: AgentIdentity, session_id: Any)
         return None
     try:
         binding = await session_service.session_binding(session_id)
-    except SessionPersistenceError:
-        logger.warning("Task list: session lookup failed; using the shared list")
-        return None
+    except SessionPersistenceError as exc:
+        logger.warning("Task list: session lookup failed")
+        raise ConversationLookupError from exc
     caller = ctx.get("identity")
     if (
         binding is None
@@ -75,7 +88,10 @@ async def _checked_conversation(ctx: Any, owner: AgentIdentity, session_id: Any)
 
 
 async def board_conversation(ctx: Any, owner: Any) -> str | None:
-    """這一輪 ``owner`` 的任務清單用哪段對話；``None`` 是不屬於任何對話的那張."""
+    """這一輪 ``owner`` 的任務清單用哪段對話；``None`` 是不屬於任何對話的那張.
+
+    查詢出錯丟 ``ConversationLookupError``（不記進快取，下次重查）。
+    """
     if ctx is None or not isinstance(owner, AgentIdentity):
         return None
     session_id = ctx.get("session_id")

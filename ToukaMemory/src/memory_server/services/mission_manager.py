@@ -100,12 +100,16 @@ class MissionBookUnreadableError(Exception):
 
 
 class MissionBookFullError(ValueError):
-    """清單太多或檔太大，清掉最舊的已做完清單還是放不下（ADR-0340）；什麼都沒寫."""
+    """清單太多或檔太大，清掉最舊的已做完清單還是放不下（ADR-0340）；什麼都沒寫.
+
+    請使用者處理（刪掉不要的對話），不叫靈魂去別的對話收（DEV-B 修正）。
+    """
 
     def __init__(self) -> None:
         super().__init__(
-            "This agent keeps too many task lists; finish or finalize older task lists "
-            "in their conversations first."
+            "There is no room for another task list: other conversations keep too many "
+            "unfinished task lists. Nothing was saved. Tell the user; deleting conversations "
+            "that are no longer needed frees the room."
         )
 
 

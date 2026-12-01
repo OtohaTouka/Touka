@@ -24,7 +24,7 @@ from src.services.autonomy import autonomy_service
 from src.services.dispatch_callback_store import get_callback_store
 from src.services.hooks.lifecycle import notify_task_completed, notify_tasks_created
 from src.services.isolation.policy import session_project_root
-from src.services.mission_conversation import board_conversation
+from src.services.mission_conversation import ConversationLookupError, board_conversation
 from src.services.mission_status import task_status_parts
 from src.services.resource_manager import resource_manager
 from src.services.subagent_registry import subagent_registry
@@ -72,6 +72,43 @@ def _normalize_task_keys(task: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _render_board(mission: Any) -> str:
+    """``get_board`` 的 Markdown（從 ``mission_tools`` 拆出，複雜度棘輪）."""
+    res = [f"## 📋 Mission: {mission.goal}"]
+    res.append(f"**Overall Status:** {mission.status}")
+    res.append("\n**Tasks:**")
+    for t in mission.tasks:
+        # 原因本來就逐項印在下面的 Test Log 與 Blocker，這裡只寫狀態（ADR-0316 PR 2）
+        icon, word = task_status_parts(t.status)
+        dep = f" (Needs: {', '.join(t.dependencies)})" if t.dependencies else ""
+
+        art_list = []
+        if t.artifact_ref:
+            art_list.append(f"Art: {t.artifact_ref}")
+        if getattr(t, "artifact_refs", None):
+            art_list.append(f"Arts: {', '.join(t.artifact_refs)}")
+        art_str = f" [{'; '.join(art_list)}]" if art_list else ""
+
+        verification = (
+            f" (Verify: {t.verification_cmd})"
+            if getattr(t, "verification_cmd", None)
+            else ""
+        )
+        t_log = f"\n   *Test Log:* {t.test_log}" if getattr(t, "test_log", None) else ""
+        b_detail = (
+            f"\n   *Blocker:* {t.blocker_detail}"
+            if getattr(t, "blocker_detail", None)
+            else ""
+        )
+
+        res.append(
+            f"{icon} **{t.id}** [{word}]: {t.description}"
+            f"{dep}{art_str}{verification}{t_log}{b_detail}"
+        )
+
+    return "\n".join(res)
+
+
 async def mission_tools(action: str, **kwargs: Any) -> Any:
     """任務看板分發器：管理任務生命週期與狀態追蹤.
 
@@ -109,8 +146,18 @@ async def mission_tools(action: str, **kwargs: Any) -> Any:
 
     target_agent_id = kwargs.get("target_agent_id")
     # 每段對話一張（ADR-0340）：核對過的這段對話，對不上是不屬於任何對話的那張；
-    # 外部派工（DispatchAgent）的看板一律用 ""，由 MissionManager 決定
-    conversation = await board_conversation(kwargs.get("_ctx"), identity)
+    # 外部派工（DispatchAgent）的看板一律用 ""，由 MissionManager 決定。查不到這段對話綁給誰
+    # 就整個拒絕，不落到別張（DEV-B 修正）；等子代理結果不碰清單，照常
+    conversation: str | None = None
+    if action != "await_dispatch_result":
+        try:
+            conversation = await board_conversation(kwargs.get("_ctx"), identity)
+        except ConversationLookupError:
+            return build_tool_error(
+                INTERNAL_ERROR,
+                ConversationLookupError.MESSAGE,
+                suggestion="Retry once later; do not start a new task list in the meantime.",
+            )
 
     # --- 2. 邏輯分發器 ---
     try:
@@ -434,39 +481,7 @@ async def mission_tools(action: str, **kwargs: Any) -> Any:
             if not mission:
                 return "No active mission board found. Use 'initialize' to start one."
 
-            res = [f"## 📋 Mission: {mission.goal}"]
-            res.append(f"**Overall Status:** {mission.status}")
-            res.append("\n**Tasks:**")
-            for t in mission.tasks:
-                # 原因本來就逐項印在下面的 Test Log 與 Blocker，這裡只寫狀態（ADR-0316 PR 2）
-                icon, word = task_status_parts(t.status)
-                dep = f" (Needs: {', '.join(t.dependencies)})" if t.dependencies else ""
-
-                art_list = []
-                if t.artifact_ref:
-                    art_list.append(f"Art: {t.artifact_ref}")
-                if getattr(t, "artifact_refs", None):
-                    art_list.append(f"Arts: {', '.join(t.artifact_refs)}")
-                art_str = f" [{'; '.join(art_list)}]" if art_list else ""
-
-                verification = (
-                    f" (Verify: {t.verification_cmd})"
-                    if getattr(t, "verification_cmd", None)
-                    else ""
-                )
-                t_log = f"\n   *Test Log:* {t.test_log}" if getattr(t, "test_log", None) else ""
-                b_detail = (
-                    f"\n   *Blocker:* {t.blocker_detail}"
-                    if getattr(t, "blocker_detail", None)
-                    else ""
-                )
-
-                res.append(
-                    f"{icon} **{t.id}** [{word}]: {t.description}"
-                    f"{dep}{art_str}{verification}{t_log}{b_detail}"
-                )
-
-            return "\n".join(res)
+            return _render_board(mission)
 
     except MissionPersistenceError:
         return build_tool_error(
