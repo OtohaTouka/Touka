@@ -54,3 +54,30 @@ describe("extractArtifacts — react vs web routing (ADR-0114)", () => {
     expect(extractArtifacts(text)[0]?.type).toBe("web");
   });
 });
+
+// 網頁成品的名稱先用它自己的 <title>，沒有才從上面的文字找（Owner 試用 ADR-0339 時的回饋）
+describe("extractArtifacts — web artifact titles", () => {
+  const titleOf = (text: string) => extractArtifacts(text)[0]?.title;
+  const page = (head: string) => fence("html", `<!DOCTYPE html><html><head>${head}</head><body>x</body></html>`);
+
+  it("uses the page's own <title> before the text above", () => {
+    expect(titleOf("**示範**\n" + page("<title>故意出錯的網頁</title>"))).toBe("故意出錯的網頁");
+  });
+
+  it("collapses whitespace, decodes common entities and accepts attributes", () => {
+    expect(titleOf(page('<TITLE lang="zh">\n  A &amp;\n    B &lt;3&gt;\n</TITLE>'))).toBe("A & B <3>");
+  });
+
+  it.each([
+    ["no <title>", page("<meta charset='utf-8'>")],
+    ["an empty <title>", page("<title>  </title>")],
+    ["a <title> still being written", fence("html", "<html><head><title>故意出")],
+  ])("falls back to the text above for %s", (_name, block) => {
+    expect(titleOf("**示範**\n" + block)).toBe("示範");
+    expect(titleOf(block)).toBe("UI 組件預覽");
+  });
+
+  it("leaves React components alone", () => {
+    expect(titleOf(fence("tsx", "export default () => <svg><title>icon</title></svg>;"))).toBe("UI 組件預覽");
+  });
+});

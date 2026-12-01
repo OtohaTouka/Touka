@@ -24,6 +24,21 @@ function normalizeTagType(raw: string, content: string): ArtifactType {
   return valid;
 }
 
+const ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" };
+
+/**
+ * 網頁自己寫的第一個 `<title>`：壓成一行、還原常見的 entity；沒有、空的或還沒寫完（串流中）回
+ * undefined。只用線性的字串搜尋，內容很長也不會變慢。
+ */
+function pageTitle(html: string): string | undefined {
+  const at = html.search(/<title[\s>]/i);
+  const start = at < 0 ? -1 : html.indexOf('>', at) + 1;
+  const end = start <= 0 ? -1 : html.slice(start).search(/<\/title\s*>/i);
+  if (end < 0) return undefined;
+  const title = html.slice(start, start + end).replace(/\s+/g, ' ').trim();
+  return title.replace(/&(amp|lt|gt|quot|#39);/g, (_m, e: string) => ENTITIES[e]) || undefined;
+}
+
 /**
  * 優化版的 Artifact 提取器
  */
@@ -122,7 +137,8 @@ export function extractArtifacts(text: string): ExtractedArtifact[] {
           /\b(?:function|const)\s+[A-Z]\w*/.test(content);
         const type: ArtifactType = !isHtmlDoc && reactSignals ? 'react' : 'web';
         artifacts.push({
-          title: findTitleAbove(lineIndex, "UI 組件預覽"),
+          // 網頁先用它自己的 <title>，靈魂與畫面才分得出是哪一個成品
+          title: (type === 'web' ? pageTitle(content) : undefined) ?? findTitleAbove(lineIndex, "UI 組件預覽"),
           type,
           content: content,
         });
