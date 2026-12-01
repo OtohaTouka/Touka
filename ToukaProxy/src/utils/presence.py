@@ -13,6 +13,10 @@ from src.utils.auth_mode import AUTO_MODES, normalize_auth_mode
 # 判斷只看伺服器設定的情境標記，不看角色名稱。
 HEADLESS_RUN_FLAGS = ("subagent_run", "dispatch_run", "heartbeat_run")
 
+# 子代理的臨時身分 ``__subagent_<8 碼>__``（``subagent_tools`` 派出時產生；
+# 存下的指令輸出用那 8 碼當代號）
+SUBAGENT_ID_PREFIX = "__subagent_"
+
 # 子代理 ctx 裡由伺服器寫入的欄位（ADR-0333；``subagent_tools._mark_subagent_run`` 寫）
 SUBAGENT_PROJECT_COMMANDS = "subagent_project_commands"  # 這個子代理能在專案裡跑指令
 PARENT_SESSION_ID = "parent_session_id"  # 派它的對話（擋下次數合併計算、停止）

@@ -33,8 +33,8 @@
 | 這一輪實際送出的請求有沒有工具（ADR-0323） | `handlers/adapters/base.round_has_tools` | 四家的誠實度檢查、`hold_tool_setting` |
 | 看板每格的圖示、狀態字與原因 | `ToukaProxy/src/services/mission_status.py` `TASK_ICONS`、`task_status_parts`、`task_reason` | `<mission_awareness>`（`middleware/layers/context.py`）、`mission_tools` 的 `get_board` |
 | 子代理的時限、外部派工沒接通的說法 | `tools/contracts.py` `SUBAGENT_TIMEOUT_SECONDS`、`limit_minutes`（說明用的分鐘數）、`EXTERNAL_DISPATCH_NOTE` | `subagent_tools`（執行與派工情境 `_dispatch_situation`）、`mission_tools`（等候訊息、initialize） |
-| 存下的指令輸出：檔名、上限、保留數、檔頭、指紋、附到結果的寫法（ADR-0340） | `ToukaProxy/src/utils/command_output_file.py`（`MAX_SAVED_OUTPUT_BYTES`、`SAVED_HEAD_BYTES`、`MAX_SAVED_OUTPUT_FILES`、`COMMANDS_DIR`、`saved_file_name`、`attach_save_note`）；存到哪、寫檔與刪舊檔 `services/command_output_store.py`（`resolve_target`、`save_command_output`） | `tools/terminal.py`（前景、背景、等核准、被停止） |
-| 窄開關的子代理算誰的（審查員的費用、存下的指令輸出；ADR-0340） | `utils/presence.py` `is_project_subagent`、`project_subagent_parent` | `tool_executor._review_identity`、`services/command_output_store.py` |
+| 存下的指令輸出：檔名、上限、保留數、檔頭、指紋、附到結果的寫法（ADR-0340） | `ToukaProxy/src/utils/command_output_file.py`（`MAX_SAVED_OUTPUT_BYTES`、`SAVED_HEAD_BYTES`、`MAX_SAVED_OUTPUT_FILES`、`COMMANDS_DIR`、`saved_file_name`、`attach_save_note`）；存到哪、寫檔與刪舊檔 `services/command_output_store.py`（`resolve_target`、`save_command_output`、重置前等存檔寫完的 `wait_for_saves`） | `tools/terminal.py`（前景、背景、等核准、被停止；`stop_agent_commands`） |
+| 窄開關的子代理算誰的（審查員的費用、存下的指令輸出；ADR-0340）；子代理身分的前綴 | `utils/presence.py` `is_project_subagent`、`project_subagent_parent`、`SUBAGENT_ID_PREFIX` | `tool_executor._review_identity`、`services/command_output_store.py`、`subagent_tools`（派出時產生身分）、`utils/command_output_file.subagent_tag` |
 | 沒人在場時需要核准的動作交給誰、被擋後的建議 | `utils/presence.py` `no_human_followup`、`blocked_call_suggestion` | `<approval_context>`、`ToolExecutor`、`approval_flow`、`tools/terminal.py` |
 
 ## 請求帶的專案要核對（2026-11-16，ADR-0304 補記）

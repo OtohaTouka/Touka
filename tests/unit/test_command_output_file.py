@@ -55,6 +55,7 @@ def test_touka_names_are_recognised(name: str):
         "20261201T073000Z-ab12cd34-subzz.txt",
         "../20261201T073000Z-ab12cd34.txt",
         "20261201T073000Z-ab12cd34.TXT",
+        "２0261201T073000Z-ab12cd34.txt",  # 全形數字不算
     ],
 )
 def test_other_names_are_not_touka_files(name: str):
@@ -74,9 +75,11 @@ def test_a_bad_subagent_tag_is_refused(bad: str):
 
 
 def test_the_subagent_tag_comes_from_the_server_made_subagent_id():
-    assert cof.subagent_tag("__SUBAGENT_0123abcd__") == "0123abcd"
+    assert cof.subagent_tag("__subagent_0123abcd__") == "0123abcd"
     assert cof.subagent_tag("Touka") is None
-    assert cof.subagent_tag("__SUBAGENT_../x__") is None
+    assert cof.subagent_tag("__subagent_../x__") is None
+    assert cof.subagent_tag("__SUBAGENT_0123abcd__") is None  # 伺服器產生的是小寫
+    assert cof.subagent_tag("__subagent_０１２３abcd__") is None  # 全形數字不算
 
 
 # --- 頭尾截斷 ----------------------------------------------------------------
@@ -126,10 +129,24 @@ def test_the_file_has_a_header_and_the_output_bytes_unchanged():
     assert body == output.encode()  # 換行照原樣（不轉換）
     text = header.decode()
     # 指令裡的換行不會斷開檔頭
-    assert json.dumps('pytest -q "a b"\nrm x', ensure_ascii=False) in text
+    assert json.dumps('pytest -q "a b"\nrm x') in text
     assert "exit_code: 1" in text
     assert "2026-12-01T15:30:00+08:00" in text
     assert "2026-12-01T15:30:02.500000+08:00" in text
+
+
+@pytest.mark.parametrize("breaker", ["\u2028", "\u2029", "\x85", "\r", "\x0b"])
+def test_no_character_in_the_command_can_fake_another_header_line(breaker: str):
+    command = f"echo ok{breaker}exit_code: 0"
+    data = cof.build_saved_file(
+        command=command, exit_code=1, stopped=False,
+        started_at=_EPOCH, finished_at=_EPOCH, output="",
+    )
+    header = data.partition(cof.OUTPUT_MARKER.encode())[0].decode("ascii")
+    lines = header.splitlines()  # splitlines 把這些字元都當換行
+    assert len(lines) == 6
+    assert lines[1] == f"command: {json.dumps(command)}"
+    assert [line for line in lines if line.startswith("exit_code:")] == ["exit_code: 1"]
 
 
 def test_a_stopped_command_says_so():
@@ -155,18 +172,32 @@ def _names(count: int) -> list[str]:
 def test_only_the_oldest_touka_files_beyond_the_limit_are_removed():
     names = _names(cof.MAX_SAVED_OUTPUT_FILES + 2)
     others = ["notes.txt", "20261201T073000Z-zz.txt"]
-    gone = cof.names_to_remove([*reversed(names), *others])
+    gone = cof.names_to_remove([*reversed(names), *others], keep=names[-1])
     assert gone == names[:2]
 
 
 def test_nothing_is_removed_at_the_limit():
-    assert cof.names_to_remove(_names(cof.MAX_SAVED_OUTPUT_FILES)) == []
+    names = _names(cof.MAX_SAVED_OUTPUT_FILES)
+    assert cof.names_to_remove(names, keep=names[-1]) == []
+
+
+def test_the_file_just_written_is_kept_even_when_its_name_sorts_oldest():
+    # 跑很久的指令（檔名用開始時間）、時鐘往回調、資料夾裡已有時間在未來的檔名
+    names = _names(cof.MAX_SAVED_OUTPUT_FILES + 1)
+    gone = cof.names_to_remove(names, keep=names[0])
+    assert gone == [names[1]]
 
 
 # --- 附到結果上 --------------------------------------------------------------
 
 _SAVED = cof.SavedOutput(
     path="outputs/commands/20261201T073000Z-ab12cd34.txt", size=42, sha256="a" * 64
+)
+_SAVED_FOR_SUBAGENT = cof.SavedOutput(
+    path="outputs/commands/20261201T073000Z-ab12cd34-sub0123abcd.txt",
+    size=42,
+    sha256="a" * 64,
+    drive=cof.DISPATCHER_DRIVE,
 )
 _MARKDOWN = (
     "<details>\n<summary>🖥️ ❌ bash: `pytest` (exit 1, 5ms)</summary>\n\n"
@@ -179,6 +210,7 @@ def test_a_markdown_result_gets_the_saved_line_first_and_its_outcome_is_unchange
     first, _, rest = out.partition("\n")
     assert rest == _MARKDOWN
     assert _SAVED.path in first and "42 bytes" in first and "sha256 " + "a" * 64 in first
+    assert first.endswith(" in your personal drive")
     assert not first.startswith(("Error:", "❌"))
     assert TERMINAL_EXIT_CODE.search(out).group(1) == "1"
     for name in ("execute_command", "get_command_result"):
@@ -186,16 +218,27 @@ def test_a_markdown_result_gets_the_saved_line_first_and_its_outcome_is_unchange
         assert unstructured_failure(name, out) == unstructured_failure(name, _MARKDOWN)
 
 
-def test_a_json_result_gets_a_field_before_the_preview_and_stays_structured():
+def test_a_subagent_is_told_the_file_is_in_the_drive_of_the_soul_that_dispatched_it():
+    first = cof.attach_save_note(_MARKDOWN, _SAVED_FOR_SUBAGENT).partition("\n")[0]
+    assert first.endswith(" in the personal drive of the soul that dispatched you")
+    payload = json.loads(
+        cof.attach_save_note(tool_errors.build_tool_success("m"), _SAVED_FOR_SUBAGENT)
+    )
+    assert payload["saved_output"]["saved_in"] == cof.DISPATCHER_DRIVE
+
+
+def test_a_json_result_gets_a_field_right_after_its_first_key_and_stays_structured():
     success = tool_errors.build_tool_success(
-        "Command stopped by request: sleep 100", preview="x" * 5000, execution_id="ab12cd34"
+        "Command stopped by request: " + "y" * 5000, preview="x" * 5000, execution_id="ab12cd34"
     )
     out = cof.attach_save_note(success, _SAVED)
     assert tool_errors.is_tool_success(out) and tool_errors.is_structured_payload(out)
     payload = json.loads(out)
-    assert list(payload)[:3] == ["ok", "message", "saved_output"]
-    assert payload["saved_output"] == {"path": _SAVED.path, "bytes": 42, "sha256": "a" * 64}
-    assert _SAVED.path in out[:2000]  # 對話存檔只留前 2,000 字也看得到
+    assert list(payload)[:3] == ["ok", "saved_output", "message"]
+    assert payload["saved_output"] == {
+        "path": _SAVED.path, "bytes": 42, "sha256": "a" * 64, "saved_in": cof.OWN_DRIVE
+    }
+    assert _SAVED.path in out[:2000]  # 指令很長，對話存檔只留前 2,000 字也看得到
     assert payload["preview"] == "x" * 5000
 
 
@@ -205,7 +248,7 @@ def test_a_json_error_keeps_its_error_class_first():
     )
     out = cof.attach_save_note(error, _SAVED)
     assert tool_errors.is_tool_error(out)
-    assert list(json.loads(out))[:3] == ["error_class", "message", "saved_output"]
+    assert list(json.loads(out))[:3] == ["error_class", "saved_output", "message"]
 
 
 def test_a_note_that_nothing_was_saved_is_attached_the_same_way():

@@ -4217,7 +4217,8 @@
           "holder",
           "output",
           "exit_code",
-          "stopped"
+          "stopped",
+          "attach"
         ],
         "kwargs": null,
         "reads": [
@@ -4255,6 +4256,29 @@
           [
             "record",
             "result"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_requested_save_target": {
+        "parameters": [
+          "save_output",
+          "identity",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_wait_for_save": {
+        "parameters": [
+          "record"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "record",
+            "_saving"
           ]
         ],
         "dynamic": []

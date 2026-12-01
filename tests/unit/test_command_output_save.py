@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
+import uuid
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, patch
 
@@ -15,7 +17,7 @@ import pytest
 from src.models.identity import AgentIdentity
 from src.services import command_output_store as store
 from src.services import destructive_ops, tool_errors
-from src.tools import terminal
+from src.tools import subagent_tools, terminal
 from src.tools.builtin.schemas import builtin_tools_schema
 from src.utils import command_output_file as cof
 from src.utils.presence import PARENT_IDENTITY, SUBAGENT_PROJECT_COMMANDS
@@ -27,7 +29,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 ALICE = AgentIdentity.for_role("Alice", "Owner", capabilities=[])
-SUB = AgentIdentity.for_role("__SUBAGENT_0123abcd__", "Subagent", capabilities=[])
+SUB = AgentIdentity.for_role("__subagent_0123abcd__", "Subagent", capabilities=[])
 _EPOCH = 1_796_110_200.0
 
 
@@ -61,8 +63,9 @@ def _note(result: str) -> dict[str, Any]:
     first = result.partition("\n")[0]
     assert first.startswith("Full output saved: "), first
     path, _, rest = first.removeprefix("Full output saved: ").partition(" (")
-    size, _, digest = rest.rstrip(")").partition(" bytes, sha256 ")
-    return {"path": path, "bytes": int(size), "sha256": digest}
+    inside, _, where = rest.partition(") in ")
+    size, _, digest = inside.partition(" bytes, sha256 ")
+    return {"path": path, "bytes": int(size), "sha256": digest, "where": where}
 
 
 def _check(drive: Path, note: dict[str, Any]) -> bytes:
@@ -314,7 +317,17 @@ def _sub_ctx(parent: Any, *, narrow: bool = True) -> dict[str, Any]:
 
 
 def test_a_subagent_saves_into_the_soul_that_dispatched_it():
-    assert store.resolve_target(SUB, _sub_ctx(ALICE)) == store.OutputTarget(ALICE, "0123abcd")
+    assert store.resolve_target(SUB, _sub_ctx(ALICE)) == store.OutputTarget(
+        ALICE, "0123abcd", cof.DISPATCHER_DRIVE
+    )
+
+
+def test_the_tag_is_read_from_the_id_the_subagent_really_gets():
+    # 和 subagent_tools 派出時同一個寫法（第一輪審查：大寫代號的測試沒抓到真格式對不上）
+    tag = uuid.uuid4().hex[:8]
+    real = AgentIdentity.for_role(f"{subagent_tools._SUB_PREFIX}{tag}__", "Subagent")
+    target = store.resolve_target(real, _sub_ctx(ALICE))
+    assert target == store.OutputTarget(ALICE, tag, cof.DISPATCHER_DRIVE)
 
 
 @pytest.mark.parametrize(
@@ -369,3 +382,224 @@ async def test_two_saves_at_once_both_land(alice_drive: Path):
     )
     assert isinstance(first, cof.SavedOutput) and isinstance(second, cof.SavedOutput)
     assert len(_saved_files(alice_drive)) == 2
+
+
+# --- 第二輪審查：真的子代理、剛寫的不刪、重置等存檔、停止與存檔的先後 ----------------
+
+
+class _SlowWrite:
+    """讓寫檔停在執行緒裡（拿著鎖）：算指紋時等測試放行."""
+
+    def __init__(self) -> None:
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self._real = cof.sha256_hex
+
+    def __call__(self, data: bytes) -> str:
+        self.entered.set()
+        assert self.release.wait(5)
+        return self._real(data)
+
+    async def wait_entered(self) -> None:
+        assert await asyncio.to_thread(self.entered.wait, 5)
+
+
+async def test_a_real_subagent_command_lands_in_the_dispatchers_drive(
+    alice_drive: Path, monkeypatch: pytest.MonkeyPatch
+):
+    turn_over = {"value": False}
+
+    async def _core(*_a: Any, **_k: Any) -> tuple[int, str, int]:
+        turn_over["value"] = True  # 跑到一半，派它的那一輪結束、行程被收掉
+        return -1, "half\n", 5
+
+    monkeypatch.setattr(terminal, "subagent_turn_over", lambda _ctx: turn_over["value"])
+    sub = AgentIdentity.for_role(f"{subagent_tools._SUB_PREFIX}0123abcd__", "Subagent")
+    ctx = {"identity": sub, **_sub_ctx(ALICE)}
+    with (
+        patch.object(terminal, "_classify_command_strategy", return_value="ALLOW"),
+        patch.object(terminal, "_execute_core", new=_core),
+    ):
+        result = await terminal.execute_command(
+            "pytest -q", sub, session_id="s1", _call_id="c1", _ctx=ctx, save_output=True
+        )
+    payload = json.loads(result)
+    assert list(payload)[1] == "saved_output"  # 「那一輪結束」的說明照舊，存檔欄位排第二
+    note = payload["saved_output"]
+    assert note["saved_in"] == cof.DISPATCHER_DRIVE
+    assert note["path"].endswith("-sub0123abcd.txt")
+    data = _check(alice_drive, note)
+    assert b"exit_code: stopped (output so far)" in data and _body(data) == b"half\n"
+
+
+async def test_the_file_just_written_stays_when_newer_names_fill_the_folder(alice_drive: Path):
+    folder = alice_drive / "outputs" / "commands"
+    folder.mkdir(parents=True)
+    newer = [
+        cof.saved_file_name(_EPOCH + 1000 + i, f"{i:08x}")
+        for i in range(cof.MAX_SAVED_OUTPUT_FILES)
+    ]
+    for name in newer:
+        (folder / name).write_bytes(b"newer")
+    note = await _save(store.OutputTarget(ALICE), "ffffffff", _EPOCH)  # 開始得早、跑得久
+    assert isinstance(note, cof.SavedOutput)
+    assert (alice_drive / note.path).is_file()
+    assert len(list(folder.iterdir())) == cof.MAX_SAVED_OUTPUT_FILES
+
+
+async def test_a_reset_waits_for_a_save_already_writing_and_later_saves_stop(
+    alice_drive: Path, monkeypatch: pytest.MonkeyPatch
+):
+    slow = _SlowWrite()
+    monkeypatch.setattr(cof, "sha256_hex", slow)
+    writing = asyncio.create_task(_save(store.OutputTarget(ALICE), "aaaaaaaa"))
+    await slow.wait_entered()
+    queued = asyncio.create_task(_save(store.OutputTarget(ALICE), "bbbbbbbb"))
+    await asyncio.sleep(0)  # 已經查過「沒在重置」，在等鎖
+    destructive_ops.hold(ALICE)
+    try:
+        reset = asyncio.create_task(terminal.stop_agent_commands(ALICE))
+        await asyncio.sleep(0.1)
+        assert not reset.done()  # 寫到一半的還沒寫完，重置不往下清
+        slow.release.set()
+        await reset
+        assert isinstance(await writing, cof.SavedOutput)
+        assert await queued == cof.NotSaved(store.AGENT_BUSY)  # 拿到鎖時看到重置標記
+        assert await _save(store.OutputTarget(ALICE), "cccccccc") == cof.NotSaved(store.AGENT_BUSY)
+    finally:
+        destructive_ops.release(ALICE)
+    assert [p.name for p in _saved_files(alice_drive)] == [
+        cof.saved_file_name(_EPOCH, "aaaaaaaa")
+    ]
+
+
+async def test_a_reset_of_a_subagent_does_not_leave_a_lock_behind():
+    await terminal.stop_agent_commands(SUB)
+    assert SUB.agent_id.casefold() not in store._LOCKS
+
+
+async def test_a_second_cancel_while_saving_still_attaches_the_note(
+    alice_drive: Path, monkeypatch: pytest.MonkeyPatch
+):
+    started = asyncio.Event()
+    slow = _SlowWrite()
+    with (
+        patch.object(terminal, "_classify_command_strategy", return_value="ALLOW"),
+        patch.object(terminal, "_execute_core", new=_hanging_core(started)),
+    ):
+        handle = json.loads(await _run(command="pytest", background=True, save_output=True))
+        await started.wait()
+        monkeypatch.setattr(cof, "sha256_hex", slow)
+        stopping = asyncio.create_task(
+            terminal.stop_command(execution_id=handle["execution_id"], identity=ALICE)
+        )
+        await slow.wait_entered()
+        again = asyncio.create_task(terminal.stop_agent_commands(ALICE))  # 停止之後又碰上重置
+        await asyncio.sleep(0.05)
+        slow.release.set()
+        await again
+        stopped = await stopping
+        final = await terminal.get_command_result(
+            execution_id=handle["execution_id"], identity=ALICE
+        )
+    assert _body(_check(alice_drive, _note(stopped))) == b"partial line\n"
+    assert final == stopped
+    assert len(_saved_files(alice_drive)) == 1
+
+
+async def test_stop_while_a_finished_command_is_saving_keeps_its_exit_code(
+    alice_drive: Path, monkeypatch: pytest.MonkeyPatch
+):
+    slow = _SlowWrite()
+    monkeypatch.setattr(cof, "sha256_hex", slow)
+    with (
+        patch.object(terminal, "_classify_command_strategy", return_value="ALLOW"),
+        patch.object(terminal, "_execute_core", new=AsyncMock(return_value=(3, "done\n", 5))),
+    ):
+        handle = json.loads(await _run(command="pytest", background=True, save_output=True))
+        await slow.wait_entered()
+        stop = json.loads(
+            await terminal.stop_command(execution_id=handle["execution_id"], identity=ALICE)
+        )
+        slow.release.set()
+        final = await terminal.get_command_result(
+            execution_id=handle["execution_id"], identity=ALICE
+        )
+    assert stop["final_status"] == "done"  # 已經跑完：停止不改結果
+    assert "[EXIT_CODE: 3]" in final
+    data = _check(alice_drive, _note(final))
+    assert b"exit_code: 3" in data and _body(data) == b"done\n"
+    assert len(_saved_files(alice_drive)) == 1
+
+
+async def test_an_approved_command_stopped_mid_run_saves_what_it_got(alice_drive: Path):
+    started = asyncio.Event()
+
+    async def _core(*_a: Any, parts: list[str] | None = None, **_k: Any) -> tuple[int, str, int]:
+        assert parts is not None
+        parts.append("approved half\n")
+        started.set()
+        await asyncio.Event().wait()
+        raise AssertionError
+
+    with (
+        patch.object(terminal, "_classify_command_strategy", return_value="CONFIRM"),
+        patch.object(terminal, "_is_touka_ui_available", return_value=True),
+        patch("src.routers.terminal.request_approval", AsyncMock(return_value=(True, {}))),
+        patch.object(terminal, "_execute_core", new=_core),
+    ):
+        pending = json.loads(await _run(command="rm x", save_output=True))
+        await started.wait()
+        stopped = await terminal.stop_command(execution_id=pending["execution_id"], identity=ALICE)
+    data = _check(alice_drive, _note(stopped))
+    assert b"exit_code: stopped (output so far)" in data and _body(data) == b"approved half\n"
+
+
+async def test_stop_does_not_wait_forever_for_a_slow_save(
+    alice_drive: Path, monkeypatch: pytest.MonkeyPatch
+):
+    started = asyncio.Event()
+    slow = _SlowWrite()
+    monkeypatch.setattr(terminal, "_SAVE_WAIT_SECONDS", 0.05)
+    with (
+        patch.object(terminal, "_classify_command_strategy", return_value="ALLOW"),
+        patch.object(terminal, "_execute_core", new=_hanging_core(started)),
+    ):
+        handle = json.loads(await _run(command="pytest", background=True, save_output=True))
+        await started.wait()
+        monkeypatch.setattr(cof, "sha256_hex", slow)
+        stopped = await terminal.stop_command(execution_id=handle["execution_id"], identity=ALICE)
+        assert "saved_output" not in json.loads(stopped)  # 還沒寫完：先回停止結果
+        slow.release.set()
+        await asyncio.sleep(0.1)
+        final = await terminal.get_command_result(
+            execution_id=handle["execution_id"], identity=ALICE
+        )
+    assert _body(_check(alice_drive, _note(final))) == b"partial line\n"
+
+
+@pytest.mark.parametrize("value", ["true", 1, "yes"])
+async def test_a_save_output_that_is_not_a_boolean_says_nothing_was_saved(
+    alice_drive: Path, value: Any
+):
+    with (
+        patch.object(terminal, "_classify_command_strategy", return_value="ALLOW"),
+        patch.object(terminal, "_execute_core", new=AsyncMock(return_value=(0, "ok", 1))),
+    ):
+        result = await _run(command="echo ok", save_output=value)
+    assert result.partition("\n")[0] == f"Output not saved: {store.SAVE_OUTPUT_NOT_BOOL}"
+    assert _saved_files(alice_drive) == []
+
+
+def test_saves_still_queue_on_a_new_event_loop(alice_drive: Path):
+    async def _two(first: str, second: str) -> list[cof.SaveNote]:
+        return list(
+            await asyncio.gather(
+                _save(store.OutputTarget(ALICE), first), _save(store.OutputTarget(ALICE), second)
+            )
+        )
+
+    for pair in (("aaaaaaaa", "bbbbbbbb"), ("cccccccc", "dddddddd")):
+        notes = asyncio.run(_two(*pair))
+        assert all(isinstance(note, cof.SavedOutput) for note in notes)
+    assert len(_saved_files(alice_drive)) == 4

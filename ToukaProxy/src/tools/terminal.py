@@ -27,7 +27,13 @@ from memory_server.utils.no_follow import LINK_REFUSED_MESSAGE, LinkRefusedError
 from memory_server.utils.zone_paths import HandoffKind, ZonePath, ZoneSegmentError
 from src.models.identity import AgentIdentity  # noqa: TC001, TC002
 from src.services import destructive_ops, tool_errors
-from src.services.command_output_store import resolve_target, save_command_output
+from src.services.command_output_store import (
+    SAVE_OUTPUT_NOT_BOOL,
+    OutputTarget,
+    resolve_target,
+    save_command_output,
+    wait_for_saves,
+)
 from src.services.evolution_security import EvolutionPathGuard
 from src.services.execution_broker import spawn_exec
 from src.services.isolation.agent_command import (
@@ -209,7 +215,14 @@ async def stop_agent_commands(identity: AgentIdentity, *, error: Exception | Non
         task.cancel()
     if tasks:
         await asyncio.gather(*tasks, return_exceptions=True)
-    return await asyncio.to_thread(process_registry.terminate_agent, identity)
+    terminated = await asyncio.to_thread(process_registry.terminate_agent, identity)
+    # 已經在寫這個個人空間的存檔（前景指令、它派的子代理）先寫完，
+    # 清除之後才不會被寫回去（第 22 項 E2）
+    try:
+        await asyncio.wait_for(wait_for_saves(identity), timeout=_SAVE_WAIT_SECONDS)
+    except TimeoutError:
+        logger.warning("Saved command output still writing for %s", identity.agent_id)
+    return terminated
 
 
 def _remember_result(exec_id: str, record: dict[str, Any]) -> None:
@@ -385,6 +398,17 @@ def _running_status_payload(execution_id: str, record: dict[str, Any]) -> str:
 # future：正常結束、被取消時都等同一個，不會存兩份；寫檔用 shield 包住，取消打斷不了。
 
 
+def _requested_save_target(
+    save_output: object, identity: AgentIdentity, ctx: dict[str, Any]
+) -> OutputTarget | cof.NotSaved | None:
+    """沒要求存回 None；只認布林 true，其他值（例如字串 "true"）回原因，模型看得到沒存."""
+    if save_output is True:
+        return resolve_target(identity, ctx)
+    if save_output is False or save_output is None:
+        return None
+    return cof.NotSaved(SAVE_OUTPUT_NOT_BOOL)
+
+
 def _save_plan(target: Any, exec_id: str, command: str) -> dict[str, Any]:
     started_at = get_current_epoch()
     return {"target": target, "exec_id": exec_id, "command": command, "started_at": started_at}
@@ -397,9 +421,18 @@ def _settled(note: cof.SaveNote) -> asyncio.Future[cof.SaveNote]:
 
 
 async def _save_once(
-    holder: dict[str, Any], *, output: str, exit_code: int | None, stopped: bool
+    holder: dict[str, Any],
+    *,
+    output: str,
+    exit_code: int | None,
+    stopped: bool,
+    attach: bool = False,
 ) -> cof.SaveNote | None:
-    """這次指令要存就存一次；沒要求存回 None."""
+    """這次指令要存就存一次；沒要求存回 None.
+
+    ``attach`` 時由存檔本身在寫完時把位置附到紀錄的結果上：等它的工作被第二次取消（例如停止之後
+    又碰上重置）也照樣附上。
+    """
     plan = holder.get("_save")
     if plan is None:
         return None
@@ -421,8 +454,22 @@ async def _save_once(
                     output=output,
                 )
             )
+        if attach:
+            pending.add_done_callback(
+                lambda done: None if done.cancelled() else _attach_note(holder, done.result())
+            )
         holder["_saving"] = pending
-    return await asyncio.shield(pending)
+    note = await asyncio.shield(pending)
+    if attach:
+        _attach_note(holder, note)
+    return note
+
+
+async def _wait_for_save(record: dict[str, Any]) -> None:
+    """結果已經定案、存檔還在寫：最多等 ``_SAVE_WAIT_SECONDS`` 讓位置附上."""
+    pending = record.get("_saving")
+    if pending is not None and not pending.done():
+        await asyncio.wait({pending}, timeout=_SAVE_WAIT_SECONDS)
 
 
 def _with_note(result: str, note: cof.SaveNote | None) -> str:
@@ -430,8 +477,8 @@ def _with_note(result: str, note: cof.SaveNote | None) -> str:
 
 
 def _attach_note(record: dict[str, Any], note: cof.SaveNote | None) -> None:
-    """被停止的紀錄：把存檔位置附到已定案的結果上（只附一次）."""
-    if note is None or record.get("_note_attached"):
+    """把存檔位置附到紀錄已定案的結果上（只附一次；結果還沒定案時不附）."""
+    if note is None or record.get("_note_attached") or record.get("result") is None:
         return
     record["_note_attached"] = True
     record["result"] = cof.attach_save_note(str(record.get("result") or ""), note)
@@ -633,25 +680,23 @@ async def _approve_then_execute(
         exit_code, output, duration_ms = await _execute_core(
             command, env, drive, session_id, scope=scope, parts=parts
         )
-        note = await _save_once(record, output=output, exit_code=exit_code, stopped=False)
         _push_result_safely(exec_id, identity, command, exit_code, output, duration_ms)
         header = f"[EXIT_CODE: {exit_code}]\n"
         record["status"] = "done"
-        record["result"] = _with_note(
-            _wrap_output(
-                command,
-                header + output,
-                exit_code=exit_code,
-                duration_ms=duration_ms,
-                dangerous=True,
-                _approved=True,
-            ),
-            note,
+        record["result"] = _wrap_output(
+            command,
+            header + output,
+            exit_code=exit_code,
+            duration_ms=duration_ms,
+            dangerous=True,
+            _approved=True,
         )
+        # 結果先定案再存（第 22 項 E2）：存檔途中按停止，跑完的指令不會變成「已停止」
+        await _save_once(record, output=output, exit_code=exit_code, stopped=False, attach=True)
     except asyncio.CancelledError:
         # 被停止（stop_command、重置、派它的那一輪結束）：存下已收到的輸出（第 22 項 E2）
-        _attach_note(
-            record, await _save_once(record, output="".join(parts), exit_code=None, stopped=True)
+        await _save_once(
+            record, output="".join(parts), exit_code=None, stopped=True, attach=True
         )
         raise
     except _NOT_RUN as exc:
@@ -694,32 +739,29 @@ async def _run_background(
         )
         if record.get("status") == "stopped":
             # 已被 stop_command 終止並定案 → 勿覆寫；要存的話照「已停止」存（第 22 項 E2）
-            _attach_note(
-                record, await _save_once(record, output=output, exit_code=None, stopped=True)
-            )
+            await _save_once(record, output=output, exit_code=None, stopped=True, attach=True)
             return
-        note = await _save_once(record, output=output, exit_code=exit_code, stopped=False)
         _push_result_safely(exec_id, identity, command, exit_code, output, duration_ms)
         header = f"[EXIT_CODE: {exit_code}]\n"
         record["status"] = "done"
-        record["result"] = _with_note(
-            _wrap_output(
-                command,
-                header + output,
-                exit_code=exit_code,
-                duration_ms=duration_ms,
-                dangerous=dangerous,
-                _approved=True,
-            ),
-            note,
+        record["result"] = _wrap_output(
+            command,
+            header + output,
+            exit_code=exit_code,
+            duration_ms=duration_ms,
+            dangerous=dangerous,
+            _approved=True,
         )
+        # 結果先定案再存（第 22 項 E2）：存檔途中按停止，跑完的指令不會變成「已停止」
+        await _save_once(record, output=output, exit_code=exit_code, stopped=False, attach=True)
     except asyncio.CancelledError:
         # 被停止：存下已收到的輸出，附到已定案的結果上（第 22 項 E2）
-        _attach_note(
+        await _save_once(
             record,
-            await _save_once(
-                record, output=str(record.get("output") or ""), exit_code=None, stopped=True
-            ),
+            output=str(record.get("output") or ""),
+            exit_code=None,
+            stopped=True,
+            attach=True,
         )
         raise
     except _NOT_RUN as exc:
@@ -808,7 +850,7 @@ async def execute_command(
 
     dangerous = strategy != "ALLOW"
     exec_id = str(uuid.uuid4())[:8]
-    save_target = resolve_target(identity, ctx) if save_output is True else None
+    save_target = _requested_save_target(save_output, identity, ctx)
 
     # 1. 廣播 bash_start 事件 (UI 同步；事件名沿用、前端零改動)
     try:
@@ -905,14 +947,14 @@ async def execute_command(
         # 整輪被停止：結果不會回給模型，已收到的輸出照樣存（第 22 項 E2）
         await _save_once(holder, output="".join(parts), exit_code=None, stopped=True)
         raise
+    _push_result_safely(exec_id, identity, command, exit_code, output, duration_ms)
+    result = _foreground_result(command, ctx, exit_code, output, duration_ms, dangerous)
+    # 結果先定案再存（第 22 項 E2）；派它的那一輪結束而被收掉的，照「已停止」存
     stopped = exit_code < 0 and subagent_turn_over(ctx)
     note = await _save_once(
         holder, output=output, exit_code=None if stopped else exit_code, stopped=stopped
     )
-    _push_result_safely(exec_id, identity, command, exit_code, output, duration_ms)
-    return _with_note(
-        _foreground_result(command, ctx, exit_code, output, duration_ms, dangerous), note
-    )
+    return _with_note(result, note)
 
 
 async def get_command_result(
@@ -957,6 +999,7 @@ async def get_command_result(
         )
     if status == "running":
         return _running_status_payload(execution_id, record)
+    await _wait_for_save(record)  # 結果定案了、存檔還在寫：等位置附上（第 22 項 E2）
     return str(record.get("result") or "")
 
 
@@ -1010,9 +1053,11 @@ async def stop_command(execution_id: str, **kwargs: Any) -> str:
     if proc is not None:
         # 連坐殺行程樹（含孫進程）；移到執行緒，Windows 同步 taskkill 不卡事件迴圈
         await asyncio.to_thread(terminate_process_tree, proc)
-    if record.get("_save") is not None and task is not None and not task.done():
+    if record.get("_save") is not None:
         # 要存輸出的：等背景工作把已收到的部分存好、把位置附上（第 22 項 E2）
-        await asyncio.wait({task}, timeout=_SAVE_WAIT_SECONDS)
+        if task is not None and not task.done():
+            await asyncio.wait({task}, timeout=_SAVE_WAIT_SECONDS)
+        await _wait_for_save(record)
     return record["result"]
 
 

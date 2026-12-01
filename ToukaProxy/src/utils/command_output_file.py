@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from src.services import tool_errors
+from src.utils.presence import SUBAGENT_ID_PREFIX
 from src.utils.time_utils import format_epoch_to_compact_utc, format_epoch_to_iso
 
 MAX_SAVED_OUTPUT_BYTES: Final = 5 * 1024 * 1024  # 單一檔案的輸出上限
@@ -21,20 +22,27 @@ SAVED_HEAD_BYTES: Final = 1024 * 1024  # 超過時保留的開頭；其餘留給
 MAX_SAVED_OUTPUT_FILES: Final = 50  # 每個個人空間保留最新的這麼多個
 COMMANDS_DIR: Final = "commands"  # 在個人空間的 outputs 底下
 OUTPUT_MARKER: Final = "----- output -----\n"
+OWN_DRIVE: Final = "own"  # 存在指令跑的那個個人空間
+DISPATCHER_DRIVE: Final = "dispatching_soul"  # 子代理：存在派它的靈魂的個人空間
 
-_EXEC_ID = re.compile(r"\A[0-9a-f]{8}\Z")
-_SUB_TAG = re.compile(r"\A[0-9a-f]{8}\Z")
-_SUBAGENT_ID = re.compile(r"\A__SUBAGENT_([0-9a-f]{8})__\Z")
-_SAVED_NAME = re.compile(r"\A\d{8}T\d{6}Z-[0-9a-f]{8}(?:-sub[0-9a-f]{8})?\.txt\Z")
+_EXEC_ID = re.compile(r"\A[0-9a-f]{8}\Z", re.ASCII)
+_SUB_TAG = re.compile(r"\A[0-9a-f]{8}\Z", re.ASCII)
+_SUBAGENT_ID = re.compile(r"\A" + re.escape(SUBAGENT_ID_PREFIX) + r"([0-9a-f]{8})__\Z", re.ASCII)
+_SAVED_NAME = re.compile(r"\A\d{8}T\d{6}Z-[0-9a-f]{8}(?:-sub[0-9a-f]{8})?\.txt\Z", re.ASCII)
+_WHERE = {
+    OWN_DRIVE: "your personal drive",
+    DISPATCHER_DRIVE: "the personal drive of the soul that dispatched you",
+}
 
 
 @dataclass(frozen=True)
 class SavedOutput:
-    """存好了：個人空間裡的相對路徑、檔案位元組數、檔案的 sha256."""
+    """存好了：個人空間裡的相對路徑、檔案位元組數、檔案的 sha256、存在誰的個人空間."""
 
     path: str
     size: int
     sha256: str
+    drive: str = OWN_DRIVE
 
 
 @dataclass(frozen=True)
@@ -65,7 +73,7 @@ def is_saved_file_name(name: str) -> bool:
 
 
 def subagent_tag(agent_id: str) -> str | None:
-    """子代理的代號：伺服器派出時產生的 ``__SUBAGENT_<8 碼>__`` 那 8 碼；其他回 None."""
+    """子代理的代號：伺服器派出時產生的 ``__subagent_<8 碼>__`` 那 8 碼；其他回 None."""
     match = _SUBAGENT_ID.match(agent_id)
     return match.group(1) if match else None
 
@@ -104,18 +112,22 @@ def build_saved_file(
     finished_at: float,
     output: str,
 ) -> bytes:
-    """檔頭（指令、結束碼、開始與結束時間、位元組數）＋ Touka 收到的輸出（位元組照原樣）."""
-    body, omitted = fit_output(output.encode("utf-8"))
+    """檔頭（指令、結束碼、開始與結束時間、位元組數）＋ Touka 收到的輸出（位元組照原樣）.
+
+    指令用 ASCII 跳脫寫成一行：U+2028 這類會被當成換行的字元偽造不了檔頭的其他行。
+    """
+    raw = output.encode("utf-8", errors="replace")
+    body, omitted = fit_output(raw)
     status = "stopped (output so far)" if stopped else str(exit_code)
     lines = [
         "Touka command output",
-        f"command: {json.dumps(command, ensure_ascii=False)}",
+        f"command: {json.dumps(command, ensure_ascii=True)}",
         f"exit_code: {status}",
         f"started_at: {format_epoch_to_iso(started_at)}",
         f"finished_at: {format_epoch_to_iso(finished_at)}",
-        f"output_bytes: {len(output.encode('utf-8'))} (omitted {omitted})",
+        f"output_bytes: {len(raw)} (omitted {omitted})",
     ]
-    return ("\n".join(lines) + "\n" + OUTPUT_MARKER).encode("utf-8") + body
+    return ("\n".join(lines) + "\n" + OUTPUT_MARKER).encode("ascii") + body
 
 
 def sha256_hex(data: bytes) -> str:
@@ -123,29 +135,42 @@ def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def names_to_remove(names: list[str]) -> list[str]:
-    """Touka 檔名裡超過保留數的最舊幾個；其他檔名不在內."""
-    ours = sorted(name for name in names if is_saved_file_name(name))
-    return ours[: max(len(ours) - MAX_SAVED_OUTPUT_FILES, 0)]
+def names_to_remove(names: list[str], keep: str) -> list[str]:
+    """Touka 檔名裡超過保留數的最舊幾個；其他檔名、剛寫好的那個（``keep``）不在內.
+
+    檔名用開始時間：跑很久的指令、時鐘往回調、或資料夾裡已有時間在未來的檔名時，剛寫好的
+    可能排在最舊，所以要排除它，不然結果說存好了、檔案卻已經被刪掉。
+    """
+    ours = sorted(name for name in names if is_saved_file_name(name) and name != keep)
+    return ours[: max(len(ours) + 1 - MAX_SAVED_OUTPUT_FILES, 0)]
 
 
 def _note_line(note: SaveNote) -> str:
     if isinstance(note, SavedOutput):
-        return f"Full output saved: {note.path} ({note.size} bytes, sha256 {note.sha256})"
+        return (
+            f"Full output saved: {note.path} ({note.size} bytes, sha256 {note.sha256}) "
+            f"in {_WHERE[note.drive]}"
+        )
     return f"Output not saved: {note.reason}"
 
 
 def _note_field(note: SaveNote) -> dict[str, Any]:
     if isinstance(note, SavedOutput):
-        return {"path": note.path, "bytes": note.size, "sha256": note.sha256}
+        return {
+            "path": note.path,
+            "bytes": note.size,
+            "sha256": note.sha256,
+            "saved_in": note.drive,
+        }
     return {"not_saved": note.reason}
 
 
 def attach_save_note(result: str, note: SaveNote) -> str:
-    """把存檔位置附到工具結果：JSON 結果加一個欄位（排在 message 後、preview 前），其他放在第一行.
+    """把存檔位置附到工具結果：JSON 結果加一個欄位（排在第一個鍵後面），其他放在第一行.
 
-    JSON 前面不能接文字，不然成功判定（``is_tool_success``）與時間尾綴會跟著變；文字結果的第一行
-    不用 ``Error:``／``❌`` 開頭（``tool_outcome``），結束碼的位置不受影響。
+    JSON 前面不能接文字，不然成功判定（``is_tool_success``）與時間尾綴會跟著變；排在第二個鍵，
+    ``message`` 帶很長的指令時，對話存檔的前 2,000 字也看得到。文字結果的第一行不用
+    ``Error:``／``❌`` 開頭（``tool_outcome``），結束碼的位置不受影響。
     """
     if tool_errors.is_structured_payload(result):
         try:
@@ -154,8 +179,8 @@ def attach_save_note(result: str, note: SaveNote) -> str:
             payload = None
         if isinstance(payload, dict):
             items = list(payload.items())
-            merged = dict(items[:2])
+            merged = dict(items[:1])
             merged["saved_output"] = _note_field(note)
-            merged.update(items[2:])
+            merged.update(items[1:])
             return json.dumps(merged, ensure_ascii=False)
     return f"{_note_line(note)}\n{result}"
