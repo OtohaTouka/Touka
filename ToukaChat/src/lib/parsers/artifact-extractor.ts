@@ -24,19 +24,29 @@ function normalizeTagType(raw: string, content: string): ArtifactType {
   return valid;
 }
 
-const ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" };
+const NAMED_ENTITIES = new Map([['amp', '&'], ['lt', '<'], ['gt', '>'], ['quot', '"'], ['apos', "'"], ['nbsp', ' ']]);
+
+/** 還原一個 entity；不認得或不合法（控制字元、代理字元、超出範圍）就原樣留著。 */
+function decodeEntity(raw: string, body: string): string {
+  if (body[0] !== '#') return NAMED_ENTITIES.get(body) ?? raw;
+  const code = body[1] === 'x' || body[1] === 'X' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+  return code >= 0x20 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : raw;
+}
 
 /**
- * 網頁自己寫的第一個 `<title>`：壓成一行、還原常見的 entity；沒有、空的或還沒寫完（串流中）回
- * undefined。只用線性的字串搜尋，內容很長也不會變慢。
+ * 網頁自己寫的第一個 `<title>`：還原 entity（每個只還原一次）、壓成一行；沒有、空的或還沒寫完
+ * （串流中）回 undefined。只看第一個 `<svg` 之前：SVG 裡的 `<title>` 是圖形的說明，不是頁面名稱。
+ * 只用線性的字串搜尋，內容很長也不會變慢。
  */
 function pageTitle(html: string): string | undefined {
-  const at = html.search(/<title[\s>]/i);
-  const start = at < 0 ? -1 : html.indexOf('>', at) + 1;
-  const end = start <= 0 ? -1 : html.slice(start).search(/<\/title\s*>/i);
+  const svg = html.search(/<svg[\s>]/i);
+  const head = svg < 0 ? html : html.slice(0, svg);
+  const at = head.search(/<title[\s>]/i);
+  const start = at < 0 ? -1 : head.indexOf('>', at) + 1;
+  const end = start <= 0 ? -1 : head.slice(start).search(/<\/title\s*>/i);
   if (end < 0) return undefined;
-  const title = html.slice(start, start + end).replace(/\s+/g, ' ').trim();
-  return title.replace(/&(amp|lt|gt|quot|#39);/g, (_m, e: string) => ENTITIES[e]) || undefined;
+  const title = head.slice(start, start + end).replace(/&(#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z]+);/g, decodeEntity);
+  return title.replace(/\s+/g, ' ').trim() || undefined;
 }
 
 /**

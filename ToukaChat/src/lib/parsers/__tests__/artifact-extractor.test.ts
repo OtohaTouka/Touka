@@ -80,4 +80,26 @@ describe("extractArtifacts — web artifact titles", () => {
   it("leaves React components alone", () => {
     expect(titleOf(fence("tsx", "export default () => <svg><title>icon</title></svg>;"))).toBe("UI 組件預覽");
   });
+
+  it("ignores a <title> inside an embedded or standalone SVG", () => {
+    const card = fence("html", "<div class='card'><svg viewBox='0 0 1 1'><title>關閉</title></svg>hi</div>");
+    expect(titleOf("**登入卡片**\n" + card)).toBe("登入卡片");
+    expect(titleOf("**圖示**\n" + fence("svg", "<svg><title>關閉</title></svg>"))).toBe("圖示");
+    expect(titleOf(page("<title>頁面</title>").replace("<body>x", "<body><svg><title>關閉</title></svg>"))).toBe("頁面");
+  });
+
+  it("does not take other tags that start with title", () => {
+    expect(titleOf("**示範**\n" + page("<title-bar>Bar</title-bar>"))).toBe("示範");
+  });
+
+  it("decodes each entity once, including numeric ones, and keeps unknown ones", () => {
+    expect(titleOf(page("<title>&quot;A&#39;s&quot; &amp;lt; &middot;&nbsp;&#8212;&#x4E2D;&#0;&apos;</title>")))
+      .toBe("\"A's\" &lt; &middot; —中&#0;'");
+  });
+
+  it("takes the first <title> and still lets an explicit artifact tag win", () => {
+    expect(titleOf(page("<title>一</title><title>二</title>"))).toBe("一");
+    const tagged = '<touka_artifact title="明寫" type="web">\n<html><head><title>頁面</title></head></html>\n</touka_artifact>';
+    expect(titleOf(tagged)).toBe("明寫");
+  });
 });
