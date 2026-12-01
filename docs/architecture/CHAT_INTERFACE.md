@@ -79,6 +79,7 @@
 ## 模型輸出的 Markdown 與流程圖（ADR-0294）
 
 - 聊天訊息（`MessageItem` 兩處）與 artifact 的 Markdown（`ArtifactView` 的 `MarkdownRenderer`）一律用 `components/markdown/SafeMarkdown.tsx`；呼叫端可以加自己的元件，`img` 換不掉；不收 rehype 外掛，原始 HTML 不顯示。新的顯示處也要用它（`src/` 裡只有它能匯入 `react-markdown`）。
+- 聊天回覆的排版（路線圖第 19 項 A1）：專案沒有裝 typography 外掛，`prose` 沒有作用，清單、標題、引用、表格的樣式由 `components/markdown/markdownBlockComponents.tsx` 的 `MARKDOWN_BLOCK_COMPONENTS` 給（`MessageItem` 放在自己的 `pre`、`code` 前面）。回覆框 `space-y-3` 給區塊之間的距離、`wrap-anywhere` 只在一個字放不下時才斷開；回覆框本身不設 `whitespace-pre-wrap`（否則 Markdown 夾在區塊之間的換行字元會變成空白行），改由段落與清單項目自己設，裡面換的行照舊保留。清單、清單項目、引用拿掉緊鄰區塊（前面或後面是區塊）的空白字串（保留換行的清單項目裡，巢狀清單與引用會繼承）；引用左線、分隔線、表格框線用字色加透明度（`border-current/30`），引用不變灰也不降透明度，彩色的使用者泡泡上才看得到；段落與清單項目拿掉硬換行 `<br>` 後面的換行字元。元件不把 react-markdown 的 `node` 傳到頁面。
 - 圖片：`lib/markdownImagePolicy.ts` 解析網址後比來源。前端頁面同來源、目前連線的後端同來源、後端是本機時同協定同埠號的另一種本機寫法照常顯示，加 `referrerPolicy="no-referrer"`；其他顯示「外部圖片（未載入）＋網站名稱」（`markdown.external_image_blocked`），是在新分頁開的連結（`noopener noreferrer`）；帶帳號密碼的網址與其他協定只有文字、沒有連結。
 - 流程圖：`lib/artifacts/mermaidSandbox.ts` 的 `renderMermaidInSandbox(id, text)` 在一個隱藏的沙箱框裡畫（`ARTIFACT_SANDBOX`＋`ARTIFACT_CSP`，畫圖當下載不到任何外部資源），回傳 SVG 字串；框只建一次、各圖共用（載入失敗或某張圖逾時就重建，其他在等的圖改在新框重送一次）；同一個 `id` 一次只送一個請求，新內容取代還在等的舊內容，被取代的呼叫拿到最新那份的結果，每張圖的 15 秒從送進框才算；第一次畫圖時才載入 mermaid（產品程式不要匯入 `mermaid`，型別除外）。框裡套用 `MERMAID_CONFIG`（`lib/artifacts/mermaidConfig.ts`，圖裡的設定指令改不了 `secure` 列的欄位，含三個樣式欄位）。回傳的 SVG 經 `lib/artifacts/sanitizeMermaidSvg.ts` 再放進頁面：外部網址的屬性與樣式片段移除，文字標籤（`foreignObject`）與 `click` 連結保留，連結在新分頁開。
 
