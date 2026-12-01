@@ -28,6 +28,7 @@ import contextlib
 import errno
 import fnmatch
 import functools
+import itertools
 import os
 import secrets
 import shutil
@@ -527,8 +528,8 @@ class _TreeOps[H](Protocol):
         """開到 ``path`` 本身供列出內容；不存在回 None，路上或本身是連結就拒絕。"""
         ...
 
-    def names(self, holder: H, shown: Path) -> list[str]:
-        """容器裡的名稱，依名稱排序。"""
+    def names(self, holder: H, shown: Path, limit: int | None = None) -> list[str]:
+        """容器裡的名稱，依名稱排序；給了 ``limit`` 只讀前幾項（不整個資料夾讀進記憶體）。"""
         ...
 
     def lstat(self, holder: H, name: str, shown: Path) -> os.stat_result | None:
@@ -588,10 +589,10 @@ class _FdTree(_TreeOps[int]):
         return holder, os.fstat(holder)
 
     @override
-    def names(self, holder: int, shown: Path) -> list[str]:
+    def names(self, holder: int, shown: Path, limit: int | None = None) -> list[str]:
         try:
             with os.scandir(holder) as entries:
-                return sorted(entry.name for entry in entries)
+                return sorted(itertools.islice((entry.name for entry in entries), limit))
         except OSError as exc:
             raise _with_paths(exc, shown) from None
 
@@ -699,11 +700,11 @@ class _PathTree(_TreeOps[Path]):
         return path, info
 
     @override
-    def names(self, holder: Path, shown: Path) -> list[str]:
+    def names(self, holder: Path, shown: Path, limit: int | None = None) -> list[str]:
         if is_link(holder):
             raise _refused(shown)
         with os.scandir(holder) as entries:
-            return sorted(entry.name for entry in entries)
+            return sorted(itertools.islice((entry.name for entry in entries), limit))
 
     @override
     def lstat(self, holder: Path, name: str, shown: Path) -> os.stat_result | None:
@@ -827,6 +828,7 @@ class _WalkSettings:
     show_links: bool = False
     list_depth: int | None = None
     root_dev: int = 0
+    max_names: int | None = None  # 每個資料夾最多讀幾項（呼叫端數到上限就停）
 
 
 def _walk(
@@ -873,7 +875,7 @@ def _walk_dir[H](
 ) -> Iterator[tuple[WalkEntry, Callable[[], int] | None]]:
     found = settings.report
     try:
-        names = ops.names(holder, shown)
+        names = ops.names(holder, shown, settings.max_names)
     except OSError as exc:
         found.errors.append(("/".join(parts), exc.errno or 0))
         return
@@ -1056,15 +1058,17 @@ def walk_pruned(
     skip_dir: Callable[[tuple[str, ...]], bool] | None = None,
     show_links: bool = False,
     list_depth: int | None = None,
+    max_names: int | None = None,
 ) -> Iterator[WalkEntry]:
     """走訪代理人資料夾以外的一棵樹（專案根、備份的 data 根）：不跟隨連結，遇到區根剪掉（R5）。
 
     剪掉的區根記在 ``report.pruned``，由呼叫端決定略過並計數（列、找、統計）或整個拒絕（刪、
     複製、打包）。名稱不檢查、可以跨檔案系統（專案的 find、grep 行為不變）。``skip_dir``、
-    ``show_links``、``list_depth`` 同 ``walk_no_follow``。
+    ``show_links``、``list_depth`` 同 ``walk_no_follow``；``max_names`` 是每個資料夾最多讀幾項。
     """
     settings = _pruned_settings(roots, report, anchors, skip_dir)
     settings.show_links, settings.list_depth = show_links, list_depth
+    settings.max_names = max_names
     for entry, _opener in _walk(Path(root), settings):
         yield entry
 

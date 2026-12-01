@@ -38,6 +38,19 @@ def test_one_list_of_windows_reserved_names():
     assert not is_safe_part("COM0.txt") and not is_skill_segment("lpt0")
 
 
+@pytest.mark.parametrize(
+    "path", ["GI7E2A~1/config", "src/PROGRA~1", "docs/abcdef~12.TXT", "ENV~1", "a~3.md"]
+)
+def test_segments_shaped_like_short_names_are_refused(path):
+    """Windows 的 8.3 短名（含雜湊型 ``GIxxxx~1``）可能是 ``.git`` 或 ``.env`` 的別名：長得像就拒絕."""
+    assert split_repo_path(path) is None
+
+
+@pytest.mark.parametrize("path", ["a~b", "notes~", "~1", "x~1.longext", "abcdefg~1"])
+def test_ordinary_tildes_are_kept(path):
+    assert split_repo_path(path) == (path,)
+
+
 def test_repo_paths_are_split():
     assert split_repo_path("src/app.py") == ("src", "app.py")
     assert split_repo_path(b"docs/\xe8\xaa\xaa\xe6\x98\x8e.md") == ("docs", "說明.md")

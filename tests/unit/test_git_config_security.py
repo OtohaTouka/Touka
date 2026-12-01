@@ -109,6 +109,15 @@ def test_broken_configs_are_invalid(data):
     assert _reason(data) == git_objects.GIT_INVALID
 
 
+@pytest.mark.parametrize(
+    "version", ["²".encode(), "٠".encode(), b"9" * 5000, b"+1", b" 0x1"]
+)
+def test_the_format_version_must_be_ascii_digits(version):
+    """``isdigit`` 收上標與其他文字的數字（``int()`` 丟例外或當成 0）：只收 1～9 個 ASCII 數字."""
+    data = b"[core]\n\trepositoryformatversion = " + version + b"\n"
+    assert _reason(data) == git_objects.GIT_INVALID
+
+
 def test_a_config_of_only_newlines_is_linear():
     """以前找 include 段的正規式遇到全是換行是平方時間（256 KiB 約 45 秒、拿著 GIL）."""
     started = get_monotonic_ms()

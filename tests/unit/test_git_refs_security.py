@@ -10,11 +10,15 @@
 
 from __future__ import annotations
 
+import contextlib
+import errno
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 from memory_server.utils.no_follow import LinkRefusedError
+from src.services import resource_manager as rm_module
 from src.services.resource_manager import resource_manager
 from src.utils import git_config, git_index, git_objects, git_refs
 from src.utils.git_objects import GitReadError
@@ -23,6 +27,7 @@ from src.utils.git_refs import (
     is_branch_name,
     list_branches,
     list_worktrees,
+    parse_commondir,
     parse_gitdir_file,
     parse_head,
     parse_packed_refs,
@@ -281,6 +286,37 @@ def test_gitdir_files():
         assert _reason(lambda bad=bad: parse_gitdir_file(bad)) == git_objects.GIT_INVALID
 
 
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: parse_gitdir_file(b"gitdir:  ../x\n"),
+        lambda: parse_gitdir_file(b"gitdir: ../x \n"),
+        lambda: parse_gitdir_file(b"gitdir: ../x\t\r\n"),
+        lambda: parse_commondir(b"  ../x\n"),
+        lambda: parse_commondir(b"../x \n"),
+    ],
+)
+def test_locations_with_extra_whitespace_are_invalid(call):
+    """git 只去掉結尾的換行與 CR：其他空白會讓 Touka 和 git 讀到不同位置，不猜."""
+    assert _reason(call) == git_objects.GIT_INVALID
+
+
+def test_locations_keep_git_line_endings():
+    assert parse_gitdir_file(b"gitdir: ../x\r\n") == "../x"
+    assert parse_commondir(b"../..\n\n") == "../.."
+
+
+def test_walking_loose_refs_has_a_total_limit():
+    """每個資料夾都沒超過，但走過的項目（符號 ref、子資料夾）加起來太多也停."""
+    files = _repo()
+    for folder in range(4):
+        for i in range(5):
+            files.files[(*GIT, "refs", "heads", f"d{folder}", f"s{i}")] = b"ref: refs/heads/x\n"
+    assert _reason(lambda: list_branches(files, "/p", GIT, max_refs=5)) == (
+        git_objects.GIT_TOO_LARGE
+    )
+
+
 ROOT = Path(__file__).resolve().parent / "project"
 
 
@@ -377,8 +413,10 @@ def test_a_linked_folder_inside_git_is_not_followed(project, tmp_path):
             call()
         assert raised.value.reason == git_objects.GIT_LINK, LINK_FOLLOWED
     assert ("objects", "link") in resource_manager.git_list(project, GIT, 10)
-    with pytest.raises(LinkRefusedError):
+    with pytest.raises(GitReadError) as raised:
         resource_manager.project_lstat(project, (*GIT, "objects", "secret"))
+    assert raised.value.reason == git_objects.GIT_LINK
+    assert isinstance(raised.value.__cause__, LinkRefusedError)
 
 
 def test_a_linked_ref_is_not_followed(project, tmp_path):
@@ -460,8 +498,64 @@ def test_no_git_and_a_linked_root(tmp_path, project):
     assert resource_manager.git_dir_of(plain).state == git_index.NO_GIT
     link = tmp_path / "rootlink"
     make_dir_link(link, project)
-    with pytest.raises(LinkRefusedError):
+    with pytest.raises(GitReadError) as raised:
         resource_manager.git_dir_of(link)
+    assert raised.value.reason == git_objects.GIT_LINK, LINK_FOLLOWED
+
+
+def test_rm_git_methods_raise_only_git_errors(project, monkeypatch):
+    """``GitFiles`` 的合約只有 ``GitReadError``：底下的 I/O 錯誤轉成 ``GIT_INVALID``."""
+
+    def broken(_path):
+        raise OSError(errno.EIO, "synthetic I/O error")
+
+    assert resource_manager.git_read(project, (*GIT, "HEAD", "under-a-file"), 100) is None
+    monkeypatch.setattr(rm_module, "open_read_no_follow", broken)
+    for call in (
+        lambda: resource_manager.git_read(project, (*GIT, "HEAD"), 100),
+        lambda: resource_manager.git_pack(project, (*GIT, "HEAD")),
+    ):
+        with pytest.raises(GitReadError) as raised:
+            call()
+        assert raised.value.reason == git_objects.GIT_INVALID
+        assert isinstance(raised.value.__cause__, OSError)
+
+
+def test_small_git_files_are_read_by_their_size(project, monkeypatch):
+    """上限 64 MiB 時讀 20 位元組的 HEAD 不先配置 64 MiB."""
+    asked: list[int] = []
+    real = rm_module.open_read_no_follow
+
+    def recording(path):
+        handle, info = real(path)
+        read = handle.read
+        handle.read = lambda size=-1: asked.append(size) or read(size)
+        return handle, info
+
+    monkeypatch.setattr(rm_module, "open_read_no_follow", recording)
+    assert resource_manager.git_read(project, (*GIT, "HEAD"), 64 * 1024 * 1024)
+    assert asked and max(asked) <= len(b"ref: refs/heads/main\n") + 1
+
+
+def test_listing_a_huge_folder_stops_reading_early(project, monkeypatch):
+    """資料夾有幾百萬項時不整份讀進記憶體：讀到上限加一就停."""
+    folder = project / ".git" / "big"
+    folder.mkdir()
+    for i in range(60):
+        (folder / f"f{i:02}").write_bytes(b"")
+    pulled: list[str] = []
+    real = os.scandir
+
+    @contextlib.contextmanager
+    def counting(target):
+        with real(target) as entries:
+            yield (pulled.append(entry.name) or entry for entry in entries)
+
+    monkeypatch.setattr(os, "scandir", counting)
+    with pytest.raises(GitReadError) as raised:
+        resource_manager.git_list(project, (*GIT, "big"), 5)
+    assert raised.value.reason == git_objects.GIT_TOO_LARGE
+    assert len([name for name in pulled if name.startswith("f") and len(name) == 3]) <= 6
 
 
 # --- 和真的 git 比對（沙盒 tmp 裡產生）-----------------------------------------------------

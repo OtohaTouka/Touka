@@ -789,15 +789,15 @@ repo 是代理人寫得到的：讀取一律在 proxy 內用純 Python 讀 `.git
 
 | 項目 | SSOT |
 |---|---|
-| 讀取的錯誤代碼與例外 | `ToukaProxy/src/utils/git_objects.py` 的 `GIT_*`、`GitReadError`（refs、config 共用）；讀檔的合約 `GitFiles`（`ResourceManager` 實作） |
-| 物件（loose、pack idx v2、OFS／REF delta、commit、tree）與上限 | `utils/git_objects.py`：`ObjectStore`、`parse_loose`、`apply_delta`、`PackIndex`、`parse_tree`、`flatten_tree`、`parse_commit`；上限 `MAX_OBJECT_BYTES`、`MAX_CHAIN_BYTES`、`MAX_CHAIN_WORK`（重組前核對）、`MAX_STORE_WORK` 與 `DELTA_OP_WORK`（一個 store 的工作量）、`MAX_IDX_TOTAL`、`MAX_DELTA_DEPTH`、`MAX_TREE_ENTRIES`、`MAX_TREE_DEPTH`、`MAX_PACKS`、`MAX_IDX_BYTES` |
+| 讀取的錯誤代碼與例外 | `ToukaProxy/src/utils/git_objects.py` 的 `GIT_*`、`GitReadError`（refs、config 共用）、讀取入口最外層的 `controlled`（RM 另加 `_git_errors`：連結 `GIT_LINK`、其他 `GIT_INVALID`）；讀檔的合約 `GitFiles`（`ResourceManager` 實作） |
+| 物件（loose、pack idx v2、OFS／REF delta、commit、tree）與上限 | `utils/git_objects.py`：`ObjectStore`、`parse_loose`、`apply_delta`、`PackIndex`、`parse_tree`、`flatten_tree`、`parse_commit`；上限 `MAX_OBJECT_BYTES`、`MAX_CHAIN_BYTES`、`MAX_CHAIN_WORK`（重組前核對）、`MAX_STORE_WORK` 與 `DELTA_OP_WORK`（一個 store 的工作量）、`MAX_IDX_TOTAL`、`MAX_FLAT_PATH_BYTES`、`MAX_DELTA_DEPTH`、`MAX_TREE_ENTRIES`、`MAX_TREE_DEPTH`、`MAX_PACKS`、`MAX_IDX_BYTES` |
 | HEAD、分支、gitdir、worktrees | `utils/git_refs.py`：`parse_head`（只接受 `refs/heads/<名稱>`）、`is_branch_name`、`read_branch`（符號 ref 丟 `GIT_SYMBOLIC`）、`list_branches`、`list_worktrees`、`resolve_inside`、`GitDirs` 與 `GITDIR_*` |
 | repo 自己的設定 | `utils/git_config.py` 的 `parse_config`、`RepoConfig.unsupported`、`UNSUPPORTED_*`（不跟隨 include） |
 | index 的每一項 | `utils/git_index.read_index_entries`（`read_index` 給下載專案，不變） |
 | 讀 `.git` 的 I/O（不跟隨連結） | `ResourceManager.git_dir_of`、`git_read`、`git_list`、`git_pack`、`project_lstat`；ToukaMemory `utils/no_follow.lstat_no_follow` |
-| 路徑段的安全判斷 | `utils/repo_paths.py`：`is_safe_part`（RM 的 git 方法每一段都過）、`split_repo_path`（另擋 `.git` 的各種寫法）；Windows 名稱與 `.git` 寫法的底層判斷 `is_bad_part`、`is_git_name`、`folded_name` 也給 `archive_names` 用；保留名稱只有 `utils/isolation_policy.WINDOWS_RESERVED_NAMES` 一份（技能名稱共用） |
+| 路徑段的安全判斷 | `utils/repo_paths.py`：`is_safe_part`（RM 的 git 方法每一段都過）、`split_repo_path`（另擋 `.git` 的各種寫法與像 8.3 短名的段落）；Windows 名稱與 `.git` 寫法的底層判斷 `is_bad_part`、`is_git_name`、`folded_name` 也給 `archive_names` 用；保留名稱只有 `utils/isolation_policy.WINDOWS_RESERVED_NAMES` 一份（技能名稱共用） |
 | 共用專案根閘門 | `services/project_root_gate.check_project_root`（專案檔案工具已改用；`structural=True` 另看專用空間的結構層） |
-| 金鑰掃描（commit 前的檢查用） | `utils/secrets.find_secrets`、`SecretHit`、`SecretScanTimeoutError`；分段與時限 `SECRET_SCAN_*`；樣式仍是同檔的 `_CONTENT_SECRET_PATTERNS`（PRIVATE KEY 那條具名為 `_PRIVATE_KEY_PATTERN`，新掃描改找標記） |
+| 金鑰掃描（commit 前的檢查用） | `utils/secrets.find_secrets`、`SecretHit`、`SecretScanIncompleteError`（逾時或命中太多）；分段與時限 `SECRET_SCAN_*`；樣式仍是同檔的 `_CONTENT_SECRET_PATTERNS`（PRIVATE KEY 那條具名為 `_PRIVATE_KEY_PATTERN`，新掃描改找標記） |
 | 金鑰檔名（`.env` 類、Touka 的密碼檔） | `utils/hard_floor.is_secret_path`（共用 `_SECRET_FILES`、`_SECRET_TAILS`、`is_env_file_name`） |
 
 ### 4. 工具調用大一統 (Unified Tooling SSOT)

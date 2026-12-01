@@ -22,6 +22,7 @@ from src.utils.git_objects import (
     GIT_UNSUPPORTED,
     GitReadError,
     check_oid,
+    controlled,
 )
 from src.utils.repo_paths import is_safe_part
 
@@ -47,6 +48,7 @@ MAX_SHOWN_PATH = 1024
 _HEADS = "refs/heads/"
 _BAD_REF_CHARS = re.compile(r"[\x00-\x20\x7f~^:?*\[\\]")
 _LIST_SLACK = 2  # 列資料夾時多收幾項，才分得出「剛好」和「超過」
+_WALK_PER_REF = 4  # 走 refs/heads 時看過的項目最多是 ref 上限的幾倍
 
 
 @dataclass(frozen=True)
@@ -155,17 +157,26 @@ def _packed_lines(data: bytes) -> Iterator[tuple[str, str]]:
         previous = True
 
 
+def _location(data: bytes, prefix: str) -> str:
+    """位置那一行：git 只去掉結尾的換行與 CR，還有其他空白（兩邊會讀到不同位置）就不猜."""
+    text = _single_line(data)
+    place = text[len(prefix) :]
+    exact = data.rstrip(b"\r\n") == text.encode("utf-8")
+    if not text.startswith(prefix) or not place or not exact or place[0] in " \t":
+        raise GitReadError(GIT_INVALID)
+    return place
+
+
+@controlled
 def parse_gitdir_file(data: bytes) -> str:
     """``.git`` 是檔案時的內容 ``gitdir: <位置>``."""
-    text = _single_line(data)
-    if not text.startswith("gitdir: ") or not text[len("gitdir: ") :].strip():
-        raise GitReadError(GIT_INVALID)
-    return text[len("gitdir: ") :].strip()
+    return _location(data, "gitdir: ")
 
 
+@controlled
 def parse_commondir(data: bytes) -> str:
     """``commondir`` 的內容（相對 gitdir 或絕對的位置）."""
-    return _single_line(data).strip()
+    return _location(data, "")
 
 
 def resolve_inside(root: Path, base: tuple[str, ...], text: str) -> tuple[str, ...] | None:
@@ -183,6 +194,7 @@ def resolve_inside(root: Path, base: tuple[str, ...], text: str) -> tuple[str, .
     return parts if all(is_safe_part(part) for part in parts) else None
 
 
+@controlled
 def read_head(files: GitFiles, root: Path | str, git_dir: tuple[str, ...]) -> Head:
     """讀 gitdir 的 HEAD；沒有 HEAD 是 ``GIT_INVALID``."""
     data = files.git_read(root, (*git_dir, "HEAD"), MAX_REF_BYTES)
@@ -195,6 +207,7 @@ def _packed(files: GitFiles, root: Path | str, common: tuple[str, ...]) -> bytes
     return files.git_read(root, (*common, "packed-refs"), MAX_PACKED_REFS_BYTES) or b""
 
 
+@controlled
 def read_branch(
     files: GitFiles, root: Path | str, common: tuple[str, ...], name: str
 ) -> str | None:
@@ -221,11 +234,15 @@ def _loose_heads(
     """``refs/heads`` 底下的 loose ref（名稱 → 編號）；符號 ref、連結與不合法的名稱不列."""
     found: dict[str, str] = {}
     stack: list[tuple[str, ...]] = [()]
+    walked = 0
     while stack:
         prefix = stack.pop()
         listed = (
             files.git_list(root, (*common, "refs", "heads", *prefix), max_refs + _LIST_SLACK) or []
         )
+        walked += len(listed)
+        if walked > _WALK_PER_REF * max_refs + _LIST_SLACK:  # 資料夾、略過的項目也算
+            raise GitReadError(GIT_TOO_LARGE)
         for name, kind in listed:
             parts = (*prefix, name)
             if not is_safe_part(name):
@@ -254,6 +271,7 @@ def _add_loose(
             raise
 
 
+@controlled
 def list_branches(
     files: GitFiles, root: Path | str, common: tuple[str, ...], *, max_refs: int = MAX_REFS
 ) -> list[tuple[str, str]]:
@@ -283,6 +301,7 @@ def _worktree(files: GitFiles, root: Path | str, folder: tuple[str, ...], name: 
     return Worktree(name, branch, shown)
 
 
+@controlled
 def list_worktrees(
     files: GitFiles,
     root: Path | str,

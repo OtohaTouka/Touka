@@ -144,8 +144,8 @@ def redact_secrets_from_content(content: str) -> tuple[str, bool]:
 # ``re`` 比對時不放 GIL，JWT 那條遇到特定輸入是平方時間（64 KiB 約 0.49 秒、16 KiB 約 0.03 秒）。
 SECRET_SCAN_CHUNK = 16 * 1024
 SECRET_SCAN_OVERLAP = 4 * 1024
-SECRET_SCAN_MS = 60_000  # 整次掃描的總時限，超過丟 ``SecretScanTimeoutError``
-MAX_SECRET_HITS = 1000
+SECRET_SCAN_MS = 60_000  # 整次掃描的總時限
+MAX_SECRET_HITS = 1000  # 超過不截斷：和逾時一樣丟 ``SecretScanIncompleteError``
 PRIVATE_KEY = "private_key"
 _BEGIN_MARK = "-----BEGIN "
 _PRIVATE_KEY_LABEL = re.compile(r"[A-Z ]{0,64}PRIVATE KEY-----", re.ASCII)
@@ -165,8 +165,8 @@ _KIND_BY_PREFIX = (
 )
 
 
-class SecretScanTimeoutError(Exception):
-    """金鑰掃描超過總時限（呼叫端當成拒絕）."""
+class SecretScanIncompleteError(Exception):
+    """金鑰掃描沒做完：超過總時限或命中太多（呼叫端當成拒絕）."""
 
 
 @dataclass(frozen=True)
@@ -185,13 +185,13 @@ def _kind_of(pattern: re.Pattern[str]) -> str:
 
 def _check_time(started: float) -> None:
     if get_monotonic_ms() - started > SECRET_SCAN_MS:
-        raise SecretScanTimeoutError
+        raise SecretScanIncompleteError
 
 
 def _private_keys(text: str, found: dict[int, str], started: float) -> None:
     """找 ``-----BEGIN <大寫與空白>PRIVATE KEY-----``：每個標記只看固定長度，整體線性."""
     pos = text.find(_BEGIN_MARK)
-    while pos >= 0 and len(found) < MAX_SECRET_HITS:
+    while pos >= 0 and len(found) <= MAX_SECRET_HITS:
         label = pos + len(_BEGIN_MARK)
         if _PRIVATE_KEY_LABEL.match(text, label, label + _LABEL_WINDOW):
             found.setdefault(pos, PRIVATE_KEY)
@@ -221,7 +221,7 @@ def _chunk_hits(chunk: str, first: bool, last: bool) -> list[tuple[int, str]]:
 
 def _with_lines(text: str, found: dict[int, str]) -> list[SecretHit]:
     hits, line, counted = [], 1, 0
-    for start in sorted(found)[:MAX_SECRET_HITS]:
+    for start in sorted(found):
         line += text.count("\n", counted, start)
         counted = start
         hits.append(SecretHit(start, line, found[start]))
@@ -229,9 +229,9 @@ def _with_lines(text: str, found: dict[int, str]) -> list[SecretHit]:
 
 
 def find_secrets(text: str) -> list[SecretHit]:
-    """找疑似金鑰（依位置排序，最多 ``MAX_SECRET_HITS`` 個）.
+    """找疑似金鑰（依位置排序）.
 
-    超過總時限丟 ``SecretScanTimeoutError``。
+    超過總時限或多於 ``MAX_SECRET_HITS`` 個丟 ``SecretScanIncompleteError``（不靜默截斷）。
 
     分段掃（每段 ≤ ``SECRET_SCAN_CHUNK``、重疊 ``SECRET_SCAN_OVERLAP``），同一個位置只算一次；
     PRIVATE KEY 看到 BEGIN 標記就算（大的私鑰區塊會跨段，不要求同一段裡有 END）。
@@ -240,11 +240,13 @@ def find_secrets(text: str) -> list[SecretHit]:
     found: dict[int, str] = {}
     _private_keys(text, found, started)
     step, offset = SECRET_SCAN_CHUNK - SECRET_SCAN_OVERLAP, 0
-    while offset < len(text) and len(found) < MAX_SECRET_HITS:
+    while offset < len(text) and len(found) <= MAX_SECRET_HITS:
         last = offset + SECRET_SCAN_CHUNK >= len(text)
         chunk = text[offset : offset + SECRET_SCAN_CHUNK]
         for start, kind in _chunk_hits(chunk, offset == 0, last):
             found.setdefault(offset + start, kind)
         _check_time(started)
         offset += step
+    if len(found) > MAX_SECRET_HITS:
+        raise SecretScanIncompleteError
     return _with_lines(text, found)

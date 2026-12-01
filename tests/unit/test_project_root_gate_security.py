@@ -55,6 +55,17 @@ async def test_a_plain_root_passes_and_is_checked_once(at_root, tmp_path):
     assert at_root["seen"] == [tmp_path.resolve()]
 
 
+async def test_a_root_whose_links_loop_is_refused(at_root, tmp_path, monkeypatch):
+    """``resolve()`` 遇到連結迴圈丟 ``RuntimeError``：當成拒絕，不往上漏."""
+
+    def looping(_self, strict=False):
+        raise RuntimeError  # Python 3.12 的連結迴圈
+
+    at_root["root"] = tmp_path
+    monkeypatch.setattr(Path, "resolve", looping)
+    assert (await check_project_root("p", HUMAN)).reason == LINKED_ROOT
+
+
 async def test_a_linked_root_is_refused_for_agents_only(at_root, tmp_path):
     real = tmp_path / "real"
     real.mkdir()

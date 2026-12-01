@@ -52,7 +52,10 @@ async def check_project_root(
     root = await resource_manager.get_project_path(project_id, identity)
     if not root:
         return ProjectRootVerdict(None, agent, ROOT_NOT_FOUND)
-    real = Path(root).resolve()
+    try:
+        real = Path(root).resolve()
+    except (OSError, RuntimeError):  # 連結迴圈：當成拒絕
+        return ProjectRootVerdict(root, agent, LINKED_ROOT)
     if agent and profiles.has_link(Path(root), real):
         logger.warning("Project %s root goes through a link; refused for an agent.", project_id)
         return ProjectRootVerdict(root, agent, LINKED_ROOT)

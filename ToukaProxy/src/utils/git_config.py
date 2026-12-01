@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from src.utils.git_objects import GIT_INVALID, GIT_TOO_LARGE, GitReadError
+from src.utils.git_objects import GIT_INVALID, GIT_TOO_LARGE, GitReadError, controlled
 
 MAX_CONFIG_BYTES = 256 * 1024
 MAX_CONFIG_ENTRIES = 10_000
@@ -31,6 +31,7 @@ _ESCAPES = {"n": "\n", "t": "\t", "b": "\b", '"': '"', "\\": "\\"}
 _TRUE = frozenset({"true", "yes", "on", "1"})
 _FALSE = frozenset({"false", "no", "off", "0", ""})
 _INCLUDE_SECTIONS = frozenset({"include", "includeif"})
+_VERSION = re.compile(r"[0-9]{1,9}")  # isdigit 也收上標與其他文字的數字
 
 Entries = dict[tuple[str, str | None, str], str | None]  # （段, 子段, 鍵）→ 值（只有鍵時 None）
 
@@ -151,6 +152,7 @@ def _optional_bool(entries: Entries, key: tuple[str, str | None, str]) -> bool |
     return _bool(entries[key]) if key in entries else None
 
 
+@controlled
 def parse_config(data: bytes, *, max_entries: int = MAX_CONFIG_ENTRIES) -> RepoConfig:
     """解析 ``.git/config`` 的內容."""
     if b"\0" in data:
@@ -161,7 +163,7 @@ def parse_config(data: bytes, *, max_entries: int = MAX_CONFIG_ENTRIES) -> RepoC
         raise GitReadError(GIT_INVALID) from exc
     entries, include = _entries(text, max_entries)
     version = entries.get(("core", None, "repositoryformatversion"), "0")
-    if version is None or not version.isdigit():
+    if version is None or not _VERSION.fullmatch(version):
         raise GitReadError(GIT_INVALID)
     return RepoConfig(
         format_version=int(version),

@@ -18,7 +18,7 @@ from src.utils import secrets
 from src.utils.hard_floor import is_secret_path
 from src.utils.secrets import (
     SecretHit,
-    SecretScanTimeoutError,
+    SecretScanIncompleteError,
     find_secrets,
     redact_secrets_from_content,
 )
@@ -133,15 +133,18 @@ def test_lines_are_counted_once_for_many_hits():
     assert len(hits) == len(range(0, 5000, 7))
 
 
-def test_hits_are_capped():
-    text = ("sk-" + "k" * 20 + "\n") * (secrets.MAX_SECRET_HITS + 50)
-    assert len(find_secrets(text)) == secrets.MAX_SECRET_HITS
+def test_too_many_hits_stop_the_scan():
+    """超過上限不靜默截斷：丟例外，呼叫端和逾時一樣當成拒絕（那份檔幾乎都是像金鑰的東西）."""
+    line = "sk-" + "k" * 20 + "\n"
+    assert len(find_secrets(line * secrets.MAX_SECRET_HITS)) == secrets.MAX_SECRET_HITS
+    with pytest.raises(SecretScanIncompleteError):
+        find_secrets(line * (secrets.MAX_SECRET_HITS + 1))
 
 
 def test_the_total_time_limit_raises(monkeypatch):
     ticks = iter(range(0, 10**9, 7_000))
     monkeypatch.setattr(secrets, "get_monotonic_ms", lambda: float(next(ticks)))
-    with pytest.raises(SecretScanTimeoutError):
+    with pytest.raises(SecretScanIncompleteError):
         find_secrets("." * (CHUNK * 40))
 
 
@@ -190,6 +193,10 @@ def test_the_shared_patterns_and_redaction_are_unchanged():
         ("local_bridge", "pairing.json"),
         ("HOOKS.json",),
         (".ENV",),
+        (".env.",),  # Windows 去掉結尾的點與空白
+        (".env ",),
+        ("app", ".e‌nv"),  # macOS 比對名稱時忽略的字元
+        ("Users.json. ",),
     ],
 )
 def test_secret_paths(parts):

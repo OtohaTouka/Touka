@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import io
 import struct
 import zlib
 from typing import TYPE_CHECKING
@@ -556,6 +557,80 @@ def test_flattening_stops_at_the_entry_limit():
     )
 
 
+def test_a_flattened_path_has_a_length_limit():
+    """64 層、每層名稱 4 KiB 時一條路徑就約 256 KiB：每條路徑 ≤ ``MAX_REPO_PATH_BYTES``."""
+    files = MemoryFiles()
+    name = b"n" * 3000
+    leaf = files.put_loose("tree", tree([(REGULAR, b"f", BLOB)]))
+    top = files.put_loose("tree", tree([(TREE, name, leaf)]))
+    assert flatten_tree(_store(files), top) == {name + b"/f": (REGULAR, BLOB)}
+    top = files.put_loose("tree", tree([(TREE, name, top)]))
+    assert _reason(lambda: flatten_tree(_store(files), top)) == git_objects.GIT_TOO_LARGE
+
+
+def test_all_flattened_paths_have_a_total_limit(monkeypatch):
+    """約 20 萬個檔、每個路徑都長：總長另有上限（以前約 52 GB 才停，proxy 會 OOM）."""
+    files = MemoryFiles()
+    top = files.put_loose("tree", tree([(REGULAR, f"f{i:03}".encode(), BLOB) for i in range(30)]))
+    monkeypatch.setattr(git_objects, "MAX_FLAT_PATH_BYTES", 30 * 4)
+    assert len(flatten_tree(_store(files), top)) == 30
+    monkeypatch.setattr(git_objects, "MAX_FLAT_PATH_BYTES", 30 * 4 - 1)
+    assert _reason(lambda: flatten_tree(_store(files), top)) == git_objects.GIT_TOO_LARGE
+
+
+def test_a_huge_large_offset_is_invalid():
+    """idx 的大偏移表放 2**64-1：以前 ``seek`` 丟 ``ValueError``／``OverflowError`` 漏到呼叫端."""
+    builder = PackBuilder()
+    oid = builder.add("blob", b"far")
+    pack, _idx = builder.build()
+    idx = build_idx(builder.offsets, pack[-20:], force_large=True)
+    files = MemoryFiles()
+    files.put_pack(pack, resign(idx[:-48] + b"\xff" * 8 + idx[-40:-20]))
+    with pytest.raises(GitReadError) as raised:
+        _store(files).read(oid)
+    assert raised.value.reason == git_objects.GIT_INVALID
+    assert raised.value.__cause__ is None  # 偏移自己就查到，不是靠最外層的轉換
+
+
+class _ShrunkFiles(MemoryFiles):
+    """開檔後 pack 被截短：回報的大小還是原本的."""
+
+    def git_pack(self, root, parts):
+        handle, size = super().git_pack(root, parts)
+        return io.BytesIO(handle.read()[:5]), size
+
+
+def test_a_pack_cut_short_after_opening_is_invalid():
+    builder = PackBuilder()
+    oid = builder.add("blob", b"x")
+    files = _ShrunkFiles()
+    files.put_pack(*builder.build())
+    assert _reason(lambda: _store(files).read(oid)) == git_objects.GIT_INVALID
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ValueError("v"),
+        struct.error("s"),
+        zlib.error("z"),
+        UnicodeDecodeError("utf-8", b"\xff", 0, 1, "u"),
+        OverflowError("o"),
+        OSError(5, "io"),
+    ],
+)
+def test_read_entry_points_raise_only_git_errors(error):
+    """``GitFiles`` 或解析漏出的例外在讀取入口一律變成 ``GitReadError``."""
+
+    class Broken(MemoryFiles):
+        def git_read(self, root, parts, max_bytes):
+            raise error
+
+    store = _store(Broken())
+    assert _reason(lambda: store.read("a" * 40)) == git_objects.GIT_INVALID
+    assert _reason(lambda: flatten_tree(store, "a" * 40)) == git_objects.GIT_INVALID
+
+
 def test_a_commit_is_parsed():
     signed = b"gpgsig -----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----\n"
     data = commit("1" * 40, ("2" * 40, "3" * 40), b"Subject line\n\nBody\n", extra=signed)
@@ -582,6 +657,12 @@ def test_broken_commits_are_invalid(data):
 
 def test_a_commit_with_an_odd_committer_has_no_time():
     data = b"tree " + b"1" * 40 + b"\ncommitter nobody\n\nmsg\n"
+    assert parse_commit(data).time is None
+
+
+def test_a_huge_commit_time_is_not_a_time():
+    """5,000 位數字超過 ``int()`` 的位數上限：最多 12 位才算時間."""
+    data = b"tree " + b"1" * 40 + b"\ncommitter C <c> " + b"9" * 5000 + b" +0800\n\nmsg\n"
     assert parse_commit(data).time is None
 
 

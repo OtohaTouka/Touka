@@ -17,6 +17,7 @@ repo 是代理人寫得到的，這裡讀的全是不可信的資料，而且**�
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import re
 import struct
@@ -25,7 +26,10 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import IO, TYPE_CHECKING, Protocol, Self
 
+from src.utils.repo_paths import MAX_REPO_PATH_BYTES
+
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 GIT_INVALID = "git_invalid"
@@ -37,7 +41,7 @@ GIT_LINK = "git_link"
 
 MAX_OBJECT_BYTES = 32 * 1024 * 1024  # 一個物件（含 delta 的中間結果）
 MAX_CHAIN_BYTES = 64 * 1024 * 1024  # 一條 delta 鏈裡所有 delta 加起來
-MAX_CHAIN_WORK = 256 * 1024 * 1024  # 一條鏈每個 delta 宣告的結果大小加起來（重組前核對）
+MAX_CHAIN_WORK = 128 * 1024 * 1024  # 一條鏈每個 delta 宣告的結果大小加起來（重組前核對）
 MAX_STORE_WORK = 1024 * 1024 * 1024  # 一個 store：解壓與重組的位元組，加上指令數 × DELTA_OP_WORK
 DELTA_OP_WORK = 1024  # 一條 delta 指令在 Python 約 0.3 微秒，約等於複製 1 KiB
 MAX_DELTA_DEPTH = 1000
@@ -45,9 +49,10 @@ MAX_TREE_ENTRIES = 200_000
 MAX_TREE_DEPTH = 64
 MAX_PACKS = 256
 MAX_IDX_BYTES = 64 * 1024 * 1024
-MAX_IDX_TOTAL = 256 * 1024 * 1024  # 一個 store 讀進的所有 idx
+MAX_IDX_TOTAL = 256 * 1024 * 1024  # 一個 store 讀進的所有 idx（hardlink 不拒絕，靠這個總量封住）
 MAX_COMMIT_PARENTS = 256
 MAX_NAME_BYTES = 4096
+MAX_FLAT_PATH_BYTES = 32 * 1024 * 1024  # flatten_tree 所有路徑加起來（同 git_index 的名稱總量）
 
 _READ_CHUNK = 64 * 1024
 _CACHE_BYTES = 32 * 1024 * 1024  # 重組過的 base 快取（每個 store）
@@ -77,6 +82,8 @@ _IDX_HEAD = 8 + 256 * 4
 _IDX_PER_OBJECT = _SHA1 + 4 + 4  # 編號、CRC、偏移
 _LARGE_OFFSET = 0x80000000
 _PACK_HEAD = struct.Struct(">4sII")
+_MAX_TIME_DIGITS = 12
+_UNCONTROLLED = (OSError, ValueError, struct.error, zlib.error, OverflowError, IndexError)
 
 
 class GitReadError(Exception):
@@ -87,8 +94,21 @@ class GitReadError(Exception):
         self.reason = reason
 
 
+def controlled[**P, R](func: Callable[P, R]) -> Callable[P, R]:
+    """讀取入口的最外層：漏出的 I/O 與解析例外（含 Unicode）變成 ``GitReadError(GIT_INVALID)``."""
+
+    @functools.wraps(func)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            return func(*args, **kwargs)
+        except _UNCONTROLLED as exc:
+            raise GitReadError(GIT_INVALID) from exc
+
+    return wrapper
+
+
 class GitFiles(Protocol):
-    """讀 repo 檔案的方法（``ResourceManager`` 實作）；``parts`` 是相對專案根的段落，不跟隨連結."""
+    """讀 repo 檔案（RM 實作）：``parts`` 相對專案根、不跟隨連結、只丟 ``GitReadError``."""
 
     def git_read(self, root: Path | str, parts: tuple[str, ...], max_bytes: int) -> bytes | None:
         """整個檔案；不存在回 None，超過 ``max_bytes`` 丟 ``GIT_TOO_LARGE``."""
@@ -293,8 +313,8 @@ def _idx_shape(data: bytes) -> tuple[int, int]:
     rest = len(data) - _IDX_HEAD - count * _IDX_PER_OBJECT - 2 * _SHA1
     if rest < 0 or rest % 8:
         raise GitReadError(GIT_INVALID)
-    offsets = struct.unpack_from(f">{count}I", data, _IDX_HEAD + count * (_SHA1 + 4))
-    if sum(1 for value in offsets if value & _LARGE_OFFSET) != rest // 8:
+    start = _IDX_HEAD + count * (_SHA1 + 4)  # 數大偏移只看每個偏移的第一個位元組，不建大 tuple
+    if sum(byte >> 7 for byte in data[start : start + 4 * count : 4]) != rest // 8:
         raise GitReadError(GIT_INVALID)
     return count, rest // 8
 
@@ -388,10 +408,11 @@ class _Pack:
         return handle.read(size)
 
     def read_at(self, offset: int, size: int) -> bytes:
-        """``offset`` 起最多 ``size`` 位元組（不超過檢查碼之前）."""
+        """``offset`` 起最多 ``size`` 位元組（不超過檢查碼之前）；偏移在資料外是 ``GIT_INVALID``."""
         handle = self.handle if self.handle is not None else self._open()
-        end = min(offset + size, self.size - _SHA1)
-        return self._at(handle, offset, max(end - offset, 0))
+        if not _PACK_HEAD.size <= offset < self.size - _SHA1:
+            raise GitReadError(GIT_INVALID)
+        return self._at(handle, offset, min(size, self.size - _SHA1 - offset))
 
     def close(self) -> None:
         """關檔（沒開過就不做事）."""
@@ -412,8 +433,6 @@ class _Entry:
 def _entry_at(pack: _Pack, offset: int) -> _Entry:
     """讀 pack 項目的檔頭（種類、大小，delta 的 base）."""
     raw = pack.read_at(offset, _ENTRY_HEAD_BYTES)
-    if offset < _PACK_HEAD.size or not raw:
-        raise GitReadError(GIT_INVALID)
     try:
         byte, pos = raw[0], 1
         code, size, shift = (byte >> 4) & 7, byte & 0x0F, 4
@@ -508,6 +527,7 @@ class ObjectStore:
         for pack in self._packs or ():
             pack.close()
 
+    @controlled
     def read(
         self, oid: str, *, kind: str | None = None, max_bytes: int = MAX_OBJECT_BYTES
     ) -> GitObject:
@@ -658,6 +678,7 @@ def _tree_entry(data: bytes, pos: int) -> tuple[TreeEntry, int]:
     return TreeEntry(mode, name, data[nul + 1 : end].hex()), end
 
 
+@controlled
 def parse_tree(data: bytes, *, max_entries: int = MAX_TREE_ENTRIES) -> tuple[TreeEntry, ...]:
     """解析 tree 物件的項目；名稱是空的、``.``、``..`` 或含斜線都是 ``GIT_INVALID``."""
     entries: list[TreeEntry] = []
@@ -670,6 +691,7 @@ def parse_tree(data: bytes, *, max_entries: int = MAX_TREE_ENTRIES) -> tuple[Tre
     return tuple(entries)
 
 
+@controlled
 def flatten_tree(
     store: ObjectStore,
     tree_id: str,
@@ -680,11 +702,12 @@ def flatten_tree(
     """整棵 tree 展開成（``/`` 分隔的路徑 → (模式, 編號)），只列非 tree 的項目.
 
     走過的項目（含子 tree）總數 ≤ ``max_entries``，同一個子 tree 被引用很多次也算很多次；
-    層數 ≤ ``max_depth``。
+    層數 ≤ ``max_depth``；每條路徑 ≤ ``MAX_REPO_PATH_BYTES``、全部加起來 ≤ ``MAX_FLAT_PATH_BYTES``。
+    回來的是原始 bytes，碰檔案系統前要先過 ``repo_paths.split_repo_path``。
     """
     out: dict[bytes, tuple[int, str]] = {}
     parsed: dict[str, tuple[TreeEntry, ...]] = {}
-    stack, seen = [(b"", tree_id, 0)], 0
+    stack, seen, total = [(b"", tree_id, 0)], 0, 0
     while stack:
         prefix, oid, depth = stack.pop()
         if depth > max_depth:
@@ -695,18 +718,24 @@ def flatten_tree(
         if seen > max_entries:
             raise GitReadError(GIT_TOO_LARGE)
         for entry in parsed[oid]:
+            path = prefix + entry.name
+            total += len(path)
+            if len(path) > MAX_REPO_PATH_BYTES or total > MAX_FLAT_PATH_BYTES:
+                raise GitReadError(GIT_TOO_LARGE)
             if entry.kind == "tree":
-                stack.append((prefix + entry.name + b"/", entry.oid, depth + 1))
+                stack.append((path + b"/", entry.oid, depth + 1))
             else:
-                out[prefix + entry.name] = (entry.mode, entry.oid)
+                out[path] = (entry.mode, entry.oid)
     return out
 
 
 def _commit_time(committer: bytes) -> int | None:
     parts = committer.rsplit(b" ", 2)
-    return int(parts[1]) if len(parts) == 3 and parts[1].isdigit() else None
+    ok = len(parts) == 3 and parts[1].isdigit() and len(parts[1]) <= _MAX_TIME_DIGITS
+    return int(parts[1]) if ok else None
 
 
+@controlled
 def parse_commit(data: bytes) -> Commit:
     """解析 commit 物件：第一行一定是唯一的 ``tree``，``parent`` 都是合法編號."""
     head, separator, body = data.partition(b"\n\n")

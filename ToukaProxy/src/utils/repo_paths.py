@@ -19,6 +19,7 @@ from src.utils.isolation_policy import WINDOWS_RESERVED_NAMES, is_safe_segment
 MAX_REPO_PATH_BYTES = 4096
 
 _GIT_NAME = re.compile(r"\.git|git~\d+")
+_SHORT_NAME = re.compile(r"[^.]{1,6}~[0-9]+(\.[^.]{0,3})?")  # 像 8.3 短名：可能是 .git、.env 的別名
 # HFS+ 比對名稱時忽略的字元（和 git 的 is_hfs_dotgit 同一份）
 _HFS_IGNORED = frozenset("‌‍‎‏‪‫‬‭‮⁪⁫⁬⁭⁮⁯﻿")
 _WINDOWS_BAD_CHARS = frozenset('<>:"|?*\\')
@@ -51,7 +52,10 @@ def is_safe_part(part: str) -> bool:
 
 
 def split_repo_path(path: str | bytes) -> tuple[str, ...] | None:
-    """``/`` 分隔的 repo 內相對路徑拆成段落；不是 UTF-8、太長、有一段不安全或是 ``.git`` 回 None."""
+    """``/`` 分隔的 repo 內相對路徑拆成段落.
+
+    不是 UTF-8、太長、有一段不安全、是 ``.git`` 或像 8.3 短名（含雜湊型 ``GIxxxx~1``）回 None。
+    """
     if isinstance(path, bytes):
         try:
             path = path.decode("utf-8")
@@ -60,6 +64,6 @@ def split_repo_path(path: str | bytes) -> tuple[str, ...] | None:
     if not path or len(path.encode("utf-8", "surrogatepass")) > MAX_REPO_PATH_BYTES:
         return None
     parts = tuple(path.split("/"))
-    if all(is_safe_part(part) and not is_git_name(part) for part in parts):
+    if all(is_safe_part(p) and not is_git_name(p) and not _SHORT_NAME.fullmatch(p) for p in parts):
         return parts
     return None

@@ -54,6 +54,7 @@ from src.utils.git_command import (
     GIT_REMOTE_COMMANDS,
     GIT_STASH_READ_ACTIONS,
 )
+from src.utils.repo_paths import folded_name
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -735,9 +736,10 @@ def is_secret_path(parts: Sequence[str]) -> bool:
     """專案裡的路徑（段落）是不是金鑰檔（讀 git，ADR-0340）.
 
     ``.env`` 類、Touka 的密碼檔名，含要看上層資料夾的（心跳的 ``config.json``、小幫手的
-    ``pairing.json``）；不分大小寫。
+    ``pairing.json``）；照 Windows、macOS 的比對（不分大小寫、結尾點與空白、忽略的字元）。8.3 短名由
+    ``repo_paths.split_repo_path`` 擋。
     """
-    folded = tuple(part.casefold() for part in parts)
+    folded = tuple(folded_name(part) for part in parts)
     return bool(folded) and _is_secret(folded)
 
 
