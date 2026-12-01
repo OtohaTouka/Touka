@@ -5,8 +5,8 @@
 - Auto 審查員的專案規則檢查讀它；讀不到（資料庫錯誤）直接丟例外，由審查員轉人。這一輪的專案也
   一樣（``read_session_project``）：``get_session_by_id`` 出錯時回 None，當成沒有專案會略過規則。
 - 上限在存的時候擋（``MAX_REVIEWER_RULES_CHARS``），讀的時候不截斷。空白規則存成 NULL＝沒設。
-- 規則會整段送給審查員的模型：換行與 tab 以外的看不見的字元（``utils.hidden_text``）存的時候
-  拒收、匯入時拿掉，人看不到的字不會夾帶進去。
+- 規則會整段送給審查員的模型：換行與 tab 以外的看不見的字元（``utils.hidden_text``，含
+  ``IGNORABLE_RANGES``）存的時候拒收、匯入時拿掉，人看不到的字不會夾帶進去。
 """
 
 from __future__ import annotations

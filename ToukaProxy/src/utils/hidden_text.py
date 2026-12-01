@@ -11,17 +11,38 @@ from typing import Final
 
 HIDDEN_CATEGORIES: Final = frozenset({"Cc", "Cf", "Co", "Cs", "Cn", "Zl", "Zp"})
 
+# 看不見、類別卻不在上面的字元（Unicode Default_Ignorable_Code_Point 裡不是 Cf 的部分）：組合字
+# 用的 CGJ、韓文填充字、高棉文的兩個母音記號、蒙古文的選擇符、異體字選擇符。240 個異體字選擇符
+# 能把任意位元組藏成看不見的內容。表情符號要用的 FE0E／FE0F 不算。``ignorable=True`` 才算進來
+# （給審查員的規則，ADR-0340 E3）；開發者通道的公告不變。
+IGNORABLE_RANGES: Final = (
+    range(0x034F, 0x0350),
+    range(0x115F, 0x1161),
+    range(0x17B4, 0x17B6),
+    range(0x180B, 0x1810),
+    range(0x3164, 0x3165),
+    range(0xFE00, 0xFE0E),
+    range(0xFFA0, 0xFFA1),
+    range(0xE0100, 0xE01F0),
+)
 
-def _hidden(ch: str, allowed: str) -> bool:
-    return ch not in allowed and unicodedata.category(ch) in HIDDEN_CATEGORIES
+
+def _hidden(ch: str, allowed: str, ignorable: bool) -> bool:
+    if ch in allowed:
+        return False
+    if unicodedata.category(ch) in HIDDEN_CATEGORIES:
+        return True
+    return ignorable and any(ord(ch) in span for span in IGNORABLE_RANGES)
 
 
-def has_hidden_characters(text: str, *, allowed: str = "") -> bool:
-    """``text`` 裡有 ``allowed`` 以外的看不見的字元。"""
-    return any(_hidden(ch, allowed) for ch in text)
+def has_hidden_characters(text: str, *, allowed: str = "", ignorable: bool = False) -> bool:
+    """``text`` 裡有 ``allowed`` 以外的看不見的字元（``ignorable`` 見 ``IGNORABLE_RANGES``）。"""
+    return any(_hidden(ch, allowed, ignorable) for ch in text)
 
 
-def remove_hidden_characters(text: str, *, allowed: str = "") -> tuple[str, int]:
+def remove_hidden_characters(
+    text: str, *, allowed: str = "", ignorable: bool = False
+) -> tuple[str, int]:
     """拿掉 ``allowed`` 以外的看不見的字元；回（剩下的文字, 拿掉幾個）。"""
-    kept = "".join(ch for ch in text if not _hidden(ch, allowed))
+    kept = "".join(ch for ch in text if not _hidden(ch, allowed, ignorable))
     return kept, len(text) - len(kept)

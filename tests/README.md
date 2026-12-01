@@ -149,6 +149,7 @@ tests/
 | `unit/test_conversations_sources_contract.py` | ui／legacy／all／省略／null 選來源、壞參數與 both 拒絕、欄位及分頁上限不變、驗證錯誤指出欄位、role 說明不宣稱作者。 |
 | `unit/test_conversations_resource_seam.py` | 真 reader 綁定／未綁定、原 identity 與完整參數透傳、只見 SELECT 與普通交易、缺庫空頁與無效資料庫錯誤分開。 |
 | `support/conversation_search.py` | 合成樹、真雙庫 fixture、Proxy 閘道與結果斷言、SQL／legacy 查詢觀察；無獨立測試。 |
+| `support/session_db.py` | （ADR-0340 E3）`empty_session_db`：`tmp_path` 裡表都建好、沒有資料的對話資料庫。Auto 審查員放行後會查這一輪的專案、讀不到就轉人，會經過審查員放行的測試檔用它，不靠測試先後順序（`test_approval_wording.py`、`test_auto_review_execution_security.py`、`test_hook_wiring_security.py`、`test_ide_human_approval_security.py`、`test_tool_approval_exits.py`）；無獨立測試。 |
 
 ### 規則與交班分流（ADR-0296）
 

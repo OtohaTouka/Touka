@@ -117,7 +117,7 @@ async def save_reviewer_rules(
 ) -> dict[str, str]:
     """存專案的規則（人類的專案主人或人類管理員）."""
     await _refuse_unless_editor(identity, project_id)
-    if has_hidden_characters(body.rules, allowed=RULES_ALLOWED_SPACING):
+    if has_hidden_characters(body.rules, allowed=RULES_ALLOWED_SPACING, ignorable=True):
         raise ToukaException(ErrorCode.PROJECT_RULES_HIDDEN_CHARACTERS)
     if not await write_reviewer_rules(project_id, body.rules):
         raise ToukaException(ErrorCode.SESSION_NOT_FOUND, detail_override=_PROJECT_NOT_FOUND)
@@ -144,7 +144,7 @@ async def import_reviewer_rules(
     if status != rules_file.RULES_FILE_OK:
         raise ToukaException(_FILE_ERRORS[status])
     text, removed = remove_hidden_characters(
-        rules_file.decode_rules_file(data), allowed=RULES_ALLOWED_SPACING
+        rules_file.decode_rules_file(data), allowed=RULES_ALLOWED_SPACING, ignorable=True
     )
     return ReviewerRulesImport(
         text=text,

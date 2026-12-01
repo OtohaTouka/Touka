@@ -48,6 +48,7 @@ from tests.support.hook_wiring import (
     group,
     install_hooks,
 )
+from tests.support.session_db import empty_session_db as empty_session_db
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -56,6 +57,9 @@ if TYPE_CHECKING:
     from src.services.tool_executor import ToolExecutor
 
     from tests.support.hook_wiring import HookSetup
+
+# 審查員放行後會查這一輪的專案（ADR-0340 E3）：用建好表的資料庫，不靠測試順序
+pytestmark = pytest.mark.usefixtures("empty_session_db")
 
 REVIEW_ESCALATE = '{"verdict": "escalate", "reason": "not sure the user wants this"}'
 TERMINAL = "execute_command"

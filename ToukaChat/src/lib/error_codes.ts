@@ -371,7 +371,7 @@ export const ERRORS = {
   PROJECT_RULES_HIDDEN_CHARACTERS: {
     id: 1232,
     status: 422,
-    msg: "規則裡有看不見的字元（例如零寬或改變文字方向的字元），請刪掉再存",
+    msg: "規則裡有看不見的字元（例如零寬、改變文字方向或從網頁複製帶進來的軟連字號），請刪掉再存",
     i18n: "error.project.rules_hidden_characters"
   },
   TERMINAL_APPROVAL_NOT_FOUND: {

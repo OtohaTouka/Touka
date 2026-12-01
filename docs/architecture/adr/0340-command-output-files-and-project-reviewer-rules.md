@@ -61,7 +61,7 @@ Auto 模式的審查員（代替人判斷工具能不能放行的模型）只看
 2. **誰能改**：只有人類的專案主人本人或人類管理員（`is_admin_human`），經專用端點寫；沒有主人的舊專案只有人類管理員。判斷在 `authorization_gateway.can_edit_project_reviewer_rules`（router 只查專案主人、照結果拒絕）。管理員代打、靈魂、Debugger、依對話推算出的主人（`/projects/save` 會放行的那種）一律 403。`/projects/save` 的 UPDATE 沒列這一欄，存專案不會洗掉規則。
 3. **三個端點**（`routers/project_rules.py`）：
    - `GET /ui/projects/{id}/reviewer-rules`：看得到專案的人都能讀，回 `{rules, can_edit, max_chars}`。計畫寫兩個專用端點（存、匯入）；多一個讀的端點讓畫面不用改專案清單的型別。
-   - `PUT /ui/projects/{id}/reviewer-rules`：存（body `{rules}`，超過上限 422）。換行與 tab 以外的看不見的字元（零寬、改變文字方向、Unicode tag 等，`utils/hidden_text`，和開發者通道的公告同一套）拒收，422 `PROJECT_RULES_HIDDEN_CHARACTERS`：規則整段送給審查員的模型，人看不到的字不能夾帶進去。
+   - `PUT /ui/projects/{id}/reviewer-rules`：存（body `{rules}`，超過上限 422）。換行與 tab 以外的看不見的字元（零寬、改變文字方向、Unicode tag 等，`utils/hidden_text`，和開發者通道的公告同一套；另外加上 `IGNORABLE_RANGES`：異體字選擇符、韓文填充字等類別看不出來的字，表情符號用的 FE0E／FE0F 不算，公告不套這組）拒收，422 `PROJECT_RULES_HIDDEN_CHARACTERS`：規則整段送給審查員的模型，人看不到的字不能夾帶進去。
    - `GET /ui/projects/{id}/reviewer-rules/import`：讀專案根目錄的 `AGENTS.md` 給畫面，**不存**；回 `{text, chars, too_long, hidden_removed}`，看不見的字元先拿掉、`hidden_removed` 是拿掉幾個（畫面會說）。檔案經 `resource_manager.read_project_rules_file`：只看這一個檔（在區裡就拒絕，但專案根含有區照樣能讀，例如 Touka 自己的資料夾）、不跟隨連結、只收一般檔案、讀的上限 256 KB（比欄位上限大，維護者才能先載入再刪短）。沒有檔案 404 `PROJECT_RULES_FILE_MISSING`、不是一般檔案或路上有連結 422 `PROJECT_RULES_FILE_UNREADABLE`、超過 256 KB 413 `PROJECT_RULES_FILE_TOO_LARGE`。UTF-8 解碼（壞位元組換成替代字元）、去掉開頭的 BOM。
    - 專案清單（`/projects/list`）與專案總覽（`/projects/{id}/overview`）用 `SELECT *`，也會帶 `reviewer_rules`；看得到的人和讀的端點一樣（`_can_access_project`）。
 4. **規則只能把放行改成轉人**：原本的審查完全不變（系統提示與三個區塊逐字釘住）。只有原本判 `allow`、而且這一輪的專案設了規則時，才另外送一次「專案規則檢查」：
@@ -82,8 +82,10 @@ Auto 模式的審查員（代替人判斷工具能不能放行的模型）只看
 - 原本會放行的動作多一次呼叫，可能多等十幾秒（審查員照模型預設會思考），最長到審查員的逾時就轉人；只在設了規則的專案。
 - 匯入的是按下去當下的 `AGENTS.md`；靈魂之前改過這個檔，按匯入時會一起收進來，要人自己看過再存。
 - YOLO 模式不看專案規則（本來就不審查）。
-- 刪除專案會連規則一起刪掉；能刪專案的人（照 `/projects/delete` 的權限，含管理員代打、Debugger、舊專案依對話推算出的主人）刪掉後，用同一個編號再建回來時規則是空的。只有人類主人或人類管理員能把規則存回去。
-- 看不見的字元一律拿掉或拒收：用零寬連接字（ZWJ）組成的表情符號會被拆開。
+- 規則只管會送審查員的動作（終端指令、刪檔與其他 dangerous 類工具、看板互審的驗證指令）。Auto 模式下 safe 類動作（例如 `project_tools` 的 write、append、str_replace）直接放行、不經審查，規則管不到：寫「不要改 config/prod.yaml」這類規則，擋不住 Auto 直接改那個檔。畫面說明寫明這點。
+- 刪除專案會連規則一起刪掉；能刪專案的人（照 `DELETE /ui/projects/{id}` 的權限，含管理員代打、Debugger、舊專案依對話推算出的主人）刪掉後，用同一個編號再建回來時規則是空的。重建的人是人類時會變成這個專案的主人（`/projects/save` 新建時記下建立者），之後就能改規則。
+- 看不見的字元一律拿掉或拒收：用零寬連接字（ZWJ）組成的表情符號會被拆開；Python 的 Unicode 資料比最新的表情符號舊，還沒收錄的字算「未指派」，存的時候也會被拒、匯入時被拿掉。存的時候被拒，畫面只說有看不見的字元，不指出是哪幾個（錯誤訊息提到常見的來源：從網頁複製帶進來的軟連字號）。
+- 全形空白、不換行空白、組合字元疊加、外形相近的字母不擋：人看得到，擋了會誤傷泰文、越南文、日文等正常文字。這類字最多讓規則對不上，等於沒設規則。
 - 隔離設成「不隔離」時，靈魂下的指令本來就碰得到 Touka 自己的資料（ADR-0246 已寫），規則欄位擋不住這條。
 - 這個 PR 不含實測結果：實測腳本 `tests/smoke/manual/project_rules_probe.py` 已備好，要維護者另外說「可以跑」才跑，結果補記在這裡。
 

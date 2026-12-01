@@ -64,7 +64,7 @@
 
 | 任務類型 | 必讀文件 |
 |---------|---------|
-| **所有任務** | 本檔 **§18 開發禁令**（禁令 1–69，全文或一行索引）＋ `HANDOVER.md`（當前交班現況） |
+| **所有任務** | 本檔 **§18 開發禁令**（禁令 1–70，全文或一行索引）＋ `HANDOVER.md`（當前交班現況） |
 | **開工前、交付前、審查時** | 跑 `python scripts/applicable_rules.py`（計畫階段加 `--paths`，可以給資料夾），讀它列出的規則全文與交班檔 |
 | 新增/修改端點或認證 | `docs/architecture/PROXY_INTERFACE.md` TL;DR 區塊 |
 | 安全弱點修復 | `SECURITY.md`、`docs/architecture/LEGAL_ARCH.md` |

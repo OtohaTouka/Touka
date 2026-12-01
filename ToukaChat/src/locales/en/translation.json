@@ -2443,7 +2443,7 @@
     },
     "reviewer_rules": {
       "title": "Rules for the reviewer",
-      "explain": "When the Auto mode reviewer would let an action run, it checks the action against these rules once more; if it may break them, you decide. Rules only make the review stricter; they never let an action that needs you run on its own.",
+      "explain": "When the Auto mode reviewer would let an action run, it checks the action against these rules once more; if it may break them, you decide. Rules only make the review stricter; they never let an action that needs you run on its own. They only cover actions that go to the reviewer, such as commands and deleting files; writing or editing files in the project runs without review in Auto mode, so the rules do not cover it.",
       "field_label": "Rules for the reviewer",
       "placeholder": "For example: never git push; never delete files outside build/.",
       "char_count": "{{n}} / {{max}} characters",
@@ -2850,7 +2850,7 @@
       "rules_file_missing": "This project has no AGENTS.md in its root folder. You can write the rules in the field directly.",
       "rules_file_unreadable": "The AGENTS.md in the project root is not a regular file (for example a shortcut or a folder), so it was not imported.",
       "rules_file_too_large": "AGENTS.md is larger than 256 KB. Paste only the part the reviewer needs into the field.",
-      "rules_hidden_characters": "The rules contain invisible characters (such as zero-width or text-direction characters). Remove them and save again."
+      "rules_hidden_characters": "The rules contain invisible characters (such as zero-width or text-direction characters, or soft hyphens copied from a web page). Remove them and save again."
     }
   }
 }
