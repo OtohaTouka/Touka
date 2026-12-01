@@ -48,6 +48,7 @@ from src.utils.git_command import (
     GIT_HOSTING_REMOTE_ACTIONS,
     GIT_HOSTING_VALUE_OPTIONS,
     GIT_LOCAL_COMMANDS,
+    GIT_PLAIN_OPTIONS,
     GIT_PROGRAM_OPTIONS,
     GIT_READ_ACTIONS,
     GIT_REMOTE_COMMANDS,
@@ -109,6 +110,7 @@ _TAR_CREATE_RE: Final = re.compile(r"-?[A-Za-z]*c[A-Za-z]*|--create")
 _CMD_FLAG_RE: Final = re.compile(r"-.*|/[a-z?]")  # 旗標（含 cmd 的 /s、/q），不是刪除目標
 
 _PS_WORDS: Final = frozenset({"powershell", "pwsh"})
+_PS_SWITCHES: Final = ("-noprofile", "-noninteractive", "-nologo", "-noexit", "-sta", "-mta")
 # 前綴指令 → 需要值的選項（其他選項當作不帶值；PowerShell 的選項一律可能帶值）
 _PREFIX_VALUE_OPTIONS: Final = {
     name: frozenset(options.split())
@@ -126,7 +128,7 @@ _PREFIX_VALUE_OPTIONS: Final = {
 }
 _PREFIX_WORDS: Final = frozenset(
     {*_PREFIX_VALUE_OPTIONS, *_PS_WORDS, "nohup", "exec", "command", "busybox", "setsid"}
-    | {"chrt", "taskset"}
+    | {"chrt", "taskset", "builtin"}
 )
 _HEDGES: Final = 2  # 帶值選項後面的字也當指令試，每段最多試幾次（ADR-0340）
 _SHELL_WORDS: Final = frozenset({"bash", "sh", "zsh", "cmd", "powershell", "pwsh"})
@@ -207,23 +209,26 @@ _WINDOWS_PLAIN_RE: Final = re.compile(r"[^\s'\"$();<>|&`]+")  # cmd、PowerShell
 _DOUBLE_QUOTED_RE: Final = re.compile(r'[^"\\]+')
 _DOUBLE_QUOTE_ESCAPES: Final = frozenset('"\\$`')  # 雙引號裡反斜線只跳脫這幾個
 _REDIRECT_OP_RE: Final = re.compile(r"&?[<>]+[&|-]?")  # 2>&1、> out、<<-EOF、<<<'x'、&>
-_HEREDOC_RE: Final = re.compile(  # 引號裡的 << 不算（先吃掉引號）
-    r"'[^']*'|\"(?:[^\"\\]|\\.)*\"|(?<!<)<<(?!<)-?[ \t]*(['\"]?)([\w.-]+)\1"
+_HEREDOC_RE: Final = re.compile(  # 引號、跳脫、註解裡的 << 不算（先吃掉）
+    r"\\.|'[^']*(?:'|\Z)|\"(?:[^\"\\]|\\.)*(?:\"|\Z)|(?<![^\s;&|(])#[^\n]*"
+    r"|(?<!<)<<(?!<)-?[ \t]*(['\"]?)([\w.-]+)\1"
 )
 _SHELL_RESERVED: Final = frozenset({"if", "then", "else", "elif", "do", "while", "until", "!", "{"})
 _F8_SHELLS: Final = _SHELL_WORDS | frozenset(
     {"dash", "ksh", "mksh", "ash", "fish", "csh", "busybox"}
 )
 _F8_INLINE_OWNERS: Final = _F8_SHELLS | frozenset({"su", "runuser", "flock", "script", "npx"})
+_STDIN_READERS: Final = _F8_SHELLS | frozenset({"source", "."})
+_STDIN_PATHS: Final = frozenset({"/dev/stdin", "/proc/self/fd/0", "-"})
 _F8_INLINE_FLAGS: Final = _INLINE_FLAGS | frozenset({"--command", "--call"})  # flock、npx
 _SHORT_C_RE: Final = re.compile(r"-[A-Za-z]*c[A-Za-z]*")  # bash -lc、sh -ec
 _RAW_WORD_RE: Final = re.compile(r"[\s\"'<>=]+")
 _TOKEN_WORD_RE: Final = re.compile(r"[\s;&|()`{}<>\"'=]+|\$\(")  # 詞裡還有的指令文字
 _UNQUOTE_RE: Final = re.compile(r"\$(?=['\"])|[\"'\\`^]")  # 引號與跳脫（bash、PowerShell、cmd）
-_QUOTED_RE: Final = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"")
-_BRACE_RE: Final = re.compile(r"\{[^\s{}]*,[^\s{}]*\}")  # bash 的大括號展開 {git,push}
+_QUOTED_RE: Final = re.compile(r"\\.|'[^']*(?:'|\Z)|\"(?:[^\"\\]|\\.)*(?:\"|\Z)")
+_BRACE_RE: Final = re.compile(r"\{([^\s{}]*)\}")  # 大括號展開：裡面有 , 或 .. 才是
 _GLOB_RE: Final = re.compile(r"[\[*?]")
-_PATH_CHARS: Final = frozenset("/\\")
+_REL_PATH_RE: Final = re.compile(r"(?![/\\.~]|\w:)\S*[/\\]")  # tests/git，不是 /usr/bin/git
 _GIT_WORDS: Final = "|".join(map(re.escape, sorted(GIT_COMMAND_WORDS)))
 _GIT_WORD_RE: Final = re.compile(r"(?<![\w.-])(?:(?:" + _GIT_WORDS + r")(?![\w-])|git-)", re.I)
 _COMMON_GIT_WORDS: Final = GIT_COMMON_WORDS | {"git-"}
@@ -232,7 +237,7 @@ _GIT_NAMES: Final = (  # 萬用字元的指令名拿來比對
     *(f"git-{c}" for c in GIT_BUILTIN_COMMANDS | GIT_REMOTE_COMMANDS),
 )
 _WINDOWS_GIT_RE: Final = re.compile(r"\\(?:" + _GIT_WORDS + r")(?:\.exe)?(?![\w-])|\\git-", re.I)
-_SUBSTITUTION_RE: Final = re.compile(r"\$\(|[`)]")  # 雙引號裡的 $( 與反引號也會執行
+_SUBSTITUTION_RE: Final = re.compile(r"\$\(|`")  # 沒加引號的 heredoc 內文會執行這兩種
 _GIT_ENV_RE: Final = re.compile(r"(?<![\w-])" + re.escape(GIT_ENV_PREFIX) + r"\w*\s*=", re.I)
 _F8_PARSE_MAX: Final = 64 * 1024  # 超過就不拆，看得到 git、gh、glab 就算
 _F8_DEPTH: Final = 3  # 內嵌指令與包裝指令最多拆幾層，再深就看有沒有 git 一類的詞
@@ -325,8 +330,9 @@ def _candidates(tokens: list[str]) -> list[list[str]]:
         seen.add(state)
         token = tokens[i]
         if owner and (token.startswith("-") or "=" in token or _NUMERIC_RE.fullmatch(token)):
-            takes_value = owner in _PS_WORDS or token in _PREFIX_VALUE_OPTIONS.get(owner, ())
-            todo.append((i + 1, owner, takes_value))
+            switch = len(token) > 3 and any(w.startswith(token.lower()) for w in _PS_SWITCHES)
+            takes_value = token in _PREFIX_VALUE_OPTIONS.get(owner, ())
+            todo.append((i + 1, owner, takes_value or (owner in _PS_WORDS and not switch)))
         elif owner:  # 前一個是帶值選項：是值（往下找），也試當指令；不然就是指令開頭
             if maybe:
                 todo.append((i + 1, owner, False))
@@ -764,9 +770,12 @@ def _is_git_floor(command: str, depth: int = 0) -> bool:
     規則拆句、去掉引號與跳脫後，指令位置才看子指令與選項。變數、腳本、編碼都不追（ADR-0340）。
     """
     raw = _CONTINUATION_RE.sub("", command)
-    text = _executed_text(raw)
+    text = _executed_text(raw) if len(raw) <= _F8_PARSE_MAX else raw
     seen = len(_GIT_WORD_RE.findall(text))
-    if len(_GIT_WORD_RE.findall(_UNQUOTE_RE.sub("", text))) > seen:
+    bare = _QUOTED_RE.sub(" ", text)
+    expanded = _BRACE_RE.sub(_brace_first, bare)  # 展開後才看得到的 git（g{i..i}t）
+    hidden = len(_GIT_WORD_RE.findall(_UNQUOTE_RE.sub("", text))) > seen
+    if hidden or len(_GIT_WORD_RE.findall(expanded)) > len(_GIT_WORD_RE.findall(bare)):
         return True
     if not (seen or _GIT_WORD_RE.search(raw) or _GLOB_RE.search(text)):
         return False
@@ -776,46 +785,73 @@ def _is_git_floor(command: str, depth: int = 0) -> bool:
     statements = _shell_statements(text) if len(text) <= _F8_PARSE_MAX else None
     if statements is None:  # 拆不了：hub、tea 也是常見英文字，只看 git、gh、glab
         return bool({w.lower() for w in _GIT_WORD_RE.findall(text)} & _COMMON_GIT_WORDS)
-    if seen and (_GIT_ENV_RE.search(text) or _BRACE_RE.search(_QUOTED_RE.sub(" ", text))):
+    if seen and (_GIT_ENV_RE.search(text) or expanded != bare):
         return True
     tokens = [[w for t in s for w in _TOKEN_WORD_RE.split(t) if w] for s in statements]
-    if any(map(_pushes_anywhere, tokens)) or any(map(_feeds_git, statements)):
+    if any(map(_pushes_anywhere, tokens)) or (seen and any(map(_feeds_git, statements))):
         return True
     if any(_nested_floor(t, depth) for s in statements for t in _inline_commands(s)):
         return True
-    commands = [(s, _f8_candidates(s)) for s in _command_statements(text, statements)]
+    if (lines := _command_statements(text, statements)) is None:  # 子指令太深或拆不了，又有 git
+        return True
+    commands = [(s, _f8_candidates(s)) for s in lines]
     if seen and any(_reads_stdin(c) for s, found in commands for c in [s, *found]):
         return True
     return any(_command_floor(c) for _s, found in commands for c in found)
 
 
-def _command_statements(text: str, statements: list[list[str]]) -> list[list[str]]:
-    """指令位置要看的句子：加上子指令切開後拆的、用 Windows 路徑叫 git 時照 Windows 規則拆的。"""
+def _command_statements(
+    text: str, statements: list[list[str]], depth: int = 0
+) -> list[list[str]] | None:
+    """指令位置的句子，加上子指令的內容（3 層內）與照 Windows 規則拆的；不能拆又有 git 回 None。"""
     found = list(statements)
-    pieces = _SUBSTITUTION_RE.split(text)
-    if len(pieces) > 1:
-        found += [s for piece in pieces for s in _shell_statements(piece) or []]
+    for inner in _substitutions(text):
+        parsed = _shell_statements(inner) if depth < _F8_DEPTH else None
+        nested = None if parsed is None else _command_statements(inner, parsed, depth + 1)
+        if nested is None and _GIT_WORD_RE.search(inner):
+            return None
+        found += nested or []
     if _WINDOWS_GIT_RE.search(text):
         found += _shell_statements(text, posix=False) or []
     return found
 
 
-def _executed_text(text: str) -> str:
-    """拿掉 heredoc 內文（資料）；同一行有 shell（``bash <<EOF``、``| sh``）才留著拆。
+def _substitutions(text: str) -> list[str]:
+    """最外層 ``$(…)``、`` `…` `` 的內容（照括號配對位置取，內容含右括號也不會切錯）。"""
+    spans = [(s, e) for s, e in _paren_pairs(text).items() if text[s - 1 : s] == "$"]
+    spans += [(m.start(), m.end() - 1) for m in re.finditer("`[^`]*`", text)]
+    last = -1  # 依開頭排序，略過包在前一段裡的
+    return [text[s + 1 : (last := e)] for s, e in sorted(spans) if s > last]
 
-    引號裡的 ``<<`` 與算術 ``((1<<2))`` 不算；找不到結尾那行時內文到最後。
+
+def _brace_first(match: re.Match[str]) -> str:
+    """大括號展開只留第一項（``{git,push}``、``{g..z}``）；不是展開的照原樣。"""
+    items = match[1].split(",") if "," in match[1] else match[1].split("..")
+    return items[0] if len(items) > 1 else match[0]
+
+
+def _executed_text(text: str) -> str:
+    """拿掉 heredoc 內文（資料）；交給 shell 或沒加引號又有 ``$(``、反引號的才留著拆。
+
+    引號、跳脫、註解裡的 ``<<`` 不算；有 ``((`` 的行不認（算術）；找不到結尾時內文到最後。
     """
-    kept, done, i = [], 0, 0
+    kept, done, i, line_end, line_start, arith = [], 0, 0, -1, 0, False
     while match := _HEREDOC_RE.search(text, i):
         i = match.end()
-        line_start = text.rfind("\n", 0, match.start()) + 1
-        body = text.find("\n", i) + 1
-        prefix = text[line_start : match.start()]
-        if match[2] is None or not body or prefix.rfind("((") > prefix.rfind("))"):
+        if match[2] is None:
+            continue
+        if match.start() > line_end:  # 同一行只找一次行首、行尾
+            line_start = text.rfind("\n", 0, match.start()) + 1
+            line_end = text.find("\n", i) % (len(text) + 1)
+            arith = "((" in text[line_start:line_end]
+        body = line_end + 1
+        if arith or body > len(text):
             continue
         close = re.compile(r"(?m)^[ \t]*" + re.escape(match[2]) + r"[ \t]*\r?$").search(text, body)
         end = close.end() if close else len(text)
-        if not {_command_name(w) for w in _RAW_WORD_RE.split(text[line_start:body])} & _F8_SHELLS:
+        line = {_command_name(w) for w in _RAW_WORD_RE.split(text[line_start:body])}
+        runs = not match[1] and _SUBSTITUTION_RE.search(text, body, end)
+        if not (line & _STDIN_READERS or runs):
             kept.append(text[done:body])
             done = end
         i = max(end, i)
@@ -844,6 +880,8 @@ def _shell_statements(text: str, *, posix: bool = True) -> list[list[str]] | Non
         elif end > 0:
             word.append(text[i:end])
             i, in_word = end, True
+        elif text[i] == "#" and not in_word:  # 註解到行尾
+            i = text.find("\n", i) % (len(text) + 1)
         else:
             i, in_word = _read_word_part(text, i, word, posix=posix), True
         if i < 0:
@@ -929,19 +967,20 @@ def _inline_commands(tokens: list[str]) -> list[str]:
         name = _command_name(token)
         if name in _F8_INLINE_OWNERS or name == "env":
             owner = name
-        elif value := _inline_value(owner, token, tokens[i + 1 : i + 2]):
+        elif value := _inline_value(owner, token, tokens[i + 1 : i + 1 + _F8_SCAN_MAX]):
             found.append(value)
     return found
 
 
 def _inline_value(owner: str, token: str, following: list[str]) -> str:
     flag, equals, value = token.partition("=")
+    first = next((t for t in following if not t.startswith("-")), "")  # bash -c -- '…'
     if owner == "env" and len(flag) > 2 and "--split-string".startswith(flag):
-        return value if equals else "".join(following)
+        return value if equals else first
     if owner == "env":
-        return (token[2:] or "".join(following)) if token.startswith("-S") else ""
+        return (token[2:] or first) if token.startswith("-S") else ""
     inline = token.lower() in _F8_INLINE_FLAGS or bool(_SHORT_C_RE.fullmatch(token))
-    return "".join(following) if owner and (inline or _ps_abbrev(token, "-command")) else ""
+    return first if owner and (inline or _ps_abbrev(token, "-command")) else ""
 
 
 def _nested_floor(token: str, depth: int) -> bool:
@@ -954,14 +993,19 @@ def _nested_floor(token: str, depth: int) -> bool:
 def _feeds_git(tokens: list[str]) -> bool:
     """xargs、parallel 從標準輸入或 ``:::`` 補參數：帶出 git 一類的指令就算（看不到子指令）。"""
     at = next((i for i, t in enumerate(tokens) if _command_name(t) in F8_ARGUMENT_FEEDERS), -1)
-    runs = [*_candidates(tokens[at:]), *_f8_wrapped(tokens[at:])] if at >= 0 else []
-    return any(_GIT_WORD_RE.match(run[0]) for run in runs)
+    rest = [t for t in tokens[at + 1 :] if not t.startswith("-")]
+    if at < 0 or (_command_name(tokens[at]) == "parallel" and rest[:1] in ([], [":::"])):
+        return at >= 0  # 沒有指令的 parallel 把每一行當指令跑
+    runs = [*_candidates(tokens[at:]), *_f8_wrapped(tokens[at:])]
+    shells = any(_command_name(t) in _F8_SHELLS for t in rest)
+    return shells or any(_GIT_WORD_RE.match(run[0]) for run in runs)
 
 
 def _reads_stdin(words: list[str]) -> bool:
-    """從標準輸入讀指令的 shell：沒有腳本也沒有 ``-c``（``| sh``、``bash <<<'…'``）。"""
-    return _command_name(words[0]) in _F8_SHELLS and all(
-        w.startswith("-") or _command_name(w) in _F8_SHELLS for w in words[1:]
+    """從標準輸入讀指令的 shell 或 source（``| sh``、``bash /dev/stdin``、``-s``、``<(…)``）。"""
+    rest = words[1 : words.index("-s") if "-s" in words else None]  # -s 後面是給腳本的參數
+    return _command_name(words[0]) in _STDIN_READERS and all(
+        w.startswith("-") or w in _STDIN_PATHS or _command_name(w) in _F8_SHELLS for w in rest
     )
 
 
@@ -1027,30 +1071,32 @@ def _git_option_floor(option: str, equals: bool, has_next: bool) -> bool:
 def _f8_candidates(tokens: list[str]) -> list[list[str]]:
     """一句的指令開頭：先拿掉 shell 保留字（``if``、``then``、``do``、``!``…），再照前綴規則。"""
     start = 0
-    while start < len(tokens) and tokens[start] in _SHELL_RESERVED:
-        start += 1
+    while start < len(tokens) and (tokens[start] in _SHELL_RESERVED or tokens[start] == "function"):
+        start += 2 if tokens[start] == "function" else 1  # function 名字 { … }
     return _candidates(tokens[start:])
 
 
-def _command_floor(words: list[str], depth: int = 0) -> bool:
-    """指令位置：本身是 F8，或包裝指令後面那幾段是（超過層數就看有沒有 git 一類的詞）。"""
-    if _git_command_floor(words):
-        return True
+def _command_floor(words: list[str], depth: int = 0, seen: set[int] | None = None) -> bool:
+    """指令位置：本身或包裝指令後面那幾段是 F8（同一串尾巴只看一次；太深看有沒有 git）。"""
+    seen = set() if seen is None else seen
+    if len(words) in seen or _git_command_floor(words):
+        return len(words) not in seen
+    seen.add(len(words))
     wrapped = _f8_wrapped(words)
     if depth >= _F8_DEPTH:
         return any(_GIT_WORD_RE.search(" ".join(w)) for w in wrapped)
-    return any(_command_floor(w, depth + 1) for w in wrapped)
+    return any(_command_floor(w, depth + 1, seen) for w in wrapped)
 
 
 def _f8_wrapped(words: list[str]) -> list[list[str]]:
-    """包裝指令（``find -exec``、``uv run``…）後面前幾個不是選項的詞（第二個起不看路徑）。"""
+    """包裝指令（``find -exec``、``uv run``…）後面前幾個不是選項的詞（第二個起不看相對路徑）。"""
     name, rest = words[0], words[1:]
     skip = next((len(p) - 1 for p in F8_WRAPPER_PREFIXES if (name, *rest[: len(p) - 1]) == p), -1)
     if name == "find":
         starts = [i + 1 for i, token in enumerate(rest) if token.lower() in _FIND_EXEC]
     elif name in F8_WRAPPER_COMMANDS or skip >= 0:
         starts = [i for i, token in enumerate(rest) if i >= skip and not token.startswith("-")]
-        starts = starts[:1] + [i for i in starts[1:_F8_TRIES] if not _PATH_CHARS & set(rest[i])]
+        starts = starts[:1] + [i for i in starts[1:_F8_TRIES] if not _REL_PATH_RE.match(rest[i])]
     else:
         return []
     return [c for i in starts[:_F8_TRIES] if i < len(rest) for c in _f8_candidates(rest[i:])]
@@ -1086,6 +1132,8 @@ def _git_subcommand_floor(sub: str, args: list[str]) -> bool:
         return False
     if sub == "stash":
         return bool(args) and args[0] not in GIT_STASH_READ_ACTIONS
+    if sub == "config" and any(a == "--" or a.startswith("--com") for a in args):
+        return True  # --comment、-- 讓讀取的寫法也能寫設定
     if sub in GIT_READ_ACTIONS:  # 第一個不是選項（也不是數字）的參數是動作
         action = next((a for a in args if not (a.startswith("-") or a.isdigit())), "")
         reads = sub == "config" and not GIT_CONFIG_READ_OPTIONS.isdisjoint(args)
@@ -1100,7 +1148,7 @@ def _runs_program(sub: str, args: list[str]) -> bool:
     shorts = {o[1] for o in options if len(o) == 2}
     names = [a.partition("=")[0] for a in args]
     return any(
-        len(n) > 3 and any(o.startswith(n) for o in options)
+        len(n) > 3 and n not in GIT_PLAIN_OPTIONS and any(o.startswith(n) for o in options)
         if n.startswith("--")
         else n.startswith("-") and not shorts.isdisjoint(n[1:])
         for n in names

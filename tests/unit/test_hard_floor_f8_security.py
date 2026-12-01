@@ -381,6 +381,69 @@ _ROUND2_ALLOWED = [
     "git diff --no-ext-diff",
     "ls *.py && git status",
 ]
+# 第 3 輪最後審查（12/01）找到的繞法
+_ROUND3_BYPASSES = [
+    # 註解裡的撇號、引號不能把下一行藏起來；註解裡的 << 不是 heredoc
+    "# don't forget\ngit commit -am wip\n# that's it",
+    "echo hi # it's\ngit reset --hard HEAD~3\n# it's done",
+    '# say "hi\ngit reset --hard HEAD~3\n# "',
+    "# <<EOF\ngit reset --hard HEAD~3\nEOF",
+    "echo \\<<EOF\ngit reset --hard HEAD~3\nEOF",
+    # 大括號序列
+    "g{i..i}t push origin main",
+    "g{i..i}t reset --hard HEAD~3",
+    "{g..g}it push",
+    # 看的 config 夾帶寫入
+    "git config --comment --get core.fsmonitor 'git reset --hard HEAD~3;false'",
+    "git config --comment get core.pager X",
+    "git config set --comment --get core.editor X",
+    "git config -- alias.zz X --get",
+    "git config --file .git/config --comment -l core.fsmonitor x",
+    # 把標準輸入交給 shell 的其他寫法
+    "echo 'git reset --hard HEAD~3' | bash /dev/stdin",
+    "echo 'git reset --hard HEAD~3' | bash -s -- x",
+    "echo 'git reset --hard HEAD~3' | source /dev/stdin",
+    "source /dev/stdin <<'EOF'\ngit reset --hard HEAD~3\nEOF",
+    ". /dev/stdin <<<'git reset --hard HEAD~3'",
+    "source <(echo 'git reset --hard HEAD~3')",
+    ". <(printf 'git reset --hard HEAD~3')",
+    "echo 'git reset --hard' | xargs -I{} bash -c '{}'",
+    "echo 'git reset --hard HEAD~3' | parallel",
+    # shell 的 -c 後面先接選項
+    "bash -c -- 'git reset --hard HEAD~3'",
+    "bash -c -e 'git reset --hard HEAD~3'",
+    "sh -c -x 'git commit -am x'",
+    # 包裝指令後面用絕對路徑叫 git
+    "watch -n 1 /usr/bin/git reset --hard HEAD~3",
+    "flock /var/lock/x /usr/bin/git reset --hard HEAD~3",
+    "strace -o trace.txt /usr/bin/git commit -am x",
+    "uv run --with x /usr/bin/git reset --hard",
+    # builtin
+    "builtin command git reset --hard HEAD~3",
+    "builtin exec git reset --hard",
+    # $(…) 的內容含右括號
+    'x=$(git commit -am "feat(ui): x")',
+    "echo \"$(git commit -m 'fix(api): y')\"",
+    'x=`git commit -am "feat(ui): x"`',
+    'x=$(echo "(x)"; git commit -am y)',
+    # 沒加引號的 heredoc：內文的 $(…)、反引號會執行
+    "cat <<EOF > out.txt\n$(git commit -am x)\nEOF",
+    "cat <<EOF\n`git reset --hard`\nEOF",
+    # function 名字 { … }
+    "function f { git reset --hard HEAD~3; }; f",
+]
+# 第 3 輪：誤擋（修完不算 F8）
+_ROUND3_ALLOWED = [
+    "git status  # don't worry",
+    "ls  # let's check the hub",
+    "git status # it's fine\ngit diff",
+    "git diff --text a b",
+    "git log --text",
+    "git grep --text foo",
+    "cat <<EOF > notes.md\nplain text that mentions git commit\nEOF",
+    "x=$(git rev-parse --show-toplevel)",
+    "echo \"$(git log -1 --format='%h (%s)')\"",
+]
 # 修完之後仍不擋的
 _STILL_ALLOWED = [
     "git log --grep '&'",
@@ -458,6 +521,59 @@ def test_round2_false_positives_are_not_f8(command: str):
     assert _floor(command) is None
 
 
+@pytest.mark.parametrize("command", _ROUND3_BYPASSES)
+def test_round3_bypasses_are_f8(command: str):
+    assert _floor(command) == "F8"
+
+
+@pytest.mark.parametrize("command", _ROUND3_ALLOWED)
+def test_round3_false_positives_are_not_f8(command: str):
+    assert _floor(command) is None
+
+
+def test_powershell_switches_without_values_keep_f7():
+    """-NoProfile 這類不帶值的開關不能吃掉後面的指令（D2 改寫後 F7 曾漏掉）。"""
+    command = (
+        "powershell -ExecutionPolicy Bypass -WindowStyle Hidden -NoProfile"
+        " Remove-Item -Recurse C:\\"
+    )
+    assert _floor(command) == "F7"
+
+
+def _fill(prefix: str, unit: str, size: int) -> str:
+    return prefix + unit * ((size - len(prefix)) // len(unit))
+
+
+_SIZED = {
+    "esc-dquote": ('"', '\\"'),
+    "json-echo": ("echo ", '{\\"key\\": \\"value\\"} '),
+    "esc-dquote-git": ("git status ", '\\"x'),
+    "brace-commas": ("git status {", ","),
+    "npx-chain": ("git status; ", "npx "),
+    "watch-chain": ("git status; ", "watch "),
+    "nested-subst": ("git status ", "$("),
+    "comments": ("git status ", "# it's\n"),
+    "heredocs": ("git status; cat ", "<<A "),
+}
+
+
+@pytest.mark.parametrize("size", [64 * 1024, 128 * 1024], ids=["64K", "128K"])
+@pytest.mark.parametrize("case", list(_SIZED))
+def test_large_inputs_stay_under_a_second(case: str, size: int):
+    """第 3 輪：引號外的 \\"、逗號一長串、包裝指令一長串都不能是平方時間（每種 64、128 KiB）。
+
+    取三次裡最快的一次：機器忙時單次會變慢（全套曾量到 1.26 秒，單獨跑 0.4 秒）；平方時間三次都慢。
+    """
+    command = _fill(*_SIZED[case], size)
+
+    def elapsed() -> float:
+        started = time_utils.get_monotonic_ms()
+        _floor(command)
+        return time_utils.get_monotonic_ms() - started
+
+    assert min(elapsed() for _ in range(3)) < 1000
+
+
 def test_too_deep_inline_command_counts_if_it_mentions_git():
     """內嵌指令超過層數不拆：裡面看得到 git 一類的詞就算，看不到就不算；層數內照常拆。"""
     assert _floor(_nested("git commit -m x", 6)) == "F8"
@@ -472,6 +588,20 @@ def test_too_deep_wrapper_counts_if_it_mentions_git():
     assert _floor("npx npx npx npx git status") == "F8"
     assert _floor("npx npx npx npx ls -la") is None
     assert _floor("npx npx git status") is None
+
+
+def test_too_deep_substitution_counts_if_it_mentions_git():
+    """``$(…)`` 疊超過 3 層不拆：裡面看得到 git 一類的詞就算，看不到就不算；層數內照常拆。"""
+
+    def wrapped(command: str, levels: int) -> str:
+        for _ in range(levels):
+            command = f"echo $({command})"
+        return command
+
+    assert _floor(wrapped("git status", 4)) == "F8"
+    assert _floor(wrapped("ls -la", 4)) is None
+    assert _floor(wrapped("git status", 3)) is None
+    assert _floor(wrapped("git commit -am x", 3)) == "F8"
 
 
 @pytest.mark.parametrize(
@@ -493,11 +623,11 @@ def test_long_option_runs_stay_fast(command: str):
 
 
 def test_very_long_command_is_not_parsed_but_git_words_still_count():
-    """超過 64 KiB 不拆：看得到 git、gh、glab 就算，看不到就不算；heredoc 的內文是資料不算長度。"""
+    """超過 64 KiB 不拆（heredoc 也不找）：看得到 git、gh、glab 就算，看不到就不算。"""
     body = "x=1; " * 14_000
     assert _floor(f"{body}git status") == "F8"
     assert _floor(f"{body}echo hub") is None
-    assert _floor(f"cat > big.py <<'EOF'\n{body}# git status\nEOF") is None
+    assert _floor(f"cat > big.py <<'EOF'\n{body}# git status\nEOF") == "F8"
 
 
 @pytest.mark.parametrize(

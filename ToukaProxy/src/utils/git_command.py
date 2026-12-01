@@ -83,6 +83,8 @@ GIT_PROGRAM_OPTIONS: Final[dict[str, frozenset[str]]] = {
         ("diff", "log", "show", "reflog", "blame"), frozenset({"--ext-diff", "--textconv"})
     ),
 }
+# 和會跑程式的選項同字首的一般選項：完全相同時照 git 的規則不算縮寫
+GIT_PLAIN_OPTIONS: Final[frozenset[str]] = frozenset({"--text"})
 # 這幾個子指令只准「看」的動作（第一個不是選項的參數；"" 是不帶動作）；config 另外准讀取選項
 GIT_READ_ACTIONS: Final[dict[str, frozenset[str]]] = {
     "remote": frozenset({"", "show", "get-url"}),
