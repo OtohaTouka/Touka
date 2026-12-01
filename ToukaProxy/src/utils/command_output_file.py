@@ -55,14 +55,16 @@ class NotSaved:
 SaveNote = SavedOutput | NotSaved
 
 
-def saved_file_name(started_at: float, exec_id: str, sub_tag: str | None = None) -> str:
+def saved_file_name(saved_at: float, exec_id: str, sub_tag: str | None = None) -> str:
     """``<UTC 時間>-<執行編號>[-sub<子代理代號>].txt``：代號放後面，依檔名排序就是依時間.
+
+    時間用存檔（指令結束或被停止）的時間：跑很久的指令才不會因為開始得早而排在最舊。
 
     兩個編號都由伺服器產生；格式不對（不是 8 碼小寫十六進位）就丟 ``ValueError``，不拿來組檔名。
     """
     if not _EXEC_ID.match(exec_id) or (sub_tag is not None and not _SUB_TAG.match(sub_tag)):
         raise ValueError
-    stamp = format_epoch_to_compact_utc(started_at)
+    stamp = format_epoch_to_compact_utc(saved_at)
     suffix = f"-sub{sub_tag}" if sub_tag is not None else ""
     return f"{stamp}-{exec_id}{suffix}.txt"
 
@@ -138,8 +140,8 @@ def sha256_hex(data: bytes) -> str:
 def names_to_remove(names: list[str], keep: str) -> list[str]:
     """Touka 檔名裡超過保留數的最舊幾個；其他檔名、剛寫好的那個（``keep``）不在內.
 
-    檔名用開始時間：跑很久的指令、時鐘往回調、或資料夾裡已有時間在未來的檔名時，剛寫好的
-    可能排在最舊，所以要排除它，不然結果說存好了、檔案卻已經被刪掉。
+    時鐘往回調、或資料夾裡已有時間在未來的檔名時，剛寫好的可能排在最舊，所以要排除它，不然結果
+    說存好了、檔案卻已經被刪掉（下一次存檔時它仍可能被當成最舊刪掉，見 ADR-0340 已知限制）。
     """
     ours = sorted(name for name in names if is_saved_file_name(name) and name != keep)
     return ours[: max(len(ours) + 1 - MAX_SAVED_OUTPUT_FILES, 0)]

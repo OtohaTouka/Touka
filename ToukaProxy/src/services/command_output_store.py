@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 NOT_A_SOUL = "the agent that dispatched this subagent has no personal drive to save into"
-AGENT_BUSY = "this agent is being reset or deleted"
+AGENT_BUSY = "this agent is being reset, deleted or cleared"
 NO_DRIVE = "the personal drive does not exist yet"
 WRITE_FAILED = "the file could not be written to the personal drive"
 SAVE_OUTPUT_NOT_BOOL = "save_output must be true or false"
@@ -157,7 +157,8 @@ async def save_command_output(
             finished_at=finished_at,
             output=output,
         )
-        name = cof.saved_file_name(started_at, exec_id, target.sub_tag)
+        # 檔名用存檔（結束）的時間：跑很久的指令才不會排在最舊、被下一次存檔刪掉
+        name = cof.saved_file_name(finished_at, exec_id, target.sub_tag)
         async with _lock_for(target.identity):
             return await asyncio.to_thread(_write_saved_output, target, name, data)
     except Exception:

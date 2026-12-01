@@ -167,6 +167,7 @@ async def test_a_background_result_says_where_the_output_is(alice_drive: Path):
         )
     assert _body(_check(alice_drive, _note(final))) == b"bg-out\n"
     assert handle["execution_id"] in _note(final)["path"]
+    assert final.count("Full output saved") == 1  # 只附一次
 
 
 async def test_an_approved_command_is_saved_after_it_runs(alice_drive: Path):
@@ -182,6 +183,7 @@ async def test_an_approved_command_is_saved_after_it_runs(alice_drive: Path):
             execution_id=pending["execution_id"], wait_seconds=3, identity=ALICE
         )
     assert _body(_check(alice_drive, _note(final))) == b"approved\n"
+    assert final.count("Full output saved") == 1
 
 
 async def test_a_rejected_command_saves_nothing(alice_drive: Path):
@@ -603,3 +605,54 @@ def test_saves_still_queue_on_a_new_event_loop(alice_drive: Path):
         notes = asyncio.run(_two(*pair))
         assert all(isinstance(note, cof.SavedOutput) for note in notes)
     assert len(_saved_files(alice_drive)) == 4
+
+
+# --- 第三輪審查：檔名用結束時間、只存一次、只附一次 ------------------------------
+
+
+async def test_a_long_command_is_named_by_when_it_finished_and_survives_the_next_save(
+    alice_drive: Path,
+):
+    folder = alice_drive / "outputs" / "commands"
+    folder.mkdir(parents=True)
+    older = [
+        cof.saved_file_name(_EPOCH + i, f"{i:08x}") for i in range(cof.MAX_SAVED_OUTPUT_FILES - 1)
+    ]
+    for name in older:
+        (folder / name).write_bytes(b"old")
+    long_run = await store.save_command_output(
+        store.OutputTarget(ALICE), exec_id="aaaaaaaa", command="pytest", exit_code=0,
+        stopped=False, started_at=_EPOCH - 3600, finished_at=_EPOCH + 500, output="o",
+    )
+    assert isinstance(long_run, cof.SavedOutput)
+    assert long_run.path.endswith(cof.saved_file_name(_EPOCH + 500, "aaaaaaaa"))
+    await _save(store.OutputTarget(ALICE), "bbbbbbbb", _EPOCH + 600)  # 下一次存檔
+    assert (alice_drive / long_run.path).is_file()
+    left = {p.name for p in folder.iterdir()}
+    assert older[0] not in left and len(left) == cof.MAX_SAVED_OUTPUT_FILES
+
+
+async def test_a_finished_command_still_saving_when_its_turn_ends_is_saved_and_noted_once(
+    alice_drive: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # 子代理收尾、派它的那一輪結束時會 stop_agent_commands（沒有重置標記）：跑完正在存的不能
+    # 再存一份「已停止」，位置也只附一次
+    slow = _SlowWrite()
+    monkeypatch.setattr(cof, "sha256_hex", slow)
+    with (
+        patch.object(terminal, "_classify_command_strategy", return_value="ALLOW"),
+        patch.object(terminal, "_execute_core", new=AsyncMock(return_value=(3, "done\n", 5))),
+    ):
+        handle = json.loads(await _run(command="pytest", background=True, save_output=True))
+        await slow.wait_entered()
+        ending = asyncio.create_task(terminal.stop_agent_commands(ALICE))
+        await asyncio.sleep(0.05)
+        slow.release.set()
+        await ending
+        final = await terminal.get_command_result(
+            execution_id=handle["execution_id"], identity=ALICE
+        )
+    assert "[EXIT_CODE: 3]" in final
+    assert final.count("Full output saved") == 1
+    (file,) = _saved_files(alice_drive)
+    assert b"exit_code: 3" in file.read_bytes()
