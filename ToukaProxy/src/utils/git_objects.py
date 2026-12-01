@@ -5,8 +5,9 @@ repo 是代理人寫得到的，這裡讀的全是不可信的資料，而且**�
 
 - I/O 只經呼叫端給的 ``GitFiles``（``ResourceManager`` 的不跟隨連結方法），這裡不碰檔案系統。
 - 每個物件讀完都驗 SHA-1（delta 重組後驗最後的結果），只回驗過的內容。
-- 解壓有 ``max_length``；物件、delta 結果、一條鏈的 delta 總量有上限；
-  delta 鏈 ≤ ``MAX_DELTA_DEPTH``；偏移查邊界；tree 項目與遞迴層數有上限。
+- 解壓有 ``max_length``；物件、delta 結果、一條鏈的 delta 總量與宣告的結果總量（重組前核對）有
+  上限；delta 鏈 ≤ ``MAX_DELTA_DEPTH``；偏移查邊界；tree 項目與遞迴層數有上限；一個 store 的
+  工作量與讀進的 idx 總量也有上限。
 - 只支援 SHA-1、idx v2、pack v2／v3；其他格式是 ``GIT_UNSUPPORTED``。
 
 壞掉的是 ``GIT_INVALID``、太大的是 ``GIT_TOO_LARGE``、太深（delta 鏈、tree 層數）的是
@@ -20,6 +21,7 @@ import hashlib
 import re
 import struct
 import zlib
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import IO, TYPE_CHECKING, Protocol, Self
 
@@ -35,15 +37,24 @@ GIT_LINK = "git_link"
 
 MAX_OBJECT_BYTES = 32 * 1024 * 1024  # 一個物件（含 delta 的中間結果）
 MAX_CHAIN_BYTES = 64 * 1024 * 1024  # 一條 delta 鏈裡所有 delta 加起來
+MAX_CHAIN_WORK = 256 * 1024 * 1024  # 一條鏈每個 delta 宣告的結果大小加起來（重組前核對）
+MAX_STORE_WORK = 1024 * 1024 * 1024  # 一個 store：解壓與重組的位元組，加上指令數 × DELTA_OP_WORK
+DELTA_OP_WORK = 1024  # 一條 delta 指令在 Python 約 0.3 微秒，約等於複製 1 KiB
 MAX_DELTA_DEPTH = 1000
 MAX_TREE_ENTRIES = 200_000
 MAX_TREE_DEPTH = 64
 MAX_PACKS = 256
 MAX_IDX_BYTES = 64 * 1024 * 1024
+MAX_IDX_TOTAL = 256 * 1024 * 1024  # 一個 store 讀進的所有 idx
 MAX_COMMIT_PARENTS = 256
 MAX_NAME_BYTES = 4096
 
 _READ_CHUNK = 64 * 1024
+_CACHE_BYTES = 32 * 1024 * 1024  # 重組過的 base 快取（每個 store）
+_CACHE_OBJECT_BYTES = 4 * 1024 * 1024  # 比這大的不放快取
+_ZLIB_SLACK_DIVISOR, _ZLIB_SLACK = 256, 1024  # 壓縮後最多多出的量（大於 zlib 的 deflateBound）
+_ENTRY_HEAD_BYTES = 32  # pack 項目檔頭：大小 ≤ 10 位元組，加 REF 的 20 或 OFS 的 ≤ 9
+_MAX_SIZE_BYTES, _MAX_OFS_BYTES = 10, 9  # 64 位元的大小、偏移各要幾個 7 位元組
 _LOOSE_HEADER_BYTES = 32  # 「commit <最多 16 位數>」加 NUL
 _PACK_FILES_PER_PACK = 8  # .pack、.idx、.rev、.bitmap、.keep、.promisor、.mtimes…
 _PACK_KINDS = {1: "commit", 2: "tree", 3: "blob", 4: "tag"}
@@ -51,7 +62,7 @@ _OFS_DELTA, _REF_DELTA = 6, 7
 _OID = re.compile(r"[0-9a-f]{40}")
 _PACK_NAME = re.compile(r"pack-[0-9a-f]{40}")
 _LOOSE_HEADER = re.compile(rb"(commit|tree|blob|tag) (0|[1-9][0-9]{0,15})")
-_TREE_MODE = re.compile(rb"[1-7][0-7]{4,5}")
+_TREE_MODE = re.compile(rb"0*[1-7][0-7]{4,5}")  # git 也讀補零的（040000）
 _TREE_MODES = {
     0o40000: "tree",
     0o100644: "file",
@@ -152,6 +163,11 @@ def _verify(kind: str, data: bytes, oid: str) -> GitObject:
     return GitObject(kind, data)
 
 
+def _compressed_limit(size: int) -> int:
+    """解壓成 ``size`` 位元組最多可讀的壓縮資料."""
+    return size + size // _ZLIB_SLACK_DIVISOR + _ZLIB_SLACK
+
+
 def parse_loose(raw: bytes, oid: str, max_bytes: int) -> GitObject:
     """解析 loose 物件（整個檔案）：解壓、核對宣告的大小、驗雜湊."""
     stream = zlib.decompressobj()
@@ -205,15 +221,18 @@ def _copy(base: bytes, delta: bytes, op: int, pos: int) -> tuple[bytes, int]:
     return base[offset : offset + size], pos
 
 
-def _apply(base: bytes, delta: bytes, limit: int) -> bytes:
+def _apply(base: bytes, delta: bytes, limit: int, max_ops: int) -> tuple[bytes, int]:
     source, pos = _delta_varint(delta, 0)
     target, pos = _delta_varint(delta, pos)
     if source != len(base):
         raise GitReadError(GIT_INVALID)
     if target > limit:
         raise GitReadError(GIT_TOO_LARGE)
-    out = bytearray()
+    out, ops = bytearray(), 0
     while pos < len(delta):
+        ops += 1
+        if ops > max_ops:
+            raise GitReadError(GIT_TOO_LARGE)
         op = delta[pos]
         pos += 1
         if op & 0x80:
@@ -230,13 +249,26 @@ def _apply(base: bytes, delta: bytes, limit: int) -> bytes:
             raise GitReadError(GIT_INVALID)
     if len(out) != target:
         raise GitReadError(GIT_INVALID)
-    return bytes(out)
+    return bytes(out), ops
 
 
-def apply_delta(base: bytes, delta: bytes, *, limit: int) -> bytes:
-    """套用 git 的 delta；結果超過 ``limit`` 丟 ``GIT_TOO_LARGE``，任何越界都是 ``GIT_INVALID``."""
+def apply_delta(
+    base: bytes, delta: bytes, *, limit: int, max_ops: int | None = None
+) -> tuple[bytes, int]:
+    """套用 git 的 delta，回（結果, 指令數）.
+
+    結果超過 ``limit`` 或指令超過 ``max_ops`` 丟 ``GIT_TOO_LARGE``，任何越界都是 ``GIT_INVALID``。
+    """
     try:
-        return _apply(base, delta, limit)
+        return _apply(base, delta, limit, len(delta) if max_ops is None else max_ops)
+    except IndexError as exc:
+        raise GitReadError(GIT_INVALID) from exc
+
+
+def _delta_target(delta: bytes) -> int:
+    """這個 delta 宣告的結果大小（開頭第二個數字），重組前用來核對工作量."""
+    try:
+        return _delta_varint(delta, _delta_varint(delta, 0)[1])[0]
     except IndexError as exc:
         raise GitReadError(GIT_INVALID) from exc
 
@@ -248,8 +280,10 @@ def _idx_shape(data: bytes) -> tuple[int, int]:
     """讀 idx v2 的（物件數, 大偏移數）；檢查碼、fanout、長度不對就丟."""
     if data[:4] != _IDX_MAGIC:
         raise GitReadError(GIT_UNSUPPORTED)  # v1 沒有開頭標記
-    if len(data) < _IDX_HEAD + 2 * _SHA1 or struct.unpack_from(">I", data, 4)[0] != 2:
+    if len(data) < 8 or struct.unpack_from(">I", data, 4)[0] != 2:
         raise GitReadError(GIT_UNSUPPORTED if len(data) >= 8 else GIT_INVALID)
+    if len(data) < _IDX_HEAD + 2 * _SHA1:
+        raise GitReadError(GIT_INVALID)  # 是 v2，只是不完整
     if hashlib.sha1(data[:-_SHA1], usedforsecurity=False).digest() != data[-_SHA1:]:
         raise GitReadError(GIT_INVALID)
     fanout = struct.unpack_from(">256I", data, 8)
@@ -324,8 +358,17 @@ class _Pack:
     size: int = 0
 
     def _open(self) -> IO[bytes]:
+        """開檔並檢查；檢查沒過當下就關，通過才留著."""
         handle, size = self.files.git_pack(self.root, self.parts)
+        try:
+            self._check(handle, size)
+        except BaseException:
+            handle.close()
+            raise
         self.handle, self.size = handle, size
+        return handle
+
+    def _check(self, handle: IO[bytes], size: int) -> None:
         if size < _PACK_HEAD.size + _SHA1:
             raise GitReadError(GIT_INVALID)
         signature, version, count = _PACK_HEAD.unpack(self._at(handle, 0, _PACK_HEAD.size))
@@ -338,7 +381,6 @@ class _Pack:
             or self._at(handle, size - _SHA1, _SHA1) != self.index.pack_sha
         ):
             raise GitReadError(GIT_INVALID)
-        return handle
 
     @staticmethod
     def _at(handle: IO[bytes], offset: int, size: int) -> bytes:
@@ -369,14 +411,14 @@ class _Entry:
 
 def _entry_at(pack: _Pack, offset: int) -> _Entry:
     """讀 pack 項目的檔頭（種類、大小，delta 的 base）."""
-    raw = pack.read_at(offset, 32)
+    raw = pack.read_at(offset, _ENTRY_HEAD_BYTES)
     if offset < _PACK_HEAD.size or not raw:
         raise GitReadError(GIT_INVALID)
     try:
         byte, pos = raw[0], 1
         code, size, shift = (byte >> 4) & 7, byte & 0x0F, 4
         while byte & 0x80:
-            if pos >= 10:
+            if pos >= _MAX_SIZE_BYTES:
                 raise GitReadError(GIT_INVALID)
             byte, pos = raw[pos], pos + 1
             size, shift = size | (byte & 0x7F) << shift, shift + 7
@@ -398,7 +440,7 @@ def _with_base(raw: bytes, pos: int, entry: _Entry) -> _Entry:
     byte, start = raw[pos], pos
     distance, pos = byte & 0x7F, pos + 1
     while byte & 0x80:
-        if pos - start >= 9:
+        if pos - start >= _MAX_OFS_BYTES:
             raise GitReadError(GIT_INVALID)
         byte, pos = raw[pos], pos + 1
         distance = ((distance + 1) << 7) | (byte & 0x7F)
@@ -412,7 +454,7 @@ def _inflate(pack: _Pack, pos: int, size: int, limit: int) -> bytes:
     """解壓 pack 裡從 ``pos`` 開始的 zlib 資料，結果必須剛好 ``size``；讀進的壓縮資料也有上限."""
     if size > limit:
         raise GitReadError(GIT_TOO_LARGE)
-    stream, out, budget = zlib.decompressobj(), bytearray(), 2 * size + 4096
+    stream, out, budget = zlib.decompressobj(), bytearray(), _compressed_limit(size)
     try:
         while not stream.eof:
             chunk = pack.read_at(pos, min(_READ_CHUNK, budget))
@@ -436,13 +478,22 @@ def _inflate(pack: _Pack, pos: int, size: int, limit: int) -> bytes:
 class ObjectStore:
     """一個 repo 的物件庫（``objects`` 是相對專案根的 ``<commondir>/objects`` 段落）.
 
-    一次呼叫用一個、用完關閉（``with``）；pack 清單與 idx 第一次需要時才讀。不讀 alternates。
+    一次呼叫用一個、用完關閉（``with``）；只給一個執行緒用（pack 的讀取位置、快取與預算都不加鎖）。
+    pack 清單與 idx 第一次需要時才讀，idx 總量 ≤ ``MAX_IDX_TOTAL``。不讀 alternates。整個 store 的
+    工作量（解壓與重組的位元組，加上 delta 指令數 × ``DELTA_OP_WORK``）≤ ``max_work``；重組過的
+    base 放進小快取重用。
     """
 
     files: GitFiles
     root: Path | str
     objects: tuple[str, ...]
+    max_work: int = MAX_STORE_WORK
     _packs: list[_Pack] | None = field(default=None, init=False)
+    _work: int = field(default=0, init=False)
+    _cache: OrderedDict[tuple[tuple[str, ...], int], tuple[str, bytes]] = field(
+        default_factory=OrderedDict, init=False
+    )
+    _cached: int = field(default=0, init=False)
 
     def __enter__(self) -> Self:
         """進入時不做事."""
@@ -472,10 +523,28 @@ class ObjectStore:
             raise GitReadError(GIT_INVALID)
         return found
 
+    def _charge(self, amount: int) -> None:
+        self._work += amount
+        if self._work > self.max_work:
+            raise GitReadError(GIT_TOO_LARGE)
+
+    def _remember(self, key: tuple[tuple[str, ...], int], kind: str, data: bytes) -> None:
+        """重組過的物件放進快取（太大的不放；超過總量先丟最久沒用的）."""
+        if len(data) > _CACHE_OBJECT_BYTES or key in self._cache:
+            return
+        self._cache[key] = (kind, data)
+        self._cached += len(data)
+        while self._cached > _CACHE_BYTES:
+            self._cached -= len(self._cache.popitem(last=False)[1][1])
+
     def _read_loose(self, oid: str, max_bytes: int) -> GitObject | None:
-        compressed_limit = max_bytes + max_bytes // 256 + 1024
-        raw = self.files.git_read(self.root, (*self.objects, oid[:2], oid[2:]), compressed_limit)
-        return None if raw is None else parse_loose(raw, oid, max_bytes)
+        parts = (*self.objects, oid[:2], oid[2:])
+        raw = self.files.git_read(self.root, parts, _compressed_limit(max_bytes))
+        if raw is None:
+            return None
+        found = parse_loose(raw, oid, max_bytes)
+        self._charge(len(found.data))
+        return found
 
     def _load_packs(self) -> list[_Pack]:
         folder = (*self.objects, "pack")
@@ -490,11 +559,13 @@ class ObjectStore:
         )
         if len(stems) > MAX_PACKS:
             raise GitReadError(GIT_TOO_LARGE)
-        packs = []
+        packs, loaded = [], 0
         for stem in stems:
-            data = self.files.git_read(self.root, (*folder, stem + ".idx"), MAX_IDX_BYTES)
+            limit = min(MAX_IDX_BYTES, MAX_IDX_TOTAL - loaded)
+            data = self.files.git_read(self.root, (*folder, stem + ".idx"), limit)
             if data is None:
                 raise GitReadError(GIT_INVALID)  # 列出之後被拿走
+            loaded += len(data)
             packs.append(
                 _Pack(self.files, self.root, (*folder, stem + ".pack"), PackIndex.parse(data))
             )
@@ -510,38 +581,54 @@ class ObjectStore:
         return None
 
     def _read_packed(self, pack: _Pack, offset: int, oid: str, max_bytes: int) -> GitObject:
-        """從 pack 讀，delta 一路找到 base 再依序套回去；最後的結果驗雜湊."""
-        deltas: list[bytes] = []
-        total = 0
-        while True:
-            if len(deltas) > MAX_DELTA_DEPTH:
-                raise GitReadError(GIT_TOO_DEEP)
+        """從 pack 讀：先走完整條鏈並核對工作量，再依序套回 delta；最後的結果驗雜湊."""
+        kind, data, deltas = self._walk(pack, offset, max_bytes)
+        for i, (key, delta) in enumerate(reversed(deltas)):
+            limit = max_bytes if i == len(deltas) - 1 else MAX_OBJECT_BYTES
+            ops_left = max(self.max_work - self._work, 0) // DELTA_OP_WORK
+            data, ops = apply_delta(data, delta, limit=limit, max_ops=ops_left)
+            self._charge(ops * DELTA_OP_WORK)
+            self._remember(key, kind, data)
+        if len(data) > max_bytes:
+            raise GitReadError(GIT_TOO_LARGE)
+        return _verify(kind, data, oid)
+
+    def _walk(
+        self, pack: _Pack, offset: int, max_bytes: int
+    ) -> tuple[str, bytes, list[tuple[tuple[tuple[str, ...], int], bytes]]]:
+        """沿著 delta 找到 base（或快取裡重組過的），回（種類, base, 由近到遠的 delta）.
+
+        每個 delta 解壓後先加總它宣告的結果大小：超過 ``MAX_CHAIN_WORK`` 在重組前就拒絕。
+        """
+        deltas: list[tuple[tuple[tuple[str, ...], int], bytes]] = []
+        total = work = 0
+        while len(deltas) <= MAX_DELTA_DEPTH:
+            key = (pack.parts, offset)
+            if key in self._cache:
+                self._cache.move_to_end(key)
+                return (*self._cache[key], deltas)
             entry = _entry_at(pack, offset)
-            limit = max_bytes if not deltas else MAX_OBJECT_BYTES
+            self._charge(entry.size)
             if entry.code in _PACK_KINDS:
-                kind, data = (
-                    _PACK_KINDS[entry.code],
-                    _inflate(pack, entry.data_at, entry.size, limit),
-                )
-                break
+                limit = max_bytes if not deltas else MAX_OBJECT_BYTES
+                data = _inflate(pack, entry.data_at, entry.size, limit)
+                self._remember(key, _PACK_KINDS[entry.code], data)
+                return _PACK_KINDS[entry.code], data, deltas
             delta = _inflate(pack, entry.data_at, entry.size, MAX_OBJECT_BYTES)
-            total += len(delta)
-            if total > MAX_CHAIN_BYTES:
+            target = _delta_target(delta)
+            total, work = total + len(delta), work + target
+            if total > MAX_CHAIN_BYTES or work > MAX_CHAIN_WORK:
                 raise GitReadError(GIT_TOO_LARGE)
-            deltas.append(delta)
+            self._charge(target)
+            deltas.append((key, delta))
             if entry.code == _OFS_DELTA:
                 offset = entry.base_offset
                 continue
             base = self._ref_base(entry.base_id)
             if isinstance(base, GitObject):
-                kind, data = base.kind, base.data
-                break
+                return base.kind, base.data, deltas
             pack, offset = base
-        for i, delta in enumerate(reversed(deltas)):
-            data = apply_delta(
-                data, delta, limit=max_bytes if i == len(deltas) - 1 else MAX_OBJECT_BYTES
-            )
-        return _verify(kind, data, oid)
+        raise GitReadError(GIT_TOO_DEEP)
 
     def _ref_base(self, base_id: str) -> GitObject | tuple[_Pack, int]:
         """REF delta 的 base：loose 的直接讀（驗過），在 pack 裡的回位置（同一個迴圈繼續）."""

@@ -26,6 +26,8 @@ from src.utils.git_objects import (
 from src.utils.repo_paths import is_safe_part
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from src.utils.git_objects import GitFiles
 
 GIT_SYMBOLIC = "git_symbolic_ref"
@@ -85,10 +87,14 @@ def is_branch_name(name: str) -> bool:
     return all(part and not part.startswith(".") and not part.endswith(".lock") for part in parts)
 
 
+def _usable_branch(name: str) -> bool:
+    """合法的分支名稱，而且每一段在 Windows 上也是同一個檔名（loose、packed 都照這個列與讀）."""
+    return is_branch_name(name) and all(is_safe_part(part) for part in name.split("/"))
+
+
 def _single_line(data: bytes) -> str:
-    """去掉結尾一個換行（可帶 CR）的一行 UTF-8；多行、NUL、解不開都是 ``GIT_INVALID``."""
-    text = data[:-1] if data.endswith(b"\n") else data
-    text = text[:-1] if text.endswith(b"\r") else text
+    """去掉結尾空白與換行（git 讀 ref 也是）的一行 UTF-8；多行、NUL、解不開都是 ``GIT_INVALID``."""
+    text = data.rstrip(b" \t\r\n")
     if not text or b"\n" in text or b"\0" in text:
         raise GitReadError(GIT_INVALID)
     try:
@@ -100,9 +106,9 @@ def _single_line(data: bytes) -> str:
 def parse_head(data: bytes) -> Head:
     """HEAD 的內容；指分支以外的 ref 是 ``GIT_UNSUPPORTED``，名稱不合法是 ``GIT_INVALID``."""
     text = _single_line(data)
-    if not text.startswith("ref: "):
+    if not text.startswith("ref:"):
         return Head(None, check_oid(text))
-    target = text[len("ref: ") :]
+    target = text[len("ref:") :].lstrip(" \t")  # 冒號後的空白可有可無（照 git）
     if not target.startswith(_HEADS):
         raise GitReadError(GIT_UNSUPPORTED)
     name = target[len(_HEADS) :]
@@ -122,6 +128,15 @@ def parse_ref(data: bytes) -> str:
 def parse_packed_refs(data: bytes, *, max_refs: int = MAX_REFS) -> dict[str, str]:
     """``packed-refs``：完整名稱 → 編號；``#`` 開頭的說明與 ``^`` 開頭的 peeled 行略過."""
     refs: dict[str, str] = {}
+    for name, oid in _packed_lines(data):
+        refs[name] = oid
+        if len(refs) > max_refs:
+            raise GitReadError(GIT_TOO_LARGE)
+    return refs
+
+
+def _packed_lines(data: bytes) -> Iterator[tuple[str, str]]:
+    """``packed-refs`` 逐行的（完整名稱, 編號）；只受檔案大小限制（讀單一分支用）."""
     previous = False
     for raw in data.split(b"\n"):
         line = raw.rstrip(b"\r")
@@ -136,11 +151,8 @@ def parse_packed_refs(data: bytes, *, max_refs: int = MAX_REFS) -> dict[str, str
         oid, _space, name = _single_line(line).partition(" ")
         if not name.startswith("refs/") or not is_branch_name(name[len("refs/") :]):
             raise GitReadError(GIT_INVALID)
-        refs[name] = check_oid(oid)
+        yield name, check_oid(oid)
         previous = True
-        if len(refs) > max_refs:
-            raise GitReadError(GIT_TOO_LARGE)
-    return refs
 
 
 def parse_gitdir_file(data: bytes) -> str:
@@ -179,9 +191,8 @@ def read_head(files: GitFiles, root: Path | str, git_dir: tuple[str, ...]) -> He
     return parse_head(data)
 
 
-def _packed(files: GitFiles, root: Path | str, common: tuple[str, ...]) -> dict[str, str]:
-    data = files.git_read(root, (*common, "packed-refs"), MAX_PACKED_REFS_BYTES)
-    return {} if data is None else parse_packed_refs(data)
+def _packed(files: GitFiles, root: Path | str, common: tuple[str, ...]) -> bytes:
+    return files.git_read(root, (*common, "packed-refs"), MAX_PACKED_REFS_BYTES) or b""
 
 
 def read_branch(
@@ -189,17 +200,19 @@ def read_branch(
 ) -> str | None:
     """分支指的 commit：先看 loose、再看 packed-refs；都沒有（還沒有 commit）回 None.
 
-    loose ref 是符號 ref 丟 ``GIT_SYMBOLIC``、是連結丟 ``GIT_LINK``（由 RM）。
+    loose ref 是符號 ref 丟 ``GIT_SYMBOLIC``、是連結丟 ``GIT_LINK``（由 RM）。packed-refs 逐行找，
+    ref 再多也讀得到（只受檔案大小限制）。
     """
-    if not is_branch_name(name):
+    if not _usable_branch(name):
         raise GitReadError(GIT_INVALID)
     parts = tuple(name.split("/"))
-    if not all(is_safe_part(part) for part in parts):
-        raise GitReadError(GIT_INVALID)
     data = files.git_read(root, (*common, "refs", "heads", *parts), MAX_REF_BYTES)
     if data is not None:
         return parse_ref(data)
-    return _packed(files, root, common).get(_HEADS + name)
+    found = None
+    for ref, oid in _packed_lines(_packed(files, root, common)):
+        found = oid if ref == _HEADS + name else found
+    return found
 
 
 def _loose_heads(
@@ -219,7 +232,7 @@ def _loose_heads(
                 continue
             if kind == "dir" and len(parts) < MAX_REF_DEPTH:
                 stack.append(parts)
-            elif kind == "file" and is_branch_name("/".join(parts)):
+            elif kind == "file" and _usable_branch("/".join(parts)):
                 _add_loose(
                     files, (root, (*common, "refs", "heads", *parts)), found, "/".join(parts)
                 )
@@ -244,11 +257,11 @@ def _add_loose(
 def list_branches(
     files: GitFiles, root: Path | str, common: tuple[str, ...], *, max_refs: int = MAX_REFS
 ) -> list[tuple[str, str]]:
-    """（分支名稱, 編號），依名稱排序；loose 蓋過 packed-refs."""
+    """（分支名稱, 編號），依名稱排序；loose 蓋過 packed-refs；Windows 上不安全的名稱兩邊都不列."""
     branches = {
         name[len(_HEADS) :]: oid
-        for name, oid in _packed(files, root, common).items()
-        if name.startswith(_HEADS)
+        for name, oid in parse_packed_refs(_packed(files, root, common)).items()
+        if name.startswith(_HEADS) and _usable_branch(name[len(_HEADS) :])
     }
     branches.update(_loose_heads(files, root, common, max_refs))
     if len(branches) > max_refs:

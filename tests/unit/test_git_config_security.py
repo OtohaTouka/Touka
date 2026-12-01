@@ -12,6 +12,9 @@ import pytest
 from src.utils import git_config, git_objects
 from src.utils.git_config import parse_config
 from src.utils.git_objects import GitReadError
+from src.utils.time_utils import get_monotonic_ms
+
+from tests.support.real_git import real_git
 
 
 def _reason(data: bytes, **kwargs) -> str:
@@ -104,6 +107,62 @@ def test_the_last_value_wins():
 )
 def test_broken_configs_are_invalid(data):
     assert _reason(data) == git_objects.GIT_INVALID
+
+
+def test_a_config_of_only_newlines_is_linear():
+    """以前找 include 段的正規式遇到全是換行是平方時間（256 KiB 約 45 秒、拿著 GIL）."""
+    started = get_monotonic_ms()
+    found = parse_config(b"\n" * git_config.MAX_CONFIG_BYTES)
+    assert get_monotonic_ms() - started < 3000  # 本機約 0.1 秒
+    assert not found.has_include
+
+
+def test_an_include_section_without_keys_is_still_noted():
+    assert parse_config(b"[core]\n  [ Include ]\n").has_include
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"[core]\n# note \\\n\tworktree = /outside\n",  # 整行註解藏住下一行的鍵
+        b"[core]\n\tbare = false ; note \\\n\tworktree = /outside\n",  # 行內註解
+        b'[remote "o"]\n\turl = x # note \\\n\tpromisor = true\n',
+        b"[core]\n; note \\\n[extensions]\n\tobjectformat = sha256\n",  # 藏住段頭
+        b"[core] # note \\\n\tbare = true\n",  # 段頭後的註解
+        b"[core]\n\tbare \\\n= true\n",  # 只有鍵名：git 不接行
+    ],
+)
+def test_a_backslash_ending_a_comment_is_invalid(data):
+    """git 只在值裡接行、註解裡不接；結尾是反斜線的註解看不懂就不猜，免得藏住下一行."""
+    assert _reason(data) == git_objects.GIT_INVALID
+
+
+CONTINUED = [
+    b'[core]\n\tworktree = "a ; \\\nb" \\\n  c ; comment\n',
+    b"[core]\n\tworktree = \\\n   lead\n",
+    b"[core]\n\tworktree = x\\\\\n",
+    b'[core]\n\tworktree = "q\\\\" tail \\\n',
+]
+
+
+@pytest.mark.parametrize("data", CONTINUED)
+def test_values_continue_across_lines_like_git(data):
+    expected = {
+        CONTINUED[0]: "a ; b   c",
+        CONTINUED[1]: "lead",
+        CONTINUED[2]: "x\\",
+        CONTINUED[3]: "q\\ tail ",  # 接行前的空白 git 會留下
+    }
+    assert parse_config(data).worktree == expected[data]
+
+
+@pytest.mark.parametrize("data", CONTINUED)
+def test_values_match_real_git(tmp_path, monkeypatch, data):
+    git = real_git(monkeypatch, tmp_path / "git-home")
+    config = tmp_path / "config"
+    config.write_bytes(data)
+    shown = git(tmp_path, "config", "--file", str(config), "--get", "core.worktree")
+    assert parse_config(data).worktree == shown.stdout.decode("utf-8").removesuffix("\n")
 
 
 def test_too_many_entries_is_too_large():

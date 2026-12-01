@@ -10,12 +10,11 @@
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from memory_server.utils.no_follow import LinkRefusedError
-from src.services import execution_broker
 from src.services.resource_manager import resource_manager
 from src.utils import git_config, git_index, git_objects, git_refs
 from src.utils.git_objects import GitReadError
@@ -35,6 +34,10 @@ from src.utils.git_refs import (
 
 from tests.support.git_builders import MemoryFiles
 from tests.support.links import LINK_FOLLOWED, make_dir_link
+from tests.support.real_git import real_git
+
+if TYPE_CHECKING:
+    from tests.support.real_git import RealGit
 
 A, B, C = "a" * 40, "b" * 40, "c" * 40
 GIT = (".git",)
@@ -211,6 +214,40 @@ def test_too_many_branches_is_too_large():
     for i in range(6):
         files.files[(*GIT, "refs", "heads", f"b{i}")] = A.encode() + b"\n"
     assert _reason(lambda: list_branches(files, "/p", GIT, max_refs=5)) == git_objects.GIT_TOO_LARGE
+
+
+def test_the_head_branch_is_found_in_a_packed_refs_with_many_refs():
+    """列清單有 1 萬個上限；讀單一分支只受位元組上限限制（tag 很多的 repo 也讀得到 HEAD）."""
+    files = _repo()
+    tags = b"".join(A.encode() + f" refs/tags/t{i}\n".encode() for i in range(git_refs.MAX_REFS))
+    files.files[(*GIT, "packed-refs")] = tags + B.encode() + b" refs/heads/main\n"
+    assert read_branch(files, "/p", GIT, "main") == B
+    assert _reason(lambda: list_branches(files, "/p", GIT)) == git_objects.GIT_TOO_LARGE
+
+
+@pytest.mark.parametrize("name", ["aux", "a|b", 'say"hi', "x<y", "lpt1.txt"])
+def test_windows_unsafe_branch_names_are_skipped_alike_loose_or_packed(name):
+    """git 收這些名稱，但 Windows 上不是同一個檔名：loose、packed 都不列，讀它是 ``GIT_INVALID``."""
+    files = _repo()
+    files.files[(*GIT, "packed-refs")] = A.encode() + f" refs/heads/{name}\n".encode()
+    files.files[(*GIT, "refs", "heads", "sub", name)] = B.encode() + b"\n"
+    files.files[(*GIT, "refs", "heads", "ok")] = C.encode() + b"\n"
+    assert list_branches(files, "/p", GIT) == [("ok", C)]
+    assert _reason(lambda: read_branch(files, "/p", GIT, name)) == git_objects.GIT_INVALID
+
+
+@pytest.mark.parametrize(
+    "data",
+    [b"ref:refs/heads/main\n", b"ref: refs/heads/main \n\n", b"ref:\trefs/heads/main\r\n"],
+)
+def test_head_spellings_git_accepts(data):
+    """git 讀 ref 時先去掉結尾空白，``ref:`` 後面的空白可有可無."""
+    assert parse_head(data) == git_refs.Head("main", None)
+
+
+def test_a_ref_with_trailing_whitespace_is_read():
+    assert parse_ref(A.encode() + b" \r\n\n") == A
+    assert parse_head(A.encode() + b"\t\n") == git_refs.Head(None, A)
 
 
 def test_worktrees_are_listed_for_display_only():
@@ -399,6 +436,14 @@ def test_commondir_must_stay_inside_the_project(project, tmp_path):
     )
 
 
+def test_a_linked_commondir_file_is_a_link_not_invalid(project, tmp_path):
+    """``.git/commondir`` 本身是連結：狀態是 ``git_is_link``（和其他連結一樣），不是 ``invalid``."""
+    outside = tmp_path / "outside-commondir"
+    outside.mkdir()
+    make_dir_link(project / ".git" / "commondir", outside)
+    assert resource_manager.git_dir_of(project).state == git_index.GIT_IS_LINK, LINK_FOLLOWED
+
+
 def test_a_linked_gitdir_target_is_refused(tmp_path):
     root = tmp_path / "wt"
     root.mkdir()
@@ -421,36 +466,30 @@ def test_no_git_and_a_linked_root(tmp_path, project):
 
 # --- 和真的 git 比對（沙盒 tmp 裡產生）-----------------------------------------------------
 
-GIT_EXE = shutil.which("git")
-_NEUTRAL = ("-c", "core.fsmonitor=false", "-c", "user.name=t", "-c", "user.email=t@t")
+@pytest.fixture
+def git(monkeypatch, tmp_path) -> RealGit:
+    """沙盒裡的 git（不讀開發機的設定、不跑 hook）."""
+    return real_git(monkeypatch, tmp_path / "git-home")
 
 
-def _git(repo: Path, *args: str) -> str:
-    assert GIT_EXE is not None
-    done = execution_broker.run_sync(
-        [GIT_EXE, "-C", str(repo), *_NEUTRAL, *args], capture_output=True, check=True, text=True
-    )
-    return done.stdout.strip()
-
-
-def test_refs_worktrees_and_config_written_by_git(tmp_path):
-    if GIT_EXE is None:
-        pytest.skip("git is not installed here")
+def test_refs_worktrees_and_config_written_by_git(tmp_path, git):
     root = tmp_path / "repo"
     root.mkdir()
-    _git(root, "init", "-q", "-b", "main")
+    git(root, "init", "-q", "-b", "main")
     (root / "a.txt").write_text("a", encoding="utf-8")
-    _git(root, "add", "a.txt")
-    _git(root, "commit", "-q", "-m", "first")
+    git(root, "add", "a.txt")
+    git(root, "commit", "-q", "-m", "first")
     for name in ("feature/x", "old", "zz"):
-        _git(root, "branch", name)
-    _git(root, "pack-refs", "--all")
-    _git(root, "branch", "fresh")  # loose，蓋過不了 packed 的其他分支
-    _git(root, "worktree", "add", "-q", str(tmp_path / "wt"), "zz")
+        git(root, "branch", name)
+    git(root, "pack-refs", "--all")
+    git(root, "branch", "fresh")  # loose，蓋過不了 packed 的其他分支
+    git(root, "worktree", "add", "-q", str(tmp_path / "wt"), "zz")
     dirs = resource_manager.git_dir_of(root)
     assert dirs == GitDirs(git_refs.GITDIR_OK, GIT, GIT)
     assert read_head(resource_manager, root, dirs.git_dir).branch == "main"
-    listed = _git(root, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads")
+    listed = git(
+        root, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads", text=True
+    ).stdout
     expected = sorted(tuple(line.split()) for line in listed.splitlines())
     assert list_branches(resource_manager, root, dirs.common_dir) == expected
     (worktree,) = list_worktrees(resource_manager, root, dirs.common_dir)

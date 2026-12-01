@@ -61,19 +61,29 @@ def test_a_private_key_header_is_enough():
 
 
 def test_many_begin_lines_are_linear():
-    """既有的 PRIVATE KEY 樣式遇到大量 BEGIN 行是平方時間（218 KiB 約 4.3 秒）；新寫法是線性."""
+    """既有的 PRIVATE KEY 樣式遇到大量 BEGIN 行是平方時間（218 KiB 約 4.3 秒）；新寫法是線性.
+
+    本機約 20 毫秒：門檻 2 秒在慢的 CI 也有很大餘裕，平方時間的寫法仍遠超過。
+    """
     text = "-----BEGIN A\n" * (218 * 1024 // 13)
     started = get_monotonic_ms()
     assert find_secrets(text) == []
-    assert get_monotonic_ms() - started < 1500
+    assert get_monotonic_ms() - started < 2000
 
 
-def test_a_jwt_flood_stays_short_per_call():
-    """``-eyJ`` 重複：JWT 樣式每段是平方時間，分段讓整體近乎線性."""
+def test_a_jwt_flood_stays_short_per_call(monkeypatch):
+    """``-eyJ`` 重複：JWT 樣式每段是平方時間，所以每次 ``re`` 只看一段（不靠計時判斷）."""
     text = "-eyJ" * (256 * 1024 // 4)
-    started = get_monotonic_ms()
+    sizes: list[int] = []
+    real = secrets._chunk_hits
+
+    def recorded(chunk: str, first: bool, last: bool) -> list[tuple[int, str]]:
+        sizes.append(len(chunk))
+        return real(chunk, first, last)
+
+    monkeypatch.setattr(secrets, "_chunk_hits", recorded)
     find_secrets(text)
-    assert get_monotonic_ms() - started < 6000
+    assert len(sizes) > 10 and max(sizes) <= CHUNK + OVERLAP
 
 
 @pytest.mark.parametrize(
@@ -136,8 +146,11 @@ def test_the_total_time_limit_raises(monkeypatch):
 
 
 async def test_the_event_loop_keeps_running_during_a_big_scan():
-    """``re`` 不放 GIL：每次只跑一段，丟到執行緒時事件迴圈仍有回應."""
-    text = ("normal text sk- -eyJ Bearer x\n" * 4096) * 32  # 約 4 MiB
+    """``re`` 不放 GIL：每次只跑一段，丟到執行緒時事件迴圈仍有回應.
+
+    32 MiB（計畫寫的大小）本機約 2 秒；每段約 1 毫秒，500 毫秒的門檻在慢的 CI 也有餘裕。
+    """
+    text = ("normal text sk- -eyJ Bearer x\n" * 4096) * 256  # 約 32 MiB
     gaps: list[float] = []
     done = threading.Event()
 

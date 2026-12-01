@@ -22,10 +22,6 @@ _GIT_NAME = re.compile(r"\.git|git~\d+")
 # HFS+ 比對名稱時忽略的字元（和 git 的 is_hfs_dotgit 同一份）
 _HFS_IGNORED = frozenset("‌‍‎‏‪‫‬‭‮⁪⁫⁬⁭⁮⁯﻿")
 _WINDOWS_BAD_CHARS = frozenset('<>:"|?*\\')
-_RESERVED_NAMES = frozenset(
-    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
-    | {f"{port}{n}" for port in ("COM", "LPT") for n in "0123456789¹²³"}
-)
 
 
 def folded_name(part: str) -> str:
@@ -40,7 +36,8 @@ def is_bad_part(part: str) -> bool:
         return True
     if any(ch in _WINDOWS_BAD_CHARS or unicodedata.category(ch) == "Cc" for ch in part):
         return True
-    return part.split(".", 1)[0].rstrip(" ").upper() in _RESERVED_NAMES
+    stem = part.split(".", 1)[0].rstrip(" ")
+    return stem.upper().casefold() in WINDOWS_RESERVED_NAMES  # 先轉大寫：ı 這類 Windows 也當 I
 
 
 def is_git_name(part: str) -> bool:
@@ -50,12 +47,7 @@ def is_git_name(part: str) -> bool:
 
 def is_safe_part(part: str) -> bool:
     """一段名稱可以安全地接在路徑後面（Windows 上也不會變成別的東西）."""
-    return (
-        isinstance(part, str)
-        and is_safe_segment(part)
-        and not is_bad_part(part)
-        and part.split(".", 1)[0].casefold() not in WINDOWS_RESERVED_NAMES
-    )
+    return isinstance(part, str) and is_safe_segment(part) and not is_bad_part(part)
 
 
 def split_repo_path(path: str | bytes) -> tuple[str, ...] | None:

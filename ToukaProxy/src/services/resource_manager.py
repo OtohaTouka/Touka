@@ -1461,7 +1461,6 @@ class ResourceManager:
             raise GitReadError(GIT_TOO_LARGE)
         return data
 
-
     @permission_repair(retry=True)
     def _git_dirs(self, base: Path, kind: str) -> git_refs.GitDirs:
         """``.git`` 是資料夾或檔案：gitdir 與 commondir 都要在專案根內、是資料夾、路上沒連結."""
@@ -1488,7 +1487,6 @@ class ResourceManager:
             return git_refs.GitDirs(problem)
         return git_refs.GitDirs(git_refs.GITDIR_OK, git, common)
 
-
     @permission_repair(retry=True)
     def _not_a_folder(self, base: Path, parts: tuple[str, ...]) -> str | None:
         kind = kind_no_follow(base.joinpath(*parts))
@@ -1514,8 +1512,9 @@ class ResourceManager:
             return self._git_dirs(base, kind)
         except LinkRefusedError:
             return git_refs.GitDirs(git_index.GIT_IS_LINK)
-        except GitReadError:
-            return git_refs.GitDirs(git_refs.GITDIR_INVALID)
+        except GitReadError as exc:  # 例如 commondir 本身是連結
+            linked = exc.reason == GIT_LINK
+            return git_refs.GitDirs(git_index.GIT_IS_LINK if linked else git_refs.GITDIR_INVALID)
 
     @permission_repair(retry=True)
     def git_read(self, root: Path | str, parts: tuple[str, ...], max_bytes: int) -> bytes | None:

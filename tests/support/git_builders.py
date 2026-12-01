@@ -243,6 +243,7 @@ class MemoryFiles:
     def __init__(self) -> None:
         self.files: dict[tuple[str, ...], bytes] = {}
         self.opened = 0
+        self.handles: list[io.BytesIO] = []  # 開過的 pack（看有沒有關）
 
     def put_loose(
         self, kind: str, data: bytes, *, oid: str | None = None, raw: bytes | None = None
@@ -273,4 +274,5 @@ class MemoryFiles:
     def git_pack(self, root, parts):
         data = self.files[tuple(parts)]
         self.opened += 1
-        return io.BytesIO(data), len(data)
+        self.handles.append(io.BytesIO(data))
+        return self.handles[-1], len(data)

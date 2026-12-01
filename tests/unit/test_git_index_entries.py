@@ -7,11 +7,9 @@
 
 from __future__ import annotations
 
-import shutil
 from typing import TYPE_CHECKING
 
 import pytest
-from src.services import execution_broker
 from src.utils import git_index
 from src.utils.git_index import GitIndexError, read_index, read_index_entries
 
@@ -25,9 +23,10 @@ from tests.support.git_builders import (
     index_file,
     resign,
 )
+from tests.support.real_git import real_git
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from tests.support.real_git import RealGit
 
 LIMIT = 100
 BLOB = "0123456789abcdef0123456789abcdef01234567"
@@ -114,41 +113,28 @@ def test_regular_mode_variants_stay_files():
 
 # --- 真的 git 產生的 index ----------------------------------------------------------------
 
-GIT = shutil.which("git")
-_NEUTRAL = (
-    "-c",
-    "core.splitIndex=false",
-    "-c",
-    "core.fsmonitor=false",
-    "-c",
-    "feature.manyFiles=false",
-)
-
-
-def _git(repo: Path, *args: str) -> str:
-    assert GIT is not None
-    done = execution_broker.run_sync(
-        [GIT, "-C", str(repo), *_NEUTRAL, *args], capture_output=True, check=True, text=True
+@pytest.fixture
+def git(monkeypatch, tmp_path) -> RealGit:
+    """沙盒裡的 git；關掉會改變 index 格式的設定."""
+    return real_git(
+        monkeypatch, tmp_path / "git-home", ("core.splitIndex=false", "feature.manyFiles=false")
     )
-    return done.stdout
 
 
 @pytest.mark.parametrize("version", ["2", "3", "4"])
-def test_entries_written_by_git_match_ls_files(tmp_path, version):
-    if GIT is None:
-        pytest.skip("git is not installed here")
+def test_entries_written_by_git_match_ls_files(tmp_path, version, git):
     repo = tmp_path / "repo"
     (repo / "src").mkdir(parents=True)
     for rel in ("a.txt", "src/b.py", "src/c.py"):
         (repo / rel).write_text(rel, encoding="utf-8")
-    _git(repo, "init", "-q")
-    _git(repo, "add", "a.txt", "src/b.py")
-    _git(repo, "add", "-N", "src/c.py")
-    _git(repo, "update-index", "--skip-worktree", "src/b.py")
-    _git(repo, "update-index", "--index-version", version)
+    git(repo, "init", "-q")
+    git(repo, "add", "a.txt", "src/b.py")
+    git(repo, "add", "-N", "src/c.py")
+    git(repo, "update-index", "--skip-worktree", "src/b.py")
+    git(repo, "update-index", "--index-version", version)
     entries = read_index_entries((repo / ".git" / "index").read_bytes(), max_entries=LIMIT)
     listed = {}
-    for line in _git(repo, "ls-files", "-s").splitlines():
+    for line in git(repo, "ls-files", "-s", text=True).stdout.splitlines():
         meta, path = line.split("\t")
         listed[path.encode()] = meta.split()[1]
     assert {e.name: e.oid for e in entries} == listed

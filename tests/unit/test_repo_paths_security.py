@@ -9,6 +9,8 @@ Windows 上也是同一個名稱；repo 內的路徑另外任何一段都不能�
 from __future__ import annotations
 
 import pytest
+from src.utils import repo_paths
+from src.utils.isolation_policy import WINDOWS_RESERVED_NAMES, is_skill_segment
 from src.utils.repo_paths import MAX_REPO_PATH_BYTES, is_safe_part, split_repo_path
 
 
@@ -27,6 +29,13 @@ def test_safe_parts(part):
 )
 def test_unsafe_parts(part):
     assert not is_safe_part(part)
+
+
+def test_one_list_of_windows_reserved_names():
+    """保留名稱只有一份（``isolation_policy.WINDOWS_RESERVED_NAMES``）；技能名稱也用同一份."""
+    assert {"com0", "lpt0", "conin$", "conout$", "com¹", "lpt³"} <= WINDOWS_RESERVED_NAMES
+    assert not hasattr(repo_paths, "_RESERVED_NAMES")
+    assert not is_safe_part("COM0.txt") and not is_skill_segment("lpt0")
 
 
 def test_repo_paths_are_split():

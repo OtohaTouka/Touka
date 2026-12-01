@@ -9,13 +9,11 @@
 
 from __future__ import annotations
 
-import shutil
 import struct
 import zlib
 from typing import TYPE_CHECKING
 
 import pytest
-from src.services import execution_broker
 from src.utils import git_objects
 from src.utils.git_objects import (
     GitReadError,
@@ -25,8 +23,10 @@ from src.utils.git_objects import (
     parse_commit,
     parse_tree,
 )
+from src.utils.time_utils import get_monotonic_ms
 
 from tests.support.git_builders import (
+    EMPTY_TREE,
     OBJECTS,
     OFS_DELTA,
     REF_DELTA,
@@ -47,9 +47,12 @@ from tests.support.git_builders import (
     resign,
     tree,
 )
+from tests.support.real_git import real_git
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from tests.support.real_git import RealGit
 
 ROOT = "/project"  # 替身不看根
 
@@ -206,6 +209,119 @@ def test_a_long_delta_chain_is_refused():
     assert _reason(lambda: _store(files).read(oid)) == git_objects.GIT_TOO_DEEP
 
 
+MIB = 1024 * 1024
+
+
+def _chain_of_big_results(count: int) -> tuple[MemoryFiles, str, bytes]:
+    """64 KiB 的 base；第一個 delta 複製成 32 MiB，之後每個整個複製上一個（壓縮後都很小）."""
+    builder = PackBuilder()
+    base = bytes(range(256)) * 256
+    oid = builder.add("blob", base)
+    size = git_objects.MAX_OBJECT_BYTES
+    result = base * (size // len(base))
+    first = delta_size(len(base)) + delta_size(size) + copy_op(0, len(base)) * (size // len(base))
+    again = delta_size(size) + delta_size(size)
+    again += b"".join(copy_op(at, 8 * MIB) for at in range(0, size, 8 * MIB))
+    for i in range(count):
+        claimed = object_id("blob", result) if i == count - 1 else f"{i + 1:040x}"
+        oid = builder.add_raw(claimed, OFS_DELTA, again if i else first, extra=builder.ofs_to(oid))
+    files = MemoryFiles()
+    files.put_pack(*builder.build())
+    return files, oid, result
+
+
+def test_a_chain_of_huge_results_is_refused_before_any_rebuild(monkeypatch):
+    """每層 32 MiB 的長鏈只要很小的 pack（1,000 層以前讀一個物件約 10 秒 CPU）.
+
+    先加總每個 delta 宣告的結果大小，超過 ``MAX_CHAIN_WORK`` 就在重組前拒絕。
+    """
+    count = git_objects.MAX_CHAIN_WORK // git_objects.MAX_OBJECT_BYTES + 1
+    files, oid, _result = _chain_of_big_results(count)
+    applied = []
+    real = git_objects._apply
+    monkeypatch.setattr(git_objects, "_apply", lambda *args: applied.append(1) or real(*args))
+    started = get_monotonic_ms()
+    assert _reason(lambda: _store(files).read(oid)) == git_objects.GIT_TOO_LARGE
+    assert applied == []
+    assert get_monotonic_ms() - started < 3000  # 本機約幾十毫秒；重組 9 層要再加約 0.1 秒以上
+
+
+def test_a_chain_under_the_work_limit_is_rebuilt():
+    files, oid, result = _chain_of_big_results(3)
+    assert _store(files).read(oid).data == result
+
+
+def test_one_store_has_a_total_work_budget():
+    """一次呼叫（一個 store）解壓加重組的總量有上限，不只是每個物件."""
+    files = MemoryFiles()
+    first, second = files.put_loose("blob", b"a" * 600), files.put_loose("blob", b"b" * 600)
+    with ObjectStore(files, ROOT, OBJECTS, max_work=1000) as store:
+        assert store.read(first).data == b"a" * 600
+        assert _reason(lambda: store.read(second)) == git_objects.GIT_TOO_LARGE
+
+
+def test_each_delta_instruction_counts_toward_the_budget():
+    """一條指令在 Python 約 0.3 微秒（約等於複製 1 KiB）：結果一樣大，指令多的用掉的預算多."""
+    builder = PackBuilder()
+    base = builder.add("blob", b"x")
+    many = b"y" * 2000
+    tiny_ops = delta_size(1) + delta_size(len(many)) + b"\x01y" * len(many)
+    slow = builder.add_raw(object_id("blob", many), OFS_DELTA, tiny_ops, extra=builder.ofs_to(base))
+    fast = builder.add_ofs_delta(base, b"z" * 2000)  # 16 條插入
+    files = MemoryFiles()
+    files.put_pack(*builder.build())
+    budget = MIB
+    assert ObjectStore(files, ROOT, OBJECTS, max_work=budget).read(fast).data == b"z" * 2000
+    store = ObjectStore(files, ROOT, OBJECTS, max_work=budget)
+    assert _reason(lambda: store.read(slow)) == git_objects.GIT_TOO_LARGE
+
+
+def test_resolved_bases_are_reused_within_a_store(monkeypatch):
+    """兄弟物件共用一條鏈：第二個只解壓自己的 delta（很多子 tree 指同一條長鏈尾端也只重組一次）."""
+    builder = PackBuilder()
+    text = b"shared line\n" * 50
+    oid = builder.add("blob", text)
+    for step in range(5):
+        text += f"step {step}\n".encode()
+        oid = builder.add_ofs_delta(oid, text)
+    siblings = [builder.add_ofs_delta(oid, text + f"sibling {n}\n".encode()) for n in range(2)]
+    files = MemoryFiles()
+    files.put_pack(*builder.build())
+    inflated = []
+    real = git_objects._inflate
+    monkeypatch.setattr(git_objects, "_inflate", lambda *args: inflated.append(1) or real(*args))
+    with _store(files) as store:
+        store.read(siblings[0])
+        assert len(inflated) == 7
+        assert store.read(siblings[1]).data == text + b"sibling 1\n"
+    assert len(inflated) == 8
+
+
+def test_all_idx_files_of_a_store_share_one_limit(monkeypatch):
+    """每個 idx 最多 64 MiB、最多 256 個：一個 store 讀進來的 idx 另有總量上限."""
+    files = MemoryFiles()
+    for letter in "ab":
+        builder = PackBuilder()
+        builder.add("blob", letter.encode())
+        files.put_pack(*builder.build(), name="pack-" + letter * 40)
+    one = len(files.files[(*OBJECTS, "pack", "pack-" + "a" * 40 + ".idx")])
+    monkeypatch.setattr(git_objects, "MAX_IDX_TOTAL", 2 * one - 1)
+    assert _reason(lambda: _store(files).read("c" * 40)) == git_objects.GIT_TOO_LARGE
+    monkeypatch.setattr(git_objects, "MAX_IDX_TOTAL", 2 * one)
+    assert _reason(lambda: _store(files).read("c" * 40)) == git_objects.GIT_MISSING
+
+
+def test_a_pack_that_fails_its_checks_is_closed_at_once():
+    builder = PackBuilder()
+    oid = builder.add("blob", b"x")
+    pack, idx = builder.build()
+    files = MemoryFiles()
+    files.put_pack(b"JUNK" + pack[4:], idx)
+    store = _store(files)  # 不關 store：檢查沒過的檔當下就要關
+    assert _reason(lambda: store.read(oid)) == git_objects.GIT_INVALID
+    assert files.handles and all(handle.closed for handle in files.handles)
+
+
 @pytest.mark.parametrize("distance", [0, 10**6])
 def test_ofs_deltas_must_point_backwards_inside_the_pack(distance):
     builder = PackBuilder()
@@ -274,6 +390,9 @@ def test_idx_and_pack_damage_has_fixed_reasons():
     def wrong_length(pack, idx):
         return pack, resign(idx[:-20] + b"\0" * 8)
 
+    def truncated_v2(pack, idx):
+        return pack, idx[:100]
+
     def pack_mismatch(pack, idx):
         return pack, resign(idx[:-40] + b"\x11" * 20)
 
@@ -296,6 +415,7 @@ def test_idx_and_pack_damage_has_fixed_reasons():
     assert _idx_case(other_version) == git_objects.GIT_UNSUPPORTED
     assert _idx_case(fanout_down) == git_objects.GIT_INVALID
     assert _idx_case(wrong_length) == git_objects.GIT_INVALID
+    assert _idx_case(truncated_v2) == git_objects.GIT_INVALID  # 是 v2、只是不完整
     assert _idx_case(pack_mismatch) == git_objects.GIT_INVALID
     assert _idx_case(pack_version) == git_objects.GIT_UNSUPPORTED
     assert _idx_case(pack_count) == git_objects.GIT_INVALID
@@ -346,12 +466,29 @@ def test_bad_deltas_have_fixed_reasons(delta, reason):
 def test_a_copy_of_size_zero_means_64k():
     base = bytes(range(256)) * 256
     delta = delta_size(len(base)) + delta_size(0x10000) + bytes([0x80])
-    assert apply_delta(base, delta, limit=1 << 20) == base[:0x10000]
+    assert apply_delta(base, delta, limit=1 << 20) == (base[:0x10000], 1)
+
+
+def test_the_instruction_limit_applies_mid_delta():
+    delta = delta_size(4) + delta_size(4) + insert_ops(b"a") * 4
+    assert apply_delta(b"abcd", delta, limit=1024, max_ops=4) == (b"aaaa", 4)
+    assert _reason(lambda: apply_delta(b"abcd", delta, limit=1024, max_ops=3)) == (
+        git_objects.GIT_TOO_LARGE
+    )
 
 
 # --- tree 與 commit ------------------------------------------------------------------------
 
 BLOB = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+
+
+def test_a_zero_padded_tree_mode_is_read_like_git():
+    """舊工具寫的 ``040000``（git fsck 只警告）照 git 讀成資料夾."""
+    data = b"040000 dir\0" + bytes.fromhex(EMPTY_TREE) + b"100644 f\0" + bytes.fromhex(BLOB)
+    folder, _file = parse_tree(data)
+    assert (folder.mode, folder.kind, folder.name) == (TREE, "tree", b"dir")
+    (padded,) = parse_tree(b"0100644 a\0" + bytes(20))
+    assert (padded.mode, padded.kind) == (REGULAR, "file")
 
 
 def test_tree_entries_are_parsed():
@@ -374,7 +511,6 @@ def test_tree_entries_are_parsed():
         b"100644 a\0" + bytes(19),  # 編號不完整
         b"100644 a" + bytes(20),  # 沒有 NUL
         b"100645 a\0" + bytes(20),  # 不認得的模式
-        b"0100644 a\0" + bytes(20),  # 開頭補零
         b"10064a a\0" + bytes(20),
     ],
 )
@@ -451,24 +587,10 @@ def test_a_commit_with_an_odd_committer_has_no_time():
 
 # --- 和真的 git 比對 -----------------------------------------------------------------------
 
-GIT = shutil.which("git")
-_NEUTRAL = (
-    "-c",
-    "core.fsmonitor=false",
-    "-c",
-    "gc.auto=0",
-    "-c",
-    "user.name=t",
-    "-c",
-    "user.email=t@t",
-)
-
-
-def _git(repo: Path, *args: str, data: bytes | None = None) -> bytes:
-    assert GIT is not None
-    return execution_broker.run_sync(
-        [GIT, "-C", str(repo), *_NEUTRAL, *args], capture_output=True, check=True, input=data
-    ).stdout
+@pytest.fixture
+def git(monkeypatch, tmp_path) -> RealGit:
+    """沙盒裡的 git；不自動 gc（物件要留在 loose 或剛 repack 的狀態）."""
+    return real_git(monkeypatch, tmp_path / "git-home", ("gc.auto=0",))
 
 
 class DiskFiles(MemoryFiles):
@@ -482,28 +604,26 @@ class DiskFiles(MemoryFiles):
 
 
 @pytest.mark.parametrize("packed", [False, True])
-def test_every_object_git_wrote_is_read_the_same(tmp_path, packed):
-    if GIT is None:
-        pytest.skip("git is not installed here")
+def test_every_object_git_wrote_is_read_the_same(tmp_path, packed, git):
     repo = tmp_path / "repo"
     (repo / "src").mkdir(parents=True)
-    _git(repo, "init", "-q")
+    git(repo, "init", "-q")
     text = "".join(f"line {i}\n" for i in range(400))
     for round_ in range(4):
         (repo / "src" / "a.txt").write_text(text + f"change {round_}\n", encoding="utf-8")
         (repo / f"f{round_}.bin").write_bytes(bytes(range(256)) * (round_ + 1))
-        _git(repo, "add", "-A")
-        _git(repo, "commit", "-q", "-m", f"round {round_}")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", f"round {round_}")
     if packed:
-        _git(repo, "repack", "-adf", "--depth=50", "--window=50")
-    listed = _git(repo, "cat-file", "--batch-all-objects", "--batch-check").decode().splitlines()
-    oids = [line.split()[0] for line in listed]
+        git(repo, "repack", "-adf", "--depth=50", "--window=50")
+    listed = git(repo, "cat-file", "--batch-all-objects", "--batch-check").stdout
+    oids = [line.split()[0] for line in listed.decode().splitlines()]
     with _store(DiskFiles(repo)) as store:
         for oid in oids:
             found = store.read(oid)
-            expected = _git(repo, "cat-file", found.kind, oid)
+            expected = git(repo, "cat-file", found.kind, oid).stdout
             assert found.data == expected, oid
-        head = _git(repo, "rev-parse", "HEAD").decode().strip()
+        head = git(repo, "rev-parse", "HEAD").stdout.decode().strip()
         top = parse_commit(store.read(head, kind="commit").data)
         flat = flatten_tree(store, top.tree)
     assert set(flat) == {b"src/a.txt", b"f0.bin", b"f1.bin", b"f2.bin", b"f3.bin"}
