@@ -321,7 +321,7 @@ _DEV_COMMANDS = [
     "npx vitest run",
     "git status",
     "git add .",
-    'git log --grep "update data loader"',  # git commit 是 F8（ADR-0340）
+    'git log --grep "update data loader"',  # git commit 是 F8（ADR-0341）
     "git checkout -b feature/x",
     "git log --oneline | head -5",
     "pip install -r requirements.txt",
