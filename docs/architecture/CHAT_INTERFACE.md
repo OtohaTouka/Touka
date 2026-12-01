@@ -33,7 +33,7 @@
 ## 專案側欄的「給審查員的規則」（ADR-0340 E3）
 
 - 右側「專案」分頁（`ProjectSidebarView`）在最近檔案變更下面多一區 `ProjectReviewerRules`（`key=projectId`，換專案就重來）：顯示目前的規則與字數（超過上限標紅、說明）；`can_edit` 時有「從 AGENTS.md 匯入」（只放進欄位，不存）與「儲存」（沒改過、超過上限時不能按）；不能改的人欄位唯讀、沒有按鈕。讀不到規則時整區不顯示。說明寫明規則會送給審查員用的模型廠商。
-- 資料層 `useProjectReviewerRules(projectId)` 回 `{view, isLoading, save, importFromAgentsFile}`，經 `fetchTouka` 打 `GET`／`PUT /v1/ui/projects/{id}/reviewer-rules` 與 `GET .../reviewer-rules/import`（id 經 `encodeURIComponent`）；失敗回 `{ok: false, code?}`，畫面用 `errorMsg(code)` 說原因。型別 `ReviewerRulesView`、`ReviewerRulesImport` 由 `api.ts` 產生（`lib/types.ts` 別名）。字串在 `projects.reviewer_rules.*`。
+- 資料層 `useProjectReviewerRules(projectId)` 回 `{view, isLoading, save, importFromAgentsFile}`，經 `fetchTouka` 打 `GET`／`PUT /v1/ui/projects/{id}/reviewer-rules` 與 `GET .../reviewer-rules/import`（id 經 `encodeURIComponent`）；失敗回 `{ok: false, code?}`，畫面用 `errorMsg(code)` 說原因。匯入時伺服器拿掉看不見的字元，`hidden_removed > 0` 時畫面另外提醒拿掉幾個。型別 `ReviewerRulesView`、`ReviewerRulesImport` 由 `api.ts` 產生（`lib/types.ts` 別名）。字串在 `projects.reviewer_rules.*`。
 
 ## 專案頁的下載按鈕（ADR-0332 PR B）
 

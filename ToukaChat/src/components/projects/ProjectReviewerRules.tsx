@@ -47,6 +47,10 @@ export default function ProjectReviewerRules({ projectId }: { projectId: string 
                     ? t('projects.reviewer_rules.imported_too_long', { max: view.max_chars })
                     : t('projects.reviewer_rules.imported'),
             );
+            // 看不見的字元由伺服器拿掉（存的時候也會拒收）：告訴人拿掉了幾個
+            if (result.hidden_removed > 0) {
+                toast.warning(t('projects.reviewer_rules.hidden_removed', { n: result.hidden_removed }));
+            }
         } finally {
             setBusy(null);
         }

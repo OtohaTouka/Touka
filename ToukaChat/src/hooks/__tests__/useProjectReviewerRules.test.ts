@@ -70,7 +70,9 @@ describe('useProjectReviewerRules', () => {
 
   it('匯入：回檔案內容（不存）；沒有檔案時帶回錯誤碼', async () => {
     vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, VIEW));
-    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, { text: '# rules', chars: 7, too_long: false }));
+    vi.mocked(fetchTouka).mockResolvedValueOnce(
+      reply(200, { text: '# rules', chars: 7, too_long: false, hidden_removed: 2 }),
+    );
     vi.mocked(fetchTouka).mockResolvedValueOnce(
       reply(404, { detail: { code: 'PROJECT_RULES_FILE_MISSING', id: 1229 } }),
     );
@@ -82,7 +84,7 @@ describe('useProjectReviewerRules', () => {
       first = await result.current.importFromAgentsFile();
       second = await result.current.importFromAgentsFile();
     });
-    expect(first).toEqual({ ok: true, text: '# rules', chars: 7, too_long: false });
+    expect(first).toEqual({ ok: true, text: '# rules', chars: 7, too_long: false, hidden_removed: 2 });
     expect(second).toEqual({ ok: false, code: 'PROJECT_RULES_FILE_MISSING' });
     expect(vi.mocked(fetchTouka).mock.calls[1][1]).toBe('/v1/ui/projects/proj%201/reviewer-rules/import');
     expect(vi.mocked(fetchTouka).mock.calls[1][2]).toBeUndefined();

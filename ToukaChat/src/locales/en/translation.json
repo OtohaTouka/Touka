@@ -2452,6 +2452,7 @@
       "loading": "Loading",
       "imported": "AGENTS.md is in the field but not saved yet. Edit it, then press Save.",
       "imported_too_long": "It is in the field, but longer than {{max}} characters. Cut it to {{max}} or fewer before saving.",
+      "hidden_removed": "Also removed {{n}} invisible character(s), such as zero-width characters, so the reviewer only sees what you see.",
       "too_long": "Longer than {{max}} characters, so it can't be saved. Keep only the prohibitions the reviewer needs.",
       "saved": "Rules saved",
       "save_failed": "The rules could not be saved. Try again later.",
@@ -2848,7 +2849,8 @@
       "download_busy": "Another project download is in progress. Try again when it finishes.",
       "rules_file_missing": "This project has no AGENTS.md in its root folder. You can write the rules in the field directly.",
       "rules_file_unreadable": "The AGENTS.md in the project root is not a regular file (for example a shortcut or a folder), so it was not imported.",
-      "rules_file_too_large": "AGENTS.md is larger than 256 KB. Paste only the part the reviewer needs into the field."
+      "rules_file_too_large": "AGENTS.md is larger than 256 KB. Paste only the part the reviewer needs into the field.",
+      "rules_hidden_characters": "The rules contain invisible characters (such as zero-width or text-direction characters). Remove them and save again."
     }
   }
 }

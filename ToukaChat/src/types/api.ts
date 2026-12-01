@@ -11488,7 +11488,9 @@ export interface components {
         };
         /**
          * ReviewerRulesImport
-         * @description ``AGENTS.md`` 的內容（還沒存）；``too_long``＝超過欄位上限，要先刪短才存得進去.
+         * @description ``AGENTS.md`` 的內容（還沒存）.
+         *
+         *     ``too_long``＝超過欄位上限，要先刪短才存得進去；``hidden_removed``＝拿掉了幾個看不見的字元。
          */
         ReviewerRulesImport: {
             /** Text */
@@ -11497,6 +11499,8 @@ export interface components {
             chars: number;
             /** Too Long */
             too_long: boolean;
+            /** Hidden Removed */
+            hidden_removed: number;
         };
         /**
          * ReviewerRulesUpdate

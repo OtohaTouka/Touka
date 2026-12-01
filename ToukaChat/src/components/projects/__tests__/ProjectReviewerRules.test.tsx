@@ -13,7 +13,7 @@ const save = vi.fn();
 const importFromAgentsFile = vi.fn();
 let view: { rules: string; can_edit: boolean; max_chars: number } | null;
 
-vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), message: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), message: vi.fn(), warning: vi.fn() } }));
 vi.mock('@/hooks/useProjectReviewerRules', () => ({
   useProjectReviewerRules: () => ({ view, isLoading: false, save, importFromAgentsFile }),
 }));
@@ -29,6 +29,7 @@ describe('ProjectReviewerRules', () => {
     vi.mocked(toast.error).mockReset();
     vi.mocked(toast.success).mockReset();
     vi.mocked(toast.message).mockReset();
+    vi.mocked(toast.warning).mockReset();
     view = { rules: 'Never push.', can_edit: true, max_chars: 20 };
   });
 
@@ -48,16 +49,33 @@ describe('ProjectReviewerRules', () => {
   });
 
   it('匯入只放進欄位、不存', async () => {
-    importFromAgentsFile.mockResolvedValueOnce({ ok: true, text: '# from file', chars: 11, too_long: false });
+    importFromAgentsFile.mockResolvedValueOnce({
+      ok: true, text: '# from file', chars: 11, too_long: false, hidden_removed: 0,
+    });
     render(<ProjectReviewerRules projectId="p1" />);
     fireEvent.click(button('import'));
     await waitFor(() => expect(field().value).toBe('# from file'));
     expect(save).not.toHaveBeenCalled();
     expect(button('save')).not.toBeDisabled();
+    expect(toast.warning).not.toHaveBeenCalled();
+  });
+
+  it('匯入時伺服器拿掉了看不見的字元 → 告訴人拿掉幾個', async () => {
+    importFromAgentsFile.mockResolvedValueOnce({
+      ok: true, text: 'Never push.', chars: 11, too_long: false, hidden_removed: 3,
+    });
+    render(<ProjectReviewerRules projectId="p1" />);
+    fireEvent.click(button('import'));
+    await waitFor(() =>
+      expect(toast.warning).toHaveBeenCalledWith(i18n.t('projects.reviewer_rules.hidden_removed', { n: 3 })),
+    );
+    expect(i18n.t('projects.reviewer_rules.hidden_removed', { n: 3 })).toContain('3');
   });
 
   it('超過上限 → 標紅、說明、存不進去', async () => {
-    importFromAgentsFile.mockResolvedValueOnce({ ok: true, text: 'x'.repeat(21), chars: 21, too_long: true });
+    importFromAgentsFile.mockResolvedValueOnce({
+      ok: true, text: 'x'.repeat(21), chars: 21, too_long: true, hidden_removed: 0,
+    });
     render(<ProjectReviewerRules projectId="p1" />);
     fireEvent.click(button('import'));
     await waitFor(() => expect(field().value).toHaveLength(21));

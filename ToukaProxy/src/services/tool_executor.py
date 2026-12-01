@@ -52,6 +52,7 @@ from src.services.isolation.policy import (
     policy_level,
     reviewer_level,
     session_project_id,
+    session_project_id_strict,
 )
 from src.services.local_bridge import ACTION_NEEDING_CONFIRM
 from src.services.parent_turn import parent_turn_active
@@ -617,8 +618,9 @@ class ToolExecutor:
                 conversation_key=_review_conversation_key(call),
                 isolation=reviewer_level(call.name, call.isolation, builtin=call.builtin),
                 subagent_command=call.is_terminal and _subagent_commands(call.ctx),
-                # E3：這一輪的專案（ctx 優先，子代理的 session_id 是 None；不看模型參數）
-                project_lookup=lambda: session_project_id(call.ctx, session_id),
+                # E3：這一輪的專案（ctx 優先，子代理的 session_id 是 None；不看模型參數）；
+                # 讀不到時丟例外、由審查員轉人，不當成沒有專案
+                project_lookup=lambda: session_project_id_strict(call.ctx, session_id),
             ),
         )
 

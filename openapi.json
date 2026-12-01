@@ -27073,16 +27073,21 @@
           "too_long": {
             "type": "boolean",
             "title": "Too Long"
+          },
+          "hidden_removed": {
+            "type": "integer",
+            "title": "Hidden Removed"
           }
         },
         "type": "object",
         "required": [
           "text",
           "chars",
-          "too_long"
+          "too_long",
+          "hidden_removed"
         ],
         "title": "ReviewerRulesImport",
-        "description": "``AGENTS.md`` 的內容（還沒存）；``too_long``＝超過欄位上限，要先刪短才存得進去."
+        "description": "``AGENTS.md`` 的內容（還沒存）.\n\n``too_long``＝超過欄位上限，要先刪短才存得進去；``hidden_removed``＝拿掉了幾個看不見的字元。"
       },
       "ReviewerRulesUpdate": {
         "properties": {

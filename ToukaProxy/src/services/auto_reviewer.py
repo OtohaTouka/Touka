@@ -453,10 +453,12 @@ class AutoReviewer:
         human_present: bool,
         session_id: str | None,
         conversation_key: str,
+        project_lookup: ProjectLookup | None = None,
     ) -> CommandReviewer:
         """互審 ``verification_cmd`` 的審查接縫（Auto 下由審查員決定，U2b-1 approver 旁）。
 
-        回判決＋理由：轉人時理由要放上審批卡（和 executor 的終端卡一致）。
+        回判決＋理由：轉人時理由要放上審批卡（和 executor 的終端卡一致）。驗證指令在專案根跑，
+        ``project_lookup`` 給了就一樣做專案規則檢查（ADR-0340 E3）。
         """
 
         async def _review(cmd: str) -> ReviewOutcome:
@@ -472,6 +474,7 @@ class AutoReviewer:
                 session_id=session_id,
                 conversation_key=conversation_key,
                 isolation=agent_level.level,
+                project_lookup=project_lookup,
             )
             return await self.review(identity, request)
 

@@ -528,7 +528,6 @@ async def test_blocks_are_counted_with_the_dispatching_conversation(monkeypatch,
     assert executor_module.auto_reviewer.breaker.tripped("s-parent")
 
 
-
 class _Sequenced(_Seen):
     """依序回不同的答案（原本的審查、專案規則檢查）."""
 
@@ -566,6 +565,7 @@ async def test_project_rules_also_check_a_subagent_command(monkeypatch, stream):
     assert completer.identities == [SOUL.agent_id, SOUL.agent_id]
     assert recorder.calls == []
     assert "agent that dispatched you" in result
+
 
 # ── 終端：在專案裡跑、不建個人空間、那一輪結束 ─────────────────────
 

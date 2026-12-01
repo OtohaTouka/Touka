@@ -17,7 +17,7 @@ RULES_FILE_MISSING: Final = "missing"
 RULES_FILE_NOT_FILE: Final = "not_file"  # 連結、資料夾或其他不是一般檔案的東西
 RULES_FILE_TOO_LARGE: Final = "too_large"
 
-_BOM = "﻿"
+_BOM = "\ufeff"
 
 
 def decode_rules_file(data: bytes) -> str:

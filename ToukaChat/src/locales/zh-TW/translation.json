@@ -2442,6 +2442,7 @@
       "loading": "讀取中",
       "imported": "已把 AGENTS.md 的內容放進欄位，還沒儲存；刪改後按「儲存」。",
       "imported_too_long": "已放進欄位，但超過 {{max}} 字，要先刪到 {{max}} 字以內才存得進去。",
+      "hidden_removed": "另外拿掉了 {{n}} 個看不見的字元（例如零寬字元），審查員只會看到畫面上的內容。",
       "too_long": "超過 {{max}} 字，存不進去；只留下審查員需要知道的禁止事項。",
       "saved": "規則已儲存",
       "save_failed": "規則存不進去，請稍後再試。",
@@ -2838,7 +2839,8 @@
       "download_busy": "另一個專案下載正在進行，請等它完成再試。",
       "rules_file_missing": "專案根目錄沒有 AGENTS.md，可以直接在欄位裡寫規則。",
       "rules_file_unreadable": "專案根目錄的 AGENTS.md 不是一般檔案（例如捷徑或資料夾），沒有匯入。",
-      "rules_file_too_large": "AGENTS.md 超過 256 KB，請直接在欄位裡貼上要給審查員的部分。"
+      "rules_file_too_large": "AGENTS.md 超過 256 KB，請直接在欄位裡貼上要給審查員的部分。",
+      "rules_hidden_characters": "規則裡有看不見的字元（例如零寬或改變文字方向的字元），請刪掉再存。"
     }
   }
 }

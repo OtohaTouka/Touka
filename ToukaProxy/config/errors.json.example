@@ -365,6 +365,12 @@
     "msg": "AGENTS.md 超過 256 KB，請直接在欄位裡貼上要給審查員的部分",
     "i18n": "error.project.rules_file_too_large"
   },
+  "PROJECT_RULES_HIDDEN_CHARACTERS": {
+    "id": 1232,
+    "status": 422,
+    "msg": "規則裡有看不見的字元（例如零寬或改變文字方向的字元），請刪掉再存",
+    "i18n": "error.project.rules_hidden_characters"
+  },
   "TERMINAL_APPROVAL_NOT_FOUND": {
     "id": 1208,
     "status": 404,
