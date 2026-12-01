@@ -81,7 +81,8 @@ export const MessageItem = React.memo(({
   const markdownComponents = React.useMemo(() => ({
     ...MARKDOWN_BLOCK_COMPONENTS,
     pre({ children }: { children?: React.ReactNode }) { return <>{children}</>; },
-    code({ className, children, ...props }: React.ComponentPropsWithoutRef<'code'>) {
+    // react-markdown 會傳 `node`（hast 節點），不能跟著 props 展開到 <code> 上
+    code({ className, children, node: _node, ...props }: React.ComponentPropsWithoutRef<'code'> & { node?: unknown }) {
       const match = /language-(\w+)/.exec(className || '');
       const isBlock = Boolean(className) || String(children).includes('\n');
       const codeContent = String(children).replace(/\n$/, '');

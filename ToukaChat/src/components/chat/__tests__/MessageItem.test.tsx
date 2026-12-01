@@ -106,6 +106,14 @@ describe('MessageItem', () => {
     }
   });
 
+  it('does not put the markdown node on inline code or code blocks', () => {
+    const msg = { ...mockHistory.messages['2'], content: 'use `x`\n\n```js\nlet a = 1;\n```' } as any;
+    const { container } = render(<MessageItem {...defaultProps} msg={msg} />);
+    const codes = container.querySelectorAll('code');
+    expect(codes.length).toBe(2);
+    for (const code of codes) expect(code.hasAttribute('node')).toBe(false);
+  });
+
   it('keeps the line breaks a user typed in their own message', () => {
     const msg = { ...mockHistory.messages['1'], content: '第一行\n第二行' } as any;
     const { container } = render(<MessageItem {...defaultProps} msg={msg} />);

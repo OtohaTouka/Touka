@@ -6,35 +6,113 @@ import { cn } from "@/lib/utils";
  *
  * 專案沒有裝 typography 外掛，`prose` 沒有作用，清單沒有符號、標題和內文一樣。以前回覆框整個
  * `whitespace-pre-wrap`，Markdown 夾在區塊之間的換行字元就成了唯一的間隔，清單前後還會空兩行。
- * 現在區塊之間的距離由回覆框的 `space-y-*` 給；段落自己 `whitespace-pre-wrap`，段落裡換的行照舊保留。
+ * 現在區塊之間的距離由回覆框與各容器的 `space-y-*` 給；段落與清單項目自己 `whitespace-pre-wrap`，
+ * 裡面換的行照舊保留（UX 換行保留規則）。容器裡夾在區塊之間的空白字串拿掉，不然在保留換行的
+ * 清單項目裡（巢狀清單、引用都會繼承）又會變成空白行。
  */
 type BlockProps<T extends keyof React.JSX.IntrinsicElements> = React.ComponentPropsWithoutRef<T> & { node?: unknown };
+type HastLike = { type?: unknown; tagName?: unknown; children?: unknown };
 
-const TASK_LIST_CLASS = "contains-task-list";
+const BLOCK_TAGS: ReadonlySet<string> = new Set([
+  "p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "pre", "hr",
+  "table", "thead", "tbody", "tr", "th", "td", "div", "section", "details",
+]);
+// 只認 ASCII 空白：不換行空白（U+00A0）等是有意放的
+const BLANK_RE = /^[ \t\n\r\f]*$/;
+const TASK_LIST_ITEM_CLASS = "task-list-item";
 
-function Paragraph({ node: _node, className, ...rest }: BlockProps<"p">) {
-  return <p {...rest} className={cn("whitespace-pre-wrap", className)} />;
+const hastChildren = (node: unknown): HastLike[] => {
+  const children = (node as HastLike | undefined)?.children;
+  return Array.isArray(children) ? (children as HastLike[]) : [];
+};
+
+/** 子元素的標籤：自訂元件看 react-markdown 傳的 `node`（passNode），一般元素看 type。 */
+function tagOf(child: React.ReactNode): string | undefined {
+  if (!React.isValidElement(child)) return undefined;
+  if (typeof child.type === "string") return child.type;
+  const tag = (child.props as { node?: HastLike }).node?.tagName;
+  return typeof tag === "string" ? tag : undefined;
 }
 
-function UnorderedList({ node: _node, className, ...rest }: BlockProps<"ul">) {
-  const marker = className?.split(" ").includes(TASK_LIST_CLASS) ? "list-none" : "list-disc";
-  return <ul {...rest} className={cn(marker, "pl-6 space-y-1", className)} />;
+const isBlock = (child: React.ReactNode | undefined) => BLOCK_TAGS.has(tagOf(child) ?? "");
+const isBlank = (child: React.ReactNode | undefined) => typeof child === "string" && BLANK_RE.test(child);
+
+/**
+ * 拿掉「後面接著區塊、或在最後」的空白字串（Markdown 只在區塊前面與容器結尾放這種換行字元）；
+ * 字和行內元素之間的空白、換行照留。
+ */
+function withoutBlockWhitespace(children: React.ReactNode): React.ReactNode[] {
+  const list = React.Children.toArray(children);
+  return list.filter((child, i) => !(isBlank(child) && (i === list.length - 1 || isBlock(list[i + 1]))));
 }
 
-function OrderedList({ node: _node, className, ...rest }: BlockProps<"ol">) {
-  return <ol {...rest} className={cn("list-decimal pl-6 space-y-1", className)} />;
+/** 硬換行（行尾兩個空白或反斜線）是 `<br>` 後面再跟一個換行字元；保留換行時會換兩次，拿掉那個字元。 */
+function withoutBreakNewline(children: React.ReactNode[]): React.ReactNode[] {
+  return children.map((child, i) =>
+    typeof child === "string" && child.startsWith("\n") && tagOf(children[i - 1]) === "br" ? child.slice(1) : child,
+  );
 }
 
-function ListItem({ node: _node, className, ...rest }: BlockProps<"li">) {
-  return <li {...rest} className={cn("space-y-2", className)} />;
+/** 鬆散清單（項目裡有段落）：項目之間比項目裡的段落再寬一點。 */
+const isLooseList = (node: unknown) =>
+  hastChildren(node).some((item) => hastChildren(item).some((child) => child.tagName === "p"));
+
+function Paragraph({ node: _node, className, children, ...rest }: BlockProps<"p">) {
+  return (
+    <p {...rest} className={cn("whitespace-pre-wrap", className)}>
+      {withoutBreakNewline(React.Children.toArray(children))}
+    </p>
+  );
 }
 
-function Quote({ node: _node, className, ...rest }: BlockProps<"blockquote">) {
-  return <blockquote {...rest} className={cn("border-l-2 border-border pl-3 text-muted-foreground space-y-2", className)} />;
+function UnorderedList({ node, className, children, ...rest }: BlockProps<"ul">) {
+  return (
+    <ul {...rest} className={cn("list-disc pl-6", isLooseList(node) ? "space-y-3" : "space-y-1", className)}>
+      {withoutBlockWhitespace(children)}
+    </ul>
+  );
+}
+
+function OrderedList({ node, className, children, ...rest }: BlockProps<"ol">) {
+  return (
+    <ol {...rest} className={cn("list-decimal pl-6", isLooseList(node) ? "space-y-3" : "space-y-1", className)}>
+      {withoutBlockWhitespace(children)}
+    </ol>
+  );
+}
+
+function ListItem({ node: _node, className, children, ...rest }: BlockProps<"li">) {
+  const items = withoutBreakNewline(withoutBlockWhitespace(children));
+  const task = className?.split(" ").includes(TASK_LIST_ITEM_CLASS);
+  return (
+    <li {...rest} className={cn("whitespace-pre-wrap", items.some(isBlock) && "space-y-2", task && "list-none", className)}>
+      {items}
+    </li>
+  );
+}
+
+function Quote({ node: _node, className, children, ...rest }: BlockProps<"blockquote">) {
+  // 不換成灰字：使用者泡泡是藍底白字，灰字會看不見；只用左線與淡一點的透明度區分
+  return (
+    <blockquote {...rest} className={cn("border-l-2 border-border pl-3 opacity-80 space-y-2", className)}>
+      {withoutBlockWhitespace(children)}
+    </blockquote>
+  );
 }
 
 function Rule({ node: _node, className, ...rest }: BlockProps<"hr">) {
   return <hr {...rest} className={cn("border-border", className)} />;
+}
+
+const CELL_CLASS = "border border-border px-2 py-1";
+function HeaderCell({ node: _node, className, ...rest }: BlockProps<"th">) {
+  return <th {...rest} className={cn(CELL_CLASS, "font-bold text-left", className)} />;
+}
+function DataCell({ node: _node, className, ...rest }: BlockProps<"td">) {
+  return <td {...rest} className={cn(CELL_CLASS, className)} />;
+}
+function Table({ node: _node, className, ...rest }: BlockProps<"table">) {
+  return <table {...rest} className={cn("border-collapse", className)} />;
 }
 
 const HEADING_CLASS = "font-bold";
@@ -53,6 +131,9 @@ export const MARKDOWN_BLOCK_COMPONENTS = {
   li: ListItem,
   blockquote: Quote,
   hr: Rule,
+  table: Table,
+  th: HeaderCell,
+  td: DataCell,
   h1: H1,
   h2: H2,
   h3: H3,
