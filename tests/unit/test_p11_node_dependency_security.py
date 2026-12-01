@@ -23,7 +23,9 @@ SECURITY_FLOORS = {
     "@humanfs/node": "0.16.8",
     "postcss-selector-parser": "7.1.6",
     "smol-toml": "1.9.0",
-    "engine.io": "6.6.10",
+    "engine.io": "6.6.12",
+    "ws": "8.23.0",
+    "cross-spawn": "7.1.0",
     "next": "16.4.2",
     "zod": "4.6.6",
     "baseline-browser-mapping": "2.11.0",
@@ -53,6 +55,7 @@ PROJECT_PACKAGES = {
         "@modelcontextprotocol/node",
         "body-parser",
         "@azure/msal-node",
+        "cross-spawn",
     ),
 }
 
