@@ -1,0 +1,191 @@
+"""金鑰掃描 ``find_secrets``（git commit 前的檢查用）與 ``hard_floor.is_secret_path``.
+
+``find_secrets`` 只回位置（字元位置與行號）與種類，不回比對到的文字。共用
+``_CONTENT_SECRET_PATTERNS`` 裡 PRIVATE KEY 以外的樣式（不改那組樣式，前端
+``toolRecords.ts`` 照舊相同），每次 ``re`` 呼叫只跑一段（≤ 16 KiB、重疊 4 KiB）：
+``re`` 比對時不放 GIL，JWT 那條遇到特定輸入是平方時間，分段讓每一次都很短、
+整個 proxy 不會卡住。PRIVATE KEY 改用找標記的線性寫法（看到 BEGIN 就算，
+不要求同一段有 END）。整次掃描另有 60 秒總時限，超過丟例外（呼叫端當成拒絕）。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+
+import pytest
+from src.utils import secrets
+from src.utils.hard_floor import is_secret_path
+from src.utils.secrets import (
+    SecretHit,
+    SecretScanTimeoutError,
+    find_secrets,
+    redact_secrets_from_content,
+)
+from src.utils.time_utils import get_monotonic_ms
+
+CHUNK, OVERLAP = secrets.SECRET_SCAN_CHUNK, secrets.SECRET_SCAN_OVERLAP
+SAMPLES = {
+    "bearer_token": "Bearer abcdefghijklmnopqrstuvwxyz",
+    "authorization_header": "Authorization: Basic dXNlcjpwYXNz",
+    "api_key": "sk-test-abcdefghijklmnop",
+    "stripe_key": "sk_live_" + "a" * 20,
+    "github_token": "ghp_" + "A" * 20,
+    "slack_token": "xoxb-1234567890-abc",
+    "aws_key": "AKIA" + "B" * 16,
+    "google_key": "AIza" + "c" * 35,
+    "jwt": "eyJhbGciOiJ.eyJzdWIiOiIx.c2lnbmF0dXJl",
+    "private_key": "-----BEGIN RSA PRIVATE KEY-----",
+}
+
+
+@pytest.mark.parametrize(("kind", "sample"), list(SAMPLES.items()))
+def test_each_kind_is_found_with_its_place_and_no_text(kind, sample):
+    text = "line one\nline two has " + sample + " in it\n"
+    hits = find_secrets(text)
+    assert [(h.kind, h.line) for h in hits] == [(kind, 2)]
+    assert text[hits[0].start :].startswith(sample.split()[0][:3])
+    assert set(SecretHit.__dataclass_fields__) == {"start", "line", "kind"}
+
+
+def test_clean_text_has_no_hits():
+    assert find_secrets("nothing to see\n" * 1000) == []
+    assert find_secrets("") == []
+    assert find_secrets("-----BEGIN PUBLIC KEY-----\nabc\n-----END PUBLIC KEY-----") == []
+
+
+def test_a_private_key_header_is_enough():
+    """大的私鑰區塊會跨段：看到 BEGIN 就算，不要求 END."""
+    text = "x\n" * 10 + "-----BEGIN OPENSSH PRIVATE KEY-----\n" + "A" * (CHUNK * 3)
+    assert [(h.kind, h.line) for h in find_secrets(text)] == [("private_key", 11)]
+
+
+def test_many_begin_lines_are_linear():
+    """既有的 PRIVATE KEY 樣式遇到大量 BEGIN 行是平方時間（218 KiB 約 4.3 秒）；新寫法是線性."""
+    text = "-----BEGIN A\n" * (218 * 1024 // 13)
+    started = get_monotonic_ms()
+    assert find_secrets(text) == []
+    assert get_monotonic_ms() - started < 1500
+
+
+def test_a_jwt_flood_stays_short_per_call():
+    """``-eyJ`` 重複：JWT 樣式每段是平方時間，分段讓整體近乎線性."""
+    text = "-eyJ" * (256 * 1024 // 4)
+    started = get_monotonic_ms()
+    find_secrets(text)
+    assert get_monotonic_ms() - started < 6000
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        0,
+        CHUNK - OVERLAP - 1,
+        CHUNK - OVERLAP,
+        CHUNK - OVERLAP + 1,
+        CHUNK - 30,
+        CHUNK - 5,
+        CHUNK - 1,
+        CHUNK,
+        2 * (CHUNK - OVERLAP) - 3,
+        2 * (CHUNK - OVERLAP) + 7,
+    ],
+)
+def test_secrets_across_chunk_edges_are_found_once(start):
+    sample = SAMPLES["github_token"]
+    text = " " * start + sample + " tail " * 5000
+    hits = find_secrets(text)
+    assert [(h.start, h.kind) for h in hits] == [(start, "github_token")]
+
+
+def test_a_secret_longer_than_the_overlap_is_found_once():
+    token = "Bearer " + "t" * (OVERLAP + 1000)
+    for start in (CHUNK - OVERLAP - 100, CHUNK - 50, 0):
+        text = "." * start + token + " end" * 3000
+        assert [(h.start, h.kind) for h in find_secrets(text)] == [(start, "bearer_token")], start
+
+
+def test_a_chunk_edge_does_not_invent_word_boundaries():
+    """段落從字中間開始或在字中間結束，不能多出原文沒有的命中."""
+    step = CHUNK - OVERLAP
+    inside_word = "a" * (step - 1) + "Z" + "sk-" + "b" * 20 + " " + "." * CHUNK
+    assert find_secrets(inside_word) == []
+    too_long = "." * (CHUNK - 39) + "AIza" + "c" * 60 + " " + "." * CHUNK  # 原文 64 字，不算
+    assert find_secrets(too_long) == []
+    aws_run = "." * (CHUNK - 20) + "AKIA" + "B" * 30 + " " + "." * CHUNK
+    assert find_secrets(aws_run) == []
+
+
+def test_lines_are_counted_once_for_many_hits():
+    text = "".join(f"row {i}\n" if i % 7 else f"key sk-{'k' * 16}{i}\n" for i in range(5000))
+    hits = find_secrets(text)
+    assert [h.line for h in hits[:3]] == [1, 8, 15]
+    assert len(hits) == len(range(0, 5000, 7))
+
+
+def test_hits_are_capped():
+    text = ("sk-" + "k" * 20 + "\n") * (secrets.MAX_SECRET_HITS + 50)
+    assert len(find_secrets(text)) == secrets.MAX_SECRET_HITS
+
+
+def test_the_total_time_limit_raises(monkeypatch):
+    ticks = iter(range(0, 10**9, 7_000))
+    monkeypatch.setattr(secrets, "get_monotonic_ms", lambda: float(next(ticks)))
+    with pytest.raises(SecretScanTimeoutError):
+        find_secrets("." * (CHUNK * 40))
+
+
+async def test_the_event_loop_keeps_running_during_a_big_scan():
+    """``re`` 不放 GIL：每次只跑一段，丟到執行緒時事件迴圈仍有回應."""
+    text = ("normal text sk- -eyJ Bearer x\n" * 4096) * 32  # 約 4 MiB
+    gaps: list[float] = []
+    done = threading.Event()
+
+    async def ticker() -> None:
+        last = get_monotonic_ms()
+        while not done.is_set():
+            await asyncio.sleep(0.005)
+            now = get_monotonic_ms()
+            gaps.append(now - last)
+            last = now
+
+    async def scan() -> None:
+        try:
+            await asyncio.to_thread(find_secrets, text)
+        finally:
+            done.set()
+
+    await asyncio.gather(ticker(), scan())
+    assert len(gaps) > 5 and max(gaps) < 500
+
+
+def test_the_shared_patterns_and_redaction_are_unchanged():
+    assert secrets._PRIVATE_KEY_PATTERN in secrets._CONTENT_SECRET_PATTERNS
+    text = "-----BEGIN EC PRIVATE KEY-----\nabc\n-----END EC PRIVATE KEY-----"
+    assert redact_secrets_from_content(text) == ("<redacted>", True)
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        (".env",),
+        ("app", ".env.local"),
+        ("users.json",),
+        ("deep", "Connections.JSON"),
+        ("ToukaHeartbeat", "config.json"),
+        ("toukaheartbeat", "config", "config.json"),
+        ("local_bridge", "pairing.json"),
+        ("HOOKS.json",),
+        (".ENV",),
+    ],
+)
+def test_secret_paths(parts):
+    assert is_secret_path(parts)
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [("src", "app.py"), ("config.json",), (".env.example",), ("pairing.json",), ("envs", "x"), ()],
+)
+def test_not_secret_paths(parts):
+    assert not is_secret_path(parts)

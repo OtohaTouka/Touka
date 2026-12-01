@@ -99,6 +99,15 @@ tests/
 | `unit/test_project_space_binding_security.py` | **登記規則**：一資料夾一專案（三種寫法 × 三種身分）、順序（被拒的不清 HOME）、同時兩個存檔、第一次綁定才清、清不掉不寫入、清除期間資料庫不被鎖、刪除後盡力清（等鎖時已被別人登記就不清）；只差大小寫是另一個資料夾、拿到鎖再查權限、別處的連結迴圈不讓登記出錯；後端每個被拒原因與清不掉 HOME 的永久原因在專案頁都有兩語文案 |
 | `unit/test_core_list_no_follow_security.py` | **列檔案沒有 proxy 時也不跟隨連結**（禁令 20）：「是不是連結」問完才換成連結也不進入；和經 proxy 的列法同樣隱藏、深度與標示 |
 | `unit/test_git_index_security.py` | **讀 git 的 index**（ADR-0332 PR B）：v2～v4（延伸旗標、v4 前綴壓縮）與真的 git 產生的 index；連結、子模組分開、衝突算一個；split／sparse index、SHA-256（含加了 skipHash 的）、不認得的必要擴充段讀不懂；長度、填充、名稱、檢查碼不對是壞掉；項目數與展開後的名稱總長有上限 |
+| `unit/test_git_index_entries.py` | **index 的每一項**（讀 git，ADR-0340）：stat（含 ctime）、物件編號、stage、intent-to-add／skip-worktree／assume-unchanged；和 `read_index` 同一套檢查，另外拒絕保留的延伸旗標；`read_index` 不變；和真的 git `ls-files -s` 對照 |
+| `unit/test_git_objects_security.py` | **讀 git 的物件**（ADR-0340）：loose、idx v2＋pack、OFS／REF delta、commit 與 tree；每個物件驗 SHA-1（delta 重組後也驗）、zlib 炸彈停在上限、delta 迴圈與長鏈、偏移越界、idx／pack 的檢查碼與版本、壞 tree 與 commit 各有固定原因；tree 展開的層數與項目上限；和真的 git（loose 與 repack 後）逐一比對 |
+| `unit/test_git_refs_security.py` | **讀 git 的 refs 與 gitdir**（ADR-0340）：HEAD 只接受 `refs/heads/<合法名稱>`（detached 只給畫面）、分支是符號 ref 或連結都拒絕、名稱照 `check-ref-format`、loose 蓋過 packed-refs、worktrees 只顯示；RM 的 git 方法不跟隨連結（`.git`、`.git` 裡的資料夾、ref 本身；檔案連結只在 POSIX 建得了）、段落不安全或太大有固定原因、`.git` 檔案與 commondir 只能指專案根內；和真的 git 的分支、worktree、config 對照 |
+| `unit/test_git_config_security.py` | **讀 repo 的 `.git/config`**（ADR-0340）：語法（大小寫、子段、引號與跳脫、註解、接行）、include 只記下不跟隨、git 寫入工具不支援的原因（版本、extensions、promisor、`core.worktree`、`core.bare`）、壞的與太多項 |
+| `unit/test_git_read_no_subprocess_security.py` | **讀 git 不啟動子程序**（ADR-0340）：`execution_broker`、`subprocess`、`os` 的 exec／spawn 全換成會失敗的替身，RM 讀手工組的 repo（loose、pack、delta、refs、config、index、worktrees）仍全部成功、替身沒被叫到 |
+| `unit/test_repo_paths_security.py` | **repo 裡的路徑段**（ADR-0340）：單一安全段且 Windows 上也是同一個名稱（保留名稱、`:` 等字元、結尾點與空白、控制字元）；repo 內路徑的任何一段不能是 `.git`（含短名稱與 macOS 忽略的字元） |
+| `unit/test_project_root_gate_security.py` | **共用專案根閘門**（ADR-0340）：找不到、代理人的根路上有連結（人類不擋）、受保護的位置（只有管理員擁有的靈魂不限）、要求時看專用空間結構層的 `refused`；檔案工具的行為由 `test_project_root_protected_security.py` 照舊釘住 |
+| `unit/test_find_secrets_security.py` | **金鑰掃描 `find_secrets`**（ADR-0340）：每種樣式只回位置、行號與種類；PRIVATE KEY 只看 BEGIN 標記且大量 BEGIN 行是線性；JWT 平方時間的輸入分段後很快；跨段落邊界只算一次、段落邊界不多出命中；命中數上限、總時限、掃描時事件迴圈仍有回應；共用樣式與遮罩不變；`hard_floor.is_secret_path` |
+| `support/git_builders.py` | 手工組 git 的物件、pack、idx、index 與記憶體裡的 `GitFiles` 替身（讀 git 的測試共用；無獨立測試）。 |
 | `unit/test_project_download_security.py` | **從網頁下載專案**（ADR-0332 PR B）：只有主人本人（沒主人的舊專案只給人類管理員）；只有專用空間；根目錄檢查與別的專案也綁著時說得出原因；git 的問題各有原因；只放名單上的檔案、在專案資料夾底下；每一種略過（名稱、會變成 repository 的、連結、子模組、硬連結、不是檔案、不見了、讀不到）寫進報告且跳脫、截短；解壓後用真的 git 確認不是 repository；時間夾邊界；上限；沒追蹤的資料夾不進去；碰到代理人資料夾整個拒絕；同時一個；取消與斷線時刪 zip；每個原因兩語都有說明 |
 | `unit/test_archive_names.py` | **zip 裡的名稱**（ADR-0332 PR B；禁令 18）：不能放的原因（git 的資料夾、會讓資料夾變成 repository 的、Windows 不能用的、雙向控制字元、捷徑類、`.env`）、一般名稱照放；不分大小寫的比對鍵；報告裡的跳脫與截短 |
 | `project_download.test.ts`、`useProjects.download.test.ts`、`ProjectsView.download.test.tsx`（ToukaChat） | **專案頁的下載**（ADR-0332 PR B）：每個被拒原因與錯誤碼有自己的說明（兩語），沒有權限說只有主人能下載；檔名安全；經 `fetchTouka` 拿 zip、過一會兒才收回網址；先跳提醒；打包時按鈕停用 |

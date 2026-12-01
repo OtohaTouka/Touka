@@ -316,29 +316,36 @@ def _kind_of(info: os.stat_result) -> str:
     return "file" if stat.S_ISREG(info.st_mode) else "other"
 
 
-def kind_no_follow(path: Path | str) -> str:
-    """最後一段是什麼：``missing``／``file``／``dir``／``link``／``other``（不跟隨）。
+def lstat_no_follow(path: Path | str) -> os.stat_result | None:
+    """最後一段的 lstat（不跟隨）；不存在回 None。
 
-    上層路上有連結就拒絕；上層某一段不存在（或不是資料夾）回 ``missing``。
+    上層路上有連結就拒絕；上層某一段不存在（或不是資料夾）回 None。
     """
     p = Path(path)
     if _POSIX_DIR_FD:
         try:
             parent = _open_parent(p, make_parents=False)
         except (FileNotFoundError, NotADirectoryError):
-            return "missing"
+            return None
         try:
-            info = os.stat(p.name, dir_fd=parent, follow_symlinks=False)
+            return os.stat(p.name, dir_fd=parent, follow_symlinks=False)
         except (FileNotFoundError, NotADirectoryError):
-            return "missing"
+            return None
         except OSError as exc:
             raise _with_paths(exc, p) from None
         finally:
             os.close(parent)
-        return _kind_of(info)
     if _walk_no_links(p.parent) is None:
-        return "missing"
-    info = _lstat(p)
+        return None
+    return _lstat(p)
+
+
+def kind_no_follow(path: Path | str) -> str:
+    """最後一段是什麼：``missing``／``file``／``dir``／``link``／``other``（不跟隨）。
+
+    上層路上有連結就拒絕；上層某一段不存在（或不是資料夾）回 ``missing``。
+    """
+    info = lstat_no_follow(path)
     return "missing" if info is None else _kind_of(info)
 
 

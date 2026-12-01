@@ -217,6 +217,21 @@ def test_reading_the_git_list_or_walking_a_folder_that_holds_a_drive_is_refused(
     assert _drives_untouched(data)
 
 
+def test_reading_git_data_of_a_folder_that_holds_a_drive_is_refused(project, data):
+    """讀 git（ADR-0340）：根包含區時每個方法都拒絕，不讀也不列."""
+    calls = (
+        lambda: rm.git_dir_of(project),
+        lambda: rm.git_read(project, (".git", "HEAD"), 1024),
+        lambda: rm.git_list(project, (".git",), 10),
+        lambda: rm.git_pack(project, (".git", "objects", "pack", "p.pack")),
+        lambda: rm.project_lstat(project, ("src",)),
+    )
+    for call in calls:
+        with raises_zone(ZonePathRequiredError):
+            call()
+    assert _drives_untouched(data)
+
+
 def test_a_drive_met_during_the_download_walk_refuses_it(project, data, monkeypatch):
     monkeypatch.setattr(rm_module, "contains_zone", lambda *_args, **_kwargs: False)
     with raises_zone(ZonePathRequiredError):

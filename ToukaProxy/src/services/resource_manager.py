@@ -32,6 +32,7 @@ from memory_server.utils.no_follow import (
     ZoneLinkRefusedError,
     ensure_no_links,
     kind_no_follow,
+    lstat_no_follow,
     make_dirs_no_follow,
     move_entry_no_follow,
     open_read_no_follow,
@@ -83,10 +84,12 @@ from src.config import HOST_WORKSPACE_ROOT, get_app_data_dir, settings
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.services.soul_service import soul_service
-from src.utils import git_index
+from src.utils import git_index, git_refs
+from src.utils.git_objects import GIT_INVALID, GIT_LINK, GIT_MISSING, GIT_TOO_LARGE, GitReadError
 from src.utils.isolation_policy import is_skill_segment
 from src.utils.path_security import validate_no_symlink_escape
 from src.utils.permission_repair import permission_repair, permission_repair_exempt
+from src.utils.repo_paths import is_safe_part
 from src.utils.time_utils import get_current_epoch_ms
 
 if TYPE_CHECKING:
@@ -181,6 +184,14 @@ def _plain_tree(path: Path | str, method: str) -> str:
     if contains_zone(text, current_roots(), anchors=ENFORCED_ANCHORS):
         raise ZonePathRequiredError(None, method)
     return text
+
+
+def _repo_path(root: Path | str, parts: tuple[str, ...], method: str) -> Path:
+    """專案根（不解析）接上段落；每一段都要是安全的一段（``is_safe_part``，``.git`` 可以）."""
+    base = Path(_plain_tree(root, method))
+    if not parts or not all(is_safe_part(part) for part in parts):
+        raise GitReadError(GIT_INVALID)
+    return base.joinpath(*parts)
 
 
 def _walk_plain(resolved: Path, report: WalkReport, **options: Any) -> Iterator[WalkEntry]:
@@ -1432,6 +1443,148 @@ class ResourceManager:
         if len(data) > max_bytes:
             return git_index.INDEX_TOO_LARGE, b""
         return git_index.INDEX_OK, data
+
+    @permission_repair(retry=True)
+    def _git_file(self, path: Path, max_bytes: int) -> bytes | None:
+        """不跟隨連結讀一個 git 檔案；不存在回 None，不是一般檔案、太大或連結丟 ``GitReadError``."""
+        kind = kind_no_follow(path)
+        if kind != "file":
+            if kind == "missing":
+                return None
+            raise GitReadError(GIT_LINK if kind == "link" else GIT_INVALID)
+        handle, info = open_read_no_follow(path)
+        with handle:
+            if info.st_size > max_bytes:
+                raise GitReadError(GIT_TOO_LARGE)
+            data = handle.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            raise GitReadError(GIT_TOO_LARGE)
+        return data
+
+
+    @permission_repair(retry=True)
+    def _git_dirs(self, base: Path, kind: str) -> git_refs.GitDirs:
+        """``.git`` 是資料夾或檔案：gitdir 與 commondir 都要在專案根內、是資料夾、路上沒連結."""
+        if kind == "dir":
+            git: tuple[str, ...] | None = (".git",)
+        elif kind == "file":
+            raw = self._git_file(base / ".git", git_refs.MAX_REF_BYTES) or b""
+            git = git_refs.resolve_inside(base, (), git_refs.parse_gitdir_file(raw))
+        else:
+            return git_refs.GitDirs(git_refs.GITDIR_INVALID)
+        if git is None:
+            return git_refs.GitDirs(git_refs.GITDIR_OUTSIDE)
+        problem = self._not_a_folder(base, git)
+        if problem:
+            return git_refs.GitDirs(problem)
+        common: tuple[str, ...] | None = git
+        raw = self._git_file(base.joinpath(*git, "commondir"), git_refs.MAX_REF_BYTES)
+        if raw is not None:
+            common = git_refs.resolve_inside(base, git, git_refs.parse_commondir(raw))
+        if common is None:
+            return git_refs.GitDirs(git_refs.GITDIR_OUTSIDE)
+        problem = self._not_a_folder(base, common)
+        if problem:
+            return git_refs.GitDirs(problem)
+        return git_refs.GitDirs(git_refs.GITDIR_OK, git, common)
+
+
+    @permission_repair(retry=True)
+    def _not_a_folder(self, base: Path, parts: tuple[str, ...]) -> str | None:
+        kind = kind_no_follow(base.joinpath(*parts))
+        if kind == "dir":
+            return None
+        return git_index.GIT_IS_LINK if kind == "link" else git_refs.GITDIR_INVALID
+
+    @permission_repair(retry=True)
+    def git_dir_of(self, root: Path | str) -> git_refs.GitDirs:
+        """專案的 git 資料夾（讀 git，ADR-0340）：``.git`` 資料夾或它指的 gitdir，加上 commondir.
+
+        兩者都要在專案根內（字面整理 ``..`` 後）、是資料夾、路上沒有連結；否則狀態是
+        ``outside``（在專案根外，例如專案本身是別的 repo 的 worktree）、``git_is_link``、
+        ``invalid`` 或 ``no_git``。
+        根不解析；根或上層路上是連結丟 ``LinkRefusedError``（同 ``read_git_index``）。
+        """
+        base = Path(_plain_tree(root, "git_dir_of"))
+        kind = kind_no_follow(base / ".git")
+        if kind in {"missing", "link"}:
+            missing = kind == "missing"
+            return git_refs.GitDirs(git_index.NO_GIT if missing else git_index.GIT_IS_LINK)
+        try:
+            return self._git_dirs(base, kind)
+        except LinkRefusedError:
+            return git_refs.GitDirs(git_index.GIT_IS_LINK)
+        except GitReadError:
+            return git_refs.GitDirs(git_refs.GITDIR_INVALID)
+
+    @permission_repair(retry=True)
+    def git_read(self, root: Path | str, parts: tuple[str, ...], max_bytes: int) -> bytes | None:
+        """讀專案根底下 ``parts`` 的檔案（git 的資料，ADR-0340）：根不解析、整條路不跟隨連結.
+
+        不存在回 None；連結丟 ``GitReadError(GIT_LINK)``、超過 ``max_bytes`` 丟 ``GIT_TOO_LARGE``、
+        不是一般檔案或段落不安全丟 ``GIT_INVALID``。
+        """
+        path = _repo_path(root, parts, "git_read")
+        try:
+            return self._git_file(path, max_bytes)
+        except LinkRefusedError as exc:
+            raise GitReadError(GIT_LINK) from exc
+
+    @permission_repair(retry=True)
+    def git_list(
+        self, root: Path | str, parts: tuple[str, ...], max_entries: int
+    ) -> list[tuple[str, str]] | None:
+        """資料夾第一層的（名稱, 種類），不跟隨連結（讀 git，ADR-0340）.
+
+        種類是 ``file``、``dir``、``link`` 或 ``other``。
+
+        不存在回 None；超過 ``max_entries`` 項丟 ``GIT_TOO_LARGE``；連結丟 ``GIT_LINK``；途中遇到
+        代理人資料夾整個拒絕；有項目讀不到丟 ``OSError``（少列一項等於放行）。
+        """
+        path = _repo_path(root, parts, "git_list")
+        report = WalkReport()
+        entries: list[tuple[str, str]] = []
+        try:
+            kind = kind_no_follow(path)
+            if kind != "dir":
+                if kind == "missing":
+                    return None
+                raise GitReadError(GIT_LINK if kind == "link" else GIT_INVALID)
+            walk = walk_pruned(path, current_roots(), report, show_links=True, list_depth=1)
+            with contextlib.closing(walk):
+                for entry in walk:
+                    entries.append((entry.parts[0], entry.kind))
+                    if len(entries) > max_entries:
+                        raise GitReadError(GIT_TOO_LARGE)
+        except LinkRefusedError as exc:
+            raise GitReadError(GIT_LINK) from exc
+        _refuse_pruned(report, "git_list")
+        if report.errors or report.bad_names:
+            failed = f"Cannot list every entry of {path}"
+            raise OSError(failed)
+        return entries
+
+    @permission_repair(retry=True)
+    def git_pack(self, root: Path | str, parts: tuple[str, ...]) -> tuple[IO[bytes], int]:
+        """不跟隨連結開一個 pack 檔給隨機讀取，回（檔案, 大小）；呼叫端負責關閉（ADR-0340）."""
+        path = _repo_path(root, parts, "git_pack")
+        try:
+            kind = kind_no_follow(path)
+            if kind != "file":
+                missing = {"missing": GIT_MISSING, "link": GIT_LINK}
+                raise GitReadError(missing.get(kind, GIT_INVALID))
+            handle, info = open_read_no_follow(path)
+        except LinkRefusedError as exc:
+            raise GitReadError(GIT_LINK) from exc
+        return handle, info.st_size
+
+    @permission_repair(retry=True)
+    def project_lstat(self, root: Path | str, parts: tuple[str, ...]) -> os.stat_result | None:
+        """專案根底下 ``parts`` 的 lstat（最後一段是連結時是連結自己的）；不存在回 None（ADR-0340）.
+
+        根不解析；路上有連結丟 ``LinkRefusedError``，段落不安全丟 ``GitReadError(GIT_INVALID)``。
+        """
+        return lstat_no_follow(_repo_path(root, parts, "project_lstat"))
 
     @permission_repair_exempt(category="generator", reason="走訪時才開檔，開不了的記進統計")
     def project_walk(
