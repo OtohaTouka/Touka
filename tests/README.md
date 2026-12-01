@@ -73,7 +73,7 @@ tests/
 
 | 檔案 | 說明 |
 |---|---|
-| `unit/test_hard_floor_f8_security.py` ⭐ | **底線 F8**（git-integration PR 5）：推送一類、`gh`／`glab`／`hub`／`tea`、別名與外部指令、認不得的全域選項，含包裝指令（`env`、`find -exec`、`uv run`、`npx`、`watch`、`script -c`、`flock`、`parallel`…）、內嵌指令、路徑與大小寫、`g''it`、`g\it` 這類寫法；只有「任何位置」那層看得到的寫法（拿掉推送判斷會變紅）；第 1 題甲的 commit、merge、reset、強制移動或刪分支、改設定、`stash` 的 drop／pop、合寫與縮寫的選項；不擋的看、整理暫存區、准許的選項與只是提到 git 的指令（`grep -rn git src/`、`which git`、`--name tea`、引號不成對的 heredoc、Windows 路徑）；引號不成對時看得到 git 一類的詞才算；內嵌指令再拆一層；F1–F7 同時命中時回報原本的類別；三種模式都是 `HUMAN_ONLY`、黑名單 DENY 不放寬、不是 F8 的照原本的模式規則；YOLO 沒人在場經 `ToolExecutor` 拒絕（對照組 `git status` 會跑）；名單的來源版本與一致性。 |
+| `unit/test_hard_floor_f8_security.py` ⭐ | **底線 F8**（git-integration PR 5）：推送一類、`gh`／`glab`／`hub`／`tea`、別名與外部指令、認不得的全域選項，含包裝指令（`env`、`find -exec`、`uv run`、`npx`、`watch`、`script -c`、`flock`、`parallel`…）、內嵌指令、路徑與大小寫、`g''it`、`g\it` 這類寫法；只有「任何位置」那層看得到的寫法（拿掉推送判斷會變紅）；第 1 題甲的 commit、merge、reset、強制移動或刪分支、改設定、`stash` 的 drop／pop、合寫與縮寫的選項；不擋的看、整理暫存區、准許的選項與只是提到 git 的指令（`grep -rn git src/`、`which git`、`--name tea`、引號不成對的 heredoc、Windows 路徑）；引號不成對時看得到 git 一類的詞才算；最後審查找到的繞法（大小寫不同的子指令、引號裡的 `&`、`;`、shell 保留字、`g$''it`／``g`it``／`g^it`、`GIT_` 環境變數、帶值的 `-c`、`--config-env`、`--exec-path=`）與修完仍不擋的（引號裡的符號、`if … then`、`while read`）；超過 3 層的內嵌指令；長串選項的判斷時間；內嵌指令再拆一層；F1–F7 同時命中時回報原本的類別；三種模式都是 `HUMAN_ONLY`、黑名單 DENY 不放寬、不是 F8 的照原本的模式規則；YOLO 沒人在場經 `ToolExecutor` 拒絕（對照組 `git status` 會跑）；名單的來源版本與一致性。 |
 | `unit/test_handover_file.py` | **不再寫交班檔**（第 2 題甲）：換靈魂存對話後專案根沒有 `.touka_handover.md`、已經有的原樣留著、寫交班檔的服務整個拿掉。 |
 
 既有測試照第 1 題甲調整：`test_hard_floor_security.py`、`test_hard_floor_roots_security.py` 的一般指令清單把 `git commit` 換成 `git log --grep`（commit 現在是 F8，原本要驗的「引號裡的字不被誤判」不變）；`test_request_project_ownership_security.py` 拿掉「佔位編號不寫交班檔」那條（交班檔整個不寫了，由 `test_handover_file.py` 接手）。

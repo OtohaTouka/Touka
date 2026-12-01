@@ -4,7 +4,7 @@
 
 ## 底線 F8 與不再寫交班檔（2026-12-01，ADR-0340 git-integration PR 5）
 
-- 底線多一類 F8（`HUMAN_ONLY_CATEGORIES`，`FLOOR_LABELS["F8"]="git push or history changes"`），只看終端指令（`terminal_execute`）：推送一類的 git 子指令（`push`、`send-pack`、`http-push`、`send-email`、`imap-send`、`svn`、`p4`、`subtree`）、`git-xxx`、`gh`／`glab`／`hub`／`tea`、別名與外部指令、認不得的 git 全域選項，以及「看」與「整理暫存區」以外的子指令（`switch`、`checkout`、`branch`、`tag` 只准列舉的完整選項，`stash` 只准不帶參數或 `list`、`show`）。名單在 `utils/git_command.py`。
+- 底線多一類 F8（`HUMAN_ONLY_CATEGORIES`，`FLOOR_LABELS["F8"]="git push or history changes"`），只看終端指令（`terminal_execute`）：推送一類的 git 子指令（`push`、`send-pack`、`http-push`、`send-email`、`imap-send`、`svn`、`p4`、`subtree`）、`git-xxx`、`gh`／`glab`／`hub`／`tea`、別名與外部指令、認不得的 git 全域選項、帶值的 `-c`／`--config-env`／`--exec-path=`、指令裡設 `GIT_` 開頭的環境變數，以及「看」與「整理暫存區」以外的子指令（子指令分大小寫）（`switch`、`checkout`、`branch`、`tag` 只准列舉的完整選項，`stash` 只准不帶參數或 `list`、`show`）。名單在 `utils/git_command.py`。
 - 三種模式都是 `HUMAN_ONLY`：有人在場跳卡（`human_only: true`），沒人在場回 `permission_denied`（`reason=human_only`），審查員與 YOLO 都推翻不了；黑名單的 DENY 照舊優先。F1–F7 同時命中時 `metadata["hard_floor"]` 是原本的類別。`/debug/execute` 在 YOLO 下也拒絕。
 - 換靈魂存對話（`POST /v1/ui/sessions/{session_id}`）不再在專案根寫 `.touka_handover.md`；已經有的不刪。回應不變。
 - 端點、請求／回應 schema、OpenAPI、錯誤碼都不變。

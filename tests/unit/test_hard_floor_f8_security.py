@@ -27,7 +27,7 @@ from src.services import tool_executor as executor_module
 from src.services.approval_service import approval_service
 from src.services.permission_service import permission_service
 from src.services.tool_executor import ToolExecutor
-from src.utils import git_command
+from src.utils import git_command, time_utils
 from src.utils.hard_floor import HUMAN_ONLY_CATEGORIES, classify_hard_floor
 
 _EXAMPLE = (
@@ -219,6 +219,60 @@ _UNPARSEABLE_GIT = [
 ]
 
 
+# 最後審查（12/01）找到的繞法：每條修之前都不是 F8
+_REVIEW_BYPASSES = [
+    # H1：內建子指令比對分大小寫、別名不分
+    "git Status",
+    "git -c alias.Status=push Status origin main",
+    "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.Status GIT_CONFIG_VALUE_0=push git Status",
+    "git Stash",
+    "git SWITCH main",
+    # H2：引號裡的 ; & | 不是分句
+    "git --namespace '&' push origin main",
+    "git --namespace '&' commit -am x",
+    "git branch x '&' -D main",
+    "git switch -c x ';' --force main",
+    # M1：shell 保留字開頭
+    "if ! git diff --cached --quiet; then git commit -am x; fi",
+    "! git reset --hard",
+    "while true; do git commit -am x; done",
+    "until false; do git gc; done",
+    "{ git commit -m x; }",
+    # L1：只有拿掉引號與跳脫才看得到的 git（bash 的 $''、PowerShell 的反引號、cmd 的 ^）
+    "g$''it push",
+    'g$""it status',
+    "g`it push",
+    "g^it push",
+    "git status; g$''it commit -m x",
+    # L2：在 = 後面的推送、GIT_ 環境變數、-c、--config-env、--exec-path=
+    "PAGER=git\\ push less README",
+    "GIT_EXTERNAL_DIFF=./x.sh git diff HEAD~1",
+    "env GIT_DIR=../other git status",
+    "export GIT_CONFIG_PARAMETERS=x; git status",
+    "$env:GIT_DIR = '..\\other'; git status",
+    "git -c core.pager=less log",
+    "git --config-env=core.editor=EDITOR status",
+    "git --exec-path=./bin status",
+]
+# 修完之後仍不擋的
+_STILL_ALLOWED = [
+    "git log --grep '&'",
+    "git status && echo '|'",
+    "if git diff --quiet; then echo clean; fi",
+    "git -C 'my repo' status",
+    "git --no-pager log --format='%h %s'",
+    "git --exec-path",
+    'while read f; do git add "$f"; done < list.txt',
+]
+
+
+def _nested(command: str, levels: int) -> str:
+    """用雙引號一層一層包進 ``bash -c``（裡面的引號與反斜線照 bash 規則跳脫）。"""
+    for _ in range(levels):
+        command = 'bash -c "' + command.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return command
+
+
 def _floor(command: str) -> str | None:
     return classify_hard_floor("terminal_execute", command)
 
@@ -257,6 +311,50 @@ def test_unparseable_command_with_git_word_is_f8(command: str):
     assert _floor(command) == "F8"
 
 
+@pytest.mark.parametrize("command", _REVIEW_BYPASSES)
+def test_review_bypasses_are_f8(command: str):
+    assert _floor(command) == "F8"
+
+
+@pytest.mark.parametrize("command", _STILL_ALLOWED)
+def test_review_fixes_keep_ordinary_git_open(command: str):
+    assert _floor(command) is None
+
+
+def test_too_deep_inline_command_counts_if_it_mentions_git():
+    """內嵌指令超過層數不拆：裡面看得到 git 一類的詞就算，看不到就不算；層數內照常拆。"""
+    assert _floor(_nested("git commit -m x", 6)) == "F8"
+    assert _floor(_nested("ls -la", 6)) is None
+    assert _floor(_nested("git status", 2)) is None
+    assert _floor(_nested("git commit -m x", 2)) == "F8"
+
+
+def test_too_deep_wrapper_counts_if_it_mentions_git():
+    """包裝指令疊超過 3 層不再拆：後面看得到 git 一類的詞就算，看不到就不算。"""
+    assert _floor("npx npx npx npx git commit -m x") == "F8"
+    assert _floor("npx npx npx npx git status") == "F8"
+    assert _floor("npx npx npx npx ls -la") is None
+    assert _floor("npx npx git status") is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "-/git " * 10_900,
+        "-/gh " * 13_000,
+        "git " + "-p " * 21_000,
+        "x/git -p " * 7_000,
+        "npx " * 16_000 + "git commit",
+    ],
+    ids=["dash-git", "dash-gh", "git-options", "git-pairs", "wrappers"],
+)
+def test_long_option_runs_stay_fast(command: str):
+    """任何位置那層不能是平方時間：分類在事件迴圈裡同步跑（計畫 A7 用經過時間斷言）。"""
+    started = time_utils.get_monotonic_ms()
+    _floor(command)
+    assert time_utils.get_monotonic_ms() - started < 2000
+
+
 def test_very_long_command_is_not_parsed_but_git_words_still_count():
     """超過 64 KiB 不拆（不讓 shlex 卡住事件迴圈）：看得到 git 一類的詞就算，看不到就不算。"""
     body = "x = 1\n" * 12_000
@@ -265,9 +363,9 @@ def test_very_long_command_is_not_parsed_but_git_words_still_count():
 
 
 def test_nested_inline_command_is_split_again():
-    """``bash -c`` 裡的 ``g''it``：引號在雙引號裡是字面，內層 shell 才會拿掉，所以要再拆一層。"""
-    assert _floor("bash -c \"cd x && g''it commit -m y\"") == "F8"
-    assert _floor('bash -c "bash -c \'g\\"\\"it status\'"') is None
+    """``bash -c`` 後面那段是另一條指令：再拆一層才看得到裡面的 commit；裡面只是看的照常放行。"""
+    assert _floor('bash -c "cd x && git commit -m y"') == "F8"
+    assert _floor("bash -c \"bash -c 'git status'\"") is None
 
 
 @pytest.mark.parametrize(

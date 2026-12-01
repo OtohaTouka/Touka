@@ -19,7 +19,6 @@ from __future__ import annotations
 import functools
 import posixpath
 import re
-import shlex
 from itertools import pairwise, takewhile
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, Literal, NamedTuple
@@ -31,11 +30,16 @@ from src.config import (
 from src.services.isolation.profiles import configured_projects_root
 from src.services.resource_manager import resource_manager
 from src.utils.git_command import (
+    F8_WRAPPER_COMMANDS,
     GIT_ALLOWED_OPTIONS,
     GIT_BUILTIN_COMMANDS,
+    GIT_COMMAND_WORDS,
+    GIT_ENV_PREFIX,
     GIT_GLOBAL_EQUALS_OPTIONS,
     GIT_GLOBAL_FLAGS,
+    GIT_GLOBAL_OVERRIDE_OPTIONS,
     GIT_GLOBAL_VALUE_OPTIONS,
+    GIT_HOSTING_ANYWHERE,
     GIT_HOSTING_CLIS,
     GIT_HOSTING_REMOTE_ACTIONS,
     GIT_HOSTING_VALUE_OPTIONS,
@@ -134,6 +138,7 @@ _DELETE_WORDS: Final = frozenset({"rm", "rmdir", "rd", "del", "erase", "remove-i
 _MOVE_WORDS: Final = frozenset({"mv", "move", "move-item", "mi", "ren", "rename", "rename-item"})
 _HOME_WORDS: Final = frozenset({"~", "$home", "${home}", "%userprofile%", "$env:userprofile"})
 _FIND_NAME_FILTERS: Final = frozenset({"-name", "-iname", "-path", "-ipath", "-regex", "-iregex"})
+_FIND_EXEC: Final = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 _GIT_WRITE: Final = frozenset(
     {"checkout", "restore", "apply", "clean", "reset", "rm", "mv", "am", "stash", "switch"}
 )
@@ -189,19 +194,25 @@ _MOUNTINFO: Final = Path("/proc") / "self" / "mountinfo"  # Linux 核心介面�
 _DOCKER_VOLUME_LAYOUT: Final = ("volumes", "_data")
 # --- F8：git（ADR-0340）---
 _CONTINUATION_RE: Final = re.compile(r"\\\r?\n")  # 反斜線接換行＝同一行
-_SHLEX_SPLIT_RE: Final = re.compile(r"[\n\r`]")  # shlex 不認的分句：換行、反引號
-_SHLEX_PUNCTUATION: Final = "();<>|&"
-_RAW_WORD_RE: Final = re.compile(r"[\s\"'<>]+")
-_TOKEN_WORD_RE: Final = re.compile(r"[\s;&|()`{}<>\"']+|\$\(")  # shlex 的詞裡還有的指令文字
-_UNQUOTE_RE: Final = re.compile(r"[\"'\\`^]")  # 引號與跳脫（bash、cmd、PowerShell）
-_GIT_WORD_RE: Final = re.compile(r"(?<![\w.-])(?:(?:git|gh|glab|hub|tea)(?![\w-])|git-)", re.I)
+_SHELL_OPERATORS: Final = frozenset("();<>|&\n\r`")  # 沒有引號時分句（反引號是子指令）
+_SHELL_PLAIN_RE: Final = re.compile(r"[^\s\\'\"$();<>|&`]+")  # POSIX：反斜線是跳脫
+_WINDOWS_PLAIN_RE: Final = re.compile(r"[^\s'\"$();<>|&`]+")  # cmd、PowerShell：反斜線是路徑
+_DOUBLE_QUOTED_RE: Final = re.compile(r'[^"\\]+')
+_DOUBLE_QUOTE_ESCAPES: Final = frozenset('"\\$`')  # 雙引號裡反斜線只跳脫這幾個
+_SHELL_RESERVED: Final = frozenset({"if", "then", "else", "elif", "do", "while", "until", "!", "{"})
+_RAW_WORD_RE: Final = re.compile(r"[\s\"'<>=]+")
+_TOKEN_WORD_RE: Final = re.compile(r"[\s;&|()`{}<>\"'=]+|\$\(")  # 詞裡還有的指令文字
+_UNQUOTE_RE: Final = re.compile(r"\$(?=['\"])|[\"'\\`^]")  # 引號與跳脫（bash、PowerShell、cmd）
+_GIT_WORDS: Final = "|".join(map(re.escape, sorted(GIT_COMMAND_WORDS)))
+_GIT_WORD_RE: Final = re.compile(r"(?<![\w.-])(?:(?:" + _GIT_WORDS + r")(?![\w-])|git-)", re.I)
+_WINDOWS_GIT_RE: Final = re.compile(r"\\(?:" + _GIT_WORDS + r")(?:\.exe)?(?![\w-])|\\git-", re.I)
+_SUBSTITUTION_RE: Final = re.compile(r"\$\(|[`)]")  # 雙引號裡的 $( 與反引號也會執行
+_GIT_ENV_RE: Final = re.compile(r"(?<![\w-])" + re.escape(GIT_ENV_PREFIX) + r"\w*\s*=", re.I)
 _F8_PARSE_MAX: Final = 64 * 1024  # 超過就不拆，看得到 git 一類的詞就算
-_F8_DEPTH: Final = 3  # 內嵌指令與包裝指令最多拆幾層
+_F8_DEPTH: Final = 3  # 內嵌指令與包裝指令最多拆幾層，再深就看有沒有 git 一類的詞
 _F8_TRIES: Final = 4  # 包裝指令後面最多試幾個不是選項的詞當指令開頭
-_F8_INLINE_FLAGS: Final = frozenset({"-c", "/c", "/k", "-command", "--command", "--call"})
-_F8_WRAPPERS: Final = frozenset({"uvx", "npx", "watch", "script", "flock", "parallel"})
-_FIND_EXEC: Final = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
-_HOSTING_ANYWHERE: Final = frozenset({"gh", "glab"})
+_F8_SCAN_MAX: Final = 16  # git、gh 後面最多跳過幾個全域選項，超過算 F8
+_F8_INLINE_FLAGS: Final = _INLINE_FLAGS | frozenset({"--command", "--call"})  # flock、npx
 
 
 class _AbsPath(NamedTuple):
@@ -333,7 +344,7 @@ def _is_system_damage(word: str, args: list[str]) -> bool:
 def _find_runs(lowered: list[str], words: frozenset[str]) -> bool:
     """``find`` 帶 ``-delete``，或 ``-exec``／``-ok`` 接 ``words`` 裡的指令。"""
     return "-delete" in lowered or any(
-        flag in {"-exec", "-execdir", "-ok", "-okdir"} and _command_name(command) in words
+        flag in _FIND_EXEC and _command_name(command) in words
         for flag, command in pairwise(lowered)
     )
 
@@ -701,50 +712,124 @@ def _is_data(parts: tuple[str, ...]) -> bool:
 def _is_git_floor(command: str, depth: int = 0) -> bool:
     """推送、開 PR、改 git 紀錄、分支或設定的終端指令（F8）。
 
-    沒有 git 一類的詞就不可能是 F8。分兩層：任何位置只看推送一類（寧可多擋）；指令位置才看
-    子指令與選項。原文與 shlex（去掉引號與跳脫）各比一次，內嵌指令（``bash -c`` 後面那段）
-    再拆一層。shlex 解析失敗或指令太長時，看得到 git 一類的詞就算。只看指令文字直接看得到
-    的詞：變數、腳本、``eval``、編碼都不追（ADR-0340 已知限制）。
+    沒有 git 一類的詞就不可能是 F8；只有拿掉引號與跳脫才看得到的（``g''it``、``g$''it``、
+    PowerShell 的 ``g`it``、cmd 的 ``g^it``）直接算。之後照 POSIX 規則拆句、去掉引號與跳脫
+    （引號裡的 ``;``、``&``、``|`` 不分句），分兩層：任何位置只看推送一類（寧可多擋）；指令
+    位置才看子指令與選項。原文另外照 Windows 規則（反斜線是路徑）、在引號裡的 ``$(``、反引號
+    切開再比一次。拆不了、太長、用 ``GIT_`` 環境變數改設定時直接算。變數、腳本、``eval``、
+    編碼都不追（ADR-0340 已知限制）。
     """
     text = _CONTINUATION_RE.sub("", command)
-    if not (_GIT_WORD_RE.search(text) or _GIT_WORD_RE.search(_UNQUOTE_RE.sub("", text))):
-        return False
-    statements = _shlex_statements(text) if len(text) <= _F8_PARSE_MAX else None
-    if statements is None:
+    seen = len(_GIT_WORD_RE.findall(text))
+    if len(_GIT_WORD_RE.findall(_UNQUOTE_RE.sub("", text))) > seen:
         return True
-    raw = _SEGMENT_RE.split(text)
-    words = [_RAW_WORD_RE.split(s) for s in raw]
-    words += [[w for t in s for w in _TOKEN_WORD_RE.split(t) if w] for s in statements]
-    if any(_pushes_anywhere(w) for w in words):
+    if not seen:
+        return False
+    statements = _shell_statements(text) if len(text) <= _F8_PARSE_MAX else None
+    if statements is None or _GIT_ENV_RE.search(text):
+        return True
+    sequences = [_RAW_WORD_RE.split(text), *map(_RAW_WORD_RE.split, _SEGMENT_RE.split(text))]
+    sequences += [[w for t in s for w in _TOKEN_WORD_RE.split(t) if w] for s in statements]
+    if any(_pushes_anywhere(words) for words in sequences):
         return True
     nested = [t for s in statements for flag, t in pairwise(s) if _is_f8_inline(flag)]
-    if depth < _F8_DEPTH and any(_is_git_floor(t, depth + 1) for t in nested):
+    if any(_nested_floor(t, depth) for t in nested):
         return True
-    candidates = [c for s in raw for c in _command_candidates(s)]
-    candidates += [c for s in statements for c in _candidates(s)]
-    return any(_git_command_floor(c) for c in _f8_commands(candidates))
+    commands = _command_statements(text, statements)
+    return any(_command_floor(c) for s in commands for c in _f8_candidates(s))
 
 
-def _shlex_statements(text: str) -> list[list[str]] | None:
-    """shlex（POSIX 規則、不認註解）拆成一句一句；換行與反引號也分句。解析失敗回 None。"""
-    lexer = shlex.shlex(_SHLEX_SPLIT_RE.sub(";", text), posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    lexer.commenters = ""
+def _command_statements(text: str, statements: list[list[str]]) -> list[list[str]]:
+    """指令位置要看的句子：POSIX 拆的句子，加上另外拆的。
+
+    引號裡的 ``$(``、反引號切開後再拆；用 Windows 路徑叫 git 時（反斜線接 ``git.exe``，
+    反斜線不是跳脫）照 Windows 規則再拆一次。
+    """
+    found = list(statements)
+    pieces = _SUBSTITUTION_RE.split(text)
+    if len(pieces) > 1:
+        found += [s for piece in pieces for s in _shell_statements(piece) or []]
+    if _WINDOWS_GIT_RE.search(text):
+        found += _shell_statements(text, posix=False) or []
+    return found
+
+
+def _shell_statements(text: str, *, posix: bool = True) -> list[list[str]] | None:
+    """拆成一句一句、去掉引號（``posix`` 時反斜線是跳脫）；引號不成對回 None。
+
+    只有不在引號裡的 ``; & | ( ) < >``、換行與反引號才分句。
+    """
     statements: list[list[str]] = [[]]
-    try:
-        for token in lexer:
-            if token and not token.strip(_SHLEX_PUNCTUATION):  # ; && | ( ) < > 這類
+    word: list[str] = []
+    in_word, i = False, 0
+    while i < len(text):
+        char = text[i]
+        if char in _SHELL_OPERATORS or char.isspace():
+            if in_word:
+                statements[-1].append("".join(word))
+                word, in_word = [], False
+            if char in _SHELL_OPERATORS:
                 statements.append([])
-            else:
-                statements[-1].append(token)
-    except ValueError:
-        return None
+            i += 1
+            continue
+        i = _read_word_part(text, i, word, posix=posix)
+        if i < 0:
+            return None
+        in_word = True
+    if in_word:
+        statements[-1].append("".join(word))
     return [s for s in statements if s]
+
+
+def _read_word_part(text: str, i: int, out: list[str], *, posix: bool) -> int:
+    """讀詞的一段（跳脫字元、單引號、雙引號或一串普通字元），回下一個位置；不成對回 -1。"""
+    char = text[i]
+    if posix and char == "\\":
+        if i + 1 == len(text):
+            return -1
+        out.append(text[i + 1])
+        return i + 2
+    if char == "$" and text[i + 1 : i + 2] in {"'", '"'}:  # bash 的 $'…'、$"…"
+        i += 1
+        char = text[i]
+    if char == "'":
+        end = text.find("'", i + 1)
+        if end < 0:
+            return -1
+        out.append(text[i + 1 : end])
+        return end + 1
+    if char == '"':
+        return _read_double_quoted(text, i + 1, out, posix=posix)
+    plain = (_SHELL_PLAIN_RE if posix else _WINDOWS_PLAIN_RE).match(text, i)
+    out.append(plain.group() if plain else char)
+    return plain.end() if plain else i + 1
+
+
+def _read_double_quoted(text: str, i: int, out: list[str], *, posix: bool) -> int:
+    while i < len(text):
+        if text[i] == '"':
+            return i + 1
+        escaped = posix and text[i] == "\\" and text[i + 1 : i + 2] in _DOUBLE_QUOTE_ESCAPES
+        if escaped:
+            out.append(text[i + 1])
+            i += 2
+        else:
+            run = _DOUBLE_QUOTED_RE.match(text, i)
+            out.append(run.group() if run else text[i])
+            i = run.end() if run else i + 1
+    return -1
 
 
 def _is_f8_inline(token: str) -> bool:
     """後面那一段是另一條指令的旗標（``bash -c``、``cmd /c``、``-Command`` 的縮寫…）。"""
     return token.lower() in _F8_INLINE_FLAGS or _ps_abbrev(token, "-command")
+
+
+def _nested_floor(token: str, depth: int) -> bool:
+    """內嵌指令再拆一層；超過層數就看裡面有沒有 git 一類的詞。"""
+    if depth < _F8_DEPTH:
+        return _is_git_floor(token, depth + 1)
+    return bool(_GIT_WORD_RE.search(token) or _GIT_WORD_RE.search(_UNQUOTE_RE.sub("", token)))
 
 
 def _pushes_anywhere(words: list[str]) -> bool:
@@ -753,23 +838,30 @@ def _pushes_anywhere(words: list[str]) -> bool:
 
 
 def _pushes_at(words: list[str], i: int) -> bool:
-    name = _command_name(words[i])
+    word = words[i]
+    if word.startswith("-"):  # 選項不是指令名（不然 -/git 連成一串會變平方時間）
+        return False
+    name = _command_name(word)
     if name == "git":
         at = _git_subcommand_at(words, i + 1, strict=False)
-        return _word_at(words, at) in GIT_REMOTE_COMMANDS
-    if name in _HOSTING_ANYWHERE:
-        return _word_at(words, _hosting_action_at(words, i + 1)) in GIT_HOSTING_REMOTE_ACTIONS
+        return at < 0 or _word_at(words, at).lower() in GIT_REMOTE_COMMANDS
+    if name in GIT_HOSTING_ANYWHERE:
+        at = _hosting_action_at(words, i + 1)
+        return at < 0 or _word_at(words, at).lower() in GIT_HOSTING_REMOTE_ACTIONS
     return name.startswith("git-") and name[4:] in GIT_REMOTE_COMMANDS
 
 
 def _word_at(words: list[str], i: int) -> str:
-    return words[i].lower() if 0 <= i < len(words) else ""
+    return words[i] if 0 <= i < len(words) else ""
 
 
 def _hosting_action_at(words: list[str], start: int) -> int:
-    """gh／glab 後面第一個不是選項的詞的位置（跳過 ``-R`` 這類選項的值）。"""
-    i = start
+    """gh／glab 後面第一個不是選項的詞的位置（跳過 ``-R`` 這類選項的值）；選項太多回 -1。"""
+    i, scanned = start, 0
     while i < len(words) and words[i].startswith("-"):
+        scanned += 1
+        if scanned > _F8_SCAN_MAX:
+            return -1
         i += 2 if words[i] in GIT_HOSTING_VALUE_OPTIONS else 1
     return i
 
@@ -777,30 +869,51 @@ def _hosting_action_at(words: list[str], start: int) -> int:
 def _git_subcommand_at(words: list[str], start: int, *, strict: bool) -> int:
     """從 ``start`` 跳過 git 的全域選項，回子指令的位置（沒有就是 ``len(words)``）。
 
-    ``strict``（指令位置）遇到認不得的全域選項回 -1（算 F8）。
+    選項超過 ``_F8_SCAN_MAX`` 個回 -1（算 F8）；``strict``（指令位置）遇到該算 F8 的全域選項
+    也回 -1（見 ``_git_option_floor``）。
     """
-    i = start
+    i, scanned = start, 0
     while i < len(words) and words[i].startswith("-"):
+        scanned += 1
         option, equals, _value = words[i].partition("=")
-        if strict and not _known_git_option(option, bool(equals)):
+        if scanned > _F8_SCAN_MAX or (
+            strict and _git_option_floor(option, bool(equals), i + 1 < len(words))
+        ):
             return -1
         i += 2 if option in GIT_GLOBAL_VALUE_OPTIONS and not equals else 1
     return i
 
 
-def _known_git_option(option: str, equals: bool) -> bool:
-    if equals:
-        return option in GIT_GLOBAL_VALUE_OPTIONS or option in GIT_GLOBAL_EQUALS_OPTIONS
-    return option in GIT_GLOBAL_VALUE_OPTIONS or option in GIT_GLOBAL_FLAGS
+def _git_option_floor(option: str, equals: bool, has_next: bool) -> bool:
+    """這個 git 全域選項在指令位置算不算 F8。
+
+    認不得的、呼叫時改設定或換執行程式的（帶值的 ``-c``、``--config-env``、``--exec-path=``）、
+    需要值卻在句尾沒有值的，都算。
+    """
+    takes_value = option in GIT_GLOBAL_VALUE_OPTIONS
+    if option in GIT_GLOBAL_OVERRIDE_OPTIONS and (equals or takes_value):
+        return True
+    if takes_value:
+        return not (equals or has_next)
+    return option not in (GIT_GLOBAL_EQUALS_OPTIONS if equals else GIT_GLOBAL_FLAGS)
 
 
-def _f8_commands(candidates: list[list[str]], depth: int = 0) -> list[list[str]]:
-    """指令位置：每個候選本身，加上包裝指令後面的那幾段（最多 ``_F8_DEPTH`` 層）。"""
-    found = list(candidates)
-    if depth < _F8_DEPTH:
-        for words in candidates:
-            found += _f8_commands(_f8_wrapped(words), depth + 1)
-    return found
+def _f8_candidates(tokens: list[str]) -> list[list[str]]:
+    """一句的指令開頭：先拿掉 shell 保留字（``if``、``then``、``do``、``!``…），再照前綴規則。"""
+    start = 0
+    while start < len(tokens) and tokens[start] in _SHELL_RESERVED:
+        start += 1
+    return _candidates(tokens[start:])
+
+
+def _command_floor(words: list[str], depth: int = 0) -> bool:
+    """指令位置：本身是 F8，或包裝指令後面那幾段是（超過層數就看有沒有 git 一類的詞）。"""
+    if _git_command_floor(words):
+        return True
+    wrapped = _f8_wrapped(words)
+    if depth >= _F8_DEPTH:
+        return any(_GIT_WORD_RE.search(" ".join(w)) for w in wrapped)
+    return any(_command_floor(w, depth + 1) for w in wrapped)
 
 
 def _f8_wrapped(words: list[str]) -> list[list[str]]:
@@ -811,30 +924,32 @@ def _f8_wrapped(words: list[str]) -> list[list[str]]:
     name, rest = words[0], words[1:]
     if name == "find":
         starts = [i + 1 for i, token in enumerate(rest) if token.lower() in _FIND_EXEC]
-    elif name in _F8_WRAPPERS or (name == "uv" and rest[:1] == ["run"]):
+    elif name in F8_WRAPPER_COMMANDS or (name == "uv" and rest[:1] == ["run"]):
         skip = int(name == "uv")  # uv 後面的 run 不是指令
         starts = [i for i, token in enumerate(rest) if i >= skip and not token.startswith("-")]
     else:
         return []
-    return [c for i in starts[:_F8_TRIES] if i < len(rest) for c in _candidates(rest[i:])]
+    return [c for i in starts[:_F8_TRIES] if i < len(rest) for c in _f8_candidates(rest[i:])]
 
 
 def _git_command_floor(words: list[str]) -> bool:
-    """指令位置：代管平台的工具、``git-xxx``，或 git 的子指令與選項。"""
+    """指令位置：代管平台的工具、``git-xxx``，或 git 的全域選項、子指令與選項。"""
     name = words[0]
     if name in GIT_HOSTING_CLIS or name.startswith("git-"):
         return True
     if name != "git":
         return False
     at = _git_subcommand_at(words, 1, strict=True)
-    if at < 0:
-        return True
-    return at < len(words) and _git_subcommand_floor(_word_at(words, at), words[at + 1 :])
+    return at < 0 or (at < len(words) and _git_subcommand_floor(words[at], words[at + 1 :]))
 
 
 def _git_subcommand_floor(sub: str, args: list[str]) -> bool:
-    """不分甲乙：推送一類、別名與外部指令；第 1 題甲：白名單以外、准許選項以外。"""
-    if sub in GIT_REMOTE_COMMANDS or sub not in GIT_BUILTIN_COMMANDS:
+    """不分甲乙：推送一類、別名與外部指令；第 1 題甲：白名單以外、准許選項以外。
+
+    內建子指令比對分大小寫、別名查找不分（``git -c alias.Status=push Status``），所以白名單與
+    內建名單都照原字串比，推送一類不分大小寫。
+    """
+    if sub.lower() in GIT_REMOTE_COMMANDS or sub not in GIT_BUILTIN_COMMANDS:
         return True
     if sub in GIT_LOCAL_COMMANDS:
         return False

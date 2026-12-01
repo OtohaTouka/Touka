@@ -51,7 +51,10 @@ GIT_REMOTE_COMMANDS: Final[frozenset[str]] = frozenset(
 )
 # 代管平台的命令列工具：在指令位置一律算 F8
 GIT_HOSTING_CLIS: Final[frozenset[str]] = frozenset({"gh", "glab", "hub", "tea"})
-# gh、glab 後面第一個不是選項的詞是這些時，任何位置都算 F8
+# git 一類的指令名：指令裡完全沒有這些詞（或 git- 開頭的詞）就不可能是 F8
+GIT_COMMAND_WORDS: Final[frozenset[str]] = frozenset({"git", *GIT_HOSTING_CLIS})
+# 這兩個在任何位置、後面第一個不是選項的詞是下面這些時就算 F8
+GIT_HOSTING_ANYWHERE: Final[frozenset[str]] = frozenset({"gh", "glab"})
 GIT_HOSTING_REMOTE_ACTIONS: Final[frozenset[str]] = frozenset(
     {"pr", "mr", "repo", "release", "api", "gist"}
 )
@@ -91,6 +94,12 @@ GIT_GLOBAL_VALUE_OPTIONS: Final[frozenset[str]] = frozenset(
     }
 )  # fmt: skip
 GIT_GLOBAL_EQUALS_OPTIONS: Final[frozenset[str]] = frozenset({"--exec-path", "--list-cmds"})
+# 呼叫時就改 git 設定或換執行程式的全域選項：帶值就算 F8（等同改 git 設定，多擋可以接受）
+GIT_GLOBAL_OVERRIDE_OPTIONS: Final[frozenset[str]] = frozenset(
+    {"-c", "--config-env", "--exec-path"}
+)
+# 改 git 設定與執行程式的環境變數（GIT_DIR、GIT_CONFIG_*、GIT_EXTERNAL_DIFF…）的開頭
+GIT_ENV_PREFIX: Final = "GIT_"
 GIT_GLOBAL_FLAGS: Final[frozenset[str]] = frozenset(
     {
         "-p", "--paginate", "-P", "--no-pager", "--no-replace-objects", "--no-lazy-fetch",
@@ -99,6 +108,11 @@ GIT_GLOBAL_FLAGS: Final[frozenset[str]] = frozenset(
         "--html-path", "--man-path", "--info-path", "--version", "-v", "--help", "-h",
     }
 )  # fmt: skip
+
+# 包裝指令：後面前幾個不是選項的詞可能是另一條指令（uv 只有接 run 時算；find 看 -exec 這類）
+F8_WRAPPER_COMMANDS: Final[frozenset[str]] = frozenset(
+    {"uvx", "npx", "watch", "script", "flock", "parallel"}
+)
 
 # 受保護的分支名（比對前先 casefold）：git_write 不 commit 到這裡（PR 4a）
 PROTECTED_BRANCHES: Final[frozenset[str]] = frozenset({"main", "master"})
