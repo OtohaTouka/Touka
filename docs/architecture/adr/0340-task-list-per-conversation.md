@@ -80,8 +80,8 @@
 - `add_tasks`（`tasks`，`after_task_id` 選填，插在它後面，否則接在最後）、`edit_task`（`task_id` 加上 `description`、`dependency_task_ids` 至少一個）、`remove_task`（`task_id`）。`MissionManager` 有同名方法，共用一個「鎖內讀 → 改 → 重算總體狀態 → 寫回」的流程，改的時候出錯什麼都不寫。
 - 共同規則：這段對話要有清單、還沒做完（總體不是 DONE）、沒有驗收結論。改、拿掉只限沒開始過的步驟；帶 `verification_cmd` 或 `review_required` 的步驟不能改、不能拿掉（考卷不能自己改，ADR-0137）。
 - 「沒開始過」（審查修正）：`Task.started_at` 在步驟第一次離開 TODO、或 TODO 時帶了產出或測試紀錄時由 `update_task` 記下（第 3 批：只帶內容不改狀態也算，不然拿掉或換新會讓產出紀錄消失；建立時帶的內容不走這裡），改回 TODO 也留著；否則把進行中、卡住或（有權限時）失敗的步驟改回 TODO，就能改寫、拿掉或整張換新，產出紀錄跟著消失。舊資料沒有這個欄位（None），照現在的狀態看；從別的狀態改回 TODO 時補記。
-- 開始過、後來不做的步驟的收尾路（既有動作，不加新規則）：標 `FAILED`（進行中可以直接標；卡住的先回 DOING 再標，狀態圖不變）；沒開始過的可以拿掉；剩下的都做完或失敗時，`can_replace` 准許整張換新。一般身分不能把 FAILED 改回 TODO（禁令 31），所以失敗的步驟留在清單上、總體是 FAILED，清單不會卡著：換新或之後不再寫它都可以。
-- 這條收尾路的後果（継初 12/02 決定維持計畫核准的規則「改、拿掉只限沒開始過的步驟」，不放寬）：放棄一個開始過的步驟只能標 FAILED，清單之後總體是 FAILED、再也不能驗收；只卡住過（TODO → BLOCKED → TODO）的步驟也算開始過。開始過、現在是 TODO 的步驟仍可照常開始、做完；拒絕改寫或拿掉時的訊息會這樣說，提醒確定不做才標 FAILED、清單會算失敗。
+- 開始過、後來不做的步驟的收尾路（既有動作，不加新規則）：標 `FAILED`（進行中可以直接標；卡住的先回 DOING 再標；開始過、現在是 TODO 的也先開始再標，狀態圖不准 TODO 直接轉 FAILED）；沒開始過的可以拿掉；剩下的都做完或失敗時，`can_replace` 准許整張換新。一般身分不能把 FAILED 改回 TODO（禁令 31），所以失敗的步驟留在清單上、總體是 FAILED，清單不會卡著：換新或之後不再寫它都可以。
+- 這條收尾路的後果（継初 12/02 決定維持計畫核准的規則「改、拿掉只限沒開始過的步驟」，不放寬）：放棄一個開始過的步驟只能標 FAILED，清單之後總體是 FAILED、再也不能驗收；只卡住過（TODO → BLOCKED → TODO）的步驟也算開始過。開始過、現在是 TODO 的步驟仍可照常開始、做完；拒絕改寫或拿掉時的訊息會這樣說，並照那一步現在的狀態教怎麼標 FAILED（TODO 先開始、BLOCKED 先回 DOING；第 4 批，原本只寫「標 FAILED」，照做會被狀態圖擋），提醒清單之後會算失敗。
 - 換新之後，舊清單步驟的測試紀錄與產出路徑不留（不是存成歷史），只剩活動紀錄裡的狀態事件；產出檔本身還在。
 - 加的步驟規則和建立一樣（帶驗證指令就上鎖）；`task_id` 必填，不能和現有的、也不能和拿掉過的撞。改相依、加步驟都重跑相依存在與找環（純函式 `check_dependency_graph`，建立也用它；改成不遞迴的寫法，順便擋重複編號）。
 - 拿掉：有別的步驟依賴它就拒絕、訊息列出是哪幾步；只剩一步時不能拿掉（要換整張就照換新規則）。記在 `metadata["removed_tasks"]`（`{id, description, removed_at}`，留最新 50 筆，完整版畫面顯示、不放進給靈魂的區塊），編號另外留在 `metadata["removed_task_ids"]`，不能再給新步驟用；它的互審暫存 `review_fixes:<id>` 一起刪。
@@ -96,7 +96,8 @@
 
 ### 11. 已做完的步驟（禁令 30 補擋）
 
-- `update_task`：同一個狀態再標一次、沒帶任何內容時當成沒事，不寫（第 3 批從「只有 DONE」放寬到每個狀態：失敗再標一次失敗原本會再寫一次、外部派工再送一次摘要空白的回呼，蓋掉第一次的失敗原因；轉 BLOCKED 一定帶原因，不受影響）。已做完的步驟帶產出、測試紀錄或原因就拒絕。有沒有真的寫在鎖裡決定，記在實例欄位 `last_update_written`（比照 `idle_lists_cleared`；每次呼叫都用新的 `MissionManager`）。工具照舊回成功，但沒寫就不發 TaskCompleted、不記活動紀錄；外部派工沒寫就不送回呼（不會把第一次的結果摘要蓋成空字串）。審查修正：原本工具在鎖外先讀那一步原本的狀態，並行兩次標完成會發兩次 TaskCompleted、記兩筆活動。
+- `update_task`：同一個狀態再標一次、沒帶任何內容時當成沒事，不寫（第 3 批從「只有 DONE」放寬到每個狀態：失敗再標一次失敗原本會再寫一次、外部派工再送一次摘要空白的回呼，蓋掉第一次的失敗原因）。已經卡住的步驟再標一次 BLOCKED、不帶原因也是沒事，不寫、原本的原因保留（第 4 批更正：之前寫成「一定帶原因、不受影響」不對）；從別的狀態轉 BLOCKED 照舊必填原因。已做完的步驟帶產出、測試紀錄或原因就拒絕。
+- 空字串、空清單當成沒帶內容（第 4 批，`_task_changes` 只收 `None`、`""`、`[]` 以外的值）：模型常把選填欄位填成空值，以前會把失敗原因蓋成空字串（外部派工再送一次空摘要回呼）、清空產出、在 DOING → DONE 時先清掉證據再標做完，TODO 只帶空的測試紀錄也會被記成開始過。後果：已做完的步驟再標完成、只帶空值，從「拒絕」變成「沒事」（帶非空內容照舊拒絕，禁令 30 不變）；更新不能用來清空欄位（文件沒寫過能這樣做）；轉 BLOCKED 帶 `blocker_detail=""` 照舊被擋（`check_transition` 看的就是有沒有非空的原因）。有沒有真的寫在鎖裡決定，記在實例欄位 `last_update_written`（比照 `idle_lists_cleared`；每次呼叫都用新的 `MissionManager`）。工具照舊回成功，但沒寫就不發 TaskCompleted、不記活動紀錄；外部派工沒寫就不送回呼（不會把第一次的結果摘要蓋成空字串）。審查修正：原本工具在鎖外先讀那一步原本的狀態，並行兩次標完成會發兩次 TaskCompleted、記兩筆活動。
 - `record_review` 對 DONE 的步驟拒絕；`_request_review` 拿到步驟後先擋 DONE，才蒐證、跑驗證指令、呼叫審查模型（不先花錢才失敗；不加在 `run_review_round` 裡）。正常流程互審在標完成之前跑，不受影響。
 - 狀態檢查拆成純函式 `check_transition`（狀態圖、FAILED 重設權限、BLOCKED 必填原因、相依做完）。狀態圖、權限、互審閘本身不改。
 - 總體狀態一處重算（純函式 `recompute_status`，更新、加、拿掉共用）：0 步是 TODO；全部做完而且審過是 DONE；有進行中是 DOING；有失敗是 FAILED；其他是 TODO（修掉「失敗的步驟重設回待辦後總體不回 TODO」）。
@@ -186,3 +187,4 @@ ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案
 - 全套（Windows、Node 24.22.3）：`pytest tests/` 25,514 passed、6 failed（`test_local_compose_bindings.py`，Windows 已知）；`guard_all.py` 43／44，只有 Guard #23（外部 npm 公告 cross-spawn、engine.io）。
 - 審查修正（第 2 輪）：新測試加在 `test_mission_task_edits.py`（鎖裡說有沒有寫、並行兩次標完成只寫一次、`started_at`、開始過的步驟改回 TODO 也不能改寫拿掉換新、舊資料照狀態看、標 FAILED 的收尾路、編號規則、兩個欄位上限、驗收與互審的拒絕是 `TaskListRuleError`）、`test_mission_tools_actions.py`（並行兩次標完成只發一次 TaskCompleted：barrier 包 `get_current_mission`；規則擋下與新動作缺參數是結構化 `validation_error`；合約的編號與兩個欄位）、`test_mission_book_room.py`（驗不過的那張不清；共用沙盒不留清單，兩條做一樣的事，pytest-randomly 打亂順序也抓得到）、`test_dispatch_callback_trigger.py`（沒寫入不送回呼）。改壞 22 條都有對應的測試變紅；conftest 那條第一次批次跑是綠的，因為 pytest-randomly 把「看下一條有沒有清單」排在「寫清單」前面，改成兩條成對、順序無關之後才每次都紅。Guard #45 消費者基準重拍（新純函式與 `_missing`）；`dispatch_update_task` 複雜度 17 → 14，離開棘輪基準；NOQA 登記表 `RAISE_STRING_BAN` 23 → 17。
 - 審查修正（第 3 批）：`test_the_same_status_without_content_changes_nothing`（DONE、FAILED、DOING、TODO 再標一次都不寫）、`test_failing_twice_sends_one_callback_with_the_first_reason`（真的 `MissionManager`，連標兩次失敗只送一次回呼、摘要是第一次的原因）、`test_content_on_a_todo_step_counts_as_started`、`test_a_step_started_before_is_told_it_can_still_be_done`；工具層並行測試的會合點改到 `board_conversation`、斷言兩個呼叫都到。改壞 4 條都紅（含把鎖外先讀放回去）。
+- 審查修正（第 4 批）：`test_empty_values_are_no_content`（空的測試紀錄、產出清單、產出路徑：不算開始過、DOING → DONE 保留原本的證據、做完再標只帶空值是沒事、失敗再標失敗不蓋掉原因）、`test_an_empty_blocker_detail_is_still_refused`、`test_the_give_up_hint_works_as_written`（照拒絕訊息教的路標 FAILED 會成功）、`test_failing_again_with_an_empty_log_writes_and_sends_nothing`（外部派工：檔案不變、不送回呼）。改壞第 1 項（過濾改回只排除 `None`）會紅。

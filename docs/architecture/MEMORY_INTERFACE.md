@@ -269,7 +269,7 @@ proxy.write_file_text(path, content)
     - `goal`／`tasks`：(initialize) 目標與初始步驟；每步 `task_id`（1～64 字、可印字元、不含空白）、`description`、`dependency_task_ids`（最多 50 個、重複的只留一個），可帶 `verification_cmd`（帶了就上鎖）、`review_required`、`review_risk`、`boundary_rules`（最多 20 筆、每筆 500 字）。
     - `task_id`／`status`：(update_status) 狀態流轉強制遵循 FSM 轉換矩陣（必須經過 `DOING` 才能到 `DONE`、`DONE` 之後不能改，禁令 30）；`FAILED` 只有 `can_supervise_dispatch` 或 Owner／Debugger／admin 能重設為 `TODO`（禁令 31）；轉 `BLOCKED` 必填 `blocker_detail`（禁令 35）。
     - `artifact_ref`／`artifact_refs`：單一產出物與多產出物分開存、互不踩踏（禁令 32）。
-    - `test_log`、`blocker_detail`：測試輸出、卡住原因。
+    - `test_log`、`blocker_detail`：測試輸出、卡住原因。（update_status 時，空字串、空清單當成沒帶；同一個狀態再標一次、沒帶內容是沒事，不寫）
 - **每段對話一張**（ADR-0340）⭐:
     - 同一個代理人的清單都在 `<data>/missions/<sha256(逐字編號)>.json`，內容是第 2 版 `{"format": 2, "boards": {對話編號: MissionState}}`；`""` 是不屬於任何對話的那張（直接打 API、外部派工）。第 1 版（整份就是一張）讀成 `""`，下次寫入存成第 2 版。
     - `MissionManager` 的公開方法都有關鍵字參數 `conversation`（不傳是 `""`）；用哪段對話由 Proxy 的 `services/mission_conversation.board_conversation` 一處決定：對話要存在、綁的是看板擁有者、呼叫者能驅動它，對不上落到 `""`；查詢出錯時工具拒絕、不寫，只讀路徑當成沒有清單。唯一的放寬是持久模式網頁回合的換靈魂第一輪（見 ADR-0340 §3）。

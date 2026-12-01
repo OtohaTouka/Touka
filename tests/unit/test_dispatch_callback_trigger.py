@@ -168,3 +168,36 @@ async def test_failing_twice_sends_one_callback_with_the_first_reason(zone_data_
     again = await ds.dispatch_update_task(session_token=token, task_id="t1", status="FAILED")
     assert "updated to FAILED" in again
     assert sent == [("cb-1", "t1", "FAILED", "first reason")]
+
+
+@pytest.mark.asyncio
+async def test_failing_again_with_an_empty_log_writes_and_sends_nothing(
+    zone_data_root, monkeypatch
+):
+    """再標一次 FAILED、test_log 是空字串：當成沒帶內容，不蓋掉原因、不送空摘要回呼（第 4 批）."""
+    _ = zone_data_root
+    monkeypatch.setenv("DISPATCH_TOKEN", "dispatch-e29-token")
+    config_utils._reset_resource_proxy_cache()
+    sent: list[tuple[str, str, str, str]] = []
+
+    async def _spy_notify(cb_token: str, task_id: str, status: str, summary: str) -> None:
+        sent.append((cb_token, task_id, status, summary))
+
+    monkeypatch.setattr(ds, "_notify_touka_proxy", _spy_notify)
+    token = await _handshake(ds)
+    await ds.dispatch_initialize_mission(
+        session_token=token, goal="g", tasks=[{"id": "t1", "description": "do"}]
+    )
+    path = mission_board_path(ds._get_dispatch_identity().agent_id)
+    book = json.loads(path.read_text(encoding="utf-8"))
+    book["boards"][""]["metadata"]["dispatch_callbacks"] = {"t1": "cb-1"}
+    path.write_text(json.dumps(book), encoding="utf-8")
+
+    await ds.dispatch_update_task(session_token=token, task_id="t1", status="DOING")
+    await ds.dispatch_update_task(
+        session_token=token, task_id="t1", status="FAILED", test_log="first reason"
+    )
+    before = path.read_bytes()
+    await ds.dispatch_update_task(session_token=token, task_id="t1", status="FAILED", test_log="")
+    assert sent == [("cb-1", "t1", "FAILED", "first reason")]
+    assert path.read_bytes() == before

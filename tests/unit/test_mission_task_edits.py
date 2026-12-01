@@ -1083,7 +1083,71 @@ async def test_a_step_started_before_is_told_it_can_still_be_done(zone_data_root
         await manager.remove_task(ALICE, "t1", conversation=C1)
     message = str(todo.value)
     assert "started before" in message and "can still be started and finished" in message
-    assert "FAILED only if it will not be done" in message and "counts as failed" in message
+    assert "start it (DOING) and then mark it FAILED" in message
+    assert "counts as failed" in message
     with pytest.raises(TaskListRuleError) as doing:
         await manager.remove_task(ALICE, "t2", conversation=C1)
     assert "is DOING" in str(doing.value) and "can still be started" not in str(doing.value)
+    assert "If it will not be done, mark it FAILED" in str(doing.value)
+
+
+async def test_the_give_up_hint_works_as_written(zone_data_root: Path) -> None:
+    """拒絕訊息教的放棄步驟照做會成功（第 4 批）.
+
+    TODO 先開始再標 FAILED、BLOCKED 先回 DOING 再標；直接標 FAILED 狀態圖不准。
+    """
+    _ = zone_data_root
+    await MissionManager().initialize_mission(
+        PLAIN, "goal", _tasks("t1", "t2", "t3"), conversation=C1
+    )
+    manager = MissionManager()
+    await manager.update_task(PLAIN, "t1", TaskStatus.DOING, conversation=C1)
+    await manager.update_task(PLAIN, "t1", TaskStatus.TODO, conversation=C1)
+    await manager.update_task(PLAIN, "t2", TaskStatus.BLOCKED, blocker_detail="w", conversation=C1)
+    with pytest.raises(TaskListRuleError) as blocked:
+        await manager.remove_task(PLAIN, "t2", conversation=C1)
+    assert "move it back to DOING and then mark it FAILED" in str(blocked.value)
+    with pytest.raises(TaskListRuleError, match="TODO to FAILED"):  # 直接標 FAILED 不行
+        await manager.update_task(PLAIN, "t1", TaskStatus.FAILED, conversation=C1)
+    for task_id in ("t1", "t2"):
+        await manager.update_task(PLAIN, task_id, TaskStatus.DOING, conversation=C1)
+        await manager.update_task(PLAIN, task_id, TaskStatus.FAILED, conversation=C1)
+    assert [t.status for t in (await _board()).tasks][:2] == [TaskStatus.FAILED] * 2
+
+
+@pytest.mark.parametrize("empty", [{"test_log": ""}, {"artifact_refs": []}, {"artifact_ref": ""}])
+async def test_empty_values_are_no_content(zone_data_root: Path, empty: dict[str, Any]) -> None:
+    """空字串、空清單當成沒帶內容：不清掉證據、不算開始過、做完的步驟只帶空值是沒事（第 4 批）."""
+    _ = zone_data_root
+    await _start("t1", "t2", "t3")
+    manager = MissionManager()
+    await manager.update_task(ALICE, "t2", TaskStatus.TODO, conversation=C1, **empty)
+    assert manager.last_update_written is False
+    assert (await _board()).tasks[1].started_at is None
+    await manager.update_task(
+        ALICE, "t1", TaskStatus.DOING, test_log="3 passed", artifact_refs=["a.txt"],
+        artifact_ref="b.txt", conversation=C1,
+    )
+    state = await manager.update_task(ALICE, "t1", TaskStatus.DONE, conversation=C1, **empty)
+    task = state.tasks[0]
+    assert (task.status, task.test_log, task.artifact_refs, task.artifact_ref) == (
+        TaskStatus.DONE, "3 passed", ["a.txt"], "b.txt"
+    )
+    before = _bytes()
+    await manager.update_task(ALICE, "t1", TaskStatus.DONE, conversation=C1, **empty)
+    assert manager.last_update_written is False
+    assert _bytes() == before
+    await _set("t3", TaskStatus.DOING)
+    await manager.update_task(ALICE, "t3", TaskStatus.FAILED, test_log="why", conversation=C1)
+    await manager.update_task(ALICE, "t3", TaskStatus.FAILED, conversation=C1, **empty)
+    assert manager.last_update_written is False
+    assert (await _board()).tasks[2].test_log == "why"
+
+
+async def test_an_empty_blocker_detail_is_still_refused(zone_data_root: Path) -> None:
+    _ = zone_data_root
+    await _start("t1")
+    with pytest.raises(TaskListRuleError, match="blocker_detail is required"):
+        await MissionManager().update_task(
+            ALICE, "t1", TaskStatus.BLOCKED, blocker_detail="", conversation=C1
+        )

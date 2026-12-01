@@ -566,7 +566,10 @@ def _task_changes(
     test_log: str | None,
     blocker_detail: str | None,
 ) -> dict[str, Any]:
-    """這次帶來的內容（沒帶的不列）：路徑超過上限就拒絕，其他截到存檔上限（ADR-0340）."""
+    """這次帶來的內容（沒帶的不列；空字串、空清單也算沒帶）：路徑超過上限就拒絕，其他截到上限.
+
+    模型常把選填欄位填成空值：不能因此清掉證據、蓋掉失敗原因，或讓做完的步驟被拒（ADR-0340）。
+    """
     _check_refs(artifact_ref, artifact_refs)
     values = {
         "artifact_ref": artifact_ref,
@@ -574,7 +577,7 @@ def _task_changes(
         "test_log": _clip_test_log(test_log),
         "blocker_detail": _clip(blocker_detail, MAX_TASK_DESCRIPTION_CHARS),
     }
-    return {name: value for name, value in values.items() if value is not None}
+    return {name: value for name, value in values.items() if value not in (None, "", [])}
 
 
 def _find_task(state: MissionState, task_id: str) -> Task:
@@ -610,19 +613,23 @@ def _todo_step(state: MissionState, task_id: str) -> Task:
     return task
 
 
-_GIVE_UP_HINT = (
-    " Mark it FAILED only if it will not be done; the task list then counts as failed."
-)
+# 確定不做的步驟怎麼標 FAILED（照狀態圖走得通的路：TODO 與 BLOCKED 不能直接轉 FAILED）
+_GIVE_UP_STEPS = {
+    TaskStatus.TODO: "start it (DOING) and then mark it FAILED",
+    TaskStatus.DOING: "mark it FAILED",
+    TaskStatus.BLOCKED: "move it back to DOING and then mark it FAILED",
+}
 
 
 def _started_refusal(task: Task) -> str:
     """開始過的步驟不能改寫、拿掉：說清楚還能做什麼，別讓模型把還能做的步驟丟掉."""
+    steps = _GIVE_UP_STEPS.get(task.status)
+    hint = f" If it will not be done, {steps}; the task list then counts as failed." if steps else ""
     if task.status == TaskStatus.TODO:
         return (
             f"Task '{task.id}' was started before (it is TODO now): it can still be started "
-            "and finished as usual, but it can no longer be edited or removed." + _GIVE_UP_HINT
+            "and finished as usual, but it can no longer be edited or removed." + hint
         )
-    hint = _GIVE_UP_HINT if task.status == TaskStatus.DOING else ""
     return (
         f"Task '{task.id}' is {task.status}; only tasks never started can be edited or removed."
         + hint
