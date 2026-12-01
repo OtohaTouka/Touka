@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import uuid
 from typing import TYPE_CHECKING, Any
@@ -33,6 +34,7 @@ from src.routers import heartbeat as hb
 from src.services import continuity_events as ce
 from src.services.continuity_service import HeartbeatWake
 from src.services.hooks import stopping
+from src.services.tool_errors import VALIDATION_ERROR
 from src.tools.builtin import memory as proxy_memory_gateway
 from src.tools.mission_tools import mission_tools
 from src.utils import task_utils
@@ -522,7 +524,9 @@ async def test_failed_or_unconfirmed_updates_record_nothing(
     await _board(soul)
     invalid = await _mission(soul, "update_status", task_id="T1", status="DONE")
     blocked = await _mission(soul, "update_status", task_id="T1", status="BLOCKED")
-    assert "Error" in invalid and "Error" in blocked
+    # 規則擋下是結構化的 validation_error（ADR-0340 PR 2）
+    assert json.loads(invalid)["error_class"] == VALIDATION_ERROR
+    assert json.loads(blocked)["error_class"] == VALIDATION_ERROR
     monkeypatch.setattr(
         MissionManager, "update_task", AsyncMock(side_effect=MissionPersistenceError())
     )

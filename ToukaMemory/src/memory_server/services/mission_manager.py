@@ -81,6 +81,9 @@ MAX_TEST_LOG_TAIL_CHARS = 3000
 TEST_LOG_OMITTED = "\n…（中間省略）…\n"
 MAX_ARTIFACT_REFS = 50
 MAX_ARTIFACT_REF_CHARS = 512
+# 步驟的開發規範：筆數與每筆長度（超過就拒絕）；相依步驟的編號去重後不超過每張步數
+MAX_BOUNDARY_RULES = 20
+MAX_BOUNDARY_RULE_CHARS = 500
 # 一個代理人的清單檔：超過時先清最舊的已做完清單（"" 與這次寫的那張不清），還是放不下就拒絕
 MAX_BOARDS_PER_AGENT = 200
 MAX_BOOK_BYTES = 2 * 1024 * 1024
@@ -311,14 +314,22 @@ def _updated_at(raw: Any) -> float:
     return float(value) if isinstance(value, (int, float)) else 0.0
 
 
+def _readable(raw: Any) -> bool:
+    try:
+        _board_state(raw)
+    except MissionBookUnreadableError:
+        return False
+    return True
+
+
 def _spare_boards(boards: dict[str, dict[str, Any]], keep: str) -> list[str]:
     """放不下時可以清的清單，先清的在前：已做完的（最舊先），再來很久沒更新、沒做完的（最舊先）.
 
-    ``""`` 與這次寫的那張不清。
+    ``""``、這次寫的那張與驗不過的那張不清（不認得的狀態、缺欄位不能當成做完或很久沒動）。
     """
     now = get_current_epoch()
     others = sorted(
-        (key for key in boards if key not in (NO_CONVERSATION, keep)),
+        (key for key in boards if key not in (NO_CONVERSATION, keep) and _readable(boards[key])),
         key=lambda key: _updated_at(boards[key]),
     )
     finished = [key for key in others if _finished(boards[key])]
@@ -339,9 +350,11 @@ def _fit_book(boards: dict[str, dict[str, Any]], keep: str) -> tuple[str, int]:
     """
     sizes = {key: _entry_bytes(key, raw) for key, raw in boards.items()}
     total = _BOOK_FRAME_BYTES + sum(sizes.values()) + max(len(sizes) - 1, 0)
-    spare = _spare_boards(boards, keep)
+    spare: list[str] | None = None  # 放得下時不用驗其他張
     cleared_open = 0
     while len(boards) > MAX_BOARDS_PER_AGENT or total > MAX_BOOK_BYTES:
+        if spare is None:
+            spare = _spare_boards(boards, keep)
         if not spare:
             raise MissionBookFullError
         key = spare.pop(0)
@@ -396,6 +409,36 @@ def _check_length(value: Any, limit: int, field: str) -> None:
         raise TaskListRuleError(f"'{field}' is longer than {limit} characters")
 
 
+def check_task_id(task_id: str) -> None:
+    """新步驟的編號：1～64 字、可印字元、不含空白（控制字元與零寬字元都不是可印字元）.
+
+    清單畫面一行一步、編號原樣顯示：換行或零寬字元能偽造一行（ADR-0340 PR 2 審查修正）。
+    建立、加步驟與公開合約共用；舊資料照讀，參照既有步驟的欄位不套用。
+    """
+    _check_length(task_id, MAX_TASK_ID_CHARS, "task_id")
+    if not task_id or not task_id.isprintable() or any(ch.isspace() for ch in task_id):
+        raise TaskListRuleError(
+            "'task_id' must be printable characters without spaces (for example t1)"
+        )
+
+
+def check_boundary_rules(rules: Any) -> None:
+    """開發規範的筆數與每筆長度（建立、加步驟與公開合約共用）."""
+    rules = rules or []
+    if len(rules) > MAX_BOUNDARY_RULES:
+        raise TaskListRuleError(f"'boundary_rules' has more than {MAX_BOUNDARY_RULES} entries")
+    for rule in rules:
+        _check_length(rule, MAX_BOUNDARY_RULE_CHARS, "boundary rule")
+
+
+def unique_dependencies(dependencies: Any) -> list[str]:
+    """相依步驟的編號：筆數不超過每張步數、去重（保留順序；建立、加、改與公開合約共用）."""
+    dependencies = list(dependencies or [])
+    if len(dependencies) > MAX_TASKS_PER_BOARD:
+        raise TaskListRuleError(f"'dependencies' has more than {MAX_TASKS_PER_BOARD} entries")
+    return list(dict.fromkeys(dependencies))
+
+
 def _check_refs(artifact_ref: Any, artifact_refs: Any) -> None:
     """產出檔案路徑超過上限就拒絕（截了會變成錯的路徑）."""
     for ref in [artifact_ref, *(artifact_refs if isinstance(artifact_refs, list) else [])]:
@@ -405,14 +448,15 @@ def _check_refs(artifact_ref: Any, artifact_refs: Any) -> None:
 def _new_task(raw: dict[str, Any], now: float) -> Task:
     """一個新步驟（建立、加步驟共用）：上限、截斷；帶驗證指令就上鎖（ADR-0137：考卷不能自己改）."""
     task_id = raw.get("id") or str(uuid.uuid4())[:8]
-    _check_length(task_id, MAX_TASK_ID_CHARS, "task_id")
+    check_task_id(task_id)
     _check_length(raw.get("description"), MAX_TASK_DESCRIPTION_CHARS, "description")
+    check_boundary_rules(raw.get("boundary_rules"))
     _check_length(raw.get("verification_cmd"), MAX_VERIFICATION_CMD_CHARS, "verification_cmd")
     _check_refs(raw.get("artifact_ref"), raw.get("artifact_refs"))
     return Task(
         id=task_id,
         description=raw.get("description", ""),
-        dependencies=raw.get("dependencies", []),
+        dependencies=unique_dependencies(raw.get("dependencies")),
         status=TaskStatus.TODO,
         verification_cmd=raw.get("verification_cmd"),
         boundary_rules=raw.get("boundary_rules", []),
@@ -469,12 +513,17 @@ def _has_exam(task: Task) -> bool:
     return bool(task.review_required or task.verification_cmd_locked or task.verification_cmd)
 
 
+def _never_started(task: Task) -> bool:
+    """還沒開始過：現在是 TODO，而且沒有離開過 TODO（舊資料沒有 ``started_at``，照現在的狀態看）."""
+    return task.status == TaskStatus.TODO and task.started_at is None
+
+
 def can_replace(state: MissionState | None) -> bool:
-    """這張清單能不能整張換新：沒有、已驗收、全部還沒開始而且沒有考卷、或剩下的都做完或失敗."""
+    """這張清單能不能整張換新：沒有、已驗收、全部沒開始過而且沒有考卷、或剩下的都做完或失敗."""
     if state is None or state.final_verdict:
         return True
     tasks = state.tasks
-    untouched = all(task.status == TaskStatus.TODO and not _has_exam(task) for task in tasks)
+    untouched = all(_never_started(task) and not _has_exam(task) for task in tasks)
     return untouched or not any(task.status in _OPEN_TASK_STATES for task in tasks)
 
 
@@ -549,11 +598,12 @@ def _open_board(state: MissionState | None) -> MissionState:
 
 
 def _todo_step(state: MissionState, task_id: str) -> Task:
-    """改、拿掉的步驟：只限還沒開始、沒有考卷的."""
+    """改、拿掉的步驟：只限沒開始過、沒有考卷的（改回 TODO 不算沒開始過：產出紀錄會跟著消失）."""
     task = _find_task(state, task_id)
-    if task.status != TaskStatus.TODO:
+    if not _never_started(task):
         raise TaskListRuleError(
-            f"Task '{task_id}' is {task.status}; only TODO tasks can be edited or removed"
+            f"Task '{task_id}' has been started ({task.status}); only tasks never started "
+            "can be edited or removed. Mark it FAILED if it will not be done."
         )
     if _has_exam(task):
         raise TaskListRuleError(
@@ -561,6 +611,12 @@ def _todo_step(state: MissionState, task_id: str) -> Task:
             "it cannot be edited or removed"
         )
     return task
+
+
+def _mark_started(task: Task, status: TaskStatus, now: float) -> None:
+    """第一次離開 TODO 時記下開始時間（舊資料從別的狀態改回 TODO 時補記）."""
+    if task.started_at is None and (task.status, status) != (TaskStatus.TODO, TaskStatus.TODO):
+        task.started_at = now
 
 
 def _record_removed(state: MissionState, task: Task, now: float) -> None:
@@ -583,6 +639,9 @@ class MissionManager:
         # 這個實例寫入時，為了騰出空間清掉了幾張其他對話很久沒動、沒做完的清單（ADR-0340；
         # 工具結果據此告訴靈魂，ADR-0078 失效不沉默）
         self.idle_lists_cleared = 0
+        # 最近一次 update_task 有沒有真的寫入（鎖裡決定；已做完的步驟再標完成是 False）。
+        # Proxy 與外部派工據此決定要不要發 hook、記活動、送回呼（ADR-0340 PR 2 審查修正）
+        self.last_update_written = False
 
     def _get_lock(self, agent_id: str) -> MissionLock:  # noqa: IDENTITY_SSOT
         """獲取指定代理人任務看板的排他鎖（asyncio.Lock + FileLock，ADR-0049）.
@@ -839,13 +898,15 @@ class MissionManager:
         if description is None and dependencies is None:
             raise TaskListRuleError("edit_task needs description or dependencies")
         _check_length(description, MAX_TASK_DESCRIPTION_CHARS, "description")
+        if dependencies is not None:
+            unique_dependencies(dependencies)
 
         def change(state: MissionState) -> None:
             task = _todo_step(state, task_id)
             if description is not None:
                 task.description = description
             if dependencies is not None:
-                task.dependencies = list(dependencies)
+                task.dependencies = unique_dependencies(dependencies)
             task.updated_at = get_current_epoch()
             check_dependency_graph(state.tasks)
 
@@ -1043,15 +1104,15 @@ class MissionManager:
         （時間戳同步更新）。鎖內載入→校驗→寫入，與 update_task 同層原子性。
         """
         if not verdict or not verdict.strip():
-            raise ValueError("finalize requires a non-empty verdict")  # noqa: RAISE_STRING_BAN
+            raise TaskListRuleError("finalize requires a non-empty verdict")
         agent_id = self._resolve_target_agent_id(identity, target_agent_id)
         async with self._get_lock(agent_id):
             state = await self._get_current_mission_unlocked(identity, target_agent_id, conversation)
             if state is None:
-                raise ValueError("No active mission to finalize")  # noqa: RAISE_STRING_BAN
+                raise TaskListRuleError("No active mission to finalize")
             if state.status != TaskStatus.DONE:
                 incomplete = [t.id for t in state.tasks if t.status != TaskStatus.DONE]
-                raise ValueError(  # noqa: RAISE_STRING_BAN
+                raise TaskListRuleError(
                     f"Mission not complete; incomplete tasks: {', '.join(incomplete)}"
                 )
             now = get_current_epoch()
@@ -1094,17 +1155,15 @@ class MissionManager:
                 "record_review requires the 'can_review' capability"
             )
         if review_status not in REVIEW_STATES:
-            raise ValueError(f"invalid review_status '{review_status}'")  # noqa: RAISE_STRING_BAN
+            raise TaskListRuleError(f"invalid review_status '{review_status}'")
 
         agent_id = self._resolve_target_agent_id(identity, target_agent_id)
         async with self._get_lock(agent_id):
             state = await self._get_current_mission_unlocked(identity, target_agent_id, conversation)
             if state is None:
-                raise ValueError("No active mission to review")  # noqa: RAISE_STRING_BAN
+                raise TaskListRuleError("No active mission to review")
             if reviewer_id == state.agent_id:
-                raise ValueError(  # noqa: RAISE_STRING_BAN
-                    "self-signing rejected: reviewer_id equals the board owner"
-                )
+                raise TaskListRuleError("self-signing rejected: reviewer_id equals the board owner")
             task = _find_task(state, task_id)
             if task.status == TaskStatus.DONE:  # 做完後封鎖任何修改（禁令 30；互審的第二道）
                 raise TaskListRuleError(f"Task '{task_id}' is done; its review can no longer change")
@@ -1144,6 +1203,7 @@ class MissionManager:
         這次傳進來的測試紀錄、產出檔案、卡住原因截到存檔上限，路徑超過上限就拒絕（ADR-0340；
         其他步驟不動）。已做完的步驟再標一次完成、沒帶內容時當成沒事、不寫；帶內容就拒絕（禁令 30）。
         """
+        self.last_update_written = False
         changes = _task_changes(artifact_ref, artifact_refs, test_log, blocker_detail)
         agent_id = self._resolve_target_agent_id(identity, target_agent_id)
         async with self._get_lock(agent_id):
@@ -1161,11 +1221,14 @@ class MissionManager:
             # 純狀態轉移（無內容參數）不重設——DOING→DONE 是正常收案路徑。
             if changes.keys() & _REVIEWED_CONTENT and task.review_status in REVIEW_PASSING_STATES:
                 task.review_status = None
+            now = get_current_epoch()
+            _mark_started(task, status, now)
             task.status = status
             for name, value in changes.items():
                 setattr(task, name, value)
-            task.updated_at = get_current_epoch()
+            task.updated_at = now
 
             recompute_status(state)
             await self._save_mission_unlocked(identity, state, target_agent_id, conversation)
+            self.last_update_written = True
             return state

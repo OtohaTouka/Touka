@@ -1298,6 +1298,14 @@
         ],
         "dynamic": []
       },
+      "_readable": {
+        "parameters": [
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "_spare_boards": {
         "parameters": [
           "boards",
@@ -1356,6 +1364,30 @@
           "value",
           "limit",
           "field"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "check_task_id": {
+        "parameters": [
+          "task_id"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "check_boundary_rules": {
+        "parameters": [
+          "rules"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "unique_dependencies": {
+        "parameters": [
+          "dependencies"
         ],
         "kwargs": null,
         "reads": [],
@@ -1444,6 +1476,14 @@
         "reads": [],
         "dynamic": []
       },
+      "_never_started": {
+        "parameters": [
+          "task"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "can_replace": {
         "parameters": [
           "state"
@@ -1509,6 +1549,16 @@
         "parameters": [
           "state",
           "task_id"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_mark_started": {
+        "parameters": [
+          "task",
+          "status",
+          "now"
         ],
         "kwargs": null,
         "reads": [],
@@ -3990,6 +4040,14 @@
         "parameters": [
           "call",
           "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_missing": {
+        "parameters": [
+          "message"
         ],
         "kwargs": null,
         "reads": [],

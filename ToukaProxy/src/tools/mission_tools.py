@@ -64,6 +64,11 @@ IDLE_LISTS_CLEARED_NOTE = (
     f"for over {STALE_OPEN_BOARD_DAYS} days, were cleared and cannot be restored. Tell the user; "
     "those conversations are still there and their task lists can be rebuilt."
 )
+# 規則擋下（TaskListRuleError）時給模型的建議：照訊息改這次的呼叫，不要原樣重試
+RULE_REFUSED_SUGGESTION = (
+    "Change the call as the message says (get_board shows the current task list); "
+    "retrying the same call gives the same answer."
+)
 _REVIEW_HINTS = {
     "APPROVED": "審查通過——可 update_status DONE。",
     "APPROVED_LOW_CONFIDENCE": "同模型審查放行但不背書——建議人工複核後再 DONE。",
@@ -470,7 +475,11 @@ def _render_checklist(mission: MissionState) -> str:
 
 
 async def _update_status(call: MissionCall, kwargs: dict[str, Any]) -> ActionOutcome:
-    """改一步的狀態與產出；已做完的那步再標完成是沒事，不再發 hook、不再記活動（ADR-0340 PR 2）."""
+    """改一步的狀態與產出；沒有真的寫入（已做完的那步再標完成）就不發 hook、不記活動.
+
+    有沒有寫在 ``MissionManager`` 的鎖裡決定（``last_update_written``），並行兩次標完成也只發
+    一次（ADR-0340 PR 2 審查修正）。
+    """
     task_id = kwargs.get("task_id")
     status_str = kwargs.get("status")
     if not task_id or not status_str:
@@ -480,11 +489,6 @@ async def _update_status(call: MissionCall, kwargs: dict[str, Any]) -> ActionOut
     except ValueError:
         return ActionOutcome(f"Error: Invalid status '{status_str}'.")
 
-    before = await call.manager.get_current_mission(
-        call.identity, call.target_agent_id, conversation=call.conversation
-    )
-    tasks_before = before.tasks if before else []
-    was_done = any(t.id == task_id and t.status == TaskStatus.DONE for t in tasks_before)
     state = await call.manager.update_task(
         identity=call.identity,
         task_id=task_id,
@@ -497,7 +501,7 @@ async def _update_status(call: MissionCall, kwargs: dict[str, Any]) -> ActionOut
         conversation=call.conversation,
     )
     text = f"✅ Task '{task_id}' updated to {status_str}."
-    if was_done:
+    if not call.manager.last_update_written:
         return ActionOutcome(text)
     continuity_events.record_task_update(call.identity, state, task_id, status, call.ctx)
     if status == TaskStatus.DONE:
@@ -516,11 +520,16 @@ async def _get_board(call: MissionCall, kwargs: dict[str, Any]) -> ActionOutcome
     return ActionOutcome(_render_board(mission))
 
 
+def _missing(message: str) -> ActionOutcome:
+    """新動作缺參數：結構化的 VALIDATION_ERROR（禁令 59；ADR-0340 PR 2 審查修正）."""
+    return ActionOutcome(build_tool_error(VALIDATION_ERROR, message))
+
+
 async def _add_tasks(call: MissionCall, kwargs: dict[str, Any]) -> ActionOutcome:
     """加步驟：接在最後，或插在 ``after_task_id`` 後面；每個新步驟發一次 TaskCreated."""
     tasks = _task_inputs(kwargs.get("tasks"))
     if not tasks:
-        return ActionOutcome("Error: 'tasks' is required for add_tasks.")
+        return _missing("'tasks' is required for add_tasks.")
     state = await call.manager.add_tasks(
         call.identity,
         tasks,
@@ -539,9 +548,9 @@ async def _edit_task(call: MissionCall, kwargs: dict[str, Any]) -> ActionOutcome
     description = kwargs.get("description")
     dependencies = kwargs.get("dependency_task_ids")
     if not task_id:
-        return ActionOutcome("Error: 'task_id' is required for edit_task.")
+        return _missing("'task_id' is required for edit_task.")
     if description is None and dependencies is None:
-        return ActionOutcome("Error: edit_task needs 'description' or 'dependency_task_ids'.")
+        return _missing("edit_task needs 'description' or 'dependency_task_ids'.")
     state = await call.manager.edit_task(
         call.identity,
         task_id,
@@ -557,7 +566,7 @@ async def _remove_task(call: MissionCall, kwargs: dict[str, Any]) -> ActionOutco
     """拿掉還沒開始的步驟（記進「已拿掉的步驟」）."""
     task_id = kwargs.get("task_id")
     if not task_id:
-        return ActionOutcome("Error: 'task_id' is required for remove_task.")
+        return _missing("'task_id' is required for remove_task.")
     state = await call.manager.remove_task(
         call.identity, task_id, call.target_agent_id, conversation=call.conversation
     )
@@ -617,10 +626,10 @@ def _error_result(exc: Exception) -> str:
         return build_tool_error(PERMISSION_DENIED, f"Mission board: {LINK_REFUSED_MESSAGE}")
     if isinstance(exc, ZoneSegmentError):
         return build_tool_error(VALIDATION_ERROR, f"Mission board: {ZoneSegmentError.MESSAGE}")
-    if isinstance(exc, TaskListRuleError):  # 規則擋下（模型可修正），不是程式錯誤
+    if isinstance(exc, TaskListRuleError):  # 規則擋下（模型可修正），不是程式錯誤（禁令 59）
         logger.info("mission_tools refused by a task list rule")
-    else:
-        logger.exception("🔥 Error in mission_tools logic execution")
+        return build_tool_error(VALIDATION_ERROR, str(exc), suggestion=RULE_REFUSED_SUGGESTION)
+    logger.exception("🔥 Error in mission_tools logic execution")
     return f"Error executing mission operation: {exc!s}"
 
 

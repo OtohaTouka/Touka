@@ -444,6 +444,9 @@ async def _bound_mission_error(manager: Any, identity: Any, session: Any) -> str
     return None
 
 
+_TERMINAL_STATUSES = (TaskStatus.DONE, TaskStatus.FAILED)
+
+
 async def dispatch_update_task(
     session_token: str,
     task_id: str,
@@ -523,23 +526,24 @@ async def dispatch_update_task(
         )
         return f"Error: {e}"
     else:
-        # ADR-0051：任務終結時觸發 ToukaProxy 回呼，解除 Alice 的等待
-        if task_status in (TaskStatus.DONE, TaskStatus.FAILED):
-            try:
-                cb_identity = _get_dispatch_identity()
-                cb_manager = MissionManager()
-                mission = await cb_manager.get_current_mission(cb_identity)
-                if mission:
-                    callbacks: dict[str, str] = mission.metadata.get("dispatch_callbacks", {})
-                    cb_token = callbacks.get(task_id)
-                    if cb_token:
-                        result_summary = test_log or ""
-                        await _notify_touka_proxy(
-                            cb_token, task_id, task_status.value, result_summary
-                        )
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("Callback check failed (non-critical): %s", exc)
+        # ADR-0051：任務終結時觸發 ToukaProxy 回呼，解除 Alice 的等待。沒有真的寫入（已做完的步驟
+        # 再標一次完成，鎖裡判斷）就不送，免得第一次的結果摘要被蓋成空字串（ADR-0340 PR 2）
+        if manager.last_update_written and task_status in _TERMINAL_STATUSES:
+            await _send_terminal_callback(task_id, task_status, test_log or "")
         return f"✅ Task '{task_id}' updated to {status}."
+
+
+async def _send_terminal_callback(task_id: str, task_status: TaskStatus, summary: str) -> None:
+    """有這一步的回呼憑證就通知 ToukaProxy（失敗只記 log，不影響更新結果）."""
+    try:
+        mission = await MissionManager().get_current_mission(_get_dispatch_identity())
+        if mission:
+            callbacks: dict[str, str] = mission.metadata.get("dispatch_callbacks", {})
+            cb_token = callbacks.get(task_id)
+            if cb_token:
+                await _notify_touka_proxy(cb_token, task_id, task_status.value, summary)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Callback check failed (non-critical): %s", exc)
 
 
 async def dispatch_get_board(

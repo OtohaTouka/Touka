@@ -101,18 +101,16 @@ proxy.read_file_text(path)
 - **`list` / `find` / `grep`**: 瀏覽與搜尋專案代碼。
 - **`read` / `write` / `str_replace`**: 高性能原始碼編輯。
 
-### 4. 自主任務看板工具 (`mission_tools`)
-- **`action="init"`**: 初始化全新目標與子任務樹。支援擴展欄位 `verification_cmd` (驗證命令) 與 `boundary_rules` (法律邊界)。
-- **`action="get"`**: 載入並獲取當前進行中的任務狀態快照 (Pydantic MissionState)。
-- **`action="update"`**: 更新指定子任務狀態。支援透傳 `artifact_ref` (單一產出物)、`artifact_refs` (更動檔案列表)、`test_log` (測試輸出) 與 `blocker_detail` (阻礙說明)。
-  - **FSM 狀態機轉換矩陣**: 狀態更新強制執行 FSM 轉換檢驗（例如 `TODO -> DOING -> DONE`，不允許 `TODO -> DONE` 等非法跳轉；`DONE` 為終端狀態不可被再次變更）。
-  - **FAILED 狀態特權重置限制**: 進入 `FAILED` 狀態後，唯有具特權能力（具有 `can_supervise_dispatch` 特權標籤，或角色為 `Owner`/`Debugger`/`admin` 的 Touka Agent）才能將狀態重新重設為 `TODO`，外部 AI coding agent 無法自己重置。
-  - **產出物欄位解耦**: 產物屬性解耦為獨立的單一產物 `artifact_ref` (str) 與多產物列表 `artifact_refs` (list[str])，兩者獨立寫入，避免了物理覆蓋與踩踏，並皆經過嚴格的路徑安全與路徑穿越防禦。
-- **特權代理標籤 (`can_supervise_dispatch`)** ⭐: 
+### 4. 任務清單（`MissionManager`；工具在 Proxy）
+- ToukaMemory 只提供 `services/mission_manager.py` 的 `MissionManager`（存檔、規則、鎖）。給靈魂用的 `mission_tools` 在 ToukaProxy（`ToukaProxy/src/tools/mission_tools.py`；動作與參數見 `docs/architecture/MEMORY_INTERFACE.md`），Memory 這裡原本同名的工具一直被 Proxy 的蓋掉、從來叫不到，ADR-0340 PR 2 拆掉了。
+- **FSM 狀態機轉換矩陣**：狀態更新強制執行 FSM 轉換檢驗（例如 `TODO -> DOING -> DONE`，不允許 `TODO -> DONE` 等非法跳轉；`DONE` 為終端狀態不可被再次變更）。
+- **FAILED 狀態特權重置限制**：進入 `FAILED` 狀態後，唯有具特權能力（具有 `can_supervise_dispatch` 特權標籤，或角色為 `Owner`/`Debugger`/`admin` 的 Touka Agent）才能將狀態重新重設為 `TODO`，外部 AI coding agent 無法自己重置。
+- **產出物欄位解耦**：產物屬性解耦為獨立的單一產物 `artifact_ref` (str) 與多產物列表 `artifact_refs` (list[str])，兩者獨立寫入，避免了物理覆蓋與踩踏，並皆經過嚴格的路徑安全與路徑穿越防禦。
+- **特權代理標籤 (`can_supervise_dispatch`)** ⭐:
   - 專門為 `DispatchAgent` 協同看板所引進。
-  - 當 AgentIdentity 具有 `"can_supervise_dispatch"` 能力且目標為 `DispatchAgent` 時，系統會代理該身份以存取 `DispatchAgent` 的任務看板目錄，實現安全的跨目錄協作而不破壞路徑監獄。
+  - 當 AgentIdentity 具有 `"can_supervise_dispatch"` 能力且目標為 `DispatchAgent` 時，系統會代理該身份以存取 `DispatchAgent` 的任務看板，實現安全的跨身分協作而不破壞路徑監獄。
   - **⚠️ 注意（C1 安全修復，ADR-0046；後經 ADR-0116 退役 MCP 模式）**：原 Standalone MCP 的自動自癒授權機制早於 ADR-0046 移除（不再有 `access_mission_board_tool`、不讀取 `FORCE_AGENT_ID`）；ADR-0116 進一步整個退役獨立 MCP 模式、刪除 `server.py`。外部 AI 工具的任務派發一律改用 **ToukaDispatch**（Port 8083，Bearer Token 認證）。
-- **H1 安全修復（BLOCKED 必填 blocker_detail）** ⭐（2026-05-26）：任務轉換為 `BLOCKED` 狀態時，`blocker_detail` 欄位為必填。空值或缺失時 `MissionManager.update_task()` 以 `ValueError` 拒絕轉換。
+- **H1 安全修復（BLOCKED 必填 blocker_detail）** ⭐（2026-05-26）：任務轉換為 `BLOCKED` 狀態時，`blocker_detail` 欄位為必填。空值或缺失時 `MissionManager.update_task()` 以 `TaskListRuleError`（`ValueError` 的子類）拒絕轉換。
 - **H2 安全修復（賦值時路徑穿越防禦）** ⭐（2026-05-26）：`Task` Pydantic 模型啟用 `model_config = ConfigDict(validate_assignment=True)`，確保 `@field_validator` 在直接屬性賦值時亦觸發，防止繞過初始化驗證的賦值攻擊面。
 - **ADR-0049 跨進程 FileLock 實作** ⭐（2026-05-26）：`mission_lock.py` 採用 `filelock.AsyncFileLock`（`thread_local=False` 為預設），結合 `asyncio.Lock` 雙重加鎖，消除 ToukaProxy ↔ ToukaDispatch 跨進程 TOCTOU race condition。服務層禁止直接 `from filelock import FileLock`（由 `FILELOCK_ASYNC_SSOT` 守衛靜態攔截）。
 

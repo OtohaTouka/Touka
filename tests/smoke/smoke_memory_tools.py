@@ -1,12 +1,13 @@
 # ruff: noqa: E402, T201
-"""Smoke Test for Memory Tool Integration (ResourceManager, Vault, Memory, Mission).
+"""Smoke Test for Memory Tool Integration (ResourceManager, Vault, Memory).
+
+The task list lives in ToukaProxy's mission_tools (ADR-0340); smoke_mission_awareness.py covers it.
 
 Verifies the real connectivity between ToukaProxy and ToukaMemory in Integrated Mode.
 """
 
 import asyncio
 import io
-import json
 import re
 import sys
 from pathlib import Path
@@ -139,26 +140,6 @@ async def run_memory_smoke_test():
     if "2026-05-03" in str(after_forget):
         print("[!] Forgotten fact remained queryable.")
         sys.exit(1)
-
-    # --- 4. MissionManager 測試 ---
-    print("\n[4] Testing Integrated MissionManager (SQLite/JSON)...")
-    mission_tool = memory_tool_registry.get("mission_tools")
-    if not mission_tool:
-        print("[!] mission_tools not found in registry.")
-        sys.exit(1)
-
-    # 實體建立任務
-    mission_result = await mission_tool(
-        action="init",
-        goal="Smoke Test Goal",
-        tasks=[{"description": "Subtask 1"}],
-        identity=identity,
-    )
-    print(f"[OK] Mission Init Result: {mission_result}")
-
-    # 讀取任務
-    get_result = await mission_tool(action="get", identity=identity)
-    print(f"[OK] Mission Get Result: {json.dumps(get_result, indent=2, ensure_ascii=False)}")
 
     print("\n" + "=" * 50)
     print("[SUCCESS] All Memory Integration Tests Passed!")

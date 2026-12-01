@@ -36,7 +36,7 @@ ADR-0293 移除個人空間的備援 I/O：`MemoryManager.get_personal_drive_dir
 | `FETCH_SSOT` | 7 | 前端直接 fetch() 合法豁免（fetchTouka 核心定義、多供應商 SSE 串流、外部 URL 入參、認證續期直呼 refresh 避免遞迴、換網址前不帶憑證的探測） |
 | `BASICCONFIG_BAN` | 2 | MCP 伺服器必須將日誌導向 stderr 以保護 stdout 為 JSON-RPC 通訊通道 |
 | `LOCALSTORAGE_SSOT` | 12 | 前端直接 localStorage 合法豁免：Theme／外觀偏好 SSOT 初始化與寫入（純字串/CSS） |
-| `RAISE_STRING_BAN` | 23 | 後端 raise硬編碼字串合法豁免（已全面重構為自定義異常）；+3 ADR-0135 mission_manager.finalize_mission（空 verdict／無 mission／未全 DONE 校驗，沿用同檔既有慣例）；+7 ADR-0137 mission_manager 互審 gate（_save_mission_unlocked 落盤不變式 review gate＋cmd 鎖 ×2、record_review can_review／review_status／無 mission／自簽／task 不存在 ×5）；-7 ADR-0340 PR 2 mission_manager 步驟規則改丟自訂的 `TaskListRuleError`（initialize 相依不存在／成環 ×2、update_task 狀態圖／重設失敗／BLOCKED 原因／相依未完成 ×4、record_review task 不存在 ×1） |
+| `RAISE_STRING_BAN` | 17 | 後端 raise硬編碼字串合法豁免（已全面重構為自定義異常）；+3 ADR-0135 mission_manager.finalize_mission（空 verdict／無 mission／未全 DONE 校驗，沿用同檔既有慣例）；+7 ADR-0137 mission_manager 互審 gate（_save_mission_unlocked 落盤不變式 review gate＋cmd 鎖 ×2、record_review can_review／review_status／無 mission／自簽／task 不存在 ×5）；-7 ADR-0340 PR 2 mission_manager 步驟規則改丟自訂的 `TaskListRuleError`（initialize 相依不存在／成環 ×2、update_task 狀態圖／重設失敗／BLOCKED 原因／相依未完成 ×4、record_review task 不存在 ×1）；-6 ADR-0340 PR 2 審查修正 finalize_mission ×3、record_review review_status／無 mission／自簽 ×3 同樣改丟 `TaskListRuleError`（record_review 的 can_review 是 `PermissionError`，留著） |
 | `BCRYPT_IMPORT_SSOT` | 0 | 目前無豁免（auth_service.py 為白名單，不需 noqa） |
 | `SQLITE3_IMPORT_BAN` | 0 | 目前無豁免（原 container-security runtime smoke 已隨 ADR-0238 移除）。 |
 | `FILELOCK_ASYNC_SSOT` | 6 | 服務層必須使用 AsyncFileLock；mission_lock.py 為既有定義點（ADR-0049）；ADR-0206 keyring atomic writer 與 OAuth profile fence；ADR-0207 workload profile/delegation JSON generation CAS 各一個定義點 |
@@ -110,7 +110,7 @@ ADR-0293 移除個人空間的備援 I/O：`MemoryManager.get_personal_drive_dir
 | L47 | `IDENTITY_SSOT` | 🔴 不可修復 | ADR-0049：`_get_lock(agent_id: str)` 內部輔助方法，`agent_id` 已由呼叫鏈的 `_resolve_target_agent_id` 驗證後傳入 |
 | (已刪除) | `IO_PRISON_VIOLATION` | 🟢 已修復 | ADR-0293：鎖定目錄改在 `temp/locks/missions`、經 `get_resource_proxy().make_dir` 建立 |
 | (已刪除) | `RAISE_STRING_BAN` | 🟢 已修復 | ADR-0340 PR 2：任務看板相依、狀態機流轉、特權重置、BLOCKED 原因的檢查搬到純函式 `check_dependency_graph`／`check_transition`，改丟自訂的 `TaskListRuleError`（繼承 `ValueError`） |
-| `finalize_mission` (×3) | `RAISE_STRING_BAN` | 🔴 不可修復 | ADR-0135 finalize 原語：空 verdict／無 mission／未全 DONE 三重校驗，沿用同檔既有 raise 慣例（TRY003 檔案級豁免） |
+| (已刪除) `finalize_mission` (×3)、`record_review` (×3) | `RAISE_STRING_BAN` | 🟢 已修復 | ADR-0340 PR 2 審查修正：空 verdict／無 mission／未全 DONE、review_status／無 mission／自簽改丟 `TaskListRuleError`（繼承 `ValueError`） |
 
 ### `protocols.py`
 

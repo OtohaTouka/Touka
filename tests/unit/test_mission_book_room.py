@@ -197,6 +197,26 @@ def test_recent_empty_and_current_lists_are_never_cleared(
         mm._fit_book(dict(boards), "keep")
 
 
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {**_done(1.0), "tasks": [{"id": "t1", "description": "d", "status": "WEIRD"}]},
+        {key: value for key, value in _done(1.0).items() if key != "mission_id"},
+        "not a board",
+    ],
+)
+def test_a_list_that_cannot_be_read_is_never_cleared(
+    monkeypatch: pytest.MonkeyPatch, frozen: None, broken: Any
+) -> None:
+    """驗不過的那一張不清：不認得的狀態、缺欄位不能當成做完或很久沒動（清了不計數、回不來）."""
+    _ = frozen
+    boards = {"keep": _open(NOW), "broken": broken, "done": _done(5.0)}
+    assert mm._spare_boards(boards, "keep") == ["done"]
+    monkeypatch.setattr(mm, "MAX_BOARDS_PER_AGENT", 1)
+    with pytest.raises(MissionBookFullError):
+        mm._fit_book(dict(boards), "keep")
+
+
 async def test_nothing_is_cleared_while_there_is_room(
     zone_data_root: Path, frozen: None
 ) -> None:
@@ -292,3 +312,28 @@ async def test_the_note_keeps_a_structured_result_parseable() -> None:
     assert payload["note"] == mt.IDLE_LISTS_CLEARED_NOTE.format(count=3)
     plain = await mt._finish_action(call, ActionOutcome("done"))
     assert plain == f"done\n{mt.IDLE_LISTS_CLEARED_NOTE.format(count=3)}"
+
+
+# --------------------------------------------------------------------------- #
+# 共用沙盒不留清單（conftest 1b）
+# --------------------------------------------------------------------------- #
+# pytest-randomly 會打亂順序：兩條做一樣的事（先確認沒有清單、再寫一張），不管誰先跑，
+# 第二條都會看到第一條留下的清單，除非 conftest 在兩條之間清掉了共用沙盒的 missions。
+
+LEAK = AgentIdentity.for_role(agent_id="SandboxLeakCheck", role="Owner")
+
+
+async def _write_on_the_shared_sandbox() -> None:
+    assert not mission_board_path(LEAK.agent_id).exists()
+    await MissionManager().initialize_mission(LEAK, "g", [{"id": "t1", "description": "x"}])
+    assert mission_board_path(LEAK.agent_id).exists()
+
+
+async def test_a_list_on_the_shared_sandbox_is_gone_before_the_next_test() -> None:
+    """做到一半的清單不能整張換新：上一條留下的會擋住下一條在 ``""`` 上建立."""
+    await _write_on_the_shared_sandbox()
+
+
+async def test_the_shared_sandbox_starts_without_lists() -> None:
+    """和上一條成對：順序被打亂也一樣，後跑的那條抓得到沒清掉的清單."""
+    await _write_on_the_shared_sandbox()

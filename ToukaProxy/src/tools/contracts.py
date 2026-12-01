@@ -6,8 +6,12 @@ from typing import Any, Literal
 
 from memory_server.models.mission import Task
 from memory_server.services.mission_manager import (
+    MAX_BOUNDARY_RULES,
     MAX_TASK_DESCRIPTION_CHARS,
+    MAX_TASK_ID_CHARS,
     MAX_TASKS_PER_BOARD,
+    check_boundary_rules,
+    check_task_id,
 )
 from memory_server.tools.contracts import (
     MEMORY_ACTION_CONTRACTS,
@@ -48,11 +52,19 @@ MAX_LOCAL_LIST_DEPTH = 3
 class MissionTaskInput(PublicToolInput):
     """Public input model for MissionTask."""
 
-    task_id: str = Field(description="子任務代碼 (如 t1)")
+    task_id: str = Field(
+        min_length=1,
+        max_length=MAX_TASK_ID_CHARS,
+        description="子任務代碼（如 t1；可印字元、不含空白）",
+    )
     description: str = Field(max_length=MAX_TASK_DESCRIPTION_CHARS, description="子任務內容")
-    dependency_task_ids: list[str] = Field(default_factory=list, description="前置子任務 ID 清單")
+    dependency_task_ids: list[str] = Field(
+        default_factory=list, max_length=MAX_TASKS_PER_BOARD, description="前置子任務 ID 清單"
+    )
     verification_cmd: str | None = Field(None, description="任務測試驗證指令")
-    boundary_rules: list[str] = Field(default_factory=list, description="開發禁令與規範")
+    boundary_rules: list[str] = Field(
+        default_factory=list, max_length=MAX_BOUNDARY_RULES, description="開發禁令與規範"
+    )
     review_required: bool = Field(False, description="是否必須通過既有審核流程才能完成")
     review_risk: Literal["normal", "high"] = Field(
         "normal", description="審核風險；high 沿既有異模型 critic 要求"
@@ -67,6 +79,20 @@ class MissionTaskInput(PublicToolInput):
     def validate_references(cls, value: list[str]) -> list[str]:
         """Apply the existing domain artifact-path validator."""
         return Task.validate_artifact_refs(value)
+
+    @field_validator("task_id")
+    @classmethod
+    def validate_task_id(cls, value: str) -> str:
+        """新步驟的編號和 ``MissionManager`` 同一條規則（ADR-0340 PR 2）."""
+        check_task_id(value)
+        return value
+
+    @field_validator("boundary_rules")
+    @classmethod
+    def validate_boundary_rules(cls, value: list[str]) -> list[str]:
+        """每筆規範的長度和 ``MissionManager`` 同一個上限."""
+        check_boundary_rules(value)
+        return value
 
 
 class MissionTargetInput(PublicToolInput):
@@ -168,7 +194,9 @@ class MissionEditInput(MissionTargetInput):
     description: str | None = Field(
         None, max_length=MAX_TASK_DESCRIPTION_CHARS, description="新的子任務內容"
     )
-    dependency_task_ids: list[str] | None = Field(None, description="新的前置子任務 ID 清單")
+    dependency_task_ids: list[str] | None = Field(
+        None, max_length=MAX_TASKS_PER_BOARD, description="新的前置子任務 ID 清單"
+    )
 
     @model_validator(mode="after")
     def require_a_change(self) -> MissionEditInput:
