@@ -198,6 +198,8 @@ tests/
 | `unit/test_outputs_route_links_security.py` | R15：`/v1/outputs` 的 `outputs` 或檔名換成連結時回 404、不送出另一端的內容；標頭、Range、If-Range 和直接送出一樣；不能當一段的檔名回 403。 |
 | `unit/test_personal_drive_links_security.py` | 個人空間的檔案動詞（read、write、append、edit、delete、list、find、grep 與目錄重建）在根、中間或最後一段換成連結時都不讀寫、不列出另一端。 |
 | `unit/test_terminal_drive_links_security.py` | R15：個人空間換成連結時終端不執行，回固定原因的 `permission_denied`、不帶路徑。 |
+| `unit/test_command_output_file.py` | 指令輸出存成檔案的純函式（ADR-0340）：檔名是 UTC 時間加執行編號、子代理代號在後面照時間排序、編號格式不對不組檔名；超過上限保留頭尾、切在字元邊界、註明省略；檔頭與輸出位元組照原樣；指紋是檔案的 sha256；只刪 Touka 檔名裡最舊的；附到結果上：文字結果第一行、JSON 結果是 `message` 後的欄位，成功判定、結束碼與錯誤類別都不變、前 2,000 字看得到。 |
+| `unit/test_command_output_save.py` | 指令輸出存進個人空間（ADR-0340）：工具說明與參數；前景存下全部、沒設不寫、檔名不受參數影響、被取消存下已收到的；背景、核准後、被拒不存；`stop_command` 只存一份並附位置；重置中不存；寫不進去不影響結果；刪最舊時不碰別的檔名、資料夾與連結；`commands` 是連結就拒絕；子代理存進派它的靈魂、派它的不是靈魂或沒有窄開關不存、個人空間不存在不替它建、刪除中不存、同時存兩個都在。 |
 | `unit/test_terminal_agent_stop.py` | 重置與刪除停掉代理人的全部終端指令：行程帶 agent_id 登記、cwd 經 `zone_handoff` 交出；進行中不啟動（`agent_busy`）；`stop_agent_commands` 取消背景與待審批工作並殺掉登記的行程，別的代理人不受影響。spawn 用替身。 |
 | `unit/test_agent_reset_links_security.py` | R15：重置時個人空間根是連結就整個失敗、什麼都不動；`outputs`／`missions` 是連結只刪連結本身；`.touka` 是連結時目錄檔那一項失敗；勾選清除時連結在準備清除之前就被擋、稽核記 `drive_linked`。 |
 | `unit/test_custom_model_links_security.py` | 刪除與改名自訂模型時 `custom/<id>/drive` 是連結就回 409 `AGENT_DRIVE_LINKED`、什麼都不動也不停指令；一般刪除先停這個模型的指令。 |

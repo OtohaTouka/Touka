@@ -27,6 +27,7 @@ from memory_server.utils.no_follow import LINK_REFUSED_MESSAGE, LinkRefusedError
 from memory_server.utils.zone_paths import HandoffKind, ZonePath, ZoneSegmentError
 from src.models.identity import AgentIdentity  # noqa: TC001, TC002
 from src.services import destructive_ops, tool_errors
+from src.services.command_output_store import resolve_target, save_command_output
 from src.services.evolution_security import EvolutionPathGuard
 from src.services.execution_broker import spawn_exec
 from src.services.isolation.agent_command import (
@@ -51,6 +52,7 @@ from src.services.process_registry import (
 )
 from src.services.resource_manager import resource_manager
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
+from src.utils import command_output_file as cof
 from src.utils.command_safety import (
     RUNNABLE_STRATEGIES,
     effective_shell,
@@ -148,6 +150,7 @@ _BACKGROUND_TIMEOUT = 600     # 背景執行 backstop 硬逾時（秒）＝兩�
 _STALL_THRESHOLD_S = 20       # 閒置（無新輸出）達此秒數 → 諮詢訊號 "stalled"
 _RUNAWAY_BYTES = 256 * 1024   # 累積輸出達此位元組 → 諮詢訊號 "runaway_output"
 _PARTIAL_TAIL_CHARS = 2000    # get_command_result 回傳的部分輸出尾段長度
+_SAVE_WAIT_SECONDS = 10       # stop_command 等背景工作存好已收到的輸出（第 22 項 E2）
 
 
 def _tail(text: str, limit: int = _PARTIAL_TAIL_CHARS) -> str:
@@ -377,6 +380,63 @@ def _running_status_payload(execution_id: str, record: dict[str, Any]) -> str:
     )
 
 
+# ── 存下指令輸出（第 22 項 E2）────────────────────────────────────────────────
+# 開始執行時在紀錄放 ``_save``（存到哪、執行編號、指令、開始時間）；``_saving`` 是唯一一次寫檔的
+# future：正常結束、被取消時都等同一個，不會存兩份；寫檔用 shield 包住，取消打斷不了。
+
+
+def _save_plan(target: Any, exec_id: str, command: str) -> dict[str, Any]:
+    started_at = get_current_epoch()
+    return {"target": target, "exec_id": exec_id, "command": command, "started_at": started_at}
+
+
+def _settled(note: cof.SaveNote) -> asyncio.Future[cof.SaveNote]:
+    future: asyncio.Future[cof.SaveNote] = asyncio.get_running_loop().create_future()
+    future.set_result(note)
+    return future
+
+
+async def _save_once(
+    holder: dict[str, Any], *, output: str, exit_code: int | None, stopped: bool
+) -> cof.SaveNote | None:
+    """這次指令要存就存一次；沒要求存回 None."""
+    plan = holder.get("_save")
+    if plan is None:
+        return None
+    pending = holder.get("_saving")
+    if pending is None:
+        target = plan["target"]
+        if isinstance(target, cof.NotSaved):
+            pending = _settled(target)
+        else:
+            pending = asyncio.ensure_future(
+                save_command_output(
+                    target,
+                    exec_id=plan["exec_id"],
+                    command=plan["command"],
+                    exit_code=exit_code,
+                    stopped=stopped,
+                    started_at=plan["started_at"],
+                    finished_at=get_current_epoch(),
+                    output=output,
+                )
+            )
+        holder["_saving"] = pending
+    return await asyncio.shield(pending)
+
+
+def _with_note(result: str, note: cof.SaveNote | None) -> str:
+    return result if note is None else cof.attach_save_note(result, note)
+
+
+def _attach_note(record: dict[str, Any], note: cof.SaveNote | None) -> None:
+    """被停止的紀錄：把存檔位置附到已定案的結果上（只附一次）."""
+    if note is None or record.get("_note_attached"):
+        return
+    record["_note_attached"] = True
+    record["result"] = cof.attach_save_note(str(record.get("result") or ""), note)
+
+
 async def _execute_core(
     command: str,
     env: str,
@@ -388,6 +448,7 @@ async def _execute_core(
     record: dict[str, Any] | None = None,
     *,
     scope: CommandScope | None = None,
+    parts: list[str] | None = None,
 ) -> tuple[int, str, int]:
     """實體指令執行核心（非阻塞 async 子進程：可被 /stop 硬終止）。
 
@@ -400,6 +461,8 @@ async def _execute_core(
     ``drive`` 是個人空間（ADR-0293）：cwd 經 ``zone_handoff`` 交出到 spawn 回來，路上有連結就拋
     ``LinkRefusedError``、不執行。行程帶 scope 的代理人登記；代理人正在重置或刪除時拋
     ``AgentBusyError``（spawn 前查一次；登記後再查一次，被持有就停掉這個行程）。
+
+    ``parts`` 給了就把收到的每一行放進這個 list：被取消時呼叫端還拿得到已收到的輸出（第 22 項 E2）。
     """
     t_start = get_current_epoch()
     # Secret-leakage fix: child shells must NOT inherit Touka credentials
@@ -415,7 +478,7 @@ async def _execute_core(
     if identity is not None and destructive_ops.is_held(identity):
         raise AgentBusyError
 
-    output_parts: list[str] = []
+    output_parts: list[str] = parts if parts is not None else []
     exit_code = 0
     proc = None
 
@@ -544,6 +607,7 @@ async def _approve_then_execute(
     record = _ASYNC_RESULTS.get(exec_id)
     if record is None:  # 已被淘汰／重置
         return
+    parts: list[str] = []
     try:
         import src.routers.terminal as terminal_router
         approved, _payload = await terminal_router.request_approval(
@@ -564,21 +628,31 @@ async def _approve_then_execute(
             return
 
         record["status"] = "running"
+        if record.get("_save_target") is not None:
+            record["_save"] = _save_plan(record["_save_target"], exec_id, command)
         exit_code, output, duration_ms = await _execute_core(
-            command, env, drive, session_id, scope=scope
+            command, env, drive, session_id, scope=scope, parts=parts
         )
+        note = await _save_once(record, output=output, exit_code=exit_code, stopped=False)
         _push_result_safely(exec_id, identity, command, exit_code, output, duration_ms)
         header = f"[EXIT_CODE: {exit_code}]\n"
         record["status"] = "done"
-        record["result"] = _wrap_output(
-            command,
-            header + output,
-            exit_code=exit_code,
-            duration_ms=duration_ms,
-            dangerous=True,
-            _approved=True,
+        record["result"] = _with_note(
+            _wrap_output(
+                command,
+                header + output,
+                exit_code=exit_code,
+                duration_ms=duration_ms,
+                dangerous=True,
+                _approved=True,
+            ),
+            note,
         )
     except asyncio.CancelledError:
+        # 被停止（stop_command、重置、派它的那一輪結束）：存下已收到的輸出（第 22 項 E2）
+        _attach_note(
+            record, await _save_once(record, output="".join(parts), exit_code=None, stopped=True)
+        )
         raise
     except _NOT_RUN as exc:
         record["status"] = "error"
@@ -619,19 +693,34 @@ async def _run_background(
             scope=scope,
         )
         if record.get("status") == "stopped":
-            return  # 已被 stop_command 終止並定案 → 勿覆寫
+            # 已被 stop_command 終止並定案 → 勿覆寫；要存的話照「已停止」存（第 22 項 E2）
+            _attach_note(
+                record, await _save_once(record, output=output, exit_code=None, stopped=True)
+            )
+            return
+        note = await _save_once(record, output=output, exit_code=exit_code, stopped=False)
         _push_result_safely(exec_id, identity, command, exit_code, output, duration_ms)
         header = f"[EXIT_CODE: {exit_code}]\n"
         record["status"] = "done"
-        record["result"] = _wrap_output(
-            command,
-            header + output,
-            exit_code=exit_code,
-            duration_ms=duration_ms,
-            dangerous=dangerous,
-            _approved=True,
+        record["result"] = _with_note(
+            _wrap_output(
+                command,
+                header + output,
+                exit_code=exit_code,
+                duration_ms=duration_ms,
+                dangerous=dangerous,
+                _approved=True,
+            ),
+            note,
         )
     except asyncio.CancelledError:
+        # 被停止：存下已收到的輸出，附到已定案的結果上（第 22 項 E2）
+        _attach_note(
+            record,
+            await _save_once(
+                record, output=str(record.get("output") or ""), exit_code=None, stopped=True
+            ),
+        )
         raise
     except _NOT_RUN as exc:
         record["status"] = "error"
@@ -648,6 +737,7 @@ async def execute_command(
     identity: AgentIdentity,
     env: str = "powershell",
     background: bool = False,
+    save_output: bool = False,
     **kwargs: Any,
 ) -> str:
     """終端機指令執行（Identity & Policy Aware、**非同步審批**）.
@@ -661,6 +751,8 @@ async def execute_command(
         identity: 執行者的 Agent 身份物件.
         env: 執行環境類型 ('powershell' 或 'wsl')。預設為 'powershell'.
         background: True＝長指令背景執行、立即回 running handle 不阻塞（P2b）。
+        save_output: True＝把 Touka 收到的完整輸出存進個人空間的 ``outputs/commands/``，結果附
+            位置、大小與 sha256（第 22 項 E2）；被停止的存下已收到的部分。要不要核准照舊只看指令。
         **kwargs (Any): 其他參數，包含 is_toukasoul (核心標記) 與 is_custom.
 
     Returns:
@@ -716,6 +808,7 @@ async def execute_command(
 
     dangerous = strategy != "ALLOW"
     exec_id = str(uuid.uuid4())[:8]
+    save_target = resolve_target(identity, ctx) if save_output is True else None
 
     # 1. 廣播 bash_start 事件 (UI 同步；事件名沿用、前端零改動)
     try:
@@ -748,6 +841,7 @@ async def execute_command(
             "agent_id": identity.agent_id,
             "command": command,
             "result": None,
+            "_save_target": save_target,  # 核准後開始執行時才放 _save
         }
         _remember_result(exec_id, record)
         record["_task"] = _track_task(
@@ -776,6 +870,8 @@ async def execute_command(
             "last_output_at": now,
             "_proc": None,
         }
+        if save_target is not None:
+            bg_record["_save"] = _save_plan(save_target, exec_id, command)
         _remember_result(exec_id, bg_record)
         bg_record["_task"] = _track_task(
             identity,
@@ -788,6 +884,10 @@ async def execute_command(
         return _running_handle_payload(exec_id, command)
 
     # 4. 安全指令（前景）：立即執行（行為與舊 bash 相同）
+    holder: dict[str, Any] = {}
+    if save_target is not None:
+        holder["_save"] = _save_plan(save_target, exec_id, command)
+    parts: list[str] = []
     try:
         exit_code, output, duration_ms = await _execute_core(
             command,
@@ -797,11 +897,22 @@ async def execute_command(
             emit=kwargs.get("_emit_event"),
             call_id=kwargs.get("_call_id"),
             scope=scope,
+            parts=parts,
         )
     except _NOT_RUN as exc:
         return _not_run(command, exc)
+    except asyncio.CancelledError:
+        # 整輪被停止：結果不會回給模型，已收到的輸出照樣存（第 22 項 E2）
+        await _save_once(holder, output="".join(parts), exit_code=None, stopped=True)
+        raise
+    stopped = exit_code < 0 and subagent_turn_over(ctx)
+    note = await _save_once(
+        holder, output=output, exit_code=None if stopped else exit_code, stopped=stopped
+    )
     _push_result_safely(exec_id, identity, command, exit_code, output, duration_ms)
-    return _foreground_result(command, ctx, exit_code, output, duration_ms, dangerous)
+    return _with_note(
+        _foreground_result(command, ctx, exit_code, output, duration_ms, dangerous), note
+    )
 
 
 async def get_command_result(
@@ -899,6 +1010,9 @@ async def stop_command(execution_id: str, **kwargs: Any) -> str:
     if proc is not None:
         # 連坐殺行程樹（含孫進程）；移到執行緒，Windows 同步 taskkill 不卡事件迴圈
         await asyncio.to_thread(terminate_process_tree, proc)
+    if record.get("_save") is not None and task is not None and not task.done():
+        # 要存輸出的：等背景工作把已收到的部分存好、把位置附上（第 22 項 E2）
+        await asyncio.wait({task}, timeout=_SAVE_WAIT_SECONDS)
     return record["result"]
 
 
@@ -957,7 +1071,9 @@ EXECUTE_COMMAND_SCHEMA = {
             "卡住你，可先做其他事，之後用 get_command_result 取結果（核准與否由"
             "使用者在 ToukaUI 決定）。長時間指令（測試套件／建置）設 background=true "
             "於背景執行、立即回 running（含 execution_id）不阻塞你——之後用 "
-            "get_command_result 看進度與部分輸出、必要時 stop_command 終止。何時不要"
+            "get_command_result 看進度與部分輸出、必要時 stop_command 終止。跑測試或"
+            "需要留證據時一定要設 save_output=true：Touka 把完整輸出存成檔案並附 sha256，"
+            "不要自己用 > 導進檔案或手抄。何時不要"
             "用：單純讀寫檔案請優先用檔案動詞（read／write／edit 等——更安全、可審計、免核准）。"
         ),
         "parameters": {
@@ -976,6 +1092,15 @@ EXECUTE_COMMAND_SCHEMA = {
                     "description": (
                         "長時間指令設 true：背景執行、立即回 running handle 不阻塞；"
                         "用 get_command_result 追蹤、stop_command 終止"
+                    ),
+                },
+                "save_output": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": (
+                        "設 true：Touka 把這次收到的完整輸出存進你個人空間的 outputs/commands/"
+                        "（位置由 Touka 決定、最多保留最新 50 個），結果最前面附檔案位置、大小與 "
+                        "sha256；被停止的也存下已收到的部分。跑測試、需要留證據時一定要設"
                     ),
                 },
             },
