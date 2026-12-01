@@ -42,8 +42,9 @@ GIT_LINK = "git_link"
 MAX_OBJECT_BYTES = 32 * 1024 * 1024  # 一個物件（含 delta 的中間結果）
 MAX_CHAIN_BYTES = 64 * 1024 * 1024  # 一條 delta 鏈裡所有 delta 加起來
 MAX_CHAIN_WORK = 128 * 1024 * 1024  # 一條鏈每個 delta 宣告的結果大小加起來（重組前核對）
-MAX_STORE_WORK = 1024 * 1024 * 1024  # 一個 store：解壓與重組的位元組，加上指令數 × DELTA_OP_WORK
+MAX_STORE_WORK = 1024 * 1024 * 1024  # 一個 store：解壓、重組與驗雜湊的位元組，加上下面兩項
 DELTA_OP_WORK = 1024  # 一條 delta 指令在 Python 約 0.3 微秒，約等於複製 1 KiB
+_ENTRY_WORK = 16 * 1024  # 每個 pack 項目、每次查 loose：讀檔頭、開 zlib、套 delta、放快取
 MAX_DELTA_DEPTH = 1000
 MAX_TREE_ENTRIES = 200_000
 MAX_TREE_DEPTH = 64
@@ -57,6 +58,7 @@ MAX_FLAT_PATH_BYTES = 32 * 1024 * 1024  # flatten_tree 所有路徑加起來（�
 _READ_CHUNK = 64 * 1024
 _CACHE_BYTES = 32 * 1024 * 1024  # 重組過的 base 快取（每個 store）
 _CACHE_OBJECT_BYTES = 4 * 1024 * 1024  # 比這大的不放快取
+_CACHE_ENTRY_BYTES = 256  # 快取每筆另記的開銷（0 byte 的結果也佔一筆，筆數才有上限）
 _ZLIB_SLACK_DIVISOR, _ZLIB_SLACK = 256, 1024  # 壓縮後最多多出的量（大於 zlib 的 deflateBound）
 _ENTRY_HEAD_BYTES = 32  # pack 項目檔頭：大小 ≤ 10 位元組，加 REF 的 20 或 OFS 的 ≤ 9
 _MAX_SIZE_BYTES, _MAX_OFS_BYTES = 10, 9  # 64 位元的大小、偏移各要幾個 7 位元組
@@ -225,7 +227,7 @@ def _delta_varint(delta: bytes, pos: int) -> tuple[int, int]:
             return value, pos
 
 
-def _copy(base: bytes, delta: bytes, op: int, pos: int) -> tuple[bytes, int]:
+def _copy(base: bytes, delta: bytes, op: int, pos: int, room: int) -> tuple[bytes, int]:
     offset = size = 0
     for i in range(4):
         if op & (1 << i):
@@ -236,7 +238,7 @@ def _copy(base: bytes, delta: bytes, op: int, pos: int) -> tuple[bytes, int]:
             size |= delta[pos] << (8 * i)
             pos += 1
     size = size or 0x10000
-    if offset + size > len(base):
+    if offset + size > len(base) or size > room:  # 先比剩下的空間再切
         raise GitReadError(GIT_INVALID)
     return base[offset : offset + size], pos
 
@@ -256,7 +258,7 @@ def _apply(base: bytes, delta: bytes, limit: int, max_ops: int) -> tuple[bytes, 
         op = delta[pos]
         pos += 1
         if op & 0x80:
-            piece, pos = _copy(base, delta, op, pos)
+            piece, pos = _copy(base, delta, op, pos, target - len(out))
         elif op:
             piece = delta[pos : pos + op]
             if len(piece) != op:
@@ -499,8 +501,8 @@ class ObjectStore:
 
     一次呼叫用一個、用完關閉（``with``）；只給一個執行緒用（pack 的讀取位置、快取與預算都不加鎖）。
     pack 清單與 idx 第一次需要時才讀，idx 總量 ≤ ``MAX_IDX_TOTAL``。不讀 alternates。整個 store 的
-    工作量（解壓與重組的位元組，加上 delta 指令數 × ``DELTA_OP_WORK``）≤ ``max_work``；重組過的
-    base 放進小快取重用。
+    工作量（解壓、重組與驗雜湊的位元組，delta 指令數 × ``DELTA_OP_WORK``，每個 pack 項目與每次查
+    loose 的 ``_ENTRY_WORK``）≤ ``max_work``；重組過的 base 放進小快取重用。先查 pack 再查 loose。
     """
 
     files: GitFiles
@@ -533,12 +535,10 @@ class ObjectStore:
     ) -> GitObject:
         """讀一個物件並驗雜湊；``kind`` 給了就要相同."""
         check_oid(oid)
-        found = self._read_loose(oid, max_bytes)
-        if found is None:
-            located = self._locate(oid)
-            if located is None:
-                raise GitReadError(GIT_MISSING)
-            found = self._read_packed(*located, oid, max_bytes)
+        located = self._locate(oid)  # 和 git 同順序：pack 裡的不用再查一次 loose
+        found = self._read_packed(*located, oid, max_bytes) if located else None
+        if found is None and (found := self._read_loose(oid, max_bytes)) is None:
+            raise GitReadError(GIT_MISSING)
         if kind is not None and found.kind != kind:
             raise GitReadError(GIT_INVALID)
         return found
@@ -549,20 +549,25 @@ class ObjectStore:
             raise GitReadError(GIT_TOO_LARGE)
 
     def _remember(self, key: tuple[tuple[str, ...], int], kind: str, data: bytes) -> None:
-        """重組過的物件放進快取（太大的不放；超過總量先丟最久沒用的）."""
+        """重組過的物件放進快取（太大的不放；每筆另記開銷，超過總量先丟最久沒用的）."""
         if len(data) > _CACHE_OBJECT_BYTES or key in self._cache:
             return
         self._cache[key] = (kind, data)
-        self._cached += len(data)
+        self._cached += len(data) + _CACHE_ENTRY_BYTES
         while self._cached > _CACHE_BYTES:
-            self._cached -= len(self._cache.popitem(last=False)[1][1])
+            self._cached -= len(self._cache.popitem(last=False)[1][1]) + _CACHE_ENTRY_BYTES
 
     def _read_loose(self, oid: str, max_bytes: int) -> GitObject | None:
+        """查得到、查不到都先記一次固定成本；解壓上限是剩下的預算（用完了不讀）."""
+        self._charge(_ENTRY_WORK)
+        limit = min(max_bytes, self.max_work - self._work)
+        if limit <= 0:
+            raise GitReadError(GIT_TOO_LARGE)
         parts = (*self.objects, oid[:2], oid[2:])
-        raw = self.files.git_read(self.root, parts, _compressed_limit(max_bytes))
+        raw = self.files.git_read(self.root, parts, _compressed_limit(limit))
         if raw is None:
             return None
-        found = parse_loose(raw, oid, max_bytes)
+        found = parse_loose(raw, oid, limit)
         self._charge(len(found.data))
         return found
 
@@ -611,6 +616,7 @@ class ObjectStore:
             self._remember(key, kind, data)
         if len(data) > max_bytes:
             raise GitReadError(GIT_TOO_LARGE)
+        self._charge(len(data))  # 驗雜湊要走過整份（快取裡拿到的也一樣）
         return _verify(kind, data, oid)
 
     def _walk(
@@ -628,7 +634,7 @@ class ObjectStore:
                 self._cache.move_to_end(key)
                 return (*self._cache[key], deltas)
             entry = _entry_at(pack, offset)
-            self._charge(entry.size)
+            self._charge(entry.size + _ENTRY_WORK)
             if entry.code in _PACK_KINDS:
                 limit = max_bytes if not deltas else MAX_OBJECT_BYTES
                 data = _inflate(pack, entry.data_at, entry.size, limit)
@@ -651,14 +657,14 @@ class ObjectStore:
         raise GitReadError(GIT_TOO_DEEP)
 
     def _ref_base(self, base_id: str) -> GitObject | tuple[_Pack, int]:
-        """REF delta 的 base：loose 的直接讀（驗過），在 pack 裡的回位置（同一個迴圈繼續）."""
-        found = self._read_loose(base_id, MAX_OBJECT_BYTES)
-        if found is not None:
-            return found
+        """REF delta 的 base：在 pack 裡的回位置（同一個迴圈繼續），不在 pack 才讀 loose（驗過）."""
         located = self._locate(base_id)
-        if located is None:
+        if located is not None:
+            return located
+        found = self._read_loose(base_id, MAX_OBJECT_BYTES)
+        if found is None:
             raise GitReadError(GIT_MISSING)
-        return located
+        return found
 
 
 # --- tree 與 commit ----------------------------------------------------------------------------

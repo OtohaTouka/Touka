@@ -28,7 +28,7 @@ _WINDOWS_BAD_CHARS = frozenset('<>:"|?*\\')
 def folded_name(part: str) -> str:
     """Windows、macOS 當成同一個的寫法：NFC、去掉 HFS+ 忽略的字元、不分大小寫、去掉結尾點與空白."""
     text = "".join(ch for ch in unicodedata.normalize("NFC", part) if ch not in _HFS_IGNORED)
-    return text.casefold().rstrip(" .")
+    return text.upper().casefold().rstrip(" .")  # 先轉大寫和 is_bad_part 一致：ı 也當 I
 
 
 def is_bad_part(part: str) -> bool:

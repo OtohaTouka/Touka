@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import struct
+import tracemalloc
 import zlib
 from typing import TYPE_CHECKING
 
@@ -253,10 +254,11 @@ def test_a_chain_under_the_work_limit_is_rebuilt():
 
 
 def test_one_store_has_a_total_work_budget():
-    """一次呼叫（一個 store）解壓加重組的總量有上限，不只是每個物件."""
+    """一次呼叫（一個 store）解壓加重組的總量有上限，不只是每個物件（每次讀另記固定成本）."""
     files = MemoryFiles()
     first, second = files.put_loose("blob", b"a" * 600), files.put_loose("blob", b"b" * 600)
-    with ObjectStore(files, ROOT, OBJECTS, max_work=1000) as store:
+    budget = 2 * git_objects._ENTRY_WORK + 1000
+    with ObjectStore(files, ROOT, OBJECTS, max_work=budget) as store:
         assert store.read(first).data == b"a" * 600
         assert _reason(lambda: store.read(second)) == git_objects.GIT_TOO_LARGE
 
@@ -296,6 +298,104 @@ def test_resolved_bases_are_reused_within_a_store(monkeypatch):
         assert len(inflated) == 7
         assert store.read(siblings[1]).data == text + b"sibling 1\n"
     assert len(inflated) == 8
+
+
+def _empty_result_chain(count: int) -> tuple[MemoryFiles, str]:
+    """``count`` 個結果是空的 delta 接成一條鏈：每個在 pack 裡約 12 bytes，只宣告 2 bytes."""
+    builder = PackBuilder()
+    oid = builder.add("blob", b"x")
+    for i in range(count):
+        claimed = object_id("blob", b"") if i == count - 1 else f"{i + 1:040x}"
+        payload = delta_size(0 if i else 1) + delta_size(0)
+        oid = builder.add_raw(claimed, OFS_DELTA, payload, extra=builder.ofs_to(oid))
+    files = MemoryFiles()
+    files.put_pack(*builder.build())
+    return files, oid
+
+
+def test_each_pack_entry_has_a_fixed_cost():
+    """讀檔頭、開 zlib、套 delta、放快取都要時間：每個項目另記固定成本，空結果的長鏈才碰得到預算."""
+    budget = 100 * git_objects._ENTRY_WORK
+    files, oid = _empty_result_chain(300)
+    store = ObjectStore(files, ROOT, OBJECTS, max_work=budget)
+    assert _reason(lambda: store.read(oid)) == git_objects.GIT_TOO_LARGE
+    short, short_oid = _empty_result_chain(20)
+    assert ObjectStore(short, ROOT, OBJECTS, max_work=budget).read(short_oid).data == b""
+
+
+def test_the_cache_has_an_entry_limit(monkeypatch):
+    """0 byte 的結果也佔一筆：每筆另記固定開銷，快取筆數有上限（不然永遠不會被淘汰）."""
+    monkeypatch.setattr(git_objects, "_CACHE_BYTES", 10 * git_objects._CACHE_ENTRY_BYTES)
+    files, oid = _empty_result_chain(50)
+    with _store(files) as store:
+        assert store.read(oid).data == b""
+        assert 0 < len(store._cache) <= 10
+
+
+def test_looking_up_a_missing_loose_object_costs_work():
+    """loose 查不到也開過一次檔：查得到、查不到都記固定成本（剩下的預算是 0 也不再查）."""
+    budget = 2 * git_objects._ENTRY_WORK + 1
+    with ObjectStore(MemoryFiles(), ROOT, OBJECTS, max_work=budget) as store:
+        assert _reason(lambda: store.read("a" * 40)) == git_objects.GIT_MISSING
+        assert _reason(lambda: store.read("a" * 40)) == git_objects.GIT_MISSING
+        assert _reason(lambda: store.read("a" * 40)) == git_objects.GIT_TOO_LARGE
+
+
+def test_a_loose_object_is_inflated_only_within_the_remaining_budget(monkeypatch):
+    """loose 原本解壓完才記工作量：解壓上限改成剩下的預算，用完了連檔都不讀."""
+    files = MemoryFiles()
+    big = files.put_loose("blob", b"a" * MIB)
+    asked = []
+    real = files.git_read
+
+    def recorded(root, parts, max_bytes):
+        asked.append(max_bytes)
+        return real(root, parts, max_bytes)
+
+    monkeypatch.setattr(files, "git_read", recorded)
+    entry = git_objects._ENTRY_WORK
+    with ObjectStore(files, ROOT, OBJECTS, max_work=entry + 100) as store:
+        assert _reason(lambda: store.read(big)) == git_objects.GIT_TOO_LARGE
+    assert asked and asked[-1] <= git_objects._compressed_limit(100)
+    asked.clear()
+    with ObjectStore(files, ROOT, OBJECTS, max_work=entry) as store:
+        assert _reason(lambda: store.read(big)) == git_objects.GIT_TOO_LARGE
+    assert not asked
+
+
+def test_reading_a_cached_object_still_costs_its_hash():
+    """快取裡的物件不用解壓，但驗 SHA-1 仍要走過整份資料：每次讀都記它的大小."""
+    builder = PackBuilder()
+    data = bytes(range(256)) * 400
+    oid = builder.add("blob", data)
+    files = MemoryFiles()
+    files.put_pack(*builder.build())
+    store = ObjectStore(files, ROOT, OBJECTS, max_work=20 * len(data))
+    with store, pytest.raises(GitReadError) as raised:
+        for _ in range(40):
+            store.read(oid)
+    assert raised.value.reason == git_objects.GIT_TOO_LARGE
+
+
+def test_objects_in_a_pack_skip_the_loose_lookup(monkeypatch):
+    """和 git 同順序先查 pack：pack 裡有的（含 REF delta 的 base）不用再開一次 loose 檔."""
+    builder = PackBuilder()
+    text = b"packed line\n" * 20
+    base = builder.add("blob", text)
+    ref = builder.add_ref_delta(base, text + b"more\n")
+    files = MemoryFiles()
+    files.put_pack(*builder.build())
+    asked = []
+    real = files.git_read
+
+    def recorded(root, parts, max_bytes):
+        asked.append(tuple(parts))
+        return real(root, parts, max_bytes)
+
+    monkeypatch.setattr(files, "git_read", recorded)
+    with _store(files) as store:
+        assert store.read(ref).data == text + b"more\n"
+    assert asked and all(parts[-2] == "pack" for parts in asked)
 
 
 def test_all_idx_files_of_a_store_share_one_limit(monkeypatch):
@@ -476,6 +576,20 @@ def test_the_instruction_limit_applies_mid_delta():
     assert _reason(lambda: apply_delta(b"abcd", delta, limit=1024, max_ops=3)) == (
         git_objects.GIT_TOO_LARGE
     )
+
+
+def test_a_copy_past_the_declared_result_is_refused_before_copying():
+    """複製指令先比剩下的空間再切：結果只宣告 1 byte 時，不先切出 16 MiB."""
+    base = bytes(16 * MIB)
+    delta = delta_size(len(base)) + delta_size(1) + copy_op(0, 0xFFFFFF)
+    tracemalloc.start()
+    try:
+        reason = _reason(lambda: apply_delta(base, delta, limit=MIB))
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert reason == git_objects.GIT_INVALID
+    assert peak < MIB
 
 
 # --- tree 與 commit ------------------------------------------------------------------------
@@ -667,6 +781,7 @@ def test_a_huge_commit_time_is_not_a_time():
 
 
 # --- 和真的 git 比對 -----------------------------------------------------------------------
+
 
 @pytest.fixture
 def git(monkeypatch, tmp_path) -> RealGit:

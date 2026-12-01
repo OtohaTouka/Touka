@@ -62,6 +62,7 @@ def test_repo_paths_are_split():
         "", "/abs", "a//b", "a/", "../x", "a/../b", "./a", "a\\b", "c:x", "a/CON",
         ".git/config", "sub/.git/hooks/x", ".GIT/x", "git~1/config", ".git./x", ".git /x",
         ".g\u200cit/x", b"\xff\xfe", "x" * (MAX_REPO_PATH_BYTES + 1),
+        ".g\u0131t/config",  # ı 若被 Windows 當成 I
     ],
 )
 def test_unsafe_repo_paths_are_refused(path):

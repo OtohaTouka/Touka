@@ -197,6 +197,7 @@ def test_the_shared_patterns_and_redaction_are_unchanged():
         (".env ",),
         ("app", ".e‌nv"),  # macOS 比對名稱時忽略的字元
         ("Users.json. ",),
+        ("deep", "connectıons.json"),  # 和 is_bad_part 一樣先轉大寫
     ],
 )
 def test_secret_paths(parts):
