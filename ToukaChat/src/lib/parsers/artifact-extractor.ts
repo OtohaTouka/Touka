@@ -44,6 +44,7 @@ function pageTitle(html: string): string | undefined {
   const before = html.slice(0, at);
   if ((before.match(/<svg[\s>]/gi)?.length ?? 0) > (before.match(/<\/svg\s*>/gi)?.length ?? 0)) return undefined;
   const start = html.indexOf('>', at) + 1;
+  if (start === 0) return undefined;
   const end = html.slice(start).search(/<\/title\s*>/i);
   if (end < 0) return undefined;
   const title = html.slice(start, start + end).replace(/&(#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z]+);/g, decodeEntity);

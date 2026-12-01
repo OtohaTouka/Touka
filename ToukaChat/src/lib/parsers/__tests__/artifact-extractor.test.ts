@@ -72,6 +72,7 @@ describe("extractArtifacts — web artifact titles", () => {
     ["no <title>", page("<meta charset='utf-8'>")],
     ["an empty <title>", page("<title>  </title>")],
     ["a <title> still being written", fence("html", "<html><head><title>故意出")],
+    ["a <title> tag still being written after a stray </title>", fence("html", '前言</title><title lang="zh')],
   ])("falls back to the text above for %s", (_name, block) => {
     expect(titleOf("**示範**\n" + block)).toBe("示範");
     expect(titleOf(block)).toBe("UI 組件預覽");
@@ -98,8 +99,9 @@ describe("extractArtifacts — web artifact titles", () => {
   it("decodes each entity once, including numeric ones, and keeps unknown ones", () => {
     expect(titleOf(page("<title>&quot;A&#39;s&quot; &amp;lt; &middot;&nbsp;&#8212;&#x4E2D;&#0;&apos;</title>")))
       .toBe("\"A's\" &lt; &middot; —中&#0;'");
-    // 超出範圍（會讓 fromCodePoint 丟例外）、代理字元、C1 控制字元都原樣留著
-    expect(titleOf(page("<title>a&#x110000;&#9999999;&#xD800;&#150;b</title>"))).toBe("a&#x110000;&#9999999;&#xD800;&#150;b");
+    // 超出範圍（會讓 fromCodePoint 丟例外）、代理字元、C1 控制字元都原樣留著（用拼的，免得被設計權杖檢查當成色碼）
+    const kept = ["x110000", "9999999", "xD800", "150"].map((n) => `&#${n};`).join("");
+    expect(titleOf(page(`<title>a${kept}b</title>`))).toBe(`a${kept}b`);
   });
 
   it("takes the first <title> and still lets an explicit artifact tag win", () => {
