@@ -398,6 +398,31 @@ def test_objects_in_a_pack_skip_the_loose_lookup(monkeypatch):
     assert asked and all(parts[-2] == "pack" for parts in asked)
 
 
+def _many_packs(count: int) -> tuple[MemoryFiles, str]:
+    """``count`` 個 pack 各放一個小 blob；回最後一個 pack 的物件（查它要走過每個 idx）."""
+    files = MemoryFiles()
+    for i in range(count):
+        builder = PackBuilder()
+        oid = builder.add("blob", str(i).encode())
+        files.put_pack(*builder.build(), name=f"pack-{i:040x}")
+    return files, oid
+
+
+def test_each_lookup_costs_work_for_every_pack():
+    """每次查都要在每個 idx 二分搜尋：pack 越多每次越貴（不然 256 個 pack 每次讀只記約 16 KiB）."""
+    budget = 2 * git_objects._ENTRY_WORK + 100 * git_objects.DELTA_OP_WORK
+    one, one_oid = _many_packs(1)
+    with ObjectStore(one, ROOT, OBJECTS, max_work=budget) as store:
+        for _ in range(100):
+            store.read(one_oid)
+    many, many_oid = _many_packs(64)
+    store = ObjectStore(many, ROOT, OBJECTS, max_work=budget)
+    with store, pytest.raises(GitReadError) as raised:
+        for _ in range(100):
+            store.read(many_oid)
+    assert raised.value.reason == git_objects.GIT_TOO_LARGE
+
+
 def test_all_idx_files_of_a_store_share_one_limit(monkeypatch):
     """每個 idx 最多 64 MiB、最多 256 個：一個 store 讀進來的 idx 另有總量上限."""
     files = MemoryFiles()
@@ -410,6 +435,21 @@ def test_all_idx_files_of_a_store_share_one_limit(monkeypatch):
     assert _reason(lambda: _store(files).read("c" * 40)) == git_objects.GIT_TOO_LARGE
     monkeypatch.setattr(git_objects, "MAX_IDX_TOTAL", 2 * one)
     assert _reason(lambda: _store(files).read("c" * 40)) == git_objects.GIT_MISSING
+
+
+def test_reloading_packs_after_a_failure_costs_work():
+    """載入 pack 失敗後，下一次讀會重讀、重驗全部 idx：每讀一份 idx 都記它的大小，重試會被擋."""
+    files = MemoryFiles()
+    builder = PackBuilder()
+    for i in range(200):
+        builder.add("blob", str(i).encode())
+    files.put_pack(*builder.build(), name="pack-" + "a" * 40)
+    pack, idx = builder.build()
+    files.put_pack(pack, idx[:-1] + bytes([idx[-1] ^ 1]), name="pack-" + "b" * 40)
+    with ObjectStore(files, ROOT, OBJECTS, max_work=10 * 2 * len(idx)) as store:
+        reasons = [_reason(lambda: store.read("c" * 40)) for _ in range(20)]
+    assert reasons[0] == git_objects.GIT_INVALID
+    assert reasons[-1] == git_objects.GIT_TOO_LARGE
 
 
 def test_a_pack_that_fails_its_checks_is_closed_at_once():

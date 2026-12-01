@@ -42,7 +42,7 @@ GIT_LINK = "git_link"
 MAX_OBJECT_BYTES = 32 * 1024 * 1024  # 一個物件（含 delta 的中間結果）
 MAX_CHAIN_BYTES = 64 * 1024 * 1024  # 一條 delta 鏈裡所有 delta 加起來
 MAX_CHAIN_WORK = 128 * 1024 * 1024  # 一條鏈每個 delta 宣告的結果大小加起來（重組前核對）
-MAX_STORE_WORK = 1024 * 1024 * 1024  # 一個 store：解壓、重組與驗雜湊的位元組，加上下面兩項
+MAX_STORE_WORK = 1024 * 1024 * 1024  # 一個 store：解壓、重組、驗雜湊與 idx 的位元組，加上下面兩項
 DELTA_OP_WORK = 1024  # 一條 delta 指令在 Python 約 0.3 微秒，約等於複製 1 KiB
 _ENTRY_WORK = 16 * 1024  # 每個 pack 項目、每次查 loose：讀檔頭、開 zlib、套 delta、放快取
 MAX_DELTA_DEPTH = 1000
@@ -501,8 +501,9 @@ class ObjectStore:
 
     一次呼叫用一個、用完關閉（``with``）；只給一個執行緒用（pack 的讀取位置、快取與預算都不加鎖）。
     pack 清單與 idx 第一次需要時才讀，idx 總量 ≤ ``MAX_IDX_TOTAL``。不讀 alternates。整個 store 的
-    工作量（解壓、重組與驗雜湊的位元組，delta 指令數 × ``DELTA_OP_WORK``，每個 pack 項目與每次查
-    loose 的 ``_ENTRY_WORK``）≤ ``max_work``；重組過的 base 放進小快取重用。先查 pack 再查 loose。
+    工作量（解壓、重組、驗雜湊與讀 idx 的位元組，delta 指令數與每次查 pack 的 pack 數各乘
+    ``DELTA_OP_WORK``，每個 pack 項目與每次查 loose 的 ``_ENTRY_WORK``）≤ ``max_work``；重組過的
+    base 放進小快取重用。先查 pack 再查 loose。
     """
 
     files: GitFiles
@@ -591,6 +592,7 @@ class ObjectStore:
             if data is None:
                 raise GitReadError(GIT_INVALID)  # 列出之後被拿走
             loaded += len(data)
+            self._charge(len(data))  # 載入失敗後下一次讀會重讀：每次都算
             packs.append(
                 _Pack(self.files, self.root, (*folder, stem + ".pack"), PackIndex.parse(data))
             )
@@ -599,6 +601,7 @@ class ObjectStore:
     def _locate(self, oid: str) -> tuple[_Pack, int] | None:
         if self._packs is None:
             self._packs = self._load_packs()
+        self._charge(len(self._packs) * DELTA_OP_WORK)  # 每個 idx 都要二分搜尋一次
         for pack in self._packs:
             offset = pack.index.lookup(oid)
             if offset is not None:
