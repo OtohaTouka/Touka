@@ -49,7 +49,7 @@
 - 設家成功、而且是設成家、舊家存在且不是同一段時，舊家那張搬到新家（舊家變唯讀，留在那裡沒人能接著做）。搬的條件：來源存在而且沒做完；目的地沒有清單、或那張已做完（沒有待辦／進行中／卡住，或已驗收）。0 步的清單算待辦。失敗只記 log，不影響設家。
 - 啟動時（`prepare_conversation_boards`，排在 `init_db_async` 與 `recover_pending_restore` 之後，錯誤在函式裡接住）：
   - 綁家（只做一次，記號 `data/missions/.conversations`）：`.migrated` 寫好之後才做；每個靈魂 `""` 那張沒做完、而且有家，就照上面的條件搬到家對話。靈魂名單列不完整或查家出錯（`SessionPersistenceError`）不寫記號、下次再試；家的紀錄自相矛盾（`SESSION_SCOPE_MISMATCH`）當成沒有家、照樣寫記號。搬移本身出錯（例如那一張讀不懂）不重試、清單留在 `""`、照樣寫記號（不然一張永遠讀不懂的檔每次重開都重試）。全部做完才寫記號，不然之後 API 建的 `""` 清單會在重開時被搬走。
-  - 清孤兒（每次）：代理人名單和 `is_unclaimed` 同一套來源（靈魂、`custom/` 第一層、系統編號、登記表、人類帳號）；檔名是雜湊、只能從名單算回去，名單外的檔不碰。對話確定不存在的才刪，`""` 不刪；查詢出錯的那一張不刪。資料庫一段對話都沒有、或一個代理人的孤兒超過一半或多於 10 張時那次不刪（可能是資料庫換了、用了舊備份或還原中；刪了就回不來，寧可留著。**DEV-B 修正**：原本兩個都成立才不刪，換了資料庫而孤兒不到 10 張、或舊備份少了超過 10 段但不到一半時會刪）。刪對話那一刻還在跑的那一輪又寫回來的，就由這裡清掉。
+  - 清孤兒（每次）：代理人名單和 `is_unclaimed` 同一套來源（靈魂、`custom/` 第一層、系統編號、登記表、人類帳號）；檔名是雜湊、只能從名單算回去，名單外的檔不碰。對話確定不存在的才刪，`""` 不刪；查詢出錯的那一張不刪。資料庫一段對話都沒有、或一個代理人的孤兒超過一半或多於 10 張時那次不刪（可能是資料庫換了、用了舊備份或還原中；刪了就回不來，寧可留著。**DEV-B 修正**：原本兩個都成立才不刪，換了資料庫而孤兒不到 10 張、或舊備份少了超過 10 段但不到一半時會刪）。刪對話那一刻還在跑的那一輪又寫回來的，通常由這裡清掉；但孤兒超過那個代理人清單的一半時不清（例如它唯一的一張清單剛好是孤兒），那張會一直留著（見已知限制）。
 
 ### 5. 上限（`mission_manager.py` 的命名常數，寫那一張時套用、讀不截）
 
@@ -86,8 +86,9 @@ ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案
 - 同一個代理人的清單都在同一個檔，對話多了檔會變大；用 200 張、2 MiB、刪對話一起刪、重開清孤兒控制。
 - 退回舊版看不到清單：舊版讀不懂第 2 版、會當成沒有看板；在舊版裡建清單會把整個檔蓋掉。退回前先備份 `data/missions`。
 - PR 1～3 合併後到 PR 4 之前，舊右欄讀的是不屬於任何對話的那張，看起來是空的（照舊會自動跳出來）；維護者的 Docker 等 PR 4 合併後才更新。
-- 清單檔已經超過 2 MiB 而且全是沒做完的清單時，連既有那張的更新也會被拒（正常用不到：每張清單有上限，最多 200 張）。
+- 清單檔到了 2 MiB 而且全是沒做完的清單時，不只建不了新清單，連既有那張的更新也會被拒（下一條的情況就會發生）。
 - 其他對話放著沒做完的清單會占整個檔的額度：每步的測試紀錄最多約 4,000 字，10 步都帶滿的開發清單約 40 KB，約 50 張這樣沒做完的清單就到 2 MiB（中文紀錄每字 3 bytes，張數更少）；或 200 張沒做完的清單。這時任何一段對話都建不了新清單。PR 2～4 處理。
+- 清孤兒的保險在孤兒超過一半時整批不清：一個代理人只有一兩張清單、其中一張的對話已經刪了（例如刪對話時剛好在跑的那一輪又寫回來），那張孤兒會一直留著，直到這個代理人的清單多到孤兒不到一半。它占額度、匯出看得到，不會出現在任何對話裡。
 - 綁家的記號一直寫不上（名單一直列不完整、查家一直出錯）時，每次重開都再綁一次；這段期間之後建的 `""` 清單（沒做完、有家）也會被搬到家對話。
 - 幾乎同時換家兩次（舊家 → B → C）時，清單可能卡在 B：設家與搬清單不在同一把鎖裡，B → C 那次搬的時候清單還沒從舊家搬到 B。
 - 每次啟動清孤兒要讀名單裡每個代理人的檔、每張有對話的清單查一次資料庫，在啟動流程裡依序做；代理人與清單多時會拖慢啟動。
@@ -99,4 +100,4 @@ ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案
 - 新測試：`tests/unit/test_mission_conversation_boards.py`（兩段對話互不影響、第 1 版讀寫、壞檔與壞的那一張不被覆蓋、固定訊息、上限與截斷、200 張與 2 MiB、對話編號格式、刪除與搬移單張、改名逐張改、`has_board`、舊看板搬家放 `""`、外部派工一律 `""`、鎖照樣串行）、`tests/unit/test_mission_conversation_wiring.py`（`board_conversation` 的每個條件、查詢出錯、排程三種、自訂模型、換靈魂後第一輪與每個條件、快取；工具每個動作、每輪注入、現在時間區塊、互審都用這段對話；無痕不列工具；匯出與舊入口；刪對話與設家；啟動綁家與清孤兒的保險）。
 - 改寫：`test_mission_board_out_of_agent_reach_security.py`、`test_mission_board_lifecycle.py`、`test_samename_takeover_security.py`（讀第 2 版的那一張）、`test_mission_persistence_failures.py`（讀不懂、讀不到改丟固定訊息的例外）、`test_mission_concurrency.py`、`test_tool_schema_hygiene.py`、`test_mission_board_boundary_security.py`（替身多收對話參數）、`test_ext_review_fixes.py`（無痕不列任務工具）、`test_prompt_block_delimiters.py` 與 `tests/smoke/smoke_mission_awareness.py`（只走 ToolLayer、只注入一次）。
 - DEV-B 第 1 輪修正的測試：查詢出錯時工具每個動作都回錯誤、兩張都原樣，等子代理結果不查，只讀路徑不中斷（`test_mission_conversation_wiring.py`）；現在時間區塊只在讀清單時查；互審用真的 `MissionManager` 在 `c1` 寫結論、`record_review` 帶對話（`test_mission_conversation_boards.py`）；清孤兒換了資料庫、用了舊備份、兩個保險的邊界；清單滿了的訊息；`test_memory_sources.py` 的 `ui_persistent_turn`。
-- 守衛：`scripts/native_tool_contract_baseline.json` 的 `consumers` 補上新函式與改了參數的方法、新檔 `offered_schemas.py`；`initialize_mission` 的 `conversation` 是系統給的參數，列進它的 `trusted`。改到的棘輪函式複雜度都沒變。
+- 守衛：`scripts/native_tool_contract_baseline.json` 的 `consumers` 補上新函式與改了參數的方法、新檔 `offered_schemas.py`；`initialize_mission` 的 `conversation` 是系統給的參數，列進它的 `trusted`。棘輪：PR 1 本體改到的函式複雜度都沒變；DEV-B 第 1 輪加了查不到對話的拒絕，把 `mission_tools` 裡 `get_board` 的排版拆成模組層的 `_render_board`，44 降到 43、基準重拍。

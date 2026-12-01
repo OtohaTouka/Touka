@@ -583,7 +583,7 @@ async def build_continuity_block(
     wake: HeartbeatWake | None = None,
     current_message_id: Any = None,
     now_s: float | None = None,
-    mission_ctx: Any = None,
+    mission_ctx: Any,
 ) -> str:
     """組出 ``<continuity>`` 區塊。
 
@@ -591,7 +591,7 @@ async def build_continuity_block(
     紀錄（家對話和人類共用 session id）。``now_s`` 由呼叫端傳入時用同一個時間（心跳的時間前綴）。
     SNS 觸發的請求（外人）不加其他對話的動態與最近結束的子代理（ADR-0319），也不帶任務看板與
     最近完成的任務（ADR-0276 2026-11-24 修訂）。``mission_ctx`` 是這次請求的 ctx，讀任務清單時
-    才拿來決定哪段對話（ADR-0340）。
+    才拿來決定哪段對話（ADR-0340）；必填，傳 ``None`` 讀的是不屬於任何對話的那張。
     """
     now_s = get_current_epoch() if now_s is None else now_s
     lines = [HEADER, current_time_line(now_s)]

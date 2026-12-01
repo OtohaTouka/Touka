@@ -107,7 +107,7 @@ class MissionBookFullError(ValueError):
 
     def __init__(self) -> None:
         super().__init__(
-            "There is no room for another task list: other conversations keep too many "
+            "This agent's task lists are full: other conversations keep too many "
             "unfinished task lists. Nothing was saved. Tell the user; deleting conversations "
             "that are no longer needed frees the room."
         )
