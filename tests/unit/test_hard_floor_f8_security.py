@@ -499,6 +499,29 @@ _ROUND5_ALLOWED = [
     "bash -o pipefail -c 'git status'",
     "bash -coo pipefail errexit 'git status'",
 ]
+# 第 6 輪：zsh、ksh、mksh 的 -o 值可以黏在同一個詞；+c 也執行指令字串（修完要是 F8）
+_ROUND6_BYPASSES = [
+    "zsh -copipefail 'git reset --hard HEAD~3'",
+    "zsh -c -opipefail 'git reset --hard HEAD~3'",
+    "zsh -cxoshwordsplit 'git reset --hard HEAD~3'",
+    "zsh -c -onomatch 'git reset --hard HEAD~3'",
+    "ksh -copipefail 'git reset --hard HEAD~3'",
+    "mksh -c -opipefail 'git reset --hard HEAD~3'",
+    "bash +c 'git reset --hard HEAD~3'",
+    "bash +co pipefail 'git reset --hard HEAD~3'",
+    "bash +lc 'git reset --hard HEAD~3'",
+    "bash -l +c 'git reset --hard HEAD~3'",
+    "dash +c 'git reset --hard HEAD~3'",
+    # 釘子（現在就是 F8）：bash 的值是下一個詞；選項名可以有連字號
+    "bash -copipefail pipefail 'git reset --hard HEAD~3'",
+    "bash -c -o interactive-comments 'git reset --hard HEAD~3'",
+]
+_ROUND6_ALLOWED = [
+    "zsh -copipefail 'git log --oneline -5'",
+    "bash -copipefail pipefail 'git status'",
+    "npm run build -- -o dist && git status",
+    "bash +c 'git status'",
+]
 # 修完之後仍不擋的
 _STILL_ALLOWED = [
     "git log --grep '&'",
@@ -603,6 +626,16 @@ def test_round5_bypasses_are_f8(command: str):
 
 @pytest.mark.parametrize("command", _ROUND5_ALLOWED)
 def test_round5_false_positives_are_not_f8(command: str):
+    assert _floor(command) is None
+
+
+@pytest.mark.parametrize("command", _ROUND6_BYPASSES)
+def test_round6_bypasses_are_f8(command: str):
+    assert _floor(command) == "F8"
+
+
+@pytest.mark.parametrize("command", _ROUND6_ALLOWED)
+def test_round6_false_positives_are_not_f8(command: str):
     assert _floor(command) is None
 
 

@@ -221,7 +221,7 @@ _F8_INLINE_OWNERS: Final = _F8_SHELLS | frozenset({"su", "runuser", "flock", "sc
 _STDIN_READERS: Final = _F8_SHELLS | frozenset({"source", "."})
 _STDIN_PATHS: Final = frozenset({"/dev/stdin", "/proc/self/fd/0", "-"})
 _F8_INLINE_FLAGS: Final = _INLINE_FLAGS | frozenset({"--command", "--call"})  # flock、npx
-_SHORT_C_RE: Final = re.compile(r"-[A-Za-z]*c[A-Za-z]*")  # bash -lc、sh -ec
+_SHORT_C_RE: Final = re.compile(r"[-+][A-Za-z]*c[A-Za-z]*")  # bash -lc、sh -ec、bash +c
 _RAW_WORD_RE: Final = re.compile(r"[\s\"'<>=]+")
 _TOKEN_WORD_RE: Final = re.compile(r"[\s;&|()`{}<>\"'=]+|\$\(")  # 詞裡還有的指令文字
 _UNQUOTE_RE: Final = re.compile(r"\$(?=['\"])|[\"'\\`^]")  # 引號與跳脫（bash、PowerShell、cmd）
@@ -977,7 +977,8 @@ def _inline_value(owner: str, token: str, following: list[str]) -> str:
     words = [token, *following] if owner in _F8_SHELLS and owner not in _PS_WORDS else []
     owed = [p.lower().count("o") * (p[:1] in "-+" and p[1:].isalpha()) for p in words]  # -co x
     skip = {i + k for i, n in enumerate(owed) for k in range(n)}  # 每個 o／O 各帶一個值
-    first = next((t for i, t in enumerate(following) if t[:1] not in "-+" and i not in skip), "")
+    named = {i for i, t in enumerate(following) if i in skip and re.fullmatch(r"[\w-]+", t)}  # zsh
+    first = next((t for i, t in enumerate(following) if t[:1] not in "-+" and i not in named), "")
     if owner == "env" and len(flag) > 2 and "--split-string".startswith(flag):
         return value if equals else first
     if owner == "env":
