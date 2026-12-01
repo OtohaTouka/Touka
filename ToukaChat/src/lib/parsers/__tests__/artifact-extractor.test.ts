@@ -78,7 +78,7 @@ describe("extractArtifacts — web artifact titles", () => {
   });
 
   it("leaves React components alone", () => {
-    expect(titleOf(fence("tsx", "export default () => <svg><title>icon</title></svg>;"))).toBe("UI 組件預覽");
+    expect(titleOf(fence("tsx", "export default () => <><title>Tab</title><div className='x'/></>;"))).toBe("UI 組件預覽");
   });
 
   it("ignores a <title> inside an embedded or standalone SVG", () => {
@@ -86,15 +86,20 @@ describe("extractArtifacts — web artifact titles", () => {
     expect(titleOf("**登入卡片**\n" + card)).toBe("登入卡片");
     expect(titleOf("**圖示**\n" + fence("svg", "<svg><title>關閉</title></svg>"))).toBe("圖示");
     expect(titleOf(page("<title>頁面</title>").replace("<body>x", "<body><svg><title>關閉</title></svg>"))).toBe("頁面");
+    const favicon = `<link rel="icon" href="data:image/svg+xml,<svg xmlns='x'><text>T</text></svg>">`;
+    expect(titleOf(page(favicon + "<title>頁面</title>"))).toBe("頁面"); // 前面的 SVG 已經關上
   });
 
   it("does not take other tags that start with title", () => {
     expect(titleOf("**示範**\n" + page("<title-bar>Bar</title-bar>"))).toBe("示範");
+    expect(titleOf(page("<title-bar>Bar</title-bar><title>頁面</title>"))).toBe("頁面");
   });
 
   it("decodes each entity once, including numeric ones, and keeps unknown ones", () => {
     expect(titleOf(page("<title>&quot;A&#39;s&quot; &amp;lt; &middot;&nbsp;&#8212;&#x4E2D;&#0;&apos;</title>")))
       .toBe("\"A's\" &lt; &middot; —中&#0;'");
+    // 超出範圍（會讓 fromCodePoint 丟例外）、代理字元、C1 控制字元都原樣留著
+    expect(titleOf(page("<title>a&#x110000;&#9999999;&#xD800;&#150;b</title>"))).toBe("a&#x110000;&#9999999;&#xD800;&#150;b");
   });
 
   it("takes the first <title> and still lets an explicit artifact tag win", () => {

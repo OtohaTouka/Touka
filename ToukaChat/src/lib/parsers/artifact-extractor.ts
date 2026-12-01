@@ -30,22 +30,23 @@ const NAMED_ENTITIES = new Map([['amp', '&'], ['lt', '<'], ['gt', '>'], ['quot',
 function decodeEntity(raw: string, body: string): string {
   if (body[0] !== '#') return NAMED_ENTITIES.get(body) ?? raw;
   const code = body[1] === 'x' || body[1] === 'X' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
-  return code >= 0x20 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : raw;
+  const control = code < 0x20 || (code >= 0x7f && code <= 0x9f);
+  return !control && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : raw;
 }
 
 /**
- * 網頁自己寫的第一個 `<title>`：還原 entity（每個只還原一次）、壓成一行；沒有、空的或還沒寫完
- * （串流中）回 undefined。只看第一個 `<svg` 之前：SVG 裡的 `<title>` 是圖形的說明，不是頁面名稱。
- * 只用線性的字串搜尋，內容很長也不會變慢。
+ * 網頁自己寫的第一個 `<title>`：還原 entity（每個只還原一次）、壓成一行；沒有、空的、還沒寫完
+ * （串流中）或在 SVG 裡（那是圖形的說明，不是頁面名稱）回 undefined。只用線性的字串搜尋。
  */
 function pageTitle(html: string): string | undefined {
-  const svg = html.search(/<svg[\s>]/i);
-  const head = svg < 0 ? html : html.slice(0, svg);
-  const at = head.search(/<title[\s>]/i);
-  const start = at < 0 ? -1 : head.indexOf('>', at) + 1;
-  const end = start <= 0 ? -1 : head.slice(start).search(/<\/title\s*>/i);
+  const at = html.search(/<title[\s>]/i);
+  if (at < 0) return undefined;
+  const before = html.slice(0, at);
+  if ((before.match(/<svg[\s>]/gi)?.length ?? 0) > (before.match(/<\/svg\s*>/gi)?.length ?? 0)) return undefined;
+  const start = html.indexOf('>', at) + 1;
+  const end = html.slice(start).search(/<\/title\s*>/i);
   if (end < 0) return undefined;
-  const title = head.slice(start, start + end).replace(/&(#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z]+);/g, decodeEntity);
+  const title = html.slice(start, start + end).replace(/&(#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z]+);/g, decodeEntity);
   return title.replace(/\s+/g, ' ').trim() || undefined;
 }
 
