@@ -20,6 +20,11 @@ import { ThinkingFold } from "./ThinkingFold";
 import { MessageNode, TreeHistory } from '@/lib/tree_history';
 import { useTheme } from "@/lib/ThemeContext";
 import { SafeMarkdown } from "@/components/markdown/SafeMarkdown";
+import { MARKDOWN_BLOCK_COMPONENTS } from "@/components/markdown/markdownBlockComponents";
+
+// 回覆文字框：區塊之間固定間距；段落自己保留換行（UX 規則，見 MARKDOWN_BLOCK_COMPONENTS）；
+// 英文單字不拆成兩行，只有一個字長到放不下時才斷（如很長的網址）
+const REPLY_TEXT_CLASS = "prose dark:prose-invert max-w-none wrap-anywhere leading-relaxed space-y-3";
 
 interface MessageItemProps {
   msg: MessageNode;
@@ -74,8 +79,10 @@ export const MessageItem = React.memo(({
   }, []);
 
   const markdownComponents = React.useMemo(() => ({
+    ...MARKDOWN_BLOCK_COMPONENTS,
     pre({ children }: { children?: React.ReactNode }) { return <>{children}</>; },
-    code({ className, children, ...props }: React.ComponentPropsWithoutRef<'code'>) {
+    // react-markdown 會傳 `node`（hast 節點），不能跟著 props 展開到 <code> 上
+    code({ className, children, node: _node, ...props }: React.ComponentPropsWithoutRef<'code'> & { node?: unknown }) {
       const match = /language-(\w+)/.exec(className || '');
       const isBlock = Boolean(className) || String(children).includes('\n');
       const codeContent = String(children).replace(/\n$/, '');
@@ -213,7 +220,7 @@ export const MessageItem = React.memo(({
                             {modelName}
                           </div>
                         )}
-                        <div className="prose dark:prose-invert max-w-none break-all leading-relaxed whitespace-pre-wrap" style={{ fontSize: 'inherit' }}>
+                        <div className={REPLY_TEXT_CLASS} style={{ fontSize: 'inherit' }}>
                           <SafeMarkdown components={markdownComponents}>
                             {cleanContent}
                           </SafeMarkdown>
@@ -223,7 +230,7 @@ export const MessageItem = React.memo(({
                   })}
                 </div>
               ) : (
-                <div className="prose dark:prose-invert max-w-none break-all leading-relaxed whitespace-pre-wrap" style={{ fontSize: 'inherit' }}>
+                <div className={REPLY_TEXT_CLASS} style={{ fontSize: 'inherit' }}>
                   <SafeMarkdown components={markdownComponents}>
                     {msg.content}
                   </SafeMarkdown>

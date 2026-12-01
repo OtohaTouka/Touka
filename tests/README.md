@@ -78,6 +78,12 @@ tests/
 
 既有測試照第 1 題甲調整：`test_hard_floor_security.py`、`test_hard_floor_roots_security.py` 的一般指令清單把 `git commit` 換成 `git log --grep`（commit 現在是 F8，原本要驗的「引號裡的字不被誤判」不變）；`test_request_project_ownership_security.py` 拿掉「佔位編號不寫交班檔」那條（交班檔整個不寫了，由 `test_handover_file.py` 接手）。
 
+### 回覆的排版（2026-12-01，路線圖第 19 項 A1）
+
+| 檔案 | 說明 |
+|---|---|
+| `markdownBlockComponents.test.tsx`（ToukaChat） | **回覆的區塊樣式**：段落與緊湊清單項目保留自己換的行；清單、巢狀清單、鬆散項目、引用裡沒有夾在區塊之間的空白文字，項目裡的程式碼、標題、分隔線、引用、表格後面接文字也一樣；不換行空白與字之間的空白留著；鬆散清單的項目間距比項目裡的段落寬；硬換行只換一次；清單有符號與編號、有序清單保留起始編號、勾選項目不加符號但同一清單的一般項目有；六級標題加粗；引用、分隔線、表格格子的線用字色加透明度、引用不變灰也不降透明度；表格格子有框與內距；Markdown 的 node 不會漏到頁面上（`MessageItem.test.tsx` 另測兩種回覆框都用區塊間距、只在放不下時斷字、回覆框本身不保留換行、程式碼不帶 node，以及使用者自己打的換行） |
+
 ### 每個裝置一張續期卡（ADR-0334）
 
 | 檔案 | 說明 |
@@ -201,6 +207,8 @@ tests/
 | `unit/test_outputs_route_links_security.py` | R15：`/v1/outputs` 的 `outputs` 或檔名換成連結時回 404、不送出另一端的內容；標頭、Range、If-Range 和直接送出一樣；不能當一段的檔名回 403。 |
 | `unit/test_personal_drive_links_security.py` | 個人空間的檔案動詞（read、write、append、edit、delete、list、find、grep 與目錄重建）在根、中間或最後一段換成連結時都不讀寫、不列出另一端。 |
 | `unit/test_terminal_drive_links_security.py` | R15：個人空間換成連結時終端不執行，回固定原因的 `permission_denied`、不帶路徑。 |
+| `unit/test_command_output_file.py` | 指令輸出存成檔案的純函式（ADR-0340）：檔名是 UTC 時間加執行編號、子代理代號在後面照時間排序、編號格式不對不組檔名；超過上限保留頭尾、切在字元邊界、註明省略；檔頭與輸出位元組照原樣；指紋是檔案的 sha256；只刪 Touka 檔名裡最舊的；檔頭的指令偽造不了其他行；剛寫的檔名排最舊也不刪；附到結果上：文字結果第一行並說存在誰的個人空間、JSON 結果是第一個鍵後的欄位，成功判定、結束碼與錯誤類別都不變、前 2,000 字看得到。 |
+| `unit/test_command_output_save.py` | 指令輸出存進個人空間（ADR-0340）：工具說明與參數；前景存下全部、沒設不寫、檔名不受參數影響、被取消存下已收到的；背景、核准後、被拒不存；`stop_command` 只存一份並附位置；重置中不存；寫不進去不影響結果；刪最舊時不碰別的檔名、資料夾與連結、剛寫的不刪；`commands` 是連結就拒絕；子代理存進派它的靈魂（用真的子代理代號，結果說存在派它的靈魂那裡）、派它的不是靈魂或沒有窄開關不存、個人空間不存在不替它建、刪除中不存、同時存兩個都在；重置等寫到一半的存檔、之後的不寫；第二次取消照樣附位置；存檔途中停止不改結束碼；核准的被停止存下已收到的；停止不會一直等；`save_output` 不是布林時說明沒存；換了事件迴圈照樣排隊；跑很久的指令用結束時間命名、撐過下一次存檔；跑完正在存時那一輪結束只存一份、只附一次。 |
 | `unit/test_terminal_agent_stop.py` | 重置與刪除停掉代理人的全部終端指令：行程帶 agent_id 登記、cwd 經 `zone_handoff` 交出；進行中不啟動（`agent_busy`）；`stop_agent_commands` 取消背景與待審批工作並殺掉登記的行程，別的代理人不受影響。spawn 用替身。 |
 | `unit/test_agent_reset_links_security.py` | R15：重置時個人空間根是連結就整個失敗、什麼都不動；`outputs`／`missions` 是連結只刪連結本身；`.touka` 是連結時目錄檔那一項失敗；勾選清除時連結在準備清除之前就被擋、稽核記 `drive_linked`。 |
 | `unit/test_custom_model_links_security.py` | 刪除與改名自訂模型時 `custom/<id>/drive` 是連結就回 409 `AGENT_DRIVE_LINKED`、什麼都不動也不停指令；一般刪除先停這個模型的指令。 |
@@ -261,7 +269,7 @@ tests/
 | `integration/test_dev_channel_router.py` | ADR-0335 PR 1b：開發者通道的入口：管理員入口只給人類管理員（代打、靈魂、一般使用者都不行）、CSRF、只有開啟者能產生憑證、換開啟者或作廢後舊憑證 401、開關關著 404、憑證不是身分、回報分頁與狀態只往前、公告的拒收條件（含看不見的字元）、存檔拒收對錯誤碼、查工作在事件迴圈上跑、只有開發者閘讀憑證標頭；PR 2：歷史入口只給人類管理員、不快取、不建檔、開關關著也看得到、壞檔標示與改名後的份數 |
 | `integration/test_local_bridge_router.py` | ADR-0312：配對只給人類管理員、權杖不等於身分、工作經端點來回 |
 | `unit/test_local_files_tool.py` | ADR-0312：誰拿得到本機檔案工具、結果怎麼交給模型、參數合約、內建風險分類只在設定檔成功載入時生效 |
-| `unit/test_dev_channel_store.py` | ADR-0335：開發者通道的存檔：開關關著不建任何東西、上限與拒收、壞檔改名與編號接續、遮罩、公告只給指定的靈魂 |
+| `unit/test_dev_channel_store.py` | ADR-0335：開發者通道的存檔：開關關著不建任何東西、上限與拒收、壞檔改名與編號接續、遮罩、公告只給指定的靈魂、開關檔讀檔出錯（給閘的是讀不到）與內容壞掉（當成關）分開 |
 | `unit/test_dev_channel_gate.py` | ADR-0335：誰能用開發者通道，每個條件逐一拿掉；子代理換成派它的靈魂；標頭不算身分 |
 | `unit/test_dev_channel_tool.py` | ADR-0335：工具列不列、硬叫被拒、回報附這段對話的失敗、子代理只能回報、三種模式的核准、公告是資料 |
 | `unit/test_dev_channel_failures.py` | ADR-0335：最近工具失敗：哪些算失敗（和執行器同一條規則）、以對話分開、排除無痕群聊 SNS、出錯不影響對話 |

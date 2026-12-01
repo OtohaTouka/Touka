@@ -19,6 +19,7 @@
 
 ## 成品預覽結果給靈魂看（ADR-0339，artifact-feedback PR 2）
 
+- 成品名稱（`lib/parsers/artifact-extractor.ts`）：`<touka_artifact title=…>` 寫明的最優先；網頁成品再來用它自己的第一個 `<title>`（壓成一行、還原 entity，串流中還沒寫完就先不用；在 SVG 裡的不算，那是圖形的說明）；都沒有才從程式碼區塊上面 3 行的文字找，找不到用預設名稱。這個名稱會顯示在成品區，也是靈魂收到的預覽結果裡的名稱。
 - 網頁、React 預覽用 `components/artifacts/CheckedFrame.tsx`（`hooks/useArtifactRenderReport.ts`）：框的文件用 `srcDoc` 在掛上前設好，最前面是 `sandbox.ts` 的回報程式（`buildCheckReporter`）。只收 `event.source` 是這個框的訊息（監聽在 commit 時註冊）；nonce 每次換，只分辨同一個框的不同次渲染。同一份文件最多認 `MAX_FRAME_RUNS` 次執行（超過就不理、也不判斷換頁）、每次執行只收第一則回報。React 成品的結果記在產生那個框的內容名下。
 - 狀態：有問題是出錯、`REPORT_TIMEOUT_MS` 內沒回報是沒能檢查；框 load 的次數比執行次數多、`RELOAD_HELLO_WAIT_MS` 內沒有新的執行就算換頁，移除框並說明（成品還沒綁到回覆節點時不判斷）。流程圖的語法錯是 `MermaidSyntaxError`，其他失敗算沒能檢查；React 轉譯失敗算出錯。預覽下方一行小字（`PreviewCheckStatus`，`artifacts.check.*`）。
 - 結果只放記憶體（`lib/artifacts/renderCheckResults.ts`），換帳號、換後端時清掉。`StreamRegistryProvider` 送新訊息時，用 `renderChecksBefore` 帶它前面那一則 assistant 回覆的結果（最多 5 筆，其餘算 `more`），群聊、無痕、被停止或出錯的回覆不帶；`fetchChatStream` 只在送給 Touka 後端時放進 `artifact_checks`。前端型別 `ArtifactRenderReport` 寫在 `lib/artifacts/renderCheck.ts`（欄位寬鬆接收，合約裡沒有 schema）。實際驗證：`e2e-real/artifact-checks.spec.ts`。
@@ -78,6 +79,7 @@
 ## 模型輸出的 Markdown 與流程圖（ADR-0294）
 
 - 聊天訊息（`MessageItem` 兩處）與 artifact 的 Markdown（`ArtifactView` 的 `MarkdownRenderer`）一律用 `components/markdown/SafeMarkdown.tsx`；呼叫端可以加自己的元件，`img` 換不掉；不收 rehype 外掛，原始 HTML 不顯示。新的顯示處也要用它（`src/` 裡只有它能匯入 `react-markdown`）。
+- 聊天回覆的排版（路線圖第 19 項 A1）：專案沒有裝 typography 外掛，`prose` 沒有作用，清單、標題、引用、表格的樣式由 `components/markdown/markdownBlockComponents.tsx` 的 `MARKDOWN_BLOCK_COMPONENTS` 給（`MessageItem` 放在自己的 `pre`、`code` 前面）。回覆框 `space-y-3` 給區塊之間的距離、`wrap-anywhere` 只在一個字放不下時才斷開；回覆框本身不設 `whitespace-pre-wrap`（否則 Markdown 夾在區塊之間的換行字元會變成空白行），改由段落與清單項目自己設，裡面換的行照舊保留。清單、清單項目、引用拿掉緊鄰區塊（前面或後面是區塊）的空白字串（保留換行的清單項目裡，巢狀清單與引用會繼承）；引用左線、分隔線、表格框線用字色加透明度（`border-current/30`），引用不變灰也不降透明度，彩色的使用者泡泡上才看得到；段落與清單項目拿掉硬換行 `<br>` 後面的換行字元。元件不把 react-markdown 的 `node` 傳到頁面。
 - 圖片：`lib/markdownImagePolicy.ts` 解析網址後比來源。前端頁面同來源、目前連線的後端同來源、後端是本機時同協定同埠號的另一種本機寫法照常顯示，加 `referrerPolicy="no-referrer"`；其他顯示「外部圖片（未載入）＋網站名稱」（`markdown.external_image_blocked`），是在新分頁開的連結（`noopener noreferrer`）；帶帳號密碼的網址與其他協定只有文字、沒有連結。
 - 流程圖：`lib/artifacts/mermaidSandbox.ts` 的 `renderMermaidInSandbox(id, text)` 在一個隱藏的沙箱框裡畫（`ARTIFACT_SANDBOX`＋`ARTIFACT_CSP`，畫圖當下載不到任何外部資源），回傳 SVG 字串；框只建一次、各圖共用（載入失敗或某張圖逾時就重建，其他在等的圖改在新框重送一次）；同一個 `id` 一次只送一個請求，新內容取代還在等的舊內容，被取代的呼叫拿到最新那份的結果，每張圖的 15 秒從送進框才算；第一次畫圖時才載入 mermaid（產品程式不要匯入 `mermaid`，型別除外）。框裡套用 `MERMAID_CONFIG`（`lib/artifacts/mermaidConfig.ts`，圖裡的設定指令改不了 `secure` 列的欄位，含三個樣式欄位）。回傳的 SVG 經 `lib/artifacts/sanitizeMermaidSvg.ts` 再放進頁面：外部網址的屬性與樣式片段移除，文字標籤（`foreignObject`）與 `click` 連結保留，連結在新分頁開。
 

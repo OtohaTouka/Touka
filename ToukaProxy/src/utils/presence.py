@@ -6,11 +6,16 @@
 
 from typing import Any
 
+from src.models.identity import AgentIdentity
 from src.utils.auth_mode import AUTO_MODES, normalize_auth_mode
 
 # 這些 run 都沒有人在場：子代理只收文字（卡會被吞掉）、派工是代理人交辦、心跳是排程。
 # 判斷只看伺服器設定的情境標記，不看角色名稱。
 HEADLESS_RUN_FLAGS = ("subagent_run", "dispatch_run", "heartbeat_run")
+
+# 子代理的臨時身分 ``__subagent_<8 碼>__``（``subagent_tools`` 派出時產生；
+# 存下的指令輸出用那 8 碼當代號）
+SUBAGENT_ID_PREFIX = "__subagent_"
 
 # 子代理 ctx 裡由伺服器寫入的欄位（ADR-0333；``subagent_tools._mark_subagent_run`` 寫）
 SUBAGENT_PROJECT_COMMANDS = "subagent_project_commands"  # 這個子代理能在專案裡跑指令
@@ -50,11 +55,24 @@ def subagent_project_commands(
     )
 
 
+def is_project_subagent(ctx: Any) -> bool:
+    """窄開關打開的子代理（ADR-0333；兩個欄位都只由伺服器在派出時寫）。"""
+    return ctx.get("subagent_run") is True and ctx.get(SUBAGENT_PROJECT_COMMANDS) is True
+
+
+def project_subagent_parent(ctx: Any) -> AgentIdentity | None:
+    """窄開關打開的子代理：派它的靈魂（審查員的費用、存下的指令輸出都歸它）；其他回 None。"""
+    parent = ctx.get(PARENT_IDENTITY)
+    if is_project_subagent(ctx) and isinstance(parent, AgentIdentity):
+        return parent
+    return None
+
+
 def commands_attended(ctx: Any) -> bool:
     """專用空間的專案指令算不算「有人在場」：有人在場，或是窄開關打開的子代理（ADR-0333）。"""
     if is_human_present(ctx):
         return True
-    return ctx.get("subagent_run") is True and ctx.get(SUBAGENT_PROJECT_COMMANDS) is True
+    return is_project_subagent(ctx)
 
 
 # 沒人在場時，需要核准的動作交給誰（<approval_context> 與被擋建議共用，ADR-0316）

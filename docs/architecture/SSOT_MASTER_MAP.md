@@ -33,6 +33,8 @@
 | 這一輪實際送出的請求有沒有工具（ADR-0323） | `handlers/adapters/base.round_has_tools` | 四家的誠實度檢查、`hold_tool_setting` |
 | 看板每格的圖示、狀態字與原因 | `ToukaProxy/src/services/mission_status.py` `TASK_ICONS`、`task_status_parts`、`task_reason` | `<mission_awareness>`（`middleware/layers/context.py`）、`mission_tools` 的 `get_board` |
 | 子代理的時限、外部派工沒接通的說法 | `tools/contracts.py` `SUBAGENT_TIMEOUT_SECONDS`、`limit_minutes`（說明用的分鐘數）、`EXTERNAL_DISPATCH_NOTE` | `subagent_tools`（執行與派工情境 `_dispatch_situation`）、`mission_tools`（等候訊息、initialize） |
+| 存下的指令輸出：檔名、上限、保留數、檔頭、指紋、附到結果的寫法（ADR-0340） | `ToukaProxy/src/utils/command_output_file.py`（`MAX_SAVED_OUTPUT_BYTES`、`SAVED_HEAD_BYTES`、`MAX_SAVED_OUTPUT_FILES`、`COMMANDS_DIR`、`saved_file_name`、`attach_save_note`）；存到哪、寫檔與刪舊檔 `services/command_output_store.py`（`resolve_target`、`save_command_output`、重置前等存檔寫完的 `wait_for_saves`） | `tools/terminal.py`（前景、背景、等核准、被停止；`stop_agent_commands`） |
+| 窄開關的子代理算誰的（審查員的費用、存下的指令輸出；ADR-0340）；子代理身分的前綴 | `utils/presence.py` `is_project_subagent`、`project_subagent_parent`、`SUBAGENT_ID_PREFIX` | `tool_executor._review_identity`、`services/command_output_store.py`、`subagent_tools`（派出時產生身分）、`utils/command_output_file.subagent_tag` |
 | 沒人在場時需要核准的動作交給誰、被擋後的建議 | `utils/presence.py` `no_human_followup`、`blocked_call_suggestion` | `<approval_context>`、`ToolExecutor`、`approval_flow`、`tools/terminal.py` |
 
 ## 請求帶的專案要核對（2026-11-16，ADR-0304 補記）
@@ -770,7 +772,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/utils/tool_outcome.py` 的 `result_counts_as_success` | 工具結果算不算成功：畫面、hook、失敗紀錄共用（原本寫在 `tool_executor` 裡）。 |
 | `ToukaProxy/src/utils/dev_channel_redact.py` 的 `redact_report_text` | 回報與失敗片段存下前的遮罩。 |
 | `ToukaProxy/src/services/dev_channel_failures.py` | 最近工具失敗（只在記憶體，以靈魂與對話分開）；只由 `react_core.run_react_loop` 寫。 |
-| `ToukaProxy/src/services/dev_channel_auth.py` 的 `require_dev_channel_token` | 開發者入口唯一的閘：憑證錯一律 401、開關關著或開啟者已不是啟用中的管理員 404；只回開關狀態，不產生身分。 |
+| `ToukaProxy/src/services/dev_channel_auth.py` 的 `require_dev_channel_token` | 開發者入口唯一的閘：開關檔讀檔出錯時不判斷憑證、一律 503 `DEV_CHANNEL_BUSY`；其餘憑證錯 401、開關關著或開啟者已不是啟用中的管理員 404；只回開關狀態，不產生身分。 |
 | `ToukaProxy/src/services/authorization_gateway.py` 的 `is_active_admin` | 開啟者現在是不是啟用中的管理員（開發者閘與 `owned_only_by_active_admin` 共用）。 |
 | `ToukaProxy/src/utils/hidden_text.py` 的 `has_hidden_characters` | 看不見的字元（控制、格式、私用、代理對、未指派、行與段落分隔）判斷；開發者通道的公告與對象用它拒收。另有兩份同樣的類別清單：命令列小工具（只用標準函式庫）與設定頁的 `ToukaChat/src/lib/visible_text.ts`（兩者再加變體選擇符，用來顯示時跳脫）；`test_dev_channel_cli.py` 與 `test_dev_channel_visible_text_sync.py` 比對三份一致。 |
 | `ToukaProxy/src/services/active_work.py` 的 `active_work_counts` | 正在跑的工作數量（七類加合計；串流含還沒開始串流的網頁請求，要在事件迴圈上呼叫）；開發者入口與遊戲開發期間更新 Docker 前的檢查都用它，各類數字只從各自的登記表算。 |
