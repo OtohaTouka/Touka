@@ -272,7 +272,11 @@ class DevChannelStore:
     def _warn_once(self, name: str) -> None:
         if name not in self._warned:
             self._warned.add(name)
-            logger.error("The dev channel file %s is unreadable.", name)
+            logger.error(
+                "The dev channel file %s is unreadable; reading it as empty "
+                "(the developer gate answers busy for state.json).",
+                name,
+            )
 
     def _load_state(self) -> DevChannelState | None:
         """沒有檔（含檢查後才被刪）或內容壞掉當成關；讀檔出錯回 None。"""
@@ -603,7 +607,7 @@ def _shared_store() -> DevChannelStore:
 
 
 def get_dev_channel_store() -> DevChannelStoreProtocol:
-    """程序裡共用的那一份（agent 這一側：工具、提醒層、憑證閘讀開關）。"""
+    """程序裡共用的那一份（agent 這一側：工具、提醒層）。"""
     return _shared_store()
 
 
@@ -613,5 +617,5 @@ def get_dev_channel_admin_store() -> DevChannelAdminStore:
 
 
 def get_dev_channel_dev_store() -> DevChannelDevStore:
-    """同一份，開發者入口只看得到回報與公告。"""
+    """同一份，開發者入口只看得到開關（給閘）、回報與公告。"""
     return _shared_store()
