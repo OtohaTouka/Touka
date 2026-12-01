@@ -29,6 +29,11 @@ from src.utils.async_db import SessionPersistenceError, session_service
 logger = logging.getLogger(__name__)
 
 CACHE_KEY: Final = "mission_conversation_cache"
+# 每輪注入時查不到這段對話綁給誰：告訴模型這一輪沒讀到，免得它以為沒有清單而整張換新（ADR-0340）
+BOARD_NOT_READ_NOTE: Final = (
+    "The task list of this conversation could not be read this turn. It may still exist: "
+    "do not start a new one; check it with get_board later."
+)
 
 
 class ConversationLookupError(Exception):

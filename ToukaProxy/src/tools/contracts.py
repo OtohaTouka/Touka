@@ -5,6 +5,10 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from memory_server.models.mission import Task
+from memory_server.services.mission_manager import (
+    MAX_TASK_DESCRIPTION_CHARS,
+    MAX_TASKS_PER_BOARD,
+)
 from memory_server.tools.contracts import (
     MEMORY_ACTION_CONTRACTS,
     PublicToolInput,
@@ -45,7 +49,7 @@ class MissionTaskInput(PublicToolInput):
     """Public input model for MissionTask."""
 
     task_id: str = Field(description="子任務代碼 (如 t1)")
-    description: str = Field(description="子任務內容")
+    description: str = Field(max_length=MAX_TASK_DESCRIPTION_CHARS, description="子任務內容")
     dependency_task_ids: list[str] = Field(default_factory=list, description="前置子任務 ID 清單")
     verification_cmd: str | None = Field(None, description="任務測試驗證指令")
     boundary_rules: list[str] = Field(default_factory=list, description="開發禁令與規範")
@@ -81,7 +85,9 @@ class MissionInitializeInput(MissionTargetInput):
 
     action: Literal["initialize"]
     goal: str = Field(min_length=1, description="任務大目標")
-    tasks: list[MissionTaskInput] = Field(default_factory=list, description="初始子任務清單")
+    tasks: list[MissionTaskInput] = Field(
+        default_factory=list, max_length=MAX_TASKS_PER_BOARD, description="初始子任務清單"
+    )
     notify_on_complete: bool = Field(
         False,
         description=(
@@ -142,6 +148,44 @@ class MissionReviewInput(MissionTargetInput):
     critic_model: str | None = Field(None, description="critic 模型；沿現行高風險異模型與降級政策")
 
 
+class MissionAddInput(MissionTargetInput):
+    """Public input model for MissionAdd（ADR-0340 PR 2）."""
+
+    action: Literal["add_tasks"]
+    tasks: list[MissionTaskInput] = Field(
+        min_length=1,
+        max_length=MAX_TASKS_PER_BOARD,
+        description="要加的子任務；task_id 不能和現有或拿掉過的撞",
+    )
+    after_task_id: str | None = Field(None, description="插在這一步後面；省略就接在最後")
+
+
+class MissionEditInput(MissionTargetInput):
+    """Public input model for MissionEdit（ADR-0340 PR 2）：只限還沒開始的步驟."""
+
+    action: Literal["edit_task"]
+    task_id: str = Field(description="要改寫的子任務 ID（只限 TODO）")
+    description: str | None = Field(
+        None, max_length=MAX_TASK_DESCRIPTION_CHARS, description="新的子任務內容"
+    )
+    dependency_task_ids: list[str] | None = Field(None, description="新的前置子任務 ID 清單")
+
+    @model_validator(mode="after")
+    def require_a_change(self) -> MissionEditInput:
+        """至少改一樣."""
+        if self.description is None and self.dependency_task_ids is None:
+            msg = "description or dependency_task_ids is required"
+            raise ValueError(msg)
+        return self
+
+
+class MissionRemoveInput(MissionTargetInput):
+    """Public input model for MissionRemove（ADR-0340 PR 2）：只限還沒開始的步驟."""
+
+    action: Literal["remove_task"]
+    task_id: str = Field(description="要拿掉的子任務 ID（只限 TODO、沒有別的步驟依賴它）")
+
+
 class LegacyArtifactInput(PublicToolInput):
     """Validated compatibility input; never included in public tool schemas."""
 
@@ -161,6 +205,9 @@ MISSION_ACTION_CONTRACTS = {
     "await_dispatch_result": MissionAwaitInput,
     "finalize": MissionFinalizeInput,
     "request_review": MissionReviewInput,
+    "add_tasks": MissionAddInput,
+    "edit_task": MissionEditInput,
+    "remove_task": MissionRemoveInput,
 }
 
 

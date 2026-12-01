@@ -44,18 +44,19 @@ def test_known_builtin_tool_names_returns_frozenset():
 
 def test_offline_suite_metrics():
     report = harness.run_suite(SEED_CASES, mode="offline", known=_KNOWN)
-    assert report.n_cases == 12  # 9 ＋ 2 relevance ＋ long-run-monitor（P2b 轉正）
-    assert report.total_calls == 13  # +3（監控案：execute_command/get_command_result/stop_command）
-    # 8 個 selection 案例中 7 個 ok（relevance 案非 selection、不計入分母；監控案達標）
-    assert report.tool_selection_accuracy == pytest.approx(7 / 8)
-    assert report.wrong_tool_rate == pytest.approx(1 / 13)
-    assert report.hallucinated_tool_rate == pytest.approx(1 / 13)
-    assert report.invalid_param_rate == pytest.approx(1 / 13)
-    assert report.tool_error_rate == pytest.approx(1 / 13)
-    assert report.avg_tool_calls_per_case == pytest.approx(13 / 12)
+    # 9 ＋ 2 relevance ＋ long-run-monitor（P2b 轉正）＋ mission-add-step（ADR-0340 PR 2）
+    assert report.n_cases == 13
+    assert report.total_calls == 14  # +3（監控案：execute_command/get_command_result/stop_command）
+    # 9 個 selection 案例中 8 個 ok（relevance 案非 selection、不計入分母；監控案達標）
+    assert report.tool_selection_accuracy == pytest.approx(8 / 9)
+    assert report.wrong_tool_rate == pytest.approx(1 / 14)
+    assert report.hallucinated_tool_rate == pytest.approx(1 / 14)
+    assert report.invalid_param_rate == pytest.approx(1 / 14)
+    assert report.tool_error_rate == pytest.approx(1 / 14)
+    assert report.avg_tool_calls_per_case == pytest.approx(14 / 13)
     assert report.policy_denial_accuracy == pytest.approx(1.0)
-    # 達標案例：5 單回合（t=1）＋explore-then-write（t=2）＋監控案（t=1，首回合即選到）→ 8/7
-    assert report.avg_turns_to_success == pytest.approx(8 / 7)
+    # 達標案例：6 單回合（t=1）＋explore-then-write（t=2）＋監控案（t=1，首回合即選到）→ 9/8
+    assert report.avg_turns_to_success == pytest.approx(9 / 8)
     # 2 個 relevance 案錄的都是零呼叫 → 克制率 100%
     assert report.abstention_accuracy == pytest.approx(1.0)
 

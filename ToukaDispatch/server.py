@@ -34,7 +34,7 @@ from mcp import types
 from mcp.server import MCPServer, mcpserver
 from mcp.shared.exceptions import MCPError
 from memory_server.models.mission import TaskStatus
-from memory_server.services.mission_manager import MissionManager
+from memory_server.services.mission_manager import MissionBookUnreadableError, MissionManager
 from memory_server.utils.content_guard import sanitize_memory_content
 from memory_server.utils.no_follow import LinkRefusedError
 from memory_server.utils.zone_paths import ZoneSegmentError
@@ -71,6 +71,8 @@ _session_mgr = SessionManager()
 _telemetry = DispatchTelemetry()
 # 看板的資料夾被換成連結或名稱不能用（ADR-0293）：固定訊息，不帶路徑或例外原文
 BOARD_UNAVAILABLE = "The mission board cannot be used: its folder is a link or has an invalid name."
+# 看板檔讀不懂（ADR-0340）：確定沒寫、重試也一樣；固定訊息
+BOARD_UNREADABLE = "The mission board file cannot be read, so nothing was changed. Do not retry."
 
 
 @dataclass(frozen=True)
@@ -419,6 +421,29 @@ async def dispatch_initialize_mission(
         return f"Error: {e}"
 
 
+async def _bound_mission_error(manager: Any, identity: Any, session: Any) -> str | None:
+    """Board 完整性檢查（ADR-0064 A3）；不能寫時回錯誤文字.
+
+    外部 session 只能寫入「被指派且仍為當前」的 mission，與 dispatch_get_board 對齊——防止陳舊
+    外部 session（clear_mission_tokens 不清 _sessions，故 session 仍在 TTL 內有效）變更已被
+    替換掉的 mission 的 FSM。看板檔讀不懂也回錯誤文字，不漏出例外（ADR-0340）。
+    """
+    if not (session.is_external and session.bound_mission_id):
+        return None
+    try:
+        current = await manager.get_current_mission(identity)
+    except (LinkRefusedError, ZoneSegmentError):
+        return f"Error: {BOARD_UNAVAILABLE}"
+    except MissionBookUnreadableError:
+        return f"Error: {BOARD_UNREADABLE}"
+    if current is None or current.mission_id != session.bound_mission_id:
+        return (
+            "Error: Your assigned mission is no longer active."
+            " The mission board has changed since your session was created."
+        )
+    return None
+
+
 async def dispatch_update_task(
     session_token: str,
     task_id: str,
@@ -456,20 +481,9 @@ async def dispatch_update_task(
         return f"Error: Invalid status '{status}'. Valid: TODO, DOING, DONE, FAILED, BLOCKED."
     identity = _get_dispatch_identity()
     manager = MissionManager()
-
-    # Board 完整性檢查（ADR-0064 A3）：外部 session 只能寫入「被指派且仍為當前」的
-    # mission，與 dispatch_get_board 對齊——防止陳舊外部 session（clear_mission_tokens
-    # 不清 _sessions，故 session 仍在 TTL 內有效）變更已被替換掉的 mission 的 FSM。
-    if session.is_external and session.bound_mission_id:
-        try:
-            current = await manager.get_current_mission(identity)
-        except (LinkRefusedError, ZoneSegmentError):
-            return f"Error: {BOARD_UNAVAILABLE}"
-        if current is None or current.mission_id != session.bound_mission_id:
-            return (
-                "Error: Your assigned mission is no longer active."
-                " The mission board has changed since your session was created."
-            )
+    integrity_error = await _bound_mission_error(manager, identity, session)
+    if integrity_error is not None:
+        return integrity_error
 
     # #11 fix: external-AI task text must pass the H3 content guard (truncate +
     # detect prompt-injection) before it reaches the supervising agent's LLM

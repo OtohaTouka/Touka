@@ -163,8 +163,8 @@ def source_fixture(tmp_path: Path) -> Path:
         ),
         (
             "ToukaMemory/src/memory_server/services/mission_manager.py",
-            't.get("review_required", False)',
-            't.get("new_review_field", False)',
+            'raw.get("review_required", False)',
+            'raw.get("new_review_field", False)',
         ),
         (
             "ToukaMemory/src/memory_server/tools/__init__.py",

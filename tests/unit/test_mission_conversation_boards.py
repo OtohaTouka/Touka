@@ -352,7 +352,8 @@ async def test_too_many_open_boards_refuse_a_new_one(
 ) -> None:
     _ = zone_data_root
     monkeypatch.setattr(mm, "MAX_BOARDS_PER_AGENT", 2)
-    boards = {"a": _raw_board("a"), "b": _raw_board("b", status="DOING")}
+    now = mm.get_current_epoch()  # 剛更新過：沒做完、不到 30 天的清單不清（PR 2）
+    boards = {"a": _raw_board("a", updated=now), "b": _raw_board("b", status="DOING", updated=now)}
     path = _write("Alice", json.dumps({"format": 2, "boards": boards}))
     before = path.read_bytes()
 
@@ -390,7 +391,11 @@ async def test_a_file_that_stays_too_big_is_refused(
 ) -> None:
     _ = zone_data_root
     monkeypatch.setattr(mm, "MAX_BOOK_BYTES", 20_000)
-    boards = {"": _raw_board("P" * 10_000), "open": _raw_board("O" * 10_000, status="DOING")}
+    now = mm.get_current_epoch()  # 剛更新過：沒做完、不到 30 天的清單不清（PR 2）
+    boards = {
+        "": _raw_board("P" * 10_000),
+        "open": _raw_board("O" * 10_000, status="DOING", updated=now),
+    }
     path = _write("Alice", json.dumps({"format": 2, "boards": boards}))
     before = path.read_bytes()
     with pytest.raises(MissionBookFullError):

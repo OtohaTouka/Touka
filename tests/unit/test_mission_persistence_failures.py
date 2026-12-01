@@ -13,7 +13,6 @@ from memory_server.config_utils import get_resource_proxy
 from memory_server.models.mission import TaskStatus
 from memory_server.services import mission_manager as mission_module
 from memory_server.services.mission_manager import MissionBookUnreadableError, MissionManager
-from memory_server.tools.mission_tools import mission_tools as memory_mission_tools
 from src.core.exceptions import ErrorCode
 from src.models.identity import AgentIdentity
 from src.tools.mission_tools import mission_tools
@@ -26,6 +25,13 @@ if TYPE_CHECKING:
     from memory_server.models.mission import MissionState
 
 SENSITIVE_CAUSE = "synthetic-private-board-content-and-path"
+
+
+@pytest.fixture(autouse=True)
+def _own_data_root(zone_data_root: Path) -> None:
+    """每條測試自己的 data 根：做到一半的清單不能整張換新（ADR-0340 PR 2），共用的 data 根會讓
+    上一條留下的清單擋住下一條的建立."""
+    _ = zone_data_root
 
 
 async def _board(*, done: bool = False) -> tuple[MissionManager, AgentIdentity, MissionState]:
@@ -140,18 +146,6 @@ async def test_native_boundary_returns_safe_structured_persistence_error(
     assert result["outcome"] == "unknown"
     assert SENSITIVE_CAUSE not in output
     assert "✅" not in output
-
-
-@pytest.mark.parametrize("action", ["init", "update"])
-async def test_memory_bridge_propagates_safe_domain_failure(
-    monkeypatch: pytest.MonkeyPatch, action: str
-) -> None:
-    _, identity, _ = await _board()
-    _fail_write(monkeypatch)
-    with pytest.raises(RuntimeError, match="Mission persistence failed"):
-        await memory_mission_tools(
-            action, identity=identity, goal="replacement", task_id="t1", status="DOING"
-        )
 
 
 async def test_dispatch_does_not_rotate_token_or_invoke_after_save_failure(

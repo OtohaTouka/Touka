@@ -93,3 +93,26 @@ class TestUpdateTaskBoardIntegrity:
             session_token=internal, task_id="t1", status="DOING"
         )
         assert "no longer active" not in result, result
+
+    @pytest.mark.asyncio
+    async def test_update_task_answers_an_error_when_the_board_file_is_unreadable(
+        self, zone_data_root, monkeypatch
+    ):
+        """讀不懂的清單檔：完整性檢查回錯誤文字、不漏出例外、不寫（ADR-0340 PR 2）."""
+        monkeypatch.setenv("DISPATCH_TOKEN", "internal-secret")
+        from memory_server import config_utils
+        from memory_server.services.mission_manager import mission_board_path
+
+        from ToukaDispatch import server as ds
+
+        config_utils._reset_resource_proxy_cache()
+        path = mission_board_path(ds._get_dispatch_identity().agent_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{broken", encoding="utf-8")
+
+        external = ds._session_mgr.create_external_session("M-1", {"name": "ExternalAI"})
+        result = await ds.dispatch_update_task(
+            session_token=external, task_id="t1", status="DOING"
+        )
+        assert result == f"Error: {ds.BOARD_UNREADABLE}"
+        assert path.read_text(encoding="utf-8") == "{broken"
