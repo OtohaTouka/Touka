@@ -1,6 +1,7 @@
 """子代理的收尾與等結果綁在這一輪（ADR-0323 PR 3）.
 
-- 子代理-8 (1)：子代理的 ctx 拿掉主代理的 ``mission_awareness``（組裝時 ContextLayer 會把它注入）。
+- 子代理-8 (1)：子代理的 ctx 拿掉主代理的 ``mission_awareness``；ContextLayer 也不再拿 ctx 裡的
+  看板注入（ADR-0340 拆掉那段，任務清單只由 ToolLayer 注入）。
 - 子代理-8 (4)：背景子代理用 ``spawn_logged`` 開，正常關機
   （``cancel_all_background_tasks``）時被取消，等的一方收到「已取消」。
 - 子代理拒答：子代理這一輪的拒答、安全過濾、工具幻覺小提示記下來；沒有文字時結果寫明被拒答或被擋，
@@ -67,8 +68,8 @@ async def test_a_subagent_does_not_carry_the_parent_board(monkeypatch: pytest.Mo
     monkeypatch.setattr(context_layer, "render_mission_block", lambda _m: _BLOCK)
     base = PipelineContext(mission_awareness=SimpleNamespace(goal="parent"))
     parent_request = _request()
-    await context_layer.ContextLayer().process(parent_request, base)  # 對照組：主代理看得到
-    assert _BLOCK in str(parent_request.messages[0].content)
+    await context_layer.ContextLayer().process(parent_request, base)
+    assert _BLOCK not in str(parent_request.messages[0].content)  # ctx 帶著看板也不注入
 
     ctx = st._derive_context(base)
     st._mark_subagent_run(ctx, base, "goal", st.SubagentScope())

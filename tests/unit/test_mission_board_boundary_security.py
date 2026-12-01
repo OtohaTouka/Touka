@@ -55,7 +55,10 @@ class _Board:
     def __call__(self) -> _Board:
         return self
 
-    async def get_current_mission(self, _identity: AgentIdentity) -> SimpleNamespace:
+    async def get_current_mission(
+        self, _identity: AgentIdentity, *, conversation: str | None = None
+    ) -> SimpleNamespace:
+        _ = conversation
         return self.mission
 
 

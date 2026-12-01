@@ -92,12 +92,12 @@ def inject_openai_system(messages: list, ctx_str: str) -> None:
 
 
 def render_mission_block(mission: Any) -> str:
-    """把 Mission 物件渲染成 <mission_awareness> 區塊文字（ContextLayer / ToolLayer 共用）。
+    """把 Mission 物件渲染成 <mission_awareness> 區塊文字（ToolLayer 注入用）。
 
     以 XML 標籤包覆，含大目標、進度比例與逐項任務狀態。ContextLayer 早於 ToolLayer
-    執行、無法讀取後者才備妥的 mission，故兩層皆以本函式產生**一致**的區塊文字，
-    再各自注入 system（渲染 SSOT，避免格式漂移）。標籤名稱為 MISSION_AWARENESS，
-    供 ADR-0092 context breakdown 解析——不得更動。
+    執行、讀不到後者才備妥的清單，所以只由 ToolLayer 注入（ADR-0340 拆掉了 ContextLayer
+    只在測試裡走到的分支）。標籤名稱為 MISSION_AWARENESS，供 ADR-0092 context breakdown
+    解析——不得更動。
 
     Args:
         mission: 具 ``goal`` 與 ``tasks`` 屬性的任務看板物件（MissionState 形狀）。
@@ -127,26 +127,11 @@ def render_mission_block(mission: Any) -> str:
 
 
 class ContextLayer(ProxyLayer):
-    """負責將 IDE、專案與任務看板 (Mission) 上下文注入請求 (SOLID - SRP)。"""
+    """負責將 IDE 與專案上下文注入請求 (SOLID - SRP)；任務清單由 ToolLayer 注入。"""
 
     async def process(self, request: Any, ctx: PipelineContext) -> None:
         """依 ctx 與 request 附帶資訊注入各 context 區塊。"""
         is_anthropic = "anthropic" in str(type(request)).lower()
-        
-        # 1. 任務看板感知 (Mission Awareness) 注入 ⭐
-        # 以標籤包覆，確保 Agent 能區分這是在執行的任務上下文。
-        # 註：pipeline 中 ContextLayer 早於 ToolLayer，故生產路徑的 mission 由 ToolLayer
-        # 於備妥後自行注入（見 ToolLayer._inject_mission_awareness）；此分支保留供
-        # 「ctx 已預先帶有 mission」的呼叫端使用（渲染邏輯統一由 render_mission_block 提供）。
-        mission = ctx.get("mission_awareness")
-        if mission:
-            mission_text = render_mission_block(mission)
-            logger.info("ContextLayer: Injected mission awareness block.")
-
-            if is_anthropic:
-                self._inject_anthropic_system(request, mission_text)
-            else:
-                self._inject_openai_system(request.messages, mission_text)
 
         # 2. IDE Context Injection
         ide_ctx = getattr(request, "ide_context", None)

@@ -85,7 +85,8 @@ async def test_the_board_is_saved_outside_every_agent_folder(zone_data_root: Pat
     board = mission_board_path("Alice")
     assert board.parent == zone_data_root / "missions"
     assert board.is_file()
-    assert json.loads(board.read_text(encoding="utf-8"))["goal"] == "real goal"
+    stored = json.loads(board.read_text(encoding="utf-8"))  # 第 2 版：每段對話一張（ADR-0340）
+    assert stored["boards"][""]["goal"] == "real goal"
     assert zone_of(board, current_roots(), anchors=ALL_ANCHORS) is None
     assert zone_of(missions_dir(), current_roots(), anchors=ALL_ANCHORS) is None
     assert not (zone_data_root / "personal_drive" / "Alice" / "missions").exists()
@@ -203,7 +204,9 @@ def _who(agent_id: str) -> AgentIdentity:
 
 
 def _goal(agent_id: str) -> str:
-    return json.loads(mission_board_path(agent_id).read_text(encoding="utf-8"))["goal"]
+    """不屬於任何對話那張的目標（存檔第 2 版，ADR-0340）."""
+    book = json.loads(mission_board_path(agent_id).read_text(encoding="utf-8"))
+    return book["boards"][""]["goal"]
 
 
 async def test_delete_board_removes_only_that_board(zone_data_root: Path) -> None:
@@ -226,7 +229,7 @@ async def test_move_board_moves_the_board(zone_data_root: Path) -> None:
     assert not mission_board_path("MoveOld").exists()
     assert _goal("MoveNew") == "moving"
     moved = json.loads(mission_board_path("MoveNew").read_text(encoding="utf-8"))
-    assert moved["agent_id"] == "MoveNew"
+    assert moved["boards"][""]["agent_id"] == "MoveNew"
 
 
 async def test_move_board_to_the_same_id_does_nothing(zone_data_root: Path) -> None:

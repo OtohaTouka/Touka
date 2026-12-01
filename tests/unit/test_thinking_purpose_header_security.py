@@ -48,6 +48,7 @@ from src.services.authorization_gateway import require_authenticated
 from src.services.auto_reviewer import AutoReviewer
 from src.services.completion import complete_once
 from src.services.identity_router import get_verified_identity
+from src.services.mission_conversation import CACHE_KEY as MISSION_CONVERSATION_CACHE
 from src.services.models.manager import ModelManager
 from src.services.models.routes import CustomRouteDisposition, CustomRouteResolution
 from src.services.permission_service import permission_service
@@ -120,6 +121,8 @@ def _ctx_items(ctx: PipelineContext) -> dict[str, Any]:
 
 
 _VOLATILE = {"request_id", "t0"}  # 每個請求都不同
+# 任務清單對話的快取鍵含 request_id（ADR-0340）；結果另外比
+_VOLATILE_WITH_RESULT = {MISSION_CONVERSATION_CACHE}
 _EXPECTED_DIFF = {"headers", THINKING_PROFILE_KEY}
 
 
@@ -145,8 +148,14 @@ def test_header_changes_nothing_but_the_thinking_profile(path):
 
     p_items, m_items = _ctx_items(p_ctx), _ctx_items(m_ctx)
     changed = {key for key in p_items.keys() | m_items.keys()
-               if key not in _VOLATILE and p_items.get(key) != m_items.get(key)}
+               if key not in _VOLATILE | _VOLATILE_WITH_RESULT
+               and p_items.get(key) != m_items.get(key)}
     assert changed == _EXPECTED_DIFF
+    for key in _VOLATILE_WITH_RESULT:
+        p_cached, m_cached = p_items.get(key), m_items.get(key)
+        assert (p_cached is None) == (m_cached is None), key
+        if p_cached is not None:
+            assert (p_cached[0][:2], p_cached[1]) == (m_cached[0][:2], m_cached[1]), key
     assert (p_ctx[THINKING_PROFILE_KEY], m_ctx[THINKING_PROFILE_KEY]) == (None, "minimal")
     for key in ("model", "agent_id", "role", "capabilities", "identity", "auth_level",
                 "desired_tools", "advertised_tools", "denied_tools", "tools_filtered",

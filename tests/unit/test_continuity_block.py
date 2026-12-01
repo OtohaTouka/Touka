@@ -445,9 +445,12 @@ async def test_session_bound_to_another_soul_gets_no_continuity(
 async def test_mission_focus_from_mission_ssot(
     clock: dict[str, float], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """任務看板經 MissionManager 唯讀取得（身分同 ToolLayer＝ctx 身分）；只補時間、不重複內容。"""
+    """任務看板經 MissionManager 唯讀取得（身分同 ToolLayer＝ctx 身分，這段對話的那張，ADR-0340）；
+    只補時間、不重複內容。"""
     _stub_soul_layer(monkeypatch)
     soul = _soul(f"U6Mission{uuid.uuid4().hex[:6]}")
+    sid = _sid()
+    await _seed(sid, _tree(("u1", "user", "hi", None)), soul=soul.agent_id)
     manager = MissionManager()
     await manager.initialize_mission(
         identity=soul,
@@ -456,14 +459,15 @@ async def test_mission_focus_from_mission_ssot(
             {"id": "t1", "description": "DESC-ONE"},
             {"id": "t2", "description": "DESC-TWO"},
         ],
+        conversation=sid,
     )
-    await manager.update_task(identity=soul, task_id="t2", status=TaskStatus.DOING)
-    mission = await manager.get_current_mission(soul)
+    await manager.update_task(
+        identity=soul, task_id="t2", status=TaskStatus.DOING, conversation=sid
+    )
+    mission = await manager.get_current_mission(soul, conversation=sid)
     assert mission is not None
     clock["t"] = mission.updated_at + 2 * 3600
 
-    sid = _sid()
-    await _seed(sid, _tree(("u1", "user", "hi", None)), soul=soul.agent_id)
     request = _anthropic(sid)
     await soul_mod.SoulLayer().process(
         request, _ctx(sid, agent=soul.agent_id, identity=soul)
@@ -475,7 +479,7 @@ async def test_mission_focus_from_mission_ssot(
     assert "<mission_awareness>" in last
     for duplicated in ("GOAL-TEXT-U6", "DESC-ONE", "DESC-TWO", "t1"):
         assert duplicated not in last
-    after = await manager.get_current_mission(soul)
+    after = await manager.get_current_mission(soul, conversation=sid)
     assert after is not None and after.model_dump() == mission.model_dump()  # 唯讀
 
 

@@ -262,20 +262,24 @@ proxy.write_file_text(path, content)
 - **實作**: 模型清單走 `model_manager`；切換走 active-brain SSOT；`get_status` 依 ADR-0146
   從 `rhythm_service.get_total_rounds()`／`get_used_rounds()` 計算剩餘工具輪。
 
-### C-B. 自主任務看板工具 (`mission_tools`)
-- **說明**: 提供任務看板生命週期管理，支援任務樹拆解、進度更新、產出物關聯與多輪 ReAct 進度感知。
+### C-B. 自主任務看板工具 (`mission_tools`)（畫面上叫「任務清單」）
+- **說明**: 提供任務看板生命週期管理，支援任務樹拆解、進度更新、產出物關聯與多輪 ReAct 進度感知。工具是 Proxy 的 `ToukaProxy/src/tools/mission_tools.py`（Memory 那份同名工具被它蓋掉、從來叫不到，PR 2 拆掉）。
+- **動作**（合約 `MISSION_ACTION_CONTRACTS`）：`initialize`（建一張新清單）、`update_status`、`get_board`、`finalize`（全部做完後記驗收結論）、`request_review`（互審）、`await_dispatch_result`（等子代理或外部派工的結果）。
 - **輸入參數**:
-    - `action`: "init", "get", "update"。
-    - `goal`: (init) 總體宏觀目標描述。
-    - `tasks`: (init) 初始子任務清單，每個任務項為包含 `description` 與 `dependencies` 的 dict，亦可傳入 `verification_cmd`（選填，驗證命令，如 pytest/npm 測試指令）與 `boundary_rules`（選填，開發法律邊界規則，如 `NO_HARDCODED_PATHS`）。
-    - `task_id`: (update) 欲更新的任務 ID。
-    - `status`: (update) 新的任務狀態（`TODO`, `DOING`, `DONE`, `FAILED`, `BLOCKED`）。狀態流轉強制遵循 FSM 轉換矩陣（例如必須經過 `DOING` 才能到 `DONE`），且一旦進入 `FAILED` 狀態，唯有具特權能力（具有 `can_supervise_dispatch` 特權標籤，或角色為 `Owner`、`Debugger`、`admin` 的 Touka Agent）才能重新重設為 `TODO`，外部 AI coding agent 無法自行重置。
-    - `artifact_ref`: (update) 關聯的單一產出物相對路徑字串。與 `artifact_refs` 獨立，互不踩踏。
-    - `artifact_refs`: (update，實作層透傳) 多個產出物變更檔案相對路徑列表。與 `artifact_ref` 獨立，互不踩踏。
-    - `test_log`: (update，實作層透傳) 測試執行後的日誌 stdOut。
-    - `blocker_detail`: (update，實作層透傳) 任務更新為 `BLOCKED` 或 `FAILED` 時的阻礙細節異常。
+    - `goal`／`tasks`：(initialize) 目標與初始步驟；每步 `task_id`、`description`、`dependency_task_ids`，可帶 `verification_cmd`（帶了就上鎖）、`review_required`、`review_risk`、`boundary_rules`。
+    - `task_id`／`status`：(update_status) 狀態流轉強制遵循 FSM 轉換矩陣（必須經過 `DOING` 才能到 `DONE`、`DONE` 之後不能改，禁令 30）；`FAILED` 只有 `can_supervise_dispatch` 或 Owner／Debugger／admin 能重設為 `TODO`（禁令 31）；轉 `BLOCKED` 必填 `blocker_detail`（禁令 35）。
+    - `artifact_ref`／`artifact_refs`：單一產出物與多產出物分開存、互不踩踏（禁令 32）。
+    - `test_log`、`blocker_detail`：測試輸出、卡住原因。
+- **每段對話一張**（ADR-0340）⭐:
+    - 同一個代理人的清單都在 `<data>/missions/<sha256(逐字編號)>.json`，內容是第 2 版 `{"format": 2, "boards": {對話編號: MissionState}}`；`""` 是不屬於任何對話的那張（直接打 API、外部派工）。第 1 版（整份就是一張）讀成 `""`，下次寫入存成第 2 版。
+    - `MissionManager` 的公開方法都有關鍵字參數 `conversation`（不傳是 `""`）；用哪段對話由 Proxy 的 `services/mission_conversation.board_conversation` 一處決定：對話要存在、綁的是看板擁有者、呼叫者能驅動它，對不上或查詢出錯落到 `""`。唯一的放寬是持久模式網頁回合的換靈魂第一輪（見 ADR-0340 §3）。
+    - 看板擁有者是 DispatchAgent 時一律用 `""`、照舊整張覆蓋。
+    - 檔案讀不懂、讀不到（連結以外），或正在讀寫的那一張驗不過：丟 `MissionBookUnreadableError`（固定訊息、不含路徑；不繼承 `MissionPersistenceError`），寫入一律不做；只讀路徑當成沒有清單。改名照舊原樣搬讀不懂的檔與那一張。
+    - 新方法：`delete_conversation_board`（刪到最後一張連檔刪）、`move_conversation_board`（來源沒做完、目的地沒有或已做完才搬）、`list_boards`（匯出用，原始內容）、`conversation_keys`（清孤兒用）。刪對話一起刪、換家搬過去、啟動時綁家與清孤兒都在 Proxy 的 `services/mission_boards.py`。
+    - 無痕對話不列 `mission_tools`（`tools/builtin/offered_schemas.py` 的過濾規則）。
+- **存檔上限**（`mission_manager.py` 的命名常數，寫那一張時套用、讀不截）：目標 500 字；測試紀錄留開頭 1,000 字與最後 3,000 字；產出檔案 50 個；卡住原因 500 字；每個代理人 200 張、整個檔 2 MiB（先清最舊的已做完清單，`""` 不清，還是放不下丟 `MissionBookFullError`）。
 - **跨身分存取特權** ⭐:
-    - 預設下，任何 Agent 只能操作自身的任務看板。看板在 `<data>/missions/<sha256(逐字編號)>.json`，不在代理人資料夾裡（ADR-0325）：路徑只看編號，經 RM 不跟隨連結的檔案方法讀寫；個人空間根目錄的 `missions/` 只剩升級前的舊資料夾（檔案動詞照舊不能寫）。
+    - 預設下，任何 Agent 只能操作自身的任務看板。看板不在代理人資料夾裡（ADR-0325）：路徑只看編號，經 RM 不跟隨連結的檔案方法讀寫；個人空間根目錄的 `missions/` 只剩升級前的舊資料夾（檔案動詞照舊不能寫）。
     - 當目標 `target_agent_id="DispatchAgent"`，且呼叫方的 `AgentIdentity` 在 `capabilities` 中包含 `"can_supervise_dispatch"`（或者執行者身分本身即為 `DispatchAgent`）時，系統會放行並代理存取 `DispatchAgent` 的看板。
 - **外部 AI 存取路徑（ToukaDispatch）** ⭐:
     - 外部 AI coding 工具改用專用 ToukaDispatch MCP 伺服器（Port 8083）。原 standalone FastMCP 的自動自癒授權機制已於 ADR-0046 C1 修復中永久移除，`ToukaMemory/server.py` 不再提供任務派發工具。

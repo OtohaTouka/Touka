@@ -49,6 +49,7 @@ from src.services.home_handover import (
     CHILD_IDLE_MS,
     unreported_children,
 )
+from src.services.mission_conversation import board_conversation
 from src.services.prompt_blocks import CONTINUITY, MISSION_AWARENESS, wrap_block
 from src.services.subagent_registry import (
     FINISHED_KEEP_SECONDS,
@@ -548,10 +549,10 @@ def _ago(now_s: float, then_s: float | None) -> str:
     return f"{format_elapsed(elapsed_seconds(now_s, then_s, 's'))} ago" if then_s else "unknown"
 
 
-async def _mission_line(identity: AgentIdentity, now_s: float) -> str:
-    """和 ToolLayer 讀任務看板用同一個身分（ctx 的身分）。沒有身分的只有 SNS，SNS 不讀看板。"""
+async def _mission_line(identity: AgentIdentity, now_s: float, conversation: str | None) -> str:
+    """和 ToolLayer 讀同一張任務清單（ctx 的身分、這段對話，ADR-0340）。SNS 不讀看板。"""
     try:
-        mission = await MissionManager().get_current_mission(identity)
+        mission = await MissionManager().get_current_mission(identity, conversation=conversation)
     except Exception:
         logger.exception("continuity: reading mission board failed")
         return f"- {MISSION_LABEL}: unknown (read failed)"
@@ -578,6 +579,7 @@ async def build_continuity_block(
     wake: HeartbeatWake | None = None,
     current_message_id: Any = None,
     now_s: float | None = None,
+    mission_conversation: str | None = None,
 ) -> str:
     """組出 ``<continuity>`` 區塊。
 
@@ -618,7 +620,7 @@ async def build_continuity_block(
         lines.append(_run_line(now_s, timeline, heartbeat=heartbeat))
         if not sns:  # 外人觸發的回合不帶看板與最近完成的任務（照無痕；ToolLayer 也不放看板）
             lines.append(_recent_line(now_s, timeline))
-            lines.append(await _mission_line(identity, now_s))
+            lines.append(await _mission_line(identity, now_s, mission_conversation))
         running = running_subagents_line(soul, session_id, now_s)
         if running is not None:
             lines.append(running)
@@ -681,5 +683,7 @@ async def inject_continuity(
         wake=wake if isinstance(wake, HeartbeatWake) else None,
         current_message_id=ctx.get("source_message_id"),
         now_s=now_s,
+        # 和 ToolLayer 同一處決定、同一次請求只查一次（ADR-0340）
+        mission_conversation=await board_conversation(ctx, ctx.get("identity")),
     )
     append_to_last_user(request, "\n\n" + block)

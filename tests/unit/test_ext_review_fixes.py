@@ -147,8 +147,8 @@ async def test_incognito_round_does_not_read_or_inject_the_mission_board(where: 
     assert "看板上的大目標" not in _system_text(request)
     read.assert_not_awaited()
     assert ctx.get("mission_awareness") is None
-    # 無痕不停用工具（ADR-0086）：AI 自己用任務工具查看仍然可以
-    assert "mission_tools" in _names(request)
+    # 無痕不提供任務清單（ADR-0340）：無痕不留紀錄，也不能蓋掉正事的清單
+    assert "mission_tools" not in _names(request)
 
 
 async def test_normal_round_still_gets_the_mission_board() -> None:

@@ -115,7 +115,7 @@ class _Board:
     def __call__(self) -> _Board:
         return self
 
-    async def get_current_mission(self, *_args: Any) -> SimpleNamespace:
+    async def get_current_mission(self, *_args: Any, **_kwargs: Any) -> SimpleNamespace:
         return self.mission
 
 

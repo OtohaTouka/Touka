@@ -6,33 +6,40 @@
   開起來之前）。
 - 判斷一個逐字編號屬不屬於某個既有代理人；建立新代理人時清掉不屬於任何人的殘留看板。
 - 刪除、改名時刪看板、搬看板，失敗時回結果讓路由決定錯誤碼。
+- 每段對話一張（ADR-0340）：刪對話一起刪、換家搬過去；資料庫準備好之後把升級的舊看板綁到家
+  對話（一次）、清掉對話已經不存在的清單（每次啟動）。查對話都在這裡（ToukaMemory 不匯入 Proxy）。
 """
 
 from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Final
 
 from memory_server.services.mission_manager import LegacyImport, MissionManager
 from memory_server.utils.zone_paths import ZoneRootsUnavailableError, is_zone_segment
 
 from src.core.exceptions import ErrorCode, ToukaException
-from src.models.identity import SYSTEM_AGENT_IDS
+from src.models.identity import SYSTEM_AGENT_IDS, AgentIdentity
 from src.services.agent_service import agent_service
 from src.services.auth_service import AuthService
 from src.services.identity_service import identity_service
 from src.services.resource_manager import resource_manager
 from src.utils import soul_io
+from src.utils.async_db import SessionPersistenceError, session_service
 
 if TYPE_CHECKING:
-    from src.models.identity import AgentIdentity
+    from collections.abc import Callable, Iterable
 
 logger = logging.getLogger(__name__)
 
 # 列不出名稱、讀不到登記表或使用者清單時丟的例外（RegistryUnreadableError 是 ValueError；
 # users.json 壞掉時 AuthService 丟 ToukaException）
 _LISTING_ERRORS = (OSError, ValueError, ZoneRootsUnavailableError, ToukaException)
+# 清孤兒的保險：一個代理人一次要清的超過這個比例、而且多於這個張數時那次不清（可能是資料庫換了
+# 位置或還原中，ADR-0340）
+ORPHAN_PRUNE_MAX_RATIO: Final = 0.5
+ORPHAN_PRUNE_MAX_COUNT: Final = 10
 
 
 # --------------------------------------------------------------------------- #
@@ -71,14 +78,8 @@ def _human_ids() -> set[str]:
 # --------------------------------------------------------------------------- #
 
 
-def legacy_candidates() -> tuple[list[str], bool]:
-    """搬舊看板的候選編號（依序、去重、只收單一段）與是否列完整.
-
-    順序：靈魂的正式 ID（舊版在 Windows 上可能用別的大小寫建出個人空間，用正式 ID 才搬給正式
-    編號）、系統與登記表的編號（被設成 Owner 時看板在個人空間）、``custom/`` 的名稱，最後才是只
-    出現在個人空間的名稱（前面已搬走的，這裡只會看到舊檔不存在）。
-    """
-    sources = (_soul_ids, _system_ids, _registry_ids, _custom_names, _personal_names)
+def _collect(sources: Iterable[Callable[[], Iterable[str]]]) -> tuple[list[str], bool]:
+    """依序收集各來源的編號（去重、只收單一段）與是否列完整（列不出的來源記 log、略過）."""
     ordered: list[str] = []
     seen: set[str] = set()
     complete = True
@@ -86,7 +87,7 @@ def legacy_candidates() -> tuple[list[str], bool]:
         try:
             names = source()
         except _LISTING_ERRORS:
-            logger.exception("❌ Old mission boards: cannot list %s", source.__name__)
+            logger.exception("❌ Mission boards: cannot list %s", source.__name__)
             complete = False
             continue
         for name in names:
@@ -94,6 +95,16 @@ def legacy_candidates() -> tuple[list[str], bool]:
                 seen.add(name)
                 ordered.append(name)
     return ordered, complete
+
+
+def legacy_candidates() -> tuple[list[str], bool]:
+    """搬舊看板的候選編號（依序、去重、只收單一段）與是否列完整.
+
+    順序：靈魂的正式 ID（舊版在 Windows 上可能用別的大小寫建出個人空間，用正式 ID 才搬給正式
+    編號）、系統與登記表的編號（被設成 Owner 時看板在個人空間）、``custom/`` 的名稱，最後才是只
+    出現在個人空間的名稱（前面已搬走的，這裡只會看到舊檔不存在）。
+    """
+    return _collect((_soul_ids, _system_ids, _registry_ids, _custom_names, _personal_names))
 
 
 async def import_legacy_boards() -> None:
@@ -209,3 +220,142 @@ async def return_board(source: AgentIdentity, target: AgentIdentity) -> bool:
         )
         return False
     return True
+
+
+# --------------------------------------------------------------------------- #
+# 每段對話一張（ADR-0340）：跟著對話走
+# --------------------------------------------------------------------------- #
+
+
+def _owner_of(bound_agent: str | None) -> AgentIdentity | None:
+    """對話綁的代理人 → 清單擁有者（經 identify_agent 正規化，和工具執行時同一個編號）."""
+    if not bound_agent:
+        return None
+    passport = agent_service.identify_agent(bound_agent)
+    return AgentIdentity(agent_id=passport["agent_id"] if passport else bound_agent)
+
+
+async def forget_conversation_board(bound_agent: str | None, session_id: str) -> None:
+    """刪對話成功之後刪那段的清單；失敗只記 log（重開時清孤兒會再清）."""
+    owner = _owner_of(bound_agent)
+    if owner is None:
+        return
+    try:
+        await MissionManager().delete_conversation_board(owner, session_id)
+    except Exception:
+        logger.exception("❌ Task list of a deleted conversation not removed")
+
+
+async def carry_home_board(
+    soul: AgentIdentity, outgoing: dict[str, Any] | None, new_home: str, *, is_home: bool
+) -> None:
+    """設家之後：舊家沒做完的清單搬到新家（舊家變唯讀，留著沒人能接著做）；失敗只記 log.
+
+    條件在 ``move_conversation_board``：舊家那張已做完不搬，新家那張還沒做完也不搬。
+    """
+    old_home = outgoing.get("id") if outgoing else None
+    if not is_home or not old_home or old_home == new_home:
+        return
+    try:
+        moved = await MissionManager().move_conversation_board(soul, old_home, new_home)
+    except Exception:
+        logger.exception("❌ Task list of the old home not carried to the new home")
+        return
+    if moved:
+        logger.info("Task list of %s carried to the new home", soul.agent_id)
+
+
+async def prepare_conversation_boards() -> None:
+    """啟動、資料庫準備好之後：舊看板綁到家對話（一次）、清孤兒清單（每次）；錯誤只記 log."""
+    for step in (bind_legacy_boards_to_home, prune_orphan_boards):
+        try:
+            await step()
+        except Exception:
+            logger.exception("❌ Task lists: %s failed", step.__name__)
+
+
+async def _bind_to_home(manager: MissionManager, soul: AgentIdentity) -> bool:
+    """一個靈魂：不屬於任何對話的那張沒做完、而且有家就搬過去；回 False 表示下次再試."""
+    soul_id = soul.agent_id
+    try:
+        home = await session_service.read_home_snapshot(soul)
+    except SessionPersistenceError:
+        logger.exception("❌ Task lists: home of %s unreadable; retrying next start", soul_id)
+        return False
+    except ToukaException:
+        # 家的紀錄自相矛盾（SESSION_SCOPE_MISMATCH）：當成沒有家，那張留在 ""
+        logger.warning("Task lists: home of %s is contradictory; old board stays unbound", soul_id)
+        return True
+    if home is None or home.session is None:
+        return True
+    try:
+        await manager.move_conversation_board(soul, None, home.session["id"])
+    except Exception:
+        logger.exception("❌ Task lists: old board of %s not bound to the home", soul_id)
+    return True
+
+
+async def bind_legacy_boards_to_home() -> None:
+    """升級後：每個靈魂不屬於任何對話的那張（舊看板）沒做完而且有家，就搬到家對話（只做一次）.
+
+    要等舊位置搬完（``.migrated``）才做。名單列不完整、查家出錯時不寫記號，下次再試；全部做完才寫
+    記號，不然之後 API 建的 ``""`` 清單會在重開時被搬走。
+    """
+    manager = MissionManager()
+    if manager.home_binding_done() or not manager.legacy_import_done():
+        return
+    souls, complete = _collect((_soul_ids,))
+    bound = [await _bind_to_home(manager, AgentIdentity(agent_id=soul_id)) for soul_id in souls]
+    if complete and all(bound):
+        manager.mark_home_binding_done()
+
+
+async def _prune_owner(manager: MissionManager, owner_id: str) -> int:
+    """一個代理人：對話確定不存在的清單刪掉（``""`` 不刪、查詢出錯的不刪）；回刪了幾張."""
+    owner = AgentIdentity(agent_id=owner_id)
+    keys = [key for key in await manager.conversation_keys(owner) if key]
+    gone: list[str] = []
+    for key in keys:
+        try:
+            if await session_service.session_binding(key) is None:
+                gone.append(key)
+        except SessionPersistenceError:
+            logger.warning("Task lists of %s: a conversation lookup failed; kept", owner_id)
+    if len(gone) > ORPHAN_PRUNE_MAX_COUNT and len(gone) > ORPHAN_PRUNE_MAX_RATIO * len(keys):
+        logger.warning(
+            "Task lists of %s: %d of %d conversations missing; nothing pruned this time",
+            owner_id,
+            len(gone),
+            len(keys),
+        )
+        return 0
+    for key in gone:
+        await manager.delete_conversation_board(owner, key)
+    return len(gone)
+
+
+async def prune_orphan_boards() -> None:
+    """每次啟動：清掉對話已經不存在的清單；只看名單裡的代理人（和 ``is_unclaimed`` 同一套來源）.
+
+    檔名是雜湊，只能從名單算回去，名單外的檔不碰。資料庫一段對話都沒有、或讀不到時一張都不刪
+    （可能是資料庫換了位置或還原中）。
+    """
+    try:
+        if not await session_service.has_any_session():
+            logger.warning("Task lists: no conversation in the database; orphans kept")
+            return
+    except SessionPersistenceError:
+        logger.exception("❌ Task lists: the database is unreadable; orphans kept")
+        return
+    manager = MissionManager()
+    owners, _complete = _collect(
+        (_soul_ids, _custom_names, _system_ids, _registry_ids, _human_ids)
+    )
+    pruned = 0
+    for owner_id in owners:
+        try:
+            pruned += await _prune_owner(manager, owner_id)
+        except Exception:
+            logger.exception("❌ Task lists of %s not pruned", owner_id)
+    if pruned:
+        logger.info("Task lists of deleted conversations removed: %d", pruned)

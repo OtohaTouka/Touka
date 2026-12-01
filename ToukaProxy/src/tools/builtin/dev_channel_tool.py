@@ -1,8 +1,9 @@
 """開發者通道工具（ADR-0335，暫時功能）：agent 回報 Touka 本身的問題、看開發者的公告.
 
-列出（``offered_builtin_schemas``，ToolLayer 用）與執行都重新判斷誰能用（``dev_channel_gate``），
-模型硬叫或開關中途關掉都拒絕。回報歸 ``dangerous``：Manual 要人按、Auto 交審查員、YOLO 直接送；
-讀公告是 ``read_only``。子代理只能回報。公告文字是資料：前面加聲明、區塊 tag 中和。
+列出（``dev_channel_offered``，ToolLayer 的工具清單過濾規則用）與執行都重新判斷誰能用
+（``dev_channel_gate``），模型硬叫或開關中途關掉都拒絕。回報歸 ``dangerous``：Manual 要人按、
+Auto 交審查員、YOLO 直接送；讀公告是 ``read_only``。子代理只能回報。
+公告文字是資料：前面加聲明、區塊 tag 中和。
 """
 
 from __future__ import annotations
@@ -28,7 +29,6 @@ from src.services.dev_channel_store import (
 )
 from src.services.prompt_blocks import ALL_BLOCK_TAGS
 from src.services.soul_service import soul_service
-from src.tools.builtin.schemas import builtin_tools_schema
 from src.utils.auth_mode import request_is_incognito
 from src.utils.dev_channel_gate import channel_soul
 
@@ -104,16 +104,14 @@ def _safe_soul_for(
         return None
 
 
-def offered_builtin_schemas(ctx: Any, request: Any) -> list[dict[str, Any]]:
-    """ToolLayer 的內建工具來源：開發者通道這一輪不能用時濾掉。"""
+def dev_channel_offered(ctx: Any, request: Any) -> bool:
+    """這一輪能不能列出開發者通道（``offered_schemas`` 的過濾規則用）。"""
     soul = _safe_soul_for(
         ctx,
         request_model=getattr(request, "model", None),
         request_incognito=request_is_incognito(request),
     )
-    if soul is not None:
-        return list(builtin_tools_schema)
-    return [s for s in builtin_tools_schema if s["function"]["name"] != DEV_CHANNEL_TOOL]
+    return soul is not None
 
 
 def _error(error_class: str, message: str, suggestion: str) -> str:
