@@ -3963,7 +3963,8 @@
           "call_id",
           "timeout",
           "record",
-          "scope"
+          "scope",
+          "parts"
         ],
         "kwargs": null,
         "reads": [],
@@ -3993,7 +3994,12 @@
           "scope"
         ],
         "kwargs": null,
-        "reads": [],
+        "reads": [
+          [
+            "record",
+            "_save_target"
+          ]
+        ],
         "dynamic": []
       },
       "_run_background": {
@@ -4011,6 +4017,10 @@
         "reads": [
           [
             "record",
+            "output"
+          ],
+          [
+            "record",
             "status"
           ]
         ],
@@ -4021,7 +4031,8 @@
           "command",
           "identity",
           "env",
-          "background"
+          "background",
+          "save_output"
         ],
         "kwargs": "kwargs",
         "reads": [
@@ -4095,6 +4106,10 @@
           [
             "record",
             "_proc"
+          ],
+          [
+            "record",
+            "_save"
           ],
           [
             "record",
@@ -4177,6 +4192,95 @@
         ],
         "kwargs": null,
         "reads": [],
+        "dynamic": []
+      },
+      "_save_plan": {
+        "parameters": [
+          "target",
+          "exec_id",
+          "command"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_settled": {
+        "parameters": [
+          "note"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_save_once": {
+        "parameters": [
+          "holder",
+          "output",
+          "exit_code",
+          "stopped",
+          "attach"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "holder",
+            "_save"
+          ],
+          [
+            "holder",
+            "_saving"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_with_note": {
+        "parameters": [
+          "result",
+          "note"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_attach_note": {
+        "parameters": [
+          "record",
+          "note"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "record",
+            "_note_attached"
+          ],
+          [
+            "record",
+            "result"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_requested_save_target": {
+        "parameters": [
+          "save_output",
+          "identity",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_wait_for_save": {
+        "parameters": [
+          "record"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "record",
+            "_saving"
+          ]
+        ],
         "dynamic": []
       }
     },
