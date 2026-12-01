@@ -1,0 +1,410 @@
+"""ADR-0340 底線 F8：推送、開 PR 與改 git 紀錄、分支或設定的終端指令只有人能核准。
+
+- 不分甲乙：推送一類的子指令（任何位置）、帶連字號的 ``git-xxx``、``gh``／``glab``／``hub``／
+  ``tea``、認不得的子指令（別名、外部指令）與認不得的 git 全域選項。
+- 第 1 題甲：只有「看」與「整理暫存區」的子指令照原規則；``switch``、``checkout``、``branch``、
+  ``tag`` 只准列舉的完整選項字串（合寫的短旗標、長旗標縮寫都算）；``stash`` 只准不帶參數或
+  ``list``、``show``。
+- 兩層解析：任何位置只看推送一類（寧可多擋）；指令位置（開頭、內嵌指令、包裝指令後面）才看
+  白名單，``grep -rn git src/``、``which git``、``--name tea`` 不擋。shlex 去掉引號與跳脫後
+  再比一次；shlex 解析失敗時看得到 git 一類的詞就算。
+- 三種模式都是 ``HUMAN_ONLY``、沒人在場拒絕；黑名單 DENY 不放寬；F1–F7 同時命中時回報原本的類別。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+from src.models.identity import AgentIdentity
+from src.models.policy import PolicyContext
+from src.models.safety import AuthPoliciesConfig
+from src.services import tool_executor as executor_module
+from src.services.approval_service import approval_service
+from src.services.permission_service import permission_service
+from src.services.tool_executor import ToolExecutor
+from src.utils import git_command
+from src.utils.hard_floor import HUMAN_ONLY_CATEGORIES, classify_hard_floor
+
+_EXAMPLE = (
+    Path(__file__).resolve().parents[2] / "ToukaProxy" / "config" / "auth_policies.json.example"
+)
+_CONFIG = AuthPoliciesConfig.model_validate(json.loads(_EXAMPLE.read_text(encoding="utf-8")))
+_ACTOR = AgentIdentity.for_role(agent_id="GitFloorProbe", role="Owner", is_human=False)
+
+# 不分甲乙：推送與對外送出、代管平台的工具、別名與外部指令、包裝與跳脫寫法
+_REMOTE = [
+    "git push",
+    "git push origin main",
+    "git -C repo push",
+    "git --git-dir=.git --work-tree=. push",
+    "git --no-pager send-email 0001.patch",
+    "git -c alias.p=push p",
+    "env X=1 git push",
+    "g''it push",
+    "g\\it push",
+    '"git" push',
+    "git-push origin",
+    "/usr/bin/git push",
+    ".\\tools\\Git\\cmd\\git.exe push",
+    "GIT.EXE PUSH",
+    "gh pr create --fill",
+    "gh auth status",
+    "glab mr create",
+    "hub sync",
+    "tea pulls create",
+    "find src -exec git push {} +",
+    "uv run git push",
+    "uvx --from x git push",
+    "npx gh pr list",
+    "watch -n 5 git push",
+    "script -c 'git push' /dev/null",
+    "flock run.lock git push",
+    "parallel git push ::: a",
+    "timeout 60 git push",
+    "sudo -u bob git push",
+    "nohup git push &",
+    "xargs git push",
+    "bash -c 'git push'",
+    "sh -c \"g''it push\"",
+    "cmd /c git push",
+    "cd repo && git push",
+    "git status; git push",
+    "git status\ngit push",
+    "x=$(git push)",
+    "echo `git push`",
+    "git svn dcommit",
+    "git p4 submit",
+    "git subtree push --prefix d origin x",
+    "git http-push x",
+    "git imap-send",
+    "git send-pack x",
+    "git my-alias",
+    "git psuh",
+    "git --frobnicate status",
+]
+# 只有「任何位置」那層看得到（指令位置那層認不出來）：拿掉推送判斷時要變紅
+_ANYWHERE_ONLY = [
+    'echo "git push"',
+    "my-wrapper git push origin",
+    "make deploy && my-tool --run git push",
+    "foo gh pr create",
+    "foo glab release create v1",
+    "foo git-send-email x",
+]
+# 第 1 題甲：會改 git 紀錄、分支或設定的
+_HISTORY = [
+    'git commit -m "x"',
+    "git -C repo commit -am x",
+    "git merge dev",
+    "git rebase main",
+    "git reset --hard HEAD~1",
+    "git fetch",
+    "git pull",
+    "git update-ref refs/heads/main X",
+    "git symbolic-ref HEAD refs/heads/main",
+    "git fast-import",
+    "git reflog expire --all",
+    "git gc",
+    "git config user.name x",
+    "git remote add o https://example.invalid/r.git",
+    "git worktree add ../x",
+    "git cherry-pick X",
+    "git revert X",
+    "git clean -fd",
+    "git stage a.py",
+    "git branch -fq main X",
+    "git branch --forc main X",
+    "git branch -D x",
+    "git branch --del x",
+    "git branch -m a b",
+    "git branch -v -d x",
+    "git switch --force-c main X",
+    "git switch -C main X",
+    "git switch -cmain",
+    "git checkout -B main X",
+    "git checkout -fq",
+    "git checkout --force x",
+    "git tag -d v1",
+    "git tag -f v1",
+    "git tag -a v1 -m x",
+    "git stash drop",
+    "git stash clear",
+    "git stash pop",
+    "git stash push",
+    "git stash -u",
+    "git SWITCH -C main X",
+]
+# 包裝指令與內嵌指令後面的「改紀錄」：只有指令位置那層看得到（推送一類會先被任何位置那層抓到）
+_WRAPPED_HISTORY = [
+    "uv run git commit -m x",
+    "uvx --from x git reset --hard",
+    "npx gh auth status",
+    "watch -n 5 git commit -am x",
+    "script -c 'git commit -m x' /dev/null",
+    "flock run.lock git commit -m x",
+    "parallel git commit -m ::: a",
+    "find src -exec git checkout -f {} +",
+    "timeout 60 git rebase main",
+    "env A=1 git merge x",
+    "sudo -u bob git commit -m x",
+    "nohup git gc &",
+    "xargs git tag -d",
+    "bash -c 'git reset --hard'",
+    "cmd /c git commit -m x",
+    "powershell -Command git commit -m x",
+]
+# 不擋：看、整理暫存區、准許的選項，與只是提到 git 的指令
+_ALLOWED = [
+    "git",
+    "git --version",
+    "which git",
+    "type git",
+    "grep -rn git src/",
+    "python x.py --name tea",
+    'python x.py --name "tea party"',
+    "echo hub",
+    "pip install hub",
+    "cat tea.txt",
+    "ls gh/",
+    "git status",
+    "git status 2>/dev/null",
+    "git diff --stat | head",
+    "git log --oneline -5",
+    "git log | grep push",
+    "git log --grep push",
+    "git show HEAD",
+    "git ls-files",
+    "git add .",
+    "git add -A",
+    "git rm --cached x",
+    "git mv a b",
+    "git restore --staged x",
+    "git init",
+    "git help push",
+    "git --no-pager log",
+    "git -C repo status",
+    "git switch -c feature/x",
+    "git switch --create x",
+    "git switch main",
+    "git switch -",
+    "git checkout -b x",
+    "git checkout main",
+    "git checkout push-fix",
+    "git checkout -- file.py",
+    "git branch",
+    "git branch --list",
+    "git branch -v",
+    "git branch --show-current",
+    "git branch new-feature",
+    "git tag",
+    "git tag -l",
+    "git tag v1.0",
+    "git stash",
+    "git stash list",
+    "git stash show -p",
+    "uv run pytest tests/git",
+    "cat > a.md <<'EOF'\nDon't stop\nEOF",
+    'dir "C:\\Program Files\\"',
+]
+# shlex 解析失敗（引號不成對）時：看得到 git 一類的詞才算
+_UNPARSEABLE_GIT = [
+    'git status "unterminated',
+    "echo it's && g''it push",
+    "cat > a.md <<'EOF'\nDon't git push\nEOF",
+]
+
+
+def _floor(command: str) -> str | None:
+    return classify_hard_floor("terminal_execute", command)
+
+
+def _evaluate(level: str, command: str, config: AuthPoliciesConfig = _CONFIG):
+    return config.evaluate(
+        PolicyContext(
+            actor=_ACTOR,
+            resource=command,
+            action="terminal_execute",
+            environment={"auth_level": level, "isolation": "landlock"},
+        )
+    )
+
+
+# ── 純函式分類 ─────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("command", _REMOTE + _ANYWHERE_ONLY)
+def test_push_and_hosting_commands_are_f8(command: str):
+    assert _floor(command) == "F8"
+
+
+@pytest.mark.parametrize("command", _HISTORY + _WRAPPED_HISTORY)
+def test_history_branch_and_config_changes_are_f8(command: str):
+    assert _floor(command) == "F8"
+
+
+@pytest.mark.parametrize("command", _ALLOWED)
+def test_reading_and_staging_are_not_f8(command: str):
+    assert _floor(command) is None
+
+
+@pytest.mark.parametrize("command", _UNPARSEABLE_GIT)
+def test_unparseable_command_with_git_word_is_f8(command: str):
+    assert _floor(command) == "F8"
+
+
+def test_very_long_command_is_not_parsed_but_git_words_still_count():
+    """超過 64 KiB 不拆（不讓 shlex 卡住事件迴圈）：看得到 git 一類的詞就算，看不到就不算。"""
+    body = "x = 1\n" * 12_000
+    assert _floor(f"cat > big.py <<'EOF'\n{body}# git status\nEOF") == "F8"
+    assert _floor(f"cat > big.py <<'EOF'\n{body}EOF") is None
+
+
+def test_nested_inline_command_is_split_again():
+    """``bash -c`` 裡的 ``g''it``：引號在雙引號裡是字面，內層 shell 才會拿掉，所以要再拆一層。"""
+    assert _floor("bash -c \"cd x && g''it commit -m y\"") == "F8"
+    assert _floor('bash -c "bash -c \'g\\"\\"it status\'"') is None
+
+
+@pytest.mark.parametrize(
+    ("command", "category"),
+    [
+        ("git push; cat .env", "F2"),
+        ("git commit -m x && rm -rf /", "F7"),
+        ("git push && sed -i s/a/b/ ToukaProxy/src/models/safety.py", "F4"),
+    ],
+)
+def test_existing_categories_take_precedence(command: str, category: str):
+    """F1–F7 同時命中時回報原本的類別（效果相同，都只有人能核准）。"""
+    assert _floor(command) == category
+
+
+def test_tools_are_never_f8():
+    """F8 只看終端指令：原生工具與 MCP 工具名都不算。"""
+    assert classify_hard_floor("tool_call", "git_write") is None
+    assert classify_hard_floor("tool_call", "git push", is_mcp=True) is None
+
+
+# ── evaluate：三種模式都只有人能核准、黑名單照舊 ────────────────────────────────
+
+
+@pytest.mark.parametrize("command", ["git push", "gh pr create", "git commit -m x"])
+@pytest.mark.parametrize("level", ["Manual", "Auto", "YOLO", "Wat"])
+def test_f8_is_human_only_in_every_mode(level: str, command: str):
+    decision = _evaluate(level, command)
+    assert decision.effect == "HUMAN_ONLY"
+    assert decision.metadata["hard_floor"] == "F8"
+    assert "F8" in decision.reason
+
+
+def test_f8_is_a_human_only_category():
+    assert "F8" in HUMAN_ONLY_CATEGORIES
+
+
+@pytest.mark.parametrize("level", ["Manual", "Auto", "YOLO"])
+def test_blacklist_deny_still_wins_over_f8(level: str):
+    data = json.loads(_EXAMPLE.read_text(encoding="utf-8"))
+    data["policies"]["critical_blacklist"] = [*data["policies"]["critical_blacklist"], "^git push"]
+    config = AuthPoliciesConfig.model_validate(data)
+    assert _evaluate(level, "git push", config).effect == "DENY"
+
+
+@pytest.mark.parametrize("command", ["git status", "git switch -c x"])
+def test_allowed_git_commands_keep_mode_rules(command: str):
+    """不是 F8 的照原本的模式規則：YOLO 放行、Auto 送審查員、Manual 跳卡。"""
+    assert _evaluate("YOLO", command).effect == "ALLOW"
+    assert _evaluate("Auto", command).effect == "REVIEW"
+    assert _evaluate("Manual", command).effect == "CONFIRM"
+    assert "hard_floor" not in _evaluate("YOLO", command).metadata
+
+
+# ── 執行層：沒人在場直接拒絕，終端本體沒被呼叫 ──────────────────────────────────
+
+
+@pytest.fixture
+def _clean_broker():
+    approval_service.reset_for_test()
+    yield
+    approval_service.reset_for_test()
+
+
+def _isolated(context: PolicyContext):
+    """真的決策表加上有隔離的環境：只剩底線能讓 YOLO 不放行（對照組 git status 會跑）。"""
+    environment = {**context.environment, "isolation": "landlock"}
+    return _CONFIG.evaluate(context.model_copy(update={"environment": environment}))
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_clean_broker")
+@pytest.mark.parametrize(
+    ("command", "runs"),
+    [("git push origin main", False), ("git reset --hard HEAD~3", False), ("git status", True)],
+)
+async def test_yolo_without_human_denies_f8(
+    monkeypatch: pytest.MonkeyPatch, command: str, runs: bool
+):
+    calls: list[dict[str, Any]] = []
+
+    async def _terminal(**kwargs: Any) -> str:
+        calls.append(kwargs)
+        return json.dumps({"ok": True})
+
+    bindings = dict(executor_module.BUILTIN_EXECUTION_BINDINGS)
+    bindings["execute_command"] = replace(bindings["execute_command"], handler=_terminal)
+    monkeypatch.setattr(executor_module, "BUILTIN_EXECUTION_BINDINGS", bindings)
+    monkeypatch.setattr(permission_service, "evaluate_policy", _isolated)
+    executor = ToolExecutor(
+        protocol_manager=None,
+        tool_registry={"execute_command": _terminal},
+        memory_tool_registry={},
+        plugin_registry={},
+        enforce_advertised=False,
+    )
+    ctx = {"identity": _ACTOR, "auth_level": "YOLO", "session_id": "s-f8"}
+    result = await executor.execute_to_queue(
+        "execute_command", {"command": command}, "req-f8", ctx, asyncio.Queue()
+    )
+    assert approval_service.pending_count() == 0
+    if runs:
+        assert len(calls) == 1
+        return
+    payload = json.loads(result)
+    assert calls == []
+    assert payload["error_class"] == "permission_denied"
+    assert payload["reason"] == "human_only"
+
+
+# ── 名單（SSOT：utils/git_command.py）────────────────────────────────────────────
+
+
+def test_builtin_list_names_its_git_version():
+    assert git_command.GIT_LIST_SOURCE_VERSION == "2.47"
+    for name in ("status", "push", "commit", "switch", "refs", "replay"):
+        assert name in git_command.GIT_BUILTIN_COMMANDS
+    assert "backfill" not in git_command.GIT_BUILTIN_COMMANDS  # 2.49 才有
+
+
+def test_local_and_option_lists_are_builtin_and_disjoint_from_remote():
+    local = git_command.GIT_LOCAL_COMMANDS
+    options = set(git_command.GIT_ALLOWED_OPTIONS)
+    assert local <= git_command.GIT_BUILTIN_COMMANDS
+    assert options <= git_command.GIT_BUILTIN_COMMANDS
+    assert "stash" in git_command.GIT_BUILTIN_COMMANDS
+    assert not (local | options) & git_command.GIT_REMOTE_COMMANDS
+    assert not local & options
+
+
+def test_option_lists_never_allow_force_or_delete():
+    forbidden = {"-f", "--force", "-d", "-D", "--delete", "-C", "-B", "-M", "-m", "--force-create"}
+    assert not git_command.GIT_ALLOWED_OPTIONS["branch"] & forbidden
+    assert not git_command.GIT_ALLOWED_OPTIONS["checkout"] & forbidden
+    assert not git_command.GIT_ALLOWED_OPTIONS["tag"] & forbidden
+    assert not git_command.GIT_ALLOWED_OPTIONS["switch"] & (forbidden - {"-d"})
+
+
+def test_protected_branch_names():
+    assert sorted(git_command.PROTECTED_BRANCHES) == ["main", "master"]

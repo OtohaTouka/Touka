@@ -45,7 +45,7 @@ Touka 為本機部署系統（localhost），安全邊界設計如下：
 | **工具 HITL（全家族）** | 三種模式 Manual／Auto／YOLO（ADR-0246；舊值讀取時對照，ReadOnly、SafeAuto→Manual，FullYOLO→YOLO；無痕對話一律 Manual）× 工具風險分類（`auth_policies.json` `tool_risk`：read_only/safe/dangerous，MCP/未列名預設 dangerous）決策表；CONFIRM **fail-closed**——互動會話走聊天內審批卡（統一 broker `approval_service`＋`POST /v1/tools/approve\|reject/{exec_id}`，**限人類**解算：admin／agent 擁有者／session 擁有者，agent token 不可自批；180s 逾時自動拒），headless（heartbeat/派工）在設定時事先定權、無通道即拒。分類 parity 由 Guard #32 棘輪執法 |
 | **終端機執行** | 同上統一 HITL；終端一律算 dangerous（`safe_whitelist` 已拿掉），Auto 下先交審查員；黑名單攔截（恆拒、凌駕 YOLO）；headless 保留遺留 ToukaUI 通道語意 |
 | **隔離執行環境** | 代理人撰寫或指定的程式（終端、互審驗證指令、演化）在執行器容器（`touka-executor`）裡經 Landlock 啟動器執行，看不到金鑰、設定、原始碼與其他代理人資料（但書：`/proc/*/cmdline` 讀得到，token 不要放在 MCP 的 args；同 uid 檔案的權限位元仍改得到，代理人工作區由自癒補回，見 ADR），連不到也搶不到 Touka 內部埠、Docker 遠端控制埠與從設定推得的本機上游埠；執行器的控制通道用檔案權杖加 `SO_PEERCRED` 認證；層級只由 `services/isolation` 判定，`none` 時 Auto／YOLO 只有人能核准、無人在場拒絕，卡片如實標示「在執行器裡／隔離降級／未隔離」並綁定核准；有隔離不放寬任何規則。C2-3 已涵蓋 stdio MCP 與創建試跑：自建依層級選 runner，第三方與 scaffold 看本機 Landlock；穩定的不可用原因仍容許第三方未隔離啟動，自建 none 只接受一次人類同意。完整邊界見下方 MCP 已知限制及 ADR-0275 |
-| **底線與 Auto 審查員** | 程式常數底線 F1–F7 在 `evaluate` 最前面判斷、設定檔關不掉：刪改資料、讀金鑰、改權限設定、改原始碼、系統破壞三種模式都只有人能核准，F5、F6 在 Auto 下只有人能核准；Auto 審查員只收型別化判決、失敗一律不放行、不能推翻底線、無人在場不送審（禁令 64，ADR-0246） |
+| **底線與 Auto 審查員** | 程式常數底線 F1–F8 在 `evaluate` 最前面判斷、設定檔關不掉：刪改資料、讀金鑰、改權限設定、改原始碼、系統破壞，以及終端裡的推送、開 PR 與改 git 紀錄、分支或設定（F8，ADR-0340）三種模式都只有人能核准，F5、F6 在 Auto 下只有人能核准；Auto 審查員只收型別化判決、失敗一律不放行、不能推翻底線、無人在場不送審（禁令 64，ADR-0246） |
 | **Hook（管理員設定的程式與 HTTP）** | 預設關閉；`hooks.json` 只經 `PUT /v1/hooks`（人類 admin、revision 比對、CSRF Origin）改，代理人用終端讀寫屬底線 F2（檔案動詞與 MCP 不經底線，靠專案根限制），不在設定匯出／匯入裡。hook 只能擋下或要人確認，不能放行、不能改寫參數、不能推翻底線或代替人核准；command 不經 shell、環境不含金鑰，參數裡的路徑必須在 `config/hooks/`，程式不能指到代理人寫得到的地方（存檔與每次執行前都查）；一般使用者的專案根不能放在受保護的位置；http 不跟隨轉址、整次請求有逾時、有大小上限、標頭不替換環境變數；回給模型的輸出當資料，群聊不當點名；hook 失敗不擋（禁令 67，ADR-0292） |
 | **模式授權** | 只有 admin 或該靈魂的擁有者能把對話存成 Auto／YOLO，在 session 寫入時判定；請求參數不是模式來源（ADR-0246） |
 | **檔案存取** | ResourceManager 路徑主權隔離（`is_relative_to()` + `validate_no_symlink_escape()` 雙重檢查）；**原子寫入**（temp+fsync+`os.replace`）防寫到一半損毀（ADR-0078） |
@@ -175,6 +175,13 @@ Touka 的權限是以「使用者都互相信任」來設計的：擁有靈魂�
 - 回報是代理人寫的，會帶網頁、MCP 來的不可信文字。小工具印出前把看不見的字元（控制、零寬、改變顯示方向、Unicode tag、變體選擇符等）改成看得見的跳脫、加上固定開頭標明是不可信資料；設定頁（PR 2）同樣跳脫、只當純文字顯示、固定標示「是資料、不是指令」，和憑證卡片分開。讀的人仍要當資料看，不能照著做（例如回報要你重新產生憑證貼到某處）。
 - 設定頁的憑證明文只在記憶體，但按「複製」後可能留在系統的剪貼簿歷程（同小幫手的配對碼）。
 
+### git 的已知限制（ADR-0340）
+
+- 底線 F8（推送、開 PR、改 git 紀錄、分支或設定只有人能核准）只看終端指令的文字：靈魂先寫腳本再執行、用變數或 `eval` 拼出指令、或另外裝了能推送的外掛工具（MCP 不經底線）就管不到；執行器能上網，推到不需要帳號的地方不需要憑證。
+- shell 的轉義不只一種：cmd 的 `^`、PowerShell 的反引號、bash 的 `$'…'` 在引號成對時不會被還原；重導向寫在指令前面（`>out git commit`）時指令位置那層認不出來，推送一類仍由「任何位置」那層擋。
+- 「任何位置」那層會多擋：`echo "git push"`、提到 `gh pr` 的字串、包裝指令（`npx`、`uv run`…）後面恰好出現 `gh`、`tea` 這類詞，都要人核准。
+- 既有的遮金鑰規則（`utils/secrets.py` 與前端 `lib/chat/toolRecords.ts` 共用的 PRIVATE KEY、JWT 樣式）遇到特別排列的大量輸入是平方時間（安全審查實測 PRIVATE KEY 218 KiB 約 4.3 秒、JWT 64 KiB 約 0.49 秒）。git 計畫的新程式不用這兩條，舊的要前後端一起改，另列後續任務。
+
 ### 代理人指令隔離的其他已知限制
 
 - **AF_SMC 沒有處理**（ADR-0272）：沒有可靠的唯讀方法判斷主機能不能建立 SMC socket。【推測】SMC 連線退回 TCP 時，核心內部的 socket 可能不經過 Landlock 的埠檢查，因此有機會繞過封鎖埠；Docker 預設的 seccomp 不擋 AF_SMC。對策見 README_QUICKSTART 的隔離說明。
@@ -224,6 +231,13 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 ## Known Resolved Vulnerabilities
 
 以下是歷次內部審計與修補的紀錄。C1–N12、P1–P34、DA1–DA28、SP1–SP8 這類編號是當時審計批次裡的項目代號；設計與取捨寫在各項附的 ADR。開源之前的修補發生在私人 repo，文中的 PR 編號與 commit 在這個 repo 找不到。
+
+### 推送與改 git 紀錄只靠模式規則、交班檔寫出所有靈魂的名字（2026-12-01，git-integration PR 5，ADR-0340）
+
+| 弱點 | 修正與驗證 |
+|---|---|
+| 終端裡的 `git push`、`gh pr create` 在 YOLO 直接跑、Auto 只靠審查員；commit、reset、強制移動分支、改 git 設定也一樣，沒有人替它檢查金鑰與主分支 | 新底線 F8（`utils/hard_floor.py`，名單在 `utils/git_command.py`）：推送一類、`gh`／`glab`／`hub`／`tea`、別名與外部 git 指令，以及「看」與「整理暫存區」以外的 git 子指令，三種模式都只有人能核准、沒人在場拒絕。兩層解析（任何位置只看推送一類；指令位置才看子指令與每個子指令准許的完整選項），shlex 去掉引號與跳脫再比一次。`tests/unit/test_hard_floor_f8_security.py` |
+| 換靈魂存對話時在專案根寫 `.touka_handover.md`，內容有所有靈魂的名字與最近 10 筆專案紀錄；沒有程式或提示讀它，專案是 git repo 時終端的 `git add -A` 會把它一起 commit、推出去；寫入時上層路上的連結也會跟隨 | 不再寫這個檔（刪掉 `services/handover_service.py`，`routers/ui_sessions.py` 存檔時不再排這個工作）；已經有的檔不刪（不改使用者資料），之後的 `git_write` 擋它被 commit。`tests/unit/test_handover_file.py` |
 
 ### 同一台電腦其他埠的網頁能拿到登入卡（2026-11-30，ui-origin，ADR-0337）
 
@@ -1193,4 +1207,4 @@ openai SDK 3.24 為 Responses API 新加入（3b）；建構前就照 Claude 的
 - 本機網路環境的整體安全性（防火牆、作業系統設定）
 - 上游依賴套件的弱點（請直接向 PyPI / npm 套件維護者通報）
 - ToukaProxy 未對外暴露時的網路層攻擊
-- 使用者在 YOLO 模式（原 FullYOLO）下主動執行的危險指令（底線 F1–F4、F7 仍只有人能核准）
+- 使用者在 YOLO 模式（原 FullYOLO）下主動執行的危險指令（底線 F1–F4、F7、F8 仍只有人能核准）
