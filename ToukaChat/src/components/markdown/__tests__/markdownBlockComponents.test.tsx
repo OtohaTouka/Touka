@@ -51,13 +51,16 @@ describe("MARKDOWN_BLOCK_COMPONENTS", () => {
     }
   });
 
-  // 項目裡的區塊後面接文字（技術回答常見的步驟清單）：區塊前後都不能多一行空白
+  // 項目裡的區塊後面接文字（技術回答常見的步驟清單）：區塊前後都不能多一行空白；
+  // 鬆散項目最後是引用或表格時，結尾那個換行字元也要拿掉
   it.each([
     ["a code block", "1. 執行指令：\n   ```bash\n   npm install\n   ```\n   然後重新啟動。\n2. 下一步"],
     ["a heading", "- a\n  ## 小標\n  b"],
     ["a rule", "- a\n  ***\n  b"],
     ["a quote", "- a\n  > q\n\n  b"],
     ["a table", "- a\n\n  | x |\n  |---|\n  | 1 |\n\n  b"],
+    ["a quote at the end", "- a\n\n  > q"],
+    ["a table at the end", "- a\n\n  | x |\n  |---|\n  | 1 |"],
   ])("leaves no blank line around %s inside a list item", (_name, markdown) => {
     const li = show(markdown).querySelector("li")!;
     expect(li.children.length).toBeGreaterThan(0);
