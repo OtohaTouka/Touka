@@ -53,11 +53,16 @@ GIT_REMOTE_COMMANDS: Final[frozenset[str]] = frozenset(
 GIT_HOSTING_CLIS: Final[frozenset[str]] = frozenset({"gh", "glab", "hub", "tea"})
 # git 一類的指令名：指令裡完全沒有這些詞（或 git- 開頭的詞）就不可能是 F8
 GIT_COMMAND_WORDS: Final[frozenset[str]] = frozenset({"git", *GIT_HOSTING_CLIS})
-# 這兩個在任何位置、後面第一個不是選項的詞是下面這些時就算 F8
-GIT_HOSTING_ANYWHERE: Final[frozenset[str]] = frozenset({"gh", "glab"})
+# 指令拆不了時只看這幾個（hub、tea 也是常見英文字）
+GIT_COMMON_WORDS: Final[frozenset[str]] = frozenset({"git", "gh", "glab"})
+# 代管平台的工具在任何位置、後面第一個不是選項的詞是下面這些（會寫入或執行）時就算 F8
 GIT_HOSTING_REMOTE_ACTIONS: Final[frozenset[str]] = frozenset(
-    {"pr", "mr", "repo", "release", "api", "gist"}
-)
+    {
+        "pr", "mr", "repo", "release", "api", "gist", "issue", "workflow", "secret", "variable",
+        "label", "run", "auth", "ruleset", "project", "cache", "pull-request", "create", "fork",
+        "sync", "push", "ci-status", "pulls", "issues", "releases", "repos", "labels", "login",
+    }
+)  # fmt: skip
 # gh、glab 帶值的全域選項（跳過它的值再找動作）
 GIT_HOSTING_VALUE_OPTIONS: Final[frozenset[str]] = frozenset({"-R", "--repo", "--hostname"})
 
@@ -67,9 +72,28 @@ GIT_LOCAL_COMMANDS: Final[frozenset[str]] = frozenset(
         "status", "diff", "log", "show", "ls-files", "ls-tree", "cat-file", "rev-parse",
         "rev-list", "describe", "grep", "blame", "shortlog", "check-ignore", "check-attr",
         "show-ref", "for-each-ref", "help", "version", "add", "rm", "mv", "restore", "init",
+        "merge-base",
     }
 )  # fmt: skip
-# 第 1 題甲：這幾個子指令只准這些完整選項字串；其他 ``-`` 開頭的參數一律算 F8
+# 「看」的子指令也會照這些選項跑外部程式：算 F8（長選項的縮寫、短選項合寫也算）
+GIT_PROGRAM_OPTIONS: Final[dict[str, frozenset[str]]] = {
+    "grep": frozenset({"-O", "--open-files-in-pager", "--textconv"}),
+    "cat-file": frozenset({"--textconv", "--filters"}),
+    **dict.fromkeys(
+        ("diff", "log", "show", "reflog", "blame"), frozenset({"--ext-diff", "--textconv"})
+    ),
+}
+# 這幾個子指令只准「看」的動作（第一個不是選項的參數；"" 是不帶動作）；config 另外准讀取選項
+GIT_READ_ACTIONS: Final[dict[str, frozenset[str]]] = {
+    "remote": frozenset({"", "show", "get-url"}),
+    "reflog": frozenset({"", "show"}),
+    "worktree": frozenset({"list"}),
+    "config": frozenset({"get", "list"}),
+}
+GIT_CONFIG_READ_OPTIONS: Final[frozenset[str]] = frozenset(
+    {"--get", "--get-all", "--get-regexp", "--list", "-l"}
+)
+# 第 1 題甲：這幾個子指令只准這些選項（``=`` 前面比完整字串）；其他 ``-`` 開頭的參數一律算 F8
 GIT_ALLOWED_OPTIONS: Final[dict[str, frozenset[str]]] = {
     name: frozenset(options.split())
     for name, options in {
@@ -78,9 +102,10 @@ GIT_ALLOWED_OPTIONS: Final[dict[str, frozenset[str]]] = {
         "checkout": "-b --detach -t --track --no-track -q --quiet --progress --no-progress"
         " --guess --no-guess - --",
         "branch": "--list -l -v -vv --verbose -a --all -r --remotes --show-current --contains"
-        " --no-contains --merged --no-merged --points-at --color --no-color --column --no-column",
+        " --no-contains --merged --no-merged --points-at --color --no-color --column --no-column"
+        " --sort --format",
         "tag": "--list -l -n --contains --no-contains --merged --no-merged --points-at --column"
-        " --no-column",
+        " --no-column --sort --format",
     }.items()
 }
 # stash 只准不帶參數，或第一個參數是這些（後面的參數不限，都是看）
@@ -109,10 +134,19 @@ GIT_GLOBAL_FLAGS: Final[frozenset[str]] = frozenset(
     }
 )  # fmt: skip
 
-# 包裝指令：後面前幾個不是選項的詞可能是另一條指令（uv 只有接 run 時算；find 看 -exec 這類）
+# 包裝指令：後面前幾個不是選項的詞可能是另一條指令（find 看 -exec 這類；exec、time 由前綴規則處理）
 F8_WRAPPER_COMMANDS: Final[frozenset[str]] = frozenset(
-    {"uvx", "npx", "watch", "script", "flock", "parallel"}
+    {"uvx", "npx", "watch", "script", "flock", "parallel", "coproc", "strace", "ltrace"}
 )
+# 兩、三個詞的包裝指令
+F8_WRAPPER_PREFIXES: Final[frozenset[tuple[str, ...]]] = frozenset(
+    {
+        ("uv", "run"), ("uv", "tool", "run"), ("poetry", "run"), ("pipx", "run"),
+        ("npm", "exec"), ("pnpm", "exec"), ("yarn", "exec"),
+    }
+)  # fmt: skip
+# 從標準輸入或 ``:::`` 補參數：帶出 git 一類的指令就算（看不到子指令）
+F8_ARGUMENT_FEEDERS: Final[frozenset[str]] = frozenset({"xargs", "parallel"})
 
 # 受保護的分支名（比對前先 casefold）：git_write 不 commit 到這裡（PR 4a）
 PROTECTED_BRANCHES: Final[frozenset[str]] = frozenset({"main", "master"})

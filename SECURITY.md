@@ -177,11 +177,12 @@ Touka 的權限是以「使用者都互相信任」來設計的：擁有靈魂�
 
 ### git 的已知限制（ADR-0340）
 
-- 底線 F8（推送、開 PR、改 git 紀錄、分支或設定只有人能核准）只看終端指令的文字：靈魂先寫腳本再執行、用變數或 `eval` 拼出指令、或另外裝了能推送的外掛工具（MCP 不經底線）就管不到；執行器能上網，推到不需要帳號的地方不需要憑證。
-- cmd 的 `^`、PowerShell 的反引號只在 git 一類的詞上當成跳脫看（`g^it`、``g`it`` 直接算 F8）；寫在子指令或選項裡時照一般字元比，指令位置那層當成認不得的子指令而算 F8，任何位置那層看不出來。重導向寫在指令前面（`>out git commit`）時指令位置那層認不出來，推送一類仍由「任何位置」那層擋。
-- 白名單裡的子指令（`git diff`、`git log`…）仍可能照 repo 已經有的設定執行程式（`core.fsmonitor`、`diff.*.textconv`、`filter.*`、`core.pager`）；終端裡寫設定的 `git config`、帶值的 `-c` 與 `GIT_` 環境變數都是 F8，但靈魂直接改 `.git/config` 檔案不經底線。
-- F1–F7 的指令位置還不認 shell 保留字（`if`、`then`、`do`…）；F1–F7 原本的包裝指令解析遇到一長串包裝選項（`sudo -u a -u a …`）是平方時間，`bash -c` 疊到約 1,500 層會遞迴過深。都是後續任務。
-- 「任何位置」那層會多擋：`echo "git push"`、提到 `gh pr` 的字串、包裝指令（`npx`、`uv run`…）後面恰好出現 `gh`、`tea` 這類詞，都要人核准。
+- 底線 F8（推送、開 PR、改 git 紀錄、分支或設定只有人能核准）只看終端指令的文字，擋不住刻意混淆：靈魂先寫腳本再執行、用變數或 `eval` 拼出指令、或另外裝了能推送的外掛工具（MCP 不經底線）就管不到；執行器能上網，推到不需要帳號的地方不需要憑證。
+- 名字另外取的不追：`alias g=git` 之後的 `g push`、`hash -p`、shell 函式、複製或連結成別的名字、`.cmd`／`.bat` 包一層；PowerShell 的 `$null = git …`、`. git …`、`Start-Process git -ArgumentList …`；名單以外的包法（`docker exec … git commit`）。這些只剩「任何位置」那層看得到的推送一類。
+- cmd 的 `^`、PowerShell 的反引號只在 git 一類的詞上當成跳脫看（`g^it`、``g`it`` 直接算 F8）；寫在子指令或選項裡時照一般字元比，指令位置那層當成認不得的子指令而算 F8，任何位置那層看不出來。參數展開（`${x:-git}`）、`$(printf …)` 組出的指令名、編碼不追。
+- 白名單裡的子指令（`git diff`、`git log`…）仍可能照 repo 已經有的設定執行程式（`core.fsmonitor`、`diff.external`、`diff.*.textconv`、`filter.*`、`core.pager`）；終端裡寫設定的 `git config`、帶值的 `-c`、`GIT_` 環境變數與 `--ext-diff`、`--textconv`、`grep -O` 這類選項都是 F8，但靈魂直接改 `.git/config` 檔案不經底線。
+- F1–F7 的指令位置還不認 shell 保留字與合寫的 `-lc`（`if rm …`、`bash -lc 'rm …'`），是後續任務。前綴解析每段只把前 2 個帶值選項後面的字也當指令試（選項表寫錯、第 3 個之後真的是指令時認不出來；照「是值」往下找仍會找到後面真正的指令）。
+- 「任何位置」那層會多擋：`echo "git push"`、提到 `gh pr` 的字串、搜尋 `git -c` 的指令、包裝指令後面恰好出現 `gh`、`tea` 這類詞、直接執行 `git-` 開頭的腳本，都要人核准；內嵌或包裝指令疊超過 3 層時看得到 git 一類的詞就算。
 - 既有的遮金鑰規則（`utils/secrets.py` 與前端 `lib/chat/toolRecords.ts` 共用的 PRIVATE KEY、JWT 樣式）遇到特別排列的大量輸入是平方時間（安全審查實測 PRIVATE KEY 218 KiB 約 4.3 秒、JWT 64 KiB 約 0.49 秒）。git 計畫的新程式不用這兩條，舊的要前後端一起改，另列後續任務。
 
 ### 代理人指令隔離的其他已知限制
@@ -239,6 +240,7 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 | 弱點 | 修正與驗證 |
 |---|---|
 | 終端裡的 `git push`、`gh pr create` 在 YOLO 直接跑、Auto 只靠審查員；commit、reset、強制移動分支、改 git 設定也一樣，沒有人替它檢查金鑰與主分支 | 新底線 F8（`utils/hard_floor.py`，名單在 `utils/git_command.py`）：推送一類、`gh`／`glab`／`hub`／`tea`、別名與外部 git 指令，以及「看」與「整理暫存區」以外的 git 子指令，三種模式都只有人能核准、沒人在場拒絕。照 POSIX 規則自己拆句、去掉引號與跳脫（引號裡的 `;`、`&`、`|` 不分句），兩層解析（任何位置只看推送一類；指令位置與 shell 保留字後面才看子指令與每個子指令准許的完整選項，子指令分大小寫）；只有拿掉跳脫才看得到的 git、`GIT_` 環境變數、帶值的 `-c`、超過 3 層的內嵌指令直接算。`tests/unit/test_hard_floor_f8_security.py` |
+| 底線的前綴解析（F1–F7 與 F8 共用的 `_candidates`）遇到帶值選項時，「是值」與「是指令」兩種解讀都遞迴試：`env -u env -u … env`、`timeout -s timeout -s …`、`xargs -n xargs -n …`、`pwsh -x pwsh -x …` 是指數時間（第 2 輪最後審查估計 30 組約 5 分鐘），分類在事件迴圈裡同步跑，會卡住整個 proxy；`sudo -u a -u a …` 是平方時間，`bash -c` 疊約 1,500 層遞迴過深 | 改成不遞迴：照（位置、前綴指令、前一個是不是帶值選項）記住走過的地方，「是值」那條一定往下找，前 2 個也當指令試；線性時間。`tests/unit/test_hard_floor_f8_security.py`（`test_prefix_and_option_chains_stay_fast`：每條 2 秒內，`sudo -u a … rm -rf /` 仍是 F7） |
 | 換靈魂存對話時在專案根寫 `.touka_handover.md`，內容有所有靈魂的名字與最近 10 筆專案紀錄；沒有程式或提示讀它，專案是 git repo 時終端的 `git add -A` 會把它一起 commit、推出去；寫入時上層路上的連結也會跟隨 | 不再寫這個檔（刪掉 `services/handover_service.py`，`routers/ui_sessions.py` 存檔時不再排這個工作）；已經有的檔不刪（不改使用者資料），之後的 `git_write` 擋它被 commit。`tests/unit/test_handover_file.py` |
 
 ### 同一台電腦其他埠的網頁能拿到登入卡（2026-11-30，ui-origin，ADR-0337）

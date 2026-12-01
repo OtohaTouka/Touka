@@ -6,8 +6,9 @@
   ``tag`` 只准列舉的完整選項字串（合寫的短旗標、長旗標縮寫都算）；``stash`` 只准不帶參數或
   ``list``、``show``。
 - 兩層解析：任何位置只看推送一類（寧可多擋）；指令位置（開頭、內嵌指令、包裝指令後面）才看
-  白名單，``grep -rn git src/``、``which git``、``--name tea`` 不擋。shlex 去掉引號與跳脫後
-  再比一次；shlex 解析失敗時看得到 git 一類的詞就算。
+  白名單，``grep -rn git src/``、``which git``、``--name tea`` 不擋。照 POSIX 規則自己拆句、
+  去掉引號與跳脫；拆不了時看得到 git、gh、glab 才算。
+- 兩輪最後審查找到的繞法、誤擋與平方／指數時間，各有一組回歸測試。
 - 三種模式都是 ``HUMAN_ONLY``、沒人在場拒絕；黑名單 DENY 不放寬；F1–F7 同時命中時回報原本的類別。
 """
 
@@ -254,6 +255,132 @@ _REVIEW_BYPASSES = [
     "git --config-env=core.editor=EDITOR status",
     "git --exec-path=./bin status",
 ]
+# 第 2 輪最後審查（對抗式，12/01）找到的繞法
+_ROUND2_BYPASSES = [
+    # B1：大括號展開
+    "{git,push} origin main",
+    "{git,commit,-am,wip}",
+    "{gh,pr,create,--fill}",
+    # B2：保留字與 -c alias；任何位置那層也看 -c、--config-env
+    "! git -c alias.p=push p origin main",
+    "if :; then git -c alias.p=push p origin main; fi",
+    "if ! git diff --quiet; then git commit -am wip; fi",
+    "! git reset --hard HEAD~3",
+    "my-tool git -c alias.p=push p origin main",
+    "my-tool git --config-env=alias.p=P p origin main",
+    "time git commit -am x",
+    "coproc git commit -am x",
+    # B3：xargs、parallel 補參數
+    "echo push | xargs git",
+    "printf '%s\\n' reset --hard HEAD~3 | xargs git",
+    "echo push | parallel git",
+    "parallel 'git commit -m {}' ::: a",
+    # B4：合寫的 -c 與 env -S
+    "bash -lc 'git commit -am wip'",
+    "bash -lc 'git -c alias.p=push p origin main'",
+    "env -S'git reset --hard HEAD~3'",
+    "env --split-string='git commit -am x'",
+    "env -S 'git commit -am x'",
+    # B5：shell 從標準輸入讀指令
+    "bash <<<'git reset --hard HEAD~3'",
+    "echo git reset --hard HEAD~3 | sh",
+    "echo 'git -c alias.p=push p origin main' | bash",
+    "echo 'git status' | pwsh -NoProfile -Command -",
+    "bash <<'EOF'\ngit status\nEOF",
+    # B6：設定、環境變數、選項讓「看」的子指令跑程式
+    "git -c core.fsmonitor='git reset --hard HEAD~3;false' status",
+    "GIT_EXTERNAL_DIFF='git reset --hard HEAD~3;:' git diff",
+    "git grep -O'git reset --hard HEAD~3;:' -e .",
+    "git grep --open-files-in-pager=vim -e x",
+    "git grep -nO vim -e x",
+    "git diff --ext-diff",
+    "git log -p --textconv",
+    "git show --ext HEAD",
+    "git cat-file --filters HEAD:a.txt",
+    # B7：子指令寫成反引號或 $(…)
+    "git `echo push` origin main",
+    "git $(echo push) origin main",
+    "git -C $(pwd) commit -am x",
+    # B8：bash 的 $'…'
+    "$'g'it push origin main",
+    # B9：指令名用萬用字元
+    "/usr/bin/gi[t] push origin main",
+    "/usr/bin/g?t reset --hard HEAD~3",
+    "gi* status",
+    # B11：包裝指令、寫在前面的重導向、代管平台的動作
+    "exec git commit -am x",
+    "strace -f -o trace.txt git commit -am x",
+    "ltrace git commit -am x",
+    "poetry run git commit -am x",
+    "npm exec -- git commit -am x",
+    "pnpm exec git commit -am x",
+    "yarn exec git commit -am x",
+    "uv tool run git commit -am x",
+    "pipx run git commit -am x",
+    "2>&1 git commit -am x",
+    "> log.txt git commit -am x",
+    "foo gh issue create -t x",
+    "foo gh workflow run deploy",
+    "foo hub pull-request",
+    "foo tea pr create",
+    # 第 1 輪的兩條規則補測試：全域選項超過 16 個、需要值卻在句尾沒有值
+    "git " + "--no-pager " * 17 + "status",
+    "git -C",
+    # FP5 的另一面：寫入的動作仍算
+    "git remote set-url origin x",
+    "git remote -v add x y",
+    "git config --unset user.name",
+    "git config -e",
+    "git config set user.name x",
+    "git reflog delete HEAD@{1}",
+    "git worktree remove x",
+    "git branch --sort=refname -D main",
+    # FP1 的修正不能拿來藏指令：引號裡、算術裡的 << 不是 heredoc；交給 shell 的照拆
+    'echo "<<EOF"\ngit commit -am x\nEOF',
+    'echo "a\n<<EOF\n"; git commit -am x\nEOF',
+    "((1<<x))\ngit commit -am x\nx",
+    "cat <<'EOF' | sh\ngit commit -am x\nEOF",
+]
+# 第 2 輪：誤擋（修完不算 F8）
+_ROUND2_ALLOWED = [
+    # FP1：heredoc 內文是資料，只有交給 shell 的才拆
+    "cat > notes.md <<'EOF'\ngit clone https://example.invalid/r.git\n"
+    "hub = Hub()\nGit hooks run\nEOF",
+    "python3 - <<'EOF'\nhub = Hub()\nEOF",
+    # FP2：拆不了時 hub、tea 這類英文字不算
+    "echo Don't forget the hub && echo tea",
+    # FP3：包裝指令後面第一個以外的路徑
+    "uv run pytest tests/git -q",
+    "uvx ruff check src/hub",
+    # FP4：-c 只在 shell 一類後面才是內嵌指令
+    "grep -c 'git commit' notes.md",
+    "python3 -c \"import subprocess; subprocess.run(['git', 'status'])\"",
+    # FP5：唯讀的子指令與選項
+    "git merge-base HEAD main",
+    "git remote",
+    "git remote -v",
+    "git remote show origin",
+    "git remote get-url origin",
+    "git config --get user.name",
+    "git config --get-all remote.origin.url",
+    "git config --get-regexp alias",
+    "git config --list",
+    "git config -l --show-origin",
+    "git config get user.name",
+    "git reflog",
+    "git reflog show main",
+    "git reflog -n 5",
+    "git worktree list",
+    "git branch --sort=-committerdate",
+    "git branch --format='%(refname:short)'",
+    "git tag --sort=v:refname --list 'v*'",
+    "git branch --contains=HEAD",
+    # 其他不該擋的
+    "git " + "--no-pager " * 3 + "status",
+    'git log --format=\'{"h":"%h","s":"%s"}\'',
+    "git diff --no-ext-diff",
+    "ls *.py && git status",
+]
 # 修完之後仍不擋的
 _STILL_ALLOWED = [
     "git log --grep '&'",
@@ -321,6 +448,16 @@ def test_review_fixes_keep_ordinary_git_open(command: str):
     assert _floor(command) is None
 
 
+@pytest.mark.parametrize("command", _ROUND2_BYPASSES)
+def test_round2_bypasses_are_f8(command: str):
+    assert _floor(command) == "F8"
+
+
+@pytest.mark.parametrize("command", _ROUND2_ALLOWED)
+def test_round2_false_positives_are_not_f8(command: str):
+    assert _floor(command) is None
+
+
 def test_too_deep_inline_command_counts_if_it_mentions_git():
     """內嵌指令超過層數不拆：裡面看得到 git 一類的詞就算，看不到就不算；層數內照常拆。"""
     assert _floor(_nested("git commit -m x", 6)) == "F8"
@@ -356,10 +493,49 @@ def test_long_option_runs_stay_fast(command: str):
 
 
 def test_very_long_command_is_not_parsed_but_git_words_still_count():
-    """超過 64 KiB 不拆（不讓 shlex 卡住事件迴圈）：看得到 git 一類的詞就算，看不到就不算。"""
-    body = "x = 1\n" * 12_000
-    assert _floor(f"cat > big.py <<'EOF'\n{body}# git status\nEOF") == "F8"
-    assert _floor(f"cat > big.py <<'EOF'\n{body}EOF") is None
+    """超過 64 KiB 不拆：看得到 git、gh、glab 就算，看不到就不算；heredoc 的內文是資料不算長度。"""
+    body = "x=1; " * 14_000
+    assert _floor(f"{body}git status") == "F8"
+    assert _floor(f"{body}echo hub") is None
+    assert _floor(f"cat > big.py <<'EOF'\n{body}# git status\nEOF") is None
+
+
+@pytest.mark.parametrize(
+    ("command", "category"),
+    [
+        ("env -u " * 22 + "env", None),
+        ("timeout -s " * 22 + "timeout", None),
+        ("xargs -n " * 22 + "xargs", None),
+        ("pwsh -x " * 22 + "pwsh", None),
+        ("env -u " * 3000 + "env", None),
+        ("sudo -u a " * 3000 + "ls", None),
+        ("sudo -u a " * 3000 + "rm -rf /", "F7"),
+        ("bash -c " * 3000 + "ls", None),
+        ("git -c " * 9300, "F8"),
+        ("gh -R " * 10_900, "F8"),
+        ("; ".join(f"a{i}*" for i in range(5000)), None),
+        ("sudo " + "-u a " * 10_000 + "ls", None),
+    ],
+    ids=[
+        "env22",
+        "timeout22",
+        "xargs22",
+        "pwsh22",
+        "env3000",
+        "sudo",
+        "sudo-rm",
+        "bash-c",
+        "git-c",
+        "gh-R",
+        "globs",
+        "sudo-u-chain",
+    ],
+)
+def test_prefix_and_option_chains_stay_fast(command: str, category: str | None):
+    """前綴指令與帶值選項一長串時不能是指數或平方時間，也不能遞迴過深（第 2 輪 D1、D2）。"""
+    started = time_utils.get_monotonic_ms()
+    assert _floor(command) == category
+    assert time_utils.get_monotonic_ms() - started < 2000
 
 
 def test_nested_inline_command_is_split_again():

@@ -19,35 +19,43 @@
 2. **寫入只有兩個動作**（之後的 PR）：新工具 `git_write`（`dangerous`）只做 `commit` 與 `new_branch`，只在專用空間的專案、在執行器裡跑真的 git，只用不跑 filter、不讀工作區屬性的底層指令，固定加固前綴（`--no-lazy-fetch`、`--work-tree`、`--git-dir`、`core.hooksPath=/dev/null`…）；核准規則和終端指令一樣，子代理一律拒絕（程式常數）。commit 必須寫明分支與檔案：main、master 拒絕；暫存區有清單以外的內容拒絕；內容先檢查完才寫進 git，掃到疑似金鑰、`.env` 與私鑰一類的檔、Touka 自己的密碼檔或根目錄的 `.touka_handover.md` 就拒絕，只說哪個檔哪一行。不提供 push，也不提供切到已經有的分支。
 3. **回合卡片**（之後的 PR）：網頁串流泵與心跳脈衝迴圈在回合開始與結束各拍一次專案快照，送串流事件 `turn_files`，存進助理節點欄位 `changedFiles`，不送給模型；按停止的回合不掃不送。
 4. **共用專案根閘門**（之後的 PR）：檔案工具、`git` 工具、回合追蹤、畫面端點都用同一道（根路上有連結、受保護的位置、結構層 `refused` 一律拒絕）。
-5. **底線 F8：推送、開 PR 與改 git 紀錄、分支或設定的終端指令**（本 PR）。進 `HUMAN_ONLY_CATEGORIES`：三種模式都只有人能核准，審查員與 YOLO 都推翻不了，沒人在場直接拒絕。只看終端指令（`terminal_execute`）。名單只在 `utils/git_command.py`（SSOT），`hard_floor` 從那裡匯入。
+5. **底線 F8：推送、開 PR 與改 git 紀錄、分支或設定的終端指令**（本 PR）。進 `HUMAN_ONLY_CATEGORIES`：三種模式都只有人能核准，審查員與 YOLO 都推翻不了，沒人在場直接拒絕。只看終端指令（`terminal_execute`）。名單只在 `utils/git_command.py`（SSOT），`hard_floor` 從那裡匯入。目標（兩輪最後審查後由継初定）：①老實的靈魂常寫的形式一定擋；②`git`、`push` 字面看得到，或用了明顯可疑的寫法（大括號展開、`-c`、`GIT_` 環境變數、萬用字元的指令名）就算，多擋可以接受；③其餘刻意混淆寫進已知限制。
    - **不分甲乙**：git 子指令是 `push`、`send-pack`、`http-push`、`send-email`、`imap-send`、`svn`、`p4`、`subtree`；帶連字號的 `git-xxx`；指令是 `gh`、`glab`、`hub`、`tea`；git 子指令不在 git 2.47 內建子指令名單裡（別名、外部指令）。
-   - **第 1 題甲**：git 子指令只有「看」與「整理暫存區」的白名單照原規則：`status`、`diff`、`log`、`show`、`ls-files`、`ls-tree`、`cat-file`、`rev-parse`、`rev-list`、`describe`、`grep`、`blame`、`shortlog`、`check-ignore`、`check-attr`、`show-ref`、`for-each-ref`、`help`、`version`、`add`、`rm`、`mv`、`restore`、`init`。`switch`、`checkout`、`branch`、`tag` 每個子指令只准列舉的完整選項字串（例如 `switch -c`、`checkout -b`、`branch --list`、`tag -l`），其他 `-` 開頭的參數一律算 F8，所以短旗標合寫（`-fq`）與長旗標縮寫（`--forc`）也算；`stash` 只准不帶參數或 `list`、`show`。其他子指令（commit、merge、rebase、reset、fetch、pull、update-ref、config、remote、worktree…）都算 F8。
+   - **第 1 題甲**：git 子指令只有「看」與「整理暫存區」照原規則：`status`、`diff`、`log`、`show`、`ls-files`、`ls-tree`、`cat-file`、`rev-parse`、`rev-list`、`describe`、`grep`、`blame`、`shortlog`、`check-ignore`、`check-attr`、`show-ref`、`for-each-ref`、`help`、`version`、`add`、`rm`、`mv`、`restore`、`init`、`merge-base`。
+     - `switch`、`checkout`、`branch`、`tag` 只准列舉的選項（`=` 前面比完整字串，例如 `switch -c`、`checkout -b`、`branch --list`、`branch --sort=…`、`tag -l`），其他 `-` 開頭的參數一律算 F8，所以短旗標合寫（`-fq`）與長旗標縮寫（`--forc`）也算。
+     - `stash` 只准不帶參數或 `list`、`show`；`remote` 只准不帶動作、`show`、`get-url`（`-v` 可以）；`config` 只准 `--get`、`--get-all`、`--get-regexp`、`--list`／`-l` 或 `get`、`list`；`reflog` 只准不帶動作或 `show`；`worktree` 只准 `list`。
+     - 「看」的子指令帶了會跑外部程式的選項也算：`grep` 的 `-O`／`--open-files-in-pager`，`diff`、`log`、`show`、`reflog`、`blame` 的 `--ext-diff`、`--textconv`，`cat-file` 的 `--textconv`、`--filters`（長選項縮寫、短選項合寫也算）。
+     - 其他子指令（commit、merge、rebase、reset、fetch、pull、update-ref、`config` 的寫入、`remote add`…）都算 F8。
    - **兩層解析**，避免 `grep -rn git src/`、`which git`、`--name tea` 這類被誤擋：
-     - 先照 POSIX 規則自己拆句、去掉引號與跳脫（不用 shlex，見「和計畫不同的地方」）：只有不在引號裡的 `;`、`&`、`|`、`(`、`)`、`<`、`>`、換行與反引號才分句，bash 的 `$'…'`、`$"…"` 照引號處理。指令裡有反斜線接 git 的路徑（`.\tools\git.exe`）時，另外照 Windows 規則（反斜線是路徑）拆一次；雙引號裡的 `$(`、反引號與 `)` 另外切開再拆一次。
-     - 任何位置：`git`（取 basename、去掉 `.exe`、不分大小寫）後面接著推送一類的子指令（跳過全域選項與它的值），或出現 `git-push` 這類帶連字號的寫法，或 `gh`、`glab` 後面第一個不是選項的詞是 `pr`、`mr`、`repo`、`release`、`api`、`gist`。寧可多擋，例如 `echo "git push"` 也算。整串沒拆的詞也照這層比一次，引號裡的符號不會把 git 和推送拆開。
-     - 只在指令位置（一句的開頭、shell 保留字 `if`、`then`、`else`、`elif`、`do`、`while`、`until`、`!`、`{` 後面、`bash -c` 這類的內嵌指令，或包裝指令 `env`、`sudo`、`nohup`、`timeout`、`xargs`、`find -exec`、`uv run`、`uvx`、`npx`、`watch`、`script -c`、`flock`、`parallel` 後面）：認不得的子指令、第 1 題甲的白名單與選項、`gh`、`glab`、`hub`、`tea` 本身、認不得的 git 全域選項、需要值卻在句尾沒有值的全域選項。
+     - 先拿掉 heredoc 的內文（資料；引號裡與算術 `((1<<2))` 的 `<<` 不算）；同一行有 shell 一類（`bash <<EOF`、`cat <<EOF | sh`）才留著拆。
+     - 照 POSIX 規則自己拆句、去掉引號與跳脫（不用 shlex，見「和計畫不同的地方」）：只有不在引號裡的 `;`、`&`、`|`、`(`、`)`、換行才分句；重導向（`2>&1`、`> out`、`<<<'…'`）連同目標略過；`$(…)`、反引號整段留在詞裡（`git $(echo push)` 的子指令看不出來就算），內容另外切開再拆；bash 的 `$'…'`、`$"…"` 照引號處理。指令裡有反斜線接 git 的路徑（`.\tools\git.exe`）時，另外照 Windows 規則（反斜線是路徑）拆一次。
+     - 任何位置（看原文，含 heredoc 內文）：`git`（取 basename、去掉 `.exe`、不分大小寫）後面接著推送一類的子指令（跳過全域選項與它的值）或 `-c`、`--config-env`，或出現 `git-push` 這類帶連字號的寫法，或 `gh`、`glab`、`hub`、`tea` 後面第一個不是選項的詞是會寫入或執行的動作（`pr`、`mr`、`repo`、`release`、`api`、`gist`、`issue`、`workflow`、`secret`、`run`、`auth`…，名單在 `git_command.py`）。寧可多擋，例如 `echo "git push"` 也算。
+     - 只在指令位置（一句的開頭、shell 保留字 `if`、`then`、`else`、`elif`、`do`、`while`、`until`、`!`、`{` 後面、內嵌指令，或包裝指令 `env`、`sudo`、`nohup`、`timeout`、`exec`、`time`、`xargs`、`find -exec`、`uv run`、`uv tool run`、`uvx`、`npx`、`npm exec`、`pnpm exec`、`yarn exec`、`poetry run`、`pipx run`、`watch`、`script`、`flock`、`parallel`、`coproc`、`strace`、`ltrace` 後面；包裝指令後面第二個起是路徑的詞不看）：認不得的子指令、第 1 題甲的白名單與選項、`gh`、`glab`、`hub`、`tea` 本身、認不得的 git 全域選項、需要值卻在句尾沒有值的全域選項、萬用字元比對得到 git 一類名字的指令（`/usr/bin/gi[t]`、`g?t`）、`xargs`／`parallel` 帶出的 git 一類指令（參數從標準輸入補，看不到子指令）、從標準輸入讀指令的 shell（`| sh`、`bash <<<'…'`：沒有腳本也沒有 `-c`）。
      - 子指令照原字串比（git 的內建子指令分大小寫、別名查找不分，repo 設定裡的別名 `git Status` 這類大小寫不同的寫法不在內建名單就算）；推送一類不分大小寫。
-     - 只打 `git`、後面沒有子指令（`which git`、`git --version`）不算。內嵌指令（`-c`、`/c`、`-Command`、`--command`、`--call`…後面那一段）與包裝指令後面那段再拆，最多 3 層；更深的看得到 git 一類的詞就算。
+     - 只打 `git`、後面沒有子指令（`which git`、`git --version`）不算。內嵌指令只在 shell 一類（bash、sh、zsh、dash、ksh、mksh、ash、fish、csh、busybox、cmd、pwsh、powershell）與 `su`、`runuser`、`flock`、`script`、`npx` 後面才算：`-c` 與含 `c` 的短旗標組（`bash -lc`）、`/c`、`/k`、`-Command` 的縮寫、`--command`、`--call` 後面那一段，以及 `env -S…`、`--split-string…` 的值；`grep -c`、`python3 -c` 不算。內嵌指令與包裝指令後面那段再拆，最多 3 層；更深的看得到 git 一類的詞就算。
    - **直接算 F8**（不細分）：
      - 拿掉引號與跳脫字元（`'`、`"`、`\`、反引號、`^`、`$'`、`$"`）之後才看得到的 git 一類的詞：`g''it`、`g$''it`、PowerShell 的 ``g`it``、cmd 的 `g^it`。git 一類的詞是 `git`、`gh`、`glab`、`hub`、`tea` 與 `git-` 開頭的詞。
-     - 引號不成對、或指令超過 64 KiB，而且看得到 git 一類的詞；看不到就不算（和計畫不同，見「和計畫不同的地方」）。
-     - 看得到 git 一類的詞，又在指令裡設 `GIT_` 開頭的環境變數（`GIT_DIR=…`、`GIT_CONFIG_COUNT=…`）；git 帶值的 `-c`、`--config-env`、`--exec-path=…`（呼叫時就改設定或換執行程式，等同改 git 設定，多擋可以接受）。
-     - git、gh、glab 後面的全域選項超過 16 個（不往下找；`-` 開頭的詞也不當指令名，長指令不會拖慢判斷）。
-   - **判斷順序**：F1–F7 都沒命中時才看 F8（涵蓋原本 `if not writes` 會直接放行的情況）；同時命中時回報原本的類別。F1–F7 的判斷與類別一個字都不改，效果相同（都是只有人能核准）。
+     - 引號不成對、或指令（不含 heredoc 的資料內文）超過 64 KiB，而且看得到 `git`、`gh`、`glab` 或 `git-` 開頭的詞（`hub`、`tea` 也是常見英文字，這時不看）；看不到就不算（和計畫不同，見「和計畫不同的地方」）。
+     - 看得到 git 一類的詞，又有 `GIT_` 開頭的環境變數指定（`GIT_DIR=…`、`GIT_CONFIG_COUNT=…`）或沒加引號的大括號展開（`{git,push}`）；git 帶值的 `-c`、`--config-env`、`--exec-path=…`（呼叫時就改設定或換執行程式，等同改 git 設定，多擋可以接受）。
+     - git 與代管平台工具後面的全域選項超過 16 個（不往下找；`-` 開頭的詞也不當指令名，長指令不會拖慢判斷）。
+   - **前綴指令的解析**（F1–F7 與 F8 共用的 `_candidates`）：帶值選項後面那個字照「是值」往下找，前 2 個也當指令試（選項表可能不準）；照（位置、前綴指令、前一個是不是帶值選項）記住走過的地方，不遞迴。原本兩種解讀都遞迴試，`env -u env -u … env` 這類是指數時間（第 2 輪審查 D2：30 組估計 5 分鐘，卡住整個 proxy），`sudo -u a -u a …` 是平方時間，`bash -c` 疊約 1,500 層會遞迴過深。
+   - **判斷順序**：F1–F7 都沒命中時才看 F8（涵蓋原本 `if not writes` 會直接放行的情況）；同時命中時回報原本的類別。F1–F7 的判斷與類別不變（只有共用的前綴解析改成線性時間，見上），效果相同（都是只有人能核准）。
    - **收尾條件**：只處理能從指令文字直接看到的詞；變數、腳本、`eval`、編碼都不追（Auto 的動態 shell 本來就只有人能核准）；合併之後不再為新的繞法加規則，寫進已知限制（合併前審查找到的照修）。
 6. **不再寫 `.touka_handover.md`**（本 PR，第 2 題甲）：刪掉 `services/handover_service.py`，換靈魂存對話時不再寫交班檔；已經有的檔不刪（不改使用者資料）。換手資訊在專案側欄與 git 紀錄都看得到；`git_write` 擋它被 commit（PR 4a）。
 7. **受保護分支名** `main`、`master`（不分大小寫）也在 `utils/git_command.py`，PR 4a 的 `git_write` 從那裡匯入。
 
 ## 修訂
 
-- **ADR-0246**：底線多一類 F8（三種模式都只有人能核准）；F1–F7 不變，也沒有任何放寬欄位。
+- **ADR-0246**：底線多一類 F8（三種模式都只有人能核准）；F1–F7 的類別與判斷不變，也沒有任何放寬欄位。F1–F7 與 F8 共用的前綴解析（`_candidates`）改成線性時間：帶值選項後面的字原本全部也當指令試，現在每段只試前 2 個（照「是值」往下找的那條一定走完）。
 - **ADR-0332 決定 9**：「proxy 與執行器都不跑 git」照舊；讀取範圍從 index 擴大到物件與 refs（之後的 PR）。寫入只在 `git_write` 的固定流程、在執行器裡跑。
 
 ## 和計畫不同的地方
 
 - **F8 的位置**：計畫寫「放在 `_classify_shell` 的 `if not writes` 之前」。實作放在 F1–F7 都沒命中之後，同樣不會被 `if not writes` 略過；差別只在同時命中時回報哪一類（原本的類別優先），效果一樣。這樣既有測試裡 `git -C <工作區> reset --hard` 這類仍是 F4，F1–F7 的行為不變。
 - **不用 shlex**：計畫寫用 shlex 去掉引號與跳脫。shlex 只回詞，分不出 `&` 是不是在引號裡：先照符號分句再交給 shlex 時，`git --namespace '&' push origin main`、`git branch x '&' -D main` 會被切成兩句而漏掉（最後審查 H2）。改成自己照 POSIX 規則拆，引號裡的符號不分句。
-- **解析失敗**：計畫寫「解析失敗就算 F8」。照寫的話，引號不成對的 heredoc（`cat > a.md <<'EOF'` 加一行 `Don't …`）在 YOLO 心跳裡也會變成只有人能核准、沒人在場被拒，和 git 無關的指令也受影響。改成拿掉引號與跳脫字元後看得到 git 一類的詞才算；看不到時 shell 也拼不出 git（變數與編碼本來就不追）。
+- **解析失敗**：計畫寫「解析失敗就算 F8」。照寫的話，引號不成對的 heredoc（`cat > a.md <<'EOF'` 加一行 `Don't …`）在 YOLO 心跳裡也會變成只有人能核准、沒人在場被拒，和 git 無關的指令也受影響。改成拿掉引號與跳脫字元後看得到 git 一類的詞才算；看不到時 shell 也拼不出 git（變數與編碼本來就不追）。第 2 輪審查（FP2）後再縮小：撇號不成對的說明文字常有 `hub`、`tea` 這類英文字，拆不了時只看 `git`、`gh`、`glab`。
+- **「看」的白名單補了幾個**：第 1 題甲說「看」照原規則。第 2 輪審查（FP5）後，継初把 `merge-base`、`remote`（不帶動作、`-v`、`show`、`get-url`）、`config` 的讀取、`reflog`／`reflog show`、`worktree list`、`branch`／`tag` 的 `--sort`、`--format` 也算進「看」。
+- **內嵌的 `-c` 只對 shell 一類**：第 1 輪是任何指令後面的 `-c` 都當內嵌指令，`grep -c 'git commit'`、`python3 -c "…git status…"` 會被誤擋（第 2 輪 FP4）；改成只對 shell 一類與 `su`、`flock`、`script`、`npx`。`python3 -c` 裡的 git 只剩任何位置那層（推送一類）看得到。
 
 ## 後果
 
@@ -58,12 +66,14 @@
 ## 已知限制
 
 - 「一律要人核准」只管得到終端指令文字：靈魂先寫腳本再執行、用變數或 `eval` 拼出指令、或另外裝了能推送的外掛工具（MCP，不經底線）就管不到；執行器能上網，推到不需要帳號的地方不需要憑證。
-- cmd 的 `^`、PowerShell 的反引號只在 git 一類的詞上當成跳脫看（直接算 F8）；寫在子指令或選項裡（`git pu^sh`）時照一般字元比，指令位置那層會當成認不得的子指令或選項而算 F8，任何位置那層看不出來。
-- 重導向寫在指令前面（`>out git commit`）時，指令位置那層認不出來；推送一類仍由「任何位置」那層擋。
-- 任何位置那層會多擋：`echo "git push"`、提到 `gh pr` 的字串都要人核准。
-- 白名單裡的子指令（`git diff`、`git log`、`git status`…）仍可能照 repo 已經有的設定執行程式（`core.fsmonitor`、`diff.*.textconv`、`filter.*`、`core.pager`）。設定要先寫進 repo，而終端裡的 `git config` 與帶值的 `-c` 都是 F8；靈魂直接改 `.git/config` 檔案不經底線，和先寫腳本再執行一樣管不到。
-- F1–F7 的指令位置還不認 shell 保留字（`if rm …`、`then …`）；F8 已經認。F1–F7 的同一個缺口是後續任務，本 ADR 不改 F1–F7。
-- F1–F7 原本的 `_candidates` 遇到一長串包裝選項（`sudo -u a -u a …`）是平方時間（F8 也用同一個 `_candidates`），`bash -c` 疊到約 1,500 層時 F1–F7 會遞迴過深（Python `RecursionError`）。都是後續任務。
+- 名字另外取的不追：`alias g=git` 之後的 `g push`、`hash -p`、shell 函式、把 git 複製或連結成別的名字、用 `.cmd`／`.bat` 包一層；PowerShell 把 git 寫在指派右邊（`$null = git …`）、點號呼叫（`. git …`）或 `Start-Process git -ArgumentList …`。包裝指令名單以外的包法（`docker exec … git commit`）也不認。這些只剩任何位置那層看得到的推送一類。
+- cmd 的 `^`、PowerShell 的反引號只在 git 一類的詞上當成跳脫看（直接算）；寫在子指令或選項裡（`git pu^sh`）時照一般字元比，指令位置那層當成認不得的子指令而算 F8，任何位置那層看不出來。其他混淆（`${x:-git}` 這類參數展開、`$(printf …)` 組出的指令名、編碼）不追。
+- 內嵌指令與包裝指令疊超過 3 層時不再拆，看得到 git 一類的詞就算（多擋）。
+- 任何位置那層會多擋：`echo "git push"`、提到 `gh pr` 的字串、搜尋 `git -c` 的指令（`grep -rn "git -c" docs/`）都要人核准；直接執行 `git-` 開頭的腳本或程式（`./git-helper.sh`、`git-lfs`）也算 F8（第 2 輪 FP6）。
+- 白名單裡的子指令（`git diff`、`git log`、`git status`…）仍可能照 repo 已經有的設定執行程式（`core.fsmonitor`、`diff.external`、`diff.*.textconv`、`filter.*`、`core.pager`）。設定要先寫進 repo，而終端裡的 `git config` 寫入、帶值的 `-c` 與 `GIT_` 環境變數都是 F8；靈魂直接改 `.git/config` 檔案不經底線，和先寫腳本再執行一樣管不到。
+- F1–F7 的指令位置還不認 shell 保留字與合寫的 `-lc`（`if rm …`、`bash -lc 'rm …'`）；F8 已經認。F1–F7 的同一個缺口是後續任務，本 ADR 不改 F1–F7 的判斷。
+- 前綴解析每段只把前 2 個帶值選項後面的字也當指令試：選項表寫錯、第 3 個之後真的是指令時認不出來（照「是值」往下找的那條仍會找到後面真正的指令）。
+- heredoc 的結尾標記寫成 `<<\EOF` 這類（反斜線引號）時不認，內文照指令拆（只會多擋）。
 
 ## 不採用
 
@@ -74,7 +84,7 @@
 
 ## 驗證
 
-- PR 5：`tests/unit/test_hard_floor_f8_security.py`（F8 各寫法、最後審查找到的繞法〔大小寫、引號裡的符號、保留字、跳脫、`GIT_` 環境變數與 `-c`、超過 3 層〕、不該擋的、長串選項的判斷時間、三種模式都是 `HUMAN_ONLY`、無人在場拒絕、黑名單 DENY 不放寬、F1–F7 的類別不變、名單常數的來源與一致性）、`tests/unit/test_handover_file.py`（換靈魂存對話不寫交班檔、已經有的不刪）；既有底線測試裡改成 F8 的指令照第 1 題甲調整。
+- PR 5：`tests/unit/test_hard_floor_f8_security.py`（F8 各寫法、兩輪最後審查找到的繞法〔大小寫、引號裡的符號、保留字、跳脫、`GIT_` 環境變數與 `-c`、超過 3 層；大括號展開、`xargs git`、`bash -lc`、`env -S`、`| sh`、跑外部程式的選項、反引號、萬用字元、包裝指令、寫在前面的重導向、代管平台的動作〕與誤擋〔heredoc 內文、英文字、包裝指令後的路徑、`grep -c`、「看」的子指令〕、不該擋的、前綴與選項一長串的判斷時間、三種模式都是 `HUMAN_ONLY`、無人在場拒絕、黑名單 DENY 不放寬、F1–F7 的類別不變、名單常數的來源與一致性）、`tests/unit/test_handover_file.py`（換靈魂存對話不寫交班檔、已經有的不刪）；既有底線測試裡改成 F8 的指令照第 1 題甲調整。
 - 之後的 PR：計畫附錄 A9（物件、refs、config、index、gitignore 的安全測試；和真 git 對照；讀取路徑不啟動子程序；容器裡的 commit 與加固；回合卡片；Vitest；`npm run test:e2e:real`）。
 
 ## 回復

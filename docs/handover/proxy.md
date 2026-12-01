@@ -9,6 +9,7 @@
 - **git 看得到、靈魂會用，第一個 PR（2026-12-01，ADR-0340，git-integration PR 5；在 `dev`，等下一版）**：底線多 F8：終端裡的推送、開 PR、`gh` 一類，以及「看」與「整理暫存區」以外的 git 指令（commit、merge、reset、刪或強制移動分支、改 git 設定…）三種模式都只有人能核准、沒人在場拒絕；名單在 `utils/git_command.py`。換靈魂存對話不再寫 `.touka_handover.md`（已經有的不刪）。
   - 還沒做：PR 1a、1b（讀 git、狀態、diff、快照）、4a、4b（`git_write`、`git` 工具）、2（畫面）、3（回合卡片），範圍見 ADR-0340。
   - 後續任務：既有遮金鑰的 PRIVATE KEY、JWT 樣式遇到特別排列的大量輸入是平方時間（見 SECURITY「git 的已知限制」），要和前端 `toolRecords.ts` 一起改。
+  - 後續任務：F1–F7 的指令位置還不認 shell 保留字（`if rm …`）與合寫的 `-lc`（`bash -lc 'rm …'`）；F8 已經認（ADR-0340 已知限制）。
 - **成品預覽結果附給靈魂（2026-12-01，ADR-0339，artifact-feedback PR 2；在 `dev`，等下一版）**：請求欄位 `artifact_checks`（寬鬆接收、逐筆驗證、不送廠商），只在網頁那條路而且不是群聊時，`ContextLayer` 在最後一則 user 尾端附 `<artifact_checks>`（不進歷史）。
 - **後端只信任 Touka 自己的網頁（2026-11-30，ADR-0337，ui-origin；在 `dev`，等下一版）**：CORS 與來源檢查共用 `utils/ui_origin.py` 的名單（本機或私網、開在 `CHAT_PORT`，沒設就是 3001；加上明確設定的 `UI_DEFAULT_URL` 與 `ALLOWED_ORIGINS`），不再信任 3000 埠與 `vscode-webview://`；登入、續期、登出、登出所有地方先查來源。升級注意：網頁開在 3001 以外要設 `CHAT_PORT`（compose 已把它傳給後端）；網頁和後端同網址的反向代理要把網址寫進 `ALLOWED_ORIGINS`。修不到的（只擋網頁裡的腳本：那個埠上的伺服器程式在你用瀏覽器開它時拿得到 cookie；信任靠埠號；cookie 不分埠能讓人被登出、首裝前領卡、Heartbeat 的 `*`）見 SECURITY.md。
 - **「登出」只登出這一處、另有「登出所有地方」（2026-11-30，ADR-0336，session-revoke PR B；在 `dev`，等下一版）**：`/auth/logout` 只拿掉那一處的 session、不設水位；`/auth/logout/all` 撤銷全部並設水位；兩個共用驗卡（`_live_place`）。access token 帶 `sid`，`sid` 不在就失效（只登出的那處、被擠掉的那處立刻失效；沒有 `sid` 的舊 access token 照舊只看水位）。換後端打 `/auth/logout/all`。要讓偷到的卡失效改按「登出所有地方」或改密碼。要更新 Docker 的後端與網頁才生效。
