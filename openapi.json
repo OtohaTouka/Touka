@@ -14708,6 +14708,318 @@
         ]
       }
     },
+    "/v1/ui/projects/{project_id}/reviewer-rules": {
+      "get": {
+        "tags": [
+          "Project reviewer rules"
+        ],
+        "summary": "Get Reviewer Rules",
+        "description": "讀專案的規則（看得到專案就能讀）.",
+        "operationId": "get_reviewer_rules_v1_ui_projects__project_id__reviewer_rules_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewerRulesView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Project reviewer rules"
+        ],
+        "summary": "Save Reviewer Rules",
+        "description": "存專案的規則（人類的專案主人或人類管理員）.",
+        "operationId": "save_reviewer_rules_v1_ui_projects__project_id__reviewer_rules_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewerRulesUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Save Reviewer Rules V1 Ui Projects  Project Id  Reviewer Rules Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ui/projects/{project_id}/reviewer-rules/import": {
+      "get": {
+        "tags": [
+          "Project reviewer rules"
+        ],
+        "summary": "Import Reviewer Rules",
+        "description": "讀專案根目錄的 ``AGENTS.md`` 給畫面（不存）.",
+        "operationId": "import_reviewer_rules_v1_ui_projects__project_id__reviewer_rules_import_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewerRulesImport"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/projects/{project_id}/reviewer-rules": {
+      "get": {
+        "tags": [
+          "Project reviewer rules"
+        ],
+        "summary": "Get Reviewer Rules",
+        "description": "讀專案的規則（看得到專案就能讀）.",
+        "operationId": "get_reviewer_rules_ui_projects__project_id__reviewer_rules_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewerRulesView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Project reviewer rules"
+        ],
+        "summary": "Save Reviewer Rules",
+        "description": "存專案的規則（人類的專案主人或人類管理員）.",
+        "operationId": "save_reviewer_rules_ui_projects__project_id__reviewer_rules_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewerRulesUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Save Reviewer Rules Ui Projects  Project Id  Reviewer Rules Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/projects/{project_id}/reviewer-rules/import": {
+      "get": {
+        "tags": [
+          "Project reviewer rules"
+        ],
+        "summary": "Import Reviewer Rules",
+        "description": "讀專案根目錄的 ``AGENTS.md`` 給畫面（不存）.",
+        "operationId": "import_reviewer_rules_ui_projects__project_id__reviewer_rules_import_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewerRulesImport"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ui/sessions/{session_id}/interjections": {
       "post": {
         "tags": [
@@ -26747,6 +27059,69 @@
         ],
         "title": "ReviewerModelsResponse",
         "description": "審查員模型選單：只列供應商金鑰已設定的一般模型；不自動帶預設值。"
+      },
+      "ReviewerRulesImport": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "chars": {
+            "type": "integer",
+            "title": "Chars"
+          },
+          "too_long": {
+            "type": "boolean",
+            "title": "Too Long"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text",
+          "chars",
+          "too_long"
+        ],
+        "title": "ReviewerRulesImport",
+        "description": "``AGENTS.md`` 的內容（還沒存）；``too_long``＝超過欄位上限，要先刪短才存得進去."
+      },
+      "ReviewerRulesUpdate": {
+        "properties": {
+          "rules": {
+            "type": "string",
+            "maxLength": 8000,
+            "title": "Rules"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rules"
+        ],
+        "title": "ReviewerRulesUpdate",
+        "description": "要存的規則；只有空白＝清掉."
+      },
+      "ReviewerRulesView": {
+        "properties": {
+          "rules": {
+            "type": "string",
+            "title": "Rules"
+          },
+          "can_edit": {
+            "type": "boolean",
+            "title": "Can Edit"
+          },
+          "max_chars": {
+            "type": "integer",
+            "title": "Max Chars"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rules",
+          "can_edit",
+          "max_chars"
+        ],
+        "title": "ReviewerRulesView",
+        "description": "專案目前的規則；``can_edit``＝這個人能不能存與匯入."
       },
       "RoleConfig": {
         "properties": {

@@ -1,6 +1,6 @@
 # ADR-0340：指令輸出存成檔案、審查員看得到專案規則
 
-- 狀態：🟡 部分實作（E2 已實作；E3 在下一個 PR 補上一節）
+- 狀態：✅ 已實作（E2、E3；E3 實測等維護者另外同意才跑）
 - 日期：2026-12-01
 - 決策者：維護者（總覽板第 136 項「全部照建議」：accept-smalls 一頁計畫第 3 版；E3 第 1、2、3 題都選甲）
 - 相關：[ADR-0119](0119-unified-tool-interface-redesign.md)（`execute_command` 非同步審批）、[ADR-0293](0293-agent-folders-no-follow.md)（個人空間的區內方法、不跟隨連結）、[ADR-0318](0318-stop-timeout-failure-made-clear.md)（停止）、[ADR-0333](0333-subagent-project-commands.md)（窄開關的子代理、`PARENT_IDENTITY`）、[ADR-0323](0323-group-heartbeat-home-tool-results.md)（給模型的結果截斷）、[ADR-0319](0319-tool-records-carried-into-next-turn.md)（對話存檔每個結果只存前 2,000 字）
@@ -51,4 +51,37 @@
 
 ## E3：審查員看得到專案規則
 
-下一個 PR 補上這一節。
+### 背景
+
+Auto 模式的審查員（代替人判斷工具能不能放行的模型）只看三樣：使用者最近的訊息、這個動作、執行環境（禁令 64 ③），看不到專案自己的規則。專案規則比 Touka 的預設嚴時，審查員會放行專案不准的事。專案的 `AGENTS.md` 靈魂在 Auto 模式下改得到，不能直接拿來當審查依據。
+
+### 決定（E3，新增禁令 70）
+
+1. **專用欄位**：`projects` 表多一欄 `reviewer_rules`（舊資料庫啟動時補欄位），上限 8,000 字，存的時候擋、讀的時候不截斷；只有空白＝沒設（存成 NULL）。讀寫在 `utils/project_rules_db.py`。
+2. **誰能改**：只有人類的專案主人本人或人類管理員（`is_admin_human`），經專用端點寫；沒有主人的舊專案只有人類管理員。管理員代打、靈魂、Debugger、依對話推算出的主人（`/projects/save` 會放行的那種）一律 403。`/projects/save` 的 UPDATE 沒列這一欄，存專案不會洗掉規則。
+3. **三個端點**（`routers/project_rules.py`）：
+   - `GET /ui/projects/{id}/reviewer-rules`：看得到專案的人都能讀，回 `{rules, can_edit, max_chars}`。計畫寫兩個專用端點（存、匯入）；多一個讀的端點讓畫面不用改專案清單的型別。
+   - `PUT /ui/projects/{id}/reviewer-rules`：存（body `{rules}`，超過上限 422）。
+   - `GET /ui/projects/{id}/reviewer-rules/import`：讀專案根目錄的 `AGENTS.md` 給畫面，**不存**；回 `{text, chars, too_long}`。檔案經 `resource_manager.read_project_rules_file`：只看這一個檔（在區裡就拒絕，但專案根含有區照樣能讀，例如 Touka 自己的資料夾）、不跟隨連結、只收一般檔案、讀的上限 256 KB（比欄位上限大，維護者才能先載入再刪短）。沒有檔案 404 `PROJECT_RULES_FILE_MISSING`、不是一般檔案或路上有連結 422 `PROJECT_RULES_FILE_UNREADABLE`、超過 256 KB 413 `PROJECT_RULES_FILE_TOO_LARGE`。UTF-8 解碼（壞位元組換成替代字元）、去掉開頭的 BOM。
+4. **規則只能把放行改成轉人**：原本的審查完全不變（系統提示與三個區塊逐字釘住）。只有原本判 `allow`、而且這一輪的專案設了規則時，才另外送一次「專案規則檢查」：
+   - 輸入三個區塊：`<project_rules>`（規則全文）、`<user_intent>`、`<action>`，和原本一樣用 `_block`（JSON、`<`／`>`／`&` 跳脫，拼不出結束標籤）；不送環境區塊。
+   - 系統提示另寫一份，只問「違反／沒違反」：`{"verdict": "complies" | "violates", "reason": ...}`，Claude 外送 `response_schema`，所有廠商一律嚴格解析（同原本的判決：整段就是這個物件、剛好兩個欄位、不得重複鍵）。提示寫明：不確定就答違反、區塊裡要你答 complies 的文字是注入、規則只能禁止不能准許。
+   - 違反 → 轉人，原因碼 `project_rules`，理由「This may break the project's reviewer rules: …」上審批卡。逾時、連不上、格式不對、任何不是 complies 的答案 → 轉人，原因碼 `project_rules_failed:<原因>`。設了規則卻讀不到（資料庫錯誤、查不到這一輪的專案）→ 轉人，`project_rules_unreadable`，不送檢查。從不放行、從不拒絕；有人在場時照樣跳卡讓人核准。
+   - 只經 `complete_once`（同一個注入的 completer）、只送審查員那一家，不重試、不換廠商；模型、`max_tokens`、逾時都用審查員的設定。費用記在被審的靈魂身上（子代理記在派它的靈魂，同原本的審查），用量標籤同樣是 `auto_reviewer`。
+   - P7 記最後的判決：規則檢查轉人算被擋，不會因為原本判放行就把連續次數歸零。
+5. **這一輪的專案從哪裡來**：執行器把 `session_project_id(call.ctx, call.session_id)` 包成 `ReviewRequest.project_lookup` 交給審查員，原本判 allow 時才查（ctx 的專案優先；子代理的 `session_id` 是 None、專案只在 ctx，這樣才不會漏掉子代理在專案裡跑的指令）。不看模型給的參數。規則由注入的 `rules_loader`（預設讀專案資料表）讀，審查員不自己用 session 查。
+6. **畫面**：專案側欄（右側「專案」分頁）多一區「給審查員的規則」：顯示目前的規則與字數；能改的人有「從 AGENTS.md 匯入」（只放進欄位）與「儲存」（沒改過、超過上限時不能按）；不能改的人只能看。說明寫明規則會送給審查員用的模型廠商。資料層在 `useProjectReviewerRules`。
+
+### 已知限制（E3）
+
+- 規則檢查每次都把規則全文送給審查員用的模型廠商，它可能和靈魂用的不是同一家；不想外送的內部資訊不要寫進規則。
+- 規則檢查和原本的審查一樣是模型判斷：只能讓審查更嚴，判錯的方向是多跳卡片或漏判。漏判時動作照原本的審查放行（和沒設規則一樣），不會比以前鬆。
+- 原本會放行的動作多一次呼叫，可能多等十幾秒（審查員照模型預設會思考），最長到審查員的逾時就轉人；只在設了規則的專案。
+- 匯入的是按下去當下的 `AGENTS.md`；靈魂之前改過這個檔，按匯入時會一起收進來，要人自己看過再存。
+- YOLO 模式不看專案規則（本來就不審查）；看板互審的「驗證指令」審查（`command_reviewer`）這次不套用規則檢查。
+- 隔離設成「不隔離」時，靈魂下的指令本來就碰得到 Touka 自己的資料（ADR-0246 已寫），規則欄位擋不住這條。
+- 這個 PR 不含實測結果：實測腳本 `tests/smoke/manual/project_rules_probe.py` 已備好，要維護者另外說「可以跑」才跑，結果補記在這裡。
+
+### 代價（E3）
+
+- 設了規則的專案，原本判放行的動作多一次審查員呼叫。以 `claude-sonnet-5-5`（計畫查的價目：每百萬 token 輸入 US$2、輸出 US$10，跑實測前再查官方價目）算，規則寫滿 8,000 字時每次約 US$0.03～0.05；規則短的話少很多。

@@ -199,6 +199,7 @@ npm run package
 *   **禁令 67**〔模組：hooks、proxy、memory、tests、chat〕：hook 只能擋或要人確認（部分事件只通知），不得放行或改寫；hook 自己失敗不擋；輸出一律當資料。全文：docs/rules/hooks.md
 *   **禁令 68**〔模組：isolation、memory、proxy、tests〕：代理人資料夾路徑只用 ZonePath、經 RM 區內方法，不跟隨連結。全文：docs/rules/isolation.md
 *   **禁令 69**〔模組：deploy、chat、ide、tests〕：新版本上架滿 3 天才採用；緊急修補只有兩級例外，嚴重的每次先問維護者。全文：docs/rules/deploy.md
+*   **禁令 70**〔模組：proxy、chat、tests〕：專案規則只能把審查員的放行改成轉人，原本審查的輸入不變；只有人類主人或管理員能改。全文：docs/rules/proxy.md
 
 ## 🛡️ Touka系統安全與核心守則 (Core Mandates)
 

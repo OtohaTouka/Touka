@@ -350,6 +350,24 @@ export const ERRORS = {
     msg: "另一個專案下載正在進行，請等它完成再試",
     i18n: "error.project.download_busy"
   },
+  PROJECT_RULES_FILE_MISSING: {
+    id: 1229,
+    status: 404,
+    msg: "專案根目錄沒有 AGENTS.md，可以直接在欄位裡寫規則",
+    i18n: "error.project.rules_file_missing"
+  },
+  PROJECT_RULES_FILE_UNREADABLE: {
+    id: 1230,
+    status: 422,
+    msg: "專案根目錄的 AGENTS.md 不是一般檔案（例如捷徑或資料夾），不匯入",
+    i18n: "error.project.rules_file_unreadable"
+  },
+  PROJECT_RULES_FILE_TOO_LARGE: {
+    id: 1231,
+    status: 413,
+    msg: "AGENTS.md 超過 256 KB，請直接在欄位裡貼上要給審查員的部分",
+    i18n: "error.project.rules_file_too_large"
+  },
   TERMINAL_APPROVAL_NOT_FOUND: {
     id: 1208,
     status: 404,

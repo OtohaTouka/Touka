@@ -617,6 +617,8 @@ class ToolExecutor:
                 conversation_key=_review_conversation_key(call),
                 isolation=reviewer_level(call.name, call.isolation, builtin=call.builtin),
                 subagent_command=call.is_terminal and _subagent_commands(call.ctx),
+                # E3：這一輪的專案（ctx 優先，子代理的 session_id 是 None；不看模型參數）
+                project_lookup=lambda: session_project_id(call.ctx, session_id),
             ),
         )
 

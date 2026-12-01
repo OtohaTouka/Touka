@@ -217,6 +217,17 @@ def test_reading_the_git_list_or_walking_a_folder_that_holds_a_drive_is_refused(
     assert _drives_untouched(data)
 
 
+
+def test_the_rules_file_is_read_from_a_project_that_holds_a_drive_but_not_inside_one(
+    project, data
+):
+    """給審查員的規則匯入（ADR-0340 E3）：只看這一個檔；在區裡就拒絕，專案根含區照樣能讀."""
+    (project / "AGENTS.md").write_text("rules", encoding="utf-8")
+    assert rm.read_project_rules_file(project, 1024) == ("ok", b"rules")
+    with raises_zone(ZonePathRequiredError):
+        rm.read_project_rules_file(data / "personal_drive" / "Alice", 1024)
+    assert _drives_untouched(data)
+
 def test_a_drive_met_during_the_download_walk_refuses_it(project, data, monkeypatch):
     monkeypatch.setattr(rm_module, "contains_zone", lambda *_args, **_kwargs: False)
     with raises_zone(ZonePathRequiredError):

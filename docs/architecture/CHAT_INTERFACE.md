@@ -30,6 +30,11 @@
 - `FrameGuard` 在模組載入時同步判斷（`lib/framed.ts` 的 `isFramed()`：`window.top !== window.self`，不分來源）。被框時只顯示一行提示（`app.frame_guard.open_directly`），`AuthProvider` 那一層從來不掛上、不續期、不打 API。主控台會出現一次 React 418（和預先產生的 HTML 不同），是預期的；**不能**把判斷移到 `useEffect` 或 `useSyncExternalStore`，那樣第一輪會照預先產生的 HTML 掛上 `AuthProvider`，被框的那份就會去續期換卡。
 - `serve` 啟動時用 Ajv 檢查 `serve.json`，格式不對網頁容器會一直重啟：`tests/unit/serveConfig.test.ts` 用 serve 自己的 schema 把關。Touka 自己的框（成品預覽、流程圖）用 `srcdoc`，不受影響。VS Code 內建的簡易瀏覽器把網頁放在框裡，開不了 Touka。實際驗證：`e2e-real/other-port.spec.ts`。
 
+## 專案側欄的「給審查員的規則」（ADR-0340 E3）
+
+- 右側「專案」分頁（`ProjectSidebarView`）在最近檔案變更下面多一區 `ProjectReviewerRules`（`key=projectId`，換專案就重來）：顯示目前的規則與字數（超過上限標紅、說明）；`can_edit` 時有「從 AGENTS.md 匯入」（只放進欄位，不存）與「儲存」（沒改過、超過上限時不能按）；不能改的人欄位唯讀、沒有按鈕。讀不到規則時整區不顯示。說明寫明規則會送給審查員用的模型廠商。
+- 資料層 `useProjectReviewerRules(projectId)` 回 `{view, isLoading, save, importFromAgentsFile}`，經 `fetchTouka` 打 `GET`／`PUT /v1/ui/projects/{id}/reviewer-rules` 與 `GET .../reviewer-rules/import`（id 經 `encodeURIComponent`）；失敗回 `{ok: false, code?}`，畫面用 `errorMsg(code)` 說原因。型別 `ReviewerRulesView`、`ReviewerRulesImport` 由 `api.ts` 產生（`lib/types.ts` 別名）。字串在 `projects.reviewer_rules.*`。
+
 ## 專案頁的下載按鈕（ADR-0332 PR B）
 
 - 每張專案卡片都有一直看得到的「下載」按鈕（`projects.projects_view.download_aria` 帶專案名稱）。按下先跳 `confirmToast`：zip 裡是代理人寫的程式，用 VS Code 開時選「不信任」（`download_confirm_message`）；確認後才下載；打包時按鈕停用並顯示 `download_in_progress`。

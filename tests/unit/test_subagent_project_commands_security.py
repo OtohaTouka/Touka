@@ -528,6 +528,45 @@ async def test_blocks_are_counted_with_the_dispatching_conversation(monkeypatch,
     assert executor_module.auto_reviewer.breaker.tripped("s-parent")
 
 
+
+class _Sequenced(_Seen):
+    """依序回不同的答案（原本的審查、專案規則檢查）."""
+
+    def __init__(self, *texts: str) -> None:
+        super().__init__(texts[0])
+        self.texts = list(texts)
+
+    async def __call__(self, identity: Any, *args: Any, **kwargs: Any):
+        self.text = self.texts[min(self.calls, len(self.texts) - 1)]
+        return await super().__call__(identity, *args, **kwargs)
+
+
+async def test_project_rules_also_check_a_subagent_command(monkeypatch, stream):
+    # E3（ADR-0340）：子代理的 session_id 是 None、專案只在 ctx；原本放行時照樣做規則檢查，
+    # 費用記在派它的靈魂，違反就不跑、交回派它的代理人
+    recorder = Recorder("[EXIT_CODE: 0]\nok")
+    executor = executor_with(monkeypatch, {"execute_command": recorder})
+    monkeypatch.setattr(executor_module, "policy_level", _executor_level)
+    completer = _Sequenced(REVIEW_ALLOW, '{"verdict": "violates", "reason": "no test runs"}')
+    asked: list[str] = []
+
+    async def _rules(project_id: str) -> str | None:
+        asked.append(project_id)
+        return "Never run the test suite."
+
+    config = {"model": "claude-haiku-5-5", "max_tokens": 300, "timeout_s": 7.0}
+    monkeypatch.setattr(
+        executor_module,
+        "auto_reviewer",
+        AutoReviewer(completer, config_loader=lambda: config, rules_loader=_rules),
+    )
+    stream_id = await stream("s-parent")
+    result = await _run(executor, _sub(stream_id, project_id="proj-sub"))
+    assert asked == ["proj-sub"]
+    assert completer.identities == [SOUL.agent_id, SOUL.agent_id]
+    assert recorder.calls == []
+    assert "agent that dispatched you" in result
+
 # ── 終端：在專案裡跑、不建個人空間、那一輪結束 ─────────────────────
 
 
