@@ -98,7 +98,7 @@ class TestUpdateTaskBoardIntegrity:
     async def test_update_task_answers_an_error_when_the_board_file_is_unreadable(
         self, zone_data_root, monkeypatch
     ):
-        """讀不懂的清單檔：完整性檢查回錯誤文字、不漏出例外、不寫（ADR-0340 PR 2）."""
+        """讀不懂的清單檔：完整性檢查回錯誤文字、不漏出例外、不寫（ADR-0343 PR 2）."""
         monkeypatch.setenv("DISPATCH_TOKEN", "internal-secret")
         from memory_server import config_utils
         from memory_server.services.mission_manager import mission_board_path

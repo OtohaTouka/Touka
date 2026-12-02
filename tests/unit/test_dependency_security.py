@@ -18,7 +18,7 @@ TEST_IDENTITY = AgentIdentity.for_role(agent_id="DebugAgent", role="base", capab
 
 @pytest.fixture(autouse=True)
 def _own_data_root(zone_data_root: Path) -> None:
-    """每條測試自己的 data 根：做到一半的清單不能整張換新（ADR-0340 PR 2），共用的 data 根會讓
+    """每條測試自己的 data 根：做到一半的清單不能整張換新（ADR-0343 PR 2），共用的 data 根會讓
     上一條留下的清單擋住下一條的建立."""
     _ = zone_data_root
 

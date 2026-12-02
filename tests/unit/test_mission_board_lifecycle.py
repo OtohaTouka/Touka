@@ -148,7 +148,7 @@ async def _put_board(agent_id: str, goal: str) -> None:
 
 
 def _goal(agent_id: str) -> str | None:
-    """不屬於任何對話那張的目標（存檔第 2 版，ADR-0340）."""
+    """不屬於任何對話那張的目標（存檔第 2 版，ADR-0343）."""
     path = mission_board_path(agent_id)
     if not path.exists():
         return None
@@ -629,7 +629,7 @@ async def test_the_export_contains_each_agents_board(
     owned = ["ExpAgent", "NoBoard"]
     user = User(id="U-board", email="board@touka.io", hashed_password="h", owned_agents=owned)
     export = await gx._collect(user, facts_fn=_no_facts)
-    # 每段對話一張：匯出全部清單（ADR-0340）
+    # 每段對話一張：匯出全部清單（ADR-0343）
     boards = json.loads(export.text_entries["agents/ExpAgent/mission_boards.json"])
     assert boards[""]["goal"] == "exported goal"
     assert "agents/NoBoard/mission_boards.json" not in export.text_entries

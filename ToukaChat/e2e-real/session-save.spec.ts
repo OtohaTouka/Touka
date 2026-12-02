@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { adminLogin, createSoul, disableHooks, latestSessionId, retitleChat, savedMessages, savedSnapshot, setChatHome } from "./lib/api";
-import { CANARY_API_KEY, FAKE_AFTER_TOOL_REPLY, FAKE_TEXT_REPLY, MODEL_400_REQUEST, MODEL_HOLD_REQUEST, SOUL_ID, writeRequest } from "./lib/constants";
+import { CANARY_API_KEY, FAKE_AFTER_TOOL_REPLY, FAKE_BEFORE_TOOL_TEXT, FAKE_TEXT_REPLY, MODEL_400_REQUEST, MODEL_HOLD_REQUEST, SOUL_ID, writeRequest } from "./lib/constants";
 import { modelCalls, modelHolding, releaseModel, resetRecorders } from "./lib/control";
 import { approveButton } from "./lib/hook_checks";
 import {
@@ -417,12 +417,45 @@ test("有工具步驟的回覆，重新整理之後內容仍然完整", async ({
   await reloadAndSettle(page);
 
   await expect(page.getByText(FAKE_AFTER_TOOL_REPLY).first()).toBeVisible();
-  await expect(page.locator("[data-index]").last().getByText("write").first()).toBeVisible();
+  await expect(page.locator("[data-index]").last().getByText(/已調用 1 個工具：write/)).toBeVisible();
   await expectNoSaveNotice(page);
   expect((await savedSnapshot(adminToken, id)).revision).toBe(before.revision);
   const replies = (await savedMessages(adminToken, id)).filter((message) => message.role === "assistant");
   expect(replies.at(-1)?.steps?.length ?? 0).toBeGreaterThan(0);
   await shot(page, info, "tool-steps-after-reload");
+});
+
+/**
+ * 最後一則回覆裡，這幾段字照順序出現（找不到算 -1）。跳出來的通知（例如「已切換至…」）也帶
+ * `data-index`、排在對話後面，所以要排除；再重試到順序對為止，和其他斷言一樣會等。
+ */
+async function expectInOrderInLastReply(page: Page, ...texts: (string | RegExp)[]): Promise<void> {
+  const lastItem = page.locator("[data-index]:not([data-sonner-toast])").last();
+  await expect(async () => {
+    const content = (await lastItem.textContent()) ?? "";
+    const positions = texts.map((text) => (typeof text === "string" ? content.indexOf(text) : content.search(text)));
+    expect(positions[0]).toBeGreaterThanOrEqual(0);
+    for (let i = 1; i < positions.length; i += 1) expect(positions[i]).toBeGreaterThan(positions[i - 1]);
+  }).toPass();
+}
+
+test("同一輪先寫字再叫工具：工具排在兩段字中間，重新整理後一樣（chat-readability A2）", async ({ page }, info) => {
+  await sendMessage(page, writeRequest(`session-order-${Date.now()}.txt`));
+  await approveButton(page).click();
+  await expect(page.getByText(FAKE_AFTER_TOOL_REPLY).first()).toBeVisible();
+  await turnEnded(page);
+  const expectInOrder = () =>
+    expectInOrderInLastReply(page, FAKE_BEFORE_TOOL_TEXT, /已調用 1 個工具/, FAKE_AFTER_TOOL_REPLY);
+  await expectInOrder();
+  await shot(page, info, "text-tools-text");
+
+  await reloadAndSettle(page);
+  await expect(page.getByText(FAKE_AFTER_TOOL_REPLY).first()).toBeVisible();
+  await expectInOrder();
+  const id = await latestSessionId(adminToken);
+  const reply = (await savedMessages(adminToken, id)).filter((message) => message.role === "assistant").at(-1);
+  const [step] = (reply?.steps ?? []) as { textAt?: unknown }[];
+  expect(step?.textAt).toBe(FAKE_BEFORE_TOOL_TEXT.length);
 });
 
 test("原頁來不及存完整內容就關掉：後端存的那份已有工具步驟，重新整理後還在", async ({ page }) => {

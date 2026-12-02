@@ -184,12 +184,15 @@ class ToolCallEvent:
     def to_result_sse(self) -> dict[str, Any]:
         """人面投影：tool_result SSE 事件。
 
-        wire 凍結四鍵（type/id/result/status）恆在；``error_class`` 與
-        ``duration_ms`` 僅在有值時 additive 附加（前端忽略未知鍵）。
+        wire 凍結四鍵（type/id/result/status）恆在；``tool`` 也恆在（chat-readability A2：
+        沒有開始事件的結果——被擋下、叫了不存在的工具——畫面才知道是哪個工具）；``error_class`` 與
+        ``duration_ms`` 僅在有值時 additive 附加（前端忽略未知鍵）。完成時間 ``finished_at``
+        由轉發給畫面的那一層蓋（``stamp_finished_at``）。
         """
         ev: dict[str, Any] = {
             "type": TOOL_RESULT,
             "id": self.call_id,
+            "tool": self.tool_name,
             "result": self.result_text,
             "status": self.status_wire(),
         }
@@ -198,3 +201,18 @@ class ToolCallEvent:
         if self.duration_ms is not None:
             ev["duration_ms"] = self.duration_ms
         return ev
+
+
+# chat-readability A2：工具完成時間（epoch 毫秒整數），轉發給畫面時才蓋
+FINISHED_AT_FIELD = "finished_at"
+_STAMPED_EVENTS = (TOOL_RESULT, TOOL_ERROR)
+
+
+def stamp_finished_at(event: Any, epoch_ms: int) -> Any:
+    """``tool_result`` 與工具例外的 ``error`` 回傳加上完成時間的新 dict.
+
+    其他事件原樣回傳（同一個物件）。
+    """
+    if isinstance(event, dict) and event.get("type") in _STAMPED_EVENTS:
+        return {**event, FINISHED_AT_FIELD: epoch_ms}
+    return event

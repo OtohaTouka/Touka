@@ -524,7 +524,7 @@ async def test_failed_or_unconfirmed_updates_record_nothing(
     await _board(soul)
     invalid = await _mission(soul, "update_status", task_id="T1", status="DONE")
     blocked = await _mission(soul, "update_status", task_id="T1", status="BLOCKED")
-    # 規則擋下是結構化的 validation_error（ADR-0340 PR 2）
+    # 規則擋下是結構化的 validation_error（ADR-0343 PR 2）
     assert json.loads(invalid)["error_class"] == VALIDATION_ERROR
     assert json.loads(blocked)["error_class"] == VALIDATION_ERROR
     monkeypatch.setattr(

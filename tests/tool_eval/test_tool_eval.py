@@ -44,7 +44,7 @@ def test_known_builtin_tool_names_returns_frozenset():
 
 def test_offline_suite_metrics():
     report = harness.run_suite(SEED_CASES, mode="offline", known=_KNOWN)
-    # 9 ＋ 2 relevance ＋ long-run-monitor（P2b 轉正）＋ mission-add-step（ADR-0340 PR 2）
+    # 9 ＋ 2 relevance ＋ long-run-monitor（P2b 轉正）＋ mission-add-step（ADR-0343 PR 2）
     assert report.n_cases == 13
     assert report.total_calls == 14  # +3（監控案：execute_command/get_command_result/stop_command）
     # 9 個 selection 案例中 8 個 ok（relevance 案非 selection、不計入分母；監控案達標）

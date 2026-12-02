@@ -6,7 +6,7 @@
   開起來之前）。
 - 判斷一個逐字編號屬不屬於某個既有代理人；建立新代理人時清掉不屬於任何人的殘留看板。
 - 刪除、改名時刪看板、搬看板，失敗時回結果讓路由決定錯誤碼。
-- 每段對話一張（ADR-0340）：刪對話一起刪、換家搬過去；資料庫準備好之後把升級的舊看板綁到家
+- 每段對話一張（ADR-0343）：刪對話一起刪、換家搬過去；資料庫準備好之後把升級的舊看板綁到家
   對話（一次）、清掉對話已經不存在的清單（每次啟動）。查對話都在這裡（ToukaMemory 不匯入 Proxy）。
 """
 
@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 # users.json 壞掉時 AuthService 丟 ToukaException）
 _LISTING_ERRORS = (OSError, ValueError, ZoneRootsUnavailableError, ToukaException)
 # 清孤兒的保險：一個代理人一次要清的超過這個比例、或多於這個張數時那次不清（可能是資料庫換了、
-# 用了舊備份或還原中；刪了就回不來，寧可留著，ADR-0340 DEV-B 修正）
+# 用了舊備份或還原中；刪了就回不來，寧可留著，ADR-0343 DEV-B 修正）
 ORPHAN_PRUNE_MAX_RATIO: Final = 0.5
 ORPHAN_PRUNE_MAX_COUNT: Final = 10
 
@@ -223,7 +223,7 @@ async def return_board(source: AgentIdentity, target: AgentIdentity) -> bool:
 
 
 # --------------------------------------------------------------------------- #
-# 每段對話一張（ADR-0340）：跟著對話走
+# 每段對話一張（ADR-0343）：跟著對話走
 # --------------------------------------------------------------------------- #
 
 

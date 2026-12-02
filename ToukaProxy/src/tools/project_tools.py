@@ -6,13 +6,10 @@
 """
 
 import logging
-from pathlib import Path
 from typing import Any
 
 from src.services import tool_errors
-from src.services.authorization_gateway import only_admins_own
-from src.services.isolation import profiles
-from src.services.resource_manager import bypasses_project_jail, resource_manager
+from src.services.project_root_gate import check_project_root
 from src.utils.async_db import add_project_event
 from src.utils.touka_dirs import LINKED_ROOT, PROTECTED_LOCATION
 
@@ -82,29 +79,15 @@ async def project_tools(action: str, path: str | None = None, **kwargs: Any) -> 
     if not project_id:
         return "Error: No project selected."
 
-    # 獲取專案路徑沙盒 (SSOT - Resource Sovereignty)。
+    # 獲取專案路徑沙盒 (SSOT - Resource Sovereignty)：共用專案根閘門（連結、受保護的位置）。
     # A-fix: 傳入呼叫者身分，使 _resolve_project_path 對非 admin/Debugger 套用工作區
-    # 包含性檢查 (越界專案根目錄即拒絕，回 None)。identity 缺漏時 get_project_path
-    # 退回 System 身分 → 受限 (fail-safe)。
-    root_bound = await resource_manager.get_project_path(project_id, identity)
-    if not root_bound:
+    # 包含性檢查 (越界專案根目錄即拒絕)。
+    verdict = await check_project_root(project_id, identity)
+    if verdict.root is None:
         return f"Error: Project root for '{project_id}' not found."
-    # 只解析一次：有沒有連結和是不是受保護的地方，看的是同一次的結果
-    real = Path(root_bound).resolve()
-    agent = not (identity and identity.is_human)
-    # 代理人的專案根路上不能有連結（和隔離層一樣，禁令 66 ③）：檔案工具會跟著連結寫，代理人
-    # 在上層專案裡把下層專案根換成指向 ``config/hooks/`` 的連結，就能改寫不經隔離執行的 hook
-    # 程式。管理員擁有的靈魂與 Debugger 也查；查的是翻譯後的路徑（容器裡的連結也看得到）。
-    if agent and profiles.has_link(Path(root_bound), real):
-        logger.warning("Project %s root goes through a link; refused for an agent.", project_id)
-        return _root_refused(project_id, LINKED_ROOT)
-    # 一般使用者的靈魂，專案根不能是 Touka 保護的地方（設定與 hooks、資料、程式碼），否則經
-    # 專案寫入就能改到不經隔離執行的 hook 程式（ADR-0292）。每次呼叫都查，登記後才改的也擋。
-    if not (identity and (bypasses_project_jail(identity) or only_admins_own(identity))):
-        reason = await profiles.project_root_reason(real, profiles.current_layout())
-        if reason:
-            logger.warning("Project %s root refused (%s).", project_id, reason)
-            return _root_refused(project_id, reason)
+    if verdict.reason:
+        return _root_refused(project_id, verdict.reason)
+    root_bound, agent = verdict.root, verdict.agent
     # 代理人的根上面查過就是真實路徑：core ops 再解析時變成別的地方，就是查過之後才換成連結，
     # 拒絕（root_is_real，ADR-0292 決定 12）
     try:

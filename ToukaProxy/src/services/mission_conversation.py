@@ -1,4 +1,4 @@
-"""任務清單用哪段對話（ADR-0340）：一處決定，工具、每輪注入、現在時間區塊、互審共用.
+"""任務清單用哪段對話（ADR-0343）：一處決定，工具、每輪注入、現在時間區塊、互審共用.
 
 對話編號是用戶端帶來的（網頁新對話是 ``session-<毫秒>``，猜得到），所以自己核對、不沿用
 SoulLayer 的 ``session_bound``（排程叫醒不經它，自訂模型的對話也不設）：
@@ -29,7 +29,7 @@ from src.utils.async_db import SessionPersistenceError, session_service
 logger = logging.getLogger(__name__)
 
 CACHE_KEY: Final = "mission_conversation_cache"
-# 每輪注入時查不到這段對話綁給誰：告訴模型這一輪沒讀到，免得它以為沒有清單而整張換新（ADR-0340）
+# 每輪注入時查不到這段對話綁給誰：告訴模型這一輪沒讀到，免得它以為沒有清單而整張換新（ADR-0343）
 BOARD_NOT_READ_NOTE: Final = (
     "The task list of this conversation could not be read this turn. It may still exist: "
     "do not start a new one; check it with get_board later."

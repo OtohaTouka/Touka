@@ -4,7 +4,7 @@
 
 Verifies the integration between MissionBoard (Storage) and Prompt Injection (Middleware).
 Ensures the Agent receives current task status in its system prompt. Only ToolLayer injects the
-block (ADR-0340 removed the ContextLayer branch that only this smoke test reached), exactly once.
+block (ADR-0343 removed the ContextLayer branch that only this smoke test reached), exactly once.
 """
 import asyncio
 import sys
@@ -70,7 +70,7 @@ async def run_mission_awareness_smoke_test():
 
     print(f"[*] Final System Prompt Sample:\n{request.system[:200]}...")
 
-    # ToolLayer 自己注入標籤，而且只注入一次（ADR-0340）
+    # ToolLayer 自己注入標籤，而且只注入一次（ADR-0343）
     if request.system.count("<mission_awareness>") != 1:
         print("[FAIL] Mission awareness block NOT injected exactly once.")
         sys.exit(1)

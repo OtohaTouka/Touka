@@ -66,7 +66,7 @@ _MISSION_ACTION_REQUIRED = {
     "finalize": set(),
     # ADR-0137：request_review 需 task_id
     "request_review": {"task_id"},
-    # ADR-0340 PR 2：加、改、拿掉還沒開始的步驟（edit_task 另由驗證器要求至少改一樣）
+    # ADR-0343 PR 2：加、改、拿掉還沒開始的步驟（edit_task 另由驗證器要求至少改一樣）
     "add_tasks": {"tasks"},
     "edit_task": {"task_id"},
     "remove_task": {"task_id"},
@@ -253,7 +253,7 @@ class _StubMissionManager:
     """捕捉 initialize_mission 收到的參數（正規化驗證用）。"""
 
     captured: dict[str, Any] = {}
-    idle_lists_cleared = 0  # 收尾輔助函式讀它（ADR-0340 PR 2）
+    idle_lists_cleared = 0  # 收尾輔助函式讀它（ADR-0343 PR 2）
 
     async def initialize_mission(
         self,

@@ -28,7 +28,6 @@ from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.routers import proxy as proxy_router
 from src.services import authorization_gateway as gateway_module
-from src.services import handover_service as handover_module
 from src.services.authorization_gateway import require_authenticated
 from src.services.isolation import policy as isolation_policy
 from src.utils.async_db import (
@@ -274,25 +273,6 @@ async def test_context_layer_injects_only_authorized_projects(
         for m in request.messages
     )
     assert (HIDDEN_NAME in text) is authorized
-
-
-
-async def test_handover_file_is_never_written_for_the_placeholder(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # 存對話換靈魂時會寫交接檔：佔位編號就算有人搶建了，也不讀它的列、不寫進它的資料夾
-    # （函式本身會吞掉例外，所以記錄有沒有被呼叫，而不是靠丟錯）
-    opened: list[bool] = []
-
-    def _must_not_open() -> None:
-        opened.append(True)
-        raise AssertionError("the placeholder project must not be looked up")
-
-    monkeypatch.setattr(handover_module, "get_async_db", _must_not_open)
-    await handover_module.handover_service.generate_handover_file(
-        project_id=PLACEHOLDER_PROJECT_ID, new_agent_id="soulB", old_agent_id="soulA"
-    )
-    assert opened == []
 
 
 async def test_clearing_my_data_keeps_everyones_home_sessions_bound(

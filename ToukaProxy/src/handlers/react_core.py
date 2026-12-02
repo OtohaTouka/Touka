@@ -54,6 +54,7 @@ from src.utils.progress_events import (
 )
 from src.utils.sse import sse_line
 from src.utils.time_utils import get_current_epoch
+from src.utils.tool_events import stamp_finished_at
 from src.utils.tool_usage import ToolUsage, executed_tools
 from src.utils.turn_notices import (
     NOTICE_COST_EXHAUSTED,
@@ -610,8 +611,9 @@ async def run_react_loop(  # noqa: PLR0915
                         completed_count += 1
                         continue
                     # 工具的小提示也只是事件，不接進回覆文字（ADR-0322 PR 2b）；子代理只收文字，
-                    # 事件不會擠掉它的結論
-                    yield sse_line(event)
+                    # 事件不會擠掉它的結論。結果與工具例外蓋上轉發時間＝完成時間
+                    # （chat-readability A2）
+                    yield sse_line(stamp_finished_at(event, int(get_current_epoch() * 1000)))
 
                 # 收集結果並回報給模型
                 results = []

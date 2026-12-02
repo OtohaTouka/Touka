@@ -184,7 +184,7 @@ def _notify_task(event: str, ctx: Mapping[str, Any], mission: Any, task: Any) ->
 def notify_tasks_created(
     ctx: Mapping[str, Any], mission: Any, task_ids: Iterable[str] | None = None
 ) -> None:
-    """任務看板建好了（每個任務各一次），或加了步驟（只發 ``task_ids`` 這幾個，ADR-0340）。"""
+    """任務看板建好了（每個任務各一次），或加了步驟（只發 ``task_ids`` 這幾個，ADR-0343）。"""
     wanted = None if task_ids is None else set(task_ids)
     for task in mission.tasks:
         if wanted is None or task.id in wanted:

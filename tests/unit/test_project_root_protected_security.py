@@ -27,7 +27,7 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.models.user import User
 from src.routers import ui_sessions
-from src.services import authorization_gateway, tool_errors
+from src.services import authorization_gateway, project_root_gate, tool_errors
 from src.services.isolation import profiles
 from src.services.isolation.profiles import SandboxLayout
 from src.services.resource_manager import resource_manager
@@ -129,6 +129,10 @@ async def test_container_also_checks_touka_directories(tmp_path, monkeypatch, ve
     assert len(seen) == 1
 
 
+def _alice_is_admin_only(identity: AgentIdentity) -> bool:
+    return identity.agent_id == "Alice"
+
+
 def _project_tools_at(monkeypatch, root: Path, writes: list) -> None:
     async def project_path(_project_id, _identity=None):
         return str(root)
@@ -140,10 +144,10 @@ def _project_tools_at(monkeypatch, root: Path, writes: list) -> None:
     async def no_event(*_args, **_kwargs):
         return None
 
-    monkeypatch.setattr(pt.resource_manager, "get_project_path", project_path)
+    monkeypatch.setattr(resource_manager, "get_project_path", project_path)
     monkeypatch.setattr(pt, "core_write", write)
     monkeypatch.setattr(pt, "add_project_event", no_event)
-    monkeypatch.setattr(pt, "only_admins_own", lambda _identity: False)
+    monkeypatch.setattr(project_root_gate, "only_admins_own", lambda _identity: False)
 
 
 @pytest.mark.parametrize("identity", [SOUL, None])
@@ -187,7 +191,7 @@ async def test_an_unfinished_check_says_so_and_does_not_allow(tmp_path, monkeypa
 async def test_souls_only_admins_own_are_not_limited(native, tmp_path, monkeypatch):
     writes: list = []
     _project_tools_at(monkeypatch, tmp_path / "config" / "hooks", writes)
-    monkeypatch.setattr(pt, "only_admins_own", lambda identity: identity.agent_id == "Alice")
+    monkeypatch.setattr(project_root_gate, "only_admins_own", _alice_is_admin_only)
     result = await pt.project_tools(
         "write", path="guard.py", content="x", project_id="p1", identity=SOUL
     )
@@ -261,7 +265,7 @@ async def test_agents_cannot_use_a_project_root_through_a_link(
     _project_tools_at(monkeypatch, link, writes)
     identity = {"admin_only_soul": SOUL, "debugger": DEBUGGER, "soul": SOUL, "none": None}[who]
     if who == "admin_only_soul":
-        monkeypatch.setattr(pt, "only_admins_own", lambda ident: ident.agent_id == "Alice")
+        monkeypatch.setattr(project_root_gate, "only_admins_own", _alice_is_admin_only)
     result = await pt.project_tools(
         "write", path="guard.py", content="x", project_id="p1", identity=identity
     )
@@ -278,7 +282,7 @@ async def test_debugger_and_admin_only_souls_still_use_roots_without_links(
 ):
     writes: list = []
     _project_tools_at(monkeypatch, tmp_path / "myproj", writes)
-    monkeypatch.setattr(pt, "only_admins_own", lambda ident: ident.agent_id == "Alice")
+    monkeypatch.setattr(project_root_gate, "only_admins_own", _alice_is_admin_only)
     for identity in (DEBUGGER, SOUL):
         result = await pt.project_tools(
             "write", path="a.py", content="x", project_id="p1", identity=identity
@@ -336,9 +340,9 @@ async def test_a_root_swapped_to_a_link_after_the_checks_is_not_followed(
     async def no_event(*_args, **_kwargs):
         return None
 
-    monkeypatch.setattr(pt.resource_manager, "get_project_path", project_path)
+    monkeypatch.setattr(resource_manager, "get_project_path", project_path)
     monkeypatch.setattr(pt, "add_project_event", no_event)
-    monkeypatch.setattr(pt, "only_admins_own", lambda _identity: False)
+    monkeypatch.setattr(project_root_gate, "only_admins_own", lambda _identity: False)
     monkeypatch.setattr(profiles, "project_root_reason", checked_then_swapped)
     result = await pt.project_tools(
         action, project_id="p1", identity=SOUL, **SWAPPED_ROOT_CALLS[action]

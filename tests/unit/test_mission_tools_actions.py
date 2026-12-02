@@ -1,4 +1,4 @@
-"""mission_tools 一個動作一個函式、新動作與錯誤包裝（ADR-0340 PR 2）.
+"""mission_tools 一個動作一個函式、新動作與錯誤包裝（ADR-0343 PR 2）.
 
 - 分派保留字面比對（守衛 #45 只看 ``mission_tools`` 本體）；每個動作回 ``ActionOutcome``，
   比對之後無條件呼叫收尾輔助函式。

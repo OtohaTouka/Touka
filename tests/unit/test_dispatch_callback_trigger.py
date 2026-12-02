@@ -38,7 +38,7 @@ class _SpyManager:
 
 
 class _NoWriteManager(_SpyManager):
-    """已經做完的步驟再標一次完成：鎖裡判斷沒有寫入（ADR-0340 PR 2）."""
+    """已經做完的步驟再標一次完成：鎖裡判斷沒有寫入（ADR-0343 PR 2）."""
 
     last_update_written = False
 
@@ -130,7 +130,7 @@ async def test_notify_touka_proxy_posts_callback_endpoint(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_done_mark_that_wrote_nothing_sends_no_callback(dispatch_server, monkeypatch):
-    """再標一次完成沒有寫入：不送回呼，免得把第一次的結果摘要蓋成空字串（ADR-0340 PR 2）."""
+    """再標一次完成沒有寫入：不送回呼，免得把第一次的結果摘要蓋成空字串（ADR-0343 PR 2）."""
     monkeypatch.setattr(dispatch_server, "MissionManager", _NoWriteManager)
     token = await _handshake(dispatch_server)
     out = await dispatch_server.dispatch_update_task(
@@ -142,7 +142,7 @@ async def test_a_done_mark_that_wrote_nothing_sends_no_callback(dispatch_server,
 
 @pytest.mark.asyncio
 async def test_failing_twice_sends_one_callback_with_the_first_reason(zone_data_root, monkeypatch):
-    """連標兩次 FAILED、第二次不帶內容：真的 MissionManager 不寫、只送一次回呼（ADR-0340 PR 2）."""
+    """連標兩次 FAILED、第二次不帶內容：真的 MissionManager 不寫、只送一次回呼（ADR-0343 PR 2）."""
     _ = zone_data_root
     monkeypatch.setenv("DISPATCH_TOKEN", "dispatch-e29-token")
     config_utils._reset_resource_proxy_cache()

@@ -1,7 +1,7 @@
 # ruff: noqa: E402, T201
 """Smoke Test for Memory Tool Integration (ResourceManager, Vault, Memory).
 
-The task list lives in ToukaProxy's mission_tools (ADR-0340); smoke_mission_awareness.py covers it.
+The task list lives in ToukaProxy's mission_tools (ADR-0343); smoke_mission_awareness.py covers it.
 
 Verifies the real connectivity between ToukaProxy and ToukaMemory in Integrated Mode.
 """

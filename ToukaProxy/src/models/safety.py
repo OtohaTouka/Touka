@@ -13,11 +13,12 @@ YOLO            ALLOW        ALLOW     ALLOW        ALLOW
 
 REVIEW＝交給 Auto 審查員（U2c-3，``services/auto_reviewer.py``，由 ToolExecutor 呼叫）。
 
-硬地板（``utils/hard_floor.py`` 程式常數）在最前面判斷，設定檔關不掉：F1–F4、F7 三種模式、
-F5、F6 在 Auto 下都改成 HUMAN_ONLY（只有人能核准），但不把 DENY 放寬。Auto 下含動態 shell
-寫法的指令也是 HUMAN_ONLY。黑名單恆 DENY（凌駕一切、含 YOLO 與 read_only 類）。終端指令
-（terminal_execute）一律算 dangerous（舊 safe_whitelist 已拿掉）。read_only 類＝三模式 ALLOW
-免 HITL（ADR-0089 語意由 tool_risk 承接）。看不懂的模式值一律 CONFIRM（等同 Manual）。
+硬地板（``utils/hard_floor.py`` 程式常數）在最前面判斷，設定檔關不掉：F1–F4、F7、F8（推送與
+改 git 紀錄，ADR-0341）三種模式、F5、F6 在 Auto 下都改成 HUMAN_ONLY（只有人能核准），但不把
+DENY 放寬。Auto 下含動態 shell 寫法的指令也是 HUMAN_ONLY。黑名單恆 DENY（凌駕一切、
+含 YOLO 與 read_only 類）。終端指令（terminal_execute）一律算 dangerous（舊 safe_whitelist
+已拿掉）。read_only 類＝三模式 ALLOW 免 HITL（ADR-0089 語意由 tool_risk 承接）。
+看不懂的模式值一律 CONFIRM（等同 Manual）。
 要隔離的動作（``isolation_policy.requires_isolation``）在 environment 的 ``isolation`` 是 none
 （缺鍵、看不懂的值也算）時，Auto 與 YOLO 改成 HUMAN_ONLY（程式常數，設定檔改不鬆）。
 YOLO 下 dangerous 的 MCP 工具在 ``human_present`` 不是 True 時也是 HUMAN_ONLY（ADR-0272 決定 4）。

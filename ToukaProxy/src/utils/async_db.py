@@ -138,7 +138,7 @@ class SessionSnapshot:
 
 @dataclass(frozen=True)
 class SessionBinding:
-    """對話存在、綁的代理人（存檔原文，可能是 None）；不含對話內容（任務清單核對用，ADR-0340）."""
+    """對話存在、綁的代理人（存檔原文，可能是 None）；不含對話內容（任務清單核對用，ADR-0343）."""
 
     agent_id: str | None
 
@@ -1671,7 +1671,8 @@ async def init_db_async() -> None:
             "id TEXT PRIMARY KEY, name TEXT NOT NULL, "
             "root_path TEXT NOT NULL, description TEXT, "
             "owner_user_id TEXT, "  # ADR-0107: explicit human owner (set on create by humans)
-            "updatedAt INTEGER NOT NULL)"
+            "updatedAt INTEGER NOT NULL, "
+            "reviewer_rules TEXT)"  # ADR-0340 E3：給 Auto 審查員的專案規則
         )
         await db.execute(
             "CREATE TABLE IF NOT EXISTS project_audit ("
@@ -1767,6 +1768,9 @@ async def init_db_async() -> None:
         proj_columns = [row[1] for row in await proj_cursor.fetchall()]
         if "owner_user_id" not in proj_columns:
             await db.execute("ALTER TABLE projects ADD COLUMN owner_user_id TEXT")
+        # 第 22 項 E3（ADR-0340）：給 Auto 審查員的專案規則；只有專用端點寫，/projects/save 不碰
+        if "reviewer_rules" not in proj_columns:
+            await db.execute("ALTER TABLE projects ADD COLUMN reviewer_rules TEXT")
 
         await db.commit()
     logger.info("📁 Async Database initialized at %s", get_db_path())

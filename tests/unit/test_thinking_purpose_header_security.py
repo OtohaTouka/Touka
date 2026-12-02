@@ -121,7 +121,7 @@ def _ctx_items(ctx: PipelineContext) -> dict[str, Any]:
 
 
 _VOLATILE = {"request_id", "t0"}  # 每個請求都不同
-# 任務清單對話的快取鍵含 request_id（ADR-0340）；結果另外比
+# 任務清單對話的快取鍵含 request_id（ADR-0343）；結果另外比
 _VOLATILE_WITH_RESULT = {MISSION_CONVERSATION_CACHE}
 _EXPECTED_DIFF = {"headers", THINKING_PROFILE_KEY}
 

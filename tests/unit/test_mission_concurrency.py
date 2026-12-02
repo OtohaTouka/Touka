@@ -45,7 +45,7 @@ async def test_mission_manager_concurrent_updates_atomic(clean_dispatch_board):
     original_get = getattr(manager, "_get_current_mission_unlocked", manager.get_current_mission)
     
     async def mocked_get(ident, target_id=None, conversation=None):
-        # 呼叫原始方法（每段對話一張：對話編號照傳，ADR-0340）
+        # 呼叫原始方法（每段對話一張：對話編號照傳，ADR-0343）
         res = await original_get(ident, target_id, conversation)
         # 讓出 CPU 控制權，模擬讀取後的非同步處理延遲
         await asyncio.sleep(0.05)
