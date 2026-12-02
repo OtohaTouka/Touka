@@ -44,6 +44,11 @@ from src.services.tool_executor import ToolExecutor
 from src.utils.ide_human_approval import build_human_approval_meta
 from src.utils.user_intent import chat_intent
 
+from tests.support.session_db import empty_session_db as empty_session_db
+
+# 審查員放行後會查這一輪的專案（ADR-0340 E3）：用建好表的資料庫，不靠測試順序
+pytestmark = pytest.mark.usefixtures("empty_session_db")
+
 _KEY = "u2c7-session-bearer-0123456789abcdef"
 _NOW_MS = 1_760_000_000_000
 _NONCE = "00112233445566778899aabbccddeeff"

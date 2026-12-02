@@ -86,6 +86,7 @@ from tests.support.hook_wiring import (
 from tests.support.hook_wiring import (
     use_reviewer as _reviewer,
 )
+from tests.support.session_db import empty_session_db as empty_session_db
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -94,6 +95,9 @@ if TYPE_CHECKING:
         HookSetup as _Hooks,
     )
 
+
+# 審查員放行後會查這一輪的專案（ADR-0340 E3）：用建好表的資料庫，不靠測試順序
+pytestmark = pytest.mark.usefixtures("empty_session_db")
 
 @pytest.fixture
 def hooks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Hooks:

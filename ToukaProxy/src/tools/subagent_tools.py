@@ -70,6 +70,7 @@ from src.utils.presence import (
     PARENT_IDENTITY,
     PARENT_SESSION_ID,
     PARENT_STREAM_ID,
+    SUBAGENT_ID_PREFIX,
     SUBAGENT_PROJECT_COMMANDS,
     is_human_present,
     subagent_project_commands,
@@ -96,7 +97,7 @@ logger = logging.getLogger(__name__)
 # 常數
 # --------------------------------------------------------------------------- #
 
-_SUB_PREFIX = "__subagent_"
+_SUB_PREFIX = SUBAGENT_ID_PREFIX
 _SUB_SEQ = itertools.count(1)
 _SUB_TIMEOUT_SECONDS = SUBAGENT_TIMEOUT_SECONDS
 _RESULT_SUMMARY_MAX = 4000

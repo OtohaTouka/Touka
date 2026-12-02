@@ -8,7 +8,8 @@
   ``channel.json.corrupt-<epoch>`` 留著給人救，從空的開始，編號從當下的 epoch 秒數接續
   （改名後寫入失敗也一樣：資料夾裡留著改名的壞檔就這樣接續），實際上比之前的大，開發者那邊
   「某編號之後」不會漏。其他新檔從 1 開始。
-- ``state.json`` 讀不出來：當成關。
+- ``state.json`` 沒有或內容壞掉：當成關。讀檔出錯（權限、連結、被換成資料夾等）時一般用途也當成關，
+  開發者閘拿到「讀不到」、回忙（憑證可能沒事）。
 - 靈魂一律用逐字的正式編號（``identity.agent_id``），指定公告與已看紀錄都不 casefold。
 """
 
@@ -130,10 +131,10 @@ class DevChannelAdminStore(Protocol):
 
 
 class DevChannelDevStore(Protocol):
-    """開發者入口用：回報與公告。"""
+    """開發者入口用：開關、回報與公告。"""
 
-    def state(self) -> DevChannelState:
-        """開關。"""
+    def gate_state(self) -> DevChannelState | None:
+        """開發者閘用的開關；讀檔出錯回 None。"""
         ...
 
     def list_reports(
@@ -271,18 +272,36 @@ class DevChannelStore:
     def _warn_once(self, name: str) -> None:
         if name not in self._warned:
             self._warned.add(name)
-            logger.error("The dev channel file %s is unreadable; treating it as empty.", name)
+            logger.error(
+                "The dev channel file %s is unreadable; reading it as empty "
+                "(the developer gate answers busy for state.json).",
+                name,
+            )
 
-    def state(self) -> DevChannelState:
-        """開關；沒有檔、讀不到或格式不對都當成關。"""
+    def _load_state(self) -> DevChannelState | None:
+        """沒有檔（含檢查後才被刪）或內容壞掉當成關；讀檔出錯回 None。"""
         try:
             text = self._read_text(STATE_FILE)
             state = DevChannelState() if text is None else DevChannelState.model_validate_json(text)
-        except (OSError, ValueError):
+        except FileNotFoundError:
+            return DevChannelState()
+        except ValueError:
             self._warn_once(STATE_FILE)
             return DevChannelState()
+        except OSError:
+            self._warn_once(STATE_FILE)
+            return None
         self._warned.discard(STATE_FILE)
         return state
+
+    def state(self) -> DevChannelState:
+        """開關；沒有檔、讀不到或格式不對都當成關。"""
+        loaded = self._load_state()
+        return DevChannelState() if loaded is None else loaded
+
+    def gate_state(self) -> DevChannelState | None:
+        """開發者閘用的開關：讀檔出錯回 None（憑證可能沒事，閘回忙、小工具會重試）。"""
+        return self._load_state()
 
     def _parse_channel(self) -> ChannelData | None:
         """沒有檔回 None；內容壞了丟 ValueError（含 ValidationError），讀不到丟 OSError。"""
@@ -588,7 +607,7 @@ def _shared_store() -> DevChannelStore:
 
 
 def get_dev_channel_store() -> DevChannelStoreProtocol:
-    """程序裡共用的那一份（agent 這一側：工具、提醒層、憑證閘讀開關）。"""
+    """程序裡共用的那一份（agent 這一側：工具、提醒層）。"""
     return _shared_store()
 
 
@@ -598,5 +617,5 @@ def get_dev_channel_admin_store() -> DevChannelAdminStore:
 
 
 def get_dev_channel_dev_store() -> DevChannelDevStore:
-    """同一份，開發者入口只看得到回報與公告。"""
+    """同一份，開發者入口只看得到開關（給閘）、回報與公告。"""
     return _shared_store()

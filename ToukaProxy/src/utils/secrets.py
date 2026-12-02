@@ -139,7 +139,7 @@ def redact_secrets_from_content(content: str) -> tuple[str, bool]:
     return redacted, redacted != content
 
 
-# --- 金鑰掃描（git commit 前的檢查，讀 git ADR-0340）---------------------------------------------
+# --- 金鑰掃描（git commit 前的檢查，讀 git ADR-0341）---------------------------------------------
 # 只回位置與種類、不回比對到的文字。共用上面的樣式（PRIVATE KEY 除外），每次 ``re`` 呼叫只跑一段：
 # ``re`` 比對時不放 GIL，JWT 那條遇到特定輸入是平方時間（64 KiB 約 0.49 秒、16 KiB 約 0.03 秒）。
 SECRET_SCAN_CHUNK = 16 * 1024

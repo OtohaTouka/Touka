@@ -221,6 +221,39 @@ def test_switch_off_is_404_even_with_a_good_credential(
     assert (response.status_code, response.json()["detail"]["code"]) == (404, "DEV_CHANNEL_OFF")
 
 
+def test_an_unreadable_switch_file_is_busy_not_a_bad_credential(
+    store: DevChannelStore, as_who: Any, client: TestClient
+) -> None:
+    """讀不到開關檔時憑證可能沒事：回 503 忙（小工具會重試），不回 401 叫人重新產生。"""
+    token = _turn_on_with_token(client, as_who)
+    state_file = store._dir() / "state.json"
+    saved = state_file.read_bytes()
+    state_file.unlink()
+    state_file.mkdir()
+    for headers in (_dev(token), _dev("wrong-token-value-1234567890"), {}):
+        response = client.get(f"{DEV_BASE}/reports", headers=headers)
+        assert (response.status_code, response.json()["detail"]["code"]) == (
+            503,
+            "DEV_CHANNEL_BUSY",
+        )
+    state_file.rmdir()
+    state_file.write_bytes(saved)
+    assert client.get(f"{DEV_BASE}/reports", headers=_dev(token)).status_code == 200
+
+
+def test_a_broken_switch_file_still_means_no_credential(
+    store: DevChannelStore, as_who: Any, client: TestClient
+) -> None:
+    """內容壞掉不是暫時的（寫入是整份置換）：照舊 401，要重開開關、重新產生憑證。"""
+    token = _turn_on_with_token(client, as_who)
+    (store._dir() / "state.json").write_text("{not json", encoding="utf-8")
+    response = client.get(f"{DEV_BASE}/reports", headers=_dev(token))
+    assert (response.status_code, response.json()["detail"]["code"]) == (
+        401,
+        "DEV_CHANNEL_INVALID_TOKEN",
+    )
+
+
 def test_an_enabler_who_is_no_longer_an_active_admin_turns_it_off(
     store: DevChannelStore, as_who: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

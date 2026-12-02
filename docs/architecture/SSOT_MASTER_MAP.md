@@ -33,6 +33,8 @@
 | 這一輪實際送出的請求有沒有工具（ADR-0323） | `handlers/adapters/base.round_has_tools` | 四家的誠實度檢查、`hold_tool_setting` |
 | 看板每格的圖示、狀態字與原因 | `ToukaProxy/src/services/mission_status.py` `TASK_ICONS`、`task_status_parts`、`task_reason` | `<mission_awareness>`（`middleware/layers/context.py`）、`mission_tools` 的 `get_board` |
 | 子代理的時限、外部派工沒接通的說法 | `tools/contracts.py` `SUBAGENT_TIMEOUT_SECONDS`、`limit_minutes`（說明用的分鐘數）、`EXTERNAL_DISPATCH_NOTE` | `subagent_tools`（執行與派工情境 `_dispatch_situation`）、`mission_tools`（等候訊息、initialize） |
+| 存下的指令輸出：檔名、上限、保留數、檔頭、指紋、附到結果的寫法（ADR-0340） | `ToukaProxy/src/utils/command_output_file.py`（`MAX_SAVED_OUTPUT_BYTES`、`SAVED_HEAD_BYTES`、`MAX_SAVED_OUTPUT_FILES`、`COMMANDS_DIR`、`saved_file_name`、`attach_save_note`）；存到哪、寫檔與刪舊檔 `services/command_output_store.py`（`resolve_target`、`save_command_output`、重置前等存檔寫完的 `wait_for_saves`） | `tools/terminal.py`（前景、背景、等核准、被停止；`stop_agent_commands`） |
+| 窄開關的子代理算誰的（審查員的費用、存下的指令輸出；ADR-0340）；子代理身分的前綴 | `utils/presence.py` `is_project_subagent`、`project_subagent_parent`、`SUBAGENT_ID_PREFIX` | `tool_executor._review_identity`、`services/command_output_store.py`、`subagent_tools`（派出時產生身分）、`utils/command_output_file.subagent_tag` |
 | 沒人在場時需要核准的動作交給誰、被擋後的建議 | `utils/presence.py` `no_human_followup`、`blocked_call_suggestion` | `<approval_context>`、`ToolExecutor`、`approval_flow`、`tools/terminal.py` |
 
 ## 請求帶的專案要核對（2026-11-16，ADR-0304 補記）
@@ -379,7 +381,7 @@
 
 | 責任 | 唯一來源 | 使用者 |
 |---|---|---|
-| git 指令名單：git 2.47 內建子指令、F8 的推送一類與代管平台工具、看與整理暫存區的子指令、每個子指令准許的選項、全域選項、受保護分支名（ADR-0340） | `src/utils/git_command.py` | `hard_floor` 的 F8；之後的 `git_write`（受保護分支名） |
+| git 指令名單：git 2.47 內建子指令、F8 的推送一類與代管平台工具、看與整理暫存區的子指令、每個子指令准許的選項、全域選項、受保護分支名（ADR-0341） | `src/utils/git_command.py` | `hard_floor` 的 F8；之後的 `git_write`（受保護分支名） |
 | 硬地板類別（F1–F8）與「只有人能核准」的類別（程式常數，設定檔關不掉） | `src/utils/hard_floor.py`（`classify_hard_floor`、`HUMAN_ONLY_CATEGORIES`） | `AuthPoliciesConfig.evaluate` 最前面（Gate 2、`classify_command`、MCP MRTR、工具廣告都經過它） |
 | `HUMAN_ONLY` 無人在場的錯誤 | `approval_flow.human_only_unavailable_error` | `ToolExecutor` |
 | 三種模式名稱與舊值讀取對照 | `src/utils/auth_mode.py`（`AuthMode`、`AUTH_MODE_READ_MAP`、`normalize_auth_mode`） | 儲存層讀取、ToolLayer、`ui_sessions`、`debug`、`heartbeat`、MCP MRTR；前端型別來自 openapi |
@@ -727,6 +729,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | 派它的那一輪還在不在 | `services/parent_turn`（`current_stream_id`、`turn_active`、`parent_turn_active`、`subagent_turn_over`、`ParentTurnEndedError`）；這一輪自己的編號 `presence.TURN_STREAM_ID`，只由 `dispatcher.dispatch_request` 建好串流緩衝後寫；底層 `stream_buffer_service.is_stream_active` |
 | 政策的拒絕與原因 | `models/safety._subagent_command_denial`、`SUBAGENT_COMMAND_TOOLS`、`SUBAGENT_DENY_PREFIX` 與原因常數；子代理只在專用空間的專案 `services/isolation/policy._decide`；`PARENT_TURN_ENDED` 在 `utils/presence`；給模型的說法 `services/isolation/policy.denial_text` |
 | 審查員送不送、記在誰身上 | `services/auto_reviewer.ReviewRequest.subagent_command`；`services/tool_executor._review_identity`、`_review_conversation_key` |
+| 專案規則檢查（只把放行改成轉人；禁令 70、ADR-0340 E3） | `services/auto_reviewer`（`RULES_SYSTEM_PROMPT`、`RULES_SCHEMA`、`_check_rules`、`AutoReviewer._apply_project_rules`、`ReviewRequest.project_lookup`）；這一輪的專案 `services/isolation/policy.session_project_id_strict`（讀不到丟例外，`project_rules_db.read_session_project`）；規則欄位與上限 `utils/project_rules_db`（`MAX_REVIEWER_RULES_CHARS`、`RULES_ALLOWED_SPACING`、`read_reviewer_rules`、`write_reviewer_rules`）；看不見的字元 `utils/hidden_text`（`has_hidden_characters`、`remove_hidden_characters`）；誰能改 `services/authorization_gateway.can_edit_project_reviewer_rules`；匯入的檔名與讀上限 `utils/project_rules_file`、讀檔 `resource_manager.read_project_rules_file` |
 | 那一輪結束時收指令 | `tools/subagent_tools._TurnCommands`；`tools/terminal.stop_agent_commands(..., error=)`；登記表的鎖 `process_registry.ProcessRegistry._agent_lock` |
 
 ### 3-K. 資訊安全守衛層：登入憑證綁後端（ADR-0297）
@@ -770,7 +773,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/utils/tool_outcome.py` 的 `result_counts_as_success` | 工具結果算不算成功：畫面、hook、失敗紀錄共用（原本寫在 `tool_executor` 裡）。 |
 | `ToukaProxy/src/utils/dev_channel_redact.py` 的 `redact_report_text` | 回報與失敗片段存下前的遮罩。 |
 | `ToukaProxy/src/services/dev_channel_failures.py` | 最近工具失敗（只在記憶體，以靈魂與對話分開）；只由 `react_core.run_react_loop` 寫。 |
-| `ToukaProxy/src/services/dev_channel_auth.py` 的 `require_dev_channel_token` | 開發者入口唯一的閘：憑證錯一律 401、開關關著或開啟者已不是啟用中的管理員 404；只回開關狀態，不產生身分。 |
+| `ToukaProxy/src/services/dev_channel_auth.py` 的 `require_dev_channel_token` | 開發者入口唯一的閘：開關檔讀檔出錯時不判斷憑證、一律 503 `DEV_CHANNEL_BUSY`；其餘憑證錯 401、開關關著或開啟者已不是啟用中的管理員 404；只回開關狀態，不產生身分。 |
 | `ToukaProxy/src/services/authorization_gateway.py` 的 `is_active_admin` | 開啟者現在是不是啟用中的管理員（開發者閘與 `owned_only_by_active_admin` 共用）。 |
 | `ToukaProxy/src/utils/hidden_text.py` 的 `has_hidden_characters` | 看不見的字元（控制、格式、私用、代理對、未指派、行與段落分隔）判斷；開發者通道的公告與對象用它拒收。另有兩份同樣的類別清單：命令列小工具（只用標準函式庫）與設定頁的 `ToukaChat/src/lib/visible_text.ts`（兩者再加變體選擇符，用來顯示時跳脫）；`test_dev_channel_cli.py` 與 `test_dev_channel_visible_text_sync.py` 比對三份一致。 |
 | `ToukaProxy/src/services/active_work.py` 的 `active_work_counts` | 正在跑的工作數量（七類加合計；串流含還沒開始串流的網頁請求，要在事件迴圈上呼叫）；開發者入口與遊戲開發期間更新 Docker 前的檢查都用它，各類數字只從各自的登記表算。 |
@@ -783,7 +786,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/utils/ports.py` 的 `parse_port`、`url_port` | 設定值與網址裡的埠號（範圍上限沿用 `sandbox_kernel/spec.py` 的 `MAX_PORT`；`url_port` 不補預設埠）；名單與隔離層 `profiles.blocked_ports` 共用。 |
 | `ToukaChat/src/lib/framed.ts` 的 `isFramed` | 網頁有沒有被放在框裡（不分來源）；`components/security/FrameGuard.tsx` 在模組載入時用它決定要不要掛上整個網頁。正式映像另由 `ToukaChat/public/serve.json` 回不准框住的標頭。 |
 
-### 3-K. 資訊安全守衛層：讀 git（ADR-0340）
+### 3-K. 資訊安全守衛層：讀 git（ADR-0341）
 
 repo 是代理人寫得到的：讀取一律在 proxy 內用純 Python 讀 `.git`，**任何讀取路徑都不啟動子程序**（`tests/unit/test_git_read_no_subprocess_security.py`），每個物件驗 SHA-1，所有 I/O 不跟隨連結。
 

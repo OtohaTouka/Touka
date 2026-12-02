@@ -128,6 +128,65 @@ def test_broken_state_counts_as_off(tmp_path: Path, content: str) -> None:
     assert _store(tmp_path).state().enabled is False
 
 
+def test_gate_state_tells_an_unreadable_switch_file_apart(tmp_path: Path) -> None:
+    """讀檔出錯（這裡是開關檔變成資料夾）時，給開發者閘的是「讀不到」；其他用途照舊當成關。"""
+    (tmp_path / "dev_channel" / "state.json").mkdir(parents=True)
+    store = _store(tmp_path)
+    assert store.gate_state() is None
+    assert store.state().enabled is False
+
+
+def test_gate_state_refuses_a_linked_switch_file(tmp_path: Path) -> None:
+    folder = tmp_path / "dev_channel"
+    folder.mkdir()
+    real = tmp_path / "elsewhere.json"
+    real.write_text(
+        json.dumps({"enabled": True, "enabled_by": "owner-1", "enabled_at": NOW}),
+        encoding="utf-8",
+    )
+    try:
+        (folder / "state.json").symlink_to(real)
+    except OSError:
+        pytest.skip("this system cannot create symlinks")
+    assert _store(tmp_path).gate_state() is None
+
+
+@pytest.mark.parametrize("content", [None, b"{not json", b'{"enabled": "maybe"}', b"\xff\xfe"])
+def test_gate_state_without_a_file_or_with_broken_content_is_off(
+    tmp_path: Path, content: bytes | None
+) -> None:
+    """沒有檔、內容壞掉（含不是 UTF-8）不算讀不到：當成關、沒有憑證。"""
+    if content is not None:
+        folder = tmp_path / "dev_channel"
+        folder.mkdir()
+        (folder / "state.json").write_bytes(content)
+    state = _store(tmp_path).gate_state()
+    assert state is not None
+    assert (state.enabled, state.token_hash) == (False, None)
+
+
+def test_gate_state_treats_a_file_removed_after_the_check_as_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "dev_channel"
+    folder.mkdir()
+    (folder / "state.json").write_text(
+        json.dumps({"enabled": True, "enabled_by": "owner-1", "enabled_at": NOW}),
+        encoding="utf-8",
+    )
+    original = store_module.resource_manager.read_file_text_no_follow
+
+    def _removed(path: Any, *args: Any, **kwargs: Any) -> str:
+        if str(path).endswith("state.json"):
+            raise FileNotFoundError(path)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(store_module.resource_manager, "read_file_text_no_follow", _removed)
+    state = _store(tmp_path).gate_state()
+    assert state is not None
+    assert state.enabled is False
+
+
 # --- 回報 ---
 
 
