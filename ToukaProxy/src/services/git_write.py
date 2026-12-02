@@ -349,12 +349,12 @@ def _check_branch(state: RepoState, branch: str) -> None:
             "branch_mismatch",
             f"The current branch is '{shown(state.branch)}', not '{shown(branch)}'.",
         )
-    _check_not_shadowed(state, branch)
+    _check_not_shadowed(state, branch, *(() if state.head else ("heads/",)))
 
 
 def _check_not_shadowed(state: RepoState, branch: str, *extra: str) -> None:
-    """remotes、tags（新分支另加 heads）有同名或其下的 ref：簡寫解析錯、NTFS 上蓋掉；不分大小寫."""
-    refs = [f"refs/{kind}/{branch}" for kind in ("remotes", "tags", *extra)]
+    """refs、remotes、tags（新分支加 heads）已有同名或其下的 ref（不分大小寫）就拒絕."""
+    refs = [f"refs/{kind}{branch}" for kind in ("", "remotes/", "tags/", *extra)]
     refs.append(f"refs/remotes/{branch.split('/')[0]}")  # 第一段是已有的遠端：會遮住之後 fetch 的
     try:
         packed = resource_manager.git_read(
@@ -369,7 +369,7 @@ def _check_not_shadowed(state: RepoState, branch: str, *extra: str) -> None:
         raise _refuse(
             VALIDATION_ERROR,
             "bad_branch_name",
-            f"'{shown(branch)}' clashes with a branch, remote or tag (any case); use another name.",
+            f"'{shown(branch)}' clashes with a branch, tag, remote or other ref (any case).",
         )
 
 
@@ -392,7 +392,7 @@ def _targets(state: RepoState, paths: Sequence[str]) -> list[tuple[str, ...]]:
         raise _refuse(VALIDATION_ERROR, "bad_path", f"At most {MAX_COMMIT_PATHS} paths per commit.")
     for path in paths:
         parts = split_repo_path(path) if isinstance(path, str) else None
-        if parts is None or parts in targets or has_bidi_control(path):
+        if parts is None or parts in targets or has_bidi_control(path) or not path.isprintable():
             raise _refuse(
                 VALIDATION_ERROR, "bad_path", f"Not a usable repository path: {shown(str(path))}"
             )
@@ -510,7 +510,7 @@ def _new_secrets(
 
 def _decoded(data: bytes) -> str:
     """有 UTF-32／16 的 BOM 就照它解碼（不然字與字之間夾著 NUL，樣式比不到）；其他照 UTF-8."""
-    # 有 BOM 時再接上 UTF-8 解的那份（BOM 後面其實是 UTF-8 也掃得到；那份的行號多算前一份的行數）
+    # 有 BOM 時再接上 UTF-8 解的那份（BOM 後面其實是 UTF-8 也掃得到；後面幾份的行號多算前面的）
     text = data.decode("utf-8", "replace")
     if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
         text = data.decode("utf-16", "replace") + "\n" + text
@@ -593,7 +593,7 @@ async def commit(
             VALIDATION_ERROR,
             "bad_message",
             "The message must be 1 to 4,000 characters with no control characters except newline "
-            "and tab (bidirectional controls are not allowed either).",
+            "and tab (invisible format characters such as bidi controls are not allowed either).",
         )
     state = await asyncio.to_thread(read_repo, root)
     plan = await asyncio.to_thread(plan_commit, state, branch, paths, message)
@@ -680,7 +680,7 @@ async def new_branch(root: str, runner: GitRunner, identity: AgentIdentity, *, b
     state = await asyncio.to_thread(read_repo, root, with_index=False)
     if await asyncio.to_thread(_branch_exists, state, branch):
         raise _refuse(VALIDATION_ERROR, "branch_exists", f"Branch '{branch}' already exists.")
-    await asyncio.to_thread(_check_not_shadowed, state, branch, "heads")
+    await asyncio.to_thread(_check_not_shadowed, state, branch, "heads/")
     prefix = hardened_git_argv("/".join(state.git_dir), identity.agent_id)
     ref = f"refs/heads/{branch}"
     if state.head:

@@ -242,12 +242,12 @@ def blocked_commit_name(parts: Sequence[str]) -> bool:
 
 
 def is_commit_message(text: str) -> bool:
-    """1～4,000 字、不是全空白；換行、tab 以外的控制字元（NUL、C1、雙向控制、surrogate）不收."""
+    """1～4,000 字、不是全空白；不收換行與 tab 以外的 Cc、Cf（含雙向控制）與 surrogate."""
     if not 1 <= len(text) <= MAX_COMMIT_MESSAGE_CHARS or not text.strip():
         return False
     if has_bidi_control(text):
         return False
-    return not any(unicodedata.category(ch) in ("Cc", "Cs") and ch not in "\n\t" for ch in text)
+    return not any(unicodedata.category(c) in ("Cc", "Cs", "Cf") and c not in "\n\t" for c in text)
 
 
 def committer_ident(agent_id: str) -> tuple[str, str]:

@@ -147,6 +147,11 @@ def test_ordinary_names_are_not_blocked(path):
         ("a\x1bb", False),
         ("a\x85b", False),
         ("fix\udce2\udc80\udcae it", False),
+        ("fix typo\U000e0069\U000e0067\U000e006e", False),
+        ("fix\u200btypo", False),
+        ("fix\u2060typo", False),
+        ("修正錯字", True),
+        ("fix \U0001f41b", True),
     ],
 )
 def test_commit_messages(text, ok):
@@ -930,6 +935,15 @@ async def test_a_secret_in_a_path_is_refused(repo):
     assert repo.runner.calls == []
 
 
+@pytest.mark.parametrize("path", ["a\udc80b.txt", "a\ud800.txt", "a\u00a0b.txt", "a\u200bb.txt"])
+async def test_paths_must_be_printable(repo, path):
+    """落單的 surrogate 原本在檢查途中丟出例外；NBSP、零寬字元在卡上也看不出來."""
+    await _refused(repo.commit([path]), "bad_path")
+    assert repo.runner.calls == []
+    repo.write("my notes.txt", "x\n")
+    await repo.commit(["my notes.txt"])  # ASCII 空白照收
+
+
 async def test_a_nested_handover_file_is_an_ordinary_file(repo):
     repo.write("docs/.touka_handover.md", "notes\n")
     assert await repo.commit(["docs/.touka_handover.md"])
@@ -1240,6 +1254,17 @@ async def test_packed_refs_are_compared_without_case(repo):
     )
 
 
+def _fold_refs(monkeypatch) -> None:
+    """CI 是 Linux：照 NTFS 的樣子，refs 底下的名稱不分大小寫."""
+    real = service.resource_manager.git_read
+
+    def folded(root, parts, *rest, **kwargs):
+        at = parts.index("refs") if "refs" in parts else len(parts)
+        return real(root, (*parts[:at], *(p.lower() for p in parts[at:])), *rest, **kwargs)
+
+    monkeypatch.setattr(service.resource_manager, "git_read", folded)
+
+
 @pytest.mark.parametrize(
     ("where", "reason"), [("packed", "bad_branch_name"), ("loose", "branch_exists")]
 )
@@ -1251,18 +1276,43 @@ async def test_a_new_branch_differing_only_in_case_is_refused(repo, monkeypatch,
     repo.run("update-ref", "refs/heads/topic", first)
     if where == "packed":
         repo.run("pack-refs", "--all", "--prune")
-    real = service.resource_manager.git_read
-
-    def folded(root, parts, *rest, **kwargs):  # CI 是 Linux：照 NTFS，refs 底下不分大小寫
-        at = parts.index("refs") if "refs" in parts else len(parts)
-        return real(root, (*parts[:at], *(p.lower() for p in parts[at:])), *rest, **kwargs)
-
-    monkeypatch.setattr(service.resource_manager, "git_read", folded)
+    _fold_refs(monkeypatch)
     await _refused(service.new_branch(str(repo.root), repo.runner, SOUL, branch="Topic"), reason)
     assert repo.rev("topic") == first
     assert repo.run("symbolic-ref", "HEAD") == "refs/heads/feature"
     repo.write("b.txt", "changed\n")
     await repo.commit(["b.txt"])  # commit 到目前的分支不受影響
+
+
+async def test_a_first_commit_cannot_take_over_a_branch_differing_only_in_case(repo, monkeypatch):
+    """HEAD 指到還沒有 commit 的 ``topic``、人類的 ``Topic`` 只在 packed：NTFS 上會被蓋掉."""
+    repo.run("switch", "-q", "-c", "Topic")
+    repo.write("a.txt", "two\n")
+    repo.run("commit", "-qam", "two")
+    human = repo.rev("Topic")
+    repo.run("switch", "-q", "feature")
+    repo.run("pack-refs", "--all", "--prune")
+    (repo.root / ".git" / "HEAD").write_bytes(b"ref: refs/heads/topic\n")
+    _fold_refs(monkeypatch)
+    await _refused(repo.commit(["a.txt", "b.txt"], branch="topic"), "bad_branch_name")
+    assert repo.runner.calls == []
+    assert repo.rev("Topic") == human
+
+
+@pytest.mark.parametrize("where", ["loose", "packed"])
+async def test_a_new_branch_cannot_hide_behind_other_refs(repo, where):
+    """``git log stash`` 先找 ``refs/stash`` 才找分支：同名的分支會被遮住（notes、pull 也一樣）."""
+    head = repo.rev("HEAD")
+    for ref in ("refs/stash", "refs/notes/commits", "refs/pull/1/head"):
+        repo.run("update-ref", ref, head)
+    if where == "packed":
+        repo.run("pack-refs", "--all", "--prune")
+    for name in ("stash", "notes/commits", "pull/1/head"):
+        await _refused(
+            service.new_branch(str(repo.root), repo.runner, SOUL, branch=name), "bad_branch_name"
+        )
+    assert repo.runner.calls == []
+    await service.new_branch(str(repo.root), repo.runner, SOUL, branch="stashed-work")
 
 
 async def test_branch_refusals_name_the_new_rules(repo):
