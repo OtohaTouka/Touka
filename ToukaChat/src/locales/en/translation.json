@@ -1668,6 +1668,7 @@
       "tool_blocked": "Blocked an unauthorized call: {{tool}}",
       "hook_denied": "A hook refused: {{tool}}",
       "approval_blocked": "Needed a person's approval but nobody was there, so it did not run: {{tool}}",
+      "review_denied": "The reviewer refused, so it did not run: {{tool}}",
       "rounds_exhausted": "Tool rounds used up ({{rounds}} rounds); wrapping up.",
       "cost_exhausted": "Total cost limit reached; wrapping up.",
       "interrupted": "Stopped by the user.",
@@ -1785,12 +1786,29 @@
       "status": {
         "calling": "Calling",
         "called": "Called",
-        "awaiting_approval": "Awaiting approval"
+        "awaiting_approval": "Awaiting approval",
+        "not_run": "Did not run"
       },
       "label_tool_separator": ": ",
       "memory_used_title": "Memory used: {{access}}",
       "memory_badge": "Memory: {{access}}",
-      "suggestion_label": "Suggestion: "
+      "suggestion_label": "Suggestion: ",
+      "finished_at": "finished {{time}}",
+      "duration_ms": "{{value}} ms",
+      "duration_s": "{{value}} s",
+      "duration_min": "{{minutes}} min {{seconds}} s"
+    },
+    "tool_group": {
+      "summary": "Tools called ({{count}}): {{tools}}",
+      "notes": " ({{notes}})",
+      "separator": ", ",
+      "note": {
+        "failed": "{{count}} failed",
+        "not_run": "{{count}} did not run",
+        "running": "{{count}} running",
+        "awaiting": "{{count}} awaiting approval",
+        "form": "{{count}} waiting for a form"
+      }
     },
     "tool_approval_card": {
       "title": "Approval required: {{tool}}",

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import logging
 from collections import OrderedDict
@@ -99,6 +100,7 @@ from src.utils.tool_usage import record_tool_executed, record_tool_succeeded, re
 from src.utils.turn_notices import (
     NOTICE_APPROVAL_BLOCKED,
     NOTICE_HOOK_DENIED,
+    NOTICE_REVIEW_DENIED,
     NOTICE_TOOL_BLOCKED,
     NOTICE_TOOL_FAILED,
     NOTICE_TOOL_FINISHED,
@@ -117,6 +119,14 @@ if TYPE_CHECKING:
     from src.services.tool_previews import ToolPreview
 
 logger = logging.getLogger(__name__)
+
+# 沒給工具編號時的備用編號：同一毫秒叫兩次也不重複（畫面靠編號把小提示對到工具那一列）
+_FALLBACK_CALL_SEQ = itertools.count(1)
+
+
+def _fallback_call_id() -> str:
+    return f"call_{int(get_current_epoch() * 1000)}_{next(_FALLBACK_CALL_SEQ)}"
+
 
 # 空參數即拒（validation_error）的工具名單——這些工具無參數呼叫必然無意義。
 # 模組級常數：供測試與擴充引用（Tier 3 統一動詞與專屬寫入/發送一併納入）。
@@ -390,13 +400,20 @@ async def _emit_held(call: _ApprovalCall, denied_text: str, log_reason: str | No
         ).to_result_sse()
     )
     denied_reason = tool_errors.extract_field(denied_text, "reason")
-    await call.queue.put(
-        turn_notice_event(NOTICE_HOOK_DENIED, f"🚫 hook 拒絕: {name}", tool=name)
-        if denied_reason == HOOK_DENIED_REASON
-        else turn_notice_event(
-            NOTICE_APPROVAL_BLOCKED, f"🖐️ 待審批攔截（fail-closed）: {name}", tool=name
+    if denied_reason == HOOK_DENIED_REASON:
+        notice = turn_notice_event(
+            NOTICE_HOOK_DENIED, f"🚫 hook 拒絕: {name}", tool=name, call_id=call.call_id
         )
-    )
+    elif denied_reason == approval_flow.AUTO_REVIEW_DENIED_REASON:
+        notice = turn_notice_event(
+            NOTICE_REVIEW_DENIED, f"🚫 審查員不准: {name}", tool=name, call_id=call.call_id
+        )
+    else:
+        notice = turn_notice_event(
+            NOTICE_APPROVAL_BLOCKED, f"🖐️ 待審批攔截（fail-closed）: {name}", tool=name,
+            call_id=call.call_id,
+        )
+    await call.queue.put(notice)
     await call.queue.put(None)
     notify_permission_denied(call.ctx, call.hook_call, denied_reason)
     return denied_text
@@ -717,7 +734,7 @@ class ToolExecutor:
         record_tool_usage(actually_used_tools, name, args)
         model_text: str | None = None  # for_model 時給模型的那一份
 
-        call_id = call_id or f"call_{int(get_current_epoch() * 1000)}"
+        call_id = call_id or _fallback_call_id()
 
         # 提取身分實體 (Identity SSOT)
         identity: AgentIdentity | None = ctx.get("identity")
@@ -955,7 +972,9 @@ class ToolExecutor:
                 ).to_result_sse()
             )
             await queue.put(
-                turn_notice_event(NOTICE_TOOL_BLOCKED, f"🚫 攔截未授權調用: {name}", tool=name)
+                turn_notice_event(
+                    NOTICE_TOOL_BLOCKED, f"🚫 攔截未授權調用: {name}", tool=name, call_id=call_id
+                )
             )
             await queue.put(None)
             # 政策的原因可能是規則文字，hook 只收固定的代碼
@@ -966,7 +985,8 @@ class ToolExecutor:
 
         # 一定要參數的工具完全沒帶參數：不會成功，在 hook、審查員與審批卡之前就回錯誤，省人的
         # 注意力與審查員的額度。有帶參數、只是少了必填的，照舊在核准之後才檢查（ADR-0229）。
-        # 沒有 tool_start 時結果事件在畫面與存下的步驟會被丟掉，所以另外送一則失敗小提示。
+        # 沒有 tool_start：畫面與存下的步驟把結果建成「沒有執行」的一列（chat-readability A2），
+        # 另外照舊送一則失敗小提示（舊畫面與 VS Code 擴充靠它）。
         if name in CRITICAL_TOOLS and not args and name != "connect_mcp_server":
             result_text = tool_errors.build_tool_error(
                 tool_errors.VALIDATION_ERROR,
@@ -984,7 +1004,9 @@ class ToolExecutor:
                     result_text=result_text,
                 ).to_result_sse()
             )
-            await queue.put(turn_notice_event(NOTICE_TOOL_FAILED, "❌ 工具執行失敗", tool=name))
+            await queue.put(
+                turn_notice_event(NOTICE_TOOL_FAILED, "❌ 工具執行失敗", tool=name, call_id=call_id)
+            )
             await queue.put(None)
             return result_text
 
@@ -1372,10 +1394,13 @@ class ToolExecutor:
             finished_at = f"{time_str} ({weekday})"
             await queue.put(
                 turn_notice_event(
-                    NOTICE_TOOL_FINISHED, f"✅ 時間記錄：{finished_at}", tool=name, time=finished_at
+                    NOTICE_TOOL_FINISHED, f"✅ 時間記錄：{finished_at}", tool=name,
+                    time=finished_at, call_id=call_id,
                 )
                 if is_success
-                else turn_notice_event(NOTICE_TOOL_FAILED, "❌ 工具執行失敗", tool=name)
+                else turn_notice_event(
+                    NOTICE_TOOL_FAILED, "❌ 工具執行失敗", tool=name, call_id=call_id
+                )
             )
 
         except Exception as e:
@@ -1385,7 +1410,7 @@ class ToolExecutor:
             # 本機路徑再截短（禁令 23）：先截的話，跨過截斷處的機密只剩半段、遮不到
             detail = sanitize_error_text(f"{type(e).__name__}: {e}")
             await queue.put(tool_error_event(call_id=call_id, message=f"工具執行失敗：{detail}"))
-            await queue.put(tool_exception_notice(name, detail))
+            await queue.put(tool_exception_notice(name, detail, call_id))
             result_text = approval_flow.with_approval_note(
                 tool_errors.from_exception(e, detail),
                 _approval_note(

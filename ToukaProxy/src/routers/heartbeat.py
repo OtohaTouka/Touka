@@ -85,6 +85,7 @@ from src.utils.brain_persistence import get_active_brain
 from src.utils.history_manager import TreeMessageManager
 from src.utils.secret_text import sanitize_error_text
 from src.utils.session_scope import channel_session_id
+from src.utils.text_position import utf16_len
 from src.utils.time_utils import format_epoch_to_taipei, get_current_epoch
 from src.utils.tool_records import RECORD_DETAILED, annotate_history
 from src.utils.tool_step_collector import ToolStepCollector
@@ -531,16 +532,21 @@ async def _execute_single_pulse(
             except Exception:  # noqa: S112
                 continue
 
-    reply_fields = tool_steps.node_fields()
+    # 存的是去掉前後空白的文字：工具的文字位置跟著往前移、收到結尾（chat-readability A2）
+    kept_text = current_turn_text.strip()
+    reply_fields = tool_steps.node_fields(
+        text_shift=utf16_len(current_turn_text) - utf16_len(current_turn_text.lstrip()),
+        text_length=utf16_len(kept_text),
+    )
     if ctx.get("model_failed"):
         # 模型失敗：已經寫出的文字照存，這個脈衝的節點加旗標，記號由組歷史時加
         # （ADR-0318）；一個字都沒寫也留一個節點（ADR-0322 PR 2）
         reply_fields["generationFailed"] = True
-    if current_turn_text.strip() or reply_fields:
+    if kept_text or reply_fields:
         # 只用了工具、一個字都沒寫的脈衝也寫一則，步驟才留得下來
         turn_count += 1
         tree_history = TreeMessageManager.append_node(
-            tree_history, "assistant", current_turn_text.strip(), name=agent_id
+            tree_history, "assistant", kept_text, name=agent_id
         )
         if reply_fields:
             TreeMessageManager.add_new_fields(

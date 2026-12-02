@@ -322,6 +322,10 @@ def human_only_unavailable_error(name: str, reason: str | None, *, suggestion: s
     )
 
 
+# Auto 審查員不准時錯誤 JSON 的 reason（執行器據此送「審查員不准」的小提示，chat-readability A2）
+AUTO_REVIEW_DENIED_REASON = "auto_review_denied"
+
+
 def auto_review_denied_error(name: str, reason: str, *, suggestion: str | None = None) -> str:
     """Auto 審查員判 deny（ADR-0246 U2c-3）：不執行、不跳卡。
 
@@ -333,7 +337,7 @@ def auto_review_denied_error(name: str, reason: str, *, suggestion: str | None =
         suggestion=suggestion
         or "Do not retry or work around this call; explain the refusal to the user.",
         denied_tool=name,
-        reason="auto_review_denied",
+        reason=AUTO_REVIEW_DENIED_REASON,
         touka_error_code=ErrorCode.AUTO_REVIEW_DENIED.value,
     )
 

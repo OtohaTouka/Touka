@@ -3,8 +3,11 @@
 
 import { useState, useMemo } from 'react';
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { ToolStep } from '@/lib/tree_history';
 import { parseToolResult } from '@/lib/tool_result';
+import { formatToTaipeiTime } from '@/lib/time_utils';
+import type { TurnNotice } from '@/lib/chat/turnNotices';
 import { ToolApprovalCard } from './ToolApprovalCard';
 import { McpInteractionCard } from './McpInteractionCard';
 import { cn } from '@/lib/utils';
@@ -27,6 +30,8 @@ import {
 
 interface ToolStepTrackerProps {
   steps: ToolStep[];
+  /** chat-readability A2：工具編號 → 這一列的灰字（被擋下的原因等），顯示在那一列下面。 */
+  notes?: ReadonlyMap<string, readonly TurnNotice[]>;
 }
 
 // HAX G11（H3）：對記憶／檔案庫工具，從既有 args 萃取「使用了哪些記憶」的簡述（純前端、唯讀解析）。
@@ -48,19 +53,54 @@ function describeMemoryAccess(step: ToolStep): string | null {
   return desc ? desc.slice(0, 40) : null;
 }
 
-export function ToolStepTracker({ steps }: ToolStepTrackerProps) {
+const MS_PER_SECOND = 1000;
+const SECONDS_PER_MINUTE = 60;
+const FINISH_TIME_FORMAT: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: '2-digit', second: '2-digit' };
+
+/** chat-readability A2：耗時——不到一秒寫毫秒、不到一分鐘寫到小數一位的秒，再長寫分秒。 */
+function formatDuration(ms: number, t: TFunction): string {
+  if (ms < MS_PER_SECOND) return t('chat.tool_step_tracker.duration_ms', { value: Math.round(ms) });
+  const seconds = ms / MS_PER_SECOND;
+  if (seconds < SECONDS_PER_MINUTE) return t('chat.tool_step_tracker.duration_s', { value: seconds.toFixed(1) });
+  const whole = Math.round(seconds);
+  return t('chat.tool_step_tracker.duration_min', {
+    minutes: Math.floor(whole / SECONDS_PER_MINUTE), seconds: whole % SECONDS_PER_MINUTE,
+  });
+}
+
+/** 完成時間與耗時（舊資料沒有就不顯示）。 */
+function describeTiming(step: ToolStep, t: TFunction): string | null {
+  const parts: string[] = [];
+  if (typeof step.finishedAt === 'number') {
+    parts.push(t('chat.tool_step_tracker.finished_at', { time: formatToTaipeiTime(step.finishedAt, FINISH_TIME_FORMAT) }));
+  }
+  if (typeof step.durationMs === 'number') parts.push(formatDuration(step.durationMs, t));
+  return parts.length ? parts.join(' · ') : null;
+}
+
+export function ToolStepTracker({ steps, notes }: ToolStepTrackerProps) {
   if (!steps || steps.length === 0) return null;
 
   return (
     <div className="flex flex-col gap-1.5 my-3 w-full max-w-full overflow-hidden border-l-2 border-primary/20 pl-3">
       {steps.map((step, idx) => (
-        <ToolStepItem key={step.id || idx} step={step} />
+        <ToolStepItem key={step.id || idx} step={step} notes={notes?.get(step.id)} />
       ))}
     </div>
   );
 }
 
-function ToolStepItem({ step }: { step: ToolStep }) {
+/**
+ * 這一列要顯示的灰字：完成時間已經寫在列上時，這個工具的計時那句不再重複。
+ * 名字不同的照列（編號撞號時，另一個工具只剩這句看得到）。
+ */
+function rowNotes(step: ToolStep, notes: readonly TurnNotice[] | undefined): readonly TurnNotice[] {
+  if (!notes) return [];
+  if (typeof step.finishedAt !== 'number') return notes;
+  return notes.filter(n => n.kind !== 'tool_finished' || n.params.tool !== step.tool);
+}
+
+function ToolStepItem({ step, notes }: { step: ToolStep; notes?: readonly TurnNotice[] }) {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
 
@@ -107,6 +147,8 @@ function ToolStepItem({ step }: { step: ToolStep }) {
   // P2b：執行中若已有 live 輸出（streamed result）也允許展開即時觀看
   const canExpand = !!step.result;
   const memoryAccess = describeMemoryAccess(step);
+  const timing = describeTiming(step, t);
+  const shownNotes = rowNotes(step, notes);
 
   return (
     <div className={cn(
@@ -135,7 +177,9 @@ function ToolStepItem({ step }: { step: ToolStep }) {
               ? t('chat.tool_step_tracker.status.awaiting_approval')
               : step.status === 'running'
                 ? t('chat.tool_step_tracker.status.calling')
-                : t('chat.tool_step_tracker.status.called')}{t('chat.tool_step_tracker.label_tool_separator')}{step.tool}
+                : step.blocked
+                  ? t('chat.tool_step_tracker.status.not_run')
+                  : t('chat.tool_step_tracker.status.called')}{t('chat.tool_step_tracker.label_tool_separator')}{step.tool}
           </span>
           {memoryAccess && (
             <span
@@ -151,6 +195,7 @@ function ToolStepItem({ step }: { step: ToolStep }) {
               {JSON.stringify(step.args).slice(0, 100)}
             </span>
           )}
+          {timing && <span className="ml-auto shrink-0 tabular-nums opacity-60">{timing}</span>}
         </div>
         {canExpand && (
           <div className="opacity-40">
@@ -158,6 +203,16 @@ function ToolStepItem({ step }: { step: ToolStep }) {
           </div>
         )}
       </button>
+
+      {shownNotes.length > 0 && (
+        <ul className="ml-5 flex flex-col gap-0.5 text-xs text-muted-foreground">
+          {shownNotes.map((notice, index) => (
+            <li key={index} className="whitespace-pre-wrap break-words">
+              {t(`chat.turn_notice.${notice.kind}`, notice.params)}
+            </li>
+          ))}
+        </ul>
+      )}
 
       {/* H3：待決審批 → 內嵌審批卡（批准/拒絕/倒數）；解算後收斂為狀態徽章 */}
       {step.approval && (step.status === 'awaiting_approval' || step.approval.decision) && (
