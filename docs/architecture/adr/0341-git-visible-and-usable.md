@@ -1,12 +1,13 @@
 # ADR-0341：git 看得到、靈魂會用
 
-- 狀態：🚧 進行中（PR 5：底線 F8、停寫交班檔、本 ADR 建檔；PR 1a：讀 git 的底層；PR 1b、2、3、4a、4b 待做，最後一個 PR 合併時改「已實作」）
+- 狀態：🚧 進行中（PR 5：底線 F8、停寫交班檔、本 ADR 建檔；PR 1a：讀 git 的底層；PR 4a：寫入工具 `git_write`；PR 1b、2、3、4b 待做，最後一個 PR 合併時改「已實作」）
 - 日期：2026-12-01
 - 決策者：維護者（總覽板第 137 項「全部照建議」：git-integration 一頁計畫第 3 版；第 1 題甲〔終端裡只有「看」與「整理暫存區」的 git 指令照原規則〕、第 2 題甲〔不再寫 `.touka_handover.md`〕、第 3 題甲〔附錄 B 實跑這次不跑〕、第 4 題乙）
 - 相關：[ADR-0246](0246-model-layer-stage-2b-2c.md)（底線；本 ADR 加 F8，只會更嚴，已回指）、[ADR-0332](0332-dedicated-project-space.md)（決定 9「proxy 與執行器都不跑 git」；本 ADR 把讀取擴大到物件與 refs，仍不跑 git，已回指）、[ADR-0228](0228-native-tool-public-input-contracts.md)（工具合約）、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（執行器與核准）、[ADR-0331](0331-complexity-ratchet.md)（複雜度棘輪）
 - 影響範圍（PR 5）：`ToukaProxy/src/utils/git_command.py`（新：git 2.47 內建子指令名單、F8 的子指令與每個子指令准許的選項、受保護分支名）、`utils/hard_floor.py`（F8）、`models/safety.py`（說明）、`services/handover_service.py`（刪除）、`routers/ui_sessions.py`（換靈魂不再寫交班檔）、`docs/rules/proxy.md`（禁令 64、§2 底線）
 - 影響範圍（PR 1a）：新 `utils/git_objects.py`、`utils/git_refs.py`、`utils/git_config.py`、`utils/repo_paths.py`、`services/project_root_gate.py`；`utils/git_index.py`（`read_index_entries`）、`services/resource_manager.py`（`git_dir_of`、`git_read`、`git_list`、`git_pack`、`project_lstat`）、ToukaMemory `utils/no_follow.py`（`lstat_no_follow`、列資料夾的筆數上限）、`utils/secrets.py`（`find_secrets`）、`utils/hard_floor.py`（`is_secret_path`）、`utils/archive_names.py`（Windows 名稱與 `.git` 寫法改從 `repo_paths` 匯入）、`utils/isolation_policy.py`（`WINDOWS_RESERVED_NAMES` 補 COM0、LPT0、上標數字、CONIN$、CONOUT$）、`tools/project_tools.py`（改用共用閘門，行為不變）
-- 影響範圍（PR 1b 起，計畫附錄 A3）：`utils/git_ignore.py`、`utils/turn_files.py`、`services/git_read.py`、`services/git_turn_changes.py`、新工具 `git`／`git_write`、新路由 `routers/project_git.py`、`dispatcher.py` 的 `_pump_ui_stream`、`routers/heartbeat.py`、`utils/tool_step_collector.py`；ToukaChat 的頂列分支、專案側欄 git 區塊、diff 對話框、回合卡片
+- 影響範圍（PR 4a）：新 `services/git_write.py`（檢查與流程）、`tools/builtin/git_write_tool.py`（薄殼與執行器呼叫）；`utils/git_command.py`（加固前綴、分支名、私鑰與不能 commit 的檔名、訊息、PATH 過濾等純函式與常數）、`models/safety.py`（`BUILTIN_TOOL_RISK`、`MIN_TOOL_RISK`、`SUBAGENT_DENIED_TOOLS`）、`config/auth_policies.json.example`、`utils/isolation_policy.py`（`GIT_WRITE_TOOL`、要隔離、已接 runner）、`services/isolation/policy.py`（`PROJECT_TOOLS`、專用空間以外 DENY）、`services/isolation/consent.py`（同意範圍）、`tools/contracts.py`、`tools/builtin/schemas.py`、`tools/builtin/__init__.py`
+- 影響範圍（PR 1b 起，計畫附錄 A3）：`utils/git_ignore.py`、`utils/turn_files.py`、`services/git_read.py`、`services/git_turn_changes.py`、新工具 `git`、新路由 `routers/project_git.py`、`dispatcher.py` 的 `_pump_ui_stream`、`routers/heartbeat.py`、`utils/tool_step_collector.py`；ToukaChat 的頂列分支、專案側欄 git 區塊、diff 對話框、回合卡片
 
 ## 背景
 
@@ -59,6 +60,13 @@
    - **config**：只讀 repo 自己的 `.git/config`，`include`、`includeIf` 記下但不跟隨；一次線性掃描，值照 git 的讀法（含接行）；回報寫入工具不支援的原因（`repositoryformatversion`、`extensions.*`、`remote.*.promisor`、`core.worktree`、`core.bare`）。
    - **路徑段**（`utils/repo_paths.py`，畫面、工具、快照共用）：Windows 裝置名稱與不能用的字、`.git` 的各種寫法（大小寫、結尾點與空白、macOS 忽略的字元、`git~1`）、像 8.3 短名的段落都拒絕；一條路徑最長 4,096 位元組。Windows 裝置名稱只有 `isolation_policy.WINDOWS_RESERVED_NAMES` 一份，技能名稱也用它。`is_secret_path` 比對前用同一套 `folded_name` 正規化。
    - **金鑰掃描**（`find_secrets`，給 PR 4a 的 commit 前檢查）：只回第幾行與種類，不回比對到的文字；共用既有樣式（PRIVATE KEY 改成找標記的線性寫法，既有樣式與 `redact_secrets_from_content` 不改）。`re` 比對時不放 GIL，所以分段掃（每段 16 KiB、重疊 4 KiB），每次呼叫都短，不會卡住 Touka。整次超過 60 秒或命中超過 1,000 個都丟 `SecretScanIncompleteError`，呼叫端當成拒絕。
+9. **`git_write` 的寫法**（PR 4a，決定 2 的實作）：
+   - **核准**：`commit`、`new_branch` 在 `BUILTIN_TOOL_RISK` 與 `MIN_TOOL_RISK` 都是 `dangerous`（範例政策也加；寬鬆的政策檔降不下來）：Manual 跳卡、Auto 送審查員、YOLO 直接跑，要隔離（`ISOLATION_REQUIRED_TOOLS`、`ISOLATION_WIRED_ACTIONS`），沒有執行器時 Auto／YOLO 只有人能核准、沒人在場拒絕。工具本身照執行器傳的 `auth_level` 重新分類（禁令 5），要核准時只認人的卡或審查員的放行，和終端同一套。審批卡的同意範圍是動作、分支、訊息與檔案清單。送審沿用現有的 `ReviewRequest`（不改 `tool_executor._run_auto_review`、`_review_identity`、`auto_reviewer.py`）。
+   - **只在專用空間**：隔離政策對 `git_write` 多一條：專案不在專用空間時任何模式都 DENY（`not_in_project_space`），不跳卡、不送審；工具再查一次。專案只來自 ctx／session（禁令 66 ③），過共用專案根閘門（`structural=True`）。
+   - **子代理**：`safety.SUBAGENT_DENIED_TOOLS`（程式常數）讓子代理的列出與執行都 DENY，窄開關打不開；工具看 `subagent_run` 再擋一次。`permissions.json` 不用改（Owner 是 `*`、Debugger 繼承，Subagent 的名單本來就沒有）。
+   - **proxy 先檢查**（純 Python 讀 `.git`，見決定 8）：沒有 repo、gitdir 不能用、detached HEAD、目前分支是符號 ref、config 格式不支援或有 `include`／`includeIf`、gitdir 或 commondir 的 `info/attributes` 提到 filter、index 有衝突／intent-to-add／skip-worktree／assume-unchanged 都拒絕。目前分支要等於參數 `branch`，只收 ASCII，`upper()` 後不是 `MAIN`、`MASTER`（`maın` 的 ı 也算）。路徑最多 200 個，過 `split_repo_path`、不重複、不在 gitdir 或 commondir 裡；`is_secret_path`（`.env` 類、Touka 密碼檔）、私鑰檔名（`PRIVATE_KEY_NAMES`、`PRIVATE_KEY_SUFFIXES`，和 PR 1b 讀 git 不顯示內容的是同一份）、憑證檔（`.git-credentials`、`.netrc`、`.npmrc`）、專案根的 `.touka_handover.md` 拒絕（子資料夾裡同名的是一般檔）。暫存區和 HEAD 不同的路徑都要在清單裡。不跟隨連結讀檔，不是一般檔（資料夾、連結，或原本是連結、子模組的項目）拒絕；合計 32 MiB；`find_secrets` 掃描，HEAD 版本已經有的同一行不算，只回「檔名:行號 (種類)」最多 20 筆，掃不完拒絕。執行位元：原本有項目照原本的；新檔照 stat，`core.filemode=false` 時一律 644。預期的 tree 和 HEAD 一樣時拒絕。
+   - **執行器裡跑 git**：每次經 `prepare_command` 在執行器裡跑（同終端的 scope 與同意），cwd 是專案根，`--git-dir` 與 `--work-tree=.` 都用相對路徑（不用轉換 proxy 與執行器的路徑）；環境只給 `PATH`（`safe_exec_path` 只留系統資料夾，空的就不跑）與 `LC_ALL=C`。固定前綴 `hardened_git_argv`（計畫 A5 的整串，作者是靈魂 ID、email `<ID>@touka.invalid`）。commit：`hash-object --no-filters -w --` 的編號要等於 proxy 算的 → `update-index --add --cacheinfo`、`--force-remove --` → `write-tree` → proxy 攤平新 tree 和預期整棵比，不同就把這些路徑的 index 項目還原後拒絕 → `commit-tree --no-gpg-sign` → `update-ref --no-deref` 帶舊值（全零代表分支還不存在）。new_branch：名稱照 git ref 規則、每段安全、ASCII、不是 main／master，已經有（含符號 ref）拒絕；`update-ref --no-deref <新> HEAD 全零`（還沒有 commit 時略過）→ `symbolic-ref HEAD`，工作區與暫存區不動。每次 60 秒，逾時收掉整個程序樹；輸出最多留 64 KiB，失敗時回最後 2,000 字（先遮金鑰）。每次的程序和終端一樣登記到執行中子程序（按停止、重置或刪除靈魂時收得到），登記後再看一次是否正在重置。
+   - **錯誤**：一律 `build_tool_error`，`reason` 分得出原因（`protected_branch`、`branch_mismatch`、`staged_outside_paths`、`secret_found`、`blocked_file`、`not_in_project_space`、`changed_during_check`、`index_changed`、`git_failed`、`agent_busy`…）；沒有新增錯誤碼（1233～1236 沒用到）。
 
 ## 修訂
 
@@ -74,6 +82,17 @@
 - **內嵌的 `-c` 只對 shell 一類**：第 1 輪是任何指令後面的 `-c` 都當內嵌指令，`grep -c 'git commit'`、`python3 -c "…git status…"` 會被誤擋（第 2 輪 FP4）；改成只對 shell 一類與 `su`、`flock`、`script`、`npx`。`python3 -c` 裡的 git 只剩任何位置那層（推送一類）看得到。
 - **seek 加 read，不用 pread**（PR 1a）：計畫寫 `git_pack` 只用 pread。Windows 沒有 `os.pread`，改成先 seek 再 read；`ObjectStore` 與它開的 pack 只給一個執行緒用（docstring 寫明），讀取位置不會被別的執行緒移動。
 - **工作量預算**（PR 1a）：計畫只有大小與層數上限。審查時發現大小上限管不了時間（很多小 delta、很多指令、很多次查找），加了決定 8 的一個 store 總工作量；之後幾輪再把每個項目的固定成本、每次查 pack、讀 idx 算進去。
+- **流程放在 `services/git_write.py`**（PR 4a）：計畫 A3 只列工具檔。檢查與流程約 580 行，放進服務層，工具檔只留核准、專案根與執行器呼叫；測試用本機真 git 換掉執行器跑完整流程。
+- **專用空間以外在政策層就拒絕**（PR 4a）：計畫寫工具裡拒絕、政策只拒絕結構層 `refused`。照計畫的話，一般專案的 `git_write` 會先跳卡（Manual）或送審（Auto），核准後才被工具拒絕；改成政策層直接 DENY，工具再查一次。
+- **`--work-tree=.`、相對的 `--git-dir`**（PR 4a）：計畫寫 `--work-tree=<專案根>`。cwd 已經是專案根，用相對路徑不必把 proxy 看到的路徑換成執行器裡的路徑；容器測試核對頂層就是專案根。
+- **PATH**（PR 4a）：計畫寫「核對 PATH，不然改用系統路徑解析出的位置」。改成每次只留系統資料夾底下的絕對路徑（`safe_exec_path`），空的就不跑；另設 `LC_ALL=C`。
+- **訊息可以有換行與 tab**（PR 4a）：計畫寫不含控制字元；多行的 commit 訊息很常見，所以換行與 tab 可以，其他控制字元（含 NUL、C1）不行。
+- **第 5 步比整棵 tree**（PR 4a）：計畫寫比改動的路徑與內容；實作比攤平後的整棵 tree 和預期（較嚴，結果相同）。
+- **`info/attributes`**（PR 4a）：計畫寫 `.git/info/attributes` 指定 filter；實作 gitdir 與 commondir 的都看，內容不分大小寫出現 `filter` 就拒絕（多擋可以接受）。
+- **計畫沒寫、4a 多做的**：工具照 `auth_level` 重新分類（和終端一樣）；讀 git 被拒的原因分開回報（連結、太大、符號 ref、格式不支援）；執行器裡的 git 登記到執行中子程序（終端與互審驗證都有登記）。產品行數因此超過原本的停止線 1,000，維護者在總覽板第 142 項改成 1,100。
+- **私鑰檔名只有一份**（PR 4a、1b）：兩個 PR 原本各自寫一份私鑰檔名；照継初的安排放在 `git_command.py` 同一個位置、內容相同（`PRIVATE_KEY_NAMES`、`PRIVATE_KEY_SUFFIXES`），`git_write` 不能 commit 的檔名是它再加上憑證檔。
+- **審批卡預覽**（PR 4a）：計畫寫「`services/tool_previews.py` 若適用」。那裡只有本機小幫手的可用性預覽，審批卡本來就列出完整參數，所以沒加。
+- **`isolation.compose.yml` 沒改**（PR 4a）：容器測試的執行器映像已經有 git，`tests/docker/executor_check.py` 加兩項檢查就夠。
 
 ## 後果
 
@@ -111,14 +130,30 @@
 - `WINDOWS_RESERVED_NAMES` 擴大後，`com0`、`lpt0` 這類名字不能再當技能名稱。
 - `find_secrets` 會漏：超過 4 KiB 的 JWT 剛好跨在分段邊界、`Bearer` 後面墊了 4 KiB 以上的空白（分段大小與重疊照計畫，不改）。
 
+### git 寫入（PR 4a）
+
+- 執行器能上網、靈魂寫得到 `.git`：前綴擋得住 hook、filter、fsmonitor、延遲抓取與簽章程式，但 proxy 檢查之後、git 執行之前若 `.git` 被別的指令改掉（例如換掉 config），只有 tree 比對、`hash-object` 編號比對與 `update-ref` 舊值比對把關；這些比對以外的設定改變不會被發現。
+- `update-index` 遇到時間太近的項目會重讀工作區的檔案、套 clean filter；`--no-filters` 只管 `hash-object`，擋這一步的是 `--attr-source=<空 tree>`、`core.attributesFile=/dev/null` 與 `info/attributes` 的檢查。之後 git 若多一種讀屬性的地方，這一步要重看。
+- 被拒時 `hash-object -w` 已經把檔案內容寫進物件庫（沒有 commit 引用，`git gc` 會清；名稱檢查與金鑰掃描都在這之前）。
+- tree 比對失敗後的還原也是一次 git 呼叫；還原失敗時只能照實回報，暫存區可能留著那次的項目。commit 進行到一半被停止（按停止、重置、逾時）時也一樣：分支不動，但暫存區可能留著已經 `update-index` 的項目。
+- 金鑰掃描照 `find_secrets` 的已知限制（決定 8）；「HEAD 已經有的同一行不算」表示把舊金鑰搬到別的檔仍會報，但同一個檔裡重新排列的舊金鑰不報。
+- 容器裡的 commit、前綴（`--no-deref`、`--no-lazy-fetch`、`--work-tree=.`）只在 CI 的容器測試驗；本機 Windows 沒有執行器。
+- 只有 `new_branch` 能換分支；切到已經有的分支、合併、push 都不提供（終端裡是 F8，只有人能核准）。
+
 ## 交給後面 PR 的事項（PR 1a 留下）
 
 - vulture 基準（`tests/lint/vulture_baseline.json`）記了 13 個目前只有測試在用的函式（`git_dir_of`、`project_lstat`、`parse_config`、`unsupported`、`flatten_tree`、`parse_commit`、`list_branches`、`list_worktrees`、`read_branch`、`read_head`、`is_secret_path`、`split_repo_path`、`find_secrets`）；PR 1b、4a、4b 接上後要從基準拿掉。
 - PR 1b：狀態與快照排除實際的 gitdir 與 commondir（`.git` 檔案寫 `gitdir: src/fake` 時）；`flatten_tree` 給的原始位元組路徑碰檔案系統前先過 `split_repo_path`；用 `git_list` 做判斷前，修好「列資料夾時剛好有檔案被刪，可能少列卻不報太多」；加讀取次數上限（查 loose、很多很小的 tree）；`st_nlink > 1` 的檔案不顯示內容。
 - PR 1b、2：`ZonePathRequiredError` 改用獨立的原因碼（目前併進 `GIT_INVALID`，原因留在 `__cause__`）。
 - PR 1b、3、4b：一次請求只用一個 `ObjectStore`，工作量預算才算數。
-- PR 4a：`maın`（U+0131）這類寫法繞主分支保護；repo 設定有 `include` 時拒絕寫入。
+- PR 4a：`maın`（U+0131）這類寫法繞主分支保護；repo 設定有 `include` 時拒絕寫入。（PR 4a 已做，見決定 9）
 - Windows 本機模式的唯讀開檔是先開再檢查（ADR-0292 既有界線），這個 PR 不改。
+
+## 交給後面 PR 的事項（PR 4a 留下）
+
+- vulture 基準：4a 接上後拿掉 11 個（`git_dir_of`、`project_lstat`、`parse_config`、`unsupported`、`flatten_tree`、`parse_commit`、`read_branch`、`read_head`、`is_secret_path`、`split_repo_path`、`find_secrets`）；`list_branches`、`list_worktrees` 留給 1b／4b。
+- PR 1b：`git_command.py` 的私鑰檔名段落和 4a 是同一段，後合併的 PR 只留一份。
+- PR 2：畫面要顯示 `git_write` 被拒的原因時，照 `reason` 對應錯誤碼（4a 沒用到 1233～1236）。
 
 ## 不採用
 
@@ -131,8 +166,9 @@
 
 - PR 5：`tests/unit/test_hard_floor_f8_security.py`（F8 各寫法、六輪最後審查找到的繞法〔zsh 黏在同一個詞的 `-o` 值、`+c`；合併的短選項 `bash -co pipefail`、`-coo a b`；大括號項目加引號、`config --co`、`$(…)` 配對錯、heredoc 下一行才接 shell、包裝指令一長串後的萬用字元、`bash -c -o pipefail`、`)#`、結尾標記帶引號或其他字；註解、大括號序列、`config --comment`、`bash /dev/stdin`、`source <(…)`、`bash -c --`、包裝指令後的絕對路徑、`builtin`、`$(…)` 內容含右括號、沒加引號的 heredoc、`function`；大小寫、引號裡的符號、保留字、跳脫、`GIT_` 環境變數與 `-c`、超過 3 層；大括號展開、`xargs git`、`bash -lc`、`env -S`、`| sh`、跑外部程式的選項、反引號、萬用字元、包裝指令、寫在前面的重導向、代管平台的動作〕與誤擋〔heredoc 內文、英文字、包裝指令後的路徑、`grep -c`、「看」的子指令〕、不該擋的、前綴與選項一長串的判斷時間、64 與 128 KiB 的特殊輸入在 5 秒內（量的時候關掉垃圾回收）、包裝指令一長串時每層最多看一次（數呼叫次數）、PowerShell 不帶值的開關不吃掉 F7 的指令、三種模式都是 `HUMAN_ONLY`、無人在場拒絕、黑名單 DENY 不放寬、F1–F7 的類別不變、名單常數的來源與一致性）、`tests/unit/test_handover_file.py`（換靈魂存對話不寫交班檔、已經有的不刪）；既有底線測試裡改成 F8 的指令照第 1 題甲調整。
 - PR 1a：`tests/unit/test_git_objects_security.py`（loose、pack、delta、上限與工作量預算、快取、和真 git 寫的每個物件對照）、`test_git_refs_security.py`（HEAD、符號 ref、packed-refs、gitdir 與 commondir、worktrees、和真 git 寫的對照）、`test_git_config_security.py`（線性時間、include、和真 git 讀到的值對照）、`test_git_index_entries.py`（和 `git ls-files` 對照）、`test_repo_paths_security.py`、`test_project_root_gate_security.py`、`test_find_secrets_security.py`（分段、時限、命中上限、事件迴圈不卡住）、`test_git_read_no_subprocess_security.py`（讀取路徑不啟動子程序）；RM 方法另登記進權限修復與字串區的既有測試。真 git 只在沙盒 tmp 跑（`tests/support/real_git.py` 隔離全域設定、hook 與環境變數）。每批修正都先跑沒改壞的基準，再逐項改壞確認對應的測試變紅。
+- PR 4a：`tests/unit/test_git_write_security.py`（純函式、合約、政策〔三模式、寬鬆政策檔、子代理含窄開關、專用空間以外 DENY、沒有隔離〕、同意範圍、工具的核准與專案根、PATH 過濾、私鑰檔名和讀 git 共用一份；執行器那一步〔輸出上限、登記到執行中子程序、逾時、登記後遇到重置〕；用沙盒 tmp 的真 git 換掉執行器跑完整流程：成功、刪檔、第一個 commit、main／Main／MASTER／maın、分支不符、符號 ref、update-ref 前被換成符號 ref、分支被別人移動、detached、沒有 repo、暫存區有清單以外的改動、index 狀態、衝突、金鑰〔只報檔名行號、大檔結尾、二進位私鑰、HEAD 已有的不報〕、禁止的檔名不進物件庫、子資料夾的交班檔、不能用的路徑、重複與不存在、gitdir 在專案裡、資料夾、連結、不支援的設定、`info/attributes`、hash-object 前被改、中途有人動暫存區會還原、repo 埋的 hook／filter／簽章不會跑、只拿掉 `hash-object` 的 `--attr-source` 時 `--no-filters` 仍擋住 filter、new_branch）；`tests/docker/executor_check.py` 加 `check_git_write`、`check_git_hardened_prefix`（容器的 git 2.47，只在 CI 驗）；既有的隔離政策、寫入根、風險表釘子測試照改。先跑沒改壞的基準，再逐項改壞（39 項）確認對應的測試變紅。
 - 之後的 PR：計畫附錄 A9（gitignore 的安全測試；和真 git 對照；讀取路徑不啟動子程序；容器裡的 commit 與加固；回合卡片；Vitest；`npm run test:e2e:real`）。
 
 ## 回復
 
-每個 PR 可以單獨退回。退回 PR 5：拿掉 `utils/git_command.py` 與 `hard_floor` 的 F8（底線回到 F1–F7），交班檔照舊寫（還原 `handover_service.py` 與 `ui_sessions.py` 那段）。退回 PR 1a：還沒有呼叫端，整批 revert 即可；檔案工具的專案根檢查與下載專案的名稱判斷回到原本各自的寫法（行為相同），技能名稱的保留字回到原本的名單。
+每個 PR 可以單獨退回。退回 PR 5：拿掉 `utils/git_command.py` 與 `hard_floor` 的 F8（底線回到 F1–F7），交班檔照舊寫（還原 `handover_service.py` 與 `ui_sessions.py` 那段）。退回 PR 1a：還沒有呼叫端，整批 revert 即可；檔案工具的專案根檢查與下載專案的名稱判斷回到原本各自的寫法（行為相同），技能名稱的保留字回到原本的名單。退回 PR 4a：工具、服務與設定整批 revert（`git_write` 從工具清單、風險表、隔離名單、範例政策拿掉；私鑰檔名常數 PR 1b 也用，PR 1b 已合併時留著）；沒有資料或格式遷移。

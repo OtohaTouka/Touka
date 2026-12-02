@@ -382,7 +382,7 @@
 
 | 責任 | 唯一來源 | 使用者 |
 |---|---|---|
-| git 指令名單：git 2.47 內建子指令、F8 的推送一類與代管平台工具、看與整理暫存區的子指令、每個子指令准許的選項、全域選項、受保護分支名（ADR-0341） | `src/utils/git_command.py` | `hard_floor` 的 F8；之後的 `git_write`（受保護分支名） |
+| git 指令名單：git 2.47 內建子指令、F8 的推送一類與代管平台工具、看與整理暫存區的子指令、每個子指令准許的選項、全域選項、受保護分支名、私鑰檔名（`PRIVATE_KEY_NAMES`、`PRIVATE_KEY_SUFFIXES`）、`git_write` 的加固前綴與檢查（ADR-0341） | `src/utils/git_command.py` | `hard_floor` 的 F8；`git_write`（受保護分支名、私鑰與不能 commit 的檔名、`hardened_git_argv`、`safe_exec_path`）；之後讀 git 的狀態（私鑰檔名不顯示內容） |
 | 硬地板類別（F1–F8）與「只有人能核准」的類別（程式常數，設定檔關不掉） | `src/utils/hard_floor.py`（`classify_hard_floor`、`HUMAN_ONLY_CATEGORIES`） | `AuthPoliciesConfig.evaluate` 最前面（Gate 2、`classify_command`、MCP MRTR、工具廣告都經過它） |
 | `HUMAN_ONLY` 無人在場的錯誤 | `approval_flow.human_only_unavailable_error` | `ToolExecutor` |
 | 三種模式名稱與舊值讀取對照 | `src/utils/auth_mode.py`（`AuthMode`、`AUTH_MODE_READ_MAP`、`normalize_auth_mode`） | 儲存層讀取、ToolLayer、`ui_sessions`、`debug`、`heartbeat`、MCP MRTR；前端型別來自 openapi |
@@ -803,6 +803,7 @@ repo 是代理人寫得到的：讀取一律在 proxy 內用純 Python 讀 `.git
 | 共用專案根閘門 | `services/project_root_gate.check_project_root`（專案檔案工具已改用；`structural=True` 另看專用空間的結構層） |
 | 金鑰掃描（commit 前的檢查用） | `utils/secrets.find_secrets`、`SecretHit`、`SecretScanIncompleteError`（逾時或命中太多）；分段與時限 `SECRET_SCAN_*`；樣式仍是同檔的 `_CONTENT_SECRET_PATTERNS`（PRIVATE KEY 那條具名為 `_PRIVATE_KEY_PATTERN`，新掃描改找標記） |
 | 金鑰檔名（`.env` 類、Touka 的密碼檔） | `utils/hard_floor.is_secret_path`（共用 `_SECRET_FILES`、`_SECRET_TAILS`、`is_env_file_name`） |
+| git 寫入（`commit`、`new_branch`，PR 4a） | 檢查與流程 `services/git_write.py`（`commit`、`new_branch`、`GitRunner` 合約、`GitWriteRefused`）；工具與執行器呼叫 `tools/builtin/git_write_tool.py`（`ExecutorGit`）；前綴、分支名、檔名與訊息的判斷 `utils/git_command.py`；風險 `models/safety.py` 的 `BUILTIN_TOOL_RISK`、`MIN_TOOL_RISK`、`SUBAGENT_DENIED_TOOLS`；專用空間以外 DENY `services/isolation/policy.py` |
 
 ### 4. 工具調用大一統 (Unified Tooling SSOT)
 *   **調用模式**: 系統全面收攏為 **Command-Action Dispatcher** 模式。

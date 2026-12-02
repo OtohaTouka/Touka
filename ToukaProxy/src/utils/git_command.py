@@ -160,6 +160,12 @@ F8_ARGUMENT_FEEDERS: Final[frozenset[str]] = frozenset({"xargs", "parallel"})
 
 # 受保護的分支名：git_write 不 commit 到這裡（PR 4a）；比對看 ``is_protected_branch``
 PROTECTED_BRANCHES: Final[frozenset[str]] = frozenset({"main", "master"})
+# 私鑰一類的檔名（比對前先 repo_paths.folded_name）：
+# 讀 git 不顯示內容（PR 1b）、git_write 不 commit（PR 4a）
+PRIVATE_KEY_NAMES: Final[frozenset[str]] = frozenset(
+    {"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ecdsa_sk", "id_ed25519_sk"}
+)
+PRIVATE_KEY_SUFFIXES: Final = (".pem", ".key", ".ppk", ".p12", ".pfx", ".jks", ".keystore")
 
 # --- git_write（PR 4a）：在執行器裡跑的 git 的固定前綴與檢查 --------------------------------------
 GIT_PROGRAM: Final = "git"  # 由執行器 PATH 找（``safe_exec_path`` 只留系統資料夾）
@@ -187,15 +193,9 @@ GIT_HARDENING_SETTINGS: Final[tuple[str, ...]] = (
     "index.sparse=false",
 )
 # 不能 commit 的檔名（``.env`` 類與 Touka 密碼檔名由 ``hard_floor.is_secret_path`` 判斷）
-BLOCKED_COMMIT_NAMES: Final[frozenset[str]] = frozenset(
-    {
-        "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ecdsa_sk", "id_ed25519_sk",
-        ".git-credentials", ".netrc", ".npmrc",
-    }
-)  # fmt: skip
-BLOCKED_COMMIT_SUFFIXES: Final[tuple[str, ...]] = (
-    ".pem", ".key", ".ppk", ".p12", ".pfx", ".jks", ".keystore",
-)  # fmt: skip
+BLOCKED_COMMIT_NAMES: Final[frozenset[str]] = PRIVATE_KEY_NAMES | frozenset(
+    {".git-credentials", ".netrc", ".npmrc"}
+)
 HANDOVER_FILE: Final = ".touka_handover.md"  # 只擋專案根的（ADR-0341 決定 6）
 _IDENT_UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 
@@ -214,7 +214,7 @@ def blocked_commit_name(parts: Sequence[str]) -> bool:
     """私鑰、憑證檔名與專案根的交班檔（比對照 Windows、macOS 的寫法：``folded_name``）."""
     name = folded_name(parts[-1])
     root_handover = len(parts) == 1 and name == HANDOVER_FILE
-    return root_handover or name in BLOCKED_COMMIT_NAMES or name.endswith(BLOCKED_COMMIT_SUFFIXES)
+    return root_handover or name in BLOCKED_COMMIT_NAMES or name.endswith(PRIVATE_KEY_SUFFIXES)
 
 
 def is_commit_message(text: str) -> bool:

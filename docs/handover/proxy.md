@@ -7,7 +7,8 @@
 ## 現況
 
 - **git 看得到、靈魂會用，第一個 PR（2026-12-01，ADR-0341，git-integration PR 5；在 `dev`，等下一版）**：底線多 F8：終端裡的推送、開 PR、`gh` 一類，以及「看」與「整理暫存區」以外的 git 指令（commit、merge、reset、刪或強制移動分支、改 git 設定…）三種模式都只有人能核准、沒人在場拒絕；名單在 `utils/git_command.py`。換靈魂存對話不再寫 `.touka_handover.md`（已經有的不刪）。
-  - 還沒做：PR 1a、1b（讀 git、狀態、diff、快照）、4a、4b（`git_write`、`git` 工具）、2（畫面）、3（回合卡片），範圍見 ADR-0341。
+  - 已做：PR 1a（讀 git 的底層）、4a（`git_write`：commit 與 new_branch，只在專用空間、在執行器裡跑；已知限制見 ADR-0341 與 SECURITY「git 的已知限制」）。
+  - 還沒做：PR 1b（狀態、diff、快照）、4b（`git` 工具）、2（畫面）、3（回合卡片），範圍見 ADR-0341。
   - 後續任務：既有遮金鑰的 PRIVATE KEY、JWT 樣式遇到特別排列的大量輸入是平方時間（見 SECURITY「git 的已知限制」），要和前端 `toolRecords.ts` 一起改。
   - 後續任務：F1–F7 的指令位置還不認 shell 保留字（`if rm …`）與合寫的 `-lc`（`bash -lc 'rm …'`）；F8 已經認（ADR-0341 已知限制）。
 - **成品預覽結果附給靈魂（2026-12-01，ADR-0339，artifact-feedback PR 2；在 `dev`，等下一版）**：請求欄位 `artifact_checks`（寬鬆接收、逐筆驗證、不送廠商），只在網頁那條路而且不是群聊時，`ContextLayer` 在最後一則 user 尾端附 `<artifact_checks>`（不進歷史）。

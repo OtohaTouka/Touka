@@ -37,6 +37,8 @@ from src.utils import git_command
 from src.utils.git_command import (
     EMPTY_TREE_ID,
     NULL_DEVICE,
+    PRIVATE_KEY_NAMES,
+    PRIVATE_KEY_SUFFIXES,
     blocked_commit_name,
     committer_ident,
     hardened_git_argv,
@@ -92,6 +94,13 @@ def test_writable_branches_are_ascii(name, ok):
 )  # fmt: skip
 def test_blocked_commit_names(path):
     assert blocked_commit_name(tuple(path.split("/")))
+
+
+def test_the_private_key_list_is_shared_with_reading_git():
+    """私鑰檔名只有一份（讀 git 也用）：那份清單的每個名字與副檔名，git_write 都不 commit."""
+    names = [*PRIVATE_KEY_NAMES, *(f"a{suffix}" for suffix in PRIVATE_KEY_SUFFIXES)]
+    assert len(names) == 13
+    assert all(blocked_commit_name(("keys", name.upper())) for name in names)
 
 
 @pytest.mark.parametrize("path", ["id_rsa.pub", "docs/.touka_handover.md", "README.md", "keyring"])

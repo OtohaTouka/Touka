@@ -2,6 +2,13 @@
 
 > **TL;DR** — JWT 雙軌 Token（Access 1h + Refresh 30d；`auth_service.py` `now_sec + 3600` 為 SSOT）；所有端點需 `Depends(get_verified_identity)` 或在 `endpoint_auth_allowlist.py`；三種模式 Manual/Auto/YOLO＋程式常數底線＋Auto 審查員（ADR-0246）；`/heartbeat/awaken` token 驗證唯一入口 `verify_heartbeat_token()` Depends；MCP workload OAuth（ADR-0207）只開 HEARTBEAT、要求單一 Proxy process＋local filesystem lock，enterprise 維持 fail-closed；MCP client／server 為 modern-only `2026-07-28`（ADR-0221），discovery 錯誤 fail-loud 不重連 legacy；`/v1/creation/*` 創建端點限 Owner/admin。
 
+## 靈魂的 git 寫入工具 `git_write`（2026-12-02，ADR-0341 git-integration PR 4a）
+
+- 新原生工具 `git_write`（`tools/builtin/git_write_tool.py`，流程在 `services/git_write.py`）：`action="commit"`（`branch` 必須是目前的分支、`message` 1～4,000 字、`paths` 1～200 個 repo 內相對路徑，刪掉的檔也列）與 `action="new_branch"`（`branch`，從目前的 commit 建立並切過去，不動工作區與暫存區）。合約在 `tools/contracts.py` 的 `GitCommitInput`、`GitNewBranchInput`。
+- 核准：`commit`、`new_branch` 都是 `dangerous`，`MIN_TOOL_RISK` 也是（寬鬆的政策檔降不下來）：Manual 跳卡、Auto 送審查員（現有的 `ReviewRequest`）、YOLO 直接跑；要隔離，沒有執行器時只有人能核准、沒人在場拒絕。專案不在專用空間時任何模式都 DENY（`reason=not_in_project_space`）；子代理一律 DENY（`safety.SUBAGENT_DENIED_TOOLS`，窄開關打不開）。
+- 成功回 `build_tool_success`（commit 帶 `commit`、`branch`；new_branch 帶 `branch`）。被拒一律 `build_tool_error`，`reason` 是 `protected_branch`、`branch_mismatch`、`bad_branch_name`、`branch_exists`、`detached_head`、`symbolic_branch`、`staged_outside_paths`、`nothing_to_commit`、`secret_found`、`secret_scan_incomplete`、`blocked_file`、`bad_path`、`path_not_found`、`not_a_file`、`git_folder`、`attributes_filter`、`index_state`、`repo_unsupported`、`link`、`too_large`、`no_repo`、`no_project`、`not_in_project_space`、`subagent`、`agent_busy`、`not_approved`、`changed_during_check`、`index_changed`、`git_failed`、`git_timeout`、`git_output` 之一；執行器不能用時是 `upstream_error`（`reason=isolation_unavailable`）。金鑰只回「檔名:行號 (種類)」。
+- 端點、OpenAPI、錯誤碼都不變（1233～1236 沒用到）。
+
 ## 底線 F8 與不再寫交班檔（2026-12-01，ADR-0341 git-integration PR 5）
 
 - 底線多一類 F8（`HUMAN_ONLY_CATEGORIES`，`FLOOR_LABELS["F8"]="git push or history changes"`），只看終端指令（`terminal_execute`）：推送一類的 git 子指令（`push`、`send-pack`、`http-push`、`send-email`、`imap-send`、`svn`、`p4`、`subtree`）、`git-xxx`、`gh`／`glab`／`hub`／`tea`、別名與外部指令、認不得的 git 全域選項、帶值的 `-c`／`--config-env`／`--exec-path=`、指令裡設 `GIT_` 開頭的環境變數，以及「看」與「整理暫存區」以外的子指令（子指令分大小寫；`merge-base`、`remote` 的看、`config` 的讀取、`reflog`、`worktree list` 也算看；`grep -O`、`--ext-diff`、`--textconv` 算 F8）。另外 `xargs`／`parallel` 帶出的 git、從標準輸入讀指令的 shell（`| sh`）、大括號展開、萬用字元的 git 指令名也算；heredoc 的內文只有交給 shell、`source`，或沒加引號又有 `$(…)`、反引號時才當指令；註解（`#`）略過；`config --comment`（含縮寫 `--co`、`--c`）、`config --` 算 F8（`switch`、`checkout`、`branch`、`tag` 只准列舉的完整選項，`stash` 只准不帶參數或 `list`、`show`）。名單在 `utils/git_command.py`。
