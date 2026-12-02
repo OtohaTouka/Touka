@@ -82,7 +82,7 @@ export interface ContextBreakdown {
 
 // 結構化進度（touka_progress）：Agent 複數行動的可觀察狀態，依 kind 收斂。
 export interface AgentProgress {
-  kind: string;            // react_slots | repair | group | creation_stage | tool_retry | token_usage | generation_failure
+  kind: string;            // react_slots | repair | group | creation_stage | tool_retry | token_usage | review_usage | generation_failure
   current?: number;
   total?: number;
   attempt?: number;

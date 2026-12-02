@@ -49,4 +49,21 @@ describe('AgentActivityStrip', () => {
     render(<AgentActivityStrip progress={progress} />);
     expect(screen.getByText('本回合 1,200 tok · $0.0036')).toBeInTheDocument();
   });
+
+  it('審查員的花費另外一顆，排在本回合花費後面，本回合的數字不變（chat-readability A2 PR C）', () => {
+    // 審查發生在回合中間，所以 review_usage 會比 token_usage 先到
+    const progress: ProgressMap = {
+      react_slots: { kind: 'react_slots', current: 2, total: 5 },
+      review_usage: { kind: 'review_usage', total: 340, cost: 0.0012 },
+      token_usage: { kind: 'token_usage', total: 1200, cost: 0.0036 },
+    };
+    render(<AgentActivityStrip progress={progress} />);
+    const chips = Array.from(screen.getByTestId('agent-activity-strip').children).map(chip => chip.textContent);
+    expect(chips).toEqual(['自主回合 2/5', '本回合 1,200 tok · $0.0036', '審查員 $0.0012']);
+  });
+
+  it('只有審查員的花費（本回合的還沒到）也照樣顯示', () => {
+    render(<AgentActivityStrip progress={{ review_usage: { kind: 'review_usage', total: 10, cost: 0.0001 } }} />);
+    expect(screen.getByText('審查員 $0.0001')).toBeInTheDocument();
+  });
 });

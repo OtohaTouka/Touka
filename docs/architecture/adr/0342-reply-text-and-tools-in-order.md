@@ -1,10 +1,10 @@
 # ADR-0342：回覆的文字和工具照實際順序排
 
-- 狀態：🚧 實作中（chat-readability A2：PR A 對話紀錄照順序已合併；PR B 子代理看得見；PR C 審查員花費合併前補一節）
+- 狀態：✅ 已實作（chat-readability A2：PR A 對話紀錄照順序、PR B 子代理看得見、PR C 審查員花費）
 - 日期：2026-12-02
 - 決策者：維護者（總覽板第 133 項「全部照建議」：A1 先做、A2 寫一頁計畫；第 138 項「全部照建議」：A2 計畫第 2.1 版）
 - 相關：[ADR-0319](0319-tool-records-carried-into-next-turn.md)（工具步驟存在回覆節點、下一輪的工具紀錄）、[ADR-0322](0322-who-said-it-and-which-conversation.md)（決定 9 小提示；本 ADR 修訂它的顯示規則）、[ADR-0300](0300-session-activity-sidebar.md)（工作狀態；PR B 修訂 ADR-0300 決定 1，多回還在跑的子代理）、[ADR-0318](0318-stop-timeout-failure-made-clear.md)（子代理登記表）、[ADR-0155](0155-handler-drift-fix-batch.md)（Gemini 合成工具編號；PR B 修訂 C5 的編號格式）、[ADR-0122](0122-tool-event-telemetry-envelope.md)（工具事件封套只能加欄位）、[ADR-0013](0013-time-sovereignty-and-api-parity-guards.md)（時間 SSOT）
-- 影響範圍：`ToukaProxy/src/utils/text_position.py`（新）、`src/utils/tool_step_collector.py`、`src/utils/tool_events.py`（`tool_result` 的 `tool`、`stamp_finished_at`）、`src/utils/turn_notices.py`（`review_denied`、`PER_TOOL_NOTICE_KINDS`）、`src/utils/tool_records.py`、`src/handlers/react_core.py`、`src/services/tool_executor.py`、`src/services/approval_flow.py`、`src/routers/heartbeat.py`、`src/services/dispatcher.py`、`src/services/sns_gateway.py`、`src/services/scorecard/runner.py`；`ToukaChat/src/lib/chat/streamText.ts`（新）、`src/lib/chat/replyTimeline.ts`（新）、`src/lib/stream_tree.ts`、`src/lib/tree_history.ts`、`src/lib/connections.ts`、`src/lib/chat/turnNotices.ts`、`src/lib/chat/toolRecords.ts`、`src/components/chat/ReplyTimeline.tsx`（新）、`ToolGroupRow.tsx`（新）、`ToolStepTracker.tsx`、`TurnNoticeList.tsx`、`MessageItem.tsx`、`ChatArea.tsx`、`src/lib/providers/StreamRegistryProvider.tsx`；PR B：`ToukaProxy/src/services/subagent_registry.py`、`src/tools/subagent_tools.py`、`src/handlers/adapters/gemini_adapter.py`、`src/services/stream_buffer_service.py`（`same_requester` 公開）、`src/models/session_activity.py`、`src/models/subagent_origin.py`（新）、`src/routers/ui_sessions.py`、`src/routers/stats.py`；`ToukaChat/src/lib/session_activity.ts`、`src/lib/providers/SessionActivityProvider.tsx`、`src/components/chat/RunningSubagentsContext.tsx`（新）、`RunningSubagentsBar.tsx`（新）、`SubagentCard.tsx`（新）、`ToolStepTracker.tsx`、`ToolGroupRow.tsx`、`MessageItem.tsx`、`ChatArea.tsx`、`src/hooks/useSystemMonitoring.ts`、`src/components/sidebar/monitoring/TokenUsage.tsx`
+- 影響範圍：`ToukaProxy/src/utils/text_position.py`（新）、`src/utils/tool_step_collector.py`、`src/utils/tool_events.py`（`tool_result` 的 `tool`、`stamp_finished_at`）、`src/utils/turn_notices.py`（`review_denied`、`PER_TOOL_NOTICE_KINDS`）、`src/utils/tool_records.py`、`src/handlers/react_core.py`、`src/services/tool_executor.py`、`src/services/approval_flow.py`、`src/routers/heartbeat.py`、`src/services/dispatcher.py`、`src/services/sns_gateway.py`、`src/services/scorecard/runner.py`；`ToukaChat/src/lib/chat/streamText.ts`（新）、`src/lib/chat/replyTimeline.ts`（新）、`src/lib/stream_tree.ts`、`src/lib/tree_history.ts`、`src/lib/connections.ts`、`src/lib/chat/turnNotices.ts`、`src/lib/chat/toolRecords.ts`、`src/components/chat/ReplyTimeline.tsx`（新）、`ToolGroupRow.tsx`（新）、`ToolStepTracker.tsx`、`TurnNoticeList.tsx`、`MessageItem.tsx`、`ChatArea.tsx`、`src/lib/providers/StreamRegistryProvider.tsx`；PR B：`ToukaProxy/src/services/subagent_registry.py`、`src/tools/subagent_tools.py`、`src/handlers/adapters/gemini_adapter.py`、`src/services/stream_buffer_service.py`（`same_requester` 公開）、`src/models/session_activity.py`、`src/models/subagent_origin.py`（新）、`src/routers/ui_sessions.py`、`src/routers/stats.py`；`ToukaChat/src/lib/session_activity.ts`、`src/lib/providers/SessionActivityProvider.tsx`、`src/components/chat/RunningSubagentsContext.tsx`（新）、`RunningSubagentsBar.tsx`（新）、`SubagentCard.tsx`（新）、`ToolStepTracker.tsx`、`ToolGroupRow.tsx`、`MessageItem.tsx`、`ChatArea.tsx`、`src/hooks/useSystemMonitoring.ts`、`src/components/sidebar/monitoring/TokenUsage.tsx`；PR C：`ToukaProxy/src/services/auto_reviewer.py`（`ReviewUsage`）、`src/services/tool_executor.py`、`src/utils/progress_events.py`（`review_usage_event`）；`ToukaChat/src/hooks/useProgress.ts`、`src/components/chat/AgentActivityStrip.tsx`
 
 ## 背景
 
@@ -40,6 +40,12 @@
 16. **統計頁寫出誰派的、做什麼**：子代理開始時在它自己的統計資料夾寫 `subagent.json`（`models/subagent_origin.py` 的 `SubagentOrigin`：派它的靈魂、代號前 80 字、目標前 120 字、開始時間；無痕只寫派它的靈魂、時間與 `incognito: true`），經 `get_stats_path` 與 `write_json`，寫不進去只記一行、子代理照跑。`/v1/stats` 對看得到的子代理統計資料夾（名稱是 `__subagent_` 開頭）附上 `subagents`（`model_validate` 讀不懂的不列；靈魂的資料夾裡就算有這個檔也不看）。前端只查自己的欄位，名字剛好是 `constructor` 這類內建屬性的靈魂照舊顯示名字。統計頁寫「子代理・派它的：X・目標」，無痕寫「子代理・派它的：X・無痕」，沒有這份的子代理寫「子代理（舊紀錄）」。`/stats` 本身沒有回應模型，前端型別照同一檔其他欄位手寫，形狀跟著 `SubagentOrigin`。
 17. **目標只給畫面**：下一輪的 `<continuity>` 照舊只列代號（`safe_ref`），審查員不讀登記表（禁令 64），兩件都有測試釘住。
 
+## 決定（PR C：審查員花費）
+
+18. **審查員帶回這次的花費**：`ReviewOutcome` 多一欄 `usage`（`ReviewUsage`：token 是四欄相加，和本回合 `token_usage` 同算法；`cost_usd`）。`complete_once` 在解析之前就記帳，所以沒給出可用判決的那次（被截斷、讀不懂）也帶回花費；逾時、例外這種沒拿到結果的是零；沒問模型就轉人的（沒設定、無人在場、P7、動作太大）是零。原本判放行後的專案規則檢查（ADR-0340 E3）是第二次呼叫，結果帶兩次的加總；規則讀不到而轉人時帶第一次的花費。
+19. **每回合加總送到畫面，不加進本回合的數字**：工具執行器在審查完成處把花費加進這一輪 ctx 的累計（`REVIEW_USAGE_CTX`，新的一輪從零開始），送 `touka_progress{kind: "review_usage", total, cost}`（每次送累計值）。`token_usage` 事件、`token_usage.json`、稽核 CSV 都不變：審查員的花費本來就由 `complete_once` 記在被審靈魂的帳上（`REVIEWER_PURPOSE`），畫面的本回合數字要和稽核紀錄一致（`SSOT_MASTER_MAP`）。事件走工具事件的佇列，所以 Claude 原生出口（不送 `token_usage`，ADR-0244）也照送這份。
+20. **畫面**：活動列多一顆「審查員 $y」，排在「本回合 N tok · $x」後面（審查在回合中間，事件比本回合的花費先到，畫面照固定順序排）。網頁存檔照舊存 `progress`，重新整理後看得到；其他存檔路不存 progress，照舊。
+
 ## 取捨與影響
 
 - 位置是「工具開始時已經送出的字數」，不是模型實際寫字的時間點。現在後端每輪先送完整輪的文字再送工具事件，所以等於「這一輪的字之後」；同一輪裡模型先叫工具、後寫字的情形，畫面會把字排在工具前面。
@@ -50,6 +56,7 @@
 - 工作狀態以前只有對話編號與進度，PR B 多回子代理的代號與目標前 80 字（ADR-0300 的例外）：只給看得到派它的靈魂的人，無痕對話不回目標。目標是模型寫給子代理的指示，可能含檔名或內容片段，所以只回前 80 字。
 - `subagent.json` 寫在硬碟上，和子代理的用量同一個資料夾；子代理身分每次都是新的，資料夾本來就一直多，這份跟著多。統計頁只給看得到用量的人（管理員）。`/v1/stats` 對每個子代理資料夾多讀一個小檔（和用量檔一樣在事件迴圈上讀）。
 - 「還在跑」靠工作狀態的查詢（每 8 秒），子代理結束後最多晚 8 秒才拿掉；IDE 不查，不顯示。
+- 審查員的花費畫面上看得到兩處：活動列的「審查員 $y」是這一回合主代理的工具送審的加總；統計頁的用量照舊含審查員那份（記在被審的靈魂身上，用途是審查員）。兩邊算法相同，只是範圍不同。
 
 ## 已知限制
 
@@ -70,6 +77,13 @@
 - 更新後端時還開著、沒重新整理的舊網頁：舊程式有一段「`mission_tools` 的結果 → 打開側欄、切到看板」以前從沒觸發過，`tool_result` 開始帶工具名稱後，舊網頁在重新整理之前會在 `mission_tools` 有結果時打開側欄（新網頁只刷新看板，見決定 12）。重新整理就好。
 - 計分卡（`services/scorecard/runner.py`）原本把 `tool_result` 帶的名稱也算成「有呼叫」：結果開始帶名稱後，被擋下的工具會被當成叫過、達成預期而假通過。改成只算 `tool_start`／`tool_call`。
 - 每段文字各自畫成 Markdown：模型在上一輪開了程式碼區塊或清單、叫完工具的下一輪才收尾時，畫面會從工具那裡斷開（給 AI 的歷史與匯出照舊是全文，不受影響）。
+- 只有主代理工具在執行器裡的送審會送到畫面。互審的驗證指令（`mission_tools` 的 `command_reviewer`）與子代理的指令送審照樣記帳，但不出現在活動列（子代理的事件本來就不送到畫面）。
+- 只審了、沒有模型呼叫的轉人（例如沒設定審查員）不送事件，活動列不會出現「審查員 $0.0000」。
+
+## 驗證（PR C）
+
+- `tests/unit/test_reviewer_cost.py`：有回答的審查帶回 token 與花費（四欄相加）；被截斷與讀不懂的也算；沒拿到結果與沒問模型的是零；專案規則檢查加上自己那次（沒違反、違反、失敗三種），規則讀不到保留第一次；同一回合兩次送審（第二次失敗、跳卡被拒）送累計值；新的一輪從零開始；沒送審不送事件；Claude 原生出口不送 `token_usage`、照送 `review_usage`。
+- `ToukaChat/src/components/chat/__tests__/AgentActivityStrip.test.tsx`：「審查員 $y」排在本回合花費後面、本回合的數字不變；只有審查員那份時照樣顯示。
 
 ## 驗證（PR B）
 

@@ -325,6 +325,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - 每輪記帳：ReAct 迴圈每一輪解析後就寫進 `token_usage.json`，成本上限在同一次 run 中途就看得到已花的錢。稽核 CSV 每次 run 一列（不再有 `e_index` 欄，ADR-0291），`cost_usd` 為整次加總、含快取。
 - SSE `token_usage` 進度事件（前端「本回合用量」）：位置與欄位不變，`total` 改為整次 run 所有模型呼叫的四欄加總，`cost` 改為整次加總且含快取（以前只算最後一次回覆、不含快取）；`usage_pct` 與 Claude 的 `context_breakdown` 仍看最後一輪。只呼叫一次模型的回合數字不變，多輪的回合數字會變大。
 - 原生 `POST /v1/messages`：照常記帳並寫 CSV（以前完全不記），但串流不送 Touka 的 `token_usage` 事件，回應 wire 不變。
+- SSE `review_usage` 進度事件（ADR-0342 PR C）：Auto 審查員這一回合到目前為止的花費（`total` 四欄相加、`cost`），每次送審後送一次累計值；不加進 `token_usage`，`token_usage.json` 與稽核 CSV 不變（審查員那份本來就由 `complete_once` 記在被審的靈魂身上）。走工具事件的佇列，原生 `POST /v1/messages` 也會收到。只有執行器裡主代理工具的送審會送；沒問模型就轉人的不送。
 - 摘要、互審 critic、創建評分改走 `complete_once`，記帳到對應身分（provider 標籤 `summarizer`／`critic`／`judge`）並受成本上限約束。超過上限時，摘要略過、只做純無損剪裁；critic 視同傳輸失敗＝REJECT；評分回 0.0。critic 依 critic 模型路由；`/v1/creation/*` 帶 `eval_scoring=true` 時，評分記到發起建立的身分。
 - 公開 endpoint／schema 沒有改變，不重新生成 OpenAPI。
 

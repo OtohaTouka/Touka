@@ -32,7 +32,7 @@ import asyncio
 import json
 import logging
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from pydantic import ValidationError
@@ -161,12 +161,31 @@ class ReviewRequest:
 
 
 @dataclass(frozen=True)
+class ReviewUsage:
+    """審查員這次花的 token 與估算費用（ADR-0342 PR C）：畫面另外標，不加進本回合的數字。"""
+
+    tokens: int = 0
+    cost_usd: float = 0.0
+
+    def plus(self, other: ReviewUsage) -> ReviewUsage:
+        """兩次的加總（審查加專案規則檢查、同一回合的多次審查）。"""
+        return ReviewUsage(self.tokens + other.tokens, self.cost_usd + other.cost_usd)
+
+
+NO_REVIEW_USAGE = ReviewUsage()
+
+
+@dataclass(frozen=True)
 class ReviewOutcome:
-    """審查結果。``reason`` 給審批卡與代理人看、不落地；``code`` 是稽核用固定原因碼。"""
+    """審查結果。``reason`` 給審批卡與代理人看、不落地；``code`` 是稽核用固定原因碼。
+
+    ``usage`` 是這次審查真的送出去的花費（含沒給出可用判決的那次）；沒問模型是零。
+    """
 
     verdict: Verdict
     reason: str
     code: str
+    usage: ReviewUsage = NO_REVIEW_USAGE
 
 
 def _escalate(code: str, reason: str) -> ReviewOutcome:
@@ -272,6 +291,11 @@ def _live_config() -> Any:
     return autonomy_service.config.get("auto_review")
 
 
+def _usage_of(result: CompletionResult) -> ReviewUsage:
+    """這次的花費：token 是四欄相加（和本回合 token_usage 同算法）；計費在解析之前，失敗也算."""
+    return ReviewUsage(sum(result.usage.values()), result.cost_usd)
+
+
 async def _complete(
     completer: Completer,
     identity: AgentIdentity,
@@ -279,8 +303,8 @@ async def _complete(
     system: str,
     user: str,
     schema: dict[str, Any],
-) -> CompletionResult | str:
-    """送一次（只經 complete_once）；失敗回原因碼."""
+) -> tuple[CompletionResult | str, ReviewUsage]:
+    """送一次（只經 complete_once）；失敗回原因碼。另回這次的花費（沒拿到結果是零）."""
     try:
         async with asyncio.timeout(config.timeout_s + TIMEOUT_GRACE_S):
             result = await completer(
@@ -294,24 +318,29 @@ async def _complete(
                 response_schema=schema,
             )
     except TimeoutError:
-        return "timeout"
+        return "timeout", NO_REVIEW_USAGE
     except Exception:
         logger.exception("Auto reviewer call failed")
-        return "reviewer_error"
-    return result if result.error is None else result.error.reason
+        return "reviewer_error", NO_REVIEW_USAGE
+    usage = _usage_of(result)
+    return (result if result.error is None else result.error.reason), usage
 
 
 async def _ask(
     completer: Completer, identity: AgentIdentity, config: AutoReviewConfig, user: str
 ) -> ReviewOutcome:
-    result = await _complete(completer, identity, config, SYSTEM_PROMPT, user, VERDICT_SCHEMA)
+    result, usage = await _complete(
+        completer, identity, config, SYSTEM_PROMPT, user, VERDICT_SCHEMA
+    )
     if isinstance(result, str):
-        return _failed(result)
+        return replace(_failed(result), usage=usage)
     parsed = parse_verdict(result.text)
     if parsed is None:
-        return _failed("unparseable")
+        return replace(_failed("unparseable"), usage=usage)
     verdict, reason = parsed
-    return ReviewOutcome(verdict, reason or f"The Auto reviewer answered {verdict}.", "model")
+    return ReviewOutcome(
+        verdict, reason or f"The Auto reviewer answered {verdict}.", "model", usage
+    )
 
 
 async def _check_rules(
@@ -321,19 +350,28 @@ async def _check_rules(
     user: str,
     allowed: ReviewOutcome,
 ) -> ReviewOutcome:
-    """專案規則檢查：沒違反維持原本的放行；違反或任何失敗都轉人（從不放行、從不拒絕）."""
-    result = await _complete(completer, identity, config, RULES_SYSTEM_PROMPT, user, RULES_SCHEMA)
+    """專案規則檢查：沒違反維持原本的放行；違反或任何失敗都轉人（從不放行、從不拒絕）.
+
+    回來的結果帶兩次的花費（原本的審查加這次的檢查）。
+    """
+    result, usage = await _complete(
+        completer, identity, config, RULES_SYSTEM_PROMPT, user, RULES_SCHEMA
+    )
+    spent = allowed.usage.plus(usage)
     if isinstance(result, str):
-        return _rules_failed(result)
+        return replace(_rules_failed(result), usage=spent)
     parsed = _strict_verdict(result.text, RULES_VERDICTS)
     if parsed is None:
-        return _rules_failed("unparseable")
+        return replace(_rules_failed("unparseable"), usage=spent)
     verdict, reason = parsed
     if verdict == "complies":
-        return allowed
-    return _escalate(
-        CODE_PROJECT_RULES,
-        f"This may break the project's reviewer rules: {reason or 'no reason given'}",
+        return replace(allowed, usage=spent)
+    return replace(
+        _escalate(
+            CODE_PROJECT_RULES,
+            f"This may break the project's reviewer rules: {reason or 'no reason given'}",
+        ),
+        usage=spent,
     )
 
 
@@ -439,7 +477,7 @@ class AutoReviewer:
             rules = await self._rules_loader(project_id) if project_id else None
         except Exception:
             logger.warning("Project reviewer rules could not be read", exc_info=True)
-            return _RULES_UNREADABLE
+            return replace(_RULES_UNREADABLE, usage=allowed.usage)  # 原本那次審查照算
         if not rules:
             return allowed
         user = "\n".join((_block("project_rules", {"rules": rules}), intent, action))
