@@ -258,7 +258,7 @@ async def _put_board(agent_id: str, goal: str) -> None:
 
 
 def _goal(agent_id: str) -> str | None:
-    """不屬於任何對話那張的目標（存檔第 2 版，ADR-0340）."""
+    """不屬於任何對話那張的目標（存檔第 2 版，ADR-0343）."""
     path = mission_board_path(agent_id)
     if not path.exists():
         return None

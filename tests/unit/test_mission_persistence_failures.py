@@ -109,7 +109,7 @@ async def test_successful_save_updates_timestamp_only_after_managed_commit(
 
     def observed_write(path: Path, content: str) -> None:
         assert state.updated_at == before
-        assert json.loads(content)["boards"][""]["updated_at"] == expected  # 第 2 版（ADR-0340）
+        assert json.loads(content)["boards"][""]["updated_at"] == expected  # 第 2 版（ADR-0343）
         original_write(path, content)
 
     monkeypatch.setattr(mission_module, "get_current_epoch", lambda: expected)
@@ -187,7 +187,7 @@ async def test_unreadable_board_does_not_trigger_implicit_mutation(
     monkeypatch.setattr(get_resource_proxy(), "read_file_text_no_follow", read)
     write = Mock()
     monkeypatch.setattr(get_resource_proxy(), "write_file_text_no_follow", write)
-    # 空檔是沒有清單；讀不懂、讀不到不當成沒有：固定訊息往外丟（ADR-0340），一樣不寫
+    # 空檔是沒有清單；讀不懂、讀不到不當成沒有：固定訊息往外丟（ADR-0343），一樣不寫
     expected = (
         pytest.raises(ValueError, match="No active mission")
         if read_failure == "empty"

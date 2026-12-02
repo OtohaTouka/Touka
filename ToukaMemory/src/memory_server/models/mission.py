@@ -173,7 +173,7 @@ class MissionState(BaseModel):
 
 
 class MissionBook(BaseModel):
-    """一個代理人的全部任務清單（存檔第 2 版，ADR-0340）：對話編號 → 一張清單.
+    """一個代理人的全部任務清單（存檔第 2 版，ADR-0343）：對話編號 → 一張清單.
 
     ``""`` 是不屬於任何對話的那張。各張保留原始 dict、讀檔時不驗：只有正在讀寫的那一張才用
     ``MissionState`` 驗，某一張不合規則只影響那一張。

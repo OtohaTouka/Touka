@@ -138,7 +138,7 @@ class SessionSnapshot:
 
 @dataclass(frozen=True)
 class SessionBinding:
-    """對話存在、綁的代理人（存檔原文，可能是 None）；不含對話內容（任務清單核對用，ADR-0340）."""
+    """對話存在、綁的代理人（存檔原文，可能是 None）；不含對話內容（任務清單核對用，ADR-0343）."""
 
     agent_id: str | None
 

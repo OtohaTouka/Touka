@@ -558,7 +558,7 @@ async def _lifespan_runtime(
     spawn_logged(initialize_and_verify_models(), name="initialize_and_verify_models")
     await init_db_async()
     await session_service.recover_pending_restore()
-    # ADR-0340：任務清單要查對話，所以排在資料庫準備好之後（綁家一次、清孤兒每次；錯誤只記 log）
+    # ADR-0343：任務清單要查對話，所以排在資料庫準備好之後（綁家一次、清孤兒每次；錯誤只記 log）
     await prepare_conversation_boards()
     resource_manager.bind_ui_conversation_reader(session_service)
     # 可信活動事件：綁定主事件迴圈並登記給 Memory（之後才會記）

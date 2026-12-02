@@ -1,7 +1,7 @@
 """子代理的收尾與等結果綁在這一輪（ADR-0323 PR 3）.
 
 - 子代理-8 (1)：子代理的 ctx 拿掉主代理的 ``mission_awareness``；ContextLayer 也不再拿 ctx 裡的
-  看板注入（ADR-0340 拆掉那段，任務清單只由 ToolLayer 注入）。
+  看板注入（ADR-0343 拆掉那段，任務清單只由 ToolLayer 注入）。
 - 子代理-8 (4)：背景子代理用 ``spawn_logged`` 開，正常關機
   （``cancel_all_background_tasks``）時被取消，等的一方收到「已取消」。
 - 子代理拒答：子代理這一輪的拒答、安全過濾、工具幻覺小提示記下來；沒有文字時結果寫明被拒答或被擋，

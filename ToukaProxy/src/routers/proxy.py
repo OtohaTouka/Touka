@@ -144,7 +144,7 @@ async def _authorize_ui_persistence(
             )
         # 記憶來源：這輪已保存的 user 節點（dispatcher 開始生成前會再驗它已保存）；無痕不記
         ctx["source_message_id"] = admission.user_parent_id
-        # 持久模式的檢查都過了：換靈魂後的第一輪，任務清單照這一輪的靈魂用這段對話（ADR-0340）
+        # 持久模式的檢查都過了：換靈魂後的第一輪，任務清單照這一輪的靈魂用這段對話（ADR-0343）
         ctx["ui_persistent_turn"] = True
     ctx["ui_requester"] = identity
     ctx["ui_authorized"] = True

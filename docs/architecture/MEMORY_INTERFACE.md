@@ -270,9 +270,9 @@ proxy.write_file_text(path, content)
     - `task_id`／`status`：(update_status) 狀態流轉強制遵循 FSM 轉換矩陣（必須經過 `DOING` 才能到 `DONE`、`DONE` 之後不能改，禁令 30）；`FAILED` 只有 `can_supervise_dispatch` 或 Owner／Debugger／admin 能重設為 `TODO`（禁令 31）；轉 `BLOCKED` 必填 `blocker_detail`（禁令 35）。
     - `artifact_ref`／`artifact_refs`：單一產出物與多產出物分開存、互不踩踏（禁令 32）。
     - `test_log`、`blocker_detail`：測試輸出、卡住原因。
-- **每段對話一張**（ADR-0340）⭐:
+- **每段對話一張**（ADR-0343）⭐:
     - 同一個代理人的清單都在 `<data>/missions/<sha256(逐字編號)>.json`，內容是第 2 版 `{"format": 2, "boards": {對話編號: MissionState}}`；`""` 是不屬於任何對話的那張（直接打 API、外部派工）。第 1 版（整份就是一張）讀成 `""`，下次寫入存成第 2 版。
-    - `MissionManager` 的公開方法都有關鍵字參數 `conversation`（不傳是 `""`）；用哪段對話由 Proxy 的 `services/mission_conversation.board_conversation` 一處決定：對話要存在、綁的是看板擁有者、呼叫者能驅動它，對不上落到 `""`；查詢出錯時工具拒絕、不寫，只讀路徑當成沒有清單。唯一的放寬是持久模式網頁回合的換靈魂第一輪（見 ADR-0340 §3）。
+    - `MissionManager` 的公開方法都有關鍵字參數 `conversation`（不傳是 `""`）；用哪段對話由 Proxy 的 `services/mission_conversation.board_conversation` 一處決定：對話要存在、綁的是看板擁有者、呼叫者能驅動它，對不上落到 `""`；查詢出錯時工具拒絕、不寫，只讀路徑當成沒有清單。唯一的放寬是持久模式網頁回合的換靈魂第一輪（見 ADR-0343 §3）。
     - 看板擁有者是 DispatchAgent 時一律用 `""`、照舊整張覆蓋。
     - 檔案讀不懂、讀不到（連結以外），或正在讀寫的那一張驗不過：丟 `MissionBookUnreadableError`（固定訊息、不含路徑；不繼承 `MissionPersistenceError`），寫入一律不做；只讀路徑當成沒有清單。改名照舊原樣搬讀不懂的檔與那一張。
     - 新方法：`delete_conversation_board`（刪到最後一張連檔刪）、`move_conversation_board`（來源沒做完、目的地沒有或已做完才搬）、`list_boards`（匯出用，原始內容）、`conversation_keys`（清孤兒用）。刪對話一起刪、換家搬過去、啟動時綁家與清孤兒都在 Proxy 的 `services/mission_boards.py`。

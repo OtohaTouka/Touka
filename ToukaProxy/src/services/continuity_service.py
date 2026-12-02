@@ -550,7 +550,7 @@ def _ago(now_s: float, then_s: float | None) -> str:
 
 
 async def _mission_line(identity: AgentIdentity, now_s: float, ctx: Any) -> str:
-    """和 ToolLayer 讀同一張任務清單（ctx 的身分、這段對話，ADR-0340）。SNS、無痕不讀看板.
+    """和 ToolLayer 讀同一張任務清單（ctx 的身分、這段對話，ADR-0343）。SNS、無痕不讀看板.
 
     要讀清單時才查對話；查詢出錯和讀不到一樣（DEV-B 修正）。
     """
@@ -591,7 +591,7 @@ async def build_continuity_block(
     紀錄（家對話和人類共用 session id）。``now_s`` 由呼叫端傳入時用同一個時間（心跳的時間前綴）。
     SNS 觸發的請求（外人）不加其他對話的動態與最近結束的子代理（ADR-0319），也不帶任務看板與
     最近完成的任務（ADR-0276 2026-11-24 修訂）。``mission_ctx`` 是這次請求的 ctx，讀任務清單時
-    才拿來決定哪段對話（ADR-0340）；必填，傳 ``None`` 讀的是不屬於任何對話的那張。
+    才拿來決定哪段對話（ADR-0343）；必填，傳 ``None`` 讀的是不屬於任何對話的那張。
     """
     now_s = get_current_epoch() if now_s is None else now_s
     lines = [HEADER, current_time_line(now_s)]
@@ -688,7 +688,7 @@ async def inject_continuity(
         wake=wake if isinstance(wake, HeartbeatWake) else None,
         current_message_id=ctx.get("source_message_id"),
         now_s=now_s,
-        # 用哪段對話和 ToolLayer 同一處決定、同一次請求只查一次（ADR-0340）
+        # 用哪段對話和 ToolLayer 同一處決定、同一次請求只查一次（ADR-0343）
         mission_ctx=ctx,
     )
     append_to_last_user(request, "\n\n" + block)

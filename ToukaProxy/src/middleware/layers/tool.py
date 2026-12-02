@@ -493,7 +493,7 @@ class ToolLayer(ProxyLayer):
         # （舊實作僅寫入 ctx["mission_awareness"]，區塊因而永不注入——靜默流失）。
         # 比照 _inject_availability_note：由本層自行注入 <mission_awareness>。
         # 無痕（ADR-0086）與 SNS 觸發的回合（外人，ADR-0276）不自動帶看板，和 <continuity>
-        # 一致（無痕也不列任務工具；SNS 回合本來就沒有工具）。只帶這段對話的那張（ADR-0340）；
+        # 一致（無痕也不列任務工具；SNS 回合本來就沒有工具）。只帶這段對話的那張（ADR-0343）；
         # 查不到對話綁給誰時不帶（當成沒有清單，下面的 except）。
         if incognito or ctx.get("sns_source"):
             return

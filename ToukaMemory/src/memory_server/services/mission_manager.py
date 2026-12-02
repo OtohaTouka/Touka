@@ -6,7 +6,7 @@
 （代理人碰不到的系統資料夾，ADR-0325）。``data/missions`` 整個資料夾只歸這裡管。
 支援任務狀態更新、產出物 (Artifacts) 關聯以及總體進度判定。
 
-每段對話一張任務清單（ADR-0340）：同一個代理人的清單都在同一個檔，存檔第 2 版
+每段對話一張任務清單（ADR-0343）：同一個代理人的清單都在同一個檔，存檔第 2 版
 ``{"format": 2, "boards": {對話編號: 清單}}``；``""`` 是不屬於任何對話的那張。第 1 版（整份就是
 一張）讀成 ``""``，下次寫入時存成第 2 版。檔案讀不懂時一律拒絕寫入、不當成空的。
 """
@@ -51,16 +51,16 @@ MISSIONS_DIR_NAME = "missions"
 LEGACY_BOARD_FILE = "current_mission.json"
 # 「舊看板搬過了」的記號；看板檔名都是 64 位十六進位，不會撞名
 LEGACY_IMPORT_MARKER = ".migrated"
-# 「升級的舊看板綁到家對話了」的記號（ADR-0340，和 .migrated 同樣做法）
+# 「升級的舊看板綁到家對話了」的記號（ADR-0343，和 .migrated 同樣做法）
 HOME_BINDING_MARKER = ".conversations"
 
-# --- 每段對話一張（ADR-0340）---
+# --- 每段對話一張（ADR-0343）---
 BOOK_FORMAT = 2
 NO_CONVERSATION = ""  # 不屬於任何對話的那張（直接打 API、外部派工）
 DISPATCH_AGENT_ID = "DispatchAgent"  # 外部派工：一律用 ""、照舊整張覆蓋
 MAX_CONVERSATION_KEY_CHARS = 128
 
-# --- 存檔上限（ADR-0340）：寫那一張時套用、只截這次傳進來的值；讀不截 ---
+# --- 存檔上限（ADR-0343）：寫那一張時套用、只截這次傳進來的值；讀不截 ---
 MAX_GOAL_CHARS = 500
 MAX_TASK_DESCRIPTION_CHARS = 500  # 也是 blocker_detail 的上限；步驟描述的檢查在 PR 2
 MAX_TASKS_PER_BOARD = 50  # 檢查在 PR 2（initialize／加步驟）
@@ -84,7 +84,7 @@ class MissionPersistenceError(RuntimeError):
 
 
 class MissionBookUnreadableError(Exception):
-    """清單檔（或正在讀寫的那一張）讀不懂：不寫、不當成空的（ADR-0340）.
+    """清單檔（或正在讀寫的那一張）讀不懂：不寫、不當成空的（ADR-0343）.
 
     同一個代理人的清單都在同一個檔，一寫就會把所有對話的清單蓋掉。獨立的例外、不繼承
     ``MissionPersistenceError``（那是「寫了沒有不確定」，這裡確定沒寫）；訊息固定，不含內容與路徑。
@@ -100,7 +100,7 @@ class MissionBookUnreadableError(Exception):
 
 
 class MissionBookFullError(ValueError):
-    """清單太多或檔太大，清掉最舊的已做完清單還是放不下（ADR-0340）；什麼都沒寫.
+    """清單太多或檔太大，清掉最舊的已做完清單還是放不下（ADR-0343）；什麼都沒寫.
 
     請使用者處理（刪掉不要的對話），不叫靈魂去別的對話收（DEV-B 修正）。
     """
@@ -180,7 +180,7 @@ def _skip_legacy(owner_id: str, reason: str, exc: Exception | None) -> LegacyImp
 
 
 # --------------------------------------------------------------------------- #
-# 每段對話一張（ADR-0340）
+# 每段對話一張（ADR-0343）
 # --------------------------------------------------------------------------- #
 
 
@@ -351,7 +351,7 @@ class MissionManager:
         """讀一個代理人的清單檔（無鎖、不跟隨連結）：沒有檔是空的.
 
         路上有連結丟 ``LinkRefusedError``（ADR-0293）；讀不到、讀不懂都丟
-        ``MissionBookUnreadableError``（固定訊息，不帶路徑），不當成沒有清單（ADR-0340）。
+        ``MissionBookUnreadableError``（固定訊息，不帶路徑），不當成沒有清單（ADR-0343）。
         """
         try:
             content = get_resource_proxy().read_file_text_no_follow(path)
@@ -388,7 +388,7 @@ class MissionManager:
         """載入這段對話的任務清單（無鎖內部方法）；沒有回 ``None``.
 
         路上有連結丟 ``LinkRefusedError``（ADR-0293）；檔或這一張讀不懂丟
-        ``MissionBookUnreadableError``（ADR-0340）。
+        ``MissionBookUnreadableError``（ADR-0343）。
         """
         owner_id = target_agent_id or identity.agent_id
         key = _board_slot(owner_id, conversation)
@@ -406,7 +406,7 @@ class MissionManager:
 
         Phase 3 互審（ADR-0137 §4.4）：gate 做成**落盤不變式**、放在唯一落盤閘口——
         ``save_mission`` 直呼路徑零 FSM 檢查（後門），只有在這裡擋才堵得住。只驗正在寫的這一張。
-        檔讀不懂時不寫（ADR-0340）。
+        檔讀不懂時不寫（ADR-0343）。
         """
         # --- 互審落盤不變式（先驗證再落盤；raise 不得被下方 try 吞掉）---
         _check_board_rules(state)
@@ -434,7 +434,7 @@ class MissionManager:
         """建立這段對話的新任務清單並初始化目標與子任務（外部派工照舊整張覆蓋 ``""``）."""
         agent_id = self._resolve_target_agent_id(identity, target_agent_id)
         async with self._get_lock(agent_id):
-            # 這一張讀不懂就不換（只影響這一張，ADR-0340）
+            # 這一張讀不懂就不換（只影響這一張，ADR-0343）
             await self._get_current_mission_unlocked(identity, target_agent_id, conversation)
             tasks = []
             now = get_current_epoch()
@@ -596,7 +596,7 @@ class MissionManager:
         """看板從舊編號搬到新編號；回有沒有搬（舊的沒有看板就什麼都不做）.
 
         新編號已有看板丟 ``MissionBoardExistsError``、不覆蓋。每張讀得懂的清單裡的 ``agent_id``
-        改成新編號（讀不懂的那一張、或整個讀不懂的檔原樣搬，讀的時候照舊報壞；ADR-0325、0340）。
+        改成新編號（讀不懂的那一張、或整個讀不懂的檔原樣搬，讀的時候照舊報壞；ADR-0325、0343）。
         刪舊檔失敗時把新檔刪掉再往外丟：不然呼叫端把名字改回去之後，新編號會多一份看板。兩把鎖
         依檔名順序拿（反向改名不互卡）。
         """
@@ -632,7 +632,7 @@ class MissionManager:
         get_resource_proxy().write_file_text_no_follow(marker, str(get_current_epoch()))
 
     def home_binding_done(self) -> bool:
-        """升級的舊看板綁到家對話了沒（ADR-0340；記號跟著備份走）."""
+        """升級的舊看板綁到家對話了沒（ADR-0343；記號跟著備份走）."""
         return bool(get_resource_proxy().exists(missions_dir() / HOME_BINDING_MARKER))
 
     def mark_home_binding_done(self) -> None:
@@ -645,7 +645,7 @@ class MissionManager:
 
         舊檔用現在讀看板的同一個解析找（``agent_drive``），區內方法讀（不跟隨連結）。內容要是
         合規則的看板，``agent_id`` 改成這個編號；用和平常存看板相同的序列化寫到新位置（第 2 版、
-        放在 ``""``，ADR-0340）、讀回比對一致後才刪舊檔。略過的只記編號與原因，不記內容。
+        放在 ``""``，ADR-0343）、讀回比對一致後才刪舊檔。略過的只記編號與原因，不記內容。
         """
         agent_id = identity.agent_id
         async with self._get_lock(agent_id):
@@ -795,7 +795,7 @@ class MissionManager:
     ) -> MissionState:
         """更新單一任務狀態與關聯產出物，並自動重新判定 Mission 總進度.
 
-        這次傳進來的測試紀錄、產出檔案、卡住原因截到存檔上限（ADR-0340；其他步驟不動）。
+        這次傳進來的測試紀錄、產出檔案、卡住原因截到存檔上限（ADR-0343；其他步驟不動）。
         """
         test_log = _clip_test_log(test_log)
         artifact_refs = _clip(artifact_refs, MAX_ARTIFACT_REFS)

@@ -156,7 +156,7 @@ class _Export:
 async def _add_agent_board(
     identity: AgentIdentity, text_entries: dict[str, str], state: dict[str, Any]
 ) -> None:
-    """該 agent 的全部任務清單（每段對話一張，ADR-0340；經 MissionManager，有鎖）；沒有不加."""
+    """該 agent 的全部任務清單（每段對話一張，ADR-0343；經 MissionManager，有鎖）；沒有不加."""
     seg = _safe_seg(identity.agent_id)
     try:
         boards = await MissionManager().list_boards(identity)

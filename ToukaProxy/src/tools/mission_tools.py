@@ -145,7 +145,7 @@ async def mission_tools(action: str, **kwargs: Any) -> Any:
         return "Error: Missing or invalid authentication identity."
 
     target_agent_id = kwargs.get("target_agent_id")
-    # 每段對話一張（ADR-0340）：核對過的這段對話，對不上是不屬於任何對話的那張；
+    # 每段對話一張（ADR-0343）：核對過的這段對話，對不上是不屬於任何對話的那張；
     # 外部派工（DispatchAgent）的看板一律用 ""，由 MissionManager 決定。查不到這段對話綁給誰
     # 就整個拒絕，不落到別張（DEV-B 修正）；等子代理結果不碰清單，照常
     conversation: str | None = None
@@ -349,7 +349,7 @@ async def mission_tools(action: str, **kwargs: Any) -> Any:
                     reviewer=reviewer,
                     # 驗證指令的專案根只來自 session（不讀 project_id kwarg）
                     project_root=await session_project_root(run_ctx, session_id),
-                    # 讀和寫審查結論用同一組「目標＋對話」（ADR-0340）
+                    # 讀和寫審查結論用同一組「目標＋對話」（ADR-0343）
                     target_agent_id=target_agent_id,
                     conversation=conversation,
                 )

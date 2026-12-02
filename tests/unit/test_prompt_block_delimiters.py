@@ -85,7 +85,7 @@ async def test_mission_block_uses_xml_tag():
         status="DOING", id="t1", description="做事", dependencies=[], artifact_ref=None
     )
     mission = SimpleNamespace(goal="完成 X", tasks=[task])
-    block = render_mission_block(mission)  # 只由 ToolLayer 注入（ADR-0340）
+    block = render_mission_block(mission)  # 只由 ToolLayer 注入（ADR-0343）
 
     assert "<mission_awareness>" in block
     assert "</mission_awareness>" in block
