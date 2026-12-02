@@ -119,7 +119,7 @@ _WORD = 0xFFFFFFFF  # index 的 stat 欄位是 32 位元
 _NEVER_RACY = (_WORD + 1, 0)
 _NS = 1_000_000_000
 _folded = functools.lru_cache(maxsize=4096)(folded_name)  # 走訪時每一項都比 gitdir
-_KEY_BYTES = 8 * 1024  # 找私鑰看開頭這麼多（檔名看不出來的私鑰）
+_KEY_BYTES = 8 * 1024 + 96  # 找私鑰：標記從開頭 8 KiB 內開始就認得（多看一個標記的長度）
 
 
 class GitBusyError(Exception):
@@ -435,6 +435,7 @@ class _Walker:
         self.started: dict[tuple[str, ...], int] = {}  # 資料夾 → 進去時 found 的長度
         self.found: list[tuple[tuple[str, ...], os.stat_result | None]] = []
         self.rule_bytes = 0
+        self.names = 0  # git_walk 問過的名稱；有下落的（列出、略過、不 lstat）都在 scan.seen
 
     def _has_tracked(self, parts: tuple[str, ...]) -> bool:
         parts = tuple(map(self.fold, parts))
@@ -473,6 +474,7 @@ class _Walker:
                            max_names=MAX_DIR_ENTRIES)  # fmt: skip
         for entry in walk:
             self._entry(entry)
+        self.scan.approximate |= self.names > self.scan.seen  # lstat 時不見了（含 Windows 長路徑）
         for at, (parts, info) in enumerate(self.found):
             if at % 256 == 0:
                 self.repo.budget.check()
@@ -483,6 +485,7 @@ class _Walker:
 
     def _odd(self, parts: tuple[str, ...]) -> bool:
         """``git_walk`` 在 lstat 前問每個名稱：Windows 上會變成別的檔的不 lstat，記成不讀的."""
+        self.names += 1
         if is_safe_part(parts[-1]):
             return False
         self._count()
@@ -550,6 +553,7 @@ class _Walker:
     def _file(self, parts: tuple[str, ...], info: os.stat_result | None) -> None:
         path = "/".join(parts)
         known = self.fold(path) in self.folded  # tracked（core.ignorecase 時不分大小寫）
+        self.scan.approximate |= known and path not in self.tracked  # 只差大小寫：狀態會說刪掉
         if info and parts[-1] in {".gitignore", ".gitattributes"}:
             self.scan.meta[path] = _key(info)
             self.scan.approximate |= parts[-1] == ".gitattributes"
@@ -857,7 +861,9 @@ def _unread(path: str, before: Snapshot, after: Snapshot) -> TurnFile:
 
 def _counts_of(repo: _Repo, old_id: str | None, new: bytes) -> tuple[int | None, int | None]:
     old = _blob(repo, old_id)
-    found = None if old is None else text_diff(old, new, max_lines=0, check=repo.budget.check)
+    if old is None or _private_key(old):  # HEAD 那邊是私鑰：改了或刪了都不給行數
+        return None, None
+    found = text_diff(old, new, max_lines=0, check=repo.budget.check)
     return (found.additions, found.deletions) if found else (None, None)
 
 
@@ -887,13 +893,13 @@ def _commits_between(repo: _Repo, base: str | None, head: str | None) -> int | N
     """回合中新增的 commit 數（``base..head``；數到 ``MAX_TURN_COMMITS`` 是「上限以上」）.
 
     有路沒停在開始的 HEAD（例如 reset 回舊的）或數到上限，就先標它的祖先（最多
-    ``MAX_TURN_ANCESTORS`` 個）再數沒標過的；祖先沒標完又沒數到上限、有缺的 commit 時是 None。
+    ``MAX_TURN_ANCESTORS`` 個）再數沒標過的；祖先沒標完、有缺的 commit 時是 None（不給錯的數字）。
     """
     new, why = _reachable(repo, head, {base} if base else set(), MAX_TURN_COMMITS)
     if why:  # 數到上限時數到的可能是舊的
         old, how = _reachable(repo, base, set(), MAX_TURN_ANCESTORS)
         new, why = _reachable(repo, head, old, MAX_TURN_COMMITS)
-        if how - {"root"} and why != {"full"}:
+        if how - {"root"}:  # 祖先沒標完：數到的可能是舊的
             return None
     return None if "missing" in why else len(new)
 

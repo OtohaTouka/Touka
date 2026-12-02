@@ -177,6 +177,16 @@ def test_reaching_the_listing_cap_counts_as_too_large(tmp_path):
     assert caught.value.reason == GIT_TOO_LARGE
 
 
+def test_a_listing_read_to_its_cap_is_too_large_even_if_entries_vanish(tmp_path, monkeypatch):
+    """名稱讀到上限就算太大：讀名稱和 lstat 之間不見的（lstat 回 None）不能讓它看起來沒滿."""
+    for i in range(6):
+        _write(tmp_path, f"d/n{i}", "x")
+    _lstat_as(monkeypatch, lambda name, found: None if name in {"n0", "n1"} else found)
+    with pytest.raises(GitReadError) as caught:
+        rm.git_list(tmp_path, ("d",), 5)
+    assert caught.value.reason == GIT_TOO_LARGE
+
+
 def test_the_file_list_is_cut_but_the_counts_are_whole(repo, monkeypatch):
     _git, root = repo
     for i in range(6):
@@ -466,6 +476,18 @@ def test_with_ignorecase_a_tracked_file_under_another_case_is_still_watched(repo
     assert [f.path for f in after.files] == ["build/kept.o"]
 
 
+def test_with_ignorecase_a_tracked_file_differing_only_in_case_marks_the_status(repo):
+    """index 是 ``readme.md``、磁碟上是 ``README.md``：狀態會說刪掉（git 不會），標可能不準."""
+    git, root = repo
+    git(root, "config", "core.ignorecase", "true")
+    _write(root, "readme.md", "r\n")
+    git(root, "add", "readme.md")
+    git(root, "commit", "-q", "-m", "readme")
+    assert not _status(root).approximate
+    (root / "readme.md").rename(root / "README.md")
+    assert _status(root).approximate
+
+
 def test_a_broken_index_is_unsupported(repo):
     _git, root = repo
     _write(root, ".git/index", b"DIRC" + b"\0" * 40)
@@ -729,6 +751,18 @@ def test_a_folder_read_to_its_cap_is_too_large_even_if_entries_vanish(repo, monk
     assert _status(root).state == git_read.OK
 
 
+def test_names_gone_when_looked_up_mark_the_status_and_the_card_approximate(repo, monkeypatch):
+    """lstat 說不存在（中途被刪，或 Windows 沒開長路徑時的長路徑）：沒列到的不能無聲漏掉."""
+    _git, root = repo
+    _write(root, "deep/new.txt", "n\n")
+    assert not _status(root).approximate
+    before = asyncio.run(git_read.snapshot(str(root)))
+    _lstat_as(monkeypatch, lambda name, found: None if name == "new.txt" else found)
+    found = _status(root)
+    assert found.approximate and found.files == ()
+    assert asyncio.run(git_read.compare_snapshots(str(root), before)).approximate
+
+
 KEYS = {  # PGP 與 PuTTY 的私鑰等共用的金鑰樣式補上（PR 4a）
     "id_ed25519_work": b"-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXkt\n-----END OPENSSH",
     ".ssh/deploy_key": b"-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA",
@@ -748,8 +782,16 @@ def test_a_private_key_under_any_name_is_hidden_by_its_content(repo, name):
     assert [(f.path, f.change, f.additions, f.hash) for f in after.files] == [
         (name, "added", None, None)
     ]
-    _write(root, name, b"x" * (8 * 1024) + KEYS[name])  # 記號在 8 KiB 之後：照一般的檔
+    _write(root, name, b"x" * git_read._KEY_BYTES + KEYS[name])  # 記號整個在看的範圍之後
     assert not _diff(root, name).hidden
+
+
+@pytest.mark.parametrize("start", [8170, 8181, 8185, 8192])
+def test_a_key_mark_starting_in_the_first_8_kib_is_found_across_the_edge(repo, start):
+    """標記從開頭 8 KiB 內開始、跨過邊界：照樣認得（多看一個標記的長度）."""
+    _git, root = repo
+    _write(root, "notes.txt", b"x" * (start - 1) + b"\n" + KEYS["id_ed25519_work"])
+    assert _diff(root, "notes.txt").hidden
 
 
 def test_a_key_scan_that_cannot_finish_counts_as_a_key(repo, monkeypatch):
@@ -761,6 +803,32 @@ def test_a_key_scan_that_cannot_finish_counts_as_a_key(repo, monkeypatch):
 
     monkeypatch.setattr(git_read, "find_secrets", incomplete)
     assert _diff(root, "notes.txt").hidden
+
+
+def test_a_diff_whose_old_side_is_a_private_key_is_hidden(repo):
+    """HEAD 那邊是私鑰、工作區改成一般文字：diff 照樣隱藏（不然刪掉的行就是私鑰）."""
+    git, root = repo
+    _write(root, "notes.txt", b"# notes\n" + KEYS["id_ed25519_work"] + b"\n")
+    git(root, "add", "notes.txt")
+    git(root, "commit", "-q", "-m", "key")
+    _write(root, "notes.txt", "plain\n")
+    found = _diff(root, "notes.txt")
+    assert found.hidden and found.lines == () and (found.deletions, found.hash) == (None, None)
+
+
+def test_a_card_gives_no_line_counts_when_the_head_side_is_a_private_key(repo):
+    """回合卡片：HEAD 那邊是私鑰，改成別的內容或刪掉，都不給行數."""
+    git, root = repo
+    _write(root, "notes.txt", b"# notes\n" + KEYS["id_ed25519_work"] + b"\n")
+    git(root, "add", "notes.txt")
+    git(root, "commit", "-q", "-m", "key")
+    for change, edit in (("modified", lambda: _write(root, "notes.txt", "plain\n")),
+                         ("deleted", lambda: (root / "notes.txt").unlink())):  # fmt: skip
+        before = asyncio.run(git_read.snapshot(str(root)))
+        edit()
+        after = asyncio.run(git_read.compare_snapshots(str(root), before))
+        shown = [(f.path, f.change, f.additions, f.deletions) for f in after.files]
+        assert shown == [("notes.txt", change, None, None)]
 
 
 def test_the_time_limit_stops_the_walk_midway(repo, monkeypatch):

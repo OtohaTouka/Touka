@@ -1684,8 +1684,8 @@ class ResourceManager:
                 if len(entries) >= max_entries:
                     raise GitReadError(GIT_TOO_LARGE)
         _refuse_pruned(report, "git_list")
-        if report.errors or report.bad_names:
-            raise GitReadError(GIT_INVALID)
+        if report.errors or report.bad_names or report.truncated:  # 讀到上限：不見的也算
+            raise GitReadError(GIT_TOO_LARGE if report.truncated else GIT_INVALID)
         return entries
 
     @_git_errors

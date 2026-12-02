@@ -3,8 +3,8 @@
 名稱來自代理人寫得到的 index、tree 與工作區，Touka 可能跑在 Windows：
 
 - ``is_safe_part``：單一安全段（``is_safe_segment``），而且 Windows 也是同一個名稱（不是保留名稱、
-  沒有 ``:`` 等字元、結尾不是點或空白、沒有控制字元）。RM 的 git 方法每一段都要過這個（``.git``
-  本身可以）。下載專案的 ``archive_names`` 也用這裡的判斷。
+  沒有 ``:`` 等字元、結尾不是點或空白、沒有控制字元與孤立代理字元）。RM 的 git 方法每一段都要過
+  這個（``.git`` 本身可以）。下載專案的 ``archive_names`` 也用這裡的判斷。
 - ``split_repo_path``：repo 內的相對路徑，另外任何一段都不能是 ``.git``（含 NTFS 短名稱與
   macOS 忽略的字元）。
 """
@@ -32,10 +32,10 @@ def folded_name(part: str) -> str:
 
 
 def is_bad_part(part: str) -> bool:
-    """Windows 不能用或會變成別的名稱的一段（保留名稱、``:`` 等字元、結尾點與空白、控制字元）."""
+    """Windows 不能用或會變成別的名稱的一段（保留名稱、``:`` 等、結尾點與空白、控制與代理字元）."""
     if part in {"", ".", ".."} or part[-1] in " .":
         return True
-    if any(ch in _WINDOWS_BAD_CHARS or unicodedata.category(ch) == "Cc" for ch in part):
+    if any(ch in _WINDOWS_BAD_CHARS or unicodedata.category(ch) in {"Cc", "Cs"} for ch in part):
         return True
     stem = part.split(".", 1)[0].rstrip(" ")
     return stem.upper().casefold() in WINDOWS_RESERVED_NAMES  # 先轉大寫：ı 這類 Windows 也當 I

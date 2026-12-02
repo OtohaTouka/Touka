@@ -104,7 +104,6 @@
   "ToukaProxy/src/utils/mcp_remote.py:function:is_remote_server_config": 1,
   "ToukaProxy/src/utils/mcp_tool_policy.py:function:validate_tool_ref": 1,
   "ToukaProxy/src/utils/progress_events.py:function:creation_stage_event": 1,
-  "ToukaProxy/src/utils/secrets.py:function:find_secrets": 1,
   "ToukaProxy/src/utils/soul_io.py:function:backup_soul_file": 1,
   "ToukaProxy/src/utils/soul_io.py:function:soul_file_exists": 1,
   "ToukaProxy/src/utils/ssrf_guard.py:function:is_safe_outbound_url": 1

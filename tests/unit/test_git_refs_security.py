@@ -331,6 +331,8 @@ ROOT = Path(__file__).resolve().parent / "project"
         ((), ".", None),
         ((), str(ROOT.parent / "elsewhere"), None),
         ((".git",), "../../x", None),
+        ((), "GITDIR~1", None),  # 8.3 短名：Windows 上是別的資料夾的別名
+        ((), "sub/git~1/x", None),
     ],
 )
 def test_paths_resolve_only_inside_the_project(base, text, expected):

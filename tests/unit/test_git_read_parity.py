@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ctypes
 import os
 import re
 import shutil
@@ -548,20 +549,31 @@ def _fast_commits(git, root, count: int) -> None:
     git(root, "fast-import", "--quiet", input=stream)
 
 
-def test_long_histories_count_up_to_the_cap_or_say_unknown(repo):
-    """260 個舊的加 60 個新的：數到上限是「上限以上」；祖先標不完又有路沒停在開始的 HEAD 是 None."""
+def _amend_turn(git, root, start: str) -> int | None:
+    git(root, "checkout", "-q", "-f", "-B", "main", start)
+    before = asyncio.run(git_read.snapshot(str(root)))
+    git(root, "commit", "-q", "--amend", "-m", "amended")
+    return asyncio.run(git_read.compare_snapshots(str(root), before)).commits
+
+
+def test_long_histories_say_unknown_rather_than_a_wrong_count(repo):
+    """祖先超過 ``MAX_TURN_ANCESTORS``、又有路沒停在開始的 HEAD：回 None，不給可能錯的數字."""
     git, root = repo
     _fast_commits(git, root, 320)
-    git(root, "checkout", "-q", "-B", "main", "tip~60")
+    git(root, "checkout", "-q", "-B", "main", "tip")
     base = _head(git, root)
     before = asyncio.run(git_read.snapshot(str(root)))
-    git(root, "reset", "-q", "--soft", "tip")
-    after = asyncio.run(git_read.compare_snapshots(str(root), before))
-    assert (after.commits, _count(git, root, base)) == (git_read.MAX_TURN_COMMITS, 60)
-    git(root, "reset", "-q", "--hard", f"{base}~2")  # 回到開始的 HEAD 之前再 commit
+    git(root, "reset", "-q", "--hard", "tip~260")  # 回到很舊的再 commit：git 說 1
     _write(root, "a.txt", "z\n")
     _commit(git, root, "z")
+    after = asyncio.run(git_read.compare_snapshots(str(root), before))
+    assert (after.commits, _count(git, root, base)) == (None, 1)
+    git(root, "checkout", "-q", "-B", "main", "tip~60")
+    before = asyncio.run(git_read.snapshot(str(root)))
+    git(root, "reset", "-q", "--soft", "tip")  # 260 個舊的加 60 個新的：便宜的方法和上面分不出來
     assert asyncio.run(git_read.compare_snapshots(str(root), before)).commits is None
+    assert _amend_turn(git, root, "tip~60") is None  # 260 個
+    assert _amend_turn(git, root, "tip~220") == 1  # 100 個：祖先標得完
 
 
 def test_config_and_ignore_rule_changes_are_flagged(repo):
@@ -644,6 +656,24 @@ def test_turn_changes_show_names_windows_cannot_have(repo):
 
     shown = {f.path: f.change for f in _turn(root, change).files}
     assert shown == dict.fromkeys(["a:b", "con.py", "dot.", "bell\\x07.txt"], "unreadable")
+
+
+def test_names_with_lone_surrogates_are_unreadable_not_errors(repo):
+    """孤立代理字元的名稱（Linux 上是非 UTF-8 的位元組）編不成 UTF-8：不讀、不列進狀態、不丟例外."""
+    git, root = repo
+    _write(root, "a.txt", "a\n")
+    _commit(git, root)
+    odd = "x\udcff.txt"
+    after = _turn(root, lambda: [_write(root, name, "n\n") for name in (odd, "visible.txt")])
+    assert {f.path: f.change for f in after.files} == {
+        "x\\udcff.txt": "unreadable", "visible.txt": "added",
+    }  # fmt: skip
+    assert after.approximate and after.unlisted == 1
+    found = _status(root)
+    assert found.approximate and _mine(found) == {("visible.txt", "??")}
+    with pytest.raises(git_read.GitStateError) as caught:
+        asyncio.run(git_read.file_diff(str(root), odd))
+    assert (caught.value.state, caught.value.reason) == (git_read.BAD_REQUEST, "path")
 
 
 @pytest.mark.skipif(not ON_WINDOWS, reason="只有 Windows 會把這些名稱當成別的檔")
@@ -746,3 +776,24 @@ def test_a_folder_differing_from_the_gitdir_only_in_case_is_left_out_as_approxim
     _write(root, "GD/x.txt", "x\n")
     found = _status(root)
     assert found.approximate and _mine(found) == {("a.txt", "??")}
+
+
+def _short_name(path: Path) -> str:
+    """Windows 的 8.3 短名；別的平台（或磁碟沒開短名）用字面值，測拒絕那一段."""
+    buffer = ctypes.create_unicode_buffer(1024)
+    if ON_WINDOWS and ctypes.windll.kernel32.GetShortPathNameW(str(path), buffer, 1024):
+        short = os.path.basename(buffer.value)
+        return short if "~" in short else "GITDIR~1"
+    return "GITDIR~1"
+
+
+def test_a_gitdir_written_as_a_short_name_is_refused(tmp_path, monkeypatch):
+    """``gitdir: GITDIR~1``：Windows 上是 gitdirectorylong，逐段比不出來（內容會被當成工作區檔）."""
+    root = _separate(tmp_path, monkeypatch, "gitdirectorylong")
+    short = _short_name(root / "gitdirectorylong")
+    (root / ".git").unlink()
+    _write(root, ".git", f"gitdir: {short}\n")
+    assert _status(root).state == git_read.OUTSIDE
+    with pytest.raises(git_read.GitStateError) as caught:
+        asyncio.run(git_read.file_diff(str(root), "gitdirectorylong/config"))
+    assert caught.value.state == git_read.OUTSIDE

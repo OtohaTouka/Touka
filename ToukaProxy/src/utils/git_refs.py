@@ -24,7 +24,7 @@ from src.utils.git_objects import (
     check_oid,
     controlled,
 )
-from src.utils.repo_paths import is_safe_part
+from src.utils.repo_paths import is_repo_part, is_safe_part
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -183,7 +183,7 @@ def resolve_inside(root: Path, base: tuple[str, ...], text: str) -> tuple[str, .
     """``text``（絕對，或相對 ``root/base``）字面整理 ``..`` 後在 ``root`` 裡面時回段落，否則 None.
 
     整理只看字面：呼叫端已確認 ``root/base`` 路上沒有連結，所以 ``..`` 不會經連結走到別處；回來的
-    段落還要由 RM 不跟隨連結地確認存在。專案根本身與名稱不安全的段落也回 None。
+    段落還要由 RM 不跟隨連結地確認存在。專案根、不安全與像 8.3 短名的段落回 None（``.git`` 可以）。
     """
     candidate = Path(text)
     full = candidate if candidate.is_absolute() else root.joinpath(*base, candidate)
@@ -191,7 +191,7 @@ def resolve_inside(root: Path, base: tuple[str, ...], text: str) -> tuple[str, .
     if normal == root or not normal.is_relative_to(root):
         return None
     parts = normal.relative_to(root).parts
-    return parts if all(is_safe_part(part) for part in parts) else None
+    return parts if all(part == ".git" or is_repo_part(part) for part in parts) else None
 
 
 @controlled
