@@ -4484,7 +4484,8 @@
         "parameters": [
           "kwargs",
           "identity",
-          "action"
+          "action",
+          "public"
         ],
         "kwargs": null,
         "reads": [
@@ -4506,7 +4507,8 @@
       "_caller": {
         "parameters": [
           "kwargs",
-          "action"
+          "action",
+          "public"
         ],
         "kwargs": null,
         "reads": [
