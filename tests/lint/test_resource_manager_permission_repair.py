@@ -45,6 +45,7 @@ EXPECTED_RETRY = {
     "stat_files": True,
     "tree_entries": True,
     "read_git_index": True,  # 下載專案的名單（ADR-0332 PR B）
+    "read_project_rules_file": True,  # 給審查員的規則「從 AGENTS.md 匯入」（ADR-0340 E3）
     "list_directory": True,
     "list_child_names": True,
     "glob_search": True,

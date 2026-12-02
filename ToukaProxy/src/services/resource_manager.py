@@ -84,6 +84,7 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.services.soul_service import soul_service
 from src.utils import git_index
+from src.utils import project_rules_file as rules_file
 from src.utils.isolation_policy import is_skill_segment
 from src.utils.path_security import validate_no_symlink_escape
 from src.utils.permission_repair import permission_repair, permission_repair_exempt
@@ -1432,6 +1433,31 @@ class ResourceManager:
         if len(data) > max_bytes:
             return git_index.INDEX_TOO_LARGE, b""
         return git_index.INDEX_OK, data
+
+    @permission_repair(retry=True)
+    def read_project_rules_file(self, root: Path | str, max_bytes: int) -> tuple[str, bytes]:
+        """讀專案根的 ``AGENTS.md``（給審查員的規則「從 AGENTS.md 匯入」，ADR-0340 E3）.
+
+        只看這一個檔：路徑在區裡就拒絕，但專案根含有區（例如 Touka 自己的資料夾）照樣能讀。
+        根不解析、不跟隨連結。回（狀態, 內容），``ok`` 才有內容；其他狀態：``missing``、
+        ``not_file``（連結、資料夾或其他）、``too_large``（超過 ``max_bytes``）。路上是連結、
+        或檢查之後才被換成連結，丟 ``LinkRefusedError``。
+        """
+        path = Path(_plain(Path(root) / rules_file.PROJECT_RULES_FILE, "read_project_rules_file"))
+        kind = kind_no_follow(path)
+        if kind != "file":
+            status = rules_file.RULES_FILE_MISSING
+            if kind != "missing":
+                status = rules_file.RULES_FILE_NOT_FILE
+            return status, b""
+        handle, info = open_read_no_follow(path)
+        with handle:
+            if info.st_size > max_bytes:
+                return rules_file.RULES_FILE_TOO_LARGE, b""
+            data = handle.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            return rules_file.RULES_FILE_TOO_LARGE, b""
+        return rules_file.RULES_FILE_OK, data
 
     @permission_repair_exempt(category="generator", reason="走訪時才開檔，開不了的記進統計")
     def project_walk(

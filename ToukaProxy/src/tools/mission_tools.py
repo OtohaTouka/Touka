@@ -23,7 +23,7 @@ from src.services.auto_reviewer import auto_reviewer
 from src.services.autonomy import autonomy_service
 from src.services.dispatch_callback_store import get_callback_store
 from src.services.hooks.lifecycle import notify_task_completed, notify_tasks_created
-from src.services.isolation.policy import session_project_root
+from src.services.isolation.policy import session_project_id_strict, session_project_root
 from src.services.mission_status import task_status_parts
 from src.services.resource_manager import resource_manager
 from src.services.subagent_registry import subagent_registry
@@ -258,12 +258,15 @@ async def mission_tools(action: str, **kwargs: Any) -> Any:
             )
             # U2c-3：Auto 下 REVIEW 級驗證指令先由審查員決定（allow 才跑、escalate 再問人）
             session_id = kwargs.get("session_id")
+            run_ctx = kwargs.get("_ctx") or {}
             reviewer = auto_reviewer.command_reviewer(
                 identity,
-                user_intent=(kwargs.get("_ctx") or {}).get("user_intent"),
+                user_intent=run_ctx.get("user_intent"),
                 human_present=approver is not None,
                 session_id=session_id,
                 conversation_key=session_id or str(kwargs.get("request_id") or task_id),
+                # E3：驗證指令在這一輪的專案根跑，也照專案規則檢查（讀不到就轉人）
+                project_lookup=lambda: session_project_id_strict(run_ctx, session_id),
             )
 
             outcome = None
@@ -289,7 +292,7 @@ async def mission_tools(action: str, **kwargs: Any) -> Any:
                     approver=approver,
                     reviewer=reviewer,
                     # 驗證指令的專案根只來自 session（不讀 project_id kwarg）
-                    project_root=await session_project_root(kwargs.get("_ctx") or {}, session_id),
+                    project_root=await session_project_root(run_ctx, session_id),
                 )
             finally:
                 # 核准後審查若中途拋例外，已開的 verify 步驟以 internal_error 收尾
