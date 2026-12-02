@@ -5,8 +5,8 @@ Touka，所以每條規則編成位元表示的 NFA：每個字元幾個整數�
 
 - 語意照 git 的 ``dir.c`` 與 ``wildmatch.c``：``#`` 註解、行尾沒跳脫的空格去掉、``!`` 反轉、結尾
   ``/`` 只比資料夾、沒有 ``/`` 的只比最後一段、有 ``/`` 的相對規則檔所在的資料夾；``*``、``?``、
-  ``[...]`` 不跨 ``/``；``**`` 只在規則開頭或斜線後、後面接斜線或結尾時才跨資料夾。最後一條比到的算數；近的
-  ``.gitignore`` 先於遠的、``info/exclude`` 最後。不讀全域的 ``core.excludesFile``。
+  ``[...]`` 不跨 ``/``；``**`` 只在規則開頭或斜線後、後面接斜線或結尾時才跨資料夾。最後一條
+  比到的算數；近的 ``.gitignore`` 先於遠的、``info/exclude`` 最後。不讀全域 ``core.excludesFile``。
 - 上限：每條規則 ``MAX_RULE_CHARS`` 字、``**`` ``MAX_DOUBLE_STARS`` 個；一個 repo ``MAX_RULES`` 條；
   比對工作量（每次比對至少 1，加上走過的字元乘規則大小）``MAX_IGNORE_WORK``。超過任何一項丟
   ``IgnoreLimitError``：呼叫端把這個 repo 的新檔標成「太多規則，不列」。
@@ -57,7 +57,7 @@ class _Meter:
 
 
 def _bracket(pattern: str, i: int) -> tuple[str, list[tuple[str, str]], bool, int] | None:
-    """``[`` 起的字元集（照 wildmatch）：回（字元, 範圍, 反轉, 下一個位置）；寫壞了回 None（不比對）."""
+    """``[`` 起的字元集（照 wildmatch）：回（字元, 範圍, 反轉, 下一個位置）；寫壞的回 None."""
     i += 1
     negated = i < len(pattern) and pattern[i] in "!^"
     i, chars, ranges, first, prev = i + negated, [], [], True, ""
@@ -181,7 +181,7 @@ class _Rule:
         self.basename = "/" not in line
         line = line if self.basename else line.removeprefix("/")
         line = line.lower() if fold else line
-        self.literal = None if any(ch in _SPECIAL for ch in line) else line
+        self.exact = None if any(ch in _SPECIAL for ch in line) else line
         tail = line[1:]
         plain_tail = line.startswith("*") and not any(c in _SPECIAL for c in tail)
         self.suffix = tail if plain_tail and self.basename else None
@@ -189,8 +189,8 @@ class _Rule:
 
     def matches(self, text: str, meter: _Meter) -> bool:
         meter.charge(1)
-        if self.literal is not None:
-            return text == self.literal
+        if self.exact is not None:
+            return text == self.exact
         if self.suffix is not None:
             return text.endswith(self.suffix)
         return self.glob.match(text, meter)
@@ -220,7 +220,7 @@ class Ignores:
         self._meter = _Meter(max_work)
 
     def add(self, base: tuple[str, ...] | None, data: bytes) -> None:
-        """``base`` 是 ``.gitignore`` 所在的資料夾（段落）；None 是 ``info/exclude``（相對專案根）."""
+        """``base`` 是 ``.gitignore`` 所在的資料夾（段落）；None 是 ``info/exclude``（相對根）."""
         rules = self._exclude if base is None else self._dirs.setdefault(base, [])
         text = data.decode("utf-8", "replace").removeprefix("﻿")
         for raw in text.split("\n"):

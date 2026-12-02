@@ -52,12 +52,12 @@ def is_safe_part(part: str) -> bool:
 
 
 def is_repo_part(part: str) -> bool:
-    """repo 內路徑的一段：安全、不是 ``.git``、不像 8.3 短名（含雜湊型 ``GIxxxx~1``）."""
+    """判斷 repo 內路徑的一段：安全、不是 ``.git``、不像 8.3 短名（含雜湊型 ``GIxxxx~1``）."""
     return is_safe_part(part) and not is_git_name(part) and not _SHORT_NAME.fullmatch(part)
 
 
 def split_repo_path(path: str | bytes) -> tuple[str, ...] | None:
-    """``/`` 分隔的 repo 內相對路徑拆成段落；不是 UTF-8、太長或有一段不是 ``is_repo_part`` 回 None."""
+    """``/`` 分隔的 repo 內相對路徑拆成段落；不是 UTF-8、太長或有一段不合格回 None."""
     if isinstance(path, bytes):
         try:
             path = path.decode("utf-8")

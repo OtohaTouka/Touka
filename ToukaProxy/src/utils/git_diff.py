@@ -91,7 +91,7 @@ def _text(line: bytes) -> str:
 
 
 def _hunks(ops: list[str], a: list[bytes], b: list[bytes]) -> list[str]:
-    """git 樣式：前後各 ``CONTEXT_LINES`` 行，間隔不到兩倍的合成一塊."""
+    """排成 git 樣式：前後各 ``CONTEXT_LINES`` 行，間隔不到兩倍的合成一塊."""
     places, i, j = [], 0, 0
     for op in ops:
         places.append((op, i, j))
@@ -116,10 +116,13 @@ def _hunks(ops: list[str], a: list[bytes], b: list[bytes]) -> list[str]:
 
 
 def text_diff(
-    old: bytes, new: bytes, *, max_lines: int = MAX_DIFF_LINES,
+    old: bytes,
+    new: bytes,
+    *,
+    max_lines: int = MAX_DIFF_LINES,
     check: Callable[[], None] | None = None,
 ) -> TextDiff | None:
-    """逐行比對；任一邊太大、二進位或編輯距離超過上限回 None；``check`` 每一輪呼叫一次（時限）."""
+    """逐行比對；任一邊太大、二進位或編輯距離超過上限回 None；``check`` 每輪呼叫（時限）."""
     if max(len(old), len(new)) > MAX_DIFF_BYTES or is_binary(old) or is_binary(new):
         return None
     a, b = _split(old), _split(new)
@@ -131,9 +134,12 @@ def text_diff(
     tail = 0
     while tail < min(len(a), len(b)) - head and a[-1 - tail] == b[-1 - tail]:
         tail += 1
-    middle = _myers(a[head : len(a) - tail], b[head : len(b) - tail], check)
+    olds, news = a[head : len(a) - tail], b[head : len(b) - tail]
+    # 只有刪除或只有新增（含新檔、刪檔）不用找：距離超過上限也有行數
+    middle = _myers(olds, news, check) if olds and news else ["-"] * len(olds) + ["+"] * len(news)
     if middle is None:
         return None
     ops = ["="] * head + middle + ["="] * tail
     lines = _hunks(ops, a, b)
-    return TextDiff(ops.count("+"), ops.count("-"), tuple(lines[:max_lines]), len(lines) > max_lines)
+    shown, cut = tuple(lines[:max_lines]), len(lines) > max_lines
+    return TextDiff(ops.count("+"), ops.count("-"), shown, cut)

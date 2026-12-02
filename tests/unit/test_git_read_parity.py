@@ -1,0 +1,432 @@
+"""讀 git 的服務和真 git 對照（ADR-0341 PR 1b）：狀態、diff、log、分支、HEAD 摘要、回合快照.
+
+repo 由真 git 在沙盒 tmp 建（``real_git`` 隔離設定）；Touka 這邊只讀檔案、不跑 git。狀態對照
+``git status --porcelain=v2 -uall``（不開改名偵測、``--no-optional-locks`` 不改 index），diff 對照
+``git diff -U3``（不開縮排啟發）與 ``--numstat``，log 對照 ``git log``（同一秒的 commit 也要同順序）。
+和 git 不同的地方：gitdir 在專案根裡時 git 把它列成新檔，Touka 不列（見最後一段）。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+import sys
+from typing import TYPE_CHECKING
+
+import pytest
+from src.services import git_read
+
+from tests.support.real_git import real_git
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+SETTINGS = (
+    "status.renames=false",
+    "diff.renames=false",
+    "core.autocrlf=false",
+    "init.defaultBranch=main",
+)
+ON_WINDOWS = sys.platform == "win32"
+EPOCH = 1_700_000_000  # git 不收太小的時間
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    git = real_git(monkeypatch, tmp_path / "home", SETTINGS)
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init", "-q")
+    return git, root
+
+
+def _write(root: Path, name: str, data: str | bytes) -> None:
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+
+def _head(git, root) -> str:
+    return git(root, "rev-parse", "HEAD").stdout.decode().strip()
+
+
+def _commit(git, root, message: str = "c") -> str:
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", message)
+    return _head(git, root)
+
+
+def _git_status(git, root) -> set[tuple[str, str]]:
+    args = ("--no-optional-locks", "status", "--porcelain=v2", "-z", "-uall")
+    found = set()
+    for item in git(root, *args).stdout.decode().split("\0"):
+        if item.startswith("? "):
+            found.add((item[2:], "??"))
+        elif item.startswith("1 "):
+            fields = item.split(" ", 8)
+            found.add((fields[8], fields[1]))
+        elif item.startswith("u "):
+            fields = item.split(" ", 10)
+            found.add((fields[10], fields[1]))
+        else:
+            assert not item, item  # 沒開改名偵測，不會有 2
+    return found
+
+
+def _status(root: Path) -> git_read.GitStatus:
+    return asyncio.run(git_read.status(str(root)))
+
+
+def _mine(found: git_read.GitStatus) -> set[tuple[str, str]]:
+    assert found.state == git_read.OK, found
+    return {(f.path, f.staged + f.worktree) for f in found.files}
+
+
+CONFLICTS = {"UU", "AA", "DD", "AU", "UA", "DU", "UD"}  # porcelain v2 的 u 行
+
+
+def _counts(expected: set[tuple[str, str]]) -> dict[str, int]:
+    normal = [xy for _path, xy in expected if xy not in CONFLICTS]
+    return {
+        "staged": sum(xy[0] not in ".?" for xy in normal),
+        "unstaged": sum(xy[1] not in ".?" for xy in normal),
+        "untracked": sum(xy == "??" for xy in normal),
+        "conflicts": len(expected) - len(normal),
+    }
+
+
+# --- 狀態 ----------------------------------------------------------------------------------------
+
+
+def test_status_matches_git(repo):
+    git, root = repo
+    for name in ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt", "f.txt", "g.txt", "keep/k.txt"]:
+        _write(root, name, f"{name}\n" * 3)
+    _write(root, ".gitignore", "build/\n*.log\n")
+    _write(root, "build/kept.o", "old\n")
+    git(root, "add", "-A")
+    git(root, "add", "-f", "build/kept.o")
+    first = _commit(git, root, "one\n\nbody")
+    _write(root, "a.txt", "changed\n")  # .M
+    _write(root, "b.txt", "staged\n")
+    git(root, "add", "b.txt")  # M.
+    _write(root, "c.txt", "staged\n")
+    git(root, "add", "c.txt")
+    _write(root, "c.txt", "again\n")  # MM
+    (root / "d.txt").unlink()  # .D
+    git(root, "rm", "-q", "--cached", "e.txt")  # D. 加上新檔 e.txt
+    git(root, "rm", "-q", "keep/k.txt")  # D.
+    _write(root, "f.txt", "f.TXT\n" * 3)  # 同大小（多半和 index 同一秒：要比內容）
+    _write(root, "g.txt", "g.txt\n" * 3)  # 碰過、內容一樣
+    _write(root, "n.txt", "new\n")
+    git(root, "add", "n.txt")  # A.
+    _write(root, "m.txt", "new\n")
+    git(root, "add", "m.txt")
+    _write(root, "m.txt", "more\n")  # AM
+    _write(root, "ita.txt", "x\n")
+    git(root, "add", "-N", "ita.txt")  # .A
+    _write(root, "build/kept.o", "new\n")  # 被忽略的資料夾裡的 tracked 檔：.M
+    for name in ["u.txt", "deep/x/y.txt", "build/new.o", "z.log", "nested/inner.txt"]:
+        _write(root, name, "u\n")
+    git(root / "nested", "init", "-q")  # 另一個 repo：git 列成一個資料夾
+    expected = _git_status(git, root)
+    found = _status(root)
+    assert _mine(found) == expected
+    must = {("a.txt", ".M"), ("e.txt", "D."), ("e.txt", "??"), ("nested/", "??"), ("ita.txt", ".A")}
+    assert must | {("f.txt", ".M"), ("build/kept.o", ".M"), ("m.txt", "AM")} <= expected
+    assert found.counts == _counts(expected)
+    assert found.branch == "main" and found.detached is None and not found.truncated
+    assert found.head.id == first and found.head.subject == "one" and found.head.author == "t"
+    assert [c.id for c in found.recent_commits] == [first]
+    assert found.untracked_listed and not found.approximate
+
+
+def test_conflicts_match_git(repo):
+    git, root = repo
+    for name in ["both.txt", "du.txt", "ud.txt"]:
+        _write(root, name, "base\n")
+    _commit(git, root, "base")
+    git(root, "checkout", "-q", "-b", "other")
+    _write(root, "both.txt", "other\n")
+    _write(root, "aa.txt", "other\n")
+    _write(root, "du.txt", "other\n")
+    (root / "ud.txt").unlink()
+    _commit(git, root, "other")
+    git(root, "checkout", "-q", "main")
+    _write(root, "both.txt", "main\n")
+    _write(root, "aa.txt", "main\n")
+    (root / "du.txt").unlink()
+    _write(root, "ud.txt", "main\n")
+    _commit(git, root, "main")
+    assert git(root, "merge", "-q", "other", check=False).returncode != 0
+    expected = _git_status(git, root)
+    found = _status(root)
+    assert _mine(found) == expected
+    assert expected == {("both.txt", "UU"), ("aa.txt", "AA"), ("du.txt", "DU"), ("ud.txt", "UD")}
+    assert found.counts == _counts(expected) == {
+        "staged": 0, "unstaged": 0, "untracked": 0, "conflicts": 4,
+    }  # fmt: skip
+
+
+@pytest.mark.skipif(ON_WINDOWS, reason="Windows 的 git 不看執行位元也不建連結")
+def test_mode_and_type_changes_match_git(repo):
+    git, root = repo
+    for name in ["run.sh", "plain.txt", "staged.txt"]:
+        _write(root, name, "x\n")
+    _commit(git, root)
+    os.chmod(root / "run.sh", 0o755)  # .M
+    (root / "plain.txt").unlink()
+    os.symlink("run.sh", root / "plain.txt")  # .T
+    (root / "staged.txt").unlink()
+    os.symlink("run.sh", root / "staged.txt")
+    git(root, "add", "staged.txt")  # T.
+    expected = _git_status(git, root)
+    assert _mine(_status(root)) == expected
+    assert {("run.sh", ".M"), ("plain.txt", ".T"), ("staged.txt", "T.")} == expected
+
+
+def test_a_repo_without_commits_matches_git(repo):
+    git, root = repo
+    _write(root, "a.txt", "a\n")
+    _write(root, "b.txt", "b\n")
+    git(root, "add", "a.txt")
+    expected = _git_status(git, root)
+    found = _status(root)
+    assert _mine(found) == expected == {("a.txt", "A."), ("b.txt", "??")}
+    assert found.branch == "main" and found.head is None and found.recent_commits == ()
+
+
+# --- diff ----------------------------------------------------------------------------------------
+
+
+def _git_diff(git, root, *args: str) -> tuple[list[str], tuple[int, int]]:
+    flags = ("--no-color", "--no-ext-diff", "--no-indent-heuristic", "-U3")
+    shown = git(root, "diff", *flags, *args).stdout.decode().split("\n")
+    start = next((i for i, line in enumerate(shown) if line.startswith("@@")), len(shown))
+    hunks = [re.sub(r"^(@@ [^@]+ @@).*$", r"\1", line) for line in shown[start:] if line]
+    numstat = git(root, "diff", "--numstat", *args).stdout.split()
+    return hunks, (int(numstat[0]), int(numstat[1]))
+
+
+def _diff(root: Path, path: str, **kwargs) -> git_read.FileDiff:
+    return asyncio.run(git_read.file_diff(str(root), path, **kwargs))
+
+
+def _same(found: git_read.FileDiff, expected: tuple[list[str], tuple[int, int]]) -> None:
+    hunks, (additions, deletions) = expected
+    assert list(found.lines) == hunks
+    assert (found.additions, found.deletions) == (additions, deletions)
+
+
+@pytest.fixture
+def history(repo):
+    git, root = repo
+    lines = [f"line {i}\n" for i in range(40)]
+    _write(root, "a.txt", "".join(lines))
+    _write(root, "c.txt", "".join(lines))
+    _write(root, "d.txt", "gone\nsoon\n")
+    _write(root, "tail.txt", "no newline")
+    first = _commit(git, root, "first")
+    lines[5] = "changed 5\n"
+    _write(root, "a.txt", "".join(lines))
+    _commit(git, root, "second")
+    lines[30] = "worktree 30\n"
+    lines.insert(20, "inserted\n")
+    _write(root, "a.txt", "".join(lines))
+    _write(root, "c.txt", "staged\n" + "".join(lines[:39]))
+    git(root, "add", "c.txt")
+    _write(root, "c.txt", "staged\n" + "".join(lines[:38]) + "more\n")
+    (root / "d.txt").unlink()
+    _write(root, "tail.txt", "no newline\nnow two")
+    return git, root, first
+
+
+def test_diff_against_head_index_and_a_commit_match_git(history):
+    git, root, first = history
+    _same(_diff(root, "a.txt"), _git_diff(git, root, "HEAD", "--", "a.txt"))
+    _same(_diff(root, "a.txt", base=first), _git_diff(git, root, first, "--", "a.txt"))
+    _same(_diff(root, "c.txt", base="INDEX"), _git_diff(git, root, "--", "c.txt"))
+    _same(_diff(root, "c.txt", against="index"), _git_diff(git, root, "--cached", "--", "c.txt"))
+    _same(_diff(root, "tail.txt"), _git_diff(git, root, "HEAD", "--", "tail.txt"))
+    deleted = _diff(root, "d.txt")
+    _same(deleted, _git_diff(git, root, "HEAD", "--", "d.txt"))
+    assert deleted.status == "deleted" and deleted.hash is None
+    found = _diff(root, "a.txt")
+    assert found.status == "modified" and not found.binary and not found.hidden
+    assert found.hash == git(root, "hash-object", "a.txt").stdout.decode().strip()
+
+
+def test_diff_of_new_unchanged_binary_and_large_files(history):
+    git, root, _first = history
+    _write(root, "new.txt", "one\ntwo\n")
+    added = _diff(root, "new.txt")
+    assert (added.status, added.additions, added.deletions) == ("added", 2, 0)
+    assert added.lines == ("@@ -0,0 +1,2 @@", "+one", "+two")
+    unchanged = _diff(root, "tail.txt", base="INDEX", against="index")
+    assert unchanged.status == "unchanged" and unchanged.lines == () and unchanged.additions == 0
+    _write(root, "bin.dat", b"a\0b")
+    assert _diff(root, "bin.dat").binary
+    _write(root, "big.txt", "x\n" * (git_read.MAX_DIFF_BYTES // 2 + 1))
+    big = _diff(root, "big.txt")
+    assert big.too_large and big.additions is None and big.hash is not None
+    missing = _diff(root, "nowhere.txt")
+    assert missing.status == "unchanged" and missing.hash is None
+
+
+def test_changed_since_compares_the_content_id(history):
+    git, root, _first = history
+    now = git(root, "hash-object", "a.txt").stdout.decode().strip()
+    assert not _diff(root, "a.txt", expect=now).changed_since
+    assert _diff(root, "a.txt", expect="0" * 40).changed_since
+    assert not _diff(root, "a.txt").changed_since
+
+
+def test_max_lines_cuts_the_output(history):
+    _git, root, _first = history
+    found = _diff(root, "a.txt", max_lines=2)
+    assert len(found.lines) == 2 and found.truncated
+    assert (found.additions, found.deletions) == (2, 1)
+
+
+# --- log、分支、HEAD ------------------------------------------------------------------------------
+
+
+def _commit_at(git, root, monkeypatch, name: str, when: int) -> str:
+    monkeypatch.setenv("GIT_COMMITTER_DATE", f"{EPOCH + when} +0000")
+    monkeypatch.setenv("GIT_AUTHOR_DATE", f"{EPOCH + when} +0000")
+    _write(root, name, name)
+    return _commit(git, root, name)
+
+
+def test_log_order_matches_git_even_within_one_second(repo, monkeypatch):
+    git, root = repo
+    _commit_at(git, root, monkeypatch, "c1", 100)
+    _commit_at(git, root, monkeypatch, "c2", 200)
+    git(root, "checkout", "-q", "-b", "side")
+    _commit_at(git, root, monkeypatch, "s1", 300)
+    _commit_at(git, root, monkeypatch, "s2", 300)
+    git(root, "checkout", "-q", "main")
+    _commit_at(git, root, monkeypatch, "m1", 300)
+    _commit_at(git, root, monkeypatch, "m2", 300)
+    monkeypatch.setenv("GIT_COMMITTER_DATE", f"{EPOCH + 300} +0000")
+    git(root, "merge", "-q", "--no-ff", "-m", "merge", "side")
+    expected = git(root, "log", "--format=%H").stdout.decode().split()
+    found = asyncio.run(git_read.log(str(root)))
+    assert [c.id for c in found] == expected and len(expected) == 7
+    assert found[0].subject == "merge" and found[0].time == EPOCH + 300
+    assert [c.id for c in asyncio.run(git_read.log(str(root), 3))] == expected[:3]
+    assert asyncio.run(git_read.log(str(root), 0)) == []
+    assert len(asyncio.run(git_read.log(str(root), 10_000))) == 7
+
+
+def test_branches_and_head_summary_match_git(repo, tmp_path):
+    git, root = repo
+    _write(root, "a.txt", "a\n")
+    head = _commit(git, root, "subject line\n\nbody")
+    git(root, "branch", "side")
+    git(root, "branch", "feature/x")
+    git(root, "pack-refs", "--all")
+    git(root, "branch", "loose")
+    git(root, "worktree", "add", "-q", "-b", "wtb", str(tmp_path / "wt"))
+    refs = git(root, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads")
+    expected = [tuple(line.split()) for line in refs.stdout.decode().splitlines()]
+    branch, listed = asyncio.run(git_read.branches(str(root)))
+    assert branch == "main" and listed == sorted(expected)
+    summary = asyncio.run(git_read.head_summary(str(root)))
+    shown = git(root, "log", "-1", "--format=%H%x00%s%x00%an%x00%ct").stdout.decode().strip()
+    oid, subject, author, when = shown.split("\0")
+    assert (summary.state, summary.branch, summary.detached) == (git_read.OK, "main", None)
+    assert summary.head == git_read.CommitInfo(oid, oid[:7], subject, int(when), author)
+    assert oid == head and [(w.name, w.branch) for w in summary.worktrees] == [("wt", "wtb")]
+    git(root, "checkout", "-q", "--detach")
+    detached = asyncio.run(git_read.head_summary(str(root)))
+    assert (detached.branch, detached.detached) == (None, head)
+
+
+# --- 回合快照 ------------------------------------------------------------------------------------
+
+
+def _later(root: Path, name: str) -> None:
+    """mtime 往後挪（同一秒內重寫也看得出碰過）."""
+    path = root / name
+    info = path.stat()
+    os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns + 5_000_000_000))
+
+
+def test_turn_changes_list_what_the_turn_changed(repo):
+    git, root = repo
+    for name in ["a.txt", "b.txt", "c.txt", "dirty.txt", "x/keep.txt"]:
+        _write(root, name, f"{name}\n" * 4)
+    _write(root, ".gitignore", "*.log\n")
+    base = _commit(git, root, "base")
+    _write(root, "dirty.txt", "dirty before the turn\n")
+    before = asyncio.run(git_read.snapshot(str(root)))
+    assert before.state == git_read.OK and before.head == base
+    assert "a.txt" in before.clean and "dirty.txt" not in before.clean
+    _write(root, "a.txt", "a.txt\n" * 3 + "changed\n")
+    (root / "b.txt").unlink()
+    _write(root, "c.txt", "c.txt\n" * 4)  # 碰過、內容一樣：開始時乾淨就不列
+    _later(root, "c.txt")
+    _write(root, "dirty.txt", "dirty before the turn\n")  # 開始時就髒：碰過就列
+    _later(root, "dirty.txt")
+    _write(root, "new.txt", "one\ntwo\n")
+    _write(root, "skip.log", "ignored\n")
+    _write(root, "committed.txt", "c\n")
+    git(root, "add", "committed.txt")
+    git(root, "commit", "-q", "-m", "during the turn")
+    after = asyncio.run(git_read.compare_snapshots(str(root), before))
+    assert after.state == git_read.OK and after.base == base and after.head == _head(git, root)
+    assert after.commits == 1 and not after.config_changed and not after.truncated
+    shown = {f.path: (f.change, f.additions, f.deletions) for f in after.files}
+    assert shown == {
+        "a.txt": ("modified", 1, 1),
+        "b.txt": ("deleted", 0, 4),
+        "dirty.txt": ("modified", 1, 4),
+        "new.txt": ("added", 2, 0),
+        "committed.txt": ("added", 1, 0),
+    }
+    a_txt = next(f for f in after.files if f.path == "a.txt")
+    assert a_txt.hash == git(root, "hash-object", "a.txt").stdout.decode().strip()
+
+
+def test_config_and_ignore_rule_changes_are_flagged(repo):
+    git, root = repo
+    _write(root, "a.txt", "a\n")
+    _commit(git, root)
+    before = asyncio.run(git_read.snapshot(str(root)))
+    git(root, "config", "core.fake", "1")
+    assert asyncio.run(git_read.compare_snapshots(str(root), before)).config_changed
+    before = asyncio.run(git_read.snapshot(str(root)))
+    _write(root, "sub/.gitignore", "*\n")
+    changed = asyncio.run(git_read.compare_snapshots(str(root), before))
+    assert changed.config_changed and changed.commits == 0
+
+
+def test_a_snapshot_that_could_not_be_taken_carries_its_state(tmp_path):
+    root = tmp_path / "plain"
+    root.mkdir()
+    before = asyncio.run(git_read.snapshot(str(root)))
+    assert before.state == git_read.NO_GIT
+    after = asyncio.run(git_read.compare_snapshots(str(root), before))
+    assert (after.state, after.files) == (git_read.NO_GIT, ())
+
+
+# --- 和 git 不同：gitdir 在專案根裡 ----------------------------------------------------------------
+
+
+def test_a_gitdir_inside_the_project_is_not_listed_as_new_files(tmp_path, monkeypatch):
+    """``git init --separate-git-dir src/fake``：git 把 gitdir 的檔列成新檔，Touka 不列也不進快照."""
+    git = real_git(monkeypatch, tmp_path / "home", SETTINGS)
+    root = tmp_path / "repo"
+    (root / "src").mkdir(parents=True)
+    git(root, "init", "-q", "--separate-git-dir", "src/fake")
+    _write(root, "a.txt", "a\n")
+    _write(root, "src/real.txt", "r\n")
+    git(root, "add", "a.txt")
+    expected = {(p, xy) for p, xy in _git_status(git, root) if not p.startswith("src/fake/")}
+    assert any(p.startswith("src/fake/") for p, _xy in _git_status(git, root))  # git 會列
+    assert _mine(_status(root)) == expected == {("a.txt", "A."), ("src/real.txt", "??")}
+    snap = asyncio.run(git_read.snapshot(str(root)))
+    assert not any(p.startswith("src/fake/") for p in snap.files)
+    assert "src/fake/config" in snap.meta

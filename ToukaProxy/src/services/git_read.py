@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import heapq
 import stat
 from dataclasses import dataclass, field
@@ -28,13 +29,11 @@ from typing import TYPE_CHECKING, Any
 from src.services.resource_manager import resource_manager as rm
 from src.utils import git_index, git_refs
 from src.utils.git_command import PRIVATE_KEY_NAMES, PRIVATE_KEY_SUFFIXES
-from src.utils.git_config import MAX_CONFIG_BYTES, RepoConfig, parse_config
+from src.utils.git_config import MAX_CONFIG_BYTES, parse_config
 from src.utils.git_diff import MAX_DIFF_BYTES, MAX_DIFF_LINES, is_binary, text_diff
 from src.utils.git_ignore import MAX_IGNORE_BYTES, IgnoreLimitError, Ignores
-from src.utils.git_index import GitIndexError, IndexEntry, read_index_entries
+from src.utils.git_index import GitIndexError, read_index_entries
 from src.utils.git_objects import (
-    GIT_INVALID,
-    GIT_MISSING,
     GIT_TIMEOUT,
     GIT_TOO_DEEP,
     GIT_TOO_LARGE,
@@ -61,6 +60,8 @@ if TYPE_CHECKING:
     import os
     from collections.abc import Callable
 
+    from src.utils.git_config import RepoConfig
+    from src.utils.git_index import IndexEntry
     from src.utils.git_objects import Commit
 
 MAX_PARALLEL_READS = 2
@@ -97,6 +98,7 @@ _KINDS = {0o100644: "file", 0o100755: "file", 0o100664: "file", 0o120000: "link"
 _GIT_SKIP = frozenset({"objects", "refs", "logs", "index", "HEAD", "ORIG_HEAD", "FETCH_HEAD"})
 _GIT_SKIP_FILES = _GIT_SKIP | {"COMMIT_EDITMSG"}
 _WORD = 0xFFFFFFFF  # index 的 stat 欄位是 32 位元
+_NEVER_RACY = (_WORD + 1, 0)
 _NS = 1_000_000_000
 
 
@@ -105,8 +107,10 @@ class GitBusyError(Exception):
 
 
 class GitStateError(Exception):
-    """這個請求讀不了：``state`` 是 ``no_git``、``unsupported``、``outside``、``too_large``、
-    ``timeout`` 或 ``bad_request``（``reason`` 是 ``path``、``base``、``expect``）.
+    """這個請求讀不了；``state`` 見下.
+
+    ``no_git``、``unsupported``、``outside``、``too_large``、``timeout`` 或 ``bad_request``
+    （``reason`` 是 ``path``、``base``、``expect``）。
     """
 
     def __init__(self, state: str, reason: str | None = None) -> None:
@@ -116,6 +120,8 @@ class GitStateError(Exception):
 
 @dataclass(frozen=True)
 class CommitInfo:
+    """一個 commit：``time`` 是 committer 的 epoch 秒，``author`` 只有名字."""
+
     id: str
     short: str
     subject: str
@@ -125,6 +131,8 @@ class CommitInfo:
 
 @dataclass(frozen=True)
 class HeadSummary:
+    """頂列：``state`` 不是 ``ok`` 時其他欄位是空的."""
+
     state: str
     reason: str | None = None
     branch: str | None = None
@@ -144,6 +152,8 @@ class FileState:
 
 @dataclass(frozen=True)
 class GitStatus(HeadSummary):
+    """``files`` 依路徑排序、最多 ``MAX_STATUS_FILES``；``counts`` 是全部的."""
+
     recent_commits: tuple[CommitInfo, ...] = ()
     counts: dict[str, int] = field(default_factory=dict)
     files: tuple[FileState, ...] = ()
@@ -154,6 +164,8 @@ class GitStatus(HeadSummary):
 
 @dataclass(frozen=True)
 class FileDiff:
+    """``hash`` 是新那邊的內容編號；``hidden`` 時不給內容、行數與編號."""
+
     path: str
     status: str  # added／modified／deleted／unchanged
     binary: bool = False
@@ -169,7 +181,7 @@ class FileDiff:
 
 @dataclass(frozen=True)
 class Snapshot:
-    """回合開始時的專案：``files``／``meta`` 是（路徑 → stat），``clean`` 是 stat 和 index 一樣的檔."""
+    """回合開始時的專案：``files``／``meta`` 是（路徑 → stat）；``clean``：stat 同 index 的."""
 
     state: str
     reason: str | None = None
@@ -181,6 +193,8 @@ class Snapshot:
 
 @dataclass(frozen=True)
 class TurnFile:
+    """這一回合改的一個檔；隱藏的、太大的沒有行數與編號."""
+
     path: str
     change: str  # added／modified／deleted
     additions: int | None
@@ -190,6 +204,8 @@ class TurnFile:
 
 @dataclass(frozen=True)
 class TurnChanges:
+    """回合卡片：``commits`` 是回合中新增的 commit 數（≤ ``MAX_TURN_COMMITS``）."""
+
     state: str
     reason: str | None = None
     base: str | None = None
@@ -337,7 +353,7 @@ class _Walker:
 
     def _ignored(self, parts: tuple[str, ...], is_dir: bool) -> bool:
         try:
-            return self.scan.listed and self.ignores.ignored(parts, is_dir)
+            return not self.scan.listed or self.ignores.ignored(parts, is_dir)  # 超量後全當忽略
         except IgnoreLimitError:
             self.scan.listed = False
             return True
@@ -443,10 +459,9 @@ def _worktree(
         return "D"
     if ("link" if stat.S_ISLNK(info.st_mode) else "file") != entry.kind:
         return "T"
-    executable = bool(info.st_mode & stat.S_IXUSR)
-    if entry.kind == "file" and repo.config.filemode is not False:
-        if executable != (entry.mode == 0o100755):
-            return "M"
+    flipped = bool(info.st_mode & stat.S_IXUSR) != (entry.mode == 0o100755)
+    if entry.kind == "file" and flipped and repo.config.filemode is not False:
+        return "M"
     if _same_stat(entry, info, racy):
         return "."
     if entry.kind == "link" or info.st_size > MAX_OBJECT_BYTES:  # 不讀連結的內容與太大的檔
@@ -499,6 +514,10 @@ def _head_fields(repo: _Repo) -> dict[str, Any]:
     return {"branch": branch, "detached": detached, "head": head, "worktrees": tuple(worktrees)}
 
 
+def _summary(repo: _Repo) -> HeadSummary:
+    return HeadSummary(OK, **_head_fields(repo))
+
+
 def _status(repo: _Repo) -> GitStatus:
     entries = _index(repo)
     scan = _Walker(repo, {e.name.decode("utf-8", "replace") for e in entries},
@@ -535,7 +554,7 @@ def _log(repo: _Repo, limit: int) -> list[CommitInfo]:
 
 
 def _blob_at(repo: _Repo, commit_id: str | None, parts: tuple[str, ...]) -> str | None:
-    """commit 裡這個路徑的一般檔 blob 編號（逐層讀 tree，不攤平整棵）."""
+    """這個 commit 裡這個路徑的一般檔 blob 編號（逐層讀 tree，不攤平整棵）."""
     if not commit_id:
         return None
     oid = _commit(repo, commit_id).tree
@@ -576,7 +595,10 @@ def _old_side(repo: _Repo, parts: tuple[str, ...], base: str) -> str | None:
 def _new_side(
     repo: _Repo, parts: tuple[str, ...], against: str
 ) -> tuple[bytes | None, os.stat_result | None, bool]:
-    """（內容, fstat, 讀得到）：不存在是（None, None, True），不是一般檔案或太大是（None, None, False）."""
+    """（內容, fstat, 讀得到）.
+
+    不存在是（None, None, True），不是一般檔案或太大是（None, None, False）。
+    """
     if against == AGAINST_INDEX:
         oid = _old_side(repo, parts, BASE_INDEX)
         return (repo.store.read(oid, kind="blob").data if oid else None), None, True
@@ -594,12 +616,10 @@ def _diff(repo: _Repo, request: tuple[str, ...], base: str, against: str, extra:
     old_id = _old_side(repo, request, base)
     new, info, readable = _new_side(repo, request, against)
     new_id = object_id("blob", new) if new is not None else None
-    since = expect is not None and expect != new_id
-    shown = {"path": "/".join(request), "status": _change(old_id, new_id, readable)}
-    shown["changed_since"] = since
+    shown: dict[str, Any] = {"path": "/".join(request), "status": _change(old_id, new_id, readable)}
     if _hidden(request, info):
-        return FileDiff(**shown, hidden=True)
-    shown["hash"] = new_id
+        return FileDiff(**shown, hidden=True)  # 編號也不比（不然能拿編號猜內容）
+    shown |= {"changed_since": expect is not None and expect != new_id, "hash": new_id}
     old = _blob(repo, old_id) if readable else None
     if old is not None and (is_binary(old) or is_binary(new or b"")):
         return FileDiff(**shown, binary=True)
@@ -623,7 +643,7 @@ def _change(old_id: str | None, new_id: str | None, readable: bool) -> str:
 
 
 def _git_meta(repo: _Repo, scan: _Scan, cap: int) -> None:
-    """gitdir 與 commondir 底下會影響狀態的檔（config、info/exclude、hook…）的 stat."""
+    """記下 gitdir 與 commondir 底下會影響狀態的檔（config、info/exclude、hook…）的 stat."""
     for base in {repo.dirs.git_dir, repo.dirs.common_dir}:
         stack = [base]
         while stack:
@@ -651,15 +671,18 @@ def _snapshot(repo: _Repo) -> Snapshot:
         raise GitStateError(TOO_LARGE, "ignore_rules")  # 新檔看不到，卡片會漏
     _git_meta(repo, scan, MAX_SNAPSHOT_PATHS)
     racy = _racy_from(repo)
-    clean = {
+    clean = {  # stat 相同的才算；和 index 同一秒寫的（racy）另外比內容
         path: e.oid for path, e in tracked.items()
-        if path in scan.stats and _same_stat(e, scan.stats[path], racy)
+        if path in scan.stats and _same_stat(e, scan.stats[path], _NEVER_RACY)
+        and _worktree(repo, e, (tuple(path.split("/")), scan.stats[path]), racy) == "."
     }  # fmt: skip
     files = {path: _key(info) for path, info in scan.stats.items()}
     return Snapshot(OK, head=repo.head_id, files=files, meta=scan.meta, clean=clean)
 
 
-def _turn_file(repo: _Repo, path: str, before: Snapshot, base: dict[bytes, tuple[int, str]]) -> TurnFile | None:
+def _turn_file(
+    repo: _Repo, path: str, before: Snapshot, base: dict[bytes, tuple[int, str]]
+) -> TurnFile | None:
     parts = tuple(path.split("/"))
     old_id = base[path.encode()][1] if path.encode() in base else None
     new, info, readable = _new_side(repo, parts, AGAINST_WORKTREE)
@@ -706,8 +729,9 @@ def _compare(repo: _Repo, before: Snapshot) -> TurnChanges:
         files += [found] if found else []
     else:
         changed = []
+    commits = _commits_between(repo, before.head, after.head)
     return TurnChanges(
-        OK, base=before.head, head=after.head, commits=_commits_between(repo, before.head, after.head),
+        OK, base=before.head, head=after.head, commits=commits,
         config_changed=before.meta != after.meta, files=tuple(files), truncated=bool(changed),
     )  # fmt: skip
 
@@ -715,44 +739,24 @@ def _compare(repo: _Repo, before: Snapshot) -> TurnChanges:
 # --- 對外的入口 ----------------------------------------------------------------------------------
 
 
-def _summary_sync(root: str, budget: _Budget) -> HeadSummary:
+def _or_state[R](
+    make: Callable[[str, str | None], R], work: Callable[[_Repo], R], root: str, budget: _Budget
+) -> R:
+    """讀不了時回 ``make(state, reason)``（畫面與回合卡片照狀態顯示）."""
     try:
-        return _guarded(lambda repo: HeadSummary(OK, **_head_fields(repo)), root, budget)
+        return _guarded(work, root, budget)
     except GitStateError as exc:
-        return HeadSummary(exc.state, exc.reason)
-
-
-def _status_sync(root: str, budget: _Budget) -> GitStatus:
-    try:
-        return _guarded(_status, root, budget)
-    except GitStateError as exc:
-        return GitStatus(exc.state, exc.reason)
-
-
-def _snapshot_sync(root: str, budget: _Budget) -> Snapshot:
-    try:
-        return _guarded(_snapshot, root, budget)
-    except GitStateError as exc:
-        return Snapshot(exc.state, exc.reason)
-
-
-def _compare_sync(root: str, before: Snapshot, budget: _Budget) -> TurnChanges:
-    if before.state != OK:
-        return TurnChanges(before.state, before.reason)
-    try:
-        return _guarded(lambda repo: _compare(repo, before), root, budget)
-    except GitStateError as exc:
-        return TurnChanges(exc.state, exc.reason)
+        return make(exc.state, exc.reason)
 
 
 async def head_summary(root: str) -> HeadSummary:
     """分支、HEAD 的 commit 與 worktrees（頂列用）；滿了丟 ``GitBusyError``."""
-    return await _run(_summary_sync, root)
+    return await _run(_or_state, HeadSummary, _summary, root)
 
 
 async def status(root: str) -> GitStatus:
-    """``git status`` 加最近 5 個 commit；讀不了時 ``state`` 不是 ``ok``；滿了丟 ``GitBusyError``."""
-    return await _run(_status_sync, root)
+    """``git status`` 加最近 5 個 commit；讀不了時 ``state`` 不是 ok；滿了丟 ``GitBusyError``."""
+    return await _run(_or_state, GitStatus, _status, root)
 
 
 async def log(root: str, limit: int = MAX_LOG) -> list[CommitInfo]:
@@ -774,8 +778,10 @@ async def file_diff(
     root: str, path: str, *, base: str = BASE_HEAD, against: str = AGAINST_WORKTREE,
     expect: str | None = None, max_lines: int = MAX_DIFF_LINES,
 ) -> FileDiff:  # fmt: skip
-    """一個檔的 diff：``base`` 是 ``HEAD``、``INDEX`` 或 40 位 commit 編號，``against`` 是工作區或
-    index；``expect`` 是之前的內容編號（不同就 ``changed_since``）。讀不了丟 ``GitStateError``.
+    """一個檔的 diff；讀不了丟 ``GitStateError``.
+
+    ``base`` 是 ``HEAD``、``INDEX`` 或 40 位 commit 編號，``against`` 是工作區或 index；``expect``
+    是之前的內容編號（不同就 ``changed_since``）。
     """
     parts = split_repo_path(path) if isinstance(path, str) else None
     if parts is None or against not in {AGAINST_WORKTREE, AGAINST_INDEX}:
@@ -790,9 +796,12 @@ async def file_diff(
 
 async def snapshot(root: str) -> Snapshot:
     """回合開始時拍的快照（``SNAPSHOT_START_SECONDS`` 內）；滿了丟 ``GitBusyError``."""
-    return await _run(_snapshot_sync, root, seconds=SNAPSHOT_START_SECONDS)
+    return await _run(_or_state, Snapshot, _snapshot, root, seconds=SNAPSHOT_START_SECONDS)
 
 
 async def compare_snapshots(root: str, before: Snapshot) -> TurnChanges:
     """回合結束時再拍一次，和 ``before`` 比出這一回合改的檔（``SNAPSHOT_END_SECONDS`` 內）."""
-    return await _run(_compare_sync, root, before, seconds=SNAPSHOT_END_SECONDS)
+    if before.state != OK:
+        return TurnChanges(before.state, before.reason)
+    work = functools.partial(_compare, before=before)
+    return await _run(_or_state, TurnChanges, work, root, seconds=SNAPSHOT_END_SECONDS)

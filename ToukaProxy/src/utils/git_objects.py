@@ -540,7 +540,7 @@ class ObjectStore:
     def read(
         self, oid: str, *, kind: str | None = None, max_bytes: int = MAX_OBJECT_BYTES
     ) -> GitObject:
-        """讀一個物件並驗雜湊；``kind`` 給了就要相同；次數超過 ``max_reads`` 丟 ``GIT_TOO_LARGE``."""
+        """讀一個物件並驗雜湊；``kind`` 給了就要相同；超過 ``max_reads`` 次丟 ``GIT_TOO_LARGE``."""
         check_oid(oid)
         self._reads += 1
         if self._reads > self.max_reads:

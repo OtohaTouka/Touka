@@ -62,8 +62,8 @@ def _lines(data: bytes) -> list[bytes]:
 def test_random_edits_are_minimal_and_reconstruct():
     rng = random.Random(20261202)
     for _ in range(300):
-        old = b"".join(rng.choice([b"a\n", b"b\n", b"c\n", b"d\n"]) for _ in range(rng.randint(0, 25)))
-        new = b"".join(rng.choice([b"a\n", b"b\n", b"c\n", b"e\n"]) for _ in range(rng.randint(0, 25)))
+        old = b"".join(rng.choices([b"a\n", b"b\n", b"c\n", b"d\n"], k=rng.randint(0, 25)))
+        new = b"".join(rng.choices([b"a\n", b"b\n", b"c\n", b"e\n"], k=rng.randint(0, 25)))
         found = text_diff(old, new)
         a, b = _lines(old), _lines(new)
         assert found.additions + found.deletions == len(a) + len(b) - 2 * _lcs(a, b)
@@ -93,6 +93,18 @@ def test_limits_give_none():
     assert text_diff(far_old, far_new) is None  # 編輯距離 1,200
     near = b"".join(b"n%d\n" % i for i in range(500))
     assert text_diff(far_old[: len(near)], near) is not None
+
+
+def test_added_and_deleted_files_past_the_distance_limit_still_count():
+    """只有新增或只有刪除不用找編輯：1,500 行的新檔、刪檔也有行數（距離上限只限兩邊都有的）."""
+    text = b"".join(b"line %d\n" % i for i in range(1500))
+    added, deleted = text_diff(b"", text), text_diff(text, b"")
+    assert (added.additions, added.deletions) == (1500, 0)
+    assert (deleted.additions, deleted.deletions) == (0, 1500)
+    assert added.lines[0] == "@@ -0,0 +1,1500 @@" and deleted.lines[0] == "@@ -1,1500 +0,0 @@"
+    first = b"".join(b"line %d\n" % i for i in range(100))
+    grown = text_diff(first, text)  # 開頭相同，後面只有新增
+    assert (grown.additions, grown.deletions) == (1400, 0)
 
 
 def test_output_is_capped_at_max_lines():

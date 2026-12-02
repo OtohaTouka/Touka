@@ -153,7 +153,8 @@ F8_ARGUMENT_FEEDERS: Final[frozenset[str]] = frozenset({"xargs", "parallel"})
 # 受保護的分支名（比對前先 casefold）：git_write 不 commit 到這裡（PR 4a）
 PROTECTED_BRANCHES: Final[frozenset[str]] = frozenset({"main", "master"})
 
-# 私鑰一類的檔名（比對前先 repo_paths.folded_name）：讀 git 不顯示內容（PR 1b）
+# 私鑰一類的檔名（比對前先 repo_paths.folded_name）：
+# 讀 git 不顯示內容（PR 1b）、git_write 不 commit（PR 4a）
 PRIVATE_KEY_NAMES: Final[frozenset[str]] = frozenset(
     {"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ecdsa_sk", "id_ed25519_sk"}
 )
