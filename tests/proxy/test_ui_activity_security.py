@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 USERS = {
     "user-a": User(id="user-a", email="a@test.com", hashed_password="...", owned_agents=["Alice"]),
     "user-b": User(id="user-b", email="b@test.com", hashed_password="...", owned_agents=["Bob"]),
+    "user-c": User(id="user-c", email="c@test.com", hashed_password="...", owned_agents=["Alice"]),
 }
 
 HUMAN_ADMIN = AgentIdentity.for_role("admin-user", "admin", is_human=True)
@@ -304,10 +305,14 @@ def running_subagents() -> Iterator[None]:
         )),
         subagent_registry.add(RunningSubagent(
             "secret", "Alice", "sess-incognito", 1_796_000_002.0,
-            call_id="call_3", goal="無痕的目標", incognito=True,
+            call_id="call_3", goal="無痕的目標", incognito=True, requester=_human("user-a"),
         )),
         subagent_registry.add(RunningSubagent(
             "ide-1", "Alice", None, 1_796_000_003.0, call_id="call_4", goal="g",
+        )),
+        subagent_registry.add(RunningSubagent(
+            "nobody", "Alice", "sess-incognito-2", 1_796_000_004.0,
+            call_id="call_5", goal="g", incognito=True,
         )),
     ]  # fmt: skip
     try:
@@ -326,7 +331,18 @@ def test_subagents_only_for_souls_the_caller_can_see(
 ) -> None:
     assert set(_subagents(_activity(client, _human("user-a")))) == {"call_1", "call_3"}
     assert set(_subagents(_activity(client, _human("user-b")))) == {"call_2"}
-    assert set(_subagents(_activity(client, HUMAN_ADMIN))) == {"call_1", "call_2", "call_3"}
+    assert set(_subagents(_activity(client, HUMAN_ADMIN))) == {"call_1", "call_2"}
+
+
+def test_an_incognito_subagent_is_only_listed_for_whoever_sent_it(
+    client: TestClient, running_subagents: None
+) -> None:
+    """無痕對話別人打不開：同一個靈魂的其他主人、管理員都看不到它的子代理（代號與對話編號也不給）."""
+    assert set(_subagents(_activity(client, _human("user-c")))) == {"call_1"}
+    for viewer in (HUMAN_ADMIN, DEBUGGER, OWNER_AGENT):
+        rows = _subagents(_activity(client, viewer))
+        assert "call_3" not in rows and "call_5" not in rows
+        assert "sess-incognito" not in str(rows)
 
 
 def test_subagent_rows_are_whitelisted_and_trimmed(

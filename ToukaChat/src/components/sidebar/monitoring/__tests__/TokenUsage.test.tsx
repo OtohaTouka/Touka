@@ -39,6 +39,13 @@ describe('TokenUsage — P3b nested shape', () => {
     expect(screen.getByTitle('__subagent_aaaa0003__')).toBeInTheDocument();
   });
 
+  it('靈魂名字剛好是物件內建屬性（constructor）時照舊顯示名字', () => {
+    const one = { OpenAI: { prompt_tokens: 1, completion_tokens: 1, total_cost_usd: 0 } };
+    render(<TokenUsage tokenUsage={{ constructor: one, toString: one }} subagents={{}} />);
+    expect(screen.getByText('constructor')).toBeInTheDocument();
+    expect(screen.getByText('toString')).toBeInTheDocument();
+  });
+
   it('shows a placeholder when there is no usage', () => {
     render(<TokenUsage tokenUsage={{}} />);
     expect(screen.getByText('No usage recorded')).toBeInTheDocument();

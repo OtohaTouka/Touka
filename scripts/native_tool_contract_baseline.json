@@ -3373,6 +3373,10 @@
           [
             "base_ctx",
             "session_id"
+          ],
+          [
+            "base_ctx",
+            "ui_requester"
           ]
         ],
         "dynamic": []
@@ -3790,6 +3794,14 @@
           "label",
           "goal",
           "incognito"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_label_of": {
+        "parameters": [
+          "task_id"
         ],
         "kwargs": null,
         "reads": [],

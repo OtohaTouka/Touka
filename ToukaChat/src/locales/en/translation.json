@@ -1999,7 +1999,6 @@
     },
     "subagent": {
       "card_label": "Subagent",
-      "unnamed": "No name",
       "running": "Running",
       "mode_background": "Runs in the background; the result is read later",
       "mode_sync": "Waits for it to finish",

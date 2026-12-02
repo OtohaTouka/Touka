@@ -62,7 +62,7 @@ from src.services.isolation import profiles, project_binding, project_space
 from src.services.process_registry import process_registry, terminate_processes
 from src.services.resource_manager import resource_manager
 from src.services.rhythm_service import rhythm_service
-from src.services.stream_buffer_service import stream_buffer_service
+from src.services.stream_buffer_service import same_requester, stream_buffer_service
 from src.services.subagent_registry import subagent_registry
 from src.utils.activity_visibility import agent_visibility, record_agent
 from src.utils.async_db import (
@@ -90,6 +90,8 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from starlette.responses import Response
+
+    from src.services.subagent_registry import RunningSubagent
 
 
 class SessionPersistenceRoute(APIRoute):
@@ -736,13 +738,18 @@ async def get_session_activity(
         streams=stream_buffer_service.active_session_ids_of(identity),
         background=background,
         finished=finished,
-        subagents=_running_subagents(can_see),
+        subagents=_running_subagents(identity, can_see),
         cursor=cursor,
     )
 
 
-def _running_subagents(can_see: Callable[[object], bool]) -> list[RunningSubagentActivity]:
-    """還在跑的子代理（ADR-0342）：看得到派它的靈魂才列；無痕對話不回目標，派它的靈魂一律不回。"""
+def _running_subagents(
+    identity: AgentIdentity, can_see: Callable[[object], bool]
+) -> list[RunningSubagentActivity]:
+    """還在跑的子代理（ADR-0342）：看得到派它的靈魂才列；派它的靈魂一律不回。
+
+    無痕對話別人打不開，它的子代理只回給送出那一輪的人（同 ``streams``），而且不回目標。
+    """
     return [
         RunningSubagentActivity(
             call_id=entry.call_id,
@@ -751,9 +758,15 @@ def _running_subagents(can_see: Callable[[object], bool]) -> list[RunningSubagen
             goal_preview=None if entry.incognito else entry.goal[:ACTIVITY_GOAL_CHARS],
             started_at=round(entry.started_at * _MS_PER_SECOND),
         )
-        for entry in subagent_registry.running_in_conversations()
-        if entry.session_id is not None and can_see(entry.parent_agent_id)
+        for entry in subagent_registry.running()
+        if entry.session_id is not None
+        and can_see(entry.parent_agent_id)
+        and (not entry.incognito or _sent_by(entry, identity))
     ]
+
+
+def _sent_by(entry: RunningSubagent, identity: AgentIdentity) -> bool:
+    return entry.requester is not None and same_requester(entry.requester, identity)
 
 
 @router.delete("/sessions/{session_id}")

@@ -27,7 +27,7 @@ export function RunningSubagentsBar() {
       {open && (
         <ul className="ml-5 mt-1 flex flex-col gap-0.5">
           {rows.map((row, index) => (
-            <li key={row.call_id ?? index} className="break-words">
+            <li key={`${index}:${row.call_id ?? ''}`} className="break-words">
               <span className="font-bold">{row.label}</span>
               {t('chat.subagent.separator')}
               <span>{row.goal_preview ?? t('chat.subagent.goal_hidden')}</span>

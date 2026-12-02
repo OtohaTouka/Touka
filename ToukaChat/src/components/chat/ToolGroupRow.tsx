@@ -7,6 +7,8 @@ import { ChevronDown, ChevronRight, Wrench } from 'lucide-react';
 import type { ToolStep } from '@/lib/tree_history';
 import type { TurnNotice } from '@/lib/chat/turnNotices';
 import { ToolStepTracker } from './ToolStepTracker';
+import { useRunningSubagents } from './RunningSubagentsContext';
+import { subagentCallIds } from './SubagentCard';
 
 /** 收成一行時摘要最多列幾個工具名稱。 */
 const MAX_SUMMARY_TOOLS = 5;
@@ -29,13 +31,14 @@ interface GroupCounts {
   form: number;
 }
 
-function countSteps(steps: readonly ToolStep[]): GroupCounts {
+/** `subagentBusy`：派出的子代理還在跑（背景派出的那一步早就回成功了，chat-readability A2 PR B）。 */
+function countSteps(steps: readonly ToolStep[], subagentBusy: (step: ToolStep) => boolean): GroupCounts {
   const counts: GroupCounts = { failed: 0, notRun: 0, running: 0, awaiting: 0, form: 0 };
   for (const step of steps) {
     if (step.status === 'awaiting_approval') {
       if (step.interaction) counts.form += 1;
       else counts.awaiting += 1;
-    } else if (step.status === 'running') counts.running += 1;
+    } else if (step.status === 'running' || subagentBusy(step)) counts.running += 1;
     else if (neverRan(step)) counts.notRun += 1;
     else if (step.status === 'error') counts.failed += 1;
   }
@@ -55,7 +58,8 @@ interface ToolGroupRowProps {
 export function ToolGroupRow({ steps, notes }: ToolGroupRowProps) {
   const { t } = useTranslation();
   const [chosen, setChosen] = useState<boolean | null>(null);
-  const counts = countSteps(steps);
+  const running = useRunningSubagents();
+  const counts = countSteps(steps, step => subagentCallIds(step).some(id => running.some(row => row.call_id === id)));
   const attention = Object.values(counts).some(count => count > 0);
   const open = chosen ?? attention;
 

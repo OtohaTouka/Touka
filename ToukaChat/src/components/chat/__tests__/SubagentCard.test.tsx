@@ -32,7 +32,7 @@ describe('子代理卡片（chat-readability A2 PR B）', () => {
     expect(within(first).getByText('看 a.py')).toBeInTheDocument();
     expect(within(first).queryByText('還在跑')).not.toBeInTheDocument();
     expect(within(second).getByText('還在跑')).toBeInTheDocument();
-    expect(within(first).getAllByText('沒取代號').length).toBe(1);
+    expect(within(first).getByText('subagent')).toBeInTheDocument();
     expect(within(first).getByText('背景執行，之後讀結果')).toBeInTheDocument();
     expect(screen.queryByText(/secret-token/)).not.toBeInTheDocument();
   });
@@ -68,6 +68,15 @@ describe('子代理卡片（chat-readability A2 PR B）', () => {
     expect(within(items[1]).getByText('two')).toBeInTheDocument();
     expect(within(items[1]).getByText('還在跑')).toBeInTheDocument();
     expect(screen.getByText('等全部做完')).toBeInTheDocument();
+  });
+
+  it('沒有執行或派不出去的不畫卡片', () => {
+    renderWith([
+      { ...background('call_1', 'g'), status: 'error', blocked: true, result: '{"status":"error","error_class":"permission_denied","message":"no"}' },
+      { ...background('call_2', 'g'), status: 'error', result: '{"status":"error","error_class":"validation_error","message":"bad"}' },
+      { ...background('call_3', 'g'), status: 'success' },
+    ], []);
+    expect(screen.getAllByRole('group', { name: '子代理' })).toHaveLength(1);
   });
 
   it('其他工具沒有卡片；參數壞掉也不出錯', () => {

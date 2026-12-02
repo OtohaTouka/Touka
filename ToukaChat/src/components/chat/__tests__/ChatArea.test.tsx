@@ -63,6 +63,13 @@ vi.mock('@/lib/providers/ModelProvider', () => ({
 }));
 // 刻意不提供 syncSession——回歸鎖：deepResearch/mcpDispatcher toggle 不得依賴它。
 vi.mock('@/lib/providers/SessionListProvider', () => ({ useSessionList: vi.fn() }));
+const subagents = vi.hoisted(() => ({ scopeSession: null as string | null }));
+vi.mock('../RunningSubagentsContext', () => ({
+  RunningSubagentsScope: ({ sessionId, children }: { sessionId: string; children: React.ReactNode }) => {
+    subagents.scopeSession = sessionId;
+    return children;
+  },
+}));
 vi.mock('@/lib/providers/ProjectProvider', () => ({ useProjects: () => ({ projects: [] }) }));
 vi.mock('@/hooks/useFeedback', () => ({
   useFeedback: () => ({ feedbackState: {}, submit: vi.fn() }),
@@ -335,6 +342,12 @@ describe('ChatArea 子代理在跑（chat-readability A2 PR B）', () => {
     const item = itemContent?.(0, { id, role, content: id, parentId: null, childrenIds: [] });
     return (item?.props as { children: React.ReactElement<{ showRunningSubagents?: boolean }> }).children.props.showRunningSubagents;
   };
+
+  it('開著的這段對話還在跑的子代理放進去給卡片與回覆上方', () => {
+    subagents.scopeSession = null;
+    renderChatArea();
+    expect(subagents.scopeSession).toBe('s1');
+  });
 
   it('只有最新一則回覆顯示「目前 N 個子代理在跑」', () => {
     renderChatArea();

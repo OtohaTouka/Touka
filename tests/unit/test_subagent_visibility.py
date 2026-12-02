@@ -7,8 +7,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
+import threading
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
@@ -28,6 +30,7 @@ from src.tools import subagent_tools as st
 from src.utils.time_utils import get_current_epoch, get_current_epoch_ms
 
 _SOUL = AgentIdentity.for_role("Sumi", "Owner", capabilities=["*"])
+_HUMAN = AgentIdentity.for_role("user-a", "normal", is_human=True, owned_agents=["Sumi"])
 _WAIT_S = 10.0
 
 
@@ -83,9 +86,54 @@ async def test_a_background_subagent_is_listed_with_its_call_id_and_goal(seen, z
 
 
 async def test_an_incognito_subagent_is_marked(seen, zone_data_root):
-    await _background("g", _ctx("s-vis-inc", incognito=True), _call_id="call_1")
+    ctx = _ctx("s-vis-inc", incognito=True, ui_requester=_HUMAN)
+    await _background("g", ctx, _call_id="call_1")
     (entry,) = seen.running
     assert entry.incognito is True
+    assert entry.requester == _HUMAN
+
+
+async def test_a_number_as_task_id_still_runs(seen, zone_data_root):
+    """模型把代號填成數字：照樣派出，登記表與統計檔都寫成文字."""
+    await _background("g", _ctx("s-vis-num"), task_id=7, _call_id="call_4")
+    (entry,) = seen.running
+    assert entry.label == "7"
+    assert _origin(seen.identities[0])["label"] == "7"
+
+
+async def test_waiting_for_it_also_records_the_call_id(seen, zone_data_root):
+    await st._dispatch_and_wait(
+        goal="g", identity=_SOUL, request_id="r", base_ctx=_ctx("s-vis-sync"), model=None,
+        task_id=None, read_only=False, call_id="call_s",
+    )  # fmt: skip
+    (entry,) = seen.running
+    assert entry.call_id == "call_s"
+
+
+async def test_cancelled_while_writing_the_origin_still_leaves_the_registry(
+    seen, zone_data_root, monkeypatch
+):
+    started, release = threading.Event(), threading.Event()
+
+    def _slow(*_a: Any, **_kw: Any) -> None:
+        started.set()
+        release.wait(_WAIT_S)
+
+    monkeypatch.setattr(st, "_note_origin", _slow)
+    task = asyncio.create_task(st._run_subagent(
+        goal="g", parent_identity=_SOUL, parent_request_id="r", base_ctx=_ctx("s-vis-cancel"),
+        model="m", call_id="call_c",
+    ))  # fmt: skip
+    try:
+        assert await asyncio.to_thread(started.wait, _WAIT_S)
+        running = subagent_registry.running_in("Sumi", "s-vis-cancel")
+        assert [entry.call_id for entry in running] == ["call_c"]
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        release.set()
+    assert subagent_registry.running_in("Sumi", "s-vis-cancel") == []
 
 
 async def test_each_subagent_in_a_group_has_its_own_call_id(seen, zone_data_root, monkeypatch):
@@ -127,6 +175,16 @@ async def test_a_failed_origin_write_does_not_stop_the_subagent(seen, zone_data_
 
     monkeypatch.setattr(resource_manager, "write_json", _boom)
     await _background("g", _ctx("s-vis-origin-fail"), _call_id="call_3")
+    assert len(seen.running) == 1
+
+
+async def test_a_bad_origin_record_does_not_stop_the_subagent(seen, zone_data_root, monkeypatch):
+    def _bad(**_kw: Any) -> None:
+        msg = "bad origin"
+        raise ValueError(msg)
+
+    monkeypatch.setattr(st, "SubagentOrigin", _bad)
+    await _background("g", _ctx("s-vis-origin-bad"), _call_id="call_5")
     assert len(seen.running) == 1
 
 

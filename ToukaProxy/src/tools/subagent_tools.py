@@ -110,6 +110,7 @@ logger = logging.getLogger(__name__)
 
 _SUB_PREFIX = SUBAGENT_ID_PREFIX
 _SUB_SEQ = itertools.count(1)
+_UNNAMED_LABEL = "subagent"  # 沒給 task_id 時的代號（畫面上的卡片也寫這個）
 _SUB_TIMEOUT_SECONDS = SUBAGENT_TIMEOUT_SECONDS
 _RESULT_SUMMARY_MAX = 4000
 # 結果太長時保留結尾（子代理的結論寫在最後），開頭標明省略了（ADR-0318）
@@ -433,7 +434,7 @@ async def _run_subagent(
     base_ctx: Any,
     model: str | None,
     read_only: bool = False,
-    label: str = "subagent",
+    label: str = _UNNAMED_LABEL,
     notices: list[dict[str, Any]] | None = None,
     parent_stream_id: str | None = None,
     call_id: str | None = None,
@@ -469,6 +470,7 @@ async def _run_subagent(
     reply = ""
     deadline = asyncio.timeout(_SUB_TIMEOUT_SECONDS)
     incognito = bool(base_ctx.get("incognito"))
+    requester = base_ctx.get("ui_requester")
     key = subagent_registry.add(
         RunningSubagent(
             label,
@@ -478,6 +480,7 @@ async def _run_subagent(
             call_id=call_id,
             goal=goal[:GOAL_KEEP_CHARS],
             incognito=incognito,
+            requester=requester if isinstance(requester, AgentIdentity) else None,
         )
     )
     try:
@@ -527,20 +530,25 @@ def _note_origin(
 ) -> None:
     """在子代理的統計資料夾記下誰派的、做什麼，給統計頁（ADR-0342）；無痕只記誰派的與時間.
 
-    寫不進去只記一行，子代理照跑。
+    建不出來或寫不進去都只記一行，子代理照跑。
     """
-    origin = SubagentOrigin(
-        parent_agent_id=parent,
-        label=None if incognito else label[:ORIGIN_LABEL_CHARS],
-        goal=None if incognito else goal[:ORIGIN_GOAL_CHARS],
-        started_at=get_current_epoch_ms(),
-        incognito=incognito,
-    )
     try:
+        origin = SubagentOrigin(
+            parent_agent_id=parent,
+            label=None if incognito else label[:ORIGIN_LABEL_CHARS],
+            goal=None if incognito else goal[:ORIGIN_GOAL_CHARS],
+            started_at=get_current_epoch_ms(),
+            incognito=incognito,
+        )
         path = Path(resource_manager.get_stats_path(sub_identity)) / ORIGIN_FILE
         resource_manager.write_json(path, origin.model_dump(exclude_defaults=True))
     except Exception:
         logger.warning("Could not record who dispatched %s", sub_identity.agent_id, exc_info=True)
+
+
+def _label_of(task_id: object) -> str:
+    """子代理的代號一律是文字：模型可能把 task_id 填成數字（工具參數不驗型別）。"""
+    return str(task_id) if task_id else _UNNAMED_LABEL
 
 
 async def _subagent_scope(
@@ -787,7 +795,7 @@ async def _run_and_deliver(
     Phase 4（需求 3）：deliver 後**雙寫耐久落盤**（requester vault），使結果跨重啟
     仍可重讀——記憶體 Event 重啟即失、但結果不失（``await_dispatch_result`` 耐久優先）。
     """
-    label = task_id or "subagent"
+    label = _label_of(task_id)
     notices: list[dict[str, Any]] = []
     try:
         text = await _run_subagent(
@@ -935,7 +943,7 @@ async def _dispatch_and_wait(
 
     和 ``run_subagent_group`` 同一條路（同一個 ``_run_subagent``）；不產生憑證、不寫耐久結果。
     """
-    label = task_id or "subagent"
+    label = _label_of(task_id)
     notices: list[dict[str, Any]] = []
     try:
         text = await _run_subagent(
@@ -1052,7 +1060,7 @@ async def dispatch_subagent(
         name=f"subagent:{token[:8]}",
     )
 
-    label = task_id or "subagent"
+    label = _label_of(task_id)
     return tool_errors.build_tool_success(
         f"已在 Touka 內部派出子代理（{label}）執行中。",
         callback_token=token,

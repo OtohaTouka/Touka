@@ -1991,7 +1991,6 @@
     },
     "subagent": {
       "card_label": "子代理",
-      "unnamed": "沒取代號",
       "running": "還在跑",
       "mode_background": "背景執行，之後讀結果",
       "mode_sync": "等它做完",

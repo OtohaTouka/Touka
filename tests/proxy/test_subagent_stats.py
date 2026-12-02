@@ -30,6 +30,7 @@ INCOGNITO = "__subagent_aaaa0002__"
 OLD_RECORD = "__subagent_aaaa0003__"
 BROKEN = "__subagent_aaaa0004__"
 EXTRA_FIELD = "__subagent_aaaa0005__"
+SOUL = "Alice"  # 不是子代理：資料夾裡就算有 subagent.json 也不看
 
 
 def _stats_dir(agent_id: str) -> Path:
@@ -46,8 +47,9 @@ def _write(agent_id: str, name: str, content: str) -> None:
 @pytest.fixture
 def stats_folders(zone_data_root: Path) -> None:
     usage = json.dumps({"openai": {"prompt_tokens": 10, "completion_tokens": 5}})
-    for agent in (WITH_GOAL, INCOGNITO, OLD_RECORD, BROKEN, EXTRA_FIELD):
+    for agent in (WITH_GOAL, INCOGNITO, OLD_RECORD, BROKEN, EXTRA_FIELD, SOUL):
         _write(agent, "token_usage.json", usage)
+    _write(SOUL, ORIGIN_FILE, json.dumps({"parent_agent_id": "Bob", "started_at": 4}))
     _write(WITH_GOAL, ORIGIN_FILE, json.dumps(
         {"parent_agent_id": "Alice", "label": "docs", "goal": "整理 docs", "started_at": 1}
     ))  # fmt: skip
@@ -78,7 +80,7 @@ def _stats(client: TestClient, identity: AgentIdentity) -> dict[str, Any]:
 
 def test_each_subagent_says_who_sent_it(client: TestClient, stats_folders: None) -> None:
     body = _stats(client, HUMAN_ADMIN)
-    assert {WITH_GOAL, INCOGNITO, OLD_RECORD} <= set(body["token_usage"])
+    assert {WITH_GOAL, INCOGNITO, OLD_RECORD, SOUL} <= set(body["token_usage"])
     assert body["subagents"] == {
         WITH_GOAL: {
             "parent_agent_id": "Alice", "label": "docs", "goal": "整理 docs",

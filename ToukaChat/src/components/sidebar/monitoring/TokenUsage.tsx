@@ -16,13 +16,14 @@ const NO_SUBAGENTS: SubagentOriginMap = {};
 
 /** 子代理寫成「派它的：X・目標」（無痕只寫誰派的）；其他身分照舊用 ID。 */
 function subagentName(agent: string, subagents: SubagentOriginMap, t: TFunction): string | null {
-  const origin = subagents[agent];
+  // 只看自己的欄位：名字剛好是 constructor 這類內建屬性的靈魂不能被當成子代理
+  const origin = Object.hasOwn(subagents, agent) ? subagents[agent] : undefined;
   if (!origin) {
     return agent.toLowerCase().startsWith(SUBAGENT_ID_PREFIX) ? t("sidebar.token_usage.subagent_legacy") : null;
   }
   const parent = origin.parent_agent_id;
   if (origin.incognito) return t("sidebar.token_usage.subagent_incognito", { parent });
-  const what = origin.goal ?? origin.label ?? t("chat.subagent.unnamed");
+  const what = origin.goal ?? origin.label ?? agent;
   return t("sidebar.token_usage.subagent", { parent, what });
 }
 

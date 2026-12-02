@@ -29,6 +29,7 @@ from src.services.resource_manager import resource_manager
 from src.services.telemetry import cache_hit_rates
 from src.utils.activity_visibility import agent_visibility, record_agent
 from src.utils.home_handover_db import list_failed_handovers
+from src.utils.presence import SUBAGENT_ID_PREFIX
 
 if TYPE_CHECKING:
     from src.services.models.pricing_status import PricingStatus
@@ -109,7 +110,10 @@ async def get_touka_stats(
     for agent, stats_dir in agent_stats_list:
         if not _can_see(agent):
             continue
-        origin = _subagent_origin(stats_dir)
+        # 只看子代理的資料夾：靈魂的資料夾裡就算有 subagent.json 也不當成子代理
+        origin = (
+            _subagent_origin(stats_dir) if agent.lower().startswith(SUBAGENT_ID_PREFIX) else None
+        )
         if origin is not None:
             subagents[agent] = origin
         tpath = Path(stats_dir) / "token_usage.json"

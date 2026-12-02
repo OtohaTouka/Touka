@@ -3,13 +3,15 @@
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { ToolStep } from '@/lib/tree_history';
-import { firstJsonObject } from '@/lib/tool_result';
+import { firstJsonObject, parseToolResult } from '@/lib/tool_result';
 import { useRunningSubagents } from './RunningSubagentsContext';
 
 const SINGLE_TOOL = 'dispatch_subagent';
 const GROUP_TOOL = 'dispatch_subagent_group';
 /** 卡片上的目標只顯示前幾個字（和後端工作狀態回的一樣長）。 */
 const GOAL_PREVIEW_CHARS = 80;
+/** 沒給代號時後端登記的名字（回覆上方那一行也寫這個）。 */
+const UNNAMED_LABEL = 'subagent';
 
 interface CardItem {
   label: string;
@@ -26,22 +28,36 @@ export function isSubagentStep(step: ToolStep): boolean {
   return step.tool === SINGLE_TOOL || step.tool === GROUP_TOOL;
 }
 
-/** 從派工那一步的參數讀出每個子代理（代號照後端的規則：群組沒給是 sub1、sub2…）。 */
-function cardItems(step: ToolStep, unnamed: string): CardItem[] {
+const subtasksOf = (step: ToolStep): unknown[] => {
+  const args = isRecord(step.args) ? step.args : {};
+  return Array.isArray(args.subtasks) ? args.subtasks : [];
+};
+
+/** 後端登記這一步派出的子代理用的工具編號（工具組判斷「還有子代理在跑」也用它）。 */
+export function subagentCallIds(step: ToolStep): string[] {
+  if (step.tool === SINGLE_TOOL) return [step.id];
+  if (step.tool === GROUP_TOOL) return subtasksOf(step).map((_, index) => `${step.id}#${index + 1}`);
+  return [];
+}
+
+/** 從派工那一步的參數讀出每個子代理（代號照後端的規則：沒給是 subagent，群組是 sub1、sub2…）。 */
+function cardItems(step: ToolStep): CardItem[] {
   const args = isRecord(step.args) ? step.args : {};
   const goal = (value: unknown) => text(value)?.slice(0, GOAL_PREVIEW_CHARS) ?? null;
+  const callIds = subagentCallIds(step);
   if (step.tool === SINGLE_TOOL) {
-    return [{ label: text(args.task_id) ?? unnamed, goal: goal(args.goal), callId: step.id }];
+    return [{ label: text(args.task_id) ?? UNNAMED_LABEL, goal: goal(args.goal), callId: callIds[0] }];
   }
-  const subtasks = Array.isArray(args.subtasks) ? args.subtasks : [];
-  return subtasks.map((spec, index) => {
+  return subtasksOf(step).map((spec, index) => {
     const fields = isRecord(spec) ? spec : {};
-    return {
-      label: text(fields.task_id) ?? `sub${index + 1}`,
-      goal: goal(fields.goal),
-      callId: `${step.id}#${index + 1}`,
-    };
+    return { label: text(fields.task_id) ?? `sub${index + 1}`, goal: goal(fields.goal), callId: callIds[index] };
   });
+}
+
+/** 被擋下、核准被拒、參數不對：子代理沒有派出去，不畫卡片（那一列自己寫了原因）。 */
+function neverDispatched(step: ToolStep): boolean {
+  const kind = parseToolResult(step.result).kind;
+  return step.blocked === true || kind === 'error' || kind === 'denied';
 }
 
 /** 背景跑、等它做完或等全部做完；結果還沒回來的單一派工不寫。 */
@@ -68,7 +84,8 @@ function SubagentLine({ item, running }: { item: CardItem; running: boolean }) {
 export function SubagentCard({ step }: { step: ToolStep }) {
   const { t } = useTranslation();
   const running = useRunningSubagents();
-  const items = cardItems(step, t('chat.subagent.unnamed'));
+  if (neverDispatched(step)) return null;
+  const items = cardItems(step);
   const isRunning = (item: CardItem) => running.some(row => row.call_id === item.callId);
   const mode = describeMode(step, t);
 
