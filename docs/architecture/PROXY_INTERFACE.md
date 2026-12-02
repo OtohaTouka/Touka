@@ -2,6 +2,13 @@
 
 > **TL;DR** — JWT 雙軌 Token（Access 1h + Refresh 30d；`auth_service.py` `now_sec + 3600` 為 SSOT）；所有端點需 `Depends(get_verified_identity)` 或在 `endpoint_auth_allowlist.py`；三種模式 Manual/Auto/YOLO＋程式常數底線＋Auto 審查員（ADR-0246）；`/heartbeat/awaken` token 驗證唯一入口 `verify_heartbeat_token()` Depends；MCP workload OAuth（ADR-0207）只開 HEARTBEAT、要求單一 Proxy process＋local filesystem lock，enterprise 維持 fail-closed；MCP client／server 為 modern-only `2026-07-28`（ADR-0221），discovery 錯誤 fail-loud 不重連 legacy；`/v1/creation/*` 創建端點限 Owner/admin。
 
+## 底線 F8 與不再寫交班檔（2026-12-01，ADR-0341 git-integration PR 5）
+
+- 底線多一類 F8（`HUMAN_ONLY_CATEGORIES`，`FLOOR_LABELS["F8"]="git push or history changes"`），只看終端指令（`terminal_execute`）：推送一類的 git 子指令（`push`、`send-pack`、`http-push`、`send-email`、`imap-send`、`svn`、`p4`、`subtree`）、`git-xxx`、`gh`／`glab`／`hub`／`tea`、別名與外部指令、認不得的 git 全域選項、帶值的 `-c`／`--config-env`／`--exec-path=`、指令裡設 `GIT_` 開頭的環境變數，以及「看」與「整理暫存區」以外的子指令（子指令分大小寫；`merge-base`、`remote` 的看、`config` 的讀取、`reflog`、`worktree list` 也算看；`grep -O`、`--ext-diff`、`--textconv` 算 F8）。另外 `xargs`／`parallel` 帶出的 git、從標準輸入讀指令的 shell（`| sh`）、大括號展開、萬用字元的 git 指令名也算；heredoc 的內文只有交給 shell、`source`，或沒加引號又有 `$(…)`、反引號時才當指令；註解（`#`）略過；`config --comment`（含縮寫 `--co`、`--c`）、`config --` 算 F8（`switch`、`checkout`、`branch`、`tag` 只准列舉的完整選項，`stash` 只准不帶參數或 `list`、`show`）。名單在 `utils/git_command.py`。
+- 三種模式都是 `HUMAN_ONLY`：有人在場跳卡（`human_only: true`），沒人在場回 `permission_denied`（`reason=human_only`），審查員與 YOLO 都推翻不了；黑名單的 DENY 照舊優先。F1–F7 同時命中時 `metadata["hard_floor"]` 是原本的類別。`/debug/execute` 在 YOLO 下也拒絕。
+- 換靈魂存對話（`POST /v1/ui/sessions/{session_id}`）不再在專案根寫 `.touka_handover.md`；已經有的不刪。回應不變。
+- 端點、請求／回應 schema、OpenAPI、錯誤碼都不變。
+
 ## 子代理在專用空間的專案裡跑指令（2026-11-26，ADR-0333）
 
 - `dispatch_subagent`、`dispatch_subagent_group` 派出的子代理，下面全部成立才列出、才能執行 `execute_command`、`get_command_result`、`stop_command`：派它的那一輪是有人在場的聊天、有 `session_id` 與它自己的回覆串流（沒有串流的請求不算）、不是無痕、派出時的模式是 Auto 或 YOLO、綁定的專案在專用空間而且結構檢查通過、不是 `read_only`。派出時算一次，模型改不到；派出後改模式不影響。
@@ -367,13 +374,13 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 
 - 模式值：對話存檔（`POST /v1/ui/sessions/{session_id}`）、`/debug/execute`、`/heartbeat/awaken` 的 `auth_level` 只收 `Manual`／`Auto`／`YOLO`，舊名稱回 422。讀取已存的舊值時 `ReadOnly`、`SafeAuto` 與看不懂的值當 `Manual`、`FullYOLO` 當 `YOLO`；快照、清單、ToolLayer、MCP MRTR 都只看到新名稱，下一次存檔自然寫回新名稱。
 - 模式授權在對話存檔時判定：存檔後是 Auto／YOLO 的對話，只有 admin 或該靈魂的擁有者能寫；能存取這個對話、但兩者都不是的人，寫入照樣成功、模式存成 `Manual`（前端重讀後顯示）。請求 body 的 `auth_level`（聊天、IDE 帶的）不是模式來源，MonitorLayer 不再處理模式。無痕請求一律 `Manual`，即使帶著已存成 Auto／YOLO 的 session id（ToolLayer 在所有模式來源之後最後套 `enforce_incognito_manual`，子代理執行 ctx 也套）。
-- 決策：`AuthPoliciesConfig.evaluate` 先看程式常數底線（F1–F7），再看黑名單、風險分類與三模式表。新效果 `HUMAN_ONLY`（只有人能核准）與 `REVIEW`（Auto 的終端與 dangerous 工具交審查員）。
+- 決策：`AuthPoliciesConfig.evaluate` 先看程式常數底線（F1–F8；F8 見 ADR-0341），再看黑名單、風險分類與三模式表。新效果 `HUMAN_ONLY`（只有人能核准）與 `REVIEW`（Auto 的終端與 dangerous 工具交審查員）。
 - 工具錯誤：無人在場遇到 `HUMAN_ONLY` 回 `permission_denied`（`reason=human_only`）；審查員拒絕、無人在場不跑終端、需要人但沒人在場分別帶 `touka_error_code` 1118 `AUTO_REVIEW_DENIED`、1119 `AUTO_REVIEW_HEADLESS_TERMINAL`、1120 `AUTO_REVIEW_UNAVAILABLE`。
 - 審批事件：`tool_approval_request` 多兩個選用欄位，`review_reason`（審查員轉人的理由，截到 300 字）與 `human_only: true`（只有人能核准）；沒有新事件種類，核准仍走 `/v1/tools/approve/{exec_id}`，只有人類核准能滿足 `HUMAN_ONLY`。
 - 審查員設定：`GET`／`POST /v1/autonomy` 多 `auto_review` 區塊（`model`、`max_tokens`、`timeout_s`、`headless_terminal`；`model` 預設空白＝每次轉人或拒絕）。`auto_review` 有變更時只有人類 admin 能改（其他回 403 `AUTH_ADMIN_REQUIRED`，其他欄位照舊 Owner／Debugger／admin）；新設定的 `model` 必須空白或在 reviewer-models 清單內，否則 422 `VALIDATION_ERROR`（R-2c）。新端點 `GET /v1/autonomy/reviewer-models`（Owner／Debugger／admin）回 `{"models":[{"id","name","provider"}]}`，只列供應商金鑰已設定、啟用中的一般模型。費用經 `complete_once` 記在被審的靈魂、provider 標籤 `auto_reviewer`。
 - `<continuity>` 多「這段對話是什麼」（SNS 一律外人、家、心跳在家或頻道、子對話、內部頻道、無痕）；SNS 訊息在固定開頭之後多一行平台、私訊或公開、發言者名稱（中和過）與代號、附件數（ADR-0322 PR 3）。
 - 心跳：`security_level` 的 `safe`→Auto、`full`→YOLO、其他→Manual；`/retrigger` 固定 Auto。脈衝在 `dispatch_request` 前跑 ToolLayer，請求第一次帶工具（KF-4）。
-- `/debug/execute`：YOLO 下遇到底線 F1–F4、F7 指令也拒絕（`reason=human_only`）。
+- `/debug/execute`：YOLO 下遇到底線 F1–F4、F7、F8 指令也拒絕（`reason=human_only`）。
 - IDE：只有人類在 Touka 卡片核准時，`call_ide_tool` 才在 tools/call 的 `_meta` 放 `"touka.dev/human-approval"`（HMAC 標記，見 IDE_INTERFACE）。
 - OpenAPI 已在沙盒內重生（模式 Literal、`auto_review`、審查員模型清單）。
 
@@ -998,7 +1005,7 @@ edit_soul沿既有0-based/min50/protected delete；dispatch_subagent_group每批
 ### 1. 工具執行安全與三種模式 (HITL & Auth Modes) ⭐
 所有具備執行能力的工具調用都會觸發二次攔截與 ABAC 策略判定：
 1. **策略決策與參數透傳**：執行器構造 `PolicyContext`（包含 `AgentIdentity` 與這次執行的 `auth_level`：對話讀 session row，子代理沿用父代理，心跳用排程設定的模式；不採請求參數）。
-2. **三種模式（ADR-0246）**：唯讀類工具三種模式都 `ALLOW`；黑名單恆 `DENY`；底線 F1–F4、F7 三種模式都是 `HUMAN_ONLY`。
+2. **三種模式（ADR-0246）**：唯讀類工具三種模式都 `ALLOW`；黑名單恆 `DENY`；底線 F1–F4、F7、F8 三種模式都是 `HUMAN_ONLY`。
     - **Manual**: 其餘工具與指令都要使用者確認（`CONFIRM`）。
     - **Auto**: safe 類 `ALLOW`；終端與 dangerous 工具 `REVIEW`（交審查員）；F5、F6 與動態 shell 寫法 `HUMAN_ONLY`。
     - **YOLO**: 黑名單與底線以外 `ALLOW`。
