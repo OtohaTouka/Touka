@@ -16,7 +16,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
 from memory_server.services.manager import VaultPathRefusedError
-from memory_server.services.mission_manager import MissionBookUnreadableError, MissionManager
+from memory_server.services.mission_manager import (
+    DISPATCH_AGENT_ID,
+    ConversationKeyError,
+    MissionBookUnreadableError,
+    MissionManager,
+    is_valid_conversation_key,
+)
 from memory_server.tools import get_manager
 from memory_server.utils.no_follow import LinkRefusedError
 from memory_server.utils.zone_paths import ZoneSegmentError
@@ -25,7 +31,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 from src.config import DEFAULT_WORKSPACE_ROOT
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.history import TreeHistory
-from src.models.identity import AgentIdentity  # noqa: TC001
+from src.models.identity import SYSTEM_AGENT_IDS, AgentIdentity  # noqa: TC001
 from src.models.session_activity import (
     ACTIVITY_GOAL_CHARS,
     ACTIVITY_LABEL_CHARS,
@@ -46,6 +52,7 @@ from src.models.session_persistence import (
     SessionStreamStateResponse,
     UnknownResult,
 )
+from src.models.task_list import TaskListResponse
 from src.services import mission_boards, project_download, soul_prelude_service
 from src.services.activity_registry import activity_registry
 from src.services.agent_service import agent_service
@@ -76,6 +83,8 @@ from src.utils.async_db import (
 )
 from src.utils.auth_mode import AuthMode, authorize_auth_mode  # noqa: TC001
 from src.utils.history_manager import count_rounds_from_linear, get_linear_messages_from_tree
+from src.utils.mcp_request_identity import is_group_model
+from src.utils.task_list_events import task_list_view
 from src.utils.temp_file_response import TempFileResponse
 from src.utils.time_utils import get_current_epoch, get_current_epoch_ms
 from src.utils.touka_dirs import SCAN_LIMIT
@@ -91,6 +100,7 @@ if TYPE_CHECKING:
 
     from starlette.responses import Response
 
+    from src.models.task_list import TaskListView
     from src.services.subagent_registry import RunningSubagent
 
 
@@ -1175,6 +1185,50 @@ async def download_project(
         filename=f"{scope.name}.zip",
         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
     )
+
+
+@router.get("/sessions/{session_id}/task-list", response_model=TaskListResponse)
+async def get_session_task_list(
+    session_id: str,
+    identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
+) -> TaskListResponse:
+    """這段對話的任務清單完整版（ADR-0343 PR 3）；能看這段對話的人才讀得到（同 ``get_session``）.
+
+    清單擁有者是對話存檔綁的代理人（正規化），不看任何客戶端標頭（禁令 16）。對話不存在、群聊、
+    外部派工、標籤沒人認得、編號不能當清單的鍵、清單檔讀不懂、路上有連結，都回 ``board: null``；
+    清單鎖逾時與其他系統錯誤回固定的 500，不帶細節。
+    """
+    try:
+        binding = await session_service.session_binding(session_id)
+    except SessionPersistenceError:
+        raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
+    if binding is None:
+        return TaskListResponse(board=None)
+    if not _can_access_session(identity, binding.agent_id, binding.owner_user_id):
+        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    return TaskListResponse(board=await _session_task_list(session_id, binding.agent_id))
+
+
+async def _session_task_list(session_id: str, bound: str | None) -> TaskListView | None:
+    passport = agent_service.identify_agent(bound) if bound else None
+    # 沒人認得的標籤不進 MissionManager（每個標籤都會永久多一把鎖）；系統代理人不一定在註冊表
+    owner = passport["agent_id"] if passport else (bound if bound in SYSTEM_AGENT_IDS else None)
+    if (
+        not owner
+        or is_group_model(owner)
+        or owner == DISPATCH_AGENT_ID  # 外部派工一律用不屬於對話的那張，不出現在對話裡
+        or not is_valid_conversation_key(session_id)
+    ):
+        return None
+    try:
+        mission = await MissionManager().get_current_mission(
+            AgentIdentity(agent_id=owner), conversation=session_id
+        )
+    except (LinkRefusedError, ZoneSegmentError, MissionBookUnreadableError, ConversationKeyError):
+        # 看板的資料夾被換成連結（ADR-0293）、清單檔讀不懂（ADR-0343）：當成沒有
+        logger.warning("Task list of a session refused; shown as none")
+        return None
+    return task_list_view(mission) if mission else None
 
 
 @router.get("/mission")

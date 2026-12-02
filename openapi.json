@@ -13706,6 +13706,54 @@
         }
       }
     },
+    "/v1/ui/sessions/{session_id}/task-list": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Session Task List",
+        "description": "這段對話的任務清單完整版（ADR-0343 PR 3）；能看這段對話的人才讀得到（同 ``get_session``）.\n\n清單擁有者是對話存檔綁的代理人（正規化），不看任何客戶端標頭（禁令 16）。對話不存在、群聊、\n外部派工、標籤沒人認得、編號不能當清單的鍵、清單檔讀不懂、路上有連結，都回 ``board: null``；\n清單鎖逾時與其他系統錯誤回固定的 500，不帶細節。",
+        "operationId": "get_session_task_list_v1_ui_sessions__session_id__task_list_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ui/mission": {
       "get": {
         "tags": [
@@ -14663,6 +14711,54 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/task-list": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Session Task List",
+        "description": "這段對話的任務清單完整版（ADR-0343 PR 3）；能看這段對話的人才讀得到（同 ``get_session``）.\n\n清單擁有者是對話存檔綁的代理人（正規化），不看任何客戶端標頭（禁令 16）。對話不存在、群聊、\n外部派工、標籤沒人認得、編號不能當清單的鍵、清單檔讀不懂、路上有連結，都回 ``board: null``；\n清單鎖逾時與其他系統錯誤回固定的 500，不帶細節。",
+        "operationId": "get_session_task_list_ui_sessions__session_id__task_list_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskListResponse"
+                }
               }
             }
           },
@@ -28866,6 +28962,256 @@
         "title": "SystemNotice",
         "description": "畫面提示（``/health`` 的 ``system_notices``）：只有代碼與等級，文字由前端翻譯。"
       },
+      "TaskListRemovedStep": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 64,
+            "title": "Id"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Description"
+          },
+          "removed_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "description"
+        ],
+        "title": "TaskListRemovedStep",
+        "description": "拿掉的步驟（只有還沒開始的才能拿掉；它的編號不能再給新步驟用）."
+      },
+      "TaskListResponse": {
+        "properties": {
+          "board": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskListView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "board"
+        ],
+        "title": "TaskListResponse",
+        "description": "``GET /v1/ui/sessions/{session_id}/task-list``；沒有清單或讀不到是 ``null``."
+      },
+      "TaskListView": {
+        "properties": {
+          "goal": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Goal"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "TODO",
+              "DOING",
+              "DONE",
+              "BLOCKED",
+              "FAILED"
+            ],
+            "title": "Status"
+          },
+          "updated_at": {
+            "type": "number",
+            "title": "Updated At"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/TaskListViewStep"
+            },
+            "type": "array",
+            "title": "Tasks"
+          },
+          "removed_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Removed Count"
+          },
+          "final_verdict": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Verdict"
+          },
+          "removed_tasks": {
+            "items": {
+              "$ref": "#/components/schemas/TaskListRemovedStep"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Removed Tasks"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "goal",
+          "status",
+          "updated_at",
+          "tasks",
+          "removed_count"
+        ],
+        "title": "TaskListView",
+        "description": "讀取入口用的完整版."
+      },
+      "TaskListViewStep": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 64,
+            "title": "Id"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Description"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "TODO",
+              "DOING",
+              "DONE",
+              "BLOCKED",
+              "FAILED"
+            ],
+            "title": "Status"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 121
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "dependencies": {
+            "items": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Dependencies"
+          },
+          "review_required": {
+            "type": "boolean",
+            "title": "Review Required",
+            "default": false
+          },
+          "review_status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Status"
+          },
+          "verification_cmd": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification Cmd"
+          },
+          "test_log": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4010
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Log"
+          },
+          "blocker_detail": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocker Detail"
+          },
+          "artifact_ref": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Ref"
+          },
+          "artifact_refs": {
+            "items": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Artifact Refs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "description",
+          "status"
+        ],
+        "title": "TaskListViewStep",
+        "description": "完整版的一步；``artifact_ref`` 與 ``artifact_refs`` 分開（禁令 32）."
+      },
       "TerminalApprovalRequest": {
         "properties": {
           "payload": {
@@ -29804,6 +30150,132 @@
         ],
         "title": "TriggerPayload",
         "description": "手動觸發請求酬載."
+      },
+      "TaskListSummary": {
+        "additionalProperties": false,
+        "description": "串流事件用的精簡版：沒有審查狀態、測試紀錄與產出（完整版要從讀取入口重讀）.",
+        "properties": {
+          "goal": {
+            "maxLength": 500,
+            "title": "Goal",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "TODO",
+              "DOING",
+              "DONE",
+              "BLOCKED",
+              "FAILED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "number"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/TaskListSummaryStep"
+            },
+            "title": "Tasks",
+            "type": "array"
+          },
+          "removed_count": {
+            "minimum": 0,
+            "title": "Removed Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "goal",
+          "status",
+          "updated_at",
+          "tasks",
+          "removed_count"
+        ],
+        "title": "TaskListSummary",
+        "type": "object"
+      },
+      "TaskListSummaryStep": {
+        "additionalProperties": false,
+        "description": "精簡版的一步：狀態，卡住或失敗時的原因（壓成一行、最多約 120 字）.",
+        "properties": {
+          "id": {
+            "maxLength": 64,
+            "title": "Id",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 500,
+            "title": "Description",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "TODO",
+              "DOING",
+              "DONE",
+              "BLOCKED",
+              "FAILED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 121,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "id",
+          "description",
+          "status"
+        ],
+        "title": "TaskListSummaryStep",
+        "type": "object"
+      },
+      "TaskListEvent": {
+        "additionalProperties": false,
+        "description": "串流事件 ``task_list``：這段對話的清單現在長這樣；畫面以最後一則為準，不存進回覆.",
+        "properties": {
+          "type": {
+            "const": "task_list",
+            "default": "task_list",
+            "title": "Type",
+            "type": "string"
+          },
+          "session_id": {
+            "maxLength": 128,
+            "title": "Session Id",
+            "type": "string"
+          },
+          "board": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskListSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "session_id",
+          "board"
+        ],
+        "title": "TaskListEvent",
+        "type": "object"
       }
     },
     "securitySchemes": {
