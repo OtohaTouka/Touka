@@ -793,7 +793,7 @@ repo 是代理人寫得到的：讀取一律在 proxy 內用純 Python 讀 `.git
 
 | 項目 | SSOT |
 |---|---|
-| 讀取的錯誤代碼與例外 | `ToukaProxy/src/utils/git_objects.py` 的 `GIT_*`、`GitReadError`（refs、config 共用）、讀取入口最外層的 `controlled`（RM 另加 `_git_errors`：連結 `GIT_LINK`、其他 `GIT_INVALID`）；讀檔的合約 `GitFiles`（`ResourceManager` 實作） |
+| 讀取的錯誤代碼與例外 | `ToukaProxy/src/utils/git_objects.py` 的 `GIT_*`、`GitReadError`（refs、config 共用）、讀取入口最外層的 `controlled`（RM 另加 `_git_errors`：連結 `GIT_LINK`、代理人資料夾 `GIT_ZONE`、其他 `GIT_INVALID`；時限 `GIT_TIMEOUT`）；讀檔的合約 `GitFiles`（`ResourceManager` 實作） |
 | 物件（loose、pack idx v2、OFS／REF delta、commit、tree）與上限 | `utils/git_objects.py`：`ObjectStore`、`parse_loose`、`apply_delta`、`PackIndex`、`parse_tree`、`flatten_tree`、`parse_commit`；上限 `MAX_OBJECT_BYTES`、`MAX_CHAIN_BYTES`、`MAX_CHAIN_WORK`（重組前核對）、`MAX_STORE_WORK`、`DELTA_OP_WORK` 與 `_ENTRY_WORK`（一個 store 的工作量；每個 pack 項目與每次查 loose 另記固定成本，每次查 pack 記 pack 數 × `DELTA_OP_WORK`，讀進的 idx 記大小）、`MAX_IDX_TOTAL`、`MAX_FLAT_PATH_BYTES`、`MAX_DELTA_DEPTH`、`MAX_TREE_ENTRIES`、`MAX_TREE_DEPTH`、`MAX_PACKS`、`MAX_IDX_BYTES` |
 | HEAD、分支、gitdir、worktrees | `utils/git_refs.py`：`parse_head`（只接受 `refs/heads/<名稱>`）、`is_branch_name`、`read_branch`（符號 ref 丟 `GIT_SYMBOLIC`）、`list_branches`、`list_worktrees`、`resolve_inside`、`GitDirs` 與 `GITDIR_*` |
 | repo 自己的設定 | `utils/git_config.py` 的 `parse_config`、`RepoConfig.unsupported`、`UNSUPPORTED_*`（不跟隨 include） |
@@ -803,6 +803,11 @@ repo 是代理人寫得到的：讀取一律在 proxy 內用純 Python 讀 `.git
 | 共用專案根閘門 | `services/project_root_gate.check_project_root`（專案檔案工具已改用；`structural=True` 另看專用空間的結構層） |
 | 金鑰掃描（commit 前的檢查用） | `utils/secrets.find_secrets`、`SecretHit`、`SecretScanIncompleteError`（逾時或命中太多）；分段與時限 `SECRET_SCAN_*`；樣式仍是同檔的 `_CONTENT_SECRET_PATTERNS`（PRIVATE KEY 那條具名為 `_PRIVATE_KEY_PATTERN`，新掃描改找標記） |
 | 金鑰檔名（`.env` 類、Touka 的密碼檔） | `utils/hard_floor.is_secret_path`（共用 `_SECRET_FILES`、`_SECRET_TAILS`、`is_env_file_name`） |
+| 讀 git 的服務（狀態、diff、log、分支、HEAD、回合快照） | `services/git_read.py`：入口 `head_summary`、`status`、`file_diff`、`log`、`branches`、`snapshot`、`compare_snapshots`；`state` 常數（`OK`、`NO_GIT`、`UNSUPPORTED`、`OUTSIDE`、`TOO_LARGE`、`TIMEOUT`、`BAD_REQUEST`）、`GitBusyError`、`GitStateError`；同時數 `MAX_PARALLEL_READS`、時限 `READ_SECONDS`、`SNAPSHOT_*_SECONDS`、上限 `MAX_STATUS_PATHS`、`MAX_SNAPSHOT_PATHS`、`MAX_DIR_ENTRIES`、`MAX_INDEX_BYTES`、`MAX_HASH_BYTES`、`MAX_STATUS_FILES`、`MAX_LOG`、`MAX_TURN_FILES`、`MAX_TURN_COMMITS`；一個 store 的讀取次數 `git_objects.MAX_STORE_READS` |
+| gitignore 比對 | `utils/git_ignore.py`：`Ignores`、`IgnoreLimitError`、上限 `MAX_RULE_CHARS`、`MAX_DOUBLE_STARS`、`MAX_RULES`、`MAX_IGNORE_BYTES`、`MAX_IGNORE_WORK`；`core.ignorecase` 由 `git_config.RepoConfig.ignorecase` 讀 |
+| 文字 diff | `utils/git_diff.py`：`text_diff`、`is_binary`、`TextDiff`、上限 `MAX_DIFF_BYTES`、`MAX_DIFF_LINES`、`MAX_EDIT_DISTANCE`、`CONTEXT_LINES` |
+| 不顯示內容的私鑰檔名 | `utils/git_command.py` 的 `PRIVATE_KEY_NAMES`、`PRIVATE_KEY_SUFFIXES`（讀 git 不顯示、PR 4a 的 `git_write` 不 commit；比對前 `repo_paths.folded_name`）；另加 `st_nlink > 1` 的檔（`git_read._hidden`） |
+| 列專案資料夾與讀專案檔（帶 stat） | `ResourceManager.project_list`（可列專案根、每項附 lstat）、`project_read`（附開檔後的 fstat）；和 `git_list` 共用 `_listing`（項目數到上限就算太大） |
 
 ### 4. 工具調用大一統 (Unified Tooling SSOT)
 *   **調用模式**: 系統全面收攏為 **Command-Action Dispatcher** 模式。

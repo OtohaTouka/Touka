@@ -1,8 +1,8 @@
 """讀 git 的服務和真 git 對照（ADR-0341 PR 1b）：狀態、diff、log、分支、HEAD 摘要、回合快照.
 
 repo 由真 git 在沙盒 tmp 建（``real_git`` 隔離設定）；Touka 這邊只讀檔案、不跑 git。狀態對照
-``git status --porcelain=v2 -uall``（不開改名偵測、``--no-optional-locks`` 不改 index），diff 對照
-``git diff -U3``（不開縮排啟發）與 ``--numstat``，log 對照 ``git log``（同一秒的 commit 也要同順序）。
+``git status --porcelain=v2 -uall``（不開改名偵測、不改 index），diff 對照 ``git diff -U3``
+（不開縮排啟發）與 ``--numstat``，log 對照 ``git log``（同一秒的 commit 也要同順序）。
 和 git 不同的地方：gitdir 在專案根裡時 git 把它列成新檔，Touka 不列（見最後一段）。
 """
 
@@ -175,7 +175,7 @@ def test_mode_and_type_changes_match_git(repo):
     for name in ["run.sh", "plain.txt", "staged.txt"]:
         _write(root, name, "x\n")
     _commit(git, root)
-    os.chmod(root / "run.sh", 0o755)  # .M
+    (root / "run.sh").chmod(0o744)  # .M
     (root / "plain.txt").unlink()
     os.symlink("run.sh", root / "plain.txt")  # .T
     (root / "staged.txt").unlink()
@@ -184,6 +184,18 @@ def test_mode_and_type_changes_match_git(repo):
     expected = _git_status(git, root)
     assert _mine(_status(root)) == expected
     assert {("run.sh", ".M"), ("plain.txt", ".T"), ("staged.txt", "T.")} == expected
+
+
+@pytest.mark.parametrize("fold", ["true", "false"])
+def test_ignore_rules_follow_core_ignorecase_like_git(repo, fold):
+    git, root = repo
+    git(root, "config", "core.ignorecase", fold)
+    _write(root, ".gitignore", "*.LOG\nBuild/\n")
+    for name in ["x.log", "build/y.txt", "keep.txt"]:
+        _write(root, name, "x\n")
+    expected = _git_status(git, root)
+    assert _mine(_status(root)) == expected
+    assert (("x.log", "??") in expected) is (fold == "false")
 
 
 def test_a_repo_without_commits_matches_git(repo):
@@ -412,11 +424,11 @@ def test_a_snapshot_that_could_not_be_taken_carries_its_state(tmp_path):
     assert (after.state, after.files) == (git_read.NO_GIT, ())
 
 
-# --- 和 git 不同：gitdir 在專案根裡 ----------------------------------------------------------------
+# --- 和 git 不同：gitdir 在專案根裡 ---------------------------------------------------------
 
 
 def test_a_gitdir_inside_the_project_is_not_listed_as_new_files(tmp_path, monkeypatch):
-    """``git init --separate-git-dir src/fake``：git 把 gitdir 的檔列成新檔，Touka 不列也不進快照."""
+    """``git init --separate-git-dir src/fake``：git 把 gitdir 列成新檔，Touka 不列也不進快照."""
     git = real_git(monkeypatch, tmp_path / "home", SETTINGS)
     root = tmp_path / "repo"
     (root / "src").mkdir(parents=True)

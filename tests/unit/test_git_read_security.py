@@ -233,11 +233,12 @@ def test_secret_files_never_show_content_or_ids(repo, name):
     _write(root, name, "secret=2\n")
     found = _diff(root, name, expect="0" * 40)
     assert found.hidden and found.status == "modified"
-    assert (found.lines, found.hash, found.additions, found.changed_since) == ((), None, None, False)
+    assert (found.lines, found.hash, found.additions) == ((), None, None)
+    assert not found.changed_since
 
 
 def test_a_hardlinked_file_is_hidden(repo):
-    """``is_secret_path`` 只看名稱：hardlink 能把 ``.env`` 換個名字，所以 ``st_nlink > 1`` 也不給."""
+    """``is_secret_path`` 只看名稱：hardlink 能把 ``.env`` 換名字，``st_nlink > 1`` 也不給."""
     _git, root = repo
     _write(root, ".env", "TOKEN=1\n")
     os.link(root / ".env", root / "notes.txt")
@@ -261,12 +262,24 @@ def test_turn_cards_do_not_count_or_hash_secret_files(repo):
     }
 
 
-# --- 不合格的請求與讀不了的 repo -------------------------------------------------------------------
+# --- 不合格的請求與讀不了的 repo ------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
     "path",
-    ["", "../x", "a/../b", "/abs", ".git/config", "a//b", "GIT~1/config", "con", "a:b", "x/", b"a.txt"],
+    [
+        "",
+        "../x",
+        "a/../b",
+        "/abs",
+        ".git/config",
+        "a//b",
+        "GIT~1/config",
+        "con",
+        "a:b",
+        "x/",
+        b"a.txt",
+    ],
 )
 def test_bad_paths_are_refused(repo, path):
     _git, root = repo
@@ -329,6 +342,27 @@ def test_too_many_ignore_rules_hide_new_files_but_not_changes(repo):
     assert found.counts["untracked"] == 0
     snap = asyncio.run(git_read.snapshot(str(root)))
     assert (snap.state, snap.reason) == (git_read.TOO_LARGE, "ignore_rules")
+
+
+def test_a_racily_clean_entry_is_compared_by_content(repo):
+    """stat 和 index 記的一樣、但不早於 index 本身（racy git）：要比內容，狀態與快照都是."""
+    git, root = repo
+    _write(root, "a.txt", "A.TXT\n")  # 同大小、內容不同
+    info = (root / "a.txt").stat()
+    word, ns = 0xFFFFFFFF, 1_000_000_000
+    same = (
+        (info.st_ctime_ns // ns) & word, info.st_ctime_ns % ns,
+        (info.st_mtime_ns // ns) & word, info.st_mtime_ns % ns,
+        0, info.st_ino & word, 0, 0, info.st_size,
+    )  # fmt: skip
+    oids = {n: git(root, "rev-parse", f"HEAD:{n}.txt").stdout.decode().strip() for n in "abc"}
+    entries = [index_entry(b"a.txt", oid=oids["a"], stat=same)]
+    entries += [index_entry(f"{n}.txt".encode(), oid=oids[n]) for n in "bc"]
+    _write(root, ".git/index", index_file(entries))
+    os.utime(root / ".git" / "index", ns=(info.st_atime_ns, info.st_mtime_ns))
+    found = _status(root)
+    assert [(f.path, f.staged + f.worktree) for f in found.files] == [("a.txt", ".M")]
+    assert "a.txt" not in asyncio.run(git_read.snapshot(str(root))).clean
 
 
 def test_unsafe_index_names_never_reach_the_file_system(repo, monkeypatch):
