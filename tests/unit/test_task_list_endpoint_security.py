@@ -313,3 +313,15 @@ def test_the_route_is_registered_with_a_response_model() -> None:
     ]
     assert routes and all(r.response_model is TaskListResponse for r in routes)
     assert {"GET"} == set().union(*(r.methods for r in routes))
+
+
+@pytest.mark.parametrize("path", ["/v1/ui/mission", "/ui/mission"])
+def test_the_old_board_endpoint_is_gone(path: str) -> None:
+    """舊入口（讀整個靈魂的看板、看 ``X-Touka-Soul-ID``）在 PR 4 拿掉：路由不在、打了是 404."""
+    assert not [r for r in app.routes if getattr(r, "path", "") == path]
+    app.dependency_overrides[_require_authenticated] = lambda: HUMAN
+    try:
+        resp = TestClient(app, raise_server_exceptions=False).get(path)
+    finally:
+        app.dependency_overrides.clear()
+    assert resp.status_code == 404

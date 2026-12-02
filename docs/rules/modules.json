@@ -30,7 +30,7 @@
     "29": ["ToukaDispatch/**", "ToukaProxy/src/**", "ToukaMemory/src/memory_server/services/mission_*"],
     "30": ["ToukaMemory/src/memory_server/models/mission.py", "ToukaDispatch/**", "ToukaProxy/src/tools/mission_tools.py", "ToukaMemory/src/memory_server/services/mission_*"],
     "31": ["ToukaDispatch/**", "ToukaProxy/src/tools/mission_tools.py", "ToukaMemory/src/memory_server/services/mission_*"],
-    "32": ["ToukaMemory/src/memory_server/models/mission.py", "ToukaDispatch/server.py", "ToukaChat/src/hooks/useArtifacts.ts", "ToukaChat/src/components/artifacts/MissionBoard.tsx", "ToukaMemory/src/memory_server/services/mission_*", "ToukaProxy/src/tools/mission_tools.py", "ToukaChat/src/lib/mission_utils.ts", "ToukaProxy/src/models/task_list.py", "ToukaProxy/src/utils/task_list_events.py"],
+    "32": ["ToukaMemory/src/memory_server/models/mission.py", "ToukaDispatch/server.py", "ToukaChat/src/components/task-list/*", "ToukaChat/src/lib/chat/taskListStore.ts", "ToukaMemory/src/memory_server/services/mission_*", "ToukaProxy/src/tools/mission_tools.py", "ToukaProxy/src/models/task_list.py", "ToukaProxy/src/utils/task_list_events.py"],
     "33": ["ToukaDispatch/server.py"],
     "35": ["ToukaMemory/src/memory_server/services/mission_*"],
     "36": ["ToukaMemory/src/memory_server/models/mission.py"],

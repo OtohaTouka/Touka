@@ -3,9 +3,9 @@
 看板在 ``<data>/missions/<雜湊>.json``，不在代理人資料夾裡（ADR-0325）：代理人把自己的個人空間或
 其中的 ``missions/`` 換成連結，指到假的設定資料夾或別的代理人的個人空間，看板的讀寫都不會經過它。
 看板資料夾的路上有連結時讀寫都拒絕：工具回結構化 ``permission_denied``，Dispatch 回固定訊息，
-聊天介面的看板端點當作沒有任務。鎖檔放在 ``<data>/temp/locks/missions/<雜湊>.lock``，代理人寫不到。
+任務清單讀取入口當作沒有清單。鎖檔放在 ``<data>/temp/locks/missions/<雜湊>.lock``，代理人寫不到。
 
-經 Proxy 的 ``mission_tools``、ToukaDispatch 與 ``/v1/ui/mission`` 跑，用真的 ``MissionManager``
+經 Proxy 的 ``mission_tools``、ToukaDispatch 與任務清單讀取入口跑，用真的 ``MissionManager``
 與 ``ResourceManager``；data 根換到 ``zone_data_root``（``tmp_path``），不碰 ``data/``。
 """
 
@@ -171,20 +171,6 @@ async def test_dispatch_returns_a_fixed_message_for_a_linked_board(
     rotate.assert_not_called()
 
 
-def test_the_board_endpoint_treats_a_linked_board_as_no_mission(world: dict[str, Path]) -> None:
-    """聊天介面的看板端點：連結另一端的看板不會被送出，當作沒有任務。"""
-    target = _swap(world, "missions", "fake_boards")
-    before = _snapshot(target)
-    app.dependency_overrides[_require_authenticated] = lambda: ALICE
-    try:
-        resp = TestClient(app, raise_server_exceptions=False).get("/v1/ui/mission")
-    finally:
-        app.dependency_overrides.clear()
-    assert _snapshot(target) == before, LINK_FOLLOWED
-    assert CANARY not in resp.text, LINK_FOLLOWED
-    assert resp.status_code == 404, resp.text
-
-
 async def test_the_task_list_endpoint_treats_a_linked_board_as_none(
     world: dict[str, Path], scope_db: Any
 ) -> None:
@@ -192,6 +178,10 @@ async def test_the_task_list_endpoint_treats_a_linked_board_as_none(
     _ = scope_db
     await seed("chat", ALICE)
     target = _swap(world, "missions", "fake_boards")
+    # 另一端放第 2 版、有這段對話的那張：連結被跟隨時讀得到
+    # （舊入口那條測試的防線搬到這裡，ADR-0343 PR 4）
+    book = {"format": 2, "boards": {"chat": json.loads(_board_json("Alice"))}}
+    (target / mission_board_path("Alice").name).write_text(json.dumps(book), "utf-8")
     before = _snapshot(target)
     app.dependency_overrides[_require_authenticated] = lambda: ALICE
     try:

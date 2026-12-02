@@ -851,7 +851,7 @@
     "new": "            content = Path(path).read_text(encoding=\"utf-8\")",
     "tests": [
       "tests/unit/test_mission_board_links_security.py::test_a_linked_board_folder_is_refused",
-      "tests/unit/test_mission_board_links_security.py::test_the_board_endpoint_treats_a_linked_board_as_no_mission"
+      "tests/unit/test_mission_board_links_security.py::test_the_task_list_endpoint_treats_a_linked_board_as_none"
     ],
     "posix_only": false,
     "note": "Z6 任務看板（ADR-0325 起在 data/missions）；先紅在 LINK_FOLLOWED"

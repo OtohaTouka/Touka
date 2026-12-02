@@ -64,7 +64,6 @@ from src.services.authorization_gateway import (
 from src.services.chat_trim_wait import closing_saves
 from src.services.hooks.lifecycle import notify_config_change
 from src.services.identity_router import get_verified_identity
-from src.services.identity_service import identity_service
 from src.services.isolation import profiles, project_binding, project_space
 from src.services.process_registry import process_registry, terminate_processes
 from src.services.resource_manager import resource_manager
@@ -1229,54 +1228,6 @@ async def _session_task_list(session_id: str, bound: str | None) -> TaskListView
         logger.warning("Task list of a session refused; shown as none")
         return None
     return task_list_view(mission) if mission else None
-
-
-@router.get("/mission")
-async def get_current_mission(
-    request: Request,
-    identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
-) -> dict[str, Any]:
-    """(UI 輔助端點) 獲取當前 Agent 的任務看板狀態。"""
-    target_agent_id = request.headers.get("X-Touka-Soul-ID") or identity.agent_id
-
-    # 權限驗證：
-    # 1. 只有當 identity.agent_id == target_agent_id，允許。
-    # 2. 如果 target_agent_id == "DispatchAgent"
-    #    且 identity 具有 "can_supervise_dispatch" 能力，允許。
-    # 3. 如果 identity 為特權身分（人類 admin 或 agent Owner/Debugger），允許。
-    is_authorized = (
-        identity.agent_id == target_agent_id
-        or (
-            target_agent_id == "DispatchAgent" and "can_supervise_dispatch" in identity.capabilities
-        )
-        or identity.is_privileged()
-    )
-    if not is_authorized:
-        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
-
-    # 獲取目標的 Agent 身分物件 (Identity SSOT)
-    if identity.agent_id == target_agent_id:
-        target_identity = identity
-    elif target_agent_id == "DispatchAgent":
-        target_identity = AgentIdentity(
-            agent_id="DispatchAgent", agent_role="base", capabilities=[]
-        )
-    else:
-        target_identity = identity_service.get_identity(target_agent_id)
-
-    manager = MissionManager()
-    try:
-        # 不帶對話：讀的是不屬於任何對話的那張；PR 4 換成每段對話的讀取入口（ADR-0343）
-        mission = await manager.get_current_mission(target_identity)
-    except (LinkRefusedError, ZoneSegmentError, MissionBookUnreadableError):
-        # 看板的資料夾被換成連結（ADR-0293）、清單檔讀不懂（ADR-0343）：當成沒有
-        logger.warning("Mission board for %s refused; shown as no mission", target_agent_id)
-        mission = None
-    if not mission:
-        msg = "No active mission"
-        raise ToukaException(ErrorCode.SESSION_NOT_FOUND, detail_msg=msg)
-
-    return mission.model_dump()
 
 
 router.include_router(persistence_router)

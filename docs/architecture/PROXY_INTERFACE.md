@@ -9,6 +9,12 @@
 - 成功回 `build_tool_success`（commit 帶 `commit`、`branch`；new_branch 帶 `branch`）。commit 的作者與 committer 都是靈魂（repo 或 HOME 設了 `author.*`、`committer.*` 也一樣）。被拒一律 `build_tool_error`，`reason` 是 `bad_action`、`bad_message`、`protected_branch`、`branch_mismatch`、`bad_branch_name`、`branch_exists`、`detached_head`、`symbolic_branch`、`staged_outside_paths`、`nothing_to_commit`、`secret_found`、`secret_scan_incomplete`、`scan_timeout`、`blocked_file`、`bad_path`、`path_not_found`、`not_a_file`、`git_folder`、`attributes_filter`、`index_state`、`repo_unsupported`、`repo_invalid`、`link`、`too_large`、`no_repo`、`no_project`、`not_in_project_space`、`subagent`、`agent_busy`、`not_approved`、`card_truncated`、`changed_during_check`、`index_changed`、`git_failed`、`git_timeout`、`git_output` 之一；執行器不能用時是 `upstream_error`（`reason=isolation_unavailable`）。`too_large` 的訊息分得出是要 commit 的檔案合計超過 32 MiB，還是 repo 本身的資料太大。金鑰只回「檔名:行號 (種類)」；commit 訊息也掃，命中回「(commit message):行號 (種類)」。審批卡上 `paths` 排第一、`message` 排最後（所有工具都這樣排；驗證才拿掉的多帶參數仍可能把 `branch`、`message` 推到要捲動的地方，見 ADR-0341 已知限制）。commit 在更新暫存區之後被拒時，這些路徑的暫存區項目會還原；還原失敗時錯誤另帶 `index_restored: false`（原本的 `reason` 不變）。
 - 端點、OpenAPI、錯誤碼都不變（1233～1236 沒用到）。
 
+## 任務清單舊入口拿掉（2026-12-02，ADR-0343 PR 4）
+
+- 舊入口 `GET /v1/ui/mission`（與 `/ui/mission`）拿掉，回 404；`openapi.json` 與 `api.ts` 少這兩條路徑。網頁改讀 `GET /v1/ui/sessions/{session_id}/task-list`。
+- 行為差異：舊入口看 `X-Touka-Soul-ID` 選要看誰的看板（有 `can_supervise_dispatch` 的身分看得到 DispatchAgent 那張、特權身分看得到任何靈魂的、讀的是不屬於任何對話的那張）；新入口只看對話綁的代理人、不收標頭（禁令 16），外部派工的看板不出現在對話裡，督導身分也一樣。
+- 串流事件 `task_list`、讀取入口的 schema 不變；沒有新錯誤碼。
+
 ## 任務清單即時推到畫面與讀取入口（2026-12-02，ADR-0343 PR 3）
 
 - 新入口 `GET /v1/ui/sessions/{session_id}/task-list`（也有 `/ui/...`）回 `TaskListResponse {board: TaskListView | null}`：這段對話的任務清單完整版。要登入；對話存在但 `_can_access_session` 不過回 403 `AUTH_PERMISSION_DENIED`（和 `GET /v1/ui/sessions/{id}` 同一套）；資料庫讀不到回 `SESSION_SAVE_FAILED`。清單擁有者是對話存檔綁的代理人（正規化），不看 `X-Touka-Soul-ID` 等任何標頭。對話不存在、沒有清單、群聊、綁外部派工的對話、存檔綁的代理人標籤沒人認得、編號超過 128 字、清單檔讀不懂、路上有連結，都回 `board: null`；清單鎖逾時與其他系統錯誤回固定的 500，不帶細節。
@@ -16,7 +22,7 @@
 - 兩種畫面資料都不帶 `metadata`（外部派工的回呼憑證）、`evidence_digest`、`reviewer_id`；`artifact_ref` 與 `artifact_refs` 分開（禁令 32）。舊清單超過上限的內容在畫面上截短（測試紀錄和存檔同一套，留開頭與結尾）。
 - 任務清單用哪段對話（`board_conversation`）多一個條件：發請求的人要能用這段對話。網頁請求照 `can_access_session`；IDE、直接打 API（有人類 principal、沒有網頁請求者）要是對話擁有者本人；對不上落到不屬於任何對話的那張。
 - `get_board` 的工具結果每個欄位壓成一行、中和區塊標籤；測試紀錄與卡住原因接在同一行（` — *Test Log:* …`）。
-- 舊入口 `GET /v1/ui/mission` 這個 PR 不動，PR 4 換畫面時拿掉。沒有新錯誤碼。
+- 舊入口 `GET /v1/ui/mission` 這個 PR 不動，PR 4 換畫面時拿掉（已拿掉，見上一節）。沒有新錯誤碼。
 
 ## 底線 F8 與不再寫交班檔（2026-12-01，ADR-0341 git-integration PR 5）
 

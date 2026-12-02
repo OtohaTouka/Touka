@@ -5834,26 +5834,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/ui/mission": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Current Mission
-         * @description (UI 輔助端點) 獲取當前 Agent 的任務看板狀態。
-         */
-        get: operations["get_current_mission_v1_ui_mission_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/ui/sessions": {
         parameters: {
             query?: never;
@@ -6215,26 +6195,6 @@ export interface paths {
          *     清單鎖逾時與其他系統錯誤回固定的 500，不帶細節。
          */
         get: operations["get_session_task_list_ui_sessions__session_id__task_list_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/ui/mission": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Current Mission
-         * @description (UI 輔助端點) 獲取當前 Agent 的任務看板狀態。
-         */
-        get: operations["get_current_mission_ui_mission_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -22368,28 +22328,6 @@ export interface operations {
             };
         };
     };
-    get_current_mission_v1_ui_mission_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-        };
-    };
     list_sessions_ui_sessions_get: {
         parameters: {
             query?: never;
@@ -23011,28 +22949,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_current_mission_ui_mission_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
                 };
             };
         };

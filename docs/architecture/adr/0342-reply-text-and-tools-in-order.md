@@ -29,7 +29,7 @@
 9. **畫面**：`MessageItem` 在回覆有任何一步帶可用的位置（整數）時，改由 `ReplyTimeline` 畫：照位置切文字（切點收在 `[0, 文字長度]`，同一個位置的步驟照開始順序），每段文字照舊用 `SafeMarkdown`；兩段文字之間的工具交給 `ToolGroupRow` 收成一行（「已調用 N 個工具：名稱」，有失敗、沒有執行、執行中、等核准、等填表就寫出數目並自動打開；使用者按過就照使用者的；收起來時還在等人的核准卡和表單照樣露在外面）。只隔著空白的兩組工具併成一組、空白不畫；沒有位置的步驟放在最後一段文字之後。工具組用第一步的編號當 key，串流中後面的字變長時，已經在畫面上的那一組不會被換掉。
 10. **舊對話、群聊照原樣**：沒有位置的回覆照原本的排法（全文、工具、灰字）。群聊（這段對話的模型是 `ToukaGroup`，或這則回覆的發言者是 `ToukaGroup`，不分大小寫）照舊用「**【」切泡泡、工具放最後；單一靈魂的回覆照順序畫時，「**【重點】**」這種字就是文字，不切泡泡。
 11. **備用工具編號不重複**：供應商沒給工具編號時，執行器的備用編號 `call_{毫秒}` 加上行程內遞增的序號，同一毫秒叫兩次也不撞號（灰字靠編號對到工具列）。回給模型的是原本的 `tc.id`，不受影響。
-12. **任務看板的刷新**：`StreamRegistryProvider` 原本有一段「`mission_tools` 的結果 → 打開側欄、切到看板、通知刷新」，但 `tool_result` 以前不帶工具名稱，這段從沒觸發過。現在帶了，只接回「成功時通知看板刷新」，不自動打開側欄（那是沒人要求過的新行為）。
+12. **任務看板的刷新**：`StreamRegistryProvider` 原本有一段「`mission_tools` 的結果 → 打開側欄、切到看板、通知刷新」，但 `tool_result` 以前不帶工具名稱，這段從沒觸發過。現在帶了，只接回「成功時通知看板刷新」，不自動打開側欄（那是沒人要求過的新行為）。PR 4（ADR-0343）拿掉這段通知與舊看板：任務清單改走 `task_list` 事件，右欄不再自動打開。
 
 ## 決定（PR B：子代理看得見）
 
@@ -74,7 +74,7 @@
 - 網頁沒有步驟上限；被擋下的步驟很多時（模型一直叫不存在的工具），畫面那一組會很長，但收成一行。
 - 舊對話沒有位置，照舊版面；不回填。
 - 開始事件因為參數有 NaN、Infinity 被整個略過，工具卻真的跑了而且失敗時，那一步會被當成被擋下，寫「沒有執行」（成功的不會，見決定 5）。很少見，展開看得到真正的錯誤。
-- 更新後端時還開著、沒重新整理的舊網頁：舊程式有一段「`mission_tools` 的結果 → 打開側欄、切到看板」以前從沒觸發過，`tool_result` 開始帶工具名稱後，舊網頁在重新整理之前會在 `mission_tools` 有結果時打開側欄（新網頁只刷新看板，見決定 12）。重新整理就好。
+- 更新後端時還開著、沒重新整理的舊網頁：舊程式有一段「`mission_tools` 的結果 → 打開側欄、切到看板」以前從沒觸發過，`tool_result` 開始帶工具名稱後，舊網頁在重新整理之前會在 `mission_tools` 有結果時打開側欄（新網頁只刷新看板，見決定 12）。重新整理就好。PR 4（ADR-0343）拿掉，右欄不再自動打開。
 - 計分卡（`services/scorecard/runner.py`）原本把 `tool_result` 帶的名稱也算成「有呼叫」：結果開始帶名稱後，被擋下的工具會被當成叫過、達成預期而假通過。改成只算 `tool_start`／`tool_call`。
 - 每段文字各自畫成 Markdown：模型在上一輪開了程式碼區塊或清單、叫完工具的下一輪才收尾時，畫面會從工具那裡斷開（給 AI 的歷史與匯出照舊是全文，不受影響）。
 - 只有主代理工具在執行器裡的送審會送到畫面。互審的驗證指令（`mission_tools` 的 `command_reviewer`）與子代理的指令送審照樣記帳，但不出現在活動列（子代理的事件本來就不送到畫面）。
@@ -101,5 +101,5 @@
 - `tests/unit/test_tool_timeline.py`：黃金案例（後端）、文字算法與 UTF-16 長度、Touka 事件不帶文字、被擋下的步驟上限與不進工具紀錄、丟掉的步驟不回來、成功的孤兒結果、存檔位置（收集器、心跳開頭空白與結尾空白、網頁文字版、舊串流拿掉失敗句）、`tool_result` 帶名稱、只有結果與例外蓋完成時間、轉發時蓋的時間（假時鐘）、灰字帶編號、政策擋下帶編號與名稱、單一工具種類和前端一致、備用編號不重複。
 - `tests/unit/test_tool_approval_exits.py`：審查員不准改用 `review_denied`；沒有卡可按的出口，灰字的 `call_id` 對到結果、結果帶工具名稱。
 - `ToukaChat/src/lib/chat/__tests__/toolTimeline.test.ts`：黃金案例（網頁）、文字算法、`buildReplyTimeline` 的切法（同位置的順序、空白合併、超出與負數收進文字、非整數位置、空的）。
-- `ToolGroupRow.test.tsx`、`ReplyTimeline.test.tsx`、`TurnNoticeList.test.tsx`、`ToolStepTracker.test.tsx`（沒有執行、完成時間與耗時）、`MessageItem.test.tsx`（穿插、舊版面、群聊兩種判斷、【重點】、灰字不重複）、`toolRecords.test.ts`、`turnNotices.test.ts`、`StreamRegistryProvider.missionRefresh.test.tsx`。
+- `ToolGroupRow.test.tsx`、`ReplyTimeline.test.tsx`、`TurnNoticeList.test.tsx`、`ToolStepTracker.test.tsx`（沒有執行、完成時間與耗時）、`MessageItem.test.tsx`（穿插、舊版面、群聊兩種判斷、【重點】、灰字不重複）、`toolRecords.test.ts`、`turnNotices.test.ts`、`StreamRegistryProvider.missionRefresh.test.tsx`（ADR-0343 PR 4 拿掉，換成 `StreamRegistryProvider.taskList.test.tsx`）。
 - 實際驗證（`npm run test:e2e:real`，真前端、真後端、假模型）：`session-save.spec.ts` 新增「同一輪先寫字再叫工具」，順序是字、工具、字，重新整理後一樣，存下的第一步 `textAt` 等於前面那段字的長度。

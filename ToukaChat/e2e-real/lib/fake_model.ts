@@ -12,6 +12,7 @@ import {
   MODEL_HOLD_REQUEST,
   MODEL_NO_REPLY_REQUEST,
   toolRequestIn,
+  toolSequenceIn,
 } from "./constants";
 
 export interface ModelCall {
@@ -22,6 +23,10 @@ export interface ModelCall {
   /** 這次請求所有訊息的文字（看前情、舊家內容有沒有帶到）。 */
   allText: string;
   tools: string[];
+  /** 最後一則 user 的文字：工具結果回來時也看得到這一輪是什麼要求。 */
+  turnText: string;
+  /** 最後一則 user 之後回來了幾個工具結果。 */
+  toolResults: number;
 }
 
 interface ChatMessage {
@@ -52,19 +57,26 @@ function contentText(content: unknown): string {
   return typeof content === "string" ? content : JSON.stringify(content ?? "");
 }
 
+function toolCallReply(tool: string, args: string, id: string): AssistantMessage {
+  return {
+    role: "assistant",
+    content: FAKE_BEFORE_TOOL_TEXT,
+    tool_calls: [{ id, type: "function", function: { name: tool, arguments: args } }],
+  };
+}
+
 function assistantReply(call: ModelCall): AssistantMessage {
+  const sequence = toolSequenceIn(call.turnText);
+  if (sequence) {
+    const step = sequence.steps[call.toolResults];
+    if (step && call.tools.includes(step.tool)) return toolCallReply(step.tool, step.args, `call_${call.toolResults + 1}`);
+  }
   if (call.lastRole === "tool") return { role: "assistant", content: FAKE_AFTER_TOOL_REPLY };
   const request = call.lastRole === "user" ? toolRequestIn(call.lastText) : null;
   if (request && call.tools.includes(request.tool)) {
     // 同一輪先寫字、再叫工具（真的模型常這樣）：看畫面有沒有照順序排。e2e 的連線是自訂連線，
     // 後端走一般 JSON，所以字要放在這則回覆本身，不能只在串流送
-    return {
-      role: "assistant",
-      content: FAKE_BEFORE_TOOL_TEXT,
-      tool_calls: [
-        { id: "call_1", type: "function", function: { name: request.tool, arguments: request.args } },
-      ],
-    };
+    return toolCallReply(request.tool, request.args, "call_1");
   }
   const newest = newestUserText(call);
   const artifact = ARTIFACT_REPLIES.find(([request]) => newest.includes(request));
@@ -134,7 +146,9 @@ export function createFakeModel(): http.Server {
         return res.end("{}");
       }
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as ChatRequest;
-      const last = body.messages?.at(-1) ?? {};
+      const messages = body.messages ?? [];
+      const last = messages.at(-1) ?? {};
+      const lastUser = messages.findLastIndex((message) => message.role === "user");
       const call: ModelCall = {
         model: body.model ?? "",
         stream: Boolean(body.stream),
@@ -142,9 +156,13 @@ export function createFakeModel(): http.Server {
         lastText: contentText(last.content),
         allText: (body.messages ?? []).map((message) => contentText(message.content)).join("\n"),
         tools: (body.tools ?? []).flatMap((tool) => tool.function?.name ?? []),
+        turnText: lastUser >= 0 ? contentText(messages[lastUser].content) : "",
+        toolResults: messages.slice(lastUser + 1).filter((message) => message.role === "tool").length,
       };
       calls.push(call);
-      const waiting = calls.length === holdAtCall || (call.lastRole === "user" && call.lastText.includes(MODEL_HOLD_REQUEST));
+      const waiting = calls.length === holdAtCall
+        || (call.lastRole === "user" && call.lastText.includes(MODEL_HOLD_REQUEST))
+        || (call.toolResults > 0 && Boolean(toolSequenceIn(call.turnText)?.holdEachStep));
       if (waiting) {
         held.push({ res, call });
         return;

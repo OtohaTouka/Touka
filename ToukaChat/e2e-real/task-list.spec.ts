@@ -1,0 +1,164 @@
+import { expect, test, type Page } from "@playwright/test";
+import { newSoulAccount, PASSWORD, seedChats } from "./lib/activity";
+import { adminLogin } from "./lib/api";
+import {
+  TASK_ADDED,
+  TASK_EDITED,
+  TASK_RUN_GOAL,
+  TASK_RUN_STEPS,
+  taskEditRequest,
+  taskFinishRequest,
+  taskRunRequest,
+} from "./lib/constants";
+import { modelCalls, modelHeldCount, releaseModel, resetRecorders } from "./lib/control";
+import { approveButton } from "./lib/hook_checks";
+import { clickChatInList, composer, loginInBrowser, sendMessage, shot } from "./lib/ui";
+
+// ADR-0343 PR 4：任務清單在最新訊息下面（停靠列）與右欄（完整版）。每個情境用新的靈魂與帳號，
+// 清單每段對話一張，不和其他情境的對話混在一起。
+
+let adminToken = "";
+
+const dock = (page: Page) => page.getByRole("region", { name: "任務清單" });
+// 登入後的通知也帶 data-index，要排除
+const lastMessage = (page: Page) => page.locator("[data-index]:not([data-sonner-toast])").last();
+const stopButton = (page: Page) => page.getByTitle("停止", { exact: true });
+
+async function openSeededChat(page: Page, name: string, soul: string, titles: string[]): Promise<void> {
+  const { email, token } = await newSoulAccount(adminToken, name, [soul]);
+  await seedChats(token, titles.map((title, index) => ({ id: `${name}-${index}`, title, agentId: soul, updatedAt: 10 - index })));
+  await loginInBrowser(page, email, PASSWORD);
+  await clickChatInList(page, titles[0]);
+}
+
+/** 等假模型扣住下一次呼叫（這一輪的上一個工具已經跑完）；有審批卡就按批准。 */
+async function nextHeld(page: Page): Promise<void> {
+  await expect
+    .poll(async () => {
+      if (await approveButton(page).isVisible()) await approveButton(page).click();
+      return modelHeldCount();
+    })
+    .toBe(1);
+}
+
+/** 送出並等這一輪結束：模型收到第 n 個工具結果（0 是沒有工具）之後，停止鈕消失。 */
+async function sendAndFinish(page: Page, text: string, toolResults: number): Promise<void> {
+  await sendMessage(page, text);
+  await expect
+    .poll(async () => {
+      if (await approveButton(page).isVisible()) await approveButton(page).click();
+      return (await modelCalls()).some((call) => call.turnText.includes(text) && call.toolResults === toolResults);
+    }, { timeout: 30_000 })
+    .toBe(true);
+  await expect(stopButton(page)).toHaveCount(0, { timeout: 30_000 });
+}
+
+/** 停靠列在最後一則訊息的下面。 */
+async function expectBelowLastMessage(page: Page): Promise<void> {
+  const message = await lastMessage(page).boundingBox();
+  const list = await dock(page).boundingBox();
+  expect(message && list && list.y >= message.y + message.height - 1).toBe(true);
+}
+
+test.beforeAll(async () => {
+  adminToken = await adminLogin();
+});
+
+test.beforeEach(async () => {
+  await resetRecorders();
+});
+
+test("同一輪連續改清單：停靠列在最新訊息下面跟著變，回覆結束前看到打勾，右欄按了才打開", async ({ page }, info) => {
+  await openSeededChat(page, "task-run", "TaskRunSoul", ["清單一輪"]);
+
+  await sendMessage(page, taskRunRequest(true));
+  await nextHeld(page); // 清單建好了
+  await expect(dock(page)).toContainText("任務清單 0／2");
+  await expect(dock(page)).toContainText(TASK_RUN_STEPS.R2);
+  await expectBelowLastMessage(page);
+  await shot(page, info, "created");
+
+  await releaseModel();
+  await nextHeld(page); // R1 進行中
+  await expect(dock(page)).toContainText(`正在：${TASK_RUN_STEPS.R1}`);
+  await shot(page, info, "doing");
+
+  await releaseModel();
+  await nextHeld(page); // R1 做完，這一輪還沒結束
+  await expect(dock(page)).toContainText("任務清單 1／2");
+  await expect(dock(page).getByTitle("做完了")).toHaveCount(1);
+  await expect(stopButton(page)).toHaveCount(1);
+  await shot(page, info, "done-before-reply-ends");
+
+  await releaseModel();
+  await expect(stopButton(page)).toHaveCount(0, { timeout: 30_000 });
+  await expect(dock(page)).toContainText("任務清單 1／2");
+  await expectBelowLastMessage(page);
+
+  await dock(page).getByRole("button", { name: "收合任務清單" }).click();
+  await expect(dock(page).getByText(TASK_RUN_STEPS.R2)).toHaveCount(0);
+  await shot(page, info, "collapsed");
+  await dock(page).getByRole("button", { name: "展開任務清單" }).click();
+  await expect(dock(page).getByText(TASK_RUN_STEPS.R2)).toBeVisible();
+
+  // 右欄沒有自己換到任務清單；按「看完整版」才打開
+  const goal = page.getByRole("heading", { name: TASK_RUN_GOAL });
+  await expect(goal).toHaveCount(0);
+  await dock(page).getByRole("button", { name: "看完整版" }).click();
+  await expect(goal).toBeVisible();
+  await expect(page.getByText("1／2 步完成")).toBeVisible();
+  await shot(page, info, "full-list");
+});
+
+test("加一步、改一步、拿掉一步：停靠列與右欄跟著變，重新整理後還在", async ({ page }, info) => {
+  await openSeededChat(page, "task-edit", "TaskEditSoul", ["清單修改"]);
+
+  await sendAndFinish(page, taskRunRequest(false), 3);
+  await expect(dock(page)).toContainText("任務清單 1／2");
+  await sendAndFinish(page, taskEditRequest("ADD", "R3"), 1);
+  await expect(dock(page)).toContainText("任務清單 1／3");
+  await expect(dock(page)).toContainText(TASK_ADDED);
+  await sendAndFinish(page, taskEditRequest("EDIT", "R2"), 1);
+  await expect(dock(page)).toContainText(TASK_EDITED);
+  await expect(dock(page).getByText(TASK_RUN_STEPS.R2)).toHaveCount(0);
+  await sendAndFinish(page, taskEditRequest("REMOVE", "R3"), 1);
+  await expect(dock(page)).toContainText("任務清單 1／2");
+  await expect(dock(page).getByText(TASK_ADDED)).toHaveCount(0);
+  await shot(page, info, "edited");
+
+  await dock(page).getByRole("button", { name: "看完整版" }).click();
+  await expect(page.getByText("已拿掉的步驟：1")).toBeVisible();
+  await expect(page.getByText(TASK_ADDED)).toBeVisible();
+  await shot(page, info, "removed-in-full-list");
+
+  await page.reload();
+  await composer(page).waitFor();
+  await clickChatInList(page, "清單修改");
+  await expect(dock(page)).toContainText("任務清單 1／2");
+  await expect(dock(page)).toContainText(TASK_EDITED);
+  await shot(page, info, "after-reload");
+});
+
+test("兩段對話各一張，切回來各自正確；做完的清單到你下一則訊息前還看得到", async ({ page }, info) => {
+  await openSeededChat(page, "task-two", "TaskTwoSoul", ["清單甲", "清單乙"]);
+
+  await sendAndFinish(page, taskRunRequest(false), 3);
+  await expect(dock(page)).toContainText("任務清單 1／2");
+  await shot(page, info, "first-chat");
+
+  await clickChatInList(page, "清單乙");
+  await expect(dock(page)).toHaveCount(0);
+  await sendAndFinish(page, taskFinishRequest(), 5);
+  await expect(dock(page)).toContainText("任務清單 2／2");
+  await expect(dock(page).getByText(TASK_RUN_STEPS.R1)).toHaveCount(0); // 做完的預設收合
+  await shot(page, info, "second-chat-done");
+
+  await clickChatInList(page, "清單甲");
+  await expect(dock(page)).toContainText("任務清單 1／2");
+  await clickChatInList(page, "清單乙");
+  await expect(dock(page)).toContainText("任務清單 2／2");
+
+  await sendAndFinish(page, "實際驗證：再說一句話", 0);
+  await expect(dock(page)).toHaveCount(0);
+  await shot(page, info, "done-hidden-after-next-message");
+});

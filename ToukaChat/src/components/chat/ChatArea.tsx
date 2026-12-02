@@ -13,7 +13,8 @@ declare global {
 import { Button } from '@/components/ui/button';
 import { MentionInput } from '@/components/ui/MentionInput';
 import Image from 'next/image';
-import { PlanTracker } from "@/components/PlanTracker";
+import { ChatFooter, ChatFooterContext } from "./ChatFooter";
+import { useTaskListSync } from "@/hooks/useTaskList";
 import { MessageItem } from "./MessageItem";
 import { AuthSwitcher } from "./AuthSwitcher";
 import { SkillSelector } from "./SkillSelector";
@@ -105,6 +106,16 @@ export function ChatArea({
   const currentProject = projects.find(p => p.id === currentSession?.project_id);
 
   const linearMessages = React.useMemo(() => getLinearMessages(history), [history]);
+  // ADR-0343 PR 4：任務清單在換對話、串流結束、對話重新讀取（revision 變了）時重讀
+  useTaskListSync(activeSessionId, isSending, currentSession?.revision);
+  const lastUserMessageId = React.useMemo(
+    () => [...linearMessages].reverse().find((msg) => msg.role === 'user')?.id ?? null,
+    [linearMessages],
+  );
+  const footer = React.useMemo(
+    () => ({ sessionId: activeSessionId || '', lastUserMessageId, isIDE }),
+    [activeSessionId, lastUserMessageId, isIDE],
+  );
   // 對話左側的訊息導覽列：手機版與 IDE 不顯示（捲動範圍照收、不重繪）
   const isMobile = useIsMobile();
   const navEnabled = !isIDE && !isMobile;
@@ -303,6 +314,7 @@ export function ChatArea({
       {/* 訊息捲動區：導覽列以它為定位基準，不會壓到下方輸入區 */}
       <div ref={messageAreaRef} className="relative flex-1 min-h-0">
       <RunningSubagentsScope sessionId={activeSessionId || ''}>
+      <ChatFooterContext.Provider value={footer}>
       <Virtuoso
         ref={virtuosoRef}
         data={linearMessages}
@@ -354,12 +366,7 @@ export function ChatArea({
               )}
             </div>
           ),
-          Footer: () => (
-            <div className="flex flex-col gap-4">
-               <PlanTracker />
-               <div className="h-8 w-full" />
-            </div>
-          )
+          Footer: ChatFooter,
         }}
         itemContent={(index, msg) => (
           <div className={cn("w-full min-w-0 overflow-hidden", isIDE ? "px-3 pb-2" : compact ? "px-6 pb-4" : "px-6 pb-8")}>
@@ -389,6 +396,7 @@ export function ChatArea({
           </div>
         )}
       />
+      </ChatFooterContext.Provider>
       </RunningSubagentsScope>
       {navEnabled && messageNav.ticks.length >= MIN_NAV_TICKS && (
         <MessageNavigator

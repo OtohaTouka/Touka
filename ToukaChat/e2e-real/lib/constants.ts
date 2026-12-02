@@ -38,6 +38,11 @@ export const MCP_SERVER = "e2e";
 export const MCP_TOOL = `${MCP_SERVER}__ask_form`;
 export const SUBAGENT_GOAL = "實際驗證：子代理的目標";
 export const TASK_SUBJECTS = { T1: "實際驗證：第一個任務", T2: "實際驗證：第二個任務" };
+// 任務清單畫面（ADR-0343 PR 4）
+export const TASK_RUN_GOAL = "實際驗證：任務清單";
+export const TASK_RUN_STEPS = { R1: "實際驗證：先讀資料", R2: "實際驗證：再寫報告" };
+export const TASK_ADDED = "實際驗證：加上的步驟";
+export const TASK_EDITED = "實際驗證：改過的步驟";
 
 // 假模型看使用者訊息裡的標記決定叫哪個工具，`:` 後面是檔名。
 const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => object }> = {
@@ -72,8 +77,46 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
     tool: "mission_tools",
     args: (task_id) => ({ action: "update_status", task_id, status: "DONE" }),
   },
+  E2E_CALL_TASK_ADD: {
+    tool: "mission_tools",
+    args: (task_id) => ({ action: "add_tasks", tasks: [{ task_id, description: TASK_ADDED }] }),
+  },
+  E2E_CALL_TASK_EDIT: {
+    tool: "mission_tools",
+    args: (task_id) => ({ action: "edit_task", task_id, description: TASK_EDITED }),
+  },
+  E2E_CALL_TASK_REMOVE: { tool: "mission_tools", args: (task_id) => ({ action: "remove_task", task_id }) },
   E2E_CALL_MCP: { tool: MCP_TOOL, args: () => ({}) },
 };
+
+const RUN_INIT = {
+  tool: "mission_tools",
+  args: {
+    action: "initialize",
+    goal: TASK_RUN_GOAL,
+    tasks: Object.entries(TASK_RUN_STEPS).map(([task_id, description]) => ({ task_id, description })),
+  },
+};
+const runStatus = (task_id: string, status: string) => ({
+  tool: "mission_tools",
+  args: { action: "update_status", task_id, status },
+});
+
+// 同一輪連續叫幾個工具：每個工具結果回來後叫下一個，全部叫完才回文字（ADR-0343 PR 4）。
+const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
+  E2E_SEQ_TASK_RUN: [RUN_INIT, runStatus("R1", "DOING"), runStatus("R1", "DONE")],
+  E2E_SEQ_TASK_ALL: [
+    RUN_INIT, runStatus("R1", "DOING"), runStatus("R1", "DONE"), runStatus("R2", "DOING"), runStatus("R2", "DONE"),
+  ],
+};
+
+/** 這一輪要連續叫的工具；`:step` 時每個工具結果回來後先扣住那次呼叫，等 releaseModel。 */
+export function toolSequenceIn(text: string): { steps: { tool: string; args: string }[]; holdEachStep: boolean } | null {
+  const match = text.match(/(E2E_SEQ_[A-Z_]+):(\S+)/);
+  const steps = match && TOOL_SEQUENCES[match[1]];
+  if (!steps) return null;
+  return { steps: steps.map((step) => ({ tool: step.tool, args: JSON.stringify(step.args) })), holdEachStep: match[2] === "step" };
+}
 
 /** 使用者訊息裡的標記對應到的工具呼叫；沒有標記回 null。 */
 export function toolRequestIn(text: string): { tool: string; args: string } | null {
@@ -113,6 +156,18 @@ export function missionRequest(): string {
 
 export function taskRequest(status: "DOING" | "DONE", taskId: string): string {
   return `E2E_CALL_TASK_${status}:${taskId} 請更新任務`;
+}
+
+export function taskRunRequest(step: boolean): string {
+  return `E2E_SEQ_TASK_RUN:${step ? "step" : "go"} 請照清單做`;
+}
+
+export function taskFinishRequest(): string {
+  return "E2E_SEQ_TASK_ALL:go 請把清單做完";
+}
+
+export function taskEditRequest(kind: "ADD" | "EDIT" | "REMOVE", taskId: string): string {
+  return `E2E_CALL_TASK_${kind}:${taskId} 請改清單`;
 }
 
 export function mcpRequest(): string {

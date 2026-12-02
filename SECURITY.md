@@ -765,7 +765,7 @@ dep1 順帶修好一個既有錯誤：被隔離的 MCP 工具（標頭政策）�
 | **P7** | `ToukaProxy/src/services/identity_router.py` | localhost 可 assume 任意 Debugger | 🟠 High | LDH Debugger 分支加入 `owned_agents` 擁有權檢查；admin 免檢 |
 | **P8** | `ToukaProxy/Dockerfile`、`ToukaHeartbeat/Dockerfile`、`ToukaChat/Dockerfile` | Docker 以 root 執行 | 🟠 High | 加入 `useradd appuser` + `chown -R appuser /app` + `USER appuser` |
 | **P9** | `ToukaProxy/src/routers/connections.py` | `save_connections` 無鎖 | 🟠 High | 模組級 `_connections_lock = threading.Lock()`；POST handler 在鎖內執行 |
-| **P10** | `ToukaChat/src/components/PlanTracker.tsx` | postMessage 無 origin 驗證 | 🟠 High | `handleMessage` 開頭加入 `if (event.origin !== window.location.origin) return;`；拒絕所有跨域 postMessage |
+| **P10** | `ToukaChat/src/components/PlanTracker.tsx` | postMessage 無 origin 驗證 | 🟠 High | `handleMessage` 開頭加入 `if (event.origin !== window.location.origin) return;`；拒絕所有跨域 postMessage（ADR-0343 PR 4 拆掉 `PlanTracker`；任務清單只從串流事件與讀取入口來，不收視窗訊息） |
 | **P11** | `ToukaProxy/src/main.py` | 無安全標頭 | 🟠 High | 新建 `SecurityHeadersMiddleware`；注入 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: strict-origin-when-cross-origin` |
 | **P12** | `ToukaChat/src/components/artifacts/ArtifactView.tsx` | iframe CDN 無 SRI | 🟠 High | 移除 `srcdoc` 中的外部 CDN script（Tailwind runtime）；改為內聯最小化 CSS reset；artifact 預覽不需完整 Tailwind runtime |
 | **P13** | `ToukaProxy/src/services/auth_service.py` | Refresh Token 輪換不廢止舊 token | 🟡 Medium | Refresh token 加入 `jti` claim（UUID）；`users.json` 新增 `refresh_token_jti` 欄位；舊 token 重用觸發全面撤銷；新 ErrorCode `AUTH_REFRESH_TOKEN_REUSE`（HTTP 401） |

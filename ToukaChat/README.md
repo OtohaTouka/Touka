@@ -114,7 +114,7 @@ Committed `.npmrc` 另固定 `audit=false`、`fund=false`、`update-notifier=fal
 | **M5**（Header 注入） | `sanitizeHeaderValue()` 剝除 `\r \n \x00`；已套用至 `X-Touka-Soul-ID` |
 | **P2**（Mermaid XSS） | `securityLevel:'strict'` + `DOMPurify.sanitize(svg)` |
 | **P4**（Token localStorage） | Access Token 改存模組級記憶體變數，不再寫入 localStorage |
-| **P10**（postMessage origin） | `PlanTracker` 加入 `event.origin !== window.location.origin` 驗證 |
+| **P10**（postMessage origin） | `PlanTracker` 加入 `event.origin !== window.location.origin` 驗證（ADR-0343 PR 4 拆掉 `PlanTracker`；任務清單不收視窗訊息） |
 | **P12**（iframe CDN SRI） | `srcdoc` 移除外部 CDN script，改用 inline CSS reset |
 | **DA10**（Web 產出物 iframe 外洩） | `WebRenderer` sandbox 收緊為僅 `allow-scripts`（移除 `allow-forms`/`allow-downloads`）＋ `srcdoc` 注入 CSP（`connect-src 'none'`/`form-action 'none'`/`default-src 'none'`）封死 beacon/釣魚/下載；測試見 `tests/unit/ArtifactView.test.tsx` |
 | **DA22**（admin 端點敏感欄位外洩） | 後端 `/admin/users*` 改回 `UserOut`，前端 `lib/types.User` 隨之指向 `components["schemas"]["UserOut"]`、`api.ts` 重生——完整 `User`（含 bcrypt 雜湊＋refresh JTI）退出前端型別合約 |

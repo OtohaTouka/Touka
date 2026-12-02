@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi.testclient import TestClient
 from memory_server.models.mission import TaskStatus
 from memory_server.services.mission_manager import (
     MissionManager,
@@ -27,12 +26,10 @@ from memory_server.services.mission_manager import (
 from src import main as main_module
 from src.adapters.schemas import AnthropicMessage, AnthropicRequest
 from src.core.exceptions import ErrorCode, ToukaException
-from src.main import app
 from src.middleware.layers.tool import ToolLayer
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.routers import ui_sessions
-from src.routers.proxy import _require_authenticated
 from src.services import continuity_service as cs
 from src.services import gdpr_export_service as gx
 from src.services import mission_boards, mission_conversation
@@ -576,20 +573,6 @@ async def test_the_export_has_every_board_and_skips_an_unreadable_file(
     await gx._add_agent_board(B, entries, state)
     assert f"agents/{B.agent_id}/mission_boards.json" not in entries
     assert state["skipped"] == [{"agent": B.agent_id, "reason": "mission_board_unavailable"}]
-
-
-def test_the_old_board_endpoint_answers_404_for_an_unreadable_file(zone_data_root: Path) -> None:
-    alice = AgentIdentity.for_role(agent_id="Alice", role="Owner")
-    path = mission_board_path("Alice")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("{not json", encoding="utf-8")
-    _ = zone_data_root
-    app.dependency_overrides[_require_authenticated] = lambda: alice
-    try:
-        resp = TestClient(app, raise_server_exceptions=False).get("/v1/ui/mission")
-    finally:
-        app.dependency_overrides.clear()
-    assert resp.status_code == 404, resp.text
 
 
 # --------------------------------------------------------------------------- #
