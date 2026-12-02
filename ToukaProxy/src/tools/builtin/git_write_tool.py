@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 from src.models.identity import AgentIdentity
 from src.models.policy import PolicyContext
 from src.services import destructive_ops
+from src.services.approval_flow import approval_preview_truncated
 from src.services.evolution_security import EvolutionPathGuard
 from src.services.execution_broker import spawn_exec
 from src.services.git_write import GitStep, GitWriteRefused, commit, new_branch
@@ -129,8 +130,13 @@ async def _drain(proc: asyncio.subprocess.Process) -> str:
     return kept.decode("utf-8", "replace")
 
 
-def _approved(kwargs: dict[str, Any], identity: AgentIdentity, action: str) -> bool:
-    """同終端：重新分類（在執行器裡跑時的決策），要核准的只認人的卡或審查員的放行（可信 kwarg）."""
+def _approved(
+    kwargs: dict[str, Any], identity: AgentIdentity, action: str, public: dict[str, Any]
+) -> bool:
+    """同終端：重新分類（在執行器裡跑時的決策），要核准的只認人的卡或審查員的放行（可信 kwarg）.
+
+    卡上有參數被截斷（人沒看到 commit 的全部）時，人按的核准不算，直接拒絕並說原因。
+    """
     environment = {
         "auth_level": kwargs.get("auth_level", "Manual"),
         "tool_action": action,
@@ -142,11 +148,18 @@ def _approved(kwargs: dict[str, Any], identity: AgentIdentity, action: str) -> b
         )
     ).effect
     human = kwargs.get("_hitl_preapproved") is True and effect != "DENY"
+    if human and approval_preview_truncated(public, tool=GIT_WRITE_TOOL):
+        raise GitWriteRefused(
+            PERMISSION_DENIED,
+            "card_truncated",
+            "The approval card could not show every path or the whole message; nothing was run. "
+            "Commit fewer files at a time or use a shorter message.",
+        )
     reviewer = effect == "REVIEW" and kwargs.get("_approved_by") == APPROVED_BY_AUTO_REVIEWER
     return effect == "ALLOW" or human or reviewer
 
 
-def _caller(kwargs: dict[str, Any], action: str) -> AgentIdentity:
+def _caller(kwargs: dict[str, Any], action: str, public: dict[str, Any]) -> AgentIdentity:
     identity, ctx = kwargs.get("identity"), kwargs.get("_ctx") or {}
     if not isinstance(identity, AgentIdentity) or ctx.get("subagent_run") is True:
         raise GitWriteRefused(
@@ -154,7 +167,7 @@ def _caller(kwargs: dict[str, Any], action: str) -> AgentIdentity:
         )
     if destructive_ops.is_held(identity):
         raise _agent_busy()
-    if not _approved(kwargs, identity, action):
+    if not _approved(kwargs, identity, action, public):
         raise GitWriteRefused(
             PERMISSION_DENIED,
             "not_approved",
@@ -209,7 +222,7 @@ async def git_write(action: str = "", **kwargs: Any) -> str:
     if action not in ACTIONS:
         return build_tool_error(VALIDATION_ERROR, "Use commit or new_branch.", reason="bad_action")
     try:
-        identity = _caller(kwargs, action)
+        identity = _caller(kwargs, action, public)
         root, runner = await _runner(kwargs, identity, public)
         if action == "new_branch":
             await new_branch(str(root), runner, identity, branch=branch)

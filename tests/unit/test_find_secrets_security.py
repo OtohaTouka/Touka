@@ -45,7 +45,9 @@ def test_each_kind_is_found_with_its_place_and_no_text(kind, sample):
     hits = find_secrets(text)
     assert [(h.kind, h.line) for h in hits] == [(kind, 2)]
     assert text[hits[0].start :].startswith(sample.split()[0][:3])
-    assert set(SecretHit.__dataclass_fields__) == {"start", "line", "kind"}
+    assert hits[0].start < hits[0].end <= text.index(" in it")
+    # 只回位置（end 給 git_write 比對 HEAD 有沒有同一段，ADR-0341 PR 4a），不回比對到的文字
+    assert set(SecretHit.__dataclass_fields__) == {"start", "line", "kind", "end"}
 
 
 def test_clean_text_has_no_hits():

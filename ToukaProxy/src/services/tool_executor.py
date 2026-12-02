@@ -673,7 +673,7 @@ class ToolExecutor:
         if verdict == "approved":
             return _Clearance(
                 hitl_preapproved=True,
-                card_complete=not approval_flow.approval_preview_truncated(args),
+                card_complete=not approval_flow.approval_preview_truncated(args, tool=name),
                 approved_by=approved_by,
                 escalated_reason=escalated_reason,
                 resolution=resolution,

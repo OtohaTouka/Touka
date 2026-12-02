@@ -167,6 +167,11 @@ PRIVATE_KEY_NAMES: Final[frozenset[str]] = frozenset(
     {"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ecdsa_sk", "id_ed25519_sk"}
 )
 PRIVATE_KEY_SUFFIXES: Final = (".pem", ".key", ".ppk", ".p12", ".pfx", ".jks", ".keystore")
+# 帳密一類的檔名（同上，兩邊共用）
+CREDENTIAL_FILE_NAMES: Final[frozenset[str]] = frozenset(
+    {".git-credentials", ".netrc", ".npmrc", ".pypirc", ".pgpass", ".htpasswd", "secring.gpg"}
+)
+CREDENTIAL_FILE_SUFFIXES: Final = (".kdbx", ".p8", ".pkcs12")
 
 # --- git_write（PR 4a）：在執行器裡跑的 git 的固定前綴與檢查 --------------------------------------
 GIT_PROGRAM: Final = "git"  # 由執行器 PATH 找（``safe_exec_path`` 只留系統資料夾）
@@ -194,9 +199,7 @@ GIT_HARDENING_SETTINGS: Final[tuple[str, ...]] = (
     "index.sparse=false",
 )
 # 不能 commit 的檔名（``.env`` 類與 Touka 密碼檔名由 ``hard_floor.is_secret_path`` 判斷）
-BLOCKED_COMMIT_NAMES: Final[frozenset[str]] = PRIVATE_KEY_NAMES | frozenset(
-    {".git-credentials", ".netrc", ".npmrc"}
-)
+BLOCKED_COMMIT_NAMES: Final[frozenset[str]] = PRIVATE_KEY_NAMES | CREDENTIAL_FILE_NAMES
 HANDOVER_FILE: Final = ".touka_handover.md"  # 只擋專案根的（ADR-0341 決定 6）
 _IDENT_UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 
@@ -212,10 +215,11 @@ def is_writable_branch(name: str) -> bool:
 
 
 def blocked_commit_name(parts: Sequence[str]) -> bool:
-    """私鑰、憑證檔名與專案根的交班檔（比對照 Windows、macOS 的寫法：``folded_name``）."""
+    """私鑰、帳密檔名與專案根的交班檔（比對照 Windows、macOS 的寫法：``folded_name``）."""
     name = folded_name(parts[-1])
     root_handover = len(parts) == 1 and name == HANDOVER_FILE
-    return root_handover or name in BLOCKED_COMMIT_NAMES or name.endswith(PRIVATE_KEY_SUFFIXES)
+    suffixes = PRIVATE_KEY_SUFFIXES + CREDENTIAL_FILE_SUFFIXES
+    return root_handover or name in BLOCKED_COMMIT_NAMES or name.endswith(suffixes)
 
 
 def is_commit_message(text: str) -> bool:
@@ -239,7 +243,12 @@ def hardened_git_argv(git_dir: str, agent_id: str) -> list[str]:
         "--literal-pathspecs", f"--attr-source={EMPTY_TREE_ID}", f"--git-dir={git_dir}",
         "--work-tree=.",
     ]  # fmt: skip
-    for setting in (*GIT_HARDENING_SETTINGS, f"user.name={name}", f"user.email={email}"):
+    # author.*、committer.* 比 user.* 優先：四個都蓋掉，repo 或 HOME 的設定換不了名字
+    for setting in (
+        *GIT_HARDENING_SETTINGS,
+        *(f"{who}.name={name}" for who in ("user", "author", "committer")),
+        *(f"{who}.email={email}" for who in ("user", "author", "committer")),
+    ):
         argv += ["-c", setting]
     return argv
 

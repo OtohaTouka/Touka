@@ -8,8 +8,10 @@ proxy 這邊只讀（RM 的不跟隨連結方法，不啟動子程序）；執�
 2. 不跟隨連結讀每個檔：名稱規則、一般檔、算 blob 編號、掃金鑰（只報 HEAD 版本沒有的行）。
 3. 執行器 ``hash-object --no-filters -w``：編號要等於第 2 步算的，不同就是檔案在檢查時被改了。
 4. ``update-index --add --cacheinfo`` → ``write-tree`` 得 T。
-5. proxy 讀 T 和預期比：不同（中間有別的指令動了暫存區）就把這些路徑還原成第 1 步的項目後拒絕。
+5. proxy 讀 T 和預期比：不同（中間有別的指令動了暫存區）就拒絕。
 6. ``commit-tree`` → ``update-ref --no-deref``（帶舊值比對；全零代表分支必須還不存在）。
+
+第 4 步之後任何一步被拒，都把這些路徑還原成第 1 步的項目；還原失敗在錯誤裡說（不蓋掉原因）。
 
 新分支：同樣的 HEAD、config 檢查；``update-ref --no-deref <新> <HEAD> 全零`` → ``symbolic-ref``。
 被拒一律丟 ``GitWriteRefused``，訊息只寫檔名、行號與種類，不寫檔案內容。
@@ -65,6 +67,7 @@ from src.utils.git_refs import (
 from src.utils.hard_floor import is_secret_path
 from src.utils.repo_paths import is_safe_part, split_repo_path
 from src.utils.secrets import (
+    PRIVATE_KEY,
     SECRET_SCAN_MS,
     SecretScanIncompleteError,
     find_secrets,
@@ -77,6 +80,7 @@ if TYPE_CHECKING:
 
     from src.models.identity import AgentIdentity
     from src.utils.git_index import IndexEntry
+    from src.utils.secrets import SecretHit
 
 MAX_INDEX_BYTES = 64 * 1024 * 1024
 MAX_ATTRIBUTES_BYTES = 1024 * 1024
@@ -112,8 +116,22 @@ class GitWriteRefused(Exception):
 
     def __init__(self, error_class: str, reason: str, message: str, **fields: Any) -> None:
         super().__init__(reason)
-        self.reason = reason
-        self.tool_error = build_tool_error(error_class, message, reason=reason, **fields)
+        self.reason, self.error_class, self.message, self.fields = (
+            reason,
+            error_class,
+            message,
+            fields,
+        )
+
+    @property
+    def tool_error(self) -> str:
+        """結構化錯誤（還原失敗時另有 ``index_restored: false``）."""
+        return build_tool_error(self.error_class, self.message, reason=self.reason, **self.fields)
+
+    def index_not_restored(self) -> None:
+        """暫存區沒能還原：原本的原因不變，另外說清楚（禁令 59）."""
+        self.fields["index_restored"] = False
+        self.message += " The staging area could not be put back; check it with git status."
 
 
 @dataclass(frozen=True)
@@ -415,29 +433,37 @@ def _read_change(state: RepoState, parts: tuple[str, ...], room: int) -> tuple[P
 def _new_secrets(
     store: ObjectStore, state: RepoState, change: PathChange, data: bytes, deadline: float
 ) -> list[str]:
-    """疑似金鑰所在的行，HEAD 版本裡已經有同一行的不算；只回「檔名:行號 (種類)」."""
+    """疑似金鑰，只回「檔名:行號 (種類)」.
+
+    HEAD 版本裡已經有同一種、同一段命中文字的不算（舊檔原有的不擋）；私鑰只命中 BEGIN 標記、看不到
+    金鑰本身，一律算。
+    """
     if get_monotonic_ms() > deadline:
         raise _refuse(TIMEOUT_EXCEEDED, "scan_timeout", "Scanning the files took too long.")
     text = data.decode("utf-8", "replace")
+    hits = _scan(change, text)
+    if not hits:
+        return []
+    committed = state.tree.get(change.index_key)
+    old_data = store.read(committed[1], kind="blob").data if committed else b""
+    old = old_data.decode("utf-8", "replace")
+    known = {(h.kind, old[h.start : h.end]) for h in _scan(change, old) if h.kind != PRIVATE_KEY}
+    return [
+        f"{shown(change.path)}:{hit.line} ({hit.kind})"
+        for hit in hits
+        if (hit.kind, text[hit.start : hit.end]) not in known
+    ]
+
+
+def _scan(change: PathChange, text: str) -> list[SecretHit]:
     try:
-        hits = find_secrets(text)
+        return find_secrets(text) if text else []
     except SecretScanIncompleteError as exc:
         raise _refuse(
             PERMISSION_DENIED,
             "secret_scan_incomplete",
             f"{shown(change.path)} could not be fully scanned for secrets.",
         ) from exc
-    if not hits:
-        return []
-    committed = state.tree.get(change.index_key)
-    old = b"" if committed is None else store.read(committed[1], kind="blob").data
-    known = set(old.decode("utf-8", "replace").split("\n"))
-    lines = text.split("\n")
-    return [
-        f"{shown(change.path)}:{hit.line} ({hit.kind})"
-        for hit in hits
-        if lines[hit.line - 1] not in known
-    ]
 
 
 # --- 第 3～6 步：執行器 -------------------------------------------------------------------------
@@ -520,9 +546,20 @@ async def commit(
                 "A file changed while it was being checked; nothing was committed. Try again.",
             )
     await _git(runner, prefix, _index_args([(c.path, c.mode, c.oid) for c in plan.changes]))
+    try:
+        return await _finish(runner, prefix, plan, branch, message)
+    except GitWriteRefused as exc:
+        await _restore(runner, prefix, plan, exc)
+        raise
+
+
+async def _finish(
+    runner: GitRunner, prefix: list[str], plan: CommitPlan, branch: str, message: str
+) -> str:
+    """第 4～6 步（update-index 之後）：任何一步失敗，呼叫端都把暫存區還原."""
+    state = plan.state
     tree = _one_oid(await _git(runner, prefix, ["write-tree"]), "write-tree")
     if not await asyncio.to_thread(_tree_matches, state, tree, plan.expected):
-        await _restore(runner, prefix, plan)
         raise _refuse(
             PERMISSION_DENIED,
             "index_changed",
@@ -537,13 +574,20 @@ async def commit(
     return new
 
 
-async def _restore(runner: GitRunner, prefix: list[str], plan: CommitPlan) -> None:
-    """把這些路徑的 index 項目還原成第 1 步讀到的（原本沒有的拿掉）；失敗只能照實回報."""
+async def _restore(
+    runner: GitRunner, prefix: list[str], plan: CommitPlan, error: GitWriteRefused
+) -> None:
+    """把這些路徑的 index 項目還原成第 1 步讀到的（原本沒有的拿掉）；失敗時補進 ``error``."""
     originals = [
         (c.path, c.original.mode if c.original else 0, c.original.oid if c.original else None)
         for c in plan.changes
     ]
-    await runner([*prefix, *_index_args(originals)])
+    try:
+        restored = (await runner([*prefix, *_index_args(originals)])).code == 0
+    except Exception:  # 還原自己出錯（執行器不在、正在重置）：不蓋掉原本的原因
+        restored = False
+    if not restored:
+        error.index_not_restored()
 
 
 def _check_new_branch(branch: str) -> None:

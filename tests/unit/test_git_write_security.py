@@ -27,6 +27,7 @@ from src.models.safety import (
 )
 from src.services import execution_broker
 from src.services import git_write as service
+from src.services.approval_flow import approval_args_preview, approval_preview_truncated
 from src.services.git_write import GitStep, GitWriteRefused
 from src.services.isolation import policy as isolation_policy_module
 from src.services.isolation.consent import consent_subject
@@ -35,6 +36,8 @@ from src.tools.builtin import git_write_tool
 from src.tools.contracts import validate_native_arguments
 from src.utils import git_command
 from src.utils.git_command import (
+    CREDENTIAL_FILE_NAMES,
+    CREDENTIAL_FILE_SUFFIXES,
     EMPTY_TREE_ID,
     NULL_DEVICE,
     PRIVATE_KEY_NAMES,
@@ -89,17 +92,19 @@ def test_writable_branches_are_ascii(name, ok):
     [
         "id_rsa", "keys/ID_ED25519", "a/server.pem", "b/x.KEY", "c.ppk", "d.p12", "e.pfx",
         "f.jks", "g.keystore", ".git-credentials", "sub/.netrc", ".npmrc", ".touka_handover.md",
-        ".TOUKA_HANDOVER.md.", "id_rsa ",
+        ".TOUKA_HANDOVER.md.", "id_rsa ", ".pypirc", "db/.PGPASS", "web/.htpasswd",
+        "gnupg/secring.gpg", "vault.kdbx", "AuthKey.P8", "cert.pkcs12",
     ],
 )  # fmt: skip
 def test_blocked_commit_names(path):
     assert blocked_commit_name(tuple(path.split("/")))
 
 
-def test_the_private_key_list_is_shared_with_reading_git():
-    """私鑰檔名只有一份（讀 git 也用）：那份清單的每個名字與副檔名，git_write 都不 commit."""
-    names = [*PRIVATE_KEY_NAMES, *(f"a{suffix}" for suffix in PRIVATE_KEY_SUFFIXES)]
-    assert len(names) == 13
+def test_the_key_and_credential_lists_are_shared_with_reading_git():
+    """私鑰與帳密檔名各只有一份（讀 git 也用）：清單裡每個名字與副檔名，git_write 都不 commit."""
+    suffixes = PRIVATE_KEY_SUFFIXES + CREDENTIAL_FILE_SUFFIXES
+    names = [*PRIVATE_KEY_NAMES, *CREDENTIAL_FILE_NAMES, *(f"a{suffix}" for suffix in suffixes)]
+    assert len(names) == 23
     assert all(blocked_commit_name(("keys", name.upper())) for name in names)
 
 
@@ -145,6 +150,8 @@ def test_hardened_prefix_turns_off_everything_that_runs_programs():
         f"core.hooksPath={NULL_DEVICE}", "core.fsmonitor=false", "commit.gpgSign=false",
         f"core.attributesFile={NULL_DEVICE}", "protocol.allow=never", "core.splitIndex=false",
         "index.sparse=false", "gc.auto=0", "user.name=Hana", "user.email=Hana@touka.invalid",
+        "author.name=Hana", "author.email=Hana@touka.invalid", "committer.name=Hana",
+        "committer.email=Hana@touka.invalid",
     ):  # fmt: skip
         assert setting in settings
     assert object_id("tree", b"") == EMPTY_TREE_ID
@@ -306,6 +313,35 @@ async def test_the_tool_needs_an_approval_like_the_terminal(mode, trusted, reaso
     assert _reason(out) == reason
 
 
+def test_the_card_shows_every_path_and_the_whole_message():
+    """審批卡：git_write 的檔案清單與訊息和 command 一樣保留到 8 KB（一般參數截到 200 字）."""
+    args = {"action": "commit", "branch": "f", "message": "m" * 4000,
+            "paths": [f"src/module_{i:02d}/file.py" for i in range(10)]}  # fmt: skip
+    assert approval_args_preview(args, tool=GIT_WRITE_TOOL) == {**args, "paths": str(args["paths"])}
+    assert not approval_preview_truncated(args, tool=GIT_WRITE_TOOL)
+    assert approval_preview_truncated(args, tool="other_tool")
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"paths": [f"src/{'d' * 40}/file_{i:03d}.py" for i in range(200)], "message": "m"},
+        {"paths": ["a"], "message": "m", "branch": "b" * 300},
+    ],
+)
+async def test_a_card_that_cut_something_off_cannot_approve(args):
+    """卡上有參數被截斷時，人按的核准不算（審查員與 YOLO 不看卡）."""
+    args = {"branch": "f", **args}
+    out = await git_write_tool.git_write(
+        "commit", identity=SOUL, _ctx={}, auth_level="Manual", _hitl_preapproved=True, **args
+    )
+    assert _reason(out) == "card_truncated"
+    out = await git_write_tool.git_write(
+        "commit", identity=SOUL, _ctx={}, auth_level="YOLO", **args
+    )
+    assert _reason(out) == "no_project"
+
+
 async def test_the_tool_refuses_projects_outside_the_space(monkeypatch, tmp_path):
     async def _project(_ctx, _session):
         return "p1"
@@ -326,6 +362,86 @@ async def test_the_tool_refuses_projects_outside_the_space(monkeypatch, tmp_path
 class _Verdict:
     root: str
     reason: str | None = None
+
+
+async def test_policy_gives_git_write_in_the_space_the_monitor_level(monkeypatch, tmp_path):
+    """專用空間的專案：政策照 monitor 給的層級（用的是 session 綁的專案根），不拒絕."""
+    root, seen = tmp_path / "touka-projects" / "repo", []
+
+    async def _root(_ctx, _session):
+        return root
+
+    async def _level(_identity, project_root, **_kw):
+        seen.append(project_root)
+        return LevelDecision("executor")
+
+    monkeypatch.setattr(isolation_policy_module, "session_project_root", _root)
+    monkeypatch.setattr(isolation_policy_module, "configured_projects_root", lambda: root.parent)
+    monkeypatch.setattr(isolation_monitor, "level_for", _level)
+    decision = await isolation_policy_module.policy_level(
+        SOUL, {"identity": SOUL}, "s", "c-space", tool=GIT_WRITE_TOOL, args={"action": "commit"}
+    )
+    assert decision == LevelDecision("executor")
+    assert seen == [root]
+
+
+@dataclass(frozen=True)
+class _Scope:
+    grant: Any
+
+
+@pytest.fixture
+def shell(monkeypatch, repo):
+    """工具殼的外面：session 綁的專案在專用空間、閘門回它的根；scope 的層級由測試指定."""
+    levels: list[str] = []
+
+    async def _project(_ctx, _session):
+        return "p1"
+
+    async def _gate(_project_id, _identity, *, structural):
+        return _Verdict(str(repo.root))
+
+    async def _scope(identity, root, grant, *, attended):
+        assert (identity, root, grant) == (SOUL, repo.root, "grant")
+        return _Scope(type("Grant", (), {"policy_level": levels[-1]})())
+
+    monkeypatch.setattr(git_write_tool, "session_project_id", _project)
+    monkeypatch.setattr(git_write_tool, "check_project_root", _gate)
+    monkeypatch.setattr(git_write_tool, "configured_projects_root", lambda: repo.root.parent)
+    monkeypatch.setattr(git_write_tool, "take_grant", lambda *_a, **_kw: "grant")
+    monkeypatch.setattr(git_write_tool, "command_scope", _scope)
+    monkeypatch.setattr(git_write_tool, "ExecutorGit", lambda *_a: repo.runner)
+    return levels
+
+
+async def test_the_tool_commits_in_the_space_through_the_executor(shell, repo):
+    """成功路徑：閘門回專用空間的根、scope 是 executor、每次 git 都經 runner."""
+    shell.append("executor")
+    repo.write("a.txt", "via the tool\n")
+    out = json.loads(
+        await git_write_tool.git_write(
+            "commit",
+            identity=SOUL,
+            _ctx={},
+            auth_level="YOLO",
+            branch="feature",
+            message="m",
+            paths=["a.txt"],
+        )  # fmt: skip
+    )
+    assert repo.rev("feature") == out["commit"]
+    assert repo.runner.calls[0] == "hash-object" and repo.runner.calls[-1] == "update-ref"
+
+
+@pytest.mark.parametrize("level", ["landlock", "none"])
+async def test_the_tool_refuses_a_grant_that_is_not_the_executor(shell, repo, level):
+    shell.append(level)
+    before = repo.rev("feature")
+    out = await git_write_tool.git_write(
+        "new_branch", identity=SOUL, _ctx={}, auth_level="YOLO", branch="g"
+    )
+    assert _reason(out) == "isolation_unavailable"
+    assert repo.runner.calls == [] and repo.rev("feature") == before
 
 
 async def test_executor_runner_passes_only_a_system_path(monkeypatch):
@@ -478,6 +594,24 @@ async def _refused(call, reason: str) -> GitWriteRefused:
         await call
     assert raised.value.reason == reason, raised.value.tool_error
     return raised.value
+
+
+@pytest.mark.parametrize("where", ["repo", "home"])
+async def test_settings_cannot_change_the_author_or_committer(repo, tmp_path, where):
+    """``author.*``、``committer.*`` 比 ``user.*`` 優先：repo 或 HOME 設了也還是靈魂."""
+    settings = "".join(
+        f"[{who}]\n\tname = Someone Else\n\temail = else@example.com\n"
+        for who in ("author", "committer")
+    )
+    if where == "repo":
+        config = repo.root / ".git" / "config"
+        config.write_bytes(config.read_bytes() + settings.encode())
+    else:  # real_git 把 HOME 的設定指到這個檔
+        (tmp_path / "git-home" / "empty.gitconfig").write_bytes(settings.encode())
+    repo.write("a.txt", "alpha 2\n")
+    new = await repo.commit(["a.txt"])
+    shown = repo.run("log", "-1", "--format=%an|%ae|%cn|%ce", new)
+    assert shown == "Hana|Hana@touka.invalid|Hana|Hana@touka.invalid"
 
 
 async def test_commit_on_a_feature_branch(repo):
@@ -638,6 +772,42 @@ async def test_a_secret_line_already_in_head_is_not_reported_again(repo):
     assert json.loads(error.tool_error)["secrets"] == ["legacy.py:3 (api_key)"]
 
 
+_KEY_BLOCK = "-----BEGIN OPENSSH PRIVATE KEY-----\n{body}\n-----END OPENSSH PRIVATE KEY-----\n"
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "found"),
+    [
+        # 私鑰只命中 BEGIN 那一行：HEAD 有假金鑰，換成另一把或再加一把都照擋
+        (_KEY_BLOCK.format(body="fake"), _KEY_BLOCK.format(body="real"), ["k.txt:1 (private_key)"]),
+        (
+            _KEY_BLOCK.format(body="fake"),
+            _KEY_BLOCK.format(body="fake") + _KEY_BLOCK.format(body="more"),
+            ["k.txt:1 (private_key)", "k.txt:4 (private_key)"],
+        ),
+        # HEAD 有一行 Bearer，新 token 寫在下一行：比的是命中文字，不是那一行
+        (
+            "auth = 'Bearer\n'\n",
+            "auth = 'Bearer\nabcdefghijklmnop0123'\n",
+            ["k.txt:1 (bearer_token)"],
+        ),
+        # HEAD 那一行本來就有命中（舊 token 在下一行），只換 token：命中的那一行相同也照擋
+        (
+            "auth = 'Bearer\nold0123456789abcdef'\n",
+            "auth = 'Bearer\nnew0123456789abcdef'\n",
+            ["k.txt:1 (bearer_token)"],
+        ),
+    ],
+)
+async def test_head_only_excuses_the_same_secret_text(repo, before, after, found):
+    repo.write("k.txt", before)
+    repo.run("add", "k.txt")
+    repo.run("commit", "-qm", "before")
+    repo.write("k.txt", after)
+    error = await _refused(repo.commit(["k.txt"]), "secret_found")
+    assert json.loads(error.tool_error)["secrets"] == found
+
+
 @pytest.mark.parametrize(
     "path",
     [".env", "web/.env.local", "id_rsa", "keys/site.pem", ".touka_handover.md", "users.json"],
@@ -742,6 +912,44 @@ async def test_someone_else_staging_mid_commit_is_undone(repo):
     assert repo.rev("feature") == before
     assert repo.run("ls-files", "-s", "a.txt") == original
     assert repo.runner.calls[-1] == "update-index"
+
+
+async def test_any_failure_after_update_index_puts_the_staging_area_back(repo):
+    """分支被移動（update-ref 失敗）也還原；新檔原本不在暫存區，還原時拿掉（--force-remove）."""
+    repo.write("a.txt", "changed\n")
+    repo.write("new.txt", "new\n")
+    staged = repo.run("ls-files", "-s")
+    other = repo.run("commit-tree", "-m", "other", repo.rev("HEAD^{tree}"), "-p", repo.rev("HEAD"))
+    repo.runner.before["update-ref"] = lambda: repo.run("update-ref", "refs/heads/feature", other)
+    error = await _refused(repo.commit(["a.txt", "new.txt"]), "git_failed")
+    assert repo.run("ls-files", "-s") == staged
+    assert repo.runner.calls[-1] == "update-index"
+    assert "index_restored" not in json.loads(error.tool_error)
+
+
+@pytest.mark.parametrize("how", ["exit", "raise"])
+async def test_a_failed_restore_keeps_the_reason_and_says_so(repo, how):
+    """還原那一步失敗或自己出錯：原本的原因不變，另外帶 ``index_restored: false``（禁令 59）."""
+    repo.write("a.txt", "mine\n")
+    repo.write("b.txt", "theirs\n")
+    repo.runner.before["write-tree"] = lambda: repo.run("add", "b.txt")
+    seen: list[str] = []
+
+    async def runner(argv: Sequence[str]) -> GitStep:
+        seen.append(_subcommand(argv))
+        if seen.count("update-index") == 2:
+            if how == "raise":
+                raise git_write_tool.IsolationUnavailableError("gone")
+            return GitStep(1, "fatal: unable to write new index file")
+        return await repo.runner(argv)
+
+    call = service.commit(
+        str(repo.root), runner, SOUL, branch="feature", message="m", paths=["a.txt"]
+    )
+    error = await _refused(call, "index_changed")
+    data = json.loads(error.tool_error)
+    assert data["index_restored"] is False
+    assert "staging area could not be put back" in data["message"]
 
 
 async def test_the_hardened_prefix_keeps_repo_programs_from_running(repo):
