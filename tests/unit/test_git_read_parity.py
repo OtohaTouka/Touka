@@ -711,7 +711,16 @@ def test_a_snapshot_that_could_not_be_taken_carries_its_state(tmp_path):
     before = asyncio.run(git_read.snapshot(str(root)))
     assert before.state == git_read.NO_GIT
     after = asyncio.run(git_read.compare_snapshots(str(root), before))
-    assert (after.state, after.files) == (git_read.NO_GIT, ())
+    assert (after.state, after.files, after.commits) == (git_read.NO_GIT, (), None)
+
+
+def test_a_card_that_could_not_be_read_has_no_commit_count(repo):
+    """回合中 HEAD 改成 tag：卡片讀不了，commit 數是 None（不是 0，F3）."""
+    git, root = repo
+    _write(root, "a.txt", "a\n")
+    _commit(git, root)
+    turn = _turn(root, lambda: _write(root, ".git/HEAD", "ref: refs/tags/v1\n"))
+    assert (turn.state, turn.commits) == (git_read.UNSUPPORTED, None)
 
 
 # --- 和 git 不同：gitdir 在專案根裡 ---------------------------------------------------------
@@ -776,6 +785,28 @@ def test_a_folder_differing_from_the_gitdir_only_in_case_is_left_out_as_approxim
     _write(root, "GD/x.txt", "x\n")
     found = _status(root)
     assert found.approximate and _mine(found) == {("a.txt", "??")}
+
+
+def test_a_gitdir_or_commondir_elsewhere_in_the_project_marks_everything_approximate(repo):
+    """gitdir／commondir 是專案根裡別的資料夾：裡面的檔不列，狀態與卡片一律標可能不準（F1）."""
+    git, root = repo
+    _write(root, "src/main.py", "m\n")
+    _commit(git, root)
+    assert not _status(root).approximate  # 一般的 .git 不標
+    (root / "src" / "gd").mkdir()
+    for name in os.listdir(root / ".git"):  # objects、refs、config 在 src，HEAD 與 index 在 src/gd
+        place = ("src", "gd") if name in {"HEAD", "index"} else ("src",)
+        os.replace(root / ".git" / name, root.joinpath(*place, name))
+    _write(root, "src/gd/commondir", "..\n")
+    (root / ".git").rmdir()
+    _write(root, ".git", "gitdir: src/gd\n")
+    turn = _turn(root, lambda: _write(root, "src/main.py", "changed\n"))
+    assert turn.approximate and _status(root).approximate  # git 是 " M"，這裡看不到
+    renamed = root.parent / "renamed"  # .git 改名成 gd：回合中只在 gd 裡新增檔
+    renamed.mkdir()
+    git(renamed, "init", "-q", "--separate-git-dir", "gd")
+    turn = _turn(renamed, lambda: _write(renamed, "gd/objects/stash/tool.py", "t\n"))
+    assert turn.approximate and _status(renamed).approximate  # git 會列成 ??
 
 
 def _short_name(path: Path) -> str:

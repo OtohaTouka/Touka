@@ -488,6 +488,19 @@ def test_with_ignorecase_a_tracked_file_differing_only_in_case_marks_the_status(
     assert _status(root).approximate
 
 
+def test_with_ignorecase_two_tracked_names_differing_only_in_case_mark_the_status(repo):
+    """index 有 ``a.txt`` 與 ``A.txt``、磁碟上只有一個：狀態說其中一個刪掉，標可能不準（F4）."""
+    git, root = repo
+    git(root, "config", "core.ignorecase", "true")
+    _write(root, "a.txt", "a\n")
+    git(root, "add", "a.txt")
+    blob = git(root, "hash-object", "-w", "a.txt").stdout.decode().strip()
+    git(root, "update-index", "--add", "--cacheinfo", f"100644,{blob},A.txt")
+    found = _status(root)
+    assert {(f.path, f.staged + f.worktree) for f in found.files} >= {("A.txt", "AD")}
+    assert found.approximate
+
+
 def test_a_broken_index_is_unsupported(repo):
     _git, root = repo
     _write(root, ".git/index", b"DIRC" + b"\0" * 40)
@@ -786,11 +799,17 @@ def test_a_private_key_under_any_name_is_hidden_by_its_content(repo, name):
     assert not _diff(root, name).hidden
 
 
-@pytest.mark.parametrize("start", [8170, 8181, 8185, 8192])
-def test_a_key_mark_starting_in_the_first_8_kib_is_found_across_the_edge(repo, start):
+LONGEST_MARK = b"-----BEGIN " + b"A" * 64 + b"PRIVATE KEY-----"  # 1b 的 secrets 認得的最長標記
+
+
+@pytest.mark.parametrize(
+    ("start", "key"),
+    [(at, KEYS["id_ed25519_work"]) for at in (8170, 8181, 8185, 8192)] + [(8191, LONGEST_MARK)],
+)
+def test_a_key_mark_starting_in_the_first_8_kib_is_found_across_the_edge(repo, start, key):
     """標記從開頭 8 KiB 內開始、跨過邊界：照樣認得（多看一個標記的長度）."""
     _git, root = repo
-    _write(root, "notes.txt", b"x" * (start - 1) + b"\n" + KEYS["id_ed25519_work"])
+    _write(root, "notes.txt", b"x" * (start - 1) + b"\n" + key)
     assert _diff(root, "notes.txt").hidden
 
 

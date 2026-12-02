@@ -333,6 +333,12 @@ ROOT = Path(__file__).resolve().parent / "project"
         ((".git",), "../../x", None),
         ((), "GITDIR~1", None),  # 8.3 短名：Windows 上是別的資料夾的別名
         ((), "sub/git~1/x", None),
+        ((), "sub/../gd", None),  # 中間的 ..：sub 是連結時 git 走到別處（F2）
+        ((), ".git/../gd", None),
+        ((), str(ROOT / "sub" / ".." / "gd"), None),
+        ((), f"{ROOT.drive or 'C:'}gd", None),  # 有磁碟代號、沒有根：git 照那顆磁碟的目前位置
+        (("sub",), "../.git/modules/sub", (".git", "modules", "sub")),  # 子模組：開頭的 .. 照收
+        ((".git", "worktrees", "x"), "./../..", (".git",)),
     ],
 )
 def test_paths_resolve_only_inside_the_project(base, text, expected):
@@ -443,6 +449,7 @@ def test_a_linked_ref_is_not_followed(project, tmp_path):
         (b"gitdir: ../outside-git\n", git_refs.GITDIR_OUTSIDE),
         (b"gitdir: /\n", git_refs.GITDIR_OUTSIDE),
         (b"gitdir: real-git\n", git_refs.GITDIR_OK),
+        (b"gitdir: sub/../real-git\n", git_refs.GITDIR_OUTSIDE),  # 中間的 .. 不照字面整理
         (b"gitdir: missing-git\n", git_refs.GITDIR_INVALID),
         (b"nonsense\n", git_refs.GITDIR_INVALID),
     ],

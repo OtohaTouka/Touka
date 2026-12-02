@@ -119,7 +119,7 @@ _WORD = 0xFFFFFFFF  # index 的 stat 欄位是 32 位元
 _NEVER_RACY = (_WORD + 1, 0)
 _NS = 1_000_000_000
 _folded = functools.lru_cache(maxsize=4096)(folded_name)  # 走訪時每一項都比 gitdir
-_KEY_BYTES = 8 * 1024 + 96  # 找私鑰：標記從開頭 8 KiB 內開始就認得（多看一個標記的長度）
+_KEY_BYTES = 8 * 1024 + 128  # 8 KiB 內開始的私鑰標記都認得：跟著 secrets 最長標記（標籤、BLOCK）
 
 
 class GitBusyError(Exception):
@@ -241,7 +241,7 @@ class TurnChanges:
     reason: str | None = None
     base: str | None = None
     head: str | None = None
-    commits: int | None = 0  # None：算不出來
+    commits: int | None = None  # None：算不出來（state 不是 ok 時也是）
     config_changed: bool = False
     files: tuple[TurnFile, ...] = ()
     truncated: bool = False
@@ -329,6 +329,7 @@ def _open(text: str, budget: _Budget) -> _Repo:
     store = ObjectStore(rm, root, (*dirs.common_dir, "objects"), on_read=budget.check)
     autocrlf = config.autocrlf not in {None, "false"}
     loose = config.has_include or autocrlf or config.excludes_file is not None
+    loose |= dirs.git_dir + dirs.common_dir != (".git", ".git")  # 在別的資料夾：裡面的檔不列
     return _Repo(root, dirs, config, head, head_id, store, budget, loose)
 
 
@@ -430,7 +431,7 @@ class _Walker:
         self.folded = {self.fold(p) for p in self.tracked}
         self.paths = sorted(tuple(self.fold(p).split("/")) for p in self.tracked)  # 二分搜尋
         self.ignores = Ignores(ignorecase=repo.config.ignorecase)
-        self.scan = _Scan()
+        self.scan = _Scan(approximate=len(self.folded) < len(self.tracked))  # tracked 只差大小寫
         self.hidden: set[tuple[str, ...]] = set()  # 被忽略、因為下面有 tracked 檔才進去的資料夾
         self.started: dict[tuple[str, ...], int] = {}  # 資料夾 → 進去時 found 的長度
         self.found: list[tuple[tuple[str, ...], os.stat_result | None]] = []
