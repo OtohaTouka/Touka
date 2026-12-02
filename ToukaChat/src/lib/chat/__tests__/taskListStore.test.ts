@@ -3,19 +3,22 @@
  * 讀取期間有新事件時讀到的「沒有清單」不蓋掉、做完的記號、展開狀態、換帳號清空。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { fetchChatStream } from '@/lib/connections';
 import type { TaskListSummary, TaskListView } from '@/lib/types';
 import {
   applyTaskListEvent,
   applyTaskListView,
   clearTaskLists,
+  needsFullRead,
   setTaskListExpanded,
   setTaskListFailed,
   setTaskListLoading,
   taskListVersion,
-  TASK_LIST_EVENT,
   useTaskLists,
 } from '../taskListStore';
+import { TASK_LIST_EVENT } from '../taskListEvent';
 
 const summary = (goal: string, updated_at: number, status: TaskListSummary['status'] = 'DOING'): TaskListSummary => ({
   goal, status, updated_at, removed_count: 0,
@@ -59,11 +62,33 @@ describe('taskListStore', () => {
     expect(entry('a').summary?.goal).toBe('full');
   });
 
-  it('比事件舊的完整版不蓋掉精簡版（畫面會看出完整版過時、再讀一次）', () => {
+  it('讀取期間收到較新的事件：讀回的不蓋掉精簡版，右欄知道要再讀', () => {
+    const since = taskListVersion('a');
     applyTaskListEvent('a', summary('event', 9));
-    applyTaskListView('a', view('stale full', 3), taskListVersion('a'));
+    applyTaskListView('a', view('stale full', 3), since);
     expect(entry('a').summary?.goal).toBe('event');
     expect(entry('a').view?.goal).toBe('stale full');
+    expect(needsFullRead(entry('a'))).toBe(true);
+  });
+
+  it('時鐘倒退：送出讀取後沒有新事件，就以讀回的為準（停靠列與右欄一致）', () => {
+    applyTaskListEvent('a', summary('before', 1000));
+    applyTaskListEvent('a', summary('after the clock went back', 900));
+    expect(entry('a').summary?.goal).toBe('before');
+    applyTaskListView('a', view('after the clock went back', 900), taskListVersion('a'));
+    expect(entry('a').summary?.goal).toBe('after the clock went back');
+    expect(entry('a').view?.goal).toBe('after the clock went back');
+    expect(needsFullRead(entry('a'))).toBe(false);
+  });
+
+  it('讀取期間收到時間相同的事件：留事件那版與做完的記號，右欄知道要再讀', () => {
+    applyTaskListEvent('a', summary('g', 5), 'u1');
+    const since = taskListVersion('a');
+    applyTaskListEvent('a', summary('g', 7, 'DONE'), 'u1');
+    applyTaskListView('a', view('g', 7, 'DOING'), since);
+    expect(entry('a').summary?.status).toBe('DONE');
+    expect(entry('a').doneAfter).toBe('u1');
+    expect(needsFullRead(entry('a'))).toBe(true);
   });
 
   it('讀到「沒有清單」：讀取期間沒有新事件才清掉', () => {
@@ -85,6 +110,14 @@ describe('taskListStore', () => {
     applyTaskListView('a', view('g', 2, 'DONE'), taskListVersion('a'));
     expect(entry('a').doneAfter).toBe('u1');
     applyTaskListEvent('a', summary('g', 3, 'DOING'), 'u2');
+    expect(entry('a').doneAfter).toBeUndefined();
+  });
+
+  it('做完的記號只跟著同一張：換成別張、在串流外做完，重讀後沒有記號', () => {
+    applyTaskListEvent('a', summary('L1', 1, 'DONE'), 'u1');
+    expect(entry('a').doneAfter).toBe('u1');
+    applyTaskListView('a', view('L2', 5, 'DONE'), taskListVersion('a'));
+    expect(entry('a').summary?.goal).toBe('L2');
     expect(entry('a').doneAfter).toBeUndefined();
   });
 
@@ -136,5 +169,11 @@ data: [DONE]
       );
     });
     expect(events).toEqual([event]);
+  });
+
+  it('傳輸層不匯入清單的 store（型別字串放在不含 store 的小檔）', () => {
+    const source = readFileSync(path.resolve(__dirname, '../../connections.ts'), 'utf-8');
+    expect(source).not.toMatch(/taskListStore/);
+    expect(source).toMatch(/from '\.\/chat\/taskListEvent'/);
   });
 });

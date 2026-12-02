@@ -2669,7 +2669,7 @@
       "blocked_reason": "Why it's blocked",
       "failed_reason": "Why it failed",
       "review_required": "This step needs review",
-      "review_status": "Review: {{status}}",
+      "review_label": "Review:",
       "verification_cmd": "Check command",
       "show_test_log": "Show test log",
       "hide_test_log": "Hide test log",

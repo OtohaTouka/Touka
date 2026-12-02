@@ -16,7 +16,7 @@ import { getSystemEpoch } from './time_utils';
 import { parseSaveResult } from './session_persistence';
 import { INTERJECTION_EVENT_TYPES, ROUND_INTERRUPTED_EVENT } from './chat/interjections';
 import { TURN_NOTICE_EVENT } from './chat/turnNotices';
-import { TASK_LIST_EVENT } from './chat/taskListStore';
+import { TASK_LIST_EVENT } from './chat/taskListEvent';
 import { isReasoning, sseTextDelta } from './chat/streamText';
 import type { ArtifactRenderReports } from './artifacts/renderCheck';
 import { validHealth } from './healthResponse';

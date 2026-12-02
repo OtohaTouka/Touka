@@ -14,9 +14,6 @@ import { useTaskList } from '@/hooks/useTaskList';
 import { setTaskListExpanded } from '@/lib/chat/taskListStore';
 import { TaskStatusIcon } from '@/components/task-list/TaskStatusIcon';
 
-/** 超過這麼多步就在清單裡捲動，不把對話推得太遠。 */
-const SCROLL_AFTER_STEPS = 8;
-
 interface TaskListDockProps {
   sessionId: string;
   /** 最後一則你的訊息；做完的清單只在它就是做完那一輪的訊息時顯示。 */
@@ -69,11 +66,9 @@ export function TaskListDock({ sessionId, lastUserMessageId }: TaskListDockProps
           {t('task_list.dock.open_full')}
         </button>
       </div>
-      {expanded && (
-        <ol className={cn(
-          'space-y-1 border-t border-border px-3 py-2',
-          board.tasks.length > SCROLL_AFTER_STEPS && 'max-h-64 overflow-y-auto',
-        )}>
+      {/* 一律有高度上限：步數少但描述很長（大量換行）時也不把對話推走 */}
+      {expanded && board.tasks.length > 0 && (
+        <ol className="max-h-64 space-y-1 overflow-y-auto border-t border-border px-3 py-2">
           {board.tasks.map((task) => (
             <li key={task.id} className="flex items-start gap-2">
               <TaskStatusIcon status={task.status} className="mt-0.5" />

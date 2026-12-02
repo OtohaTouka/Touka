@@ -80,6 +80,65 @@ describe('loadTaskList', () => {
     await loadTaskList('s1');
     expect(entry('s1')?.view ?? null).toBeNull();
   });
+
+  it('解析回應的期間才換了帳號：回來的結果不寫', async () => {
+    vi.mocked(fetchTouka).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => { scope.active = false; return { board: VIEW }; },
+    } as unknown as Response);
+    await loadTaskList('s1');
+    expect(entry('s1')?.view ?? null).toBeNull();
+  });
+
+  it('換了帳號之後才斷線：不記錯、不標讀不到', async () => {
+    applyTaskListEvent('s1', event);
+    vi.mocked(fetchTouka).mockImplementationOnce(async () => {
+      scope.active = false;
+      throw new TypeError('network');
+    });
+    await loadTaskList('s1');
+    expect(logSSOTError).not.toHaveBeenCalled();
+    expect(entry('s1').failed).toBe(false);
+  });
+
+  it('同時只跑一個讀取；期間又要讀的（例如 50 則事件）併成跑完後的一次', async () => {
+    let release!: (value: Response) => void;
+    vi.mocked(fetchTouka).mockImplementationOnce(() => new Promise<Response>((done) => { release = done; }));
+    vi.mocked(fetchTouka).mockResolvedValue(reply(200, { board: VIEW }));
+    const first = loadTaskList('s1');
+    for (let i = 0; i < 50; i++) {
+      applyTaskListEvent('s1', { ...event, updated_at: 10 + i });
+      void loadTaskList('s1');
+    }
+    expect(fetchTouka).toHaveBeenCalledTimes(1);
+    release(reply(200, { board: VIEW }));
+    await first;
+    expect(fetchTouka).toHaveBeenCalledTimes(2);
+  });
+
+  it('第二次讀取等第一次回來才送：結果照順序寫，完整版不倒退', async () => {
+    let releaseFirst!: (value: Response) => void;
+    vi.mocked(fetchTouka).mockImplementationOnce(() => new Promise<Response>((done) => { releaseFirst = done; }));
+    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, { board: { ...VIEW, goal: 'second', updated_at: 9 } }));
+    const first = loadTaskList('s1');
+    void loadTaskList('s1');
+    expect(fetchTouka).toHaveBeenCalledTimes(1);
+    releaseFirst(reply(200, { board: { ...VIEW, goal: 'first', updated_at: 2 } }));
+    await first;
+    expect(entry('s1').view?.goal).toBe('second');
+  });
+
+  it('讀取期間有事件、讀到 null、原本沒有完整版：再讀一次，不停在讀取中', async () => {
+    vi.mocked(fetchTouka).mockImplementationOnce(async () => {
+      applyTaskListEvent('s1', event);
+      void loadTaskList('s1'); // 右欄看到新事件時會再要一次
+      return reply(200, { board: null });
+    });
+    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, { board: VIEW }));
+    await loadTaskList('s1');
+    expect(entry('s1')).toMatchObject({ loading: false, view: VIEW });
+  });
 });
 
 describe('useTaskListSync', () => {

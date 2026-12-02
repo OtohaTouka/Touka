@@ -33,7 +33,9 @@ vi.mock('react-virtuoso', async () => {
   const Virtuoso = react.forwardRef((props: typeof virtuoso.props, ref) => {
     react.useImperativeHandle(ref, () => ({ scrollToIndex: virtuoso.scrollToIndex }));
     virtuoso.props = props;
-    return null;
+    // Footer 照真的 Virtuoso 畫在 ChatArea 底下（拿得到它放的 context）
+    const Footer = props.components?.Footer;
+    return Footer ? react.createElement(Footer) : null;
   });
   Virtuoso.displayName = 'Virtuoso';
   return { Virtuoso };
@@ -379,9 +381,17 @@ describe('ChatArea 的任務清單（ADR-0343 PR 4）', () => {
   it('最新訊息下面（Virtuoso Footer）放這段對話的停靠列，帶最後一則你的訊息', () => {
     chat.history = linearHistory(2);
     renderChatArea();
-    const Footer = virtuoso.props.components?.Footer;
-    expect(Footer).toBeTypeOf('function');
-    if (Footer) render(<Footer />);
+    expect(virtuoso.props.components?.Footer).toBeTypeOf('function');
+    expect(dock.props).toEqual({ sessionId: 's1', lastUserMessageId: 'u2' });
+  });
+
+  it('Footer 是固定的元件：ChatArea 重畫時不換成新的（不重新掛上）', () => {
+    chat.history = linearHistory(1);
+    const { rerender } = renderChatArea();
+    const first = virtuoso.props.components?.Footer;
+    chat.history = linearHistory(2);
+    rerender();
+    expect(virtuoso.props.components?.Footer).toBe(first);
     expect(dock.props).toEqual({ sessionId: 's1', lastUserMessageId: 'u2' });
   });
 

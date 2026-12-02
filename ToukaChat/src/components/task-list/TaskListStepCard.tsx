@@ -3,7 +3,7 @@
  * 右欄任務清單的一步（ADR-0343 PR 4）。清單是模型寫的，一律當純文字：產出路徑只是文字，不放連結、
  * 不可點（存檔只擋 `..` 與絕對路徑，`javascript:` 這類字串照樣存得進去）。
  */
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import type { TaskListView } from '@/lib/types';
@@ -14,6 +14,10 @@ type Step = TaskListView['tasks'][number];
 const muted = 'text-xs text-muted-foreground';
 const plain = 'whitespace-pre-wrap break-words';
 const code = 'block whitespace-pre-wrap break-all rounded bg-muted px-2 py-1 font-mono text-xs text-foreground';
+/** 後端 `REVIEW_STATES`：只有這幾個走翻譯，其他照原字串顯示、不經過 `t()`（原文可能長得像翻譯語法）。 */
+const REVIEW_STATES = new Set([
+  'EVIDENCE_COLLECTING', 'REVIEWING', 'REVISING', 'APPROVED', 'APPROVED_LOW_CONFIDENCE', 'BLOCKED_FOR_HUMAN',
+]);
 
 function StepReason({ step }: { step: Step }) {
   const { t } = useTranslation();
@@ -65,9 +69,10 @@ function StepTestLog({ log }: { log: string }) {
   );
 }
 
-export function TaskListStepCard({ step }: { step: Step }) {
+export const TaskListStepCard = memo(function TaskListStepCard({ step }: { step: Step }) {
   const { t } = useTranslation();
   const dependencies = step.dependencies ?? [];
+  const review = step.review_status;
   return (
     <li className={cn(
       'space-y-2 rounded-xl border p-3',
@@ -86,11 +91,8 @@ export function TaskListStepCard({ step }: { step: Step }) {
           <StepReason step={step} />
           {step.review_required && (
             <p className={muted}>
-              {step.review_status
-                ? t('task_list.step.review_status', {
-                  status: t(`task_list.review.${step.review_status}`, { defaultValue: step.review_status }),
-                })
-                : t('task_list.step.review_required')}
+              {review ? t('task_list.step.review_label') : t('task_list.step.review_required')}
+              {review && <span> {REVIEW_STATES.has(review) ? t(`task_list.review.${review}`) : review}</span>}
             </p>
           )}
         </div>
@@ -105,4 +107,4 @@ export function TaskListStepCard({ step }: { step: Step }) {
       <StepArtifacts step={step} />
     </li>
   );
-}
+});

@@ -15,10 +15,14 @@ const ICONS: Record<TaskStatus, { icon: LucideIcon; className: string }> = {
   FAILED: { icon: AlertCircle, className: 'text-status-error' },
 };
 
+/** 不認得的狀態（後端加了新的、或資料不對）：後備圖示、照原文標示，不讓整列丟錯。 */
+const FALLBACK = { icon: Circle, className: 'text-muted-foreground' };
+
 export function TaskStatusIcon({ status, className }: { status: TaskStatus; className?: string }) {
   const { t } = useTranslation();
-  const { icon: Icon, className: tone } = ICONS[status];
-  const label = t(`task_list.status.${status}`);
+  const known = Object.hasOwn(ICONS, status);
+  const { icon: Icon, className: tone } = known ? ICONS[status] : FALLBACK;
+  const label = known ? t(`task_list.status.${status}`) : String(status);
   return (
     <span title={label} className="inline-flex shrink-0">
       <Icon aria-hidden className={cn('w-4 h-4', tone, className)} />

@@ -2535,7 +2535,7 @@
       "blocked_reason": "卡住的原因",
       "failed_reason": "失敗的原因",
       "review_required": "這一步要審查",
-      "review_status": "審查：{{status}}",
+      "review_label": "審查：",
       "verification_cmd": "驗證指令",
       "show_test_log": "看測試紀錄",
       "hide_test_log": "收起測試紀錄",

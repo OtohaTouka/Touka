@@ -179,26 +179,34 @@
 
 ### 20. 畫面資料放 store，不進對話樹
 
-- `ToukaChat/src/lib/chat/taskListStore.ts`（zustand，以對話編號為 key）：串流事件的精簡版、讀取入口的完整版、事件數、展開狀態、做完的記號、讀取中與讀不到。以 `updated_at` 較新的為準（同時間照收：同一秒內兩次寫入，後到的贏）；讀取期間又收到事件時，讀到的 `board: null` 不蓋掉（事件數 `version` 比對）；完整版比精簡版舊時只存起來、不蓋掉精簡版。
-- 換帳號或換後端時整份清空（`SessionListProvider.ensureScope`，和失敗細節同一處）；`loadTaskList` 另外在回應後與解析後各核對一次 `requestScope`，舊身分的結果不寫。
+- `ToukaChat/src/lib/chat/taskListStore.ts`（zustand，以對話編號為 key）：串流事件的精簡版、讀取入口的完整版、事件數 `version`、完整版是在第幾則事件時送出讀取的 `viewVersion`、展開狀態、做完的記號、讀取中與讀不到。放 `lib/chat/`：計畫寫的 `lib/stores/` 不存在，`lib/chat/*Store.ts` 是現有慣例。
+- 事件：較新的 `updated_at` 贏（同時間照收：同一秒內兩次寫入，後到的贏）。
+- 讀取結果（DEV-B 第 1 輪）：送出讀取後沒有新事件（`version` 沒變）時，一律以讀回的為準、不比時間：事件在寫入之後才送，送出前看過的事件，伺服器處理請求時都已寫好；時鐘倒退被丟掉的事件也由串流結束那次重讀修回來。讀取期間有新事件時，只收比事件新的（時間相同留事件那版，不清做完的記號），讀到 `board: null` 也不清。
+- 右欄要不要再讀看 `needsFullRead`：有清單，但還沒讀過完整版，或讀完之後又收到事件（`viewVersion` 和 `version` 不同）；不比時間。
+- 做完的記號只跟著同一張：讀回的和原本的都是做完、而且 `updated_at` 相同才沿用；換成別張、在串流外做完的，不算在你眼前做完。
+- 換帳號或換後端時整份清空（`SessionListProvider.ensureScope`，和失敗細節同一處）；`loadTaskList` 另外在回應後、解析後與出錯時各核對一次 `requestScope`，舊身分的結果不寫、不記錯。
+- 串流事件的型別字串 `TASK_LIST_EVENT` 放在不含 store 的 `lib/chat/taskListEvent.ts`（照 `turnNotices`、`interjections`）：傳輸層 `connections.ts` 不匯入 store。
 - 不進對話樹、不存進回覆（§16）：重新整理後串流從頭重播，事件再送一次，以最後一則為準。
 
 ### 21. 什麼時候讀讀取入口
 
-- `useTaskListSync` 掛在 `ChatArea`（Virtuoso 的 Footer 每次重畫都重新掛上，不能放停靠列）：換對話、串流結束（`isSending` 由 true 變 false）、對話重新讀取時重讀。
+- `useTaskListSync` 掛在 `ChatArea`：換對話、串流結束（`isSending` 由 true 變 false）、對話重新讀取時重讀。
 - 「對話重新讀取」用既有的接點：這段對話的 `revision`（`SessionListProvider` 的對話列表；`SessionActivityProvider` 判斷內容舊了也用它）。重新連線、從另一個分頁回來重讀對話時 `revision` 會變，清單跟著重讀；沒有新增事件（継初 12/02）。
-- 右欄打開時、按重試或重新讀取時、收到比完整版新的事件時（精簡版沒有審查狀態、測試紀錄與產出）也讀。
+- 右欄只在打開時讀（`RightSidebar` 傳 `isOpen`）：打開或換對話時讀一次，開著時又有新事件（`needsFullRead`）再讀；收起時不讀。按重試或重新讀取也讀。對話編號由 `page.tsx` 經 `RightSidebar` 用 prop 傳，右欄不用 `useChat()`（每個串流片段、每次打字都會讓整個右欄重畫）。
+- 每段對話同時只跑一個讀取（`loadTaskList`）：讀的期間又要讀（例如連續好幾則事件），就記著、跑完再讀一次，不累積成很多次；結果照送出的順序寫，完整版不會倒退。
 
 ### 22. 停靠列與右欄
 
-- 停靠列 `components/chat/TaskListDock.tsx` 取代 `PlanTracker`，放在最新訊息下面，只讀 store。沒做完預設展開、做完的預設收合；超過 8 步（`SCROLL_AFTER_STEPS`）在清單裡捲動。做完的清單只在「在眼前做完的那一則你的訊息」還是最後一則時顯示：串流收到做完的事件時記下助理節點的 parent（你的訊息），之後你送下一則就不顯示；重新整理後沒有記號，不顯示。
-- 右欄 `components/task-list/TaskListPanel.tsx` 取代 `MissionBoard`（分頁 `mission` 的名字改成「任務清單」，分頁鍵不變）：完整版的每個欄位，0 步不畫進度條。不再看 `X-Touka-Soul-ID`、不再標「外部 AI」。
+- 停靠列 `components/chat/TaskListDock.tsx` 取代 `PlanTracker`，放在最新訊息下面，只讀 store。沒做完預設展開、做完的預設收合；清單一律有高度上限、在裡面捲動（步數少但描述有大量換行時也不把對話推走）；0 步不畫空清單。做完的清單只在「在眼前做完的那一則你的訊息」還是最後一則時顯示：串流收到做完的事件時記下助理節點的 parent（你的訊息），之後你送下一則就不顯示；重新整理後沒有記號，不顯示。
+- Virtuoso 的 Footer 是固定的元件 `components/chat/ChatFooter.tsx`，對話編號與最後一則你的訊息經 context 給（`ChatFooterContext`）：Footer 每次換成新的函式，Virtuoso 就把它重新掛上。展開狀態仍放 store。
+- 右欄 `components/task-list/TaskListPanel.tsx` 取代 `MissionBoard`（分頁 `mission` 的名字改成「任務清單」；分頁鍵只是內部鍵、使用者看不到，這次不改）：完整版的每個欄位，0 步不畫進度條；步驟卡 `TaskListStepCard` 包 `React.memo`。不再看 `X-Touka-Soul-ID`、不再標「外部 AI」。
 - 清單是模型寫的，一律當純文字；產出路徑只是文字（存檔只擋 `..` 與絕對路徑，`javascript:`、`%2e%2e`、U+202E 這類字串照樣存得進去）。
-- 右欄不會因為清單自動打開；「看完整版」才打開。畫面字全部走翻譯（`task_list.*`），審查狀態照 `REVIEW_STATES` 各有翻譯，不認得的照原文。
+- 右欄不會因為清單自動打開；「看完整版」才打開。畫面字全部走翻譯（`task_list.*`）。審查狀態只有 `REVIEW_STATES` 那 6 個走翻譯，其他照原字串顯示、不經過 `t()`（原文可能長得像翻譯語法，例如 `$t(...)`）；步驟狀態不認得的用後備圖示、照原文標示，不讓整列丟錯。
+- 禁令 32 的範圍（`docs/rules/modules.json`）列存或畫 `artifact_ref`、`artifact_refs` 的檔：`components/task-list/*`（步驟卡畫兩欄）、`lib/chat/taskListStore.ts`（存完整版）。停靠列只畫精簡版（沒有這兩欄）、`useTaskList.ts` 只把讀回的原樣交給 store，不加；`useArtifacts.ts` 已經沒有任務型別，拿掉。
 
 ### 23. 拿掉舊入口與舊畫面
 
-- `GET /v1/ui/mission`（與 `/ui/mission`）拿掉，回 404。它看 `X-Touka-Soul-ID` 選看板、讀不屬於任何對話的那張；新入口只看對話綁的代理人（§17）。督導身分在舊入口看得到 DispatchAgent 那張，新入口看不到（外部派工一律不出現在對話裡）。
+- `GET /v1/ui/mission`（與 `/ui/mission`）拿掉，回 404。它看 `X-Touka-Soul-ID` 選看板、讀不屬於任何對話的那張；新入口只看對話綁的代理人（§17）。督導身分在舊入口看得到 DispatchAgent 那張，新入口看不到（外部派工一律不出現在對話裡）。舊入口讓特權身分（含 Owner 角色的代理人）讀任何靈魂的看板；新入口照 `can_access_session`（和 ADR-0245 一致），Owner 角色的代理人不再能讀別的靈魂的對話清單，人類管理員照樣可以。
 - 舊入口的測試改指新入口或刪掉（每條刪掉的都有新入口的對應測試，見驗證）；`endpoint_auth_allowlist.py` 原本就沒有它。
 - 拿掉 `PlanTracker`、`MissionBoard`、`lib/mission_utils.ts`、`useArtifacts` 的 `missionData`、`touka_mission_updated` 視窗事件與它們的翻譯（ADR-0342 決定 12、已知限制與驗證已註明）。進度提示「自主回合」改叫「工具輪」，用量分類 `mission_awareness` 改叫「任務清單」。
 

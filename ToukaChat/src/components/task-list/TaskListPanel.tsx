@@ -2,14 +2,15 @@
 /**
  * 右欄的任務清單完整版（ADR-0343 PR 4），取代舊的任務看板。
  *
- * 打開時讀這段對話的完整版；之後收到比完整版新的事件（精簡版沒有審查狀態、測試紀錄與產出）再讀一次。
+ * 右欄打開時讀這段對話的完整版；開著時收到比完整版新的事件（精簡版沒有審查狀態、測試紀錄與產出）再讀。
+ * 收起時不讀。對話編號由上層傳（不用 `useChat()`：每個串流片段、每次打字都會讓整個右欄重畫）。
  * 清單是模型寫的，一律當純文字。
  */
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ListChecks, Loader2 } from 'lucide-react';
-import { useChat } from '@/lib/providers/ChatProvider';
 import { loadTaskList, useTaskList } from '@/hooks/useTaskList';
+import { needsFullRead } from '@/lib/chat/taskListStore';
 import { TaskListHeader } from './TaskListHeader';
 import { TaskListStepCard } from './TaskListStepCard';
 import { TaskListRemoved } from './TaskListRemoved';
@@ -18,22 +19,32 @@ function PanelMessage({ children }: { children: React.ReactNode }) {
   return <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">{children}</div>;
 }
 
-export default function TaskListPanel() {
+interface TaskListPanelProps {
+  sessionId?: string | null;
+  /** 右欄有沒有打開：收起時不讀。 */
+  isOpen: boolean;
+}
+
+export default function TaskListPanel({ sessionId, isOpen }: TaskListPanelProps) {
   const { t } = useTranslation();
-  const { activeSessionId } = useChat();
-  const entry = useTaskList(activeSessionId);
-  const stale = !!entry?.summary && (!entry.view || entry.summary.updated_at > entry.view.updated_at);
+  const entry = useTaskList(sessionId);
+  const staleAt = entry && needsFullRead(entry) ? entry.version : null;
+  const stale = staleAt !== null;
+  // 這次打開後讀過的對話：打開（或換對話）時讀一次，之後只在又有新事件時讀
+  const readFor = useRef<string | null>(null);
 
   useEffect(() => {
-    if (activeSessionId) void loadTaskList(activeSessionId);
-  }, [activeSessionId]);
-
-  useEffect(() => {
-    if (activeSessionId && stale) void loadTaskList(activeSessionId);
-  }, [activeSessionId, stale, entry?.summary?.updated_at]);
+    if (!sessionId || !isOpen) {
+      readFor.current = null;
+      return;
+    }
+    if (staleAt === null && readFor.current === sessionId) return;
+    readFor.current = sessionId;
+    void loadTaskList(sessionId);
+  }, [sessionId, isOpen, staleAt]);
 
   const reload = () => {
-    if (activeSessionId) void loadTaskList(activeSessionId);
+    if (sessionId) void loadTaskList(sessionId);
   };
   const view = entry?.view;
 

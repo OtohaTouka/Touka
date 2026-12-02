@@ -73,10 +73,27 @@ describe('TaskListDock', () => {
     expect(screen.getByRole('list').className).toContain('overflow-y-auto');
   });
 
-  it('8 列以內不捲動', () => {
-    applyTaskListEvent('s1', board(TASKS));
+  it('8 步以內也有高度上限（描述裡大量換行時不把對話推走）', () => {
+    const tall = Array.from({ length: 8 }, (_, i) => step(`t${i}`, 'TODO', 'line\n'.repeat(250)));
+    applyTaskListEvent('s1', board(tall));
     render(<TaskListDock sessionId="s1" lastUserMessageId="u1" />);
-    expect(screen.getByRole('list').className).not.toContain('overflow-y-auto');
+    expect(screen.getByRole('list').className).toContain('max-h-64');
+    expect(screen.getByRole('list').className).toContain('overflow-y-auto');
+  });
+
+  it('0 步：不畫空的清單', () => {
+    applyTaskListEvent('s1', board([]));
+    const { container } = render(<TaskListDock sessionId="s1" lastUserMessageId="u1" />);
+    expect(container.innerHTML).not.toBe('');
+    expect(container.querySelector('ol')).toBeNull();
+  });
+
+  it('不認得的步驟狀態：用後備圖示，照原文標示，不讓整列壞掉', () => {
+    const odd = ['WEIRD', 'constructor'] as unknown as Step['status'][];
+    applyTaskListEvent('s1', board(odd.map((status, i) => step(`t${i}`, status))));
+    render(<TaskListDock sessionId="s1" lastUserMessageId="u1" />);
+    expect(screen.getByTitle('WEIRD')).toBeTruthy();
+    expect(screen.getByTitle('constructor')).toBeTruthy();
   });
 
   it('在眼前做完的那張：你下一則訊息之前顯示，之後不顯示', () => {

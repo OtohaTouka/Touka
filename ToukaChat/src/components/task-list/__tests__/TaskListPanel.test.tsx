@@ -1,6 +1,7 @@
 /**
  * 右欄的任務清單完整版（ADR-0343 PR 4）：完整欄位、0 步不算百分比、已拿掉的步驟、產出路徑只是文字、
- * 沒有清單／讀取中／讀不到可重試、打開時讀、看到比完整版新的事件時再讀。
+ * 沒有清單／讀取中／讀不到可重試、右欄打開時讀、看到比完整版新的事件時再讀（收起時不讀）、
+ * 審查狀態只翻譯認得的。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
@@ -12,7 +13,6 @@ import type { TaskListView } from '@/lib/types';
 import { loadTaskList } from '@/hooks/useTaskList';
 import TaskListPanel from '../TaskListPanel';
 
-vi.mock('@/lib/providers/ChatProvider', () => ({ useChat: () => ({ activeSessionId: 's1' }) }));
 vi.mock('@/hooks/useTaskList', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/hooks/useTaskList')>()),
   loadTaskList: vi.fn(async () => {}),
@@ -46,13 +46,13 @@ describe('TaskListPanel', () => {
   });
 
   it('打開時讀這段對話的完整版', () => {
-    render(<TaskListPanel />);
+    render(<TaskListPanel sessionId="s1" isOpen />);
     expect(loadTaskList).toHaveBeenCalledWith('s1');
   });
 
   it('顯示目標、進度、驗收結論與每步的完整欄位', () => {
     show(VIEW);
-    render(<TaskListPanel />);
+    render(<TaskListPanel sessionId="s1" isOpen />);
     expect(screen.getByText('Ship the feature')).toBeTruthy();
     expect(screen.getByText(i18n.t('task_list.panel.progress', { done: 1, total: 2 }))).toBeTruthy();
     expect(screen.getByText('looks good')).toBeTruthy();
@@ -60,14 +60,14 @@ describe('TaskListPanel', () => {
     expect(screen.getByText(i18n.t('task_list.step.dependencies', { ids: 't1' }))).toBeTruthy();
     const revising = i18n.t('task_list.review.REVISING');
     expect(revising).not.toBe('task_list.review.REVISING');
-    expect(screen.getByText(i18n.t('task_list.step.review_status', { status: revising }))).toBeTruthy();
+    expect(screen.getByText(revising)).toBeTruthy();
     expect(screen.getByText('pytest -q')).toBeTruthy();
     expect(screen.getByRole('progressbar')).toBeTruthy();
   });
 
   it('測試紀錄預設收起，按了才看得到', () => {
     show(VIEW);
-    render(<TaskListPanel />);
+    render(<TaskListPanel sessionId="s1" isOpen />);
     expect(screen.queryByText('12 passed')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: i18n.t('task_list.step.show_test_log') }));
     expect(screen.getByText('12 passed')).toBeTruthy();
@@ -75,7 +75,7 @@ describe('TaskListPanel', () => {
 
   it('產出路徑只是文字：沒有連結，javascript: 也只是字', () => {
     show(VIEW);
-    const { container } = render(<TaskListPanel />);
+    const { container } = render(<TaskListPanel sessionId="s1" isOpen />);
     expect(screen.getByText('out/report.md')).toBeTruthy();
     expect(screen.getByText('javascript:alert(1)')).toBeTruthy();
     expect(screen.getByText('docs/a.md')).toBeTruthy();
@@ -84,14 +84,14 @@ describe('TaskListPanel', () => {
 
   it('已拿掉的步驟', () => {
     show(VIEW);
-    render(<TaskListPanel />);
+    render(<TaskListPanel sessionId="s1" isOpen />);
     expect(screen.getByText(i18n.t('task_list.removed.title', { count: 1 }))).toBeTruthy();
     expect(screen.getByText('dropped step')).toBeTruthy();
   });
 
   it('0 步：沒有 NaN、不畫進度條', () => {
     show({ ...VIEW, tasks: [], removed_count: 0, removed_tasks: [], final_verdict: null });
-    const { container } = render(<TaskListPanel />);
+    const { container } = render(<TaskListPanel sessionId="s1" isOpen />);
     expect(container.textContent).not.toContain('NaN');
     expect(screen.queryByRole('progressbar')).toBeNull();
     expect(screen.getByText(i18n.t('task_list.panel.progress', { done: 0, total: 0 }))).toBeTruthy();
@@ -99,19 +99,19 @@ describe('TaskListPanel', () => {
 
   it('沒有清單', () => {
     show(null);
-    render(<TaskListPanel />);
+    render(<TaskListPanel sessionId="s1" isOpen />);
     expect(screen.getByText(i18n.t('task_list.panel.empty_title'))).toBeTruthy();
   });
 
   it('讀取中', () => {
     setTaskListLoading('s1', true);
-    render(<TaskListPanel />);
+    render(<TaskListPanel sessionId="s1" isOpen />);
     expect(screen.getByText(i18n.t('task_list.panel.loading'))).toBeTruthy();
   });
 
   it('讀不到可以重試', () => {
     setTaskListFailed('s1');
-    render(<TaskListPanel />);
+    render(<TaskListPanel sessionId="s1" isOpen />);
     vi.mocked(loadTaskList).mockClear();
     fireEvent.click(screen.getByRole('button', { name: i18n.t('task_list.panel.retry') }));
     expect(loadTaskList).toHaveBeenCalledWith('s1');
@@ -119,9 +119,34 @@ describe('TaskListPanel', () => {
 
   it('收到比完整版新的事件時再讀一次（精簡版沒有審查狀態與產出）', () => {
     show(VIEW);
-    render(<TaskListPanel />);
+    render(<TaskListPanel sessionId="s1" isOpen />);
     vi.mocked(loadTaskList).mockClear();
     act(() => applyTaskListEvent('s1', { ...VIEW, updated_at: 9 }));
     expect(loadTaskList).toHaveBeenCalledWith('s1');
+  });
+
+  it('右欄收起時收到較新的事件不讀；打開時才讀', () => {
+    show(VIEW);
+    const { rerender } = render(<TaskListPanel sessionId="s1" isOpen={false} />);
+    act(() => applyTaskListEvent('s1', { ...VIEW, updated_at: 9 }));
+    expect(loadTaskList).not.toHaveBeenCalled();
+    rerender(<TaskListPanel sessionId="s1" isOpen />);
+    expect(loadTaskList).toHaveBeenCalledTimes(1);
+    expect(loadTaskList).toHaveBeenCalledWith('s1');
+  });
+
+  it('打開時就算完整版過時也只讀一次', () => {
+    show(VIEW);
+    applyTaskListEvent('s1', { ...VIEW, updated_at: 9 });
+    render(<TaskListPanel sessionId="s1" isOpen />);
+    expect(loadTaskList).toHaveBeenCalledTimes(1);
+  });
+
+  it('不認得的審查狀態照原文顯示，不經過翻譯', () => {
+    const odd = ['$t(task_list.status.DONE)', 'constructor', '__proto__'];
+    show({ ...VIEW, tasks: odd.map((review_status, i) => viewStep(`r${i}`, { review_required: true, review_status })) });
+    render(<TaskListPanel sessionId="s1" isOpen />);
+    for (const text of odd) expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.queryByText(i18n.t('task_list.status.DONE'))).toBeNull();
   });
 });
