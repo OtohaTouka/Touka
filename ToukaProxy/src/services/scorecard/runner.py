@@ -141,7 +141,8 @@ def _parse_events(raw_chunks: list[str]) -> _ParsedEvents:
                 elif kind == "react_slots":
                     react_turns += 1
             tname = ev.get("tool") or ev.get("name")
-            if etype in ("tool_start", "tool_call", "tool_result") and tname:
+            # 只算真的開始的工具：tool_result 從 ADR-0342 起也帶名稱，被擋下的（只有結果）不算叫過
+            if etype in ("tool_start", "tool_call") and tname:
                 tools.append(str(tname))
             # 工具軌跡：tool_start/tool_call 帶 args、tool_result 帶 result，依 id 配對。
             if etype in ("tool_start", "tool_call"):

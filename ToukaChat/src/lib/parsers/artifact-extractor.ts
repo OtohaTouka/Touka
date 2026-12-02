@@ -24,6 +24,33 @@ function normalizeTagType(raw: string, content: string): ArtifactType {
   return valid;
 }
 
+const NAMED_ENTITIES = new Map([['amp', '&'], ['lt', '<'], ['gt', '>'], ['quot', '"'], ['apos', "'"], ['nbsp', ' ']]);
+
+/** 還原一個 entity；不認得或不合法（控制字元、代理字元、超出範圍）就原樣留著。 */
+function decodeEntity(raw: string, body: string): string {
+  if (body[0] !== '#') return NAMED_ENTITIES.get(body) ?? raw;
+  const code = body[1] === 'x' || body[1] === 'X' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+  const control = code < 0x20 || (code >= 0x7f && code <= 0x9f);
+  return !control && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : raw;
+}
+
+/**
+ * 網頁自己寫的第一個 `<title>`：還原 entity（每個只還原一次）、壓成一行；沒有、空的、還沒寫完
+ * （串流中）或在 SVG 裡（那是圖形的說明，不是頁面名稱）回 undefined。只用線性的字串搜尋。
+ */
+function pageTitle(html: string): string | undefined {
+  const at = html.search(/<title[\s>]/i);
+  if (at < 0) return undefined;
+  const before = html.slice(0, at);
+  if ((before.match(/<svg[\s>]/gi)?.length ?? 0) > (before.match(/<\/svg\s*>/gi)?.length ?? 0)) return undefined;
+  const start = html.indexOf('>', at) + 1;
+  if (start === 0) return undefined;
+  const end = html.slice(start).search(/<\/title\s*>/i);
+  if (end < 0) return undefined;
+  const title = html.slice(start, start + end).replace(/&(#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z]+);/g, decodeEntity);
+  return title.replace(/\s+/g, ' ').trim() || undefined;
+}
+
 /**
  * 優化版的 Artifact 提取器
  */
@@ -122,7 +149,8 @@ export function extractArtifacts(text: string): ExtractedArtifact[] {
           /\b(?:function|const)\s+[A-Z]\w*/.test(content);
         const type: ArtifactType = !isHtmlDoc && reactSignals ? 'react' : 'web';
         artifacts.push({
-          title: findTitleAbove(lineIndex, "UI 組件預覽"),
+          // 網頁先用它自己的 <title>，靈魂與畫面才分得出是哪一個成品
+          title: (type === 'web' ? pageTitle(content) : undefined) ?? findTitleAbove(lineIndex, "UI 組件預覽"),
           type,
           content: content,
         });

@@ -25,7 +25,7 @@
 ## 模型溝通層第 2c 段：心跳模式與工具（ADR-0246）
 
 - `security_level` 對應：`safe`→Auto、`full`→YOLO、其他（含大小寫不對）→Manual；`/awaken` 明確帶 `auth_level`（只收 `Manual`／`Auto`／`YOLO`，舊名稱 422）時優先。UI 重跑 `/retrigger` 固定 Auto。
-- 心跳一律無人在場（`heartbeat_run`）：Auto 心跳的唯讀與 safe 類工具照跑，終端與高風險工具直接拒絕、不叫審查員；YOLO 心跳的底線 F1–F4、F7 指令仍拒絕；Manual 心跳只跑唯讀工具。`ask_user` 不廣告。
+- 心跳一律無人在場（`heartbeat_run`）：Auto 心跳的唯讀與 safe 類工具照跑，終端與高風險工具直接拒絕、不叫審查員；YOLO 心跳的底線 F1–F4、F7、F8 指令仍拒絕；Manual 心跳只跑唯讀工具。`ask_user` 不廣告。
 - KF-4：脈衝在 `dispatch_request` 前跑 ToolLayer，請求第一次帶工具；靈魂 `config.json` 的 `enabled_tools` 照樣收斂。ToolLayer 採排程設定時決定的模式，不採家對話 session row 上人類選的模式；脈衝不跑 MonitorLayer。
 - 心跳看得到 MCP 工具：YOLO 下會在無人在場時執行（MCP 工具不經底線分類），Auto 下未列名 MCP 屬 dangerous、直接拒絕；workload OAuth 仍維持關閉。
 - 原意（審查員的資料）：`/awaken` 用消毒後的 `init_prompt`，`/retrigger` 用 session 樹最後一則人類節點。
@@ -256,7 +256,7 @@ def verify_heartbeat_token(
 ### 3. 安全策略映射 (Security Level) — DA24 加固 ⭐
 Heartbeat 呼叫時會根據請求參數與角色定義決定整次 run 的模式。映射由**允許清單** `_SECURITY_LEVEL_TO_AUTH` ＋ `_resolve_auth_level()` 統籌（**SSOT**，ADR-0246）：
 *   **`safe` 模式** ⮕ 脈衝期間是 **`Auto`**（無人在場：唯讀與 safe 類照跑，終端與高風險工具直接拒絕、不叫審查員）。
-*   **`full` 模式** ⮕ 脈衝期間是 **`YOLO`**（僅限已指派為 `owner` 角色的 Agent；底線 F1–F4、F7 仍拒絕）。
+*   **`full` 模式** ⮕ 脈衝期間是 **`YOLO`**（僅限已指派為 `owner` 角色的 Agent；底線 F1–F4、F7、F8 仍拒絕）。
 *   **未知值（typo/亂碼）⮕ fail-safe 回 `Manual`**（最嚴，並記 warning）。**DA24 修正**：原邏輯 `"SafeAuto" if level=="safe" else "FullYOLO"` 會把**任何非 `"safe"` 值都升級為 FullYOLO**（全自動、無 HITL）；後來僅明確的 `"full"` 才給全自動，看不懂的值先退回 SafeAuto，2c 起退回 Manual。
 
 ---

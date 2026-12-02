@@ -52,7 +52,6 @@ from src.services.authorization_gateway import (
     require_authenticated,
 )
 from src.services.chat_trim_wait import closing_saves
-from src.services.handover_service import handover_service
 from src.services.hooks.lifecycle import notify_config_change
 from src.services.identity_router import get_verified_identity
 from src.services.identity_service import identity_service
@@ -73,7 +72,6 @@ from src.utils.async_db import (
 )
 from src.utils.auth_mode import AuthMode, authorize_auth_mode  # noqa: TC001
 from src.utils.history_manager import count_rounds_from_linear, get_linear_messages_from_tree
-from src.utils.task_utils import spawn_logged
 from src.utils.temp_file_response import TempFileResponse
 from src.utils.time_utils import get_current_epoch, get_current_epoch_ms
 from src.utils.touka_dirs import SCAN_LIMIT
@@ -526,30 +524,6 @@ async def save_session(
     if result.status != "saved":
         return SessionSaveResponse(session_id=session_id, persistence=result)
     closing_saves.saved(session_id)  # 叫醒等畫面收尾保存的剪裁（ADR-0302）
-
-    new_agent_id = (
-        session.agent_id.agent_id
-        if session.agent_id
-        else (existing["agent_id"] if existing else None)
-    )
-    new_project_id = (
-        session.project_id
-        if "project_id" in fields
-        else (existing["project_id"] if existing else None)
-    )
-    old_agent_id = existing["agent_id"] if existing else None
-
-    if new_agent_id and new_project_id and new_agent_id != old_agent_id:
-        # P5d：fire-and-forget 交接檔生成——以 spawn_logged 確保失敗會被記錄而非靜默吞掉
-        spawn_logged(
-            handover_service.generate_handover_file(
-                project_id=new_project_id,
-                new_agent_id=new_agent_id,
-                old_agent_id=old_agent_id,
-            ),
-            name=f"handover:{old_agent_id}->{new_agent_id}",
-        )
-
     return SessionSaveResponse(session_id=session.id, persistence=result)
 
 

@@ -45,6 +45,13 @@ EXPECTED_RETRY = {
     "stat_files": True,
     "tree_entries": True,
     "read_git_index": True,  # 下載專案的名單（ADR-0332 PR B）
+    # 讀 git（ADR-0341）：只讀、不跟隨連結
+    "git_dir_of": True,
+    "git_read": True,
+    "git_list": True,
+    "git_pack": True,
+    "project_lstat": True,
+    "read_project_rules_file": True,  # 給審查員的規則「從 AGENTS.md 匯入」（ADR-0340 E3）
     "list_directory": True,
     "list_child_names": True,
     "glob_search": True,
@@ -104,7 +111,12 @@ EXPECTED_EXEMPT = {
     "handoff_cwd": ("generator", "交出"),
 }
 # 有標記的私有方法（retry=True 的區內方法要呼叫它，所以它自己也要 retry=True）
-EXPECTED_PRIVATE_RETRY = {"_zone_target": True}
+EXPECTED_PRIVATE_RETRY = {
+    "_zone_target": True,
+    "_git_file": True,
+    "_git_dirs": True,
+    "_not_a_folder": True,
+}
 
 IO_MODULES = ("os", "shutil", "tempfile", "zipfile", "io")
 RATCHET_MODULES = frozenset({*IO_MODULES, "os.path"})
@@ -127,8 +139,8 @@ WRITE_ATTRS = frozenset(
 )
 IO_HELPERS = frozenset(
     {"validate_no_symlink_escape", "ensure_no_links", "read_text_no_follow", "read_bytes_no_follow",
-     "kind_no_follow", "open_read_no_follow", "walk_no_follow", "walk_open_no_follow",
-     "walk_select_pruned"}
+     "kind_no_follow", "lstat_no_follow", "open_read_no_follow", "walk_no_follow",
+     "walk_open_no_follow", "walk_select_pruned"}
 )
 WRITE_IO_HELPERS = frozenset(
     {"write_text_no_follow", "replace_text_no_follow", "remove_no_follow", "write_bytes_no_follow",

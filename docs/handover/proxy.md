@@ -7,6 +7,10 @@
 ## 現況
 
 - **任務清單每段對話一張（2026-12-01，ADR-0340 PR 1；在分支，等 PR 2～4）**：`services/mission_conversation.board_conversation` 一處決定用哪段對話（對話存在、綁看板擁有者、呼叫者能驅動；對不上落到不屬於任何對話那張，查詢出錯時工具拒絕寫入、只讀路徑當成沒有清單；唯一放寬是持久模式換靈魂後的第一輪，旗標 `ui_persistent_turn`）。`mission_tools`、每輪注入、現在時間區塊、互審都傳這段對話；無痕不列 `mission_tools`（`tools/builtin/offered_schemas.py`）；刪對話與設家路由順便刪清單、搬清單（失敗只記 log）；`main.py` 在資料庫準備好之後呼叫 `prepare_conversation_boards`。舊入口 `GET /v1/ui/mission` 讀的是不屬於任何對話那張，PR 4 換掉；維護者的 Docker 等 PR 4 合併後才更新。
+- **git 看得到、靈魂會用，第一個 PR（2026-12-01，ADR-0341，git-integration PR 5；在 `dev`，等下一版）**：底線多 F8：終端裡的推送、開 PR、`gh` 一類，以及「看」與「整理暫存區」以外的 git 指令（commit、merge、reset、刪或強制移動分支、改 git 設定…）三種模式都只有人能核准、沒人在場拒絕；名單在 `utils/git_command.py`。換靈魂存對話不再寫 `.touka_handover.md`（已經有的不刪）。
+  - 還沒做：PR 1a、1b（讀 git、狀態、diff、快照）、4a、4b（`git_write`、`git` 工具）、2（畫面）、3（回合卡片），範圍見 ADR-0341。
+  - 後續任務：既有遮金鑰的 PRIVATE KEY、JWT 樣式遇到特別排列的大量輸入是平方時間（見 SECURITY「git 的已知限制」），要和前端 `toolRecords.ts` 一起改。
+  - 後續任務：F1–F7 的指令位置還不認 shell 保留字（`if rm …`）與合寫的 `-lc`（`bash -lc 'rm …'`）；F8 已經認（ADR-0341 已知限制）。
 - **成品預覽結果附給靈魂（2026-12-01，ADR-0339，artifact-feedback PR 2；在 `dev`，等下一版）**：請求欄位 `artifact_checks`（寬鬆接收、逐筆驗證、不送廠商），只在網頁那條路而且不是群聊時，`ContextLayer` 在最後一則 user 尾端附 `<artifact_checks>`（不進歷史）。
 - **後端只信任 Touka 自己的網頁（2026-11-30，ADR-0337，ui-origin；在 `dev`，等下一版）**：CORS 與來源檢查共用 `utils/ui_origin.py` 的名單（本機或私網、開在 `CHAT_PORT`，沒設就是 3001；加上明確設定的 `UI_DEFAULT_URL` 與 `ALLOWED_ORIGINS`），不再信任 3000 埠與 `vscode-webview://`；登入、續期、登出、登出所有地方先查來源。升級注意：網頁開在 3001 以外要設 `CHAT_PORT`（compose 已把它傳給後端）；網頁和後端同網址的反向代理要把網址寫進 `ALLOWED_ORIGINS`。修不到的（只擋網頁裡的腳本：那個埠上的伺服器程式在你用瀏覽器開它時拿得到 cookie；信任靠埠號；cookie 不分埠能讓人被登出、首裝前領卡、Heartbeat 的 `*`）見 SECURITY.md。
 - **「登出」只登出這一處、另有「登出所有地方」（2026-11-30，ADR-0336，session-revoke PR B；在 `dev`，等下一版）**：`/auth/logout` 只拿掉那一處的 session、不設水位；`/auth/logout/all` 撤銷全部並設水位；兩個共用驗卡（`_live_place`）。access token 帶 `sid`，`sid` 不在就失效（只登出的那處、被擠掉的那處立刻失效；沒有 `sid` 的舊 access token 照舊只看水位）。換後端打 `/auth/logout/all`。要讓偷到的卡失效改按「登出所有地方」或改密碼。要更新 Docker 的後端與網頁才生效。
@@ -68,7 +72,7 @@
   - 剩餘風險見 ADR-0247：Claude 目的地寫死（要改得改常數）、3b 前長輸出會被壓低；範圍外四項未修（context window 內建表過時、`AnthropicThinking` 定義兩次、OpenAI 形狀入口不理 `request.thinking`、呼叫端自帶超過 4 個斷點仍會 400）。
 - **模型溝通層第 2c 段：三種模式、底線與審查員（2026-10-12，ADR-0246 改為已接受）**：
   - 三種模式 Manual／Auto／YOLO 取代四級。已存的舊值讀取時對照（ReadOnly、SafeAuto、看不懂→Manual，FullYOLO→YOLO），不做資料庫遷移、不備份；寫入只收新名稱。只有 admin 或該靈魂的擁有者能把對話存成 Auto／YOLO，在對話存檔時判定（原本 MonitorLayer 的閘會被 ToolLayer 覆寫、實際無效）。
-  - 底線寫在程式裡、設定檔關不掉：刪改 Touka 資料、讀金鑰、改權限設定、改原始碼、系統破壞（F1–F4、F7）三種模式都只有人能核准、無人在場拒絕；能力擴張與對外發言（F5、F6）在 Auto 只有人能核准。規則檔寫壞時保留上一份黑名單。
+  - 底線寫在程式裡、設定檔關不掉：刪改 Touka 資料、讀金鑰、改權限設定、改原始碼、系統破壞（F1–F4、F7；2026-12-01 起加 F8 推送與改 git 紀錄，ADR-0341）三種模式都只有人能核准、無人在場拒絕；能力擴張與對外發言（F5、F6）在 Auto 只有人能核准。規則檔寫壞時保留上一份黑名單。
   - Auto 審查員：有人在場時，終端指令與高風險工具先交審查員（經 `complete_once`、只收型別化判決、任何失敗都轉人、P7 被擋太多次就直接問人）；審查員模型預設空白＝每次都問人；無人在場不送審、直接拒絕。新禁令 64。
   - 在場判斷：心跳與子代理的標記真的設定，子代理一律無人在場、不再等 180 秒（2b 記的殘留已修）。原意（最近 3 則人類訊息）只留在記憶體，給審查員用。
   - 心跳：safe→Auto（不在場不跑指令）、full→YOLO、看不懂→Manual；KF-4 修好，心跳第一次能用工具（ADR-0242 KF 表改已修）。workload OAuth 刻意維持關閉。

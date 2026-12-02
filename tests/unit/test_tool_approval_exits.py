@@ -32,6 +32,7 @@ from src.utils.tool_events import TOOL_RESULT
 from src.utils.turn_notices import (
     NOTICE_APPROVAL_BLOCKED,
     NOTICE_HOOK_DENIED,
+    NOTICE_REVIEW_DENIED,
     TURN_NOTICE_EVENT,
 )
 from src.utils.user_intent import chat_intent
@@ -48,6 +49,7 @@ from tests.support.hook_wiring import (
     group,
     install_hooks,
 )
+from tests.support.session_db import empty_session_db as empty_session_db
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -56,6 +58,9 @@ if TYPE_CHECKING:
     from src.services.tool_executor import ToolExecutor
 
     from tests.support.hook_wiring import HookSetup
+
+# 審查員放行後會查這一輪的專案（ADR-0340 E3）：用建好表的資料庫，不靠測試順序
+pytestmark = pytest.mark.usefixtures("empty_session_db")
 
 REVIEW_ESCALATE = '{"verdict": "escalate", "reason": "not sure the user wants this"}'
 TERMINAL = "execute_command"
@@ -216,7 +221,7 @@ CARD_EXITS: dict[str, tuple[Setup, str]] = {
 HELD_EXITS: dict[str, tuple[Setup, str, str, str]] = {
     "reviewer_denied": (
         Setup("REVIEW", present=True, review=REVIEW_DENY), TERMINAL,
-        "auto_review_denied", NOTICE_APPROVAL_BLOCKED,
+        "auto_review_denied", NOTICE_REVIEW_DENIED,
     ),
     "permission_request_hook": (
         Setup("CONFIRM", present=True, permission_request=_permission_request_deny("no")),
@@ -299,6 +304,9 @@ async def test_a_held_call_sends_error_then_notice_then_none_then_permission_den
     tail_notice = outcome.items[-2]
     assert tail_notice is not None and tail_notice.get("type") == TURN_NOTICE_EVENT
     assert tail_notice["kind"] == notice
+    # 畫面靠工具編號把小提示對到「沒有執行」那一列（chat-readability A2）
+    assert tail_notice["params"]["call_id"] == outcome.items[-3]["id"]
+    assert outcome.items[-3]["tool"] == tool
     assert outcome.notices() == [tail_notice]
     ((denied_reason, queued),) = outcome.denials
     assert queued == len(outcome.items)
