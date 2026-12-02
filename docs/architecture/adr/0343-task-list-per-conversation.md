@@ -200,7 +200,7 @@
 
 - `GET /v1/ui/mission`（與 `/ui/mission`）拿掉，回 404。它看 `X-Touka-Soul-ID` 選看板、讀不屬於任何對話的那張；新入口只看對話綁的代理人（§17）。督導身分在舊入口看得到 DispatchAgent 那張，新入口看不到（外部派工一律不出現在對話裡）。
 - 舊入口的測試改指新入口或刪掉（每條刪掉的都有新入口的對應測試，見驗證）；`endpoint_auth_allowlist.py` 原本就沒有它。
-- 拿掉 `PlanTracker`、`MissionBoard`、`lib/mission_utils.ts`、`useArtifacts` 的 `missionData`、`touka_mission_updated` 視窗事件與它們的翻譯。進度提示「自主回合」改叫「工具輪」，用量分類 `mission_awareness` 改叫「任務清單」。
+- 拿掉 `PlanTracker`、`MissionBoard`、`lib/mission_utils.ts`、`useArtifacts` 的 `missionData`、`touka_mission_updated` 視窗事件與它們的翻譯（ADR-0342 決定 12、已知限制與驗證已註明）。進度提示「自主回合」改叫「工具輪」，用量分類 `mission_awareness` 改叫「任務清單」。
 
 ## 外部派工：程式不動、行為會變
 
