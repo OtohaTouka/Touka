@@ -153,11 +153,11 @@ SECRET_SCAN_OVERLAP = 4 * 1024
 SECRET_SCAN_MS = 60_000  # 整次掃描的總時限
 MAX_SECRET_HITS = 1000  # 超過不截斷：和逾時一樣丟 ``SecretScanIncompleteError``
 PRIVATE_KEY = "private_key"
-# 私鑰的開頭標記 → 後面要接的（PEM 與 PGP、SSH2 只認 PRIVATE KEY；PuTTY 的 .ppk 看到標記就算）
+# 私鑰的開頭標記 → 後面要接的（PEM 與 PGP、SSH2 只認 PRIVATE KEY；PuTTY 的 .ppk 接版本與冒號）
 _PRIVATE_KEY_MARKS = (
-    ("-----BEGIN ", re.compile(r"[A-Z ]{0,64}PRIVATE KEY(?: BLOCK)?-----", re.ASCII)),
-    ("---- BEGIN SSH2 ", re.compile(r"[A-Z ]{0,64}PRIVATE KEY ----", re.ASCII)),
-    ("PuTTY-User-Key-File-", re.compile("")),
+    ("-----BEGIN ", re.compile(r"[A-Z0-9_ -]{0,64}PRIVATE KEY(?: BLOCK)?-----", re.ASCII)),
+    ("---- BEGIN SSH2 ", re.compile(r"[A-Z0-9_ -]{0,64}PRIVATE KEY ----", re.ASCII)),
+    ("PuTTY-User-Key-File-", re.compile(r"[0-9]+: ", re.ASCII)),
 )
 _LABEL_WINDOW = 64 + len("PRIVATE KEY BLOCK-----")
 # 樣式開頭 → 種類（看樣式的字，不看在 tuple 裡的位置）；認不得的是 secret

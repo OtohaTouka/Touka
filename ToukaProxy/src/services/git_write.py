@@ -301,19 +301,19 @@ def _head_tree(root: str, common: tuple[str, ...], oid: str | None) -> dict[byte
 def _canon_mode(mode: int) -> int:
     if mode & _TYPE_MASK != _FILE_TYPE:
         return mode
-    return _EXECUTABLE if mode & 0o100 else _REGULAR
+    return _EXECUTABLE if mode & stat.S_IXUSR else _REGULAR
 
 
 # --- 第 2 步：要 commit 的檔 ---------------------------------------------------------------------
 
 
-def plan_commit(state: RepoState, branch: str, paths: Sequence[str]) -> CommitPlan:
-    """檢查分支、路徑與暫存區，讀檔、掃金鑰，算出預期的 tree（同步，呼叫端放進執行緒）."""
+def plan_commit(state: RepoState, branch: str, paths: Sequence[str], message: str) -> CommitPlan:
+    """檢查分支、路徑與暫存區，讀檔、掃金鑰（訊息也掃），算出預期的 tree（同步，放進執行緒）."""
     try:
         _check_branch(state, branch)
         targets = _targets(state, paths)
         _check_staged(state, {parts_name(parts) for parts in targets})
-        changes = _read_changes(state, targets)
+        changes = _read_changes(state, targets, message)
     except GitReadError as exc:
         raise _read_refusal(exc) from exc
     expected = dict(state.tree)
@@ -355,6 +355,7 @@ def _check_branch(state: RepoState, branch: str) -> None:
 def _check_not_shadowed(state: RepoState, branch: str) -> None:
     """``refs/remotes/<名稱>``、``refs/tags/<名稱>`` 或其下已經有 ref：簡寫會解析到靈魂的分支."""
     refs = [f"refs/{kind}/{branch}" for kind in ("remotes", "tags")]
+    refs.append(f"refs/remotes/{branch.split('/')[0]}")  # 第一段是已有的遠端：會遮住之後 fetch 的
     try:
         packed = resource_manager.git_read(
             state.root, (*state.common, "packed-refs"), MAX_PACKED_REFS_BYTES
@@ -363,12 +364,12 @@ def _check_not_shadowed(state: RepoState, branch: str) -> None:
         names = parse_packed_refs(packed or b"", max_refs=MAX_PACKED_REFS_BYTES)
     except GitReadError as exc:
         raise _read_refusal(exc) from exc
-    packed_hit = any(name == ref or name.startswith(f"{ref}/") for name in names for ref in refs)
+    packed_hit = any(f"{n}/".upper().startswith(f"{r}/".upper()) for n in names for r in refs)
     if packed_hit or any(_loose_ref(state, ref) for ref in refs):
         raise _refuse(
             VALIDATION_ERROR,
             "bad_branch_name",
-            f"A remote-tracking branch or tag already uses '{shown(branch)}'; use another branch.",
+            f"'{shown(branch)}' clashes with a remote, remote branch or tag; use another name.",
         )
 
 
@@ -423,14 +424,16 @@ def _check_staged(state: RepoState, requested: set[bytes]) -> None:
             )
 
 
-def _read_changes(state: RepoState, targets: list[tuple[str, ...]]) -> list[PathChange]:
-    """不跟隨連結讀檔、算編號、掃金鑰；合計 ≤ ``MAX_COMMIT_BYTES``.
+def _read_changes(
+    state: RepoState, targets: list[tuple[str, ...]], message: str
+) -> list[PathChange]:
+    """不跟隨連結讀檔、算編號、掃金鑰（commit 訊息先掃）；合計 ≤ ``MAX_COMMIT_BYTES``.
 
-    掃描：每個檔 ≤ 60 秒，開始下一個檔前合計已過 60 秒就停（所以最多約 120 秒）。
+    掃描：每個檔新舊兩版各 ≤ 60 秒；開始下一個檔前合計已過 60 秒就停（最多約 180 秒）。
     """
     deadline = get_monotonic_ms() + SECRET_SCAN_MS
     changes: list[PathChange] = []
-    found: list[str] = []
+    found = [f"(commit message):{hit.line} ({hit.kind})" for hit in find_secrets(message)]
     total = 0
     with ObjectStore(resource_manager, state.root, (*state.common, "objects")) as store:
         for parts in targets:
@@ -507,11 +510,13 @@ def _new_secrets(
 
 def _decoded(data: bytes) -> str:
     """有 UTF-32／16 的 BOM 就照它解碼（不然字與字之間夾著 NUL，樣式比不到）；其他照 UTF-8."""
+    # 有 BOM 時再接上 UTF-8 解的那份（BOM 後面其實是 UTF-8 也掃得到；那份的行號多算前一份的行數）
+    text = data.decode("utf-8", "replace")
     if data.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
-        return data.decode("utf-32", "replace")
+        return data.decode("utf-32", "replace") + "\n" + text
     if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-        return data.decode("utf-16", "replace")
-    return data.decode("utf-8", "replace")
+        return data.decode("utf-16", "replace") + "\n" + text
+    return text
 
 
 def _scan(change: PathChange, text: str) -> list[SecretHit]:
@@ -591,7 +596,7 @@ async def commit(
             "and tab (bidirectional controls are not allowed either).",
         )
     state = await asyncio.to_thread(read_repo, root)
-    plan = await asyncio.to_thread(plan_commit, state, branch, paths)
+    plan = await asyncio.to_thread(plan_commit, state, branch, paths, message)
     prefix = hardened_git_argv("/".join(state.git_dir), identity.agent_id)
     files = [change for change in plan.changes if change.oid is not None]
     if files:

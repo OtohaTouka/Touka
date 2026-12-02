@@ -198,19 +198,22 @@ GIT_HARDENING_SETTINGS: Final[tuple[str, ...]] = (
     "core.splitIndex=false",
     "index.skipHash=false",
     "index.sparse=false",
+    "i18n.commitEncoding=UTF-8",
 )
 # 不能 commit 的檔名（``.env`` 類與 Touka 密碼檔名由 ``hard_floor.is_secret_path`` 判斷）
 BLOCKED_COMMIT_NAMES: Final[frozenset[str]] = PRIVATE_KEY_NAMES | CREDENTIAL_FILE_NAMES
 HANDOVER_FILE: Final = ".touka_handover.md"  # 只擋專案根的（ADR-0341 決定 6）
 # 分支名的第一段不能是這些（先 ``upper()``）：``remotes/x`` 這類簡寫會解析到別的 ref
 RESERVED_BRANCH_PREFIXES: Final[frozenset[str]] = frozenset({"REFS", "HEADS", "REMOTES", "TAGS"})
+# 整個分支名不能像縮寫的 commit 編號或 HEAD、ORIG_HEAD 這類（git 先解析成它們）
+_REF_LOOKALIKE = re.compile(r"[0-9a-f]{4,40}|(?:[A-Z_]*_)?HEAD", re.IGNORECASE)
 _IDENT_UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 # 雙向控制字元：審批卡上的檔名或訊息會被它偽裝（git_write 的路徑與訊息不收）
-_BIDI_CONTROLS = re.compile("[\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+_BIDI_CONTROLS = re.compile("[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 
 
 def has_bidi_control(text: str) -> bool:
-    """有沒有 U+200E/F、U+202A～202E、U+2066～2069."""
+    """有沒有 U+061C、U+200E/F、U+202A～202E、U+2066～2069."""
     return _BIDI_CONTROLS.search(text) is not None
 
 
@@ -222,10 +225,11 @@ def is_protected_branch(name: str) -> bool:
 def is_writable_branch(name: str) -> bool:
     """git_write 能 commit 或新建的分支名（git 規則、同名的遠端分支與 tag 另查）.
 
-    只收 ASCII；不是 HEAD、第一段不是 refs／heads／remotes／tags；沒有一段是受保護的分支。
+    只收 ASCII；不像 commit 編號、HEAD 或 ``*_HEAD``；第一段不是 refs／heads／remotes／tags；
+    沒有一段是受保護的分支。
     """
     parts = name.upper().split("/")
-    reserved = parts == ["HEAD"] or parts[0] in RESERVED_BRANCH_PREFIXES
+    reserved = _REF_LOOKALIKE.fullmatch(name) or parts[0] in RESERVED_BRANCH_PREFIXES
     return name.isascii() and not reserved and not any(map(is_protected_branch, parts))
 
 

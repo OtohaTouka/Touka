@@ -216,10 +216,10 @@ def approval_args_preview(
     """審批卡用參數預覽（純函式）：``command`` 保留到 8 KB，其他長值截到 200 字.
 
     ``APPROVAL_FULL_PREVIEW_ARGS`` 列的參數和 ``command`` 一樣保留到 8 KB（工具由 ``tool`` 給）。
-    ``unisolated``（去處是未隔離）：每個值都保留到 64 KiB。
+    ``unisolated``（去處是未隔離）：每個值都保留到 64 KiB。``message`` 排最後（空行擠不掉別的）。
     """
     preview: dict[str, Any] = {}
-    for key, value in args.items():
+    for key, value in sorted(args.items(), key=lambda item: item[0] == "message"):
         if value is None or isinstance(value, (bool, int, float)):
             preview[key] = value
             continue

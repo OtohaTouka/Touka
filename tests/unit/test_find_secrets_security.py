@@ -69,6 +69,10 @@ def test_a_private_key_header_is_enough():
         "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----",
         "PuTTY-User-Key-File-3: ssh-ed25519",
         "PuTTY-User-Key-File-2: ssh-rsa",
+        "-----BEGIN ED25519 PRIVATE KEY-----",
+        "-----BEGIN X25519 PRIVATE KEY-----",
+        "-----BEGIN OPENSSH_PRIVATE KEY-----",
+        "---- BEGIN SSH2 ED25519-V1 PRIVATE KEY ----",
     ],
 )
 def test_pgp_ssh2_and_putty_private_keys(header):
@@ -81,6 +85,18 @@ def test_pgp_ssh2_and_putty_private_keys(header):
 def test_public_keys_in_those_formats_are_not_private_keys():
     text = "---- BEGIN SSH2 PUBLIC KEY ----\nAAAA\n-----BEGIN PGP PUBLIC KEY BLOCK-----\n"
     assert find_secrets(text) == []
+
+
+def test_the_label_window_fits_64_characters_and_block():
+    """標籤最多 64 字再接 ``PRIVATE KEY BLOCK-----``：剛好放得下；65 字就不算."""
+    longest = "-----BEGIN " + "A" * 64 + "PRIVATE KEY BLOCK-----\n"
+    assert [h.kind for h in find_secrets(longest)] == ["private_key"]
+    assert find_secrets("-----BEGIN " + "A" * 65 + "PRIVATE KEY BLOCK-----\n") == []
+
+
+def test_code_that_parses_ppk_files_is_not_a_private_key():
+    """真的 .ppk 是 ``PuTTY-User-Key-File-<版本>: ``；只寫了標記字串的原始碼不算."""
+    assert find_secrets('MAGIC = b"PuTTY-User-Key-File-"\nif line.startswith(MAGIC):\n') == []
 
 
 def test_many_begin_lines_are_linear():

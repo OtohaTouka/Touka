@@ -96,6 +96,10 @@ def test_writable_branches_are_ascii(name, ok):
         ("HEAD", False), ("head", False), ("refs/x", False), ("heads/x", False),
         ("Remotes/origin/x", False), ("tags/v1", False), ("feature/main", False),
         ("a/Master/b", False), ("my-refs/x", True), ("x/tags", True), ("HEADS-up", True),
+        ("adda89e", False), ("ADDA89E", False), ("1234", False), ("a" * 40, False),
+        ("ORIG_HEAD", False), ("orig_head", False), ("CHERRY_PICK_HEAD", False),
+        ("abc", True), ("a" * 41, True), ("feature-abc", True), ("ahead", True),
+        ("x/adda89e", True),
     ],
 )  # fmt: skip
 def test_branch_names_that_short_names_would_resolve_elsewhere(name, ok):
@@ -330,6 +334,14 @@ def test_the_card_shows_every_path_and_the_whole_message():
     assert approval_args_preview(args, tool=GIT_WRITE_TOOL) == {**args, "paths": str(args["paths"])}
     assert not approval_preview_truncated(args, tool=GIT_WRITE_TOOL)
     assert approval_preview_truncated(args, tool="other_tool")
+
+
+def test_a_message_full_of_blank_lines_cannot_push_paths_off_the_card():
+    """訊息在 8 KB 內塞滿空行也不截斷：卡上 ``message`` 一定排在最後，``paths`` 先看得到."""
+    args = {"message": "Update README" + "\n" * 3900, "paths": ["a.txt"], "action": "commit"}
+    preview = approval_args_preview(args, tool=GIT_WRITE_TOOL)
+    assert list(preview) == ["paths", "action", "message"]
+    assert list(approval_args_preview({"b": 1, "a": 2})) == ["b", "a"]  # 其他鍵照原本的順序
 
 
 @pytest.mark.parametrize(
@@ -621,6 +633,16 @@ async def test_settings_cannot_change_the_author_or_committer(repo, tmp_path, wh
     assert shown == "Hana|Hana@touka.invalid|Hana|Hana@touka.invalid"
 
 
+async def test_the_repo_cannot_change_the_commit_encoding(repo):
+    """repo 設 ``i18n.commitEncoding``：commit 物件照樣是 UTF-8、沒有 ``encoding`` 標頭."""
+    config = repo.root / ".git" / "config"
+    config.write_bytes(config.read_bytes() + b"[i18n]\n\tcommitEncoding = ISO-8859-1\n")
+    repo.write("a.txt", "alpha 2\n")
+    new = await repo.commit(["a.txt"], message="Café")
+    raw = repo.git(repo.root, "cat-file", "commit", new).stdout
+    assert b"\nencoding " not in raw and raw.endswith("Café\n".encode())
+
+
 async def test_commit_on_a_feature_branch(repo):
     old = repo.rev("HEAD")
     repo.write("a.txt", "alpha 2\n")
@@ -770,6 +792,22 @@ async def test_a_secret_is_refused_by_file_and_line_only(repo):
     assert repo.runner.calls == [], "nothing may be written before the scan passes"
 
 
+@pytest.mark.parametrize(
+    ("secret", "kind"),
+    [
+        (f"token = {FAKE_KEY}", "api_key"),
+        ("-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END", "private_key"),
+    ],
+)
+async def test_a_secret_in_the_commit_message_is_refused(repo, secret, kind):
+    """訊息也進 git 紀錄：照檔案一樣掃，只回行號與種類."""
+    repo.write("a.txt", "changed\n")
+    error = await _refused(repo.commit(["a.txt"], message=f"Fix it\n\n{secret}\n"), "secret_found")
+    assert json.loads(error.tool_error)["secrets"] == [f"(commit message):3 ({kind})"]
+    assert FAKE_KEY not in error.tool_error and "AAAA" not in error.tool_error
+    assert repo.runner.calls == []
+
+
 async def test_a_secret_at_the_end_of_a_large_file(repo):
     repo.write("big.txt", "x = 1\n" * 200_000 + f"k = '{FAKE_KEY}'\n")
     error = await _refused(repo.commit(["big.txt"]), "secret_found")
@@ -794,6 +832,15 @@ async def test_a_secret_in_a_utf16_or_utf32_file(repo, bom, codec):
     (repo.root / "conf.py").write_bytes(bom + text.encode(codec))
     error = await _refused(repo.commit(["conf.py"]), "secret_found")
     assert json.loads(error.tool_error)["secrets"] == ["conf.py:2 (api_key)"]
+
+
+@pytest.mark.parametrize("bom", [codecs.BOM_UTF16_LE, codecs.BOM_UTF32_BE])
+async def test_a_bom_followed_by_a_utf8_private_key(repo, bom):
+    """BOM 開頭、後面其實是 UTF-8：照 BOM 解出來是亂碼，UTF-8 那一份也要掃."""
+    key = b"-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n"
+    (repo.root / "id.txt").write_bytes(bom + key)
+    error = await _refused(repo.commit(["id.txt"]), "secret_found")
+    assert "(private_key)" in json.loads(error.tool_error)["secrets"][0]
 
 
 async def test_a_secret_line_already_in_head_is_not_reported_again(repo):
@@ -887,7 +934,7 @@ def test_a_new_file_is_executable_by_the_owner_bit_only(repo, monkeypatch, bits,
 
 
 @pytest.mark.parametrize(
-    "ch", list("\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+    "ch", list("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 )
 async def test_bidi_controls_are_refused_in_paths_and_messages(repo, ch):
     """雙向控制字元會讓審批卡上的檔名或訊息看起來是別的（``a<U+202E>txt.exe``）：都不收."""
@@ -1142,6 +1189,29 @@ async def test_new_branch_cannot_shadow_a_remote_branch_or_tag(repo, where, name
         service.new_branch(str(repo.root), repo.runner, SOUL, branch=name), "bad_branch_name"
     )
     assert repo.runner.calls == []
+
+
+@pytest.mark.parametrize("where", ["loose", "packed"])
+async def test_a_branch_cannot_start_with_an_existing_remote(repo, where):
+    """遠端 origin 已經有 ref 時建 ``origin/feature``：之後 fetch 到的同名遠端分支會被它遮住."""
+    repo.run("update-ref", "refs/remotes/origin/main", repo.rev("HEAD"))
+    if where == "packed":
+        repo.run("pack-refs", "--all", "--prune")
+    await _refused(
+        service.new_branch(str(repo.root), repo.runner, SOUL, branch="origin/feature"),
+        "bad_branch_name",
+    )
+    await service.new_branch(str(repo.root), repo.runner, SOUL, branch="upstream/feature")
+
+
+async def test_packed_refs_are_compared_without_case(repo):
+    """NTFS 上 ``ORIGIN/develop`` 和 ``origin/develop`` 是同一個 loose 檔；packed 裡的也要擋."""
+    repo.run("update-ref", "refs/remotes/origin/develop", repo.rev("HEAD"))
+    repo.run("pack-refs", "--all", "--prune")
+    await _refused(
+        service.new_branch(str(repo.root), repo.runner, SOUL, branch="ORIGIN/develop"),
+        "bad_branch_name",
+    )
 
 
 @pytest.mark.parametrize("where", ["loose", "packed"])

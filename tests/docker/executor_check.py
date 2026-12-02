@@ -44,7 +44,7 @@ from src.services.isolation.profiles import (
 )
 from src.services.isolation.runners import ExecRequest, ProfileSource, RunnerBroker
 from src.services.isolation.status import IsolationMonitor
-from src.utils.git_command import hardened_git_argv
+from src.utils.git_command import GIT_SEARCH_PATH, hardened_git_argv
 
 from tests import network_guard
 
@@ -210,7 +210,9 @@ async def run_agent(
     return await _run(session, source, argv, timeout=timeout, max_seconds=max_seconds)
 
 
-async def run_project(session: Session, name: str, argv: tuple[str, ...]) -> Outcome:
+async def run_project(
+    session: Session, name: str, argv: tuple[str, ...], *, path: str = AGENT_PATH
+) -> Outcome:
     """專用空間的專案指令（ADR-0332）：專案的 profile、來源標成 dedicated（只用執行器）."""
 
     async def build(location: str, executor_state: str | None) -> SandboxProfile:
@@ -220,7 +222,7 @@ async def run_project(session: Session, name: str, argv: tuple[str, ...]) -> Out
             executor_state=executor_state,
         )
 
-    return await _run(session, ProfileSource(build, None, dedicated=True), argv)
+    return await _run(session, ProfileSource(build, None, dedicated=True), argv, path=path)
 
 
 async def _run(
@@ -230,10 +232,11 @@ async def _run(
     *,
     timeout: float = COMMAND_SECONDS,
     max_seconds: int | None = None,
+    path: str = AGENT_PATH,
 ) -> Outcome:
     acquired = await session.broker.acquire(session.grant, source)
     request = ExecRequest(
-        argv=argv, env={"PATH": AGENT_PATH}, profile=acquired.profile, max_seconds=max_seconds
+        argv=argv, env={"PATH": path}, profile=acquired.profile, max_seconds=max_seconds
     )
     plan = acquired.runner.plan(request)
     started = time.monotonic()
@@ -374,10 +377,10 @@ def _fresh_project(session: Session, name: str) -> Path:
 
 
 def _git_runner(session: Session, name: str) -> GitRunner:
-    """git_write 的執行器那一段：照正式的專案 profile 在執行器裡跑（ADR-0341）."""
+    """git_write 的執行器那一段：照正式的專案 profile 與固定 PATH 在執行器裡跑（ADR-0341）."""
 
     async def run(argv: Sequence[str]) -> GitStep:
-        outcome = await run_project(session, name, tuple(argv))
+        outcome = await run_project(session, name, tuple(argv), path=GIT_SEARCH_PATH)
         return GitStep(outcome.code, outcome.output)
 
     return run
