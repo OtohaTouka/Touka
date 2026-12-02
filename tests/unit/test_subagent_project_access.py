@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -24,6 +25,11 @@ from src.services.permission_service import permission_service
 from src.services.resource_manager import resource_manager
 from src.tools import subagent_tools
 from src.tools.builtin import tool_registry
+from src.tools.builtin.schemas import (
+    DISPATCH_SUBAGENT_GROUP_SCHEMA,
+    DISPATCH_SUBAGENT_SCHEMA,
+    NO_PROJECT_DISPATCH_RULE,
+)
 from src.utils import async_db, task_utils
 from src.utils.touka_dirs import LINKED_ROOT, PROTECTED_LOCATION
 
@@ -423,6 +429,134 @@ async def test_each_subagent_in_a_group_has_its_own_limit(world, limited_first):
     assert (root / "WRITABLE-TASK.txt").exists()
     assert "write" not in tools_seen["LIMITED-TASK"]
     assert "write" in tools_seen["WRITABLE-TASK"]
+
+
+# ── 沒綁專案：只能看（第 144 項甲，ADR-0309 修訂）──────────────────
+# 子代理用臨時身分，個人空間與記憶都記在它身上，結束後沒人看得到；
+# 對話沒綁專案時寫的檔只會落在那裡，所以一律只能看，要交回的內容寫在回報裡。
+
+@pytest.fixture
+def personal_name() -> str:
+    """每個測試自己的檔名：沙盒的資料夾整輪共用，別的測試留下的檔不能算進來."""
+    return f"PERSONAL-{uuid.uuid4().hex}.txt"
+
+
+def _write_personal(name: str) -> tuple[str, dict]:
+    return ("write", {"scope": "personal", "path": name, "content": "x"})
+
+
+async def _unbound(kind: str) -> str | None:
+    """沒綁專案的四種對話：沒綁、佔位值（心跳的家）、綁了但路徑解析不到、沒有對話."""
+    if kind == "none":
+        await seed("chat-free")
+        return "chat-free"
+    if kind == "placeholder":
+        await seed("chat-home", project_id="default")
+        return "chat-home"
+    if kind == "unresolvable":
+        await seed("chat-gone", project_id="proj-gone")  # 資料列不在：路徑解析不到
+        return "chat-gone"
+    return None
+
+
+def _personal_writes(name: str) -> list[Path]:
+    return list(Path(get_app_data_dir()).rglob(name))
+
+
+UNBOUND = ["none", "placeholder", "unresolvable", "no-session"]
+
+
+@pytest.mark.parametrize("kind", UNBOUND)
+async def test_without_a_project_a_subagent_only_sees_tools_that_read(world, kind):
+    client = _client()
+    await _run(client, await _unbound(kind), "YOLO")
+    advertised = _advertised(client)
+    assert set(READS) <= advertised
+    assert not set(CHANGES) & advertised
+
+
+@pytest.mark.parametrize("kind", UNBOUND)
+async def test_without_a_project_a_subagent_cannot_write_to_its_own_space(
+    world, kind, personal_name
+):
+    await _run(_client(_reply(_write_personal(personal_name))), await _unbound(kind), "YOLO")
+    assert _personal_writes(personal_name) == []
+
+
+async def test_with_a_project_the_subagent_still_writes(world, personal_name):
+    """對照組：綁了專案的照舊能寫（上面那個測試真的看得到寫進去的檔）."""
+    session_id, _ = await _bound(world)
+    await _run(_client(_reply(_write_personal(personal_name))), session_id, "YOLO")
+    assert len(_personal_writes(personal_name)) == 1
+
+
+async def test_without_a_project_a_plain_false_still_means_read_only(world, personal_name):
+    """派工時明確給 read_only=false 也一樣：沒專案就只能看."""
+    session_id = await _unbound("none")
+    client = _client(_reply(_write_personal(personal_name)))
+    parent = _parent(client, session_id, "YOLO")
+    parent.advertised_tools = AdvertisedTools(native=frozenset({"dispatch_subagent"}))
+    result = await subagent_tools.dispatch_subagent(
+        goal="寫一個檔", identity=A, request_id="parent", model=MODEL, _ctx=parent,
+        read_only=False,
+    )  # fmt: skip
+    assert "in-process-sync" in result
+    assert "write" not in _advertised(client)
+    assert _personal_writes(personal_name) == []
+
+
+async def test_without_a_project_every_subagent_in_a_group_is_read_only(world, personal_name):
+    session_id = await _unbound("none")
+    tools_seen: list[set[str]] = []
+
+    async def create(**kwargs: Any) -> MagicMock:
+        if len(kwargs["messages"]) > 1:
+            return _reply(text="完成")
+        tools_seen.append({tool["name"] for tool in kwargs.get("tools", [])})
+        return _reply(_write_personal(personal_name))
+
+    client = MagicMock()
+    client.messages.create = AsyncMock(side_effect=create)
+    results = await subagent_tools.run_subagent_group(
+        subtasks=[{"goal": "第一件"}, {"goal": "第二件", "read_only": False}],
+        parent_identity=A,
+        parent_request_id="parent",
+        base_ctx=_parent(client, session_id, "YOLO"),
+        model=MODEL,
+    )
+    assert [result["status"] for result in results] == ["DONE", "DONE"]
+    assert len(tools_seen) == 2
+    assert all("write" not in seen for seen in tools_seen)
+    assert _personal_writes(personal_name) == []
+
+
+@pytest.mark.parametrize("kind", UNBOUND)
+async def test_without_a_project_the_scope_is_read_only_and_runs_no_commands(world, kind):
+    """有效的只能看先算好，再判斷能不能跑指令（窄開關打開、有人在場也一樣）."""
+    session_id = await _unbound(kind)
+    parent = _parent(_client(), session_id, "Auto", resumable_stream=True)
+    scope = await subagent_tools._subagent_scope(parent, SUB, False, "stream-1")
+    assert scope.read_only is True
+    assert scope.has_project is False
+    assert scope.project_commands is False
+
+
+@pytest.mark.parametrize("read_only", [False, True])
+async def test_without_a_project_the_prompt_says_so_once(world, read_only):
+    client = _client()
+    await _run(client, await _unbound("none"), read_only=read_only)
+    prompt = _prompt(client)
+    assert subagent_tools.NO_PROJECT_NOTE in prompt
+    assert subagent_tools.READ_ONLY_NOTE not in prompt
+    assert subagent_tools.PROJECT_NOTE not in prompt
+
+
+def test_both_dispatch_tools_tell_the_soul_about_the_rule():
+    """給靈魂的說明（ADR-0309 決定 7 放在工具描述）：兩個派工工具都寫了這條規則."""
+    for schema in (DISPATCH_SUBAGENT_SCHEMA, DISPATCH_SUBAGENT_GROUP_SCHEMA):
+        assert NO_PROJECT_DISPATCH_RULE in schema["function"]["description"]
+    read_only = DISPATCH_SUBAGENT_SCHEMA["function"]["parameters"]["properties"]["read_only"]
+    assert "沒綁專案" in read_only["description"]
 
 
 def _decision(tool: str, mode: str, *, read_only: bool, action: str | None = None) -> str:

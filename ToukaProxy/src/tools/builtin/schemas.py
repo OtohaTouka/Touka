@@ -538,6 +538,12 @@ LEGACY_SHIM_SCHEMAS = [
 
 # in-process 子代理派發（提案 Phase 1 MVP）：schema 為純資料、定義於此（SSOT）；
 # 實作在 src/tools/subagent_tools.py（registry 走延遲載入，避免 import factory 連鎖）。
+# 沒綁專案的對話（第 144 項甲，ADR-0309 修訂）：兩個派工工具的說明都放這句
+NO_PROJECT_DISPATCH_RULE = (
+    "對話沒綁專案時，子代理只能查看（讀檔、搜尋、research），不能寫檔、存記憶，"
+    "也不能用 MCP 等其他工具：要它交回的東西請它寫在回報裡；要它產生檔案，"
+    "先請使用者把對話綁到專案。"
+)
 DISPATCH_SUBAGENT_SCHEMA = {
     "type": "function",
     "function": {
@@ -549,7 +555,9 @@ DISPATCH_SUBAGENT_SCHEMA = {
             "做其他事；這一輪沒有 mission_tools 時，改成等子代理做完才回、直接帶回結果。"
             "子代理以受限工具面（Subagent）獨立執行、看不到你的對話上下文、"
             "也無法再派子代理。對話綁專案時，子代理看得到同一個專案（scope=project）；"
-            "要它只看不改（例如審查者）就加 read_only=true。專案在專用空間（touka-projects）、"
+            "要它只看不改（例如審查者）就加 read_only=true。"
+            + NO_PROJECT_DISPATCH_RULE
+            + "專案在專用空間（touka-projects）、"
             "這一輪有人在場、模式是 Auto 或 YOLO 時，可寫的子代理也能在專案裡跑指令"
             "（Auto 每條交審查員）；這時會等它做完才回，你這一輪結束後它就不能再跑。"
             "何時不要用：任務依賴目前對話上下文，"
@@ -578,7 +586,10 @@ DISPATCH_SUBAGENT_SCHEMA = {
                 },
                 "read_only": {
                     "type": "boolean",
-                    "description": "（選）true＝只能查看，不能修改任何檔案（例如審查者）",
+                    "description": (
+                        "（選）true＝只能查看，不能修改任何檔案（例如審查者）；"
+                        "對話沒綁專案時不論給什麼都只能查看"
+                    ),
                 },
             },
             "required": ["goal"],
@@ -596,7 +607,8 @@ DISPATCH_SUBAGENT_GROUP_SCHEMA = {
             "子任務的結構化回報匯總回來。適合把一個大任務拆成數個**彼此獨立**的子任務"
             "並行完成再收斂。並發與子任務數皆有上限。對話綁專案時，子代理看得到同一個專案；"
             "每個子任務可各自加 read_only=true；可寫的子代理照 dispatch_subagent 的條件能跑指令。"
-            "何時不要用：子任務彼此相依（改逐一"
+            + NO_PROJECT_DISPATCH_RULE
+            + "何時不要用：子任務彼此相依（改逐一"
             "派）、或需要「先派了先做別的」的非阻塞語義（改用 dispatch_subagent 拿 token）。"
         ),
         "parameters": native_parameters("dispatch_subagent_group"),
