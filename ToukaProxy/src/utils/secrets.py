@@ -153,9 +153,13 @@ SECRET_SCAN_OVERLAP = 4 * 1024
 SECRET_SCAN_MS = 60_000  # 整次掃描的總時限
 MAX_SECRET_HITS = 1000  # 超過不截斷：和逾時一樣丟 ``SecretScanIncompleteError``
 PRIVATE_KEY = "private_key"
-_BEGIN_MARK = "-----BEGIN "
-_PRIVATE_KEY_LABEL = re.compile(r"[A-Z ]{0,64}PRIVATE KEY-----", re.ASCII)
-_LABEL_WINDOW = 64 + len("PRIVATE KEY-----")
+# 私鑰的開頭標記 → 後面要接的（PEM 與 PGP、SSH2 只認 PRIVATE KEY；PuTTY 的 .ppk 看到標記就算）
+_PRIVATE_KEY_MARKS = (
+    ("-----BEGIN ", re.compile(r"[A-Z ]{0,64}PRIVATE KEY(?: BLOCK)?-----", re.ASCII)),
+    ("---- BEGIN SSH2 ", re.compile(r"[A-Z ]{0,64}PRIVATE KEY ----", re.ASCII)),
+    ("PuTTY-User-Key-File-", re.compile("")),
+)
+_LABEL_WINDOW = 64 + len("PRIVATE KEY BLOCK-----")
 # 樣式開頭 → 種類（看樣式的字，不看在 tuple 裡的位置）；認不得的是 secret
 _KIND_BY_PREFIX = (
     (r"\bBearer", "bearer_token"),
@@ -196,14 +200,15 @@ def _check_time(started: float) -> None:
 
 
 def _private_keys(text: str, found: dict[int, tuple[str, int]], started: float) -> None:
-    """找 ``-----BEGIN <大寫與空白>PRIVATE KEY-----``：每個標記只看固定長度，整體線性."""
-    pos = text.find(_BEGIN_MARK)
-    while pos >= 0 and len(found) <= MAX_SECRET_HITS:
-        label = pos + len(_BEGIN_MARK)
-        if marker := _PRIVATE_KEY_LABEL.match(text, label, label + _LABEL_WINDOW):
-            found.setdefault(pos, (PRIVATE_KEY, marker.end()))
-        _check_time(started)
-        pos = text.find(_BEGIN_MARK, label)
+    """找私鑰的開頭標記（``_PRIVATE_KEY_MARKS``）：每個標記只看固定長度，整體線性."""
+    for mark, label_pattern in _PRIVATE_KEY_MARKS:
+        pos = text.find(mark)
+        while pos >= 0 and len(found) <= MAX_SECRET_HITS:
+            label = pos + len(mark)
+            if marker := label_pattern.match(text, label, label + _LABEL_WINDOW):
+                found.setdefault(pos, (PRIVATE_KEY, marker.end()))
+            _check_time(started)
+            pos = text.find(mark, label)
 
 
 def _chunk_hits(chunk: str, first: bool, last: bool) -> list[tuple[int, str, int]]:

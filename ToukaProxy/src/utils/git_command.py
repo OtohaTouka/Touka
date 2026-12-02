@@ -12,13 +12,12 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Final
 
 from src.utils.repo_paths import folded_name
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Sequence
 
 GIT_LIST_SOURCE_VERSION: Final = "2.47"
 
@@ -174,7 +173,9 @@ CREDENTIAL_FILE_NAMES: Final[frozenset[str]] = frozenset(
 CREDENTIAL_FILE_SUFFIXES: Final = (".kdbx", ".p8", ".pkcs12")
 
 # --- git_write（PR 4a）：在執行器裡跑的 git 的固定前綴與檢查 --------------------------------------
-GIT_PROGRAM: Final = "git"  # 由執行器 PATH 找（``safe_exec_path`` 只留系統資料夾）
+GIT_PROGRAM: Final = "git"  # 由執行器照 ``GIT_SEARCH_PATH`` 找
+# 執行器的 PATH：固定的系統資料夾（映像的 git 是 apt 裝的），不從 proxy 自己的 PATH 過濾
+GIT_SEARCH_PATH: Final = "/usr/bin:/bin"
 EMPTY_TREE_ID: Final = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 ZERO_OID: Final = "0" * 40
 NULL_DEVICE: Final = "/dev/null"  # 執行器一律是 Linux
@@ -201,7 +202,16 @@ GIT_HARDENING_SETTINGS: Final[tuple[str, ...]] = (
 # 不能 commit 的檔名（``.env`` 類與 Touka 密碼檔名由 ``hard_floor.is_secret_path`` 判斷）
 BLOCKED_COMMIT_NAMES: Final[frozenset[str]] = PRIVATE_KEY_NAMES | CREDENTIAL_FILE_NAMES
 HANDOVER_FILE: Final = ".touka_handover.md"  # 只擋專案根的（ADR-0341 決定 6）
+# 分支名的第一段不能是這些（先 ``upper()``）：``remotes/x`` 這類簡寫會解析到別的 ref
+RESERVED_BRANCH_PREFIXES: Final[frozenset[str]] = frozenset({"REFS", "HEADS", "REMOTES", "TAGS"})
 _IDENT_UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
+# 雙向控制字元：審批卡上的檔名或訊息會被它偽裝（git_write 的路徑與訊息不收）
+_BIDI_CONTROLS = re.compile("[\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+def has_bidi_control(text: str) -> bool:
+    """有沒有 U+200E/F、U+202A～202E、U+2066～2069."""
+    return _BIDI_CONTROLS.search(text) is not None
 
 
 def is_protected_branch(name: str) -> bool:
@@ -210,8 +220,13 @@ def is_protected_branch(name: str) -> bool:
 
 
 def is_writable_branch(name: str) -> bool:
-    """git_write 能 commit 或新建的分支名：只收 ASCII、不是受保護的分支（git 規則另查）."""
-    return name.isascii() and not is_protected_branch(name)
+    """git_write 能 commit 或新建的分支名（git 規則、同名的遠端分支與 tag 另查）.
+
+    只收 ASCII；不是 HEAD、第一段不是 refs／heads／remotes／tags；沒有一段是受保護的分支。
+    """
+    parts = name.upper().split("/")
+    reserved = parts == ["HEAD"] or parts[0] in RESERVED_BRANCH_PREFIXES
+    return name.isascii() and not reserved and not any(map(is_protected_branch, parts))
 
 
 def blocked_commit_name(parts: Sequence[str]) -> bool:
@@ -223,8 +238,10 @@ def blocked_commit_name(parts: Sequence[str]) -> bool:
 
 
 def is_commit_message(text: str) -> bool:
-    """1～4,000 字、不是全空白；除了換行與 tab 不能有控制字元（含 NUL 與 C1）."""
+    """1～4,000 字、不是全空白；除了換行與 tab 不能有控制字元（含 NUL、C1 與雙向控制）."""
     if not 1 <= len(text) <= MAX_COMMIT_MESSAGE_CHARS or not text.strip():
+        return False
+    if has_bidi_control(text):
         return False
     return not any(unicodedata.category(ch) == "Cc" and ch not in "\n\t" for ch in text)
 
@@ -251,16 +268,3 @@ def hardened_git_argv(git_dir: str, agent_id: str) -> list[str]:
     ):
         argv += ["-c", setting]
     return argv
-
-
-def safe_exec_path(path_value: str, system_roots: Iterable[str]) -> str:
-    """PATH 只留系統資料夾底下的絕對路徑（空項目、相對路徑與代理人寫得到的地方都拿掉）."""
-    roots = [PurePosixPath(root) for root in system_roots]
-    kept = [
-        entry
-        for entry in path_value.split(":")
-        if PurePosixPath(entry).is_absolute()
-        and ".." not in PurePosixPath(entry).parts
-        and any(PurePosixPath(entry).is_relative_to(root) for root in roots)
-    ]
-    return ":".join(dict.fromkeys(kept))

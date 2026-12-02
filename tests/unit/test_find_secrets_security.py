@@ -62,6 +62,27 @@ def test_a_private_key_header_is_enough():
     assert [(h.kind, h.line) for h in find_secrets(text)] == [("private_key", 11)]
 
 
+@pytest.mark.parametrize(
+    "header",
+    [
+        "-----BEGIN PGP PRIVATE KEY BLOCK-----",
+        "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----",
+        "PuTTY-User-Key-File-3: ssh-ed25519",
+        "PuTTY-User-Key-File-2: ssh-rsa",
+    ],
+)
+def test_pgp_ssh2_and_putty_private_keys(header):
+    text = f"x\n{header}\nAAAA\n"
+    hits = find_secrets(text)
+    assert [(h.kind, h.line) for h in hits] == [("private_key", 2)]
+    assert text[hits[0].start : hits[0].end] in header
+
+
+def test_public_keys_in_those_formats_are_not_private_keys():
+    text = "---- BEGIN SSH2 PUBLIC KEY ----\nAAAA\n-----BEGIN PGP PUBLIC KEY BLOCK-----\n"
+    assert find_secrets(text) == []
+
+
 def test_many_begin_lines_are_linear():
     """既有的 PRIVATE KEY 樣式遇到大量 BEGIN 行是平方時間（218 KiB 約 4.3 秒）；新寫法是線性.
 

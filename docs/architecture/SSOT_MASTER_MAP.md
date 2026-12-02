@@ -382,7 +382,7 @@
 
 | 責任 | 唯一來源 | 使用者 |
 |---|---|---|
-| git 指令名單：git 2.47 內建子指令、F8 的推送一類與代管平台工具、看與整理暫存區的子指令、每個子指令准許的選項、全域選項、受保護分支名、私鑰與帳密檔名（`PRIVATE_KEY_NAMES`、`PRIVATE_KEY_SUFFIXES`、`CREDENTIAL_FILE_NAMES`、`CREDENTIAL_FILE_SUFFIXES`）、`git_write` 的加固前綴與檢查（ADR-0341） | `src/utils/git_command.py` | `hard_floor` 的 F8；`git_write`（受保護分支名、私鑰與不能 commit 的檔名、`hardened_git_argv`、`safe_exec_path`）；之後讀 git 的狀態（私鑰與帳密檔名不顯示內容） |
+| git 指令名單：git 2.47 內建子指令、F8 的推送一類與代管平台工具、看與整理暫存區的子指令、每個子指令准許的選項、全域選項、受保護分支名、私鑰與帳密檔名（`PRIVATE_KEY_NAMES`、`PRIVATE_KEY_SUFFIXES`、`CREDENTIAL_FILE_NAMES`、`CREDENTIAL_FILE_SUFFIXES`）、`git_write` 的加固前綴與檢查（ADR-0341） | `src/utils/git_command.py` | `hard_floor` 的 F8；`git_write`（受保護分支名與 `is_writable_branch`、私鑰與不能 commit 的檔名、`has_bidi_control`、`hardened_git_argv`、執行器的固定 PATH `GIT_SEARCH_PATH`）；之後讀 git 的狀態（私鑰與帳密檔名不顯示內容） |
 | 硬地板類別（F1–F8）與「只有人能核准」的類別（程式常數，設定檔關不掉） | `src/utils/hard_floor.py`（`classify_hard_floor`、`HUMAN_ONLY_CATEGORIES`） | `AuthPoliciesConfig.evaluate` 最前面（Gate 2、`classify_command`、MCP MRTR、工具廣告都經過它） |
 | `HUMAN_ONLY` 無人在場的錯誤 | `approval_flow.human_only_unavailable_error` | `ToolExecutor` |
 | 三種模式名稱與舊值讀取對照 | `src/utils/auth_mode.py`（`AuthMode`、`AUTH_MODE_READ_MAP`、`normalize_auth_mode`） | 儲存層讀取、ToolLayer、`ui_sessions`、`debug`、`heartbeat`、MCP MRTR；前端型別來自 openapi |

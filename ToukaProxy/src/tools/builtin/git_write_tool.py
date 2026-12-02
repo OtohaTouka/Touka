@@ -17,12 +17,11 @@ from src.models.identity import AgentIdentity
 from src.models.policy import PolicyContext
 from src.services import destructive_ops
 from src.services.approval_flow import approval_preview_truncated
-from src.services.evolution_security import EvolutionPathGuard
 from src.services.execution_broker import spawn_exec
 from src.services.git_write import GitStep, GitWriteRefused, commit, new_branch
 from src.services.isolation.agent_command import command_scope, prepare_command, take_grant
 from src.services.isolation.policy import session_project_id
-from src.services.isolation.profiles import SYSTEM_EXEC_PATHS, configured_projects_root
+from src.services.isolation.profiles import configured_projects_root
 from src.services.isolation.project_space import structural_scope
 from src.services.isolation.runners import (
     ISOLATION_UNAVAILABLE,
@@ -45,7 +44,7 @@ from src.services.tool_errors import (
     build_tool_success,
 )
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
-from src.utils.git_command import GIT_STEP_SECONDS, safe_exec_path
+from src.utils.git_command import GIT_SEARCH_PATH, GIT_STEP_SECONDS
 from src.utils.isolation_policy import GIT_WRITE_TOOL, NOT_IN_PROJECT_SPACE
 from src.utils.presence import is_human_present
 
@@ -72,14 +71,11 @@ class ExecutorGit:
     session_id: str | None = None
 
     async def __call__(self, argv: Sequence[str]) -> GitStep:
-        """環境只給 PATH（系統資料夾）與 ``LC_ALL``；profile 另外設 HOME、safe.directory."""
-        path = safe_exec_path(EvolutionPathGuard.get_clean_env().get("PATH", ""), SYSTEM_EXEC_PATHS)
-        if not path:
-            raise IsolationUnavailableError("no_safe_exec_path")
+        """環境只給固定的 PATH（``GIT_SEARCH_PATH``）與 ``LC_ALL``；profile 另外設 HOME 等."""
         prepared = await prepare_command(
             self.scope,
             argv,
-            {"PATH": path, "LC_ALL": "C"},
+            {"PATH": GIT_SEARCH_PATH, "LC_ALL": "C"},
             self.root,
             max_seconds=executor_max_seconds(GIT_STEP_SECONDS),
         )

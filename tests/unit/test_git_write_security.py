@@ -9,11 +9,15 @@ proxy 這邊的檢查讀沙盒 tmp 裡用真 git 建的 repo（``tests/support/r
 from __future__ import annotations
 
 import asyncio
+import codecs
 import contextlib
+import dataclasses
 import json
+import stat
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -48,9 +52,8 @@ from src.utils.git_command import (
     is_commit_message,
     is_protected_branch,
     is_writable_branch,
-    safe_exec_path,
 )
-from src.utils.git_objects import object_id
+from src.utils.git_objects import GIT_LINK, GitReadError, object_id
 from src.utils.isolation_policy import (
     GIT_WRITE_TOOL,
     ISOLATION_REQUIRED_TOOLS,
@@ -84,6 +87,19 @@ def test_protected_branches_are_compared_after_upper(name):
 
 @pytest.mark.parametrize(("name", "ok"), [("feature/x", True), ("main2", True), ("fé", False)])
 def test_writable_branches_are_ascii(name, ok):
+    assert is_writable_branch(name) is ok
+
+
+@pytest.mark.parametrize(
+    ("name", "ok"),
+    [
+        ("HEAD", False), ("head", False), ("refs/x", False), ("heads/x", False),
+        ("Remotes/origin/x", False), ("tags/v1", False), ("feature/main", False),
+        ("a/Master/b", False), ("my-refs/x", True), ("x/tags", True), ("HEADS-up", True),
+    ],
+)  # fmt: skip
+def test_branch_names_that_short_names_would_resolve_elsewhere(name, ok):
+    """``HEAD``、第一段 refs／heads／remotes／tags、任何一段 main／master：簡寫會解析到別的 ref."""
     assert is_writable_branch(name) is ok
 
 
@@ -155,12 +171,6 @@ def test_hardened_prefix_turns_off_everything_that_runs_programs():
     ):  # fmt: skip
         assert setting in settings
     assert object_id("tree", b"") == EMPTY_TREE_ID
-
-
-def test_exec_path_keeps_only_absolute_system_folders():
-    value = "/usr/local/bin:/usr/bin::.:bin:/srv/agent/bin:/usr/../tmp:/bin:/opt/x:/usr/bin"
-    assert safe_exec_path(value, ("/usr", "/bin")) == "/usr/local/bin:/usr/bin:/bin"
-    assert safe_exec_path(":.:", ("/usr",)) == ""
 
 
 # --- 合約、風險、政策、同意帳本 ---------------------------------------------------------------
@@ -444,7 +454,8 @@ async def test_the_tool_refuses_a_grant_that_is_not_the_executor(shell, repo, le
     assert repo.runner.calls == [] and repo.rev("feature") == before
 
 
-async def test_executor_runner_passes_only_a_system_path(monkeypatch):
+async def test_executor_runner_passes_only_a_fixed_system_path(monkeypatch):
+    """PATH 是固定的系統資料夾，不從 proxy 的 PATH 過濾（那邊的 /usr/local/bin 可能是別的 git）."""
     seen: dict[str, Any] = {}
 
     async def _prepare(scope, argv, env, cwd, *, max_seconds):
@@ -452,15 +463,11 @@ async def test_executor_runner_passes_only_a_system_path(monkeypatch):
         raise git_write_tool.IsolationUnavailableError("stop_here")
 
     monkeypatch.setattr(git_write_tool, "prepare_command", _prepare)
-    monkeypatch.setattr(
-        git_write_tool.EvolutionPathGuard,
-        "get_clean_env",
-        staticmethod(lambda: {"PATH": ".:/srv/agent/bin:/usr/bin", "SECRET": "x"}),
-    )
+    monkeypatch.setenv("PATH", "/usr/local/bin:.:/srv/agent/bin")
     runner = git_write_tool.ExecutorGit(scope=None, root=Path("proj"))  # type: ignore[arg-type]
     with pytest.raises(git_write_tool.IsolationUnavailableError):
         await runner(["git", "write-tree"])
-    assert seen["env"] == {"PATH": "/usr/bin", "LC_ALL": "C"}
+    assert seen["env"] == {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
     assert seen["max_seconds"] == git_write_tool.executor_max_seconds(60)
 
 
@@ -714,6 +721,20 @@ async def test_staged_changes_outside_paths_are_refused(repo):
     assert repo.runner.calls == []
 
 
+async def test_an_old_100664_mode_in_head_does_not_block_commits(repo):
+    """舊 repo 的 tree 可能有 100664：git 讀進 index 就是 100644，不能算成清單以外的改動."""
+    a, b = repo.rev("HEAD:a.txt"), repo.rev("HEAD:b.txt")
+    listing = f"100644 blob {a}\ta.txt\n100664 blob {b}\tb.txt\n"
+    tree = repo.git(repo.root, "mktree", input=listing.encode()).stdout.decode().strip()
+    old = repo.run("commit-tree", "-m", "old modes", "-p", repo.rev("HEAD"), tree)
+    repo.run("update-ref", "refs/heads/feature", old)
+    repo.run("read-tree", "feature")
+    assert repo.run("ls-files", "-s", "b.txt").startswith("100644 ")
+    repo.write("a.txt", "alpha 2\n")
+    new = await repo.commit(["a.txt"])
+    assert repo.run("ls-tree", new, "b.txt").startswith("100644 blob ")
+
+
 @pytest.mark.parametrize(
     "setup",
     [
@@ -758,6 +779,21 @@ async def test_a_secret_at_the_end_of_a_large_file(repo):
 async def test_a_private_key_in_a_binary_file(repo):
     (repo.root / "blob.bin").write_bytes(b"\x00\xff" * 50 + b"-----BEGIN RSA PRIVATE KEY-----\n")
     await _refused(repo.commit(["blob.bin"]), "secret_found")
+
+
+@pytest.mark.parametrize(
+    ("bom", "codec"),
+    [
+        (codecs.BOM_UTF16_LE, "utf-16-le"), (codecs.BOM_UTF16_BE, "utf-16-be"),
+        (codecs.BOM_UTF32_LE, "utf-32-le"), (codecs.BOM_UTF32_BE, "utf-32-be"),
+    ],
+)  # fmt: skip
+async def test_a_secret_in_a_utf16_or_utf32_file(repo, bom, codec):
+    """UTF-16／32 的字與字之間夾著 NUL：有 BOM 就照它解碼再掃，行號照解碼後的."""
+    text = f"x = 1\nTOKEN = '{FAKE_KEY}'\n"
+    (repo.root / "conf.py").write_bytes(bom + text.encode(codec))
+    error = await _refused(repo.commit(["conf.py"]), "secret_found")
+    assert json.loads(error.tool_error)["secrets"] == ["conf.py:2 (api_key)"]
 
 
 async def test_a_secret_line_already_in_head_is_not_reported_again(repo):
@@ -835,6 +871,30 @@ async def test_a_nested_handover_file_is_an_ordinary_file(repo):
 )  # fmt: skip
 async def test_unusable_paths(repo, path):
     await _refused(repo.commit([path]), "bad_path")
+
+
+@pytest.mark.parametrize(
+    ("bits", "mode"), [(0o654, 0o100644), (0o611, 0o100644), (0o744, 0o100755)]
+)
+def test_a_new_file_is_executable_by_the_owner_bit_only(repo, monkeypatch, bits, mode):
+    """新檔照 git 只看擁有者的執行位元（0o100）；Windows 設不了位元，所以換掉 stat."""
+    repo.write("run.sh", "echo hi\n")
+    info = SimpleNamespace(st_mode=stat.S_IFREG | bits, st_size=len("echo hi\n"))
+    monkeypatch.setattr(service.resource_manager, "project_lstat", lambda _root, _parts: info)
+    state = dataclasses.replace(service.read_repo(str(repo.root)), filemode=True)
+    change, _data = service._read_change(state, ("run.sh",), 1024)
+    assert change.mode == mode
+
+
+@pytest.mark.parametrize(
+    "ch", list("\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+)
+async def test_bidi_controls_are_refused_in_paths_and_messages(repo, ch):
+    """雙向控制字元會讓審批卡上的檔名或訊息看起來是別的（``a<U+202E>txt.exe``）：都不收."""
+    await _refused(repo.commit([f"src/a{ch}b.txt"]), "bad_path")
+    repo.write("a.txt", "changed\n")
+    await _refused(repo.commit(["a.txt"], message=f"fix{ch} it"), "bad_message")
+    assert repo.runner.calls == []
 
 
 async def test_duplicate_and_missing_paths(repo):
@@ -927,6 +987,42 @@ async def test_any_failure_after_update_index_puts_the_staging_area_back(repo):
     assert "index_restored" not in json.loads(error.tool_error)
 
 
+async def test_reading_the_new_tree_failing_is_not_called_index_changed(repo, monkeypatch):
+    """write-tree 之後讀不到新 tree（連結、太大）：照讀 git 的原因回，不說成有人改了暫存區."""
+    real, seen = service.flatten_tree, []
+
+    def flaky(store, tree_id, **kwargs):
+        seen.append(tree_id)  # 第 1 次是讀 HEAD，第 2 次是讀新的 tree
+        if len(seen) > 1:
+            raise GitReadError(GIT_LINK)
+        return real(store, tree_id, **kwargs)
+
+    monkeypatch.setattr(service, "flatten_tree", flaky)
+    repo.write("a.txt", "changed\n")
+    staged = repo.run("ls-files", "-s")
+    await _refused(repo.commit(["a.txt"]), "link")
+    assert repo.run("ls-files", "-s") == staged
+
+
+async def test_too_large_says_which_kind(repo, monkeypatch):
+    repo.write("a.txt", "x" * 64)
+    monkeypatch.setattr(service, "MAX_COMMIT_BYTES", 32)
+    files = await _refused(repo.commit(["a.txt"]), "too_large")
+    assert "files to commit" in files.message and "repository data" not in files.message
+    monkeypatch.setattr(service, "MAX_INDEX_BYTES", 8)
+    data = await _refused(repo.commit(["a.txt"]), "too_large")
+    assert "repository data" in data.message and "files to commit" not in data.message
+    assert repo.runner.calls == []
+
+
+async def test_the_service_also_limits_the_number_of_paths(repo):
+    paths = [f"f{i}.txt" for i in range(git_command.MAX_COMMIT_PATHS + 1)]
+    for path in paths:
+        repo.write(path, "x\n")
+    await _refused(repo.commit(paths), "bad_path")
+    assert repo.runner.calls == []
+
+
 @pytest.mark.parametrize("how", ["exit", "raise"])
 async def test_a_failed_restore_keeps_the_reason_and_says_so(repo, how):
     """還原那一步失敗或自己出錯：原本的原因不變，另外帶 ``index_restored: false``（禁令 59）."""
@@ -1017,9 +1113,45 @@ async def test_new_branch_from_main_is_how_a_new_repo_starts(repo):
     assert repo.run("symbolic-ref", "HEAD") == "refs/heads/work"
 
 
-@pytest.mark.parametrize("name", ["main", "MASTER", "-x", "a..b", "fé", "x.lock", "a b", "con/x"])
+@pytest.mark.parametrize(
+    "name", ["main", "MASTER", "-x", "a..b", "fé", "x.lock", "a b", "con/x", "HEAD", "tags/v1"]
+)
 async def test_new_branch_names(repo, name):
     await _refused(
         service.new_branch(str(repo.root), repo.runner, SOUL, branch=name), "bad_branch_name"
     )
+    assert repo.runner.calls == []
+
+
+def _shadowing_refs(repo: Repo, where: str) -> None:
+    """``refs/remotes/origin/dev`` 與 ``refs/tags/v1``：loose 或只在 packed-refs."""
+    head = repo.rev("HEAD")
+    repo.run("update-ref", "refs/remotes/origin/dev", head)
+    repo.run("update-ref", "refs/tags/v1", head)
+    if where == "packed":
+        repo.run("pack-refs", "--all", "--prune")
+        assert not (repo.root / ".git" / "refs" / "tags" / "v1").exists()
+
+
+@pytest.mark.parametrize("where", ["loose", "packed"])
+@pytest.mark.parametrize("name", ["origin/dev", "v1", "origin"])
+async def test_new_branch_cannot_shadow_a_remote_branch_or_tag(repo, where, name):
+    """分支 ``origin/dev`` 讓 ``git rev-parse origin/dev`` 解析成它；``origin`` 蓋過 origin/HEAD."""
+    _shadowing_refs(repo, where)
+    await _refused(
+        service.new_branch(str(repo.root), repo.runner, SOUL, branch=name), "bad_branch_name"
+    )
+    assert repo.runner.calls == []
+
+
+@pytest.mark.parametrize("where", ["loose", "packed"])
+async def test_commit_checks_the_current_branch_name_the_same_way(repo, where):
+    repo.write("a.txt", "changed\n")
+    for name in ("tags/x", "x/Main", "feature"):
+        (repo.root / ".git" / "HEAD").write_bytes(f"ref: refs/heads/{name}\n".encode())
+        if name != "feature":
+            await _refused(repo.commit(["a.txt"], branch=name), "protected_branch")
+    _shadowing_refs(repo, where)
+    repo.run("switch", "-q", "-c", "origin/dev")
+    await _refused(repo.commit(["a.txt"], branch="origin/dev"), "bad_branch_name")
     assert repo.runner.calls == []

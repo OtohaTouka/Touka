@@ -20,6 +20,7 @@ proxy 這邊只讀（RM 的不跟隨連結方法，不啟動子程序）；執�
 from __future__ import annotations
 
 import asyncio
+import codecs
 import re
 import stat
 from dataclasses import dataclass, field
@@ -38,9 +39,11 @@ from src.utils.archive_names import shown, shown_raw
 from src.utils.git_command import (
     GIT_STEP_SECONDS,
     MAX_COMMIT_BYTES,
+    MAX_COMMIT_PATHS,
     ZERO_OID,
     blocked_commit_name,
     hardened_git_argv,
+    has_bidi_control,
     is_commit_message,
     is_writable_branch,
 )
@@ -60,7 +63,10 @@ from src.utils.git_objects import (
 from src.utils.git_refs import (
     GIT_SYMBOLIC,
     GITDIR_OK,
+    MAX_PACKED_REFS_BYTES,
+    MAX_REF_BYTES,
     is_branch_name,
+    parse_packed_refs,
     read_branch,
     read_head,
 )
@@ -95,8 +101,7 @@ _READ_REFUSALS: dict[str, tuple[str, str, str]] = {
     GIT_TOO_LARGE: (
         VALIDATION_ERROR,
         "too_large",
-        "The repository data or the files to commit are too large (files add up to at most "
-        "32 MiB; commit them in smaller batches).",
+        "The repository data (its tree, staging area or a git file) is too large for git_write.",
     ),
     GIT_SYMBOLIC: (
         PERMISSION_DENIED,
@@ -288,8 +293,15 @@ def _head_tree(root: str, common: tuple[str, ...], oid: str | None) -> dict[byte
     if oid is None:
         return {}
     with ObjectStore(resource_manager, root, (*common, "objects")) as store:
-        commit = parse_commit(store.read(oid, kind="commit").data)
-        return flatten_tree(store, commit.tree)
+        tree = flatten_tree(store, parse_commit(store.read(oid, kind="commit").data).tree)
+    # 照 git 的 canon_mode：一般檔只有 100644／100755（舊式 100664 讀進 index 就是 100644）
+    return {name: (_canon_mode(mode), blob) for name, (mode, blob) in tree.items()}
+
+
+def _canon_mode(mode: int) -> int:
+    if mode & _TYPE_MASK != _FILE_TYPE:
+        return mode
+    return _EXECUTABLE if mode & 0o100 else _REGULAR
 
 
 # --- 第 2 步：要 commit 的檔 ---------------------------------------------------------------------
@@ -327,8 +339,9 @@ def _check_branch(state: RepoState, branch: str) -> None:
         raise _refuse(
             PERMISSION_DENIED,
             "protected_branch",
-            "git_write does not commit to main or master (or a non-ASCII branch name); create a "
-            "feature branch with new_branch first.",
+            "git_write does not commit to this branch (main or master in any part, HEAD, a name "
+            "starting with refs/, heads/, remotes/ or tags/, or non-ASCII); create a feature "
+            "branch with new_branch first.",
         )
     if branch != state.branch:
         raise _refuse(
@@ -336,6 +349,35 @@ def _check_branch(state: RepoState, branch: str) -> None:
             "branch_mismatch",
             f"The current branch is '{shown(state.branch)}', not '{shown(branch)}'.",
         )
+    _check_not_shadowed(state, branch)
+
+
+def _check_not_shadowed(state: RepoState, branch: str) -> None:
+    """``refs/remotes/<名稱>``、``refs/tags/<名稱>`` 或其下已經有 ref：簡寫會解析到靈魂的分支."""
+    refs = [f"refs/{kind}/{branch}" for kind in ("remotes", "tags")]
+    try:
+        packed = resource_manager.git_read(
+            state.root, (*state.common, "packed-refs"), MAX_PACKED_REFS_BYTES
+        )
+        # 上限照檔案大小（每行至少 42 位元組）：和讀分支一樣，不因 ref 多而拒絕
+        names = parse_packed_refs(packed or b"", max_refs=MAX_PACKED_REFS_BYTES)
+    except GitReadError as exc:
+        raise _read_refusal(exc) from exc
+    packed_hit = any(name == ref or name.startswith(f"{ref}/") for name in names for ref in refs)
+    if packed_hit or any(_loose_ref(state, ref) for ref in refs):
+        raise _refuse(
+            VALIDATION_ERROR,
+            "bad_branch_name",
+            f"A remote-tracking branch or tag already uses '{shown(branch)}'; use another branch.",
+        )
+
+
+def _loose_ref(state: RepoState, ref: str) -> bool:
+    try:
+        parts = (*state.common, *ref.split("/"))
+        return resource_manager.git_read(state.root, parts, MAX_REF_BYTES) is not None
+    except GitReadError:  # 是資料夾（底下有 ref）、連結或太大：都當作這個名字有人用了
+        return True
 
 
 def _inside(parts: tuple[str, ...], folder: tuple[str, ...]) -> bool:
@@ -345,9 +387,11 @@ def _inside(parts: tuple[str, ...], folder: tuple[str, ...]) -> bool:
 def _targets(state: RepoState, paths: Sequence[str]) -> list[tuple[str, ...]]:
     """每個路徑的段落：名稱安全、不重複、不在 git 資料夾裡、不是金鑰類或交班檔."""
     targets: list[tuple[str, ...]] = []
+    if len(paths) > MAX_COMMIT_PATHS:
+        raise _refuse(VALIDATION_ERROR, "bad_path", f"At most {MAX_COMMIT_PATHS} paths per commit.")
     for path in paths:
         parts = split_repo_path(path) if isinstance(path, str) else None
-        if parts is None or parts in targets:
+        if parts is None or parts in targets or has_bidi_control(path):
             raise _refuse(
                 VALIDATION_ERROR, "bad_path", f"Not a usable repository path: {shown(str(path))}"
             )
@@ -380,7 +424,10 @@ def _check_staged(state: RepoState, requested: set[bytes]) -> None:
 
 
 def _read_changes(state: RepoState, targets: list[tuple[str, ...]]) -> list[PathChange]:
-    """不跟隨連結讀檔、算編號、掃金鑰；合計 ≤ ``MAX_COMMIT_BYTES``、掃描合計 ≤ 60 秒."""
+    """不跟隨連結讀檔、算編號、掃金鑰；合計 ≤ ``MAX_COMMIT_BYTES``.
+
+    掃描：每個檔 ≤ 60 秒，開始下一個檔前合計已過 60 秒就停（所以最多約 120 秒）。
+    """
     deadline = get_monotonic_ms() + SECRET_SCAN_MS
     changes: list[PathChange] = []
     found: list[str] = []
@@ -416,14 +463,18 @@ def _read_change(state: RepoState, parts: tuple[str, ...], room: int) -> tuple[P
         raise _refuse(
             PERMISSION_DENIED, "not_a_file", f"{shown(path)} is a link or not a regular file."
         )
-    if room <= 0:
-        raise GitReadError(GIT_TOO_LARGE)
+    if info.st_size > room:
+        raise _refuse(
+            VALIDATION_ERROR,
+            "too_large",
+            "The files to commit add up to more than 32 MiB; commit them in smaller batches.",
+        )
     data = resource_manager.git_read(state.root, parts, room)
     if data is None:
         raise _refuse(VALIDATION_ERROR, "path_not_found", f"{shown(path)} does not exist.")
-    # 執行位元：照原本的項目（git 的 core.filemode=false 也是這樣）；新檔照 stat
+    # 執行位元：照原本的項目（git 的 core.filemode=false 也是這樣）；新檔照 git 只看擁有者的位元
     if prior is None:
-        executable = state.filemode and bool(info.st_mode & 0o111)
+        executable = state.filemode and bool(info.st_mode & stat.S_IXUSR)
     else:
         executable = prior == _EXECUTABLE
     mode = _EXECUTABLE if executable else _REGULAR
@@ -440,19 +491,27 @@ def _new_secrets(
     """
     if get_monotonic_ms() > deadline:
         raise _refuse(TIMEOUT_EXCEEDED, "scan_timeout", "Scanning the files took too long.")
-    text = data.decode("utf-8", "replace")
+    text = _decoded(data)
     hits = _scan(change, text)
     if not hits:
         return []
     committed = state.tree.get(change.index_key)
-    old_data = store.read(committed[1], kind="blob").data if committed else b""
-    old = old_data.decode("utf-8", "replace")
+    old = _decoded(store.read(committed[1], kind="blob").data) if committed else ""
     known = {(h.kind, old[h.start : h.end]) for h in _scan(change, old) if h.kind != PRIVATE_KEY}
     return [
         f"{shown(change.path)}:{hit.line} ({hit.kind})"
         for hit in hits
         if (hit.kind, text[hit.start : hit.end]) not in known
     ]
+
+
+def _decoded(data: bytes) -> str:
+    """有 UTF-32／16 的 BOM 就照它解碼（不然字與字之間夾著 NUL，樣式比不到）；其他照 UTF-8."""
+    if data.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
+        return data.decode("utf-32", "replace")
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return data.decode("utf-16", "replace")
+    return data.decode("utf-8", "replace")
 
 
 def _scan(change: PathChange, text: str) -> list[SecretHit]:
@@ -510,8 +569,8 @@ def _tree_matches(state: RepoState, tree_id: str, expected: dict[bytes, tuple[in
     try:
         with ObjectStore(resource_manager, state.root, (*state.common, "objects")) as store:
             return flatten_tree(store, tree_id) == expected
-    except GitReadError:
-        return False
+    except GitReadError as exc:  # 讀不到新 tree 照讀 git 的原因回，不說成暫存區被改
+        raise _read_refusal(exc) from exc
 
 
 async def commit(
@@ -529,7 +588,7 @@ async def commit(
             VALIDATION_ERROR,
             "bad_message",
             "The message must be 1 to 4,000 characters with no control characters except newline "
-            "and tab.",
+            "and tab (bidirectional controls are not allowed either).",
         )
     state = await asyncio.to_thread(read_repo, root)
     plan = await asyncio.to_thread(plan_commit, state, branch, paths)
@@ -596,7 +655,8 @@ def _check_new_branch(branch: str) -> None:
         raise _refuse(
             VALIDATION_ERROR,
             "bad_branch_name",
-            "Not a usable new branch name (ASCII, git's ref rules, not main or master).",
+            "Not a usable new branch name (ASCII, git's ref rules, no main or master part, not "
+            "HEAD, not starting with refs/, heads/, remotes/ or tags/).",
         )
 
 
@@ -615,6 +675,7 @@ async def new_branch(root: str, runner: GitRunner, identity: AgentIdentity, *, b
     state = await asyncio.to_thread(read_repo, root, with_index=False)
     if await asyncio.to_thread(_branch_exists, state, branch):
         raise _refuse(VALIDATION_ERROR, "branch_exists", f"Branch '{branch}' already exists.")
+    await asyncio.to_thread(_check_not_shadowed, state, branch)
     prefix = hardened_git_argv("/".join(state.git_dir), identity.agent_id)
     ref = f"refs/heads/{branch}"
     if state.head:
