@@ -121,6 +121,10 @@ def test_the_collector_matches_the_shared_golden_cases(case: dict[str, Any]) -> 
     ({"choices": [{"delta": {"content": "ab"}}]}, "ab"),
     ({"choices": [{"delta": {"reasoning_content": "想", "content": "ab"}}]}, ""),
     ({"choices": [{"delta": {"reasoning_content": "", "content": "ab"}}]}, "ab"),
+    # 思考欄位不是字串（上游格式不對）：兩端都當沒有思考、照算文字（Python 與 JS 的真假值不同）
+    ({"choices": [{"delta": {"reasoning_content": [], "content": "ab"}}]}, "ab"),
+    ({"choices": [{"delta": {"reasoning_content": {}, "content": "ab"}}]}, "ab"),
+    ({"choices": [{"delta": {"reasoning_content": ["x"], "content": "ab"}}]}, "ab"),
     ({"type": "content_block_delta", "delta": {"text": "t"}}, "t"),
     ({"type": "content_block_delta", "delta": {"text": ""}}, ""),
     ({"choices": []}, ""),
@@ -138,6 +142,17 @@ def test_text_is_counted_the_way_the_browser_counts_it(payload: Any, text: str) 
 
 def test_lengths_are_utf16_units_like_javascript_strings() -> None:
     assert [utf16_len(s) for s in ("", "ab", "看", "🙂", "看🙂a")] == [0, 2, 1, 2, 4]
+    # 落單的 surrogate（JSON 裡的 "\\ud83d"）：JS 算 1，這裡也算 1，不丟例外
+    assert utf16_len(json.loads('"a\\ud83d"')) == 2
+
+
+def test_a_reused_id_after_a_blocked_result_is_recorded_for_the_next_turn() -> None:
+    """群聊兩位 Gemini 成員都用 gcall_1：先被擋的那一步讓給後來真的執行的，工具紀錄照樣有它."""
+    collector = _collect(_blocked("gcall_1", "mcp_x__search"), _start("gcall_1", "read"),
+                         _done("gcall_1", "read"))
+    steps = collector.steps
+    assert [(s["tool"], s.get("blocked")) for s in steps] == [("read", None)]
+    assert "read" in render_tool_record(steps, RECORD_DETAILED)
 
 
 def test_events_that_touka_sends_never_carry_text() -> None:

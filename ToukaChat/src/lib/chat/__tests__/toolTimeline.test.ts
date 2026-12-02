@@ -3,10 +3,11 @@
  * 沒有對應開始事件的結果也建成一步；畫面照位置把文字和工具穿插。
  * 黃金案例和後端 tests/unit/test_tool_timeline.py 共用（後端用 ToolStepCollector 算同一串資料）。
  */
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import golden from './toolTimeline.golden.json';
 import { sseTextDelta } from '../streamText';
 import { buildReplyTimeline, hasTimeline } from '../replyTimeline';
+import { fetchChatStream } from '@/lib/connections';
 import { appendAssistantNode, applyChunkToTree, applyEventToTree } from '@/lib/stream_tree';
 import type { ToolStep, TreeHistory } from '@/lib/tree_history';
 
@@ -21,30 +22,55 @@ function project(step: ToolStep): Record<string, unknown> {
   return out;
 }
 
-/** 照 dispatchSseLine 的分流：帶文字的接到 content，其他事件交給 applyEventToTree。 */
-function replay(payloads: unknown[]): ToolStep[] {
+type Delivered = { text: string } | { event: Record<string, unknown> };
+
+/** 照實際的串流解析（fetchChatStream → dispatchSseLine）把資料送一遍，記下文字與事件的先後。 */
+async function deliver(payloads: unknown[]): Promise<Delivered[]> {
+  const body = payloads.map(p => `data: ${JSON.stringify(p)}\n`).join('') + 'data: [DONE]\n';
+  fetchMock.mockResolvedValue(new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }));
+  const delivered: Delivered[] = [];
+  await new Promise<void>((resolve) => {
+    void fetchChatStream(
+      [{ role: 'user', content: 'hi' }],
+      { provider: 'proxy', baseUrl: 'http://proxy.test', model: 'm', protocol: 'openai' },
+      (text) => delivered.push({ text }), () => resolve(), () => resolve(), (event) => delivered.push({ event }),
+    );
+  });
+  return delivered;
+}
+
+/** 照 StreamRegistryProvider 的做法：文字累加後寫進 content，事件交給 applyEventToTree。 */
+function replay(delivered: Delivered[]): ToolStep[] {
   const { tree: start, assistantMsgId } = appendAssistantNode(EMPTY, 'a');
   let tree = start;
   let text = '';
-  for (const payload of payloads) {
-    const delta = sseTextDelta(payload);
-    if (delta) {
-      text += delta;
+  for (const item of delivered) {
+    if ('text' in item) {
+      text += item.text;
       tree = applyChunkToTree(tree, assistantMsgId, text);
-    } else if (payload && typeof payload === 'object' && typeof (payload as { type?: unknown }).type === 'string') {
-      tree = applyEventToTree(tree, assistantMsgId, payload as Record<string, unknown>);
+    } else {
+      tree = applyEventToTree(tree, assistantMsgId, item.event);
     }
   }
   return tree.messages[assistantMsgId].steps ?? [];
 }
 
+const fetchMock = vi.fn();
+
 describe('toolTimeline golden file (shared with the backend collector)', () => {
-  it.each(golden.cases.map(c => [c.name, c] as const))('%s', (_name, c) => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    fetchMock.mockReset();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each(golden.cases.map(c => [c.name, c] as const))('%s', async (_name, c) => {
     const expected = c.steps.map(step => {
       const { only: _only, ...rest } = step as Record<string, unknown>;
       return rest;
     });
-    expect(replay(c.payloads).map(project)).toEqual(expected);
+    expect(replay(await deliver(c.payloads)).map(project)).toEqual(expected);
   });
 });
 
@@ -53,6 +79,10 @@ describe('sseTextDelta counts text the way the stream does', () => {
     [{ choices: [{ delta: { content: 'ab' } }] }, 'ab'],
     [{ choices: [{ delta: { reasoning_content: '想', content: 'ab' } }] }, ''],
     [{ choices: [{ delta: { reasoning_content: '', content: 'ab' } }] }, 'ab'],
+    // 思考欄位不是字串（上游格式不對）：兩端都當沒有思考、照算文字
+    [{ choices: [{ delta: { reasoning_content: [], content: 'ab' } }] }, 'ab'],
+    [{ choices: [{ delta: { reasoning_content: {}, content: 'ab' } }] }, 'ab'],
+    [{ choices: [{ delta: { reasoning_content: ['x'], content: 'ab' } }] }, 'ab'],
     [{ type: 'content_block_delta', delta: { text: 't' } }, 't'],
     [{ type: 'content_block_delta', delta: { text: '' } }, ''],
     [{ choices: [] }, ''],

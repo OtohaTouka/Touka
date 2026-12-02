@@ -99,6 +99,8 @@ test("審批卡前的 hook 拒絕時不跳卡、不執行，被拒事件收到�
   await sendMessage(page, writeRequest(fileName));
   await expect(page.getByText(FAKE_AFTER_TOOL_REPLY).first()).toBeVisible();
   await composer(page).waitFor();
+  // 照順序畫：沒有執行的那一列，原因（hook 拒絕）寫在那一列下面（ADR-0342）
+  await expect(page.getByText(/沒有執行：write/).first()).toBeVisible();
   await expect(page.getByText(/hook 拒絕/).first()).toBeVisible();
   await shot(page, info, "no-card");
   await expect(approveButton(page)).toHaveCount(0);

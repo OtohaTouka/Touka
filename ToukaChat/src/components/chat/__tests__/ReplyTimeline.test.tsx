@@ -7,8 +7,8 @@ import { ReplyTimeline } from '../ReplyTimeline';
 import type { ToolStep } from '@/lib/tree_history';
 
 vi.mock('../ToolGroupRow', () => ({
-  ToolGroupRow: ({ steps }: { steps: ToolStep[] }) => (
-    <div data-part="tools">{steps.map(s => s.id).join(',')}</div>
+  ToolGroupRow: ({ steps, notes }: { steps: ToolStep[]; notes?: ReadonlyMap<string, unknown[]> }) => (
+    <div data-part="tools" data-notes={notes ? [...notes.keys()].join(',') : ''}>{steps.map(s => s.id).join(',')}</div>
   ),
 }));
 
@@ -36,6 +36,13 @@ describe('ReplyTimeline', () => {
     rerender(<ReplyTimeline content="先看好了" steps={steps} renderText={renderText} />);
     expect(container.querySelector('[data-part="tools"]')).toBe(group);
     expect(order(container)).toEqual(['text:先看', 'tools:c1', 'text:好了']);
+  });
+
+  it('hands the notes to every tool group', () => {
+    const notes = new Map([['c1', []]]);
+    const { container } = render(
+      <ReplyTimeline content="答" steps={[step('c1', 0)]} notes={notes} renderText={renderText} />);
+    expect(container.querySelector('[data-part="tools"]')).toHaveAttribute('data-notes', 'c1');
   });
 
   it('puts tools without a position after the last text', () => {

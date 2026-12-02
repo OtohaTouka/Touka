@@ -99,25 +99,31 @@ function isKind(value: unknown): value is TurnNoticeKind {
 }
 
 /**
- * 分成單一工具的灰字（已經有同一個工具編號的工具列時拿掉；對不上的、舊資料沒有編號的照列）
- * 與整回合的警告；各自照原本的順序。
+ * 分成三份，各自照原本的順序：
+ * - byStep：單一工具的灰字，同一個工具編號已經有工具列的，交給那一列顯示（不在下面重複列）；
+ * - toolNotes：其餘單一工具的灰字（對不上的、舊資料沒有編號的）；
+ * - warnings：整回合的警告。
  */
 export function splitNotices(
   notices: readonly TurnNotice[],
   stepIds: ReadonlySet<string>,
-): { toolNotes: TurnNotice[]; warnings: TurnNotice[] } {
+): { toolNotes: TurnNotice[]; warnings: TurnNotice[]; byStep: Map<string, TurnNotice[]> } {
   const toolNotes: TurnNotice[] = [];
   const warnings: TurnNotice[] = [];
+  const byStep = new Map<string, TurnNotice[]>();
   for (const notice of notices) {
     if (!(PER_TOOL_NOTICE_KINDS as readonly string[]).includes(notice.kind)) {
       warnings.push(notice);
       continue;
     }
     const callId = notice.params.call_id;
-    if (typeof callId === 'string' && stepIds.has(callId)) continue;
+    if (typeof callId === 'string' && stepIds.has(callId)) {
+      byStep.set(callId, [...(byStep.get(callId) ?? []), notice]);
+      continue;
+    }
     toolNotes.push(notice);
   }
-  return { toolNotes, warnings };
+  return { toolNotes, warnings, byStep };
 }
 
 /** 串流事件 → 存進節點的小提示；種類不認得或參數不是物件就不存。 */

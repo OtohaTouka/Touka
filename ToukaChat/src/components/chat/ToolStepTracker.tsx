@@ -7,6 +7,7 @@ import type { TFunction } from "i18next";
 import { ToolStep } from '@/lib/tree_history';
 import { parseToolResult } from '@/lib/tool_result';
 import { formatToTaipeiTime } from '@/lib/time_utils';
+import type { TurnNotice } from '@/lib/chat/turnNotices';
 import { ToolApprovalCard } from './ToolApprovalCard';
 import { McpInteractionCard } from './McpInteractionCard';
 import { cn } from '@/lib/utils';
@@ -29,6 +30,8 @@ import {
 
 interface ToolStepTrackerProps {
   steps: ToolStep[];
+  /** chat-readability A2：工具編號 → 這一列的灰字（被擋下的原因等），顯示在那一列下面。 */
+  notes?: ReadonlyMap<string, readonly TurnNotice[]>;
 }
 
 // HAX G11（H3）：對記憶／檔案庫工具，從既有 args 萃取「使用了哪些記憶」的簡述（純前端、唯讀解析）。
@@ -75,19 +78,25 @@ function describeTiming(step: ToolStep, t: TFunction): string | null {
   return parts.length ? parts.join(' · ') : null;
 }
 
-export function ToolStepTracker({ steps }: ToolStepTrackerProps) {
+export function ToolStepTracker({ steps, notes }: ToolStepTrackerProps) {
   if (!steps || steps.length === 0) return null;
 
   return (
     <div className="flex flex-col gap-1.5 my-3 w-full max-w-full overflow-hidden border-l-2 border-primary/20 pl-3">
       {steps.map((step, idx) => (
-        <ToolStepItem key={step.id || idx} step={step} />
+        <ToolStepItem key={step.id || idx} step={step} notes={notes?.get(step.id)} />
       ))}
     </div>
   );
 }
 
-function ToolStepItem({ step }: { step: ToolStep }) {
+/** 這一列要顯示的灰字：完成時間已經寫在列上時，工具計時那句不再重複。 */
+function rowNotes(step: ToolStep, notes: readonly TurnNotice[] | undefined): readonly TurnNotice[] {
+  if (!notes) return [];
+  return typeof step.finishedAt === 'number' ? notes.filter(n => n.kind !== 'tool_finished') : notes;
+}
+
+function ToolStepItem({ step, notes }: { step: ToolStep; notes?: readonly TurnNotice[] }) {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
 
@@ -135,6 +144,7 @@ function ToolStepItem({ step }: { step: ToolStep }) {
   const canExpand = !!step.result;
   const memoryAccess = describeMemoryAccess(step);
   const timing = describeTiming(step, t);
+  const shownNotes = rowNotes(step, notes);
 
   return (
     <div className={cn(
@@ -189,6 +199,16 @@ function ToolStepItem({ step }: { step: ToolStep }) {
           </div>
         )}
       </button>
+
+      {shownNotes.length > 0 && (
+        <ul className="ml-5 flex flex-col gap-0.5 text-xs text-muted-foreground">
+          {shownNotes.map((notice, index) => (
+            <li key={index} className="whitespace-pre-wrap break-words">
+              {t(`chat.turn_notice.${notice.kind}`, notice.params)}
+            </li>
+          ))}
+        </ul>
+      )}
 
       {/* H3：待決審批 → 內嵌審批卡（批准/拒絕/倒數）；解算後收斂為狀態徽章 */}
       {step.approval && (step.status === 'awaiting_approval' || step.approval.decision) && (

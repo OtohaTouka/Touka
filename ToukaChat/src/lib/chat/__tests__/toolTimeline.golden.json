@@ -112,6 +112,51 @@
       ]
     },
     {
+      "name": "success_without_start",
+      "payloads": [
+        {"choices": [{"delta": {"content": "算"}}]},
+        {"type": "tool_result", "id": "c13", "tool": "calc", "result": "3", "status": "success", "finished_at": 1700000010000}
+      ],
+      "steps": [
+        {"id": "c13", "tool": "calc", "status": "success", "textAt": 1, "finishedAt": 1700000010000}
+      ]
+    },
+    {
+      "name": "same_id_after_a_blocked_result",
+      "payloads": [
+        {"choices": [{"delta": {"content": "先"}}]},
+        {"type": "tool_result", "id": "gcall_1", "tool": "mcp_x__search", "result": "denied", "status": "error", "error_class": "permission_denied", "finished_at": 1700000011000},
+        {"choices": [{"delta": {"content": "後"}}]},
+        {"type": "tool_start", "id": "gcall_1", "tool": "read", "args": {}},
+        {"type": "tool_result", "id": "gcall_1", "tool": "read", "result": "ok", "status": "success", "finished_at": 1700000012000}
+      ],
+      "steps": [
+        {"id": "gcall_1", "tool": "read", "status": "success", "textAt": 2, "finishedAt": 1700000012000}
+      ]
+    },
+    {
+      "name": "same_id_card_after_a_blocked_result",
+      "payloads": [
+        {"type": "tool_result", "id": "gcall_2", "tool": "mcp_x__search", "result": "denied", "status": "error", "error_class": "permission_denied"},
+        {"choices": [{"delta": {"content": "要跑"}}]},
+        {"type": "tool_approval_request", "id": "exec-9", "call_id": "gcall_2", "tool": "execute_command", "args": {"command": "ls"}, "agent_id": "Touka", "risk": "high", "timeout": 60}
+      ],
+      "steps": [
+        {"id": "gcall_2", "tool": "execute_command", "status": "awaiting_approval", "textAt": 2}
+      ]
+    },
+    {
+      "name": "a_later_result_without_times_drops_them",
+      "payloads": [
+        {"type": "tool_start", "id": "c21", "tool": "read", "args": {}},
+        {"type": "tool_result", "id": "c21", "tool": "read", "result": "x", "status": "error", "duration_ms": 5, "finished_at": 1700000013000},
+        {"type": "tool_result", "id": "c21", "tool": "read", "result": "ok", "status": "success"}
+      ],
+      "steps": [
+        {"id": "c21", "tool": "read", "status": "success", "textAt": 0}
+      ]
+    },
+    {
       "name": "form_is_frontend_only",
       "payloads": [
         {"choices": [{"delta": {"content": "請填"}}]},

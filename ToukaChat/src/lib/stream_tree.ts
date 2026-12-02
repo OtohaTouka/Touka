@@ -348,9 +348,12 @@ export function applyEventToTree(
     const existing = newSteps.some(s => s.id === event.id);
     if (existing) {
       newSteps = newSteps.map(s =>
-        s.id === event.id
-          ? { ...s, status: 'running', args: (event.args as unknown) ?? s.args }
-          : s,
+        s.id !== event.id
+          ? s
+          // 同一個編號先被擋下、後來真的開始（群聊兩位 Gemini 成員都用 gcall_1）：那一步讓給後來的
+          : s.blocked
+            ? { id: s.id, tool: (event.tool as string) || '', args: event.args as unknown, status: 'running', textAt }
+            : { ...s, status: 'running', args: (event.args as unknown) ?? s.args },
       );
     } else {
       newSteps.push({
@@ -366,6 +369,8 @@ export function applyEventToTree(
     // 事件 id＝exec_id（approve/reject 解算鍵）掛進 approval 附載。
     const isolation = parseIsolation(event.isolation);
     const preview = parsePreview(event.preview);
+    // 同一個編號先前被擋下的那一步讓給這張卡（同 tool_start）
+    newSteps = newSteps.filter(s => !(s.blocked && s.id === event.call_id));
     newSteps.push({
       id: (event.call_id as string) || '',
       tool: (event.tool as string) || '',

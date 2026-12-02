@@ -245,9 +245,31 @@ class ToolStepCollector:
         if duration is not None:
             step["durationMs"] = duration
 
+    def _reuse_blocked(self, step: dict[str, Any], event: dict[str, Any], status: str) -> None:
+        """同一個編號先被擋下、後來真的開始：那一步讓給後來的.
+
+        例如群聊兩位 Gemini 成員都用 ``gcall_1``。
+
+        位置、工具名稱與參數都換成後來那一個；從被擋下的名額移到執行過的名額。
+        """
+        call_id = step["id"]
+        step.clear()
+        step.update({
+            "id": call_id,
+            "tool": _cap(str(event.get("tool") or ""), MAX_STORED_NAME_CHARS),
+            "args": _capped_args(event.get("args")),
+            "status": status,
+            "textAt": self._text_len,
+        })
+        self._blocked -= 1
+        self._executed += 1
+
     def _start(self, event: dict[str, Any]) -> None:
         call_id = str(event.get("id") or "")
         step = self._by_call_id.get(call_id)
+        if step is not None and step.get("blocked"):
+            self._reuse_blocked(step, event, _STATUS_RUNNING)
+            return
         if step is None:
             self._add({
                 "id": call_id,
@@ -264,6 +286,9 @@ class ToolStepCollector:
     def _awaiting(self, event: dict[str, Any]) -> None:
         call_id = str(event.get("call_id") or "")
         step = self._by_call_id.get(call_id)
+        if step is not None and step.get("blocked"):
+            self._reuse_blocked(step, event, _STATUS_AWAITING)
+            return
         if step is not None:  # 前端會另外新增一步；同一個 id 只留一步（現在的事件順序不會發生）
             step["status"] = _STATUS_AWAITING
             return

@@ -4,12 +4,13 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
+import i18n from '@/lib/i18n';
 import { ToolGroupRow } from '../ToolGroupRow';
 import type { ToolStep } from '@/lib/tree_history';
 
 vi.mock('../ToolStepTracker', () => ({
-  ToolStepTracker: ({ steps }: { steps: ToolStep[] }) => (
-    <div data-testid="tracker">{steps.map(s => s.id).join(',')}</div>
+  ToolStepTracker: ({ steps, notes }: { steps: ToolStep[]; notes?: ReadonlyMap<string, unknown[]> }) => (
+    <div data-testid="tracker" data-notes={notes ? [...notes.keys()].join(',') : ''}>{steps.map(s => s.id).join(',')}</div>
   ),
 }));
 
@@ -41,6 +42,18 @@ describe('ToolGroupRow', () => {
     expect(tracker()).toBe(`read0,${special.id}`);
   });
 
+  it('lists names with the separator of the current language', async () => {
+    await i18n.changeLanguage('en');
+    try {
+      render(<ToolGroupRow steps={[step('read1'), step('write2', { status: 'error' }), step('run3', { status: 'running' })]} />);
+      expect(summary().textContent).toContain('read, write, run');
+      expect(summary().textContent).toContain('1 failed, 1 running');
+      expect(summary().textContent).not.toContain('、');
+    } finally {
+      await i18n.changeLanguage('zh-TW');
+    }
+  });
+
   it('opens for a form that is still waiting', () => {
     const form = step('form1', {
       status: 'awaiting_approval',
@@ -57,6 +70,25 @@ describe('ToolGroupRow', () => {
     rerender(<ToolGroupRow steps={[step('read1'), step('read2', { status: 'error' })]} />);
     expect(summary()).toHaveAttribute('aria-expanded', 'false');
     expect(tracker()).toBeNull();
+  });
+
+  it('folding keeps the same rows on screen, so a form being filled in is not reset', () => {
+    const form = step('form1', {
+      status: 'awaiting_approval',
+      interaction: { execId: 'i', kind: 'elicitation_form', message: 'm', schema: {} },
+    });
+    render(<ToolGroupRow steps={[step('read0'), form]} />);
+    const before = screen.getByTestId('tracker');
+    fireEvent.click(summary());
+    expect(summary()).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByTestId('tracker')).toBe(before);
+    expect(tracker()).toBe('form1');
+  });
+
+  it('passes the notes that belong to its tools down to the rows', () => {
+    const notes = new Map([['nope1', [{ kind: 'hook_denied' as const, params: { tool: 'nope' } }]]]);
+    render(<ToolGroupRow steps={[step('nope1', { status: 'error', blocked: true })]} notes={notes} />);
+    expect(screen.getByTestId('tracker')).toHaveAttribute('data-notes', 'nope1');
   });
 
   it('keeps a waiting card and a waiting form visible when the person folds the group', () => {

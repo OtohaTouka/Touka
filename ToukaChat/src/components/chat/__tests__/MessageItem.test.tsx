@@ -18,7 +18,9 @@ vi.mock('react-i18next', async (importOriginal) => {
 
 // Mock dependencies
 vi.mock('../ToolStepTracker', () => ({
-  ToolStepTracker: () => <div data-testid="tool-step-tracker" />
+  ToolStepTracker: ({ notes }: { notes?: ReadonlyMap<string, { kind: string }[]> }) => (
+    <div data-testid="tool-step-tracker">{notes ? [...notes.values()].flat().map(n => n.kind).join(',') : ''}</div>
+  ),
 }));
 
 vi.mock('next/image', () => ({
@@ -305,6 +307,18 @@ describe('MessageItem：文字和工具照順序（chat-readability A2）', () =
     expect(screen.getByTestId('tool-step-tracker')).toBeInTheDocument();
   });
 
+  it('also moves a tool note onto its row in group chat and in the old layout', () => {
+    const blocked = { id: 'c9', tool: 'write', args: {}, status: 'error', blocked: true };
+    const notices = [{ kind: 'hook_denied', params: { tool: 'write', call_id: 'c9' } }];
+    const { unmount } = render(<MessageItem {...defaultProps} groupChat msg={reply({ content: '大家', steps: [{ ...blocked, textAt: 1 }], notices })} />);
+    expect(screen.getByTestId('tool-step-tracker')).toHaveTextContent('hook_denied');
+    expect(screen.queryByText(/系統提示/)).toBeNull();
+    unmount();
+    render(<MessageItem {...defaultProps} msg={reply({ content: '舊', steps: [blocked], notices })} />);
+    expect(screen.getByTestId('tool-step-tracker')).toHaveTextContent('hook_denied');
+    expect(screen.queryByText(/系統提示/)).toBeNull();
+  });
+
   it('treats **【重點】** in a single reply as text, not as group chat bubbles, once it has positions', () => {
     const msg = reply({
       content: '**【重點】**：記得存檔。',
@@ -313,6 +327,17 @@ describe('MessageItem：文字和工具照順序（chat-readability A2）', () =
     const { container } = render(<MessageItem {...defaultProps} msg={msg} />);
     expect(container.textContent).toContain('【重點】');
     expect(screen.queryByText('重點', { selector: 'div.absolute' })).toBeNull();
+  });
+
+  it('moves the reason for a call that did not run onto its row', () => {
+    const msg = reply({
+      content: '好',
+      steps: [{ id: 'c9', tool: 'write', args: {}, status: 'error', blocked: true, textAt: 1 }],
+      notices: [{ kind: 'hook_denied', params: { tool: 'write', call_id: 'c9' } }],
+    });
+    render(<MessageItem {...defaultProps} msg={msg} />);
+    expect(screen.getByTestId('tool-step-tracker')).toHaveTextContent('hook_denied');
+    expect(screen.queryByText(/系統提示/)).toBeNull();
   });
 
   it('does not repeat a tool note for a tool that already has a row', () => {

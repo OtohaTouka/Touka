@@ -90,9 +90,12 @@ describe('splitNotices (chat-readability A2)', () => {
       { kind: 'review_denied' as const, params: { tool: 'exec', call_id: 'gone' } },
       { kind: 'tool_failed' as const, params: { tool: 'old' } },
     ];
-    const { toolNotes, warnings } = splitNotices(notices, new Set(['c1']));
+    const { toolNotes, warnings, byStep } = splitNotices(notices, new Set(['c1']));
     expect(kinds(toolNotes)).toEqual(['review_denied', 'tool_failed']);
     expect(warnings).toEqual([]);
+    // 對到工具列的灰字不丟掉，交給那一列顯示
+    expect([...byStep.keys()]).toEqual(['c1']);
+    expect(kinds(byStep.get('c1') ?? [])).toEqual(['tool_finished']);
   });
 
   it('keeps every turn-wide warning apart from the tool notes, in order', () => {

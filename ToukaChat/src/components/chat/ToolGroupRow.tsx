@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight, Wrench } from 'lucide-react';
 import type { ToolStep } from '@/lib/tree_history';
+import type { TurnNotice } from '@/lib/chat/turnNotices';
 import { ToolStepTracker } from './ToolStepTracker';
 
 /** 收成一行時摘要最多列幾個工具名稱。 */
@@ -45,7 +46,13 @@ function countSteps(steps: readonly ToolStep[]): GroupCounts {
  * chat-readability A2：兩段文字之間那一輪的工具收成一行。有狀況（執行中、失敗、沒有執行、等核准、
  * 等填表）自動打開；使用者按過就照使用者的。收起來時等核准的卡片和表單照樣露在外面。
  */
-export function ToolGroupRow({ steps }: { steps: ToolStep[] }) {
+interface ToolGroupRowProps {
+  steps: ToolStep[];
+  /** 工具編號 → 那一列的灰字（交給 ToolStepTracker 顯示）。 */
+  notes?: ReadonlyMap<string, readonly TurnNotice[]>;
+}
+
+export function ToolGroupRow({ steps, notes }: ToolGroupRowProps) {
   const { t } = useTranslation();
   const [chosen, setChosen] = useState<boolean | null>(null);
   const counts = countSteps(steps);
@@ -53,8 +60,9 @@ export function ToolGroupRow({ steps }: { steps: ToolStep[] }) {
   const open = chosen ?? attention;
 
   const names = Array.from(new Set(steps.map(step => step.tool)));
-  const tools = names.slice(0, MAX_SUMMARY_TOOLS).join('、') + (names.length > MAX_SUMMARY_TOOLS ? '…' : '');
-  const notes = ([
+  const separator = t('chat.tool_group.separator');
+  const tools = names.slice(0, MAX_SUMMARY_TOOLS).join(separator) + (names.length > MAX_SUMMARY_TOOLS ? '…' : '');
+  const counted = ([
     ['failed', counts.failed],
     ['not_run', counts.notRun],
     ['running', counts.running],
@@ -76,12 +84,12 @@ export function ToolGroupRow({ steps }: { steps: ToolStep[] }) {
         <Wrench className="w-3.5 h-3.5 shrink-0" />
         <span className="min-w-0 break-words">
           {t('chat.tool_group.summary', { count: steps.length, tools })}
-          {notes.length > 0 && t('chat.tool_group.notes', { notes: notes.join('、') })}
+          {counted.length > 0 && t('chat.tool_group.notes', { notes: counted.join(separator) })}
         </span>
         {open ? <ChevronDown className="w-3.5 h-3.5 shrink-0" /> : <ChevronRight className="w-3.5 h-3.5 shrink-0" />}
       </button>
-      {open && <ToolStepTracker steps={steps} />}
-      {!open && waiting.length > 0 && <ToolStepTracker steps={waiting} />}
+      {/* 打開與收起用同一個元件：收起時還在等人的那幾列是同一份（填到一半的表單、倒數都留著） */}
+      {(open || waiting.length > 0) && <ToolStepTracker steps={open ? steps : waiting} notes={notes} />}
     </div>
   );
 }

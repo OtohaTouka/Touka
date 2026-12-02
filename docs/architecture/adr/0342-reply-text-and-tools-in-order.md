@@ -4,7 +4,7 @@
 - 日期：2026-12-02
 - 決策者：維護者（總覽板第 133 項「全部照建議」：A1 先做、A2 寫一頁計畫；第 138 項「全部照建議」：A2 計畫第 2.1 版）
 - 相關：[ADR-0319](0319-tool-records-carried-into-next-turn.md)（工具步驟存在回覆節點、下一輪的工具紀錄）、[ADR-0322](0322-who-said-it-and-which-conversation.md)（決定 9 小提示；本 ADR 修訂它的顯示規則）、[ADR-0122](0122-tool-event-telemetry-envelope.md)（工具事件封套只能加欄位）、[ADR-0013](0013-time-sovereignty-and-api-parity-guards.md)（時間 SSOT）
-- 影響範圍：`ToukaProxy/src/utils/text_position.py`（新）、`src/utils/tool_step_collector.py`、`src/utils/tool_events.py`（`tool_result` 的 `tool`、`stamp_finished_at`）、`src/utils/turn_notices.py`（`review_denied`、`PER_TOOL_NOTICE_KINDS`）、`src/utils/tool_records.py`、`src/handlers/react_core.py`、`src/services/tool_executor.py`、`src/services/approval_flow.py`、`src/routers/heartbeat.py`、`src/services/dispatcher.py`、`src/services/sns_gateway.py`；`ToukaChat/src/lib/chat/streamText.ts`（新）、`src/lib/chat/replyTimeline.ts`（新）、`src/lib/stream_tree.ts`、`src/lib/tree_history.ts`、`src/lib/connections.ts`、`src/lib/chat/turnNotices.ts`、`src/lib/chat/toolRecords.ts`、`src/components/chat/ReplyTimeline.tsx`（新）、`ToolGroupRow.tsx`（新）、`ToolStepTracker.tsx`、`TurnNoticeList.tsx`、`MessageItem.tsx`、`ChatArea.tsx`、`src/lib/providers/StreamRegistryProvider.tsx`
+- 影響範圍：`ToukaProxy/src/utils/text_position.py`（新）、`src/utils/tool_step_collector.py`、`src/utils/tool_events.py`（`tool_result` 的 `tool`、`stamp_finished_at`）、`src/utils/turn_notices.py`（`review_denied`、`PER_TOOL_NOTICE_KINDS`）、`src/utils/tool_records.py`、`src/handlers/react_core.py`、`src/services/tool_executor.py`、`src/services/approval_flow.py`、`src/routers/heartbeat.py`、`src/services/dispatcher.py`、`src/services/sns_gateway.py`、`src/services/scorecard/runner.py`；`ToukaChat/src/lib/chat/streamText.ts`（新）、`src/lib/chat/replyTimeline.ts`（新）、`src/lib/stream_tree.ts`、`src/lib/tree_history.ts`、`src/lib/connections.ts`、`src/lib/chat/turnNotices.ts`、`src/lib/chat/toolRecords.ts`、`src/components/chat/ReplyTimeline.tsx`（新）、`ToolGroupRow.tsx`（新）、`ToolStepTracker.tsx`、`TurnNoticeList.tsx`、`MessageItem.tsx`、`ChatArea.tsx`、`src/lib/providers/StreamRegistryProvider.tsx`
 
 ## 背景
 
@@ -15,16 +15,16 @@
 ## 決定（PR A：對話紀錄照順序）
 
 1. **文字位置 `textAt`**：步驟建立時（`tool_start`、`tool_approval_request`、`mcp_interaction_request`、沒有對應步驟的 `tool_result`），這則回覆已經接進來的字數，以 UTF-16 計（和 JavaScript 字串長度一樣，表情符號這類字算 2）。之後同一步再收到事件（核准後的 `tool_start` 等）不改位置。
-2. **什麼算文字只有一個規則**：前端 `lib/chat/streamText.ts` 的 `sseTextDelta`，`dispatchSseLine` 用它決定什麼接進回覆；後端 `utils/text_position.py` 的 `sse_text_delta` 是同一個規則（有 `reasoning_content` 的整塊不算；`choices[0].delta.content` 是非空字串才算；`content_block_delta` 的 `delta.text` 是字串才算）。Touka 自己的事件都不帶這些欄位，所以後端不抄前端的事件白名單，改用測試釘住「Touka 送的事件都不帶文字」。前後端共用黃金案例 `ToukaChat/src/lib/chat/__tests__/toolTimeline.golden.json`（vitest 用網頁的組法、pytest 用 `ToolStepCollector`，比對位置、時間、狀態、`blocked`、`errorClass`）。
+2. **什麼算文字只有一個規則**：前端 `lib/chat/streamText.ts` 的 `sseTextDelta`，`dispatchSseLine` 用它決定什麼接進回覆；後端 `utils/text_position.py` 的 `sse_text_delta` 是同一個規則（`reasoning_content` 是非空字串的整塊不算，不是字串的當沒有思考，Python 與 JS 的真假值才不會分歧；`choices[0].delta.content` 是非空字串才算；`content_block_delta` 的 `delta.text` 是字串才算）。Touka 自己的事件都不帶這些欄位，所以後端不抄前端的事件白名單，改用測試釘住「Touka 送的事件都不帶文字」。前後端共用黃金案例 `ToukaChat/src/lib/chat/__tests__/toolTimeline.golden.json`（vitest 用網頁的組法、pytest 用 `ToolStepCollector`，比對位置、時間、狀態、`blocked`、`errorClass`）。
 3. **存檔時位置跟著存下的文字**：`ToolStepCollector.node_fields(text_shift=, text_length=)` 回傳調整過的複本（收集器自己的步驟不動）。心跳存的是去掉前後空白的文字：開頭去掉幾個字就往前移幾個（不會變負數），超過文字長度的收到結尾。IDE／API 的舊串流存檔拿掉結尾的失敗句後，落在失敗句裡的位置收到結尾。網頁文字版與 SNS 存的是原文，只照長度收。
 4. **完成時間與耗時**：`react_core` 把工具事件轉發給畫面時，`tool_result` 與工具例外的 `error` 加上 `finished_at`（epoch 毫秒整數，`time_utils`，禁令 43）；只加欄位（ADR-0122），轉發時才蓋，工具執行器的事件不變。步驟存成 `finishedAt`；結果本來就有的 `duration_ms` 存成 `durationMs`。完成時間不是整數、耗時不是數字（字串、布林、負數）就不存；跟著這次的結果，事件沒帶就不留舊的（同 `errorClass`）。畫面用 `time_utils.ts` 轉台北時間，寫在每一列右邊。
-5. **沒有執行的工具也是一列**：`tool_result` 一律帶 `tool`（工具名稱；`ToolCallEvent` 本來就有，只加欄位）。網頁與後端收到沒有對應步驟的結果時建一步：失敗的標 `blocked: true`，畫面寫「沒有執行：工具名稱」，展開看得到原因（`parseToolResult` 原本就會畫 message 與 suggestion）；成功的（開始事件因為參數有 NaN 這類值被整個略過）照樣列出、不標沒有執行。編號是空字串的、或已經因為上限被丟掉的步驟不建。已經有步驟的「沒有執行」（核准卡被拒、逾時）照舊靠 `approval.decision` 列出，不加 `blocked`。
+5. **沒有執行的工具也是一列**：`tool_result` 一律帶 `tool`（工具名稱；`ToolCallEvent` 本來就有，只加欄位）。網頁與後端收到沒有對應步驟的結果時建一步：失敗的標 `blocked: true`，畫面寫「沒有執行：工具名稱」，展開看得到原因（`parseToolResult` 原本就會畫 message 與 suggestion）；成功的（開始事件因為參數有 NaN 這類值被整個略過）照樣列出、不標沒有執行。編號是空字串的、或已經因為上限被丟掉的步驟不建。同一個編號先被擋下、後來又開始（`tool_start` 或核准卡；群聊兩位 Gemini 成員都從 `gcall_1` 編起）時，那一步讓給後來的：工具名稱、參數、位置換成後來那一個，拿掉 `blocked`（後端從被擋下的名額移到執行過的名額），真的執行過的那一個照樣進工具紀錄。已經有步驟的「沒有執行」（核准卡被拒、逾時）照舊靠 `approval.decision` 列出，不加 `blocked`。
 6. **後端存檔另設上限**：被擋下的步驟最多存 10 步（`MAX_BLOCKED_STEPS`），不占執行過的 30 步（`MAX_STORED_STEPS`），超過的照樣記進 `stepsDropped`。這樣心跳先被擋 30 次、再真的執行 1 次，那 1 次照樣存下來。網頁沒有步驟上限，照舊。
-7. **下一輪的工具紀錄不變**：兩端 `_listable`／`listable` 跳過 `blocked` 的步驟（以前它們不存成步驟），`toolRecords.golden.json` 不變。
+7. **下一輪的工具紀錄不變**：兩端 `_listable`／`listable` 跳過 `blocked` 的步驟（以前它們不存成步驟），`toolRecords.golden.json` 不變。唯一的例外是開始事件被略過、結果卻成功的那一步（決定 5）：它真的跑了，現在會列進紀錄，以前整步不見。
 8. **灰字（修訂 ADR-0322 決定 9 的顯示規則）**：
    - 新種類 `review_denied`（審查員不准，沒有執行）。以前和「要人核准但沒人在場」共用 `approval_blocked`，畫面分不出來；`approval_blocked` 現在只留給沒人在場。執行器靠錯誤 JSON 的 `reason`（`approval_flow.AUTO_REVIEW_DENIED_REASON`）分辨。
    - 只講單一工具的 7 種（`PER_TOOL_NOTICE_KINDS`：工具計時、失敗、例外、政策攔截、hook 拒絕、沒人在場、審查員不准）在 params 多帶 `call_id`，前後端同名常數一字不差。
-   - 回覆照順序畫時，同一個 `call_id` 已經有一列的灰字不再列在下面；對不上的、舊資料沒有編號的照列，預設收合（失敗在工具列上已經看得到）。舊版面照舊：有失敗或攔截就打開。
+   - 同一個 `call_id` 已經有一列的灰字併進那一列：照種類翻譯後寫在列下面（例如「沒有執行：write」下面寫「hook 拒絕：write」；列上已經寫了完成時間的，工具計時那句不重複），不再列在回覆最下面。照順序畫、群聊與舊版面都一樣（舊資料沒有編號，所以照舊）。對不上的、沒有編號的照列在下面：全是例行計時就收合，有失敗或攔截就打開（它們沒有工具列可看），使用者按過就照使用者的。
    - 整回合的警告（工具輪或花費用完、中斷、拒答、安全過濾、幻覺與誠實度警報）和灰字分開，用 status token 的醒目框一律顯示（禁令 49），新舊格式都一樣。
 9. **畫面**：`MessageItem` 在回覆有任何一步帶可用的位置（整數）時，改由 `ReplyTimeline` 畫：照位置切文字（切點收在 `[0, 文字長度]`，同一個位置的步驟照開始順序），每段文字照舊用 `SafeMarkdown`；兩段文字之間的工具交給 `ToolGroupRow` 收成一行（「已調用 N 個工具：名稱」，有失敗、沒有執行、執行中、等核准、等填表就寫出數目並自動打開；使用者按過就照使用者的；收起來時還在等人的核准卡和表單照樣露在外面）。只隔著空白的兩組工具併成一組、空白不畫；沒有位置的步驟放在最後一段文字之後。工具組用第一步的編號當 key，串流中後面的字變長時，已經在畫面上的那一組不會被換掉。
 10. **舊對話、群聊照原樣**：沒有位置的回覆照原本的排法（全文、工具、灰字）。群聊（這段對話的模型是 `ToukaGroup`，或這則回覆的發言者是 `ToukaGroup`，不分大小寫）照舊用「**【」切泡泡、工具放最後；單一靈魂的回覆照順序畫時，「**【重點】**」這種字就是文字，不切泡泡。
@@ -43,6 +43,9 @@
 - Gemini 的 `gcall_N` 編號在群聊每位成員各自從 1 開始，同一則回覆裡會撞號（既有問題）；撞號時灰字可能被當成另一位成員那一列的而不列出。
 - 網頁沒有步驟上限；被擋下的步驟很多時（模型一直叫不存在的工具），畫面那一組會很長，但收成一行。
 - 舊對話沒有位置，照舊版面；不回填。
+- 開始事件因為參數有 NaN、Infinity 被整個略過，工具卻真的跑了而且失敗時，那一步會被當成被擋下，寫「沒有執行」（成功的不會，見決定 5）。很少見，展開看得到真正的錯誤。
+- 更新後端時還開著、沒重新整理的舊網頁：舊程式有一段「`mission_tools` 的結果 → 打開側欄、切到看板」以前從沒觸發過，`tool_result` 開始帶工具名稱後，舊網頁在重新整理之前會在 `mission_tools` 有結果時打開側欄（新網頁只刷新看板，見決定 12）。重新整理就好。
+- 計分卡（`services/scorecard/runner.py`）原本把 `tool_result` 帶的名稱也算成「有呼叫」：結果開始帶名稱後，被擋下的工具會被當成叫過、達成預期而假通過。改成只算 `tool_start`／`tool_call`。
 - 每段文字各自畫成 Markdown：模型在上一輪開了程式碼區塊或清單、叫完工具的下一輪才收尾時，畫面會從工具那裡斷開（給 AI 的歷史與匯出照舊是全文，不受影響）。
 
 ## 驗證（PR A）

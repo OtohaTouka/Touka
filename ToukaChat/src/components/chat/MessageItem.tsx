@@ -20,6 +20,7 @@ import { GENERATION_FAILURE_KIND } from '@/hooks/useProgress';
 import { ThinkingFold } from "./ThinkingFold";
 import { MessageNode, TreeHistory } from '@/lib/tree_history';
 import { hasTimeline } from '@/lib/chat/replyTimeline';
+import { splitNotices } from '@/lib/chat/turnNotices';
 import { GROUP_CHAT_ID } from '@/lib/chat/messageNavigation';
 import { useTheme } from "@/lib/ThemeContext";
 import { SafeMarkdown } from "@/components/markdown/SafeMarkdown";
@@ -132,9 +133,14 @@ export const MessageItem = React.memo(({
   // 也看這則回覆自己的發言者（換成單一靈魂之後，之前群聊寫的回覆照樣不穿插）
   const writtenByGroup = (msg.name ?? '').toLowerCase() === GROUP_CHAT_ID.toLowerCase();
   const timeline = msg.role === 'assistant' && !groupChat && !writtenByGroup && hasTimeline(msg.steps);
-  const timelineStepIds = React.useMemo(
-    () => (timeline ? new Set((msg.steps ?? []).map(step => step.id)) : undefined),
-    [timeline, msg.steps],
+  // 對到工具列的灰字掛在那一列（被擋下的原因看得到），不在下面重複列；新舊版面、群聊都一樣
+  const stepIds = React.useMemo(
+    () => (msg.role === 'assistant' && msg.steps?.length ? new Set(msg.steps.map(step => step.id)) : undefined),
+    [msg.role, msg.steps],
+  );
+  const stepNotes = React.useMemo(
+    () => (stepIds ? splitNotices(msg.notices ?? [], stepIds).byStep : undefined),
+    [stepIds, msg.notices],
   );
   const siblings = parent 
     ? parent.childrenIds 
@@ -213,7 +219,7 @@ export const MessageItem = React.memo(({
               )}
               {timeline ? (
                 // chat-readability A2：文字和工具照實際順序穿插；舊資料（沒有位置）照舊版面
-                <ReplyTimeline content={msg.content || ""} steps={msg.steps ?? []} renderText={renderReplyText} />
+                <ReplyTimeline content={msg.content || ""} steps={msg.steps ?? []} notes={stepNotes} renderText={renderReplyText} />
               ) : msg.role === 'assistant' && (msg.content || "").includes("**【") ? (
                 <div className="space-y-4">
                   {(msg.content || "").split(/\n---\n/).map((part, pi) => {
@@ -265,10 +271,10 @@ export const MessageItem = React.memo(({
                 <AgentActivityStrip progress={msg.progress} />
               )}
               {!timeline && msg.role === 'assistant' && msg.steps && msg.steps.length > 0 && (
-                <ToolStepTracker steps={msg.steps} />
+                <ToolStepTracker steps={msg.steps} notes={stepNotes} />
               )}
               {msg.role === 'assistant' && msg.notices && msg.notices.length > 0 && (
-                <TurnNoticeList notices={msg.notices} stepIds={timelineStepIds} />
+                <TurnNoticeList notices={msg.notices} stepIds={stepIds} />
               )}
               {msg.role === 'assistant' && (msg.interjections?.length || msg.interruptions?.length) ? (
                 <InterjectionMarker interjections={msg.interjections ?? []} interruptions={msg.interruptions} />

@@ -1793,6 +1793,7 @@
     "tool_group": {
       "summary": "已調用 {{count}} 個工具：{{tools}}",
       "notes": "（{{notes}}）",
+      "separator": "、",
       "note": {
         "failed": "{{count}} 個失敗",
         "not_run": "{{count}} 個沒有執行",

@@ -110,6 +110,23 @@ describe('ToolStepTracker — chat-readability A2', () => {
     expect(screen.getByText('沒有這個工具')).toBeInTheDocument();
   });
 
+  it('shows the matching note on the row, in words, and skips timing it already shows', () => {
+    const steps: ToolStep[] = [
+      { id: 'c9', tool: 'write', args: {}, status: 'error', blocked: true, result: '{}' },
+      { id: 'c1', tool: 'read', args: {}, status: 'success', result: 'ok', finishedAt: 1796176801000 },
+      { id: 'c2', tool: 'read', args: {}, status: 'success', result: 'ok' },
+    ];
+    const notes = new Map([
+      ['c9', [{ kind: 'hook_denied' as const, params: { tool: 'write', call_id: 'c9' } }]],
+      ['c1', [{ kind: 'tool_finished' as const, params: { tool: 'read', time: '舊格式', call_id: 'c1' } }]],
+      ['c2', [{ kind: 'tool_finished' as const, params: { tool: 'read', time: '十點', call_id: 'c2' } }]],
+    ]);
+    render(<ToolStepTracker steps={steps} notes={notes} />);
+    expect(screen.getByText('hook 拒絕：write')).toBeInTheDocument();
+    expect(screen.queryByText('read 完成：舊格式')).not.toBeInTheDocument();
+    expect(screen.getByText('read 完成：十點')).toBeInTheDocument();
+  });
+
   it('shows when a step finished and how long it took', () => {
     const steps: ToolStep[] = [
       { id: 'c1', tool: 'read', args: {}, status: 'success', result: 'ok', finishedAt: 1796176801000, durationMs: 12 },

@@ -45,17 +45,25 @@ describe('TurnNoticeList', () => {
     expect(screen.getByRole('button')).toHaveAttribute('aria-expanded', 'false');
   });
 
-  it('does not repeat a tool note whose tool already has a row, but keeps the ones that do not match', () => {
+  it('does not repeat a tool note whose tool already has a row, and opens for the ones that do not match', () => {
     render(<TurnNoticeList stepIds={new Set(['c1'])} notices={[
       { kind: 'tool_failed', params: { tool: 'read', call_id: 'c1' } },
       { kind: 'review_denied', params: { tool: 'exec', call_id: 'c2' } },
       { kind: 'hook_denied', params: { tool: 'old' } },
     ]} />);
     expect(screen.getByText('系統提示（2）')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button'));
+    // 對不上的沒有工具列可看，有攔截就照舊打開
+    expect(screen.getByRole('button')).toHaveAttribute('aria-expanded', 'true');
     expect(screen.queryByText('read 執行失敗')).not.toBeInTheDocument();
     expect(screen.getByText('審查員不准，沒有執行：exec')).toBeInTheDocument();
     expect(screen.getByText('hook 拒絕：old')).toBeInTheDocument();
+  });
+
+  it('keeps unmatched routine timing folded in the ordered layout', () => {
+    render(<TurnNoticeList stepIds={new Set(['c1'])} notices={[
+      { kind: 'tool_finished', params: { tool: 'read', time: '10:00', call_id: 'gone' } },
+    ]} />);
+    expect(screen.getByRole('button')).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('shows only warnings when every tool note already has a row', () => {

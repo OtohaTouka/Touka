@@ -16,7 +16,7 @@ import { getSystemEpoch } from './time_utils';
 import { parseSaveResult } from './session_persistence';
 import { INTERJECTION_EVENT_TYPES, ROUND_INTERRUPTED_EVENT } from './chat/interjections';
 import { TURN_NOTICE_EVENT } from './chat/turnNotices';
-import { sseTextDelta } from './chat/streamText';
+import { isReasoning, sseTextDelta } from './chat/streamText';
 import type { ArtifactRenderReports } from './artifacts/renderCheck';
 import { validHealth } from './healthResponse';
 
@@ -861,7 +861,7 @@ function dispatchSseLine(
         // ADR-0152 思考分頻：後端把思考走獨立 delta.reasoning_content（DeepSeek 串流
         // 慣例）。前端摺疊顯示，不混入正文；未接 onThinking 的呼叫端安全忽略。
         const openaiReasoning = json.choices?.[0]?.delta?.reasoning_content;
-        if (openaiReasoning) {
+        if (isReasoning(openaiReasoning)) {
             onThinking?.(openaiReasoning);
             return;
         }

@@ -1801,6 +1801,7 @@
     "tool_group": {
       "summary": "Tools called ({{count}}): {{tools}}",
       "notes": " ({{notes}})",
+      "separator": ", ",
       "note": {
         "failed": "{{count}} failed",
         "not_run": "{{count}} did not run",

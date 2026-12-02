@@ -4,8 +4,9 @@
 後端存檔（心跳、網頁文字版、IDE／API、SNS）用同一套規則算，存下的位置才和網頁一致：
 
 - 哪些資料算文字：和前端 ``ToukaChat/src/lib/chat/streamText.ts`` 的 ``sseTextDelta`` 一樣
-  （有 ``reasoning_content`` 的整塊不算；``choices[0].delta.content`` 算；``content_block_delta``
-  的 ``delta.text`` 算）。Touka 自己的事件都不帶這些欄位，所以不用抄前端的事件清單（測試釘住）。
+  （``reasoning_content`` 是非空字串的整塊不算；``choices[0].delta.content`` 算；
+  ``content_block_delta`` 的 ``delta.text`` 算）。Touka 自己的事件都不帶這些欄位，
+  所以不用抄前端的事件清單（測試釘住）。
 - 字數單位是 UTF-16（和 JavaScript 字串長度一樣），表情符號這類字算 2。
 
 純函式，沒有副作用。
@@ -25,7 +26,8 @@ def sse_text_delta(payload: Any) -> str:
         first = choices[0]
         delta = first.get("delta") if isinstance(first, dict) else None
         if isinstance(delta, dict):
-            if delta.get("reasoning_content"):
+            reasoning = delta.get("reasoning_content")
+            if isinstance(reasoning, str) and reasoning:
                 return ""
             content = delta.get("content")
             if isinstance(content, str) and content:
@@ -39,5 +41,8 @@ def sse_text_delta(payload: Any) -> str:
 
 
 def utf16_len(text: str) -> int:
-    """字串在 JavaScript 裡的長度（UTF-16 code unit 數）."""
-    return len(text.encode("utf-16-le")) // 2
+    """字串在 JavaScript 裡的長度（UTF-16 code unit 數）.
+
+    落單的 surrogate 和 JS 一樣算 1，不丟例外。
+    """
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2

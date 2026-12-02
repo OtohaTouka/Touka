@@ -38,7 +38,7 @@ interface ChatRequest {
 
 type AssistantMessage =
   | { role: "assistant"; content: string }
-  | { role: "assistant"; content: null; tool_calls: ToolCallOut[] };
+  | { role: "assistant"; content: string; tool_calls: ToolCallOut[] };
 
 interface ToolCallOut {
   id: string;
@@ -56,9 +56,11 @@ function assistantReply(call: ModelCall): AssistantMessage {
   if (call.lastRole === "tool") return { role: "assistant", content: FAKE_AFTER_TOOL_REPLY };
   const request = call.lastRole === "user" ? toolRequestIn(call.lastText) : null;
   if (request && call.tools.includes(request.tool)) {
+    // 同一輪先寫字、再叫工具（真的模型常這樣）：看畫面有沒有照順序排。e2e 的連線是自訂連線，
+    // 後端走一般 JSON，所以字要放在這則回覆本身，不能只在串流送
     return {
       role: "assistant",
-      content: null,
+      content: FAKE_BEFORE_TOOL_TEXT,
       tool_calls: [
         { id: "call_1", type: "function", function: { name: request.tool, arguments: request.args } },
       ],
@@ -75,8 +77,7 @@ function writeStream(res: http.ServerResponse, model: string, message: Assistant
   const send = (body: object) => res.write(`data: ${JSON.stringify(body)}\n\n`);
   res.writeHead(200, { "content-type": "text/event-stream" });
   if ("tool_calls" in message) {
-    // 同一輪先寫字、再叫工具（真的模型常這樣）：看畫面有沒有照順序排
-    send({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: FAKE_BEFORE_TOOL_TEXT } }] });
+    send({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: message.content } }] });
     const toolCalls = message.tool_calls.map((call, index) => ({ index, ...call }));
     send({ ...base, choices: [{ index: 0, delta: { tool_calls: toolCalls } }] });
     send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: USAGE });

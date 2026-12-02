@@ -8,9 +8,10 @@
  * - MCP 動態掛載 toggle（ADR-0161 新增）翻轉 mcpDispatcher。
  * - 截圖鈕呼叫 handleScreenshot prop；模型選單/上傳鈕渲染。
  * - 對話左側的訊息導覽列：顯示條件、點擊跳轉、捲動範圍標亮。
+ * - 群聊旗標（ADR-0342）：這段對話的模型是群聊時，回覆照舊排、不照位置穿插。
  */
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 
 const translation = vi.hoisted(() => ({ current: (key: string) => key }));
@@ -36,6 +37,7 @@ vi.mock('react-virtuoso', async () => {
 });
 const chat = vi.hoisted(() => ({ history: [] as unknown, isSending: false }));
 const media = vi.hoisted(() => ({ mobile: false }));
+const models = vi.hoisted(() => ({ selected: 'm1' }));
 vi.mock('@/hooks/useMediaQuery', () => ({ useMediaQuery: () => media.mobile }));
 
 const setSessions = vi.fn();
@@ -56,7 +58,7 @@ vi.mock('@/lib/providers/ChatProvider', () => ({
 vi.mock('@/lib/providers/ModelProvider', () => ({
   useModels: () => ({
     availableModels,
-    selectedModel: 'm1', setSelectedModel,
+    selectedModel: models.selected, setSelectedModel,
   }),
 }));
 // 刻意不提供 syncSession——回歸鎖：deepResearch/mcpDispatcher toggle 不得依賴它。
@@ -293,5 +295,28 @@ describe('舊家是唯讀畫面（ADR-0306）', () => {
     chat.isSending = true;
     renderChatArea({ is_old_home: true });
     expect(screen.getByTestId('mention-input')).toBeInTheDocument();
+  });
+});
+
+describe('ChatArea 群聊旗標（ADR-0342）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    translation.current = (key: string) => key;
+    virtuoso.props = {};
+    chat.history = linearHistory(1);
+  });
+  afterEach(() => { models.selected = 'm1'; });
+
+  /** Virtuoso 替身不畫訊息；直接用它收到的 itemContent 組出第一則，讀 MessageItem 拿到的旗標。 */
+  const groupFlag = () => {
+    const { itemContent } = virtuoso.props as { itemContent?: (index: number, msg: unknown) => React.ReactElement };
+    const item = itemContent?.(0, { id: 'a1', role: 'assistant', content: 'a1', parentId: 'u1', childrenIds: [] });
+    return (item?.props as { children: React.ReactElement<{ groupChat?: boolean }> }).children.props.groupChat;
+  };
+
+  it.each([['m1', false], ['ToukaGroup', true], ['toukagroup', true]])('模型 %s → groupChat %s', (model, expected) => {
+    models.selected = model;
+    renderChatArea();
+    expect(groupFlag()).toBe(expected);
   });
 });
