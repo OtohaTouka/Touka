@@ -571,6 +571,8 @@ def test_both_dispatch_tools_tell_the_soul_about_the_rule():
     """給靈魂的說明（ADR-0309 決定 7 放在工具描述）：兩個派工工具都寫了這條規則."""
     assert NO_PROJECT_DISPATCH_RULE in DISPATCH_SUBAGENT_SCHEMA["function"]["description"]
     assert NO_PROJECT_GROUP_RULE in DISPATCH_SUBAGENT_GROUP_SCHEMA["function"]["description"]
+    assert "dispatch_subagent" in NO_PROJECT_GROUP_RULE  # 群組指回單一派工那句
+    assert "只能查看" in NO_PROJECT_GROUP_RULE
     read_only = DISPATCH_SUBAGENT_SCHEMA["function"]["parameters"]["properties"]["read_only"]
     assert "沒綁專案" in read_only["description"]
 
@@ -672,14 +674,19 @@ async def test_the_prompt_mentions_the_project_without_its_real_path(world):
     assert str(root) not in prompt
 
 
-async def test_the_prompt_mentions_the_project_and_that_its_own_space_is_private(world):
-    """綁了專案時也提醒：要交回的檔案寫在專案裡，個人空間派它的主代理看不到（第 144 項）."""
+@pytest.mark.parametrize(("read_only", "reminded"), [(False, True), (True, False)])
+async def test_a_writable_subagent_is_told_its_own_space_is_private(world, read_only, reminded):
+    """綁了專案、能寫的才提醒：要交回的檔案寫在專案裡，個人空間派它的主代理看不到（第 144 項）。
+
+    只能看的不放這句，免得和「你只能查看」矛盾。
+    """
     session_id, _ = await _bound(world)
     client = _client()
-    await _run(client, session_id)
+    await _run(client, session_id, read_only=read_only)
     prompt = _prompt(client)
-    assert 'scope="personal"' in prompt
-    assert "派你的主代理看不到" in prompt
+    assert ('scope="personal"' in prompt) is reminded
+    assert ("要交回的檔案寫在專案裡" in prompt) is reminded
+    assert ("派你的主代理看不到" in prompt) is reminded
 
 
 async def test_the_prompt_says_read_only_when_it_is(world):

@@ -44,21 +44,21 @@
 
 8. **沒綁專案就只能看**：`_subagent_scope` 在專案路徑解析不到時（沒綁、只是佔位值例如心跳的家 `"default"`、綁了但一時讀不到、沒有對話）把 `read_only` 設成 true，和派工時給 `read_only=true` 走同一條路（決定 4 的 `read_only_run`），派工時給 `false` 也一樣。有效的只能看先算好，再判斷能不能跑指令（ADR-0333）。綁了專案的照舊。
 9. **說清楚**：子代理的提示改用 `NO_PROJECT_NOTE`（取代 `READ_ONLY_NOTE`，不重複）：派它的對話沒綁專案、只能看，這種情況寫的檔誰都看不到所以不開放，要交回的內容全部寫在回報裡。`dispatch_subagent` 的說明放 `NO_PROJECT_DISPATCH_RULE`、`read_only` 參數的說明也補一句；`dispatch_subagent_group` 的說明放較短的 `NO_PROJECT_GROUP_RULE` 指回它（省工具說明的字數）；`<harness_context>` 不加長（決定 7）。群組子任務的 `read_only` 參數說明在 `tools/contracts.py`，這次不改（継初的 git 4a 正在改那個檔），群組工具的說明已經寫了。
-10. **綁了專案時也提醒**：`PROJECT_NOTE` 補一句「要交回的檔案寫在專案裡；`scope="personal"` 是你自己的暫存空間，派你的主代理看不到」。
+10. **綁了專案、能寫的也提醒**：另放 `PROJECT_WRITE_NOTE`「要交回的檔案寫在專案裡；`scope="personal"` 是你自己的暫存空間，派你的主代理看不到」。只能看的子代理不放（已經有「你只能查看」，放了會矛盾）。
 
 ### 修訂的後果
 
-- 實際少掉的：預設權限（`permissions.json.example` 的 `Subagent` 角色）給子代理的工具裡，寫檔類（`write`、`edit`、`insert`、`undo`、`delete`、`ide_open_diff`，`vault_tools`／`project_tools` 的寫入動作）與 `dev_channel` 的 `report`（ADR-0335 本來就不給只能看的子代理）。指令本來就只在綁了專案時能跑。子代理角色本來就沒有 MCP 工具（`allowed_mcp_servers` 是空的）、記憶工具、`send_message` 這些，本機小幫手也只給靈魂本人，所以這些沒有變。若維護者在權限設定裡另外給了子代理別的工具，沒綁專案時那些不是 `read_only` 類的也會被擋。讀檔、搜尋、`research` 照常；靈魂自己的工具不變。
+- 實際少掉的：預設權限（`permissions.json.example` 的 `Subagent` 角色）給子代理的工具裡，寫檔類（`write`、`edit`、`insert`、`undo`、`delete`、`ide_open_diff`，`vault_tools`／`project_tools` 的寫入動作）與 `dev_channel` 的 `report`（ADR-0335 本來就不給只能看的子代理）。指令本來就只在綁了專案、而且窄開關的條件都成立時能跑（ADR-0333）。子代理角色本來就沒有 MCP 工具（`allowed_mcp_servers` 是空的）、記憶工具、`send_message` 這些，本機小幫手也只給靈魂本人，所以這些沒有變。若維護者在權限設定裡另外給了子代理別的工具，沒綁專案時那些不是 `read_only` 類的也會被擋。讀檔、搜尋、`research` 照常；靈魂自己的工具不變。
 - 綁了專案、但資料庫一時讀不到專案路徑時，那一次派出的子代理也只能看（往安全的方向錯；寫入本來也會失敗）。
 - 以前留下的臨時身分資料夾（例如 `data/custom/__subagent_94a807fb__/`）不清，資料由維護者管理。
-- 綁了專案的子代理照舊能寫 `scope="personal"`、`"legacy"`，寫進去的同樣沒人看得到（12/02 的狀況在綁了專案的對話還可能發生）；這次只在 `PROJECT_NOTE` 提醒。要不要擋子代理寫專案以外的範圍，另案。
+- 綁了專案的子代理照舊能寫 `scope="personal"`、`"legacy"`，寫進去的同樣沒人看得到（12/02 的狀況在綁了專案的對話還可能發生）；這次只在提示裡提醒（`PROJECT_WRITE_NOTE`）。要不要擋子代理寫專案以外的範圍，另案。
 - 專案資料列在、路徑一時解析不到時，提示寫「沒有綁專案」，但 ctx 仍帶著專案編號；資料庫恢復後讀專案照樣讀得到，寫入照樣被擋。
 - 派它的是 Debugger 身分（例如 DebugAgent）時，派工前的判斷用派它的身分解析專案、子代理用自己的身分；工作區外的專案只有 Debugger 解析得到，這種子代理會變成只能看（以前它寫的也看不到）。
 - `research` 是 `read_only` 類，照常可用：它會把模型選的查詢字送到外部搜尋服務（既有，非這次新增）。
 
 ### 修訂的驗證
 
-- `tests/unit/test_subagent_project_access.py`「沒綁專案：只能看」一節：四種沒綁專案的對話（沒綁、佔位值、路徑解析不到、沒有對話）工具清單只有讀的、寫不進個人空間（對照組：綁了專案的寫得進去；每個測試用自己的檔名，沙盒的資料夾整輪共用）；派工時明確給 `read_only=false`、等結果與背景兩條路、群組都一樣；`_subagent_scope` 在窄開關情境下也是只能看、不能跑指令；提示只有沒專案那一句；綁了專案時提示提醒個人空間看不到；兩個派工工具的說明都有新句子。改壞驗證 8／8。
+- `tests/unit/test_subagent_project_access.py`「沒綁專案：只能看」一節：四種沒綁專案的對話（沒綁、佔位值、路徑解析不到、沒有對話）工具清單只有讀的、寫不進個人空間（對照組：綁了專案的寫得進去；每個測試用自己的檔名，沙盒的資料夾整輪共用）；派工時明確給 `read_only=false`、等結果與背景兩條路、群組都一樣；`_subagent_scope` 在窄開關情境下也是只能看、不能跑指令；提示只有沒專案那一句；綁了專案、能寫的子代理提示提醒個人空間看不到，只能看的不放；兩個派工工具的說明都有新句子。改壞驗證 9／9。
 
 ## 回復
 

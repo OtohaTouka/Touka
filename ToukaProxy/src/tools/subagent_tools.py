@@ -148,8 +148,9 @@ _MAX_GROUP = MAX_SUBAGENT_GROUP
 _DEFAULT_GROUP_CONCURRENCY = SUBAGENT_GROUP_CONCURRENCY
 
 # 給子代理的固定提示（ADR-0309）：不放專案的真實路徑
-PROJECT_NOTE = (
-    '這個任務可以用對話綁定的專案：檔案工具帶 scope="project"，路徑相對於專案根目錄。'
+PROJECT_NOTE = '這個任務可以用對話綁定的專案：檔案工具帶 scope="project"，路徑相對於專案根目錄。'
+# 綁了專案、能寫的子代理才放（第 144 項）：只能看的已經有 READ_ONLY_NOTE，不放免得矛盾
+PROJECT_WRITE_NOTE = (
     '要交回的檔案寫在專案裡；scope="personal" 是你自己的暫存空間，派你的主代理看不到。'
 )
 READ_ONLY_NOTE = "你只能查看，不能修改任何檔案；發現的問題請寫在回報裡。"
@@ -286,6 +287,7 @@ def _subagent_user_prompt(
     read_only_note = READ_ONLY_NOTE if scope.has_project else NO_PROJECT_NOTE
     notes = [
         *([PROJECT_NOTE] if scope.has_project else []),
+        *([PROJECT_WRITE_NOTE] if scope.has_project and not scope.read_only else []),
         *([read_only_note] if scope.read_only else []),
         *([COMMANDS_NOTE] if scope.project_commands else []),
     ]
