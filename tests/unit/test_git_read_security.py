@@ -549,8 +549,9 @@ def test_running_out_of_ignore_work_mid_walk_stops_listing_new_files(repo, monke
     assert found.counts["untracked"] == 0
 
 
-def test_too_many_ignore_rules_hide_new_files_but_not_changes(repo):
+def test_too_many_ignore_rules_hide_new_files_but_not_changes(repo, monkeypatch):
     _git, root = repo
+    monkeypatch.setattr(git_ignore, "MAX_RULES", 20)  # 不真的編 1 萬條：快照的時限不會先到
     _write(root, ".gitignore", "x\n" * (git_ignore.MAX_RULES + 1))
     _write(root, "new.txt", "n\n")
     _write(root, "a.txt", "changed\n")
