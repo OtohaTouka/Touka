@@ -186,8 +186,9 @@ def test_thirty_executed_steps_still_leave_room_for_blocked_ones() -> None:
 
 
 def test_a_result_for_a_dropped_step_does_not_come_back_as_blocked() -> None:
+    """失敗的結果最容易被誤建：被擋下的步驟另有名額，所以這裡用失敗的結果."""
     starts = [_start(f"c{i}") for i in range(MAX_STORED_STEPS + 1)]
-    collector = _collect(*starts, _done(f"c{MAX_STORED_STEPS}"))
+    collector = _collect(*starts, _blocked(f"c{MAX_STORED_STEPS}"))
     assert len(collector.steps) == MAX_STORED_STEPS
     assert all("blocked" not in s for s in collector.steps)
     assert collector.node_fields()[STEPS_DROPPED_FIELD] == 1
