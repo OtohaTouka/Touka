@@ -16,7 +16,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
 from memory_server.services.manager import VaultPathRefusedError
-from memory_server.services.mission_manager import MissionManager
+from memory_server.services.mission_manager import (
+    DISPATCH_AGENT_ID,
+    ConversationKeyError,
+    MissionBookUnreadableError,
+    MissionManager,
+    is_valid_conversation_key,
+)
 from memory_server.tools import get_manager
 from memory_server.utils.no_follow import LinkRefusedError
 from memory_server.utils.zone_paths import ZoneSegmentError
@@ -25,10 +31,13 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 from src.config import DEFAULT_WORKSPACE_ROOT
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.history import TreeHistory
-from src.models.identity import AgentIdentity  # noqa: TC001
+from src.models.identity import SYSTEM_AGENT_IDS, AgentIdentity  # noqa: TC001
 from src.models.session_activity import (
+    ACTIVITY_GOAL_CHARS,
+    ACTIVITY_LABEL_CHARS,
     BackgroundActivity,
     FinishedActivity,
+    RunningSubagentActivity,
     SessionActivityResponse,
 )
 from src.models.session_persistence import (
@@ -43,7 +52,8 @@ from src.models.session_persistence import (
     SessionStreamStateResponse,
     UnknownResult,
 )
-from src.services import project_download, soul_prelude_service
+from src.models.task_list import TaskListResponse
+from src.services import mission_boards, project_download, soul_prelude_service
 from src.services.activity_registry import activity_registry
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import (
@@ -59,7 +69,8 @@ from src.services.isolation import profiles, project_binding, project_space
 from src.services.process_registry import process_registry, terminate_processes
 from src.services.resource_manager import resource_manager
 from src.services.rhythm_service import rhythm_service
-from src.services.stream_buffer_service import stream_buffer_service
+from src.services.stream_buffer_service import same_requester, stream_buffer_service
+from src.services.subagent_registry import subagent_registry
 from src.utils.activity_visibility import agent_visibility, record_agent
 from src.utils.async_db import (
     PLACEHOLDER_PROJECT_ID,
@@ -72,12 +83,15 @@ from src.utils.async_db import (
 )
 from src.utils.auth_mode import AuthMode, authorize_auth_mode  # noqa: TC001
 from src.utils.history_manager import count_rounds_from_linear, get_linear_messages_from_tree
+from src.utils.mcp_request_identity import is_group_model
+from src.utils.task_list_events import task_list_view
 from src.utils.temp_file_response import TempFileResponse
 from src.utils.time_utils import get_current_epoch, get_current_epoch_ms
 from src.utils.touka_dirs import SCAN_LIMIT
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/ui", tags=["UI Sessions"])
+_MS_PER_SECOND = 1000
 # 刪除閘回的錯誤碼：檢查之後才變成舊家時照樣回「交接完成前不能刪」（ADR-0306）
 _OLD_HOME_NOT_DELETABLE_ID = ToukaException(ErrorCode.SESSION_OLD_HOME_NOT_DELETABLE).error_id
 
@@ -85,6 +99,9 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from starlette.responses import Response
+
+    from src.models.task_list import TaskListView
+    from src.services.subagent_registry import RunningSubagent
 
 
 class SessionPersistenceRoute(APIRoute):
@@ -424,6 +441,10 @@ async def set_home_session(
     success = await session_service.set_home(req.session_id, req.agent_id, req.is_home)
     if not success:
         raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
+    # 舊家變唯讀：沒做完的任務清單搬到新家；搬不了不影響設家（ADR-0343）
+    await mission_boards.carry_home_board(
+        req.agent_id, outgoing, req.session_id, is_home=req.is_home
+    )
     # 舊家與新家升級前的舊摘要搬進前情（ADR-0305；只搬一次）；搬不了不影響設家
     for session in (outgoing, target if req.is_home else None):
         if session is None:
@@ -731,8 +752,44 @@ async def get_session_activity(
         streams=stream_buffer_service.active_session_ids_of(identity),
         background=background,
         finished=finished,
+        subagents=_running_subagents(identity, can_see),
         cursor=cursor,
     )
+
+
+def _running_subagents(
+    identity: AgentIdentity, can_see: Callable[[object], bool]
+) -> list[RunningSubagentActivity]:
+    """還在跑的子代理（ADR-0342）：看得到派它的靈魂才列；派它的靈魂一律不回。
+
+    無痕對話別人打不開，它的子代理只回給送出那一輪的人（同 ``streams``），而且不回目標。
+    一列壞掉只略過那一列，工作狀態其他部分照回（同 ``background``）。
+    """
+    rows: list[RunningSubagentActivity] = []
+    for entry in subagent_registry.running():
+        if entry.session_id is None or not can_see(entry.parent_agent_id):
+            continue
+        if entry.incognito and not _sent_by(entry, identity):
+            continue
+        try:
+            rows.append(
+                RunningSubagentActivity(
+                    call_id=entry.call_id,
+                    session_id=entry.session_id,
+                    label=entry.label[:ACTIVITY_LABEL_CHARS],
+                    goal_preview=None if entry.incognito else entry.goal[:ACTIVITY_GOAL_CHARS],
+                    started_at=round(entry.started_at * _MS_PER_SECOND),
+                )
+            )
+        except (ValidationError, TypeError):
+            logger.warning("Skipping malformed running subagent record")
+    return rows
+
+
+def _sent_by(entry: RunningSubagent, identity: AgentIdentity) -> bool:
+    """送出那一輪的是同一個人；用代理人身分送出的不算（同一個靈魂身分查詢的人都對得上）。"""
+    requester = entry.requester
+    return requester is not None and requester.is_human and same_requester(requester, identity)
 
 
 @router.delete("/sessions/{session_id}")
@@ -767,6 +824,8 @@ async def delete_session(
         raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
     if captured_stream is not None:
         stream_buffer_service.retire_persistent(session_id, captured_stream["stream_id"])
+    # 這段對話的任務清單一起刪；失敗只記 log，重開時清孤兒會再清（ADR-0343）
+    await mission_boards.forget_conversation_board(session.get("agent_id"), session_id)
     return {"status": "success", "session_id": session_id}
 
 
@@ -1128,6 +1187,50 @@ async def download_project(
     )
 
 
+@router.get("/sessions/{session_id}/task-list", response_model=TaskListResponse)
+async def get_session_task_list(
+    session_id: str,
+    identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
+) -> TaskListResponse:
+    """這段對話的任務清單完整版（ADR-0343 PR 3）；能看這段對話的人才讀得到（同 ``get_session``）.
+
+    清單擁有者是對話存檔綁的代理人（正規化），不看任何客戶端標頭（禁令 16）。對話不存在、群聊、
+    外部派工、標籤沒人認得、編號不能當清單的鍵、清單檔讀不懂、路上有連結，都回 ``board: null``；
+    清單鎖逾時與其他系統錯誤回固定的 500，不帶細節。
+    """
+    try:
+        binding = await session_service.session_binding(session_id)
+    except SessionPersistenceError:
+        raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
+    if binding is None:
+        return TaskListResponse(board=None)
+    if not _can_access_session(identity, binding.agent_id, binding.owner_user_id):
+        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    return TaskListResponse(board=await _session_task_list(session_id, binding.agent_id))
+
+
+async def _session_task_list(session_id: str, bound: str | None) -> TaskListView | None:
+    passport = agent_service.identify_agent(bound) if bound else None
+    # 沒人認得的標籤不進 MissionManager（每個標籤都會永久多一把鎖）；系統代理人不一定在註冊表
+    owner = passport["agent_id"] if passport else (bound if bound in SYSTEM_AGENT_IDS else None)
+    if (
+        not owner
+        or is_group_model(owner)
+        or owner == DISPATCH_AGENT_ID  # 外部派工一律用不屬於對話的那張，不出現在對話裡
+        or not is_valid_conversation_key(session_id)
+    ):
+        return None
+    try:
+        mission = await MissionManager().get_current_mission(
+            AgentIdentity(agent_id=owner), conversation=session_id
+        )
+    except (LinkRefusedError, ZoneSegmentError, MissionBookUnreadableError, ConversationKeyError):
+        # 看板的資料夾被換成連結（ADR-0293）、清單檔讀不懂（ADR-0343）：當成沒有
+        logger.warning("Task list of a session refused; shown as none")
+        return None
+    return task_list_view(mission) if mission else None
+
+
 @router.get("/mission")
 async def get_current_mission(
     request: Request,
@@ -1163,8 +1266,10 @@ async def get_current_mission(
 
     manager = MissionManager()
     try:
+        # 不帶對話：讀的是不屬於任何對話的那張；PR 4 換成每段對話的讀取入口（ADR-0343）
         mission = await manager.get_current_mission(target_identity)
-    except (LinkRefusedError, ZoneSegmentError):  # 看板的資料夾被換成連結（ADR-0293）
+    except (LinkRefusedError, ZoneSegmentError, MissionBookUnreadableError):
+        # 看板的資料夾被換成連結（ADR-0293）、清單檔讀不懂（ADR-0343）：當成沒有
         logger.warning("Mission board for %s refused; shown as no mission", target_agent_id)
         mission = None
     if not mission:

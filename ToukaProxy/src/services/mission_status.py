@@ -1,11 +1,15 @@
 """看板每一格的狀態圖示、狀態字與原因（ADR-0316 2026-11-16 PR 2 補記）。
 
 系統提示裡的看板摘要（``<mission_awareness>``）與 ``mission_tools`` 的 ``get_board`` 共用，
-說法只有這一個來源。純函式：不跳脫（兩個呼叫端情境不同，由呼叫端處理）。
+說法只有這一個來源。純函式。清單文字是模型寫的（外部派工的工人也寫得到），兩個呼叫端都經
+``board_text`` 壓成一行、中和區塊標籤（ADR-0285；get_board 自 ADR-0343 PR 3 起）。
 """
 
 from typing import Any
 
+from memory_server.utils.historical_data import neutralize_tags
+
+from src.services.prompt_blocks import ALL_BLOCK_TAGS
 from src.utils.model_text import single_line
 
 TASK_ICONS: dict[str, str] = {
@@ -42,3 +46,8 @@ def task_reason(task: Any, limit: int = REASON_LIMIT) -> str | None:
         return None
     text = single_line(str(raw)).strip()
     return text if len(text) <= limit else f"{text[:limit]}…"
+
+
+def board_text(value: Any) -> str:
+    """清單文字：先壓成一行、再中和區塊 tag；編號也只做這兩件事（工具要用它完全比對）."""
+    return neutralize_tags(single_line(str(value)), ALL_BLOCK_TAGS)

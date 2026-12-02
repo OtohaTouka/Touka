@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -62,6 +62,7 @@ class Task(BaseModel):
         artifact_ref (str | None): 指向產出的檔案路徑或 Artifact URI。
         created_at (float): 建立時間戳 (Unix Epoch)。
         updated_at (float): 最後更新時間戳 (Unix Epoch)。
+        started_at (float | None): 第一次離開 TODO 的時間戳；沒開始過是 None。
     """
 
     model_config = ConfigDict(validate_assignment=True)
@@ -88,6 +89,9 @@ class Task(BaseModel):
     review_risk: str = "normal"  # "normal"|"high"；單調只升（高風險⇒異模型 critic 硬前提）
     created_at: float = Field(default_factory=lambda: 0.0)  # 由 Service 注入精確時間
     updated_at: float = Field(default_factory=lambda: 0.0)
+    # 第一次離開 TODO 的時間；改回 TODO 也留著（開始過的步驟不能改寫、拿掉，ADR-0343 PR 2）。
+    # 舊資料是 None，照現在的狀態看
+    started_at: float | None = None
 
     @field_validator("artifact_ref", mode="before")
     @classmethod
@@ -170,3 +174,16 @@ class MissionState(BaseModel):
     finalized_at: float | None = None
     created_at: float = Field(default_factory=lambda: 0.0)
     updated_at: float = Field(default_factory=lambda: 0.0)
+
+
+class MissionBook(BaseModel):
+    """一個代理人的全部任務清單（存檔第 2 版，ADR-0343）：對話編號 → 一張清單.
+
+    ``""`` 是不屬於任何對話的那張。各張保留原始 dict、讀檔時不驗：只有正在讀寫的那一張才用
+    ``MissionState`` 驗，某一張不合規則只影響那一張。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    format: Literal[2]
+    boards: dict[str, dict[str, Any]]

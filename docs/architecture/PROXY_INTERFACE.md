@@ -9,6 +9,15 @@
 - 成功回 `build_tool_success`（commit 帶 `commit`、`branch`；new_branch 帶 `branch`）。commit 的作者與 committer 都是靈魂（repo 或 HOME 設了 `author.*`、`committer.*` 也一樣）。被拒一律 `build_tool_error`，`reason` 是 `bad_action`、`bad_message`、`protected_branch`、`branch_mismatch`、`bad_branch_name`、`branch_exists`、`detached_head`、`symbolic_branch`、`staged_outside_paths`、`nothing_to_commit`、`secret_found`、`secret_scan_incomplete`、`scan_timeout`、`blocked_file`、`bad_path`、`path_not_found`、`not_a_file`、`git_folder`、`attributes_filter`、`index_state`、`repo_unsupported`、`repo_invalid`、`link`、`too_large`、`no_repo`、`no_project`、`not_in_project_space`、`subagent`、`agent_busy`、`not_approved`、`card_truncated`、`changed_during_check`、`index_changed`、`git_failed`、`git_timeout`、`git_output` 之一；執行器不能用時是 `upstream_error`（`reason=isolation_unavailable`）。`too_large` 的訊息分得出是要 commit 的檔案合計超過 32 MiB，還是 repo 本身的資料太大。金鑰只回「檔名:行號 (種類)」；commit 訊息也掃，命中回「(commit message):行號 (種類)」。審批卡上 `paths` 排第一、`message` 排最後（所有工具都這樣排；驗證才拿掉的多帶參數仍可能把 `branch`、`message` 推到要捲動的地方，見 ADR-0341 已知限制）。commit 在更新暫存區之後被拒時，這些路徑的暫存區項目會還原；還原失敗時錯誤另帶 `index_restored: false`（原本的 `reason` 不變）。
 - 端點、OpenAPI、錯誤碼都不變（1233～1236 沒用到）。
 
+## 任務清單即時推到畫面與讀取入口（2026-12-02，ADR-0343 PR 3）
+
+- 新入口 `GET /v1/ui/sessions/{session_id}/task-list`（也有 `/ui/...`）回 `TaskListResponse {board: TaskListView | null}`：這段對話的任務清單完整版。要登入；對話存在但 `_can_access_session` 不過回 403 `AUTH_PERMISSION_DENIED`（和 `GET /v1/ui/sessions/{id}` 同一套）；資料庫讀不到回 `SESSION_SAVE_FAILED`。清單擁有者是對話存檔綁的代理人（正規化），不看 `X-Touka-Soul-ID` 等任何標頭。對話不存在、沒有清單、群聊、綁外部派工的對話、存檔綁的代理人標籤沒人認得、編號超過 128 字、清單檔讀不懂、路上有連結，都回 `board: null`；清單鎖逾時與其他系統錯誤回固定的 500，不帶細節。
+- 新串流事件 `{"type": "task_list", "session_id": …, "board": TaskListSummary | null}`（`TaskListEvent`，登記在 `TRANSPORT_MODELS`、在 `openapi.json` 與 `api.ts`）：`mission_tools` 真的寫好一張清單後，在這一輪的串流送一次精簡版。只在串流請求（`resumable_stream`）、有人在場（不是子代理、外部派工、排程叫醒）、核對過的這段對話、清單擁有者不是 DispatchAgent 時送：網頁、IDE 與直接打聊天端點的串流都會收到（不認得就略過），沒有 `resumable_stream` 的內部呼叫不送。帶驗收結論的 `finalize` 會送；只讀的動作、互審、同一個狀態再標一次不送。事件不存進回覆，重新整理後重播會再送一次，以最後一則為準。精簡版沒有審查狀態、測試紀錄與產出，要看就讀上面的入口。VS Code 擴充的白名單沒有它，會略過；網頁在 PR 4 接上。
+- 兩種畫面資料都不帶 `metadata`（外部派工的回呼憑證）、`evidence_digest`、`reviewer_id`；`artifact_ref` 與 `artifact_refs` 分開（禁令 32）。舊清單超過上限的內容在畫面上截短（測試紀錄和存檔同一套，留開頭與結尾）。
+- 任務清單用哪段對話（`board_conversation`）多一個條件：發請求的人要能用這段對話。網頁請求照 `can_access_session`；IDE、直接打 API（有人類 principal、沒有網頁請求者）要是對話擁有者本人；對不上落到不屬於任何對話的那張。
+- `get_board` 的工具結果每個欄位壓成一行、中和區塊標籤；測試紀錄與卡住原因接在同一行（` — *Test Log:* …`）。
+- 舊入口 `GET /v1/ui/mission` 這個 PR 不動，PR 4 換畫面時拿掉。沒有新錯誤碼。
+
 ## 底線 F8 與不再寫交班檔（2026-12-01，ADR-0341 git-integration PR 5）
 
 - 底線多一類 F8（`HUMAN_ONLY_CATEGORIES`，`FLOOR_LABELS["F8"]="git push or history changes"`），只看終端指令（`terminal_execute`）：推送一類的 git 子指令（`push`、`send-pack`、`http-push`、`send-email`、`imap-send`、`svn`、`p4`、`subtree`）、`git-xxx`、`gh`／`glab`／`hub`／`tea`、別名與外部指令、認不得的 git 全域選項、帶值的 `-c`／`--config-env`／`--exec-path=`、指令裡設 `GIT_` 開頭的環境變數，以及「看」與「整理暫存區」以外的子指令（子指令分大小寫；`merge-base`、`remote` 的看、`config` 的讀取、`reflog`、`worktree list` 也算看；`grep -O`、`--ext-diff`、`--textconv` 算 F8）。另外 `xargs`／`parallel` 帶出的 git、從標準輸入讀指令的 shell（`| sh`）、大括號展開、萬用字元的 git 指令名也算；heredoc 的內文只有交給 shell、`source`，或沒加引號又有 `$(…)`、反引號時才當指令；註解（`#`）略過；`config --comment`（含縮寫 `--co`、`--c`）、`config --` 算 F8（`switch`、`checkout`、`branch`、`tag` 只准列舉的完整選項，`stash` 只准不帶參數或 `list`、`show`）。名單在 `utils/git_command.py`。
@@ -146,6 +155,7 @@
 
 - `dispatch_subagent`、`dispatch_subagent_group` 派出的子代理看得到對話綁定的專案（`scope=project`）；專案只來自綁定，派出時算一次。
 - 新參數 `read_only`（群組是每個子任務各一個）：true 時非 `read_only` 類的工具一律拒絕，三種模式都一樣。
+- 2026-12-02 修訂（第 144 項甲）：對話沒綁專案（專案路徑解析不到，含佔位值、沒有對話）時，不論 `read_only` 給什麼都當成 true；兩個工具的說明與子代理的提示都寫明。
 
 ## 提問沒等到回答（2026-11-09，ADR-0308）
 
@@ -332,6 +342,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - 每輪記帳：ReAct 迴圈每一輪解析後就寫進 `token_usage.json`，成本上限在同一次 run 中途就看得到已花的錢。稽核 CSV 每次 run 一列（不再有 `e_index` 欄，ADR-0291），`cost_usd` 為整次加總、含快取。
 - SSE `token_usage` 進度事件（前端「本回合用量」）：位置與欄位不變，`total` 改為整次 run 所有模型呼叫的四欄加總，`cost` 改為整次加總且含快取（以前只算最後一次回覆、不含快取）；`usage_pct` 與 Claude 的 `context_breakdown` 仍看最後一輪。只呼叫一次模型的回合數字不變，多輪的回合數字會變大。
 - 原生 `POST /v1/messages`：照常記帳並寫 CSV（以前完全不記），但串流不送 Touka 的 `token_usage` 事件，回應 wire 不變。
+- SSE `review_usage` 進度事件（ADR-0342 PR C）：Auto 審查員這一回合到目前為止的花費（`total` 四欄相加、`cost`），每次送審後送一次累計值；不加進 `token_usage`，`token_usage.json` 與稽核 CSV 不變（審查員那份本來就由 `complete_once` 記在被審的靈魂身上）。走工具事件的佇列，原生 `POST /v1/messages` 也會收到。只有執行器裡主代理工具的送審會送；沒問模型就轉人的不送。每個子代理、心跳的每個脈衝各自從零算；群聊每位成員各算各的，畫面只看到最後送出的那份。
 - 摘要、互審 critic、創建評分改走 `complete_once`，記帳到對應身分（provider 標籤 `summarizer`／`critic`／`judge`）並受成本上限約束。超過上限時，摘要略過、只做純無損剪裁；critic 視同傳輸失敗＝REJECT；評分回 0.0。critic 依 critic 模型路由；`/v1/creation/*` 帶 `eval_scoring=true` 時，評分記到發起建立的身分。
 - 公開 endpoint／schema 沒有改變，不重新生成 OpenAPI。
 
@@ -903,6 +914,7 @@ edit_soul沿既有0-based/min50/protected delete；dispatch_subagent_group每批
 - **`GET /v1/stats` 折入 `interrupted_runs`**：ToukaProxy 啟動時 `autonomy_service.scan_and_clear_interrupted()` 掃描各 agent `autonomy_log.json` 殘留的 `heartbeat_in_flight` 標記（上次當機/被關時未跑完的背景脈衝），供前端「⚠️ 上次有 N 個未完成的背景任務」通知（沿用 `daily_quota`/`background_activity` 的 fold 技巧，免改 openapi/api.ts）。
 - **`GET /v1/stats` 依身分過濾（2026-10-28）**：`background_activity`、`interrupted_runs` 只列 `authorization_gateway.can_access_session` 放行的靈魂：admin（含代打）與 Debugger 看全部，人類看自己擁有的，代理只看自己，沒有 `agent` 的紀錄只給 admin 與 Debugger。`usage_history`／`total_usage` 只給 admin（`is_admin_authority`），其他人是 `[]`／`0`；`dispatch_supervisor.pid` 對 admin 以外是 `null`。鍵與型別不變。一般人類每遇到一個不同的靈魂會讀一次使用者資料（`users.json`）判斷擁有權；檔案存在但讀壞時這次 `/stats` 整個回 `PERSISTENCE_ERROR`（拒絕而不放寬）；檔案不存在時當成不擁有任何靈魂。`token_usage` 也用同一個判斷過濾（2026-10-29），看不到的靈魂不讀檔、不出現在鍵裡：Owner 代理只看自己，人類 admin 與 Debugger 看全部；其他身分（一般使用者、admin 代打、其他代理角色）仍是 `{}`（`list_all_agent_stats` 本來就不給）。
 - **`GET /v1/stats` 折入 `failed_handovers`（ADR-0307）**：換家交接累計失敗三次的紀錄（`agent`、`old_session`、`new_session`、`failures`、`updated_at`），依身分過濾同上；讀不到時是空清單。舊家在這段期間照舊唯讀，失敗的紀錄每次啟動後第一次觸發或滿 24 小時自動再試。
+- **`GET /v1/stats` 折入 `subagents`（ADR-0342）**：子代理身分 → 派出時寫在它統計資料夾的 `subagent.json`（`parent_agent_id`、`label`、`goal`、`started_at` 毫秒、`incognito`；無痕的 `label`、`goal` 是 null），範圍和 `token_usage` 相同，只看 `__subagent_` 開頭的資料夾；沒有這份或讀不懂的不列（畫面寫「舊紀錄」）。
 - **`POST /v1/heartbeat/retrigger`**：人類擁有者一鍵重跑中斷會話（強制 `Auto`、只給 admin 或人類擁有者、會話須屬於該靈魂、`can_awaken` 能力守衛、`pulse` 夾 1..5），詳見 [HEARTBEAT_INTERFACE.md](HEARTBEAT_INTERFACE.md)。
 - **系統降級可見化**：記憶系統未載入（degraded）由 `GET /v1/memory` 的 `system_degraded`/`degraded_reason` 暴露；前端 `SystemStatusContext` 解析後於側欄常駐 `DegradedBanner`（`role="alert"`）。
 - **記憶提示（ADR-0253；結構提示 ADR-0256）**：`GET /v1/memory` 另回 `memory_notices`（list），每一項是 `{"code", "level", 選填欄位…}`，只放代碼；`level` 是 `info` 或 `warning`。代碼與等級的正本是 `routers/observability.py` 的 `MEMORY_NOTICE_*` 常數：舊記憶檔提示由 lifespan 的 `collect_memory_notices()` 算一次；記憶庫結構提示（5 個 `warning` 代碼）由 `memory_schema_notices()` 每次請求即時算，狀態讀自 `FactualStore.existing_shared()`。這是只給畫面看的提示，不是降級：不改 `system_degraded`、不進 prompt。既有三個欄位不變；端點沒有 `response_model`，openapi 不變，前端型別（`MemoryNotice`）自己宣告。前端：`MemoryNoticeBar` 放在右側欄降級橫幅下方（`info` 是 `role="status"`、`warning` 是 `role="alert"` 且和降級橫幅同色），有 `warning` 時左側身分列另加警告標記（`lib/memoryNotices.ts` 的 `hasMemoryWarning`）。
@@ -915,7 +927,7 @@ edit_soul沿既有0-based/min50/protected delete；dispatch_subagent_group每批
 - **`GET /v1/ui/sessions/{id}/stream?starting_after=N`**：SSE 重播＋跟流（游標續傳）；`_require_authenticated` ＋ `_can_access_session`（DA3 同款 IDOR 述詞，持久 session 不存在 fail-closed 拒絕，無痕以已驗 requester memory owner 判定且DB0）；無緩衝回 `STREAM_NOT_FOUND`(1212)。
 - **`GET /v1/ui/sessions/{id}/stream/state`**：回同 stream 的 started／terminal及status，供已完成TTL接回；persistent須fresh DB owner／存在，無痕只驗memory owner。stop帶stream fence，受控delete只退休捕捉的舊entry。
 - **`GET /v1/ui/streams/active`**：呼叫者可存取的進行中串流清單（逐條 ownership 過濾），前端重整後據此接回。
-- **`GET /v1/ui/activity?since=<毫秒>`（ADR-0300）**：側欄的工作狀態，只看記憶體、不碰對話資料庫。`streams` 只回呼叫者自己開的串流（管理員也一樣；無痕、舊路徑沒有 `started` 的不回）；`background`（`session_id`、`kind`、`current`、`total`）與 `finished`（`since` 之後結束的心跳，`session_id`、`finished_at`）依靈魂可見範圍過濾，和 `/v1/stats` 共用 `utils/activity_visibility.py`；`cursor` 是下一個 `since`，別人的心跳結束時回應逐字不變。沒帶 `since` 時回目前時間、`finished` 為空。不帶標題、內容與靈魂名。
+- **`GET /v1/ui/activity?since=<毫秒>`（ADR-0300）**：側欄的工作狀態，只看記憶體、不碰對話資料庫。`streams` 只回呼叫者自己開的串流（管理員也一樣；無痕、舊路徑沒有 `started` 的不回）；`background`（`session_id`、`kind`、`current`、`total`）與 `finished`（`since` 之後結束的心跳，`session_id`、`finished_at`）依靈魂可見範圍過濾，和 `/v1/stats` 共用 `utils/activity_visibility.py`；`cursor` 是下一個 `since`，別人的心跳結束時回應逐字不變。沒帶 `since` 時回目前時間、`finished` 為空。不帶標題、內容與靈魂名。例外是 `subagents`（ADR-0342）：看得到派它的靈魂、在某段對話裡還在跑的子代理，每列 `call_id`（派工那一步的工具編號，群組是 `<編號>#<序號>`）、`session_id`、`label`（前 80 字）、`goal_preview`（目標前 80 字，無痕對話是 null）、`started_at`（毫秒）；無痕對話的子代理只回給送出那一輪的人（同 `streams` 的判斷，其他主人與管理員都不回）；不回派它的靈魂與讀結果的憑證，沒有對話的（IDE）不列。
 - **`POST /v1/ui/sessions/{id}/stop` 擴充**：原 rhythm interrupt ＋ process kill 之外，加 `stream_buffer_service.cancel`（producer 連坐取消＋訂閱者喚醒）。
 - **保留策略**：完成後緩衝保留 `STREAM_BUFFER_TTL_SECONDS=600`；`STREAM_BUFFER_MAX_CHUNKS=50000` 記憶體保險；`STREAM_ACTIVE_MAX_SECONDS=3600` 孤兒保險。server 重啟＝進行中生成與緩衝俱滅（in-memory，誠實限制）。
 

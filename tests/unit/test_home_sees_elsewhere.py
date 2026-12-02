@@ -372,6 +372,7 @@ def frozen(monkeypatch: pytest.MonkeyPatch) -> None:
 
 async def _block(sid: str, **kwargs: Any) -> str:
     kwargs.setdefault("incognito", False)
+    kwargs.setdefault("mission_ctx", None)
     return await cs.build_continuity_block(soul=_soul(), session_id=sid, identity=_soul(), **kwargs)
 
 

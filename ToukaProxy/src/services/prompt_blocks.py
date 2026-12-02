@@ -267,7 +267,7 @@ def build_harness_context(
         lines += [
             "",
             "## Missions and stopping",
-            "- Multi-step work is tracked on your mission board (mission_tools). "
+            "- Multi-step work is tracked per conversation (mission_tools). "
             "Complete, update or explicitly fail tasks before wrapping up.",
         ]
     if "dispatch_subagent" in advertised:

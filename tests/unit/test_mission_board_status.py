@@ -14,7 +14,6 @@ from typing import Any
 
 import pytest
 from memory_server.models.mission import Task, TaskStatus
-from memory_server.services import mission_manager as mission_manager_module
 from src.middleware.layers.context import render_mission_block
 from src.models.identity import AgentIdentity
 from src.services.mission_status import (
@@ -24,6 +23,7 @@ from src.services.mission_status import (
     task_status_parts,
 )
 from src.services.prompt_blocks import MISSION_AWARENESS
+from src.tools import mission_tools as mission_tools_module
 from src.tools.mission_tools import mission_tools
 
 
@@ -111,11 +111,12 @@ def test_a_reason_cannot_close_the_board_block() -> None:
 class _Board:
     def __init__(self, mission: SimpleNamespace) -> None:
         self.mission = mission
+        self.idle_lists_cleared = 0  # 收尾輔助函式讀它（ADR-0343 PR 2）
 
     def __call__(self) -> _Board:
         return self
 
-    async def get_current_mission(self, *_args: Any) -> SimpleNamespace:
+    async def get_current_mission(self, *_args: Any, **_kwargs: Any) -> SimpleNamespace:
         return self.mission
 
 
@@ -124,7 +125,7 @@ async def test_get_board_marks_blocked_and_failed(monkeypatch: pytest.MonkeyPatc
         _task("t1", "BLOCKED", blocker_detail="needs a key", test_log=None),
         _task("t2", "FAILED", blocker_detail=None, test_log="boom"),
     )
-    monkeypatch.setattr(mission_manager_module, "MissionManager", _Board(board))
+    monkeypatch.setattr(mission_tools_module, "MissionManager", _Board(board))
     owner = AgentIdentity.for_role(agent_id="BoardOwner", role="Owner", is_human=False)
 
     text = await mission_tools(action="get_board", identity=owner)

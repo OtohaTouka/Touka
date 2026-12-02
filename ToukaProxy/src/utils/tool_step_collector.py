@@ -248,7 +248,7 @@ class ToolStepCollector:
     def _reuse_blocked(self, step: dict[str, Any], event: dict[str, Any], status: str) -> None:
         """同一個編號先被擋下、後來真的開始：那一步讓給後來的.
 
-        例如群聊兩位 Gemini 成員都用 ``gcall_1``。
+        例如存下的舊回覆裡，群聊兩位 Gemini 成員都用 ``gcall_1``（ADR-0342 起每次執行換一組編號）。
 
         位置、工具名稱與參數都換成後來那一個；從被擋下的名額移到執行過的名額。執行過的已經滿了就丟掉
         （記進 ``stepsDropped``），和一般的新步驟一樣。

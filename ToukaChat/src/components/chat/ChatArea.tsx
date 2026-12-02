@@ -48,6 +48,7 @@ import { useSessionList } from '@/lib/providers/SessionListProvider';
 import { useProjects } from '@/lib/providers/ProjectProvider';
 import { useModels } from '@/lib/providers/ModelProvider';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
+import { RunningSubagentsScope } from './RunningSubagentsContext';
 import { getSystemEpoch } from '@/lib/time_utils';
 import { bridgeApplyArtifact } from '@/lib/bridge';
 import { logSSOTError } from '@/lib/error_handler';
@@ -251,6 +252,9 @@ export function ChatArea({
   const selectedModelInfo = availableModels.find(m => m.id === selectedModel);
   // 群聊的回覆照舊分泡泡、工具放最後（chat-readability A2：不照位置穿插）
   const isGroupChat = (selectedModel || '').toLowerCase() === GROUP_CHAT_ID.toLowerCase();
+  // chat-readability A2 PR B：這段對話還在跑的子代理顯示在最新一則回覆上方（RunningSubagentsScope 放進去）
+  const lastMessage = linearMessages[linearMessages.length - 1];
+  const latestReplyId = lastMessage?.role === 'assistant' ? lastMessage.id : null;
   const isModelOffline = selectedModelInfo?.status === 'offline';
   // ADR-0249：生成中 Enter＝排隊、Ctrl+Enter＝優先、Esc＝停止；回合結束時未送達的自動送出。
   const composer = useInterjectionComposer({
@@ -298,6 +302,7 @@ export function ChatArea({
       <IncognitoHookNotice key={activeSessionId} sessionId={activeSessionId} recheckKey={isSending} />
       {/* 訊息捲動區：導覽列以它為定位基準，不會壓到下方輸入區 */}
       <div ref={messageAreaRef} className="relative flex-1 min-h-0">
+      <RunningSubagentsScope sessionId={activeSessionId || ''}>
       <Virtuoso
         ref={virtuosoRef}
         data={linearMessages}
@@ -375,6 +380,7 @@ export function ChatArea({
               handleSwitchMessage={handleSwitchMessage}
               handleApplyCode={handleApplyCode}
               groupChat={isGroupChat}
+              showRunningSubagents={msg.id === latestReplyId}
               feedback={feedbackState[msg.id]}
               onFeedback={submitFeedback}
               onRequestDislike={setDislikeMsgId}
@@ -383,6 +389,7 @@ export function ChatArea({
           </div>
         )}
       />
+      </RunningSubagentsScope>
       {navEnabled && messageNav.ticks.length >= MIN_NAV_TICKS && (
         <MessageNavigator
           ticks={messageNav.ticks}

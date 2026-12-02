@@ -257,7 +257,7 @@ class StreamBufferService:
         self._sweep()
         entry = self._streams.get(session_id)
         return bool(
-            entry and entry.admission and entry.owner and _same_requester(entry.owner, identity)
+            entry and entry.admission and entry.owner and same_requester(entry.owner, identity)
         )
 
     @contextmanager
@@ -285,7 +285,7 @@ class StreamBufferService:
         if entry is not None and entry.status == "active":
             return False
         return any(
-            _same_requester(request.requester, identity)
+            same_requester(request.requester, identity)
             for request in self._pending.get(session_id, set())
         )
 
@@ -321,7 +321,7 @@ class StreamBufferService:
         if not self.has_pending_request(session_id, identity):
             return False
         for request in self._pending[session_id]:
-            if _same_requester(request.requester, identity):
+            if same_requester(request.requester, identity):
                 request.stopped = True
         return True
 
@@ -388,7 +388,7 @@ class StreamBufferService:
             and entry.admission is not None
             and entry.admission.mode != "incognito"
             and entry.owner is not None
-            and _same_requester(entry.owner, identity)
+            and same_requester(entry.owner, identity)
         ]
 
     # ------------------------------------------------------------------
@@ -452,7 +452,8 @@ class StreamBufferService:
             del self._streams[sid]
 
 
-def _same_requester(owner: AgentIdentity, identity: AgentIdentity) -> bool:
+def same_requester(owner: AgentIdentity, identity: AgentIdentity) -> bool:
+    """同一個送出的人（同 ID、同是人或同是代理人）；無痕對話的子代理也用它判斷（ADR-0342）。"""
     return owner.agent_id == identity.agent_id and owner.is_human == identity.is_human
 
 

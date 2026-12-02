@@ -4,6 +4,7 @@ import logging
 import re
 from typing import Any, Final
 
+from memory_server.services.mission_manager import MissionManager
 from src.adapters import tool_schema
 from src.middleware.base import ProxyLayer
 from src.middleware.layers.context import (
@@ -19,10 +20,16 @@ from src.services.agent_service import agent_service
 from src.services.authorization_gateway import has_another_owner
 from src.services.local_bridge import get_local_bridge
 from src.services.local_bridge_pairing import get_local_pairing_store
+from src.services.mission_conversation import (
+    BOARD_NOT_READ_NOTE,
+    ConversationLookupError,
+    board_conversation,
+)
 from src.services.parent_turn import parent_turn_active
 from src.services.permission_service import permission_service
 from src.services.prompt_blocks import (
     MCP_UNAVAILABLE,
+    MISSION_AWARENESS,
     TOOL_AVAILABILITY,
     build_approval_context,
     build_harness_context,
@@ -30,7 +37,7 @@ from src.services.prompt_blocks import (
     wrap_block,
 )
 from src.tools.builtin import builtin_tools_schema
-from src.tools.builtin.dev_channel_tool import offered_builtin_schemas
+from src.tools.builtin.offered_schemas import offered_builtin_schemas
 from src.tools.builtin.schemas import (
     ACTIVATE_SKILL_SCHEMA,
     CONNECT_MCP_SERVER_SCHEMA,
@@ -492,23 +499,32 @@ class ToolLayer(ProxyLayer):
         # （舊實作僅寫入 ctx["mission_awareness"]，區塊因而永不注入——靜默流失）。
         # 比照 _inject_availability_note：由本層自行注入 <mission_awareness>。
         # 無痕（ADR-0086）與 SNS 觸發的回合（外人，ADR-0276）不自動帶看板，和 <continuity>
-        # 一致；AI 自己用任務工具查仍可以（SNS 回合本來就沒有工具）。
+        # 一致（無痕也不列任務工具；SNS 回合本來就沒有工具）。只帶這段對話的那張（ADR-0343）。
         if incognito or ctx.get("sns_source"):
             return
-        try:
-            from memory_server.services.mission_manager import MissionManager
+        await self._inject_board(request, ctx, identity)
 
-            mission_manager = MissionManager()
-            # 傳遞完整的 identity 物件 (SSOT)
-            mission = await mission_manager.get_current_mission(identity)
-            if mission and mission.status != "DONE":
-                ctx["mission_awareness"] = mission  # 保留於 ctx 供觀測／其他消費者
-                self._inject_mission_awareness(request, mission)
-                logger.info(f"ToolLayer: Active mission injected for {identity.agent_id}")
+    async def _inject_board(self, request: Any, ctx: Any, identity: AgentIdentity) -> None:
+        """這段對話沒做完的清單注入 system；讀不到不中斷對話（ADR-0343）.
+
+        查不到對話綁給誰時寫一行「這一輪讀不到」：同一回合之後工具查得到時，模型才不會以為沒有
+        清單而整張換新（做到一半的清單另有換新規則擋）。其他讀不到的情況當成沒有清單、記 log。
+        """
+        try:
+            mission = await MissionManager().get_current_mission(
+                identity, conversation=await board_conversation(ctx, identity)
+            )
+        except ConversationLookupError:
+            note = wrap_block(MISSION_AWARENESS, BOARD_NOT_READ_NOTE)
+            self._inject_system_block(request, f"\n{note}\n")
+            return
         except Exception:
             logger.exception("Failed to prepare mission awareness data")
-
-        return
+            return
+        if mission and mission.status != "DONE":
+            ctx["mission_awareness"] = mission  # 保留於 ctx 供觀測／其他消費者
+            self._inject_mission_awareness(request, mission)
+            logger.info(f"ToolLayer: Active mission injected for {identity.agent_id}")
 
     def _inject_mission_awareness(self, request: Any, mission: Any) -> None:
         """把 <mission_awareness> 區塊直接注入 system（本層晚於 ContextLayer，須自注入）。"""

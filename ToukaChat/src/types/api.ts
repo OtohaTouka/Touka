@@ -5810,6 +5810,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/sessions/{session_id}/task-list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Session Task List
+         * @description 這段對話的任務清單完整版（ADR-0343 PR 3）；能看這段對話的人才讀得到（同 ``get_session``）.
+         *
+         *     清單擁有者是對話存檔綁的代理人（正規化），不看任何客戶端標頭（禁令 16）。對話不存在、群聊、
+         *     外部派工、標籤沒人認得、編號不能當清單的鍵、清單檔讀不懂、路上有連結，都回 ``board: null``；
+         *     清單鎖逾時與其他系統錯誤回固定的 500，不帶細節。
+         */
+        get: operations["get_session_task_list_v1_ui_sessions__session_id__task_list_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ui/mission": {
         parameters: {
             query?: never;
@@ -6167,6 +6191,30 @@ export interface paths {
          * @description 下載專用空間的專案（ADR-0332 PR B）：只放 git 名單上的檔案，zip 送完就刪.
          */
         get: operations["download_project_ui_projects__project_id__download_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/task-list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Session Task List
+         * @description 這段對話的任務清單完整版（ADR-0343 PR 3）；能看這段對話的人才讀得到（同 ``get_session``）.
+         *
+         *     清單擁有者是對話存檔綁的代理人（正規化），不看任何客戶端標頭（禁令 16）。對話不存在、群聊、
+         *     外部派工、標籤沒人認得、編號不能當清單的鍵、清單檔讀不懂、路上有連結，都回 ``board: null``；
+         *     清單鎖逾時與其他系統錯誤回固定的 500，不帶細節。
+         */
+        get: operations["get_session_task_list_ui_sessions__session_id__task_list_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -11549,6 +11597,22 @@ export interface components {
             denied_mcp_tools?: string[];
         };
         /**
+         * RunningSubagentActivity
+         * @description 這段對話還在跑的子代理；``call_id`` 是派它的那一步（群組是 ``<編號>#<序號>``）。
+         */
+        RunningSubagentActivity: {
+            /** Call Id */
+            call_id: string | null;
+            /** Session Id */
+            session_id: string;
+            /** Label */
+            label: string;
+            /** Goal Preview */
+            goal_preview: string | null;
+            /** Started At */
+            started_at: number;
+        };
+        /**
          * SandboxLimits
          * @description 沙盒運行資源配額限制。
          */
@@ -11744,6 +11808,8 @@ export interface components {
             background: components["schemas"]["BackgroundActivity"][];
             /** Finished */
             finished: components["schemas"]["FinishedActivity"][];
+            /** Subagents */
+            subagents: components["schemas"]["RunningSubagentActivity"][];
             /** Cursor */
             cursor: number;
         };
@@ -12338,6 +12404,84 @@ export interface components {
             level: "info" | "warning";
         };
         /**
+         * TaskListRemovedStep
+         * @description 拿掉的步驟（只有還沒開始的才能拿掉；它的編號不能再給新步驟用）.
+         */
+        TaskListRemovedStep: {
+            /** Id */
+            id: string;
+            /** Description */
+            description: string;
+            /** Removed At */
+            removed_at?: number | null;
+        };
+        /**
+         * TaskListResponse
+         * @description ``GET /v1/ui/sessions/{session_id}/task-list``；沒有清單或讀不到是 ``null``.
+         */
+        TaskListResponse: {
+            board: components["schemas"]["TaskListView"] | null;
+        };
+        /**
+         * TaskListView
+         * @description 讀取入口用的完整版.
+         */
+        TaskListView: {
+            /** Goal */
+            goal: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "TODO" | "DOING" | "DONE" | "BLOCKED" | "FAILED";
+            /** Updated At */
+            updated_at: number;
+            /** Tasks */
+            tasks: components["schemas"]["TaskListViewStep"][];
+            /** Removed Count */
+            removed_count: number;
+            /** Final Verdict */
+            final_verdict?: string | null;
+            /** Removed Tasks */
+            removed_tasks?: components["schemas"]["TaskListRemovedStep"][];
+        };
+        /**
+         * TaskListViewStep
+         * @description 完整版的一步；``artifact_ref`` 與 ``artifact_refs`` 分開（禁令 32）.
+         */
+        TaskListViewStep: {
+            /** Id */
+            id: string;
+            /** Description */
+            description: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "TODO" | "DOING" | "DONE" | "BLOCKED" | "FAILED";
+            /** Reason */
+            reason?: string | null;
+            /** Dependencies */
+            dependencies?: string[];
+            /**
+             * Review Required
+             * @default false
+             */
+            review_required: boolean;
+            /** Review Status */
+            review_status?: string | null;
+            /** Verification Cmd */
+            verification_cmd?: string | null;
+            /** Test Log */
+            test_log?: string | null;
+            /** Blocker Detail */
+            blocker_detail?: string | null;
+            /** Artifact Ref */
+            artifact_ref?: string | null;
+            /** Artifact Refs */
+            artifact_refs?: string[];
+        };
+        /**
          * TerminalApprovalRequest
          * @description 終端危險指令審核的請求模型
          */
@@ -12745,6 +12889,57 @@ export interface components {
             security_level: string | null;
             /** Model Override */
             model_override?: string | null;
+        };
+        /**
+         * TaskListSummary
+         * @description 串流事件用的精簡版：沒有審查狀態、測試紀錄與產出（完整版要從讀取入口重讀）.
+         */
+        TaskListSummary: {
+            /** Goal */
+            goal: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "TODO" | "DOING" | "DONE" | "BLOCKED" | "FAILED";
+            /** Updated At */
+            updated_at: number;
+            /** Tasks */
+            tasks: components["schemas"]["TaskListSummaryStep"][];
+            /** Removed Count */
+            removed_count: number;
+        };
+        /**
+         * TaskListSummaryStep
+         * @description 精簡版的一步：狀態，卡住或失敗時的原因（壓成一行、最多約 120 字）.
+         */
+        TaskListSummaryStep: {
+            /** Id */
+            id: string;
+            /** Description */
+            description: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "TODO" | "DOING" | "DONE" | "BLOCKED" | "FAILED";
+            /** Reason */
+            reason?: string | null;
+        };
+        /**
+         * TaskListEvent
+         * @description 串流事件 ``task_list``：這段對話的清單現在長這樣；畫面以最後一則為準，不存進回覆.
+         */
+        TaskListEvent: {
+            /**
+             * Type
+             * @default task_list
+             * @constant
+             */
+            type: "task_list";
+            /** Session Id */
+            session_id: string;
+            board: components["schemas"]["TaskListSummary"] | null;
         };
     };
     responses: never;
@@ -22142,6 +22337,37 @@ export interface operations {
             };
         };
     };
+    get_session_task_list_v1_ui_sessions__session_id__task_list_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_current_mission_v1_ui_mission_get: {
         parameters: {
             query?: never;
@@ -22745,6 +22971,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_session_task_list_ui_sessions__session_id__task_list_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskListResponse"];
                 };
             };
             /** @description Validation Error */

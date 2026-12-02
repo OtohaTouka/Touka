@@ -6,6 +6,7 @@
 
 ## 現況
 
+- **任務清單每段對話一張（2026-12-01，ADR-0343 PR 1；在分支，等 PR 2～4）**：後端先改，網頁畫面是 PR 4；PR 1～3 期間舊右欄讀的是不屬於任何對話的那張、看起來是空的。待部署注意與已知限制見 [memory 交班](memory.md) 同一段。
 - **成品區的順序與 React 成品（2026-12-01，artifact-feedback PR 1，ADR-0114 修訂；在 `dev`，等下一版）**：成品清單一律舊的在前、回覆結束停在最新的、左較舊右較新；面板按鈕走翻譯；`require("react")` 交出框裡的 React。PR 2（預覽結果給靈魂看）接著做，計畫在 `.toukadev/tmp/artifact-feedback/plan.md`（本機）。
 - **成品預覽結果給靈魂看（2026-12-01，ADR-0339，artifact-feedback PR 2；在 `dev`，等下一版）**：網頁與 React 預覽框加回報程式，預覽下方一行小字顯示這次檢查；結果只放記憶體，下一次送訊息時附上一則回覆的結果（只送給 Touka 後端）。只回報顯示過的預覽；解析時就跳走的換頁偵測不到（`SECURITY.md`）。不自動叫靈魂重做，列為之後的候選。
 - **網頁不能被其他網頁框住（2026-11-30，ADR-0337，ui-origin；在 `dev`，等下一版）**：正式映像的 `serve` 讀 `public/serve.json` 回 `X-Frame-Options: DENY` 與 `frame-ancestors 'none'`（格式寫錯 `serve` 會結束、網頁容器一直重啟，由 `tests/unit/serveConfig.test.ts` 把關）；`layout.tsx` 最外層的 `FrameGuard` 被框時只顯示提示、不掛上 `AuthProvider`。判斷在模組載入時做，被框時主控台的 React 418 是預期的，不要改成 effect。VS Code 內建簡易瀏覽器也開不了 Touka。實際驗證 `e2e-real/other-port.spec.ts`，本機跑不了、看 CI。
