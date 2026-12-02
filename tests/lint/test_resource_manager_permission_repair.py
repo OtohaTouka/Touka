@@ -45,7 +45,7 @@ EXPECTED_RETRY = {
     "stat_files": True,
     "tree_entries": True,
     "read_git_index": True,  # 下載專案的名單（ADR-0332 PR B）
-    # 讀 git（ADR-0340）：只讀、不跟隨連結
+    # 讀 git（ADR-0341）：只讀、不跟隨連結
     "git_dir_of": True,
     "git_read": True,
     "git_list": True,

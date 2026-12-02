@@ -786,7 +786,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/utils/ports.py` 的 `parse_port`、`url_port` | 設定值與網址裡的埠號（範圍上限沿用 `sandbox_kernel/spec.py` 的 `MAX_PORT`；`url_port` 不補預設埠）；名單與隔離層 `profiles.blocked_ports` 共用。 |
 | `ToukaChat/src/lib/framed.ts` 的 `isFramed` | 網頁有沒有被放在框裡（不分來源）；`components/security/FrameGuard.tsx` 在模組載入時用它決定要不要掛上整個網頁。正式映像另由 `ToukaChat/public/serve.json` 回不准框住的標頭。 |
 
-### 3-K. 資訊安全守衛層：讀 git（ADR-0340）
+### 3-K. 資訊安全守衛層：讀 git（ADR-0341）
 
 repo 是代理人寫得到的：讀取一律在 proxy 內用純 Python 讀 `.git`，**任何讀取路徑都不啟動子程序**（`tests/unit/test_git_read_no_subprocess_security.py`），每個物件驗 SHA-1，所有 I/O 不跟隨連結。
 

@@ -219,7 +219,7 @@ def test_reading_the_git_list_or_walking_a_folder_that_holds_a_drive_is_refused(
 
 
 def test_reading_git_data_of_a_folder_that_holds_a_drive_is_refused(project, data):
-    """讀 git（ADR-0340）：根包含區時每個方法都拒絕，不讀也不列.
+    """讀 git（ADR-0341）：根包含區時每個方法都拒絕，不讀也不列.
 
     ``GitFiles`` 的合約只有 ``GitReadError``：區的拒絕轉成 ``GIT_INVALID``，原因留在 ``__cause__``。
     """

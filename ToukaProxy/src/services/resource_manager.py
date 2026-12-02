@@ -1520,7 +1520,7 @@ class ResourceManager:
     @_git_errors
     @permission_repair(retry=True)
     def git_dir_of(self, root: Path | str) -> git_refs.GitDirs:
-        """專案的 git 資料夾（讀 git，ADR-0340）：``.git`` 資料夾或它指的 gitdir，加上 commondir.
+        """專案的 git 資料夾（讀 git，ADR-0341）：``.git`` 資料夾或它指的 gitdir，加上 commondir.
 
         兩者都要在專案根內（字面整理 ``..`` 後）、是資料夾、路上沒有連結；否則狀態是
         ``outside``（在專案根外，例如專案本身是別的 repo 的 worktree）、``git_is_link``、
@@ -1543,7 +1543,7 @@ class ResourceManager:
     @_git_errors
     @permission_repair(retry=True)
     def git_read(self, root: Path | str, parts: tuple[str, ...], max_bytes: int) -> bytes | None:
-        """讀專案根底下 ``parts`` 的檔案（git 的資料，ADR-0340）：根不解析、整條路不跟隨連結.
+        """讀專案根底下 ``parts`` 的檔案（git 的資料，ADR-0341）：根不解析、整條路不跟隨連結.
 
         不存在回 None；連結丟 ``GitReadError(GIT_LINK)``、超過 ``max_bytes`` 丟 ``GIT_TOO_LARGE``、
         不是一般檔案、段落不安全或其他 I/O 錯誤丟 ``GIT_INVALID``。
@@ -1555,7 +1555,7 @@ class ResourceManager:
     def git_list(
         self, root: Path | str, parts: tuple[str, ...], max_entries: int
     ) -> list[tuple[str, str]] | None:
-        """資料夾第一層的（名稱, 種類），不跟隨連結（讀 git，ADR-0340）.
+        """資料夾第一層的（名稱, 種類），不跟隨連結（讀 git，ADR-0341）.
 
         種類是 ``file``、``dir``、``link`` 或 ``other``。
 
@@ -1587,7 +1587,7 @@ class ResourceManager:
     @_git_errors
     @permission_repair(retry=True)
     def git_pack(self, root: Path | str, parts: tuple[str, ...]) -> tuple[IO[bytes], int]:
-        """不跟隨連結開一個 pack 檔給隨機讀取，回（檔案, 大小）；呼叫端負責關閉（ADR-0340）."""
+        """不跟隨連結開一個 pack 檔給隨機讀取，回（檔案, 大小）；呼叫端負責關閉（ADR-0341）."""
         path = _repo_path(root, parts, "git_pack")
         kind = kind_no_follow(path)
         if kind != "file":
@@ -1598,7 +1598,7 @@ class ResourceManager:
     @_git_errors
     @permission_repair(retry=True)
     def project_lstat(self, root: Path | str, parts: tuple[str, ...]) -> os.stat_result | None:
-        """專案根底下 ``parts`` 的 lstat（最後一段是連結時是連結自己的）；不存在回 None（ADR-0340）.
+        """專案根底下 ``parts`` 的 lstat（最後一段是連結時是連結自己的）；不存在回 None（ADR-0341）.
 
         根不解析；路上有連結丟 ``GitReadError(GIT_LINK)``，段落不安全丟 ``GIT_INVALID``。
         """
