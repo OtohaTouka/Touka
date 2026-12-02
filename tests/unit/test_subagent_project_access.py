@@ -29,6 +29,7 @@ from src.tools.builtin.schemas import (
     DISPATCH_SUBAGENT_GROUP_SCHEMA,
     DISPATCH_SUBAGENT_SCHEMA,
     NO_PROJECT_DISPATCH_RULE,
+    NO_PROJECT_GROUP_RULE,
 )
 from src.utils import async_db, task_utils
 from src.utils.touka_dirs import LINKED_ROOT, PROTECTED_LOCATION
@@ -505,6 +506,21 @@ async def test_without_a_project_a_plain_false_still_means_read_only(world, pers
     assert _personal_writes(personal_name) == []
 
 
+async def test_without_a_project_a_background_subagent_is_read_only_too(world, personal_name):
+    """背景派出（先回憑證、之後再交結果）那條路也一樣."""
+    session_id = await _unbound("none")
+    client = _client(_reply(_write_personal(personal_name)))
+    parent = _parent(client, session_id, "YOLO")
+    result = await subagent_tools.dispatch_subagent(
+        goal="寫一個檔", identity=A, request_id="parent", model=MODEL, _ctx=parent,
+        read_only=False,
+    )  # fmt: skip
+    assert "callback_token" in result
+    await _settle()
+    assert "write" not in _advertised(client)
+    assert _personal_writes(personal_name) == []
+
+
 async def test_without_a_project_every_subagent_in_a_group_is_read_only(world, personal_name):
     session_id = await _unbound("none")
     tools_seen: list[set[str]] = []
@@ -532,7 +548,7 @@ async def test_without_a_project_every_subagent_in_a_group_is_read_only(world, p
 
 @pytest.mark.parametrize("kind", UNBOUND)
 async def test_without_a_project_the_scope_is_read_only_and_runs_no_commands(world, kind):
-    """有效的只能看先算好，再判斷能不能跑指令（窄開關打開、有人在場也一樣）."""
+    """沒專案時這個子代理只能看，也不能跑指令（有人在場、模式是 Auto 也一樣）."""
     session_id = await _unbound(kind)
     parent = _parent(_client(), session_id, "Auto", resumable_stream=True)
     scope = await subagent_tools._subagent_scope(parent, SUB, False, "stream-1")
@@ -553,8 +569,8 @@ async def test_without_a_project_the_prompt_says_so_once(world, read_only):
 
 def test_both_dispatch_tools_tell_the_soul_about_the_rule():
     """給靈魂的說明（ADR-0309 決定 7 放在工具描述）：兩個派工工具都寫了這條規則."""
-    for schema in (DISPATCH_SUBAGENT_SCHEMA, DISPATCH_SUBAGENT_GROUP_SCHEMA):
-        assert NO_PROJECT_DISPATCH_RULE in schema["function"]["description"]
+    assert NO_PROJECT_DISPATCH_RULE in DISPATCH_SUBAGENT_SCHEMA["function"]["description"]
+    assert NO_PROJECT_GROUP_RULE in DISPATCH_SUBAGENT_GROUP_SCHEMA["function"]["description"]
     read_only = DISPATCH_SUBAGENT_SCHEMA["function"]["parameters"]["properties"]["read_only"]
     assert "沒綁專案" in read_only["description"]
 
@@ -654,6 +670,16 @@ async def test_the_prompt_mentions_the_project_without_its_real_path(world):
     assert subagent_tools.PROJECT_NOTE in prompt
     assert subagent_tools.READ_ONLY_NOTE not in prompt
     assert str(root) not in prompt
+
+
+async def test_the_prompt_mentions_the_project_and_that_its_own_space_is_private(world):
+    """綁了專案時也提醒：要交回的檔案寫在專案裡，個人空間派它的主代理看不到（第 144 項）."""
+    session_id, _ = await _bound(world)
+    client = _client()
+    await _run(client, session_id)
+    prompt = _prompt(client)
+    assert 'scope="personal"' in prompt
+    assert "派你的主代理看不到" in prompt
 
 
 async def test_the_prompt_says_read_only_when_it_is(world):
