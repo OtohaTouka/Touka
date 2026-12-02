@@ -806,8 +806,8 @@ repo 是代理人寫得到的：讀取一律在 proxy 內用純 Python 讀 `.git
 | 讀 git 的服務（狀態、diff、log、分支、HEAD、回合快照） | `services/git_read.py`：入口 `head_summary`、`status`、`file_diff`、`log`、`branches`、`snapshot`、`compare_snapshots`；`state` 常數（`OK`、`NO_GIT`、`UNSUPPORTED`、`OUTSIDE`、`TOO_LARGE`、`TIMEOUT`、`BAD_REQUEST`）、`GitBusyError`、`GitStateError`；同時數 `MAX_PARALLEL_READS`（畫面與工具）、`MAX_PARALLEL_SNAPSHOTS`（回合快照），時限 `READ_SECONDS`、`SNAPSHOT_*_SECONDS`、上限 `MAX_STATUS_PATHS`、`MAX_SNAPSHOT_PATHS`、`MAX_DIR_ENTRIES`、`MAX_INDEX_BYTES`、`MAX_INDEX_SEGMENTS`、`MAX_HASH_BYTES`、`MAX_STATUS_FILES`、`MAX_LOG`、`MAX_TURN_FILES`、`MAX_TURN_COMMITS`、`MAX_TURN_ANCESTORS`；一個 store 的讀取次數 `git_objects.MAX_STORE_READS` |
 | gitignore 比對 | `utils/git_ignore.py`：`Ignores`、`IgnoreLimitError`、上限 `MAX_RULE_CHARS`、`MAX_DOUBLE_STARS`、`MAX_RULES`、`MAX_IGNORE_BYTES`、`MAX_IGNORE_WORK`；`core.ignorecase` 由 `git_config.RepoConfig.ignorecase` 讀 |
 | 文字 diff | `utils/git_diff.py`：`text_diff`、`is_binary`、`TextDiff`、上限 `MAX_DIFF_BYTES`、`MAX_DIFF_LINES`、`MAX_EDIT_DISTANCE`、`CONTEXT_LINES` |
-| 不顯示內容的私鑰與帳密檔名 | `utils/git_command.py` 的 `PRIVATE_KEY_NAMES`、`PRIVATE_KEY_SUFFIXES`、`CREDENTIAL_FILE_NAMES`、`CREDENTIAL_FILE_SUFFIXES`（讀 git 不顯示、PR 4a 的 `git_write` 不 commit；比對前 `repo_paths.folded_name`）；另加 `st_nlink > 1` 的檔（`git_read._hidden`） |
-| 讀 git 的專案根、走訪與讀專案檔（帶 stat） | `ResourceManager.git_root`（一個請求一個 `GitRoot`：根與區只驗一次，之後路上每一層比對區的身分）、`git_walk`（走一次專案根、連結也列出、途中遇到區整個拒絕）、`project_read`（附開檔後的 fstat；開檔前後要是同一個檔） |
+| 不顯示內容的私鑰與帳密檔名 | `utils/git_command.py` 的 `PRIVATE_KEY_NAMES`、`PRIVATE_KEY_SUFFIXES`、`CREDENTIAL_FILE_NAMES`、`CREDENTIAL_FILE_SUFFIXES`（讀 git 不顯示、PR 4a 的 `git_write` 不 commit；比對前 `repo_paths.folded_name`）；另加 `st_nlink > 1` 的檔與開頭 8 KiB 有私鑰的檔（`git_read._hidden`；私鑰用 `secrets.find_secrets` 的 `PRIVATE_KEY`） |
+| 讀 git 的專案根、走訪與讀專案檔（帶 stat） | `ResourceManager.git_root`（一個請求一個 `GitRoot`：根與區只驗一次，之後路上每一層比對區的身分）、`git_walk`（走一次專案根、連結也列出、`skip_name` 的名稱不 lstat、資料夾讀到 `max_names` 個名稱算太大、途中遇到區整個拒絕）、`project_read`（附開檔後的 fstat；開檔前後要是同一個檔） |
 
 ### 4. 工具調用大一統 (Unified Tooling SSOT)
 *   **調用模式**: 系統全面收攏為 **Command-Action Dispatcher** 模式。
