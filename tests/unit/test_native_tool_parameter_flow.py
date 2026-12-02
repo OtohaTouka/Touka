@@ -233,6 +233,11 @@ async def _execute(
     monkeypatch.setattr(
         "src.utils.async_db.session_service.get_session_by_id", AsyncMock(return_value=None)
     )
+    # 任務清單只查綁定核對對話（ADR-0343）："trusted-session" 不存在，用不屬於任何對話的那張；
+    # 不替換的話，沙盒資料庫還沒建表時查詢出錯、工具會拒絕（要看執行順序才會過）
+    monkeypatch.setattr(
+        "src.utils.async_db.session_service.session_binding", AsyncMock(return_value=None)
+    )
     executor = ToolExecutor(None, {name: handler}, {}, {}, enforce_advertised=False)
     return await executor.execute_to_queue(
         name,

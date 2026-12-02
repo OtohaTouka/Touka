@@ -19,6 +19,7 @@ from src.services.agent_service import agent_service
 from src.services.authorization_gateway import has_another_owner
 from src.services.local_bridge import get_local_bridge
 from src.services.local_bridge_pairing import get_local_pairing_store
+from src.services.mission_conversation import board_conversation
 from src.services.parent_turn import parent_turn_active
 from src.services.permission_service import permission_service
 from src.services.prompt_blocks import (
@@ -30,7 +31,7 @@ from src.services.prompt_blocks import (
     wrap_block,
 )
 from src.tools.builtin import builtin_tools_schema
-from src.tools.builtin.dev_channel_tool import offered_builtin_schemas
+from src.tools.builtin.offered_schemas import offered_builtin_schemas
 from src.tools.builtin.schemas import (
     ACTIVATE_SKILL_SCHEMA,
     CONNECT_MCP_SERVER_SCHEMA,
@@ -492,7 +493,8 @@ class ToolLayer(ProxyLayer):
         # （舊實作僅寫入 ctx["mission_awareness"]，區塊因而永不注入——靜默流失）。
         # 比照 _inject_availability_note：由本層自行注入 <mission_awareness>。
         # 無痕（ADR-0086）與 SNS 觸發的回合（外人，ADR-0276）不自動帶看板，和 <continuity>
-        # 一致；AI 自己用任務工具查仍可以（SNS 回合本來就沒有工具）。
+        # 一致（無痕也不列任務工具；SNS 回合本來就沒有工具）。只帶這段對話的那張（ADR-0343）；
+        # 查不到對話綁給誰時不帶（當成沒有清單，下面的 except）。
         if incognito or ctx.get("sns_source"):
             return
         try:
@@ -500,7 +502,9 @@ class ToolLayer(ProxyLayer):
 
             mission_manager = MissionManager()
             # 傳遞完整的 identity 物件 (SSOT)
-            mission = await mission_manager.get_current_mission(identity)
+            mission = await mission_manager.get_current_mission(
+                identity, conversation=await board_conversation(ctx, identity)
+            )
             if mission and mission.status != "DONE":
                 ctx["mission_awareness"] = mission  # 保留於 ctx 供觀測／其他消費者
                 self._inject_mission_awareness(request, mission)

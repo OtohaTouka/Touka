@@ -386,7 +386,8 @@
         "self",
         "identity",
         "manager",
-        "resource_proxy"
+        "resource_proxy",
+        "conversation"
       ],
       "receivers": [
         "t"
@@ -886,7 +887,8 @@
         "parameters": [
           "self",
           "identity",
-          "target_agent_id"
+          "target_agent_id",
+          "conversation"
         ],
         "kwargs": null,
         "reads": [],
@@ -897,7 +899,8 @@
           "self",
           "identity",
           "state",
-          "target_agent_id"
+          "target_agent_id",
+          "conversation"
         ],
         "kwargs": null,
         "reads": [],
@@ -960,7 +963,8 @@
         "parameters": [
           "self",
           "identity",
-          "target_agent_id"
+          "target_agent_id",
+          "conversation"
         ],
         "kwargs": null,
         "reads": [],
@@ -971,7 +975,8 @@
           "self",
           "identity",
           "state",
-          "target_agent_id"
+          "target_agent_id",
+          "conversation"
         ],
         "kwargs": null,
         "reads": [],
@@ -982,7 +987,8 @@
           "self",
           "identity",
           "verdict",
-          "target_agent_id"
+          "target_agent_id",
+          "conversation"
         ],
         "kwargs": null,
         "reads": [],
@@ -1000,7 +1006,8 @@
           "attempts_increment",
           "review_locked",
           "stash_fixes",
-          "target_agent_id"
+          "target_agent_id",
+          "conversation"
         ],
         "kwargs": null,
         "reads": [],
@@ -1016,7 +1023,8 @@
           "artifact_refs",
           "test_log",
           "blocker_detail",
-          "target_agent_id"
+          "target_agent_id",
+          "conversation"
         ],
         "kwargs": null,
         "reads": [],
@@ -1126,6 +1134,231 @@
         "parameters": [
           "self",
           "identity"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionBookUnreadableError.__init__": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionBookFullError.__init__": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "ConversationKeyError.__init__": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "is_valid_conversation_key": {
+        "parameters": [
+          "value"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_conversation_key": {
+        "parameters": [
+          "conversation"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_board_slot": {
+        "parameters": [
+          "owner_id",
+          "conversation"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_parse_book": {
+        "parameters": [
+          "content"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_encode_book": {
+        "parameters": [
+          "boards"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_board_state": {
+        "parameters": [
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_finished": {
+        "parameters": [
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "raw",
+            "final_verdict"
+          ],
+          [
+            "raw",
+            "tasks"
+          ],
+          [
+            "task",
+            "status"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_updated_at": {
+        "parameters": [
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "raw",
+            "updated_at"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_fit_book": {
+        "parameters": [
+          "boards",
+          "keep"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_clip": {
+        "parameters": [
+          "value",
+          "limit"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_clip_test_log": {
+        "parameters": [
+          "text"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_movable": {
+        "parameters": [
+          "source",
+          "target"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_renamed_book": {
+        "parameters": [
+          "content",
+          "target"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager._load_book_unlocked": {
+        "parameters": [
+          "self",
+          "path"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager._store_book_unlocked": {
+        "parameters": [
+          "self",
+          "path",
+          "text"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.list_boards": {
+        "parameters": [
+          "self",
+          "owner"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.conversation_keys": {
+        "parameters": [
+          "self",
+          "owner"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.delete_conversation_board": {
+        "parameters": [
+          "self",
+          "owner",
+          "conversation"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.move_conversation_board": {
+        "parameters": [
+          "self",
+          "owner",
+          "source",
+          "target"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.home_binding_done": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.mark_home_binding_done": {
+        "parameters": [
+          "self"
         ],
         "kwargs": null,
         "reads": [],
@@ -3045,6 +3278,14 @@
         ],
         "dynamic": []
       },
+      "_render_board": {
+        "parameters": [
+          "mission"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "mission_tools": {
         "parameters": [
           "action"
@@ -4385,15 +4626,6 @@
         "reads": [],
         "dynamic": []
       },
-      "offered_builtin_schemas": {
-        "parameters": [
-          "ctx",
-          "request"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "_error": {
         "parameters": [
           "error_class",
@@ -4459,6 +4691,49 @@
             "model"
           ]
         ],
+        "dynamic": []
+      },
+      "dev_channel_offered": {
+        "parameters": [
+          "ctx",
+          "request"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      }
+    },
+    "ToukaProxy/src/tools/builtin/offered_schemas.py": {
+      "_dev_channel_unavailable": {
+        "parameters": [
+          "ctx",
+          "request"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_task_list_in_incognito": {
+        "parameters": [
+          "ctx",
+          "request"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "incognito"
+          ]
+        ],
+        "dynamic": []
+      },
+      "offered_builtin_schemas": {
+        "parameters": [
+          "ctx",
+          "request"
+        ],
+        "kwargs": null,
+        "reads": [],
         "dynamic": []
       }
     }

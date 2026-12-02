@@ -55,7 +55,10 @@ class _Board:
     def __call__(self) -> _Board:
         return self
 
-    async def get_current_mission(self, _identity: AgentIdentity) -> SimpleNamespace:
+    async def get_current_mission(
+        self, _identity: AgentIdentity, *, conversation: str | None = None
+    ) -> SimpleNamespace:
+        _ = conversation
         return self.mission
 
 
@@ -66,7 +69,7 @@ async def _continuity(monkeypatch: pytest.MonkeyPatch, mission: SimpleNamespace)
     monkeypatch.setattr(cs, "_last_request_at", OrderedDict())
     soul = AgentIdentity.for_role(agent_id="BoardProbe", role="Owner", is_human=False)
     return await cs.build_continuity_block(
-        soul=soul, session_id=None, identity=soul, incognito=False
+        soul=soul, session_id=None, identity=soul, incognito=False, mission_ctx=None
     )
 
 

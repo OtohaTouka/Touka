@@ -49,6 +49,7 @@ from src.services.home_handover import (
     CHILD_IDLE_MS,
     unreported_children,
 )
+from src.services.mission_conversation import board_conversation
 from src.services.prompt_blocks import CONTINUITY, MISSION_AWARENESS, wrap_block
 from src.services.subagent_registry import (
     FINISHED_KEEP_SECONDS,
@@ -548,10 +549,14 @@ def _ago(now_s: float, then_s: float | None) -> str:
     return f"{format_elapsed(elapsed_seconds(now_s, then_s, 's'))} ago" if then_s else "unknown"
 
 
-async def _mission_line(identity: AgentIdentity, now_s: float) -> str:
-    """和 ToolLayer 讀任務看板用同一個身分（ctx 的身分）。沒有身分的只有 SNS，SNS 不讀看板。"""
+async def _mission_line(identity: AgentIdentity, now_s: float, ctx: Any) -> str:
+    """和 ToolLayer 讀同一張任務清單（ctx 的身分、這段對話，ADR-0343）。SNS、無痕不讀看板.
+
+    要讀清單時才查對話；查詢出錯和讀不到一樣（DEV-B 修正）。
+    """
     try:
-        mission = await MissionManager().get_current_mission(identity)
+        conversation = await board_conversation(ctx, identity)
+        mission = await MissionManager().get_current_mission(identity, conversation=conversation)
     except Exception:
         logger.exception("continuity: reading mission board failed")
         return f"- {MISSION_LABEL}: unknown (read failed)"
@@ -578,13 +583,15 @@ async def build_continuity_block(
     wake: HeartbeatWake | None = None,
     current_message_id: Any = None,
     now_s: float | None = None,
+    mission_ctx: Any,
 ) -> str:
     """組出 ``<continuity>`` 區塊。
 
     無痕只放現在時間，不讀事件、不讀任務、不留紀錄。心跳不放「這段對話上一輪」、不更新記憶體
     紀錄（家對話和人類共用 session id）。``now_s`` 由呼叫端傳入時用同一個時間（心跳的時間前綴）。
     SNS 觸發的請求（外人）不加其他對話的動態與最近結束的子代理（ADR-0319），也不帶任務看板與
-    最近完成的任務（ADR-0276 2026-11-24 修訂）。
+    最近完成的任務（ADR-0276 2026-11-24 修訂）。``mission_ctx`` 是這次請求的 ctx，讀任務清單時
+    才拿來決定哪段對話（ADR-0343）；必填，傳 ``None`` 讀的是不屬於任何對話的那張。
     """
     now_s = get_current_epoch() if now_s is None else now_s
     lines = [HEADER, current_time_line(now_s)]
@@ -618,7 +625,7 @@ async def build_continuity_block(
         lines.append(_run_line(now_s, timeline, heartbeat=heartbeat))
         if not sns:  # 外人觸發的回合不帶看板與最近完成的任務（照無痕；ToolLayer 也不放看板）
             lines.append(_recent_line(now_s, timeline))
-            lines.append(await _mission_line(identity, now_s))
+            lines.append(await _mission_line(identity, now_s, mission_ctx))
         running = running_subagents_line(soul, session_id, now_s)
         if running is not None:
             lines.append(running)
@@ -681,5 +688,7 @@ async def inject_continuity(
         wake=wake if isinstance(wake, HeartbeatWake) else None,
         current_message_id=ctx.get("source_message_id"),
         now_s=now_s,
+        # 用哪段對話和 ToolLayer 同一處決定、同一次請求只查一次（ADR-0343）
+        mission_ctx=ctx,
     )
     append_to_last_user(request, "\n\n" + block)

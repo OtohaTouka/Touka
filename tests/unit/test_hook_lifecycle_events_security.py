@@ -17,7 +17,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -939,7 +939,11 @@ def _soul_with_board(tmp_name: str) -> AgentIdentity:
 
 async def _mission(identity: AgentIdentity, action: str, **arguments: Any) -> Any:
     arguments.setdefault("_ctx", {"session_id": "s-task", "agent_id": identity.agent_id})
-    return await mission_tools(action=action, identity=identity, **arguments)
+    # 任務清單只查綁定核對對話（ADR-0343）："s-task" 不存在，用不屬於任何對話的那張；不替換的話，
+    # 沙盒資料庫還沒建表時查詢出錯、工具會拒絕（要看執行順序才會過）
+    lookup = AsyncMock(return_value=None)
+    with patch("src.utils.async_db.session_service.session_binding", lookup):
+        return await mission_tools(action=action, identity=identity, **arguments)
 
 
 async def _board(identity: AgentIdentity) -> None:
