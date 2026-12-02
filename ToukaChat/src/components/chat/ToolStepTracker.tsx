@@ -3,8 +3,10 @@
 
 import { useState, useMemo } from 'react';
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { ToolStep } from '@/lib/tree_history';
 import { parseToolResult } from '@/lib/tool_result';
+import { formatToTaipeiTime } from '@/lib/time_utils';
 import { ToolApprovalCard } from './ToolApprovalCard';
 import { McpInteractionCard } from './McpInteractionCard';
 import { cn } from '@/lib/utils';
@@ -46,6 +48,31 @@ function describeMemoryAccess(step: ToolStep): string | null {
     str('action');
   // 截斷至 40 字：足以辨識「用了哪些記憶」（透明化），同時限制敏感內容在 UI 的曝光。
   return desc ? desc.slice(0, 40) : null;
+}
+
+const MS_PER_SECOND = 1000;
+const SECONDS_PER_MINUTE = 60;
+const FINISH_TIME_FORMAT: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: '2-digit', second: '2-digit' };
+
+/** chat-readability A2：耗時——不到一秒寫毫秒、不到一分鐘寫到小數一位的秒，再長寫分秒。 */
+function formatDuration(ms: number, t: TFunction): string {
+  if (ms < MS_PER_SECOND) return t('chat.tool_step_tracker.duration_ms', { value: Math.round(ms) });
+  const seconds = ms / MS_PER_SECOND;
+  if (seconds < SECONDS_PER_MINUTE) return t('chat.tool_step_tracker.duration_s', { value: seconds.toFixed(1) });
+  const whole = Math.round(seconds);
+  return t('chat.tool_step_tracker.duration_min', {
+    minutes: Math.floor(whole / SECONDS_PER_MINUTE), seconds: whole % SECONDS_PER_MINUTE,
+  });
+}
+
+/** 完成時間與耗時（舊資料沒有就不顯示）。 */
+function describeTiming(step: ToolStep, t: TFunction): string | null {
+  const parts: string[] = [];
+  if (typeof step.finishedAt === 'number') {
+    parts.push(t('chat.tool_step_tracker.finished_at', { time: formatToTaipeiTime(step.finishedAt, FINISH_TIME_FORMAT) }));
+  }
+  if (typeof step.durationMs === 'number') parts.push(formatDuration(step.durationMs, t));
+  return parts.length ? parts.join(' · ') : null;
 }
 
 export function ToolStepTracker({ steps }: ToolStepTrackerProps) {
@@ -107,6 +134,7 @@ function ToolStepItem({ step }: { step: ToolStep }) {
   // P2b：執行中若已有 live 輸出（streamed result）也允許展開即時觀看
   const canExpand = !!step.result;
   const memoryAccess = describeMemoryAccess(step);
+  const timing = describeTiming(step, t);
 
   return (
     <div className={cn(
@@ -135,7 +163,9 @@ function ToolStepItem({ step }: { step: ToolStep }) {
               ? t('chat.tool_step_tracker.status.awaiting_approval')
               : step.status === 'running'
                 ? t('chat.tool_step_tracker.status.calling')
-                : t('chat.tool_step_tracker.status.called')}{t('chat.tool_step_tracker.label_tool_separator')}{step.tool}
+                : step.blocked
+                  ? t('chat.tool_step_tracker.status.not_run')
+                  : t('chat.tool_step_tracker.status.called')}{t('chat.tool_step_tracker.label_tool_separator')}{step.tool}
           </span>
           {memoryAccess && (
             <span
@@ -151,6 +181,7 @@ function ToolStepItem({ step }: { step: ToolStep }) {
               {JSON.stringify(step.args).slice(0, 100)}
             </span>
           )}
+          {timing && <span className="ml-auto shrink-0 tabular-nums opacity-60">{timing}</span>}
         </div>
         {canExpand && (
           <div className="opacity-40">

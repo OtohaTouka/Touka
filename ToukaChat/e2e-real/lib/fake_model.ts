@@ -3,6 +3,7 @@ import {
   ARTIFACT_REPLIES,
   CANARY_API_KEY,
   FAKE_AFTER_TOOL_REPLY,
+  FAKE_BEFORE_TOOL_TEXT,
   FAKE_MODEL_ID,
   FAKE_TEXT_REPLY,
   MODEL_400_REQUEST,
@@ -74,8 +75,10 @@ function writeStream(res: http.ServerResponse, model: string, message: Assistant
   const send = (body: object) => res.write(`data: ${JSON.stringify(body)}\n\n`);
   res.writeHead(200, { "content-type": "text/event-stream" });
   if ("tool_calls" in message) {
+    // 同一輪先寫字、再叫工具（真的模型常這樣）：看畫面有沒有照順序排
+    send({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: FAKE_BEFORE_TOOL_TEXT } }] });
     const toolCalls = message.tool_calls.map((call, index) => ({ index, ...call }));
-    send({ ...base, choices: [{ index: 0, delta: { role: "assistant", tool_calls: toolCalls } }] });
+    send({ ...base, choices: [{ index: 0, delta: { tool_calls: toolCalls } }] });
     send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: USAGE });
   } else {
     send({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: message.content } }] });

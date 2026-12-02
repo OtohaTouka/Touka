@@ -1,0 +1,54 @@
+# ADR-0342：回覆的文字和工具照實際順序排
+
+- 狀態：🚧 實作中（chat-readability A2 PR A：對話紀錄照順序；PR B 子代理、PR C 審查員花費合併前各補一節）
+- 日期：2026-12-02
+- 決策者：維護者（總覽板第 133 項「全部照建議」：A1 先做、A2 寫一頁計畫；第 138 項「全部照建議」：A2 計畫第 2.1 版）
+- 相關：[ADR-0319](0319-tool-records-carried-into-next-turn.md)（工具步驟存在回覆節點、下一輪的工具紀錄）、[ADR-0322](0322-who-said-it-and-which-conversation.md)（決定 9 小提示；本 ADR 修訂它的顯示規則）、[ADR-0122](0122-tool-event-telemetry-envelope.md)（工具事件封套只能加欄位）、[ADR-0013](0013-time-sovereignty-and-api-parity-guards.md)（時間 SSOT）
+- 影響範圍：`ToukaProxy/src/utils/text_position.py`（新）、`src/utils/tool_step_collector.py`、`src/utils/tool_events.py`（`tool_result` 的 `tool`、`stamp_finished_at`）、`src/utils/turn_notices.py`（`review_denied`、`PER_TOOL_NOTICE_KINDS`）、`src/utils/tool_records.py`、`src/handlers/react_core.py`、`src/services/tool_executor.py`、`src/services/approval_flow.py`、`src/routers/heartbeat.py`、`src/services/dispatcher.py`、`src/services/sns_gateway.py`；`ToukaChat/src/lib/chat/streamText.ts`（新）、`src/lib/chat/replyTimeline.ts`（新）、`src/lib/stream_tree.ts`、`src/lib/tree_history.ts`、`src/lib/connections.ts`、`src/lib/chat/turnNotices.ts`、`src/lib/chat/toolRecords.ts`、`src/components/chat/ReplyTimeline.tsx`（新）、`ToolGroupRow.tsx`（新）、`ToolStepTracker.tsx`、`TurnNoticeList.tsx`、`MessageItem.tsx`、`ChatArea.tsx`、`src/lib/providers/StreamRegistryProvider.tsx`
+
+## 背景
+
+11/30 第 119 項維護者提到：工具紀錄全部排在回覆最下面，看不出哪段話之後叫了哪個工具；系統提示（灰字）又和工具紀錄重複。一則回覆常是「寫一段 → 叫工具 → 再寫一段」，但畫面上是整段文字、再一整串工具、再一整串灰字。
+
+原因是工具步驟沒有記下自己在文字的哪裡：後端每輪先送整輪的文字、再送工具事件（`react_core`），各輪的文字直接相接，畫面只有拼好的全文和一串步驟。另外，沒有開始事件的結果（被政策擋下、叫了不存在的工具、沒帶參數就被退回）在畫面與後端存檔都被丟掉，只剩一行灰字。
+
+## 決定（PR A：對話紀錄照順序）
+
+1. **文字位置 `textAt`**：步驟建立時（`tool_start`、`tool_approval_request`、`mcp_interaction_request`、沒有對應步驟的 `tool_result`），這則回覆已經接進來的字數，以 UTF-16 計（和 JavaScript 字串長度一樣，表情符號這類字算 2）。之後同一步再收到事件（核准後的 `tool_start` 等）不改位置。
+2. **什麼算文字只有一個規則**：前端 `lib/chat/streamText.ts` 的 `sseTextDelta`，`dispatchSseLine` 用它決定什麼接進回覆；後端 `utils/text_position.py` 的 `sse_text_delta` 是同一個規則（有 `reasoning_content` 的整塊不算；`choices[0].delta.content` 是非空字串才算；`content_block_delta` 的 `delta.text` 是字串才算）。Touka 自己的事件都不帶這些欄位，所以後端不抄前端的事件白名單，改用測試釘住「Touka 送的事件都不帶文字」。前後端共用黃金案例 `ToukaChat/src/lib/chat/__tests__/toolTimeline.golden.json`（vitest 用網頁的組法、pytest 用 `ToolStepCollector`，比對位置、時間、狀態、`blocked`、`errorClass`）。
+3. **存檔時位置跟著存下的文字**：`ToolStepCollector.node_fields(text_shift=, text_length=)` 回傳調整過的複本（收集器自己的步驟不動）。心跳存的是去掉前後空白的文字：開頭去掉幾個字就往前移幾個（不會變負數），超過文字長度的收到結尾。IDE／API 的舊串流存檔拿掉結尾的失敗句後，落在失敗句裡的位置收到結尾。網頁文字版與 SNS 存的是原文，只照長度收。
+4. **完成時間與耗時**：`react_core` 把工具事件轉發給畫面時，`tool_result` 與工具例外的 `error` 加上 `finished_at`（epoch 毫秒整數，`time_utils`，禁令 43）；只加欄位（ADR-0122），轉發時才蓋，工具執行器的事件不變。步驟存成 `finishedAt`；結果本來就有的 `duration_ms` 存成 `durationMs`。完成時間不是整數、耗時不是數字（字串、布林、負數）就不存；跟著這次的結果，事件沒帶就不留舊的（同 `errorClass`）。畫面用 `time_utils.ts` 轉台北時間，寫在每一列右邊。
+5. **沒有執行的工具也是一列**：`tool_result` 一律帶 `tool`（工具名稱；`ToolCallEvent` 本來就有，只加欄位）。網頁與後端收到沒有對應步驟的結果時建一步：失敗的標 `blocked: true`，畫面寫「沒有執行：工具名稱」，展開看得到原因（`parseToolResult` 原本就會畫 message 與 suggestion）；成功的（開始事件因為參數有 NaN 這類值被整個略過）照樣列出、不標沒有執行。編號是空字串的、或已經因為上限被丟掉的步驟不建。已經有步驟的「沒有執行」（核准卡被拒、逾時）照舊靠 `approval.decision` 列出，不加 `blocked`。
+6. **後端存檔另設上限**：被擋下的步驟最多存 10 步（`MAX_BLOCKED_STEPS`），不占執行過的 30 步（`MAX_STORED_STEPS`），超過的照樣記進 `stepsDropped`。這樣心跳先被擋 30 次、再真的執行 1 次，那 1 次照樣存下來。網頁沒有步驟上限，照舊。
+7. **下一輪的工具紀錄不變**：兩端 `_listable`／`listable` 跳過 `blocked` 的步驟（以前它們不存成步驟），`toolRecords.golden.json` 不變。
+8. **灰字（修訂 ADR-0322 決定 9 的顯示規則）**：
+   - 新種類 `review_denied`（審查員不准，沒有執行）。以前和「要人核准但沒人在場」共用 `approval_blocked`，畫面分不出來；`approval_blocked` 現在只留給沒人在場。執行器靠錯誤 JSON 的 `reason`（`approval_flow.AUTO_REVIEW_DENIED_REASON`）分辨。
+   - 只講單一工具的 7 種（`PER_TOOL_NOTICE_KINDS`：工具計時、失敗、例外、政策攔截、hook 拒絕、沒人在場、審查員不准）在 params 多帶 `call_id`，前後端同名常數一字不差。
+   - 回覆照順序畫時，同一個 `call_id` 已經有一列的灰字不再列在下面；對不上的、舊資料沒有編號的照列，預設收合（失敗在工具列上已經看得到）。舊版面照舊：有失敗或攔截就打開。
+   - 整回合的警告（工具輪或花費用完、中斷、拒答、安全過濾、幻覺與誠實度警報）和灰字分開，用 status token 的醒目框一律顯示（禁令 49），新舊格式都一樣。
+9. **畫面**：`MessageItem` 在回覆有任何一步帶可用的位置（整數）時，改由 `ReplyTimeline` 畫：照位置切文字（切點收在 `[0, 文字長度]`，同一個位置的步驟照開始順序），每段文字照舊用 `SafeMarkdown`；兩段文字之間的工具交給 `ToolGroupRow` 收成一行（「已調用 N 個工具：名稱」，有失敗、沒有執行、執行中、等核准、等填表就寫出數目並自動打開；使用者按過就照使用者的；收起來時還在等人的核准卡和表單照樣露在外面）。只隔著空白的兩組工具併成一組、空白不畫；沒有位置的步驟放在最後一段文字之後。工具組用第一步的編號當 key，串流中後面的字變長時，已經在畫面上的那一組不會被換掉。
+10. **舊對話、群聊照原樣**：沒有位置的回覆照原本的排法（全文、工具、灰字）。群聊（這段對話的模型是 `ToukaGroup`，或這則回覆的發言者是 `ToukaGroup`，不分大小寫）照舊用「**【」切泡泡、工具放最後；單一靈魂的回覆照順序畫時，「**【重點】**」這種字就是文字，不切泡泡。
+11. **備用工具編號不重複**：供應商沒給工具編號時，執行器的備用編號 `call_{毫秒}` 加上行程內遞增的序號，同一毫秒叫兩次也不撞號（灰字靠編號對到工具列）。回給模型的是原本的 `tc.id`，不受影響。
+12. **任務看板的刷新**：`StreamRegistryProvider` 原本有一段「`mission_tools` 的結果 → 打開側欄、切到看板、通知刷新」，但 `tool_result` 以前不帶工具名稱，這段從沒觸發過。現在帶了，只接回「成功時通知看板刷新」，不自動打開側欄（那是沒人要求過的新行為）。
+
+## 取捨與影響
+
+- 位置是「工具開始時已經送出的字數」，不是模型實際寫字的時間點。現在後端每輪先送完整輪的文字再送工具事件，所以等於「這一輪的字之後」；同一輪裡模型先叫工具、後寫字的情形，畫面會把字排在工具前面。
+- 後端判斷文字的另外三份解析（心跳、SNS 的逐行解析，`dispatcher._extract_delta_text`）沒有改：它們把同時帶 `reasoning_content` 與 `content` 的片段也算進文字，`sse_text_delta` 不算。正常的串流不會這樣送；萬一有，位置會比存下的文字略前，存檔時照長度收、畫面照長度收，不會出錯，只是工具可能排早一點。
+- 群聊的判斷看這段對話目前選的模型與回覆的發言者；同一段對話中途換過模型、而且群聊回覆沒有寫發言者時，換之前的群聊回覆若帶位置會照順序畫。
+- 假模型（`e2e-real/lib/fake_model.ts`）串流叫工具的那一輪先送一段字（`FAKE_BEFORE_TOOL_TEXT`），實際驗證看得到「字、工具、字」；計畫寫的是一輪叫兩個工具，假模型照舊一次叫一個，兩個工具的情形由黃金案例與元件測試涵蓋。
+
+## 已知限制
+
+- Gemini 的 `gcall_N` 編號在群聊每位成員各自從 1 開始，同一則回覆裡會撞號（既有問題）；撞號時灰字可能被當成另一位成員那一列的而不列出。
+- 網頁沒有步驟上限；被擋下的步驟很多時（模型一直叫不存在的工具），畫面那一組會很長，但收成一行。
+- 舊對話沒有位置，照舊版面；不回填。
+- 每段文字各自畫成 Markdown：模型在上一輪開了程式碼區塊或清單、叫完工具的下一輪才收尾時，畫面會從工具那裡斷開（給 AI 的歷史與匯出照舊是全文，不受影響）。
+
+## 驗證（PR A）
+
+- `tests/unit/test_tool_timeline.py`：黃金案例（後端）、文字算法與 UTF-16 長度、Touka 事件不帶文字、被擋下的步驟上限與不進工具紀錄、丟掉的步驟不回來、成功的孤兒結果、存檔位置（收集器、心跳開頭空白與結尾空白、網頁文字版、舊串流拿掉失敗句）、`tool_result` 帶名稱、只有結果與例外蓋完成時間、轉發時蓋的時間（假時鐘）、灰字帶編號、政策擋下帶編號與名稱、單一工具種類和前端一致、備用編號不重複。
+- `tests/unit/test_tool_approval_exits.py`：審查員不准改用 `review_denied`；沒有卡可按的出口，灰字的 `call_id` 對到結果、結果帶工具名稱。
+- `ToukaChat/src/lib/chat/__tests__/toolTimeline.test.ts`：黃金案例（網頁）、文字算法、`buildReplyTimeline` 的切法（同位置的順序、空白合併、超出與負數收進文字、非整數位置、空的）。
+- `ToolGroupRow.test.tsx`、`ReplyTimeline.test.tsx`、`TurnNoticeList.test.tsx`、`ToolStepTracker.test.tsx`（沒有執行、完成時間與耗時）、`MessageItem.test.tsx`（穿插、舊版面、群聊兩種判斷、【重點】、灰字不重複）、`toolRecords.test.ts`、`turnNotices.test.ts`、`StreamRegistryProvider.missionRefresh.test.tsx`。
+- 實際驗證（`npm run test:e2e:real`，真前端、真後端、假模型）：`session-save.spec.ts` 新增「同一輪先寫字再叫工具」，順序是字、工具、字，重新整理後一樣，存下的第一步 `textAt` 等於前面那段字的長度。

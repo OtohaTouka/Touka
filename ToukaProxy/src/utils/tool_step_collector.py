@@ -11,6 +11,18 @@
   丟掉的步驟數記在節點上（只供診斷，紀錄與畫面不讀）。
 - 帶 NaN／Infinity 的事件整個略過（存檔不接受這種值；前端 ``JSON.parse`` 失敗也是整個略過）。
 
+對話紀錄照順序（chat-readability A2）：
+
+- 步驟記下建立時這則回覆已經寫了多少字（``textAt``，UTF-16 字元數，算法見
+  ``utils/text_position``），
+  畫面照這個位置把文字和工具穿插；存檔時位置跟著實際存的文字移（``node_fields`` 的
+  ``text_shift``／``text_length``）。
+- 結果與工具例外帶的完成時間（``finished_at``，epoch 毫秒整數）與耗時（``duration_ms``）存成
+  ``finishedAt``／``durationMs``；不是數字（或完成時間不是整數）就不存。
+- 沒有對應步驟的結果（被擋下、叫了不存在的工具、沒帶參數就被退回）也建成一步；失敗的標
+  ``blocked``（沒有執行）。被擋下的步驟有自己的上限 ``MAX_BLOCKED_STEPS``，不占執行過的
+  ``MAX_STORED_STEPS``；已經因為上限丟掉的步驟，結果來了也不再建。
+
 畫面上的小提示（``turn_notice``，ADR-0322 PR 2b）也在這裡收：存在同一個節點的 ``notices``
 （種類與參數，每則有上限）；看到中斷的小提示就標 ``generationStopped``（心跳、SNS 這類
 不經網頁的路徑，停止時不會丟例外，下一輪靠這個旗標知道上一輪被停了）。
@@ -19,9 +31,11 @@
 from __future__ import annotations
 
 import json
+import math
 from typing import Any, NoReturn
 
 from src.utils.secrets import mask_record_secret_keys
+from src.utils.text_position import sse_text_delta, utf16_len
 from src.utils.tool_events import (
     TOOL_APPROVAL_REQUEST,
     TOOL_APPROVAL_RESOLVED,
@@ -44,6 +58,7 @@ MAX_STORED_ARG_CHARS = 500
 MAX_STORED_ARGS_CHARS = 4000  # 整組參數序列化後的上限，超過就改存截斷的 JSON 字串
 MAX_STORED_NAME_CHARS = 200  # 工具名與參數鍵名
 MAX_STORED_STEPS = 30
+MAX_BLOCKED_STEPS = 10  # 被擋下、沒有執行的步驟另外算
 TRUNCATED_NOTE = "…（存檔時截斷）"
 # 超過 MAX_STORED_STEPS 而沒存的步驟數，記在助理節點上（和 steps 並列）
 STEPS_DROPPED_FIELD = "stepsDropped"
@@ -86,6 +101,24 @@ def _capped_args(args: Any) -> Any:
     return _capped_value(capped, MAX_STORED_ARGS_CHARS)
 
 
+def _epoch_ms(value: Any) -> int | None:
+    """完成時間：整數值（布林不算；``1.0`` 這類算，和前端 ``Number.isInteger`` 一樣）、不是負數."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not value.is_integer():
+        return None
+    return int(value) if value >= 0 else None
+
+
+def _duration_ms(value: Any) -> int | float | None:
+    """耗時：有限的數字（布林不算）、不是負數."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value if value >= 0 else None
+
+
 def _reject_constant(name: str) -> NoReturn:
     """``json.loads`` 遇到 NaN、Infinity 時呼叫：讓這個事件解析失敗、整個略過."""
     raise ValueError(name)
@@ -98,6 +131,9 @@ class ToolStepCollector:
         self._steps: list[dict[str, Any]] = []
         self._by_call_id: dict[str, dict[str, Any]] = {}
         self._dropped: set[str] = set()
+        self._executed = 0  # 不是 blocked 的步驟數（上限 MAX_STORED_STEPS）
+        self._blocked = 0  # blocked 的步驟數（上限 MAX_BLOCKED_STEPS）
+        self._text_len = 0  # 這則回覆到目前寫了多少字（UTF-16）
         self._notices: list[dict[str, Any]] = []
         self._stopped = False
 
@@ -115,7 +151,11 @@ class ToolStepCollector:
                 self.feed(event)
 
     def feed(self, event: dict[str, Any]) -> None:
-        """讀一個已解析的事件；不是工具事件的略過（MCP 表單互動也略過）."""
+        """讀一個已解析的事件；回覆文字只記長度，不是工具事件的略過（MCP 表單互動也略過）."""
+        text = sse_text_delta(event)
+        if text:
+            self._text_len += utf16_len(text)
+            return
         kind = event.get("type")
         if kind == TOOL_START:
             self._start(event)
@@ -138,17 +178,28 @@ class ToolStepCollector:
                 message = event.get("message")
                 step["result"] = _cap(message, MAX_STORED_RESULT_CHARS) if isinstance(
                     message, str) else message
+                self._times(step, event)
 
     @property
     def steps(self) -> list[dict[str, Any]]:
         """目前的步驟（複本）."""
         return [dict(step) for step in self._steps]
 
-    def node_fields(self) -> dict[str, Any]:
-        """要存進助理節點的欄位；沒有步驟回空 dict（節點不多欄位）."""
+    def node_fields(self, *, text_shift: int = 0, text_length: int | None = None) -> dict[str, Any]:
+        """要存進助理節點的欄位；沒有步驟回空 dict（節點不多欄位）.
+
+        存下的文字和串流的不一樣時，位置跟著移：``text_shift``＝開頭去掉幾個字（往前移，不會變負數），
+        ``text_length``＝存下的文字有多長（超過的收到結尾）。字數都是 UTF-16。
+        """
         fields: dict[str, Any] = {}
         if self._steps:
-            fields["steps"] = self.steps
+            steps = self.steps
+            for step in steps:
+                at = step.get("textAt")
+                if isinstance(at, int):
+                    at = max(0, at - text_shift)
+                    step["textAt"] = at if text_length is None else min(at, text_length)
+            fields["steps"] = steps
         if self._dropped:
             fields[STEPS_DROPPED_FIELD] = len(self._dropped)
         if self._notices:
@@ -167,12 +218,32 @@ class ToolStepCollector:
             self._notices.append(notice)
 
     def _add(self, step: dict[str, Any]) -> dict[str, Any] | None:
-        if len(self._steps) >= MAX_STORED_STEPS:
-            self._dropped.add(step["id"])
-            return None
+        step["textAt"] = self._text_len
+        if step.get("blocked"):
+            if self._blocked >= MAX_BLOCKED_STEPS:
+                self._dropped.add(step["id"])
+                return None
+            self._blocked += 1
+        else:
+            if self._executed >= MAX_STORED_STEPS:
+                self._dropped.add(step["id"])
+                return None
+            self._executed += 1
         self._steps.append(step)
         self._by_call_id[step["id"]] = step
         return step
+
+    @staticmethod
+    def _times(step: dict[str, Any], event: dict[str, Any]) -> None:
+        """跟著這次的結果：事件沒帶（或帶的不是數字）就不留舊的（同前端）."""
+        step.pop("finishedAt", None)
+        step.pop("durationMs", None)
+        finished = _epoch_ms(event.get("finished_at"))
+        if finished is not None:
+            step["finishedAt"] = finished
+        duration = _duration_ms(event.get("duration_ms"))
+        if duration is not None:
+            step["durationMs"] = duration
 
     def _start(self, event: dict[str, Any]) -> None:
         call_id = str(event.get("id") or "")
@@ -207,6 +278,8 @@ class ToolStepCollector:
         call_id = str(event.get("id") or "")
         step = self._by_call_id.get(call_id)
         if step is None:
+            step = self._orphan(call_id, event)
+        if step is None:
             return
         step["status"] = _STATUS_ERROR if event.get("status") == _STATUS_ERROR else _STATUS_SUCCESS
         result = event.get("result")
@@ -218,6 +291,21 @@ class ToolStepCollector:
         step.pop("errorClass", None)
         if isinstance(event.get("error_class"), str):
             step["errorClass"] = event["error_class"]
+        self._times(step, event)
+
+    def _orphan(self, call_id: str, event: dict[str, Any]) -> dict[str, Any] | None:
+        """沒有開始事件的結果建成一步；失敗的是被擋下、沒有執行（chat-readability A2）."""
+        if not call_id or call_id in self._dropped:
+            return None
+        step: dict[str, Any] = {
+            "id": call_id,
+            "tool": _cap(str(event.get("tool") or ""), MAX_STORED_NAME_CHARS),
+            "args": {},
+            "status": _STATUS_ERROR,
+        }
+        if event.get("status") == _STATUS_ERROR:
+            step["blocked"] = True
+        return self._add(step)
 
     def _stream(self, event: dict[str, Any]) -> None:
         step = self._by_call_id.get(str(event.get("id") or ""))

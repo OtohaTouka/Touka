@@ -8,7 +8,7 @@ import { fetchChatStream } from '../../connections';
 import { applyEventToTree } from '../../stream_tree';
 import type { TreeHistory } from '../../tree_history';
 import {
-  MAX_NOTICE_CHARS, MAX_NOTICES_PER_NODE, TURN_NOTICE_EVENT, parseTurnNoticeEvent, stripLegacyLogLines,
+  MAX_NOTICE_CHARS, MAX_NOTICES_PER_NODE, TURN_NOTICE_EVENT, parseTurnNoticeEvent, splitNotices, stripLegacyLogLines,
 } from '../turnNotices';
 import goldenCases from './legacyLogLines.golden.json';
 
@@ -78,5 +78,37 @@ describe('turn_notice passes the SSE event whitelist', () => {
       );
     });
     expect(events.map(e => e.type)).toContain(TURN_NOTICE_EVENT);
+  });
+});
+
+describe('splitNotices (chat-readability A2)', () => {
+  const kinds = (list: { kind: string }[]) => list.map(n => n.kind);
+
+  it('hides a per-tool notice only when a step with the same call id is shown', () => {
+    const notices = [
+      { kind: 'tool_finished' as const, params: { tool: 'read', time: '10:00', call_id: 'c1' } },
+      { kind: 'review_denied' as const, params: { tool: 'exec', call_id: 'gone' } },
+      { kind: 'tool_failed' as const, params: { tool: 'old' } },
+    ];
+    const { toolNotes, warnings } = splitNotices(notices, new Set(['c1']));
+    expect(kinds(toolNotes)).toEqual(['review_denied', 'tool_failed']);
+    expect(warnings).toEqual([]);
+  });
+
+  it('keeps every turn-wide warning apart from the tool notes, in order', () => {
+    const notices = [
+      { kind: 'rounds_exhausted' as const, params: { rounds: 3 } },
+      { kind: 'tool_blocked' as const, params: { tool: 'x' } },
+      { kind: 'interrupted' as const, params: {} },
+    ];
+    const { toolNotes, warnings } = splitNotices(notices, new Set());
+    expect(kinds(toolNotes)).toEqual(['tool_blocked']);
+    expect(kinds(warnings)).toEqual(['rounds_exhausted', 'interrupted']);
+  });
+
+  it('accepts the reviewer-denied kind from the stream', () => {
+    expect(parseTurnNoticeEvent(notice('review_denied', { tool: 'exec', call_id: 'c9' }))).toEqual({
+      kind: 'review_denied', params: { tool: 'exec', call_id: 'c9' },
+    });
   });
 });

@@ -263,3 +263,65 @@ describe('MessageItem 舊家唯讀（ADR-0306）', () => {
     expect(screen.getByTitle('chat.message_item.next_branch')).toBeInTheDocument();
   });
 });
+
+describe('MessageItem：文字和工具照順序（chat-readability A2）', () => {
+  beforeEach(() => { translation.current = null; });
+
+  const reply = (extra: Record<string, unknown>) =>
+    ({ ...mockHistory.messages['2'], role: 'assistant' as const, ...extra }) as any;
+  const positions = (container: HTMLElement, ...texts: string[]) =>
+    texts.map(text => (container.textContent ?? '').indexOf(text));
+
+  it('puts the tools of a round between its text and the next text', () => {
+    const msg = reply({
+      content: '先看一下。好了。',
+      steps: [{ id: 'c1', tool: 'read', args: {}, status: 'success', textAt: 5 }],
+    });
+    const { container } = render(<MessageItem {...defaultProps} msg={msg} />);
+    const [first, tools, second] = positions(container, '先看一下。', '已調用 1 個工具', '好了。');
+    expect(first).toBeGreaterThanOrEqual(0);
+    expect(tools).toBeGreaterThan(first);
+    expect(second).toBeGreaterThan(tools);
+    expect(screen.queryByTestId('tool-step-tracker')).toBeNull();
+  });
+
+  it('keeps the old layout for a reply saved before positions existed', () => {
+    const msg = reply({ content: '舊的回覆', steps: [{ id: 'c1', tool: 'read', args: {}, status: 'success' }] });
+    render(<MessageItem {...defaultProps} msg={msg} />);
+    expect(screen.getByTestId('tool-step-tracker')).toBeInTheDocument();
+    expect(screen.queryByText(/已調用 1 個工具/)).toBeNull();
+  });
+
+  it('does not interleave a group chat', () => {
+    const msg = reply({ content: '大家好', steps: [{ id: 'c1', tool: 'read', args: {}, status: 'success', textAt: 1 }] });
+    render(<MessageItem {...defaultProps} msg={msg} groupChat />);
+    expect(screen.getByTestId('tool-step-tracker')).toBeInTheDocument();
+    expect(screen.getByText('大家好')).toBeInTheDocument();
+  });
+
+  it('does not interleave a reply written by the group, even after switching to a single soul', () => {
+    const msg = reply({ name: 'toukagroup', content: '大家好', steps: [{ id: 'c1', tool: 'read', args: {}, status: 'success', textAt: 1 }] });
+    render(<MessageItem {...defaultProps} msg={msg} />);
+    expect(screen.getByTestId('tool-step-tracker')).toBeInTheDocument();
+  });
+
+  it('treats **【重點】** in a single reply as text, not as group chat bubbles, once it has positions', () => {
+    const msg = reply({
+      content: '**【重點】**：記得存檔。',
+      steps: [{ id: 'c1', tool: 'read', args: {}, status: 'success', textAt: 0 }],
+    });
+    const { container } = render(<MessageItem {...defaultProps} msg={msg} />);
+    expect(container.textContent).toContain('【重點】');
+    expect(screen.queryByText('重點', { selector: 'div.absolute' })).toBeNull();
+  });
+
+  it('does not repeat a tool note for a tool that already has a row', () => {
+    const msg = reply({
+      content: '好',
+      steps: [{ id: 'c1', tool: 'read', args: {}, status: 'success', textAt: 1 }],
+      notices: [{ kind: 'tool_finished', params: { tool: 'read', time: '10:00', call_id: 'c1' } }],
+    });
+    render(<MessageItem {...defaultProps} msg={msg} />);
+    expect(screen.queryByText(/系統提示/)).toBeNull();
+  });
+});

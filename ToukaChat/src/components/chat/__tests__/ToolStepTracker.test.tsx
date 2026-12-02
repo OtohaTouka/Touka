@@ -95,3 +95,31 @@ describe('ToolStepTracker — P3 structured card', () => {
     expect(screen.getByText(/changed line/)).toBeInTheDocument();
   });
 });
+
+describe('ToolStepTracker — chat-readability A2', () => {
+  it('labels a step that never ran and still lets you read why', () => {
+    const steps: ToolStep[] = [{
+      id: 'c9', tool: 'no_such_tool', args: null, status: 'error', blocked: true,
+      result: '{"error_class": "permission_denied", "message": "沒有這個工具", "suggestion": "換一個"}',
+      errorClass: 'permission_denied',
+    }];
+    render(<ToolStepTracker steps={steps} />);
+    const row = screen.getByRole('button');
+    expect(row).toHaveTextContent('沒有執行：no_such_tool');
+    fireEvent.click(row);
+    expect(screen.getByText('沒有這個工具')).toBeInTheDocument();
+  });
+
+  it('shows when a step finished and how long it took', () => {
+    const steps: ToolStep[] = [
+      { id: 'c1', tool: 'read', args: {}, status: 'success', result: 'ok', finishedAt: 1796176801000, durationMs: 12 },
+      { id: 'c2', tool: 'read', args: {}, status: 'success', result: 'ok', finishedAt: 1796176809000, durationMs: 2345 },
+      { id: 'c3', tool: 'read', args: {}, status: 'success', result: 'ok' },
+    ];
+    render(<ToolStepTracker steps={steps} />);
+    const rows = screen.getAllByRole('button');
+    expect(rows[0]).toHaveTextContent(/10:00:01.*12 毫秒/);
+    expect(rows[1]).toHaveTextContent(/10:00:09.*2\.3 秒/);
+    expect(rows[2].textContent).not.toMatch(/毫秒|秒/);
+  });
+});

@@ -205,7 +205,8 @@ test("工具缺必要參數：回一般的參數錯誤，不算工具失敗", as
   await approveButton(page).click();
   await expect(page.getByText(FAKE_AFTER_TOOL_REPLY).first()).toBeVisible();
   await composer(page).waitFor();
-  await page.getByText(/已調用/).last().click();
+  // 失敗的那一組會自己打開；點工具那一列（不是「已調用 N 個工具」那行摘要）看結果
+  await page.getByText(/已調用：/).last().click();
   await expect(page.getByText(/missing required parameters: content/).first()).toBeVisible();
   await shot(page, info, "validation-error");
 

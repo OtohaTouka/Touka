@@ -62,6 +62,7 @@ def test_result_sse_success_frozen_keys():
     assert e.to_result_sse() == {
         "type": "tool_result",
         "id": "c1",
+        "tool": "read",  # 畫面把沒有開始事件的結果建成一列時要知道是哪個工具（只加欄位）
         "result": "hello",
         "status": "success",
     }

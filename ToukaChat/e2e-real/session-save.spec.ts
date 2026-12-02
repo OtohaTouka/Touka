@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { adminLogin, createSoul, disableHooks, latestSessionId, retitleChat, savedMessages, savedSnapshot, setChatHome } from "./lib/api";
-import { CANARY_API_KEY, FAKE_AFTER_TOOL_REPLY, FAKE_TEXT_REPLY, MODEL_400_REQUEST, MODEL_HOLD_REQUEST, SOUL_ID, writeRequest } from "./lib/constants";
+import { CANARY_API_KEY, FAKE_AFTER_TOOL_REPLY, FAKE_BEFORE_TOOL_TEXT, FAKE_TEXT_REPLY, MODEL_400_REQUEST, MODEL_HOLD_REQUEST, SOUL_ID, writeRequest } from "./lib/constants";
 import { modelCalls, modelHolding, releaseModel, resetRecorders } from "./lib/control";
 import { approveButton } from "./lib/hook_checks";
 import {
@@ -417,12 +417,41 @@ test("有工具步驟的回覆，重新整理之後內容仍然完整", async ({
   await reloadAndSettle(page);
 
   await expect(page.getByText(FAKE_AFTER_TOOL_REPLY).first()).toBeVisible();
-  await expect(page.locator("[data-index]").last().getByText("write").first()).toBeVisible();
+  await expect(page.locator("[data-index]").last().getByText(/已調用 1 個工具：write/)).toBeVisible();
   await expectNoSaveNotice(page);
   expect((await savedSnapshot(adminToken, id)).revision).toBe(before.revision);
   const replies = (await savedMessages(adminToken, id)).filter((message) => message.role === "assistant");
   expect(replies.at(-1)?.steps?.length ?? 0).toBeGreaterThan(0);
   await shot(page, info, "tool-steps-after-reload");
+});
+
+/** 最後一則回覆裡，這幾段字出現的先後（找不到是 -1）。 */
+async function orderInLastReply(page: Page, ...texts: (string | RegExp)[]): Promise<number[]> {
+  const content = (await page.locator("[data-index]").last().textContent()) ?? "";
+  return texts.map((text) => (typeof text === "string" ? content.indexOf(text) : content.search(text)));
+}
+
+test("同一輪先寫字再叫工具：工具排在兩段字中間，重新整理後一樣（chat-readability A2）", async ({ page }, info) => {
+  await sendMessage(page, writeRequest(`session-order-${Date.now()}.txt`));
+  await approveButton(page).click();
+  await expect(page.getByText(FAKE_AFTER_TOOL_REPLY).first()).toBeVisible();
+  await turnEnded(page);
+  const expectInOrder = async () => {
+    const [before, tools, after] = await orderInLastReply(page, FAKE_BEFORE_TOOL_TEXT, /已調用 1 個工具/, FAKE_AFTER_TOOL_REPLY);
+    expect(before).toBeGreaterThanOrEqual(0);
+    expect(tools).toBeGreaterThan(before);
+    expect(after).toBeGreaterThan(tools);
+  };
+  await expectInOrder();
+  await shot(page, info, "text-tools-text");
+
+  await reloadAndSettle(page);
+  await expect(page.getByText(FAKE_AFTER_TOOL_REPLY).first()).toBeVisible();
+  await expectInOrder();
+  const id = await latestSessionId(adminToken);
+  const reply = (await savedMessages(adminToken, id)).filter((message) => message.role === "assistant").at(-1);
+  const [step] = (reply?.steps ?? []) as { textAt?: unknown }[];
+  expect(step?.textAt).toBe(FAKE_BEFORE_TOOL_TEXT.length);
 });
 
 test("原頁來不及存完整內容就關掉：後端存的那份已有工具步驟，重新整理後還在", async ({ page }) => {

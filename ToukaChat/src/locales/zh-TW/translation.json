@@ -1660,6 +1660,7 @@
       "tool_blocked": "攔截未授權調用：{{tool}}",
       "hook_denied": "hook 拒絕：{{tool}}",
       "approval_blocked": "需要人核准但沒人在場，沒有執行：{{tool}}",
+      "review_denied": "審查員不准，沒有執行：{{tool}}",
       "rounds_exhausted": "工具輪額度已盡（{{rounds}} 輪），進行最後總結。",
       "cost_exhausted": "已達總量上限（累計成本），進行最後總結。",
       "interrupted": "已由使用者中斷。",
@@ -1777,12 +1778,28 @@
       "status": {
         "calling": "正在調用",
         "called": "已調用",
-        "awaiting_approval": "等待審批"
+        "awaiting_approval": "等待審批",
+        "not_run": "沒有執行"
       },
       "label_tool_separator": "：",
       "memory_used_title": "使用了記憶：{{access}}",
       "memory_badge": "記憶：{{access}}",
-      "suggestion_label": "建議："
+      "suggestion_label": "建議：",
+      "finished_at": "{{time}} 完成",
+      "duration_ms": "{{value}} 毫秒",
+      "duration_s": "{{value}} 秒",
+      "duration_min": "{{minutes}} 分 {{seconds}} 秒"
+    },
+    "tool_group": {
+      "summary": "已調用 {{count}} 個工具：{{tools}}",
+      "notes": "（{{notes}}）",
+      "note": {
+        "failed": "{{count}} 個失敗",
+        "not_run": "{{count}} 個沒有執行",
+        "running": "{{count}} 個執行中",
+        "awaiting": "{{count}} 個等待審批",
+        "form": "{{count}} 個等待填寫"
+      }
     },
     "tool_approval_card": {
       "title": "此調用需要你的批准：{{tool}}",
