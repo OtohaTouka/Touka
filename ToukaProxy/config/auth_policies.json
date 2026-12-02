@@ -111,12 +111,12 @@
         "action_param": "action",
         "actions": {
           "get_board": "read_only",
-          "get": "read_only",
           "await_dispatch_result": "read_only",
           "initialize": "safe",
-          "init": "safe",
           "update_status": "safe",
-          "update": "safe",
+          "add_tasks": "safe",
+          "edit_task": "safe",
+          "remove_task": "safe",
           "finalize": "safe",
           "request_review": "safe"
         }

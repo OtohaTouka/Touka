@@ -126,6 +126,29 @@ CASES = [
         },
     ),
     (
+        "mission_tools",
+        {
+            "action": "add_tasks",
+            "tasks": [TASK_INPUT],
+            "after_task_id": "task-before",
+            "target_agent_id": "DispatchAgent",
+        },
+    ),
+    (
+        "mission_tools",
+        {
+            "action": "edit_task",
+            "task_id": "task-a",
+            "description": "rewritten step",
+            "dependency_task_ids": ["task-before"],
+            "target_agent_id": "DispatchAgent",
+        },
+    ),
+    (
+        "mission_tools",
+        {"action": "remove_task", "task_id": "task-a", "target_agent_id": "DispatchAgent"},
+    ),
+    (
         "evolution_implement_and_verify",
         {
             "skill_id": "sample-tool",
@@ -305,10 +328,28 @@ async def _memory_observation(
     return {"action": action, **public}
 
 
+def _restored_tasks(initial: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """引擎收到的步驟還原成公開欄位（initialize、add_tasks 共用）."""
+    return [
+        {
+            "task_id": item.id,
+            "description": item.description,
+            "dependency_task_ids": item.dependencies,
+            "verification_cmd": item.verification_cmd,
+            "boundary_rules": item.boundary_rules,
+            "review_required": item.review_required,
+            "review_risk": item.review_risk,
+            "test_log": item.test_log,
+            "artifact_refs": item.artifact_refs,
+        }
+        for item in (Task(**raw) for raw in initial)
+    ]
+
+
 async def _mission_observation(
     monkeypatch: pytest.MonkeyPatch, args: dict[str, Any]
 ) -> dict[str, Any]:
-    task = Task(id="task-a", description="task", status="DONE")
+    task = Task(id="task-a", description="task", status="DOING")
     state = SimpleNamespace(
         tasks=[task],
         metadata={},
@@ -318,12 +359,16 @@ async def _mission_observation(
         final_verdict="accepted evidence",
     )
     manager = MagicMock()
+    manager.idle_lists_cleared = 0  # 收尾輔助函式讀它（ADR-0343 PR 2）
     manager.initialize_mission = AsyncMock(return_value=state)
     manager.save_mission = AsyncMock()
     manager.get_current_mission = AsyncMock(return_value=state)
     manager.update_task = AsyncMock()
     manager.finalize_mission = AsyncMock(return_value=state)
-    monkeypatch.setattr("memory_server.services.mission_manager.MissionManager", lambda: manager)
+    manager.add_tasks = AsyncMock(return_value=state)
+    manager.edit_task = AsyncMock(return_value=state)
+    manager.remove_task = AsyncMock(return_value=state)
+    monkeypatch.setattr(mission_tools, "MissionManager", lambda: manager)
     callbacks = MagicMock()
     callbacks.generate_token.return_value = "generated-token"
     callbacks.wait_for_result = AsyncMock(return_value={"status": "DONE", "task_id": "task-a"})
@@ -340,23 +385,7 @@ async def _mission_observation(
     action = args["action"]
     if action == "initialize":
         actual = dict(manager.initialize_mission.await_args.kwargs)
-        initial = actual.pop("initial_tasks")
-        actual_tasks = [Task(**item) for item in initial]
-        restored = []
-        for item in actual_tasks:
-            restored.append(
-                {
-                    "task_id": item.id,
-                    "description": item.description,
-                    "dependency_task_ids": item.dependencies,
-                    "verification_cmd": item.verification_cmd,
-                    "boundary_rules": item.boundary_rules,
-                    "review_required": item.review_required,
-                    "review_risk": item.review_risk,
-                    "test_log": item.test_log,
-                    "artifact_refs": item.artifact_refs,
-                }
-            )
+        restored = _restored_tasks(actual.pop("initial_tasks"))
         callbacks.register.assert_called_once_with("generated-token")
         return {
             "action": "initialize",
@@ -388,6 +417,26 @@ async def _mission_observation(
             "verdict": manager.finalize_mission.await_args.args[1],
             "target_agent_id": manager.finalize_mission.await_args.args[2],
         }
+    if action == "add_tasks":
+        added = manager.add_tasks.await_args.args
+        return {
+            "action": action,
+            "tasks": _restored_tasks(added[1]),
+            "after_task_id": added[2],
+            "target_agent_id": added[3],
+        }
+    if action == "edit_task":
+        edited = manager.edit_task.await_args
+        return {
+            "action": action,
+            "task_id": edited.args[1],
+            "description": edited.kwargs["description"],
+            "dependency_task_ids": edited.kwargs["dependencies"],
+            "target_agent_id": edited.kwargs["target_agent_id"],
+        }
+    if action == "remove_task":
+        removed = manager.remove_task.await_args.args
+        return {"action": action, "task_id": removed[1], "target_agent_id": removed[2]}
     actual = review.await_args.kwargs
     return {
         "action": "request_review",
