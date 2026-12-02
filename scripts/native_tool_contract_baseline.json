@@ -4134,6 +4134,10 @@
           ],
           [
             "kwargs",
+            "_emit_event"
+          ],
+          [
+            "kwargs",
             "target_agent_id"
           ]
         ],

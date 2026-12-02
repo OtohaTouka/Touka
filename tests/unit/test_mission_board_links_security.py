@@ -25,6 +25,8 @@ from src.routers.ui_sessions import _require_authenticated
 from src.tools.mission_tools import mission_tools
 
 from tests.support.links import LINK_FOLLOWED, make_dir_link
+from tests.support.session_scope import scope_db as scope_db
+from tests.support.session_scope import seed
 from ToukaDispatch import server as dispatch_server
 
 ALICE = AgentIdentity.for_role(agent_id="Alice", role="Owner")
@@ -181,3 +183,22 @@ def test_the_board_endpoint_treats_a_linked_board_as_no_mission(world: dict[str,
     assert _snapshot(target) == before, LINK_FOLLOWED
     assert CANARY not in resp.text, LINK_FOLLOWED
     assert resp.status_code == 404, resp.text
+
+
+async def test_the_task_list_endpoint_treats_a_linked_board_as_none(
+    world: dict[str, Path], scope_db: Any
+) -> None:
+    """任務清單讀取入口（ADR-0340 PR 3）：看板資料夾換成連結，回 null，另一端沒被讀出、也沒變。"""
+    _ = scope_db
+    await seed("chat", ALICE)
+    target = _swap(world, "missions", "fake_boards")
+    before = _snapshot(target)
+    app.dependency_overrides[_require_authenticated] = lambda: ALICE
+    try:
+        resp = TestClient(app, raise_server_exceptions=False).get("/v1/ui/sessions/chat/task-list")
+    finally:
+        app.dependency_overrides.clear()
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["board"] is None
+    assert CANARY not in resp.text, LINK_FOLLOWED
+    assert _snapshot(target) == before, LINK_FOLLOWED

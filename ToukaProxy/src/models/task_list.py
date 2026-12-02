@@ -11,9 +11,11 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+
+TASK_LIST_EVENT_TYPE: Final = "task_list"  # 串流事件的型別字串只寫在這裡
 
 SCREEN_LIMITS = {  # 名稱對應 mission_manager 的 MAX_* 常數
     "GOAL_CHARS": 500,
@@ -113,7 +115,7 @@ class TaskListView(_ScreenModel):
 class TaskListEvent(_ScreenModel):
     """串流事件 ``task_list``：這段對話的清單現在長這樣；畫面以最後一則為準，不存進回覆."""
 
-    type: Literal["task_list"] = "task_list"
+    type: Literal[TASK_LIST_EVENT_TYPE] = TASK_LIST_EVENT_TYPE
     session_id: Annotated[str, Field(max_length=_L["CONVERSATION_KEY_CHARS"])]
     board: TaskListSummary | None
 

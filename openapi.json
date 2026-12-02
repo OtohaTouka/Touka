@@ -13712,7 +13712,7 @@
           "UI Sessions"
         ],
         "summary": "Get Session Task List",
-        "description": "這段對話的任務清單完整版（ADR-0340 PR 3）；能看這段對話的人才讀得到（同 ``get_session``）.\n\n清單擁有者是對話存檔綁的代理人（正規化），不看任何客戶端標頭（禁令 16）。對話不存在、群聊、\n外部派工、編號不能當清單的鍵、清單檔讀不懂、路上有連結，都回 ``board: null``。",
+        "description": "這段對話的任務清單完整版（ADR-0340 PR 3）；能看這段對話的人才讀得到（同 ``get_session``）.\n\n清單擁有者是對話存檔綁的代理人（正規化），不看任何客戶端標頭（禁令 16）。對話不存在、群聊、\n外部派工、標籤沒人認得、編號不能當清單的鍵、清單檔讀不懂、路上有連結，都回 ``board: null``；\n清單鎖逾時與其他系統錯誤回固定的 500，不帶細節。",
         "operationId": "get_session_task_list_v1_ui_sessions__session_id__task_list_get",
         "security": [
           {
@@ -14733,7 +14733,7 @@
           "UI Sessions"
         ],
         "summary": "Get Session Task List",
-        "description": "這段對話的任務清單完整版（ADR-0340 PR 3）；能看這段對話的人才讀得到（同 ``get_session``）.\n\n清單擁有者是對話存檔綁的代理人（正規化），不看任何客戶端標頭（禁令 16）。對話不存在、群聊、\n外部派工、編號不能當清單的鍵、清單檔讀不懂、路上有連結，都回 ``board: null``。",
+        "description": "這段對話的任務清單完整版（ADR-0340 PR 3）；能看這段對話的人才讀得到（同 ``get_session``）.\n\n清單擁有者是對話存檔綁的代理人（正規化），不看任何客戶端標頭（禁令 16）。對話不存在、群聊、\n外部派工、標籤沒人認得、編號不能當清單的鍵、清單檔讀不懂、路上有連結，都回 ``board: null``；\n清單鎖逾時與其他系統錯誤回固定的 500，不帶細節。",
         "operationId": "get_session_task_list_ui_sessions__session_id__task_list_get",
         "security": [
           {

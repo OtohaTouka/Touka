@@ -76,7 +76,11 @@ def _bound_to_owner(bound: str | None, owner: AgentIdentity) -> bool:
 
 
 def _requester_may_use(ctx: Any, binding: SessionBinding) -> bool:
-    """發這個請求的人能用這段對話；對話沒有擁有者（舊資料）時照舊只看綁定."""
+    """發這個請求的人能用這段對話.
+
+    網頁請求者照 ``can_access_session``（對話沒有擁有者時也一樣跑）；只有人類 principal 時要是
+    對話擁有者本人，對話沒有擁有者（舊資料）就照舊只看綁定。
+    """
     requester = ctx.get("ui_requester")
     if isinstance(requester, AgentIdentity):
         return can_access_session(requester, binding.agent_id, binding.owner_user_id)

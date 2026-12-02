@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 from unittest.mock import AsyncMock
 
 import pytest
@@ -26,11 +26,13 @@ from memory_server.services import mission_manager as storage
 from memory_server.services.mission_manager import MissionManager
 from openapi_merge import OpenAPIMergeConflict, merge_schemas
 from src.main import app
+from src.models import task_list as screen_models
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.models.session_persistence import TRANSPORT_MODELS
 from src.models.task_list import (
     SCREEN_LIMITS,
+    TASK_LIST_EVENT_TYPE,
     TaskListEvent,
     TaskListRemovedStep,
     TaskListResponse,
@@ -41,11 +43,11 @@ from src.models.task_list import (
 )
 from src.services.mission_conversation import board_conversation
 from src.services.mission_status import REASON_LIMIT
+from src.services.review import review_loop
 from src.tools import mission_tools as mt
 from src.tools.mission_tools import mission_tools
-from src.utils import async_db
+from src.utils import async_db, task_list_events
 from src.utils.task_list_events import (
-    TASK_LIST_EVENT_TYPE,
     task_list_event,
     task_list_summary,
     task_list_view,
@@ -186,7 +188,10 @@ def test_the_summary_has_status_and_reason_per_step() -> None:
 def test_old_content_past_the_limits_is_cut_for_the_screen() -> None:
     """既有超過上限的內容照舊讀得到：畫面截短，不讓回應驗證失敗變成 500."""
     long_task = Task(
-        id="t1", description="d" * 900, test_log="L" * 9000, verification_cmd="v" * 3000
+        id="t1",
+        description="d" * 900,
+        test_log="H" * 1000 + "M" * 8000 + "12 passed",
+        verification_cmd="v" * 3000,
     )
     state = _state(goal="g" * 900, tasks=[long_task], final_verdict="f" * 3000)
     state.metadata["removed_tasks"] = [
@@ -196,7 +201,10 @@ def test_old_content_past_the_limits_is_cut_for_the_screen() -> None:
     summary = task_list_summary(state)
     assert len(view.goal) == len(summary.goal) == 500
     assert len(view.tasks[0].description) == len(summary.tasks[0].description) == 500
-    assert view.tasks[0].test_log is not None and len(view.tasks[0].test_log) < 9000
+    log = view.tasks[0].test_log  # 和存檔同一套：留開頭 1,000 字和最後 3,000 字
+    assert log is not None and len(log) == SCREEN_LIMITS["TEST_LOG_CHARS"]
+    assert log.startswith("H" * 1000 + storage.TEST_LOG_OMITTED)
+    assert log.endswith("12 passed")
     command = view.tasks[0].verification_cmd
     assert command is not None and len(command) == 2000
     assert view.final_verdict is not None and len(view.final_verdict) == 2000
@@ -244,7 +252,13 @@ def test_the_event_is_the_summary() -> None:
 
 
 def test_the_event_type_has_one_source() -> None:
-    assert TaskListEvent.model_fields["type"].default == TASK_LIST_EVENT_TYPE
+    """型別字串只寫在 ``models/task_list.py`` 的常數；模型的 Literal 與事件函式都引用它."""
+    field = TaskListEvent.model_fields["type"]
+    assert field.default == TASK_LIST_EVENT_TYPE
+    assert get_args(field.annotation) == (TASK_LIST_EVENT_TYPE,)
+    assert task_list_event("c1", _state())["type"] == TASK_LIST_EVENT_TYPE
+    sources = (Path(screen_models.__file__), Path(task_list_events.__file__))
+    assert sum(path.read_text(encoding="utf-8").count('"task_list"') for path in sources) == 1
 
 
 def test_the_event_model_is_in_the_transport_contract() -> None:
@@ -336,10 +350,44 @@ async def test_reads_and_writes_that_change_nothing_push_nothing(on_c1: AsyncMoc
     emit.assert_not_awaited()
 
 
+async def _all_done(emit: AsyncMock, ctx: Any) -> None:
+    await _run("initialize", emit, ctx, goal="g", tasks=TASKS)
+    for task_id in ("t1", "t2"):
+        await _run("update_status", emit, ctx, task_id=task_id, status="DOING")
+        await _run("update_status", emit, ctx, task_id=task_id, status="DONE")
+    emit.reset_mock()
+
+
+async def test_a_finalize_with_a_verdict_pushes_the_list(on_c1: AsyncMock) -> None:
+    """帶驗收結論的 finalize 有寫進清單：回 state，畫面收到一則."""
+    emit = AsyncMock()
+    ctx = _web()
+    await _all_done(emit, ctx)
+    assert (await _run("finalize", emit, ctx, verdict="all good")).startswith("✅")
+    boards = _boards(emit)
+    assert len(boards) == 1 and boards[0]["status"] == "DONE"
+
+
+async def test_a_review_round_pushes_nothing(
+    on_c1: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """互審（request_review）回 board=None：精簡版沒有審查狀態，不送事件（完整版從讀取入口重讀）."""
+    monkeypatch.setattr(mt, "session_project_root", AsyncMock(return_value=None))
+    runner = AsyncMock(return_value=review_loop.ReviewOutcome("REVISING", None, "digest", "note"))
+    monkeypatch.setattr(review_loop, "run_review_round", runner)
+    emit = AsyncMock()
+    ctx = _web()
+    await _run("initialize", emit, ctx, goal="g", tasks=TASKS)
+    emit.reset_mock()
+    assert "REVISING" in await _run("request_review", emit, ctx, task_id="t1")
+    runner.assert_awaited_once()
+    emit.assert_not_awaited()
+
+
 @pytest.mark.parametrize(
     "ctx",
     [
-        {"session_id": "c1", "identity": ALICE},  # 不是網頁聊天串流（內部呼叫、直接打 API）
+        {"session_id": "c1", "identity": ALICE},  # 沒有 resumable_stream 的內部呼叫
         _web(subagent_run=True),
         _web(heartbeat_run=True),
         _web(dispatch_run=True),

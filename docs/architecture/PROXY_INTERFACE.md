@@ -4,9 +4,9 @@
 
 ## 任務清單即時推到畫面與讀取入口（2026-12-02，ADR-0340 PR 3）
 
-- 新入口 `GET /v1/ui/sessions/{session_id}/task-list`（也有 `/ui/...`）回 `TaskListResponse {board: TaskListView | null}`：這段對話的任務清單完整版。要登入；對話存在但 `_can_access_session` 不過回 403 `AUTH_PERMISSION_DENIED`（和 `GET /v1/ui/sessions/{id}` 同一套）；資料庫讀不到回 `SESSION_SAVE_FAILED`。清單擁有者是對話存檔綁的代理人（正規化），不看 `X-Touka-Soul-ID` 等任何標頭。對話不存在、沒有清單、群聊、綁外部派工的對話、編號超過 128 字、清單檔讀不懂、路上有連結，都回 `board: null`，不是 500。
-- 新串流事件 `{"type": "task_list", "session_id": …, "board": TaskListSummary | null}`（`TaskListEvent`，登記在 `TRANSPORT_MODELS`、在 `openapi.json` 與 `api.ts`）：`mission_tools` 真的寫好一張清單後，在這一輪的串流送一次精簡版。只在網頁聊天串流、有人在場（不是子代理、外部派工、排程叫醒）、核對過的這段對話、清單擁有者不是 DispatchAgent 時送；只讀的動作、互審、同一個狀態再標一次不送。事件不存進回覆，重新整理後重播會再送一次，以最後一則為準。精簡版沒有審查狀態、測試紀錄與產出，要看就讀上面的入口。VS Code 擴充的白名單沒有它，會略過；網頁在 PR 4 接上。
-- 兩種畫面資料都不帶 `metadata`（外部派工的回呼憑證）、`evidence_digest`、`reviewer_id`；`artifact_ref` 與 `artifact_refs` 分開（禁令 32）。舊清單超過上限的內容在畫面上截短。
+- 新入口 `GET /v1/ui/sessions/{session_id}/task-list`（也有 `/ui/...`）回 `TaskListResponse {board: TaskListView | null}`：這段對話的任務清單完整版。要登入；對話存在但 `_can_access_session` 不過回 403 `AUTH_PERMISSION_DENIED`（和 `GET /v1/ui/sessions/{id}` 同一套）；資料庫讀不到回 `SESSION_SAVE_FAILED`。清單擁有者是對話存檔綁的代理人（正規化），不看 `X-Touka-Soul-ID` 等任何標頭。對話不存在、沒有清單、群聊、綁外部派工的對話、存檔綁的代理人標籤沒人認得、編號超過 128 字、清單檔讀不懂、路上有連結，都回 `board: null`；清單鎖逾時與其他系統錯誤回固定的 500，不帶細節。
+- 新串流事件 `{"type": "task_list", "session_id": …, "board": TaskListSummary | null}`（`TaskListEvent`，登記在 `TRANSPORT_MODELS`、在 `openapi.json` 與 `api.ts`）：`mission_tools` 真的寫好一張清單後，在這一輪的串流送一次精簡版。只在串流請求（`resumable_stream`）、有人在場（不是子代理、外部派工、排程叫醒）、核對過的這段對話、清單擁有者不是 DispatchAgent 時送：網頁、IDE 與直接打聊天端點的串流都會收到（不認得就略過），沒有 `resumable_stream` 的內部呼叫不送。帶驗收結論的 `finalize` 會送；只讀的動作、互審、同一個狀態再標一次不送。事件不存進回覆，重新整理後重播會再送一次，以最後一則為準。精簡版沒有審查狀態、測試紀錄與產出，要看就讀上面的入口。VS Code 擴充的白名單沒有它，會略過；網頁在 PR 4 接上。
+- 兩種畫面資料都不帶 `metadata`（外部派工的回呼憑證）、`evidence_digest`、`reviewer_id`；`artifact_ref` 與 `artifact_refs` 分開（禁令 32）。舊清單超過上限的內容在畫面上截短（測試紀錄和存檔同一套，留開頭與結尾）。
 - 任務清單用哪段對話（`board_conversation`）多一個條件：發請求的人要能用這段對話。網頁請求照 `can_access_session`；IDE、直接打 API（有人類 principal、沒有網頁請求者）要是對話擁有者本人；對不上落到不屬於任何對話的那張。
 - `get_board` 的工具結果每個欄位壓成一行、中和區塊標籤；測試紀錄與卡住原因接在同一行（` — *Test Log:* …`）。
 - 舊入口 `GET /v1/ui/mission` 這個 PR 不動，PR 4 換畫面時拿掉。沒有新錯誤碼。

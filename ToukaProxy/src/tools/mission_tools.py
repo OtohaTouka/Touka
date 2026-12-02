@@ -658,8 +658,9 @@ def _with_note(text: str, note: str) -> str:
 def _shows_on_screen(call: MissionCall) -> bool:
     """這次的清單推不推到畫面.
 
-    網頁聊天串流而且有人在場（子代理、外部派工、排程叫醒都不算）、核對過的這段對話、清單擁有者
-    不是外部派工（不然最新訊息下面會出現 DispatchAgent 那張）。
+    串流請求（``resumable_stream``：網頁、IDE、直接打聊天端點）而且有人在場（子代理、外部派工、
+    排程叫醒都不算）、核對過的這段對話、清單擁有者不是外部派工（不然最新訊息下面會出現
+    DispatchAgent 那張）。
     """
     owner = call.target_agent_id or call.identity.agent_id
     return (

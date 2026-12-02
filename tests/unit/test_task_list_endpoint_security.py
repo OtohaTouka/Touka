@@ -3,8 +3,8 @@
 - 要登入；別人的對話 403（和 ``get_session`` 同一個 ``_can_access_session``，IDOR）。
 - 清單擁有者是對話存檔綁的代理人（``ToukaSoul<名字>`` 正規化），不看任何客戶端標頭
   （``X-Touka-Soul-ID``、``X-Agent-ID`` 對這個入口沒有作用；禁令 16）。
-- 對話不存在、群聊、外部派工、編號不能當清單的鍵、清單檔讀不懂、路上有連結：都回
-  ``board: null``，不是 500；資料庫讀不到回固定錯誤。
+- 對話不存在、群聊、外部派工、沒人認得的代理人標籤、編號不能當清單的鍵、清單檔讀不懂、路上有
+  連結：都回 ``board: null``；資料庫讀不到回固定錯誤；鎖逾時與其他系統錯誤回固定 500，不帶細節。
 - 回的是完整版：沒有 ``metadata``（外部派工的回呼憑證）、``evidence_digest``。
 
 對話資料庫與 data 根都在沙盒（``scope_db``、``zone_data_root``）；沒有模型呼叫。
@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from fastapi.testclient import TestClient
 from memory_server.models.mission import MissionState, Task, TaskStatus
+from memory_server.services import mission_lock
 from memory_server.services.mission_manager import MissionManager, mission_board_path
 from memory_server.utils.no_follow import LinkRefusedError
 from src.core.exceptions import ErrorCode, ToukaException
@@ -27,11 +28,12 @@ from src.models.identity import AgentIdentity
 from src.models.task_list import TaskListResponse
 from src.routers import ui_sessions
 from src.routers.proxy import _require_authenticated
+from src.services.agent_service import agent_service
 from src.services.identity_router import get_verified_identity
 from src.utils import async_db
 from src.utils.async_db import SessionBinding, SessionPersistenceError
 
-from tests.support.session_scope import ADMIN, HUMAN, A, B, seed
+from tests.support.session_scope import ADMIN, HUMAN, A, B, passport, seed
 from tests.support.session_scope import scope_db as scope_db
 
 if TYPE_CHECKING:
@@ -70,6 +72,28 @@ async def _rebind(session_id: str, agent_id: str) -> None:
             "UPDATE user_sessions SET agent_id = ? WHERE id = ?", (agent_id, session_id)
         )
         await db.commit()
+
+
+def _plant(owner_id: str, conversation: str, goal: str) -> None:
+    """直接寫一份第 2 版的清單檔（不經 MissionManager，擁有者可以是任何標籤）."""
+    path = mission_board_path(owner_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    state = MissionState(
+        mission_id=f"m-{owner_id}", goal=goal, agent_id=owner_id,
+        tasks=[Task(id="t1", description="d", status=TaskStatus.TODO)],
+    )
+    book = {"format": 2, "boards": {conversation: state.model_dump(mode="json")}}
+    path.write_text(json.dumps(book), encoding="utf-8")
+
+
+def _get(session_id: str, identity: AgentIdentity, **headers: str) -> Any:
+    app.dependency_overrides[_require_authenticated] = lambda: identity
+    try:
+        return TestClient(app, raise_server_exceptions=False).get(
+            URL.format(session_id), headers=headers
+        )
+    finally:
+        app.dependency_overrides.clear()
 
 
 # --------------------------------------------------------------------------- #
@@ -133,12 +157,52 @@ async def test_a_toukasoul_prefixed_binding_is_normalized(boards: None) -> None:
     assert response.board is not None and response.board.goal == "normalized"
 
 
-@pytest.mark.parametrize("bound", ["ToukaGroup", "toukagroup", "DispatchAgent"])
-async def test_group_and_dispatch_conversations_are_null(boards: None, bound: str) -> None:
+@pytest.mark.parametrize("bound", ["ToukaGroup", "toukagroup"])
+async def test_a_group_conversation_is_null_even_with_a_group_board(
+    boards: None, bound: str
+) -> None:
+    """群聊：綁定的擁有者底下真的有這段對話的清單，照樣回 null（檢查拿掉就讀得到）."""
     await seed("chat", A)
-    await _board(A, "chat")
+    _plant(bound, "chat", goal="group board")
     await _rebind("chat", bound)
     assert (await _read("chat", ADMIN)).board is None
+
+
+async def test_a_dispatch_conversation_is_null_even_with_the_dispatch_board(boards: None) -> None:
+    """外部派工的清單一律寫在 ``""``；綁 DispatchAgent 的對話照樣回 null，不顯示那張."""
+    dispatch = AgentIdentity.for_role(agent_id="DispatchAgent", role="Base")
+    await MissionManager().initialize_mission(
+        dispatch, "external", [{"id": "t1", "description": "one"}], conversation=""
+    )
+    assert await MissionManager().get_current_mission(dispatch, conversation="chat") is not None
+    await seed("chat", A)
+    await _rebind("chat", "DispatchAgent")
+    assert (await _read("chat", ADMIN)).board is None
+
+
+async def test_an_unknown_bound_label_is_null_and_takes_no_lock(
+    boards: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """存檔綁的標籤沒人認得：直接回 null，不進 MissionManager（不然每個標籤都永久多一把鎖）."""
+    await seed("chat", A)
+    _plant("Nobody", "chat", goal="unknown label")
+    await _rebind("chat", "Nobody")
+    monkeypatch.setattr(agent_service, "identify_agent", lambda _value: None)
+    assert (await _read("chat", ADMIN)).board is None
+    assert "Nobody" not in mission_lock._file_locks
+    assert "Nobody" not in mission_lock._asyncio_locks
+
+
+async def test_debugagent_needs_no_registry_entry(
+    boards: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """系統代理人不一定在註冊表：DebugAgent 的對話照樣讀它自己的清單."""
+    await seed("chat", A)
+    _plant("DebugAgent", "chat", goal="debug board")
+    await _rebind("chat", "DebugAgent")
+    monkeypatch.setattr(agent_service, "identify_agent", lambda _value: None)
+    response = await _read("chat", ADMIN)
+    assert response.board is not None and response.board.goal == "debug board"
 
 
 async def test_a_session_id_that_is_not_a_board_key_is_null(boards: None) -> None:
@@ -158,30 +222,41 @@ def test_headers_do_not_pick_another_board(
 ) -> None:
     """綁 A 的對話：帶 B 的標頭照樣讀 A 那張；B 那張同一個對話編號的清單讀不到."""
     _ = zone_data_root
-    for owner, goal in ((A, "from A"), (B, "from B")):
-        path = mission_board_path(owner.agent_id)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        state = MissionState(
-            mission_id=f"m-{owner.agent_id}", goal=goal, agent_id=owner.agent_id,
-            tasks=[Task(id="t1", description="d", status=TaskStatus.TODO)],
-        )
-        book = {"format": 2, "boards": {"chat": state.model_dump(mode="json")}}
-        path.write_text(json.dumps(book), encoding="utf-8")
+    _plant(A.agent_id, "chat", goal="from A")
+    _plant(B.agent_id, "chat", goal="from B")
+    _bind_to_a(monkeypatch)
+    resp = _get("chat", HUMAN, **{"X-Touka-Soul-ID": B.agent_id, "X-Agent-ID": B.agent_id})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["board"]["goal"] == "from A"
+
+
+def _bind_to_a(monkeypatch: pytest.MonkeyPatch) -> None:
+    """對話 chat 綁 A、擁有者是 HUMAN（不碰資料庫）；A 是認得的靈魂."""
 
     async def binding(_session_id: str) -> SessionBinding:
         return SessionBinding(A.agent_id, HUMAN.agent_id)
 
     monkeypatch.setattr(ui_sessions.session_service, "session_binding", binding)
-    app.dependency_overrides[_require_authenticated] = lambda: HUMAN
-    try:
-        resp = TestClient(app, raise_server_exceptions=False).get(
-            URL.format("chat"),
-            headers={"X-Touka-Soul-ID": B.agent_id, "X-Agent-ID": B.agent_id},
-        )
-    finally:
-        app.dependency_overrides.clear()
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["board"]["goal"] == "from A"
+    monkeypatch.setattr(agent_service, "identify_agent", passport)
+
+
+@pytest.mark.parametrize(
+    "error", [TimeoutError("LOCK-DETAIL missions/x.lock"), OSError("OS-DETAIL temp/locks")]
+)
+def test_a_system_error_is_a_fixed_500_without_details(
+    zone_data_root: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    """清單鎖 30 秒逾時、建鎖資料夾失敗：固定的 500，回應本文不帶例外內容（禁令 23）."""
+    _ = zone_data_root
+    _bind_to_a(monkeypatch)
+
+    async def broken(*_args: Any, **_kwargs: Any) -> None:
+        raise error
+
+    monkeypatch.setattr(MissionManager, "get_current_mission", broken)
+    resp = _get("chat", HUMAN)
+    assert resp.status_code == 500
+    assert "DETAIL" not in resp.text and "lock" not in resp.text.lower()
 
 
 def test_the_endpoint_needs_a_login() -> None:

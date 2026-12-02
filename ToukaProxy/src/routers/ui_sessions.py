@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 from src.config import DEFAULT_WORKSPACE_ROOT
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.history import TreeHistory
-from src.models.identity import AgentIdentity  # noqa: TC001
+from src.models.identity import SYSTEM_AGENT_IDS, AgentIdentity  # noqa: TC001
 from src.models.session_activity import (
     BackgroundActivity,
     FinishedActivity,
@@ -1179,7 +1179,8 @@ async def get_session_task_list(
     """這段對話的任務清單完整版（ADR-0340 PR 3）；能看這段對話的人才讀得到（同 ``get_session``）.
 
     清單擁有者是對話存檔綁的代理人（正規化），不看任何客戶端標頭（禁令 16）。對話不存在、群聊、
-    外部派工、編號不能當清單的鍵、清單檔讀不懂、路上有連結，都回 ``board: null``。
+    外部派工、標籤沒人認得、編號不能當清單的鍵、清單檔讀不懂、路上有連結，都回 ``board: null``；
+    清單鎖逾時與其他系統錯誤回固定的 500，不帶細節。
     """
     try:
         binding = await session_service.session_binding(session_id)
@@ -1194,7 +1195,8 @@ async def get_session_task_list(
 
 async def _session_task_list(session_id: str, bound: str | None) -> TaskListView | None:
     passport = agent_service.identify_agent(bound) if bound else None
-    owner = passport["agent_id"] if passport else bound
+    # 沒人認得的標籤不進 MissionManager（每個標籤都會永久多一把鎖）；系統代理人不一定在註冊表
+    owner = passport["agent_id"] if passport else (bound if bound in SYSTEM_AGENT_IDS else None)
     if (
         not owner
         or is_group_model(owner)
