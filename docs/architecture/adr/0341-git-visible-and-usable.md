@@ -6,7 +6,7 @@
 - 相關：[ADR-0246](0246-model-layer-stage-2b-2c.md)（底線；本 ADR 加 F8，只會更嚴，已回指）、[ADR-0332](0332-dedicated-project-space.md)（決定 9「proxy 與執行器都不跑 git」；本 ADR 把讀取擴大到物件與 refs，仍不跑 git，已回指）、[ADR-0228](0228-native-tool-public-input-contracts.md)（工具合約）、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（執行器與核准）、[ADR-0331](0331-complexity-ratchet.md)（複雜度棘輪）
 - 影響範圍（PR 5）：`ToukaProxy/src/utils/git_command.py`（新：git 2.47 內建子指令名單、F8 的子指令與每個子指令准許的選項、受保護分支名）、`utils/hard_floor.py`（F8）、`models/safety.py`（說明）、`services/handover_service.py`（刪除）、`routers/ui_sessions.py`（換靈魂不再寫交班檔）、`docs/rules/proxy.md`（禁令 64、§2 底線）
 - 影響範圍（PR 1a）：新 `utils/git_objects.py`、`utils/git_refs.py`、`utils/git_config.py`、`utils/repo_paths.py`、`services/project_root_gate.py`；`utils/git_index.py`（`read_index_entries`）、`services/resource_manager.py`（`git_dir_of`、`git_read`、`git_list`、`git_pack`、`project_lstat`）、ToukaMemory `utils/no_follow.py`（`lstat_no_follow`、列資料夾的筆數上限）、`utils/secrets.py`（`find_secrets`）、`utils/hard_floor.py`（`is_secret_path`）、`utils/archive_names.py`（Windows 名稱與 `.git` 寫法改從 `repo_paths` 匯入）、`utils/isolation_policy.py`（`WINDOWS_RESERVED_NAMES` 補 COM0、LPT0、上標數字、CONIN$、CONOUT$）、`tools/project_tools.py`（改用共用閘門，行為不變）
-- 影響範圍（PR 1b）：新 `utils/git_ignore.py`、`utils/git_diff.py`、`services/git_read.py`；`services/resource_manager.py`（`project_list`、`project_read`；`git_list` 數到上限算太大；區的拒絕改原因碼 `GIT_ZONE`）、`utils/git_objects.py`（`GIT_ZONE`、`GIT_TIMEOUT`、一個 store 的讀取次數上限與每次讀前的時限檢查）、`utils/git_config.py`（`core.ignorecase`、`core.excludesFile`）、`utils/repo_paths.py`（`is_repo_part`）、`utils/git_command.py`（私鑰檔名，和 PR 4a 共用）
+- 影響範圍（PR 1b）：新 `utils/git_ignore.py`、`utils/git_diff.py`、`services/git_read.py`；`services/resource_manager.py`（`GitRoot`、`git_root`、`git_walk`、`project_read`；讀 git 的方法收到 `GitRoot` 不重驗根、路上每一層比對區的身分；`_git_file` 比對開檔前後是同一個檔；`git_list` 數到上限算太大；區的拒絕改原因碼 `GIT_ZONE`）、ToukaMemory `utils/no_follow.py`（`walk_select_pruned` 的 `max_names`）、`utils/git_objects.py`（`GIT_ZONE`、`GIT_TIMEOUT`、一個 store 的讀取次數上限與每次讀前的時限檢查）、`utils/git_config.py`（`core.ignorecase`、`core.excludesFile`）、`utils/repo_paths.py`（`is_repo_part`）、`utils/git_command.py`（私鑰與帳密檔名，和 PR 4a 共用）
 - 影響範圍（PR 2 起，計畫附錄 A3）：`utils/turn_files.py`、`services/git_turn_changes.py`、新工具 `git`／`git_write`、新路由 `routers/project_git.py`、`dispatcher.py` 的 `_pump_ui_stream`、`routers/heartbeat.py`、`utils/tool_step_collector.py`；ToukaChat 的頂列分支、專案側欄 git 區塊、diff 對話框、回合卡片
 
 ## 背景
@@ -62,15 +62,18 @@
    - **金鑰掃描**（`find_secrets`，給 PR 4a 的 commit 前檢查）：只回第幾行與種類，不回比對到的文字；共用既有樣式（PRIVATE KEY 改成找標記的線性寫法，既有樣式與 `redact_secrets_from_content` 不改）。`re` 比對時不放 GIL，所以分段掃（每段 16 KiB、重疊 4 KiB），每次呼叫都短，不會卡住 Touka。整次超過 60 秒或命中超過 1,000 個都丟 `SecretScanIncompleteError`，呼叫端當成拒絕。
 9. **讀 git 的服務**（PR 1b，`services/git_read.py`）：還沒有呼叫端（畫面是 PR 2、「看」的工具是 PR 4b、回合卡片是 PR 3），Touka 的行為不變。
    - **入口**：`head_summary`、`status`、`file_diff`、`log`、`branches`、`snapshot`、`compare_snapshots`，都在 `asyncio.to_thread` 跑。讀不了時 `head_summary`、`status`、`snapshot`、`compare_snapshots` 回 `state`（`no_git`、`unsupported`、`outside`、`too_large`、`timeout`，附 `reason`），`file_diff`、`log`、`branches` 丟 `GitStateError`（同樣的 `state`；請求不合格是 `bad_request`，`reason` 是 `path`、`base` 或 `expect`）。根包含代理人資料夾是 `unsupported`、`reason` 為 `git_zone`（畫面才能說清楚）。專案根閘門由呼叫端先過。
-   - **同時數與時限**：全系統同時 2 個（滿了丟 `GitBusyError`，畫面回 429）；被取消的請求等它的執行緒真的結束才還名額。每個請求 10 秒、回合開始的快照 1.5 秒、結束的比較 3 秒；每次讀物件、列資料夾、讀檔比內容、Myers 每一輪之前查時限，時間到是 `GIT_TIMEOUT`（不是 `OSError`，不會被當成壞資料）。上限優先，時限是最後一道。
-   - **上限**（模組常數）：狀態走訪的項目加 index 項目 5 萬、快照 2 萬、一個資料夾 1 萬（數到上限就算太大：列的時候剛好有檔案被刪會少列，不能當完整）、index 64 MiB、一個請求為了比內容讀進的檔案合計 256 MiB、回傳的檔案 500 筆（`counts` 是全部的）、log 50 個；一個請求只開一個 `ObjectStore`，每個 store 最多讀 2 萬次物件（很多很小的 tree 時耗時看次數）。
-   - **狀態**：和 `git status --porcelain=v2 -uall`（不開改名偵測）相同的 XY：暫存區對 HEAD、工作區對暫存區；衝突照各 stage 對成 `UU`、`AA`、`DU`、`UD`、`AU`、`UA`、`DD`（不算進 staged、unstaged）；intent-to-add 是 `.A`；只在 HEAD 的是 `D.`；子資料夾裡的另一個 repo 列成一個資料夾（`dir/`）；被忽略的資料夾裡 tracked 的檔照常比。stat（mtime、ctime、大小，ino 不是 0 時也比）和 index 一樣就算沒改，不早於 index 本身的（racy git）另外比內容；`core.filemode` 不是 false 時看執行位元。
+   - **同時數與時限**：畫面與工具同時 2 個，回合快照與比較另外 2 個（兩組互不排擠，最多 4 個執行緒同時在讀；滿了丟 `GitBusyError`，畫面回 429）；被取消的請求等它的執行緒真的結束才還名額。每個請求 10 秒、回合開始的快照 1.5 秒、結束的比較 3 秒；每次讀物件、讀檔比內容、Myers 每一輪、走訪每 64 項、檔案的忽略判斷每 256 項、狀態每 1,024 個 index 項目查一次時限，時間到是 `GIT_TIMEOUT`（不是 `OSError`，不會被當成壞資料）。上限優先，時限是最後一道。
+   - **一個請求只驗一次根、只走一次**：`rm.git_root` 給一個 `GitRoot`（字面與身分都看過根不在區裡、不包含區），讀 git 的 RM 方法收到它就不再重驗根；讀檔時路上每一層資料夾第一次碰到就 lstat、用 `ZoneMarkers` 比身分（結果記在這個請求的 `GitRoot` 上），經別的掛載路徑碰到的區也認得出來。`GitRoot` 只在建立它的請求、執行緒裡用。狀態與快照用 `rm.git_walk` 走一次專案根（不跟隨連結、途中遇到區整個拒絕）：一個資料夾先給檔案再進子資料夾，所以 `.gitignore` 在判斷子資料夾前就讀到，檔案的忽略判斷等整棵走完再算；下面有 tracked 檔的路徑用排序後的二分搜尋查，不建每一層的集合。這台 Windows 上 300 個資料夾的快照約 0.4 秒（原本每個資料夾約 5.8 毫秒）。
+   - **上限**（模組常數）：狀態走訪的項目加 index 項目 5 萬、快照 2 萬、一個資料夾 1 萬（數到上限就算太大：列的時候剛好有檔案被刪會少列，不能當完整）、index 64 MiB、index 所有路徑的段落合計 100 萬（很深的路徑逐層處理會很慢）、一個請求為了比內容讀進的檔案合計 256 MiB（讀的上限是剩下的額度，剩下的不夠就是整個請求太大，一個檔超過 32 MiB 只是那個檔太大）、回傳的檔案 500 筆（`counts` 是全部的）、log 50 個；一個請求只開一個 `ObjectStore`，每個 store 最多讀 2 萬次物件（很多很小的 tree 時耗時看次數）。
+   - **狀態**：和 `git status --porcelain=v2 -uall`（不開改名偵測）相同的 XY：暫存區對 HEAD、工作區對暫存區；衝突照各 stage 對成 `UU`、`AA`、`DU`、`UD`、`AU`、`UA`、`DD`（不算進 staged、unstaged）；intent-to-add 是 `.A`；只在 HEAD 的是 `D.`；子資料夾裡的另一個 repo（`.git` 資料夾、`.git` 檔、`git~1` 這類寫法）列成一個資料夾（`dir/`），子模組（index 裡的 gitlink）不往下列；被忽略的資料夾裡 tracked 的檔照常比。stat（mtime、ctime、大小，ino 不是 0 時也比）和 index 一樣就算沒改，不早於 index 本身的（racy git）另外比內容；`core.filemode` 不是 false 時看執行位元。
    - **gitignore**（`utils/git_ignore.py`）：自寫比對，不用 `re`、不用 pathspec。每條規則編成位元表示的 NFA，時間和「規則數 × 路徑長」成正比；語意照 git 的 `dir.c` 與 `wildmatch.c`（含字元集、字元類、`**` 只在開頭或斜線後且接斜線或結尾、最後一條比到的算數、近的 `.gitignore` 先於遠的、`info/exclude` 最後、被排除的資料夾不往下走、`core.ignorecase`）。每條 1,024 字、`**` 8 個、一個 repo 1 萬條、比對工作量 400 萬，超過任何一項時新檔不列（`untracked_listed=false`），快照拒絕（`too_large`、`reason` 為 `ignore_rules`）。
-   - **diff**（`utils/git_diff.py`）：兩邊都 ≤ 2,000 行且 ≤ 256 KiB 的文字檔（開頭 8,000 位元組有 NUL 是二進位）才做；Myers 編輯距離 ≤ 1,000，只有新增或只有刪除（含新檔、刪檔）不用找、一定有行數；輸出和 `git diff -U3`（不開縮排啟發）相同的 hunk，最多 2,000 行。`base` 是 `HEAD`、`INDEX` 或這個 repo 讀得到的 40 位 commit；`against` 是工作區或 index（`git diff --cached`）；`hash` 是新那邊的內容編號，`expect` 和它不同就 `changed_since`。
-   - **不顯示內容**：`.env` 類、Touka 的密碼檔名、私鑰檔名（`utils/git_command.py` 的 `PRIVATE_KEY_NAMES`、`PRIVATE_KEY_SUFFIXES`，和 PR 4a 的不能 commit 共用），以及 `st_nlink > 1` 的檔（hardlink 能把上面這些換個名字；看的是開檔後的 fstat）。這些不給 diff、行數、內容編號，也不比 `expect`（不然能拿編號猜內容）。
-   - **gitdir 在專案根裡**（`gitdir: src/fake`）：走訪排除實際的 gitdir 與 commondir，不列成新檔（git 會列）；index 裡的原始位元組路徑碰檔案系統前先過 `split_repo_path`，不安全的不讀、狀態標成可能不準（`approximate`）；`flatten_tree` 給的 HEAD 路徑只拿來比對，不碰檔案系統。
+   - **diff**（`utils/git_diff.py`）：兩邊都 ≤ 2,000 行且 ≤ 256 KiB 的文字檔（開頭 8,000 位元組有 NUL 是二進位）才做；Myers 編輯距離 ≤ 1,000，只有新增或只有刪除（含新檔、刪檔）不用找、一定有行數；輸出 `git diff -U3`（不開縮排啟發）樣式的 hunk，最多 2,000 行，行數（`--numstat`）和 git 相同，重複的行多時 hunk 的位置可能和 git 不同。`base` 是 `HEAD`、`INDEX` 或這個 repo 讀得到的 40 位 commit；`against` 是工作區或 index（`git diff --cached`）；`hash` 是新那邊的內容編號，`expect` 和它不同就 `changed_since`。gitdir、commondir 裡的路徑與資料夾回 `bad_request`（`reason` 為 `path`）。
+   - **不顯示內容**：`.env` 類、Touka 的密碼檔名、私鑰與帳密檔名（`utils/git_command.py` 的 `PRIVATE_KEY_NAMES`、`PRIVATE_KEY_SUFFIXES`、`CREDENTIAL_FILE_NAMES`、`CREDENTIAL_FILE_SUFFIXES`，和 PR 4a 的不能 commit 共用），以及 `st_nlink > 1` 的檔（hardlink 能把上面這些換個名字）。讀檔時開檔前的 lstat 與開檔後的 fstat 要是同一個檔（`st_dev`、`st_ino`）、連結數相同，不然當成被換掉（`GIT_INVALID`）。這些不給 diff、行數、內容編號，也不比 `expect`（不然能拿編號猜內容）；`base` 只能是 `HEAD`、`INDEX`（拿自己做的 commit 當基準就能驗證猜的內容，別的是 `bad_request`、`reason` 為 `base`）；回合中刪掉的也不給行數。
+   - **gitdir 在專案根裡**（`gitdir: src/fake`）：走訪排除實際的 gitdir 與 commondir，不列成新檔（git 會列），也不給 diff；index 裡的原始位元組路徑碰檔案系統前先過 `split_repo_path`，不安全的不讀、狀態標成可能不準（`approximate`）；`flatten_tree` 給的 HEAD 路徑只拿來比對，不碰檔案系統。
    - **可能不準**（`approximate=true`）：repo 設定有 `include`、換行轉換（`core.autocrlf`）或 `core.excludesFile`，工作區有 `.gitattributes`，有子模組，連結或超過 32 MiB 的檔 stat 變了（不讀內容、直接當改了），或有不安全的名稱。
-   - **回合快照**：記 index 裡的檔與沒被忽略的新檔的 stat、各層 `.gitignore`／`.gitattributes` 的 stat，以及 gitdir、commondir 底下除了 `objects`、`refs`、`logs`、`index`、`HEAD`、`ORIG_HEAD`、`FETCH_HEAD`、`COMMIT_EDITMSG`、`*.lock`（任何一層的同名項目）以外所有檔的 stat；開始時「乾淨」的檔（stat 和 index 一樣，racy 的另外比內容）記下內容編號。結束時再拍一次，stat 不同的是候選，算內容後拿掉「開始時乾淨、現在也和開始時的 HEAD 一樣」的；+／− 照 diff 的上限；`commits` 從結束的 HEAD 往回數到開始的 HEAD（最多 50）；`.git` 底下或規則檔的 stat 變了就 `config_changed`。最多 200 個檔（`truncated`）。
+   - **回合快照**：記 index 裡的檔與沒被忽略的新檔的 stat、各層 `.gitignore`／`.gitattributes` 的 stat，以及 gitdir、commondir 底下除了 `objects`、`refs`、`logs`、`index`、`HEAD`、`ORIG_HEAD`、`FETCH_HEAD`、`COMMIT_EDITMSG`、`*.lock`（任何一層的同名項目）以外所有檔的 stat；開始時「乾淨」的檔（stat 和 index 一樣，racy 的另外比內容）記下內容編號。結束時再拍一次，stat 不同的是候選，算內容後拿掉「開始時乾淨、現在也和開始時的 HEAD 一樣」的；+／− 照 diff 的上限；`.git` 底下或規則檔的 stat 變了就 `config_changed`。最多 200 個檔（`truncated`）。
+   - **回合卡片不無聲藏東西**：另一個 repo 記成一項（路徑結尾是 `/`，stat 是它的 `.git`），卡片列成一個資料夾、不給行數；名稱不安全的檔只記 stat、不讀內容，卡片列成 `unreadable`（不可印的字元照 Python 的 `repr` 跳脫）；名稱不安全的資料夾不進去，數進 `unlisted`；有這些或和 git 不同的地方時 `approximate`。
+   - **回合中新增的 commit**（`commits`，最多 50）：是 `開始的 HEAD..結束的 HEAD`。先從結束的 HEAD 往回走、停在開始的 HEAD；有路沒停在那裡（例如回合中 reset 回舊的 commit）就先標開始的 HEAD 的祖先（最多 200 個）再數沒標過的；祖先沒標完、往回走又沒有每條路都停在標過的 commit 時是 `None`（不知道）。log 與數 commit 只略過找不到的父 commit（淺複製），壞掉的物件、時限、上限照丟。
 
 ## 修訂
 
@@ -91,7 +94,8 @@
 - **多了 `against` 與 `timeout`**（PR 1b）：A4 的 diff 只有對工作區；加了對 index（`git diff --cached`，給「看」的工具）。A4 的狀態列表沒有 `timeout`，照回合事件的 `state` 補上。
 - **gitdir 在專案根裡時和 git 不同**（PR 1b）：git 把它的檔列成新檔，Touka 不列（PR 1a 留下的事項）。
 - **快照的「開始時乾淨」看內容**（PR 1b）：計畫只說「回合開始時乾淨」。只看 stat 時，和 index 同一刻寫的檔（racy）會被當成開始時就髒，回合裡只是碰過也會列；改成這種檔另外比內容。
-- **停止線**（PR 1b）：計畫估 600～900 行。照進度紀錄交給 1b 的事項與和 git 對照的語意做完約 1,260 行；Owner 12/02 回總覽板第 142 項「全部照建議」，1b 停止線改 1,300（快照照計畫留在 1b）。
+- **停止線**（PR 1b）：計畫估 600～900 行。照進度紀錄交給 1b 的事項與和 git 對照的語意做完約 1,260 行；Owner 12/02 回總覽板第 142 項「全部照建議」，1b 停止線改 1,300（快照照計畫留在 1b）。DEV-B 要求的修正估計超過 1,300，Owner 12/02 回「甲：1,500 全做」（A 全做、B 的數 commit 與時限檢查也做，快照開始的時限維持 1.5 秒，名額分兩組各 2 個）。
+- **已驗過的根是 `str` 的子類別**（PR 1b，DEV-B 修正）：修正計畫寫 `GitRoot` 自己實作 `GitFiles`（讀檔、列資料夾、走訪都經它）。實作改成 `GitRoot` 是字串，照舊傳給既有的 RM 方法，RM 收到它就略過重驗根、只比對路上每一層的身分；`ObjectStore`、`git_refs` 與 1a 的介面都不用改。走訪用 `walk_select_pruned`（加 `max_names`），權限自癒的結構測試認得它的 I/O。1b 自己加的 `project_list` 拿掉，`project_read` 留著（讀檔比內容要開檔後的 fstat）。
 
 ## 後果
 
@@ -135,17 +139,21 @@
 - 不讀全域的 `core.excludesFile`：只被全域規則忽略的檔會列成新檔（repo 自己設了 `core.excludesFile` 時標 `approximate`）。
 - index 的 uid、gid、dev 不比（git 在 Linux 會比；換使用者 checkout 才會不同）。
 - `core.ignorecase` 的大小寫折疊用 Python 的 `lower()`，非 ASCII 字母也折（git 只折 ASCII）；字元類照 ASCII。
-- 一個資料夾裡有 Windows 上不安全的名稱時，RM 的列資料夾整個拒絕（PR 1a 的行為），整個狀態是 `unsupported`。
+- 名稱不安全的檔與資料夾不讀（狀態標 `approximate`；回合卡片把檔列成 `unreadable`、資料夾只數進 `unlisted`，裡面的改變看不到）。Windows 上，資料夾裡有 lstat 讀不到的名稱（例如用 `\\?\` 建的裝置名稱）時走訪記成錯誤，整個狀態是 `unsupported`。
 - 專案根包含代理人資料夾（例如 Touka 自己的 repo）時看不到 git（`unsupported`、`git_zone`）。
-- 回合快照看 stat：內容改了但大小、mtime、ctime、ino 都改回原樣的看不到；回合中 reset 或 rebase 讓開始的 HEAD 不是祖先時，`commits` 數到 50 為止。
-- 淺複製缺的父 commit 在 log 與 `commits` 裡略過。
+- 回合快照看 stat：內容改了但大小、mtime、ctime、ino 都改回原樣的看不到；另一個 repo 只看它 `.git` 的 stat，它工作區深處的改變看不到。
+- `commits` 是 `開始的 HEAD..結束的 HEAD`：回合中 `git switch` 到別的分支時，那條分支上不在開始的 HEAD 祖先裡的 commit 都算進去；開始的 HEAD 的祖先超過 200 個又走不到時是 `None`。
+- 淺複製缺的父 commit 在 log 與 `commits` 裡略過（壞掉的照丟）。
+- 隱藏的檔名只比名稱：`id_rsa.bak`、`.env.old`、`id_rsa~` 這類備份名照常顯示（hardlink 另外看連結數）。hardlink 進了 index 之後，`against=index` 的內容從物件讀，不看連結數，會給內容。
+- 只改大小寫的改名在不分大小寫的檔案系統上照 git 的結果（不偵測改名）；`core.trustctime`、`core.checkStat` 不讀（一律比 ctime 與 ino）；部分複製（`remote.*.promisor`）與寫了 `extensions.*` 或用 sparse index 的 sparse-checkout 整個是 `unsupported`。
 
 ## 交給後面 PR 的事項（PR 1b 留下）
 
 - PR 1a 留給 1b 的事項都做了（gitdir 排除、原始路徑先過 `split_repo_path`、列資料夾數到上限算太大、讀取次數上限、`st_nlink > 1`、`GIT_ZONE`、一個請求一個 store）。vulture 基準拿掉了 12 個 1a 留下的項目（剩 `find_secrets` 給 PR 4a），新記 `head_summary`、`file_diff`、`compare_snapshots` 三個（PR 2、3、4b 接上後拿掉）。
 - PR 2：`GitBusyError` 對到 429 `PROJECT_GIT_BUSY`；`state`／`reason` 對到畫面的文字（`git_zone` 是「專案根包含代理人資料夾」，`ignore_rules` 是「忽略規則太多」）。1b 預留的錯誤碼 1237～1240 沒用到。
-- PR 3：`compare_snapshots` 在開始的快照不是 `ok` 時直接回同樣的 `state`，不佔名額；按停止時不要呼叫（不然會白佔名額到時限）。
-- PR 4a：私鑰檔名常數在 `utils/git_command.py` 的 `PROTECTED_BRANCHES` 下面，1b 與 4a 共用一份。
+- PR 2、4b：index 裡的名稱原樣進 `FileState.path`（可能有換行、ESC、U+202E 這類控制字元），顯示時一律跳脫。
+- PR 3：`compare_snapshots` 在開始的快照不是 `ok` 時直接回同樣的 `state`，不佔名額；按停止時不要呼叫（不然會白佔名額到時限）。快照有自己的一組名額（2 個），同時超過兩個回合（群聊、多個心跳）時 `snapshot`、`compare_snapshots` 仍會丟 `GitBusyError`：要接住，卡片顯示「忙碌」，不能無聲。`commits` 可能是 `None`（算不出來），`files` 裡結尾是 `/` 的是另一個 repo、`unreadable` 是名稱不安全不讀的檔，`unlisted` 是沒進去看的資料夾數。
+- PR 4a：私鑰與帳密檔名常數在 `utils/git_command.py` 的 `PROTECTED_BRANCHES` 下面，1b 與 4a 共用一份（兩邊一字不差，合併時的文件衝突由後合的 PR 處理）。
 
 ## 交給後面 PR 的事項（PR 1a 留下）
 
@@ -167,9 +175,9 @@
 
 - PR 5：`tests/unit/test_hard_floor_f8_security.py`（F8 各寫法、六輪最後審查找到的繞法〔zsh 黏在同一個詞的 `-o` 值、`+c`；合併的短選項 `bash -co pipefail`、`-coo a b`；大括號項目加引號、`config --co`、`$(…)` 配對錯、heredoc 下一行才接 shell、包裝指令一長串後的萬用字元、`bash -c -o pipefail`、`)#`、結尾標記帶引號或其他字；註解、大括號序列、`config --comment`、`bash /dev/stdin`、`source <(…)`、`bash -c --`、包裝指令後的絕對路徑、`builtin`、`$(…)` 內容含右括號、沒加引號的 heredoc、`function`；大小寫、引號裡的符號、保留字、跳脫、`GIT_` 環境變數與 `-c`、超過 3 層；大括號展開、`xargs git`、`bash -lc`、`env -S`、`| sh`、跑外部程式的選項、反引號、萬用字元、包裝指令、寫在前面的重導向、代管平台的動作〕與誤擋〔heredoc 內文、英文字、包裝指令後的路徑、`grep -c`、「看」的子指令〕、不該擋的、前綴與選項一長串的判斷時間、64 與 128 KiB 的特殊輸入在 5 秒內（量的時候關掉垃圾回收）、包裝指令一長串時每層最多看一次（數呼叫次數）、PowerShell 不帶值的開關不吃掉 F7 的指令、三種模式都是 `HUMAN_ONLY`、無人在場拒絕、黑名單 DENY 不放寬、F1–F7 的類別不變、名單常數的來源與一致性）、`tests/unit/test_handover_file.py`（換靈魂存對話不寫交班檔、已經有的不刪）；既有底線測試裡改成 F8 的指令照第 1 題甲調整。
 - PR 1a：`tests/unit/test_git_objects_security.py`（loose、pack、delta、上限與工作量預算、快取、和真 git 寫的每個物件對照）、`test_git_refs_security.py`（HEAD、符號 ref、packed-refs、gitdir 與 commondir、worktrees、和真 git 寫的對照）、`test_git_config_security.py`（線性時間、include、和真 git 讀到的值對照）、`test_git_index_entries.py`（和 `git ls-files` 對照）、`test_repo_paths_security.py`、`test_project_root_gate_security.py`、`test_find_secrets_security.py`（分段、時限、命中上限、事件迴圈不卡住）、`test_git_read_no_subprocess_security.py`（讀取路徑不啟動子程序）；RM 方法另登記進權限修復與字串區的既有測試。真 git 只在沙盒 tmp 跑（`tests/support/real_git.py` 隔離全域設定、hook 與環境變數）。每批修正都先跑沒改壞的基準，再逐項改壞確認對應的測試變紅。
-- PR 1b：`tests/unit/test_git_read_parity.py`（和真 git 對照：`status --porcelain=v2 -uall` 的各種 XY、衝突、執行位元與連結〔只在 POSIX〕、`core.ignorecase`、沒有 commit 的 repo；`git diff` 對 HEAD、index、commit 與 `--cached` 的 hunk 和 `--numstat`；同一秒的 commit 的 log 順序；分支、HEAD 摘要、worktrees、detached；回合快照與比較；gitdir 在專案根裡）、`test_git_read_security.py`（同時數與取消後的名額、時限、各上限、數到上限算太大、一個請求一個 store、隱藏檔與 hardlink、不合格的請求、`outside`、`no_git`、`unsupported`、區、忽略規則超量、racy、不安全的 index 名稱不碰檔案系統）、`test_git_ignore_security.py`（語意、兩種大小寫設定和真 git `ls-files --others --exclude-standard` 對照、上限、運算量、經過時間）、`test_git_diff_security.py`（隨機輸入的最短編輯與還原、和 `git diff --no-index` 的 hunk 與 `--numstat` 對照、上限、最壞情況的經過時間）；`test_git_read_no_subprocess_security.py` 加服務層。改壞驗證 20 項（先跑沒改壞的基準）。
+- PR 1b：`tests/unit/test_git_read_parity.py`（和真 git 對照：`status --porcelain=v2 -uall` 的各種 XY、衝突、執行位元與連結〔只在 POSIX〕、`core.ignorecase`、沒有 commit 的 repo；`git diff` 對 HEAD、index、commit 與 `--cached` 的 hunk 和 `--numstat`；同一秒的 commit 的 log 順序；分支、HEAD 摘要、worktrees、detached；回合快照與比較；子模組；回合卡片的另一個 repo 與不讀的名稱〔Windows 不能有的名稱只在 POSIX〕；reset 回舊 commit 的 commit 數；gitdir 在專案根裡）、`test_git_read_security.py`（同時數與取消後的名額、快照另一組名額、時限、各上限、數到上限算太大、很深的 index、一個請求一個 store、一個請求只驗一次根、300 個資料夾的快照在時限內、路上的資料夾以身分是區、隱藏檔與 hardlink、帳密檔名、隱藏檔只能和 HEAD 與 index 比、刪掉的隱藏檔沒有行數、開檔前後被換掉、壞掉的父 commit、比內容的額度、對資料夾要 diff、不合格的請求、`outside`、`no_git`、`unsupported`、區、忽略規則超量、racy、不安全的 index 名稱不碰檔案系統）、`test_git_ignore_security.py`（語意、兩種大小寫設定和真 git `ls-files --others --exclude-standard` 對照、上限、運算量、經過時間）、`test_git_diff_security.py`（隨機輸入的最短編輯與還原、和 `git diff --no-index` 的 hunk 與 `--numstat` 對照、上限、最壞情況的經過時間）；`test_git_read_no_subprocess_security.py` 加服務層。改壞驗證 20 項，DEV-B 修正後另外 25 項（都先跑沒改壞的基準）。
 - 之後的 PR：計畫附錄 A9（容器裡的 commit 與加固；回合卡片；Vitest；`npm run test:e2e:real`）。
 
 ## 回復
 
-每個 PR 可以單獨退回。退回 PR 5：拿掉 `utils/git_command.py` 與 `hard_floor` 的 F8（底線回到 F1–F7），交班檔照舊寫（還原 `handover_service.py` 與 `ui_sessions.py` 那段）。退回 PR 1a：還沒有呼叫端，整批 revert 即可；檔案工具的專案根檢查與下載專案的名稱判斷回到原本各自的寫法（行為相同），技能名稱的保留字回到原本的名單。退回 PR 1b：還沒有呼叫端，整批 revert 即可（要先退 PR 2、3、4b）；RM 的區拒絕回到 `GIT_INVALID`、`git_list` 回到超過上限才算太大。
+每個 PR 可以單獨退回。退回 PR 5：拿掉 `utils/git_command.py` 與 `hard_floor` 的 F8（底線回到 F1–F7），交班檔照舊寫（還原 `handover_service.py` 與 `ui_sessions.py` 那段）。退回 PR 1a：還沒有呼叫端，整批 revert 即可；檔案工具的專案根檢查與下載專案的名稱判斷回到原本各自的寫法（行為相同），技能名稱的保留字回到原本的名單。退回 PR 1b：還沒有呼叫端，整批 revert 即可（要先退 PR 2、3、4b）；RM 的區拒絕回到 `GIT_INVALID`、`git_list` 回到超過上限才算太大、`_git_file` 不再比對開檔前後，`walk_select_pruned` 拿掉 `max_names`（沒有別的呼叫端用）。
