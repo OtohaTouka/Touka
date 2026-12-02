@@ -3,8 +3,8 @@
 三條共通型態＝「防護正確但無測驅動真正的消費點」（家族③）：
 - E24（ADR-0039；ADR-0245 收緊）：無認證請求一律 401、X-Agent-ID header 不變成身分——原 else 分支只有
   pure helper `_build_guest_context` 被單測，無端點測試證明它真的接上且不採信 header。
-- E27（ADR-0046）：具 can_supervise_dispatch 者查 DispatchAgent 看板時，抓板身分必須是
-  非特權固定 DispatchAgent（agent_role=base, caps=[]），而非呼叫者自身——僅源碼字串測。
+- E27（ADR-0046；ADR-0343 PR 4 改指任務清單讀取入口）：讀清單用的身分是存檔綁的那個代理人、
+  不帶任何能力，不是呼叫者自身（呼叫者再有權限、帶什麼標頭都一樣）。
 - E69（ADR-0119）：tool_executor 的 call_kwargs 把 agent_id/identity 注入在 `**args`
   之後，永遠蓋過模型偽造值——無測餵 args 內 identity 鍵、調 merge 序全綠。
 """
@@ -19,9 +19,12 @@ from fastapi.testclient import TestClient
 from src.main import app
 from src.models.identity import AgentIdentity
 from src.models.policy import PolicyDecision
+from src.routers import ui_sessions
 from src.routers.ui_sessions import _require_authenticated
+from src.services.agent_service import agent_service
 from src.services.permission_service import permission_service
 from src.services.tool_executor import ToolExecutor
+from src.utils.async_db import SessionBinding
 from src.utils.permission_grants import NameGrant
 
 
@@ -66,36 +69,41 @@ def test_unauthenticated_request_rejected_ignoring_x_agent_id(monkeypatch):
 
 
 # --------------------------------------------------------------------------- #
-# E27（ADR-0046）：DispatchAgent 看板以非特權固定身分抓取
+# E27（ADR-0046；ADR-0343 PR 4）：讀清單用存檔綁的代理人、不帶能力的身分
 # --------------------------------------------------------------------------- #
 
 
-def test_dispatch_board_fetched_with_nonprivileged_identity(monkeypatch):
-    """具 can_supervise_dispatch 者查 DispatchAgent 板 → 抓板身分為非特權固定 DispatchAgent。
+def test_task_list_is_read_with_the_bound_agents_plain_identity(monkeypatch):
+    """人類 admin 帶 X-Touka-Soul-ID: DispatchAgent 讀一段綁 Alice 的對話：用的是 Alice、不帶能力。
 
-    把 :788-790 改成 `target_identity = identity`（用呼叫者身分）→ 抓板身分帶
-    can_supervise_dispatch 能力／非 DispatchAgent → 紅。
+    把讀清單的身分改成呼叫者（或照標頭換人）→ 紅。
     """
     captured: dict[str, Any] = {}
 
     class _SpyManager:
-        async def get_current_mission(self, target_identity):
-            captured["identity"] = target_identity
-            # 隱含回 None → 端點走 404，但抓板身分已被捕獲
+        async def get_current_mission(self, identity, target_agent_id=None, *, conversation=None):
+            captured["identity"] = identity
+            captured["conversation"] = conversation
 
-    monkeypatch.setattr("src.routers.ui_sessions.MissionManager", lambda: _SpyManager())
+    async def binding(_session_id: str) -> SessionBinding:
+        return SessionBinding("Alice", None)
 
-    supervisor = AgentIdentity.for_role(
-        agent_id="Supervisor", role="Base", capabilities=["can_supervise_dispatch"]
-    )
-    app.dependency_overrides[_require_authenticated] = lambda: supervisor
+    monkeypatch.setattr(ui_sessions.session_service, "session_binding", binding)
+    monkeypatch.setattr(agent_service, "identify_agent", lambda value: {"agent_id": value})
+    monkeypatch.setattr(ui_sessions, "MissionManager", lambda: _SpyManager())
+    admin = AgentIdentity.for_role("admin-human", "admin", is_human=True)
+    app.dependency_overrides[_require_authenticated] = lambda: admin
     try:
         client = TestClient(app, raise_server_exceptions=False)
-        client.get("/v1/ui/mission", headers={"X-Touka-Soul-ID": "DispatchAgent"})
+        resp = client.get(
+            "/v1/ui/sessions/chat/task-list", headers={"X-Touka-Soul-ID": "DispatchAgent"}
+        )
+        assert resp.status_code == 200, resp.text
         target = captured["identity"]
-        assert target.agent_id == "DispatchAgent"  # 固定 DispatchAgent，非呼叫者
-        assert target.is_privileged() is False  # 非特權
-        assert target.capabilities == []  # 不帶呼叫者的 can_supervise_dispatch
+        assert target.agent_id == "Alice"  # 存檔綁的那個，不是呼叫者、不是標頭
+        assert target.is_privileged() is False
+        assert target.capabilities == []
+        assert captured["conversation"] == "chat"
     finally:
         _clear()
 

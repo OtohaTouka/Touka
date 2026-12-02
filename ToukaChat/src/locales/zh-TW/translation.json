@@ -1715,7 +1715,7 @@
         "persona": "人格",
         "capabilities": "技能",
         "tools": "工具",
-        "mission_awareness": "任務",
+        "mission_awareness": "任務清單",
         "project_context": "專案",
         "ide_context": "編輯器",
         "conversation_summary": "摘要",
@@ -2312,10 +2312,6 @@
     "right_sidebar": {
       "aria_system_panel": "系統面板",
       "aria_close_panel": "關閉右側面板"
-    },
-    "plan_tracker": {
-      "task_plan_title": "📋 任務計畫: {{title}}",
-      "completed_count": "{{completed}}/{{total}} 已完成"
     }
   },
   "modals": {
@@ -2508,15 +2504,57 @@
       "docker_mount_note": "注意：此路徑對應 Docker 內的 <1>/app/workspace</1> 掛載點。若您更改了主機存放目錄，請確保 <3>docker-compose.yml</3> 亦同步更新。"
     }
   },
-  "artifacts": {
-    "mission_board": {
-      "loading": "正在讀取任務看板...",
-      "retry": "重試",
-      "empty_title": "尚無進行中的任務",
-      "empty_description": "當 Agent 開始執行複雜計畫時，相關進度會顯示在此處",
-      "dispatched_external_ai_tooltip": "此任務已分派給外部 AI（等待回呼）",
-      "external_ai": "外部 AI"
+  "task_list": {
+    "tab": "任務清單",
+    "dock": {
+      "summary": "任務清單 {{done}}／{{total}}",
+      "summary_now": "任務清單 {{done}}／{{total}}・正在：{{step}}",
+      "expand": "展開任務清單",
+      "collapse": "收合任務清單",
+      "open_full": "看完整版"
     },
+    "status": {
+      "TODO": "還沒開始",
+      "DOING": "正在做",
+      "DONE": "做完了",
+      "BLOCKED": "卡住了",
+      "FAILED": "失敗了"
+    },
+    "panel": {
+      "loading": "正在讀取任務清單…",
+      "load_failed": "讀不到任務清單。",
+      "retry": "重試",
+      "reload": "重新讀取任務清單",
+      "empty_title": "這段對話還沒有任務清單",
+      "empty_description": "靈魂開始做需要好幾步的工作時，清單會出現在這裡。",
+      "progress": "{{done}}／{{total}} 步完成",
+      "final_verdict": "驗收結論"
+    },
+    "step": {
+      "dependencies": "需要先完成：{{ids}}",
+      "blocked_reason": "卡住的原因",
+      "failed_reason": "失敗的原因",
+      "review_required": "這一步要審查",
+      "review_label": "審查：",
+      "verification_cmd": "驗證指令",
+      "show_test_log": "看測試紀錄",
+      "hide_test_log": "收起測試紀錄",
+      "artifact": "產出",
+      "artifacts": "其他產出"
+    },
+    "review": {
+      "EVIDENCE_COLLECTING": "收集證據中",
+      "REVIEWING": "審查中",
+      "REVISING": "修改中",
+      "APPROVED": "通過",
+      "APPROVED_LOW_CONFIDENCE": "通過（把握較低）",
+      "BLOCKED_FOR_HUMAN": "等人決定"
+    },
+    "removed": {
+      "title": "已拿掉的步驟：{{count}}"
+    }
+  },
+  "artifacts": {
     "artifact_view": {
       "empty_no_artifact": "尚無可選的 Artifact",
       "empty_hint": "AI 生成的程式碼或圖表會顯示在此處",
@@ -2662,7 +2700,7 @@
       "sync_success": "{{agentId}} 同步成功！"
     },
     "use_progress": {
-      "react_slots": "自主回合 {{current}}/{{total}}",
+      "react_slots": "工具輪 {{current}}/{{total}}",
       "repair": "自我修復 {{attempt}}/{{max}}",
       "group": "群聊 {{index}}/{{total}}",
       "creation_label": "創建：",

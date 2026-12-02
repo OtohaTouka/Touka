@@ -13754,35 +13754,6 @@
         }
       }
     },
-    "/v1/ui/mission": {
-      "get": {
-        "tags": [
-          "UI Sessions"
-        ],
-        "summary": "Get Current Mission",
-        "description": "(UI 輔助端點) 獲取當前 Agent 的任務看板狀態。",
-        "operationId": "get_current_mission_v1_ui_mission_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Get Current Mission V1 Ui Mission Get"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
     "/ui/sessions": {
       "get": {
         "tags": [
@@ -14773,35 +14744,6 @@
             }
           }
         }
-      }
-    },
-    "/ui/mission": {
-      "get": {
-        "tags": [
-          "UI Sessions"
-        ],
-        "summary": "Get Current Mission",
-        "description": "(UI 輔助端點) 獲取當前 Agent 的任務看板狀態。",
-        "operationId": "get_current_mission_ui_mission_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Get Current Mission Ui Mission Get"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
       }
     },
     "/v1/ui/projects/{project_id}/reviewer-rules": {

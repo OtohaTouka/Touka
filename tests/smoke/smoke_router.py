@@ -70,7 +70,8 @@ def run_router_smoke_test():
         {"path": "/ui/sessions", "role": "normal", "expected_status": {200}},
         {"path": "/ui/settings/workspace", "role": "normal", "expected_status": {200}},
         {"path": "/ui/projects/list", "role": "normal", "expected_status": {200}},
-        {"path": "/ui/mission", "role": "normal", "expected_status": {200, 404}},
+        # 任務清單讀取入口（ADR-0343 PR 4 取代 /ui/mission）；沙盒裡沒有這段對話，回 board: null
+        {"path": "/ui/sessions/none/task-list", "role": "normal", "expected_status": {200}},
         # 只給人類管理員本人（2026-11-24，外部審查第 12 項）
         {"path": "/terminal/history", "role": "normal", "expected_status": {403}},
         {"path": "/monitor/summary", "role": "normal", "expected_status": {200}},

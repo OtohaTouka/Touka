@@ -5,9 +5,9 @@ import ArtifactView from "./artifacts/ArtifactView";
 import ProjectSidebarView from "./projects/ProjectSidebarView";
 import { 
     LayoutDashboard, Settings2,
-    X, Folder, Target, Bug
+    X, Folder, ListChecks, Bug
 } from "lucide-react";
-import MissionBoard from "./artifacts/MissionBoard";
+import TaskListPanel from "./task-list/TaskListPanel";
 import { SystemMonitoringView } from "./sidebar/SystemMonitoringView";
 import { DebugMonitoringView } from "./sidebar/DebugMonitoringView";
 import { DegradedBanner } from "./sidebar/DegradedBanner";
@@ -19,11 +19,13 @@ import { useTranslation } from "react-i18next";
 
 interface RightSidebarProps {
     isOpen: boolean;
+    /** 目前的對話：任務清單分頁讀它的清單。 */
+    sessionId?: string | null;
     onClose: () => void;
     isIDE?: boolean;
 }
 
-function RightSidebar({ isOpen, onClose, isIDE }: RightSidebarProps) {
+function RightSidebar({ isOpen, sessionId, onClose, isIDE }: RightSidebarProps) {
     const { t } = useTranslation();
     const { activeTab, setActiveTab, artifacts } = useArtifacts();
     const { status: systemStatus } = useSystemStatus();
@@ -75,8 +77,8 @@ function RightSidebar({ isOpen, onClose, isIDE }: RightSidebarProps) {
                                 : "text-muted-foreground hover:text-foreground"
                         )}
                     >
-                        <Target className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">MISSION</span>
+                        <ListChecks className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{t('task_list.tab')}</span>
                     </button>
                     <button 
                         onClick={() => setActiveTab('project')}
@@ -138,7 +140,7 @@ function RightSidebar({ isOpen, onClose, isIDE }: RightSidebarProps) {
                         </div>
                     ) : activeTab === 'mission' ? (
                         <div className="h-full w-full min-w-0">
-                            <MissionBoard />
+                            <TaskListPanel sessionId={sessionId} isOpen={isOpen} />
                         </div>
                     ) : activeTab === 'project' ? (
                         <div className="h-full w-full min-w-0">
