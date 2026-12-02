@@ -715,7 +715,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | 底線的掛載證明 | `utils/hard_floor.mounts_separate` 的 `project_space` 參數（呼叫端 `_project_space()`） |
 | 列樹的排版與預設隱藏 | ToukaMemory `utils/no_follow.render_tree`、`LIST_HIDDEN`、`tree_lines`；專案檔案清單頁經 `ResourceManager.tree_entries` |
 | 專案頁的原因說明 | `ToukaChat/src/lib/project_save_wording.ts`（`projectSaveFailureText`） |
-| 下載專案的上限、略過規則與報告（PR B） | `services/project_download.py`（`MAX_*`、`SKIP_*`、`REPORT_NAME`、同時一個的 `_DOWNLOAD_SLOT`）；名稱的判斷、比對鍵與顯示 `utils/archive_names.py`（`name_problem`、`case_key`、`shown`）；名單 `utils/git_index.read_index`（index 的原因常數在同檔）；讀名單與走訪 `ResourceManager.read_git_index`、`project_walk`（`no_follow.walk_select_pruned`）；`.env` 判定 `utils/hard_floor.is_env_file_name` |
+| 下載專案的上限、略過規則與報告（PR B） | `services/project_download.py`（`MAX_*`、`SKIP_*`、`REPORT_NAME`、同時一個的 `_DOWNLOAD_SLOT`）；名稱的判斷、比對鍵與顯示 `utils/archive_names.py`（`name_problem`、`case_key`、`shown`；Windows 名稱與 `.git` 寫法的底層判斷在 `utils/repo_paths.py`）；名單 `utils/git_index.read_index`（index 的原因常數在同檔）；讀名單與走訪 `ResourceManager.read_git_index`、`project_walk`（`no_follow.walk_select_pruned`）；`.env` 判定 `utils/hard_floor.is_env_file_name` |
 | 下載的權限 | `routers/ui_sessions._can_download_project`（比讀取窄）；資料夾只屬於這個專案 `project_binding.owns_folder` |
 | 送完就刪的回應、zip 的時間範圍 | `utils/temp_file_response.TempFileResponse`；ToukaMemory `utils/no_follow._zip_time`（`zip_open_file` 共用） |
 | 下載的說明與檔名 | `ToukaChat/src/lib/project_download.ts`（`projectDownloadFailureText`、`projectDownloadFileName`）；呼叫 `hooks/useProjects.downloadProject` |
@@ -785,6 +785,23 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/utils/ui_origin.py` 的 `is_ui_origin`、`UI_ORIGIN_POLICY` | 哪些網頁算 Touka 自己的唯一判斷：本機或私網、開在 Touka 網頁埠（`CHAT_PORT`，沒設就是 `DEFAULT_UI_PORT`），加上明確設定的 `UI_DEFAULT_URL` 與 `ALLOWED_ORIGINS`。CORS（`middleware/ui_origin_cors.py` 的 `UiOriginCORSMiddleware`）與 `csrf_guard` 的 `verify_origin`、`require_trusted_origin` 都用它，不另外列名單。`UI_DEFAULT_URL` 有沒有明確設定只看 `explicit_ui_default_url`。 |
 | `ToukaProxy/src/utils/ports.py` 的 `parse_port`、`url_port` | 設定值與網址裡的埠號（範圍上限沿用 `sandbox_kernel/spec.py` 的 `MAX_PORT`；`url_port` 不補預設埠）；名單與隔離層 `profiles.blocked_ports` 共用。 |
 | `ToukaChat/src/lib/framed.ts` 的 `isFramed` | 網頁有沒有被放在框裡（不分來源）；`components/security/FrameGuard.tsx` 在模組載入時用它決定要不要掛上整個網頁。正式映像另由 `ToukaChat/public/serve.json` 回不准框住的標頭。 |
+
+### 3-K. 資訊安全守衛層：讀 git（ADR-0341）
+
+repo 是代理人寫得到的：讀取一律在 proxy 內用純 Python 讀 `.git`，**任何讀取路徑都不啟動子程序**（`tests/unit/test_git_read_no_subprocess_security.py`），每個物件驗 SHA-1，所有 I/O 不跟隨連結。
+
+| 項目 | SSOT |
+|---|---|
+| 讀取的錯誤代碼與例外 | `ToukaProxy/src/utils/git_objects.py` 的 `GIT_*`、`GitReadError`（refs、config 共用）、讀取入口最外層的 `controlled`（RM 另加 `_git_errors`：連結 `GIT_LINK`、其他 `GIT_INVALID`）；讀檔的合約 `GitFiles`（`ResourceManager` 實作） |
+| 物件（loose、pack idx v2、OFS／REF delta、commit、tree）與上限 | `utils/git_objects.py`：`ObjectStore`、`parse_loose`、`apply_delta`、`PackIndex`、`parse_tree`、`flatten_tree`、`parse_commit`；上限 `MAX_OBJECT_BYTES`、`MAX_CHAIN_BYTES`、`MAX_CHAIN_WORK`（重組前核對）、`MAX_STORE_WORK`、`DELTA_OP_WORK` 與 `_ENTRY_WORK`（一個 store 的工作量；每個 pack 項目與每次查 loose 另記固定成本，每次查 pack 記 pack 數 × `DELTA_OP_WORK`，讀進的 idx 記大小）、`MAX_IDX_TOTAL`、`MAX_FLAT_PATH_BYTES`、`MAX_DELTA_DEPTH`、`MAX_TREE_ENTRIES`、`MAX_TREE_DEPTH`、`MAX_PACKS`、`MAX_IDX_BYTES` |
+| HEAD、分支、gitdir、worktrees | `utils/git_refs.py`：`parse_head`（只接受 `refs/heads/<名稱>`）、`is_branch_name`、`read_branch`（符號 ref 丟 `GIT_SYMBOLIC`）、`list_branches`、`list_worktrees`、`resolve_inside`、`GitDirs` 與 `GITDIR_*` |
+| repo 自己的設定 | `utils/git_config.py` 的 `parse_config`、`RepoConfig.unsupported`、`UNSUPPORTED_*`（不跟隨 include） |
+| index 的每一項 | `utils/git_index.read_index_entries`（`read_index` 給下載專案，不變） |
+| 讀 `.git` 的 I/O（不跟隨連結） | `ResourceManager.git_dir_of`、`git_read`、`git_list`、`git_pack`、`project_lstat`；ToukaMemory `utils/no_follow.lstat_no_follow` |
+| 路徑段的安全判斷 | `utils/repo_paths.py`：`is_safe_part`（RM 的 git 方法每一段都過）、`split_repo_path`（另擋 `.git` 的各種寫法與像 8.3 短名的段落）；Windows 名稱與 `.git` 寫法的底層判斷 `is_bad_part`、`is_git_name`、`folded_name` 也給 `archive_names` 用；保留名稱只有 `utils/isolation_policy.WINDOWS_RESERVED_NAMES` 一份（技能名稱共用） |
+| 共用專案根閘門 | `services/project_root_gate.check_project_root`（專案檔案工具已改用；`structural=True` 另看專用空間的結構層） |
+| 金鑰掃描（commit 前的檢查用） | `utils/secrets.find_secrets`、`SecretHit`、`SecretScanIncompleteError`（逾時或命中太多）；分段與時限 `SECRET_SCAN_*`；樣式仍是同檔的 `_CONTENT_SECRET_PATTERNS`（PRIVATE KEY 那條具名為 `_PRIVATE_KEY_PATTERN`，新掃描改找標記） |
+| 金鑰檔名（`.env` 類、Touka 的密碼檔） | `utils/hard_floor.is_secret_path`（共用 `_SECRET_FILES`、`_SECRET_TAILS`、`is_env_file_name`） |
 
 ### 4. 工具調用大一統 (Unified Tooling SSOT)
 *   **調用模式**: 系統全面收攏為 **Command-Action Dispatcher** 模式。
