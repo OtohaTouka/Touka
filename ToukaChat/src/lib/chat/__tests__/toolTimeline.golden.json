@@ -146,6 +146,20 @@
       ]
     },
     {
+      "name": "same_id_card_keeps_the_place_of_the_blocked_step",
+      "payloads": [
+        {"type": "tool_result", "id": "gcall_3", "tool": "mcp_x__search", "result": "denied", "status": "error"},
+        {"type": "tool_start", "id": "c22", "tool": "read", "args": {}},
+        {"type": "tool_result", "id": "c22", "tool": "read", "result": "ok", "status": "success"},
+        {"choices": [{"delta": {"content": "跑"}}]},
+        {"type": "tool_approval_request", "id": "exec-10", "call_id": "gcall_3", "tool": "execute_command", "args": {"command": "ls"}, "agent_id": "Touka", "risk": "high", "timeout": 60}
+      ],
+      "steps": [
+        {"id": "gcall_3", "tool": "execute_command", "status": "awaiting_approval", "textAt": 1},
+        {"id": "c22", "tool": "read", "status": "success", "textAt": 0}
+      ]
+    },
+    {
       "name": "a_later_result_without_times_drops_them",
       "payloads": [
         {"type": "tool_start", "id": "c21", "tool": "read", "args": {}},

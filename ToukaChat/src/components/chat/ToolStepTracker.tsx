@@ -90,10 +90,14 @@ export function ToolStepTracker({ steps, notes }: ToolStepTrackerProps) {
   );
 }
 
-/** 這一列要顯示的灰字：完成時間已經寫在列上時，工具計時那句不再重複。 */
+/**
+ * 這一列要顯示的灰字：完成時間已經寫在列上時，這個工具的計時那句不再重複。
+ * 名字不同的照列（編號撞號時，另一個工具只剩這句看得到）。
+ */
 function rowNotes(step: ToolStep, notes: readonly TurnNotice[] | undefined): readonly TurnNotice[] {
   if (!notes) return [];
-  return typeof step.finishedAt === 'number' ? notes.filter(n => n.kind !== 'tool_finished') : notes;
+  if (typeof step.finishedAt !== 'number') return notes;
+  return notes.filter(n => n.kind !== 'tool_finished' || n.params.tool !== step.tool);
 }
 
 function ToolStepItem({ step, notes }: { step: ToolStep; notes?: readonly TurnNotice[] }) {

@@ -146,6 +146,31 @@ def test_lengths_are_utf16_units_like_javascript_strings() -> None:
     assert utf16_len(json.loads('"a\\ud83d"')) == 2
 
 
+def test_a_reused_id_moves_to_the_executed_cap_and_respects_it() -> None:
+    """讓出那一步就算執行過的：執行過的已經滿 30 步時丟掉，被擋下的名額空出來."""
+    executed = [
+        event for i in range(MAX_STORED_STEPS) for event in (_start(f"c{i}"), _done(f"c{i}"))
+    ]
+    collector = _collect(*executed, _blocked("x"), _start("x", "read"), _done("x", "read"),
+                         *[_blocked(f"b{i}") for i in range(MAX_BLOCKED_STEPS)])
+    steps = collector.steps
+    executed_ids = [s["id"] for s in steps if not s.get("blocked")]
+    blocked_ids = [s["id"] for s in steps if s.get("blocked")]
+    assert executed_ids == [f"c{i}" for i in range(MAX_STORED_STEPS)]
+    assert blocked_ids == [f"b{i}" for i in range(MAX_BLOCKED_STEPS)]
+    assert collector.node_fields()[STEPS_DROPPED_FIELD] == 1
+    # 名額有空出來：被擋下的再來一個就超過，算進丟掉的
+    collector.feed_sse(_sse(_blocked("b_extra")))
+    assert collector.node_fields()[STEPS_DROPPED_FIELD] == 2
+
+
+def test_a_reused_id_frees_its_blocked_place() -> None:
+    collector = _collect(_blocked("x"), _start("x", "read"),
+                         *[_blocked(f"b{i}") for i in range(MAX_BLOCKED_STEPS)])
+    assert sum(1 for s in collector.steps if s.get("blocked")) == MAX_BLOCKED_STEPS
+    assert STEPS_DROPPED_FIELD not in collector.node_fields()
+
+
 def test_a_reused_id_after_a_blocked_result_is_recorded_for_the_next_turn() -> None:
     """群聊兩位 Gemini 成員都用 gcall_1：先被擋的那一步讓給後來真的執行的，工具紀錄照樣有它."""
     collector = _collect(_blocked("gcall_1", "mcp_x__search"), _start("gcall_1", "read"),

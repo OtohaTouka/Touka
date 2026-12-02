@@ -250,9 +250,16 @@ class ToolStepCollector:
 
         例如群聊兩位 Gemini 成員都用 ``gcall_1``。
 
-        位置、工具名稱與參數都換成後來那一個；從被擋下的名額移到執行過的名額。
+        位置、工具名稱與參數都換成後來那一個；從被擋下的名額移到執行過的名額。執行過的已經滿了就丟掉
+        （記進 ``stepsDropped``），和一般的新步驟一樣。
         """
         call_id = step["id"]
+        self._blocked -= 1
+        if self._executed >= MAX_STORED_STEPS:
+            self._steps.remove(step)
+            del self._by_call_id[call_id]
+            self._dropped.add(call_id)
+            return
         step.clear()
         step.update({
             "id": call_id,
@@ -261,7 +268,6 @@ class ToolStepCollector:
             "status": status,
             "textAt": self._text_len,
         })
-        self._blocked -= 1
         self._executed += 1
 
     def _start(self, event: dict[str, Any]) -> None:

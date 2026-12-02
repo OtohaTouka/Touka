@@ -127,6 +127,19 @@ describe('ToolStepTracker — chat-readability A2', () => {
     expect(screen.getByText('read 完成：十點')).toBeInTheDocument();
   });
 
+  it('keeps a timing note that names another tool, so a reused id does not hide the second tool', () => {
+    const steps: ToolStep[] = [
+      { id: 'gcall_1', tool: 'read', args: {}, status: 'success', result: 'ok', finishedAt: 1796176801000 },
+    ];
+    const notes = new Map([['gcall_1', [
+      { kind: 'tool_finished' as const, params: { tool: 'read', time: '一', call_id: 'gcall_1' } },
+      { kind: 'tool_finished' as const, params: { tool: 'write', time: '二', call_id: 'gcall_1' } },
+    ]]]);
+    render(<ToolStepTracker steps={steps} notes={notes} />);
+    expect(screen.queryByText('read 完成：一')).not.toBeInTheDocument();
+    expect(screen.getByText('write 完成：二')).toBeInTheDocument();
+  });
+
   it('shows when a step finished and how long it took', () => {
     const steps: ToolStep[] = [
       { id: 'c1', tool: 'read', args: {}, status: 'success', result: 'ok', finishedAt: 1796176801000, durationMs: 12 },

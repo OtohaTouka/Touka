@@ -369,9 +369,9 @@ export function applyEventToTree(
     // 事件 id＝exec_id（approve/reject 解算鍵）掛進 approval 附載。
     const isolation = parseIsolation(event.isolation);
     const preview = parsePreview(event.preview);
-    // 同一個編號先前被擋下的那一步讓給這張卡（同 tool_start）
-    newSteps = newSteps.filter(s => !(s.blocked && s.id === event.call_id));
-    newSteps.push({
+    // 同一個編號先前被擋下的那一步讓給這張卡（同 tool_start）：在原位置換掉，和後端存的順序一樣
+    const reused = newSteps.findIndex(s => s.blocked && s.id === event.call_id);
+    const card: ToolStep = {
       id: (event.call_id as string) || '',
       tool: (event.tool as string) || '',
       args: event.args as unknown,
@@ -388,7 +388,9 @@ export function applyEventToTree(
         ...(isolation ? { isolation } : {}),
         ...(preview ? { preview } : {}),
       },
-    });
+    };
+    if (reused >= 0) newSteps[reused] = card;
+    else newSteps.push(card);
   } else if (event.type === 'tool_approval_resolved') {
     // 解算（approved/rejected/timeout）：記進 approval.decision——卡片據此收斂；
     // 最終行狀態由後續 tool_start（核准）或 tool_result error（拒絕/逾時）決定。
