@@ -1723,7 +1723,7 @@
         "persona": "Persona",
         "capabilities": "Skills",
         "tools": "Tools",
-        "mission_awareness": "Mission",
+        "mission_awareness": "Task list",
         "project_context": "Project",
         "ide_context": "Editor",
         "conversation_summary": "Summary",
@@ -2322,10 +2322,6 @@
     "right_sidebar": {
       "aria_system_panel": "System panel",
       "aria_close_panel": "Close right panel"
-    },
-    "plan_tracker": {
-      "task_plan_title": "📋 Task plan: {{title}}",
-      "completed_count": "{{completed}}/{{total}} done"
     }
   },
   "modals": {
@@ -2585,7 +2581,7 @@
       "sync_success": "{{agentId}} synced successfully!"
     },
     "use_progress": {
-      "react_slots": "Autonomous round {{current}}/{{total}}",
+      "react_slots": "Tool round {{current}}/{{total}}",
       "repair": "Self-repair {{attempt}}/{{max}}",
       "group": "Group chat {{index}}/{{total}}",
       "creation_label": "Creating:",
@@ -2641,15 +2637,57 @@
       "remove_tag_aria": "Remove tag {{tag}}"
     }
   },
-  "artifacts": {
-    "mission_board": {
-      "loading": "Loading mission board...",
-      "retry": "Retry",
-      "empty_title": "No tasks in progress",
-      "empty_description": "When an agent starts running a complex plan, its progress will appear here",
-      "dispatched_external_ai_tooltip": "This task has been dispatched to an external AI (awaiting callback)",
-      "external_ai": "External AI"
+  "task_list": {
+    "tab": "Tasks",
+    "dock": {
+      "summary": "Tasks {{done}}/{{total}}",
+      "summary_now": "Tasks {{done}}/{{total}} · Now: {{step}}",
+      "expand": "Expand task list",
+      "collapse": "Collapse task list",
+      "open_full": "Open full list"
     },
+    "status": {
+      "TODO": "Not started",
+      "DOING": "In progress",
+      "DONE": "Done",
+      "BLOCKED": "Blocked",
+      "FAILED": "Failed"
+    },
+    "panel": {
+      "loading": "Loading task list…",
+      "load_failed": "Couldn't load the task list.",
+      "retry": "Retry",
+      "reload": "Reload task list",
+      "empty_title": "No task list in this conversation yet",
+      "empty_description": "When the soul starts work that takes several steps, the list shows up here.",
+      "progress": "{{done}}/{{total}} steps done",
+      "final_verdict": "Final verdict"
+    },
+    "step": {
+      "dependencies": "Needs first: {{ids}}",
+      "blocked_reason": "Why it's blocked",
+      "failed_reason": "Why it failed",
+      "review_required": "This step needs review",
+      "review_status": "Review: {{status}}",
+      "verification_cmd": "Check command",
+      "show_test_log": "Show test log",
+      "hide_test_log": "Hide test log",
+      "artifact": "Output",
+      "artifacts": "Other outputs"
+    },
+    "review": {
+      "EVIDENCE_COLLECTING": "Collecting evidence",
+      "REVIEWING": "Under review",
+      "REVISING": "Revising",
+      "APPROVED": "Approved",
+      "APPROVED_LOW_CONFIDENCE": "Approved (low confidence)",
+      "BLOCKED_FOR_HUMAN": "Waiting for a person"
+    },
+    "removed": {
+      "title": "Removed steps: {{count}}"
+    }
+  },
+  "artifacts": {
     "artifact_view": {
       "empty_no_artifact": "No artifact to select yet",
       "empty_hint": "AI-generated code or diagrams will appear here",

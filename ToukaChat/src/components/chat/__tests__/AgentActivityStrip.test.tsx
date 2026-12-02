@@ -30,7 +30,7 @@ describe('AgentActivityStrip', () => {
       repair: { kind: 'repair', attempt: 1, max: 3 },
     };
     render(<AgentActivityStrip progress={progress} />);
-    expect(screen.getByText('自主回合 2/5')).toBeInTheDocument();
+    expect(screen.getByText('工具輪 2/5')).toBeInTheDocument();
     expect(screen.getByText('自我修復 1/3')).toBeInTheDocument();
   });
 

@@ -13,7 +13,8 @@ declare global {
 import { Button } from '@/components/ui/button';
 import { MentionInput } from '@/components/ui/MentionInput';
 import Image from 'next/image';
-import { PlanTracker } from "@/components/PlanTracker";
+import { TaskListDock } from "./TaskListDock";
+import { useTaskListSync } from "@/hooks/useTaskList";
 import { MessageItem } from "./MessageItem";
 import { AuthSwitcher } from "./AuthSwitcher";
 import { SkillSelector } from "./SkillSelector";
@@ -105,6 +106,12 @@ export function ChatArea({
   const currentProject = projects.find(p => p.id === currentSession?.project_id);
 
   const linearMessages = React.useMemo(() => getLinearMessages(history), [history]);
+  // ADR-0343 PR 4：任務清單在換對話、串流結束、對話重新讀取（revision 變了）時重讀
+  useTaskListSync(activeSessionId, isSending, currentSession?.revision);
+  const lastUserMessageId = React.useMemo(
+    () => [...linearMessages].reverse().find((msg) => msg.role === 'user')?.id ?? null,
+    [linearMessages],
+  );
   // 對話左側的訊息導覽列：手機版與 IDE 不顯示（捲動範圍照收、不重繪）
   const isMobile = useIsMobile();
   const navEnabled = !isIDE && !isMobile;
@@ -356,7 +363,11 @@ export function ChatArea({
           ),
           Footer: () => (
             <div className="flex flex-col gap-4">
-               <PlanTracker />
+               {activeSessionId && (
+                 <div className={isIDE ? "px-3" : "px-6"}>
+                   <TaskListDock sessionId={activeSessionId} lastUserMessageId={lastUserMessageId} />
+                 </div>
+               )}
                <div className="h-8 w-full" />
             </div>
           )

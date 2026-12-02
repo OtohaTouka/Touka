@@ -30,9 +30,14 @@ export async function holdModelCall(n: number): Promise<void> {
   await getJson(`${FAKE_MODEL_ORIGIN}/_hold/${n}`);
 }
 
+/** 假模型現在扣住幾個回覆。 */
+export async function modelHeldCount(): Promise<number> {
+  return (await getJson<{ count: number }>(`${FAKE_MODEL_ORIGIN}/_held`)).count;
+}
+
 /** 等到假模型真的扣住 n 個回覆：畫面比請求快，太早放行會放個空，之後到的就一直等。 */
 export async function modelHolding(count = 1): Promise<void> {
-  await expect.poll(async () => (await getJson<{ count: number }>(`${FAKE_MODEL_ORIGIN}/_held`)).count).toBe(count);
+  await expect.poll(modelHeldCount).toBe(count);
 }
 
 export async function releaseModel(): Promise<void> {

@@ -23,10 +23,11 @@ import { useDebug } from "./DebugProvider";
 import { buildUserTurnTree, appendAssistantNode, restoreAssistantNode, applyChunkToTree, applyThinkingToTree, applyEventToTree, markGenerationFailed, markGenerationStopped, recordInterjection, stampNodeTime, dropBlockedTurn, hasPendingApproval } from "../stream_tree";
 import { applyInterjectionEvent } from "../chat/interjectionStore";
 import { rememberFailureDetail } from "../chat/failureDetailStore";
+import { applyTaskListEvent, TASK_LIST_EVENT } from "../chat/taskListStore";
 import { INTERJECTION_EVENT_TYPES } from "../chat/interjections";
 import { getLinearMessages, migrateFlatToTree, TreeHistory } from "../tree_history";
 import { getSystemEpoch } from "../time_utils";
-import { BackendProtocol, SkillInstallRequest, AskUserRequest, SaveResult, StreamTerminalEvent, StreamStartedEvent } from "../types";
+import { BackendProtocol, SkillInstallRequest, AskUserRequest, SaveResult, StreamTerminalEvent, StreamStartedEvent, TaskListEvent } from "../types";
 import { useAgentBrainNotice } from "@/hooks/useAgentBrainNotice";
 import { useHookBlockNotice } from "@/hooks/useHookBlockNotice";
 import { useOldHomeNotice } from "@/hooks/useOldHomeNotice";
@@ -222,10 +223,15 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
         onAskUser?.(event as unknown as AskUserRequest);
         return;
       }
-      // mission_tools 成功 → 通知看板刷新。tool_result 以前不帶工具名稱，這段從沒觸發過；
-      // chat-readability A2 開始帶了，只接回刷新，不自動打開側欄（那是沒人要求過的新行為）
-      if (event.type === "tool_result" && event.tool === "mission_tools" && event.status === "success") {
-        window.dispatchEvent(new CustomEvent("touka_mission_updated"));
+      // ADR-0343 PR 4：任務清單事件只進清單 store（不進對話樹、不存進回覆）；不是這段對話的丟掉。
+      // 做完時記下這一輪你的訊息（助理節點的 parent），停靠列在你下一則訊息之前才顯示做完的清單。
+      if (event.type === TASK_LIST_EVENT) {
+        const { session_id, board } = event as unknown as TaskListEvent;
+        if (session_id === sessionId && board) {
+          const s = streamsRef.current[sessionId];
+          applyTaskListEvent(sessionId, board, s?.tree.messages[s.assistantMsgId]?.parentId ?? undefined);
+        }
+        return;
       }
       rememberFailureDetail(streamsRef.current[sessionId].assistantMsgId, event);
       commit(prev => {

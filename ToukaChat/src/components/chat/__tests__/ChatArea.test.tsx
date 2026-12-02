@@ -22,7 +22,10 @@ vi.mock('react-i18next', async (importOriginal) => ({
 }));
 // Virtuoso 替身：不畫訊息，只記下 props 並提供 scrollToIndex
 const virtuoso = vi.hoisted(() => ({
-  props: {} as { rangeChanged?: (range: { startIndex: number; endIndex: number }) => void },
+  props: {} as {
+    rangeChanged?: (range: { startIndex: number; endIndex: number }) => void;
+    components?: { Footer?: React.ComponentType };
+  },
   scrollToIndex: vi.fn(),
 }));
 vi.mock('react-virtuoso', async () => {
@@ -87,7 +90,13 @@ vi.mock('../ModelLifecycleNotice', () => ({
 vi.mock('../MessageItem', () => ({ MessageItem: () => null }));
 vi.mock('../ChatWelcome', () => ({ ChatWelcome: () => null }));
 vi.mock('../FeedbackReasonDialog', () => ({ FeedbackReasonDialog: () => null }));
-vi.mock('@/components/PlanTracker', () => ({ PlanTracker: () => null }));
+// 任務清單停靠列替身：記下它收到的對話編號與最後一則你的訊息（ADR-0343 PR 4）
+const dock = vi.hoisted(() => ({ props: null as null | Record<string, unknown> }));
+vi.mock('../TaskListDock', () => ({
+  TaskListDock: (props: Record<string, unknown>) => { dock.props = props; return <div data-testid="task-list-dock" />; },
+}));
+const taskListSync = vi.hoisted(() => vi.fn());
+vi.mock('@/hooks/useTaskList', () => ({ useTaskListSync: taskListSync }));
 vi.mock('@/components/ui/MentionInput', () => ({
   MentionInput: () => <textarea data-testid="mention-input" />,
 }));
@@ -354,5 +363,31 @@ describe('ChatArea 子代理在跑（chat-readability A2 PR B）', () => {
     expect(showsSubagents('a2', 'assistant')).toBe(true);
     expect(showsSubagents('a1', 'assistant')).toBe(false);
     expect(showsSubagents('u2', 'user')).toBe(false);
+  });
+});
+
+describe('ChatArea 的任務清單（ADR-0343 PR 4）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    translation.current = (key: string) => key;
+    chat.history = [];
+    chat.isSending = false;
+    virtuoso.props = {};
+    dock.props = null;
+  });
+
+  it('最新訊息下面（Virtuoso Footer）放這段對話的停靠列，帶最後一則你的訊息', () => {
+    chat.history = linearHistory(2);
+    renderChatArea();
+    const Footer = virtuoso.props.components?.Footer;
+    expect(Footer).toBeTypeOf('function');
+    if (Footer) render(<Footer />);
+    expect(dock.props).toEqual({ sessionId: 's1', lastUserMessageId: 'u2' });
+  });
+
+  it('讀清單的時機交給 useTaskListSync：對話編號、是否在送、對話的 revision', () => {
+    chat.isSending = true;
+    renderChatArea({ revision: 'r7' });
+    expect(taskListSync).toHaveBeenLastCalledWith('s1', true, 'r7');
   });
 });

@@ -5,9 +5,9 @@ import ArtifactView from "./artifacts/ArtifactView";
 import ProjectSidebarView from "./projects/ProjectSidebarView";
 import { 
     LayoutDashboard, Settings2,
-    X, Folder, Target, Bug
+    X, Folder, ListChecks, Bug
 } from "lucide-react";
-import MissionBoard from "./artifacts/MissionBoard";
+import TaskListPanel from "./task-list/TaskListPanel";
 import { SystemMonitoringView } from "./sidebar/SystemMonitoringView";
 import { DebugMonitoringView } from "./sidebar/DebugMonitoringView";
 import { DegradedBanner } from "./sidebar/DegradedBanner";
@@ -75,8 +75,8 @@ function RightSidebar({ isOpen, onClose, isIDE }: RightSidebarProps) {
                                 : "text-muted-foreground hover:text-foreground"
                         )}
                     >
-                        <Target className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">MISSION</span>
+                        <ListChecks className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{t('task_list.tab')}</span>
                     </button>
                     <button 
                         onClick={() => setActiveTab('project')}
@@ -138,7 +138,7 @@ function RightSidebar({ isOpen, onClose, isIDE }: RightSidebarProps) {
                         </div>
                     ) : activeTab === 'mission' ? (
                         <div className="h-full w-full min-w-0">
-                            <MissionBoard />
+                            <TaskListPanel />
                         </div>
                     ) : activeTab === 'project' ? (
                         <div className="h-full w-full min-w-0">

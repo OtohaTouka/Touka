@@ -5,7 +5,7 @@ Covers third-priority endpoints from the grandfather list:
   - models.py   : POST /models/refresh, PATCH /models/{id}/settings,
                   DELETE /models/{id}, POST /models/{id}/health
   - terminal.py : GET /terminal/history, GET /terminal/stream
-  - ui_sessions : GET /ui/mission
+  - ui_sessions : GET /ui/sessions/{session_id}/task-list（ADR-0343 PR 4 取代 GET /ui/mission）
   - heartbeat   : POST /heartbeat/awaken (already has custom JWT, teach guard)
   - Stale entries: /stats already has auth, /system_logs → move to allowlist
 """
@@ -145,19 +145,19 @@ def test_terminal_stream_is_for_a_human_admin():
 
 
 # ---------------------------------------------------------------------------
-# /ui/mission endpoint
+# /ui/sessions/{session_id}/task-list（ADR-0343 PR 4 取代 /ui/mission）
 # ---------------------------------------------------------------------------
 
 def test_mission_requires_auth():
     c = _no_auth()
-    resp = c.get("/ui/mission")
+    resp = c.get("/ui/sessions/missing/task-list")
     _clear()
     assert resp.status_code in (401, 403), f"Got {resp.status_code}"
 
 
 def test_mission_owner_passes():
     c = _as_owner()
-    resp = c.get("/ui/mission")
+    resp = c.get("/ui/sessions/missing/task-list")
     _clear()
     assert resp.status_code not in (401, 403), f"Owner must pass, got {resp.status_code}"
 
