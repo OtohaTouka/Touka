@@ -636,7 +636,7 @@ async def test_claude_system_reorder_before_split():
 def test_gemini_parse_splits_thought_parts():
     """K3：`thought: true` → reasoning 頻道；正文/guard 累積/歷史寫回皆排除。"""
     adapter = GeminiAdapter()
-    state = SimpleNamespace(cumulative_text="", call_seq=0)
+    state = SimpleNamespace(cumulative_text="", call_seq=0, call_tag="t1")
     raw = {"candidates": [{"content": {"parts": [
         {"text": "使用者偏好……讓我想想。", "thought": True},
         {"text": "答案是紅茶。"},
@@ -648,4 +648,18 @@ def test_gemini_parse_splits_thought_parts():
     assert turn.visible_text == "答案是紅茶。"
     assert state.cumulative_text == "答案是紅茶。"  # guard 輸入不含思考
     assert all(not p.get("thought") for p in turn.raw_assistant)  # 思考不回送歷史
-    assert turn.tool_calls[0].id == "gcall_1"
+    assert turn.tool_calls[0].id == "gcall_t1_1"
+
+
+async def test_gemini_call_ids_differ_between_runs():
+    """ADR-0342：每次執行的工具編號都不同，舊回覆的派工卡片不會被新一輪還在跑的子代理對上."""
+    adapter = GeminiAdapter()
+    raw = {"candidates": [{"content": {"parts": [
+        {"functionCall": {"name": "read", "args": {}}},
+        {"functionCall": {"name": "write", "args": {}}},
+    ]}}]}
+    first = adapter.parse_round(await _gemini_state(adapter), raw)
+    second = adapter.parse_round(await _gemini_state(adapter), raw)
+    ids = [call.id for call in (*first.tool_calls, *second.tool_calls)]
+    assert len(set(ids)) == len(ids)
+    assert all(call_id.startswith("gcall_") for call_id in ids)

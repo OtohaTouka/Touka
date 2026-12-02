@@ -346,7 +346,7 @@ test("可見範圍：自己靈魂的心跳看得到、別人的看不到、管�
   await releaseModel();
   await waitForFinished(owner.token, sessionId);
   // 別人的心跳結束：回應逐字不變
-  expect(await sessionActivity(stranger.token, since)).toEqual({ streams: [], background: [], finished: [], cursor: since });
+  expect(await sessionActivity(stranger.token, since)).toEqual({ streams: [], background: [], finished: [], subagents: [], cursor: since });
 
   await loginInBrowser(page, owner.email, PASSWORD);
   await clickChatInList(page, "可見甲");

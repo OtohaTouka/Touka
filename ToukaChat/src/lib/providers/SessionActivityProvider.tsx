@@ -7,9 +7,12 @@ import { useSessionDiscovery } from '@/hooks/useSessionDiscovery';
 import { useUnseenSessions } from '@/hooks/useUnseenSessions';
 import { isIDE } from '@/lib/bridge';
 import { logSSOTError } from '@/lib/error_handler';
-import { isBusyStatus, MAX_ACTIVITY_FAILURES, mostUrgentStatus, type SessionWorkStatus } from '@/lib/session_activity';
+import {
+  groupSubagentsBySession, isBusyStatus, MAX_ACTIVITY_FAILURES, mostUrgentStatus, type SessionWorkStatus,
+  type SubagentsBySession,
+} from '@/lib/session_activity';
 import { getSystemEpoch } from '@/lib/time_utils';
-import type { SessionActivity } from '@/lib/types';
+import type { RunningSubagentActivity, SessionActivity } from '@/lib/types';
 import { useChat } from './ChatProvider';
 import { useSessionList } from './SessionListProvider';
 import { useStreamRegistry } from './StreamRegistryProvider';
@@ -23,7 +26,12 @@ interface SessionActivityValue {
   /** 開著的這段對話被別處寫入過，畫面上的內容是舊的。 */
   staleSessionId: string | null;
   clearStale: () => void;
+  /** 這段對話還在跑的子代理（chat-readability A2 PR B）；靠查詢，最多晚 8 秒。 */
+  subagentsOf: (sessionId: string) => readonly RunningSubagentActivity[];
 }
+
+const NO_SUBAGENTS: readonly RunningSubagentActivity[] = [];
+const NO_SUBAGENT_SESSIONS: SubagentsBySession = new Map();
 
 const SessionActivityContext = createContext<SessionActivityValue>({
   statusOf: () => null,
@@ -31,6 +39,7 @@ const SessionActivityContext = createContext<SessionActivityValue>({
   attention: null,
   staleSessionId: null,
   clearStale: () => {},
+  subagentsOf: () => NO_SUBAGENTS,
 });
 
 const NO_BACKGROUND: SessionActivity['background'] = [];
@@ -59,6 +68,7 @@ function SessionActivityBody({ userId, chatVisible, children }: SessionActivityP
   const [background, setBackground] = useState(NO_BACKGROUND);
   const [activityTimes, setActivityTimes] = useState<Record<string, number>>({});
   const [staleSessionId, setStaleSessionId] = useState<string | null>(null);
+  const [subagents, setSubagents] = useState(NO_SUBAGENT_SESSIONS);
 
   // 查詢與串流結束的事件都不在 render 裡，讀最新值用這份
   const latest = useRef({ activeSessionId, chatVisible, sessions, streamingSessionIds, background, remoteStreams });
@@ -92,6 +102,7 @@ function SessionActivityBody({ userId, chatVisible, children }: SessionActivityP
     latest.current = { ...latest.current, remoteStreams: streams, background: activity.background };
     setRemoteStreams(streams);
     setBackground(activity.background);
+    setSubagents(previous => groupSubagentsBySession(activity.subagents, previous));
 
     const now = getSystemEpoch();
     const times: Record<string, number> = {};
@@ -114,6 +125,7 @@ function SessionActivityBody({ userId, chatVisible, children }: SessionActivityP
     latest.current = { ...latest.current, remoteStreams: NO_STREAMS, background: NO_BACKGROUND };
     setRemoteStreams(NO_STREAMS);
     setBackground(NO_BACKGROUND);
+    setSubagents(NO_SUBAGENT_SESSIONS);
     logSSOTError(new Error('Session activity query failed'), 'SessionActivityProvider:poll');
   }, []);
 
@@ -177,9 +189,10 @@ function SessionActivityBody({ userId, chatVisible, children }: SessionActivityP
       attention: mostUrgentStatus(sessions.map(session => statusOf(session.id))),
       staleSessionId: staleSessionId !== null && !isBusyStatus(statusOf(staleSessionId)) ? staleSessionId : null,
       clearStale,
+      subagentsOf: id => subagents.get(id) ?? NO_SUBAGENTS,
     };
   }, [awaitingApprovalSessionIds, pendingRequestSessionIds, streamingSessionIds, remoteStreams, background,
-    unseenIds, activityTimes, sessions, staleSessionId, clearStale]);
+    unseenIds, activityTimes, sessions, staleSessionId, clearStale, subagents]);
 
   return <SessionActivityContext.Provider value={value}>{children}</SessionActivityContext.Provider>;
 }

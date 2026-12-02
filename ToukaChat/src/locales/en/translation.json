@@ -1644,6 +1644,11 @@
     },
     "system_monitoring_view": {
       "feedback_log_title": "Feedback Log"
+    },
+    "token_usage": {
+      "subagent": "Subagent · sent by {{parent}} · {{what}}",
+      "subagent_incognito": "Subagent · sent by {{parent}} · incognito",
+      "subagent_legacy": "Subagent (old record)"
     }
   },
   "chat": {
@@ -1991,6 +1996,16 @@
       "attachment": "Attachment: {{name}}",
       "file": "File",
       "empty": "(no text)"
+    },
+    "subagent": {
+      "card_label": "Subagent",
+      "running": "Running",
+      "mode_background": "Runs in the background; the result is read later",
+      "mode_sync": "Waits for it to finish",
+      "mode_group": "Waits for all of them to finish",
+      "running_count": "Subagents running: {{count}}",
+      "goal_hidden": "Incognito chat: goal not shown",
+      "separator": ": "
     }
   },
   "dashboard": {

@@ -382,6 +382,7 @@ tests/
 | `test_tool_step_collector.py` | **ADR-0319 PR 2・後端記下工具步驟**：收集器照前端規則配對（核准只存結果、等核准沒有核准資料、既有步驟的核准請求、串流與例外、MCP 表單不存、帶 NaN 的事件略過、存檔上限含名稱與整組參數、截成字串的參數先照鍵名遮蔽（紀錄專用的 `secrets.mask_record_secret_keys`，含 `Authorization`，ADR-0324）、丟掉的步驟數）；心跳脈衝的步驟掛在最後一則回覆、只用工具也寫一則、參數帶 NaN 照存；網頁文字版存檔存步驟、只用工具也存、參數帶 NaN 照存；SNS 存步驟、只用工具不往外送；`append_message_to_session` 存額外欄位、不蓋掉節點本身的欄位；**ADR-0322 PR 2b** 小提示存在 `notices`（照順序、有上限、壞的略過）、中斷標 `generationStopped`、心跳文字不含小提示與舊 `log` 事件、網頁文字版存檔只有小提示也存、SNS 被停時不外送中斷那行、VS Code 擴充與 API 的舊串流存檔存小提示與停止旗標（沒寫字就被停也存）、非串流請求不會回小提示 |
 | `test_turn_notices.py` | **ADR-0322 PR 2b・畫面上的小提示**：事件格式與上限、工具例外原文消毒、事件名稱、種類、上限與舊日誌行樣式和前端 `turnNotices.ts` 一字不差、舊日誌行黃金案例（前後端共用 `legacyLogLines.golden.json`；含在全文最後、固定整行後面模型自己寫的字）、組歷史拿掉舊日誌行而不碰使用者的話、`sanitize_history` 不留殘渣；工具執行器的完成、失敗、例外、政策攔截、hook 拒絕、沒人在場都送小提示；每種都有兩種語言的畫面文字 |
 | `test_tool_timeline.py` | **ADR-0342・回覆的文字和工具照順序**：前後端共用的黃金案例 `toolTimeline.golden.json`（後端用 `ToolStepCollector` 算）；什麼算回覆文字與 UTF-16 長度和網頁一樣、Touka 送的事件都不帶文字；被擋下的步驟另有上限、不擠掉執行過的、不進工具紀錄，已丟掉的步驟結果來了也不建，成功的孤兒結果不標沒有執行；存檔位置跟著存下的文字（收集器、心跳開頭與結尾空白、網頁文字版、舊串流拿掉失敗句）；`tool_result` 帶工具名稱、只有結果與工具例外蓋完成時間、轉發時蓋的是工具都跑完的時間（假時鐘）；單一工具的小提示帶工具編號（完成、政策攔截）、種類和前端一字不差；備用工具編號同一毫秒也不重複 |
+| `test_subagent_visibility.py` | **ADR-0342 PR B・子代理看得見**：背景與群組的子代理登記工具編號（群組 `<編號>#<序號>`）、目標與無痕；`subagent.json` 的內容（無痕只有誰派的與時間）、寫不進去子代理照跑；目標不進 `<continuity>`、審查員不讀登記表 |
 | `test_sns_notice_leak_security.py` | **ADR-0322 PR 2b**：真的 `react_core` 迴圈接真的 SNS，工具出例外時外送的只有模型的文字、存下的小提示已消毒（SECURITY.md） |
 | `test_approval_wording.py` ⭐ | **ADR-0318 PR 4・核准的說法**：人按的、審查員放行的各寫一行，沒經過核准的不寫，解算的人不寫出來；JSON 結果加 `approval` 鍵；審查員轉人的理由核准與拒絕都交給模型、單行、中和、有上限；取消、拒絕、逾時說法不同；找不到待審算取消；這一輪被停止時待審的卡收成已取消 |
 | `test_previous_turn_marks.py` ⭐ | **ADR-0318 PR 3・上一輪沒做完的記號**：和前端 `turnNotes.ts` 純文字比對相同；停止與出錯都加、停止優先、只認 `true`；在插話標註之前；空回覆加了記號不再被合併；回合數不變；家原文帶記號；SNS「沒有送到」記號與平台名稱和前端一致、排在出錯之後（ADR-0322） |
@@ -909,7 +910,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_stream_buffer_service.py` ⭐ | ADR-0081 串流緩衝 SSOT：create/append seq、subscribe 重播（從 0/從 N）與 Condition 跟流、雙訂閱者一致、cancel 連坐 producer、同 session 新建取代舊、TTL 清掃、MAX_CHUNKS 超限終結 error、終態 append no-op |
 | `test_dispatcher_resumable.py` ⭐ | ADR-0081／0231 dispatcher 解耦與 UI 持久化：resumable_stream 旗標+session_id → producer 入緩衝、回應改訂閱者；不消費/中途斷線 producer 仍跑完並伺服器端持久化 assistant（驗 sandbox DB 樹）；無旗標原路徑零緩衝零雙寫；無身分跳過持久化不崩潰；還沒開始串流就被停止的請求不換綁對話、不建立串流，換綁期間按的停止也一樣（ADR-0292）；基底與 scope 驗過後模型失敗回 `generation_failed`，按停止、讀基底失敗、scope 不對、無痕照舊（ADR-0231） |
 | `test_stream_resume_endpoints.py` ⭐ | ADR-0081 resume 端點：starting_after 切片重播、無緩衝 STREAM_NOT_FOUND、非擁有者 IDOR 拒絕、active 清單擁有權過濾、stop 擴充取消緩衝串流；還沒開始串流的請求（hook 執行中）由請求者本人不指名停止，只停自己的請求、對話存在時要有存取權才停整個對話（沒有回 403）、查詢期間串流開始了仍要指名（ADR-0292） |
-| `test_ui_activity_security.py` ⭐ | ADR-0300 側欄工作狀態端點：登入、別人的靈魂與串流、對不到靈魂的紀錄只給管理員、無痕、白名單欄位、別人的心跳結束時回應逐字不變、`since` 與上限、不碰對話資料庫。 |
+| `test_ui_activity_security.py` ⭐ | ADR-0300 側欄工作狀態端點：登入、別人的靈魂與串流、對不到靈魂的紀錄只給管理員、無痕、白名單欄位、別人的心跳結束時回應逐字不變、`since` 與上限、不碰對話資料庫；ADR-0342 PR B：子代理只列看得到的靈魂、欄位白名單與長度、無痕不回目標、沒有對話的不列 |
 | `test_code_review_fixes.py` ⭐ | 2026-06-11 code review 修復 TDD：AgentIdentity 欄位 `validate_default`（heartbeat/debug 請求模型）、`_extract_response_text` content=None 安全、三家 handler System 豁免一致（結構性）、Gemini finish_reason 對映（length/content_filter/tool_calls/fallback + model 透傳）、`ModelHealthResponse.model_id` 為 str、`reset_quota` 持鎖、`_reassemble_final_json` 空 choices 防禦、MCP Hub 缺鍵條目跳過/拒絕、`get_secret` double-checked locking（結構性＋16 執行緒並行）、custom_models per-model-id 鎖 TOCTOU 串行化（update/delete/rename 雙鎖排序取得）、npm 下載量誠實化（`fetch_npm_downloads` None=未知／真 0 保留／hub 不偽造 downloads、排序退回 popularity；前端對應 `formatHubDownloads` 測試在 `mcp_version.test.ts`） |
 | `test_blank_assistant_turns.py` | ADR-0231 決定 6：送給模型前拿掉空白的助理訊息（失敗那一輪存下的空回覆），前後兩則 user 併成一則；有工具呼叫或其他區塊的不算空白、原本相鄰的 user 不動、不改動輸入；四條送往各家的路都收到清過的前文，Claude、Gemini 轉換後沒有空白回覆 |
 | `test_factory_live_keys.py` ⭐ | **ADR-0118（extends ADR-0099）供應商金鑰免重啟即時生效**：dispatcher `factory.py` gemini 分支改讀即時 `src.config.GEMINI_API_KEY`（非 from-import 快照）、claude 分支以 `with_options(api_key=…)` 每請求套即時金鑰（回副本、不污染啟動快照 client）；無即時金鑰時不以空值覆寫既有 client（monkeypatch 模擬 `apply_runtime_env` 執行期改鍵）；ADR-0247：換金鑰後沿用注入的 no-redirect http client |
@@ -1091,6 +1092,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_token_resilience.py` | Token 韌性：脈衝執行期間 Token 過期不影響任務完成（Lifecycle Atomicity）；過期卡再請求 → 401 不降級（ADR-0131 翻轉）|
 | `test_failure_visibility.py` ⭐ | ADR-0078 P5b 失效可見化：工具例外帶真錯誤、OpenAI 網路錯誤可見、Claude/OpenAI/Gemini 三家 degraded 注入 |
 | `test_interrupted_runs_stats.py` ⭐ | ADR-0078 P5c：`/stats` 折入 `interrupted_runs`（當機復原可見化） |
+| `test_subagent_stats.py` | ADR-0342 PR B：`/v1/stats` 的 `subagents`（一般、無痕、沒有或讀不懂的不列），沒有用量權限的人拿不到 |
 | `test_daily_quota.py` | P3/P4：`/stats` 折入 `daily_quota` 與 `background_activity` |
 | `test_stats_scope_security.py` | `/stats` 依身分過濾：背景紀錄與 token 用量只列看得到的靈魂，用量紀錄與派工伺服器 pid 只給 admin（2026-10-28、10-29） |
 | `test_model_lifecycle_alerts.py` | （ADR-0310）：`GET /v1/models/lifecycle-alerts` 的範圍：靈魂比照 `/stats`、審查員與摘要員只給人類 admin、沒登入 401、自訂連線不提醒、不被 `/{model_id}` 吃掉、啟動與開畫面才查 |
@@ -1299,6 +1301,7 @@ python scripts/guard_all.py
 | `src/lib/chat/__tests__/toolTimeline.test.ts` | ADR-0342：讀和後端同一份黃金案例 `toolTimeline.golden.json`（照 `dispatchSseLine` 的分流重播）；`sseTextDelta` 什麼算文字；`buildReplyTimeline` 照位置切文字、同位置照開始順序、只隔空白的兩組合併、超出與負數收進文字、非整數位置不算、沒有步驟只回文字 |
 | `src/components/chat/__tests__/ReplyTimeline.test.tsx`、`src/components/chat/__tests__/ToolGroupRow.test.tsx` | ADR-0342：文字、那一輪的工具、下一段文字照順序畫，後面的字變長時同一組不被換掉，沒有位置的放最後；工具收成一行，有失敗、沒有執行、執行中、等核准、等填表自動打開並寫出數目，使用者按過照使用者的，收起來時等核准的卡與表單照樣顯示 |
 | `src/lib/providers/__tests__/StreamRegistryProvider.missionRefresh.test.tsx` | ADR-0342：`mission_tools` 成功的結果才通知看板刷新，不自動打開側欄 |
+| `src/components/chat/__tests__/SubagentCard.test.tsx`、`src/components/chat/__tests__/RunningSubagentsBar.test.tsx` | ADR-0342 PR B：派工那一步下面的子代理卡片（只有還在跑的寫還在跑、目標前 80 字、怎麼等它、群組序號、參數壞掉）；最新一則回覆上方的「目前 N 個子代理在跑」 |
 | `src/lib/providers/__tests__/StreamRegistryProvider.toolRecords.test.tsx` | ADR-0319：送出時一般對話與無痕對話把上一則回覆的工具紀錄放在它前面，群聊（`GROUP_CHAT_ID`，不分大小寫）照原文送 |
 | `src/components/chat/__tests__/ChatArea.test.tsx` | ChatArea：既有互動回歸＋P11模型切換回呼隨翻譯函式更新，不改聊天或權限邏輯；訊息導覽列至少兩條才顯示、IDE 與手機版不顯示但照樣交出捲動範圍、點擊以 `align: 'start'` 捲到那則、捲動範圍決定目前那條、依訊息捲動區的高度決定線數；ADR-0342：這段對話的模型是群聊（不分大小寫）時傳 `groupChat` |
 | `src/components/chat/__tests__/MessageItem.test.tsx` | MessageItem：既有訊息渲染回歸＋P11切換語言後Markdown程式碼複製按鈕使用新翻譯；ADR-0342：有位置的回覆照順序畫、舊回覆照舊版面、群聊（傳入的旗標或回覆的發言者）不穿插、【重點】當文字、對到工具列的灰字併進那一列 |

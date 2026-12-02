@@ -4377,13 +4377,22 @@
           "read_only",
           "label",
           "notices",
-          "parent_stream_id"
+          "parent_stream_id",
+          "call_id"
         ],
         "kwargs": null,
         "reads": [
           [
             "base_ctx",
+            "incognito"
+          ],
+          [
+            "base_ctx",
             "session_id"
+          ],
+          [
+            "base_ctx",
+            "ui_requester"
           ]
         ],
         "dynamic": []
@@ -4417,7 +4426,8 @@
           "model",
           "task_id",
           "read_only",
-          "parent_stream_id"
+          "parent_stream_id",
+          "call_id"
         ],
         "kwargs": null,
         "reads": [
@@ -4450,7 +4460,8 @@
           "base_ctx",
           "model",
           "concurrency",
-          "parent_stream_id"
+          "parent_stream_id",
+          "call_id"
         ],
         "kwargs": null,
         "reads": [
@@ -4485,7 +4496,12 @@
           "read_only"
         ],
         "kwargs": "_kwargs",
-        "reads": [],
+        "reads": [
+          [
+            "_kwargs",
+            "_call_id"
+          ]
+        ],
         "dynamic": []
       },
       "dispatch_subagent_group": {
@@ -4577,7 +4593,8 @@
           "task_id",
           "read_only",
           "parent_stream_id",
-          "why"
+          "why",
+          "call_id"
         ],
         "kwargs": null,
         "reads": [],
@@ -4781,6 +4798,27 @@
           "identity",
           "read_only",
           "stream_id"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_note_origin": {
+        "parameters": [
+          "sub_identity",
+          "parent",
+          "label",
+          "goal",
+          "incognito"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_label_of": {
+        "parameters": [
+          "task_id",
+          "fallback"
         ],
         "kwargs": null,
         "reads": [],

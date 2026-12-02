@@ -87,7 +87,7 @@ export function SystemMonitoringView({ isActive }: SystemMonitoringViewProps) {
       >
         <div className="space-y-3">
           <DailyQuota quota={stats.dailyQuota} />
-          <TokenUsage tokenUsage={stats.tokenUsage} />
+          <TokenUsage tokenUsage={stats.tokenUsage} subagents={stats.subagents} />
           <CacheHitRates rates={stats.cacheHitRates} />
           <PricingNote pricing={stats.pricing} />
         </div>
