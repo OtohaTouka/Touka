@@ -178,6 +178,10 @@ async def test_the_task_list_endpoint_treats_a_linked_board_as_none(
     _ = scope_db
     await seed("chat", ALICE)
     target = _swap(world, "missions", "fake_boards")
+    # 另一端放第 2 版、有這段對話的那張：連結被跟隨時讀得到
+    # （舊入口那條測試的防線搬到這裡，ADR-0343 PR 4）
+    book = {"format": 2, "boards": {"chat": json.loads(_board_json("Alice"))}}
+    (target / mission_board_path("Alice").name).write_text(json.dumps(book), "utf-8")
     before = _snapshot(target)
     app.dependency_overrides[_require_authenticated] = lambda: ALICE
     try:
