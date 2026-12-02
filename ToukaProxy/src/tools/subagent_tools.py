@@ -149,7 +149,16 @@ _DEFAULT_GROUP_CONCURRENCY = SUBAGENT_GROUP_CONCURRENCY
 
 # 給子代理的固定提示（ADR-0309）：不放專案的真實路徑
 PROJECT_NOTE = '這個任務可以用對話綁定的專案：檔案工具帶 scope="project"，路徑相對於專案根目錄。'
+# 綁了專案、能寫的子代理才放（第 144 項）：只能看的已經有 READ_ONLY_NOTE，不放免得矛盾
+PROJECT_WRITE_NOTE = (
+    '要交回的檔案寫在專案裡；scope="personal" 是你自己的暫存空間，派你的主代理看不到。'
+)
 READ_ONLY_NOTE = "你只能查看，不能修改任何檔案；發現的問題請寫在回報裡。"
+# 對話沒綁專案時（第 144 項甲，ADR-0309 修訂）：取代 READ_ONLY_NOTE，不重複
+NO_PROJECT_NOTE = (
+    "派你的那段對話沒有綁專案：你只能查看，不能寫檔或做其他修改（這種情況寫的檔只會留在你自己的"
+    "暫存空間，誰都看不到，所以不開放）。要交回的內容請全部寫在回報裡。"
+)
 # 窄開關打開時（ADR-0333）：怎麼在專案裡跑指令、什麼情況會被拒
 COMMANDS_NOTE = (
     "這個專案裡可以用 execute_command 跑指令：指令從專案根目錄開始，路徑用相對路徑，子資料夾用"
@@ -274,9 +283,12 @@ def _subagent_user_prompt(
     goal: str, scope: SubagentScope = _NO_SCOPE, situation: str = ""
 ) -> str:
     """子代理的自包含任務指示（子代理看不到主對話上下文）。"""
+    # 只能看的子代理只放一句：沒綁專案的寫「沒有專案、交回寫在回報裡」，取代一般那句
+    read_only_note = READ_ONLY_NOTE if scope.has_project else NO_PROJECT_NOTE
     notes = [
         *([PROJECT_NOTE] if scope.has_project else []),
-        *([READ_ONLY_NOTE] if scope.read_only else []),
+        *([PROJECT_WRITE_NOTE] if scope.has_project and not scope.read_only else []),
+        *([read_only_note] if scope.read_only else []),
         *([COMMANDS_NOTE] if scope.project_commands else []),
     ]
     limits = "".join(f"{note}\n" for note in notes)
@@ -563,6 +575,9 @@ async def _subagent_scope(
     project_id = await session_project_id(base_ctx, base_ctx.get("session_id"))
     # 對話的 project_id 可能只是佔位值（心跳建的家是 "default"）：解析得到路徑才算有專案
     root = await resource_manager.get_project_path(project_id, identity) if project_id else None
+    # 沒綁專案（路徑解析不到，含佔位值與一時讀不到）一律只能看：寫的檔只會落在子代理自己的
+    # 臨時身分，靈魂和使用者都看不到（第 144 項甲，ADR-0309 修訂）；先算好再判斷能不能跑指令
+    read_only = read_only or not root
     # 專用空間裡被拒的形狀（路上有連結、第二層以下…）不打開：每條指令都會被拒
     usable = bool(root) and structural_scope(Path(root), configured_projects_root()).kind == "ok"
     commands = subagent_project_commands(
@@ -1006,7 +1021,7 @@ async def dispatch_subagent(
         request_id: 父請求 ID（executor 注入）；子 loop 用衍生 ``{parent}:sub{n}``。
         model: 主 agent 目前模型（executor 注入）＝ ``sub_model`` 未指定時的預設。
         _ctx: 父 PipelineContext（executor 注入）；缺失即回結構化 internal_error。
-        read_only: （選）true＝子代理只能查看，不能修改任何檔案。
+        read_only: （選）true＝子代理只能查看，不能修改任何檔案；對話沒綁專案時一律只能查看。
         **_kwargs: 其餘 executor 注入參數（不使用）。
     """
     if not str(goal or "").strip():
