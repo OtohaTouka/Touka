@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
@@ -314,6 +315,10 @@ def running_subagents() -> Iterator[None]:
             "nobody", "Alice", "sess-incognito-2", 1_796_000_004.0,
             call_id="call_5", goal="g", incognito=True,
         )),
+        subagent_registry.add(RunningSubagent(
+            "by-agent", "Alice", "sess-incognito-3", 1_796_000_005.0,
+            call_id="call_6", goal="g", incognito=True, requester=OWNER_AGENT,
+        )),
     ]  # fmt: skip
     try:
         yield
@@ -343,6 +348,24 @@ def test_an_incognito_subagent_is_only_listed_for_whoever_sent_it(
         rows = _subagents(_activity(client, viewer))
         assert "call_3" not in rows and "call_5" not in rows
         assert "sess-incognito" not in str(rows)
+    # 用代理人身分送出的無痕回合一律不回：以這個靈魂身分查詢的人
+    # （另一位主人、管理員代打）都對得上
+    assert "call_6" not in _subagents(_activity(client, OWNER_AGENT))
+
+
+def test_one_bad_subagent_row_does_not_break_the_activity(
+    client: TestClient, running_subagents: None
+) -> None:
+    bad_label: Any = 123  # 型別不對的一列（以前 task_id 是數字時會這樣）
+    key = subagent_registry.add(RunningSubagent(
+        bad_label, "Alice", "sess-alice", 1_796_000_006.0, call_id="call_bad", goal="g",
+    ))  # fmt: skip
+    try:
+        rows = _subagents(_activity(client, _human("user-a")))
+    finally:
+        subagent_registry.finish(key)
+    assert "call_bad" not in rows
+    assert {"call_1", "call_3"} <= set(rows)
 
 
 def test_subagent_rows_are_whitelisted_and_trimmed(
@@ -367,6 +390,9 @@ def test_an_incognito_subagent_has_no_goal(client: TestClient, running_subagents
 
 
 def test_a_subagent_without_a_conversation_is_not_listed(
-    client: TestClient, running_subagents: None
+    client: TestClient, running_subagents: None, caplog: pytest.LogCaptureFixture
 ) -> None:
+    caplog.set_level(logging.WARNING)
     assert "call_4" not in _subagents(_activity(client, HUMAN_ADMIN))
+    # 是照規則不列，不是建不出那一列才略過
+    assert "Skipping malformed running subagent" not in caplog.text

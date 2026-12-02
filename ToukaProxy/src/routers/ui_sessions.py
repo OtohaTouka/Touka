@@ -749,24 +749,33 @@ def _running_subagents(
     """還在跑的子代理（ADR-0342）：看得到派它的靈魂才列；派它的靈魂一律不回。
 
     無痕對話別人打不開，它的子代理只回給送出那一輪的人（同 ``streams``），而且不回目標。
+    一列壞掉只略過那一列，工作狀態其他部分照回（同 ``background``）。
     """
-    return [
-        RunningSubagentActivity(
-            call_id=entry.call_id,
-            session_id=entry.session_id,
-            label=entry.label[:ACTIVITY_LABEL_CHARS],
-            goal_preview=None if entry.incognito else entry.goal[:ACTIVITY_GOAL_CHARS],
-            started_at=round(entry.started_at * _MS_PER_SECOND),
-        )
-        for entry in subagent_registry.running()
-        if entry.session_id is not None
-        and can_see(entry.parent_agent_id)
-        and (not entry.incognito or _sent_by(entry, identity))
-    ]
+    rows: list[RunningSubagentActivity] = []
+    for entry in subagent_registry.running():
+        if entry.session_id is None or not can_see(entry.parent_agent_id):
+            continue
+        if entry.incognito and not _sent_by(entry, identity):
+            continue
+        try:
+            rows.append(
+                RunningSubagentActivity(
+                    call_id=entry.call_id,
+                    session_id=entry.session_id,
+                    label=entry.label[:ACTIVITY_LABEL_CHARS],
+                    goal_preview=None if entry.incognito else entry.goal[:ACTIVITY_GOAL_CHARS],
+                    started_at=round(entry.started_at * _MS_PER_SECOND),
+                )
+            )
+        except (ValidationError, TypeError):
+            logger.warning("Skipping malformed running subagent record")
+    return rows
 
 
 def _sent_by(entry: RunningSubagent, identity: AgentIdentity) -> bool:
-    return entry.requester is not None and same_requester(entry.requester, identity)
+    """送出那一輪的是同一個人；用代理人身分送出的不算（同一個靈魂身分查詢的人都對得上）。"""
+    requester = entry.requester
+    return requester is not None and requester.is_human and same_requester(requester, identity)
 
 
 @router.delete("/sessions/{session_id}")

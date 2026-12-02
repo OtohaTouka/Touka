@@ -33,8 +33,8 @@
 
 ## 決定（PR B：子代理看得見）
 
-13. **登記表多記四樣**：`RunningSubagent` 多記派它的那一步的工具編號 `call_id`（執行器注入的 `_call_id`；群組每個子代理是 `<編號>#<序號>`，序號照 `subtasks` 的順序從 1 起）、目標前 200 字（`GOAL_KEEP_CHARS`）、是不是無痕對話、送出那一輪的人（`ui_requester`，心跳等沒有人送出的是 None）。同步、背景、群組三條路都經 `_run_subagent` 登記。代號一律是文字：沒給是 `subagent`，模型把 `task_id` 填成數字時轉成文字（工具參數不驗型別，以前照樣能跑）。只在記憶體，Touka 重啟就清空（ADR-0318）。
-14. **工作狀態多回子代理（修訂 ADR-0300 決定 1）**：`GET /v1/ui/activity` 多一欄 `subagents`，每列是 `call_id`、`session_id`、`label`（前 80 字）、`goal_preview`（目標前 80 字，無痕對話回 null）、`started_at`（epoch 毫秒）。看得到派它的靈魂才列（和 `background` 同一個判斷）；無痕對話別人打不開，它的子代理只回給送出那一輪的人（和 `streams` 同一個判斷 `same_requester`，同一個靈魂的其他主人與管理員都看不到代號與對話編號）；沒有對話的（IDE）不列；不回派它的靈魂與讀結果的憑證。前端 `parseSessionActivity` 另外驗這一欄：壞了或舊後端沒給，只當成沒有子代理，工作狀態其他欄位照用。
+13. **登記表多記四樣**：`RunningSubagent` 多記派它的那一步的工具編號 `call_id`（執行器注入的 `_call_id`；群組每個子代理是 `<編號>#<序號>`，序號照 `subtasks` 的順序從 1 起）、目標前 200 字（`GOAL_KEEP_CHARS`）、是不是無痕對話、送出那一輪的人（`ui_requester`，心跳等沒有人送出的是 None）。同步、背景、群組三條路都經 `_run_subagent` 登記。代號一律是文字：沒給或只有空白是 `subagent`（群組是 `sub1`、`sub2`），前後空白拿掉，模型把 `task_id` 填成數字時轉成文字（工具參數不驗型別，以前照樣能跑）；畫面上的卡片照同一個規則寫。只在記憶體，Touka 重啟就清空（ADR-0318）。
+14. **工作狀態多回子代理（修訂 ADR-0300 決定 1）**：`GET /v1/ui/activity` 多一欄 `subagents`，每列是 `call_id`、`session_id`、`label`（前 80 字）、`goal_preview`（目標前 80 字，無痕對話回 null）、`started_at`（epoch 毫秒）。看得到派它的靈魂才列（和 `background` 同一個判斷）；無痕對話別人打不開，它的子代理只回給送出那一輪的人（和 `streams` 同一個判斷 `same_requester`，同一個靈魂的其他主人與管理員都看不到代號與對話編號；用代理人身分送出的無痕回合一律不回，因為以同一個靈魂身分查詢的人都對得上）；一列壞掉只略過那一列；沒有對話的（IDE）不列；不回派它的靈魂與讀結果的憑證。前端 `parseSessionActivity` 另外驗這一欄：壞了或舊後端沒給，只當成沒有子代理，工作狀態其他欄位照用。
 15. **畫面**：`dispatch_subagent`／`dispatch_subagent_group` 那一步下面一張卡：代號（沒給照後端寫 `subagent`，群組寫 `sub1`、`sub2`）、目標前 80 字（取自這一步的參數）、怎麼等它（背景執行之後讀結果、等它做完、等全部做完，看結果的 `dispatch_mode`）、還在跑（用工具編號對上工作狀態）。被擋下、核准被拒、參數不對而沒派出去的那一步不畫卡片（那一列自己寫了原因）。工具組裡有子代理還在跑時，那一組算「執行中」並自動打開（不然背景派出的那一步早就回成功，卡片收在摺起來的組裡看不到）。最新一則回覆上方寫「目前 N 個子代理在跑」，點開列出代號與目標（無痕寫「無痕對話，不顯示目標」）。資料放在 `RunningSubagentsContext`，由包住訊息列表的 `RunningSubagentsScope` 從 `SessionActivityProvider.subagentsOf` 放進來：工作狀態每 8 秒更新時只有這一層重畫，`ChatArea` 不跟著重畫；內容沒變時沿用同一個陣列，讀它的元件也不重畫。
    Gemini 的工具編號以前每次執行都從 `gcall_1` 編起，舊回覆的派工卡片會被新一輪還在跑的子代理對上；改成每次執行換一組 `gcall_<8 碼>_<序號>`（修訂 ADR-0155 C5；編號只在 Touka 內部用，不送給 Google）。
 16. **統計頁寫出誰派的、做什麼**：子代理開始時在它自己的統計資料夾寫 `subagent.json`（`models/subagent_origin.py` 的 `SubagentOrigin`：派它的靈魂、代號前 80 字、目標前 120 字、開始時間；無痕只寫派它的靈魂、時間與 `incognito: true`），經 `get_stats_path` 與 `write_json`，寫不進去只記一行、子代理照跑。`/v1/stats` 對看得到的子代理統計資料夾（名稱是 `__subagent_` 開頭）附上 `subagents`（`model_validate` 讀不懂的不列；靈魂的資料夾裡就算有這個檔也不看）。前端只查自己的欄位，名字剛好是 `constructor` 這類內建屬性的靈魂照舊顯示名字。統計頁寫「子代理・派它的：X・目標」，無痕寫「子代理・派它的：X・無痕」，沒有這份的子代理寫「子代理（舊紀錄）」。`/stats` 本身沒有回應模型，前端型別照同一檔其他欄位手寫，形狀跟著 `SubagentOrigin`。
@@ -60,6 +60,8 @@
 - 後端存下的工具步驟參數最多 500 字、結果最多 2000 字（收集器的上限）：重新整理後，`subtasks` 很長的群組卡片可能列不出子代理，結果被截掉的單一派工看不出是背景還是等它做完（卡片其餘照常）。
 - 群組超過同時上限而排隊等著的子代理還沒登記，輪到才開始寫「還在跑」。
 - `call_id` 沒有長度上限、同時在跑的子代理列數也沒有上限（都來自本機的派工，正常很短、很少）。
+- 「還在跑」靠工具編號在同一段對話裡不重複。Anthropic、OpenAI 的編號每次都不同，Gemini 這次改成每次執行換一組；若自訂的 OpenAI 相容連線每次都回同一個編號（例如 `call_0`），同一段對話的舊派工卡片會在新的子代理跑的時候也寫「還在跑」、那一組自己打開。
+- 網頁對話一路把 `ui_requester` 帶到派工工具、管理員以外的人看不到別人的無痕子代理，由單元測試分段涵蓋（派工時手動放進情境），沒有從 `/v1/chat/completions` 一路打到底的測試；`ChatArea` 不再跟著工作狀態重畫也沒有計次測試（只測 `RunningSubagentsScope` 拿到對話編號）。
 
 - 工具編號撞號（Gemini 的 `gcall_N` 在群聊每位成員各自從 1 開始，同一則回覆裡會撞號，既有問題；PR B 起新的回覆每次執行換一組編號，只剩存下的舊回覆）：兩個都真的跑了，會併成一列（名稱是先到的，參數與完成時間是後到的，以前就這樣；先到那個的完成時間不會顯示）；後到那個的計時灰字因為工具名稱不同，照樣寫在那一列下面，名字看得到。先被擋下、後來真的跑的，那一列讓給後來的，被擋下的原因寫在它下面，工具組摘要少算一個「沒有執行」。
 - 網頁沒有步驟上限；被擋下的步驟很多時（模型一直叫不存在的工具），畫面那一組會很長，但收成一行。
@@ -71,11 +73,11 @@
 
 ## 驗證（PR B）
 
-- `tests/unit/test_subagent_visibility.py`：背景、等它做完與群組登記工具編號、目標、無痕與送出的人；代號填成數字照樣派出；`subagent.json` 的內容（一般、無痕）、建不出來或寫不進去子代理照跑、寫檔時被取消登記照樣移除；目標不進 `<continuity>`、審查員不讀登記表。
-- `tests/proxy/test_ui_activity_security.py`：子代理只列看得到的靈魂、欄位白名單與長度、無痕不回目標、無痕只回給送出的人（其他主人、管理員、診斷員、代理人都看不到）、沒有對話的不列。
+- `tests/unit/test_subagent_visibility.py`：背景、等它做完與群組登記工具編號、目標、無痕與送出的人；代號填成數字照樣派出、只有空白的當成沒給（單一與群組）；`subagent.json` 的內容（一般、無痕）、建不出來或寫不進去子代理照跑、寫檔時被取消登記照樣移除；目標不進 `<continuity>`、審查員不讀登記表。
+- `tests/proxy/test_ui_activity_security.py`：子代理只列看得到的靈魂、欄位白名單與長度、無痕不回目標、無痕只回給送出的人（其他主人、管理員、診斷員、代理人都看不到；用代理人身分送出的一律不回）、一列壞掉其他照回、沒有對話的不列。
 - `tests/proxy/test_subagent_stats.py`：`/v1/stats` 的 `subagents`（一般、無痕、沒有、讀不懂、無痕卻帶目標的不列、靈魂資料夾裡的不看），沒有用量權限的人拿不到。
 - `tests/unit/test_adapter_contract.py`：Gemini 兩次執行的工具編號不重複。
-- `ToukaChat/src/lib/__tests__/session_activity.test.ts`（子代理壞了只丟掉子代理、舊後端）、`SessionActivityProvider.test.tsx`（依對話分開、內容沒變沿用、查不到就清掉）、`SubagentCard.test.tsx`（兩個沒取代號的背景子代理只有還在跑的那張寫還在跑、目標前 80 字、等它做完、群組序號、沒派出去的不畫、參數壞掉）、`ToolGroupRow.test.tsx`（子代理還在跑的組算執行中、自己打開）、`RunningSubagentsBar.test.tsx`（含 `RunningSubagentsScope` 只放這段對話的）、`MessageItem.test.tsx`、`ChatArea.test.tsx`（只有最新一則回覆）、`TokenUsage.test.tsx`（一般、無痕、舊紀錄、內建屬性名字）。
+- `ToukaChat/src/lib/__tests__/session_activity.test.ts`（子代理壞了只丟掉子代理、舊後端）、`SessionActivityProvider.test.tsx`（依對話分開、內容沒變沿用、查不到就清掉）、`SubagentCard.test.tsx`（兩個沒取代號的背景子代理只有還在跑的那張寫還在跑、目標前 80 字、等它做完、群組序號、數字與只有空白的代號、沒派出去的不畫、參數壞掉）、`ToolGroupRow.test.tsx`（子代理還在跑的組算執行中、自己打開）、`RunningSubagentsBar.test.tsx`（含 `RunningSubagentsScope` 只放這段對話的）、`MessageItem.test.tsx`、`ChatArea.test.tsx`（只有最新一則回覆）、`TokenUsage.test.tsx`（一般、無痕、舊紀錄、內建屬性名字）。
 
 ## 驗證（PR A）
 

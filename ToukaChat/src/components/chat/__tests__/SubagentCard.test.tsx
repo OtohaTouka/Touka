@@ -79,6 +79,21 @@ describe('子代理卡片（chat-readability A2 PR B）', () => {
     expect(screen.getAllByRole('group', { name: '子代理' })).toHaveLength(1);
   });
 
+  it('代號是數字照樣寫（和後端一樣轉成文字）；只有空白當成沒給', () => {
+    const group: ToolStep = {
+      id: 'call_g',
+      tool: 'dispatch_subagent_group',
+      args: { subtasks: [{ goal: '甲', task_id: 7 }, { goal: '乙', task_id: '  ' }, { goal: '丙', task_id: ' docs ' }] },
+      status: 'running',
+    };
+    renderWith([group, { ...background('call_1', 'g'), args: { goal: 'g', task_id: 3 } }], []);
+    const items = screen.getAllByRole('listitem');
+    expect(within(items[0]).getByText('7')).toBeInTheDocument();
+    expect(within(items[1]).getByText('sub2')).toBeInTheDocument();
+    expect(within(items[2]).getByText('docs')).toBeInTheDocument();
+    expect(screen.getByText('3')).toBeInTheDocument();
+  });
+
   it('其他工具沒有卡片；參數壞掉也不出錯', () => {
     renderWith([
       { id: 'c1', tool: 'read', args: { goal: 'x' }, status: 'success' },

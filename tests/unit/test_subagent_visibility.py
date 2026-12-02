@@ -101,6 +101,29 @@ async def test_a_number_as_task_id_still_runs(seen, zone_data_root):
     assert _origin(seen.identities[0])["label"] == "7"
 
 
+async def test_a_blank_task_id_counts_as_unnamed(seen, zone_data_root):
+    """只有空白的代號和沒給一樣（卡片也這樣寫）；前後空白拿掉."""
+    await _background("g", _ctx("s-vis-blank"), task_id="   ", _call_id="call_7")
+    assert seen.running[0].label == "subagent"
+    await _background("g", _ctx("s-vis-trim"), task_id=" docs ", _call_id="call_8")
+    assert seen.running[0].label == "docs"
+
+
+async def test_a_blank_task_id_in_a_group_gets_its_number(seen, zone_data_root, monkeypatch):
+    found: list[str] = []
+
+    async def _fake_run(**kwargs: Any) -> str:
+        found.extend(e.label for e in subagent_registry.running_in("Sumi", "s-vis-grp-blank"))
+        return "做完了"
+
+    monkeypatch.setattr(st, "_assemble_and_run", _fake_run)
+    await st.dispatch_subagent_group(
+        subtasks=[{"goal": "a", "task_id": "  "}, {"goal": "b", "task_id": 2}],
+        identity=_SOUL, request_id="r", _ctx=_ctx("s-vis-grp-blank"), _call_id="call_g2",
+    )  # fmt: skip
+    assert set(found) == {"sub1", "2"}
+
+
 async def test_waiting_for_it_also_records_the_call_id(seen, zone_data_root):
     await st._dispatch_and_wait(
         goal="g", identity=_SOUL, request_id="r", base_ctx=_ctx("s-vis-sync"), model=None,

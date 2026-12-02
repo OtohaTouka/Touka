@@ -3801,7 +3801,8 @@
       },
       "_label_of": {
         "parameters": [
-          "task_id"
+          "task_id",
+          "fallback"
         ],
         "kwargs": null,
         "reads": [],

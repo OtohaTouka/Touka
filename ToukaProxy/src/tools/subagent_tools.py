@@ -546,9 +546,12 @@ def _note_origin(
         logger.warning("Could not record who dispatched %s", sub_identity.agent_id, exc_info=True)
 
 
-def _label_of(task_id: object) -> str:
-    """子代理的代號一律是文字：模型可能把 task_id 填成數字（工具參數不驗型別）。"""
-    return str(task_id) if task_id else _UNNAMED_LABEL
+def _label_of(task_id: object, fallback: str = _UNNAMED_LABEL) -> str:
+    """子代理的代號一律是文字：模型可能把 task_id 填成數字（工具參數不驗型別）.
+
+    前後空白拿掉，只有空白的當成沒給（畫面上的卡片也這樣寫）。
+    """
+    return (str(task_id).strip() if task_id else "") or fallback
 
 
 async def _subagent_scope(
@@ -885,7 +888,7 @@ async def run_subagent_group(
     sem = asyncio.Semaphore(max(1, concurrency))
 
     async def _one(index: int, spec: dict[str, Any]) -> dict[str, Any]:
-        label = str(spec.get("task_id") or f"sub{index + 1}")
+        label = _label_of(spec.get("task_id"), f"sub{index + 1}")
         notices: list[dict[str, Any]] = []
         async with sem:
             try:

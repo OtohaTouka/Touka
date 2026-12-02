@@ -23,6 +23,9 @@ interface CardItem {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const text = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value : null);
+/** 代號照後端的規則：數字轉成文字、前後空白拿掉，只有空白的當成沒給。 */
+const labelText = (value: unknown): string | null =>
+  typeof value === 'number' && value ? String(value) : text(value)?.trim() ?? null;
 
 export function isSubagentStep(step: ToolStep): boolean {
   return step.tool === SINGLE_TOOL || step.tool === GROUP_TOOL;
@@ -46,11 +49,11 @@ function cardItems(step: ToolStep): CardItem[] {
   const goal = (value: unknown) => text(value)?.slice(0, GOAL_PREVIEW_CHARS) ?? null;
   const callIds = subagentCallIds(step);
   if (step.tool === SINGLE_TOOL) {
-    return [{ label: text(args.task_id) ?? UNNAMED_LABEL, goal: goal(args.goal), callId: callIds[0] }];
+    return [{ label: labelText(args.task_id) ?? UNNAMED_LABEL, goal: goal(args.goal), callId: callIds[0] }];
   }
   return subtasksOf(step).map((spec, index) => {
     const fields = isRecord(spec) ? spec : {};
-    return { label: text(fields.task_id) ?? `sub${index + 1}`, goal: goal(fields.goal), callId: callIds[index] };
+    return { label: labelText(fields.task_id) ?? `sub${index + 1}`, goal: goal(fields.goal), callId: callIds[index] };
   });
 }
 
