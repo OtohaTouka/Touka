@@ -384,6 +384,10 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - IDE：只有人類在 Touka 卡片核准時，`call_ide_tool` 才在 tools/call 的 `_meta` 放 `"touka.dev/human-approval"`（HMAC 標記，見 IDE_INTERFACE）。
 - OpenAPI 已在沙盒內重生（模式 Literal、`auto_review`、審查員模型清單）。
 
+## 專案規則檢查（第 22 項 E3，ADR-0340，禁令 70）
+- 專案多一個「給審查員的規則」欄位（上限 8,000 字）。`GET /v1/ui/projects/{id}/reviewer-rules`（看得到專案就能讀）回 `{rules, can_edit, max_chars}`；`PUT` 同一路徑 body `{rules}` 存（只有人類的專案主人或人類管理員，其他 403 `AUTH_PERMISSION_DENIED`；專案不存在 404 `SESSION_NOT_FOUND`；超過上限 422；只有空白＝清掉；換行與 tab 以外的看不見的字元 422 `PROJECT_RULES_HIDDEN_CHARACTERS`）；`GET .../reviewer-rules/import` 讀專案根目錄的 `AGENTS.md`，拿掉看不見的字元後回 `{text, chars, too_long, hidden_removed}`、不存（權限同存；沒有檔案 404 `PROJECT_RULES_FILE_MISSING`、不是一般檔案或路上有連結 422 `PROJECT_RULES_FILE_UNREADABLE`、超過 256 KB 413 `PROJECT_RULES_FILE_TOO_LARGE`）。`POST /v1/ui/projects/save` 不碰這一欄；`/projects/list` 與專案總覽也會帶 `reviewer_rules`（看得到專案的人）。
+- Auto 審查員原本判 `allow`、而且這一輪的專案（ctx 優先，子代理也算）設了規則時，另外送一次只看規則、使用者原意與動作的檢查，回 `complies`／`violates`。違反轉人（原因碼 `project_rules`，審批卡的 `review_reason` 是「This may break the project's reviewer rules: …」）；檢查失敗 `project_rules_failed:<原因>`、讀不到規則或專案 `project_rules_unreadable`，一律轉人，從不放行、從不拒絕。沒設規則時原本的審查逐字不變。費用同樣記在被審的靈魂，provider 標籤 `auto_reviewer`。
+
 ## 模型溝通層第 4a 段：插話佇列與端點（ADR-0249）
 
 - `POST /v1/ui/sessions/{session_id}/interjections?stream_id=…`：body 只有 `text`（必填、不可全空白、最多 4,000 字）與 `urgent`（預設 false；給 Ctrl+Enter），多送任何欄位回 422 `VALIDATION_ERROR`。成功 201，回一則 `Interjection`：`id`、`text`、`urgent`、`status`、`step`（還沒交給模型時為 null）、`created_at`（epoch 秒）。只能加到**進行中**的同一串流代。

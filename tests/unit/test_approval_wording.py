@@ -28,6 +28,10 @@ from tests.support.hook_wiring import (
     run_tool,
     use_reviewer,
 )
+from tests.support.session_db import empty_session_db as empty_session_db
+
+# 審查員放行後會查這一輪的專案（ADR-0340 E3）：用建好表的資料庫，不靠測試順序
+pytestmark = pytest.mark.usefixtures("empty_session_db")
 
 _READ = {"scope": "personal", "path": "a.txt"}
 _WRITE = {"scope": "personal", "path": "a.txt", "content": "x"}

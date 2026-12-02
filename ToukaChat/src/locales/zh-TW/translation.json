@@ -2431,6 +2431,25 @@
         "scan_limit": "Touka 還沒檢查完這個專案的資料夾（可能還在背景檢查），請稍後再試。一直這樣的話，可能是專案太大，或裡面有資料夾的權限被改掉、讀不到：太大的話請縮小專案；權限的修法見 README_QUICKSTART 的「專用空間」一節。"
       }
     },
+    "reviewer_rules": {
+      "title": "給審查員的規則",
+      "explain": "Auto 模式的審查員判斷可以直接放行時，會再對照這些規則檢查一次；可能違反就轉給你決定。規則只能讓審查變嚴，不會讓本來要問你的動作直接放行。規則只管會送審查員的動作（例如終端指令、刪除檔案）；在專案裡寫檔、改檔在 Auto 模式不經審查，規則管不到。",
+      "field_label": "給審查員的規則",
+      "placeholder": "例如：不要 git push；不要刪 build/ 以外的檔案。",
+      "char_count": "{{n}} / {{max}} 字",
+      "import": "從 AGENTS.md 匯入",
+      "save": "儲存",
+      "loading": "讀取中",
+      "imported": "已把 AGENTS.md 的內容放進欄位，還沒儲存；刪改後按「儲存」。",
+      "imported_too_long": "已放進欄位，但超過 {{max}} 字，要先刪到 {{max}} 字以內才存得進去。",
+      "hidden_removed": "另外拿掉了 {{n}} 個看不見的字元（例如零寬字元），審查員只會看到畫面上的內容。",
+      "too_long": "超過 {{max}} 字，存不進去；只留下審查員需要知道的禁止事項。",
+      "saved": "規則已儲存",
+      "save_failed": "規則存不進去，請稍後再試。",
+      "import_failed": "讀不到 AGENTS.md，請稍後再試。",
+      "read_only": "只有專案主人或管理員能改這些規則。",
+      "provider_note": "規則檢查會把規則全文送給審查員用的模型廠商；不想外送的內部資訊不要寫進來。"
+    },
     "project_sidebar_view": {
       "no_project_linked": "目前的對話尚未關聯任何專案",
       "go_to_project_management": "請前往「專案管理」開啟或新增專案對話",
@@ -2817,7 +2836,11 @@
       "folder_taken": "這個資料夾已經登記成另一個專案；一個資料夾只能是一個專案。",
       "folder_missing": "專用空間裡還沒有這個資料夾：請先把專案放進去再登記。",
       "home_not_cleared": "清不掉這個資料夾上次留下的暫存資料（執行器可能還沒準備好），請稍後再試。",
-      "download_busy": "另一個專案下載正在進行，請等它完成再試。"
+      "download_busy": "另一個專案下載正在進行，請等它完成再試。",
+      "rules_file_missing": "專案根目錄沒有 AGENTS.md，可以直接在欄位裡寫規則。",
+      "rules_file_unreadable": "專案根目錄的 AGENTS.md 不是一般檔案（例如捷徑或資料夾），沒有匯入。",
+      "rules_file_too_large": "AGENTS.md 超過 256 KB，請直接在欄位裡貼上要給審查員的部分。",
+      "rules_hidden_characters": "規則裡有看不見的字元（例如零寬、改變文字方向，或從網頁複製帶進來的軟連字號），請刪掉再存。"
     }
   }
 }

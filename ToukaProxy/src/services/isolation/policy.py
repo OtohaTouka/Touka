@@ -2,7 +2,8 @@
 
 專案根只來自 ``ctx["project_id"]`` 或 session 綁定的專案，絕不讀模型給的 ``args``；
 ``args`` 只用來算同意帳本的 subject。終端、驗證指令與 profile 都經 ``session_project_root``；
-工具執行器給檔案工具的專案編號經 ``session_project_id``（ADR-0304）。
+工具執行器給檔案工具的專案編號經 ``session_project_id``（ADR-0304）；Auto 審查員的專案規則
+經 ``session_project_id_strict``（ADR-0340 E3，讀不到不當成沒有專案）。
 還沒接上 runner 的隔離必要工具（``ISOLATION_WIRED_ACTIONS`` 以外）一律 ``none``。
 """
 
@@ -46,6 +47,7 @@ from src.utils.isolation_policy import (
     VERIFY_ACTION,
 )
 from src.utils.presence import PARENT_TURN_ENDED, commands_attended, no_human_followup
+from src.utils.project_rules_db import read_session_project
 from src.utils.touka_dirs import SCAN_LIMIT
 
 if TYPE_CHECKING:
@@ -96,6 +98,25 @@ async def session_project_id(
     if not project_id and session_id:
         session = await session_service.get_session_by_id(session_id)
         project_id = session.get("project_id") if session else None
+    return _real_project(project_id)
+
+
+async def session_project_id_strict(
+    ctx: Mapping[str, Any] | PipelineContext, session_id: str | None
+) -> str | None:
+    """同 ``session_project_id``，但對話的專案讀不到（資料庫錯誤）時丟例外。
+
+    Auto 審查員的專案規則檢查用（ADR-0340 E3）：``get_session_by_id`` 出錯時回 None，當成沒有
+    專案會略過規則、直接放行；丟出去由審查員轉人。
+    """
+    project_id = ctx.get("project_id")
+    if not project_id and session_id:
+        project_id = await read_session_project(session_id)
+    return _real_project(project_id)
+
+
+def _real_project(project_id: object) -> str | None:
+    """心跳建家用的佔位編號不是專案（ADR-0304 2026-11-16 補記）."""
     if not project_id or project_id == PLACEHOLDER_PROJECT_ID:
         return None
     return str(project_id)
