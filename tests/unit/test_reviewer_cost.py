@@ -328,13 +328,25 @@ async def test_two_tools_reviewed_at_once_in_one_round_add_up(monkeypatch):
 
 async def test_the_executor_does_not_bill_the_reviewer_again(monkeypatch):
     """審查員那份只由 complete_once 記帳；執行器送畫面時不再加進用量或稽核."""
+    names = ("accumulate_token_usage", "log_usage_audit")
+    # 先記下原本的函式：telemetry 自己被換掉之後，getattr 拿到的就是間諜了
+    originals = {name: getattr(telemetry, name) for name in names}
+
+    def holders() -> list[tuple[ModuleType, str]]:
+        return [
+            (module, name)
+            for module in list(sys.modules.values())
+            if isinstance(module, ModuleType)
+            for name in names
+            if vars(module).get(name) is originals[name]
+        ]
+
     spies = MagicMock()
-    for module in list(sys.modules.values()):
-        if not isinstance(module, ModuleType):
-            continue
-        for name in ("accumulate_token_usage", "log_usage_audit"):
-            if vars(module).get(name) is getattr(telemetry, name):
-                monkeypatch.setattr(module, name, getattr(spies, name))
+    found = holders()
+    assert (telemetry, "accumulate_token_usage") in found
+    for module, name in found:
+        monkeypatch.setattr(module, name, getattr(spies, name))
+    assert holders() == []  # 每個拿著原本函式的模組（含執行器自己匯入的）都換成了間諜
     executor = _executor(monkeypatch, _FakeCompleter(_ok()))
     assert _review_usage(await _execute(executor, _turn_ctx()))  # 真的送審了
     spies.accumulate_token_usage.assert_not_called()
