@@ -164,6 +164,16 @@ def test_a_reused_id_moves_to_the_executed_cap_and_respects_it() -> None:
     assert collector.node_fields()[STEPS_DROPPED_FIELD] == 2
 
 
+def test_a_reused_id_dropped_at_the_cap_ignores_its_later_failure() -> None:
+    """讓出時丟掉的那一步，後來又來失敗結果（例如核准被拒），不會變回一列「沒有執行」."""
+    executed = [
+        event for i in range(MAX_STORED_STEPS) for event in (_start(f"c{i}"), _done(f"c{i}"))
+    ]
+    collector = _collect(*executed, _blocked("x"), _start("x", "read"), _blocked("x"))
+    assert all(s["id"] != "x" for s in collector.steps)
+    assert collector.node_fields()[STEPS_DROPPED_FIELD] == 1
+
+
 def test_a_reused_id_frees_its_blocked_place() -> None:
     collector = _collect(_blocked("x"), _start("x", "read"),
                          *[_blocked(f"b{i}") for i in range(MAX_BLOCKED_STEPS)])
