@@ -31,7 +31,7 @@
   "ToukaProxy/src/services/tool_executor.py::ToolExecutor.execute_to_queue": 46,
   "ToukaProxy/src/tools/builtin/system.py::update_my_soul": 36,
   "ToukaProxy/src/tools/mission_tools.py::mission_tools": 44,
-  "ToukaProxy/src/tools/project_tools.py::project_tools": 21,
+  "ToukaProxy/src/tools/project_tools.py::project_tools": 19,
   "ToukaProxy/src/tools/terminal.py::_execute_core": 19,
   "ToukaProxy/src/utils/async_db.py::SessionService._save_session": 16
 }

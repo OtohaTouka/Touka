@@ -122,8 +122,9 @@ def landlock_features(abi: int) -> frozenset[str]:
 
 # 技能名稱（演化工具的資料夾 ``mcp_servers/managed/<skill>``）：單層、英數開頭
 SKILL_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
-WINDOWS_RESERVED_NAMES = frozenset({"con", "prn", "aux", "nul"}) | {
-    f"{prefix}{number}" for prefix in ("com", "lpt") for number in range(1, 10)
+# Windows 的裝置名稱（小寫比對；COM／LPT 含 0 與上標數字）：技能名稱與 repo 路徑段共用這一份
+WINDOWS_RESERVED_NAMES = frozenset({"con", "prn", "aux", "nul", "conin$", "conout$"}) | {
+    f"{prefix}{number}" for prefix in ("com", "lpt") for number in "0123456789¹²³"
 }
 
 

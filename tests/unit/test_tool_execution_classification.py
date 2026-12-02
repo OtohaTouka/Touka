@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from src.models.identity import AgentIdentity
 from src.models.safety import AuthPoliciesConfig
+from src.services import project_root_gate as gate_module
 from src.services import tool_executor as executor_module
 from src.services.approval_service import approval_service
 from src.services.permission_service import permission_service
@@ -47,7 +48,7 @@ def write_probe(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, 
     target = tmp_path / "note.txt"
     target.write_bytes(b"original")
     monkeypatch.setattr(
-        project_module.resource_manager, "get_project_path", AsyncMock(return_value=str(tmp_path))
+        gate_module.resource_manager, "get_project_path", AsyncMock(return_value=str(tmp_path))
     )
     monkeypatch.setattr(project_module, "add_project_event", AsyncMock())
     writer = AsyncMock(wraps=project_module.core_write)

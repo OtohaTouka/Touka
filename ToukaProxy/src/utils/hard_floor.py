@@ -22,7 +22,7 @@ import posixpath
 import re
 from itertools import pairwise, takewhile
 from pathlib import Path, PurePosixPath
-from typing import Any, Final, Literal, NamedTuple
+from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple
 
 from src.config import (
     get_config_dir,
@@ -54,6 +54,10 @@ from src.utils.git_command import (
     GIT_REMOTE_COMMANDS,
     GIT_STASH_READ_ACTIONS,
 )
+from src.utils.repo_paths import folded_name
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 FloorCategory = Literal["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8"]
 
@@ -726,6 +730,17 @@ def is_env_file_name(name: str) -> bool:
     區分大小寫；要不分大小寫時呼叫端先 casefold（下載專案，ADR-0332 PR B）。
     """
     return _ENV_FILE_RE.fullmatch(name) is not None
+
+
+def is_secret_path(parts: Sequence[str]) -> bool:
+    """專案裡的路徑（段落）是不是金鑰檔（讀 git，ADR-0341）.
+
+    ``.env`` 類、Touka 的密碼檔名，含要看上層資料夾的（心跳的 ``config.json``、小幫手的
+    ``pairing.json``）；照 Windows、macOS 的比對（不分大小寫、結尾點與空白、忽略的字元）。8.3 短名由
+    ``repo_paths.split_repo_path`` 擋。
+    """
+    folded = tuple(folded_name(part) for part in parts)
+    return bool(folded) and _is_secret(folded)
 
 
 def _is_secret(parts: tuple[str, ...]) -> bool:
