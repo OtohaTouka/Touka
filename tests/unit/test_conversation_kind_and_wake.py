@@ -58,6 +58,7 @@ def _home(monkeypatch: pytest.MonkeyPatch, *homes: str) -> AsyncMock:
 
 async def _block(sid: str | None, **kwargs: Any) -> str:
     kwargs.setdefault("incognito", False)
+    kwargs.setdefault("mission_ctx", None)
     return await cs.build_continuity_block(
         soul=_soul(), session_id=sid, identity=_soul(), **kwargs
     )

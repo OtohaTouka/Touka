@@ -13,6 +13,7 @@ import { ToolStepTracker } from "./ToolStepTracker";
 import { ReplyTimeline } from "./ReplyTimeline";
 import { InterjectionMarker } from "./InterjectionMarker";
 import { AgentActivityStrip } from "./AgentActivityStrip";
+import { RunningSubagentsBar } from "./RunningSubagentsBar";
 import { GenerationFailedNotice } from "./GenerationFailedNotice";
 import { DeliveryFailedNotice } from "./DeliveryFailedNotice";
 import { TurnNoticeList } from "./TurnNoticeList";
@@ -55,6 +56,8 @@ interface MessageItemProps {
   readOnly?: boolean;
   /** 群聊（chat-readability A2）：回覆是幾位成員的段落，照舊分泡泡、工具放最後，不照位置穿插。 */
   groupChat?: boolean;
+  /** 最新一則回覆（chat-readability A2 PR B）：上方顯示這段對話還在跑的子代理。 */
+  showRunningSubagents?: boolean;
 }
 
 export const MessageItem = React.memo(({
@@ -62,7 +65,7 @@ export const MessageItem = React.memo(({
   editingMessageId, setEditingMessageId, editValue, setEditValue,
   handleCopy, handleEditMessage, handleDeleteMessage,
   handleRegenerate, handleSwitchMessage, handleApplyCode,
-  feedback, onFeedback, onRequestDislike, readOnly = false, groupChat = false
+  feedback, onFeedback, onRequestDislike, readOnly = false, groupChat = false, showRunningSubagents = false
 }: MessageItemProps) => {
   const { t } = useTranslation();
   // 外觀打磨包：密度（聊天間距）與泡泡樣式（圓角/方角）。IDE 模式維持自身緊湊樣式不受密度影響。
@@ -212,6 +215,7 @@ export const MessageItem = React.memo(({
             </div>
           ) : (
             <div className="flex flex-col gap-2">
+              {msg.role === 'assistant' && showRunningSubagents && <RunningSubagentsBar />}
               {/* ADR-0152 思考摺疊：思考在正文之前（時序＝模型實際產出順序）、預設收合；
                   串流中正文未開始 → 「思考中…」動態標題。 */}
               {msg.role === 'assistant' && msg.thinking && (

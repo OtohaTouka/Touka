@@ -9,6 +9,8 @@
 - 修訂 ADR-0324（決定 3 的已知限制「終端還改得到看板」已解決）、修訂 ADR-0255（`missions/` 只剩升級前的舊資料夾）、修訂 ADR-0293（決定 8 的任務板不再用區內方法、鎖檔改名）、修訂 ADR-0049（看板與鎖檔的位置）、修訂 ADR-0113（重置涵蓋的看板位置）、修訂 ADR-0044（DispatchAgent 看板的位置）、修訂 ADR-0257（取路徑不再建 `missions/`）、備註 ADR-0214（DebugAgent 的看板不在 jail 路徑裡，寫入例外範圍不變、由維護者決定）
 - 影響範圍：ToukaMemory `services/mission_manager.py`（看板位置、鎖檔名、`delete_board`／`has_board`／`move_board`／`import_legacy_board`、搬過了的記號）、`protocols.py`（刪 `agent_drive_for`）；ToukaProxy 新 `services/mission_boards.py`（搬舊看板、「不屬於任何代理人」的判斷）、`main.py`（啟動時搬一次）、`routers/souls.py`、`routers/custom_models.py`、`services/agent_reset/primitives.py`、`services/gdpr_export_service.py`、`services/review/evidence.py`（跑驗證指令前先建個人空間）、`services/resource_manager.py`（刪 `agent_drive_for`）、`utils/soul_io.py`（`personal_drive_names` 改公開）、`scripts/manage_backup.py`
 
+> 🔧 **[ADR-0343](0343-task-list-per-conversation.md) 修訂（2026-12-01）**：檔案位置與鎖不變，內容改成第 2 版 `{"format": 2, "boards": {對話編號: 清單}}`，每段對話一張、`""` 是不屬於任何對話的那張；第 1 版讀成 `""`。檔案讀不懂時一律拒絕寫入（以前當成沒有看板）。改名逐張把 `agent_id` 改成新編號，讀不懂的那一張與整個讀不懂的檔照舊原樣搬；`has_board` 看檔裡有沒有清單（讀不懂算有）；舊看板搬家改寫第 2 版、放在 `""`；匯出改成 `agents/<編號>/mission_boards.json`（全部清單），manifest 改 `agent_mission_boards`。
+
 > 🔧 **[ADR-0326](0326-deleted-soul-leftovers-not-inherited.md) 修訂（2026-11-20）**：建立靈魂時「名字屬不屬於任何代理人」只判斷一次，同時決定清看板與清排程、身分設定、統計（`prepare_new_board` 多一個可選參數 `unclaimed`，自訂模型照舊自己判斷）。用編輯建立新資料夾時，名字還在某人的擁有清單或模型清單裡算修復既有靈魂，看板也不清（以前會清）。
 
 ## 背景

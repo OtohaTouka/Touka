@@ -350,7 +350,7 @@ export function applyEventToTree(
       newSteps = newSteps.map(s =>
         s.id !== event.id
           ? s
-          // 同一個編號先被擋下、後來真的開始（群聊兩位 Gemini 成員都用 gcall_1）：那一步讓給後來的
+          // 同一個編號先被擋下、後來真的開始（例如舊版群聊兩位 Gemini 成員都用 gcall_1）：那一步讓給後來的
           : s.blocked
             ? { id: s.id, tool: (event.tool as string) || '', args: event.args as unknown, status: 'running', textAt }
             : { ...s, status: 'running', args: (event.args as unknown) ?? s.args },

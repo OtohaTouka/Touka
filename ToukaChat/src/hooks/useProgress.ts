@@ -41,6 +41,9 @@ export function describeProgress(p: AgentProgress, t: TFunction): string {
       return `${p.tool || t('hooks.use_progress.tool_fallback')} ${t('hooks.use_progress.tool_retry', { attempt: p.attempt ?? '?', max: p.max ?? '?' })}`;
     case 'token_usage':
       return t('hooks.use_progress.token_usage', { total: new Intl.NumberFormat('en-US').format(p.total ?? 0), cost: (p.cost ?? 0).toFixed(4) });
+    case 'review_usage':
+      // Auto 審查員這一回合的花費（ADR-0342 PR C）：不算在本回合的數字裡，另外一顆
+      return t('hooks.use_progress.review_usage', { cost: (p.cost ?? 0).toFixed(4) });
     default:
       return String(p.kind);
   }

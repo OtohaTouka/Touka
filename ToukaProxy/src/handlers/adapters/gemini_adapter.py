@@ -20,6 +20,7 @@ import asyncio
 import json
 import logging
 import re
+import secrets
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -96,6 +97,9 @@ class _State:
     resolved_model: str  # 送出的 API 模型 ID（wire 字串、非身分——IDENTITY_SSOT）
     agent_label: str | None  # 日誌顯示用 agent 名（非身分物件）
     call_seq: int = 0  # C5（D7）：run 內合成 call_id 序號
+    # 每次執行換一組（ADR-0342）：Gemini 不回傳編號，各輪都從 1 編起時，舊回覆的派工卡片
+    # 會被新一輪還在跑的子代理對上；編號只在 Touka 內部用，不送給 Google
+    call_tag: str = field(default_factory=lambda: secrets.token_hex(4))
     cumulative_text: str = ""  # gemini 方言：guard 檢查輸入＝跨輪累積文字
     last_parts: Any = None  # 本輪 model parts（gemini 慣例＝與工具結果同時寫回）
     honesty_corrected: bool = False  # ADR-0157：誠實矯正一次性閂鎖（防矯正迴圈）
@@ -295,7 +299,7 @@ class GeminiAdapter:
             if "functionCall" in p:
                 state.call_seq += 1  # C5（D7）：合成穩定 call_id
                 tool_calls.append(ToolCall(
-                    id=f"gcall_{state.call_seq}",
+                    id=f"gcall_{state.call_tag}_{state.call_seq}",
                     name=p["functionCall"]["name"],
                     args=p["functionCall"].get("args", {}),
                 ))

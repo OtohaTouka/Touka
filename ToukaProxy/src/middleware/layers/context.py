@@ -11,7 +11,7 @@ from src.middleware.base import ProxyLayer
 from src.models.context import PipelineContext
 from src.services.isolation.profiles import configured_projects_root
 from src.services.isolation.project_space import structural_scope
-from src.services.mission_status import task_reason, task_status_parts
+from src.services.mission_status import board_text, task_reason, task_status_parts
 from src.services.prompt_blocks import (
     ALL_BLOCK_TAGS,
     ARTIFACT_CHECKS,
@@ -23,17 +23,8 @@ from src.services.prompt_blocks import (
 from src.services.resource_manager import resource_manager
 from src.utils.artifact_checks import artifact_checks_note
 from src.utils.async_db import get_project_context, get_project_root_path
-from src.utils.model_text import single_line
 
 logger = logging.getLogger(__name__)
-
-def _board_text(value: Any) -> str:
-    """看板文字是模型寫的（ADR-0285）：先壓成一行、再中和區塊 tag。
-
-    id 也保留原文（只做跳脫），mission 工具要用它完全比對。
-    """
-    return neutralize_tags(single_line(str(value)), ALL_BLOCK_TAGS)
-
 
 # 專用空間的專案（ADR-0332）：指令從專案根開始（其他專案的指令照舊在個人空間跑）；被擋時
 # 直接拒絕、不跳卡（每輪附給靈魂，只在這種專案出現）
@@ -92,12 +83,12 @@ def inject_openai_system(messages: list, ctx_str: str) -> None:
 
 
 def render_mission_block(mission: Any) -> str:
-    """把 Mission 物件渲染成 <mission_awareness> 區塊文字（ContextLayer / ToolLayer 共用）。
+    """把 Mission 物件渲染成 <mission_awareness> 區塊文字（ToolLayer 注入用）。
 
     以 XML 標籤包覆，含大目標、進度比例與逐項任務狀態。ContextLayer 早於 ToolLayer
-    執行、無法讀取後者才備妥的 mission，故兩層皆以本函式產生**一致**的區塊文字，
-    再各自注入 system（渲染 SSOT，避免格式漂移）。標籤名稱為 MISSION_AWARENESS，
-    供 ADR-0092 context breakdown 解析——不得更動。
+    執行、讀不到後者才備妥的清單，所以只由 ToolLayer 注入（ADR-0343 拆掉了 ContextLayer
+    只在測試裡走到的分支）。標籤名稱為 MISSION_AWARENESS，供 ADR-0092 context breakdown
+    解析——不得更動。
 
     Args:
         mission: 具 ``goal`` 與 ``tasks`` 屬性的任務看板物件（MissionState 形狀）。
@@ -108,45 +99,30 @@ def render_mission_block(mission: Any) -> str:
     awareness_block = [
         f"\n<{MISSION_AWARENESS}>",
         "### 📋 目前任務狀態 (Current Mission Progress)",
-        f"**大目標**: {_board_text(mission.goal)}",
+        f"**大目標**: {board_text(mission.goal)}",
         f"**進度**: {len([t for t in mission.tasks if t.status == 'DONE'])}"
         f"/{len(mission.tasks)}",
         "---",
     ]
     for t in mission.tasks:
         icon, word = task_status_parts(t.status)
-        deps = ", ".join(_board_text(d) for d in t.dependencies)
+        deps = ", ".join(board_text(d) for d in t.dependencies)
         dep = f" (依賴: {deps})" if t.dependencies else ""
-        art = f" [產出: {_board_text(t.artifact_ref)}]" if t.artifact_ref else ""
+        art = f" [產出: {board_text(t.artifact_ref)}]" if t.artifact_ref else ""
         reason = task_reason(t)
-        why = f"（原因：{_board_text(reason)}）" if reason else ""
-        line = f"{icon} {_board_text(t.id)} [{word}]: {_board_text(t.description)}{dep}{art}{why}"
+        why = f"（原因：{board_text(reason)}）" if reason else ""
+        line = f"{icon} {board_text(t.id)} [{word}]: {board_text(t.description)}{dep}{art}{why}"
         awareness_block.append(line)
     awareness_block.append(f"</{MISSION_AWARENESS}>\n")
     return "\n".join(awareness_block)
 
 
 class ContextLayer(ProxyLayer):
-    """負責將 IDE、專案與任務看板 (Mission) 上下文注入請求 (SOLID - SRP)。"""
+    """負責將 IDE 與專案上下文注入請求 (SOLID - SRP)；任務清單由 ToolLayer 注入。"""
 
     async def process(self, request: Any, ctx: PipelineContext) -> None:
         """依 ctx 與 request 附帶資訊注入各 context 區塊。"""
         is_anthropic = "anthropic" in str(type(request)).lower()
-        
-        # 1. 任務看板感知 (Mission Awareness) 注入 ⭐
-        # 以標籤包覆，確保 Agent 能區分這是在執行的任務上下文。
-        # 註：pipeline 中 ContextLayer 早於 ToolLayer，故生產路徑的 mission 由 ToolLayer
-        # 於備妥後自行注入（見 ToolLayer._inject_mission_awareness）；此分支保留供
-        # 「ctx 已預先帶有 mission」的呼叫端使用（渲染邏輯統一由 render_mission_block 提供）。
-        mission = ctx.get("mission_awareness")
-        if mission:
-            mission_text = render_mission_block(mission)
-            logger.info("ContextLayer: Injected mission awareness block.")
-
-            if is_anthropic:
-                self._inject_anthropic_system(request, mission_text)
-            else:
-                self._inject_openai_system(request.messages, mission_text)
 
         # 2. IDE Context Injection
         ide_ctx = getattr(request, "ide_context", None)

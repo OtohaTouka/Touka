@@ -116,7 +116,7 @@ async def _seed(sid: str, tree: dict[str, Any], soul: str = SOUL) -> None:
 
 async def _block(sid: str | None, *, incognito: bool = False) -> str:
     return await cs.build_continuity_block(
-        soul=_soul(), session_id=sid, identity=_soul(), incognito=incognito
+        soul=_soul(), session_id=sid, identity=_soul(), incognito=incognito, mission_ctx=None
     )
 
 
@@ -152,7 +152,8 @@ async def test_finished_subagents_are_in_the_block_except_for_sns(
     assert f"{cs.FINISHED_SUBAGENTS_LABEL}: look-1 done, finished " in await _block(sid)
     assert cs.FINISHED_SUBAGENTS_LABEL not in await _block(sid, incognito=True)
     sns = await cs.build_continuity_block(
-        soul=_soul(), session_id=sid, identity=_soul(), incognito=False, sns=True
+        soul=_soul(), session_id=sid, identity=_soul(), incognito=False, sns=True,
+        mission_ctx=None,
     )
     assert cs.FINISHED_SUBAGENTS_LABEL not in sns
     assert "TOK" not in sns
@@ -292,7 +293,11 @@ async def test_memory_store_is_bounded_and_keyed_by_agent_and_session(
     monkeypatch.setattr(cs, "MAX_TRACKED_SESSIONS", 2)
     for agent, sid in ((SOUL, "s1"), (SOUL, "s2"), ("OtherSoul", "s1")):
         await cs.build_continuity_block(
-            soul=_soul(agent), session_id=sid, identity=_soul(agent), incognito=False
+            soul=_soul(agent),
+            session_id=sid,
+            identity=_soul(agent),
+            incognito=False,
+            mission_ctx=None,
         )
     assert list(cs._last_request_at) == [(SOUL, "s2"), ("OtherSoul", "s1")]
 
@@ -445,9 +450,12 @@ async def test_session_bound_to_another_soul_gets_no_continuity(
 async def test_mission_focus_from_mission_ssot(
     clock: dict[str, float], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """任務看板經 MissionManager 唯讀取得（身分同 ToolLayer＝ctx 身分）；只補時間、不重複內容。"""
+    """任務看板經 MissionManager 唯讀取得（身分同 ToolLayer＝ctx 身分，這段對話的那張，ADR-0343）；
+    只補時間、不重複內容。"""
     _stub_soul_layer(monkeypatch)
     soul = _soul(f"U6Mission{uuid.uuid4().hex[:6]}")
+    sid = _sid()
+    await _seed(sid, _tree(("u1", "user", "hi", None)), soul=soul.agent_id)
     manager = MissionManager()
     await manager.initialize_mission(
         identity=soul,
@@ -456,14 +464,15 @@ async def test_mission_focus_from_mission_ssot(
             {"id": "t1", "description": "DESC-ONE"},
             {"id": "t2", "description": "DESC-TWO"},
         ],
+        conversation=sid,
     )
-    await manager.update_task(identity=soul, task_id="t2", status=TaskStatus.DOING)
-    mission = await manager.get_current_mission(soul)
+    await manager.update_task(
+        identity=soul, task_id="t2", status=TaskStatus.DOING, conversation=sid
+    )
+    mission = await manager.get_current_mission(soul, conversation=sid)
     assert mission is not None
     clock["t"] = mission.updated_at + 2 * 3600
 
-    sid = _sid()
-    await _seed(sid, _tree(("u1", "user", "hi", None)), soul=soul.agent_id)
     request = _anthropic(sid)
     await soul_mod.SoulLayer().process(
         request, _ctx(sid, agent=soul.agent_id, identity=soul)
@@ -475,7 +484,7 @@ async def test_mission_focus_from_mission_ssot(
     assert "<mission_awareness>" in last
     for duplicated in ("GOAL-TEXT-U6", "DESC-ONE", "DESC-TWO", "t1"):
         assert duplicated not in last
-    after = await manager.get_current_mission(soul)
+    after = await manager.get_current_mission(soul, conversation=sid)
     assert after is not None and after.model_dump() == mission.model_dump()  # 唯讀
 
 
@@ -537,6 +546,7 @@ async def _event(
 
 
 async def _v1(sid: str | None = None, **kwargs: Any) -> str:
+    kwargs.setdefault("mission_ctx", None)
     return await cs.build_continuity_block(
         soul=_soul(), session_id=sid, identity=_soul(), incognito=False, **kwargs
     )
@@ -789,7 +799,8 @@ async def test_the_home_hears_about_conversations_not_reported_yet(
     assert cs.UNREPORTED_LABEL not in await _block(child)
     assert cs.UNREPORTED_LABEL not in await _block(home, incognito=True)
     sns = await cs.build_continuity_block(
-        soul=_soul(), session_id=home, identity=_soul(), incognito=False, sns=True
+        soul=_soul(), session_id=home, identity=_soul(), incognito=False, sns=True,
+        mission_ctx=None,
     )
     assert cs.UNREPORTED_LABEL not in sns
     request = OpenAIChatRequest(model=SOUL, messages=[OpenAIMessage(role="user", content="hi")])

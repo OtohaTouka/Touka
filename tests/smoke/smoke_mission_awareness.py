@@ -3,7 +3,8 @@
 """Smoke Test for Mission Awareness.
 
 Verifies the integration between MissionBoard (Storage) and Prompt Injection (Middleware).
-Ensures the Agent receives current task status in its system prompt.
+Ensures the Agent receives current task status in its system prompt. Only ToolLayer injects the
+block (ADR-0343 removed the ContextLayer branch that only this smoke test reached), exactly once.
 """
 import asyncio
 import sys
@@ -27,7 +28,6 @@ if str(MEMORY_SRC_DIR) not in sys.path:
 from memory_server.models.mission import TaskStatus  # noqa: E402
 from memory_server.services.mission_manager import MissionManager  # noqa: E402
 from src.adapters.schemas import AnthropicMessage, AnthropicRequest  # noqa: E402
-from src.middleware.layers.context import ContextLayer  # noqa: E402
 from src.middleware.layers.tool import ToolLayer  # noqa: E402
 from src.models.context import PipelineContext  # noqa: E402
 from src.models.identity import AgentIdentity  # noqa: E402
@@ -68,14 +68,11 @@ async def run_mission_awareness_smoke_test():
         sys.exit(1)
     print("[OK] ToolLayer loaded mission awareness data.")
 
-    # 執行 ContextLayer (負責注入標籤)
-    context_layer = ContextLayer()
-    await context_layer.process(request, ctx)
-    
     print(f"[*] Final System Prompt Sample:\n{request.system[:200]}...")
-    
-    if "<mission_awareness>" not in request.system:
-        print("[FAIL] Mission awareness block NOT found in system prompt.")
+
+    # ToolLayer 自己注入標籤，而且只注入一次（ADR-0343）
+    if request.system.count("<mission_awareness>") != 1:
+        print("[FAIL] Mission awareness block NOT injected exactly once.")
         sys.exit(1)
     if goal not in request.system:
         print("[FAIL] Mission goal missing from injected block.")
@@ -102,8 +99,10 @@ async def run_mission_awareness_smoke_test():
     else:
         print("[!] No mission awareness found in ctx after ToolLayer.")
 
-    await context_layer.process(request, ctx)
-    
+    if request.system.count("<mission_awareness>") != 1:
+        print("[FAIL] Mission awareness block NOT injected exactly once after the update.")
+        sys.exit(1)
+
     snippet = request.system if len(request.system) < 500 else request.system[:500] + "..."
     print(f"[*] Updated System Prompt (Snippet):\n{snippet}")
     
@@ -117,7 +116,7 @@ async def run_mission_awareness_smoke_test():
 
     # --- 4. 環境隔離與清理 ---
     print("\n[4] Cleanup and Isolation...")
-    # 清理測試資料 (刪除 current_mission.json)
+    # 清理測試資料（刪除這個代理人的清單檔）
     path = manager._get_mission_path(identity)
     if resource_manager.exists(str(path)):
         resource_manager.remove_file(str(path))

@@ -51,7 +51,8 @@ vi.mock('../ChatProvider', () => ({
 
 const fetchMock = vi.mocked(fetchTouka);
 const session = (id: string, extra: Partial<Session> = {}): Session => ({ id, title: id, messages: [], updatedAt: 1, ...extra });
-const activity = (extra: Partial<SessionActivity> = {}): SessionActivity => ({ streams: [], background: [], finished: [], cursor: 100, ...extra });
+const activity = (extra: Partial<SessionActivity> = {}): SessionActivity => ({ streams: [], background: [], finished: [], subagents: [], cursor: 100, ...extra });
+const subagent = (sessionId: string, callId: string) => ({ call_id: callId, session_id: sessionId, label: callId, goal_preview: null, started_at: 1 });
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
 const heartbeat = (id: string, current = 2, total = 5) => ({ session_id: id, kind: 'heartbeat', current, total });
 
@@ -383,6 +384,32 @@ describe('什麼時候留小點', () => {
     await mount();
     await poll({ finished: [{ session_id: 'b', finished_at: 1 }] });
     expect(stored()).toEqual(['b']);
+  });
+});
+
+describe('還在跑的子代理（chat-readability A2 PR B）', () => {
+  it('依對話分開；沒有的對話是空的', async () => {
+    await mount({ subagents: [subagent('a', 'call_1'), subagent('b', 'call_2'), subagent('a', 'call_3')] });
+    expect(value.subagentsOf('a').map(row => row.call_id)).toEqual(['call_1', 'call_3']);
+    expect(value.subagentsOf('b').map(row => row.call_id)).toEqual(['call_2']);
+    expect(value.subagentsOf('c')).toEqual([]);
+  });
+
+  it('跑完的下一次查詢就不見；同樣的內容不換新的陣列（不讓訊息重畫）', async () => {
+    await mount({ subagents: [subagent('a', 'call_1'), subagent('a', 'call_2')] });
+    const first = value.subagentsOf('a');
+    await poll({ subagents: [subagent('a', 'call_1'), subagent('a', 'call_2')] });
+    expect(value.subagentsOf('a')).toBe(first);
+    await poll({ subagents: [subagent('a', 'call_2')] });
+    expect(value.subagentsOf('a').map(row => row.call_id)).toEqual(['call_2']);
+  });
+
+  it(`連續 ${MAX_ACTIVITY_FAILURES} 次查不到就清掉`, async () => {
+    await mount({ subagents: [subagent('a', 'call_1')] });
+    for (let attempt = 0; attempt < MAX_ACTIVITY_FAILURES; attempt++) {
+      await poll(new Response('{}', { status: 500 }));
+    }
+    expect(value.subagentsOf('a')).toEqual([]);
   });
 });
 

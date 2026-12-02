@@ -196,6 +196,7 @@ async def test_a_soul_heartbeat_is_told_skills_and_project_are_not_loaded() -> N
         heartbeat=True,
         wake=HeartbeatWake(pulse=1, total=2, trigger="schedule"),
         now_s=0.0,
+        mission_ctx=None,
     )
     assert f"- {continuity_service.HEARTBEAT_SCOPE_SOUL}" in block
     assert continuity_service.HEARTBEAT_SCOPE_OTHER not in block
@@ -207,7 +208,7 @@ async def test_a_soul_heartbeat_is_told_skills_and_project_are_not_loaded() -> N
 
 async def test_a_chat_turn_does_not_get_the_heartbeat_scope_line() -> None:
     block = await continuity_service.build_continuity_block(
-        soul=_SOUL, session_id=None, identity=_SOUL, incognito=False, now_s=0.0
+        soul=_SOUL, session_id=None, identity=_SOUL, incognito=False, now_s=0.0, mission_ctx=None
     )
     assert continuity_service.HEARTBEAT_SCOPE_SOUL not in block
 

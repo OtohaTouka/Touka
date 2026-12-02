@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
@@ -15,12 +16,14 @@ import pytest
 from fastapi.testclient import TestClient
 from src.main import app
 from src.models.identity import AgentIdentity
+from src.models.session_activity import ACTIVITY_GOAL_CHARS, ACTIVITY_LABEL_CHARS
 from src.models.session_persistence import IncognitoStreamAdmission, PersistedStreamAdmission
 from src.models.user import User
 from src.services.activity_registry import MAX_FINISHED_ACTIVITY, activity_registry
 from src.services.auth_service import AuthService
 from src.services.identity_router import get_verified_identity
 from src.services.stream_buffer_service import stream_buffer_service
+from src.services.subagent_registry import RunningSubagent, subagent_registry
 from src.utils.async_db import session_service
 from src.utils.time_utils import get_current_epoch_ms
 
@@ -30,6 +33,7 @@ if TYPE_CHECKING:
 USERS = {
     "user-a": User(id="user-a", email="a@test.com", hashed_password="...", owned_agents=["Alice"]),
     "user-b": User(id="user-b", email="b@test.com", hashed_password="...", owned_agents=["Bob"]),
+    "user-c": User(id="user-c", email="c@test.com", hashed_password="...", owned_agents=["Alice"]),
 }
 
 HUMAN_ADMIN = AgentIdentity.for_role("admin-user", "admin", is_human=True)
@@ -160,7 +164,7 @@ def test_only_whitelisted_fields(client: TestClient) -> None:
     )
     activity_registry.record_finished("done-alice", "heartbeat", "Alice")
     body = _activity(client, HUMAN_ADMIN, since=0)
-    assert set(body) == {"streams", "background", "finished", "cursor"}
+    assert set(body) == {"streams", "background", "finished", "subagents", "cursor"}
     assert body["background"] == [
         {"session_id": "sess-alice", "kind": "heartbeat", "current": 2, "total": 5}
     ]
@@ -282,3 +286,113 @@ def test_reload_all_clears_finished(client: TestClient) -> None:
     activity_registry.record_finished("done-alice", "heartbeat", "Alice")
     activity_registry.reload_all()
     assert _activity(client, HUMAN_ADMIN, since=0)["finished"] == []
+
+
+# --------------------------------------------------------------------------- #
+# 還在跑的子代理（chat-readability A2 PR B，ADR-0342）：畫面用工具編號對上那張卡
+# --------------------------------------------------------------------------- #
+
+
+@pytest.fixture
+def running_subagents() -> Iterator[None]:
+    keys = [
+        subagent_registry.add(RunningSubagent(
+            "look-1", "Alice", "sess-alice", 1_796_000_000.5,
+            call_id="call_1", goal="看一下 " + "a" * 200, incognito=False,
+        )),
+        subagent_registry.add(RunningSubagent(
+            "x" * 300, "Bob", "sess-bob", 1_796_000_001.0,
+            call_id="call_2", goal="整理文件", incognito=False,
+        )),
+        subagent_registry.add(RunningSubagent(
+            "secret", "Alice", "sess-incognito", 1_796_000_002.0,
+            call_id="call_3", goal="無痕的目標", incognito=True, requester=_human("user-a"),
+        )),
+        subagent_registry.add(RunningSubagent(
+            "ide-1", "Alice", None, 1_796_000_003.0, call_id="call_4", goal="g",
+        )),
+        subagent_registry.add(RunningSubagent(
+            "nobody", "Alice", "sess-incognito-2", 1_796_000_004.0,
+            call_id="call_5", goal="g", incognito=True,
+        )),
+        subagent_registry.add(RunningSubagent(
+            "by-agent", "Alice", "sess-incognito-3", 1_796_000_005.0,
+            call_id="call_6", goal="g", incognito=True, requester=OWNER_AGENT,
+        )),
+    ]  # fmt: skip
+    try:
+        yield
+    finally:
+        for key in keys:
+            subagent_registry.finish(key)
+
+
+def _subagents(body: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {row["call_id"]: row for row in body["subagents"]}
+
+
+def test_subagents_only_for_souls_the_caller_can_see(
+    client: TestClient, running_subagents: None
+) -> None:
+    assert set(_subagents(_activity(client, _human("user-a")))) == {"call_1", "call_3"}
+    assert set(_subagents(_activity(client, _human("user-b")))) == {"call_2"}
+    assert set(_subagents(_activity(client, HUMAN_ADMIN))) == {"call_1", "call_2"}
+
+
+def test_an_incognito_subagent_is_only_listed_for_whoever_sent_it(
+    client: TestClient, running_subagents: None
+) -> None:
+    """無痕對話別人打不開：同一個靈魂的其他主人、管理員都看不到它的子代理（代號與對話編號也不給）."""
+    assert set(_subagents(_activity(client, _human("user-c")))) == {"call_1"}
+    for viewer in (HUMAN_ADMIN, DEBUGGER, OWNER_AGENT):
+        rows = _subagents(_activity(client, viewer))
+        assert "call_3" not in rows and "call_5" not in rows
+        assert "sess-incognito" not in str(rows)
+    # 用代理人身分送出的無痕回合一律不回：以這個靈魂身分查詢的人
+    # （另一位主人、管理員代打）都對得上
+    assert "call_6" not in _subagents(_activity(client, OWNER_AGENT))
+
+
+def test_one_bad_subagent_row_does_not_break_the_activity(
+    client: TestClient, running_subagents: None
+) -> None:
+    bad_label: Any = 123  # 型別不對的一列（以前 task_id 是數字時會這樣）
+    key = subagent_registry.add(RunningSubagent(
+        bad_label, "Alice", "sess-alice", 1_796_000_006.0, call_id="call_bad", goal="g",
+    ))  # fmt: skip
+    try:
+        rows = _subagents(_activity(client, _human("user-a")))
+    finally:
+        subagent_registry.finish(key)
+    assert "call_bad" not in rows
+    assert {"call_1", "call_3"} <= set(rows)
+
+
+def test_subagent_rows_are_whitelisted_and_trimmed(
+    client: TestClient, running_subagents: None
+) -> None:
+    rows = _subagents(_activity(client, HUMAN_ADMIN))
+    assert rows["call_1"] == {
+        "call_id": "call_1",
+        "session_id": "sess-alice",
+        "label": "look-1",
+        "goal_preview": ("看一下 " + "a" * 200)[:ACTIVITY_GOAL_CHARS],
+        "started_at": 1_796_000_000_500,
+    }
+    assert len(rows["call_2"]["label"]) == ACTIVITY_LABEL_CHARS
+    assert "Alice" not in str(rows) and "Bob" not in str(rows)
+
+
+def test_an_incognito_subagent_has_no_goal(client: TestClient, running_subagents: None) -> None:
+    row = _subagents(_activity(client, _human("user-a")))["call_3"]
+    assert row["goal_preview"] is None
+    assert "無痕的目標" not in str(row)
+
+
+def test_a_subagent_without_a_conversation_is_not_listed(
+    client: TestClient, running_subagents: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING)
+    assert "call_4" not in _subagents(_activity(client, HUMAN_ADMIN))
+    # 是照規則不列，不是建不出那一列才略過
+    assert "Skipping malformed running subagent" not in caplog.text

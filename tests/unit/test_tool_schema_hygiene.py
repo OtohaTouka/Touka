@@ -66,6 +66,10 @@ _MISSION_ACTION_REQUIRED = {
     "finalize": set(),
     # ADR-0137：request_review 需 task_id
     "request_review": {"task_id"},
+    # ADR-0343 PR 2：加、改、拿掉還沒開始的步驟（edit_task 另由驗證器要求至少改一樣）
+    "add_tasks": {"tasks"},
+    "edit_task": {"task_id"},
+    "remove_task": {"task_id"},
 }
 
 
@@ -249,6 +253,7 @@ class _StubMissionManager:
     """捕捉 initialize_mission 收到的參數（正規化驗證用）。"""
 
     captured: dict[str, Any] = {}
+    idle_lists_cleared = 0  # 收尾輔助函式讀它（ADR-0343 PR 2）
 
     async def initialize_mission(
         self,
@@ -257,6 +262,7 @@ class _StubMissionManager:
         goal: str,
         initial_tasks: list[dict[str, Any]] | None = None,
         target_agent_id: str | None = None,
+        conversation: str | None = None,
     ) -> Any:
         _StubMissionManager.captured = {"goal": goal, "initial_tasks": initial_tasks}
         return SimpleNamespace(tasks=initial_tasks or [], metadata={})
@@ -271,7 +277,7 @@ async def test_mission_initialize_normalizes_flat_and_legacy_task_keys():
         {"task_id": "t2", "description": "test", "dependency_task_ids": ["t1"]},
         {"id": "t3", "description": "legacy-style", "dependencies": ["t2"]},
     ]
-    with patch("memory_server.services.mission_manager.MissionManager", _StubMissionManager):
+    with patch("src.tools.mission_tools.MissionManager", _StubMissionManager):
         result = await mission_tools(
             action="initialize", identity=identity, goal="ship it", tasks=tasks_in
         )
