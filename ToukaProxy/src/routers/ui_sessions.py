@@ -27,8 +27,11 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.models.history import TreeHistory
 from src.models.identity import AgentIdentity  # noqa: TC001
 from src.models.session_activity import (
+    ACTIVITY_GOAL_CHARS,
+    ACTIVITY_LABEL_CHARS,
     BackgroundActivity,
     FinishedActivity,
+    RunningSubagentActivity,
     SessionActivityResponse,
 )
 from src.models.session_persistence import (
@@ -59,7 +62,8 @@ from src.services.isolation import profiles, project_binding, project_space
 from src.services.process_registry import process_registry, terminate_processes
 from src.services.resource_manager import resource_manager
 from src.services.rhythm_service import rhythm_service
-from src.services.stream_buffer_service import stream_buffer_service
+from src.services.stream_buffer_service import same_requester, stream_buffer_service
+from src.services.subagent_registry import subagent_registry
 from src.utils.activity_visibility import agent_visibility, record_agent
 from src.utils.async_db import (
     PLACEHOLDER_PROJECT_ID,
@@ -78,6 +82,7 @@ from src.utils.touka_dirs import SCAN_LIMIT
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/ui", tags=["UI Sessions"])
+_MS_PER_SECOND = 1000
 # 刪除閘回的錯誤碼：檢查之後才變成舊家時照樣回「交接完成前不能刪」（ADR-0306）
 _OLD_HOME_NOT_DELETABLE_ID = ToukaException(ErrorCode.SESSION_OLD_HOME_NOT_DELETABLE).error_id
 
@@ -85,6 +90,8 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from starlette.responses import Response
+
+    from src.services.subagent_registry import RunningSubagent
 
 
 class SessionPersistenceRoute(APIRoute):
@@ -735,8 +742,44 @@ async def get_session_activity(
         streams=stream_buffer_service.active_session_ids_of(identity),
         background=background,
         finished=finished,
+        subagents=_running_subagents(identity, can_see),
         cursor=cursor,
     )
+
+
+def _running_subagents(
+    identity: AgentIdentity, can_see: Callable[[object], bool]
+) -> list[RunningSubagentActivity]:
+    """還在跑的子代理（ADR-0342）：看得到派它的靈魂才列；派它的靈魂一律不回。
+
+    無痕對話別人打不開，它的子代理只回給送出那一輪的人（同 ``streams``），而且不回目標。
+    一列壞掉只略過那一列，工作狀態其他部分照回（同 ``background``）。
+    """
+    rows: list[RunningSubagentActivity] = []
+    for entry in subagent_registry.running():
+        if entry.session_id is None or not can_see(entry.parent_agent_id):
+            continue
+        if entry.incognito and not _sent_by(entry, identity):
+            continue
+        try:
+            rows.append(
+                RunningSubagentActivity(
+                    call_id=entry.call_id,
+                    session_id=entry.session_id,
+                    label=entry.label[:ACTIVITY_LABEL_CHARS],
+                    goal_preview=None if entry.incognito else entry.goal[:ACTIVITY_GOAL_CHARS],
+                    started_at=round(entry.started_at * _MS_PER_SECOND),
+                )
+            )
+        except (ValidationError, TypeError):
+            logger.warning("Skipping malformed running subagent record")
+    return rows
+
+
+def _sent_by(entry: RunningSubagent, identity: AgentIdentity) -> bool:
+    """送出那一輪的是同一個人；用代理人身分送出的不算（同一個靈魂身分查詢的人都對得上）。"""
+    requester = entry.requester
+    return requester is not None and requester.is_human and same_requester(requester, identity)
 
 
 @router.delete("/sessions/{session_id}")

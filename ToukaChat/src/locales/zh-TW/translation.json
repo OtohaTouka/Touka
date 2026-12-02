@@ -1636,6 +1636,11 @@
     },
     "system_monitoring_view": {
       "feedback_log_title": "回饋紀錄"
+    },
+    "token_usage": {
+      "subagent": "子代理・派它的：{{parent}}・{{what}}",
+      "subagent_incognito": "子代理・派它的：{{parent}}・無痕",
+      "subagent_legacy": "子代理（舊紀錄）"
     }
   },
   "chat": {
@@ -1983,6 +1988,16 @@
       "attachment": "附件：{{name}}",
       "file": "檔案",
       "empty": "（沒有文字）"
+    },
+    "subagent": {
+      "card_label": "子代理",
+      "running": "還在跑",
+      "mode_background": "背景執行，之後讀結果",
+      "mode_sync": "等它做完",
+      "mode_group": "等全部做完",
+      "running_count": "目前 {{count}} 個子代理在跑",
+      "goal_hidden": "無痕對話，不顯示目標",
+      "separator": "："
     }
   },
   "dashboard": {

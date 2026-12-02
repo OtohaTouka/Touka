@@ -10,6 +10,7 @@ import { formatToTaipeiTime } from '@/lib/time_utils';
 import type { TurnNotice } from '@/lib/chat/turnNotices';
 import { ToolApprovalCard } from './ToolApprovalCard';
 import { McpInteractionCard } from './McpInteractionCard';
+import { isSubagentStep, SubagentCard } from './SubagentCard';
 import { cn } from '@/lib/utils';
 import {
   CheckCircle2,
@@ -203,6 +204,8 @@ function ToolStepItem({ step, notes }: { step: ToolStep; notes?: readonly TurnNo
           </div>
         )}
       </button>
+
+      {isSubagentStep(step) && <SubagentCard step={step} />}
 
       {shownNotes.length > 0 && (
         <ul className="ml-5 flex flex-col gap-0.5 text-xs text-muted-foreground">

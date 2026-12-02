@@ -1,4 +1,4 @@
-import type { SessionActivity } from './types';
+import type { RunningSubagentActivity, SessionActivity } from './types';
 
 /** 側欄每幾毫秒查一次工作狀態（只在分頁顯示中）。 */
 export const ACTIVITY_POLL_MS = 8_000;
@@ -34,8 +34,15 @@ export function isBusyStatus(status: SessionWorkStatus | null | undefined): bool
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const isInt = (value: unknown): value is number => Number.isSafeInteger(value);
+const isStringOrNull = (value: unknown): boolean => value === null || typeof value === 'string';
+const isRunningSubagent = (row: unknown): boolean => isRecord(row) && isStringOrNull(row.call_id) &&
+  typeof row.session_id === 'string' && typeof row.label === 'string' && isStringOrNull(row.goal_preview) &&
+  isInt(row.started_at);
 
-/** 看不懂的回應當成查詢失敗，不能拿來判斷工作結束了。 */
+/**
+ * 看不懂的回應當成查詢失敗，不能拿來判斷工作結束了。
+ * 還在跑的子代理（chat-readability A2 PR B）另外驗：壞了或舊後端沒給，只當成沒有，其他照用。
+ */
 export function parseSessionActivity(value: unknown): SessionActivity | null {
   if (!isRecord(value) || !isInt(value.cursor)) return null;
   const { streams, background, finished } = value;
@@ -44,5 +51,21 @@ export function parseSessionActivity(value: unknown): SessionActivity | null {
       typeof row.kind === 'string' && isInt(row.current) && isInt(row.total))) return null;
   if (!Array.isArray(finished) || !finished.every(row => isRecord(row) && typeof row.session_id === 'string' &&
       isInt(row.finished_at))) return null;
-  return value as unknown as SessionActivity;
+  const { subagents } = value;
+  const running = Array.isArray(subagents) && subagents.every(isRunningSubagent) ? subagents : [];
+  return { ...value, subagents: running } as unknown as SessionActivity;
+}
+
+export type SubagentsBySession = ReadonlyMap<string, readonly RunningSubagentActivity[]>;
+
+/** 還在跑的子代理依對話分開；和上一次一樣的對話沿用同一個陣列，畫面不重畫。 */
+export function groupSubagentsBySession(
+  rows: readonly RunningSubagentActivity[], previous: SubagentsBySession,
+): SubagentsBySession {
+  const grouped = new Map<string, RunningSubagentActivity[]>();
+  for (const row of rows) grouped.set(row.session_id, [...(grouped.get(row.session_id) ?? []), row]);
+  return new Map([...grouped].map(([id, list]) => {
+    const before = previous.get(id);
+    return [id, before && JSON.stringify(before) === JSON.stringify(list) ? before : list];
+  }));
 }
