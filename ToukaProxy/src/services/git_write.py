@@ -157,7 +157,7 @@ class PathChange:
     original: IndexEntry | None
 
     @property
-    def name(self) -> bytes:
+    def index_key(self) -> bytes:
         """在 index 與 tree 裡的名稱."""
         return self.path.encode("utf-8")
 
@@ -289,9 +289,9 @@ def plan_commit(state: RepoState, branch: str, paths: Sequence[str]) -> CommitPl
     expected = dict(state.tree)
     for change in changes:
         if change.oid is None:
-            expected.pop(change.name, None)
+            expected.pop(change.index_key, None)
         else:
-            expected[change.name] = (change.mode, change.oid)
+            expected[change.index_key] = (change.mode, change.oid)
     if expected == state.tree:
         raise _refuse(
             VALIDATION_ERROR, "nothing_to_commit", "These files are the same as the last commit."
@@ -429,7 +429,7 @@ def _new_secrets(
         ) from exc
     if not hits:
         return []
-    committed = state.tree.get(change.name)
+    committed = state.tree.get(change.index_key)
     old = b"" if committed is None else store.read(committed[1], kind="blob").data
     known = set(old.decode("utf-8", "replace").split("\n"))
     lines = text.split("\n")
