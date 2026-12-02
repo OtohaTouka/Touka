@@ -12,24 +12,37 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from dataclasses import replace
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from src.handlers.claude_handler import handle_claude_request
+from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.models.safety import AuthPoliciesConfig
+from src.routers import heartbeat as heartbeat_router
 from src.services import auto_reviewer as reviewer_module
+from src.services import telemetry
 from src.services import tool_executor as executor_module
+from src.services.activity_registry import activity_registry
 from src.services.approval_service import approval_service
-from src.services.auto_reviewer import AutoReviewer, ReviewRequest
+from src.services.auto_reviewer import (
+    NO_REVIEW_USAGE,
+    REVIEW_USAGE_CTX,
+    AutoReviewer,
+    ReviewRequest,
+    ReviewUsage,
+)
 from src.services.completion import CompletionError, CompletionResult
 from src.services.permission_service import permission_service
 from src.services.review.budget import _reset_review_ledger
 from src.services.rhythm_service import rhythm_service
 from src.services.tool_executor import ToolExecutor
+from src.tools import subagent_tools
 from src.utils.progress_events import review_usage_event
 from src.utils.user_intent import chat_intent
 
@@ -266,6 +279,101 @@ async def test_no_review_call_sends_nothing(monkeypatch):
     events = await _execute(executor, _turn_ctx(present=False))  # 無人在場的終端不送審
     assert _review_usage(events) == []
     assert not [e for e in events if e.get("kind") == "token_usage"]
+
+
+class _GatedCompleter(_FakeCompleter):
+    """兩次審查都送出去之後才一起回答：兩個工具在同一刻拿到審查結果."""
+
+    def __init__(self, waiting: int) -> None:
+        super().__init__(_ok())
+        self.waiting = waiting
+        self.arrived = 0
+        self.release = asyncio.Event()
+
+    async def __call__(self, *args: Any, **kwargs: Any) -> CompletionResult:
+        self.arrived += 1
+        if self.arrived >= self.waiting:
+            self.release.set()
+        await self.release.wait()
+        return await super().__call__(*args, **kwargs)
+
+
+async def test_two_tools_reviewed_at_once_in_one_round_add_up(monkeypatch):
+    """同一輪兩個工具同時送審：共用 ctx 與佇列，累計值一路往上、最後是兩次的加總.
+
+    查專案換成不讀資料庫的版本：兩邊拿到審查結果之後一路走到累計，中間不讓出，
+    累計若在讀與存回之間讓出（例如多了一個 await），兩邊會讀到同一個舊值。
+    """
+
+    async def _no_project(_ctx: Any, _session_id: Any) -> None:
+        return None
+
+    monkeypatch.setattr(executor_module, "session_project_id_strict", _no_project)
+    executor = _executor(monkeypatch, _GatedCompleter(waiting=2))
+    ctx, queue = _turn_ctx(), asyncio.Queue()
+    async with asyncio.timeout(_WAIT_S):
+        await asyncio.gather(*(
+            executor.execute_to_queue("execute_command", {"command": "pytest -q"}, f"req-{n}",
+                                      ctx, queue)  # fmt: skip
+            for n in range(2)
+        ))
+    events = []
+    while not queue.empty():
+        item = queue.get_nowait()
+        if item is not None:
+            events.append(item)
+    assert [e["total"] for e in _review_usage(events)] == [10, 20]
+    assert ctx[REVIEW_USAGE_CTX] == ReviewUsage(20, pytest.approx(2 * _COST))
+
+
+async def test_the_executor_does_not_bill_the_reviewer_again(monkeypatch):
+    """審查員那份只由 complete_once 記帳；執行器送畫面時不再加進用量或稽核."""
+    spies = MagicMock()
+    for module in list(sys.modules.values()):
+        if not isinstance(module, ModuleType):
+            continue
+        for name in ("accumulate_token_usage", "log_usage_audit"):
+            if vars(module).get(name) is getattr(telemetry, name):
+                monkeypatch.setattr(module, name, getattr(spies, name))
+    executor = _executor(monkeypatch, _FakeCompleter(_ok()))
+    assert _review_usage(await _execute(executor, _turn_ctx()))  # 真的送審了
+    spies.accumulate_token_usage.assert_not_called()
+    spies.log_usage_audit.assert_not_called()
+
+
+# ── 新的一回合從零開始：子代理、心跳的每個脈衝 ────────────────────────────────
+
+
+def test_a_subagent_starts_its_own_reviewer_total_from_zero():
+    parent = PipelineContext(session_id="s")
+    parent[REVIEW_USAGE_CTX] = ReviewUsage(30, 0.0075)
+    child = subagent_tools._derive_context(parent)
+    subagent_tools._mark_subagent_run(child, parent, "goal", subagent_tools._NO_SCOPE)
+    assert child.get(REVIEW_USAGE_CTX) == NO_REVIEW_USAGE
+    assert parent[REVIEW_USAGE_CTX] == ReviewUsage(30, 0.0075)  # 父代理那份不動
+
+
+async def test_each_heartbeat_pulse_starts_from_zero(monkeypatch):
+    seen: list[Any] = []
+
+    async def _pulse(_sid, _identity, _model, ctx, *_args, **_kwargs) -> int:
+        seen.append(ctx.get(REVIEW_USAGE_CTX))
+        ctx[REVIEW_USAGE_CTX] = ReviewUsage(10, _COST)  # 這個脈衝審過一次
+        return 1
+
+    activity_registry.reload_all()
+    monkeypatch.setattr(heartbeat_router.asyncio, "sleep", AsyncMock())
+    monkeypatch.setattr(heartbeat_router.model_manager, "check_models_health", AsyncMock())
+    monkeypatch.setattr(heartbeat_router, "_execute_single_pulse", _pulse)
+    try:
+        await heartbeat_router._process_heartbeat_loop(
+            final_session_id="hb-review-cost", identity=_SOUL, model_override=None,
+            ctx=PipelineContext(), pulse_count=3, pulse_slots=1, t0=0.0, init_prompt="",
+            is_home_mode=False,
+        )  # fmt: skip
+    finally:
+        activity_registry.reload_all()
+    assert seen == [NO_REVIEW_USAGE] * 3
 
 
 # ── Claude 原生出口：不送 token_usage，審查員那份照送 ─────────────────────────

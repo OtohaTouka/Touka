@@ -49,6 +49,7 @@ from src.models.subagent_origin import (
     SubagentOrigin,
 )
 from src.services import tool_errors
+from src.services.auto_reviewer import NO_REVIEW_USAGE, REVIEW_USAGE_CTX
 from src.services.dispatch_callback_store import get_callback_store
 from src.services.dispatchers.factory import get_stream_generator
 from src.services.hooks.lifecycle import notify_subagent_stop, run_subagent_start_hooks
@@ -323,6 +324,7 @@ def _mark_subagent_run(
     ctx["ui_authorized"] = False
     ctx["model_failed"] = False
     ctx["model_error_type"] = None
+    ctx[REVIEW_USAGE_CTX] = NO_REVIEW_USAGE  # 審查員花費從零算，不帶父代理那份（ADR-0342 PR C）
     # 主代理的看板不給子代理（子代理的任務已寫在派工情境裡；看板只由 ToolLayer 讀自己的身分注入）
     ctx["mission_awareness"] = None
 

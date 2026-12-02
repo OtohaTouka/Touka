@@ -34,6 +34,7 @@ from src.services import approval_flow, mcp_vault_jail, tool_errors, tool_previe
 from src.services.auto_reviewer import (
     CODE_HEADLESS_TERMINAL,
     NO_REVIEW_USAGE,
+    REVIEW_USAGE_CTX,
     ReviewRequest,
     ReviewUsage,
     auto_reviewer,
@@ -386,14 +387,12 @@ def _unattended_denial(
     return None
 
 
-# 這一回合 Auto 審查員花費的累計（ADR-0342 PR C）：存在這一輪的 ctx，新的一輪從零開始
-REVIEW_USAGE_CTX = "review_usage_total"
-
-
 async def _report_review_usage(call: _ApprovalCall, usage: ReviewUsage) -> None:
     """有送出去的審查才算：加進這一回合的累計，送 ``review_usage`` 給畫面（每次送累計值）.
 
     不加進 ``token_usage``、不另外記帳（``complete_once`` 已經記在被審的靈魂身上）。
+    同一輪的工具會同時送審：讀、加、存回之間沒有 await，佇列也不設上限（put 不會讓出），
+    所以累計不會互蓋，畫面收到的累計值一路往上。
     """
     if usage == NO_REVIEW_USAGE:
         return

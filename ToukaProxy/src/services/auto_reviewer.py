@@ -173,6 +173,9 @@ class ReviewUsage:
 
 
 NO_REVIEW_USAGE = ReviewUsage()
+# ctx 裡這一回合審查員花費的累計（ReviewUsage，ADR-0342 PR C）。新的一回合從零開始：
+# 每個請求有自己的 ctx；子代理（從父 ctx 複製）與心跳的每個脈衝（共用 ctx）另外歸零
+REVIEW_USAGE_CTX = "review_usage_total"
 
 
 @dataclass(frozen=True)
