@@ -9,8 +9,10 @@ repo 由真 git 在沙盒 tmp 建（``real_git`` 隔離設定）；Touka 這邊�
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import re
+import shutil
 import sys
 from typing import TYPE_CHECKING
 
@@ -139,7 +141,7 @@ def test_status_matches_git(repo):
     assert found.branch == "main" and found.detached is None and not found.truncated
     assert found.head.id == first and found.head.subject == "one" and found.head.author == "t"
     assert [c.id for c in found.recent_commits] == [first]
-    assert found.untracked_listed and not found.approximate
+    assert found.untracked_listed and found.approximate  # 另一個 repo 裡面不看
 
 
 def test_conflicts_match_git(repo):
@@ -224,6 +226,19 @@ def test_a_submodule_matches_git(repo, tmp_path):
     _commit(git, root, "add sub")
     _write(root, "b.txt", "b\n")
     assert _mine(_status(root)) == _git_status(git, root) == {("b.txt", "??")}
+    assert asyncio.run(git_read.snapshot(str(root))).approximate  # 子模組裡的改變看不到
+
+
+def test_a_repo_inside_another_untracked_repo_is_listed_once_like_git(repo):
+    """名稱排在 ``.git`` 前面的子資料夾（``-sub``）先被當成另一個 repo，外層也是時只列外層（B4）."""
+    git, root = repo
+    _write(root, "a.txt", "a\n")
+    _commit(git, root)
+    for folder in ("outer/-sub", "outer"):
+        (root / folder).mkdir(parents=True, exist_ok=True)
+        git(root / folder, "init", "-q")
+    _write(root, "outer/-sub/x.txt", "x\n")
+    assert _mine(_status(root)) == _git_status(git, root) == {("outer/", "??")}
 
 
 def test_a_repo_without_commits_matches_git(repo):
@@ -359,6 +374,19 @@ def _commit_at(git, root, monkeypatch, name: str, when: int) -> str:
     return _commit(git, root, name)
 
 
+def test_a_shallow_clone_logs_up_to_its_edge(repo, tmp_path):
+    """淺複製：``shallow`` 列的 commit 的父 commit 不在，log 到那裡為止（和 git 一樣）."""
+    git, root = repo
+    for i in range(4):
+        _write(root, "a.txt", f"{i}\n")
+        _commit(git, root, f"c{i}")
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "-q", "--depth", "2", root.as_uri(), str(clone))
+    expected = git(clone, "log", "--format=%H").stdout.decode().split()
+    assert [c.id for c in asyncio.run(git_read.log(str(clone)))] == expected
+    assert len(expected) == 2
+
+
 def test_log_order_matches_git_even_within_one_second(repo, monkeypatch):
     git, root = repo
     _commit_at(git, root, monkeypatch, "c1", 100)
@@ -476,6 +504,66 @@ def test_going_back_to_an_older_commit_adds_no_commits(repo, monkeypatch):
     assert asyncio.run(git_read.compare_snapshots(str(root), before)).commits is None
 
 
+def _count(git, root, base: str) -> int:
+    return int(git(root, "rev-list", "--count", f"{base}..HEAD").stdout)
+
+
+def test_turn_commits_through_a_merge_match_git(repo):
+    git, root = repo
+    _write(root, "a.txt", "0\n")
+    old = _commit(git, root, "old")
+    _write(root, "a.txt", "1\n")
+    base = _commit(git, root, "base")
+    before = asyncio.run(git_read.snapshot(str(root)))
+    git(root, "checkout", "-q", "-b", "side", old)  # 從開始的 HEAD 之前分出去
+    _write(root, "s.txt", "s\n")
+    _commit(git, root, "side")
+    git(root, "checkout", "-q", "main")
+    git(root, "merge", "-q", "--no-edit", "side")
+    after = asyncio.run(git_read.compare_snapshots(str(root), before))
+    assert after.commits == _count(git, root, base) == 2
+
+
+def test_reset_then_commit_counts_like_git(repo):
+    git, root = repo
+    for i in range(4):
+        _write(root, "a.txt", f"{i}\n")
+        base = _commit(git, root, f"c{i}")
+    before = asyncio.run(git_read.snapshot(str(root)))
+    git(root, "reset", "-q", "--hard", "HEAD~2")
+    _write(root, "a.txt", "z\n")
+    _commit(git, root, "z")
+    after = asyncio.run(git_read.compare_snapshots(str(root), before))
+    assert after.commits == _count(git, root, base) == 1
+
+
+def _fast_commits(git, root, count: int) -> None:
+    """``git fast-import`` 一次在 ``tip`` 分支建 ``count`` 個 commit（一個一個 commit 太慢）."""
+    stream = b""
+    for i in range(count):
+        message, content = b"c%d\n" % i, b"%d\n" % i
+        stream += b"commit refs/heads/tip\ncommitter t <t@t> %d +0000\n" % (EPOCH + i)
+        stream += b"data %d\n%s" % (len(message), message)
+        stream += b"M 644 inline a.txt\ndata %d\n%s\n" % (len(content), content)
+    git(root, "fast-import", "--quiet", input=stream)
+
+
+def test_long_histories_count_up_to_the_cap_or_say_unknown(repo):
+    """260 個舊的加 60 個新的：數到上限是「上限以上」；祖先標不完又有路沒停在開始的 HEAD 是 None."""
+    git, root = repo
+    _fast_commits(git, root, 320)
+    git(root, "checkout", "-q", "-B", "main", "tip~60")
+    base = _head(git, root)
+    before = asyncio.run(git_read.snapshot(str(root)))
+    git(root, "reset", "-q", "--soft", "tip")
+    after = asyncio.run(git_read.compare_snapshots(str(root), before))
+    assert (after.commits, _count(git, root, base)) == (git_read.MAX_TURN_COMMITS, 60)
+    git(root, "reset", "-q", "--hard", f"{base}~2")  # 回到開始的 HEAD 之前再 commit
+    _write(root, "a.txt", "z\n")
+    _commit(git, root, "z")
+    assert asyncio.run(git_read.compare_snapshots(str(root), before)).commits is None
+
+
 def test_config_and_ignore_rule_changes_are_flagged(repo):
     git, root = repo
     _write(root, "a.txt", "a\n")
@@ -522,6 +610,28 @@ def test_turn_changes_show_other_repos_and_names_they_do_not_read(repo):
     assert after.approximate and after.unlisted == 1  # dir~1 裡面沒看
 
 
+def test_a_new_file_from_before_the_turn_deleted_in_it_is_listed(repo):
+    """回合開始時還沒進 git 的檔，回合中被刪：卡片列成刪除（沒有行數）."""
+    git, root = repo
+    _write(root, "a.txt", "a\n")
+    _commit(git, root)
+    _write(root, "scratch.txt", "s\n")
+    after = _turn(root, lambda: (root / "scratch.txt").unlink())
+    shown = [(f.path, f.change, f.additions, f.deletions, f.hash) for f in after.files]
+    assert shown == [("scratch.txt", "deleted", None, None, None)]
+
+
+def test_a_folder_taken_as_another_repo_marks_the_card_approximate(repo):
+    """假的或空的 ``.git`` 也讓那個資料夾整個當成另一個 repo（裡面看不到）：標 ``approximate``."""
+    git, root = repo
+    _write(root, "a.txt", "a\n")
+    _commit(git, root)
+    assert not _turn(root, lambda: _write(root, "b.txt", "b\n")).approximate
+    assert _turn(root, lambda: (root / "tools" / ".git").mkdir(parents=True)).approximate
+    shutil.rmtree(root / "tools")
+    assert _turn(root, lambda: _write(root, "empty/.git", b"")).approximate
+
+
 @pytest.mark.skipif(ON_WINDOWS, reason="Windows 不能建這些名稱")
 def test_turn_changes_show_names_windows_cannot_have(repo):
     git, root = repo
@@ -534,6 +644,35 @@ def test_turn_changes_show_names_windows_cannot_have(repo):
 
     shown = {f.path: f.change for f in _turn(root, change).files}
     assert shown == dict.fromkeys(["a:b", "con.py", "dot.", "bell\\x07.txt"], "unreadable")
+
+
+@pytest.mark.skipif(not ON_WINDOWS, reason="只有 Windows 會把這些名稱當成別的檔")
+def test_names_windows_turns_into_other_files_are_never_looked_up(repo):
+    r"""``\\?\`` 建的結尾點、結尾空白與裝置名稱：lstat 會拿到別的東西或沒有，一律記成不讀的."""
+    git, root = repo
+    _write(root, "dot", "plain\n")  # 「dot.」照一般路徑 lstat 拿到的是它
+    _commit(git, root)
+    names = ("dot.", "space ", "con.py", "nul.txt", "aux")
+    raw = [f"\\\\?\\{root}\\{name}" for name in names]
+
+    def create() -> None:
+        for path in raw:
+            with open(path, "wb") as handle:
+                handle.write(b"n\n")
+
+    def remove() -> None:
+        for path in raw:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(path)
+
+    try:
+        created = _turn(root, create)
+        assert created.approximate and created.unlisted == len(names)
+        removed = _turn(root, remove)  # 出現與消失都看得到
+        for after in (created, removed):
+            assert {f.path: f.change for f in after.files} == dict.fromkeys(names, "unreadable")
+    finally:
+        remove()
 
 
 def test_a_snapshot_that_could_not_be_taken_carries_its_state(tmp_path):
@@ -566,3 +705,44 @@ def test_a_gitdir_inside_the_project_is_not_listed_as_new_files(tmp_path, monkey
     with pytest.raises(git_read.GitStateError) as caught:  # gitdir 裡的檔不給 diff
         asyncio.run(git_read.file_diff(str(root), "src/fake/config"))
     assert (caught.value.state, caught.value.reason) == (git_read.BAD_REQUEST, "path")
+
+
+def _separate(tmp_path, monkeypatch, gitdir: str):
+    git = real_git(monkeypatch, tmp_path / "home", SETTINGS)
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init", "-q", "--separate-git-dir", gitdir)
+    _write(root, "a.txt", "a\n")
+    return root
+
+
+def test_the_gitdir_is_matched_without_case(tmp_path, monkeypatch):
+    """gitdir 逐段不分大小寫比：``GD/config`` 在 Windows 上就是 ``gd/config``，也不給 diff."""
+    root = _separate(tmp_path, monkeypatch, "gd")
+    with pytest.raises(git_read.GitStateError) as caught:
+        asyncio.run(git_read.file_diff(str(root), "GD/config"))
+    assert (caught.value.state, caught.value.reason) == (git_read.BAD_REQUEST, "path")
+
+
+@pytest.mark.skipif(not ON_WINDOWS, reason="分大小寫的檔案系統上 GD 和 gd 是兩個資料夾")
+def test_a_gitdir_written_in_another_case_is_still_the_gitdir(tmp_path, monkeypatch):
+    """``.git`` 寫 ``gitdir: GD``、磁碟上是 ``gd``：狀態不列 git 內部檔，改設定看得到."""
+    root = _separate(tmp_path, monkeypatch, "gd")
+    (root / ".git").unlink()  # Windows 上 git 把它設成隱藏檔，不能直接覆寫
+    _write(root, ".git", "gitdir: GD\n")
+    found = _status(root)
+    assert found.approximate and _mine(found) == {("a.txt", "??")}  # 只差大小寫：標可能不準
+    before = asyncio.run(git_read.snapshot(str(root)))
+    with (root / "gd" / "config").open("a") as handle:
+        handle.write("[core]\n\tfake = 1\n")
+    assert asyncio.run(git_read.compare_snapshots(str(root), before)).config_changed
+
+
+@pytest.mark.skipif(ON_WINDOWS, reason="Windows 上 GD 和 gd 是同一個資料夾")
+def test_a_folder_differing_from_the_gitdir_only_in_case_is_left_out_as_approximate(
+    tmp_path, monkeypatch
+):
+    root = _separate(tmp_path, monkeypatch, "gd")
+    _write(root, "GD/x.txt", "x\n")
+    found = _status(root)
+    assert found.approximate and _mine(found) == {("a.txt", "??")}

@@ -64,6 +64,7 @@ from src.utils.repo_paths import (
     is_safe_part,
     split_repo_path,
 )
+from src.utils.secrets import PRIVATE_KEY, SecretScanIncompleteError, find_secrets
 from src.utils.time_utils import get_monotonic_ms
 
 if TYPE_CHECKING:
@@ -85,6 +86,7 @@ MAX_SNAPSHOT_PATHS = 20_000
 MAX_DIR_ENTRIES = 10_000  # 一個資料夾
 MAX_INDEX_BYTES = 64 * 1024 * 1024
 MAX_HASH_BYTES = 256 * 1024 * 1024  # 一次請求為了比內容讀進的檔案合計
+MAX_IGNORE_TOTAL = 4 * 1024 * 1024  # 一次請求讀進的忽略規則檔合計
 MAX_STATUS_FILES = 500
 MAX_LOG = 50
 RECENT_COMMITS = 5
@@ -116,6 +118,8 @@ _GIT_SKIP_FILES = _GIT_SKIP | {"COMMIT_EDITMSG"}
 _WORD = 0xFFFFFFFF  # index 的 stat 欄位是 32 位元
 _NEVER_RACY = (_WORD + 1, 0)
 _NS = 1_000_000_000
+_folded = functools.lru_cache(maxsize=4096)(folded_name)  # 走訪時每一項都比 gitdir
+_KEY_BYTES = 8 * 1024  # 找私鑰看開頭這麼多（檔名看不出來的私鑰）
 
 
 class GitBusyError(Exception):
@@ -271,7 +275,8 @@ class _Budget:
         try:
             found = rm.project_read(root, parts, min(MAX_OBJECT_BYTES, left))
         except GitReadError as exc:
-            if exc.reason == GIT_TOO_LARGE and left < MAX_OBJECT_BYTES:
+            whole = exc.reason == GIT_TOO_LARGE and left < MAX_OBJECT_BYTES  # 超過單檔上限的只標它
+            if whole and getattr(rm.project_lstat(root, parts), "st_size", 0) <= MAX_OBJECT_BYTES:
                 raise GitStateError(TOO_LARGE, GIT_TOO_LARGE) from exc
             raise
         self.hashed += len(found[0]) if found else 0
@@ -360,11 +365,31 @@ def _index(repo: _Repo) -> tuple[IndexEntry, ...]:
     return entries
 
 
-def _hidden(parts: tuple[str, ...], info: os.stat_result | None) -> bool:
+def _hidden(parts: tuple[str, ...], info: os.stat_result | None, *data: bytes | None) -> bool:
     name = folded_name(parts[-1])
     private = name in PRIVATE_KEY_NAMES | CREDENTIAL_FILE_NAMES
     private |= name.endswith(PRIVATE_KEY_SUFFIXES + CREDENTIAL_FILE_SUFFIXES)
+    private |= any(_private_key(text) for text in data if text)
     return private or is_secret_path(parts) or (info is not None and info.st_nlink > 1)
+
+
+def _private_key(data: bytes) -> bool:
+    """開頭 ``_KEY_BYTES`` 有私鑰（``find_secrets`` 的種類，金鑰樣式只有那一份；掃不完當成有）."""
+    try:
+        hits = find_secrets(data[:_KEY_BYTES].decode("utf-8", "replace"))
+    except SecretScanIncompleteError:
+        return True
+    return any(hit.kind == PRIVATE_KEY for hit in hits)
+
+
+def _git_part(repo: _Repo, parts: tuple[str, ...]) -> bool:
+    """在 gitdir 或 commondir 底下：逐段不分大小寫比（只差大小寫的也排除，標 ``approximate``）."""
+    for base in (repo.dirs.git_dir, repo.dirs.common_dir):
+        head = parts[: len(base)]
+        if len(head) == len(base) and tuple(map(_folded, head)) == tuple(map(_folded, base)):
+            repo.approximate |= head != base
+            return True
+    return False
 
 
 # --- 走訪工作區 ----------------------------------------------------------------------------------
@@ -376,10 +401,10 @@ class _Scan:
     untracked: list[str] = field(default_factory=list)
     meta: dict[str, tuple[Any, ...]] = field(default_factory=dict)
     nested: dict[tuple[str, ...], os.stat_result | None] = field(default_factory=dict)  # 別的 repo
-    odd: dict[str, os.stat_result] = field(default_factory=dict)  # 名稱不安全、不讀的檔
+    odd: dict[str, os.stat_result | None] = field(default_factory=dict)  # 不讀的（None：沒 lstat）
     listed: bool = True
     approximate: bool = False
-    unlisted: int = 0  # 名稱不安全、沒進去看的資料夾
+    unlisted: int = 0  # 名稱不安全、沒 lstat 的項目與沒進去看的資料夾
     seen: int = 0
 
 
@@ -401,30 +426,27 @@ class _Walker:
     ) -> None:
         self.repo, self.cap, self.git_meta = repo, cap, git_meta
         self.tracked = {e.name.decode("utf-8", "replace"): e.kind for e in entries}
-        self.paths = sorted(self.tracked)  # 查「下面有沒有 tracked 檔」用二分搜尋，不建每一層
-        self.git = (repo.dirs.git_dir, repo.dirs.common_dir)
+        self.fold = str.casefold if repo.config.ignorecase else str  # 是不是 tracked 照設定比大小寫
+        self.folded = {self.fold(p) for p in self.tracked}
+        self.paths = sorted(tuple(self.fold(p).split("/")) for p in self.tracked)  # 二分搜尋
         self.ignores = Ignores(ignorecase=repo.config.ignorecase)
         self.scan = _Scan()
         self.hidden: set[tuple[str, ...]] = set()  # 被忽略、因為下面有 tracked 檔才進去的資料夾
         self.started: dict[tuple[str, ...], int] = {}  # 資料夾 → 進去時 found 的長度
-        self.found: list[tuple[tuple[str, ...], os.stat_result]] = []
-        self.counts: dict[tuple[str, ...], int] = {}
+        self.found: list[tuple[tuple[str, ...], os.stat_result | None]] = []
+        self.rule_bytes = 0
 
     def _has_tracked(self, parts: tuple[str, ...]) -> bool:
-        prefix = "/".join(parts) + "/"
-        at = bisect.bisect_left(self.paths, prefix)
-        return at < len(self.paths) and self.paths[at].startswith(prefix)
+        parts = tuple(map(self.fold, parts))
+        at = bisect.bisect_right(self.paths, parts)  # parts 本身是 tracked 檔時排在下面的前面
+        return at < len(self.paths) and self.paths[at][: len(parts)] == parts
 
-    def _count(self, folder: tuple[str, ...]) -> None:
+    def _count(self) -> None:
         self.scan.seen += 1
-        self.counts[folder] = self.counts.get(folder, 0) + 1
-        if self.scan.seen > self.cap or self.counts[folder] >= MAX_DIR_ENTRIES:
+        if self.scan.seen > self.cap:
             raise GitReadError(GIT_TOO_LARGE)
         if self.scan.seen % 64 == 0:
             self.repo.budget.check()
-
-    def _in_git(self, parts: tuple[str, ...]) -> bool:
-        return any(parts[: len(base)] == base for base in self.git)
 
     def _ignored(self, parts: tuple[str, ...], is_dir: bool) -> bool:
         try:
@@ -434,16 +456,22 @@ class _Walker:
             return True
 
     def _rules(self, base: tuple[str, ...] | None, parts: tuple[str, ...]) -> None:
+        data = b""
         with contextlib.suppress(GitReadError):  # 規則檔是連結：git 也不讀
-            data = rm.git_read(self.repo.root, parts, MAX_IGNORE_BYTES)
-            try:
-                self.ignores.add(base, data or b"")
-            except IgnoreLimitError:
-                self.scan.listed = False
+            data = rm.git_read(self.repo.root, parts, MAX_IGNORE_BYTES) or b""
+        self.rule_bytes += len(data)
+        if self.rule_bytes > MAX_IGNORE_TOTAL:  # 一個請求讀進的規則檔合計
+            raise GitReadError(GIT_TOO_LARGE)
+        try:
+            self.ignores.add(base, data, self.repo.budget.check)
+        except IgnoreLimitError:
+            self.scan.listed = False
 
     def run(self) -> _Scan:
         self._rules(None, (*self.repo.dirs.common_dir, "info", "exclude"))
-        for entry in rm.git_walk(self.repo.root, self._skip, MAX_DIR_ENTRIES):
+        walk = rm.git_walk(self.repo.root, skip_dir=self._skip, skip_name=self._odd,
+                           max_names=MAX_DIR_ENTRIES)  # fmt: skip
+        for entry in walk:
             self._entry(entry)
         for at, (parts, info) in enumerate(self.found):
             if at % 256 == 0:
@@ -453,16 +481,26 @@ class _Walker:
             self.scan.untracked.clear()
         return self.scan
 
+    def _odd(self, parts: tuple[str, ...]) -> bool:
+        """``git_walk`` 在 lstat 前問每個名稱：Windows 上會變成別的檔的不 lstat，記成不讀的."""
+        if is_safe_part(parts[-1]):
+            return False
+        self._count()
+        if not _git_part(self.repo, parts) and parts[:-1] not in self.scan.nested:
+            self.found.append((parts, None))
+        return True
+
     def _skip(self, child: tuple[str, ...]) -> bool:
         """``git_walk`` 問要不要略過這個資料夾（每個子資料夾問一次，也在這裡數）."""
         parent, name = child[:-1], child[-1]
-        self._count(parent)
+        self._count()
         if parent in self.scan.nested:
             return True
-        if self._in_git(child):
-            return not self.git_meta or name in _GIT_SKIP or not is_safe_part(name)
+        if _git_part(self.repo, child):
+            return not self.git_meta or name in _GIT_SKIP
         if self.tracked.get("/".join(child)) == "submodule":
-            return True  # 子模組：git 不往下列
+            self.scan.approximate = True  # 子模組：git 不往下列，裡面的改變看不到
+            return True
         if is_git_name(name):
             self._nested(child, None)
             return True
@@ -481,9 +519,9 @@ class _Walker:
         if kind == "dir":
             self.started[parts] = len(self.found)
             return
-        self._count(parts[:-1])
+        self._count()
         name = parts[-1]
-        if self._in_git(parts):
+        if _git_part(self.repo, parts):
             if self.git_meta and name not in _GIT_SKIP_FILES and not name.endswith(".lock"):
                 self.scan.meta["/".join(parts)] = _key(info)
         elif parts[:-1] in self.scan.nested:
@@ -494,28 +532,35 @@ class _Walker:
             if name == ".gitignore" and kind == "file" and self.scan.listed:
                 self._rules(parts[:-1], parts)
             self.found.append((parts, info))
+        self.scan.approximate |= kind == "other"  # FIFO、裝置：不讀也不列
 
     def _nested(self, parts: tuple[str, ...], info: os.stat_result | None) -> None:
-        """``.git`` 一類的名稱：上一層沒有 tracked 檔就是另一個 repo（git 列成一個資料夾）."""
+        """``.git`` 一類的名稱：上一層沒有 tracked 檔就是另一個 repo（假的記號也算，裡面不看）."""
         parent = parts[:-1]
         self.scan.approximate |= parts[-1] != ".git"
         if parent and parent not in self.scan.nested and not self._has_tracked(parent):
+            self.scan.approximate = True
             del self.found[self.started[parent] :]  # 先走到的檔都在它下面（深度優先）
+            for inner in [p for p in self.scan.nested if p[: len(parent)] == parent]:
+                del self.scan.nested[inner]  # 名稱排在 .git 前面、先被當成另一個 repo 的
+                self.scan.untracked = [u for u in self.scan.untracked if u != "/".join(inner) + "/"]
             self.scan.nested[parent] = info or rm.project_lstat(self.repo.root, parts)
             self.scan.untracked.append("/".join(parent) + "/")
 
-    def _file(self, parts: tuple[str, ...], info: os.stat_result) -> None:
+    def _file(self, parts: tuple[str, ...], info: os.stat_result | None) -> None:
         path = "/".join(parts)
-        if parts[-1] in {".gitignore", ".gitattributes"}:
+        known = self.fold(path) in self.folded  # tracked（core.ignorecase 時不分大小寫）
+        if info and parts[-1] in {".gitignore", ".gitattributes"}:
             self.scan.meta[path] = _key(info)
             self.scan.approximate |= parts[-1] == ".gitattributes"
-        if path not in self.tracked and (parts[:-1] in self.hidden or self._ignored(parts, False)):
+        if not known and (parts[:-1] in self.hidden or self._ignored(parts, False)):
             return
-        if not is_repo_part(parts[-1]):  # 不安全的名稱不碰（Windows 上會變成別的檔）：只記 stat
+        if info is None or not is_repo_part(parts[-1]):  # 不讀內容：短名只記 stat，其他只記名稱
             self.scan.approximate, self.scan.odd[path] = True, info
+            self.scan.unlisted += info is None
         else:
             self.scan.stats[path] = info
-            if path not in self.tracked:
+            if not known:
                 self.scan.untracked.append(path)
 
 
@@ -535,16 +580,12 @@ def _racy_from(repo: _Repo) -> tuple[int, int]:
 # --- 狀態 ----------------------------------------------------------------------------------------
 
 
-def _kind(mode: int) -> str:
-    return _KINDS.get(mode, "submodule")
-
-
 def _staged(entry: IndexEntry, head: tuple[int, str] | None) -> str:
     if entry.intent_to_add:
         return "."
     if head is None:
         return "A"
-    if _kind(head[0]) != entry.kind:
+    if _KINDS.get(head[0], "submodule") != entry.kind:
         return "T"
     return "." if (entry.mode, entry.oid) == head else "M"
 
@@ -619,10 +660,6 @@ def _head_fields(repo: _Repo) -> dict[str, Any]:
     return {"branch": branch, "detached": detached, "head": head, "worktrees": tuple(worktrees)}
 
 
-def _summary(repo: _Repo) -> HeadSummary:
-    return HeadSummary(OK, **_head_fields(repo))
-
-
 def _status(repo: _Repo) -> GitStatus:
     entries = _index(repo)
     scan = _Walker(repo, entries, MAX_STATUS_PATHS - len(entries)).run()
@@ -636,9 +673,11 @@ def _status(repo: _Repo) -> GitStatus:
 
 
 def _log(repo: _Repo, limit: int) -> list[CommitInfo]:
-    """照 commit 時間由新到舊（同時間先進先出，和 ``git log`` 一樣）；淺複製缺的父 commit 略過."""
+    """照 commit 時間由新到舊（同時間先進先出，和 ``git log`` 一樣）；停在淺複製的邊界."""
     if not repo.head_id:
         return []
+    edge = rm.git_read(repo.root, (*repo.dirs.common_dir, "shallow"), MAX_CONFIG_BYTES)
+    shallow = set((edge or b"").split())  # 這些 commit 的父 commit 本來就不在
     heap = [(0, 0, repo.head_id, _commit(repo, repo.head_id))]
     seen, out = {repo.head_id}, []
     while heap and len(out) < limit:
@@ -649,13 +688,15 @@ def _log(repo: _Repo, limit: int) -> list[CommitInfo]:
                 continue
             seen.add(parent)
             found = _commit_or_missing(repo, parent)
+            if found is None and oid.encode() not in shallow:
+                raise GitReadError(GIT_MISSING)  # 不在邊界上缺 commit：歷史不能無聲變短
             if found is not None:
                 heapq.heappush(heap, (-(found.time or 0), len(seen), parent, found))
     return out
 
 
 def _commit_or_missing(repo: _Repo, oid: str) -> Commit | None:
-    """淺複製缺的 commit 回 None；壞掉的、時限、上限照丟（不能讓歷史變短）."""
+    """找不到的 commit 回 None；壞掉的、時限、上限照丟."""
     try:
         return _commit(repo, oid)
     except GitReadError as exc:
@@ -727,20 +768,24 @@ def _new_side(
 
 def _diff(repo: _Repo, request: tuple[str, ...], base: str, against: str, extra: tuple) -> FileDiff:
     expect, max_lines = extra
-    where = rm.project_lstat(repo.root, request) if against == AGAINST_WORKTREE else None
-    in_git = any(request[: len(d)] == d for d in (repo.dirs.git_dir, repo.dirs.common_dir))
-    if in_git or (where is not None and stat.S_ISDIR(where.st_mode)):
+    try:  # 路上是連結：只有工作區那邊讀不到（和 _new_side 一樣）
+        where = rm.project_lstat(repo.root, request) if against == AGAINST_WORKTREE else None
+    except GitReadError as exc:
+        if exc.reason != GIT_LINK:
+            raise
+        where = None
+    if _git_part(repo, request) or (where is not None and stat.S_ISDIR(where.st_mode)):
         raise GitStateError(BAD_REQUEST, "path")  # gitdir 裡的檔、資料夾都不給 diff
     old_id = _old_side(repo, request, base)
     new, info, readable = _new_side(repo, request, against)
     new_id = object_id("blob", new) if new is not None else None
     shown: dict[str, Any] = {"path": "/".join(request), "status": _change(old_id, new_id, readable)}
-    if _hidden(request, info):
+    old = _blob(repo, old_id) if readable else None
+    if _hidden(request, info, new, old):
         if base not in {BASE_HEAD, BASE_INDEX}:  # 拿自己做的 commit 當基準就能驗證猜的內容
             raise GitStateError(BAD_REQUEST, "base")
         return FileDiff(**shown, hidden=True)  # 編號也不比（不然能拿編號猜內容）
     shown |= {"changed_since": expect is not None and expect != new_id, "hash": new_id}
-    old = _blob(repo, old_id) if readable else None
     if old is not None and (is_binary(old) or is_binary(new or b"")):
         return FileDiff(**shown, binary=True)
     found = None if old is None else text_diff(old, new or b"", max_lines=max_lines,
@@ -774,7 +819,7 @@ def _snapshot(repo: _Repo) -> Snapshot:
         if path in scan.stats and _same_stat(e, scan.stats[path], _NEVER_RACY)
         and _worktree(repo, e, (tuple(path.split("/")), scan.stats[path]), racy) == "."
     }  # fmt: skip
-    files = {path: _key(info) for path, info in (scan.stats | scan.odd).items()}
+    files = {path: _key(info) if info else () for path, info in (scan.stats | scan.odd).items()}
     files |= {"/".join(p) + "/": _key(info) for p, info in scan.nested.items() if info}
     return Snapshot(
         OK, head=repo.head_id, files=files, meta=scan.meta, clean=clean,
@@ -789,13 +834,14 @@ def _turn_file(
     old_id = base[path.encode()][1] if path.encode() in base else None
     new, info, readable = _new_side(repo, parts, AGAINST_WORKTREE)
     new_id = object_id("blob", new) if new is not None else None
-    if new is None and readable:
-        counts = (None, None) if _hidden(parts, None) else _counts_of(repo, old_id, b"")
-        return TurnFile(path, "deleted", *counts, None) if old_id else None
+    if new is None and readable:  # 開始時還沒進 git 的也列（沒有行數）
+        hide = old_id is None or _hidden(parts, None)
+        counts = (None, None) if hide else _counts_of(repo, old_id, b"")
+        return TurnFile(path, "deleted", *counts, None)
     if old_id is not None and old_id == new_id and before.clean.get(path) == old_id:
         return None  # 開始時乾淨、現在也和 HEAD 一樣（只是碰過）
     change = "modified" if old_id else "added"
-    if _hidden(parts, info) or new is None:
+    if _hidden(parts, info, new) or new is None:
         return TurnFile(path, change, None, None, None)
     return TurnFile(path, change, *_counts_of(repo, old_id, new), new_id)
 
@@ -815,36 +861,41 @@ def _counts_of(repo: _Repo, old_id: str | None, new: bytes) -> tuple[int | None,
     return (found.additions, found.deletions) if found else (None, None)
 
 
-def _reachable(repo: _Repo, start: str | None, stop: set[str], limit: int) -> tuple[set[str], bool]:
-    """從 ``start`` 往回、碰到 ``stop`` 就停，最多 ``limit`` 個；回（走到的, 每條路都停在 stop）."""
+def _reachable(repo: _Repo, start: str | None, stop: set[str], limit: int) -> tuple[set[str], set]:
+    """從 ``start`` 往回、碰到 ``stop`` 就停，最多 ``limit`` 個；回（走到的, 沒停的原因）.
+
+    原因是 ``full``（數到上限，只有它）、``missing``（缺 commit）、``root``（走到第一個 commit）。
+    """
     found: set[str] = set()
-    stack, closed = ([start] if start and start not in stop else []), True
+    stack, why = ([start] if start and start not in stop else []), set()
     while stack:
         oid = stack.pop()
         if oid in found:
             continue
         if len(found) >= limit:
-            return found, False
+            return found, {"full"}
         found.add(oid)
         commit = _commit_or_missing(repo, oid)
         parents = commit.parents if commit else ()
-        closed &= bool(parents)  # 走到第一個 commit 或缺的：沒停在 stop
+        if not parents:
+            why.add("root" if commit else "missing")
         stack += [p for p in parents if p not in stop]
-    return found, closed
+    return found, why
 
 
 def _commits_between(repo: _Repo, base: str | None, head: str | None) -> int | None:
-    """回合中新增的 commit 數（``base..head``，最多 ``MAX_TURN_COMMITS``）；算不出來回 None.
+    """回合中新增的 commit 數（``base..head``；數到 ``MAX_TURN_COMMITS`` 是「上限以上」）.
 
-    有路沒停在開始的 HEAD（例如 reset 回舊的）就先標它的祖先（最多 ``MAX_TURN_ANCESTORS``
-    個）再數；祖先沒標完、往回走又沒有每條路都停在標過的，就是不知道。
+    有路沒停在開始的 HEAD（例如 reset 回舊的）或數到上限，就先標它的祖先（最多
+    ``MAX_TURN_ANCESTORS`` 個）再數沒標過的；祖先沒標完又沒數到上限、有缺的 commit 時是 None。
     """
-    new, closed = _reachable(repo, head, {base} if base else set(), MAX_TURN_COMMITS)
-    if not closed:
-        old, _closed = _reachable(repo, base, set(), MAX_TURN_ANCESTORS)
-        new, closed = _reachable(repo, head, old, MAX_TURN_COMMITS)
-        closed |= len(old) < MAX_TURN_ANCESTORS
-    return len(new) if closed else None
+    new, why = _reachable(repo, head, {base} if base else set(), MAX_TURN_COMMITS)
+    if why:  # 數到上限時數到的可能是舊的
+        old, how = _reachable(repo, base, set(), MAX_TURN_ANCESTORS)
+        new, why = _reachable(repo, head, old, MAX_TURN_COMMITS)
+        if how - {"root"} and why != {"full"}:
+            return None
+    return None if "missing" in why else len(new)
 
 
 def _compare(repo: _Repo, before: Snapshot) -> TurnChanges:
@@ -885,7 +936,7 @@ def _or_state[R](
 
 async def head_summary(root: str) -> HeadSummary:
     """分支、HEAD 的 commit 與 worktrees（頂列用）；滿了丟 ``GitBusyError``."""
-    return await _run(_or_state, HeadSummary, _summary, root)
+    return await _run(_or_state, HeadSummary, lambda r: HeadSummary(OK, **_head_fields(r)), root)
 
 
 async def status(root: str) -> GitStatus:

@@ -15,6 +15,7 @@ Touka，所以每條規則編成位元表示的 NFA：每個字元幾個整數�
 from __future__ import annotations
 
 import string
+from typing import Any
 
 MAX_RULE_CHARS = 1024
 MAX_DOUBLE_STARS = 8
@@ -219,11 +220,16 @@ class Ignores:
         self._count = 0
         self._meter = _Meter(max_work)
 
-    def add(self, base: tuple[str, ...] | None, data: bytes) -> None:
-        """``base`` 是 ``.gitignore`` 所在的資料夾（段落）；None 是 ``info/exclude``（相對根）."""
+    def add(self, base: tuple[str, ...] | None, data: bytes, check: Any = None) -> None:
+        """``base`` 是規則檔的資料夾（None 是 ``info/exclude``）；``check`` 是呼叫端的時限檢查."""
         rules = self._exclude if base is None else self._dirs.setdefault(base, [])
         text = data.decode("utf-8", "replace").removeprefix("﻿")
+        work = 0
         for raw in text.split("\n"):
+            work += len(raw) + 1024  # 一行至少算 1 KiB：64 行或 64 KiB 查一次
+            if check is not None and work >= 64 * 1024:
+                check()
+                work = 0
             line = _trim(raw.removesuffix("\r"))
             if not line or line.startswith("#"):
                 continue

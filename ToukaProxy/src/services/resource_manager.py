@@ -237,6 +237,8 @@ def _git_root(root: Path | str, method: str) -> GitRoot:
 @permission_repair(retry=True)
 def _zone_checked(root: GitRoot, parts: tuple[str, ...]) -> None:
     """路上每一層資料夾比對區的身分（經別的掛載路徑碰到的區，字面上看不出來）；結果記在根上."""
+    if not hasattr(root, "states"):
+        raise GitReadError(GIT_INVALID)  # 不是 git_root 給的
     for n in range(1, len(parts) + 1):
         if parts[:n] not in root.states:
             path = Path(root, *parts[:n])
@@ -1540,12 +1542,14 @@ class ResourceManager:
         return data, info
 
     @permission_repair(retry=True)
-    def _git_dirs(self, base: Path, kind: str) -> git_refs.GitDirs:
-        """``.git`` 是資料夾或檔案：gitdir 與 commondir 都要在專案根內、是資料夾、路上沒連結."""
+    def _git_dirs(self, root: GitRoot, kind: str) -> git_refs.GitDirs:
+        """``.git`` 是資料夾或檔案：gitdir 與 commondir 都要在專案根內、是資料夾、路上沒連結與區."""
+        base = Path(root)
         if kind == "dir":
             git: tuple[str, ...] | None = (".git",)
         elif kind == "file":
-            raw = (self._git_file(base / ".git", git_refs.MAX_REF_BYTES) or (b"",))[0]
+            path = _repo_path(root, (".git",), "git_dir_of")
+            raw = (self._git_file(path, git_refs.MAX_REF_BYTES) or (b"",))[0]
             git = git_refs.resolve_inside(base, (), git_refs.parse_gitdir_file(raw))
         else:
             return git_refs.GitDirs(git_refs.GITDIR_INVALID)
@@ -1555,7 +1559,8 @@ class ResourceManager:
         if problem:
             return git_refs.GitDirs(problem)
         common: tuple[str, ...] | None = git
-        found = self._git_file(base.joinpath(*git, "commondir"), git_refs.MAX_REF_BYTES)
+        where = _repo_path(root, (*git, "commondir"), "git_dir_of")
+        found = self._git_file(where, git_refs.MAX_REF_BYTES)
         if found is not None:
             common = git_refs.resolve_inside(base, git, git_refs.parse_commondir(found[0]))
         if common is None:
@@ -1582,13 +1587,14 @@ class ResourceManager:
         ``invalid`` 或 ``no_git``。
         根不解析；根或上層路上是連結丟 ``GitReadError(GIT_LINK)``。這組方法只丟 ``GitReadError``。
         """
-        base = Path(root if isinstance(root, GitRoot) else _git_root(root, "git_dir_of"))
-        kind = kind_no_follow(base / ".git")
+        checked = root if isinstance(root, GitRoot) and hasattr(root, "states") else None
+        checked = checked or _git_root(root, "git_dir_of")
+        kind = kind_no_follow(Path(checked) / ".git")
         if kind in {"missing", "link"}:
             missing = kind == "missing"
             return git_refs.GitDirs(git_index.NO_GIT if missing else git_index.GIT_IS_LINK)
         try:
-            return self._git_dirs(base, kind)
+            return self._git_dirs(checked, kind)
         except LinkRefusedError:
             return git_refs.GitDirs(git_index.GIT_IS_LINK)
         except GitReadError as exc:  # 例如 commondir 本身是連結
@@ -1605,21 +1611,19 @@ class ResourceManager:
         return _git_root(root, "git_root")
 
     @permission_repair_exempt(category="generator", reason="走訪時才讀，讀不到的資料夾整個拒絕")
-    def git_walk(
-        self, root: GitRoot, skip_dir: Callable[[tuple[str, ...]], bool], max_names: int
-    ) -> Iterator[WalkEntry]:
+    def git_walk(self, root: GitRoot, **options: Any) -> Iterator[WalkEntry]:
         """走一次專案根（讀 git 的狀態與快照，ADR-0341 PR 1b）：不跟隨連結（連結也列出）.
 
-        ``skip_dir`` 為真的資料夾不列也不進入；每個資料夾最多讀 ``max_names`` 項（呼叫端數到上限
-        就算太大）。途中遇到代理人資料夾、有項目讀不到都丟 ``GitReadError``（``GIT_ZONE``、
-        ``GIT_INVALID``），根或上層是連結丟 ``GIT_LINK``。
+        ``options`` 是 ``walk_select_pruned`` 的 ``skip_dir``、``skip_name``、``max_names``。
+        途中遇到代理人資料夾、有項目讀不到、有資料夾讀到 ``max_names`` 個名稱都丟 ``GitReadError``
+        （``GIT_ZONE``、``GIT_INVALID``、``GIT_TOO_LARGE``），根或上層是連結丟 ``GIT_LINK``。
         """
         report = WalkReport()
         try:
+            checked = root if hasattr(root, "states") else _git_root(root, "git_walk")
             walk = walk_select_pruned(
-                Path(root), current_roots(), report, want=lambda _entry: False,
-                skip_dir=skip_dir, max_names=max_names,
-            )  # fmt: skip
+                Path(checked), current_roots(), report, want=lambda _entry: False, **options
+            )
             with contextlib.closing(walk):
                 for entry, _handle, _info in walk:
                     yield entry
@@ -1628,8 +1632,8 @@ class ResourceManager:
             raise GitReadError(GIT_LINK) from exc
         except ZonePathRequiredError as exc:
             raise GitReadError(GIT_ZONE) from exc
-        if report.errors:
-            raise GitReadError(GIT_INVALID)  # 少列一項等於放行
+        if report.errors or report.truncated:  # 少列一項等於放行
+            raise GitReadError(GIT_TOO_LARGE if report.truncated else GIT_INVALID)
 
     @_git_errors
     @permission_repair(retry=True)

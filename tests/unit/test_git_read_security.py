@@ -17,6 +17,7 @@ import asyncio
 import functools
 import gc
 import os
+import stat
 import threading
 from typing import TYPE_CHECKING
 
@@ -27,8 +28,17 @@ from src.services import git_read
 from src.services import resource_manager as rm_module
 from src.services.resource_manager import resource_manager as rm
 from src.utils import git_ignore
-from src.utils.git_objects import GIT_TOO_LARGE, GIT_ZONE, GitReadError, ObjectStore
+from src.utils.git_objects import (
+    GIT_INVALID,
+    GIT_LINK,
+    GIT_TIMEOUT,
+    GIT_TOO_LARGE,
+    GIT_ZONE,
+    GitReadError,
+    ObjectStore,
+)
 from src.utils.repo_paths import is_repo_part
+from src.utils.secrets import SecretScanIncompleteError
 from src.utils.time_utils import get_monotonic_ms
 
 from tests.support.git_builders import index_entry, index_file, loose
@@ -298,6 +308,23 @@ def test_a_broken_parent_commit_is_an_error_not_a_shorter_history(repo):
     assert (after.state, after.reason) == (git_read.UNSUPPORTED, "git_invalid")
 
 
+def test_a_missing_commit_off_the_shallow_edge_is_an_error_not_a_shorter_history(repo):
+    """缺的 commit 只有 ``shallow`` 列了它的子 commit 才是邊界；其他的 log 照丟、commit 數不知道."""
+    git, root = repo
+    before = asyncio.run(git_read.snapshot(str(root)))
+    for i in range(3):
+        _write(root, "a.txt", f"{i}\n")
+        git(root, "commit", "-qam", f"c{i}")
+    middle = git(root, "rev-parse", "HEAD~1").stdout.decode().strip()
+    obj = root / ".git" / "objects" / middle[:2] / middle[2:]
+    obj.chmod(0o644)
+    obj.unlink()
+    refused = _refused(git_read.log(str(root)))
+    assert (refused.state, refused.reason) == (git_read.UNSUPPORTED, "git_missing")
+    after = asyncio.run(git_read.compare_snapshots(str(root), before))
+    assert (after.state, after.commits) == (git_read.OK, None)
+
+
 @pytest.mark.parametrize("field", ["st_ino", "st_nlink"])
 def test_a_file_that_changes_while_it_is_opened_is_refused(repo, monkeypatch, field):
     """開檔前的 lstat 與開檔後的 fstat 要是同一個檔、連結數相同（換掉、剛好拿掉 hardlink）."""
@@ -409,6 +436,34 @@ def test_a_project_root_holding_an_agent_folder_says_so(zone_data_root):
     with expect_zone_refusal(ZonePathRequiredError):
         found = _status(root)
     assert (found.state, found.reason) == (git_read.UNSUPPORTED, GIT_ZONE)
+
+
+def test_a_root_not_made_by_git_root_is_checked_again_or_refused(zone_data_root):
+    """``GitRoot`` 只由 ``git_root`` 給：自己包的，讀檔拒絕、找 gitdir 與走訪照字串重驗（B2）."""
+    (zone_data_root / "personal_drive" / "Alice").mkdir(parents=True)
+    root = zone_data_root.parent
+    (root / ".git").mkdir()
+    forged = rm_module.GitRoot(str(root))
+    with pytest.raises(GitReadError) as caught:
+        rm.git_read(forged, (".git", "HEAD"), 100)
+    assert caught.value.reason == GIT_INVALID
+    with expect_zone_refusal(ZonePathRequiredError), pytest.raises(GitReadError) as caught:
+        rm.git_dir_of(forged)
+    assert caught.value.reason == GIT_ZONE
+
+
+def test_with_ignorecase_a_tracked_file_under_another_case_is_still_watched(repo):
+    """``core.ignorecase``：被忽略的 ``build/`` 裡有 tracked 的 ``Build/kept.o``：照樣進去（B3）."""
+    git, root = repo
+    git(root, "config", "core.ignorecase", "true")
+    _write(root, ".gitignore", "build/\n")
+    _write(root, "build/kept.o", "old\n")
+    oid = git(root, "hash-object", "-w", "build/kept.o").stdout.decode().strip()
+    git(root, "update-index", "--add", "--cacheinfo", f"100644,{oid},Build/kept.o")
+    before = asyncio.run(git_read.snapshot(str(root)))
+    _write(root, "build/kept.o", "new content\n")
+    after = asyncio.run(git_read.compare_snapshots(str(root), before))
+    assert [f.path for f in after.files] == ["build/kept.o"]
 
 
 def test_a_broken_index_is_unsupported(repo):
@@ -566,6 +621,17 @@ def test_a_folder_that_is_an_agent_folder_by_identity_is_refused(repo, monkeypat
     assert (found.state, found.reason) == (git_read.UNSUPPORTED, GIT_ZONE)
 
 
+def test_finding_the_gitdir_checks_folders_on_the_way_by_identity(tmp_path, monkeypatch):
+    """``.git`` 檔指到的 gitdir 路上有區（以身分）：讀 ``commondir`` 前就拒絕（B7）."""
+    root = tmp_path / "plain"
+    (root / "mounted" / "gd").mkdir(parents=True)
+    _write(root, ".git", "gitdir: mounted/gd\n")
+    monkeypatch.setattr(rm_module, "ZoneMarkers", _MountedZone, raising=False)
+    with expect_zone_refusal(ZonePathRequiredError), pytest.raises(GitReadError) as caught:
+        rm.git_dir_of(str(root))
+    assert caught.value.reason == GIT_ZONE
+
+
 def test_a_very_deep_index_is_too_large_without_running_for_minutes(repo):
     """2,000 項、每項 1,000 層的 index：狀態與快照在明確上限內回 too_large（不是每層建前綴）."""
     _git, root = repo
@@ -604,8 +670,156 @@ def test_reading_to_compare_stops_at_the_request_budget(repo, monkeypatch):
     assert asked == [4000, 1000]
 
 
+def test_a_file_over_the_object_cap_is_too_large_alone_even_near_the_budget(repo, monkeypatch):
+    """額度不到單檔上限時，超過單檔上限的檔只標它太大，整個請求照常（B5）."""
+    _git, root = repo
+    before = asyncio.run(git_read.snapshot(str(root)))
+    _write(root, "big.txt", "x" * 5000)
+    _write(root, "small.txt", "s\n")
+    monkeypatch.setattr(git_read, "MAX_OBJECT_BYTES", 1000)
+    monkeypatch.setattr(git_read, "MAX_HASH_BYTES", 900)
+    after = asyncio.run(git_read.compare_snapshots(str(root), before))
+    assert after.state == git_read.OK
+    shown = {f.path: (f.additions, f.hash is None) for f in after.files}
+    assert shown == {"big.txt": (None, True), "small.txt": (1, False)}
+
+
+def test_a_link_on_the_way_makes_only_the_worktree_side_unreadable(repo, monkeypatch):
+    """``file_diff`` 路上有一層是連結：工作區那邊讀不到（同回合卡片），不是整個請求失敗（B6）."""
+    _git, root = repo
+
+    def link(*_args):
+        raise GitReadError(GIT_LINK)
+
+    monkeypatch.setattr(git_read.rm, "project_lstat", link)
+    monkeypatch.setattr(git_read.rm, "project_read", link)
+    found = _diff(root, "a.txt")
+    assert (found.status, found.lines, found.hash) == ("modified", (), None)
+
+
 def test_a_diff_of_a_folder_is_a_bad_request(repo):
     _git, root = repo
     _write(root, "d/x.txt", "x")
     refused = _refused(git_read.file_diff(str(root), "d"))
     assert (refused.state, refused.reason) == (git_read.BAD_REQUEST, "path")
+
+
+# --- DEV-B 第 2 輪（ADR-0341 PR 1b） ------------------------------------------------------------
+
+
+def _lstat_as(monkeypatch, fake) -> None:
+    """走訪的 lstat 換成 ``fake(名稱, 真的結果)``（Windows 與 POSIX 兩種走訪都換）."""
+    for tree in (no_follow._PathTree, no_follow._FdTree):
+
+        def lstat(self, holder, name, shown, real=tree.lstat):
+            return fake(name, real(self, holder, name, shown))
+
+        monkeypatch.setattr(tree, "lstat", lstat)
+
+
+def test_a_folder_read_to_its_cap_is_too_large_even_if_entries_vanish(repo, monkeypatch):
+    """名稱讀到上限就算太大：讀名稱和 lstat 之間被刪的（lstat 回 None）不能讓它看起來沒滿."""
+    _git, root = repo
+    for i in range(6):
+        _write(root, f"new{i}.txt", "n\n")
+    _lstat_as(monkeypatch, lambda name, found: None if name.startswith("new") else found)
+    monkeypatch.setattr(git_read, "MAX_DIR_ENTRIES", 10)  # 根剛好 10 個名稱，6 個 lstat 時不見了
+    assert _status(root).state == git_read.TOO_LARGE
+    monkeypatch.setattr(git_read, "MAX_DIR_ENTRIES", 11)
+    assert _status(root).state == git_read.OK
+
+
+KEYS = {  # PGP 與 PuTTY 的私鑰等共用的金鑰樣式補上（PR 4a）
+    "id_ed25519_work": b"-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXkt\n-----END OPENSSH",
+    ".ssh/deploy_key": b"-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA",
+    "private.asc": b"-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIFHDBOBgkqhkiG\n-----END",
+}
+
+
+@pytest.mark.parametrize("name", sorted(KEYS))
+def test_a_private_key_under_any_name_is_hidden_by_its_content(repo, name):
+    """檔名看不出來的私鑰：開頭 8 KiB 有私鑰（``find_secrets``）就當隱藏檔（不給內容與行數）."""
+    _git, root = repo
+    before = asyncio.run(git_read.snapshot(str(root)))
+    _write(root, name, b"# notes\n" + KEYS[name] + b"\n")
+    found = _diff(root, name)
+    assert found.hidden and found.lines == () and (found.hash, found.additions) == (None, None)
+    after = asyncio.run(git_read.compare_snapshots(str(root), before))
+    assert [(f.path, f.change, f.additions, f.hash) for f in after.files] == [
+        (name, "added", None, None)
+    ]
+    _write(root, name, b"x" * (8 * 1024) + KEYS[name])  # 記號在 8 KiB 之後：照一般的檔
+    assert not _diff(root, name).hidden
+
+
+def test_a_key_scan_that_cannot_finish_counts_as_a_key(repo, monkeypatch):
+    _git, root = repo
+    _write(root, "notes.txt", "plain\n")
+
+    def incomplete(_text):
+        raise SecretScanIncompleteError
+
+    monkeypatch.setattr(git_read, "find_secrets", incomplete)
+    assert _diff(root, "notes.txt").hidden
+
+
+def test_the_time_limit_stops_the_walk_midway(repo, monkeypatch):
+    """時限一到，走訪中途就停（每 64 項查一次），不是走完整棵、比檔的時候才發現."""
+    _git, root = repo
+    for i in range(300):
+        _write(root, f"n{i:03d}.txt", "n\n")
+    walked: list[tuple[str, ...]] = []
+    real = rm.git_walk
+
+    def counted(root_, **options):
+        for entry in real(root_, **options):
+            walked.append(entry.parts)
+            yield entry
+
+    def late(_self):
+        raise GitReadError(GIT_TIMEOUT)
+
+    monkeypatch.setattr(git_read.rm, "git_walk", counted)
+    monkeypatch.setattr(git_read._Budget, "check", late)  # 第一次查就到時限
+    monkeypatch.setattr(git_read._Walker, "_file", lambda *_args: pytest.fail("走完才擋"))
+    assert _status(root).state == git_read.TIMEOUT
+    assert 0 < len(walked) < 300, len(walked)
+
+
+def test_compiling_ignore_rules_checks_the_time_limit(repo, monkeypatch):
+    """很長的 ``.gitignore``：編譯規則途中就查時限，不是編完全部才發現（B1）."""
+    _git, root = repo
+    _write(root, ".gitignore", "".join(f"rule{i}/x*\n" for i in range(5000)))
+    built: list[str] = []
+    real = git_ignore._Rule
+
+    def counted(line, fold):
+        built.append(line)
+        return real(line, fold)
+
+    def late(_self):
+        raise GitReadError(GIT_TIMEOUT)
+
+    monkeypatch.setattr(git_ignore, "_Rule", counted)
+    monkeypatch.setattr(git_read._Budget, "check", late)
+    assert _status(root).state == git_read.TIMEOUT
+    assert len(built) < 100, len(built)
+
+
+def test_ignore_files_read_in_one_request_are_capped(repo, monkeypatch):
+    _git, root = repo
+    _write(root, ".gitignore", "*.log\n")
+    _write(root, "sub/.gitignore", "*.tmp\n" * 20)
+    assert _status(root).state == git_read.OK
+    monkeypatch.setattr(git_read, "MAX_IGNORE_TOTAL", 100)  # 兩份合計 126 位元組
+    assert _status(root).state == git_read.TOO_LARGE
+
+
+def test_special_files_mark_the_status_approximate(repo, monkeypatch):
+    """FIFO、裝置這類（走訪的種類是 ``other``）不讀，但不能無聲：標 ``approximate``."""
+    _git, root = repo
+    _write(root, "pipe", "")
+    assert not _status(root).approximate
+    fifo = os.stat_result((stat.S_IFIFO | 0o644, *(0,) * 9))
+    _lstat_as(monkeypatch, lambda name, found: fifo if name == "pipe" else found)
+    assert _status(root).approximate

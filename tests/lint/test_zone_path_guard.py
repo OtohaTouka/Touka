@@ -3998,6 +3998,11 @@ T3_ALLOWED: dict[str, tuple[int, str]] = {
         "讓一個資料夾以身分是區（模擬經別的掛載路徑碰到，字面看不出來），證明讀 git 的讀檔與走訪"
         "都拒絕（ADR-0341 PR 1b）",
     ),
+    "tests.unit.test_git_read_security:"
+    "test_finding_the_gitdir_checks_folders_on_the_way_by_identity": (
+        1,
+        "讓 gitdir 路上的資料夾以身分是區，證明找 gitdir 時讀 commondir 前就拒絕（ADR-0341 PR 1b）",
+    ),
     "tests.unit.test_resource_manager_zone:events": (2, _OBSERVE),
     "tests.unit.test_zone_paths:_same_identity": (1, _ALIAS),
     "tests.unit.test_zone_paths:events": (2, _OBSERVE),
