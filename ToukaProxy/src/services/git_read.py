@@ -330,6 +330,7 @@ def _open(text: str, budget: _Budget) -> _Repo:
     autocrlf = config.autocrlf not in {None, "false"}
     loose = config.has_include or autocrlf or config.excludes_file is not None
     loose |= dirs.git_dir + dirs.common_dir != (".git", ".git")  # 在別的資料夾：裡面的檔不列
+    loose |= not config.ignorecase and rm.project_lstat(root, (".GIT",)) is not None  # 不分大小寫
     return _Repo(root, dirs, config, head, head_id, store, budget, loose)
 
 

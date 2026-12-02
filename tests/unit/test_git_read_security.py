@@ -501,6 +501,36 @@ def test_with_ignorecase_two_tracked_names_differing_only_in_case_mark_the_statu
     assert found.approximate
 
 
+def test_a_case_blind_file_system_is_found_by_looking_up_dot_git_in_capitals(repo):
+    """真的檔案系統：Windows 上 ``.GIT`` 找得到（標可能不準），Linux 上找不到（不多標）."""
+    git, root = repo
+    git(root, "config", "core.ignorecase", "false")
+    assert _status(root).approximate == (root / ".GIT").exists()
+
+
+@pytest.mark.parametrize("ignored", [False, True])
+def test_without_ignorecase_on_a_case_blind_file_system_the_card_is_approximate(
+    repo, monkeypatch, ignored
+):
+    """沒開 ignorecase、檔名不分大小寫：index 是 ``Notes.txt``、磁碟上是 ``notes.txt``，改內容."""
+    git, root = repo
+    _write(root, "Notes.txt", "n\n")
+    git(root, "add", "Notes.txt")
+    git(root, "commit", "-q", "-m", "notes")
+    real = git_read.rm.project_lstat  # 模擬不分大小寫（Linux 也測得到）：.GIT 找得到
+    blind = lambda base, parts: real(base, (".git",) if parts == (".GIT",) else parts)  # noqa: E731
+    monkeypatch.setattr(git_read.rm, "project_lstat", blind)
+    git(root, "config", "core.ignorecase", "true")
+    assert not _status(root).approximate  # 對照：ignorecase=true 照舊
+    git(root, "config", "core.ignorecase", "false")
+    (root / "Notes.txt").rename(root / "notes.txt")
+    _write(root, ".gitignore", "notes.txt\n" if ignored else "")
+    before = asyncio.run(git_read.snapshot(str(root)))
+    _write(root, "notes.txt", "changed\n")
+    after = asyncio.run(git_read.compare_snapshots(str(root), before))
+    assert after.approximate and _status(root).approximate  # git 是 Notes.txt .M；卡片漏列或列錯
+
+
 def test_a_broken_index_is_unsupported(repo):
     _git, root = repo
     _write(root, ".git/index", b"DIRC" + b"\0" * 40)

@@ -335,6 +335,8 @@ ROOT = Path(__file__).resolve().parent / "project"
         ((), "sub/git~1/x", None),
         ((), "sub/../gd", None),  # 中間的 ..：sub 是連結時 git 走到別處（F2）
         ((), ".git/../gd", None),
+        ((".git",), ".../..", None),  # 第一段由點組成：Linux 上 ... 是合法名稱、可以是連結
+        ((), ".../../gd", None),
         ((), str(ROOT / "sub" / ".." / "gd"), None),
         ((), f"{ROOT.drive or 'C:'}gd", None),  # 有磁碟代號、沒有根：git 照那顆磁碟的目前位置
         (("sub",), "../.git/modules/sub", (".git", "modules", "sub")),  # 子模組：開頭的 .. 照收

@@ -185,8 +185,8 @@ def resolve_inside(root: Path, base: tuple[str, ...], text: str) -> tuple[str, .
     只收開頭的 ``..``：呼叫端已確認 ``root/base`` 路上沒有連結，不會經連結走到別處；回來的段落
     還要由 RM 不跟隨連結地確認存在。專案根、不安全、像 8.3 短名的段落（``.git`` 可以）回 None。
     """
-    candidate = Path(text)
-    if ".." in Path(text.lstrip("./\\")).parts or (candidate.drive and not candidate.root):
+    candidate, steps = Path(text), Path(text).parts
+    if ".." in steps[steps.count("..") :] or (candidate.drive and not candidate.root):
         return None  # 中間的 ..：前一段是連結時 git 走到別處；C:gd：git 看那顆磁碟的目前位置
     full = candidate if candidate.is_absolute() else root.joinpath(*base, candidate)
     normal = Path(os.path.normpath(full))
