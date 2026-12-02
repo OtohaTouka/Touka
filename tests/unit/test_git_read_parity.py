@@ -186,6 +186,18 @@ def test_mode_and_type_changes_match_git(repo):
     assert {("run.sh", ".M"), ("plain.txt", ".T"), ("staged.txt", "T.")} == expected
 
 
+def test_skip_worktree_and_assume_unchanged_match_git(repo):
+    git, root = repo
+    for name in ["skip.txt", "assume.txt"]:
+        _write(root, name, "x\n")
+    _commit(git, root)
+    git(root, "update-index", "--skip-worktree", "skip.txt")
+    git(root, "update-index", "--assume-unchanged", "assume.txt")
+    for name in ["skip.txt", "assume.txt"]:
+        _write(root, name, "changed\n")
+    assert _mine(_status(root)) == _git_status(git, root) == set()
+
+
 @pytest.mark.parametrize("fold", ["true", "false"])
 def test_ignore_rules_follow_core_ignorecase_like_git(repo, fold):
     git, root = repo
@@ -207,6 +219,8 @@ def test_a_repo_without_commits_matches_git(repo):
     found = _status(root)
     assert _mine(found) == expected == {("a.txt", "A."), ("b.txt", "??")}
     assert found.branch == "main" and found.head is None and found.recent_commits == ()
+    added = _diff(root, "a.txt")  # 還沒有 HEAD：舊的那邊是空的
+    assert (added.status, added.additions) == ("added", 1)
 
 
 # --- diff ----------------------------------------------------------------------------------------
@@ -284,6 +298,24 @@ def test_diff_of_new_unchanged_binary_and_large_files(history):
     assert big.too_large and big.additions is None and big.hash is not None
     missing = _diff(root, "nowhere.txt")
     assert missing.status == "unchanged" and missing.hash is None
+
+
+def test_files_too_large_to_compare(repo, monkeypatch):
+    git, root = repo
+    _write(root, "big.txt", "x\n" * (git_read.MAX_DIFF_BYTES // 2 + 1))
+    _write(root, "small.txt", "s\n")
+    _commit(git, root)
+    _write(root, "big.txt", "changed\n")  # 舊的那邊太大：不整份讀進來
+    old_big = _diff(root, "big.txt")
+    assert (old_big.status, old_big.too_large, old_big.additions) == ("modified", True, None)
+    _write(root, "new/dir/x.txt", "x\n")  # HEAD 裡沒有這個資料夾
+    assert _diff(root, "new/dir/x.txt").status == "added"
+    monkeypatch.setattr(git_read, "MAX_OBJECT_BYTES", 4)  # 工作區的檔超過就不讀內容
+    _write(root, "small.txt", "longer\n")
+    new_big = _diff(root, "small.txt")
+    assert (new_big.status, new_big.too_large, new_big.hash) == ("modified", True, None)
+    found = _status(root)
+    assert ("small.txt", ".M") in _mine(found) and found.approximate
 
 
 def test_changed_since_compares_the_content_id(history):
@@ -400,6 +432,19 @@ def test_turn_changes_list_what_the_turn_changed(repo):
     }
     a_txt = next(f for f in after.files if f.path == "a.txt")
     assert a_txt.hash == git(root, "hash-object", "a.txt").stdout.decode().strip()
+
+
+def test_turn_changes_count_commits_and_cut_long_lists(repo, monkeypatch):
+    git, root = repo
+    _write(root, "a.txt", "a\n")
+    _commit(git, root)
+    before = asyncio.run(git_read.snapshot(str(root)))
+    for i in range(3):
+        _write(root, f"n{i}.txt", "n\n")
+        _commit(git, root, f"c{i}")
+    monkeypatch.setattr(git_read, "MAX_TURN_FILES", 2)
+    after = asyncio.run(git_read.compare_snapshots(str(root), before))
+    assert (after.commits, after.truncated, len(after.files)) == (3, True, 2)
 
 
 def test_config_and_ignore_rule_changes_are_flagged(repo):

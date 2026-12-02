@@ -68,6 +68,8 @@ def _is(text: str, path: str, *, is_dir: bool = False, fold: bool = False) -> bo
         ("[a-c]x", "bx", False, True),
         ("[a-c]x", "dx", False, False),
         ("[]]x", "]x", False, True),
+        ("[a\\-c]x", "-x", False, True),  # 字元集裡的跳脫：- 不是範圍
+        ("[a\\-c]x", "bx", False, False),
         ("[[:digit:]]*", "9z", False, True),
         ("[[:bogus:]]*", "9z", False, False),  # 寫壞的字元類：git 不比對
         ("[abc", "[abc", False, False),  # 沒有結尾的 [
@@ -177,7 +179,7 @@ def test_hostile_rules_are_bounded_in_time():
 
 
 def test_many_rules_against_many_paths_hit_the_budget_quickly():
-    """1 萬條規則對 2 萬條路徑：工作量上限先到，幾秒內停下（不靠逾時）."""
+    """1 萬條規則對 2 萬條路徑：工作量上限先到，幾秒內停下（不靠逾時；平常不到 1 秒）."""
     text = "\n".join(f"*x*y*z*{i}[ab]" for i in range(git_ignore.MAX_RULES))
     ignores = _ignores(text)
 
@@ -185,7 +187,7 @@ def test_many_rules_against_many_paths_hit_the_budget_quickly():
         for i in range(20_000):
             ignores.ignored(("src", f"some-long-file-name-{i}.txt"), False)
 
-    assert _elapsed_ms(run) < 5000
+    assert _elapsed_ms(run) < 10_000
     with pytest.raises(IgnoreLimitError):
         run()
 

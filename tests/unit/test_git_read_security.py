@@ -14,6 +14,7 @@ repo 是代理人寫得到的，讀的人是畫面、「看」的工具與回合
 from __future__ import annotations
 
 import asyncio
+import functools
 import os
 import threading
 from typing import TYPE_CHECKING
@@ -138,6 +139,15 @@ def test_too_many_paths_or_folder_entries_are_too_large(repo, monkeypatch):
     assert _status(root).state == git_read.TOO_LARGE
     monkeypatch.setattr(git_read, "MAX_DIR_ENTRIES", 11)
     assert _status(root).state == git_read.OK
+
+
+def test_files_under_the_gitdir_count_toward_the_snapshot_cap(repo, monkeypatch):
+    """根只有 4 項（走訪過得了），加上 ``.git`` 底下要記 stat 的項目就超過."""
+    _git, root = repo
+    monkeypatch.setattr(git_read, "MAX_SNAPSHOT_PATHS", 8)
+    assert asyncio.run(git_read.snapshot(str(root))).state == git_read.TOO_LARGE
+    monkeypatch.setattr(git_read, "MAX_SNAPSHOT_PATHS", 100)
+    assert asyncio.run(git_read.snapshot(str(root))).state == git_read.OK
 
 
 def test_reaching_the_listing_cap_counts_as_too_large(tmp_path):
@@ -329,6 +339,24 @@ def test_a_project_root_holding_an_agent_folder_says_so(zone_data_root):
     with expect_zone_refusal(ZonePathRequiredError):
         found = _status(root)
     assert (found.state, found.reason) == (git_read.UNSUPPORTED, GIT_ZONE)
+
+
+def test_a_broken_index_is_unsupported(repo):
+    _git, root = repo
+    _write(root, ".git/index", b"DIRC" + b"\0" * 40)
+    found = _status(root)
+    assert found.state == git_read.UNSUPPORTED and found.reason.startswith("index_")
+
+
+def test_running_out_of_ignore_work_mid_walk_stops_listing_new_files(repo, monkeypatch):
+    _git, root = repo
+    _write(root, ".gitignore", "*.log\nbuild/\n")
+    for i in range(20):
+        _write(root, f"new{i}.txt", "n\n")
+    monkeypatch.setattr(git_read, "Ignores", functools.partial(git_ignore.Ignores, max_work=5))
+    found = _status(root)
+    assert found.state == git_read.OK and not found.untracked_listed
+    assert found.counts["untracked"] == 0
 
 
 def test_too_many_ignore_rules_hide_new_files_but_not_changes(repo):
