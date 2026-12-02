@@ -1,11 +1,11 @@
 # ADR-0343：任務清單每段對話一張
 
-- 狀態：🚧 實作中（PR 1 每段對話一張；PR 2～4 在本檔補「實作紀錄」）
+- 狀態：🚧 實作中（PR 1 每段對話一張；PR 2 加、改、拿掉與規則；PR 3～4 在本檔補「實作紀錄」）
 - 日期：2026-12-01
 - 決策者：維護者（總覽板第 133 項第 2 題甲「任務清單沿用任務看板改造」；task-list 一頁計畫第 4.2 版 12/01 17:21 回「全部照建議」：第 1 題甲「這次只有靈魂能改清單」、第 2 題甲「排程叫醒照每段對話一張」）
 - 相關：[ADR-0045](0045-mission-board-fsm-and-artifacts-decoupling.md)（禁令 30 的 FSM，不改）、[ADR-0051](0051-dispatch-callback-channel.md)（派工回呼憑證放在 `metadata`）、[ADR-0134](0134-in-process-subagent-dispatch.md)（子代理沒有任務工具）、[ADR-0137](0137-adversarial-review-subsystem.md)（互審的落盤不變式與考卷鎖）、[ADR-0231](0231-session-persistence-outcomes-and-revisions.md)（持久模式的條件提交與 UI 串流准入改綁）、[ADR-0266](0266-claude-tool-schema-root-combinators.md)（PR 2 改工具合約時照守）、[ADR-0274](0274-memory-conversation-search.md)（無痕讀寫不到舊對話；無痕不提供任務清單同一個方向）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（區塊與模式）、[ADR-0325](0325-mission-board-system-folder.md)（看板位置與整檔操作）、[ADR-0331](0331-complexity-ratchet.md)（複雜度棘輪）
 - 修訂 ADR-0325（檔案內容改第 2 版、改名逐張改編號、匯出改全部清單；位置與鎖不變，已回指）
-- 影響範圍：ToukaMemory `models/mission.py`（`MissionBook`）、`services/mission_manager.py`（第 2 版存檔、`conversation` 參數、讀不懂不寫、上限、刪除／搬移單張、列出）；ToukaProxy 新 `services/mission_conversation.py`（`board_conversation`）、新 `tools/builtin/offered_schemas.py`（工具清單的過濾規則）、`tools/mission_tools.py`、`middleware/layers/tool.py`、`middleware/layers/context.py`（拆掉看板分支）、`services/continuity_service.py`、`services/review/review_loop.py`、`services/mission_boards.py`（刪對話、換家、啟動綁家與清孤兒）、`routers/ui_sessions.py`、`routers/proxy.py`（`ui_persistent_turn`）、`utils/async_db.py`（`session_binding`、`has_any_session`）、`services/gdpr_export_service.py`、`main.py`
+- 影響範圍：ToukaMemory `models/mission.py`（`MissionBook`）、`services/mission_manager.py`（第 2 版存檔、`conversation` 參數、讀不懂不寫、上限、刪除／搬移單張、列出）；ToukaProxy 新 `services/mission_conversation.py`（`board_conversation`）、新 `tools/builtin/offered_schemas.py`（工具清單的過濾規則）、`tools/mission_tools.py`、`middleware/layers/tool.py`、`middleware/layers/context.py`（拆掉看板分支）、`services/continuity_service.py`、`services/review/review_loop.py`、`services/mission_boards.py`（刪對話、換家、啟動綁家與清孤兒）、`routers/ui_sessions.py`、`routers/proxy.py`（`ui_persistent_turn`）、`utils/async_db.py`（`session_binding`、`has_any_session`）、`services/gdpr_export_service.py`、`main.py`。PR 2：ToukaMemory `services/mission_manager.py`（加改拿掉、規則純函式、上限、`TaskListRuleError`）、拆掉 `tools/mission_tools.py`（與 `tools/__init__.py` 的登記、`tools/schemas.py` 的 Memory 版 schema）；ToukaProxy `tools/mission_tools.py`（一個動作一個函式）、`tools/contracts.py`（三個新動作）、`middleware/layers/tool.py`（讀不到的那一行）、`services/mission_conversation.py`（`BOARD_NOT_READ_NOTE`）、`services/hooks/lifecycle.py`、`services/prompt_blocks.py`、`config/auth_policies.json`（與 `.example`）；ToukaDispatch `server.py`
 
 ## 背景
 
@@ -67,9 +67,73 @@
 - 拆掉 `ContextLayer` 的看板分支：生產路徑 ContextLayer 先跑、看板是 ToolLayer 才放進 ctx，只有 smoke 測試先跑 ToolLayer 才走到（而且會注入兩次）。
 - 匯出改成 `agents/<編號>/mission_boards.json`（全部清單，原始內容），manifest 的 `included` 改 `agent_mission_boards`。
 
+## 決定（PR 2：加、改、拿掉與規則）
+
+### 8. 工具一個動作一個函式
+
+- `mission_tools` 的每個動作拆成自己的函式（`_initialize`、`_update_status`、`_get_board`、`_add_tasks`、`_edit_task`、`_remove_task`、`_finalize`、`_request_review`、`_await_dispatch_result`），都回 `ActionOutcome(text, board)`：寫入類動作成功時帶寫好的那張清單，只讀類帶 `None`。`request_review` 只改審查欄位、精簡版畫面用不到，也帶 `None`；同一個狀態再標一次（例如已做完的步驟再標完成）是沒事，帶 `None`。
+- 分派保留字面比對、留在 `mission_tools` 本體（守衛 #45 只看它，動作集合等於合約的鍵）；比對之後無條件呼叫 `_finish_action`（這次只回文字；PR 3 在這裡送清單事件，判斷都放在它裡面，`mission_tools` 不再加分支）。錯誤包裝集中在 `_error_result` 一處。複雜度 `mission_tools` 43 → 12、`MissionManager.update_task` 21 → 5，基準重拍。
+- 讀不懂的清單檔改成結構化的工具錯誤（`reason: task_list_unreadable`，建議告訴使用者、不要重試、不要另建清單）。規則擋下（`TaskListRuleError`）是模型可以修正的事，記 INFO、不記 ERROR 堆疊，回結構化的 `validation_error`（禁令 59，和 `_request_review` 擋做完的步驟一致；建議照訊息改這次的呼叫）；三個新動作缺參數也一樣（`_missing`）。舊動作缺參數的 `"Error: ..."` 文字不動。
+
+### 9. 加、改、拿掉沒開始過的步驟
+
+- `add_tasks`（`tasks`，`after_task_id` 選填，插在它後面，否則接在最後）、`edit_task`（`task_id` 加上 `description`、`dependency_task_ids` 至少一個）、`remove_task`（`task_id`）。`MissionManager` 有同名方法，共用一個「鎖內讀 → 改 → 重算總體狀態 → 寫回」的流程，改的時候出錯什麼都不寫。
+- 共同規則：這段對話要有清單、還沒做完（總體不是 DONE）、沒有驗收結論。改、拿掉只限沒開始過的步驟；帶 `verification_cmd` 或 `review_required` 的步驟不能改、不能拿掉（考卷不能自己改，ADR-0137）。
+- 「沒開始過」（審查修正）：`Task.started_at` 在步驟第一次離開 TODO、或 TODO 時帶了產出或測試紀錄時由 `update_task` 記下（第 3 批：只帶內容不改狀態也算，不然拿掉或換新會讓產出紀錄消失；建立時帶的內容不走這裡），改回 TODO 也留著；否則把進行中、卡住或（有權限時）失敗的步驟改回 TODO，就能改寫、拿掉或整張換新，產出紀錄跟著消失。舊資料沒有這個欄位（None），照現在的狀態看；從別的狀態改回 TODO 時補記。
+- 開始過、後來不做的步驟的收尾路（既有動作，不加新規則）：標 `FAILED`（進行中可以直接標；卡住的先回 DOING 再標；開始過、現在是 TODO 的也先開始再標，狀態圖不准 TODO 直接轉 FAILED）；沒開始過的可以拿掉；剩下的都做完或失敗時，`can_replace` 准許整張換新。一般身分不能把 FAILED 改回 TODO（禁令 31），所以失敗的步驟留在清單上、總體是 FAILED，清單不會卡著：換新或之後不再寫它都可以。
+- 這條收尾路的後果（継初 12/02 決定維持計畫核准的規則「改、拿掉只限沒開始過的步驟」，不放寬）：放棄一個開始過的步驟只能標 FAILED，清單之後總體是 FAILED、再也不能驗收；只卡住過（TODO → BLOCKED → TODO）的步驟也算開始過。開始過、現在是 TODO 的步驟仍可照常開始、做完；拒絕改寫或拿掉時的訊息會這樣說，並照那一步現在的狀態教怎麼標 FAILED（TODO 先開始、BLOCKED 先回 DOING；第 4 批，原本只寫「標 FAILED」，照做會被狀態圖擋），提醒清單之後會算失敗。
+- 換新之後，舊清單步驟的測試紀錄與產出路徑不留（不是存成歷史），只剩活動紀錄裡的狀態事件；產出檔本身還在。
+- 加的步驟規則和建立一樣（帶驗證指令就上鎖）；`task_id` 必填，不能和現有的、也不能和拿掉過的撞。改相依、加步驟都重跑相依存在與找環（純函式 `check_dependency_graph`，建立也用它；改成不遞迴的寫法，順便擋重複編號）。
+- 拿掉：有別的步驟依賴它就拒絕、訊息列出是哪幾步；只剩一步時不能拿掉（要換整張就照換新規則）。記在 `metadata["removed_tasks"]`（`{id, description, removed_at}`，留最新 50 筆，完整版畫面顯示、不放進給靈魂的區塊），編號另外留在 `metadata["removed_task_ids"]`，不能再給新步驟用；它的互審暫存 `review_fixes:<id>` 一起刪。
+- hook：加步驟每新增一步發一次 TaskCreated（`notify_tasks_created` 多一個 `task_ids`）；改、拿掉不發（沒有對應的事件種類），也不記活動紀錄。
+- 權限設定（`auth_policies.json` 與 `.example`）新三個動作都是 `safe`，拿掉 Memory 版工具的 `get`、`init`、`update`。舊設定檔沒列時新動作是 `dangerous`，只會更嚴（GHCR 安裝要手動加，寫在部署交班與 README_QUICKSTART）。
+
+### 10. 什麼時候可以整張換新
+
+- `initialize` 只在這張清單可以換的時候換（純函式 `can_replace`）：原本沒有、已驗收、全部沒開始過而且沒有帶驗證指令或要審查的步驟、或沒有待辦／進行中／卡住的步驟（剩下的都做完或失敗）。其他情況丟 `TaskListRuleError`，訊息叫靈魂改用加、改、拿掉，或先把剩下的步驟標好狀態。
+- 「不屬於任何對話」那張也照這個規則；只有看板擁有者是 DispatchAgent 時照舊整張覆蓋（`MissionManager` 決定，督導帶 target 或 DispatchAgent 自己呼叫都一樣）。
+- 同一回合裡每輪注入時查不到對話、工具時查得到的情況（PR 1 審查留下的事）：靠這條規則，模型呼叫 `initialize` 也換不掉做到一半的清單；每輪注入另外寫一行「這一輪讀不到任務清單，可能還在，不要另建」（`BOARD_NOT_READ_NOTE`，包在同一個 `mission_awareness` 標籤裡）。
+
+### 11. 已做完的步驟（禁令 30 補擋）
+
+- `update_task`：同一個狀態再標一次、沒帶任何內容時當成沒事，不寫（第 3 批從「只有 DONE」放寬到每個狀態：失敗再標一次失敗原本會再寫一次、外部派工再送一次摘要空白的回呼，蓋掉第一次的失敗原因）。已經卡住的步驟再標一次 BLOCKED、不帶原因也是沒事，不寫、原本的原因保留（第 4 批更正：之前寫成「一定帶原因、不受影響」不對）；從別的狀態轉 BLOCKED 照舊必填原因。已做完的步驟帶產出、測試紀錄或原因就拒絕。
+- 空字串、空清單當成沒帶內容（第 4 批，`_task_changes` 只收 `None`、`""`、`[]` 以外的值）：模型常把選填欄位填成空值，以前會把失敗原因蓋成空字串（外部派工再送一次空摘要回呼）、清空產出、在 DOING → DONE 時先清掉證據再標做完，TODO 只帶空的測試紀錄也會被記成開始過。後果：已做完的步驟再標完成、只帶空值，從「拒絕」變成「沒事」（帶非空內容照舊拒絕，禁令 30 不變）；更新不能用來清空欄位（文件沒寫過能這樣做）；轉 BLOCKED 帶 `blocker_detail=""` 照舊被擋（`check_transition` 看的就是有沒有非空的原因）。有沒有真的寫在鎖裡決定，記在實例欄位 `last_update_written`（比照 `idle_lists_cleared`；每次呼叫都用新的 `MissionManager`）。工具照舊回成功，但沒寫就不發 TaskCompleted、不記活動紀錄；外部派工沒寫就不送回呼（不會把第一次的結果摘要蓋成空字串）。審查修正：原本工具在鎖外先讀那一步原本的狀態，並行兩次標完成會發兩次 TaskCompleted、記兩筆活動。
+- `record_review` 對 DONE 的步驟拒絕；`_request_review` 拿到步驟後先擋 DONE，才蒐證、跑驗證指令、呼叫審查模型（不先花錢才失敗；不加在 `run_review_round` 裡）。正常流程互審在標完成之前跑，不受影響。
+- 狀態檢查拆成純函式 `check_transition`（狀態圖、FAILED 重設權限、BLOCKED 必填原因、相依做完）。狀態圖、權限、互審閘本身不改。
+- 總體狀態一處重算（純函式 `recompute_status`，更新、加、拿掉共用）：0 步是 TODO；全部做完而且審過是 DONE；有進行中是 DOING；有失敗是 FAILED；其他是 TODO（修掉「失敗的步驟重設回待辦後總體不回 TODO」）。
+
+### 12. 上限（PR 2 補上的）
+
+- 超過就拒絕（截了會變成錯的值）：每張 50 步、步驟描述 500 字、步驟編號 64 字、驗證指令 2,000 字、每個產出檔案路徑 512 字（建立、加步驟、改寫、更新產出都檢查）。描述與步數也寫進公開合約的 `max_length`（讀同一個常數）。
+- 新步驟的編號（審查修正）：1～64 字、可印字元、不含空白（`str.isprintable()` 擋控制字元與零寬字元）。清單畫面一行一步、編號原樣顯示，換行能偽造一行「✅ 做完」。純函式 `check_task_id`，`_new_task`（建立、加步驟）與公開合約的 `MissionTaskInput.task_id` 共用。`get_board` 的完整畫面照原文印步驟描述與測試紀錄，描述裡的換行仍能看起來像多一行；每輪注入的 `<mission_awareness>` 每一步已壓成一行（`_board_text`），不受影響；完整畫面在 PR 3 換畫面時處理。
+- 開發規範 `boundary_rules` 最多 20 筆、每筆 500 字；相依步驟 `dependency_task_ids` 最多 50 個（每張步數）、重複的只留一個（保留順序）。純函式 `check_boundary_rules`、`unique_dependencies`，建立、加、改與公開合約共用同一組常數。
+- 截斷：驗收結論 2,000 字（和目標一樣是文字）。
+- 「已拿掉的步驟」紀錄 50 筆、拿掉過的編號 500 個（更舊的編號可以再用，見已知限制）。
+- 既有超過的內容照舊讀得到；只檢查這次傳進來的值。
+- 規則擋下丟 `TaskListRuleError`（繼承 `ValueError`，外部派工與舊呼叫端的 `except ValueError` 照樣接得住；不是 `ValueError` 本身，所以不用 `# noqa: RAISE_STRING_BAN`，原本 7 處豁免一起拿掉）。
+
+### 13. 拆掉與其他
+
+- 拆掉 Memory 那份同名 `mission_tools`（被 Proxy 的蓋掉、從來叫不到）、它在 `memory_tool_registry` 的登記、沒人用的 Memory 版 `MISSION_TOOLS_SCHEMA`；規則分流 `docs/rules/modules.json` 拿掉它的路徑。
+- 外部派工的完整性檢查（外部 session 只能寫被指派的那張）抽成 `_bound_mission_error`：讀不懂的看板檔回固定錯誤文字 `BOARD_UNREADABLE`，不再漏出例外（PR 1 審查留下的事；`dispatch_update_task` 複雜度 19 → 17）。審查修正把終態回呼抽成 `_send_terminal_callback`、沒寫入就不送，複雜度 17 → 14，離開棘輪基準。
+- `ToukaMemory/README.md` 的任務看板段改成指向 Proxy 的工具；`tests/smoke/smoke_memory_tools.py` 拿掉叫舊 Memory 工具的第 4 段（任務清單由 `smoke_mission_awareness.py` 走 Proxy）。
+- `tests/conftest.py` 第 1b 步每個測試前清掉共用沙盒的 `missions`：做到一半的清單不能整張換新，上一個測試留下的清單會擋住下一個測試在 `""` 上建立。
+- 給靈魂的說明：工具說明寫明每段對話一張、用加改拿掉調整、做到一半不能換新。`<harness_context>` 的「Missions and stopping」只把「記在任務板上」改成「每段對話各記各的」（tracked per conversation）：那個區塊有 800 token 上限（ADR-0139），已經在上限邊緣，照 ADR-0257 的先例不調高上限、不加句子。
+
+### 14. 放不下時清哪幾張（PR 1 審查留下的事；継初 12/02 核准）
+
+- 其他對話放著沒做完的清單會占整個檔的額度：約 50 張帶滿測試紀錄的開發清單就到 2 MiB，之後任何一段對話都寫不進去。
+- 存檔改成緊湊格式（不縮排）。沒有測試紀錄的清單約省 40%（200 張短清單約 2.2 MB → 1.2 MB）。仍是第 2 版 JSON，下次寫那個代理人的檔時才改；舊版讀得懂。
+- `_fit_book` 整個檔只序列化一次：每張的大小算一次、用加總判斷（緊湊格式下加總就是整個檔的大小，沒有誤差），清的時候扣掉那一張；以前每清一張就整檔重新序列化。放得下時不排清的順序（排順序要驗每一張）。
+- 清的順序（`_spare_boards`）：驗不過的那一張不清（不認得的狀態、缺欄位不能當成做完或很久沒動；審查修正）；先清已做完的（最舊的先）；還不夠，再清超過 30 天（`STALE_OPEN_BOARD_DAYS`）沒更新、沒做完的（最舊的先，看那張的 `updated_at`）。`""` 與這次寫的那張永遠不清；只在這次寫入放不下時清，不主動清；還是放不下照舊丟 `MissionBookFullError`、什麼都沒寫。
+- 為什麼 30 天：專案常會暫停好幾週，而且只有放不下時才清，緊湊格式又讓空間變大，用 30 天比較不會讓人意外（継初 12/02，原提 14 天）。
+- 看得見（ADR-0078 失效不沉默）：清掉沒做完的清單時記 WARNING（代理人與張數，不記內容）；`MissionManager` 實例記下這次清了幾張（`idle_lists_cleared`），工具的收尾輔助函式在結果後面加一句：清掉了其他對話幾張超過 30 天沒更新、沒做完的清單，回不來，請告訴使用者，對話還在、清單可以重建（`IDLE_LISTS_CLEARED_NOTE`；結構化的結果加成 `note` 欄位，照樣解析得了）。只清已做完的清單不加。
+- 被清掉的清單回不來；那段對話還在，靈魂下次在那段對話看不到清單，可以重建。
+- 沒選：每張清單的大小上限（設小一般開發清單就超過、設大幾張就滿，而且超過時連標完成都寫不進去，靈魂會卡住）；縮短其他張已做完步驟的測試紀錄（改到做完的步驟，違反禁令 30）。
+
 ## 外部派工：程式不動、行為會變
 
-ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案上限照樣套用；PR 2 之後還有每張 50 步、每步 500 字、做完的步驟不能再帶內容。外部派工目前沒接通，影響小；寫進外部派工的交班檔（PR 2）。
+ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案上限照樣套用；PR 2 之後還有每張 50 步、步驟描述 500 字、步驟編號 64 字（可印字元、不含空白）、驗證指令 2,000 字、產出檔案路徑 512 字、開發規範與相依步驟的上限、做完的步驟不能再帶內容、再標一次完成沒寫入就不送回呼。外部派工的看板（DispatchAgent）照舊每次整張覆蓋、不套換新規則。外部派工目前沒接通，影響小；已寫進外部派工的交班檔（PR 2）。
 
 ## 沒選的做法
 
@@ -86,12 +150,20 @@ ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案
 - 同一個代理人的清單都在同一個檔，對話多了檔會變大；用 200 張、2 MiB、刪對話一起刪、重開清孤兒控制。
 - 退回舊版看不到清單：舊版讀不懂第 2 版、會當成沒有看板；在舊版裡建清單會把整個檔蓋掉。退回前先備份 `data/missions`。
 - PR 1～3 合併後到 PR 4 之前，舊右欄讀的是不屬於任何對話的那張，看起來是空的（照舊會自動跳出來）；維護者的 Docker 等 PR 4 合併後才更新。
-- 清單檔到了 2 MiB 而且全是沒做完的清單時，不只建不了新清單，連既有那張的更新也會被拒（下一條的情況就會發生）。
-- 其他對話放著沒做完的清單會占整個檔的額度：每步的測試紀錄最多約 4,000 字，10 步都帶滿的開發清單約 40 KB，約 50 張這樣沒做完的清單就到 2 MiB（中文紀錄每字 3 bytes，張數更少）；或 200 張沒做完的清單。這時任何一段對話都建不了新清單。PR 2～4 處理。
+- 清單檔到了 2 MiB（或 200 張）而且全是 30 天內更新過的沒做完清單時，不只建不了新清單，連既有那張的更新也會被拒（訊息請靈魂告訴使用者）。PR 2 之前任何沒做完的清單都占著額度；PR 2 起放不下時會清掉超過 30 天沒更新的（§14），只剩很多段對話同時在進行、而且清單都很大的情況。
+- 為了騰出空間清掉的沒做完清單回不來（§14）；工具結果與 log 都寫明張數，但不列是哪幾段對話。同一次工具呼叫裡先寫成功、清掉了清單，後面又出錯時（例如外部派工的回呼憑證存不進去），工具結果是那個錯誤，清掉幾張只在 log 看得到。
+- 步驟編號只擋不可印字元與空白：全形字長得像半形字（例如全形的 ｔ１）這類 Unicode 相似字照收，畫面上可能和另一步看起來一樣。
+- 舊清單裡不合規則的編號照樣能操作，新步驟才檢查（継初 12/02 確認）：編號規則只套用在新步驟（建立、加步驟）；參照既有步驟的欄位（更新、互審、改寫、拿掉、`after_task_id`、相依步驟）不套用，因為 PR 2 之前建的清單可能有不合規則的編號（例如含空白），套用了那幾步就再也改不了狀態、清單會卡著做不完。參照的編號要對上既有步驟才有作用，偽造不了新的一行。
+- 每輪注入的 `<mission_awareness>` 還沒提示加、改、拿掉的用法（工具說明有寫；留到之後）。
+- 放棄一個開始過的步驟只能標 FAILED，清單之後總體是 FAILED、不能驗收；只卡住過（TODO → BLOCKED → TODO）或 TODO 時帶過內容的步驟也算開始過（§9，継初 12/02 維持不放寬）。
+- 照收尾路換新之後，舊清單步驟的測試紀錄與產出路徑不留，只剩活動紀錄裡的狀態事件；產出檔本身還在（§9）。
+- `get_board` 完整畫面裡，描述或測試紀錄的換行仍能看起來像多一行（§12）；PR 3 換畫面時處理。
+- 拿掉過的步驟編號最多記 500 個；更舊的編號可以再給新步驟用（那時它的拿掉紀錄也早已不在完整版裡）。
+- 規則只檢查這次傳進來的值：既有超過上限的內容（例如舊清單超過 50 步、描述超過 500 字）照舊讀得到，也照舊能更新狀態。
 - 清孤兒的保險在孤兒超過一半時整批不清：一個代理人只有一兩張清單、其中一張的對話已經刪了（例如刪對話時剛好在跑的那一輪又寫回來），那張孤兒會一直留著，直到這個代理人的清單多到孤兒不到一半。它占額度、匯出看得到，不會出現在任何對話裡。
-- 綁家的記號一直寫不上（名單一直列不完整、查家一直出錯）時，每次重開都再綁一次；這段期間之後建的 `""` 清單（沒做完、有家）也會被搬到家對話。
+- 綁家的記號一直寫不上（名單一直列不完整、查家一直出錯）時，每次重開都再綁一次；這段期間之後建的 `""` 清單（沒做完、有家）也會被搬到家對話。（PR 2 沒做：只重試失敗的那幾個靈魂。）
 - 幾乎同時換家兩次（舊家 → B → C）時，清單可能卡在 B：設家與搬清單不在同一把鎖裡，B → C 那次搬的時候清單還沒從舊家搬到 B。
-- 每次啟動清孤兒要讀名單裡每個代理人的檔、每張有對話的清單查一次資料庫，在啟動流程裡依序做；代理人與清單多時會拖慢啟動。
+- 每次啟動清孤兒要讀名單裡每個代理人的檔、每張有對話的清單查一次資料庫，在啟動流程裡依序做；代理人與清單多時會拖慢啟動。（PR 2 沒做：改成一條資料庫連線查完全部或放到背景跑，行數留給審查留下的必做項。）
 - 非持久模式的路徑上「呼叫者能驅動」在網頁與心跳等於恆真，沒有比對對話的 `owner_user_id`（對話綁的靈魂對、但不一定是這位人類的對話）。PR 3 做讀取入口時處理。
 - 除錯端點 `POST /debug/execute` 能以靈魂身分寫任意對話的清單：這是既有的 Owner／admin 除錯能力，和「這次只有靈魂能改清單」有落差。
 
@@ -101,3 +173,18 @@ ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案
 - 改寫：`test_mission_board_out_of_agent_reach_security.py`、`test_mission_board_lifecycle.py`、`test_samename_takeover_security.py`（讀第 2 版的那一張）、`test_mission_persistence_failures.py`（讀不懂、讀不到改丟固定訊息的例外）、`test_mission_concurrency.py`、`test_tool_schema_hygiene.py`、`test_mission_board_boundary_security.py`（替身多收對話參數）、`test_ext_review_fixes.py`（無痕不列任務工具）、`test_prompt_block_delimiters.py` 與 `tests/smoke/smoke_mission_awareness.py`（只走 ToolLayer、只注入一次）。
 - DEV-B 第 1 輪修正的測試：查詢出錯時工具每個動作都回錯誤、兩張都原樣，等子代理結果不查，只讀路徑不中斷（`test_mission_conversation_wiring.py`）；現在時間區塊只在讀清單時查；互審用真的 `MissionManager` 在 `c1` 寫結論、`record_review` 帶對話（`test_mission_conversation_boards.py`）；清孤兒換了資料庫、用了舊備份、兩個保險的邊界；清單滿了的訊息；`test_memory_sources.py` 的 `ui_persistent_turn`。
 - 守衛：`scripts/native_tool_contract_baseline.json` 的 `consumers` 補上新函式與改了參數的方法、新檔 `offered_schemas.py`；`initialize_mission` 的 `conversation` 是系統給的參數，列進它的 `trusted`。棘輪：PR 1 本體改到的函式複雜度都沒變；DEV-B 第 1 輪加了查不到對話的拒絕，把 `mission_tools` 裡 `get_board` 的排版拆成模組層的 `_render_board`，44 降到 43、基準重拍。
+
+## 驗證（PR 2）
+
+- 新測試：
+  - `tests/unit/test_mission_task_edits.py`（`MissionManager` 與純函式）：加步驟的位置、帶驗證指令就上鎖、撞編號與拿掉過的編號、相依與步數上限；做完或沒有清單時三個動作都拒絕；改、拿掉只限 TODO、考卷不能改不能拿；拿掉的紀錄、互審暫存一起刪、被依賴不能拿、最後一步不能拿、紀錄留最新 50 筆；換新規則（`can_replace` 每個條件、做到一半不能換、DispatchAgent 一律覆蓋）；`recompute_status`（0 步、審過才算 DONE、失敗重設回 TODO）；做完的步驟（再標完成沒事、帶內容拒絕、互審拒絕）；狀態圖照舊、相依沒做完不能開始；`check_dependency_graph`；每個上限都是具名常數、超過就拒絕或截斷、既有超過的內容照舊讀得到；`TaskListRuleError` 是 `ValueError`、記 INFO；寫入只序列化一次。
+  - `tests/unit/test_mission_tools_actions.py`（工具與接線）：每個公開動作都有自己的函式與字面比對、分派後無條件收尾（未知動作也是）；寫入類帶清單、只讀類不帶；三個新動作經工具可用、缺參數不寫、做到一半經工具也換不掉；讀不懂回結構化錯誤、不叫重試；查不到對話與沒有身分照舊拒絕；加步驟每步一次 TaskCreated、再標完成不發；做完的步驟帶產出被拒、互審在跑驗證指令與審查模型之前就擋；每輪注入讀不到時那一行、讀得到時沒有；同一回合先查不到、後查得到，`initialize` 換不掉做到一半的清單；公開合約、工具說明與 harness 那一句、權限設定、Memory 版工具與規則分流都拆乾淨。
+  - `tests/unit/test_mission_book_room.py`（§14）：30 天、緊湊格式、舊的縮排檔讀得懂且下次寫成緊湊、加總就是檔案大小、只序列化一次、清的順序、`""`／這次寫的／30 天內的不清、放得下不清、清了記數與 WARNING、滿了不記數、工具結果那一句、只清做完的不加、結構化結果加 `note` 照樣解析。
+  - `tests/unit/test_dispatch_board_integrity.py` 加一條：看板檔讀不懂時 `dispatch_update_task` 回固定錯誤文字。
+- 改寫：`test_mission_persistence_failures.py`、`test_status_transition.py`、`test_dependency_security.py`（每條用自己的 data 根，不然前一條留下做到一半的清單會被換新規則擋住；第一個另外把 patch 位置改到 Proxy 的 `mission_tools`）、`test_mission_board_status.py`、`test_mission_conversation_boards.py`（兩條上限測試的時間改成現在，不然會被當成 30 天沒更新清掉）、`test_native_tool_parameter_flow.py`（互審的步驟改成進行中）、`test_tool_schema_hygiene.py`、`test_guard_native_tool_contracts.py`、`tests/lint/test_doc_routing_guard.py`、離線評估 `tests/tool_eval/`（新案例 `mission-add-step`）。
+- 改壞驗證：每條新防線改壞一次，兩批共 59 條，先跑沒改壞的基準，改壞後都有對應的測試變紅（59／59）；改回後產品檔雜湊相同。「0 步的清單重算」只有 `test_recompute_status` 抓得到（工具路徑不會產生要重算的 0 步清單）；「不看天數就清沒做完的清單」由清順序以外的 4 條測試抓到。
+- 守衛與棘輪：Guard #45 基準重拍（新函式、三個新合約、Memory 拆掉的登記）；複雜度 `mission_tools` 43 → 12、`MissionManager.update_task` 21 → 5、`dispatch_update_task` 19 → 17、`ToolLayer.process` 51 → 49，基準重拍；NOQA 登記表拿掉 7 處 `RAISE_STRING_BAN`。
+- 全套（Windows、Node 24.22.3）：`pytest tests/` 25,514 passed、6 failed（`test_local_compose_bindings.py`，Windows 已知）；`guard_all.py` 43／44，只有 Guard #23（外部 npm 公告 cross-spawn、engine.io）。
+- 審查修正（第 2 輪）：新測試加在 `test_mission_task_edits.py`（鎖裡說有沒有寫、並行兩次標完成只寫一次、`started_at`、開始過的步驟改回 TODO 也不能改寫拿掉換新、舊資料照狀態看、標 FAILED 的收尾路、編號規則、兩個欄位上限、驗收與互審的拒絕是 `TaskListRuleError`）、`test_mission_tools_actions.py`（並行兩次標完成只發一次 TaskCompleted：barrier 包 `get_current_mission`；規則擋下與新動作缺參數是結構化 `validation_error`；合約的編號與兩個欄位）、`test_mission_book_room.py`（驗不過的那張不清；共用沙盒不留清單，兩條做一樣的事，pytest-randomly 打亂順序也抓得到）、`test_dispatch_callback_trigger.py`（沒寫入不送回呼）。改壞 22 條都有對應的測試變紅；conftest 那條第一次批次跑是綠的，因為 pytest-randomly 把「看下一條有沒有清單」排在「寫清單」前面，改成兩條成對、順序無關之後才每次都紅。Guard #45 消費者基準重拍（新純函式與 `_missing`）；`dispatch_update_task` 複雜度 17 → 14，離開棘輪基準；NOQA 登記表 `RAISE_STRING_BAN` 23 → 17。
+- 審查修正（第 3 批）：`test_the_same_status_without_content_changes_nothing`（DONE、FAILED、DOING、TODO 再標一次都不寫）、`test_failing_twice_sends_one_callback_with_the_first_reason`（真的 `MissionManager`，連標兩次失敗只送一次回呼、摘要是第一次的原因）、`test_content_on_a_todo_step_counts_as_started`、`test_a_step_started_before_is_told_it_can_still_be_done`；工具層並行測試的會合點改到 `board_conversation`、斷言兩個呼叫都到。改壞 4 條都紅（含把鎖外先讀放回去）。
+- 審查修正（第 4 批）：`test_empty_values_are_no_content`（空的測試紀錄、產出清單、產出路徑：不算開始過、DOING → DONE 保留原本的證據、做完再標只帶空值是沒事、失敗再標失敗不蓋掉原因）、`test_an_empty_blocker_detail_is_still_refused`、`test_the_give_up_hint_works_as_written`（照拒絕訊息教的路標 FAILED 會成功）、`test_failing_again_with_an_empty_log_writes_and_sends_nothing`（外部派工：檔案不變、不送回呼）。改壞第 1 項（過濾改回只排除 `None`）會紅。

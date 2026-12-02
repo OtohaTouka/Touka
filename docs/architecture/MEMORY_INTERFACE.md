@@ -263,13 +263,13 @@ proxy.write_file_text(path, content)
   從 `rhythm_service.get_total_rounds()`／`get_used_rounds()` 計算剩餘工具輪。
 
 ### C-B. 自主任務看板工具 (`mission_tools`)（畫面上叫「任務清單」）
-- **說明**: 提供任務看板生命週期管理，支援任務樹拆解、進度更新、產出物關聯與多輪 ReAct 進度感知。工具是 Proxy 的 `ToukaProxy/src/tools/mission_tools.py`（Memory 那份同名工具被它蓋掉、從來叫不到，PR 2 拆掉）。
-- **動作**（合約 `MISSION_ACTION_CONTRACTS`）：`initialize`（建一張新清單）、`update_status`、`get_board`、`finalize`（全部做完後記驗收結論）、`request_review`（互審）、`await_dispatch_result`（等子代理或外部派工的結果）。
+- **說明**: 提供任務看板生命週期管理，支援任務樹拆解、進度更新、產出物關聯與多輪 ReAct 進度感知。工具是 Proxy 的 `ToukaProxy/src/tools/mission_tools.py`：每個動作一個函式、都回 `ActionOutcome(text, board)`，`mission_tools` 只做字面比對分派（守衛 #45）、錯誤包裝與無條件的收尾 `_finish_action`。Memory 那份同名工具被它蓋掉、從來叫不到，ADR-0343 PR 2 已拆掉（連同沒人用的 Memory 版 `MISSION_TOOLS_SCHEMA`）。
+- **動作**（合約 `MISSION_ACTION_CONTRACTS`）：`initialize`（建一張新清單）、`update_status`、`get_board`、`add_tasks`（加步驟，可用 `after_task_id` 插在某一步後面）、`edit_task`（改寫沒開始過的步驟：`description`、`dependency_task_ids` 至少一個）、`remove_task`（拿掉沒開始過的步驟；開始過、後來不做的標 `FAILED`）。`Task.started_at` 由伺服器在步驟第一次離開 TODO（或 TODO 時帶了產出或紀錄）時記下，改回 TODO 也保留；舊資料沒有這個欄位時照當下狀態判斷、`finalize`（全部做完後記驗收結論）、`request_review`（互審）、`await_dispatch_result`（等子代理或外部派工的結果）。權限設定（`auth_policies.json` 與 `.example`）新三個動作都是 `safe`。規則擋下（`TaskListRuleError`）與新動作缺參數回結構化的 `validation_error`。
 - **輸入參數**:
-    - `goal`／`tasks`：(initialize) 目標與初始步驟；每步 `task_id`、`description`、`dependency_task_ids`，可帶 `verification_cmd`（帶了就上鎖）、`review_required`、`review_risk`、`boundary_rules`。
+    - `goal`／`tasks`：(initialize) 目標與初始步驟；每步 `task_id`（1～64 字、可印字元、不含空白）、`description`、`dependency_task_ids`（最多 50 個、重複的只留一個），可帶 `verification_cmd`（帶了就上鎖）、`review_required`、`review_risk`、`boundary_rules`（最多 20 筆、每筆 500 字）。
     - `task_id`／`status`：(update_status) 狀態流轉強制遵循 FSM 轉換矩陣（必須經過 `DOING` 才能到 `DONE`、`DONE` 之後不能改，禁令 30）；`FAILED` 只有 `can_supervise_dispatch` 或 Owner／Debugger／admin 能重設為 `TODO`（禁令 31）；轉 `BLOCKED` 必填 `blocker_detail`（禁令 35）。
     - `artifact_ref`／`artifact_refs`：單一產出物與多產出物分開存、互不踩踏（禁令 32）。
-    - `test_log`、`blocker_detail`：測試輸出、卡住原因。
+    - `test_log`、`blocker_detail`：測試輸出、卡住原因。（update_status 時，空字串、空清單當成沒帶；同一個狀態再標一次、沒帶內容是沒事，不寫）
 - **每段對話一張**（ADR-0343）⭐:
     - 同一個代理人的清單都在 `<data>/missions/<sha256(逐字編號)>.json`，內容是第 2 版 `{"format": 2, "boards": {對話編號: MissionState}}`；`""` 是不屬於任何對話的那張（直接打 API、外部派工）。第 1 版（整份就是一張）讀成 `""`，下次寫入存成第 2 版。
     - `MissionManager` 的公開方法都有關鍵字參數 `conversation`（不傳是 `""`）；用哪段對話由 Proxy 的 `services/mission_conversation.board_conversation` 一處決定：對話要存在、綁的是看板擁有者、呼叫者能驅動它，對不上落到 `""`；查詢出錯時工具拒絕、不寫，只讀路徑當成沒有清單。唯一的放寬是持久模式網頁回合的換靈魂第一輪（見 ADR-0343 §3）。
@@ -277,7 +277,15 @@ proxy.write_file_text(path, content)
     - 檔案讀不懂、讀不到（連結以外），或正在讀寫的那一張驗不過：丟 `MissionBookUnreadableError`（固定訊息、不含路徑；不繼承 `MissionPersistenceError`），寫入一律不做；只讀路徑當成沒有清單。改名照舊原樣搬讀不懂的檔與那一張。
     - 新方法：`delete_conversation_board`（刪到最後一張連檔刪）、`move_conversation_board`（來源沒做完、目的地沒有或已做完才搬）、`list_boards`（匯出用，原始內容）、`conversation_keys`（清孤兒用）。刪對話一起刪、換家搬過去、啟動時綁家與清孤兒都在 Proxy 的 `services/mission_boards.py`。
     - 無痕對話不列 `mission_tools`（`tools/builtin/offered_schemas.py` 的過濾規則）。
-- **存檔上限**（`mission_manager.py` 的命名常數，寫那一張時套用、讀不截）：目標 500 字；測試紀錄留開頭 1,000 字與最後 3,000 字；產出檔案 50 個；卡住原因 500 字；每個代理人 200 張、整個檔 2 MiB（先清最舊的已做完清單，`""` 不清，還是放不下丟 `MissionBookFullError`，訊息請靈魂告訴使用者）。
+- **加、改、拿掉與換新**（ADR-0343 PR 2）⭐:
+    - 三個動作都要這段對話有清單、還沒做完（總體不是 `DONE`）、沒有驗收結論；改、拿掉只限 `TODO` 的步驟，帶 `verification_cmd` 或 `review_required` 的步驟不能改、不能拿掉（考卷不能自己改，ADR-0137）。
+    - 加步驟的規則和建立一樣（帶驗證指令就上鎖）；`task_id` 必填，不能和現有的、也不能和拿掉過的撞；改相依時重跑相依存在與找環（純函式 `check_dependency_graph`）。
+    - 拿掉：有別的步驟依賴它就拒絕（訊息列出是哪幾步）、只剩一步時不能拿掉；記在 `metadata["removed_tasks"]`（`{id, description, removed_at}`，留最新 50 筆）與 `metadata["removed_task_ids"]`（留最新 500 個，編號不能再用）；它的 `review_fixes:<id>` 一起刪。
+    - 換新（`initialize`，純函式 `can_replace`）：原本沒有、已驗收、全部還沒開始而且沒有考卷、或剩下的都做完或失敗，才能換；否則丟 `TaskListRuleError`，訊息叫靈魂改用加、改、拿掉。看板擁有者是 DispatchAgent 時照舊整張覆蓋。
+    - 總體狀態一處重算（`recompute_status`）：0 步是 `TODO`；全部做完而且審過是 `DONE`；有進行中是 `DOING`；有失敗是 `FAILED`；其他是 `TODO`。
+    - 已做完的步驟：再標一次 `DONE`、沒帶內容時當成沒事（不寫、工具不再發 TaskCompleted、不再記活動）；帶產出、測試紀錄或原因就拒絕；`record_review` 也拒絕；`request_review` 在蒐證與呼叫審查模型之前就擋。
+    - 規則擋下丟 `TaskListRuleError`（繼承 `ValueError`）；檔讀不懂時工具回結構化錯誤（`reason: task_list_unreadable`，建議不要重試）。
+- **存檔上限**（`mission_manager.py` 的命名常數，寫那一張時套用、讀不截）：目標 500 字、驗收結論 2,000 字（截斷）；測試紀錄留開頭 1,000 字與最後 3,000 字；產出檔案 50 個；卡住原因 500 字；每張 50 步、步驟描述 500 字、步驟編號 64 字、驗證指令 2,000 字、每個產出檔案路徑 512 字（超過就拒絕；描述與步數也寫進公開合約的 `max_length`）；每個代理人 200 張、整個檔 2 MiB：先清最舊的已做完清單，還不夠再清超過 30 天沒更新、沒做完的（最舊先；`""` 與這次寫的那張不清；只在放不下時清），還是放不下丟 `MissionBookFullError`（訊息請靈魂告訴使用者）。清掉沒做完的清單時記 WARNING、工具結果寫明張數並請靈魂告訴使用者（回不來，對話還在可以重建）。存檔是緊湊格式（不縮排），大小用每張加總、整個檔只序列化一次（ADR-0343 PR 2）。
 - **跨身分存取特權** ⭐:
     - 預設下，任何 Agent 只能操作自身的任務看板。看板不在代理人資料夾裡（ADR-0325）：路徑只看編號，經 RM 不跟隨連結的檔案方法讀寫；個人空間根目錄的 `missions/` 只剩升級前的舊資料夾（檔案動詞照舊不能寫）。
     - 當目標 `target_agent_id="DispatchAgent"`，且呼叫方的 `AgentIdentity` 在 `capabilities` 中包含 `"can_supervise_dispatch"`（或者執行者身分本身即為 `DispatchAgent`）時，系統會放行並代理存取 `DispatchAgent` 的看板。
