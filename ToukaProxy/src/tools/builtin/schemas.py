@@ -559,6 +559,8 @@ NO_PROJECT_DISPATCH_RULE = (
     "要它交回的東西請它寫在回報裡；要它產生檔案，先請使用者把對話綁到專案。"
 )
 NO_PROJECT_GROUP_RULE = "對話沒綁專案時，子代理同 dispatch_subagent 只能查看、不能寫檔。"
+# 子代理寫個人空間誰都看不到（第 147 項甲，ADR-0309 修訂）：兩個派工工具的說明都放
+SUBAGENT_WRITE_RULE = "子代理寫檔只能寫專案。"
 DISPATCH_SUBAGENT_SCHEMA = {
     "type": "function",
     "function": {
@@ -571,6 +573,7 @@ DISPATCH_SUBAGENT_SCHEMA = {
             "子代理以受限工具面（Subagent）獨立執行、看不到你的對話上下文、"
             "也無法再派子代理。對話綁專案時，子代理看得到同一個專案（scope=project）；"
             "要它只看不改（例如審查者）就加 read_only=true。"
+            + SUBAGENT_WRITE_RULE
             + NO_PROJECT_DISPATCH_RULE
             + "專案在專用空間（touka-projects）、"
             "這一輪有人在場、模式是 Auto 或 YOLO 時，可寫的子代理也能在專案裡跑指令"
@@ -622,6 +625,7 @@ DISPATCH_SUBAGENT_GROUP_SCHEMA = {
             "子任務的結構化回報匯總回來。適合把一個大任務拆成數個**彼此獨立**的子任務"
             "並行完成再收斂。並發與子任務數皆有上限。對話綁專案時，子代理看得到同一個專案；"
             "每個子任務可各自加 read_only=true；可寫的子代理照 dispatch_subagent 的條件能跑指令。"
+            + SUBAGENT_WRITE_RULE
             + NO_PROJECT_GROUP_RULE
             + "何時不要用：子任務彼此相依（改逐一"
             "派）、或需要「先派了先做別的」的非阻塞語義（改用 dispatch_subagent 拿 token）。"

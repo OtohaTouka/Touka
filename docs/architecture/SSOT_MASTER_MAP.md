@@ -395,7 +395,8 @@
 | `HUMAN_ONLY` 無人在場的錯誤 | `approval_flow.human_only_unavailable_error` | `ToolExecutor` |
 | 三種模式名稱與舊值讀取對照 | `src/utils/auth_mode.py`（`AuthMode`、`AUTH_MODE_READ_MAP`、`normalize_auth_mode`） | 儲存層讀取、ToolLayer、`ui_sessions`、`debug`、`heartbeat`、MCP MRTR；前端型別來自 openapi |
 | 無痕一律 Manual | `auth_mode.enforce_incognito_manual` | ToolLayer（所有模式來源之後最後套一次）、`subagent_tools._run_subagent`（子代理執行 ctx） |
-| 無痕碰不到的檔案範圍（舊對話庫，讀寫都擋；ADR-0274） | `auth_mode.INCOGNITO_HIDDEN_VAULTS`、`auth_mode.incognito_hides_vault` | ToolLayer 改列 `file_verbs.INCOGNITO_FILE_VERB_SCHEMAS`；`file_verbs._scope_error`（九個動詞入口）與 Proxy `vault_tools` 橋（含舊 shim）拒絕 |
+| 無痕碰不到的檔案範圍（舊對話庫，讀寫都擋；ADR-0274） | `auth_mode.INCOGNITO_HIDDEN_VAULTS`、`auth_mode.incognito_hides_vault` | ToolLayer 改列 `file_verbs.file_verb_schema` 投影的版本；`file_verbs._scope_error`（九個動詞入口）與 Proxy `vault_tools` 橋（含舊 shim）拒絕 |
+| 子代理寫不到的檔案範圍（個人空間、舊對話庫，只擋寫；ADR-0309 再修訂） | `presence.SUBAGENT_UNWRITABLE_VAULTS`、`presence.is_subagent_run`、`presence.subagent_cannot_write` | ToolLayer 改列 `file_verbs.file_verb_schema` 投影的版本（寫入動詞只剩 project）；`file_verbs._scope_error`（寫入動詞）與 Proxy `vault_tools` 橋（讀以外的動作）拒絕，句子在 `vault_tools.subagent_scope_error` |
 | 誰能把對話存成 Auto／YOLO | `auth_mode.authorize_auth_mode`，只由 `ui_sessions._authorized_changes`（對話存檔）呼叫 | 對話存檔；MonitorLayer 不再判斷 |
 | 三模式決策表（含 Auto 的 `REVIEW` 與動態 shell `HUMAN_ONLY`） | `AuthPoliciesConfig._evaluate_rules`（`models/safety.py`）；動態 shell 偵測 `command_safety.has_dynamic_shell_syntax` | Gate 1、Gate 2、`classify_command`、MCP MRTR |
 | 有沒有人在場 | `src/utils/presence.py`（`is_human_present`，只看伺服器設的 `heartbeat_run`／`subagent_run`／`dispatch_run`） | ToolExecutor、ToolLayer、MCP 互動出口 |

@@ -3602,7 +3602,16 @@
           "context"
         ],
         "kwargs": null,
-        "reads": [],
+        "reads": [
+          [
+            "context",
+            "_ctx"
+          ],
+          [
+            "context",
+            "identity"
+          ]
+        ],
         "dynamic": []
       },
       "_undo_key": {
@@ -3762,6 +3771,26 @@
         "parameters": [
           "schema",
           "hidden"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_projected": {
+        "parameters": [
+          "incognito",
+          "subagent"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "file_verb_schema": {
+        "parameters": [
+          "name",
+          "schema",
+          "incognito",
+          "subagent"
         ],
         "kwargs": null,
         "reads": [],
@@ -5383,6 +5412,14 @@
     },
     "ToukaProxy/src/tools/vault_tools.py": {
       "incognito_scope_error": {
+        "parameters": [
+          "scope"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "subagent_scope_error": {
         "parameters": [
           "scope"
         ],
