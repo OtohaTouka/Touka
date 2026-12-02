@@ -16,6 +16,7 @@ import { getSystemEpoch } from './time_utils';
 import { parseSaveResult } from './session_persistence';
 import { INTERJECTION_EVENT_TYPES, ROUND_INTERRUPTED_EVENT } from './chat/interjections';
 import { TURN_NOTICE_EVENT } from './chat/turnNotices';
+import { isReasoning, sseTextDelta } from './chat/streamText';
 import type { ArtifactRenderReports } from './artifacts/renderCheck';
 import { validHealth } from './healthResponse';
 
@@ -860,20 +861,14 @@ function dispatchSseLine(
         // ADR-0152 思考分頻：後端把思考走獨立 delta.reasoning_content（DeepSeek 串流
         // 慣例）。前端摺疊顯示，不混入正文；未接 onThinking 的呼叫端安全忽略。
         const openaiReasoning = json.choices?.[0]?.delta?.reasoning_content;
-        if (openaiReasoning) {
+        if (isReasoning(openaiReasoning)) {
             onThinking?.(openaiReasoning);
             return;
         }
 
-        const openaiContent = json.choices?.[0]?.delta?.content;
-        if (openaiContent) {
-            onChunk(openaiContent);
-            return;
-        }
-
-        if (json.type === 'content_block_delta' && json.delta?.text) {
-            onChunk(json.delta.text);
-        }
+        // 什麼算回覆文字只有一個規則（chat-readability A2）：工具步驟的文字位置和後端存檔都照它算
+        const text = sseTextDelta(json);
+        if (text) onChunk(text);
     } catch {
         // Ignore JSON parse errors for incomplete lines
     }

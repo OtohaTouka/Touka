@@ -150,7 +150,7 @@ async def run_review_round(
     ``auth_level`` 決定 verification_cmd 走哪一級終端指令政策；CONFIRM 級指令只在有
     ``approver``（有人在場）且人類對該條核准時執行。未帶＝Manual；沒被核准（無人在場、
     逾時、被拒）＝不執行、本輪不送審（B1）。Auto 下 REVIEW 級指令先問 ``reviewer``（審查員）。
-    讀看板和寫結論用同一組 ``target_agent_id``＋``conversation``（呼叫端算一次，ADR-0340）。
+    讀看板和寫結論用同一組 ``target_agent_id``＋``conversation``（呼叫端算一次，ADR-0343）。
     """
     # --- 以看板新鮮狀態為準（attempts/locked/risk 可能已被前輪更新）---
     state = await manager.get_current_mission(

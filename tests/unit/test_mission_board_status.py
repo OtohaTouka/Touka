@@ -111,7 +111,7 @@ def test_a_reason_cannot_close_the_board_block() -> None:
 class _Board:
     def __init__(self, mission: SimpleNamespace) -> None:
         self.mission = mission
-        self.idle_lists_cleared = 0  # 收尾輔助函式讀它（ADR-0340 PR 2）
+        self.idle_lists_cleared = 0  # 收尾輔助函式讀它（ADR-0343 PR 2）
 
     def __call__(self) -> _Board:
         return self

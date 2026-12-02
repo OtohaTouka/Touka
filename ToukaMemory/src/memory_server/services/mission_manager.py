@@ -6,12 +6,12 @@
 （代理人碰不到的系統資料夾，ADR-0325）。``data/missions`` 整個資料夾只歸這裡管。
 支援任務狀態更新、產出物 (Artifacts) 關聯以及總體進度判定。
 
-每段對話一張任務清單（ADR-0340）：同一個代理人的清單都在同一個檔，存檔第 2 版
+每段對話一張任務清單（ADR-0343）：同一個代理人的清單都在同一個檔，存檔第 2 版
 ``{"format": 2, "boards": {對話編號: 清單}}``；``""`` 是不屬於任何對話的那張。第 1 版（整份就是
 一張）讀成 ``""``，下次寫入時存成第 2 版。檔案讀不懂時一律拒絕寫入、不當成空的。
 
 加、改、拿掉還沒開始的步驟；做到一半的清單不能整張換新；已做完的步驟不能再帶內容或再記審查
-（禁令 30；ADR-0340 PR 2）。
+（禁令 30；ADR-0343 PR 2）。
 """
 
 from __future__ import annotations
@@ -57,16 +57,16 @@ MISSIONS_DIR_NAME = "missions"
 LEGACY_BOARD_FILE = "current_mission.json"
 # 「舊看板搬過了」的記號；看板檔名都是 64 位十六進位，不會撞名
 LEGACY_IMPORT_MARKER = ".migrated"
-# 「升級的舊看板綁到家對話了」的記號（ADR-0340，和 .migrated 同樣做法）
+# 「升級的舊看板綁到家對話了」的記號（ADR-0343，和 .migrated 同樣做法）
 HOME_BINDING_MARKER = ".conversations"
 
-# --- 每段對話一張（ADR-0340）---
+# --- 每段對話一張（ADR-0343）---
 BOOK_FORMAT = 2
 NO_CONVERSATION = ""  # 不屬於任何對話的那張（直接打 API、外部派工）
 DISPATCH_AGENT_ID = "DispatchAgent"  # 外部派工：一律用 ""、照舊整張覆蓋
 MAX_CONVERSATION_KEY_CHARS = 128
 
-# --- 存檔上限（ADR-0340）：寫那一張時套用、只截或只擋這次傳進來的值；讀不截 ---
+# --- 存檔上限（ADR-0343）：寫那一張時套用、只截或只擋這次傳進來的值；讀不截 ---
 # 文字截斷：目標、卡住原因、驗收結論、測試紀錄、產出檔案數。超過就拒絕：步驟數、步驟編號、
 # 描述、驗證指令、產出檔案路徑（截了會變成錯的路徑或壞掉的指令）
 MAX_GOAL_CHARS = 500
@@ -91,7 +91,7 @@ MAX_BOOK_BYTES = 2 * 1024 * 1024
 STALE_OPEN_BOARD_DAYS = 30
 STALE_OPEN_BOARD_SECONDS = STALE_OPEN_BOARD_DAYS * 24 * 3600
 
-# --- 拿掉的步驟（ADR-0340 PR 2）：完整版看得到「拿掉」不是「做完」；編號不能再給新步驟用 ---
+# --- 拿掉的步驟（ADR-0343 PR 2）：完整版看得到「拿掉」不是「做完」；編號不能再給新步驟用 ---
 REMOVED_TASKS_KEY = "removed_tasks"  # [{id, description, removed_at}]，留最新的幾筆
 REMOVED_IDS_KEY = "removed_task_ids"  # 拿掉過的編號，紀錄移掉了也不能再用
 MAX_REMOVED_RECORDS = 50
@@ -125,7 +125,7 @@ class MissionPersistenceError(RuntimeError):
 
 
 class MissionBookUnreadableError(Exception):
-    """清單檔（或正在讀寫的那一張）讀不懂：不寫、不當成空的（ADR-0340）.
+    """清單檔（或正在讀寫的那一張）讀不懂：不寫、不當成空的（ADR-0343）.
 
     同一個代理人的清單都在同一個檔，一寫就會把所有對話的清單蓋掉。獨立的例外、不繼承
     ``MissionPersistenceError``（那是「寫了沒有不確定」，這裡確定沒寫）；訊息固定，不含內容與路徑。
@@ -141,7 +141,7 @@ class MissionBookUnreadableError(Exception):
 
 
 class MissionBookFullError(ValueError):
-    """清單太多或檔太大，清掉最舊的已做完清單還是放不下（ADR-0340）；什麼都沒寫.
+    """清單太多或檔太大，清掉最舊的已做完清單還是放不下（ADR-0343）；什麼都沒寫.
 
     請使用者處理（刪掉不要的對話），不叫靈魂去別的對話收（DEV-B 修正）。
     """
@@ -155,7 +155,7 @@ class MissionBookFullError(ValueError):
 
 
 class TaskListRuleError(ValueError):
-    """清單或步驟的規則不允許這次修改（ADR-0340 PR 2）；訊息寫明原因與該怎麼做，什麼都沒寫.
+    """清單或步驟的規則不允許這次修改（ADR-0343 PR 2）；訊息寫明原因與該怎麼做，什麼都沒寫.
 
     繼承 ``ValueError``：外部派工與舊呼叫端的 ``except ValueError`` 照樣接得住。
     """
@@ -228,7 +228,7 @@ def _skip_legacy(owner_id: str, reason: str, exc: Exception | None) -> LegacyImp
 
 
 # --------------------------------------------------------------------------- #
-# 每段對話一張（ADR-0340）
+# 每段對話一張（ADR-0343）
 # --------------------------------------------------------------------------- #
 
 
@@ -400,7 +400,7 @@ def _renamed_book(content: str, target: AgentIdentity) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# 步驟規則（ADR-0340 PR 2）：純函式，建立、更新、加、改、拿掉共用
+# 步驟規則（ADR-0343 PR 2）：純函式，建立、更新、加、改、拿掉共用
 # --------------------------------------------------------------------------- #
 
 
@@ -412,7 +412,7 @@ def _check_length(value: Any, limit: int, field: str) -> None:
 def check_task_id(task_id: str) -> None:
     """新步驟的編號：1～64 字、可印字元、不含空白（控制字元與零寬字元都不是可印字元）.
 
-    清單畫面一行一步、編號原樣顯示：換行或零寬字元能偽造一行（ADR-0340 PR 2 審查修正）。
+    清單畫面一行一步、編號原樣顯示：換行或零寬字元能偽造一行（ADR-0343 PR 2 審查修正）。
     建立、加步驟與公開合約共用；舊資料照讀，參照既有步驟的欄位不套用。
     """
     _check_length(task_id, MAX_TASK_ID_CHARS, "task_id")
@@ -541,7 +541,7 @@ def check_transition(
 ) -> None:
     """一步要改成 ``status``、帶 ``changes`` 內容：照狀態圖、權限、卡住原因與相依檢查.
 
-    已做完的步驟不能再帶任何內容（禁令 30「做完後封鎖任何修改」，ADR-0340 PR 2 補擋）。
+    已做完的步驟不能再帶任何內容（禁令 30「做完後封鎖任何修改」，ADR-0343 PR 2 補擋）。
     """
     if task.status == TaskStatus.DONE and changes:
         raise TaskListRuleError(f"Task '{task.id}' is done; its output can no longer change")
@@ -568,7 +568,7 @@ def _task_changes(
 ) -> dict[str, Any]:
     """這次帶來的內容（沒帶的不列；空字串、空清單也算沒帶）：路徑超過上限就拒絕，其他截到上限.
 
-    模型常把選填欄位填成空值：不能因此清掉證據、蓋掉失敗原因，或讓做完的步驟被拒（ADR-0340）。
+    模型常把選填欄位填成空值：不能因此清掉證據、蓋掉失敗原因，或讓做完的步驟被拒（ADR-0343）。
     """
     _check_refs(artifact_ref, artifact_refs)
     values = {
@@ -663,11 +663,11 @@ class MissionManager:
     """
 
     def __init__(self) -> None:
-        # 這個實例寫入時，為了騰出空間清掉了幾張其他對話很久沒動、沒做完的清單（ADR-0340；
+        # 這個實例寫入時，為了騰出空間清掉了幾張其他對話很久沒動、沒做完的清單（ADR-0343；
         # 工具結果據此告訴靈魂，ADR-0078 失效不沉默）
         self.idle_lists_cleared = 0
         # 最近一次 update_task 有沒有真的寫入（鎖裡決定；已做完的步驟再標完成是 False）。
-        # Proxy 與外部派工據此決定要不要發 hook、記活動、送回呼（ADR-0340 PR 2 審查修正）
+        # Proxy 與外部派工據此決定要不要發 hook、記活動、送回呼（ADR-0343 PR 2 審查修正）
         self.last_update_written = False
 
     def _get_lock(self, agent_id: str) -> MissionLock:  # noqa: IDENTITY_SSOT
@@ -709,7 +709,7 @@ class MissionManager:
         """讀一個代理人的清單檔（無鎖、不跟隨連結）：沒有檔是空的.
 
         路上有連結丟 ``LinkRefusedError``（ADR-0293）；讀不到、讀不懂都丟
-        ``MissionBookUnreadableError``（固定訊息，不帶路徑），不當成沒有清單（ADR-0340）。
+        ``MissionBookUnreadableError``（固定訊息，不帶路徑），不當成沒有清單（ADR-0343）。
         """
         try:
             content = get_resource_proxy().read_file_text_no_follow(path)
@@ -746,7 +746,7 @@ class MissionManager:
         """載入這段對話的任務清單（無鎖內部方法）；沒有回 ``None``.
 
         路上有連結丟 ``LinkRefusedError``（ADR-0293）；檔或這一張讀不懂丟
-        ``MissionBookUnreadableError``（ADR-0340）。
+        ``MissionBookUnreadableError``（ADR-0343）。
         """
         owner_id = target_agent_id or identity.agent_id
         key = _board_slot(owner_id, conversation)
@@ -764,7 +764,7 @@ class MissionManager:
 
         Phase 3 互審（ADR-0137 §4.4）：gate 做成**落盤不變式**、放在唯一落盤閘口——
         ``save_mission`` 直呼路徑零 FSM 檢查（後門），只有在這裡擋才堵得住。只驗正在寫的這一張。
-        檔讀不懂時不寫（ADR-0340）。
+        檔讀不懂時不寫（ADR-0343）。
         """
         # --- 互審落盤不變式（先驗證再落盤；raise 不得被下方 try 吞掉）---
         _check_board_rules(state)
@@ -802,7 +802,7 @@ class MissionManager:
         """建立這段對話的新任務清單並初始化目標與子任務.
 
         做到一半的清單不能整張換新（``can_replace``），要用加、改、拿掉；外部派工（看板擁有者是
-        DispatchAgent）照舊整張覆蓋 ``""``（ADR-0340）。
+        DispatchAgent）照舊整張覆蓋 ``""``（ADR-0343）。
         """
         agent_id = self._resolve_target_agent_id(identity, target_agent_id)
         raws = initial_tasks or []
@@ -854,7 +854,7 @@ class MissionManager:
         async with self._get_lock(agent_id):
             await self._save_mission_unlocked(identity, state, target_agent_id, conversation)
 
-    # --- 加、改、拿掉還沒開始的步驟（ADR-0340 PR 2）---
+    # --- 加、改、拿掉還沒開始的步驟（ADR-0343 PR 2）---
 
     async def _change_board(
         self,
@@ -1030,7 +1030,7 @@ class MissionManager:
         """看板從舊編號搬到新編號；回有沒有搬（舊的沒有看板就什麼都不做）.
 
         新編號已有看板丟 ``MissionBoardExistsError``、不覆蓋。每張讀得懂的清單裡的 ``agent_id``
-        改成新編號（讀不懂的那一張、或整個讀不懂的檔原樣搬，讀的時候照舊報壞；ADR-0325、0340）。
+        改成新編號（讀不懂的那一張、或整個讀不懂的檔原樣搬，讀的時候照舊報壞；ADR-0325、0343）。
         刪舊檔失敗時把新檔刪掉再往外丟：不然呼叫端把名字改回去之後，新編號會多一份看板。兩把鎖
         依檔名順序拿（反向改名不互卡）。
         """
@@ -1066,7 +1066,7 @@ class MissionManager:
         get_resource_proxy().write_file_text_no_follow(marker, str(get_current_epoch()))
 
     def home_binding_done(self) -> bool:
-        """升級的舊看板綁到家對話了沒（ADR-0340；記號跟著備份走）."""
+        """升級的舊看板綁到家對話了沒（ADR-0343；記號跟著備份走）."""
         return bool(get_resource_proxy().exists(missions_dir() / HOME_BINDING_MARKER))
 
     def mark_home_binding_done(self) -> None:
@@ -1079,7 +1079,7 @@ class MissionManager:
 
         舊檔用現在讀看板的同一個解析找（``agent_drive``），區內方法讀（不跟隨連結）。內容要是
         合規則的看板，``agent_id`` 改成這個編號；用和平常存看板相同的序列化寫到新位置（第 2 版、
-        放在 ``""``，ADR-0340）、讀回比對一致後才刪舊檔。略過的只記編號與原因，不記內容。
+        放在 ``""``，ADR-0343）、讀回比對一致後才刪舊檔。略過的只記編號與原因，不記內容。
         """
         agent_id = identity.agent_id
         async with self._get_lock(agent_id):
@@ -1227,7 +1227,7 @@ class MissionManager:
     ) -> MissionState:
         """更新單一任務狀態與關聯產出物，並自動重新判定 Mission 總進度.
 
-        這次傳進來的測試紀錄、產出檔案、卡住原因截到存檔上限，路徑超過上限就拒絕（ADR-0340；
+        這次傳進來的測試紀錄、產出檔案、卡住原因截到存檔上限，路徑超過上限就拒絕（ADR-0343；
         其他步驟不動）。同一個狀態再標一次、沒帶內容時當成沒事、不寫；已做完的步驟帶內容就拒絕（禁令 30）。
         """
         self.last_update_written = False

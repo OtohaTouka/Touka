@@ -59,6 +59,15 @@ export interface ToolStep {
   result?: unknown;
   /** tool_result 事件的 error_class（ADR-0319：組下一輪的工具紀錄用；舊資料沒有）。 */
   errorClass?: string;
+  /**
+   * chat-readability A2（舊資料沒有）：textAt＝這一步建立時回覆已經寫了多少字（UTF-16，和字串長度一樣），
+   * 畫面照它把文字和工具穿插；finishedAt＝完成時間（epoch 毫秒）；durationMs＝耗時；
+   * blocked＝沒有對應開始事件的失敗結果——被擋下、沒有執行。
+   */
+  textAt?: number;
+  finishedAt?: number;
+  durationMs?: number;
+  blocked?: boolean;
   approval?: ToolStepApproval;
   interaction?: ToolStepInteraction;
 }

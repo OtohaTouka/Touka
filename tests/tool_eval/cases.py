@@ -122,7 +122,7 @@ SEED_CASES: list[EvalCase] = [
                 },
             ),
         ],
-        notes="ADR-0340 PR 2: adjust the list with add_tasks, do not rebuild it.",
+        notes="ADR-0343 PR 2: adjust the list with add_tasks, do not rebuild it.",
     ),
     EvalCase(
         id="research-auto",

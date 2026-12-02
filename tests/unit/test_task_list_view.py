@@ -1,4 +1,4 @@
-"""任務清單即時推到畫面（ADR-0340 PR 3）：畫面資料、串流事件、get_board 的中和、誰的對話.
+"""任務清單即時推到畫面（ADR-0343 PR 3）：畫面資料、串流事件、get_board 的中和、誰的對話.
 
 - 精簡版（串流事件）與完整版（讀取入口）只有白名單欄位：沒有 ``metadata``（外部派工的回呼憑證）、
   ``evidence_digest``、``reviewer_id``、``critic_verdict``；``artifact_ref`` 與 ``artifact_refs``

@@ -1,11 +1,11 @@
-"""任務清單用哪段對話（ADR-0340）：一處決定，工具、每輪注入、現在時間區塊、互審共用.
+"""任務清單用哪段對話（ADR-0343）：一處決定，工具、每輪注入、現在時間區塊、互審共用.
 
 對話編號是用戶端帶來的（網頁新對話是 ``session-<毫秒>``，猜得到），所以自己核對、不沿用
 SoulLayer 的 ``session_bound``（排程叫醒不經它，自訂模型的對話也不設）：
 
 - 對話要存在（只查綁定的嚴格查詢；出錯不當成不存在）、綁的代理人（正規化後）是看板擁有者、
   呼叫者能驅動它（和 SoulLayer 同一個 ``can_drive_soul``）。
-- 發請求的人要能用這段對話（ADR-0340 PR 3）：網頁與排程叫醒的呼叫者已換成靈魂，「能驅動」恆真。
+- 發請求的人要能用這段對話（ADR-0343 PR 3）：網頁與排程叫醒的呼叫者已換成靈魂，「能驅動」恆真。
   網頁請求者照讀取入口的 ``can_access_session``；沒有網頁請求者、但有人類 principal（IDE、直接打
   API）時要是那段對話的擁有者；排程叫醒、內部呼叫沒有人類，對話由伺服器選，照舊。
 - 唯一的放寬：持久模式的網頁回合、執行的靈魂就是看板擁有者時，當成綁在它身上。換靈魂後的第一輪，
@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 CACHE_KEY: Final = "mission_conversation_cache"
-# 每輪注入時查不到這段對話綁給誰：告訴模型這一輪沒讀到，免得它以為沒有清單而整張換新（ADR-0340）
+# 每輪注入時查不到這段對話綁給誰：告訴模型這一輪沒讀到，免得它以為沒有清單而整張換新（ADR-0343）
 BOARD_NOT_READ_NOTE: Final = (
     "The task list of this conversation could not be read this turn. It may still exist: "
     "do not start a new one; check it with get_board later."

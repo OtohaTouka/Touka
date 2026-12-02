@@ -71,7 +71,7 @@ _session_mgr = SessionManager()
 _telemetry = DispatchTelemetry()
 # 看板的資料夾被換成連結或名稱不能用（ADR-0293）：固定訊息，不帶路徑或例外原文
 BOARD_UNAVAILABLE = "The mission board cannot be used: its folder is a link or has an invalid name."
-# 看板檔讀不懂（ADR-0340）：確定沒寫、重試也一樣；固定訊息
+# 看板檔讀不懂（ADR-0343）：確定沒寫、重試也一樣；固定訊息
 BOARD_UNREADABLE = "The mission board file cannot be read, so nothing was changed. Do not retry."
 
 
@@ -426,7 +426,7 @@ async def _bound_mission_error(manager: Any, identity: Any, session: Any) -> str
 
     外部 session 只能寫入「被指派且仍為當前」的 mission，與 dispatch_get_board 對齊——防止陳舊
     外部 session（clear_mission_tokens 不清 _sessions，故 session 仍在 TTL 內有效）變更已被
-    替換掉的 mission 的 FSM。看板檔讀不懂也回錯誤文字，不漏出例外（ADR-0340）。
+    替換掉的 mission 的 FSM。看板檔讀不懂也回錯誤文字，不漏出例外（ADR-0343）。
     """
     if not (session.is_external and session.bound_mission_id):
         return None
@@ -527,7 +527,7 @@ async def dispatch_update_task(
         return f"Error: {e}"
     else:
         # ADR-0051：任務終結時觸發 ToukaProxy 回呼，解除 Alice 的等待。沒有真的寫入（已做完的步驟
-        # 再標一次完成，鎖裡判斷）就不送，免得第一次的結果摘要被蓋成空字串（ADR-0340 PR 2）
+        # 再標一次完成，鎖裡判斷）就不送，免得第一次的結果摘要被蓋成空字串（ADR-0343 PR 2）
         if manager.last_update_written and task_status in _TERMINAL_STATUSES:
             await _send_terminal_callback(task_id, task_status, test_log or "")
         return f"✅ Task '{task_id}' updated to {status}."

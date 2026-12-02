@@ -98,7 +98,7 @@ ABAC／HITL 即時決策。`auth_level` 不儲存在 `permissions.json`：
 | **Auto** | 審查員把關 | 唯讀與 safe 類放行；終端與高風險工具先交審查員（`REVIEW`），轉人或失敗時問人，無人在場拒絕；F5、F6 與動態 shell 寫法只有人能核准。 |
 | **YOLO** | 全自動執行 | 除核心黑名單 (`critical_blacklist`) 與底線外，其餘操作皆自動執行。 |
 
-三種模式都受程式常數底線約束：刪改 Touka 資料、讀金鑰、改權限設定、改原始碼、系統破壞（F1–F4、F7）只有人能核准（`HUMAN_ONLY`），設定檔關不掉（禁令 64，ADR-0246）。舊值讀取時對照：`ReadOnly`、`SafeAuto` 當 `Manual`，`FullYOLO` 當 `YOLO`。無痕對話一律 `Manual`。
+三種模式都受程式常數底線約束：刪改 Touka 資料、讀金鑰、改權限設定、改原始碼、系統破壞（F1–F4、F7），以及終端裡的推送、開 PR 與改 git 紀錄、分支或設定（F8，ADR-0341）只有人能核准（`HUMAN_ONLY`），設定檔關不掉（禁令 64，ADR-0246）。舊值讀取時對照：`ReadOnly`、`SafeAuto` 當 `Manual`，`FullYOLO` 當 `YOLO`。無痕對話一律 `Manual`。
 
 ### 3.1 模式變更守衛 (Authority Guard)
 把對話設成 `Auto` 或 `YOLO` 是一項特權操作，在對話存檔時判定（看發起請求的人類身分）：

@@ -1,4 +1,4 @@
-"""讀取入口 ``GET /v1/ui/sessions/{session_id}/task-list``（ADR-0340 PR 3）.
+"""讀取入口 ``GET /v1/ui/sessions/{session_id}/task-list``（ADR-0343 PR 3）.
 
 - 要登入；別人的對話 403（和 ``get_session`` 同一個 ``_can_access_session``，IDOR）。
 - 清單擁有者是對話存檔綁的代理人（``ToukaSoul<名字>`` 正規化），不看任何客戶端標頭

@@ -102,7 +102,7 @@ proxy.read_file_text(path)
 - **`read` / `write` / `str_replace`**: 高性能原始碼編輯。
 
 ### 4. 任務清單（`MissionManager`；工具在 Proxy）
-- ToukaMemory 只提供 `services/mission_manager.py` 的 `MissionManager`（存檔、規則、鎖）。給靈魂用的 `mission_tools` 在 ToukaProxy（`ToukaProxy/src/tools/mission_tools.py`；動作與參數見 `docs/architecture/MEMORY_INTERFACE.md`），Memory 這裡原本同名的工具一直被 Proxy 的蓋掉、從來叫不到，ADR-0340 PR 2 拆掉了。
+- ToukaMemory 只提供 `services/mission_manager.py` 的 `MissionManager`（存檔、規則、鎖）。給靈魂用的 `mission_tools` 在 ToukaProxy（`ToukaProxy/src/tools/mission_tools.py`；動作與參數見 `docs/architecture/MEMORY_INTERFACE.md`），Memory 這裡原本同名的工具一直被 Proxy 的蓋掉、從來叫不到，ADR-0343 PR 2 拆掉了。
 - **FSM 狀態機轉換矩陣**：狀態更新強制執行 FSM 轉換檢驗（例如 `TODO -> DOING -> DONE`，不允許 `TODO -> DONE` 等非法跳轉；`DONE` 為終端狀態不可被再次變更）。
 - **FAILED 狀態特權重置限制**：進入 `FAILED` 狀態後，唯有具特權能力（具有 `can_supervise_dispatch` 特權標籤，或角色為 `Owner`/`Debugger`/`admin` 的 Touka Agent）才能將狀態重新重設為 `TODO`，外部 AI coding agent 無法自己重置。
 - **產出物欄位解耦**：產物屬性解耦為獨立的單一產物 `artifact_ref` (str) 與多產物列表 `artifact_refs` (list[str])，兩者獨立寫入，避免了物理覆蓋與踩踏，並皆經過嚴格的路徑安全與路徑穿越防禦。

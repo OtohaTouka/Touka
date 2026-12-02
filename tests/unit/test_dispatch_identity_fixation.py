@@ -29,7 +29,7 @@ _CAPTURED: list[tuple[str, Any]] = []
 class _SpyManager:
     """MissionManager 替身：只捕捉 identity 引數，不碰檔案系統。"""
 
-    last_update_written = True  # update_task 當成有寫入（ADR-0340 PR 2：沒寫入不送回呼）
+    last_update_written = True  # update_task 當成有寫入（ADR-0343 PR 2：沒寫入不送回呼）
 
     async def initialize_mission(
         self, identity: Any = None, goal: str = "", initial_tasks: Any = None, **kw: Any

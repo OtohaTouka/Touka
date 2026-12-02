@@ -67,6 +67,11 @@ def format_epoch_to_iso(epoch_time: float) -> str:
     return taipei_time.isoformat()
 
 
+def format_epoch_to_compact_utc(epoch_time: float) -> str:
+    """將 UNIX Epoch Time 轉成檔名用的 UTC 時間 ``YYYYMMDDTHHMMSSZ``（照字排序就是時間順序）。"""
+    return datetime.fromtimestamp(epoch_time, UTC).strftime("%Y%m%dT%H%M%SZ")
+
+
 def get_current_taipei_iso() -> str:
     """獲取目前的台北時間 ISO 字串 (SSOT)。"""
     return format_epoch_to_iso(get_current_epoch())

@@ -59,7 +59,6 @@ from src.services.authorization_gateway import (
     require_authenticated,
 )
 from src.services.chat_trim_wait import closing_saves
-from src.services.handover_service import handover_service
 from src.services.hooks.lifecycle import notify_config_change
 from src.services.identity_router import get_verified_identity
 from src.services.identity_service import identity_service
@@ -82,7 +81,6 @@ from src.utils.auth_mode import AuthMode, authorize_auth_mode  # noqa: TC001
 from src.utils.history_manager import count_rounds_from_linear, get_linear_messages_from_tree
 from src.utils.mcp_request_identity import is_group_model
 from src.utils.task_list_events import task_list_view
-from src.utils.task_utils import spawn_logged
 from src.utils.temp_file_response import TempFileResponse
 from src.utils.time_utils import get_current_epoch, get_current_epoch_ms
 from src.utils.touka_dirs import SCAN_LIMIT
@@ -437,7 +435,7 @@ async def set_home_session(
     success = await session_service.set_home(req.session_id, req.agent_id, req.is_home)
     if not success:
         raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
-    # 舊家變唯讀：沒做完的任務清單搬到新家；搬不了不影響設家（ADR-0340）
+    # 舊家變唯讀：沒做完的任務清單搬到新家；搬不了不影響設家（ADR-0343）
     await mission_boards.carry_home_board(
         req.agent_id, outgoing, req.session_id, is_home=req.is_home
     )
@@ -537,30 +535,6 @@ async def save_session(
     if result.status != "saved":
         return SessionSaveResponse(session_id=session_id, persistence=result)
     closing_saves.saved(session_id)  # 叫醒等畫面收尾保存的剪裁（ADR-0302）
-
-    new_agent_id = (
-        session.agent_id.agent_id
-        if session.agent_id
-        else (existing["agent_id"] if existing else None)
-    )
-    new_project_id = (
-        session.project_id
-        if "project_id" in fields
-        else (existing["project_id"] if existing else None)
-    )
-    old_agent_id = existing["agent_id"] if existing else None
-
-    if new_agent_id and new_project_id and new_agent_id != old_agent_id:
-        # P5d：fire-and-forget 交接檔生成——以 spawn_logged 確保失敗會被記錄而非靜默吞掉
-        spawn_logged(
-            handover_service.generate_handover_file(
-                project_id=new_project_id,
-                new_agent_id=new_agent_id,
-                old_agent_id=old_agent_id,
-            ),
-            name=f"handover:{old_agent_id}->{new_agent_id}",
-        )
-
     return SessionSaveResponse(session_id=session.id, persistence=result)
 
 
@@ -808,7 +782,7 @@ async def delete_session(
         raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
     if captured_stream is not None:
         stream_buffer_service.retire_persistent(session_id, captured_stream["stream_id"])
-    # 這段對話的任務清單一起刪；失敗只記 log，重開時清孤兒會再清（ADR-0340）
+    # 這段對話的任務清單一起刪；失敗只記 log，重開時清孤兒會再清（ADR-0343）
     await mission_boards.forget_conversation_board(session.get("agent_id"), session_id)
     return {"status": "success", "session_id": session_id}
 
@@ -1176,7 +1150,7 @@ async def get_session_task_list(
     session_id: str,
     identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
 ) -> TaskListResponse:
-    """這段對話的任務清單完整版（ADR-0340 PR 3）；能看這段對話的人才讀得到（同 ``get_session``）.
+    """這段對話的任務清單完整版（ADR-0343 PR 3）；能看這段對話的人才讀得到（同 ``get_session``）.
 
     清單擁有者是對話存檔綁的代理人（正規化），不看任何客戶端標頭（禁令 16）。對話不存在、群聊、
     外部派工、標籤沒人認得、編號不能當清單的鍵、清單檔讀不懂、路上有連結，都回 ``board: null``；
@@ -1209,7 +1183,7 @@ async def _session_task_list(session_id: str, bound: str | None) -> TaskListView
             AgentIdentity(agent_id=owner), conversation=session_id
         )
     except (LinkRefusedError, ZoneSegmentError, MissionBookUnreadableError, ConversationKeyError):
-        # 看板的資料夾被換成連結（ADR-0293）、清單檔讀不懂（ADR-0340）：當成沒有
+        # 看板的資料夾被換成連結（ADR-0293）、清單檔讀不懂（ADR-0343）：當成沒有
         logger.warning("Task list of a session refused; shown as none")
         return None
     return task_list_view(mission) if mission else None
@@ -1250,10 +1224,10 @@ async def get_current_mission(
 
     manager = MissionManager()
     try:
-        # 不帶對話：讀的是不屬於任何對話的那張；PR 4 換成每段對話的讀取入口（ADR-0340）
+        # 不帶對話：讀的是不屬於任何對話的那張；PR 4 換成每段對話的讀取入口（ADR-0343）
         mission = await manager.get_current_mission(target_identity)
     except (LinkRefusedError, ZoneSegmentError, MissionBookUnreadableError):
-        # 看板的資料夾被換成連結（ADR-0293）、清單檔讀不懂（ADR-0340）：當成沒有
+        # 看板的資料夾被換成連結（ADR-0293）、清單檔讀不懂（ADR-0343）：當成沒有
         logger.warning("Mission board for %s refused; shown as no mission", target_agent_id)
         mission = None
     if not mission:

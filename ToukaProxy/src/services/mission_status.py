@@ -2,7 +2,7 @@
 
 系統提示裡的看板摘要（``<mission_awareness>``）與 ``mission_tools`` 的 ``get_board`` 共用，
 說法只有這一個來源。純函式。清單文字是模型寫的（外部派工的工人也寫得到），兩個呼叫端都經
-``board_text`` 壓成一行、中和區塊標籤（ADR-0285；get_board 自 ADR-0340 PR 3 起）。
+``board_text`` 壓成一行、中和區塊標籤（ADR-0285；get_board 自 ADR-0343 PR 3 起）。
 """
 
 from typing import Any

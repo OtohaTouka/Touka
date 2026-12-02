@@ -450,7 +450,7 @@ async def test_session_bound_to_another_soul_gets_no_continuity(
 async def test_mission_focus_from_mission_ssot(
     clock: dict[str, float], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """任務看板經 MissionManager 唯讀取得（身分同 ToolLayer＝ctx 身分，這段對話的那張，ADR-0340）；
+    """任務看板經 MissionManager 唯讀取得（身分同 ToolLayer＝ctx 身分，這段對話的那張，ADR-0343）；
     只補時間、不重複內容。"""
     _stub_soul_layer(monkeypatch)
     soul = _soul(f"U6Mission{uuid.uuid4().hex[:6]}")

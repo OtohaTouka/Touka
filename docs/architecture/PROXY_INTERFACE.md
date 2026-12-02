@@ -2,7 +2,7 @@
 
 > **TL;DR** — JWT 雙軌 Token（Access 1h + Refresh 30d；`auth_service.py` `now_sec + 3600` 為 SSOT）；所有端點需 `Depends(get_verified_identity)` 或在 `endpoint_auth_allowlist.py`；三種模式 Manual/Auto/YOLO＋程式常數底線＋Auto 審查員（ADR-0246）；`/heartbeat/awaken` token 驗證唯一入口 `verify_heartbeat_token()` Depends；MCP workload OAuth（ADR-0207）只開 HEARTBEAT、要求單一 Proxy process＋local filesystem lock，enterprise 維持 fail-closed；MCP client／server 為 modern-only `2026-07-28`（ADR-0221），discovery 錯誤 fail-loud 不重連 legacy；`/v1/creation/*` 創建端點限 Owner/admin。
 
-## 任務清單即時推到畫面與讀取入口（2026-12-02，ADR-0340 PR 3）
+## 任務清單即時推到畫面與讀取入口（2026-12-02，ADR-0343 PR 3）
 
 - 新入口 `GET /v1/ui/sessions/{session_id}/task-list`（也有 `/ui/...`）回 `TaskListResponse {board: TaskListView | null}`：這段對話的任務清單完整版。要登入；對話存在但 `_can_access_session` 不過回 403 `AUTH_PERMISSION_DENIED`（和 `GET /v1/ui/sessions/{id}` 同一套）；資料庫讀不到回 `SESSION_SAVE_FAILED`。清單擁有者是對話存檔綁的代理人（正規化），不看 `X-Touka-Soul-ID` 等任何標頭。對話不存在、沒有清單、群聊、綁外部派工的對話、存檔綁的代理人標籤沒人認得、編號超過 128 字、清單檔讀不懂、路上有連結，都回 `board: null`；清單鎖逾時與其他系統錯誤回固定的 500，不帶細節。
 - 新串流事件 `{"type": "task_list", "session_id": …, "board": TaskListSummary | null}`（`TaskListEvent`，登記在 `TRANSPORT_MODELS`、在 `openapi.json` 與 `api.ts`）：`mission_tools` 真的寫好一張清單後，在這一輪的串流送一次精簡版。只在串流請求（`resumable_stream`）、有人在場（不是子代理、外部派工、排程叫醒）、核對過的這段對話、清單擁有者不是 DispatchAgent 時送：網頁、IDE 與直接打聊天端點的串流都會收到（不認得就略過），沒有 `resumable_stream` 的內部呼叫不送。帶驗收結論的 `finalize` 會送；只讀的動作、互審、同一個狀態再標一次不送。事件不存進回覆，重新整理後重播會再送一次，以最後一則為準。精簡版沒有審查狀態、測試紀錄與產出，要看就讀上面的入口。VS Code 擴充的白名單沒有它，會略過；網頁在 PR 4 接上。
@@ -10,6 +10,13 @@
 - 任務清單用哪段對話（`board_conversation`）多一個條件：發請求的人要能用這段對話。網頁請求照 `can_access_session`；IDE、直接打 API（有人類 principal、沒有網頁請求者）要是對話擁有者本人；對不上落到不屬於任何對話的那張。
 - `get_board` 的工具結果每個欄位壓成一行、中和區塊標籤；測試紀錄與卡住原因接在同一行（` — *Test Log:* …`）。
 - 舊入口 `GET /v1/ui/mission` 這個 PR 不動，PR 4 換畫面時拿掉。沒有新錯誤碼。
+
+## 底線 F8 與不再寫交班檔（2026-12-01，ADR-0341 git-integration PR 5）
+
+- 底線多一類 F8（`HUMAN_ONLY_CATEGORIES`，`FLOOR_LABELS["F8"]="git push or history changes"`），只看終端指令（`terminal_execute`）：推送一類的 git 子指令（`push`、`send-pack`、`http-push`、`send-email`、`imap-send`、`svn`、`p4`、`subtree`）、`git-xxx`、`gh`／`glab`／`hub`／`tea`、別名與外部指令、認不得的 git 全域選項、帶值的 `-c`／`--config-env`／`--exec-path=`、指令裡設 `GIT_` 開頭的環境變數，以及「看」與「整理暫存區」以外的子指令（子指令分大小寫；`merge-base`、`remote` 的看、`config` 的讀取、`reflog`、`worktree list` 也算看；`grep -O`、`--ext-diff`、`--textconv` 算 F8）。另外 `xargs`／`parallel` 帶出的 git、從標準輸入讀指令的 shell（`| sh`）、大括號展開、萬用字元的 git 指令名也算；heredoc 的內文只有交給 shell、`source`，或沒加引號又有 `$(…)`、反引號時才當指令；註解（`#`）略過；`config --comment`（含縮寫 `--co`、`--c`）、`config --` 算 F8（`switch`、`checkout`、`branch`、`tag` 只准列舉的完整選項，`stash` 只准不帶參數或 `list`、`show`）。名單在 `utils/git_command.py`。
+- 三種模式都是 `HUMAN_ONLY`：有人在場跳卡（`human_only: true`），沒人在場回 `permission_denied`（`reason=human_only`），審查員與 YOLO 都推翻不了；黑名單的 DENY 照舊優先。F1–F7 同時命中時 `metadata["hard_floor"]` 是原本的類別。`/debug/execute` 在 YOLO 下也拒絕。
+- 換靈魂存對話（`POST /v1/ui/sessions/{session_id}`）不再在專案根寫 `.touka_handover.md`；已經有的不刪。回應不變。
+- 端點、請求／回應 schema、OpenAPI、錯誤碼都不變。
 
 ## 子代理在專用空間的專案裡跑指令（2026-11-26，ADR-0333）
 
@@ -167,6 +174,7 @@
 - 插話（ADR-0249 的 `POST …/interjections`）：進佇列前跑 UserPromptSubmit，擋下回 403 `HOOK_PROMPT_BLOCKED`（`detail.reason`），不進佇列；hook 執行期間串流換代或結束時回 404 `STREAM_NOT_FOUND`。
 - SNS：外人訊息等 hook 跑過、pipeline 開始回覆後才寫進對話（回覆是串流，寫好之前不讀）；被 UserPromptSubmit 擋下的不寫、不回覆外人，也不往外丟錯（只記 log），其他錯誤照舊寫。寫入失敗回 `SESSION_SAVE_FAILED`，不讀回覆、不呼叫模型。
 - 系統說明是小提示（ADR-0322 PR 2b）：工具計時與失敗、工具例外（原文先消毒）、政策攔截、hook 拒絕、沒人在場無法核准、工具輪額度與成本上限、不經網頁時的中斷、拒答、安全過濾、工具幻覺、照抄紀錄、記憶幻覺、誠實度警報都送 `turn_notice` SSE 事件（`utils/turn_notices.py`；`kind` 固定列舉、`params`、給擴充顯示的 `text`），不再接進回覆文字；原本的 `log` 事件不再產生。網頁文字版存檔、心跳、SNS，以及 VS Code 擴充與 API 帶 `session_id` 時的舊串流存檔，把它存在助理節點的 `notices`（被停時另標 `generationStopped`）；SNS 只外送模型寫的文字；非串流請求的回覆不會是小提示。組歷史（`annotate_node`、`sanitize_history`）拿掉舊對話裡的日誌行。AI 問問題沒等到回答的那段說明照舊在回覆文字裡（ADR-0308）。
+- 工具事件的位置與時間（ADR-0342）：`tool_result` 一律帶 `tool`（工具名稱，只加欄位）；`react_core` 轉發給畫面時，`tool_result` 與工具例外的 `error` 加 `finished_at`（epoch 毫秒整數，`tool_events.stamp_finished_at`）。單一工具的小提示（`turn_notices.PER_TOOL_NOTICE_KINDS`，7 種）的 `params` 帶 `call_id`；新種類 `review_denied`（Auto 審查員不准，錯誤 JSON 的 `reason` 是 `approval_flow.AUTO_REVIEW_DENIED_REASON`），`approval_blocked` 只留給沒人在場。供應商沒給工具編號時的備用編號 `call_{毫秒}_{序號}` 不重複。`ToolStepCollector` 記 `textAt`（`utils/text_position.sse_text_delta` 判斷文字、UTF-16 計）、`finishedAt`、`durationMs`，把沒有對應步驟的結果建成一步（失敗的標 `blocked`，另設上限 `MAX_BLOCKED_STEPS` 10，不占 30 步）；存檔時心跳照去掉的開頭空白往前移、各路徑照存下的文字長度收（`node_fields(text_shift=, text_length=)`）。工具紀錄跳過 `blocked`。
 - SNS 回覆先送再存（ADR-0322 PR 2a）：收完回覆、送出前先確認對話還在、還歸這個靈魂（串流期間改歸別的靈魂就照舊 `SESSION_SCOPE_MISMATCH`、被刪掉就 `SESSION_SAVE_FAILED`，都不送）；只有空白的回覆不送、也不算沒送到；外送模型寫的文字，模型失敗時再接固定失敗文字；存下的只有模型寫的文字，失敗加 `generationFailed`，送不出去（adapter 回 `False` 或丟例外）加 `deliveryFailed` 與 `deliveryPlatform`。送出之後存檔失敗只記 log（`SESSION_SAVE_FAILED` 或歸屬改變的代碼），不往 adapter 丟。SNS 群聊不存對話，照舊只外送。
 - 模型回合失敗：文字在 `RoundError` 建立時遮罩並限 300 字；SNS 來的對話（單人與群聊）對外與存檔只留固定文字（`sns_source`，由閘道標記）。
 - 事件內容：PreToolUse／PostToolUse 的 `tool_input` 是模型送來的參數（不含執行器之後補上的欄位）；模型叫舊工具名稱時另帶 `tool_aliases`（對應的新名稱），matcher 兩者都比對；MCP 工具另比對 `server__tool` 與 `mcp__server__tool`（模型用裸名稱叫也一樣）。
@@ -376,15 +384,19 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 
 - 模式值：對話存檔（`POST /v1/ui/sessions/{session_id}`）、`/debug/execute`、`/heartbeat/awaken` 的 `auth_level` 只收 `Manual`／`Auto`／`YOLO`，舊名稱回 422。讀取已存的舊值時 `ReadOnly`、`SafeAuto` 與看不懂的值當 `Manual`、`FullYOLO` 當 `YOLO`；快照、清單、ToolLayer、MCP MRTR 都只看到新名稱，下一次存檔自然寫回新名稱。
 - 模式授權在對話存檔時判定：存檔後是 Auto／YOLO 的對話，只有 admin 或該靈魂的擁有者能寫；能存取這個對話、但兩者都不是的人，寫入照樣成功、模式存成 `Manual`（前端重讀後顯示）。請求 body 的 `auth_level`（聊天、IDE 帶的）不是模式來源，MonitorLayer 不再處理模式。無痕請求一律 `Manual`，即使帶著已存成 Auto／YOLO 的 session id（ToolLayer 在所有模式來源之後最後套 `enforce_incognito_manual`，子代理執行 ctx 也套）。
-- 決策：`AuthPoliciesConfig.evaluate` 先看程式常數底線（F1–F7），再看黑名單、風險分類與三模式表。新效果 `HUMAN_ONLY`（只有人能核准）與 `REVIEW`（Auto 的終端與 dangerous 工具交審查員）。
+- 決策：`AuthPoliciesConfig.evaluate` 先看程式常數底線（F1–F8；F8 見 ADR-0341），再看黑名單、風險分類與三模式表。新效果 `HUMAN_ONLY`（只有人能核准）與 `REVIEW`（Auto 的終端與 dangerous 工具交審查員）。
 - 工具錯誤：無人在場遇到 `HUMAN_ONLY` 回 `permission_denied`（`reason=human_only`）；審查員拒絕、無人在場不跑終端、需要人但沒人在場分別帶 `touka_error_code` 1118 `AUTO_REVIEW_DENIED`、1119 `AUTO_REVIEW_HEADLESS_TERMINAL`、1120 `AUTO_REVIEW_UNAVAILABLE`。
 - 審批事件：`tool_approval_request` 多兩個選用欄位，`review_reason`（審查員轉人的理由，截到 300 字）與 `human_only: true`（只有人能核准）；沒有新事件種類，核准仍走 `/v1/tools/approve/{exec_id}`，只有人類核准能滿足 `HUMAN_ONLY`。
 - 審查員設定：`GET`／`POST /v1/autonomy` 多 `auto_review` 區塊（`model`、`max_tokens`、`timeout_s`、`headless_terminal`；`model` 預設空白＝每次轉人或拒絕）。`auto_review` 有變更時只有人類 admin 能改（其他回 403 `AUTH_ADMIN_REQUIRED`，其他欄位照舊 Owner／Debugger／admin）；新設定的 `model` 必須空白或在 reviewer-models 清單內，否則 422 `VALIDATION_ERROR`（R-2c）。新端點 `GET /v1/autonomy/reviewer-models`（Owner／Debugger／admin）回 `{"models":[{"id","name","provider"}]}`，只列供應商金鑰已設定、啟用中的一般模型。費用經 `complete_once` 記在被審的靈魂、provider 標籤 `auto_reviewer`。
 - `<continuity>` 多「這段對話是什麼」（SNS 一律外人、家、心跳在家或頻道、子對話、內部頻道、無痕）；SNS 訊息在固定開頭之後多一行平台、私訊或公開、發言者名稱（中和過）與代號、附件數（ADR-0322 PR 3）。
 - 心跳：`security_level` 的 `safe`→Auto、`full`→YOLO、其他→Manual；`/retrigger` 固定 Auto。脈衝在 `dispatch_request` 前跑 ToolLayer，請求第一次帶工具（KF-4）。
-- `/debug/execute`：YOLO 下遇到底線 F1–F4、F7 指令也拒絕（`reason=human_only`）。
+- `/debug/execute`：YOLO 下遇到底線 F1–F4、F7、F8 指令也拒絕（`reason=human_only`）。
 - IDE：只有人類在 Touka 卡片核准時，`call_ide_tool` 才在 tools/call 的 `_meta` 放 `"touka.dev/human-approval"`（HMAC 標記，見 IDE_INTERFACE）。
 - OpenAPI 已在沙盒內重生（模式 Literal、`auto_review`、審查員模型清單）。
+
+## 專案規則檢查（第 22 項 E3，ADR-0340，禁令 70）
+- 專案多一個「給審查員的規則」欄位（上限 8,000 字）。`GET /v1/ui/projects/{id}/reviewer-rules`（看得到專案就能讀）回 `{rules, can_edit, max_chars}`；`PUT` 同一路徑 body `{rules}` 存（只有人類的專案主人或人類管理員，其他 403 `AUTH_PERMISSION_DENIED`；專案不存在 404 `SESSION_NOT_FOUND`；超過上限 422；只有空白＝清掉；換行與 tab 以外的看不見的字元 422 `PROJECT_RULES_HIDDEN_CHARACTERS`）；`GET .../reviewer-rules/import` 讀專案根目錄的 `AGENTS.md`，拿掉看不見的字元後回 `{text, chars, too_long, hidden_removed}`、不存（權限同存；沒有檔案 404 `PROJECT_RULES_FILE_MISSING`、不是一般檔案或路上有連結 422 `PROJECT_RULES_FILE_UNREADABLE`、超過 256 KB 413 `PROJECT_RULES_FILE_TOO_LARGE`）。`POST /v1/ui/projects/save` 不碰這一欄；`/projects/list` 與專案總覽也會帶 `reviewer_rules`（看得到專案的人）。
+- Auto 審查員原本判 `allow`、而且這一輪的專案（ctx 優先，子代理也算）設了規則時，另外送一次只看規則、使用者原意與動作的檢查，回 `complies`／`violates`。違反轉人（原因碼 `project_rules`，審批卡的 `review_reason` 是「This may break the project's reviewer rules: …」）；檢查失敗 `project_rules_failed:<原因>`、讀不到規則或專案 `project_rules_unreadable`，一律轉人，從不放行、從不拒絕。沒設規則時原本的審查逐字不變。費用同樣記在被審的靈魂，provider 標籤 `auto_reviewer`。
 
 ## 模型溝通層第 4a 段：插話佇列與端點（ADR-0249）
 
@@ -450,6 +462,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - 演化工具：`evolution_implement_and_verify` 不再是自帶審批，照一般工具過政策。Manual 有人在場時先送一張一般的 `tool_approval_request`（很長的參數可能只預覽前段），核准才建 venv、pip、驗證；無人在場時 executor 回 `permission_denied`（`reason=approval_required`）、什麼都不跑。`submit_for_deploy=True` 時部署前仍有 `skill_creation_approval_request` 卡（無人在場照舊 fail-closed）；Auto、YOLO 行為不變。自帶審批工具剩 `request_skill_install`、`request_mcp_creation`。
 - MCP stdio 伺服器的啟動環境＝`LAUNCH_ENV_ALLOWLIST`（`protocols/mcp/environment.py`）內的父環境變數＋條目自己的 `env`（解析哨兵）＋`TOOL_BASE_URL`；`PATH`、`HOME`、`SYSTEMROOT` 一類由 MCP SDK 照舊帶。不再繼承 Touka 與廠商金鑰，也不再拿到 `PYTHONPATH`、`HF_HOME`、`HTTP_PROXY`／`HTTPS_PROXY`、Windows 的 `HOME`；需要的值寫進 `POST /mcp/ui/config` 條目的 `env`。創建引擎試跑用同一個白名單＋spec 宣告的 `env`（不解析哨兵）。
 - 終端自我修復：`execute_command` 與 `get_command_result` 的結果帶非 0 `[EXIT_CODE: N]` 時，回給模型的工具結果後面附修復提示，串流送 `repair` 進度事件（`attempt`、`max_attempts`）；0 時重置次數。同一個 session 的同一個 `execution_id` 只計一次。只是提示文字，下一次執行照常過政策。
+- 指令輸出存成檔案（第 22 項 E2，ADR-0340）：`execute_command` 多一個選填 `save_output`（布林，預設 false），要不要核准照舊只看指令。設了時 Touka 把它收到的輸出（含逾時訊息與埠提示）存進個人空間的 `outputs/commands/<UTC 時間>-<執行編號>.txt`（時間是存檔時；子代理存進派它的靈魂的，檔名後面加 `-sub<代號>`），檔頭寫指令、結束碼或已停止、開始與結束時間；超過 5 MiB 保留開頭 1 MiB 與結尾 4 MiB。每個個人空間保留最新 50 個，只刪 Touka 的檔名。結果附位置、大小、檔案的 sha256 與存在誰的個人空間：JSON 結果是 `saved_output` 欄位 `{path, bytes, sha256, saved_in}`（`saved_in` 是 `own` 或 `dispatching_soul`；排在第一個鍵 `ok`／`error_class` 後面），文字結果是第一行 `Full output saved: <路徑> (<N> bytes, sha256 <hex>) in your personal drive`（子代理是 `in the personal drive of the soul that dispatched you`）；沒存時是 `{"not_saved": 原因}` 或 `Output not saved: 原因`（`save_output` 不是布林時也是）。前景、背景、等核准（核准後才算）、被停止都存，只存一次；背景與核准後的指令先定案結果再存，存檔途中 `stop_command` 回已完成、不改結果。`stop_command` 與 `get_command_result` 最多等 10 秒把位置附上。重置或刪除中、派它的不是靈魂、個人空間還不存在時不存；重置與刪除在清除前等自己的背景與核准後指令收尾（含存檔），再最多等 10 秒讓其他已在寫的存檔寫完。
 - 互審驗證指令的審批卡（`call_id` 為 `<request_review 的 call_id>:verify:<n>`）：Auto 審查員轉人時帶 `review_reason`，底線（`HUMAN_ONLY`）的指令帶 `human_only: true`，欄位和第 2c 段的終端卡相同。
 - Anthropic 形狀入口（`/v1/messages`）接非 Claude 模型時，呼叫端明確給的 `max_tokens` 會帶過去（Gemini 是 `generationConfig.maxOutputTokens`）；沒給時照舊不帶。仍不送取樣參數。內部呼叫端照舊：子代理不帶上限（Claude 用預設 8192），評分卡（`POST /v1/debug/scorecard/run`）的情境上限只給 Claude。L2 自訂模型設定的 `max_tokens` 在這個入口也會帶給非 Claude 的基礎模型（和 openai 協定一致）。
 - 設定：`ENABLE_SCHEDULER` 從 Settings 與 `ToukaProxy/.env.example` 刪除；舊 `.env` 還留著這個鍵時照常載入（`extra="ignore"`）。
@@ -1002,7 +1015,7 @@ edit_soul沿既有0-based/min50/protected delete；dispatch_subagent_group每批
 ### 1. 工具執行安全與三種模式 (HITL & Auth Modes) ⭐
 所有具備執行能力的工具調用都會觸發二次攔截與 ABAC 策略判定：
 1. **策略決策與參數透傳**：執行器構造 `PolicyContext`（包含 `AgentIdentity` 與這次執行的 `auth_level`：對話讀 session row，子代理沿用父代理，心跳用排程設定的模式；不採請求參數）。
-2. **三種模式（ADR-0246）**：唯讀類工具三種模式都 `ALLOW`；黑名單恆 `DENY`；底線 F1–F4、F7 三種模式都是 `HUMAN_ONLY`。
+2. **三種模式（ADR-0246）**：唯讀類工具三種模式都 `ALLOW`；黑名單恆 `DENY`；底線 F1–F4、F7、F8 三種模式都是 `HUMAN_ONLY`。
     - **Manual**: 其餘工具與指令都要使用者確認（`CONFIRM`）。
     - **Auto**: safe 類 `ALLOW`；終端與 dangerous 工具 `REVIEW`（交審查員）；F5、F6 與動態 shell 寫法 `HUMAN_ONLY`。
     - **YOLO**: 黑名單與底線以外 `ALLOW`。

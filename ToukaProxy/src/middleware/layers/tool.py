@@ -499,13 +499,13 @@ class ToolLayer(ProxyLayer):
         # （舊實作僅寫入 ctx["mission_awareness"]，區塊因而永不注入——靜默流失）。
         # 比照 _inject_availability_note：由本層自行注入 <mission_awareness>。
         # 無痕（ADR-0086）與 SNS 觸發的回合（外人，ADR-0276）不自動帶看板，和 <continuity>
-        # 一致（無痕也不列任務工具；SNS 回合本來就沒有工具）。只帶這段對話的那張（ADR-0340）。
+        # 一致（無痕也不列任務工具；SNS 回合本來就沒有工具）。只帶這段對話的那張（ADR-0343）。
         if incognito or ctx.get("sns_source"):
             return
         await self._inject_board(request, ctx, identity)
 
     async def _inject_board(self, request: Any, ctx: Any, identity: AgentIdentity) -> None:
-        """這段對話沒做完的清單注入 system；讀不到不中斷對話（ADR-0340）.
+        """這段對話沒做完的清單注入 system；讀不到不中斷對話（ADR-0343）.
 
         查不到對話綁給誰時寫一行「這一輪讀不到」：同一回合之後工具查得到時，模型才不會以為沒有
         清單而整張換新（做到一半的清單另有換新規則擋）。其他讀不到的情況當成沒有清單、記 log。

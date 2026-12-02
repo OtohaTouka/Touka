@@ -127,6 +127,8 @@ export const MODEL_EMPTY_REPLY_REQUEST = "E2E_MODEL_EMPTY_REPLY 這則會失敗"
 export const MODEL_HOLD_REQUEST = "E2E_MODEL_HOLD 等一下再回";
 export const FAKE_TEXT_REPLY = "假模型的回覆：收到。";
 export const FAKE_AFTER_TOOL_REPLY = "假模型的回覆：工具結果收到。";
+// 串流叫工具的那一輪先寫的字（chat-readability A2：畫面照順序把工具放在這段字和後面的回覆之間）
+export const FAKE_BEFORE_TOOL_TEXT = "假模型：先用工具看一下。";
 // 假模型看到就回一個成品（artifact-feedback）：React 計數器開頭照一般寫法 import React，
 // 驗框裡的 require 交得出 React；HTML 那個拿來看成品區的順序與較舊／較新。
 export const ARTIFACT_REACT_REQUEST = "E2E_ARTIFACT_REACT 給我計數器";

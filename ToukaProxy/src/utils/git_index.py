@@ -36,8 +36,13 @@ MAX_TOTAL_NAME_BYTES = 32 * 1024 * 1024
 
 _HEADER = struct.Struct(">4sII")
 _ENTRY_FIXED = 62  # ctime、mtime、dev、ino、mode、uid、gid、size（各 4）＋物件編號 20＋旗標 2
-_MODE_OFFSET = 24
+_STAT = struct.Struct(">10I")  # ctime 秒、奈秒、mtime 秒、奈秒、dev、ino、mode、uid、gid、size
+_OID_OFFSET = 40
 _FLAGS_OFFSET = 60
+_ASSUME_VALID = 0x8000
+_STAGE_SHIFT = 12
+_SKIP_WORKTREE, _INTENT_TO_ADD = 0x4000, 0x2000
+_KNOWN_EXTENDED = _SKIP_WORKTREE | _INTENT_TO_ADD
 _SHA1_BYTES = 20
 _SHA256_BYTES = 32
 _NAME_MASK = 0xFFF
@@ -66,8 +71,51 @@ class IndexEntries:
     submodules: tuple[bytes, ...]
 
 
+@dataclass(frozen=True)
+class IndexEntry:
+    """index 的一項（衝突的每個 stage 各一項），依 index 的順序；``name`` 同 ``IndexEntries``."""
+
+    name: bytes
+    mode: int
+    oid: str  # 物件編號（40 個小寫十六進位）
+    stage: int
+    ctime: tuple[int, int]  # （秒, 奈秒）
+    mtime: tuple[int, int]
+    dev: int
+    ino: int
+    uid: int
+    gid: int
+    size: int
+    assume_unchanged: bool
+    skip_worktree: bool
+    intent_to_add: bool
+
+    @property
+    def kind(self) -> str:
+        """``file``、``link`` 或 ``submodule``."""
+        return _KINDS[self.mode & _TYPE_MASK]
+
+
 def read_index(data: bytes, *, max_entries: int) -> IndexEntries:
     """解析 index；不合格丟 ``GitIndexError``."""
+    kinds: dict[bytes, str] = {}
+    for entry in _parse(data, max_entries, strict_flags=False):
+        if _STRICTNESS[entry.kind] >= _STRICTNESS[kinds.get(entry.name, "file")]:
+            kinds[entry.name] = entry.kind
+    grouped: dict[str, list[bytes]] = {"file": [], "link": [], "submodule": []}
+    for name, kind in kinds.items():
+        grouped[kind].append(name)
+    return IndexEntries(
+        tuple(grouped["file"]), tuple(grouped["link"]), tuple(grouped["submodule"])
+    )
+
+
+def read_index_entries(data: bytes, *, max_entries: int) -> tuple[IndexEntry, ...]:
+    """每一項的 stat、物件編號、stage 與旗標；檢查同 ``read_index``，另外拒絕保留的延伸旗標位元."""
+    return tuple(_parse(data, max_entries, strict_flags=True))
+
+
+def _parse(data: bytes, max_entries: int, *, strict_flags: bool) -> list[IndexEntry]:
     if len(data) < _HEADER.size + _SHA1_BYTES:
         raise GitIndexError(INDEX_INVALID)
     signature, version, count = _HEADER.unpack_from(data)
@@ -79,28 +127,22 @@ def read_index(data: bytes, *, max_entries: int) -> IndexEntries:
     if count > max_entries:
         raise GitIndexError(INDEX_TOO_LARGE)
     try:
-        kinds = _read_body(data, version, count)
+        return _read_body(data, version, count, strict_flags)
     except GitIndexError as exc:
         if exc.reason == INDEX_INVALID and data[-_SHA256_BYTES:] == bytes(_SHA256_BYTES):
             # 全零的檢查碼分不出是哪一種；當 SHA-1 讀不懂時，可能是 SHA-256 加 index.skipHash
             raise GitIndexError(INDEX_UNSUPPORTED) from exc
         raise
-    grouped: dict[str, list[bytes]] = {"file": [], "link": [], "submodule": []}
-    for name, kind in kinds.items():
-        grouped[kind].append(name)
-    return IndexEntries(
-        tuple(grouped["file"]), tuple(grouped["link"]), tuple(grouped["submodule"])
-    )
 
 
-def _read_body(data: bytes, version: int, count: int) -> dict[bytes, str]:
-    """項目與擴充段（檢查碼之前）；回名稱 → 種類."""
+def _read_body(data: bytes, version: int, count: int, strict_flags: bool) -> list[IndexEntry]:
+    """項目與擴充段（檢查碼之前）."""
     end = len(data) - _SHA1_BYTES
-    kinds, pos, has_empty = _read_entries(data, version, count, end)
+    entries, pos, has_empty = _read_entries(data, (version, count, end), strict_flags)
     _check_extensions(data, pos, end)  # 先看擴充段：split index 的項目名稱是空的
     if has_empty:
         raise GitIndexError(INDEX_INVALID)
-    return kinds
+    return entries
 
 
 def _check_trailer(data: bytes) -> None:
@@ -117,21 +159,23 @@ def _check_trailer(data: bytes) -> None:
 
 
 def _read_entries(
-    data: bytes, version: int, count: int, end: int
-) -> tuple[dict[bytes, str], int, bool]:
-    """依序讀 ``count`` 個項目；回（名稱 → 種類, 擴充段的起點, 有沒有空名稱）."""
-    kinds: dict[bytes, str] = {}
+    data: bytes, shape: tuple[int, int, int], strict_flags: bool
+) -> tuple[list[IndexEntry], int, bool]:
+    """依序讀項目（``shape`` 是版本、項目數、檢查碼的位置）.
+
+    回（項目, 擴充段的起點, 有沒有空名稱）；空名稱的項目不列。
+    """
+    version, count, end = shape
+    entries: list[IndexEntry] = []
     pos, previous, total, has_empty = _HEADER.size, b"", 0, False
     for _ in range(count):
         if pos + _ENTRY_FIXED > end:
             raise GitIndexError(INDEX_INVALID)
-        mode = struct.unpack_from(">I", data, pos + _MODE_OFFSET)[0]
+        start = pos
         flags = struct.unpack_from(">H", data, pos + _FLAGS_OFFSET)[0]
-        name_start = pos + _ENTRY_FIXED
-        if flags & _EXTENDED_FLAG:
-            if version < 3:
-                raise GitIndexError(INDEX_INVALID)
-            name_start += 2
+        extended, name_start = _extended_flags(data, pos, flags, version)
+        if strict_flags and extended & ~_KNOWN_EXTENDED:
+            raise GitIndexError(INDEX_UNSUPPORTED)
         if version == 4:
             name, pos = _v4_name(data, name_start, end, previous, flags & _NAME_MASK)
         else:
@@ -139,14 +183,35 @@ def _read_entries(
         total += len(name)
         if total > MAX_TOTAL_NAME_BYTES:
             raise GitIndexError(INDEX_TOO_LARGE)
-        kind = _kind(mode)
+        entry = _entry(data, start, name, flags, extended)
         previous = name
         if not name:
             has_empty = True
             continue
-        if _STRICTNESS[kind] >= _STRICTNESS[kinds.get(name, "file")]:
-            kinds[name] = kind
-    return kinds, pos, has_empty
+        entries.append(entry)
+    return entries, pos, has_empty
+
+
+def _extended_flags(data: bytes, pos: int, flags: int, version: int) -> tuple[int, int]:
+    """（延伸旗標, 名稱的起點）；v2 不能有延伸旗標."""
+    if not flags & _EXTENDED_FLAG:
+        return 0, pos + _ENTRY_FIXED
+    if version < 3:
+        raise GitIndexError(INDEX_INVALID)
+    return struct.unpack_from(">H", data, pos + _ENTRY_FIXED)[0], pos + _ENTRY_FIXED + 2
+
+
+def _entry(data: bytes, pos: int, name: bytes, flags: int, extended: int) -> IndexEntry:
+    c_s, c_ns, m_s, m_ns, dev, ino, mode, uid, gid, size = _STAT.unpack_from(data, pos)
+    _kind(mode)
+    oid = data[pos + _OID_OFFSET : pos + _OID_OFFSET + _SHA1_BYTES].hex()
+    return IndexEntry(
+        name, mode, oid, (flags >> _STAGE_SHIFT) & 3, (c_s, c_ns), (m_s, m_ns),
+        dev, ino, uid, gid, size,
+        assume_unchanged=bool(flags & _ASSUME_VALID),
+        skip_worktree=bool(extended & _SKIP_WORKTREE),
+        intent_to_add=bool(extended & _INTENT_TO_ADD),
+    )
 
 
 def _kind(mode: int) -> str:

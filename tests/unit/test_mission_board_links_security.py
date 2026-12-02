@@ -188,7 +188,7 @@ def test_the_board_endpoint_treats_a_linked_board_as_no_mission(world: dict[str,
 async def test_the_task_list_endpoint_treats_a_linked_board_as_none(
     world: dict[str, Path], scope_db: Any
 ) -> None:
-    """任務清單讀取入口（ADR-0340 PR 3）：看板資料夾換成連結，回 null，另一端沒被讀出、也沒變。"""
+    """任務清單讀取入口（ADR-0343 PR 3）：看板資料夾換成連結，回 null，另一端沒被讀出、也沒變。"""
     _ = scope_db
     await seed("chat", ALICE)
     target = _swap(world, "missions", "fake_boards")

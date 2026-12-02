@@ -256,7 +256,8 @@ const briefItem = (step: Obj) => `${toolName(step)} ${outcome(step)[0]}`;
 
 /** MCP 表單互動不是工具呼叫；互審驗證指令不是自己跑的；不是物件的舊資料略過。 */
 function listable(step: unknown): step is Obj {
-  if (!isObj(step) || isObj(step.interaction)) return false;
+  // 被擋下、沒有執行的步驟（chat-readability A2；以前不存成步驟）不列，紀錄維持原樣
+  if (!isObj(step) || isObj(step.interaction) || step.blocked === true) return false;
   return !(typeof step.id === 'string' && step.id.includes(VERIFY_ID));
 }
 

@@ -30,6 +30,8 @@ NOTICE_TOOL_EXCEPTION = "tool_exception"
 NOTICE_TOOL_BLOCKED = "tool_blocked"
 NOTICE_HOOK_DENIED = "hook_denied"
 NOTICE_APPROVAL_BLOCKED = "approval_blocked"
+# chat-readability A2：審查員不准（以前和「攔截未授權調用」共用一種，畫面分不出來）
+NOTICE_REVIEW_DENIED = "review_denied"
 NOTICE_ROUNDS_EXHAUSTED = "rounds_exhausted"
 NOTICE_COST_EXHAUSTED = "cost_exhausted"
 NOTICE_INTERRUPTED = "interrupted"
@@ -46,6 +48,7 @@ NOTICE_KINDS = (
     NOTICE_TOOL_BLOCKED,
     NOTICE_HOOK_DENIED,
     NOTICE_APPROVAL_BLOCKED,
+    NOTICE_REVIEW_DENIED,
     NOTICE_ROUNDS_EXHAUSTED,
     NOTICE_COST_EXHAUSTED,
     NOTICE_INTERRUPTED,
@@ -55,6 +58,17 @@ NOTICE_KINDS = (
     NOTICE_RECORD_IMITATION,
     NOTICE_MEMORY_HALLUCINATION,
     NOTICE_HONESTY,
+)
+# 只講單一工具的小提示（帶 ``call_id``）：畫面上那個工具已經有一列時不重複列出；其他種類是整回合的
+# 警告，醒目顯示。和前端 ``turnNotices.ts`` 同名常數一字不差（測試比對）。
+PER_TOOL_NOTICE_KINDS = (
+    NOTICE_TOOL_FINISHED,
+    NOTICE_TOOL_FAILED,
+    NOTICE_TOOL_EXCEPTION,
+    NOTICE_TOOL_BLOCKED,
+    NOTICE_HOOK_DENIED,
+    NOTICE_APPROVAL_BLOCKED,
+    NOTICE_REVIEW_DENIED,
 )
 
 # 舊對話裡的日誌行：(開頭, 結尾)。從開頭比對到它產生時自帶的結尾為止（不比到行尾，模型在同一行
@@ -107,11 +121,12 @@ def turn_notice_event(kind: str, text: str, **params: Any) -> dict[str, Any]:
     }
 
 
-def tool_exception_notice(tool: str, detail: str) -> dict[str, Any]:
+def tool_exception_notice(tool: str, detail: str, call_id: str = "") -> dict[str, Any]:
     """工具出例外：例外原文先消毒才放進小提示（會被存下、畫面看得到）."""
     safe = sanitize_error_text(detail)
+    ids = {"call_id": call_id} if call_id else {}
     return turn_notice_event(
-        NOTICE_TOOL_EXCEPTION, f"❌ 執行發生例外：{safe}", tool=tool, detail=safe
+        NOTICE_TOOL_EXCEPTION, f"❌ 執行發生例外：{safe}", tool=tool, detail=safe, **ids
     )
 
 

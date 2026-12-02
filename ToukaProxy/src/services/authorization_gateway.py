@@ -110,6 +110,19 @@ def can_drive_soul(identity: AgentIdentity, soul: AgentIdentity) -> bool:
     return identity.agent_id in (soul.agent_id, "DebugAgent")
 
 
+def can_edit_project_reviewer_rules(identity: AgentIdentity, project_owner: str | None) -> bool:
+    """專案「給審查員的規則」能不能存與匯入（ADR-0340 E3，禁令 70）。
+
+    人類的專案主人本人，或人類管理員；沒有主人的舊專案只有人類管理員。管理員代打、靈魂、
+    Debugger 都不行。不是 Depends：呼叫端查出專案主人後自己呼叫。
+    """
+    if not identity.is_human:
+        return False
+    if project_owner and identity.agent_id == project_owner:
+        return True
+    return identity.is_admin_human()
+
+
 def only_admins_own(identity: AgentIdentity) -> bool:
     """這個代理人有擁有者，而且全是人類管理員（照 ``users.json`` 的 ``owned_agents``）。
 

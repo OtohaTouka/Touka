@@ -83,7 +83,7 @@ class MissionTaskInput(PublicToolInput):
     @field_validator("task_id")
     @classmethod
     def validate_task_id(cls, value: str) -> str:
-        """新步驟的編號和 ``MissionManager`` 同一條規則（ADR-0340 PR 2）."""
+        """新步驟的編號和 ``MissionManager`` 同一條規則（ADR-0343 PR 2）."""
         check_task_id(value)
         return value
 
@@ -175,7 +175,7 @@ class MissionReviewInput(MissionTargetInput):
 
 
 class MissionAddInput(MissionTargetInput):
-    """Public input model for MissionAdd（ADR-0340 PR 2）."""
+    """Public input model for MissionAdd（ADR-0343 PR 2）."""
 
     action: Literal["add_tasks"]
     tasks: list[MissionTaskInput] = Field(
@@ -187,7 +187,7 @@ class MissionAddInput(MissionTargetInput):
 
 
 class MissionEditInput(MissionTargetInput):
-    """Public input model for MissionEdit（ADR-0340 PR 2）：只限還沒開始的步驟."""
+    """Public input model for MissionEdit（ADR-0343 PR 2）：只限還沒開始的步驟."""
 
     action: Literal["edit_task"]
     task_id: str = Field(description="要改寫的子任務 ID（只限 TODO）")
@@ -208,7 +208,7 @@ class MissionEditInput(MissionTargetInput):
 
 
 class MissionRemoveInput(MissionTargetInput):
-    """Public input model for MissionRemove（ADR-0340 PR 2）：只限還沒開始的步驟."""
+    """Public input model for MissionRemove（ADR-0343 PR 2）：只限還沒開始的步驟."""
 
     action: Literal["remove_task"]
     task_id: str = Field(description="要拿掉的子任務 ID（只限 TODO、沒有別的步驟依賴它）")

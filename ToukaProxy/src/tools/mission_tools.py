@@ -8,7 +8,7 @@ ADR-0051 擴充：
   - initialize + notify_on_complete=True → 為每個 task 生成 callback_token
   - await_dispatch_result → 在同一個 ReAct loop 內等待 DispatchAgent 回呼結果
 
-ADR-0340 PR 2：每個動作一個函式，都回 ``ActionOutcome``；``mission_tools`` 只做字面比對分派
+ADR-0343 PR 2：每個動作一個函式，都回 ``ActionOutcome``；``mission_tools`` 只做字面比對分派
 （守衛 #45 只看它的本體）、錯誤包裝與無條件的收尾（``_finish_action``）。新動作 add_tasks、
 edit_task、remove_task 調整還沒開始的步驟。PR 3：收尾時把寫好的清單推到這段對話的畫面。
 """
@@ -37,7 +37,7 @@ from src.services.auto_reviewer import auto_reviewer
 from src.services.autonomy import autonomy_service
 from src.services.dispatch_callback_store import get_callback_store
 from src.services.hooks.lifecycle import notify_task_completed, notify_tasks_created
-from src.services.isolation.policy import session_project_root
+from src.services.isolation.policy import session_project_id_strict, session_project_root
 from src.services.mission_conversation import ConversationLookupError, board_conversation
 from src.services.mission_status import board_text, task_status_parts
 from src.services.resource_manager import resource_manager
@@ -62,7 +62,7 @@ logger = logging.getLogger(__name__)
 
 _SUBAGENT_MINUTES = limit_minutes(SUBAGENT_TIMEOUT_SECONDS)
 _AWAIT_STOP_HINT = "先做別的事或先回報，不要連續重複等。"
-# 這次寫入為了騰出空間清掉了其他對話很久沒動、沒做完的清單：失效不沉默（ADR-0078、0340）
+# 這次寫入為了騰出空間清掉了其他對話很久沒動、沒做完的清單：失效不沉默（ADR-0078、0343）
 IDLE_LISTS_CLEARED_NOTE = (
     "Note: to make room, {count} unfinished task list(s) of other conversations, not updated "
     f"for over {STALE_OPEN_BOARD_DAYS} days, were cleared and cannot be restored. Tell the user; "
@@ -140,7 +140,7 @@ def _render_board(mission: Any) -> str:
     """``get_board`` 的 Markdown（從 ``mission_tools`` 拆出，複雜度棘輪）.
 
     清單文字是模型寫的（外部派工的工人也寫得到）：每個欄位經 ``board_text`` 壓成一行、中和區塊
-    標籤，換行不能假裝成另一步（ADR-0340 PR 3）。
+    標籤，換行不能假裝成另一步（ADR-0343 PR 3）。
     """
     res = [f"## 📋 Mission: {board_text(mission.goal)}"]
     res.append(f"**Overall Status:** {mission.status}")
@@ -342,7 +342,7 @@ async def _request_review(call: MissionCall, kwargs: dict[str, Any]) -> ActionOu
 
     完整往返由主 agent 依回傳的 review_status 決策（APPROVED→可 DONE；REVISING→修正後再
     request_review；BLOCKED_FOR_HUMAN→human-ack）。已做完的步驟在蒐證、跑驗證指令、呼叫審查
-    模型之前就擋（不先花錢才失敗；ADR-0340 PR 2）。
+    模型之前就擋（不先花錢才失敗；ADR-0343 PR 2）。
     """
     task_id = kwargs.get("task_id")
     if not task_id:
@@ -380,12 +380,15 @@ async def _request_review(call: MissionCall, kwargs: dict[str, Any]) -> ActionOu
     approver = _review_approver(call, kwargs)
     # U2c-3：Auto 下 REVIEW 級驗證指令先由審查員決定（allow 才跑、escalate 再問人）
     session_id = kwargs.get("session_id")
+    run_ctx = call.ctx or {}
     reviewer = auto_reviewer.command_reviewer(
         call.identity,
-        user_intent=(call.ctx or {}).get("user_intent"),
+        user_intent=run_ctx.get("user_intent"),
         human_present=approver is not None,
         session_id=session_id,
         conversation_key=session_id or str(kwargs.get("request_id") or task_id),
+        # E3：驗證指令在這一輪的專案根跑，也照專案規則檢查（讀不到就轉人）
+        project_lookup=lambda: session_project_id_strict(run_ctx, session_id),
     )
 
     outcome = None
@@ -411,8 +414,8 @@ async def _request_review(call: MissionCall, kwargs: dict[str, Any]) -> ActionOu
             approver=approver,
             reviewer=reviewer,
             # 驗證指令的專案根只來自 session（不讀 project_id kwarg）
-            project_root=await session_project_root(call.ctx or {}, session_id),
-            # 讀和寫審查結論用同一組「目標＋對話」（ADR-0340）
+            project_root=await session_project_root(run_ctx, session_id),
+            # 讀和寫審查結論用同一組「目標＋對話」（ADR-0343）
             target_agent_id=call.target_agent_id,
             conversation=call.conversation,
         )
@@ -487,7 +490,7 @@ async def _update_status(call: MissionCall, kwargs: dict[str, Any]) -> ActionOut
     """改一步的狀態與產出；沒有真的寫入（已做完的那步再標完成）就不發 hook、不記活動.
 
     有沒有寫在 ``MissionManager`` 的鎖裡決定（``last_update_written``），並行兩次標完成也只發
-    一次（ADR-0340 PR 2 審查修正）。
+    一次（ADR-0343 PR 2 審查修正）。
     """
     task_id = kwargs.get("task_id")
     status_str = kwargs.get("status")
@@ -530,7 +533,7 @@ async def _get_board(call: MissionCall, kwargs: dict[str, Any]) -> ActionOutcome
 
 
 def _missing(message: str) -> ActionOutcome:
-    """新動作缺參數：結構化的 VALIDATION_ERROR（禁令 59；ADR-0340 PR 2 審查修正）."""
+    """新動作缺參數：結構化的 VALIDATION_ERROR（禁令 59；ADR-0343 PR 2 審查修正）."""
     return ActionOutcome(build_tool_error(VALIDATION_ERROR, message))
 
 
@@ -590,7 +593,7 @@ async def _remove_task(call: MissionCall, kwargs: dict[str, Any]) -> ActionOutco
 async def _prepare_call(
     action: str, identity: AgentIdentity, kwargs: dict[str, Any]
 ) -> MissionCall:
-    """每段對話一張（ADR-0340）：核對過的這段對話，對不上是不屬於任何對話的那張.
+    """每段對話一張（ADR-0343）：核對過的這段對話，對不上是不屬於任何對話的那張.
 
     外部派工（DispatchAgent）的看板一律用 ""，由 MissionManager 決定。查不到這段對話綁給誰就丟
     ``ConversationLookupError``、整個拒絕，不落到別張（DEV-B 修正）；等子代理結果不碰清單，不查。
@@ -672,7 +675,7 @@ def _shows_on_screen(call: MissionCall) -> bool:
 
 
 async def _push_task_list(call: MissionCall, board: MissionState | None) -> None:
-    """寫好的清單推到這段對話的畫面（ADR-0340 PR 3）；送失敗只記 log，不影響工具結果.
+    """寫好的清單推到這段對話的畫面（ADR-0343 PR 3）；送失敗只記 log，不影響工具結果.
 
     只讀的動作、沒有真的寫入的動作（再標同一個狀態、互審）沒有 ``board``，不送；精簡版沒有審查
     狀態，畫面打開完整版時要重讀讀取入口。

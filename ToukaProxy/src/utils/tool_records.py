@@ -202,8 +202,14 @@ def _brief_item(step: dict[str, Any]) -> str:
 
 
 def _listable(step: Any) -> bool:
-    """MCP 表單互動不是工具呼叫；互審驗證指令不是自己跑的；不是物件的舊資料略過."""
+    """MCP 表單互動、互審驗證指令、被擋下沒有執行的步驟不列；不是物件的舊資料略過.
+
+    互審驗證指令不是自己跑的；被擋下的步驟以前不存成步驟，不列才讓紀錄維持原樣
+    （chat-readability A2）。
+    """
     if not isinstance(step, dict) or isinstance(step.get("interaction"), dict):
+        return False
+    if step.get("blocked") is True:
         return False
     step_id = step.get("id")
     return not (isinstance(step_id, str) and _VERIFY_ID in step_id)

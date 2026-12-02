@@ -133,3 +133,19 @@ describe('stream_tree stores error_class on the step (ADR-0319)', () => {
     expect(next.messages[aid].steps?.[0]).not.toHaveProperty('errorClass');
   });
 });
+
+describe('steps that never ran (chat-readability A2)', () => {
+  // 被擋下、沒有執行的步驟只在畫面上列；當下 AI 已經收到結果，下一輪的工具紀錄和以前一樣不列
+  const ran = { id: 'c1', tool: 'read', args: { path: 'a' }, status: 'success', result: 'ok' };
+  const blocked = {
+    id: 'c2', tool: 'no_such_tool', args: null, status: 'error', blocked: true, textAt: 0,
+    result: '{"error_class": "permission_denied"}', errorClass: 'permission_denied',
+  };
+
+  it('are left out of both record levels', () => {
+    for (const level of ['detailed', 'brief'] as const) {
+      expect(renderToolRecord([blocked, ran], level)).toBe(renderToolRecord([ran], level));
+    }
+    expect(renderToolRecord([blocked], 'detailed')).toBe('');
+  });
+});

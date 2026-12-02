@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { formatBytes } from '@/lib/chat/uploadClassify';
 import { ToolStepTracker } from "./ToolStepTracker";
+import { ReplyTimeline } from "./ReplyTimeline";
 import { InterjectionMarker } from "./InterjectionMarker";
 import { AgentActivityStrip } from "./AgentActivityStrip";
 import { GenerationFailedNotice } from "./GenerationFailedNotice";
@@ -18,8 +19,16 @@ import { TurnNoticeList } from "./TurnNoticeList";
 import { GENERATION_FAILURE_KIND } from '@/hooks/useProgress';
 import { ThinkingFold } from "./ThinkingFold";
 import { MessageNode, TreeHistory } from '@/lib/tree_history';
+import { hasTimeline } from '@/lib/chat/replyTimeline';
+import { splitNotices } from '@/lib/chat/turnNotices';
+import { GROUP_CHAT_ID } from '@/lib/chat/messageNavigation';
 import { useTheme } from "@/lib/ThemeContext";
 import { SafeMarkdown } from "@/components/markdown/SafeMarkdown";
+import { MARKDOWN_BLOCK_COMPONENTS } from "@/components/markdown/markdownBlockComponents";
+
+// 回覆文字框：區塊之間固定間距；段落自己保留換行（UX 規則，見 MARKDOWN_BLOCK_COMPONENTS）；
+// 英文單字不拆成兩行，只有一個字長到放不下時才斷（如很長的網址）
+const REPLY_TEXT_CLASS = "prose dark:prose-invert max-w-none wrap-anywhere leading-relaxed space-y-3";
 
 interface MessageItemProps {
   msg: MessageNode;
@@ -44,6 +53,8 @@ interface MessageItemProps {
   onRequestDislike?: (id: string) => void;
   /** 舊家（ADR-0306）：只能看。改內容、切分支都不會存進去，畫面會和存檔不一致。 */
   readOnly?: boolean;
+  /** 群聊（chat-readability A2）：回覆是幾位成員的段落，照舊分泡泡、工具放最後，不照位置穿插。 */
+  groupChat?: boolean;
 }
 
 export const MessageItem = React.memo(({
@@ -51,7 +62,7 @@ export const MessageItem = React.memo(({
   editingMessageId, setEditingMessageId, editValue, setEditValue,
   handleCopy, handleEditMessage, handleDeleteMessage,
   handleRegenerate, handleSwitchMessage, handleApplyCode,
-  feedback, onFeedback, onRequestDislike, readOnly = false
+  feedback, onFeedback, onRequestDislike, readOnly = false, groupChat = false
 }: MessageItemProps) => {
   const { t } = useTranslation();
   // 外觀打磨包：密度（聊天間距）與泡泡樣式（圓角/方角）。IDE 模式維持自身緊湊樣式不受密度影響。
@@ -74,8 +85,10 @@ export const MessageItem = React.memo(({
   }, []);
 
   const markdownComponents = React.useMemo(() => ({
+    ...MARKDOWN_BLOCK_COMPONENTS,
     pre({ children }: { children?: React.ReactNode }) { return <>{children}</>; },
-    code({ className, children, ...props }: React.ComponentPropsWithoutRef<'code'>) {
+    // react-markdown 會傳 `node`（hast 節點），不能跟著 props 展開到 <code> 上
+    code({ className, children, node: _node, ...props }: React.ComponentPropsWithoutRef<'code'> & { node?: unknown }) {
       const match = /language-(\w+)/.exec(className || '');
       const isBlock = Boolean(className) || String(children).includes('\n');
       const codeContent = String(children).replace(/\n$/, '');
@@ -109,6 +122,26 @@ export const MessageItem = React.memo(({
       );
     }
   }), [handleCopy, handleApplyCode, t]);
+  const renderReplyText = React.useCallback((text: string) => (
+    <div className={REPLY_TEXT_CLASS} style={{ fontSize: 'inherit' }}>
+      <SafeMarkdown components={markdownComponents}>
+        {text}
+      </SafeMarkdown>
+    </div>
+  ), [markdownComponents]);
+  // chat-readability A2：有位置的工具步驟才照順序穿插（群聊、舊資料照舊版面）。群聊看這段對話的模型，
+  // 也看這則回覆自己的發言者（換成單一靈魂之後，之前群聊寫的回覆照樣不穿插）
+  const writtenByGroup = (msg.name ?? '').toLowerCase() === GROUP_CHAT_ID.toLowerCase();
+  const timeline = msg.role === 'assistant' && !groupChat && !writtenByGroup && hasTimeline(msg.steps);
+  // 對到工具列的灰字掛在那一列（被擋下的原因看得到），不在下面重複列；新舊版面、群聊都一樣
+  const stepIds = React.useMemo(
+    () => (msg.role === 'assistant' && msg.steps?.length ? new Set(msg.steps.map(step => step.id)) : undefined),
+    [msg.role, msg.steps],
+  );
+  const stepNotes = React.useMemo(
+    () => (stepIds ? splitNotices(msg.notices ?? [], stepIds).byStep : undefined),
+    [stepIds, msg.notices],
+  );
   const siblings = parent 
     ? parent.childrenIds 
     : Object.keys(history.messages).filter(id => !history.messages[id].parentId && history.messages[id].role === 'user');
@@ -184,7 +217,10 @@ export const MessageItem = React.memo(({
               {msg.role === 'assistant' && msg.thinking && (
                 <ThinkingFold thinking={msg.thinking} isThinking={isSending && !msg.content} />
               )}
-              {msg.role === 'assistant' && (msg.content || "").includes("**【") ? (
+              {timeline ? (
+                // chat-readability A2：文字和工具照實際順序穿插；舊資料（沒有位置）照舊版面
+                <ReplyTimeline content={msg.content || ""} steps={msg.steps ?? []} notes={stepNotes} renderText={renderReplyText} />
+              ) : msg.role === 'assistant' && (msg.content || "").includes("**【") ? (
                 <div className="space-y-4">
                   {(msg.content || "").split(/\n---\n/).map((part, pi) => {
                     const modelMatch = part.match(/\*\*【(.*?)】\*\*：/);
@@ -213,7 +249,7 @@ export const MessageItem = React.memo(({
                             {modelName}
                           </div>
                         )}
-                        <div className="prose dark:prose-invert max-w-none break-all leading-relaxed whitespace-pre-wrap" style={{ fontSize: 'inherit' }}>
+                        <div className={REPLY_TEXT_CLASS} style={{ fontSize: 'inherit' }}>
                           <SafeMarkdown components={markdownComponents}>
                             {cleanContent}
                           </SafeMarkdown>
@@ -223,11 +259,7 @@ export const MessageItem = React.memo(({
                   })}
                 </div>
               ) : (
-                <div className="prose dark:prose-invert max-w-none break-all leading-relaxed whitespace-pre-wrap" style={{ fontSize: 'inherit' }}>
-                  <SafeMarkdown components={markdownComponents}>
-                    {msg.content}
-                  </SafeMarkdown>
-                </div>
+                renderReplyText(msg.content)
               )}
               {msg.role === 'assistant' && msg.generationFailed && (
                 <GenerationFailedNotice messageId={msg.id} failure={msg.progress?.[GENERATION_FAILURE_KIND]} />
@@ -238,11 +270,11 @@ export const MessageItem = React.memo(({
               {msg.role === 'assistant' && msg.progress && (
                 <AgentActivityStrip progress={msg.progress} />
               )}
-              {msg.role === 'assistant' && msg.steps && msg.steps.length > 0 && (
-                <ToolStepTracker steps={msg.steps} />
+              {!timeline && msg.role === 'assistant' && msg.steps && msg.steps.length > 0 && (
+                <ToolStepTracker steps={msg.steps} notes={stepNotes} />
               )}
               {msg.role === 'assistant' && msg.notices && msg.notices.length > 0 && (
-                <TurnNoticeList notices={msg.notices} />
+                <TurnNoticeList notices={msg.notices} stepIds={stepIds} />
               )}
               {msg.role === 'assistant' && (msg.interjections?.length || msg.interruptions?.length) ? (
                 <InterjectionMarker interjections={msg.interjections ?? []} interruptions={msg.interruptions} />

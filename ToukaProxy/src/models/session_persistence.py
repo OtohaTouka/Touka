@@ -229,5 +229,5 @@ TRANSPORT_MODELS = (
     PresentSessionSnapshot,
     AbsentSessionSnapshot,
     SessionStreamStateResponse,
-    TaskListEvent,  # 任務清單的串流事件（ADR-0340 PR 3）
+    TaskListEvent,  # 任務清單的串流事件（ADR-0343 PR 3）
 )

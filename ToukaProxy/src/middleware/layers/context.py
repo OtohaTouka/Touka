@@ -86,7 +86,7 @@ def render_mission_block(mission: Any) -> str:
     """把 Mission 物件渲染成 <mission_awareness> 區塊文字（ToolLayer 注入用）。
 
     以 XML 標籤包覆，含大目標、進度比例與逐項任務狀態。ContextLayer 早於 ToolLayer
-    執行、讀不到後者才備妥的清單，所以只由 ToolLayer 注入（ADR-0340 拆掉了 ContextLayer
+    執行、讀不到後者才備妥的清單，所以只由 ToolLayer 注入（ADR-0343 拆掉了 ContextLayer
     只在測試裡走到的分支）。標籤名稱為 MISSION_AWARENESS，供 ADR-0092 context breakdown
     解析——不得更動。
 

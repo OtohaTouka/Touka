@@ -20,6 +20,7 @@ const TURN_NOTICE_KINDS = [
   'tool_blocked',
   'hook_denied',
   'approval_blocked',
+  'review_denied',
   'rounds_exhausted',
   'cost_exhausted',
   'interrupted',
@@ -32,6 +33,20 @@ const TURN_NOTICE_KINDS = [
 ] as const;
 
 export type TurnNoticeKind = (typeof TURN_NOTICE_KINDS)[number];
+
+/**
+ * chat-readability A2：只講單一工具的小提示（帶 call_id）。畫面上那個工具已經有一列時不重複列出；
+ * 其他種類是整回合的警告，醒目顯示。
+ */
+const PER_TOOL_NOTICE_KINDS = [
+  'tool_finished',
+  'tool_failed',
+  'tool_exception',
+  'tool_blocked',
+  'hook_denied',
+  'approval_blocked',
+  'review_denied'
+] as const;
 
 export interface TurnNotice {
   kind: TurnNoticeKind;
@@ -81,6 +96,34 @@ function cleanParams(params: Record<string, unknown>): Record<string, string | n
 
 function isKind(value: unknown): value is TurnNoticeKind {
   return typeof value === 'string' && (TURN_NOTICE_KINDS as readonly string[]).includes(value);
+}
+
+/**
+ * 分成三份，各自照原本的順序：
+ * - byStep：單一工具的灰字，同一個工具編號已經有工具列的，交給那一列顯示（不在下面重複列）；
+ * - toolNotes：其餘單一工具的灰字（對不上的、舊資料沒有編號的）；
+ * - warnings：整回合的警告。
+ */
+export function splitNotices(
+  notices: readonly TurnNotice[],
+  stepIds: ReadonlySet<string>,
+): { toolNotes: TurnNotice[]; warnings: TurnNotice[]; byStep: Map<string, TurnNotice[]> } {
+  const toolNotes: TurnNotice[] = [];
+  const warnings: TurnNotice[] = [];
+  const byStep = new Map<string, TurnNotice[]>();
+  for (const notice of notices) {
+    if (!(PER_TOOL_NOTICE_KINDS as readonly string[]).includes(notice.kind)) {
+      warnings.push(notice);
+      continue;
+    }
+    const callId = notice.params.call_id;
+    if (typeof callId === 'string' && stepIds.has(callId)) {
+      byStep.set(callId, [...(byStep.get(callId) ?? []), notice]);
+      continue;
+    }
+    toolNotes.push(notice);
+  }
+  return { toolNotes, warnings, byStep };
 }
 
 /** 串流事件 → 存進節點的小提示；種類不認得或參數不是物件就不存。 */

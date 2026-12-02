@@ -5819,7 +5819,7 @@ export interface paths {
         };
         /**
          * Get Session Task List
-         * @description 這段對話的任務清單完整版（ADR-0340 PR 3）；能看這段對話的人才讀得到（同 ``get_session``）.
+         * @description 這段對話的任務清單完整版（ADR-0343 PR 3）；能看這段對話的人才讀得到（同 ``get_session``）.
          *
          *     清單擁有者是對話存檔綁的代理人（正規化），不看任何客戶端標頭（禁令 16）。對話不存在、群聊、
          *     外部派工、標籤沒人認得、編號不能當清單的鍵、清單檔讀不懂、路上有連結，都回 ``board: null``；
@@ -6208,7 +6208,7 @@ export interface paths {
         };
         /**
          * Get Session Task List
-         * @description 這段對話的任務清單完整版（ADR-0340 PR 3）；能看這段對話的人才讀得到（同 ``get_session``）.
+         * @description 這段對話的任務清單完整版（ADR-0343 PR 3）；能看這段對話的人才讀得到（同 ``get_session``）.
          *
          *     清單擁有者是對話存檔綁的代理人（正規化），不看任何客戶端標頭（禁令 16）。對話不存在、群聊、
          *     外部派工、標籤沒人認得、編號不能當清單的鍵、清單檔讀不懂、路上有連結，都回 ``board: null``；
@@ -6235,6 +6235,94 @@ export interface paths {
          * @description (UI 輔助端點) 獲取當前 Agent 的任務看板狀態。
          */
         get: operations["get_current_mission_ui_mission_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/projects/{project_id}/reviewer-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Reviewer Rules
+         * @description 讀專案的規則（看得到專案就能讀）.
+         */
+        get: operations["get_reviewer_rules_v1_ui_projects__project_id__reviewer_rules_get"];
+        /**
+         * Save Reviewer Rules
+         * @description 存專案的規則（人類的專案主人或人類管理員）.
+         */
+        put: operations["save_reviewer_rules_v1_ui_projects__project_id__reviewer_rules_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/projects/{project_id}/reviewer-rules/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Import Reviewer Rules
+         * @description 讀專案根目錄的 ``AGENTS.md`` 給畫面（不存）.
+         */
+        get: operations["import_reviewer_rules_v1_ui_projects__project_id__reviewer_rules_import_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/projects/{project_id}/reviewer-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Reviewer Rules
+         * @description 讀專案的規則（看得到專案就能讀）.
+         */
+        get: operations["get_reviewer_rules_ui_projects__project_id__reviewer_rules_get"];
+        /**
+         * Save Reviewer Rules
+         * @description 存專案的規則（人類的專案主人或人類管理員）.
+         */
+        put: operations["save_reviewer_rules_ui_projects__project_id__reviewer_rules_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/projects/{project_id}/reviewer-rules/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Import Reviewer Rules
+         * @description 讀專案根目錄的 ``AGENTS.md`` 給畫面（不存）.
+         */
+        get: operations["import_reviewer_rules_ui_projects__project_id__reviewer_rules_import_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -11445,6 +11533,42 @@ export interface components {
         ReviewerModelsResponse: {
             /** Models */
             models: components["schemas"]["ReviewerModelOption"][];
+        };
+        /**
+         * ReviewerRulesImport
+         * @description ``AGENTS.md`` 的內容（還沒存）.
+         *
+         *     ``too_long``＝超過欄位上限，要先刪短才存得進去；``hidden_removed``＝拿掉了幾個看不見的字元。
+         */
+        ReviewerRulesImport: {
+            /** Text */
+            text: string;
+            /** Chars */
+            chars: number;
+            /** Too Long */
+            too_long: boolean;
+            /** Hidden Removed */
+            hidden_removed: number;
+        };
+        /**
+         * ReviewerRulesUpdate
+         * @description 要存的規則；只有空白＝清掉.
+         */
+        ReviewerRulesUpdate: {
+            /** Rules */
+            rules: string;
+        };
+        /**
+         * ReviewerRulesView
+         * @description 專案目前的規則；``can_edit``＝這個人能不能存與匯入.
+         */
+        ReviewerRulesView: {
+            /** Rules */
+            rules: string;
+            /** Can Edit */
+            can_edit: boolean;
+            /** Max Chars */
+            max_chars: number;
         };
         /**
          * RoleConfig
@@ -22891,6 +23015,204 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    get_reviewer_rules_v1_ui_projects__project_id__reviewer_rules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewerRulesView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_reviewer_rules_v1_ui_projects__project_id__reviewer_rules_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewerRulesUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_reviewer_rules_v1_ui_projects__project_id__reviewer_rules_import_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewerRulesImport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_reviewer_rules_ui_projects__project_id__reviewer_rules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewerRulesView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_reviewer_rules_ui_projects__project_id__reviewer_rules_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewerRulesUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_reviewer_rules_ui_projects__project_id__reviewer_rules_import_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewerRulesImport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
