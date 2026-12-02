@@ -26,6 +26,7 @@ YOLO 下 dangerous 的 MCP 工具在 ``human_present`` 不是 True 時也是 HUM
 三種模式都一樣（ADR-0309）。
 子代理的指令（environment 的 ``subagent_run``）：窄開關沒打開、派它的那一輪已經結束、或這次不在
 執行器裡跑，一律 DENY，三種模式都一樣（ADR-0333）；打開時照決策表（Auto 送審、YOLO 放行）。
+``SUBAGENT_DENIED_TOOLS``（``git_write``）子代理一律 DENY（ADR-0341）。
 """
 
 import logging
@@ -40,7 +41,12 @@ from src.utils.hard_floor import (
     HUMAN_ONLY_CATEGORIES,
     classify_hard_floor,
 )
-from src.utils.isolation_policy import TERMINAL_TOOLS, normalize_isolation, requires_isolation
+from src.utils.isolation_policy import (
+    GIT_WRITE_TOOL,
+    TERMINAL_TOOLS,
+    normalize_isolation,
+    requires_isolation,
+)
 from src.utils.presence import PARENT_TURN_ENDED
 
 from .permissions import BasePolicyModel
@@ -56,10 +62,15 @@ _UNISOLATED_HUMAN_ONLY_MODES: frozenset[str] = frozenset({"Auto", "YOLO"})
 # 執行時的風險至少是這一級，設定檔寫得再鬆也一樣（ADR-0317）：小幫手照 Touka 的模式核准，
 # 清單在 Manual 要跳卡、在 Auto 要給審查員。廣告不套，list、read 照樣看得到
 # 開發者通道的回報同理（ADR-0335）：Manual 每則要人按、Auto 交審查員
+# git 寫入（ADR-0341）同終端：Manual 跳卡、Auto 送審查員、YOLO 直接跑
 MIN_TOOL_RISK: dict[tuple[str, str], RiskClass] = {
     ("local_files", "propose"): "dangerous",
     ("dev_channel", "report"): "dangerous",
+    (GIT_WRITE_TOOL, "commit"): "dangerous",
+    (GIT_WRITE_TOOL, "new_branch"): "dangerous",
 }
+# 子代理一律不能用的工具（程式常數，不只靠 permissions.json；ADR-0341）：列出與執行都拒絕
+SUBAGENT_DENIED_TOOLS: frozenset[str] = frozenset({GIT_WRITE_TOOL})
 _raised_once: set[tuple[str, str]] = set()
 
 
@@ -203,6 +214,8 @@ def _subagent_command_denial(context: PolicyContext, terminal: bool) -> PolicyDe
     environment = context.environment
     if environment.get("subagent_run") is not True:
         return None
+    if not terminal and context.resource in SUBAGENT_DENIED_TOOLS:
+        return PolicyDecision(effect="DENY", reason="Sub-agents cannot use this tool (ADR-0341)")
     if not terminal and context.resource not in SUBAGENT_COMMAND_TOOLS:
         return None
     if environment.get("subagent_project_commands") is not True:
@@ -270,6 +283,9 @@ BUILTIN_TOOL_RISK: dict[str, ToolRiskEntry] = {
             "read_announcements": "read_only",
             "list_announcements": "read_only",
         },
+    ),
+    GIT_WRITE_TOOL: ToolRiskEntry(
+        action_param="action", actions={"commit": "dangerous", "new_branch": "dangerous"}
     ),
 }
 

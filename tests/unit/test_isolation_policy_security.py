@@ -486,6 +486,7 @@ _WIRED = {
     "verify_mcp_locally",
     "create_mcp",
     "scaffold_mcp",
+    "git_write",  # ADR-0341：同一個 PR 接上 runner（tools/builtin/git_write_tool.py）
 }
 
 
@@ -510,7 +511,8 @@ async def test_creation_tool_uses_local_landlock(tool):
     assert not consent_ledger.grant(ConsentKey.of(_ACTOR, "s-gate", "c-gate"), fallback="direct")
 
 
-@pytest.mark.parametrize("tool", sorted(_WIRED - {"verify"}))
+# git_write 不在專用空間時政策直接拒絕（test_git_write_security 另測）
+@pytest.mark.parametrize("tool", sorted(_WIRED - {"verify", "git_write"}))
 async def test_wired_tools_keep_the_monitor_level(tool):
     args = {"command": "pytest -q", "skill_id": "x", "code": "print(1)"}
     ctx = {"identity": _ACTOR}

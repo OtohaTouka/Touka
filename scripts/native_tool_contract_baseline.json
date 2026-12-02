@@ -33,6 +33,7 @@
         "execute_command": "Lambda(args=arguments(posonlyargs=[], args=[], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='kwargs'), defaults=[]), body=Call(func=Attribute(value=Call(func=Name(id='__import__', ctx=Load()), args=[Constant(value='src.tools.terminal')], keywords=[keyword(arg='fromlist', value=List(elts=[Constant(value='execute_command')], ctx=Load()))]), attr='execute_command', ctx=Load()), args=[], keywords=[keyword(value=Name(id='kwargs', ctx=Load()))]))",
         "get_command_result": "Lambda(args=arguments(posonlyargs=[], args=[], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='kwargs'), defaults=[]), body=Call(func=Attribute(value=Call(func=Name(id='__import__', ctx=Load()), args=[Constant(value='src.tools.terminal')], keywords=[keyword(arg='fromlist', value=List(elts=[Constant(value='get_command_result')], ctx=Load()))]), attr='get_command_result', ctx=Load()), args=[], keywords=[keyword(value=Name(id='kwargs', ctx=Load()))]))",
         "stop_command": "Lambda(args=arguments(posonlyargs=[], args=[], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='kwargs'), defaults=[]), body=Call(func=Attribute(value=Call(func=Name(id='__import__', ctx=Load()), args=[Constant(value='src.tools.terminal')], keywords=[keyword(arg='fromlist', value=List(elts=[Constant(value='stop_command')], ctx=Load()))]), attr='stop_command', ctx=Load()), args=[], keywords=[keyword(value=Name(id='kwargs', ctx=Load()))]))",
+        "git_write": "Name(id='git_write', ctx=Load())",
         "dispatch_subagent": "Lambda(args=arguments(posonlyargs=[], args=[], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='kwargs'), defaults=[]), body=Call(func=Attribute(value=Call(func=Name(id='__import__', ctx=Load()), args=[Constant(value='src.tools.subagent_tools')], keywords=[keyword(arg='fromlist', value=List(elts=[Constant(value='dispatch_subagent')], ctx=Load()))]), attr='dispatch_subagent', ctx=Load()), args=[], keywords=[keyword(value=Name(id='kwargs', ctx=Load()))]))",
         "dispatch_subagent_group": "Lambda(args=arguments(posonlyargs=[], args=[], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='kwargs'), defaults=[]), body=Call(func=Attribute(value=Call(func=Name(id='__import__', ctx=Load()), args=[Constant(value='src.tools.subagent_tools')], keywords=[keyword(arg='fromlist', value=List(elts=[Constant(value='dispatch_subagent_group')], ctx=Load()))]), attr='dispatch_subagent_group', ctx=Load()), args=[], keywords=[keyword(value=Name(id='kwargs', ctx=Load()))]))",
         "bash": "Lambda(args=arguments(posonlyargs=[], args=[], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='kwargs'), defaults=[]), body=Call(func=Attribute(value=Call(func=Name(id='__import__', ctx=Load()), args=[Constant(value='src.tools.terminal')], keywords=[keyword(arg='fromlist', value=List(elts=[Constant(value='bash')], ctx=Load()))]), attr='bash', ctx=Load()), args=[], keywords=[keyword(value=Name(id='kwargs', ctx=Load()))]))",
@@ -69,6 +70,7 @@
         "ImportFrom(module='evolution', names=[alias(name='request_mcp_creation', asname='request_mcp_creation')], level=1)",
         "ImportFrom(module='evolution', names=[alias(name='verify_mcp_locally', asname='verify_mcp_locally')], level=1)",
         "ImportFrom(module='evolution', names=[alias(name='write_mcp_implementation', asname='write_mcp_implementation')], level=1)",
+        "ImportFrom(module='git_write_tool', names=[alias(name='git_write', asname='git_write')], level=1)",
         "ImportFrom(module='interaction', names=[alias(name='ask_user', asname='ask_user')], level=1)",
         "ImportFrom(module='local_helper', names=[alias(name='local_files', asname='local_files')], level=1)",
         "ImportFrom(module='memory', names=[alias(name='memory_tools', asname='memory_tools')], level=1)",
@@ -126,6 +128,7 @@
     "execute_command": "existing_public",
     "find": "existing_public",
     "get_command_result": "existing_public",
+    "git_write": "typed",
     "grep": "existing_public",
     "ide_open_diff": "typed",
     "insert": "existing_public",
@@ -582,6 +585,25 @@
         "DevReportInput",
         "DevReadInput",
         "DevListInput"
+      ],
+      "aliases": {},
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/builtin/git_write_tool.py",
+      "function": "git_write",
+      "models": [
+        "GitCommitInput",
+        "GitNewBranchInput"
       ],
       "aliases": {},
       "trusted": [
@@ -4315,6 +4337,148 @@
           [
             "kwargs",
             "model"
+          ]
+        ],
+        "dynamic": []
+      }
+    },
+    "ToukaProxy/src/tools/builtin/git_write_tool.py": {
+      "_agent_busy": {
+        "parameters": [],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "ExecutorGit.__call__": {
+        "parameters": [
+          "self",
+          "argv"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_spawn": {
+        "parameters": [
+          "plan",
+          "identity",
+          "session_id"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_drain": {
+        "parameters": [
+          "proc"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_approved": {
+        "parameters": [
+          "kwargs",
+          "identity",
+          "action"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "_approved_by"
+          ],
+          [
+            "kwargs",
+            "_hitl_preapproved"
+          ],
+          [
+            "kwargs",
+            "auth_level"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_caller": {
+        "parameters": [
+          "kwargs",
+          "action"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "subagent_run"
+          ],
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "identity"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_project_root": {
+        "parameters": [
+          "kwargs",
+          "identity"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "session_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_runner": {
+        "parameters": [
+          "kwargs",
+          "identity",
+          "public"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "_call_id"
+          ],
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "session_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "git_write": {
+        "parameters": [
+          "action"
+        ],
+        "kwargs": "kwargs",
+        "reads": [
+          [
+            "kwargs",
+            "branch"
+          ],
+          [
+            "kwargs",
+            "message"
+          ],
+          [
+            "kwargs",
+            "paths"
           ]
         ],
         "dynamic": []

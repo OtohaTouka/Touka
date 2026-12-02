@@ -10,7 +10,15 @@
 
 from __future__ import annotations
 
-from typing import Final
+import re
+import unicodedata
+from pathlib import PurePosixPath
+from typing import TYPE_CHECKING, Final
+
+from src.utils.repo_paths import folded_name
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
 
 GIT_LIST_SOURCE_VERSION: Final = "2.47"
 
@@ -150,5 +158,99 @@ F8_WRAPPER_PREFIXES: Final[frozenset[tuple[str, ...]]] = frozenset(
 # 從標準輸入或 ``:::`` 補參數：帶出 git 一類的指令就算（看不到子指令）
 F8_ARGUMENT_FEEDERS: Final[frozenset[str]] = frozenset({"xargs", "parallel"})
 
-# 受保護的分支名（比對前先 casefold）：git_write 不 commit 到這裡（PR 4a）
+# 受保護的分支名：git_write 不 commit 到這裡（PR 4a）；比對看 ``is_protected_branch``
 PROTECTED_BRANCHES: Final[frozenset[str]] = frozenset({"main", "master"})
+
+# --- git_write（PR 4a）：在執行器裡跑的 git 的固定前綴與檢查 --------------------------------------
+GIT_PROGRAM: Final = "git"  # 由執行器 PATH 找（``safe_exec_path`` 只留系統資料夾）
+EMPTY_TREE_ID: Final = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+ZERO_OID: Final = "0" * 40
+NULL_DEVICE: Final = "/dev/null"  # 執行器一律是 Linux
+GIT_STEP_SECONDS: Final = 60  # 每次執行器呼叫的上限
+MAX_COMMIT_MESSAGE_CHARS: Final = 4000
+MAX_COMMIT_PATHS: Final = 200
+MAX_COMMIT_BYTES: Final = 32 * 1024 * 1024  # 要 commit 的檔案合計（超過請它分批）
+# 關掉會讓 git 順便執行程式或改格式的設定（repo 的設定較不具體，``-c`` 蓋得過）
+GIT_HARDENING_SETTINGS: Final[tuple[str, ...]] = (
+    f"core.hooksPath={NULL_DEVICE}",
+    "core.fsmonitor=false",
+    f"core.attributesFile={NULL_DEVICE}",
+    "core.pager=cat",
+    "commit.gpgSign=false",
+    "tag.gpgSign=false",
+    "gc.auto=0",
+    "maintenance.auto=false",
+    "submodule.recurse=false",
+    "protocol.allow=never",
+    "core.splitIndex=false",
+    "index.skipHash=false",
+    "index.sparse=false",
+)
+# 不能 commit 的檔名（``.env`` 類與 Touka 密碼檔名由 ``hard_floor.is_secret_path`` 判斷）
+BLOCKED_COMMIT_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ecdsa_sk", "id_ed25519_sk",
+        ".git-credentials", ".netrc", ".npmrc",
+    }
+)  # fmt: skip
+BLOCKED_COMMIT_SUFFIXES: Final[tuple[str, ...]] = (
+    ".pem", ".key", ".ppk", ".p12", ".pfx", ".jks", ".keystore",
+)  # fmt: skip
+HANDOVER_FILE: Final = ".touka_handover.md"  # 只擋專案根的（ADR-0341 決定 6）
+_IDENT_UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def is_protected_branch(name: str) -> bool:
+    """``main``、``master``：先 ``upper()``（NTFS 把 ``maın`` 的 ı 也當 I），再比."""
+    return name.upper() in {branch.upper() for branch in PROTECTED_BRANCHES}
+
+
+def is_writable_branch(name: str) -> bool:
+    """git_write 能 commit 或新建的分支名：只收 ASCII、不是受保護的分支（git 規則另查）."""
+    return name.isascii() and not is_protected_branch(name)
+
+
+def blocked_commit_name(parts: Sequence[str]) -> bool:
+    """私鑰、憑證檔名與專案根的交班檔（比對照 Windows、macOS 的寫法：``folded_name``）."""
+    name = folded_name(parts[-1])
+    root_handover = len(parts) == 1 and name == HANDOVER_FILE
+    return root_handover or name in BLOCKED_COMMIT_NAMES or name.endswith(BLOCKED_COMMIT_SUFFIXES)
+
+
+def is_commit_message(text: str) -> bool:
+    """1～4,000 字、不是全空白；除了換行與 tab 不能有控制字元（含 NUL 與 C1）."""
+    if not 1 <= len(text) <= MAX_COMMIT_MESSAGE_CHARS or not text.strip():
+        return False
+    return not any(unicodedata.category(ch) == "Cc" and ch not in "\n\t" for ch in text)
+
+
+def committer_ident(agent_id: str) -> tuple[str, str]:
+    """作者與 committer：靈魂 ID（只留英數與 ``._-``），email 是 ``<ID>@touka.invalid``."""
+    name = _IDENT_UNSAFE.sub("_", agent_id)[:64] or "soul"
+    return name, f"{name}@touka.invalid"
+
+
+def hardened_git_argv(git_dir: str, agent_id: str) -> list[str]:
+    """每次執行器呼叫的固定前綴；cwd 是專案根，``git_dir`` 是相對專案根的 gitdir."""
+    name, email = committer_ident(agent_id)
+    argv = [
+        GIT_PROGRAM, "--no-pager", "--no-lazy-fetch", "--no-replace-objects",
+        "--literal-pathspecs", f"--attr-source={EMPTY_TREE_ID}", f"--git-dir={git_dir}",
+        "--work-tree=.",
+    ]  # fmt: skip
+    for setting in (*GIT_HARDENING_SETTINGS, f"user.name={name}", f"user.email={email}"):
+        argv += ["-c", setting]
+    return argv
+
+
+def safe_exec_path(path_value: str, system_roots: Iterable[str]) -> str:
+    """PATH 只留系統資料夾底下的絕對路徑（空項目、相對路徑與代理人寫得到的地方都拿掉）."""
+    roots = [PurePosixPath(root) for root in system_roots]
+    kept = [
+        entry
+        for entry in path_value.split(":")
+        if PurePosixPath(entry).is_absolute()
+        and ".." not in PurePosixPath(entry).parts
+        and any(PurePosixPath(entry).is_relative_to(root) for root in roots)
+    ]
+    return ":".join(dict.fromkeys(kept))

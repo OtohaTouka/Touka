@@ -99,6 +99,13 @@
           "list_announcements": "read_only"
         }
       },
+      "git_write": {
+        "action_param": "action",
+        "actions": {
+          "commit": "dangerous",
+          "new_branch": "dangerous"
+        }
+      },
       "project_tools": {
         "action_param": "action",
         "actions": {

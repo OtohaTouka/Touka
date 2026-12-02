@@ -15,6 +15,8 @@ from pydantic import Field, ValidationError, field_validator, model_validator
 from src.models import dev_channel as dev_channel_model
 from src.services.tool_errors import VALIDATION_ERROR, build_tool_error
 from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
+from src.utils.git_command import MAX_COMMIT_MESSAGE_CHARS, MAX_COMMIT_PATHS
+from src.utils.git_refs import MAX_REF_NAME
 
 MAX_SUBAGENT_GROUP = 8
 SUBAGENT_GROUP_CONCURRENCY = 4
@@ -397,6 +399,40 @@ class DevListInput(PublicToolInput):
     action: Literal["list_announcements"]
 
 
+class GitCommitInput(PublicToolInput):
+    """Public input model for GitCommit（git 寫入，ADR-0341）。"""
+
+    action: Literal["commit"]
+    branch: str = Field(
+        min_length=1,
+        max_length=MAX_REF_NAME,
+        description="要 commit 的分支，必須是目前所在的分支；main、master 一律拒絕",
+    )
+    message: str = Field(
+        min_length=1, max_length=MAX_COMMIT_MESSAGE_CHARS, description="commit 訊息"
+    )
+    paths: list[str] = Field(
+        min_length=1,
+        max_length=MAX_COMMIT_PATHS,
+        description="這個 commit 的全部檔案（repo 內相對路徑、用 / 分隔，逐一列出、不收萬用字元；"
+        "刪掉的檔也列）",
+    )
+
+
+class GitNewBranchInput(PublicToolInput):
+    """Public input model for GitNewBranch."""
+
+    action: Literal["new_branch"]
+    branch: str = Field(
+        min_length=1,
+        max_length=MAX_REF_NAME,
+        description="新分支名稱（只收 ASCII）；從目前的 commit 建立並切過去，不動工作區的檔案",
+    )
+
+
+GIT_WRITE_ACTION_CONTRACTS = {"commit": GitCommitInput, "new_branch": GitNewBranchInput}
+
+
 DEV_CHANNEL_ACTION_CONTRACTS = {
     "report": DevReportInput,
     "read_announcements": DevReadInput,
@@ -423,6 +459,7 @@ PUBLIC_TOOL_CONTRACTS = {
     "dispatch_subagent_group": SubagentGroupInput,
     "local_files": LOCAL_FILES_ACTION_CONTRACTS,
     "dev_channel": DEV_CHANNEL_ACTION_CONTRACTS,
+    "git_write": GIT_WRITE_ACTION_CONTRACTS,
 }
 
 
