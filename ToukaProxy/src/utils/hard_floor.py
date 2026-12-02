@@ -6,7 +6,7 @@
   （``HUMAN_ONLY_CATEGORIES``）；黑名單的 DENY 照舊優先。
 - F5 能力擴張與身分、F6 對外發言：Auto 下只有人能核准（``AUTO_HUMAN_ONLY_CATEGORIES``，
   ADR-0246 決定 6）；Manual 照常 CONFIRM，YOLO 放行。
-- F8 推送、開 PR 與改 git 紀錄、分支或設定的終端指令（ADR-0340）：三種模式都只有人能核准。
+- F8 推送、開 PR 與改 git 紀錄、分支或設定的終端指令（ADR-0341）：三種模式都只有人能核准。
   F1–F7 都沒命中才看；名單在 ``utils/git_command.py``。
 
 工具（F5、F6）依原生工具名＋動詞判斷，是確定性的。shell 文字只能盡力而為：路徑／檔名
@@ -134,7 +134,7 @@ _PREFIX_WORDS: Final = frozenset(
     {*_PREFIX_VALUE_OPTIONS, *_PS_WORDS, "nohup", "exec", "command", "busybox", "setsid"}
     | {"chrt", "taskset", "builtin"}
 )
-_HEDGES: Final = 2  # 帶值選項後面的字也當指令試，每段最多試幾次（ADR-0340）
+_HEDGES: Final = 2  # 帶值選項後面的字也當指令試，每段最多試幾次（ADR-0341）
 _SHELL_WORDS: Final = frozenset({"bash", "sh", "zsh", "cmd", "powershell", "pwsh"})
 _INLINE_FLAGS: Final = frozenset({"-c", "/c", "/k", "-command"})  # 後面整段是另一條指令
 _POWER_WORDS: Final = frozenset(
@@ -205,7 +205,7 @@ _MOUNTINFO: Final = Path("/proc") / "self" / "mountinfo"  # Linux 核心介面�
 # Docker named volume 在宿主上的資料佈局慣例 …/volumes/<名稱>/_data（只比 mountinfo root 欄位
 # 的片段；不是部署路徑，也不寫死 Docker 的資料根目錄）
 _DOCKER_VOLUME_LAYOUT: Final = ("volumes", "_data")
-# --- F8：git（ADR-0340）---
+# --- F8：git（ADR-0341）---
 _CONTINUATION_RE: Final = re.compile(r"\\\r?\n")  # 反斜線接換行＝同一行
 _SHELL_OPERATORS: Final = frozenset("();<>|&\n\r`")  # 沒有引號時分句；< > 是重導向
 _SHELL_PLAIN_RE: Final = re.compile(r"[^\s\\'\"$();<>|&`]+")  # POSIX：反斜線是跳脫
@@ -320,7 +320,7 @@ def _candidates(tokens: list[str]) -> list[list[str]]:
 
     帶值選項後面那個字照「是值」往下找，前 ``_HEDGES`` 個也當指令試（選項表可能不準）。照（位置、
     前綴指令、前一個是不是帶值選項）記住走過的地方：一長串前綴也是線性時間、不遞迴（原本兩種
-    解讀都遞迴試，是指數時間；ADR-0340）。
+    解讀都遞迴試，是指數時間；ADR-0341）。
     """
     flags: tuple[list[int], list[int], list[bool]] | None = None
     found: dict[int, None] = {}
@@ -775,14 +775,14 @@ def _is_data(parts: tuple[str, ...]) -> bool:
     return parts[0] == ".." or "soul" in parts
 
 
-# --- F8：git（ADR-0340）---
+# --- F8：git（ADR-0341）---
 
 
 def _is_git_floor(command: str, depth: int = 0) -> bool:
     """推送、開 PR、改 git 紀錄、分支或設定的終端指令（F8）。
 
     任何位置那層看原文、只看推送一類（寧可多擋）；heredoc 內文是資料，交給 shell 的才拆；照 POSIX
-    規則拆句、去掉引號與跳脫後，指令位置才看子指令與選項。變數、腳本、編碼都不追（ADR-0340）。
+    規則拆句、去掉引號與跳脫後，指令位置才看子指令與選項。變數、腳本、編碼都不追（ADR-0341）。
     """
     raw = _CONTINUATION_RE.sub("", command)
     text = _executed_text(raw) if len(raw) <= _F8_PARSE_MAX else raw

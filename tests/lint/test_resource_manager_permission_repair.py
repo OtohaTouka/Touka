@@ -51,6 +51,7 @@ EXPECTED_RETRY = {
     "git_list": True,
     "git_pack": True,
     "project_lstat": True,
+    "read_project_rules_file": True,  # 給審查員的規則「從 AGENTS.md 匯入」（ADR-0340 E3）
     "list_directory": True,
     "list_child_names": True,
     "glob_search": True,

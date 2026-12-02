@@ -48,6 +48,11 @@ from src.tools.contracts import validate_native_arguments
 from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
 from src.utils.user_intent import chat_intent
 
+from tests.support.session_db import empty_session_db as empty_session_db
+
+# 審查員放行後會查這一輪的專案（ADR-0340 E3）：用建好表的資料庫，不靠測試順序
+pytestmark = pytest.mark.usefixtures("empty_session_db")
+
 _SOUL = AgentIdentity.for_role(agent_id="ExecReviewProbe", role="Owner", is_human=False)
 _EXAMPLE = (
     Path(__file__).resolve().parents[2] / "ToukaProxy" / "config" / "auth_policies.json.example"

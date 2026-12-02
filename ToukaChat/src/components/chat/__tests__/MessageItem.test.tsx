@@ -86,6 +86,40 @@ describe('MessageItem', () => {
     expect(screen.getByText('bold').tagName).toBe('STRONG');
   });
 
+  // Owner 11/30：「行距很大」、英文單字被拆成兩行。只有放不下的字才斷開；區塊之間用固定間距，
+  // 不再讓 Markdown 夾在區塊之間的換行字元變成空白行；段落裡自己換的行照舊保留
+  it.each([
+    ['a single reply', 'hello world\nsecond line\n\n- a\n- b'],
+    ['a reply with several model parts', '**【A】**：one\ntwo\n\n- a\n---\n**【B】**：three\nfour\n\n- b'],
+  ])('lays out %s with block spacing and wraps only where a word does not fit', (_name, content) => {
+    const msg = { ...mockHistory.messages['2'], content } as any;
+    const { container } = render(<MessageItem {...defaultProps} msg={msg} />);
+    const boxes = [...container.querySelectorAll('.prose')];
+    expect(boxes.length).toBeGreaterThan(0);
+    for (const box of boxes) {
+      expect(box).toHaveClass('wrap-anywhere', 'space-y-3');
+      expect(box).not.toHaveClass('break-all');
+      expect(box).not.toHaveClass('whitespace-pre-wrap');
+      expect(box.querySelector('p')).toHaveClass('whitespace-pre-wrap');
+      expect(box.querySelector('p')!.textContent).toContain('\n');
+      expect(box.querySelector('ul')).toHaveClass('list-disc');
+    }
+  });
+
+  it('does not put the markdown node on inline code or code blocks', () => {
+    const msg = { ...mockHistory.messages['2'], content: 'use `x`\n\n```js\nlet a = 1;\n```' } as any;
+    const { container } = render(<MessageItem {...defaultProps} msg={msg} />);
+    const codes = container.querySelectorAll('code');
+    expect(codes.length).toBe(2);
+    for (const code of codes) expect(code.hasAttribute('node')).toBe(false);
+  });
+
+  it('keeps the line breaks a user typed in their own message', () => {
+    const msg = { ...mockHistory.messages['1'], content: '第一行\n第二行' } as any;
+    const { container } = render(<MessageItem {...defaultProps} msg={msg} />);
+    expect(container.querySelector('.prose p')!.textContent).toBe('第一行\n第二行');
+  });
+
   it('ADR-0292 串流以錯誤結束的回覆標示回覆失敗', () => {
     const msg = { id: '2', role: 'assistant', content: '', parentId: '1', childrenIds: [], generationFailed: true } as any;
     render(<MessageItem {...defaultProps} msg={msg} />);

@@ -2441,6 +2441,25 @@
         "scan_limit": "Touka hasn't finished checking this project's folder yet (it may still be checking in the background). Try again in a little while. If this keeps happening, the project may be too large, or a folder in it has had its permissions changed and can't be read: make the project smaller, or see the \"Project space\" section of README_QUICKSTART for permissions."
       }
     },
+    "reviewer_rules": {
+      "title": "Rules for the reviewer",
+      "explain": "When the Auto mode reviewer would let an action run, it checks the action against these rules once more; if it may break them, you decide. Rules only make the review stricter; they never let an action that needs you run on its own. They only cover actions that go to the reviewer, such as commands and deleting files; writing or editing files in the project runs without review in Auto mode, so the rules do not cover it.",
+      "field_label": "Rules for the reviewer",
+      "placeholder": "For example: never git push; never delete files outside build/.",
+      "char_count": "{{n}} / {{max}} characters",
+      "import": "Import from AGENTS.md",
+      "save": "Save",
+      "loading": "Loading",
+      "imported": "AGENTS.md is in the field but not saved yet. Edit it, then press Save.",
+      "imported_too_long": "It is in the field, but longer than {{max}} characters. Cut it to {{max}} or fewer before saving.",
+      "hidden_removed": "Also removed {{n}} invisible character(s), such as zero-width characters, so the reviewer only sees what you see.",
+      "too_long": "Longer than {{max}} characters, so it can't be saved. Keep only the prohibitions the reviewer needs.",
+      "saved": "Rules saved",
+      "save_failed": "The rules could not be saved. Try again later.",
+      "import_failed": "AGENTS.md could not be read. Try again later.",
+      "read_only": "Only the project owner or an admin can change these rules.",
+      "provider_note": "The rules check sends the full rules to the reviewer's model provider. Don't put internal information here that shouldn't leave."
+    },
     "project_sidebar_view": {
       "no_project_linked": "This conversation is not yet linked to any project",
       "go_to_project_management": "Go to Projects to open or create a project conversation",
@@ -2827,7 +2846,11 @@
       "folder_taken": "This folder is already registered as another project. A folder can only be one project.",
       "folder_missing": "This folder isn't in the project space yet. Put the project there first, then register it.",
       "home_not_cleared": "Touka couldn't clear the temporary data this folder left from last time (the executor may not be ready yet). Try again in a little while.",
-      "download_busy": "Another project download is in progress. Try again when it finishes."
+      "download_busy": "Another project download is in progress. Try again when it finishes.",
+      "rules_file_missing": "This project has no AGENTS.md in its root folder. You can write the rules in the field directly.",
+      "rules_file_unreadable": "The AGENTS.md in the project root is not a regular file (for example a shortcut or a folder), so it was not imported.",
+      "rules_file_too_large": "AGENTS.md is larger than 256 KB. Paste only the part the reviewer needs into the field.",
+      "rules_hidden_characters": "The rules contain invisible characters (such as zero-width or text-direction characters, or soft hyphens copied from a web page). Remove them and save again."
     }
   }
 }
