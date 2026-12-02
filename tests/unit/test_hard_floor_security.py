@@ -94,7 +94,7 @@ _SHELL_PARAMS = [(cat, cmd) for cat, cmds in _SHELL_CASES.items() for cmd in cmd
 _NOT_FLOOR = [
     "ls -la",
     "cat notes.txt",
-    'git log --grep "fix shutdown handler"',  # git commit 是 F8（ADR-0340）
+    'git log --grep "fix shutdown handler"',  # git commit 是 F8（ADR-0341）
     "echo shutdown",
     "rm -rf build/",
     "python analyze.py data/input.csv",

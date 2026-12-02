@@ -22,6 +22,7 @@ import { formatToTaipeiDate } from '@/lib/time_utils';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import WorkspaceSettings from './WorkspaceSettings';
+import ProjectReviewerRules from './ProjectReviewerRules';
 
 import { useProjects, ProjectOverview, FileNode } from '@/hooks/useProjects';
 
@@ -199,10 +200,12 @@ export default function ProjectSidebarView() {
                                 </div>
                             </div>
                         )}
+
+                        <ProjectReviewerRules key={projectId} projectId={projectId} />
                     </div>
                 )}
             </div>
-            
+
             <div className="p-4 border-t border-border bg-sidebar/30">
                 <WorkspaceSettings />
             </div>

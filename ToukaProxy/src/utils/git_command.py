@@ -1,4 +1,4 @@
-"""git 指令的名單（ADR-0340，SSOT）：底線 F8 與之後的 git 工具都從這裡取.
+"""git 指令的名單（ADR-0341，SSOT）：底線 F8 與之後的 git 工具都從這裡取.
 
 ``GIT_BUILTIN_COMMANDS`` 取自 git 2.47 原始碼的 ``command-list.txt``（Touka 映像
 ``python:3.12-slim-trixie`` 用 apt 裝的 git 是 2.47）；git 升版時對照新版的清單更新。名單

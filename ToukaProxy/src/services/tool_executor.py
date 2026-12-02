@@ -52,6 +52,7 @@ from src.services.isolation.policy import (
     policy_level,
     reviewer_level,
     session_project_id,
+    session_project_id_strict,
 )
 from src.services.local_bridge import ACTION_NEEDING_CONFIRM
 from src.services.parent_turn import parent_turn_active
@@ -67,11 +68,12 @@ from src.utils.hard_floor import floor_tool_action
 from src.utils.mcp_request_identity import mcp_request_context as build_mcp_request_context
 from src.utils.mcp_request_identity import user_scoped_mcp_allowed
 from src.utils.presence import (
-    PARENT_IDENTITY,
     PARENT_SESSION_ID,
     SUBAGENT_PROJECT_COMMANDS,
     blocked_call_suggestion,
     is_human_present,
+    is_project_subagent,
+    project_subagent_parent,
 )
 from src.utils.progress_events import repair_event
 from src.utils.secret_text import sanitize_error_text
@@ -312,16 +314,13 @@ class _Clearance:
 
 
 def _subagent_commands(ctx: dict[str, Any]) -> bool:
-    """窄開關打開的子代理（ADR-0333；欄位只由伺服器在派出時寫）。"""
-    return ctx.get("subagent_run") is True and ctx.get(SUBAGENT_PROJECT_COMMANDS) is True
+    """窄開關打開的子代理（ADR-0333；判斷在 ``presence``，和存下的指令輸出共用）。"""
+    return is_project_subagent(ctx)
 
 
 def _review_identity(call: _ApprovalCall) -> AgentIdentity:
     """審查員的費用與上限記在誰身上：窄開關的子代理記在派它的靈魂，其他是呼叫者本人。"""
-    parent = call.ctx.get(PARENT_IDENTITY)
-    if _subagent_commands(call.ctx) and isinstance(parent, AgentIdentity):
-        return parent
-    return call.identity
+    return project_subagent_parent(call.ctx) or call.identity
 
 
 def _review_denied_suggestion(ctx: dict[str, Any]) -> str | None:
@@ -619,6 +618,9 @@ class ToolExecutor:
                 conversation_key=_review_conversation_key(call),
                 isolation=reviewer_level(call.name, call.isolation, builtin=call.builtin),
                 subagent_command=call.is_terminal and _subagent_commands(call.ctx),
+                # E3：這一輪的專案（ctx 優先，子代理的 session_id 是 None；不看模型參數）；
+                # 讀不到時丟例外、由審查員轉人，不當成沒有專案
+                project_lookup=lambda: session_project_id_strict(call.ctx, session_id),
             ),
         )
 
