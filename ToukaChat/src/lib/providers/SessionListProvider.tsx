@@ -15,6 +15,7 @@ import { applySessionChange, applySetHome, replaceSession, mergeSessionRefresh, 
 import type { PersistenceState, SessionChange } from '../session_persistence';
 import { graftOntoTrim } from '../trim_graft';
 import { clearFailureDetails } from '../chat/failureDetailStore';
+import { clearTaskLists } from '../chat/taskListStore';
 
 /**
  * 下載一段清單上沒有的對話的結果：
@@ -129,6 +130,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       operations.current = new WeakMap();
       scopeRef.current = current;
       clearFailureDetails();
+      clearTaskLists();
       setSessions([]);
       setScopeKey(scopeId(current));
     }

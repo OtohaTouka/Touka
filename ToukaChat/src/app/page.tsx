@@ -319,7 +319,7 @@ function ChatLobby() {
           <Sheet open={isRightSidebarOpen} onOpenChange={setRightSidebarOpen}>
             <SheetContent side="right" className="p-0 w-80 border-none shadow-2xl bg-sidebar">
               <SheetTitle className="sr-only">{t('app.home_page.tool_panel_title')}</SheetTitle>
-              <RightSidebar isIDE={isIDE()} isOpen={isRightSidebarOpen} onClose={() => setRightSidebarOpen(false)} />
+              <RightSidebar isIDE={isIDE()} isOpen={isRightSidebarOpen} sessionId={activeSessionId} onClose={() => setRightSidebarOpen(false)} />
             </SheetContent>
           </Sheet>
         </main>
@@ -399,7 +399,7 @@ function ChatLobby() {
             onExpand={() => setRightSidebarOpen(true)}
             className="flex flex-col overflow-hidden"
           >
-            <RightSidebar isIDE={isIDE()} isOpen={isRightSidebarOpen} onClose={handleToggleRightSidebar} />
+            <RightSidebar isIDE={isIDE()} isOpen={isRightSidebarOpen} sessionId={activeSessionId} onClose={handleToggleRightSidebar} />
           </Panel>
         </PanelGroup>
       )}

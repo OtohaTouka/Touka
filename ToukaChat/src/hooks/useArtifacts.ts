@@ -54,32 +54,11 @@ const sameFields = (a: Artifact, b: Artifact): boolean =>
   a.id === b.id && a.title === b.title && a.type === b.type && a.content === b.content
   && a.language === b.language && a.nodeId === b.nodeId;
 
-export interface MissionTask {
-  id: string;
-  description: string;
-  status: 'TODO' | 'DOING' | 'DONE' | 'FAILED' | 'BLOCKED';
-  dependencies: string[];
-  artifact_ref?: string;
-  artifact_refs?: string[];
-}
-
-export interface MissionData {
-  mission_id: string;
-  goal: string;
-  agent_id: string;
-  status: string;
-  tasks: MissionTask[];
-  // 後端 /v1/ui/mission 的 model_dump 含 metadata；dispatch_callbacks: task_id -> callback_token
-  // （= 已分派給外部 AI、等待回呼的任務）。
-  metadata?: { dispatch_callbacks?: Record<string, string> };
-}
-
 interface ArtifactState {
   artifacts: Artifact[];
   currentArtifactId: string | null;
   isOpen: boolean;
   activeTab: 'system' | 'artifacts' | 'project' | 'mission' | 'debug';
-  missionData: MissionData | null;
   /** 回覆結束時要選的成品；下一次重新擷取出現了就選它，沒出現就留到出現、清空或換對話為止。 */
   pendingSelection: ArtifactKey | null;
 
@@ -88,7 +67,6 @@ interface ArtifactState {
   setCurrentArtifact: (id: string) => void;
   setIsOpen: (open: boolean) => void;
   setActiveTab: (tab: 'system' | 'artifacts' | 'project' | 'mission' | 'debug') => void;
-  setMissionData: (data: MissionData | null) => void;
   updateArtifact: (id: string, content: string) => void;
   clearArtifacts: (scopeReset?: boolean) => void;
   loadArtifacts: (artifacts: Omit<Artifact, 'id'>[]) => void;
@@ -102,7 +80,6 @@ export const useArtifacts = create<ArtifactState>((set) => ({
   currentArtifactId: null,
   isOpen: false,
   activeTab: 'system',
-  missionData: null,
   pendingSelection: null,
   isManuallyClosed: false,
 
@@ -128,13 +105,12 @@ export const useArtifacts = create<ArtifactState>((set) => ({
   })),
   setIsOpen: (open) => set({ isOpen: open, isManuallyClosed: !open }),
   setActiveTab: (tab) => set({ activeTab: tab }),
-  setMissionData: (data) => set({ missionData: data }),
   updateArtifact: (id, content) => set((state) => ({
     artifacts: state.artifacts.map(a => a.id === id ? { ...a, content } : a)
   })),
   clearArtifacts: (scopeReset = false) => set({
     artifacts: [], currentArtifactId: null, pendingSelection: null,
-    ...(scopeReset ? { missionData: null, isOpen: false, activeTab: 'system' as const, isManuallyClosed: false } : {}),
+    ...(scopeReset ? { isOpen: false, activeTab: 'system' as const, isManuallyClosed: false } : {}),
   }),
   loadArtifacts: (newArtifacts) => set((state) => {
     const mapped = keepIds(state.artifacts, newArtifacts);

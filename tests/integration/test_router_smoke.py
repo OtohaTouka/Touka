@@ -309,12 +309,11 @@ def test_get_ui_projects_list_returns_list(auth_client):
     assert isinstance(resp.json(), list)
 
 
-def test_get_ui_mission_not_500(auth_client):
-    """GET /ui/mission 不應回傳 500（smoke test；無任務時回 404，不應崩潰）"""
-    resp = auth_client.get("/ui/mission")
-    assert resp.status_code != 500
-    # 測試沙盒中無 mission，預期 404（SESSION_NOT_FOUND）
-    assert resp.status_code in {200, 404}
+def test_get_ui_task_list_not_500(auth_client):
+    """GET /ui/sessions/{id}/task-list 不應回傳 500（ADR-0343 PR 4 取代 /ui/mission）."""
+    resp = auth_client.get("/ui/sessions/smoke-missing/task-list")
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"board": None}  # 測試沙盒裡沒有這段對話
 
 
 # --- terminal ---

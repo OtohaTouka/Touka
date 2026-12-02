@@ -13,6 +13,11 @@ export type BufferedStreamState = components['schemas']['BufferedStreamState'];
 export type Interjection = components['schemas']['Interjection'];
 export type ReviewerRulesView = components['schemas']['ReviewerRulesView'];
 export type ReviewerRulesImport = components['schemas']['ReviewerRulesImport'];
+// 任務清單（ADR-0343）：串流事件的精簡版、讀取入口的完整版
+export type TaskListSummary = components['schemas']['TaskListSummary'];
+export type TaskListView = components['schemas']['TaskListView'];
+export type TaskListResponse = components['schemas']['TaskListResponse'];
+export type TaskListEvent = components['schemas']['TaskListEvent'];
 export type ModelLifecycleAlert = components['schemas']['ModelLifecycleAlert'];
 export type RestoreStatus = components['schemas']['RestoreStatus'];
 export type AgentResetRequest = components['schemas']['AgentResetRequest'];

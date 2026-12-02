@@ -1,6 +1,6 @@
 # ADR-0343：任務清單每段對話一張
 
-- 狀態：🚧 實作中（PR 1 每段對話一張；PR 2 加、改、拿掉與規則；PR 3 即時推到畫面與讀取入口；PR 4 在本檔補「實作紀錄」）
+- 狀態：✅ 已實作（PR 1 每段對話一張；PR 2 加、改、拿掉與規則；PR 3 即時推到畫面與讀取入口；PR 4 網頁畫面與拿掉舊入口）
 - 日期：2026-12-01
 - 決策者：維護者（總覽板第 133 項第 2 題甲「任務清單沿用任務看板改造」；task-list 一頁計畫第 4.2 版 12/01 17:21 回「全部照建議」：第 1 題甲「這次只有靈魂能改清單」、第 2 題甲「排程叫醒照每段對話一張」）
 - 相關：[ADR-0045](0045-mission-board-fsm-and-artifacts-decoupling.md)（禁令 30 的 FSM，不改）、[ADR-0051](0051-dispatch-callback-channel.md)（派工回呼憑證放在 `metadata`）、[ADR-0134](0134-in-process-subagent-dispatch.md)（子代理沒有任務工具）、[ADR-0137](0137-adversarial-review-subsystem.md)（互審的落盤不變式與考卷鎖）、[ADR-0231](0231-session-persistence-outcomes-and-revisions.md)（持久模式的條件提交與 UI 串流准入改綁）、[ADR-0266](0266-claude-tool-schema-root-combinators.md)（PR 2 改工具合約時照守）、[ADR-0274](0274-memory-conversation-search.md)（無痕讀寫不到舊對話；無痕不提供任務清單同一個方向）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（區塊與模式）、[ADR-0325](0325-mission-board-system-folder.md)（看板位置與整檔操作）、[ADR-0331](0331-complexity-ratchet.md)（複雜度棘輪）
@@ -175,6 +175,41 @@
 - 完整畫面每個欄位（目標、編號、描述、相依、產出、驗證指令、測試紀錄、卡住原因）都經 `board_text` 壓成一行、中和區塊標籤；測試紀錄與卡住原因改接在同一行（` — *Test Log:* …`），換行不能再假裝成另一步，外部派工工人寫的測試紀錄也一樣中和（PR 2 交下來的兩件事）。
 - `board_text` 從 `middleware/layers/context.py` 的 `_board_text` 搬到 `services/mission_status.py`，每輪注入與 `get_board` 共用一個說法。
 
+## 決定（PR 4：網頁畫面）
+
+### 20. 畫面資料放 store，不進對話樹
+
+- `ToukaChat/src/lib/chat/taskListStore.ts`（zustand，以對話編號為 key）：串流事件的精簡版、讀取入口的完整版、事件數 `version`、完整版是在第幾則事件時送出讀取的 `viewVersion`、展開狀態、做完的記號、讀取中與讀不到。放 `lib/chat/`：計畫寫的 `lib/stores/` 不存在，`lib/chat/*Store.ts` 是現有慣例。
+- 事件：較新的 `updated_at` 贏（同時間照收：同一秒內兩次寫入，後到的贏）。
+- 讀取結果（DEV-B 第 1 輪）：送出讀取後沒有新事件（`version` 沒變）時，一律以讀回的為準、不比時間：事件在寫入之後才送，送出前看過的事件，伺服器處理請求時都已寫好；時鐘倒退被丟掉的事件也由串流結束那次重讀修回來。讀取期間有新事件時，只收比事件新的（時間相同留事件那版，不清做完的記號），讀到 `board: null` 也不清。
+- 右欄要不要再讀看 `needsFullRead`：有清單，但還沒讀過完整版，或讀完之後又收到事件（`viewVersion` 和 `version` 不同）；不比時間。
+- 做完的記號只跟著同一張：讀回的和原本的都是做完、而且 `updated_at` 相同才沿用；換成別張、在串流外做完的，不算在你眼前做完。
+- 換帳號或換後端時整份清空（`SessionListProvider.ensureScope`，和失敗細節同一處）；`loadTaskList` 另外在回應後、解析後與出錯時各核對一次 `requestScope`，舊身分的結果不寫、不記錯。
+- 串流事件的型別字串 `TASK_LIST_EVENT` 放在不含 store 的 `lib/chat/taskListEvent.ts`（照 `turnNotices`、`interjections`）：傳輸層 `connections.ts` 不匯入 store。
+- 不進對話樹、不存進回覆（§16）：重新整理後串流從頭重播，事件再送一次，以最後一則為準。
+
+### 21. 什麼時候讀讀取入口
+
+- `useTaskListSync` 掛在 `ChatArea`：換對話、串流結束（`isSending` 由 true 變 false）、對話重新讀取時重讀。
+- 「對話重新讀取」用既有的接點：這段對話的 `revision`（`SessionListProvider` 的對話列表；`SessionActivityProvider` 判斷內容舊了也用它）。重新連線、從另一個分頁回來重讀對話時 `revision` 會變，清單跟著重讀；沒有新增事件（継初 12/02）。
+- 右欄只在打開時讀（`RightSidebar` 傳 `isOpen`）：打開或換對話時讀一次，開著時又有新事件（`needsFullRead`）再讀；收起時不讀。按重試或重新讀取也讀。對話編號由 `page.tsx` 經 `RightSidebar` 用 prop 傳，右欄不用 `useChat()`（每個串流片段、每次打字都會讓整個右欄重畫）。
+- 每段對話同時只跑一個讀取（`loadTaskList`）：讀的期間又要讀（例如連續好幾則事件），就記著、跑完再讀一次，不累積成很多次；結果照送出的順序寫，完整版不會倒退。
+
+### 22. 停靠列與右欄
+
+- 停靠列 `components/chat/TaskListDock.tsx` 取代 `PlanTracker`，放在最新訊息下面，只讀 store。沒做完預設展開、做完的預設收合；清單一律有高度上限、在裡面捲動（步數少但描述有大量換行時也不把對話推走）；0 步不畫空清單。做完的清單只在「在眼前做完的那一則你的訊息」還是最後一則時顯示：串流收到做完的事件時記下助理節點的 parent（你的訊息），之後你送下一則就不顯示；重新整理後沒有記號，不顯示。
+- Virtuoso 的 Footer 是固定的元件 `components/chat/ChatFooter.tsx`，對話編號與最後一則你的訊息經 context 給（`ChatFooterContext`）：Footer 每次換成新的函式，Virtuoso 就把它重新掛上。展開狀態仍放 store。
+- 右欄 `components/task-list/TaskListPanel.tsx` 取代 `MissionBoard`（分頁 `mission` 的名字改成「任務清單」；分頁鍵只是內部鍵、使用者看不到，這次不改）：完整版的每個欄位，0 步不畫進度條；步驟卡 `TaskListStepCard` 包 `React.memo`。不再看 `X-Touka-Soul-ID`、不再標「外部 AI」。
+- 清單是模型寫的，一律當純文字；產出路徑只是文字（存檔只擋 `..` 與絕對路徑，`javascript:`、`%2e%2e`、U+202E 這類字串照樣存得進去）。
+- 右欄不會因為清單自動打開；「看完整版」才打開。畫面字全部走翻譯（`task_list.*`）。審查狀態只有 `REVIEW_STATES` 那 6 個走翻譯，其他照原字串顯示、不經過 `t()`（原文可能長得像翻譯語法，例如 `$t(...)`）；步驟狀態不認得的用後備圖示、照原文標示，不讓整列丟錯。
+- 禁令 32 的範圍（`docs/rules/modules.json`）列存或畫 `artifact_ref`、`artifact_refs` 的檔：`components/task-list/*`（步驟卡畫兩欄）、`lib/chat/taskListStore.ts`（存完整版）。停靠列只畫精簡版（沒有這兩欄）、`useTaskList.ts` 只把讀回的原樣交給 store，不加；`useArtifacts.ts` 已經沒有任務型別，拿掉。
+
+### 23. 拿掉舊入口與舊畫面
+
+- `GET /v1/ui/mission`（與 `/ui/mission`）拿掉，回 404。它看 `X-Touka-Soul-ID` 選看板、讀不屬於任何對話的那張；新入口只看對話綁的代理人（§17）。督導身分在舊入口看得到 DispatchAgent 那張，新入口看不到（外部派工一律不出現在對話裡）。舊入口讓特權身分（含 Owner 角色的代理人）讀任何靈魂的看板；新入口照 `can_access_session`（和 ADR-0245 一致），Owner 角色的代理人不再能讀別的靈魂的對話清單，人類管理員照樣可以。
+- 舊入口的測試改指新入口或刪掉（每條刪掉的都有新入口的對應測試，見驗證）；`endpoint_auth_allowlist.py` 原本就沒有它。
+- 拿掉 `PlanTracker`、`MissionBoard`、`lib/mission_utils.ts`、`useArtifacts` 的 `missionData`、`touka_mission_updated` 視窗事件與它們的翻譯（ADR-0342 決定 12、已知限制與驗證已註明）。進度提示「自主回合」改叫「工具輪」，用量分類 `mission_awareness` 改叫「任務清單」。
+
 ## 外部派工：程式不動、行為會變
 
 ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案上限照樣套用；PR 2 之後還有每張 50 步、步驟描述 500 字、步驟編號 64 字（可印字元、不含空白）、驗證指令 2,000 字、產出檔案路徑 512 字、開發規範與相依步驟的上限、做完的步驟不能再帶內容、再標一次完成沒寫入就不送回呼。外部派工的看板（DispatchAgent）照舊每次整張覆蓋、不套換新規則。外部派工目前沒接通，影響小；已寫進外部派工的交班檔（PR 2）。
@@ -193,7 +228,10 @@ ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案
 - 升級時沒做完的舊看板放家對話；做完的、或靈魂沒有家的，留在不屬於任何對話的那張（匯出看得到）。舊看板當初是在哪段對話建的不回頭查。
 - 同一個代理人的清單都在同一個檔，對話多了檔會變大；用 200 張、2 MiB、刪對話一起刪、重開清孤兒控制。
 - 退回舊版看不到清單：舊版讀不懂第 2 版、會當成沒有看板；在舊版裡建清單會把整個檔蓋掉。退回前先備份 `data/missions`。
-- PR 1～3 合併後到 PR 4 之前，舊右欄讀的是不屬於任何對話的那張，看起來是空的（照舊會自動跳出來）；維護者的 Docker 等 PR 4 合併後才更新。
+- 停靠列只在網頁顯示：VS Code 擴充的串流白名單沒有 `task_list`，會略過（§16）；擴充自己的「任務計畫」訊息（`plan_created`）只在它自己的 webview。
+- 做完的清單只在「眼前做完」的那一輪顯示；重新整理、換分頁回來或從別的裝置打開時，停靠列不顯示做完的清單（右欄照樣看得到）。
+- 排程叫醒改到的清單不即時推到畫面；網頁要等換對話、這段對話的 `revision` 變了、串流結束或右欄打開才重讀。
+- 同一秒內兩次寫入的事件以後到的為準（`updated_at` 相同時照收）；網路上先後顛倒的話，畫面可能停在前一版，直到下一個事件或重讀。
 - 清單檔到了 2 MiB（或 200 張）而且全是 30 天內更新過的沒做完清單時，不只建不了新清單，連既有那張的更新也會被拒（訊息請靈魂告訴使用者）。PR 2 之前任何沒做完的清單都占著額度；PR 2 起放不下時會清掉超過 30 天沒更新的（§14），只剩很多段對話同時在進行、而且清單都很大的情況。
 - 為了騰出空間清掉的沒做完清單回不來（§14）；工具結果與 log 都寫明張數，但不列是哪幾段對話。同一次工具呼叫裡先寫成功、清掉了清單，後面又出錯時（例如外部派工的回呼憑證存不進去），工具結果是那個錯誤，清掉幾張只在 log 看得到。
 - 步驟編號只擋不可印字元與空白：全形字長得像半形字（例如全形的 ｔ１）這類 Unicode 相似字照收，畫面上可能和另一步看起來一樣。
@@ -211,6 +249,10 @@ ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案
 - 精簡版事件沒有審查狀態、測試紀錄與產出；互審與「同一個狀態再標一次」不送事件，畫面要看到審查結果得重讀讀取入口（PR 4 在打開完整版時重讀）。
 - `finalize` 不帶結論時的驗收清單（`_render_checklist`）照原文印目標、描述、驗證指令與產出路徑，沒有套 `board_text`：和 PR 3 之前的 `get_board` 同一類，留到後續。
 - 除錯端點 `POST /debug/execute` 能以靈魂身分寫任意對話的清單：這是既有的 Owner／admin 除錯能力，和「這次只有靈魂能改清單」有落差。
+- 伺服器時鐘往回調時，做完的事件比畫面上的精簡版舊、被當成舊事件丟掉，那一輪停靠列不顯示「在你眼前做完」；串流結束那次重讀會把清單修回來，右欄看得到做完的清單（PR 4 DEV-B 第 2 輪；保留做完記號的修法沒做）。
+- 讀不到時記錯的 `logSSOTError` 本身若丟例外，那一格停在讀取中、期間要求的再讀被丟掉，直到下一次要讀（理論情況：logger 本身不丟）。
+- 讀取的佇列以對話編號為準、不分帳號：舊帳號的讀取掛住時，換帳號後同一個對話編號的讀取要等它逾時（`TASK_LIST_READ_TIMEOUT_MS`，20 秒）才送；舊帳號那次的結果照樣不寫（要讓佇列認帳號超過 3 行，沒做）。
+- 讀取的逾時含讀回應內容；`fetchTouka` 送出前若要先續期憑證，續期本身沒有逾時（所有請求共用的路徑），掛住時讀取也跟著等。
 
 ## 驗證（PR 1）
 
@@ -241,3 +283,11 @@ ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案
   - `tests/unit/test_task_list_endpoint_security.py`：擁有者讀到這段的完整版（不是另一段的、沒有憑證）、陌生人與只擁有別的靈魂的人 403、admin 讀得到、代理只讀自己的對話、對話不存在與沒有清單回 `null`、`ToukaSoul<名字>` 正規化、群聊與外部派工的對話回 `null`（綁定的擁有者底下真的有那段的清單）、沒人認得的標籤回 `null` 而且不建鎖、DebugAgent 不在註冊表照樣讀、超過 128 字的編號回 `null`、入口不收標頭、帶別的靈魂的標頭照樣讀綁定的那張、沒登入被擋、清單檔讀不懂回 `null` 而且不覆蓋、路上有連結回 `null`、資料庫讀不到回固定錯誤、鎖逾時與建鎖失敗回固定 500 不帶細節、路由有回應模型。
   - `tests/unit/test_mission_board_links_security.py` 加一條：`data/missions` 換成連結時，讀取入口回 200、`board` 是 `null`、另一端的內容沒出現在回應、另一端沒變（PR 4 拿掉舊入口時，舊入口那條一起刪）。
 - 守衛：`scripts/native_tool_contract_baseline.json` 的 `consumers` 加 `_shows_on_screen`、`_push_task_list`，`_prepare_call` 的 `reads` 補 `["kwargs", "_emit_event"]`。`mission_tools` 本體沒改，複雜度不變。
+
+## 驗證（PR 4）
+
+- 新測試（ToukaChat Vitest）：`src/lib/chat/__tests__/taskListStore.test.ts`（每段對話各一格、較新的贏、同時間照收、完整版變成精簡版、讀取期間收到較新的事件時讀回的不蓋精簡版、讀取期間有事件時 `null` 不清、做完記號的規則、展開狀態留著、讀取中與讀不到、清空、串流白名單收得到 `task_list`）、`SessionListProvider.scope.test.tsx` 加一條（換帳號時清單清空）、`src/hooks/__tests__/useTaskList.test.tsx`（路徑編碼、帶 `requestScope`、`null`、500 與斷線留舊的並記錄、換身分丟掉結果；換對話、串流結束、`revision` 變了才讀）、`src/lib/providers/__tests__/StreamRegistryProvider.taskList.test.tsx`（取代 `missionRefresh`：事件寫 store、對話樹不變、對話不符丟掉、做完記下你的訊息、`mission_tools` 結果照舊進樹、不通知舊看板、不打開右欄）、`src/components/chat/__tests__/TaskListDock.test.tsx`（一行摘要與 `aria-live`、預設展開、收合重新掛上仍收合、狀態字與原因、清單有高度上限、在裡面捲動、做完的只在下一則訊息前、重新整理後不顯示、別段對話不出現、看完整版、純文字、視窗訊息變不出清單〔取代 `PlanTracker` 的 postMessage 來源檢查〕、按鈕可用鍵盤）、`src/components/task-list/__tests__/TaskListPanel.test.tsx`（打開時讀一次、完整欄位、測試紀錄預設收起、產出路徑不是連結、已拿掉的步驟、0 步沒有 NaN、沒有清單、讀取中、讀不到重試、較新的事件再讀）、`src/components/__tests__/RightSidebar.test.tsx`（分頁名走翻譯、兩種語言、打開是新面板）；`ChatArea.test.tsx` 加停靠列的位置與參數、讀取時機的參數。
+- 後端：`test_task_list_endpoint_security.py` 加舊入口兩條路徑都沒有路由、回 404。舊入口的測試改指新入口：`test_artifact_security.py`（督導標頭碰不到外部派工的看板）、`test_identity_sovereignty.py`（E27：用綁定代理人的一般身分讀）、`test_grandfather_batch3_auth.py`、`tests/integration/test_router_smoke.py`、`tests/smoke/smoke_router.py`；刪掉的舊入口測試（`test_artifact_security.py` 6 條、`test_mission_board_links_security.py`、`test_mission_conversation_wiring.py` 各 1 條）在新入口都有對應測試（對照表在交件紀錄）。改壞清單 `tests/zone_mutations.json` 的 `z6_mission_board_read_follows` 原本點名舊入口那條，改指 `test_the_task_list_endpoint_treats_a_linked_board_as_none`；那條的假看板補上第 2 版、有這段對話的那張（只有不屬於任何對話的那張時，讀看板跟隨連結也照樣回 `null`，擋不到），用 `tests/zone_mutations.py --only` 跑過、變紅。
+- DEV-B 第 1 輪修正的測試：`taskListStore.test.ts`（時鐘倒退時送出後沒有新事件就以讀回的為準、讀取期間收到時間相同的事件留事件那版與做完記號、做完記號只跟同一張、`needsFullRead`、傳輸層不匯入 store）；`useTaskList.test.tsx`（解析回應期間與出錯時換了帳號都不寫、不記錯，同時只跑一個讀取〔50 則事件併成 2 次〕、照順序寫不倒退、讀到 `null` 時再讀一次）；`TaskListPanel.test.tsx`（改用 props、收起時不讀、打開時只讀一次、不認得的審查狀態照原文不經過翻譯）；`TaskListDock.test.tsx`（8 步以內也有高度上限、0 步不畫清單、不認得的步驟狀態用後備圖示）；`ChatArea.test.tsx`（Footer 是固定的元件）。改壞 16 條都有對應的測試變紅。
+- DEV-B 第 2 輪修正的測試：`useTaskList.test.tsx`（讀取掛住：逾時後標讀不到、佇列解開、之後的讀取真的送出，`AbortSignal.timeout` 在測試裡換成可控制的 signal；沒登入不標讀取中）；`TaskListPanel.test.tsx`（有舊的完整版時讀不到，照樣畫舊的、標頭下面提示並可重試；「審查：」後面沒有字面空白，間距用 `ml-1`）。改壞驗證見交件紀錄。
+- 實際驗證 `ToukaChat/e2e-real/task-list.spec.ts`（真前端、真後端、假模型）。

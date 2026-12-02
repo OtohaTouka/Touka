@@ -30,7 +30,7 @@ describe('AgentActivityStrip', () => {
       repair: { kind: 'repair', attempt: 1, max: 3 },
     };
     render(<AgentActivityStrip progress={progress} />);
-    expect(screen.getByText('自主回合 2/5')).toBeInTheDocument();
+    expect(screen.getByText('工具輪 2/5')).toBeInTheDocument();
     expect(screen.getByText('自我修復 1/3')).toBeInTheDocument();
   });
 
@@ -59,7 +59,7 @@ describe('AgentActivityStrip', () => {
     };
     render(<AgentActivityStrip progress={progress} />);
     const chips = Array.from(screen.getByTestId('agent-activity-strip').children).map(chip => chip.textContent);
-    expect(chips).toEqual(['自主回合 2/5', '本回合 1,200 tok · $0.0036', '審查員 $0.0012']);
+    expect(chips).toEqual(['工具輪 2/5', '本回合 1,200 tok · $0.0036', '審查員 $0.0012']);
   });
 
   it('只有審查員的花費（本回合的還沒到）也照樣顯示', () => {
