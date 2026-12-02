@@ -8,7 +8,8 @@ ADR-0334「之後另排」的三項：
 PR B：``/auth/logout`` 只拿掉那一處、``/auth/logout/all`` 撤銷全部；access token 帶 sid，
 那一處不在了就立刻失效。上半部 PR A 的登出測試直接呼叫 ``everywhere=True``（登出所有地方）。
 
-時間：業務時鐘用 patch ``get_current_epoch`` 控制（auth_service 與 user_service 兩處一起）。
+時間：業務時鐘用 patch ``get_current_epoch`` 控制（auth_service 與 user_service 兩處一起），
+起點 ``BASE`` 每題重取（``_clock_per_test``）。
 """
 
 from __future__ import annotations
@@ -35,8 +36,23 @@ if TYPE_CHECKING:
 
 EMAIL = "revoke@test.io"
 PASSWORD = "Password123!"
-BASE = int(get_current_epoch())
 DAY = 24 * 3600
+# 業務時鐘的起點；每題由 _clock_per_test 重取，不在模組載入時固定
+BASE = 0
+# 起點放在真的時鐘之前：發出的卡在 PyJWT（用真的時鐘驗 exp 與 iat，iat 在未來就拒收）
+# 看來已經生效，登入卡（1 小時）也還有 59 分鐘才到期
+CLOCK_LEAD_SEC = 60
+
+
+@pytest.fixture(autouse=True)
+def _clock_per_test() -> None:
+    """每題重取業務時鐘的起點.
+
+    以前在模組載入時取一次：全套 pytest 要跑一個多小時，輪到這個檔時，用那個起點發的
+    登入卡（1 小時）可能已經過期，``/v1/auth/me`` 用真的時鐘驗就回 401。
+    """
+    global BASE
+    BASE = int(get_current_epoch()) - CLOCK_LEAD_SEC
 
 
 @contextmanager
@@ -106,8 +122,9 @@ def _logout(svc: AuthService, token: str | None, offset: int) -> bool:
         return svc.logout_with_refresh_token(token, everywhere=True)
 
 
-def _legacy_card(svc: AuthService, jti: str, iat: int = BASE) -> str:
-    claims = {"sub": _user(svc).id, "type": "refresh", "iat": iat, "exp": BASE + 30 * DAY}
+def _legacy_card(svc: AuthService, jti: str, iat: int | None = None) -> str:
+    issued = BASE if iat is None else iat  # 預設值不能寫 BASE：那會在定義時就固定
+    claims = {"sub": _user(svc).id, "type": "refresh", "iat": issued, "exp": BASE + 30 * DAY}
     return _signed({**claims, "jti": jti})
 
 
