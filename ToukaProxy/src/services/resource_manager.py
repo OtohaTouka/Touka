@@ -1592,6 +1592,7 @@ class ResourceManager:
         """同 ``git_list``，另外回每一項的 lstat；``parts`` 可以是空的（專案根；ADR-0341）."""
         return self._listing(_repo_path(root, parts, "project_list", root_ok=True), max_entries)
 
+    @permission_repair(retry=True)
     def _listing(
         self, path: Path, max_entries: int
     ) -> list[tuple[str, str, os.stat_result]] | None:

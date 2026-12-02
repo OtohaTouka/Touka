@@ -51,6 +51,8 @@ EXPECTED_RETRY = {
     "git_list": True,
     "git_pack": True,
     "project_lstat": True,
+    "project_list": True,  # 讀 git 的狀態與快照（ADR-0341 PR 1b）
+    "project_read": True,
     "read_project_rules_file": True,  # 給審查員的規則「從 AGENTS.md 匯入」（ADR-0340 E3）
     "list_directory": True,
     "list_child_names": True,
@@ -116,6 +118,7 @@ EXPECTED_PRIVATE_RETRY = {
     "_git_file": True,
     "_git_dirs": True,
     "_not_a_folder": True,
+    "_listing": True,  # git_list 與 project_list 共用（ADR-0341 PR 1b）
 }
 
 IO_MODULES = ("os", "shutil", "tempfile", "zipfile", "io")
