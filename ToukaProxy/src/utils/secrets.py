@@ -10,7 +10,10 @@ config 路由（.env）與 connections 路由（connections.json）共用此模�
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import Any
+
+from src.utils.time_utils import get_monotonic_ms
 
 # 遮罩標記：GET 回傳 secret 類值時以此取代真值（非空＝已設定，但不洩漏內容）。
 MASK = "••••••••"
@@ -27,6 +30,11 @@ _IGNORE_CASE = re.IGNORECASE | re.ASCII
 # 避免 MCP env 機密漏遮罩。
 _SECRET_KEY_RE = re.compile(
     r"(API[-_]?KEY|_KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|BEARER)", _IGNORE_CASE
+)
+# 具名挑出來：新的金鑰掃描（``find_secrets``）不用它（大量 BEGIN 行是平方時間），改找標記
+_PRIVATE_KEY_PATTERN = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
+    re.DOTALL | re.ASCII,
 )
 _CONTENT_SECRET_PATTERNS = (
     re.compile(r"\bBearer" + _WS + r"+[A-Za-z0-9._~+/=-]{12,}", _IGNORE_CASE),
@@ -45,10 +53,7 @@ _CONTENT_SECRET_PATTERNS = (
     re.compile(r"\bAKIA[0-9A-Z]{16}\b", re.ASCII),
     re.compile(r"\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])", re.ASCII),
     re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b", re.ASCII),
-    re.compile(
-        r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
-        re.DOTALL | re.ASCII,
-    ),
+    _PRIVATE_KEY_PATTERN,
 )
 # 只在「做過的事」紀錄裡另外遮的（ADR-0324）：不放進上面共用的鍵名，設定頁會把
 # `OAUTH_AUTHORIZATION_URL` 這類不是金鑰的設定也遮掉。字串裡 `"鍵名": "值"` 的值也遮。
@@ -132,3 +137,116 @@ def redact_secrets_from_content(content: str) -> tuple[str, bool]:
     for pattern in _CONTENT_SECRET_PATTERNS:
         redacted = pattern.sub("<redacted>", redacted)
     return redacted, redacted != content
+
+
+# --- 金鑰掃描（git commit 前的檢查，讀 git ADR-0341）---------------------------------------------
+# 只回位置與種類、不回比對到的文字。共用上面的樣式（PRIVATE KEY 除外），每次 ``re`` 呼叫只跑一段：
+# ``re`` 比對時不放 GIL，JWT 那條遇到特定輸入是平方時間（64 KiB 約 0.49 秒、16 KiB 約 0.03 秒）。
+SECRET_SCAN_CHUNK = 16 * 1024
+SECRET_SCAN_OVERLAP = 4 * 1024
+SECRET_SCAN_MS = 60_000  # 整次掃描的總時限
+MAX_SECRET_HITS = 1000  # 超過不截斷：和逾時一樣丟 ``SecretScanIncompleteError``
+PRIVATE_KEY = "private_key"
+_BEGIN_MARK = "-----BEGIN "
+_PRIVATE_KEY_LABEL = re.compile(r"[A-Z ]{0,64}PRIVATE KEY-----", re.ASCII)
+_LABEL_WINDOW = 64 + len("PRIVATE KEY-----")
+# 樣式開頭 → 種類（看樣式的字，不看在 tuple 裡的位置）；認不得的是 secret
+_KIND_BY_PREFIX = (
+    (r"\bBearer", "bearer_token"),
+    ("Authorization", "authorization_header"),
+    (r"\bsk-", "api_key"),
+    (r"\b[rs]k_live_", "stripe_key"),
+    (r"\bgh[pousr]_", "github_token"),
+    (r"\bgithub_pat_", "github_token"),
+    (r"\bxox", "slack_token"),
+    (r"\bAKIA", "aws_key"),
+    (r"\bAIza", "google_key"),
+    (r"\beyJ", "jwt"),
+)
+
+
+class SecretScanIncompleteError(Exception):
+    """金鑰掃描沒做完：超過總時限或命中太多（呼叫端當成拒絕）."""
+
+
+@dataclass(frozen=True)
+class SecretHit:
+    """一個疑似金鑰：開頭的字元位置、第幾行（從 1 起）、種類."""
+
+    start: int
+    line: int
+    kind: str
+
+
+def _kind_of(pattern: re.Pattern[str]) -> str:
+    kinds = (kind for prefix, kind in _KIND_BY_PREFIX if pattern.pattern.startswith(prefix))
+    return next(kinds, "secret")
+
+
+def _check_time(started: float) -> None:
+    if get_monotonic_ms() - started > SECRET_SCAN_MS:
+        raise SecretScanIncompleteError
+
+
+def _private_keys(text: str, found: dict[int, str], started: float) -> None:
+    """找 ``-----BEGIN <大寫與空白>PRIVATE KEY-----``：每個標記只看固定長度，整體線性."""
+    pos = text.find(_BEGIN_MARK)
+    while pos >= 0 and len(found) <= MAX_SECRET_HITS:
+        label = pos + len(_BEGIN_MARK)
+        if _PRIVATE_KEY_LABEL.match(text, label, label + _LABEL_WINDOW):
+            found.setdefault(pos, PRIVATE_KEY)
+        _check_time(started)
+        pos = text.find(_BEGIN_MARK, label)
+
+
+def _chunk_hits(chunk: str, first: bool, last: bool) -> list[tuple[int, str]]:
+    r"""一段裡的命中（段內位置, 種類）；段落邊界造出來的命中不算（相鄰的段會正確地找到）.
+
+    不是第一段時，在位置 0 的命中不算（``\b`` 把段落開頭當成字的邊界）；不是最後一段時，碰到段尾
+    又比重疊短的不算（例如 ``(?!...)`` 把段尾當成結束）。
+    """
+    hits = []
+    for pattern in _CONTENT_SECRET_PATTERNS:
+        if pattern is _PRIVATE_KEY_PATTERN:
+            continue
+        for match in pattern.finditer(chunk):
+            start, end = match.span()
+            at_edge = (start == 0 and not first) or (
+                not last and end == len(chunk) and end - start < SECRET_SCAN_OVERLAP
+            )
+            if not at_edge:
+                hits.append((start, _kind_of(pattern)))
+    return hits
+
+
+def _with_lines(text: str, found: dict[int, str]) -> list[SecretHit]:
+    hits, line, counted = [], 1, 0
+    for start in sorted(found):
+        line += text.count("\n", counted, start)
+        counted = start
+        hits.append(SecretHit(start, line, found[start]))
+    return hits
+
+
+def find_secrets(text: str) -> list[SecretHit]:
+    """找疑似金鑰（依位置排序）.
+
+    超過總時限或多於 ``MAX_SECRET_HITS`` 個丟 ``SecretScanIncompleteError``（不靜默截斷）。
+
+    分段掃（每段 ≤ ``SECRET_SCAN_CHUNK``、重疊 ``SECRET_SCAN_OVERLAP``），同一個位置只算一次；
+    PRIVATE KEY 看到 BEGIN 標記就算（大的私鑰區塊會跨段，不要求同一段裡有 END）。
+    """
+    started = get_monotonic_ms()
+    found: dict[int, str] = {}
+    _private_keys(text, found, started)
+    step, offset = SECRET_SCAN_CHUNK - SECRET_SCAN_OVERLAP, 0
+    while offset < len(text) and len(found) <= MAX_SECRET_HITS:
+        last = offset + SECRET_SCAN_CHUNK >= len(text)
+        chunk = text[offset : offset + SECRET_SCAN_CHUNK]
+        for start, kind in _chunk_hits(chunk, offset == 0, last):
+            found.setdefault(offset + start, kind)
+        _check_time(started)
+        offset += step
+    if len(found) > MAX_SECRET_HITS:
+        raise SecretScanIncompleteError
+    return _with_lines(text, found)
