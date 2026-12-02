@@ -60,7 +60,10 @@ describe('TaskListPanel', () => {
     expect(screen.getByText(i18n.t('task_list.step.dependencies', { ids: 't1' }))).toBeTruthy();
     const revising = i18n.t('task_list.review.REVISING');
     expect(revising).not.toBe('task_list.review.REVISING');
-    expect(screen.getByText(revising)).toBeTruthy();
+    // 「審查：」後面不加字面空白（中文多一格），間距用 Tailwind 刻度
+    const reviewState = screen.getByText(revising);
+    expect(reviewState.textContent).toBe(revising);
+    expect(reviewState.className).toContain('ml-1');
     expect(screen.getByText('pytest -q')).toBeTruthy();
     expect(screen.getByRole('progressbar')).toBeTruthy();
   });
@@ -112,6 +115,18 @@ describe('TaskListPanel', () => {
   it('讀不到可以重試', () => {
     setTaskListFailed('s1');
     render(<TaskListPanel sessionId="s1" isOpen />);
+    vi.mocked(loadTaskList).mockClear();
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('task_list.panel.retry') }));
+    expect(loadTaskList).toHaveBeenCalledWith('s1');
+  });
+
+  it('有舊的完整版時讀不到：照樣畫舊的，標頭下面提示讀不到、可以重試', () => {
+    show(VIEW);
+    applyTaskListEvent('s1', { ...VIEW, goal: 'newer goal', updated_at: 9 });
+    setTaskListFailed('s1');
+    render(<TaskListPanel sessionId="s1" isOpen />);
+    expect(screen.getByText('Ship the feature')).toBeTruthy();
+    expect(screen.getByText(i18n.t('task_list.panel.load_failed'))).toBeTruthy();
     vi.mocked(loadTaskList).mockClear();
     fireEvent.click(screen.getByRole('button', { name: i18n.t('task_list.panel.retry') }));
     expect(loadTaskList).toHaveBeenCalledWith('s1');

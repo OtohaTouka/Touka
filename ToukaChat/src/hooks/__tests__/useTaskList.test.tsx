@@ -9,12 +9,13 @@ import { applyTaskListEvent, clearTaskLists, useTaskLists } from '@/lib/chat/tas
 import type { TaskListSummary } from '@/lib/types';
 import { loadTaskList, useTaskList, useTaskListSync } from '../useTaskList';
 
-const scope = vi.hoisted(() => ({ current: { id: 1 } as object, active: true }));
+const scope = vi.hoisted(() => ({ current: { id: 1 } as object | null, active: true }));
 vi.mock('@/lib/connections', () => ({
   getActiveProxyUrl: () => 'http://proxy.test',
   fetchTouka: vi.fn(),
   captureRequestScope: () => scope.current,
-  isRequestScopeCurrent: (s: unknown) => scope.active && s === scope.current,
+  // 和真的一樣：沒登入（null）永遠不算目前的
+  isRequestScopeCurrent: (s: unknown) => scope.active && s !== null && s === scope.current,
 }));
 vi.mock('@/lib/error_handler', () => ({ logSSOTError: vi.fn() }));
 
@@ -138,6 +139,38 @@ describe('loadTaskList', () => {
     vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, { board: VIEW }));
     await loadTaskList('s1');
     expect(entry('s1')).toMatchObject({ loading: false, view: VIEW });
+  });
+
+  it('讀取掛住：逾時後標讀不到、解開佇列，之後的讀取會真的送出', async () => {
+    const timer = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timer.signal);
+    try {
+      vi.mocked(fetchTouka).mockImplementationOnce((_proxy, _path, options) => new Promise<Response>((_done, fail) => {
+        options?.signal?.addEventListener('abort', () => fail(options.signal?.reason));
+      }));
+      vi.mocked(fetchTouka).mockResolvedValue(reply(200, { board: VIEW }));
+      void loadTaskList('hung'); // 自己的對話編號：舊程式會讓這一格一直卡在 reading 裡
+      expect(entry('hung').loading).toBe(true);
+      expect(vi.mocked(fetchTouka).mock.calls[0][2]?.signal).toBe(timer.signal);
+      expect(timeout).toHaveBeenCalledWith(expect.any(Number));
+      expect(timeout.mock.calls[0][0]).toBeGreaterThan(0);
+      timer.abort(new DOMException('timed out', 'TimeoutError'));
+      await waitFor(() => expect(entry('hung')).toMatchObject({ loading: false, failed: true }));
+      expect(logSSOTError).toHaveBeenCalled();
+      await loadTaskList('hung');
+      expect(fetchTouka).toHaveBeenCalledTimes(2);
+      expect(entry('hung')).toMatchObject({ loading: false, failed: false, view: VIEW });
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it('沒登入（沒有 request scope）：不標讀取中，也不送', async () => {
+    scope.current = null;
+    vi.mocked(fetchTouka).mockRejectedValueOnce(new DOMException('Session request scope changed', 'AbortError'));
+    await loadTaskList('s1');
+    expect(entry('s1')?.loading ?? false).toBe(false);
+    expect(logSSOTError).not.toHaveBeenCalled();
   });
 });
 

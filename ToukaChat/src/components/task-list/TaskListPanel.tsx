@@ -3,7 +3,7 @@
  * 右欄的任務清單完整版（ADR-0343 PR 4），取代舊的任務看板。
  *
  * 右欄打開時讀這段對話的完整版；開著時收到比完整版新的事件（精簡版沒有審查狀態、測試紀錄與產出）再讀。
- * 收起時不讀。對話編號由上層傳（不用 `useChat()`：每個串流片段、每次打字都會讓整個右欄重畫）。
+ * 收起時不讀。讀不到時照樣畫舊的完整版，標頭下面提示可以重試。對話編號由上層傳（不用 `useChat()`：每個串流片段、每次打字都會讓整個右欄重畫）。
  * 清單是模型寫的，一律當純文字。
  */
 import { useEffect, useRef } from 'react';
@@ -17,6 +17,19 @@ import { TaskListRemoved } from './TaskListRemoved';
 
 function PanelMessage({ children }: { children: React.ReactNode }) {
   return <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">{children}</div>;
+}
+
+/** 讀不到與重試：沒有完整版時佔滿右欄，有舊的完整版時放在標頭下面。 */
+function LoadFailed({ onRetry }: { onRetry: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <p className="text-sm text-muted-foreground">{t('task_list.panel.load_failed')}</p>
+      <button type="button" onClick={onRetry} className="text-sm text-primary hover:underline">
+        {t('task_list.panel.retry')}
+      </button>
+    </>
+  );
 }
 
 interface TaskListPanelProps {
@@ -52,6 +65,11 @@ export default function TaskListPanel({ sessionId, isOpen }: TaskListPanelProps)
     return (
       <div className="flex min-h-full flex-col">
         <TaskListHeader view={view} loading={!!entry?.loading} onReload={reload} />
+        {entry?.failed && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
+            <LoadFailed onRetry={reload} />
+          </div>
+        )}
         <ol className="space-y-2 p-4">
           {view.tasks.map((step) => <TaskListStepCard key={step.id} step={step} />)}
         </ol>
@@ -62,10 +80,7 @@ export default function TaskListPanel({ sessionId, isOpen }: TaskListPanelProps)
   if (entry?.failed) {
     return (
       <PanelMessage>
-        <p className="text-sm text-muted-foreground">{t('task_list.panel.load_failed')}</p>
-        <button type="button" onClick={reload} className="text-sm text-primary hover:underline">
-          {t('task_list.panel.retry')}
-        </button>
+        <LoadFailed onRetry={reload} />
       </PanelMessage>
     );
   }

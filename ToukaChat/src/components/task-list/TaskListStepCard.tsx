@@ -92,7 +92,7 @@ export const TaskListStepCard = memo(function TaskListStepCard({ step }: { step:
           {step.review_required && (
             <p className={muted}>
               {review ? t('task_list.step.review_label') : t('task_list.step.review_required')}
-              {review && <span> {REVIEW_STATES.has(review) ? t(`task_list.review.${review}`) : review}</span>}
+              {review && <span className="ml-1">{REVIEW_STATES.has(review) ? t(`task_list.review.${review}`) : review}</span>}
             </p>
           )}
         </div>

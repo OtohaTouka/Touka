@@ -249,6 +249,10 @@ ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案
 - 精簡版事件沒有審查狀態、測試紀錄與產出；互審與「同一個狀態再標一次」不送事件，畫面要看到審查結果得重讀讀取入口（PR 4 在打開完整版時重讀）。
 - `finalize` 不帶結論時的驗收清單（`_render_checklist`）照原文印目標、描述、驗證指令與產出路徑，沒有套 `board_text`：和 PR 3 之前的 `get_board` 同一類，留到後續。
 - 除錯端點 `POST /debug/execute` 能以靈魂身分寫任意對話的清單：這是既有的 Owner／admin 除錯能力，和「這次只有靈魂能改清單」有落差。
+- 伺服器時鐘往回調時，做完的事件比畫面上的精簡版舊、被當成舊事件丟掉，那一輪停靠列不顯示「在你眼前做完」；串流結束那次重讀會把清單修回來，右欄看得到做完的清單（PR 4 DEV-B 第 2 輪；保留做完記號的修法沒做）。
+- 讀不到時記錯的 `logSSOTError` 本身若丟例外，那一格停在讀取中、期間要求的再讀被丟掉，直到下一次要讀（理論情況：logger 本身不丟）。
+- 讀取的佇列以對話編號為準、不分帳號：舊帳號的讀取掛住時，換帳號後同一個對話編號的讀取要等它逾時（`TASK_LIST_READ_TIMEOUT_MS`，20 秒）才送；舊帳號那次的結果照樣不寫（要讓佇列認帳號超過 3 行，沒做）。
+- 讀取的逾時含讀回應內容；`fetchTouka` 送出前若要先續期憑證，續期本身沒有逾時（所有請求共用的路徑），掛住時讀取也跟著等。
 
 ## 驗證（PR 1）
 
@@ -282,6 +286,8 @@ ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案
 
 ## 驗證（PR 4）
 
-- 新測試（ToukaChat Vitest）：`src/lib/chat/__tests__/taskListStore.test.ts`（每段對話各一格、較新的贏、同時間照收、完整版變成精簡版、較舊的完整版不蓋精簡版、讀取期間有事件時 `null` 不清、做完記號的規則、展開狀態留著、讀取中與讀不到、清空、串流白名單收得到 `task_list`）、`SessionListProvider.scope.test.tsx` 加一條（換帳號時清單清空）、`src/hooks/__tests__/useTaskList.test.tsx`（路徑編碼、帶 `requestScope`、`null`、500 與斷線留舊的並記錄、換身分丟掉結果；換對話、串流結束、`revision` 變了才讀）、`src/lib/providers/__tests__/StreamRegistryProvider.taskList.test.tsx`（取代 `missionRefresh`：事件寫 store、對話樹不變、對話不符丟掉、做完記下你的訊息、`mission_tools` 結果照舊進樹、不通知舊看板、不打開右欄）、`src/components/chat/__tests__/TaskListDock.test.tsx`（一行摘要與 `aria-live`、預設展開、收合重新掛上仍收合、狀態字與原因、超過 8 步捲動、做完的只在下一則訊息前、重新整理後不顯示、別段對話不出現、看完整版、純文字、視窗訊息變不出清單〔取代 `PlanTracker` 的 postMessage 來源檢查〕、按鈕可用鍵盤）、`src/components/task-list/__tests__/TaskListPanel.test.tsx`（打開時讀、完整欄位、測試紀錄預設收起、產出路徑不是連結、已拿掉的步驟、0 步沒有 NaN、沒有清單、讀取中、讀不到重試、較新的事件再讀）、`src/components/__tests__/RightSidebar.test.tsx`（分頁名走翻譯、兩種語言、打開是新面板）；`ChatArea.test.tsx` 加停靠列的位置與參數、讀取時機的參數。
+- 新測試（ToukaChat Vitest）：`src/lib/chat/__tests__/taskListStore.test.ts`（每段對話各一格、較新的贏、同時間照收、完整版變成精簡版、讀取期間收到較新的事件時讀回的不蓋精簡版、讀取期間有事件時 `null` 不清、做完記號的規則、展開狀態留著、讀取中與讀不到、清空、串流白名單收得到 `task_list`）、`SessionListProvider.scope.test.tsx` 加一條（換帳號時清單清空）、`src/hooks/__tests__/useTaskList.test.tsx`（路徑編碼、帶 `requestScope`、`null`、500 與斷線留舊的並記錄、換身分丟掉結果；換對話、串流結束、`revision` 變了才讀）、`src/lib/providers/__tests__/StreamRegistryProvider.taskList.test.tsx`（取代 `missionRefresh`：事件寫 store、對話樹不變、對話不符丟掉、做完記下你的訊息、`mission_tools` 結果照舊進樹、不通知舊看板、不打開右欄）、`src/components/chat/__tests__/TaskListDock.test.tsx`（一行摘要與 `aria-live`、預設展開、收合重新掛上仍收合、狀態字與原因、清單有高度上限、在裡面捲動、做完的只在下一則訊息前、重新整理後不顯示、別段對話不出現、看完整版、純文字、視窗訊息變不出清單〔取代 `PlanTracker` 的 postMessage 來源檢查〕、按鈕可用鍵盤）、`src/components/task-list/__tests__/TaskListPanel.test.tsx`（打開時讀一次、完整欄位、測試紀錄預設收起、產出路徑不是連結、已拿掉的步驟、0 步沒有 NaN、沒有清單、讀取中、讀不到重試、較新的事件再讀）、`src/components/__tests__/RightSidebar.test.tsx`（分頁名走翻譯、兩種語言、打開是新面板）；`ChatArea.test.tsx` 加停靠列的位置與參數、讀取時機的參數。
 - 後端：`test_task_list_endpoint_security.py` 加舊入口兩條路徑都沒有路由、回 404。舊入口的測試改指新入口：`test_artifact_security.py`（督導標頭碰不到外部派工的看板）、`test_identity_sovereignty.py`（E27：用綁定代理人的一般身分讀）、`test_grandfather_batch3_auth.py`、`tests/integration/test_router_smoke.py`、`tests/smoke/smoke_router.py`；刪掉的舊入口測試（`test_artifact_security.py` 6 條、`test_mission_board_links_security.py`、`test_mission_conversation_wiring.py` 各 1 條）在新入口都有對應測試（對照表在交件紀錄）。改壞清單 `tests/zone_mutations.json` 的 `z6_mission_board_read_follows` 原本點名舊入口那條，改指 `test_the_task_list_endpoint_treats_a_linked_board_as_none`；那條的假看板補上第 2 版、有這段對話的那張（只有不屬於任何對話的那張時，讀看板跟隨連結也照樣回 `null`，擋不到），用 `tests/zone_mutations.py --only` 跑過、變紅。
+- DEV-B 第 1 輪修正的測試：`taskListStore.test.ts`（時鐘倒退時送出後沒有新事件就以讀回的為準、讀取期間收到時間相同的事件留事件那版與做完記號、做完記號只跟同一張、`needsFullRead`、傳輸層不匯入 store）；`useTaskList.test.tsx`（解析回應期間與出錯時換了帳號都不寫、不記錯，同時只跑一個讀取〔50 則事件併成 2 次〕、照順序寫不倒退、讀到 `null` 時再讀一次）；`TaskListPanel.test.tsx`（改用 props、收起時不讀、打開時只讀一次、不認得的審查狀態照原文不經過翻譯）；`TaskListDock.test.tsx`（8 步以內也有高度上限、0 步不畫清單、不認得的步驟狀態用後備圖示）；`ChatArea.test.tsx`（Footer 是固定的元件）。改壞 16 條都有對應的測試變紅。
+- DEV-B 第 2 輪修正的測試：`useTaskList.test.tsx`（讀取掛住：逾時後標讀不到、佇列解開、之後的讀取真的送出，`AbortSignal.timeout` 在測試裡換成可控制的 signal；沒登入不標讀取中）；`TaskListPanel.test.tsx`（有舊的完整版時讀不到，照樣畫舊的、標頭下面提示並可重試；「審查：」後面沒有字面空白，間距用 `ml-1`）。改壞驗證見交件紀錄。
 - 實際驗證 `ToukaChat/e2e-real/task-list.spec.ts`（真前端、真後端、假模型）。
