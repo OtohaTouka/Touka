@@ -425,10 +425,18 @@ test("有工具步驟的回覆，重新整理之後內容仍然完整", async ({
   await shot(page, info, "tool-steps-after-reload");
 });
 
-/** 最後一則回覆裡，這幾段字出現的先後（找不到是 -1）。 */
-async function orderInLastReply(page: Page, ...texts: (string | RegExp)[]): Promise<number[]> {
-  const content = (await page.locator("[data-index]").last().textContent()) ?? "";
-  return texts.map((text) => (typeof text === "string" ? content.indexOf(text) : content.search(text)));
+/**
+ * 最後一則回覆裡，這幾段字照順序出現（找不到算 -1）。跳出來的通知（例如「已切換至…」）也帶
+ * `data-index`、排在對話後面，所以要排除；再重試到順序對為止，和其他斷言一樣會等。
+ */
+async function expectInOrderInLastReply(page: Page, ...texts: (string | RegExp)[]): Promise<void> {
+  const lastItem = page.locator("[data-index]:not([data-sonner-toast])").last();
+  await expect(async () => {
+    const content = (await lastItem.textContent()) ?? "";
+    const positions = texts.map((text) => (typeof text === "string" ? content.indexOf(text) : content.search(text)));
+    expect(positions[0]).toBeGreaterThanOrEqual(0);
+    for (let i = 1; i < positions.length; i += 1) expect(positions[i]).toBeGreaterThan(positions[i - 1]);
+  }).toPass();
 }
 
 test("同一輪先寫字再叫工具：工具排在兩段字中間，重新整理後一樣（chat-readability A2）", async ({ page }, info) => {
@@ -436,12 +444,8 @@ test("同一輪先寫字再叫工具：工具排在兩段字中間，重新整�
   await approveButton(page).click();
   await expect(page.getByText(FAKE_AFTER_TOOL_REPLY).first()).toBeVisible();
   await turnEnded(page);
-  const expectInOrder = async () => {
-    const [before, tools, after] = await orderInLastReply(page, FAKE_BEFORE_TOOL_TEXT, /已調用 1 個工具/, FAKE_AFTER_TOOL_REPLY);
-    expect(before).toBeGreaterThanOrEqual(0);
-    expect(tools).toBeGreaterThan(before);
-    expect(after).toBeGreaterThan(tools);
-  };
+  const expectInOrder = () =>
+    expectInOrderInLastReply(page, FAKE_BEFORE_TOOL_TEXT, /已調用 1 個工具/, FAKE_AFTER_TOOL_REPLY);
   await expectInOrder();
   await shot(page, info, "text-tools-text");
 
