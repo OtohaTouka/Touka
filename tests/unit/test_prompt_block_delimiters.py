@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from src.middleware.layers.context import ContextLayer
+from src.middleware.layers.context import ContextLayer, render_mission_block
 from src.services.prompt_blocks import wrap_block
 from src.services.soul_service import SoulService
 
@@ -85,13 +85,16 @@ async def test_mission_block_uses_xml_tag():
         status="DOING", id="t1", description="做事", dependencies=[], artifact_ref=None
     )
     mission = SimpleNamespace(goal="完成 X", tasks=[task])
+    block = render_mission_block(mission)  # 只由 ToolLayer 注入（ADR-0343）
+
+    assert "<mission_awareness>" in block
+    assert "</mission_awareness>" in block
+    assert "完成 X" in block
+
+    # ContextLayer 不再注入 ctx 帶的看板（只在測試裡走到、而且會注入兩次的舊分支已拆掉）
     req = _AnthropicReq()
-
     await ContextLayer().process(req, _ctx(mission=mission))
-
-    assert "<mission_awareness>" in req.system
-    assert "</mission_awareness>" in req.system
-    assert "完成 X" in req.system
+    assert "<mission_awareness>" not in req.system
 
 
 async def test_ide_context_uses_xml_tag_not_bracket():

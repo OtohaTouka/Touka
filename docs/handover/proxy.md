@@ -6,6 +6,7 @@
 
 ## 現況
 
+- **任務清單每段對話一張（2026-12-01，ADR-0343 PR 1；在分支，等 PR 2～4）**：`services/mission_conversation.board_conversation` 一處決定用哪段對話（對話存在、綁看板擁有者、呼叫者能驅動；對不上落到不屬於任何對話那張，查詢出錯時工具拒絕寫入、只讀路徑當成沒有清單；唯一放寬是持久模式換靈魂後的第一輪，旗標 `ui_persistent_turn`）。`mission_tools`、每輪注入、現在時間區塊、互審都傳這段對話；無痕不列 `mission_tools`（`tools/builtin/offered_schemas.py`）；刪對話與設家路由順便刪清單、搬清單（失敗只記 log）；`main.py` 在資料庫準備好之後呼叫 `prepare_conversation_boards`。舊入口 `GET /v1/ui/mission` 讀的是不屬於任何對話那張，PR 4 換掉；維護者的 Docker 等 PR 4 合併後才更新。
 - **git 看得到、靈魂會用，第一個 PR（2026-12-01，ADR-0341，git-integration PR 5；在 `dev`，等下一版）**：底線多 F8：終端裡的推送、開 PR、`gh` 一類，以及「看」與「整理暫存區」以外的 git 指令（commit、merge、reset、刪或強制移動分支、改 git 設定…）三種模式都只有人能核准、沒人在場拒絕；名單在 `utils/git_command.py`。換靈魂存對話不再寫 `.touka_handover.md`（已經有的不刪）。
   - 還沒做：PR 1a、1b（讀 git、狀態、diff、快照）、4a、4b（`git_write`、`git` 工具）、2（畫面）、3（回合卡片），範圍見 ADR-0341。
   - 後續任務：既有遮金鑰的 PRIVATE KEY、JWT 樣式遇到特別排列的大量輸入是平方時間（見 SECURITY「git 的已知限制」），要和前端 `toolRecords.ts` 一起改。

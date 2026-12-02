@@ -257,6 +257,7 @@ class _StubMissionManager:
         goal: str,
         initial_tasks: list[dict[str, Any]] | None = None,
         target_agent_id: str | None = None,
+        conversation: str | None = None,
     ) -> Any:
         _StubMissionManager.captured = {"goal": goal, "initial_tasks": initial_tasks}
         return SimpleNamespace(tasks=initial_tasks or [], metadata={})

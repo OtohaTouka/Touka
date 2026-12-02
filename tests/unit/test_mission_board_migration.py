@@ -84,8 +84,14 @@ def _put_legacy(drive: Path, content: str) -> Path:
 
 
 def _new(agent_id: str) -> str | None:
+    """新位置的看板；檔案是第 2 版（ADR-0343），搬進來的那張在不屬於任何對話的 ``""``."""
     path = mission_board_path(agent_id)
-    return path.read_text(encoding="utf-8") if path.exists() else None
+    if not path.exists():
+        return None
+    book = json.loads(path.read_text(encoding="utf-8"))
+    assert book["format"] == 2
+    assert set(book["boards"]) == {""}
+    return MissionState.model_validate(book["boards"][""]).model_dump_json(indent=4)
 
 
 def _done() -> bool:

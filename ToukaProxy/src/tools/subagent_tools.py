@@ -311,7 +311,7 @@ def _mark_subagent_run(
     ctx["ui_authorized"] = False
     ctx["model_failed"] = False
     ctx["model_error_type"] = None
-    # 主代理的看板不給子代理：組裝時 ContextLayer 會把這個欄位注入（子代理的任務已寫在派工情境裡）
+    # 主代理的看板不給子代理（子代理的任務已寫在派工情境裡；看板只由 ToolLayer 讀自己的身分注入）
     ctx["mission_awareness"] = None
 
 

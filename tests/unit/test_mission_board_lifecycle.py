@@ -148,8 +148,11 @@ async def _put_board(agent_id: str, goal: str) -> None:
 
 
 def _goal(agent_id: str) -> str | None:
+    """不屬於任何對話那張的目標（存檔第 2 版，ADR-0343）."""
     path = mission_board_path(agent_id)
-    return json.loads(path.read_text(encoding="utf-8"))["goal"] if path.exists() else None
+    if not path.exists():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))["boards"][""]["goal"]
 
 
 def _register(registry: Path, agent_id: str) -> None:
@@ -288,7 +291,7 @@ async def test_renaming_a_model_moves_its_board(owners: MagicMock) -> None:
     assert response.status_code == 200, response.text
     assert _goal("RenOld") is None
     assert _goal("RenNew") == "moving"
-    board = json.loads(mission_board_path("RenNew").read_text(encoding="utf-8"))
+    board = json.loads(mission_board_path("RenNew").read_text(encoding="utf-8"))["boards"][""]
     assert board["agent_id"] == "RenNew"  # 互審的自簽檢查看的是現在的編號
 
 
@@ -626,8 +629,9 @@ async def test_the_export_contains_each_agents_board(
     owned = ["ExpAgent", "NoBoard"]
     user = User(id="U-board", email="board@touka.io", hashed_password="h", owned_agents=owned)
     export = await gx._collect(user, facts_fn=_no_facts)
-    board = json.loads(export.text_entries["agents/ExpAgent/mission_board.json"])
-    assert board["goal"] == "exported goal"
-    assert "agents/NoBoard/mission_board.json" not in export.text_entries
-    assert "agent_mission_board" in export.manifest["included"]
-    assert "mission_board.json" in export.text_entries["README.txt"]
+    # 每段對話一張：匯出全部清單（ADR-0343）
+    boards = json.loads(export.text_entries["agents/ExpAgent/mission_boards.json"])
+    assert boards[""]["goal"] == "exported goal"
+    assert "agents/NoBoard/mission_boards.json" not in export.text_entries
+    assert "agent_mission_boards" in export.manifest["included"]
+    assert "mission_boards.json" in export.text_entries["README.txt"]

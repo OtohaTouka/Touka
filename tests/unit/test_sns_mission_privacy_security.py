@@ -88,6 +88,7 @@ async def _block(*, sns: bool, identity: AgentIdentity | None) -> str:
         incognito=False,
         sns=sns,
         now_s=_NOW,
+        mission_ctx=None,
     )
 
 
