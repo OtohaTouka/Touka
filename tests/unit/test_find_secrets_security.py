@@ -97,6 +97,7 @@ def test_the_label_window_fits_64_characters_and_block():
 def test_code_that_parses_ppk_files_is_not_a_private_key():
     """真的 .ppk 是 ``PuTTY-User-Key-File-<版本>: ``；只寫了標記字串的原始碼不算."""
     assert find_secrets('MAGIC = b"PuTTY-User-Key-File-"\nif line.startswith(MAGIC):\n') == []
+    assert find_secrets("PuTTY-User-Key-File-1234: x") == []  # 版本最多 3 位數：標記長度有上限
 
 
 def test_many_begin_lines_are_linear():

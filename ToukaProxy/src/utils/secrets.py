@@ -157,7 +157,7 @@ PRIVATE_KEY = "private_key"
 _PRIVATE_KEY_MARKS = (
     ("-----BEGIN ", re.compile(r"[A-Z0-9_ -]{0,64}PRIVATE KEY(?: BLOCK)?-----", re.ASCII)),
     ("---- BEGIN SSH2 ", re.compile(r"[A-Z0-9_ -]{0,64}PRIVATE KEY ----", re.ASCII)),
-    ("PuTTY-User-Key-File-", re.compile(r"[0-9]+: ", re.ASCII)),
+    ("PuTTY-User-Key-File-", re.compile(r"[0-9]{1,3}: ", re.ASCII)),
 )
 _LABEL_WINDOW = 64 + len("PRIVATE KEY BLOCK-----")
 # 樣式開頭 → 種類（看樣式的字，不看在 tuple 裡的位置）；認不得的是 secret

@@ -206,7 +206,7 @@ HANDOVER_FILE: Final = ".touka_handover.md"  # 只擋專案根的（ADR-0341 決
 # 分支名的第一段不能是這些（先 ``upper()``）：``remotes/x`` 這類簡寫會解析到別的 ref
 RESERVED_BRANCH_PREFIXES: Final[frozenset[str]] = frozenset({"REFS", "HEADS", "REMOTES", "TAGS"})
 # 整個分支名不能像縮寫的 commit 編號或 HEAD、ORIG_HEAD 這類（git 先解析成它們）
-_REF_LOOKALIKE = re.compile(r"[0-9a-f]{4,40}|(?:[A-Z_]*_)?HEAD", re.IGNORECASE)
+_REF_LOOKALIKE = re.compile(r"(?:.*-g)?[0-9a-f]{4,40}|(?:[A-Z_]*_)?HEAD", re.IGNORECASE)
 _IDENT_UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 # 雙向控制字元：審批卡上的檔名或訊息會被它偽裝（git_write 的路徑與訊息不收）
 _BIDI_CONTROLS = re.compile("[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
@@ -225,8 +225,8 @@ def is_protected_branch(name: str) -> bool:
 def is_writable_branch(name: str) -> bool:
     """git_write 能 commit 或新建的分支名（git 規則、同名的遠端分支與 tag 另查）.
 
-    只收 ASCII；不像 commit 編號、HEAD 或 ``*_HEAD``；第一段不是 refs／heads／remotes／tags；
-    沒有一段是受保護的分支。
+    只收 ASCII；不像 commit 編號（含 describe 的 ``-g<編號>``）、HEAD 或 ``*_HEAD``；第一段不是
+    refs／heads／remotes／tags；沒有一段是受保護的分支。
     """
     parts = name.upper().split("/")
     reserved = _REF_LOOKALIKE.fullmatch(name) or parts[0] in RESERVED_BRANCH_PREFIXES
@@ -242,12 +242,12 @@ def blocked_commit_name(parts: Sequence[str]) -> bool:
 
 
 def is_commit_message(text: str) -> bool:
-    """1～4,000 字、不是全空白；除了換行與 tab 不能有控制字元（含 NUL、C1 與雙向控制）."""
+    """1～4,000 字、不是全空白；換行、tab 以外的控制字元（NUL、C1、雙向控制、surrogate）不收."""
     if not 1 <= len(text) <= MAX_COMMIT_MESSAGE_CHARS or not text.strip():
         return False
     if has_bidi_control(text):
         return False
-    return not any(unicodedata.category(ch) == "Cc" and ch not in "\n\t" for ch in text)
+    return not any(unicodedata.category(ch) in ("Cc", "Cs") and ch not in "\n\t" for ch in text)
 
 
 def committer_ident(agent_id: str) -> tuple[str, str]:

@@ -99,7 +99,8 @@ def test_writable_branches_are_ascii(name, ok):
         ("adda89e", False), ("ADDA89E", False), ("1234", False), ("a" * 40, False),
         ("ORIG_HEAD", False), ("orig_head", False), ("CHERRY_PICK_HEAD", False),
         ("abc", True), ("a" * 41, True), ("feature-abc", True), ("ahead", True),
-        ("x/adda89e", True),
+        ("x/adda89e", True), ("v1.0-1-gadda89e", False), ("x/v1-2-gABCD", False),
+        ("feature-good", True),
     ],
 )  # fmt: skip
 def test_branch_names_that_short_names_would_resolve_elsewhere(name, ok):
@@ -145,6 +146,7 @@ def test_ordinary_names_are_not_blocked(path):
         ("a\rb", False),
         ("a\x1bb", False),
         ("a\x85b", False),
+        ("fix\udce2\udc80\udcae it", False),
     ],
 )
 def test_commit_messages(text, ok):
@@ -342,6 +344,14 @@ def test_a_message_full_of_blank_lines_cannot_push_paths_off_the_card():
     preview = approval_args_preview(args, tool=GIT_WRITE_TOOL)
     assert list(preview) == ["paths", "action", "message"]
     assert list(approval_args_preview({"b": 1, "a": 2})) == ["b", "a"]  # 其他鍵照原本的順序
+
+
+def test_extra_keys_cannot_push_paths_off_the_card():
+    """驗證才拿掉的鍵（``request_id`` 等）排在前面塞換行：``paths`` 仍是第一個、``message`` 最後."""
+    fake = "\n" * 200 + "paths: ['README.md']"
+    args = {"request_id": fake, "message": "m", "branch": "f", "paths": ["a.txt"]}
+    preview = approval_args_preview(args, tool=GIT_WRITE_TOOL)
+    assert list(preview) == ["paths", "request_id", "branch", "message"]
 
 
 @pytest.mark.parametrize(
@@ -843,6 +853,14 @@ async def test_a_bom_followed_by_a_utf8_private_key(repo, bom):
     assert "(private_key)" in json.loads(error.tool_error)["secrets"][0]
 
 
+async def test_a_utf16_key_starting_with_nul_is_not_only_read_as_utf32(repo):
+    """UTF-16 LE 的 BOM 接 U+0000：開頭和 UTF-32 LE 的 BOM 同是 FF FE 00 00，照 UTF-16 解也要掃."""
+    key = chr(0) + "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n"
+    (repo.root / "id.txt").write_bytes(codecs.BOM_UTF16_LE + key.encode("utf-16-le"))
+    error = await _refused(repo.commit(["id.txt"]), "secret_found")
+    assert "(private_key)" in json.loads(error.tool_error)["secrets"][0]
+
+
 async def test_a_secret_line_already_in_head_is_not_reported_again(repo):
     """HEAD 版本裡已經有的同一行不擋（只報新出現的）；新加的一行照擋."""
     repo.write("legacy.py", f"OLD = '{FAKE_KEY}'\n")
@@ -901,6 +919,14 @@ async def test_blocked_files_never_reach_the_object_store(repo, path):
     await _refused(repo.commit([path]), "blocked_file")
     blob = object_id("blob", content.encode())
     assert repo.git(repo.root, "cat-file", "-e", blob, check=False).returncode != 0
+    assert repo.runner.calls == []
+
+
+async def test_a_secret_in_a_path_is_refused(repo):
+    """檔名或資料夾名裡的金鑰也會進 commit 的 tree：和金鑰類檔名一樣不收（不算成訊息裡的）."""
+    for name in (f"notes/{FAKE_KEY}.txt", f"{FAKE_KEY}/a.txt"):
+        repo.write(name, "x\n")
+        await _refused(repo.commit(["a.txt", name]), "blocked_file")
     assert repo.runner.calls == []
 
 
@@ -1212,6 +1238,43 @@ async def test_packed_refs_are_compared_without_case(repo):
         service.new_branch(str(repo.root), repo.runner, SOUL, branch="ORIGIN/develop"),
         "bad_branch_name",
     )
+
+
+@pytest.mark.parametrize(
+    ("where", "reason"), [("packed", "bad_branch_name"), ("loose", "branch_exists")]
+)
+async def test_a_new_branch_differing_only_in_case_is_refused(repo, monkeypatch, where, reason):
+    """NTFS 上 ``Topic`` 和 ``topic`` 是同一個 loose 檔：建 ``Topic`` 會把人類的 ``topic`` 移走."""
+    first = repo.rev("main")
+    repo.write("a.txt", "two\n")
+    repo.run("commit", "-qam", "two")
+    repo.run("update-ref", "refs/heads/topic", first)
+    if where == "packed":
+        repo.run("pack-refs", "--all", "--prune")
+    real = service.resource_manager.git_read
+
+    def folded(root, parts, *rest, **kwargs):  # CI 是 Linux：照 NTFS，refs 底下不分大小寫
+        at = parts.index("refs") if "refs" in parts else len(parts)
+        return real(root, (*parts[:at], *(p.lower() for p in parts[at:])), *rest, **kwargs)
+
+    monkeypatch.setattr(service.resource_manager, "git_read", folded)
+    await _refused(service.new_branch(str(repo.root), repo.runner, SOUL, branch="Topic"), reason)
+    assert repo.rev("topic") == first
+    assert repo.run("symbolic-ref", "HEAD") == "refs/heads/feature"
+    repo.write("b.txt", "changed\n")
+    await repo.commit(["b.txt"])  # commit 到目前的分支不受影響
+
+
+async def test_branch_refusals_name_the_new_rules(repo):
+    """錯誤訊息要說出 ``*_HEAD`` 與像 commit 編號的名稱（禁令 59）."""
+    error = await _refused(
+        service.new_branch(str(repo.root), repo.runner, SOUL, branch="ORIG_HEAD"),
+        "bad_branch_name",
+    )
+    assert "*_HEAD" in error.message and "commit id" in error.message
+    (repo.root / ".git" / "HEAD").write_bytes(b"ref: refs/heads/adda89e\n")
+    error = await _refused(repo.commit(["a.txt"], branch="adda89e"), "protected_branch")
+    assert "*_HEAD" in error.message and "commit id" in error.message
 
 
 @pytest.mark.parametrize("where", ["loose", "packed"])

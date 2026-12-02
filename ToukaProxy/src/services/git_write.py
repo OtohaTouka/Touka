@@ -339,9 +339,9 @@ def _check_branch(state: RepoState, branch: str) -> None:
         raise _refuse(
             PERMISSION_DENIED,
             "protected_branch",
-            "git_write does not commit to this branch (main or master in any part, HEAD, a name "
-            "starting with refs/, heads/, remotes/ or tags/, or non-ASCII); create a feature "
-            "branch with new_branch first.",
+            "git_write does not commit to this branch (main or master in any part, HEAD, *_HEAD or "
+            "a name like a commit id, a name starting with refs/, heads/, remotes/ or tags/, or "
+            "non-ASCII); create a feature branch with new_branch first.",
         )
     if branch != state.branch:
         raise _refuse(
@@ -352,9 +352,9 @@ def _check_branch(state: RepoState, branch: str) -> None:
     _check_not_shadowed(state, branch)
 
 
-def _check_not_shadowed(state: RepoState, branch: str) -> None:
-    """``refs/remotes/<名稱>``、``refs/tags/<名稱>`` 或其下已經有 ref：簡寫會解析到靈魂的分支."""
-    refs = [f"refs/{kind}/{branch}" for kind in ("remotes", "tags")]
+def _check_not_shadowed(state: RepoState, branch: str, *extra: str) -> None:
+    """remotes、tags（新分支另加 heads）有同名或其下的 ref：簡寫解析錯、NTFS 上蓋掉；不分大小寫."""
+    refs = [f"refs/{kind}/{branch}" for kind in ("remotes", "tags", *extra)]
     refs.append(f"refs/remotes/{branch.split('/')[0]}")  # 第一段是已有的遠端：會遮住之後 fetch 的
     try:
         packed = resource_manager.git_read(
@@ -369,7 +369,7 @@ def _check_not_shadowed(state: RepoState, branch: str) -> None:
         raise _refuse(
             VALIDATION_ERROR,
             "bad_branch_name",
-            f"'{shown(branch)}' clashes with a remote, remote branch or tag; use another name.",
+            f"'{shown(branch)}' clashes with a branch, remote or tag (any case); use another name.",
         )
 
 
@@ -386,7 +386,7 @@ def _inside(parts: tuple[str, ...], folder: tuple[str, ...]) -> bool:
 
 
 def _targets(state: RepoState, paths: Sequence[str]) -> list[tuple[str, ...]]:
-    """每個路徑的段落：名稱安全、不重複、不在 git 資料夾裡、不是金鑰類或交班檔."""
+    """每個路徑的段落：名稱安全、不重複、不在 git 資料夾裡、名稱裡沒有金鑰、不是金鑰類或交班檔."""
     targets: list[tuple[str, ...]] = []
     if len(paths) > MAX_COMMIT_PATHS:
         raise _refuse(VALIDATION_ERROR, "bad_path", f"At most {MAX_COMMIT_PATHS} paths per commit.")
@@ -398,12 +398,12 @@ def _targets(state: RepoState, paths: Sequence[str]) -> list[tuple[str, ...]]:
             )
         if _inside(parts, state.git_dir) or _inside(parts, state.common):
             raise _refuse(PERMISSION_DENIED, "git_folder", f"{shown(path)} is in the git folder.")
-        if is_secret_path(parts) or blocked_commit_name(parts):
+        if is_secret_path(parts) or blocked_commit_name(parts) or find_secrets(path):
             raise _refuse(
                 PERMISSION_DENIED,
                 "blocked_file",
-                f"{shown(path)} looks like a key, credential, .env, Touka password or handover "
-                "file; git_write does not commit it.",
+                f"{shown(path)} has a secret in its name or looks like a key, credential, .env, "
+                "Touka password or handover file; git_write does not commit it.",
             )
         targets.append(parts)
     return targets
@@ -512,10 +512,10 @@ def _decoded(data: bytes) -> str:
     """有 UTF-32／16 的 BOM 就照它解碼（不然字與字之間夾著 NUL，樣式比不到）；其他照 UTF-8."""
     # 有 BOM 時再接上 UTF-8 解的那份（BOM 後面其實是 UTF-8 也掃得到；那份的行號多算前一份的行數）
     text = data.decode("utf-8", "replace")
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        text = data.decode("utf-16", "replace") + "\n" + text
     if data.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
         return data.decode("utf-32", "replace") + "\n" + text
-    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-        return data.decode("utf-16", "replace") + "\n" + text
     return text
 
 
@@ -660,8 +660,8 @@ def _check_new_branch(branch: str) -> None:
         raise _refuse(
             VALIDATION_ERROR,
             "bad_branch_name",
-            "Not a usable new branch name (ASCII, git's ref rules, no main or master part, not "
-            "HEAD, not starting with refs/, heads/, remotes/ or tags/).",
+            "Not a usable new branch name (ASCII, git's ref rules, no main/master part, not HEAD, "
+            "*_HEAD or like a commit id, not starting with refs/, heads/, remotes/ or tags/).",
         )
 
 
@@ -680,7 +680,7 @@ async def new_branch(root: str, runner: GitRunner, identity: AgentIdentity, *, b
     state = await asyncio.to_thread(read_repo, root, with_index=False)
     if await asyncio.to_thread(_branch_exists, state, branch):
         raise _refuse(VALIDATION_ERROR, "branch_exists", f"Branch '{branch}' already exists.")
-    await asyncio.to_thread(_check_not_shadowed, state, branch)
+    await asyncio.to_thread(_check_not_shadowed, state, branch, "heads")
     prefix = hardened_git_argv("/".join(state.git_dir), identity.agent_id)
     ref = f"refs/heads/{branch}"
     if state.head:
