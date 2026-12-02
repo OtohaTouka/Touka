@@ -506,10 +506,13 @@ _FILE_VERB_VARIANTS = MappingProxyType(
 
 
 def file_verb_schema(
-    name: str, schema: dict[str, Any], *, incognito: bool, subagent: bool
+    name: str, schema: dict[str, Any], *, incognito: object, subagent: object
 ) -> dict[str, Any]:
-    """這一輪列給模型的版本：檔案動詞依無痕、子代理拿掉範圍；其他工具原樣回傳。"""
-    return _FILE_VERB_VARIANTS[(incognito, subagent)].get(name, schema)
+    """這一輪列給模型的版本：檔案動詞依無痕、子代理拿掉範圍；其他工具原樣回傳。
+
+    旗標照真值算（傳字串之類也不會查不到表、讓整個工具清單壞掉）。
+    """
+    return _FILE_VERB_VARIANTS[(bool(incognito), bool(subagent))].get(name, schema)
 
 # 註冊：builtin/__init__.py 以「字面鍵」逐一掛進 tool_registry——Guard #32
 # （permissions↔registry 防漂移）以 AST 靜態抽取 dict 字面鍵，勿改用 **spread。

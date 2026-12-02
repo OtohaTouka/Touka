@@ -84,6 +84,7 @@ from src.utils.presence import (
     PARENT_STREAM_ID,
     SUBAGENT_ID_PREFIX,
     SUBAGENT_PROJECT_COMMANDS,
+    SUBAGENT_ROLE,
     is_human_present,
     subagent_project_commands,
 )
@@ -462,7 +463,7 @@ async def _run_subagent(
     """
     seq = next(_SUB_SEQ)
     sub_identity = AgentIdentity.for_role(
-        agent_id=f"{_SUB_PREFIX}{uuid.uuid4().hex[:8]}__", role="Subagent"
+        agent_id=f"{_SUB_PREFIX}{uuid.uuid4().hex[:8]}__", role=SUBAGENT_ROLE
     )
     sub_request_id = f"{parent_request_id}:sub{seq}"
     parent_label = parent_identity.agent_id if parent_identity else "unknown"

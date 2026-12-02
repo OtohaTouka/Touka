@@ -46,6 +46,8 @@ MODEL = "claude-3-5-sonnet"
 TEXT_IN_A = "only-in-project-a"
 OTHER = "only-in-project-b"
 SUB = AgentIdentity.for_role("__subagent_probe__", "Subagent")
+# 不是子代理、也不是靈魂的代理人：個人空間和子代理同一種位置（custom/<id>/drive）
+ORDINARY = AgentIdentity.for_role("ordinary_probe_agent", "Debugger")
 READS = ("read", "list", "find", "grep")
 CHANGES = ("write", "edit", "insert", "undo", "delete", "ide_open_diff")
 
@@ -484,8 +486,10 @@ async def test_without_a_project_a_subagent_only_sees_tools_that_read(world, kin
 async def test_without_a_project_a_subagent_cannot_write_to_its_own_space(
     world, kind, personal_name
 ):
-    await _run(_client(_reply(_write_personal(personal_name))), await _unbound(kind), "YOLO")
+    client = _client(_reply(_write_personal(personal_name)))
+    await _run(client, await _unbound(kind), "YOLO")
     assert _personal_writes(personal_name) == []
+    assert _subagent_refusals(client) == []  # 是「只能看」先擋（沒列 write），不是第 147 項那關
 
 
 async def test_an_ordinary_agent_still_writes_its_own_space(world, personal_name):
@@ -517,6 +521,7 @@ async def test_without_a_project_a_plain_false_still_means_read_only(world, pers
     assert "in-process-sync" in result
     assert "write" not in _advertised(client)
     assert _personal_writes(personal_name) == []
+    assert _subagent_refusals(client) == []
 
 
 async def test_without_a_project_a_background_subagent_is_read_only_too(world, personal_name):
@@ -532,6 +537,7 @@ async def test_without_a_project_a_background_subagent_is_read_only_too(world, p
     await _settle()
     assert "write" not in _advertised(client)
     assert _personal_writes(personal_name) == []
+    assert _subagent_refusals(client) == []
 
 
 async def test_without_a_project_every_subagent_in_a_group_is_read_only(world, personal_name):
@@ -587,7 +593,6 @@ async def test_without_a_project_the_prompt_says_so_once(world, read_only):
 
 UNWRITABLE = ("personal", "legacy")
 WRITE_VERBS = ("write", "edit", "insert", "undo", "delete")
-ORDINARY = AgentIdentity.for_role("ordinary_probe_agent", "Debugger")
 
 
 def _write_call(verb: str, scope: str, path: str) -> tuple[str, dict]:
@@ -695,12 +700,17 @@ async def test_the_old_vault_tool_still_lets_a_subagent_read(engine, action):
     engine.assert_awaited_once()
 
 
-async def test_the_file_verbs_refuse_a_subagent_even_without_a_ctx(engine, personal_name):
-    result = await tool_registry["write"](
-        scope="personal", path=personal_name, content="x", identity=SUB
-    )
+@pytest.mark.parametrize("verb", WRITE_VERBS)
+async def test_the_file_verbs_refuse_a_subagent_even_without_a_ctx(
+    monkeypatch, verb, personal_name
+):
+    """只驗檔案動詞那一關：橋換成間諜，擋下時連橋都沒被叫到."""
+    bridge = AsyncMock(return_value="Success: written")
+    monkeypatch.setattr("src.tools.file_verbs.vault_tools", bridge)
+    _, args = _write_call(verb, "personal", personal_name)
+    result = await tool_registry[verb](**args, identity=SUB)
     assert json.loads(result)["reason"] == "subagent"
-    engine.assert_not_awaited()
+    bridge.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
@@ -753,6 +763,16 @@ def test_file_verb_scopes_for_each_kind_of_turn(incognito, subagent):
 def test_other_tools_pass_through_unchanged():
     other = {"type": "function", "function": {"name": "research", "parameters": {}}}
     assert file_verb_schema("research", other, incognito=True, subagent=True) is other
+
+
+def test_truthy_flags_work_like_booleans():
+    """呼叫端傳真值（例如 ctx 裡的字串）也不會讓整個工具清單壞掉."""
+    schema = FILE_VERB_SCHEMAS[0]
+    name = schema["function"]["name"]
+    assert file_verb_schema(name, schema, incognito="yes", subagent=1) == file_verb_schema(
+        name, schema, incognito=True, subagent=True
+    )
+    assert file_verb_schema(name, schema, incognito=None, subagent=0) is schema
 
 
 def test_both_dispatch_tools_tell_the_soul_about_the_rule():

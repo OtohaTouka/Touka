@@ -7,7 +7,7 @@
 - 日期：2026-11-10
 - 決策者：維護者
 - 相關：[ADR-0134](0134-in-process-subagent-dispatch.md)（子代理派發）、[ADR-0245](0245-model-layer-stage-2a.md)（Subagent 角色）、[ADR-0269](0269-advertised-tool-list-enforcement.md)（只執行列出的工具）、[ADR-0304](0304-identity-safeguards.md)（專案編號不收模型填的值）
-- 影響範圍：`ToukaProxy/src/tools/subagent_tools.py`、`src/models/safety.py`、`src/middleware/layers/tool.py`、`src/services/tool_executor.py`、`src/tools/contracts.py`、`src/tools/builtin/schemas.py`、`scripts/native_tool_contract_baseline.json`
+- 影響範圍：`ToukaProxy/src/tools/subagent_tools.py`、`src/models/safety.py`、`src/middleware/layers/tool.py`、`src/services/tool_executor.py`、`src/tools/contracts.py`、`src/tools/builtin/schemas.py`、`src/tools/file_verbs.py`、`src/tools/vault_tools.py`、`src/utils/presence.py`、`scripts/native_tool_contract_baseline.json`、`tests/lint/complexity_baseline.json`
 
 ## 背景
 
@@ -59,7 +59,7 @@
 
 ### 修訂的驗證
 
-- `tests/unit/test_subagent_project_access.py`「沒綁專案：只能看」一節：四種沒綁專案的對話（沒綁、佔位值、路徑解析不到、沒有對話）工具清單只有讀的、寫不進個人空間（對照組：綁了專案的寫得進去；每個測試用自己的檔名，沙盒的資料夾整輪共用）；派工時明確給 `read_only=false`、等結果與背景兩條路、群組都一樣；`_subagent_scope` 在窄開關情境下也是只能看、不能跑指令；提示只有沒專案那一句；綁了專案、能寫的子代理提示提醒個人空間看不到，只能看的不放；兩個派工工具的說明都有新句子。改壞驗證 9／9。
+- `tests/unit/test_subagent_project_access.py`「沒綁專案：只能看」一節：四種沒綁專案的對話（沒綁、佔位值、路徑解析不到、沒有對話）工具清單只有讀的、寫不進個人空間（對照組：綁了專案的寫得進去，已由再修訂改成一般代理人寫個人空間；每個測試用自己的檔名，沙盒的資料夾整輪共用）；派工時明確給 `read_only=false`、等結果與背景兩條路、群組都一樣；`_subagent_scope` 在窄開關情境下也是只能看、不能跑指令；提示只有沒專案那一句；綁了專案、能寫的子代理提示提醒個人空間看不到，只能看的不放；兩個派工工具的說明都有新句子。改壞驗證 9／9。
 
 ## 再修訂（2026-12-03，第 147 項甲）
 
@@ -74,10 +74,12 @@
 - 子代理想放中間草稿只能寫專案，或寫在回報裡。靈魂自己寫個人空間、沒綁專案的子代理（決定 8，本來就只能看）、指令（ADR-0333，輸出存派它的靈魂的空間）都不變。
 - 維護者若手改身分設定，把某個靈魂或預設角色寫成 `Subagent`，那個靈魂也寫不了 `personal`，錯誤原因寫「子代理」；這是設定錯誤，而且往安全的方向錯（它本來就會拿到子代理那套受限工具）。
 - 子代理仍讀得到自己的 `personal`、`legacy`：每次是新的臨時身分，所以是空的；讀不會建資料夾。
+- 只擋檔案動詞與 `vault_tools` 橋。預設權限的子代理角色沒有別的工具能寫進以它身分為鍵的地方（記憶、MCP 都沒有）；維護者若在權限設定裡另外給了子代理這類工具，那些不在這次的範圍內。
+- 寫入動詞的範圍說明仍有「soul 不可由檔案動詞寫入——請用 edit_soul」，子代理其實沒有 `edit_soul`（改前就這樣，只是指錯方向，不改）。
 
 ### 再修訂的驗證
 
-- `tests/unit/test_subagent_project_access.py`「綁了專案：只能寫專案」一節：綁了專案的子代理寫 `personal`、`legacy` 被擋（`reason="subagent"`，YOLO 也一樣），五個寫入動詞都擋；讀 `personal`、寫專案照常；工具清單的寫入範圍只有 `project`、讀的動詞不變；舊 `vault_tools` 與檔案動詞沒有 ctx 直接呼叫也擋、讀照常；判斷的表格；四種投影的範圍、必填參數與共用 schema 不動。第 144 項的對照組改成一般代理人（Debugger 角色）經同一個 `write` 寫個人空間寫得進去、落在 `custom/<id>/drive`。`test_hook_tool_events_security.py` 三種投影的必填參數不變。
+- `tests/unit/test_subagent_project_access.py`「綁了專案：只能寫專案」一節：綁了專案的子代理寫 `personal`、`legacy` 被擋（`reason="subagent"`，YOLO 也一樣），五個寫入動詞都擋；讀 `personal`、寫專案照常；工具清單的寫入範圍只有 `project`、讀的動詞不變；舊 `vault_tools` 與檔案動詞沒有 ctx 直接呼叫也擋、讀照常；判斷的表格；四種投影的範圍、必填參數與共用 schema 不動。第 144 項的對照組改成一般代理人（Debugger 角色）經同一個 `write` 寫個人空間寫得進去、落在 `custom/<id>/drive`。`test_hook_tool_events_security.py` 三種投影的必填參數不變。沒綁專案的那幾個測試另外確認是「只能看」先擋、不是這一關。改壞驗證見 PR。
 
 ## 回復
 

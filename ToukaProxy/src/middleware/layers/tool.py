@@ -196,6 +196,7 @@ class ToolLayer(ProxyLayer):
         # 無痕對話一律 Manual（ADR-0246）：蓋過上面任何來源（存檔、心跳、子代理繼承）
         incognito = bool(ctx.get("incognito")) or request_is_incognito(request)
         auth_level = enforce_incognito_manual(auth_level, incognito=incognito)
+        subagent = is_subagent_run(ctx, identity)  # 子代理寫檔只列 project（第 147 項）
 
         ctx["auth_level"] = auth_level
         ctx["session_active_mcp"] = active_session_mcps
@@ -250,9 +251,7 @@ class ToolLayer(ProxyLayer):
                  if availability != AVAILABILITY_OFFERED and not helper_offline:
                      continue
              # 檔案動詞：無痕沒有 legacy（hist-bak b）；子代理寫入只剩 project（第 147 項）
-             schema = file_verb_schema(
-                 tool_name, schema, incognito=incognito, subagent=is_subagent_run(ctx, identity)
-             )
+             schema = file_verb_schema(tool_name, schema, incognito=incognito, subagent=subagent)
 
              eval_ctx = PolicyContext(
                  actor=identity,
