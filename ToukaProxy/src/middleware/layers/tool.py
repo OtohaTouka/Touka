@@ -42,7 +42,7 @@ from src.tools.builtin.schemas import (
     ACTIVATE_SKILL_SCHEMA,
     CONNECT_MCP_SERVER_SCHEMA,
 )
-from src.tools.file_verbs import INCOGNITO_FILE_VERB_SCHEMAS
+from src.tools.file_verbs import file_verb_schema
 from src.utils.auth_mode import (
     enforce_incognito_manual,
     mode_for_acting_agent,
@@ -59,7 +59,12 @@ from src.utils.mcp_request_identity import (
     mcp_request_context,
     user_scoped_mcp_allowed,
 )
-from src.utils.presence import SUBAGENT_PROJECT_COMMANDS, is_human_present, no_human_followup
+from src.utils.presence import (
+    SUBAGENT_PROJECT_COMMANDS,
+    is_human_present,
+    is_subagent_run,
+    no_human_followup,
+)
 from src.utils.soul_tool_selection import ToolSelection, companions_of
 
 logger = logging.getLogger(__name__)
@@ -244,8 +249,10 @@ class ToolLayer(ProxyLayer):
                  )
                  if availability != AVAILABILITY_OFFERED and not helper_offline:
                      continue
-             if incognito:  # 無痕：檔案動詞換成沒有 legacy 的版本（hist-bak b）
-                 schema = INCOGNITO_FILE_VERB_SCHEMAS.get(tool_name, schema)
+             # 檔案動詞：無痕沒有 legacy（hist-bak b）；子代理寫入只剩 project（第 147 項）
+             schema = file_verb_schema(
+                 tool_name, schema, incognito=incognito, subagent=is_subagent_run(ctx, identity)
+             )
 
              eval_ctx = PolicyContext(
                  actor=identity,

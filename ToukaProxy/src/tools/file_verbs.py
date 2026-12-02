@@ -27,8 +27,9 @@ from typing import Any
 
 from src.services import tool_errors
 from src.tools.project_tools import project_tools
-from src.tools.vault_tools import incognito_scope_error, vault_tools
+from src.tools.vault_tools import incognito_scope_error, subagent_scope_error, vault_tools
 from src.utils.auth_mode import INCOGNITO_HIDDEN_VAULTS, incognito_hides_vault
+from src.utils.presence import SUBAGENT_UNWRITABLE_VAULTS, subagent_cannot_write
 
 logger = logging.getLogger(__name__)
 
@@ -72,12 +73,18 @@ async def _dispatch(
 def _scope_error(
     scope: str, verb: str, *, write: bool, context: dict[str, Any] | None = None
 ) -> str | None:
-    """Scope 驗證：非法值→validation_error；寫入碰 soul、無痕碰 legacy→permission_denied。
+    """Scope 驗證：非法值→validation_error；不准碰的範圍→permission_denied。
 
-    ``context`` 是執行器注入的 kwargs（看裡面的 ``_ctx`` 判斷無痕）。
+    不准的：寫入碰 soul、無痕碰 legacy、子代理寫 personal／legacy（第 147 項）。
+    ``context`` 是執行器注入的 kwargs（看裡面的 ``_ctx`` 判斷無痕；子代理另看 ``identity``）。
     """
-    if incognito_hides_vault(scope, (context or {}).get("_ctx")):
+    context = context or {}
+    if incognito_hides_vault(scope, context.get("_ctx")):
         return incognito_scope_error(scope)
+    if write and subagent_cannot_write(
+        scope, ctx=context.get("_ctx"), identity=context.get("identity")
+    ):
+        return subagent_scope_error(scope)
     if write and scope == "soul":
         return tool_errors.build_tool_error(
             tool_errors.PERMISSION_DENIED,
@@ -474,13 +481,35 @@ def _hide_scopes(schema: dict[str, Any], hidden: frozenset[str]) -> dict[str, An
     return projected
 
 
-# 無痕對話列出的版本：沒有 legacy（ToolLayer 換用；hist-bak b，禁令 20）
-INCOGNITO_FILE_VERB_SCHEMAS = MappingProxyType(
+def _projected(*, incognito: bool, subagent: bool) -> MappingProxyType[str, dict[str, Any]]:
+    """這種情況要換版的檔案動詞（從原始 schema 一次投影，拿掉的範圍先合起來）。"""
+    projected: dict[str, dict[str, Any]] = {}
+    for schema in FILE_VERB_SCHEMAS:
+        enum = schema["function"]["parameters"]["properties"]["scope"]["enum"]
+        hidden = (INCOGNITO_HIDDEN_VAULTS if incognito else frozenset()) | (
+            SUBAGENT_UNWRITABLE_VAULTS if subagent and tuple(enum) == WRITE_SCOPES else frozenset()
+        )
+        if hidden & set(enum):
+            projected[schema["function"]["name"]] = _hide_scopes(schema, hidden)
+    return MappingProxyType(projected)
+
+
+# 無痕：沒有 legacy（hist-bak b，禁令 20）；子代理：寫入動詞只剩 project（第 147 項）。
+# 載入時算好四種，ToolLayer 每次只查表，共用的 schema 物件不動。
+_FILE_VERB_VARIANTS = MappingProxyType(
     {
-        schema["function"]["name"]: _hide_scopes(schema, INCOGNITO_HIDDEN_VAULTS)
-        for schema in FILE_VERB_SCHEMAS
+        (incognito, subagent): _projected(incognito=incognito, subagent=subagent)
+        for incognito in (False, True)
+        for subagent in (False, True)
     }
 )
+
+
+def file_verb_schema(
+    name: str, schema: dict[str, Any], *, incognito: bool, subagent: bool
+) -> dict[str, Any]:
+    """這一輪列給模型的版本：檔案動詞依無痕、子代理拿掉範圍；其他工具原樣回傳。"""
+    return _FILE_VERB_VARIANTS[(incognito, subagent)].get(name, schema)
 
 # 註冊：builtin/__init__.py 以「字面鍵」逐一掛進 tool_registry——Guard #32
 # （permissions↔registry 防漂移）以 AST 靜態抽取 dict 字面鍵，勿改用 **spread。

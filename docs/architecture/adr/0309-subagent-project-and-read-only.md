@@ -2,6 +2,7 @@
 
 - 狀態：✅ 已實作。一頁計畫由維護者核准，經兩輪審查。（[ADR-0333](0333-subagent-project-commands.md) 修訂：窄開關打開的子代理也能在專用空間的專案裡跑指令）
 - 修訂（2026-12-02，總覽板第 144 項甲）：對話沒綁專案時，子代理一律只能看（見文末「修訂」）。
+- 修訂（2026-12-03，總覽板第 147 項甲）：綁了專案的子代理寫檔只能寫專案（見文末「再修訂」）。
 - 補註（2026-11-17）：按停止時已派出的子代理跟著停，「最長還會跑 10 分鐘」的既有限制解除（[ADR-0318](0318-stop-timeout-failure-made-clear.md) 決定 5）。
 - 日期：2026-11-10
 - 決策者：維護者
@@ -44,14 +45,14 @@
 
 8. **沒綁專案就只能看**：`_subagent_scope` 在專案路徑解析不到時（沒綁、只是佔位值例如心跳的家 `"default"`、綁了但一時讀不到、沒有對話）把 `read_only` 設成 true，和派工時給 `read_only=true` 走同一條路（決定 4 的 `read_only_run`），派工時給 `false` 也一樣。有效的只能看先算好，再判斷能不能跑指令（ADR-0333）。綁了專案的照舊。
 9. **說清楚**：子代理的提示改用 `NO_PROJECT_NOTE`（取代 `READ_ONLY_NOTE`，不重複）：派它的對話沒綁專案、只能看，這種情況寫的檔誰都看不到所以不開放，要交回的內容全部寫在回報裡。`dispatch_subagent` 的說明放 `NO_PROJECT_DISPATCH_RULE`、`read_only` 參數的說明也補一句；`dispatch_subagent_group` 的說明放較短的 `NO_PROJECT_GROUP_RULE` 指回它（省工具說明的字數）；`<harness_context>` 不加長（決定 7）。群組子任務的 `read_only` 參數說明在 `tools/contracts.py`，這次不改（継初的 git 4a 正在改那個檔），群組工具的說明已經寫了。
-10. **綁了專案、能寫的也提醒**：另放 `PROJECT_WRITE_NOTE`「要交回的檔案寫在專案裡；`scope="personal"` 是你自己的暫存空間，派你的主代理看不到」。只能看的子代理不放（已經有「你只能查看」，放了會矛盾）。
+10. **綁了專案、能寫的也提醒**（句子已由決定 13 取代）：另放 `PROJECT_WRITE_NOTE`「要交回的檔案寫在專案裡；`scope="personal"` 是你自己的暫存空間，派你的主代理看不到」。只能看的子代理不放（已經有「你只能查看」，放了會矛盾）。
 
 ### 修訂的後果
 
 - 實際少掉的：預設權限（`permissions.json.example` 的 `Subagent` 角色）給子代理的工具裡，寫檔類（`write`、`edit`、`insert`、`undo`、`delete`、`ide_open_diff`，`vault_tools`／`project_tools` 的寫入動作）與 `dev_channel` 的 `report`（ADR-0335 本來就不給只能看的子代理）。指令本來就只在綁了專案、而且窄開關的條件都成立時能跑（ADR-0333）。子代理角色本來就沒有 MCP 工具（`allowed_mcp_servers` 是空的）、記憶工具、`send_message` 這些，本機小幫手也只給靈魂本人，所以這些沒有變。若維護者在權限設定裡另外給了子代理別的工具，沒綁專案時那些不是 `read_only` 類的也會被擋。讀檔、搜尋、`research` 照常；靈魂自己的工具不變。
 - 綁了專案、但資料庫一時讀不到專案路徑時，那一次派出的子代理也只能看（往安全的方向錯；寫入本來也會失敗）。
 - 以前留下的臨時身分資料夾（例如 `data/custom/__subagent_94a807fb__/`）不清，資料由維護者管理。
-- 綁了專案的子代理照舊能寫 `scope="personal"`、`"legacy"`，寫進去的同樣沒人看得到（12/02 的狀況在綁了專案的對話還可能發生）；這次只在提示裡提醒（`PROJECT_WRITE_NOTE`）。要不要擋子代理寫專案以外的範圍，另案。
+- ~~綁了專案的子代理照舊能寫 `scope="personal"`、`"legacy"`~~（更正：`legacy` 本來就寫不進去，`data/legacy` 是受保護路徑）。綁了專案的子代理寫 `personal` 的缺口由 2026-12-03 的再修訂擋掉。
 - 專案資料列在、路徑一時解析不到時，提示寫「沒有綁專案」，但 ctx 仍帶著專案編號；資料庫恢復後讀專案照樣讀得到，寫入照樣被擋。
 - 派它的是 Debugger 身分（例如 DebugAgent）時，派工前的判斷用派它的身分解析專案、子代理用自己的身分；工作區外的專案只有 Debugger 解析得到，這種子代理會變成只能看（以前它寫的也看不到）。
 - `research` 是 `read_only` 類，照常可用：它會把模型選的查詢字送到外部搜尋服務（既有，非這次新增）。
@@ -59,6 +60,24 @@
 ### 修訂的驗證
 
 - `tests/unit/test_subagent_project_access.py`「沒綁專案：只能看」一節：四種沒綁專案的對話（沒綁、佔位值、路徑解析不到、沒有對話）工具清單只有讀的、寫不進個人空間（對照組：綁了專案的寫得進去；每個測試用自己的檔名，沙盒的資料夾整輪共用）；派工時明確給 `read_only=false`、等結果與背景兩條路、群組都一樣；`_subagent_scope` 在窄開關情境下也是只能看、不能跑指令；提示只有沒專案那一句；綁了專案、能寫的子代理提示提醒個人空間看不到，只能看的不放；兩個派工工具的說明都有新句子。改壞驗證 9／9。
+
+## 再修訂（2026-12-03，第 147 項甲）
+
+第 144 項之後，綁了專案、能寫的子代理還能用 `scope="personal"` 寫檔，寫進它臨時身分自己的資料夾（`custom/__subagent_xxxxxxxx__/drive`），一樣沒人看得到。維護者選甲（第 147 項「照建議」）：子代理寫檔只能寫專案。做法照無痕對話擋 `legacy` 的兩層（ADR-0274）。
+
+11. **判斷**：`utils/presence.py` 的 `is_subagent_run(ctx, identity)`：ctx 的 `subagent_run is True`，或身分的 `agent_role` 是 `Subagent`（只在派出時給，管理介面不能指派），任一成立就算；不經執行器、沒有 ctx 的直接呼叫也擋得住。`subagent_cannot_write(vault, ctx=, identity=)`：範圍在 `SUBAGENT_UNWRITABLE_VAULTS`（`personal`、`legacy`）而且是子代理。
+12. **執行時擋**：`file_verbs._scope_error` 對寫入動詞（`write`、`edit`、`insert`、`undo`、`delete`）、Proxy `vault_tools` 橋（含舊 shim）對讀（`read`、`list`、`grep`、`find`）以外的動作，碰到就回 `permission_denied`（`denied_scope`、`reason="subagent"`），句子在 `vault_tools.subagent_scope_error`，兩處共用；引擎不會被叫到。**工具清單也拿掉**：`file_verbs.file_verb_schema(name, schema, incognito=, subagent=)` 從原始 schema 一次投影（無痕拿掉 `legacy`，子代理的寫入動詞再拿掉 `personal`、`legacy`），載入時算好四種；ToolLayer 原本的無痕 `if` 換成查表（`ToolLayer.process` 複雜度 49 → 48）。`INCOGNITO_FILE_VERB_SCHEMAS` 拿掉。讀照舊（讀不會掉東西）。
+13. **說清楚**：`PROJECT_WRITE_NOTE` 改成「要交回的檔案寫在專案裡；子代理不能寫個人空間（那裡派你的主代理看不到）」；兩個派工工具的說明各接一次 `SUBAGENT_WRITE_RULE`（「子代理寫檔只能寫專案。」），不併進 `NO_PROJECT_*`。
+
+### 再修訂的後果
+
+- 子代理想放中間草稿只能寫專案，或寫在回報裡。靈魂自己寫個人空間、沒綁專案的子代理（決定 8，本來就只能看）、指令（ADR-0333，輸出存派它的靈魂的空間）都不變。
+- 維護者若手改身分設定，把某個靈魂或預設角色寫成 `Subagent`，那個靈魂也寫不了 `personal`，錯誤原因寫「子代理」；這是設定錯誤，而且往安全的方向錯（它本來就會拿到子代理那套受限工具）。
+- 子代理仍讀得到自己的 `personal`、`legacy`：每次是新的臨時身分，所以是空的；讀不會建資料夾。
+
+### 再修訂的驗證
+
+- `tests/unit/test_subagent_project_access.py`「綁了專案：只能寫專案」一節：綁了專案的子代理寫 `personal`、`legacy` 被擋（`reason="subagent"`，YOLO 也一樣），五個寫入動詞都擋；讀 `personal`、寫專案照常；工具清單的寫入範圍只有 `project`、讀的動詞不變；舊 `vault_tools` 與檔案動詞沒有 ctx 直接呼叫也擋、讀照常；判斷的表格；四種投影的範圍、必填參數與共用 schema 不動。第 144 項的對照組改成一般代理人（Debugger 角色）經同一個 `write` 寫個人空間寫得進去、落在 `custom/<id>/drive`。`test_hook_tool_events_security.py` 三種投影的必填參數不變。
 
 ## 回復
 
