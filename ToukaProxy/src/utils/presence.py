@@ -4,7 +4,7 @@
 （``subagent_project_commands``），結果由伺服器寫進子代理的 ctx，模型改不到。
 """
 
-from typing import Any
+from typing import Any, Final
 
 from src.models.identity import AgentIdentity
 from src.utils.auth_mode import AUTO_MODES, normalize_auth_mode
@@ -16,6 +16,10 @@ HEADLESS_RUN_FLAGS = ("subagent_run", "dispatch_run", "heartbeat_run")
 # 子代理的臨時身分 ``__subagent_<8 碼>__``（``subagent_tools`` 派出時產生；
 # 存下的指令輸出用那 8 碼當代號）
 SUBAGENT_ID_PREFIX = "__subagent_"
+# 子代理的角色：只在派出時給（``AgentIdentity`` 的管理介面不能指派）
+SUBAGENT_ROLE: Final = "Subagent"
+# 子代理寫不到的範圍：寫了只留在它臨時身分的資料夾，派它的人看不到（第 147 項，ADR-0309 修訂）
+SUBAGENT_UNWRITABLE_VAULTS: Final[frozenset[str]] = frozenset({"personal", "legacy"})
 
 # 子代理 ctx 裡由伺服器寫入的欄位（ADR-0333；``subagent_tools._mark_subagent_run`` 寫）
 SUBAGENT_PROJECT_COMMANDS = "subagent_project_commands"  # 這個子代理能在專案裡跑指令
@@ -53,6 +57,22 @@ def subagent_project_commands(
         and dedicated
         and not read_only
     )
+
+
+def is_subagent_run(ctx: object, identity: object) -> bool:
+    """這次是子代理在做：ctx 標了 ``subagent_run``，或身分是子代理角色。
+
+    和上面的在場判斷不同，這裡也看角色：不經執行器、沒有 ctx 的直接呼叫也要算子代理
+    （這個判斷只會讓子代理少做事，誤判的方向是擋下）。
+    """
+    get = getattr(ctx, "get", None)
+    flagged = callable(get) and get("subagent_run") is True
+    return flagged or getattr(identity, "agent_role", None) == SUBAGENT_ROLE
+
+
+def subagent_cannot_write(vault: str, *, ctx: object, identity: object) -> bool:
+    """子代理要寫自己的個人空間或舊對話庫（第 147 項）：寫了誰都看不到，一律不給。"""
+    return vault in SUBAGENT_UNWRITABLE_VAULTS and is_subagent_run(ctx, identity)
 
 
 def is_project_subagent(ctx: Any) -> bool:
