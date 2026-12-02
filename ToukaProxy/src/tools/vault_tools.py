@@ -14,8 +14,12 @@ from src.services.resource_manager import resource_manager
 from src.services.tool_errors import PERMISSION_DENIED, build_tool_error
 from src.tools.project_tools import FILE_ACTION_CONDITIONALS, FILE_ACTION_PARAM_HINT
 from src.utils.auth_mode import incognito_hides_vault
+from src.utils.presence import subagent_cannot_write
 
 logger = logging.getLogger(__name__)
+
+# 只讀的動作（soul 只准這些；子代理的個人空間也只准這些）
+_READ_ACTIONS = frozenset({"read", "list", "grep", "find"})
 
 # --- [依賴管理：SSOT Import] ---
 try:
@@ -37,6 +41,20 @@ def incognito_scope_error(scope: str) -> str:
         suggestion="Do not retry; tell the user old conversations cannot be read here.",
         denied_scope=scope,
         reason="incognito",
+    )
+
+
+def subagent_scope_error(scope: str) -> str:
+    """子代理寫不到這個範圍（檔案動詞與舊 shim 共用同一句；第 147 項）。"""
+    return build_tool_error(
+        PERMISSION_DENIED,
+        f"Subagents cannot write to scope '{scope}': files there stay in this subagent's own "
+        "temporary space, which the agent that dispatched it cannot see.",
+        suggestion=(
+            'Write files to hand back with scope="project", or put the content in your report.'
+        ),
+        denied_scope=scope,
+        reason="subagent",
     )
 
 
@@ -67,10 +85,15 @@ async def vault_tools(vault: str, action: str, **kwargs: Any) -> Any:
     # 無痕對話讀寫不到舊對話庫：檔案動詞與舊 shim 都經過這裡（shim 在九個動詞都列出時也算列出）
     if incognito_hides_vault(vault, kwargs.get("_ctx")):
         return incognito_scope_error(vault)
+    # 子代理寫不到自己的個人空間與舊對話庫（第 147 項）：沒有 ctx 時看身分角色
+    if action not in _READ_ACTIONS and subagent_cannot_write(
+        vault, ctx=kwargs.get("_ctx"), identity=identity
+    ):
+        return subagent_scope_error(vault)
 
     # 2. 資源強化檢查 (Gate 2 - Resource Hardening)
     # soul 檔案庫僅限唯讀操作（修改必須透過專門的 soul_service）
-    if vault == "soul" and action not in ["read", "list", "grep", "find"]:
+    if vault == "soul" and action not in _READ_ACTIONS:
         msg = f"Agent '{agent_id}' attempted illegal write to 'soul' vault."
         logger.warning(f"🛡️ [Security] {msg}")
         return "Error: 'soul' vault is read-only via vault_tools."

@@ -84,6 +84,7 @@ from src.utils.presence import (
     PARENT_STREAM_ID,
     SUBAGENT_ID_PREFIX,
     SUBAGENT_PROJECT_COMMANDS,
+    SUBAGENT_ROLE,
     is_human_present,
     subagent_project_commands,
 )
@@ -150,9 +151,7 @@ _DEFAULT_GROUP_CONCURRENCY = SUBAGENT_GROUP_CONCURRENCY
 # 給子代理的固定提示（ADR-0309）：不放專案的真實路徑
 PROJECT_NOTE = '這個任務可以用對話綁定的專案：檔案工具帶 scope="project"，路徑相對於專案根目錄。'
 # 綁了專案、能寫的子代理才放（第 144 項）：只能看的已經有 READ_ONLY_NOTE，不放免得矛盾
-PROJECT_WRITE_NOTE = (
-    '要交回的檔案寫在專案裡；scope="personal" 是你自己的暫存空間，派你的主代理看不到。'
-)
+PROJECT_WRITE_NOTE = "要交回的檔案寫在專案裡；子代理不能寫個人空間（那裡派你的主代理看不到）。"
 READ_ONLY_NOTE = "你只能查看，不能修改任何檔案；發現的問題請寫在回報裡。"
 # 對話沒綁專案時（第 144 項甲，ADR-0309 修訂）：取代 READ_ONLY_NOTE，不重複
 NO_PROJECT_NOTE = (
@@ -464,7 +463,7 @@ async def _run_subagent(
     """
     seq = next(_SUB_SEQ)
     sub_identity = AgentIdentity.for_role(
-        agent_id=f"{_SUB_PREFIX}{uuid.uuid4().hex[:8]}__", role="Subagent"
+        agent_id=f"{_SUB_PREFIX}{uuid.uuid4().hex[:8]}__", role=SUBAGENT_ROLE
     )
     sub_request_id = f"{parent_request_id}:sub{seq}"
     parent_label = parent_identity.agent_id if parent_identity else "unknown"

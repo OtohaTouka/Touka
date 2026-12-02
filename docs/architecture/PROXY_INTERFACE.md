@@ -154,6 +154,7 @@
 
 - `dispatch_subagent`、`dispatch_subagent_group` 派出的子代理看得到對話綁定的專案（`scope=project`）；專案只來自綁定，派出時算一次。
 - 新參數 `read_only`（群組是每個子任務各一個）：true 時非 `read_only` 類的工具一律拒絕，三種模式都一樣。
+- 2026-12-03 再修訂（第 147 項甲）：子代理寫檔只能寫專案：寫入動詞的 `scope` 只列 `project`，硬寫 `personal`／`legacy`（含舊 `vault_tools`）回 `permission_denied`、`reason="subagent"`；讀照舊。兩個派工工具的說明與子代理的提示都寫明。
 - 2026-12-02 修訂（第 144 項甲）：對話沒綁專案（專案路徑解析不到，含佔位值、沒有對話）時，不論 `read_only` 給什麼都當成 true；兩個工具的說明與子代理的提示都寫明。
 
 ## 提問沒等到回答（2026-11-09，ADR-0308）

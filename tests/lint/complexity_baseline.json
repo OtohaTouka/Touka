@@ -6,7 +6,7 @@
   "ToukaProxy/src/handlers/react_core.py::run_react_loop": 70,
   "ToukaProxy/src/main.py::_lifespan_runtime": 18,
   "ToukaProxy/src/middleware/layers/monitor.py::MonitorLayer.process": 17,
-  "ToukaProxy/src/middleware/layers/tool.py::ToolLayer.process": 49,
+  "ToukaProxy/src/middleware/layers/tool.py::ToolLayer.process": 48,
   "ToukaProxy/src/protocols/manager.py::ProtocolManager._reconnect": 18,
   "ToukaProxy/src/protocols/manager.py::ProtocolManager.initialize_all": 17,
   "ToukaProxy/src/protocols/mcp/oauth/rotation.py::OAuthKeyRotationService.maintain": 19,

@@ -44,7 +44,7 @@ from src.tools.builtin import builtin_tools_schema, tool_registry
 from src.tools.builtin.interaction import ask_user
 from src.tools.builtin.schemas import missing_required_error
 from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
-from src.tools.file_verbs import FILE_VERB_SCHEMAS, INCOGNITO_FILE_VERB_SCHEMAS
+from src.tools.file_verbs import FILE_VERB_SCHEMAS, file_verb_schema
 from src.utils.turn_notices import (
     NOTICE_HOOK_DENIED,
     NOTICE_TOOL_EXCEPTION,
@@ -1185,10 +1185,14 @@ def test_advertised_required_arguments_agree_with_the_handlers():
     assert problems == []
 
 
-def test_incognito_file_verbs_require_the_same_arguments():
+@pytest.mark.parametrize(
+    ("incognito", "subagent"), [(True, False), (False, True), (True, True)]
+)
+def test_projected_file_verbs_require_the_same_arguments(incognito, subagent):
+    """無痕、子代理（第 147 項）、兩者：拿掉範圍後必填參數不變."""
     for schema in FILE_VERB_SCHEMAS:
         name = schema["function"]["name"]
-        incognito = INCOGNITO_FILE_VERB_SCHEMAS.get(name, schema)
-        assert incognito["function"]["parameters"].get("required") == schema["function"][
+        offered = file_verb_schema(name, schema, incognito=incognito, subagent=subagent)
+        assert offered["function"]["parameters"].get("required") == schema["function"][
             "parameters"
         ].get("required")
