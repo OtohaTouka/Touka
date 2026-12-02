@@ -62,6 +62,7 @@ class Task(BaseModel):
         artifact_ref (str | None): 指向產出的檔案路徑或 Artifact URI。
         created_at (float): 建立時間戳 (Unix Epoch)。
         updated_at (float): 最後更新時間戳 (Unix Epoch)。
+        started_at (float | None): 第一次離開 TODO 的時間戳；沒開始過是 None。
     """
 
     model_config = ConfigDict(validate_assignment=True)
@@ -88,6 +89,9 @@ class Task(BaseModel):
     review_risk: str = "normal"  # "normal"|"high"；單調只升（高風險⇒異模型 critic 硬前提）
     created_at: float = Field(default_factory=lambda: 0.0)  # 由 Service 注入精確時間
     updated_at: float = Field(default_factory=lambda: 0.0)
+    # 第一次離開 TODO 的時間；改回 TODO 也留著（開始過的步驟不能改寫、拿掉，ADR-0343 PR 2）。
+    # 舊資料是 None，照現在的狀態看
+    started_at: float | None = None
 
     @field_validator("artifact_ref", mode="before")
     @classmethod

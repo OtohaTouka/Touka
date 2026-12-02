@@ -87,8 +87,7 @@
     "ToukaMemory/src/memory_server/tools/__init__.py": {
       "handlers": {
         "vault_tools": "Name(id='vault_tools', ctx=Load())",
-        "memory_tools": "Name(id='memory_tools', ctx=Load())",
-        "mission_tools": "Name(id='mission_tools', ctx=Load())"
+        "memory_tools": "Name(id='memory_tools', ctx=Load())"
       },
       "imports": [
         "ImportFrom(module='__future__', names=[alias(name='annotations')], level=0)",
@@ -100,7 +99,6 @@
         "ImportFrom(module='memory_server.tools.core_file_ops', names=[alias(name='PathGuardError'), alias(name='core_delete'), alias(name='core_find'), alias(name='core_grep'), alias(name='core_list'), alias(name='core_read'), alias(name='core_str_replace'), alias(name='core_write'), alias(name='drive_target')], level=0)",
         "ImportFrom(module='memory_server.tools.diag', names=[alias(name='manage_duplicate_memories'), alias(name='memory_diagnostics'), alias(name='reindex_memories')], level=0)",
         "ImportFrom(module='memory_server.tools.legacy_vault', names=[alias(name='search_conversations')], level=0)",
-        "ImportFrom(module='memory_server.tools.mission_tools', names=[alias(name='mission_tools')], level=0)",
         "ImportFrom(module='memory_server.tools.recall', names=[alias(name='random_recall')], level=0)",
         "ImportFrom(module='memory_server.tools.schemas', names=[alias(name='MEMORY_TOOLS_SCHEMA_LIST')], level=0)",
         "ImportFrom(module='memory_server.utils.memory_worker', names=[alias(name='run_memory_job')], level=0)"
@@ -353,7 +351,10 @@
         "MissionBoardInput",
         "MissionAwaitInput",
         "MissionFinalizeInput",
-        "MissionReviewInput"
+        "MissionReviewInput",
+        "MissionAddInput",
+        "MissionEditInput",
+        "MissionRemoveInput"
       ],
       "aliases": {
         "artifact_ref": "artifact_refs"
@@ -363,6 +364,253 @@
         "identity",
         "manager",
         "resource_proxy"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/mission_tools.py",
+      "function": "_prepare_call",
+      "models": [
+        "MissionInitializeInput",
+        "MissionUpdateInput",
+        "MissionBoardInput",
+        "MissionAwaitInput",
+        "MissionFinalizeInput",
+        "MissionReviewInput",
+        "MissionAddInput",
+        "MissionEditInput",
+        "MissionRemoveInput"
+      ],
+      "aliases": {},
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "kwargs"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/mission_tools.py",
+      "function": "_initialize",
+      "models": [
+        "MissionInitializeInput"
+      ],
+      "aliases": {
+        "artifact_ref": "artifact_refs"
+      },
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "call",
+        "kwargs"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/mission_tools.py",
+      "function": "_update_status",
+      "models": [
+        "MissionUpdateInput"
+      ],
+      "aliases": {
+        "artifact_ref": "artifact_refs"
+      },
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "call",
+        "kwargs"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/mission_tools.py",
+      "function": "_get_board",
+      "models": [
+        "MissionBoardInput"
+      ],
+      "aliases": {
+        "artifact_ref": "artifact_refs"
+      },
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "call",
+        "kwargs"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/mission_tools.py",
+      "function": "_await_dispatch_result",
+      "models": [
+        "MissionAwaitInput"
+      ],
+      "aliases": {
+        "artifact_ref": "artifact_refs"
+      },
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "call",
+        "kwargs"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/mission_tools.py",
+      "function": "_finalize",
+      "models": [
+        "MissionFinalizeInput"
+      ],
+      "aliases": {
+        "artifact_ref": "artifact_refs"
+      },
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "call",
+        "kwargs"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/mission_tools.py",
+      "function": "_request_review",
+      "models": [
+        "MissionReviewInput"
+      ],
+      "aliases": {
+        "artifact_ref": "artifact_refs"
+      },
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "call",
+        "kwargs"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/mission_tools.py",
+      "function": "_review_approver",
+      "models": [
+        "MissionReviewInput"
+      ],
+      "aliases": {
+        "artifact_ref": "artifact_refs"
+      },
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "call",
+        "kwargs"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/mission_tools.py",
+      "function": "_add_tasks",
+      "models": [
+        "MissionAddInput"
+      ],
+      "aliases": {
+        "artifact_ref": "artifact_refs"
+      },
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "call",
+        "kwargs"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/mission_tools.py",
+      "function": "_edit_task",
+      "models": [
+        "MissionEditInput"
+      ],
+      "aliases": {
+        "artifact_ref": "artifact_refs"
+      },
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "call",
+        "kwargs"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/mission_tools.py",
+      "function": "_remove_task",
+      "models": [
+        "MissionRemoveInput"
+      ],
+      "aliases": {
+        "artifact_ref": "artifact_refs"
+      },
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "call",
+        "kwargs"
       ],
       "receivers": [
         "kwargs"
@@ -391,6 +639,30 @@
       ],
       "receivers": [
         "t"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaMemory/src/memory_server/services/mission_manager.py",
+      "function": "_new_task",
+      "models": [
+        "MissionTaskInput"
+      ],
+      "aliases": {
+        "id": "task_id",
+        "dependencies": "dependency_task_ids",
+        "artifact_ref": "artifact_refs"
+      },
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "raw",
+        "now"
+      ],
+      "receivers": [
+        "raw"
       ],
       "parameters": true
     },
@@ -854,183 +1126,31 @@
       }
     },
     "ToukaMemory/src/memory_server/services/mission_manager.py": {
-      "MissionManager._get_lock": {
-        "parameters": [
-          "self",
-          "agent_id"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "MissionManager._resolve_target_agent_id": {
-        "parameters": [
-          "self",
-          "identity",
-          "target_agent_id"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "MissionManager._get_mission_path": {
-        "parameters": [
-          "self",
-          "identity",
-          "target_agent_id"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "MissionManager._get_current_mission_unlocked": {
-        "parameters": [
-          "self",
-          "identity",
-          "target_agent_id",
-          "conversation"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "MissionManager._save_mission_unlocked": {
-        "parameters": [
-          "self",
-          "identity",
-          "state",
-          "target_agent_id",
-          "conversation"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "MissionManager.initialize_mission": {
-        "parameters": [
-          "self",
-          "identity",
-          "goal",
-          "initial_tasks",
-          "target_agent_id"
-        ],
-        "kwargs": null,
-        "reads": [
-          [
-            "t",
-            "artifact_ref"
-          ],
-          [
-            "t",
-            "artifact_refs"
-          ],
-          [
-            "t",
-            "boundary_rules"
-          ],
-          [
-            "t",
-            "dependencies"
-          ],
-          [
-            "t",
-            "description"
-          ],
-          [
-            "t",
-            "id"
-          ],
-          [
-            "t",
-            "review_required"
-          ],
-          [
-            "t",
-            "review_risk"
-          ],
-          [
-            "t",
-            "test_log"
-          ],
-          [
-            "t",
-            "verification_cmd"
-          ]
-        ],
-        "dynamic": []
-      },
-      "MissionManager.get_current_mission": {
-        "parameters": [
-          "self",
-          "identity",
-          "target_agent_id",
-          "conversation"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "MissionManager.save_mission": {
-        "parameters": [
-          "self",
-          "identity",
-          "state",
-          "target_agent_id",
-          "conversation"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "MissionManager.finalize_mission": {
-        "parameters": [
-          "self",
-          "identity",
-          "verdict",
-          "target_agent_id",
-          "conversation"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "MissionManager.record_review": {
-        "parameters": [
-          "self",
-          "identity",
-          "task_id",
-          "review_status",
-          "reviewer_id",
-          "critic_verdict",
-          "evidence_digest",
-          "attempts_increment",
-          "review_locked",
-          "stash_fixes",
-          "target_agent_id",
-          "conversation"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "MissionManager.update_task": {
-        "parameters": [
-          "self",
-          "identity",
-          "task_id",
-          "status",
-          "artifact_ref",
-          "artifact_refs",
-          "test_log",
-          "blocker_detail",
-          "target_agent_id",
-          "conversation"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "MissionPersistenceError.__init__": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionBookUnreadableError.__init__": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionBookFullError.__init__": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "ConversationKeyError.__init__": {
         "parameters": [
           "self"
         ],
@@ -1086,83 +1206,6 @@
         "reads": [],
         "dynamic": []
       },
-      "MissionManager.delete_board": {
-        "parameters": [
-          "self",
-          "owner"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "MissionManager.has_board": {
-        "parameters": [
-          "self",
-          "owner"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "MissionManager.move_board": {
-        "parameters": [
-          "self",
-          "source",
-          "target"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "MissionManager.legacy_import_done": {
-        "parameters": [
-          "self"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "MissionManager.mark_legacy_import_done": {
-        "parameters": [
-          "self"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "MissionManager.import_legacy_board": {
-        "parameters": [
-          "self",
-          "identity"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "MissionBookUnreadableError.__init__": {
-        "parameters": [
-          "self"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "MissionBookFullError.__init__": {
-        "parameters": [
-          "self"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "ConversationKeyError.__init__": {
-        "parameters": [
-          "self"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "is_valid_conversation_key": {
         "parameters": [
           "value"
@@ -1199,6 +1242,15 @@
       "_encode_book": {
         "parameters": [
           "boards"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_entry_bytes": {
+        "parameters": [
+          "key",
+          "raw"
         ],
         "kwargs": null,
         "reads": [],
@@ -1246,6 +1298,23 @@
         ],
         "dynamic": []
       },
+      "_readable": {
+        "parameters": [
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_spare_boards": {
+        "parameters": [
+          "boards",
+          "keep"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "_fit_book": {
         "parameters": [
           "boards",
@@ -1290,6 +1359,267 @@
         "reads": [],
         "dynamic": []
       },
+      "_check_length": {
+        "parameters": [
+          "value",
+          "limit",
+          "field"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "check_task_id": {
+        "parameters": [
+          "task_id"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "check_boundary_rules": {
+        "parameters": [
+          "rules"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "unique_dependencies": {
+        "parameters": [
+          "dependencies"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_check_refs": {
+        "parameters": [
+          "artifact_ref",
+          "artifact_refs"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_new_task": {
+        "parameters": [
+          "raw",
+          "now"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "raw",
+            "artifact_ref"
+          ],
+          [
+            "raw",
+            "artifact_refs"
+          ],
+          [
+            "raw",
+            "boundary_rules"
+          ],
+          [
+            "raw",
+            "dependencies"
+          ],
+          [
+            "raw",
+            "description"
+          ],
+          [
+            "raw",
+            "id"
+          ],
+          [
+            "raw",
+            "review_required"
+          ],
+          [
+            "raw",
+            "review_risk"
+          ],
+          [
+            "raw",
+            "test_log"
+          ],
+          [
+            "raw",
+            "verification_cmd"
+          ]
+        ],
+        "dynamic": []
+      },
+      "check_dependency_graph": {
+        "parameters": [
+          "tasks"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "recompute_status": {
+        "parameters": [
+          "state"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_has_exam": {
+        "parameters": [
+          "task"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_never_started": {
+        "parameters": [
+          "task"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "can_replace": {
+        "parameters": [
+          "state"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_can_reset_failed": {
+        "parameters": [
+          "identity"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "check_transition": {
+        "parameters": [
+          "identity",
+          "state",
+          "task",
+          "status",
+          "changes"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "changes",
+            "blocker_detail"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_task_changes": {
+        "parameters": [
+          "artifact_ref",
+          "artifact_refs",
+          "test_log",
+          "blocker_detail"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_find_task": {
+        "parameters": [
+          "state",
+          "task_id"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_open_board": {
+        "parameters": [
+          "state"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_todo_step": {
+        "parameters": [
+          "state",
+          "task_id"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_started_refusal": {
+        "parameters": [
+          "task"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_mark_started": {
+        "parameters": [
+          "task",
+          "status",
+          "changes",
+          "now"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_record_removed": {
+        "parameters": [
+          "state",
+          "task",
+          "now"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.__init__": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager._get_lock": {
+        "parameters": [
+          "self",
+          "agent_id"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager._resolve_target_agent_id": {
+        "parameters": [
+          "self",
+          "identity",
+          "target_agent_id"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager._get_mission_path": {
+        "parameters": [
+          "self",
+          "identity",
+          "target_agent_id"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "MissionManager._load_book_unlocked": {
         "parameters": [
           "self",
@@ -1304,6 +1634,139 @@
           "self",
           "path",
           "text"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager._get_current_mission_unlocked": {
+        "parameters": [
+          "self",
+          "identity",
+          "target_agent_id",
+          "conversation"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager._save_mission_unlocked": {
+        "parameters": [
+          "self",
+          "identity",
+          "state",
+          "target_agent_id",
+          "conversation"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.initialize_mission": {
+        "parameters": [
+          "self",
+          "identity",
+          "goal",
+          "initial_tasks",
+          "target_agent_id",
+          "conversation"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.get_current_mission": {
+        "parameters": [
+          "self",
+          "identity",
+          "target_agent_id",
+          "conversation"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.save_mission": {
+        "parameters": [
+          "self",
+          "identity",
+          "state",
+          "target_agent_id",
+          "conversation"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager._change_board": {
+        "parameters": [
+          "self",
+          "identity",
+          "target_agent_id",
+          "conversation",
+          "change"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.add_tasks": {
+        "parameters": [
+          "self",
+          "identity",
+          "tasks",
+          "after_task_id",
+          "target_agent_id",
+          "conversation"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "raw",
+            "id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "MissionManager.edit_task": {
+        "parameters": [
+          "self",
+          "identity",
+          "task_id",
+          "description",
+          "dependencies",
+          "target_agent_id",
+          "conversation"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.remove_task": {
+        "parameters": [
+          "self",
+          "identity",
+          "task_id",
+          "target_agent_id",
+          "conversation"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.delete_board": {
+        "parameters": [
+          "self",
+          "owner"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.has_board": {
+        "parameters": [
+          "self",
+          "owner"
         ],
         "kwargs": null,
         "reads": [],
@@ -1348,6 +1811,32 @@
         "reads": [],
         "dynamic": []
       },
+      "MissionManager.move_board": {
+        "parameters": [
+          "self",
+          "source",
+          "target"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.legacy_import_done": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.mark_legacy_import_done": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "MissionManager.home_binding_done": {
         "parameters": [
           "self"
@@ -1359,6 +1848,63 @@
       "MissionManager.mark_home_binding_done": {
         "parameters": [
           "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.import_legacy_board": {
+        "parameters": [
+          "self",
+          "identity"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.finalize_mission": {
+        "parameters": [
+          "self",
+          "identity",
+          "verdict",
+          "target_agent_id",
+          "conversation"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.record_review": {
+        "parameters": [
+          "self",
+          "identity",
+          "task_id",
+          "review_status",
+          "reviewer_id",
+          "critic_verdict",
+          "evidence_digest",
+          "attempts_increment",
+          "review_locked",
+          "stash_fixes",
+          "target_agent_id",
+          "conversation"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.update_task": {
+        "parameters": [
+          "self",
+          "identity",
+          "task_id",
+          "status",
+          "artifact_ref",
+          "artifact_refs",
+          "test_log",
+          "blocker_detail",
+          "target_agent_id",
+          "conversation"
         ],
         "kwargs": null,
         "reads": [],
@@ -1867,41 +2413,6 @@
         ],
         "kwargs": null,
         "reads": [],
-        "dynamic": []
-      }
-    },
-    "ToukaMemory/src/memory_server/tools/mission_tools.py": {
-      "mission_tools": {
-        "parameters": [
-          "action"
-        ],
-        "kwargs": "kwargs",
-        "reads": [
-          [
-            "kwargs",
-            "artifact_ref"
-          ],
-          [
-            "kwargs",
-            "goal"
-          ],
-          [
-            "kwargs",
-            "identity"
-          ],
-          [
-            "kwargs",
-            "status"
-          ],
-          [
-            "kwargs",
-            "task_id"
-          ],
-          [
-            "kwargs",
-            "tasks"
-          ]
-        ],
         "dynamic": []
       }
     },
@@ -3253,6 +3764,14 @@
       }
     },
     "ToukaProxy/src/tools/mission_tools.py": {
+      "MissionCall.hook_ctx": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "_agent_artifact_root": {
         "parameters": [
           "identity"
@@ -3278,6 +3797,14 @@
         ],
         "dynamic": []
       },
+      "_task_inputs": {
+        "parameters": [
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "_render_board": {
         "parameters": [
           "mission"
@@ -3286,51 +3813,16 @@
         "reads": [],
         "dynamic": []
       },
-      "mission_tools": {
+      "_initialize": {
         "parameters": [
-          "action"
+          "call",
+          "kwargs"
         ],
-        "kwargs": "kwargs",
+        "kwargs": null,
         "reads": [
-          [
-            "ctx",
-            "anthropic_client"
-          ],
-          [
-            "kwargs",
-            "_ctx"
-          ],
-          [
-            "kwargs",
-            "artifact_ref"
-          ],
-          [
-            "kwargs",
-            "artifact_refs"
-          ],
-          [
-            "kwargs",
-            "blocker_detail"
-          ],
-          [
-            "kwargs",
-            "callback_token"
-          ],
-          [
-            "kwargs",
-            "critic_model"
-          ],
           [
             "kwargs",
             "goal"
-          ],
-          [
-            "kwargs",
-            "identity"
-          ],
-          [
-            "kwargs",
-            "model"
           ],
           [
             "kwargs",
@@ -3338,36 +3830,49 @@
           ],
           [
             "kwargs",
-            "producer_claims"
-          ],
-          [
-            "kwargs",
-            "status"
-          ],
-          [
-            "kwargs",
-            "target_agent_id"
-          ],
-          [
-            "kwargs",
-            "task_id"
-          ],
-          [
-            "kwargs",
             "tasks"
-          ],
+          ]
+        ],
+        "dynamic": []
+      },
+      "_register_callbacks": {
+        "parameters": [
+          "call",
+          "mission",
+          "goal"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_await_dispatch_result": {
+        "parameters": [
+          "call",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
           [
             "kwargs",
-            "test_log"
+            "callback_token"
           ],
           [
             "kwargs",
             "timeout"
           ],
           [
-            "kwargs",
-            "verdict"
-          ],
+            "result",
+            "status"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_render_dispatch_result": {
+        "parameters": [
+          "result"
+        ],
+        "kwargs": null,
+        "reads": [
           [
             "result",
             "artifact_refs"
@@ -3398,7 +3903,277 @@
           ],
           [
             "result",
+            "system_notes"
+          ],
+          [
+            "result",
             "task_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_review_approver": {
+        "parameters": [
+          "call",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "subagent_run"
+          ],
+          [
+            "kwargs",
+            "_call_id"
+          ],
+          [
+            "kwargs",
+            "_emit_event"
+          ],
+          [
+            "kwargs",
+            "_interactive"
+          ],
+          [
+            "kwargs",
+            "session_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_human_gate_reply": {
+        "parameters": [
+          "task_id",
+          "outcome"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_request_review": {
+        "parameters": [
+          "call",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "auth_level"
+          ],
+          [
+            "kwargs",
+            "critic_model"
+          ],
+          [
+            "kwargs",
+            "model"
+          ],
+          [
+            "kwargs",
+            "producer_claims"
+          ],
+          [
+            "kwargs",
+            "request_id"
+          ],
+          [
+            "kwargs",
+            "session_id"
+          ],
+          [
+            "kwargs",
+            "task_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_finalize": {
+        "parameters": [
+          "call",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "verdict"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_render_checklist": {
+        "parameters": [
+          "mission"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_update_status": {
+        "parameters": [
+          "call",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "artifact_ref"
+          ],
+          [
+            "kwargs",
+            "artifact_refs"
+          ],
+          [
+            "kwargs",
+            "blocker_detail"
+          ],
+          [
+            "kwargs",
+            "status"
+          ],
+          [
+            "kwargs",
+            "task_id"
+          ],
+          [
+            "kwargs",
+            "test_log"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_get_board": {
+        "parameters": [
+          "call",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_missing": {
+        "parameters": [
+          "message"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_add_tasks": {
+        "parameters": [
+          "call",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "after_task_id"
+          ],
+          [
+            "kwargs",
+            "tasks"
+          ],
+          [
+            "t",
+            "id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_edit_task": {
+        "parameters": [
+          "call",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "dependency_task_ids"
+          ],
+          [
+            "kwargs",
+            "description"
+          ],
+          [
+            "kwargs",
+            "task_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_remove_task": {
+        "parameters": [
+          "call",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "task_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_prepare_call": {
+        "parameters": [
+          "action",
+          "identity",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "target_agent_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_error_result": {
+        "parameters": [
+          "exc"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_with_note": {
+        "parameters": [
+          "text",
+          "note"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_finish_action": {
+        "parameters": [
+          "call",
+          "outcome"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "mission_tools": {
+        "parameters": [
+          "action"
+        ],
+        "kwargs": "kwargs",
+        "reads": [
+          [
+            "kwargs",
+            "identity"
           ]
         ],
         "dynamic": []

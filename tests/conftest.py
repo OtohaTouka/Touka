@@ -573,6 +573,9 @@ def setup_test_environment(global_test_sandbox):
     #     僅清 ephemeral 測試沙盒，絕不觸碰 repo 的 data/soul、data/legacy。
     _sandbox_root = Path(global_test_sandbox)
     shutil.rmtree(_sandbox_root / "soul", ignore_errors=True)
+    # 任務清單同理：做到一半的清單不能整張換新（ADR-0343 PR 2），上一個測試留在共享沙盒的
+    # 清單會擋住下一個測試在同一個代理人的 "" 那張上建立。
+    shutil.rmtree(_sandbox_root / "missions", ignore_errors=True)
     with suppress(OSError):
         (_sandbox_root / "vault" / "brain_settings.json").unlink(missing_ok=True)
     # identity_map.json 同理：test_mcp_dispatch_tools 的 autouse fixture 透過
