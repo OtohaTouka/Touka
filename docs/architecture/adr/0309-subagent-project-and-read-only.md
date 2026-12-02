@@ -79,7 +79,7 @@
 
 ### 再修訂的驗證
 
-- `tests/unit/test_subagent_project_access.py`「綁了專案：只能寫專案」一節：綁了專案的子代理寫 `personal`、`legacy` 被擋（`reason="subagent"`，YOLO 也一樣），五個寫入動詞都擋；讀 `personal`、寫專案照常；工具清單的寫入範圍只有 `project`、讀的動詞不變；舊 `vault_tools` 與檔案動詞沒有 ctx 直接呼叫也擋、讀照常；判斷的表格；四種投影的範圍、必填參數與共用 schema 不動。第 144 項的對照組改成一般代理人（Debugger 角色）經同一個 `write` 寫個人空間寫得進去、落在 `custom/<id>/drive`。`test_hook_tool_events_security.py` 三種投影的必填參數不變。沒綁專案的那幾個測試另外確認是「只能看」先擋、不是這一關。改壞驗證見 PR。
+- `tests/unit/test_subagent_project_access.py`「綁了專案：只能寫專案」一節：綁了專案的子代理寫 `personal`、`legacy` 被擋（`reason="subagent"`，YOLO 也一樣），五個寫入動詞都擋；讀 `personal`、寫專案照常；工具清單的寫入範圍只有 `project`、讀的動詞不變；舊 `vault_tools` 與檔案動詞沒有 ctx 直接呼叫也擋、讀照常（檔案動詞用間諜換掉橋，只驗檔案動詞那一關）；判斷的表格；四種投影的範圍、必填參數與共用 schema 不動。第 144 項的對照組改成一般代理人（Debugger 角色）經同一個 `write` 寫個人空間寫得進去、落在 `custom/<id>/drive`。`test_hook_tool_events_security.py` 三種投影的必填參數不變。沒綁專案的那幾個測試另外確認是「只能看」先擋、不是這一關。改壞驗證 19／19（兩處擋法拿掉或放寬、判斷改錯、集合漏 legacy、投影改錯、查表不轉布林、工具層不換版、第 144 項那關拿掉、派出身分不是子代理角色、提示與派工說明拿掉）。
 
 ## 回復
 

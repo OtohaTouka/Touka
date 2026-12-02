@@ -489,7 +489,8 @@ async def test_without_a_project_a_subagent_cannot_write_to_its_own_space(
     client = _client(_reply(_write_personal(personal_name)))
     await _run(client, await _unbound(kind), "YOLO")
     assert _personal_writes(personal_name) == []
-    assert _subagent_refusals(client) == []  # 是「只能看」先擋（沒列 write），不是第 147 項那關
+    assert "write" not in _advertised(client)  # 是「只能看」先擋（沒列 write）
+    assert _subagent_refusals(client) == []  # 不是第 147 項那關
 
 
 async def test_an_ordinary_agent_still_writes_its_own_space(world, personal_name):
@@ -713,6 +714,16 @@ async def test_the_file_verbs_refuse_a_subagent_even_without_a_ctx(
     bridge.assert_not_awaited()
 
 
+@pytest.mark.parametrize("verb", READS)
+async def test_the_file_verbs_still_let_a_subagent_read_without_a_ctx(monkeypatch, verb):
+    """沒有 ctx 的直接呼叫：讀的動詞照常交給橋（同一個間諜）."""
+    bridge = AsyncMock(return_value="--- Read x.txt ---\nx")
+    monkeypatch.setattr("src.tools.file_verbs.vault_tools", bridge)
+    args = {"read": {"path": "x.txt"}, "list": {}, "find": {"pattern": "*"}, "grep": {"query": "x"}}
+    await tool_registry[verb](scope="personal", **args[verb], identity=SUB)
+    bridge.assert_awaited_once()
+
+
 @pytest.mark.parametrize(
     ("ctx", "identity", "expected"),
     [
@@ -766,13 +777,15 @@ def test_other_tools_pass_through_unchanged():
 
 
 def test_truthy_flags_work_like_booleans():
-    """呼叫端傳真值（例如 ctx 裡的字串）也不會讓整個工具清單壞掉."""
-    schema = FILE_VERB_SCHEMAS[0]
-    name = schema["function"]["name"]
-    assert file_verb_schema(name, schema, incognito="yes", subagent=1) == file_verb_schema(
-        name, schema, incognito=True, subagent=True
+    """呼叫端傳的不是 bool 也不會查不到表、讓整個工具清單壞掉（兩個旗標都轉）."""
+    by_name = {schema["function"]["name"]: schema for schema in FILE_VERB_SCHEMAS}
+    read, write = by_name["read"], by_name["write"]
+    assert file_verb_schema("read", read, incognito="yes", subagent=None) == file_verb_schema(
+        "read", read, incognito=True, subagent=False
     )
-    assert file_verb_schema(name, schema, incognito=None, subagent=0) is schema
+    offered = file_verb_schema("write", write, incognito=None, subagent="yes")
+    assert offered["function"]["parameters"]["properties"]["scope"]["enum"] == ["project"]
+    assert file_verb_schema("write", write, incognito=None, subagent="") is write
 
 
 def test_both_dispatch_tools_tell_the_soul_about_the_rule():

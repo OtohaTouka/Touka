@@ -510,7 +510,8 @@ def file_verb_schema(
 ) -> dict[str, Any]:
     """這一輪列給模型的版本：檔案動詞依無痕、子代理拿掉範圍；其他工具原樣回傳。
 
-    旗標照真值算（傳字串之類也不會查不到表、讓整個工具清單壞掉）。
+    旗標照真值算，傳的不是 bool 也不會查不到表、讓整個工具清單壞掉。子代理旗標請傳
+    ``presence.is_subagent_run`` 的結果（執行時那一關用它，只認 ``True``），兩邊才一致。
     """
     return _FILE_VERB_VARIANTS[(bool(incognito), bool(subagent))].get(name, schema)
 
