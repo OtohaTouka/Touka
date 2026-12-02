@@ -5,6 +5,9 @@ SoulLayer 的 ``session_bound``（排程叫醒不經它，自訂模型的對話�
 
 - 對話要存在（只查綁定的嚴格查詢；出錯不當成不存在）、綁的代理人（正規化後）是看板擁有者、
   呼叫者能驅動它（和 SoulLayer 同一個 ``can_drive_soul``）。
+- 發請求的人要能用這段對話（ADR-0340 PR 3）：網頁與排程叫醒的呼叫者已換成靈魂，「能驅動」恆真。
+  網頁請求者照讀取入口的 ``can_access_session``；沒有網頁請求者、但有人類 principal（IDE、直接打
+  API）時要是那段對話的擁有者；排程叫醒、內部呼叫沒有人類，對話由伺服器選，照舊。
 - 唯一的放寬：持久模式的網頁回合、執行的靈魂就是看板擁有者時，當成綁在它身上。換靈魂後的第一輪，
   對話要等 dispatcher 准入時才改綁；准入失敗這一輪就不會開始，工具也不會跑。
 - 對不上回 ``None``，落到不屬於任何對話的那張，免得把清單塞進別人的對話。
@@ -17,14 +20,17 @@ SoulLayer 的 ``session_bound``（排程叫醒不經它，自訂模型的對話�
 from __future__ import annotations
 
 import logging
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from memory_server.services.mission_manager import is_valid_conversation_key
 
 from src.models.identity import AgentIdentity
 from src.services.agent_service import agent_service
-from src.services.authorization_gateway import can_drive_soul
+from src.services.authorization_gateway import can_access_session, can_drive_soul
 from src.utils.async_db import SessionPersistenceError, session_service
+
+if TYPE_CHECKING:
+    from src.utils.async_db import SessionBinding
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +75,15 @@ def _bound_to_owner(bound: str | None, owner: AgentIdentity) -> bool:
     return (passport["agent_id"] if passport else bound) == owner.agent_id
 
 
+def _requester_may_use(ctx: Any, binding: SessionBinding) -> bool:
+    """發這個請求的人能用這段對話；對話沒有擁有者（舊資料）時照舊只看綁定."""
+    requester = ctx.get("ui_requester")
+    if isinstance(requester, AgentIdentity):
+        return can_access_session(requester, binding.agent_id, binding.owner_user_id)
+    principal = ctx.get("human_principal_id")
+    return not (principal and binding.owner_user_id) or principal == binding.owner_user_id
+
+
 async def _checked_conversation(ctx: Any, owner: AgentIdentity, session_id: Any) -> str | None:
     if not isinstance(session_id, str) or not session_id:
         return None
@@ -85,6 +100,7 @@ async def _checked_conversation(ctx: Any, owner: AgentIdentity, session_id: Any)
         binding is None
         or not isinstance(caller, AgentIdentity)
         or not can_drive_soul(caller, owner)
+        or not _requester_may_use(ctx, binding)
         or not (_bound_to_owner(binding.agent_id, owner) or _switching_turn(ctx, owner))
     ):
         logger.info("Task list of %s: session does not match; shared list used", owner.agent_id)

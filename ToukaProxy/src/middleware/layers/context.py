@@ -11,7 +11,7 @@ from src.middleware.base import ProxyLayer
 from src.models.context import PipelineContext
 from src.services.isolation.profiles import configured_projects_root
 from src.services.isolation.project_space import structural_scope
-from src.services.mission_status import task_reason, task_status_parts
+from src.services.mission_status import board_text, task_reason, task_status_parts
 from src.services.prompt_blocks import (
     ALL_BLOCK_TAGS,
     ARTIFACT_CHECKS,
@@ -23,17 +23,8 @@ from src.services.prompt_blocks import (
 from src.services.resource_manager import resource_manager
 from src.utils.artifact_checks import artifact_checks_note
 from src.utils.async_db import get_project_context, get_project_root_path
-from src.utils.model_text import single_line
 
 logger = logging.getLogger(__name__)
-
-def _board_text(value: Any) -> str:
-    """看板文字是模型寫的（ADR-0285）：先壓成一行、再中和區塊 tag。
-
-    id 也保留原文（只做跳脫），mission 工具要用它完全比對。
-    """
-    return neutralize_tags(single_line(str(value)), ALL_BLOCK_TAGS)
-
 
 # 專用空間的專案（ADR-0332）：指令從專案根開始（其他專案的指令照舊在個人空間跑）；被擋時
 # 直接拒絕、不跳卡（每輪附給靈魂，只在這種專案出現）
@@ -108,19 +99,19 @@ def render_mission_block(mission: Any) -> str:
     awareness_block = [
         f"\n<{MISSION_AWARENESS}>",
         "### 📋 目前任務狀態 (Current Mission Progress)",
-        f"**大目標**: {_board_text(mission.goal)}",
+        f"**大目標**: {board_text(mission.goal)}",
         f"**進度**: {len([t for t in mission.tasks if t.status == 'DONE'])}"
         f"/{len(mission.tasks)}",
         "---",
     ]
     for t in mission.tasks:
         icon, word = task_status_parts(t.status)
-        deps = ", ".join(_board_text(d) for d in t.dependencies)
+        deps = ", ".join(board_text(d) for d in t.dependencies)
         dep = f" (依賴: {deps})" if t.dependencies else ""
-        art = f" [產出: {_board_text(t.artifact_ref)}]" if t.artifact_ref else ""
+        art = f" [產出: {board_text(t.artifact_ref)}]" if t.artifact_ref else ""
         reason = task_reason(t)
-        why = f"（原因：{_board_text(reason)}）" if reason else ""
-        line = f"{icon} {_board_text(t.id)} [{word}]: {_board_text(t.description)}{dep}{art}{why}"
+        why = f"（原因：{board_text(reason)}）" if reason else ""
+        line = f"{icon} {board_text(t.id)} [{word}]: {board_text(t.description)}{dep}{art}{why}"
         awareness_block.append(line)
     awareness_block.append(f"</{MISSION_AWARENESS}>\n")
     return "\n".join(awareness_block)

@@ -4156,6 +4156,23 @@
         "reads": [],
         "dynamic": []
       },
+      "_shows_on_screen": {
+        "parameters": [
+          "call"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_push_task_list": {
+        "parameters": [
+          "call",
+          "board"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "_finish_action": {
         "parameters": [
           "call",
