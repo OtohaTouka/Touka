@@ -32,6 +32,7 @@ from src.utils.tool_events import TOOL_RESULT
 from src.utils.turn_notices import (
     NOTICE_APPROVAL_BLOCKED,
     NOTICE_HOOK_DENIED,
+    NOTICE_REVIEW_DENIED,
     TURN_NOTICE_EVENT,
 )
 from src.utils.user_intent import chat_intent
@@ -220,7 +221,7 @@ CARD_EXITS: dict[str, tuple[Setup, str]] = {
 HELD_EXITS: dict[str, tuple[Setup, str, str, str]] = {
     "reviewer_denied": (
         Setup("REVIEW", present=True, review=REVIEW_DENY), TERMINAL,
-        "auto_review_denied", NOTICE_APPROVAL_BLOCKED,
+        "auto_review_denied", NOTICE_REVIEW_DENIED,
     ),
     "permission_request_hook": (
         Setup("CONFIRM", present=True, permission_request=_permission_request_deny("no")),
@@ -303,6 +304,9 @@ async def test_a_held_call_sends_error_then_notice_then_none_then_permission_den
     tail_notice = outcome.items[-2]
     assert tail_notice is not None and tail_notice.get("type") == TURN_NOTICE_EVENT
     assert tail_notice["kind"] == notice
+    # 畫面靠工具編號把小提示對到「沒有執行」那一列（chat-readability A2）
+    assert tail_notice["params"]["call_id"] == outcome.items[-3]["id"]
+    assert outcome.items[-3]["tool"] == tool
     assert outcome.notices() == [tail_notice]
     ((denied_reason, queued),) = outcome.denials
     assert queued == len(outcome.items)

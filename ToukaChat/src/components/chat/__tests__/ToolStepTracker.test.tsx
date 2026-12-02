@@ -95,3 +95,61 @@ describe('ToolStepTracker — P3 structured card', () => {
     expect(screen.getByText(/changed line/)).toBeInTheDocument();
   });
 });
+
+describe('ToolStepTracker — chat-readability A2', () => {
+  it('labels a step that never ran and still lets you read why', () => {
+    const steps: ToolStep[] = [{
+      id: 'c9', tool: 'no_such_tool', args: null, status: 'error', blocked: true,
+      result: '{"error_class": "permission_denied", "message": "沒有這個工具", "suggestion": "換一個"}',
+      errorClass: 'permission_denied',
+    }];
+    render(<ToolStepTracker steps={steps} />);
+    const row = screen.getByRole('button');
+    expect(row).toHaveTextContent('沒有執行：no_such_tool');
+    fireEvent.click(row);
+    expect(screen.getByText('沒有這個工具')).toBeInTheDocument();
+  });
+
+  it('shows the matching note on the row, in words, and skips timing it already shows', () => {
+    const steps: ToolStep[] = [
+      { id: 'c9', tool: 'write', args: {}, status: 'error', blocked: true, result: '{}' },
+      { id: 'c1', tool: 'read', args: {}, status: 'success', result: 'ok', finishedAt: 1796176801000 },
+      { id: 'c2', tool: 'read', args: {}, status: 'success', result: 'ok' },
+    ];
+    const notes = new Map([
+      ['c9', [{ kind: 'hook_denied' as const, params: { tool: 'write', call_id: 'c9' } }]],
+      ['c1', [{ kind: 'tool_finished' as const, params: { tool: 'read', time: '舊格式', call_id: 'c1' } }]],
+      ['c2', [{ kind: 'tool_finished' as const, params: { tool: 'read', time: '十點', call_id: 'c2' } }]],
+    ]);
+    render(<ToolStepTracker steps={steps} notes={notes} />);
+    expect(screen.getByText('hook 拒絕：write')).toBeInTheDocument();
+    expect(screen.queryByText('read 完成：舊格式')).not.toBeInTheDocument();
+    expect(screen.getByText('read 完成：十點')).toBeInTheDocument();
+  });
+
+  it('keeps a timing note that names another tool, so a reused id does not hide the second tool', () => {
+    const steps: ToolStep[] = [
+      { id: 'gcall_1', tool: 'read', args: {}, status: 'success', result: 'ok', finishedAt: 1796176801000 },
+    ];
+    const notes = new Map([['gcall_1', [
+      { kind: 'tool_finished' as const, params: { tool: 'read', time: '一', call_id: 'gcall_1' } },
+      { kind: 'tool_finished' as const, params: { tool: 'write', time: '二', call_id: 'gcall_1' } },
+    ]]]);
+    render(<ToolStepTracker steps={steps} notes={notes} />);
+    expect(screen.queryByText('read 完成：一')).not.toBeInTheDocument();
+    expect(screen.getByText('write 完成：二')).toBeInTheDocument();
+  });
+
+  it('shows when a step finished and how long it took', () => {
+    const steps: ToolStep[] = [
+      { id: 'c1', tool: 'read', args: {}, status: 'success', result: 'ok', finishedAt: 1796176801000, durationMs: 12 },
+      { id: 'c2', tool: 'read', args: {}, status: 'success', result: 'ok', finishedAt: 1796176809000, durationMs: 2345 },
+      { id: 'c3', tool: 'read', args: {}, status: 'success', result: 'ok' },
+    ];
+    render(<ToolStepTracker steps={steps} />);
+    const rows = screen.getAllByRole('button');
+    expect(rows[0]).toHaveTextContent(/10:00:01.*12 毫秒/);
+    expect(rows[1]).toHaveTextContent(/10:00:09.*2\.3 秒/);
+    expect(rows[2].textContent).not.toMatch(/毫秒|秒/);
+  });
+});

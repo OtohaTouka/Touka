@@ -48,6 +48,7 @@ from src.utils.mcp_request_identity import is_group_model
 from src.utils.presence import TURN_STREAM_ID
 from src.utils.session_scope import is_ui_turn_base
 from src.utils.task_utils import spawn_logged
+from src.utils.text_position import utf16_len
 from src.utils.time_utils import get_current_epoch
 from src.utils.tool_step_collector import ToolStepCollector
 from src.utils.turn_notices import TURN_NOTICE_EVENT
@@ -217,7 +218,7 @@ async def _pump_ui_stream(
                     stream_id=stream_id,
                     interjections=interjection_queue,
                     execution=execution,
-                    node_fields=tool_steps.node_fields(),
+                    node_fields=tool_steps.node_fields(text_length=utf16_len(full_content)),
                 )
             except asyncio.CancelledError:
                 await stream_buffer_service.finish(session_id, "cancelled", stream_id=stream_id)
@@ -443,13 +444,18 @@ async def _pump_stream_to_buffer(
         await stream_buffer_service.finish(session_id, "error")
         return
 
-    node_fields = tool_steps.node_fields()
     # 模型失敗：節點標出錯、結尾的失敗句不存進文字（ADR-0323）；群聊靠成員的出錯記號，不標整輪
-    if context is not None and context.get("model_failed") and not is_group_model(model_name):
+    failed = (
+        context is not None and context.get("model_failed") and not is_group_model(model_name)
+    )
+    if failed and context is not None:
         failure = context.get("model_failure_text")
         kept = full_content.rstrip()
         if isinstance(failure, str) and failure and kept.endswith(failure):
             full_content = kept[: -len(failure)].rstrip()
+    # 拿掉失敗句後，落在它裡面的工具位置收到結尾（chat-readability A2）
+    node_fields = tool_steps.node_fields(text_length=utf16_len(full_content))
+    if failed:
         node_fields["generationFailed"] = True
     # 沒寫字就被停、只用了工具的回覆也存（ADR-0322 PR 2b）
     if identity and (full_content.strip() or node_fields) and not incognito and persist:

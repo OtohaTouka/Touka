@@ -289,6 +289,21 @@ function parseIsolation(raw: unknown): ToolStepIsolation | undefined {
 }
 
 /**
+ * chat-readability A2：結果帶的完成時間（epoch 毫秒整數）與耗時（數字）。跟著這次的結果：
+ * 事件沒帶或帶的不是數字就不留舊的（同後端 ToolStepCollector）。
+ */
+function withTimes(step: ToolStep, event: Record<string, unknown>): ToolStep {
+  const { finishedAt: _finished, durationMs: _duration, ...rest } = step;
+  const finished = event.finished_at;
+  const duration = event.duration_ms;
+  return {
+    ...rest,
+    ...(typeof finished === 'number' && Number.isInteger(finished) && finished >= 0 ? { finishedAt: finished } : {}),
+    ...(typeof duration === 'number' && Number.isFinite(duration) && duration >= 0 ? { durationMs: duration } : {}),
+  };
+}
+
+/**
  * 把一筆結構化串流事件套用到指定 assistant 節點（steps / progress）。
  * 防污染：目標節點不存在 → 原樹返回。
  * 註：skill_install_approval_request 不在此處理（不更新樹），由 registry 以回調分發。
@@ -325,15 +340,20 @@ export function applyEventToTree(
   }
 
   let newSteps: ToolStep[] = [...(node.steps || [])];
+  // chat-readability A2：新的一步記下回覆到這時寫了多少字（畫面照它把文字和工具穿插）
+  const textAt = typeof node.content === 'string' ? node.content.length : 0;
   if (event.type === 'tool_start') {
     // H3：若審批卡已為同一 call_id 建立步驟（awaiting_approval），核准後的
     // tool_start 就地升級為 running——不重複建行。
     const existing = newSteps.some(s => s.id === event.id);
     if (existing) {
       newSteps = newSteps.map(s =>
-        s.id === event.id
-          ? { ...s, status: 'running', args: (event.args as unknown) ?? s.args }
-          : s,
+        s.id !== event.id
+          ? s
+          // 同一個編號先被擋下、後來真的開始（群聊兩位 Gemini 成員都用 gcall_1）：那一步讓給後來的
+          : s.blocked
+            ? { id: s.id, tool: (event.tool as string) || '', args: event.args as unknown, status: 'running', textAt }
+            : { ...s, status: 'running', args: (event.args as unknown) ?? s.args },
       );
     } else {
       newSteps.push({
@@ -341,6 +361,7 @@ export function applyEventToTree(
         tool: (event.tool as string) || '',
         args: event.args as unknown,
         status: 'running',
+        textAt,
       });
     }
   } else if (event.type === 'tool_approval_request') {
@@ -348,11 +369,14 @@ export function applyEventToTree(
     // 事件 id＝exec_id（approve/reject 解算鍵）掛進 approval 附載。
     const isolation = parseIsolation(event.isolation);
     const preview = parsePreview(event.preview);
-    newSteps.push({
+    // 同一個編號先前被擋下的那一步讓給這張卡（同 tool_start）：在原位置換掉，和後端存的順序一樣
+    const reused = newSteps.findIndex(s => s.blocked && s.id === event.call_id);
+    const card: ToolStep = {
       id: (event.call_id as string) || '',
       tool: (event.tool as string) || '',
       args: event.args as unknown,
       status: 'awaiting_approval',
+      textAt,
       approval: {
         execId: (event.id as string) || '',
         risk: event.risk as string | undefined,
@@ -364,7 +388,9 @@ export function applyEventToTree(
         ...(isolation ? { isolation } : {}),
         ...(preview ? { preview } : {}),
       },
-    });
+    };
+    if (reused >= 0) newSteps[reused] = card;
+    else newSteps.push(card);
   } else if (event.type === 'tool_approval_resolved') {
     // 解算（approved/rejected/timeout）：記進 approval.decision——卡片據此收斂；
     // 最終行狀態由後續 tool_start（核准）或 tool_result error（拒絕/逾時）決定。
@@ -388,6 +414,7 @@ export function applyEventToTree(
       tool: (event.tool as string) || '',
       args: null,
       status: 'awaiting_approval',
+      textAt,
       interaction: {
         execId: (event.id as string) || '',
         kind: 'elicitation_form',
@@ -416,11 +443,17 @@ export function applyEventToTree(
         : s,
     );
   } else if (event.type === 'tool_result') {
+    // chat-readability A2：沒有開始事件的結果（被擋下、叫了不存在的工具）也建成一步；失敗的標沒有執行
+    const id = typeof event.id === 'string' ? event.id : '';
+    if (id && !newSteps.some(s => s.id === id)) {
+      newSteps.push({ id, tool: typeof event.tool === 'string' ? event.tool : '', args: {}, status: 'error',
+        textAt, ...(event.status === 'error' ? { blocked: true } : {}) });
+    }
     newSteps = newSteps.map(s => {
       if (s.id !== event.id) return s;
       // ADR-0319：工具紀錄寫「失敗（種類）」用；跟著這次的結果，事件沒帶就不留舊的
       const { errorClass: _previous, ...step } = s;
-      return { ...step, status: event.status === 'error' ? 'error' : 'success', result: event.result,
+      return { ...withTimes(step, event), status: event.status === 'error' ? 'error' : 'success', result: event.result,
         ...(typeof event.error_class === 'string' ? { errorClass: event.error_class } : {}) };
     });
   } else if (event.type === 'tool_stream') {
@@ -431,7 +464,7 @@ export function applyEventToTree(
     );
   } else if (event.type === 'error') {
     newSteps = newSteps.map(s =>
-      s.id === event.id ? { ...s, status: 'error', result: event.message } : s,
+      s.id === event.id ? { ...withTimes(s, event), status: 'error', result: event.message } : s,
     );
   } else {
     // 非樹更新類事件（如 skill_install_approval_request）：不動樹

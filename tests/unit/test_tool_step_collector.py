@@ -99,8 +99,9 @@ READ_STEPS = (
     tool_start_event(call_id="c1", tool="read", args={"path": "a.md"}),
     _result("c1", "ok", "內容"),
 )
+# textAt：步驟建立時回覆已經寫了多少字（chat-readability A2）；這些案例的工具都在文字之前
 READ_STEP = {"id": "c1", "tool": "read", "args": {"path": "a.md"}, "status": "success",
-             "result": "內容"}
+             "result": "內容", "textAt": 0}
 # 模型寫出 NaN／Infinity 的參數：SSE 照 json.dumps 預設寫成 NaN、Infinity，存檔卻不接受
 NAN_START = _sse(tool_start_event(call_id="c9", tool="calc",
                                   args={"x": float("nan"), "y": float("inf")}))
@@ -118,7 +119,7 @@ def test_pairs_starts_and_results_like_the_frontend():
     assert collector.steps == [
         READ_STEP,
         {"id": "c2", "tool": "write", "args": {"path": "b.md"}, "status": "error",
-         "result": "不行", "errorClass": "permission_denied"},
+         "result": "不行", "errorClass": "permission_denied", "textAt": 0},
     ]
     assert collector.node_fields() == {"steps": collector.steps}
 
@@ -138,11 +139,13 @@ def test_approvals_keep_only_the_decision_and_render_as_not_run():
     assert rejected == {
         "id": "c1", "tool": "exec", "args": {"command": "rm"}, "status": "error",
         "result": "拒絕", "errorClass": "permission_denied", "approval": {"decision": "rejected"},
+        "textAt": 0,
     }
     assert approved["args"] == {"path": "x", "text": "全文"}
     assert (approved["status"], approved["approval"]) == ("success", {"decision": "approved"})
     # 等到這一輪結束還沒核准：沒有核准資料（畫面不會出現可按的核准卡）
-    assert waiting == {"id": "c3", "tool": "exec", "args": {}, "status": "awaiting_approval"}
+    assert waiting == {"id": "c3", "tool": "exec", "args": {}, "status": "awaiting_approval",
+                       "textAt": 0}
     lines = render_tool_record(collector.steps, RECORD_DETAILED).splitlines()
     assert lines[1:4] == [
         "1. exec（command=「rm」）→ 沒有執行（被拒絕）",
@@ -168,8 +171,9 @@ def test_streams_errors_and_form_interactions():
     )
     assert collector.steps == [
         {"id": "c1", "tool": "exec", "args": {"command": "ls"}, "status": "running",
-         "result": "ab"},
-        {"id": "c2", "tool": "fetch", "args": {"url": "u"}, "status": "error", "result": "boom"},
+         "result": "ab", "textAt": 0},
+        {"id": "c2", "tool": "fetch", "args": {"url": "u"}, "status": "error", "result": "boom",
+         "textAt": 0},
     ]
 
 
@@ -195,7 +199,11 @@ def test_events_with_nan_are_skipped_like_a_failed_json_parse_in_the_browser():
     collector = ToolStepCollector()
     collector.feed_sse(NAN_START + _sse(*READ_STEPS))
     collector.feed_sse(_sse(_result("c9", "ok", "3")))
-    assert collector.steps == [READ_STEP]
+    # 開始事件整個略過；成功的結果照樣建成一步（chat-readability A2，網頁也一樣），不標沒有執行
+    assert collector.steps == [
+        READ_STEP,
+        {"id": "c9", "tool": "t", "args": {}, "status": "success", "result": "3", "textAt": 0},
+    ]
 
 
 def test_an_approval_request_for_an_existing_step_reuses_it():
@@ -204,7 +212,7 @@ def test_an_approval_request_for_an_existing_step_reuses_it():
         _approval("c1", "exec", {"a": 1}),
     )
     assert collector.steps == [
-        {"id": "c1", "tool": "exec", "args": {"a": 1}, "status": "awaiting_approval"}
+        {"id": "c1", "tool": "exec", "args": {"a": 1}, "status": "awaiting_approval", "textAt": 0}
     ]
 
 
@@ -344,7 +352,7 @@ async def test_a_divider_no_longer_splits_the_pulse_or_its_steps(monkeypatch):
     )
     assert turns == 1
     assert [(n["content"], n.get("steps")) for n in assistants] == [
-        (divider + "收尾", [READ_STEP])
+        (divider + "收尾", [{**READ_STEP, "textAt": len(divider)}])
     ]
 
 

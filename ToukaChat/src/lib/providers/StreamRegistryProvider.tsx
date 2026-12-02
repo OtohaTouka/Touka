@@ -27,7 +27,6 @@ import { INTERJECTION_EVENT_TYPES } from "../chat/interjections";
 import { getLinearMessages, migrateFlatToTree, TreeHistory } from "../tree_history";
 import { getSystemEpoch } from "../time_utils";
 import { BackendProtocol, SkillInstallRequest, AskUserRequest, SaveResult, StreamTerminalEvent, StreamStartedEvent } from "../types";
-import { useArtifacts } from "@/hooks/useArtifacts";
 import { useAgentBrainNotice } from "@/hooks/useAgentBrainNotice";
 import { useHookBlockNotice } from "@/hooks/useHookBlockNotice";
 import { useOldHomeNotice } from "@/hooks/useOldHomeNotice";
@@ -223,10 +222,9 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
         onAskUser?.(event as unknown as AskUserRequest);
         return;
       }
-      // mission_tools 完成 → 切換到 MISSION 分頁並通知看板刷新（沿用既有全域行為）
-      if (event.type === "tool_result" && event.tool === "mission_tools") {
-        useArtifacts.getState().setActiveTab("mission");
-        useArtifacts.getState().setIsOpen(true);
+      // mission_tools 成功 → 通知看板刷新。tool_result 以前不帶工具名稱，這段從沒觸發過；
+      // chat-readability A2 開始帶了，只接回刷新，不自動打開側欄（那是沒人要求過的新行為）
+      if (event.type === "tool_result" && event.tool === "mission_tools" && event.status === "success") {
         window.dispatchEvent(new CustomEvent("touka_mission_updated"));
       }
       rememberFailureDetail(streamsRef.current[sessionId].assistantMsgId, event);
