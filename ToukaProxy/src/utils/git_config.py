@@ -48,6 +48,8 @@ class RepoConfig:
     autocrlf: str | None
     promisor: bool
     has_include: bool
+    ignorecase: bool = False
+    excludes_file: str | None = None  # 讀 git 不讀它（狀態標成可能不準）
 
     def unsupported(self) -> str | None:
         """不支援 git 寫入工具的原因；支援回 None."""
@@ -178,4 +180,6 @@ def parse_config(data: bytes, *, max_entries: int = MAX_CONFIG_ENTRIES) -> RepoC
             if section == "remote" and sub is not None and key == "promisor"
         ),
         has_include=include,
+        ignorecase=bool(_optional_bool(entries, ("core", None, "ignorecase"))),
+        excludes_file=entries.get(("core", None, "excludesfile")),
     )

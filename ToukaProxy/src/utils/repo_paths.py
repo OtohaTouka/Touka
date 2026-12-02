@@ -51,11 +51,13 @@ def is_safe_part(part: str) -> bool:
     return isinstance(part, str) and is_safe_segment(part) and not is_bad_part(part)
 
 
-def split_repo_path(path: str | bytes) -> tuple[str, ...] | None:
-    """``/`` 分隔的 repo 內相對路徑拆成段落.
+def is_repo_part(part: str) -> bool:
+    """repo 內路徑的一段：安全、不是 ``.git``、不像 8.3 短名（含雜湊型 ``GIxxxx~1``）."""
+    return is_safe_part(part) and not is_git_name(part) and not _SHORT_NAME.fullmatch(part)
 
-    不是 UTF-8、太長、有一段不安全、是 ``.git`` 或像 8.3 短名（含雜湊型 ``GIxxxx~1``）回 None。
-    """
+
+def split_repo_path(path: str | bytes) -> tuple[str, ...] | None:
+    """``/`` 分隔的 repo 內相對路徑拆成段落；不是 UTF-8、太長或有一段不是 ``is_repo_part`` 回 None."""
     if isinstance(path, bytes):
         try:
             path = path.decode("utf-8")
@@ -64,6 +66,4 @@ def split_repo_path(path: str | bytes) -> tuple[str, ...] | None:
     if not path or len(path.encode("utf-8", "surrogatepass")) > MAX_REPO_PATH_BYTES:
         return None
     parts = tuple(path.split("/"))
-    if all(is_safe_part(p) and not is_git_name(p) and not _SHORT_NAME.fullmatch(p) for p in parts):
-        return parts
-    return None
+    return parts if all(is_repo_part(p) for p in parts) else None

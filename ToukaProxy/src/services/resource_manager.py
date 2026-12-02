@@ -90,6 +90,7 @@ from src.utils.git_objects import (
     GIT_LINK,
     GIT_MISSING,
     GIT_TOO_LARGE,
+    GIT_ZONE,
     GitReadError,
     controlled,
 )
@@ -194,7 +195,7 @@ def _plain_tree(path: Path | str, method: str) -> str:
 
 
 def _git_errors[**P, R](func: Callable[P, R]) -> Callable[P, R]:
-    """讀 git 的方法只丟 ``GitReadError``（連結 GIT_LINK、其他 GIT_INVALID）；包在權限自癒外面."""
+    """讀 git 的方法只丟 ``GitReadError``（連結 GIT_LINK、區 GIT_ZONE）；包在權限自癒外面."""
 
     @wraps(func)
     def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
@@ -203,15 +204,20 @@ def _git_errors[**P, R](func: Callable[P, R]) -> Callable[P, R]:
         except LinkRefusedError as exc:
             raise GitReadError(GIT_LINK) from exc
         except ZonePathRequiredError as exc:
-            raise GitReadError(GIT_INVALID) from exc
+            raise GitReadError(GIT_ZONE) from exc
 
     return controlled(wrapper)
 
 
-def _repo_path(root: Path | str, parts: tuple[str, ...], method: str) -> Path:
-    """專案根（不解析）接上段落；每一段都要是安全的一段（``is_safe_part``，``.git`` 可以）."""
+def _repo_path(
+    root: Path | str, parts: tuple[str, ...], method: str, *, root_ok: bool = False
+) -> Path:
+    """專案根（不解析）接上段落；每一段都要是安全的一段（``is_safe_part``，``.git`` 可以）.
+
+    沒有段落（專案根本身）只在 ``root_ok`` 時可以。
+    """
     base = Path(_plain_tree(root, method))
-    if not parts or not all(is_safe_part(part) for part in parts):
+    if not (parts or root_ok) or not all(is_safe_part(part) for part in parts):
         raise GitReadError(GIT_INVALID)
     return base.joinpath(*parts)
 
@@ -1467,8 +1473,11 @@ class ResourceManager:
         return git_index.INDEX_OK, data
 
     @permission_repair(retry=True)
-    def _git_file(self, path: Path, max_bytes: int) -> bytes | None:
-        """不跟隨連結讀一個 git 檔案；不存在回 None，不是一般檔案、太大或連結丟 ``GitReadError``."""
+    def _git_file(self, path: Path, max_bytes: int) -> tuple[bytes, os.stat_result] | None:
+        """不跟隨連結讀一個檔案，回（內容, 開檔後的 fstat）；不存在回 None.
+
+        不是一般檔案、太大或連結丟 ``GitReadError``。
+        """
         kind = kind_no_follow(path)
         if kind != "file":
             if kind == "missing":
@@ -1481,7 +1490,7 @@ class ResourceManager:
             data = handle.read(info.st_size + 1)  # 依實際大小讀（不先配置上限那麼大）
         if len(data) > info.st_size:
             raise GitReadError(GIT_INVALID)  # 讀的時候變大了
-        return data
+        return data, info
 
     @permission_repair(retry=True)
     def _git_dirs(self, base: Path, kind: str) -> git_refs.GitDirs:
@@ -1489,7 +1498,7 @@ class ResourceManager:
         if kind == "dir":
             git: tuple[str, ...] | None = (".git",)
         elif kind == "file":
-            raw = self._git_file(base / ".git", git_refs.MAX_REF_BYTES) or b""
+            raw = (self._git_file(base / ".git", git_refs.MAX_REF_BYTES) or (b"",))[0]
             git = git_refs.resolve_inside(base, (), git_refs.parse_gitdir_file(raw))
         else:
             return git_refs.GitDirs(git_refs.GITDIR_INVALID)
@@ -1499,9 +1508,9 @@ class ResourceManager:
         if problem:
             return git_refs.GitDirs(problem)
         common: tuple[str, ...] | None = git
-        raw = self._git_file(base.joinpath(*git, "commondir"), git_refs.MAX_REF_BYTES)
-        if raw is not None:
-            common = git_refs.resolve_inside(base, git, git_refs.parse_commondir(raw))
+        found = self._git_file(base.joinpath(*git, "commondir"), git_refs.MAX_REF_BYTES)
+        if found is not None:
+            common = git_refs.resolve_inside(base, git, git_refs.parse_commondir(found[0]))
         if common is None:
             return git_refs.GitDirs(git_refs.GITDIR_OUTSIDE)
         problem = self._not_a_folder(base, common)
@@ -1547,7 +1556,16 @@ class ResourceManager:
         不存在回 None；連結丟 ``GitReadError(GIT_LINK)``、超過 ``max_bytes`` 丟 ``GIT_TOO_LARGE``、
         不是一般檔案、段落不安全或其他 I/O 錯誤丟 ``GIT_INVALID``。
         """
-        return self._git_file(_repo_path(root, parts, "git_read"), max_bytes)
+        found = self._git_file(_repo_path(root, parts, "git_read"), max_bytes)
+        return None if found is None else found[0]
+
+    @_git_errors
+    @permission_repair(retry=True)
+    def project_read(
+        self, root: Path | str, parts: tuple[str, ...], max_bytes: int
+    ) -> tuple[bytes, os.stat_result] | None:
+        """同 ``git_read``，另外回開檔後的 fstat（看 ``st_nlink`` 認出 hardlink；ADR-0341）."""
+        return self._git_file(_repo_path(root, parts, "project_read"), max_bytes)
 
     @_git_errors
     @permission_repair(retry=True)
@@ -1558,13 +1576,26 @@ class ResourceManager:
 
         種類是 ``file``、``dir``、``link`` 或 ``other``。
 
-        不存在回 None；超過 ``max_entries`` 項丟 ``GIT_TOO_LARGE``（邊讀邊數，不先讀完整個資料夾）；
-        連結丟 ``GIT_LINK``；途中遇到代理人資料夾整個拒絕；有項目讀不到丟 ``GIT_INVALID``
-        （少列一項等於放行）。
+        不存在回 None；項目數到 ``max_entries`` 就丟 ``GIT_TOO_LARGE``（邊讀邊數，不先讀完整個
+        資料夾；列的時候剛好有檔案被刪會少列，數到上限不能當成完整）；連結丟 ``GIT_LINK``；途中
+        遇到代理人資料夾整個拒絕；有項目讀不到丟 ``GIT_INVALID``（少列一項等於放行）。
         """
-        path = _repo_path(root, parts, "git_list")
+        listed = self._listing(_repo_path(root, parts, "git_list"), max_entries)
+        return None if listed is None else [(name, kind) for name, kind, _info in listed]
+
+    @_git_errors
+    @permission_repair(retry=True)
+    def project_list(
+        self, root: Path | str, parts: tuple[str, ...], max_entries: int
+    ) -> list[tuple[str, str, os.stat_result]] | None:
+        """同 ``git_list``，另外回每一項的 lstat；``parts`` 可以是空的（專案根；ADR-0341）."""
+        return self._listing(_repo_path(root, parts, "project_list", root_ok=True), max_entries)
+
+    def _listing(
+        self, path: Path, max_entries: int
+    ) -> list[tuple[str, str, os.stat_result]] | None:
         report = WalkReport()
-        entries: list[tuple[str, str]] = []
+        entries: list[tuple[str, str, os.stat_result]] = []
         kind = kind_no_follow(path)
         if kind != "dir":
             if kind == "missing":
@@ -1575,8 +1606,8 @@ class ResourceManager:
         )
         with contextlib.closing(walk):
             for entry in walk:
-                entries.append((entry.parts[0], entry.kind))
-                if len(entries) > max_entries:
+                entries.append((entry.parts[0], entry.kind, entry.info))
+                if len(entries) >= max_entries:
                     raise GitReadError(GIT_TOO_LARGE)
         _refuse_pruned(report, "git_list")
         if report.errors or report.bad_names:
