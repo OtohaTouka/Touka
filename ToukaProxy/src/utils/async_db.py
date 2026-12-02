@@ -138,9 +138,10 @@ class SessionSnapshot:
 
 @dataclass(frozen=True)
 class SessionBinding:
-    """對話存在、綁的代理人（存檔原文，可能是 None）；不含對話內容（任務清單核對用，ADR-0343）."""
+    """對話存在、綁的代理人（存檔原文，可能是 None）與擁有者；不含內容（任務清單用，ADR-0343）."""
 
     agent_id: str | None
+    owner_user_id: str | None = None
 
 
 def _reject_json_constant(_value: str) -> None:
@@ -860,19 +861,19 @@ class SessionService:
 
     @staticmethod
     async def session_binding(session_id: str) -> SessionBinding | None:
-        """這段對話存不存在、綁誰；只讀一個欄位，不解析對話樹（每輪、每次啟動都會用）.
+        """這段對話存不存在、綁誰、誰的；只讀兩個欄位，不解析對話樹（每輪、每次啟動都會用）.
 
         不存在回 ``None``；讀不到丟 ``SessionPersistenceError``，不把不明狀態當成不存在。
         """
         try:
             async with get_async_db() as db:
                 cursor = await db.execute(
-                    "SELECT agent_id FROM user_sessions WHERE id = ?", (session_id,)
+                    "SELECT agent_id, owner_user_id FROM user_sessions WHERE id = ?", (session_id,)
                 )
                 row = await cursor.fetchone()
         except Exception:
             raise SessionPersistenceError from None
-        return None if row is None else SessionBinding(row["agent_id"])
+        return None if row is None else SessionBinding(row["agent_id"], row["owner_user_id"])
 
     @staticmethod
     async def has_any_session() -> bool:

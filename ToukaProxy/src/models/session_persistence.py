@@ -6,6 +6,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from src.models.history import TreeHistory
 from src.models.identity import AgentIdentity
+from src.models.task_list import TaskListEvent
 from src.utils.auth_mode import AuthMode
 
 
@@ -228,4 +229,5 @@ TRANSPORT_MODELS = (
     PresentSessionSnapshot,
     AbsentSessionSnapshot,
     SessionStreamStateResponse,
+    TaskListEvent,  # 任務清單的串流事件（ADR-0343 PR 3）
 )

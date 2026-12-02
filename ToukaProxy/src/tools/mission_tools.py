@@ -10,7 +10,7 @@ ADR-0051 擴充：
 
 ADR-0343 PR 2：每個動作一個函式，都回 ``ActionOutcome``；``mission_tools`` 只做字面比對分派
 （守衛 #45 只看它的本體）、錯誤包裝與無條件的收尾（``_finish_action``）。新動作 add_tasks、
-edit_task、remove_task 調整還沒開始的步驟。
+edit_task、remove_task 調整還沒開始的步驟。PR 3：收尾時把寫好的清單推到這段對話的畫面。
 """
 
 import json
@@ -20,6 +20,7 @@ from typing import Any
 
 from memory_server.models.mission import MissionState, TaskStatus
 from memory_server.services.mission_manager import (
+    DISPATCH_AGENT_ID,
     STALE_OPEN_BOARD_DAYS,
     MissionBookUnreadableError,
     MissionManager,
@@ -38,7 +39,7 @@ from src.services.dispatch_callback_store import get_callback_store
 from src.services.hooks.lifecycle import notify_task_completed, notify_tasks_created
 from src.services.isolation.policy import session_project_id_strict, session_project_root
 from src.services.mission_conversation import ConversationLookupError, board_conversation
-from src.services.mission_status import task_status_parts
+from src.services.mission_status import board_text, task_status_parts
 from src.services.resource_manager import resource_manager
 from src.services.subagent_registry import subagent_registry
 from src.services.tool_errors import (
@@ -53,6 +54,9 @@ from src.tools.contracts import (
     limit_minutes,
     native_parameters,
 )
+from src.tools.execution_context import EventEmitter
+from src.utils.presence import is_human_present
+from src.utils.task_list_events import task_list_event
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +98,7 @@ class MissionCall:
     target_agent_id: str | None
     conversation: str | None
     ctx: Any
+    emit: EventEmitter | None = None  # 這一輪串流的事件通道（工具執行器注入；沒有就不推畫面）
 
     @property
     def hook_ctx(self) -> Any:
@@ -132,36 +137,40 @@ def _task_inputs(raw: Any) -> list[Any]:
 
 
 def _render_board(mission: Any) -> str:
-    """``get_board`` 的 Markdown（從 ``mission_tools`` 拆出，複雜度棘輪）."""
-    res = [f"## 📋 Mission: {mission.goal}"]
+    """``get_board`` 的 Markdown（從 ``mission_tools`` 拆出，複雜度棘輪）.
+
+    清單文字是模型寫的（外部派工的工人也寫得到）：每個欄位經 ``board_text`` 壓成一行、中和區塊
+    標籤，換行不能假裝成另一步（ADR-0343 PR 3）。
+    """
+    res = [f"## 📋 Mission: {board_text(mission.goal)}"]
     res.append(f"**Overall Status:** {mission.status}")
     res.append("\n**Tasks:**")
     for t in mission.tasks:
         # 原因本來就逐項印在下面的 Test Log 與 Blocker，這裡只寫狀態（ADR-0316 PR 2）
         icon, word = task_status_parts(t.status)
-        dep = f" (Needs: {', '.join(t.dependencies)})" if t.dependencies else ""
+        dep = f" (Needs: {', '.join(map(board_text, t.dependencies))})" if t.dependencies else ""
 
         art_list = []
         if t.artifact_ref:
-            art_list.append(f"Art: {t.artifact_ref}")
+            art_list.append(f"Art: {board_text(t.artifact_ref)}")
         if getattr(t, "artifact_refs", None):
-            art_list.append(f"Arts: {', '.join(t.artifact_refs)}")
+            art_list.append(f"Arts: {', '.join(map(board_text, t.artifact_refs))}")
         art_str = f" [{'; '.join(art_list)}]" if art_list else ""
 
         verification = (
-            f" (Verify: {t.verification_cmd})"
+            f" (Verify: {board_text(t.verification_cmd)})"
             if getattr(t, "verification_cmd", None)
             else ""
         )
-        t_log = f"\n   *Test Log:* {t.test_log}" if getattr(t, "test_log", None) else ""
+        t_log = f" — *Test Log:* {board_text(t.test_log)}" if getattr(t, "test_log", None) else ""
         b_detail = (
-            f"\n   *Blocker:* {t.blocker_detail}"
+            f" — *Blocker:* {board_text(t.blocker_detail)}"
             if getattr(t, "blocker_detail", None)
             else ""
         )
 
         res.append(
-            f"{icon} **{t.id}** [{word}]: {t.description}"
+            f"{icon} **{board_text(t.id)}** [{word}]: {board_text(t.description)}"
             f"{dep}{art_str}{verification}{t_log}{b_detail}"
         )
 
@@ -599,6 +608,7 @@ async def _prepare_call(
         target_agent_id=kwargs.get("target_agent_id"),
         conversation=conversation,
         ctx=ctx,
+        emit=kwargs.get("_emit_event"),
     )
 
 
@@ -648,11 +658,43 @@ def _with_note(text: str, note: str) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 
+def _shows_on_screen(call: MissionCall) -> bool:
+    """這次的清單推不推到畫面.
+
+    串流請求（``resumable_stream``：網頁、IDE、直接打聊天端點）而且有人在場（子代理、外部派工、
+    排程叫醒都不算）、核對過的這段對話、清單擁有者不是外部派工（不然最新訊息下面會出現
+    DispatchAgent 那張）。
+    """
+    owner = call.target_agent_id or call.identity.agent_id
+    return (
+        call.ctx is not None
+        and is_human_present(call.ctx)
+        and bool(call.conversation)
+        and owner != DISPATCH_AGENT_ID
+    )
+
+
+async def _push_task_list(call: MissionCall, board: MissionState | None) -> None:
+    """寫好的清單推到這段對話的畫面（ADR-0343 PR 3）；送失敗只記 log，不影響工具結果.
+
+    只讀的動作、沒有真的寫入的動作（再標同一個狀態、互審）沒有 ``board``，不送；精簡版沒有審查
+    狀態，畫面打開完整版時要重讀讀取入口。
+    """
+    emit, conversation = call.emit, call.conversation
+    if board is None or emit is None or conversation is None or not _shows_on_screen(call):
+        return
+    try:
+        await emit(task_list_event(conversation, board))
+    except Exception:
+        logger.warning("Task list event was not sent", exc_info=True)
+
+
 async def _finish_action(call: MissionCall, outcome: ActionOutcome) -> Any:
-    """每個動作結束後無條件呼叫（PR 3 在這裡送清單事件，判斷都放在這裡）；回給模型的文字.
+    """每個動作結束後無條件呼叫：寫好的清單推到畫面（判斷都在 ``_push_task_list``）；回給模型的文字.
 
     這次的寫入清掉了其他對話很久沒動、沒做完的清單時，寫明張數、請靈魂告訴使用者。
     """
+    await _push_task_list(call, outcome.board)
     cleared = call.manager.idle_lists_cleared
     if not cleared:
         return outcome.text
