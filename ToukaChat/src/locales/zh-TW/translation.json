@@ -2668,7 +2668,8 @@
       "creation_label": "創建：",
       "tool_fallback": "工具",
       "tool_retry": "重試 {{attempt}}/{{max}}",
-      "token_usage": "本回合 {{total}} tok · ${{cost}}"
+      "token_usage": "本回合 {{total}} tok · ${{cost}}",
+      "review_usage": "審查員 ${{cost}}"
     }
   },
   "markdown": {

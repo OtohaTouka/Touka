@@ -12,6 +12,7 @@ import {
   RotateCcw,
   Coins,
   Loader2,
+  ShieldCheck,
 } from 'lucide-react';
 
 interface AgentActivityStripProps {
@@ -32,10 +33,16 @@ function kindIcon(kind: string) {
       return <RotateCcw size={12} />;
     case 'token_usage':
       return <Coins size={12} />;
+    case 'review_usage':
+      return <ShieldCheck size={12} />;
     default:
       return <Loader2 size={12} className="animate-spin" />;
   }
 }
+
+/** 審查員的花費排在本回合花費後面（審查在回合中間，事件比本回合的花費先到）。 */
+const LAST_KINDS = ['token_usage', 'review_usage'];
+const kindOrder = (kind: string) => LAST_KINDS.indexOf(kind);
 
 /**
  * 「Agent 活動」strip：把結構化進度事件（ReAct 自主迴圈、終端自我修復、
@@ -45,7 +52,9 @@ function kindIcon(kind: string) {
 export function AgentActivityStrip({ progress }: AgentActivityStripProps) {
   const { t } = useTranslation();
   const items: AgentProgress[] = progress
-    ? Object.values(progress).filter((p) => p.kind !== GENERATION_FAILURE_KIND)
+    ? Object.values(progress)
+        .filter((p) => p.kind !== GENERATION_FAILURE_KIND)
+        .sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind))
     : [];
   if (items.length === 0) return null;
 

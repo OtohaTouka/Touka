@@ -31,7 +31,14 @@ from src.protocols.mcp.interaction import (
 )
 from src.protocols.mcp.mrtr import McpMrtrAuthorizationError
 from src.services import approval_flow, mcp_vault_jail, tool_errors, tool_previews
-from src.services.auto_reviewer import CODE_HEADLESS_TERMINAL, ReviewRequest, auto_reviewer
+from src.services.auto_reviewer import (
+    CODE_HEADLESS_TERMINAL,
+    NO_REVIEW_USAGE,
+    REVIEW_USAGE_CTX,
+    ReviewRequest,
+    ReviewUsage,
+    auto_reviewer,
+)
 from src.services.autonomy import autonomy_service
 from src.services.hooks.events import attach_to_tool_result, legacy_aliases
 from src.services.hooks.lifecycle import run_elicitation_hooks
@@ -76,7 +83,7 @@ from src.utils.presence import (
     is_project_subagent,
     project_subagent_parent,
 )
-from src.utils.progress_events import repair_event
+from src.utils.progress_events import repair_event, review_usage_event
 from src.utils.secret_text import sanitize_error_text
 from src.utils.time_utils import (
     get_current_epoch,
@@ -380,6 +387,21 @@ def _unattended_denial(
     return None
 
 
+async def _report_review_usage(call: _ApprovalCall, usage: ReviewUsage) -> None:
+    """有送出去的審查才算：加進這一回合的累計，送 ``review_usage`` 給畫面（每次送累計值）.
+
+    不加進 ``token_usage``、不另外記帳（``complete_once`` 已經記在被審的靈魂身上）。
+    同一輪的工具會同時送審：讀、加、存回之間沒有 await，佇列也不設上限（put 不會讓出），
+    所以累計不會互蓋，畫面收到的累計值一路往上。
+    """
+    if usage == NO_REVIEW_USAGE:
+        return
+    before = call.ctx.get(REVIEW_USAGE_CTX)
+    total = (before if isinstance(before, ReviewUsage) else NO_REVIEW_USAGE).plus(usage)
+    call.ctx[REVIEW_USAGE_CTX] = total
+    await call.queue.put(review_usage_event(total.tokens, total.cost_usd))
+
+
 async def _emit_held(call: _ApprovalCall, denied_text: str, log_reason: str | None) -> str:
     """沒有卡片可按就拒絕的出口：錯誤事件 → 小提示 → 結束記號 → PermissionDenied。"""
     name = call.name
@@ -585,6 +607,7 @@ class ToolExecutor:
         denied_text: str | None = None
         if decision.effect == "REVIEW" and not pre_hooks.ask:
             review = await self._run_auto_review(call, interactive)
+            await _report_review_usage(call, review.usage)
             if review.verdict == "allow":
                 approved_by = APPROVED_BY_AUTO_REVIEWER
             elif review.verdict == "deny":
