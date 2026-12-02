@@ -753,11 +753,15 @@ def test_a_file_over_the_object_cap_is_too_large_alone_even_near_the_budget(repo
 def test_a_link_on_the_way_makes_only_the_worktree_side_unreadable(repo, monkeypatch):
     """``file_diff`` 路上有一層是連結：工作區那邊讀不到（同回合卡片），不是整個請求失敗（B6）."""
     _git, root = repo
+    real_lstat = git_read.rm.project_lstat
 
     def link(*_args):
         raise GitReadError(GIT_LINK)
 
-    monkeypatch.setattr(git_read.rm, "project_lstat", link)
+    def lstat(base, parts):  # 只有工作區的 a.txt 路上是連結；_open 查 .GIT 那次照原本的
+        return link() if parts == ("a.txt",) else real_lstat(base, parts)
+
+    monkeypatch.setattr(git_read.rm, "project_lstat", lstat)
     monkeypatch.setattr(git_read.rm, "project_read", link)
     found = _diff(root, "a.txt")
     assert (found.status, found.lines, found.hash) == ("modified", (), None)
