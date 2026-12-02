@@ -31,7 +31,7 @@ import { OldHomeNotice } from "./OldHomeNotice";
 import { useFeedback } from "@/hooks/useFeedback";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useMessageNavigation } from "@/hooks/useMessageNavigation";
-import { MIN_NAV_TICKS } from "@/lib/chat/messageNavigation";
+import { GROUP_CHAT_ID, MIN_NAV_TICKS } from "@/lib/chat/messageNavigation";
 import { cn } from "@/lib/utils";
 import {
   Paperclip, Camera, X, Folder, Activity, StopCircle, ArrowDown, Microscope, FileText, Plug
@@ -249,6 +249,8 @@ export function ChatArea({
   };
 
   const selectedModelInfo = availableModels.find(m => m.id === selectedModel);
+  // 群聊的回覆照舊分泡泡、工具放最後（chat-readability A2：不照位置穿插）
+  const isGroupChat = (selectedModel || '').toLowerCase() === GROUP_CHAT_ID.toLowerCase();
   const isModelOffline = selectedModelInfo?.status === 'offline';
   // ADR-0249：生成中 Enter＝排隊、Ctrl+Enter＝優先、Esc＝停止；回合結束時未送達的自動送出。
   const composer = useInterjectionComposer({
@@ -372,6 +374,7 @@ export function ChatArea({
               handleRegenerate={handleRegenerate}
               handleSwitchMessage={handleSwitchMessage}
               handleApplyCode={handleApplyCode}
+              groupChat={isGroupChat}
               feedback={feedbackState[msg.id]}
               onFeedback={submitFeedback}
               onRequestDislike={setDislikeMsgId}

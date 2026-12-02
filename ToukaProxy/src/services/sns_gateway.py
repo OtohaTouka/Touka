@@ -20,6 +20,7 @@ from src.services.reply_in_flight import replying
 from src.utils.async_db import SessionPersistenceError, session_service
 from src.utils.sns_reach import sns_may_reach
 from src.utils.sns_sender import sns_message_content
+from src.utils.text_position import utf16_len
 from src.utils.tool_step_collector import ToolStepCollector
 
 if TYPE_CHECKING:
@@ -297,7 +298,7 @@ class SNSGatewayService:
             elif delivered and not failed and full_text.strip() and not at_home:
                 record_sns_turn(identity, event.platform, event.channel_id, session_id=session_id)
             # 只用了工具或只有小提示、沒有文字的也存（留給下一輪的工具紀錄與網頁），但不往外送
-            fields = tool_steps.node_fields()
+            fields = tool_steps.node_fields(text_length=utf16_len(full_text))
             if failed:
                 fields["generationFailed"] = True
             if session_id and (full_text or fields):
