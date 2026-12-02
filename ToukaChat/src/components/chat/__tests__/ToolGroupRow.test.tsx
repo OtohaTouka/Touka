@@ -6,6 +6,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import i18n from '@/lib/i18n';
 import { ToolGroupRow } from '../ToolGroupRow';
+import { RunningSubagentsContext } from '../RunningSubagentsContext';
 import type { ToolStep } from '@/lib/tree_history';
 
 vi.mock('../ToolStepTracker', () => ({
@@ -102,5 +103,30 @@ describe('ToolGroupRow', () => {
     fireEvent.click(summary());
     expect(summary()).toHaveAttribute('aria-expanded', 'false');
     expect(tracker()).toBe('exec1,form3');
+  });
+});
+
+describe('ToolGroupRow：子代理還在跑（chat-readability A2 PR B）', () => {
+  const dispatched = (id: string) => step(id, { tool: 'dispatch_subagent', args: { goal: 'g' } });
+  const groupStep = (id: string) => step(id, { tool: 'dispatch_subagent_group', args: { subtasks: [{ goal: 'a' }, { goal: 'b' }] } });
+  const running = (callId: string) => ({ call_id: callId, session_id: 's1', label: 'subagent', goal_preview: null, started_at: 1 });
+
+  it('背景派出的那一步已經回成功，子代理還在跑：算執行中、自己打開', () => {
+    render(
+      <RunningSubagentsContext.Provider value={[running('call_1'), running('grp#2')]}>
+        <ToolGroupRow steps={[dispatched('call_1'), dispatched('call_2'), groupStep('grp')]} />
+      </RunningSubagentsContext.Provider>,
+    );
+    expect(summary()).toHaveTextContent('2 個執行中');
+    expect(summary()).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('都跑完了就照舊收起來', () => {
+    render(
+      <RunningSubagentsContext.Provider value={[running('other')]}>
+        <ToolGroupRow steps={[dispatched('call_1')]} />
+      </RunningSubagentsContext.Provider>,
+    );
+    expect(summary()).toHaveAttribute('aria-expanded', 'false');
   });
 });

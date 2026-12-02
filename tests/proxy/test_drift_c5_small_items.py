@@ -2,7 +2,8 @@
 
 D7：Gemini 工具呼叫遙測關聯——gemini_handler 過去傳 ``call_id=None``（Gemini API
 無原生 id）→ ToolCallEvent（ADR-0122 封套）僅 Gemini 路徑無法逐呼叫關聯（openai
-傳 tc.id、claude 傳 block.id）。修法＝以每 run 序號合成穩定 id（``gcall_{n}``）。
+傳 tc.id、claude 傳 block.id）。修法＝以每 run 序號合成穩定 id（``gcall_{n}``；ADR-0342 起
+加每次執行的一組亂碼：``gcall_<8 碼>_<n>``）。
 
 D8：``is_toukasoul`` context 預設三家不一致（openai/gemini 預設 True＝fail-open、
 claude 預設 False＝fail-closed）。生產鏈路 ctx 皆為 PipelineContext（is_toukasoul

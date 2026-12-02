@@ -17,6 +17,21 @@ export type TokenUsageMap = Record<string, Record<string, ProviderTokenStats>>;
 // agent_id -> 用途（token_usage.json 的鍵）-> 近 7 天的快取命中率；沒有輸入是 null（ADR-0311）。
 export type CacheHitRateMap = Record<string, Record<string, number | null>>;
 
+// 子代理身分的開頭（和後端 presence.SUBAGENT_ID_PREFIX 一樣）：統計頁用它認出子代理。
+export const SUBAGENT_ID_PREFIX = "__subagent_";
+
+// 子代理是誰派的、做什麼（ADR-0342）：agent_id -> 派出時寫的 subagent.json。/stats 沒有回應模型，
+// 形狀跟著後端 SubagentOrigin（無痕的只有派它的靈魂與時間）。
+export interface SubagentOrigin {
+  parent_agent_id: string;
+  label: string | null;
+  goal: string | null;
+  started_at: number;
+  incognito: boolean;
+}
+
+export type SubagentOriginMap = Record<string, SubagentOrigin>;
+
 export interface PricingStatus {
   verified_at?: string;
   has_override?: boolean;
@@ -62,6 +77,7 @@ export interface SystemStats {
   healthStats: { cpu_usage: number; memory_usage: number } | null;
   vaultHealth: Record<string, boolean> | null;
   tokenUsage: TokenUsageMap;
+  subagents: SubagentOriginMap;
   cacheHitRates: CacheHitRateMap;
   pricing: PricingStatus | null;
   dailyQuota: DailyQuotaStats | null;
@@ -79,6 +95,7 @@ export function useSystemMonitoring(isActive: boolean) {
     healthStats: null,
     vaultHealth: null,
     tokenUsage: {},
+    subagents: {},
     cacheHitRates: {},
     pricing: null,
     dailyQuota: null,
@@ -134,6 +151,7 @@ export function useSystemMonitoring(isActive: boolean) {
       if (results[4].status === "fulfilled" && results[4].value.ok) {
         const data = await results[4].value.json();
         newStats.tokenUsage = data.token_usage || {};
+        newStats.subagents = data.subagents || {};
         newStats.cacheHitRates = data.cache_hit_rates || {};
         newStats.pricing = data.pricing || null;
         newStats.dailyQuota = data.daily_quota || null;

@@ -11597,6 +11597,22 @@ export interface components {
             denied_mcp_tools?: string[];
         };
         /**
+         * RunningSubagentActivity
+         * @description 這段對話還在跑的子代理；``call_id`` 是派它的那一步（群組是 ``<編號>#<序號>``）。
+         */
+        RunningSubagentActivity: {
+            /** Call Id */
+            call_id: string | null;
+            /** Session Id */
+            session_id: string;
+            /** Label */
+            label: string;
+            /** Goal Preview */
+            goal_preview: string | null;
+            /** Started At */
+            started_at: number;
+        };
+        /**
          * SandboxLimits
          * @description 沙盒運行資源配額限制。
          */
@@ -11792,6 +11808,8 @@ export interface components {
             background: components["schemas"]["BackgroundActivity"][];
             /** Finished */
             finished: components["schemas"]["FinishedActivity"][];
+            /** Subagents */
+            subagents: components["schemas"]["RunningSubagentActivity"][];
             /** Cursor */
             cursor: number;
         };
