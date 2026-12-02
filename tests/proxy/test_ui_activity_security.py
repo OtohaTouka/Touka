@@ -15,12 +15,14 @@ import pytest
 from fastapi.testclient import TestClient
 from src.main import app
 from src.models.identity import AgentIdentity
+from src.models.session_activity import ACTIVITY_GOAL_CHARS, ACTIVITY_LABEL_CHARS
 from src.models.session_persistence import IncognitoStreamAdmission, PersistedStreamAdmission
 from src.models.user import User
 from src.services.activity_registry import MAX_FINISHED_ACTIVITY, activity_registry
 from src.services.auth_service import AuthService
 from src.services.identity_router import get_verified_identity
 from src.services.stream_buffer_service import stream_buffer_service
+from src.services.subagent_registry import RunningSubagent, subagent_registry
 from src.utils.async_db import session_service
 from src.utils.time_utils import get_current_epoch_ms
 
@@ -160,7 +162,7 @@ def test_only_whitelisted_fields(client: TestClient) -> None:
     )
     activity_registry.record_finished("done-alice", "heartbeat", "Alice")
     body = _activity(client, HUMAN_ADMIN, since=0)
-    assert set(body) == {"streams", "background", "finished", "cursor"}
+    assert set(body) == {"streams", "background", "finished", "subagents", "cursor"}
     assert body["background"] == [
         {"session_id": "sess-alice", "kind": "heartbeat", "current": 2, "total": 5}
     ]
@@ -282,3 +284,73 @@ def test_reload_all_clears_finished(client: TestClient) -> None:
     activity_registry.record_finished("done-alice", "heartbeat", "Alice")
     activity_registry.reload_all()
     assert _activity(client, HUMAN_ADMIN, since=0)["finished"] == []
+
+
+# --------------------------------------------------------------------------- #
+# 還在跑的子代理（chat-readability A2 PR B，ADR-0342）：畫面用工具編號對上那張卡
+# --------------------------------------------------------------------------- #
+
+
+@pytest.fixture
+def running_subagents() -> Iterator[None]:
+    keys = [
+        subagent_registry.add(RunningSubagent(
+            "look-1", "Alice", "sess-alice", 1_796_000_000.5,
+            call_id="call_1", goal="看一下 " + "a" * 200, incognito=False,
+        )),
+        subagent_registry.add(RunningSubagent(
+            "x" * 300, "Bob", "sess-bob", 1_796_000_001.0,
+            call_id="call_2", goal="整理文件", incognito=False,
+        )),
+        subagent_registry.add(RunningSubagent(
+            "secret", "Alice", "sess-incognito", 1_796_000_002.0,
+            call_id="call_3", goal="無痕的目標", incognito=True,
+        )),
+        subagent_registry.add(RunningSubagent(
+            "ide-1", "Alice", None, 1_796_000_003.0, call_id="call_4", goal="g",
+        )),
+    ]  # fmt: skip
+    try:
+        yield
+    finally:
+        for key in keys:
+            subagent_registry.finish(key)
+
+
+def _subagents(body: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {row["call_id"]: row for row in body["subagents"]}
+
+
+def test_subagents_only_for_souls_the_caller_can_see(
+    client: TestClient, running_subagents: None
+) -> None:
+    assert set(_subagents(_activity(client, _human("user-a")))) == {"call_1", "call_3"}
+    assert set(_subagents(_activity(client, _human("user-b")))) == {"call_2"}
+    assert set(_subagents(_activity(client, HUMAN_ADMIN))) == {"call_1", "call_2", "call_3"}
+
+
+def test_subagent_rows_are_whitelisted_and_trimmed(
+    client: TestClient, running_subagents: None
+) -> None:
+    rows = _subagents(_activity(client, HUMAN_ADMIN))
+    assert rows["call_1"] == {
+        "call_id": "call_1",
+        "session_id": "sess-alice",
+        "label": "look-1",
+        "goal_preview": ("看一下 " + "a" * 200)[:ACTIVITY_GOAL_CHARS],
+        "started_at": 1_796_000_000_500,
+    }
+    assert len(rows["call_2"]["label"]) == ACTIVITY_LABEL_CHARS
+    assert "Alice" not in str(rows) and "Bob" not in str(rows)
+
+
+def test_an_incognito_subagent_has_no_goal(client: TestClient, running_subagents: None) -> None:
+    row = _subagents(_activity(client, _human("user-a")))["call_3"]
+    assert row["goal_preview"] is None
+    assert "無痕的目標" not in str(row)
+
+
+def test_a_subagent_without_a_conversation_is_not_listed(
+    client: TestClient, running_subagents: None
+) -> None:
+    assert "call_4" not in _subagents(_activity(client, HUMAN_ADMIN))

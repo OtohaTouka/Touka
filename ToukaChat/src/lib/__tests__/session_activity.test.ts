@@ -36,11 +36,31 @@ describe('parseSessionActivity：看不懂的回應當成查詢失敗', () => {
     streams: ['s1'],
     background: [{ session_id: 'b1', kind: 'heartbeat', current: 2, total: 5 }],
     finished: [{ session_id: 'f1', finished_at: 10 }],
+    subagents: [
+      { call_id: 'call_1', session_id: 's1', label: 'look-1', goal_preview: '看一下 a.py', started_at: 5 },
+      { call_id: null, session_id: 's1', label: 'secret', goal_preview: null, started_at: 6 },
+    ],
     cursor: 10,
   };
 
   it('接受合約裡的形狀', () => {
     expect(parseSessionActivity(valid)).toEqual(valid);
+  });
+
+  it('舊後端沒有 subagents：當成沒有子代理在跑', () => {
+    const { subagents: _ignored, ...old } = valid;
+    expect(parseSessionActivity(old)).toEqual({ ...old, subagents: [] });
+  });
+
+  it.each([
+    ['不是陣列', 'x'],
+    ['缺對話', [{ call_id: 'c', label: 'l', goal_preview: null, started_at: 1 }]],
+    ['代號不是字串', [{ call_id: 'c', session_id: 's', label: 1, goal_preview: null, started_at: 1 }]],
+    ['目標是數字', [{ call_id: 'c', session_id: 's', label: 'l', goal_preview: 3, started_at: 1 }]],
+    ['開始時間不是整數', [{ call_id: 'c', session_id: 's', label: 'l', goal_preview: null, started_at: 1.5 }]],
+    ['工具編號是數字', [{ call_id: 1, session_id: 's', label: 'l', goal_preview: null, started_at: 1 }]],
+  ])('subagents %s：只丟掉子代理，其他照用', (_name, subagents) => {
+    expect(parseSessionActivity({ ...valid, subagents })).toEqual({ ...valid, subagents: [] });
   });
 
   it.each([

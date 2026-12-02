@@ -320,3 +320,26 @@ describe('ChatArea 群聊旗標（ADR-0342）', () => {
     expect(groupFlag()).toBe(expected);
   });
 });
+
+describe('ChatArea 子代理在跑（chat-readability A2 PR B）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    translation.current = (key: string) => key;
+    virtuoso.props = {};
+    chat.history = linearHistory(2);
+  });
+
+  /** 同上：用 itemContent 組出那一則，讀 MessageItem 拿到的旗標。 */
+  const showsSubagents = (id: string, role: string) => {
+    const { itemContent } = virtuoso.props as { itemContent?: (index: number, msg: unknown) => React.ReactElement };
+    const item = itemContent?.(0, { id, role, content: id, parentId: null, childrenIds: [] });
+    return (item?.props as { children: React.ReactElement<{ showRunningSubagents?: boolean }> }).children.props.showRunningSubagents;
+  };
+
+  it('只有最新一則回覆顯示「目前 N 個子代理在跑」', () => {
+    renderChatArea();
+    expect(showsSubagents('a2', 'assistant')).toBe(true);
+    expect(showsSubagents('a1', 'assistant')).toBe(false);
+    expect(showsSubagents('u2', 'user')).toBe(false);
+  });
+});

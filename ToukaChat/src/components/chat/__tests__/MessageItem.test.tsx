@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { MessageItem } from '../MessageItem';
 import { useFailureDetails } from '@/lib/chat/failureDetailStore';
 import React from 'react';
+import { RunningSubagentsContext } from '../RunningSubagentsContext';
 
 const translation = vi.hoisted(() => ({ current: null as ((key: string) => string) | null }));
 vi.mock('react-i18next', async (importOriginal) => {
@@ -79,6 +80,23 @@ describe('MessageItem', () => {
     const { container } = render(<MessageItem {...defaultProps} msg={msg} />);
     expect(container.querySelector('img[src*="evil.example"]')).toBeNull();
     expect(screen.getByRole('link', { name: /外部圖片（未載入）/ })).toHaveAttribute('target', '_blank');
+  });
+
+  it('最新一則回覆上方顯示還在跑的子代理；其他回覆不顯示（chat-readability A2 PR B）', () => {
+    const rows = [{ call_id: 'c1', session_id: 's1', label: 'look-1', goal_preview: null, started_at: 1 }];
+    const msg = mockHistory.messages['2'] as any;
+    const { rerender } = render(
+      <RunningSubagentsContext.Provider value={rows}>
+        <MessageItem {...defaultProps} msg={msg} showRunningSubagents />
+      </RunningSubagentsContext.Provider>,
+    );
+    expect(screen.getByRole('button', { name: '目前 1 個子代理在跑' })).toBeInTheDocument();
+    rerender(
+      <RunningSubagentsContext.Provider value={rows}>
+        <MessageItem {...defaultProps} msg={msg} />
+      </RunningSubagentsContext.Provider>,
+    );
+    expect(screen.queryByRole('button', { name: '目前 1 個子代理在跑' })).not.toBeInTheDocument();
   });
 
   it('renders assistant message with markdown', () => {

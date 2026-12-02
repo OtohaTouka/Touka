@@ -42,6 +42,12 @@ from src.handlers.adapters.retry import KNOWN_ERROR_TYPES
 from src.models.advertised_tools import AdvertisedTools
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
+from src.models.subagent_origin import (
+    ORIGIN_FILE,
+    ORIGIN_GOAL_CHARS,
+    ORIGIN_LABEL_CHARS,
+    SubagentOrigin,
+)
 from src.services import tool_errors
 from src.services.dispatch_callback_store import get_callback_store
 from src.services.dispatchers.factory import get_stream_generator
@@ -54,7 +60,12 @@ from src.services.model_manager import model_manager
 from src.services.parent_turn import ParentTurnEndedError, current_stream_id, turn_active
 from src.services.resource_manager import resource_manager
 from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS
-from src.services.subagent_registry import FinishedSubagent, RunningSubagent, subagent_registry
+from src.services.subagent_registry import (
+    GOAL_KEEP_CHARS,
+    FinishedSubagent,
+    RunningSubagent,
+    subagent_registry,
+)
 from src.services.subagent_report import REPORT_INSTRUCTION, parse_subagent_report
 from src.tools.contracts import (
     MAX_SUBAGENT_GROUP,
@@ -77,7 +88,7 @@ from src.utils.presence import (
 )
 from src.utils.secret_text import sanitize_error_text
 from src.utils.task_utils import spawn_logged
-from src.utils.time_utils import get_current_epoch
+from src.utils.time_utils import get_current_epoch, get_current_epoch_ms
 from src.utils.turn_notices import (
     NOTICE_REFUSAL,
     NOTICE_SAFETY,
@@ -425,6 +436,7 @@ async def _run_subagent(
     label: str = "subagent",
     notices: list[dict[str, Any]] | None = None,
     parent_stream_id: str | None = None,
+    call_id: str | None = None,
 ) -> str:
     """開一個 in-process 子 ReAct loop 跑到完成，回傳最終文字產出（``notices`` 收拒答等小提示）。
 
@@ -433,6 +445,7 @@ async def _run_subagent(
     文字，SubagentStop hook 也拿到它（ADR-0318）。跑的期間登記在 ``subagent_registry``；結束時
     （做完或沒做完）它開的指令行程一起收掉（ADR-0333）。``parent_stream_id`` 是派它的那一輪的
     串流編號（派工工具一進入就記下）；能在專案裡跑指令時，那一輪結束後一直收它的指令。
+    ``call_id`` 是派它的那一步的工具編號，畫面用它對上那張卡（ADR-0342）。
     """
     seq = next(_SUB_SEQ)
     sub_identity = AgentIdentity.for_role(
@@ -455,10 +468,23 @@ async def _run_subagent(
     parts: list[str] = []
     reply = ""
     deadline = asyncio.timeout(_SUB_TIMEOUT_SECONDS)
+    incognito = bool(base_ctx.get("incognito"))
     key = subagent_registry.add(
-        RunningSubagent(label, parent_label, base_ctx.get("session_id"), get_current_epoch())
+        RunningSubagent(
+            label,
+            parent_label,
+            base_ctx.get("session_id"),
+            get_current_epoch(),
+            call_id=call_id,
+            goal=goal[:GOAL_KEEP_CHARS],
+            incognito=incognito,
+        )
     )
     try:
+        # 在 try 裡：寫檔期間被取消，登記照樣移除
+        await asyncio.to_thread(
+            _note_origin, sub_identity, parent_label, label, goal, incognito=incognito
+        )
         async with deadline:
             scope = await _subagent_scope(base_ctx, sub_identity, read_only, parent_stream_id)
             reply = await _unless_parent_stops(
@@ -494,6 +520,27 @@ async def _run_subagent(
         spawn_logged(stop_agent_commands(sub_identity), name="subagent-stop-commands")
         notify_subagent_stop(base_ctx, sub_identity, reply)
     return reply
+
+
+def _note_origin(
+    sub_identity: AgentIdentity, parent: str, label: str, goal: str, *, incognito: bool
+) -> None:
+    """在子代理的統計資料夾記下誰派的、做什麼，給統計頁（ADR-0342）；無痕只記誰派的與時間.
+
+    寫不進去只記一行，子代理照跑。
+    """
+    origin = SubagentOrigin(
+        parent_agent_id=parent,
+        label=None if incognito else label[:ORIGIN_LABEL_CHARS],
+        goal=None if incognito else goal[:ORIGIN_GOAL_CHARS],
+        started_at=get_current_epoch_ms(),
+        incognito=incognito,
+    )
+    try:
+        path = Path(resource_manager.get_stats_path(sub_identity)) / ORIGIN_FILE
+        resource_manager.write_json(path, origin.model_dump(exclude_defaults=True))
+    except Exception:
+        logger.warning("Could not record who dispatched %s", sub_identity.agent_id, exc_info=True)
 
 
 async def _subagent_scope(
@@ -733,6 +780,7 @@ async def _run_and_deliver(
     task_id: str | None,
     read_only: bool = False,
     parent_stream_id: str | None = None,
+    call_id: str | None = None,
 ) -> None:
     """背景執行子 loop，無論成敗一律 deliver（in-process 直呼，等待者絕不空等）。
 
@@ -752,6 +800,7 @@ async def _run_and_deliver(
             label=label,
             notices=notices,
             parent_stream_id=parent_stream_id,
+            call_id=call_id,
         )
         payload = _result_from_text(text, label, notices)
     except asyncio.CancelledError:
@@ -817,11 +866,13 @@ async def run_subagent_group(
     model: str | None,
     concurrency: int = _DEFAULT_GROUP_CONCURRENCY,
     parent_stream_id: str | None = None,
+    call_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """同時派多個 in-process 子代理、並發上限內各跑各的、匯總結構化結果.
 
     並發以 ``asyncio.Semaphore`` 封頂（防資源爆炸）；單一子代理崩潰不沉全組
-    （其結果標 FAILED）。重用 Phase 1 ``_run_subagent``＋Phase 2 回報解析。
+    （其結果標 FAILED）。重用 Phase 1 ``_run_subagent``＋Phase 2 回報解析。每個子代理的工具編號是
+    ``<call_id>#<序號>``（從 1 起），畫面用它對上群組卡裡那一項。
     """
     sem = asyncio.Semaphore(max(1, concurrency))
 
@@ -840,6 +891,7 @@ async def run_subagent_group(
                     label=label,
                     notices=notices,
                     parent_stream_id=parent_stream_id,
+                    call_id=f"{call_id}#{index + 1}" if call_id else None,
                 )
                 return _result_from_text(text, label, notices)
             except Exception as exc:  # noqa: BLE001 — 隔離：一子失敗不沉全組
@@ -877,6 +929,7 @@ async def _dispatch_and_wait(
     read_only: bool,
     parent_stream_id: str | None = None,
     why: str = _NO_BOARD_WAIT,
+    call_id: str | None = None,
 ) -> str:
     """沒有看板工具、或子代理能跑指令時：等它做完，直接把結果放進工具回覆（ADR-0316、ADR-0333）。
 
@@ -895,6 +948,7 @@ async def _dispatch_and_wait(
             label=label,
             notices=notices,
             parent_stream_id=parent_stream_id,
+            call_id=call_id,
         )
         payload = _result_from_text(text, label, notices)
     except Exception as exc:
@@ -956,6 +1010,7 @@ async def dispatch_subagent(
         )
     # 派它的那一輪：在第一個 await 之前記下（ADR-0333）
     parent_stream_id = current_stream_id(_ctx)
+    call_id = _kwargs.get("_call_id")
 
     board = _can_await_later(_ctx)
     commands = board and await _needs_turn(
@@ -972,6 +1027,7 @@ async def dispatch_subagent(
             task_id=task_id,
             read_only=_is_read_only(read_only),
             parent_stream_id=parent_stream_id,
+            call_id=call_id,
         )
 
     store = get_callback_store()
@@ -991,6 +1047,7 @@ async def dispatch_subagent(
             task_id=task_id,
             read_only=_is_read_only(read_only),
             parent_stream_id=parent_stream_id,
+            call_id=call_id,
         ),
         name=f"subagent:{token[:8]}",
     )
@@ -1057,6 +1114,7 @@ async def dispatch_subagent_group(
         model=(model or "").strip() or None,
         concurrency=_DEFAULT_GROUP_CONCURRENCY,
         parent_stream_id=current_stream_id(_ctx),  # 等名額之前就記下派它的那一輪
+        call_id=_kwargs.get("_call_id"),
     )
     counts = Counter(_outcome(r) for r in results)
     tally = "／".join(f"{counts[key]} {word}" for key, word in _OUTCOME_WORDS.items())

@@ -3,7 +3,7 @@
 - 狀態：✅ 已實作。一頁計畫由維護者核准，計畫經多輪審查。
 - 日期：2026-11-06
 - 決策者：維護者
-- 修訂：ADR-0313（2026-11-15）：存檔失敗的畫面在存檔有別人的內容時提供「改用存檔內容」，第 10 點的提示仍不顯示。
+- 修訂：ADR-0313（2026-11-15）：存檔失敗的畫面在存檔有別人的內容時提供「改用存檔內容」，第 10 點的提示仍不顯示。ADR-0342（2026-12-02）：工作狀態多回還在跑的子代理（第 1 點的 `subagents`）。
 - 相關：ADR-0078（失效可觀察）、ADR-0080（背景續跑）、ADR-0081（可恢復串流）、ADR-0086（無痕）、ADR-0231（對話保存可靠性）、ADR-0295（實際驗證）。
 - 影響範圍：`ToukaProxy/src/routers/ui_sessions.py`、`src/models/session_activity.py`（新）、`src/services/activity_registry.py`、`src/services/stream_buffer_service.py`、`src/utils/activity_visibility.py`（新）、`src/routers/heartbeat.py`、`src/routers/stats.py`、`ToukaChat/src/lib/providers/SessionActivityProvider.tsx`（新）、`SessionListProvider.tsx`、`src/lib/session_activity.ts`（新）、`src/hooks/useActivityPoll.ts`（新）、`useSessionDiscovery.ts`（新）、`useUnseenSessions.ts`（新）、`usePendingRequestQueue.ts`（新）、`useReducedMotionPreference.ts`（新）、`src/components/sidebar/left/SessionStatusMark.tsx`（新）、`SessionItem.tsx`、`SessionTree.tsx`、`src/components/chat/SessionUpdatedNotice.tsx`（新）、`src/app/globals.css`。
 
@@ -27,6 +27,7 @@
    - `streams`：呼叫者自己開的串流（別人的不回，管理員也一樣；無痕不回；舊路徑沒有 `started` 的不回）。
    - `background`：看得到的靈魂正在跑的心跳，帶 `current`、`total`。
    - `finished`：`since` 之後結束的心跳，只有編號與時間。
+   - `subagents`（ADR-0342 加）：看得到派它的靈魂、在某段對話裡還在跑的子代理：派工那一步的工具編號、代號與目標前 80 字（無痕對話不回目標），不回派它的靈魂與讀結果的憑證。
    - `cursor`：這位呼叫者的下一個 `since`，別人的心跳結束時回應逐字不變，看不出次數。沒帶 `since` 時回目前時間、`finished` 為空。
 2. `activity_registry` 多記最近 200 筆心跳結束紀錄（`MAX_FINISHED_ACTIVITY`），時間保證嚴格遞增。紀錄放在 `heartbeat.py` 內層 `finally` 的最後：前端看到就會下載，放太早會下載到剪裁前的內容。第一輪之前就停的也要記，對話可能已經寫進去了。
 3. 誰看得到哪個靈魂的活動抽成 `utils/activity_visibility.py`，和 `/v1/stats` 共用。

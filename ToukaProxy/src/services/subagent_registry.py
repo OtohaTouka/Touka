@@ -6,6 +6,10 @@
   憑證與讀過沒有；每段對話只留最新 ``FINISHED_PER_CONVERSATION`` 筆，``FINISHED_KEEP_SECONDS``
   之後清掉。
 
+畫面（chat-readability A2 PR B，ADR-0342）：還在跑的另外記派工那一步的工具編號（群組是
+``<編號>#<序號>``）、目標前 ``GOAL_KEEP_CHARS`` 字與是不是無痕對話，給 ``/v1/ui/activity`` 對上
+那張卡。目標只給畫面，不進 ``<continuity>`` 與審查員。
+
 都只在記憶體，Touka 重啟就清空。
 """
 
@@ -18,16 +22,23 @@ from typing import Literal
 SubagentOutcome = Literal["done", "partial", "failed", "cancelled"]
 FINISHED_PER_CONVERSATION = 5
 FINISHED_KEEP_SECONDS = 2 * 3600
+GOAL_KEEP_CHARS = 200
 
 
 @dataclass(frozen=True)
 class RunningSubagent:
-    """一個還在跑的子代理。``label`` 是模型給的 task_id，顯示前要先中和。"""
+    """一個還在跑的子代理。``label`` 是模型給的 task_id，顯示前要先中和。
+
+    ``call_id`` 是派它的那一步的工具編號（沒有就是 None），``goal`` 已截到 ``GOAL_KEEP_CHARS`` 字。
+    """
 
     label: str
     parent_agent_id: str
     session_id: str | None
     started_at: float
+    call_id: str | None = None
+    goal: str = ""
+    incognito: bool = False
 
 
 @dataclass(frozen=True)
@@ -64,6 +75,13 @@ class SubagentRegistry:
     def count(self) -> int:
         """全系統正在跑的子代理數（開發者通道查工作用，ADR-0335）。"""
         return len(self._running)
+
+    def running_in_conversations(self) -> list[RunningSubagent]:
+        """所有在某段對話裡跑的子代理（早派的在前），給畫面的工作狀態；IDE 等沒有對話的不列。"""
+        return sorted(
+            (entry for entry in self._running.values() if entry.session_id is not None),
+            key=lambda entry: entry.started_at,
+        )
 
     def running_in(self, parent_agent_id: str, session_id: str | None) -> list[RunningSubagent]:
         """這個靈魂在這段對話派出、還在跑的子代理（早派的在前；ID 不分大小寫）。
