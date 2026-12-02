@@ -210,6 +210,22 @@ def test_ignore_rules_follow_core_ignorecase_like_git(repo, fold):
     assert (("x.log", "??") in expected) is (fold == "false")
 
 
+def test_a_submodule_matches_git(repo, tmp_path):
+    """子模組（index 裡的 gitlink）不往下列，也不當成另一個 repo 列成新資料夾."""
+    git, root = repo
+    other = tmp_path / "other"
+    other.mkdir()
+    git(other, "init", "-q")
+    _write(other, "o.txt", "o\n")
+    _commit(git, other)
+    _write(root, "a.txt", "a\n")
+    _commit(git, root)
+    git(root, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(other), "sub")
+    _commit(git, root, "add sub")
+    _write(root, "b.txt", "b\n")
+    assert _mine(_status(root)) == _git_status(git, root) == {("b.txt", "??")}
+
+
 def test_a_repo_without_commits_matches_git(repo):
     git, root = repo
     _write(root, "a.txt", "a\n")
@@ -447,6 +463,19 @@ def test_turn_changes_count_commits_and_cut_long_lists(repo, monkeypatch):
     assert (after.commits, after.truncated, len(after.files)) == (3, True, 2)
 
 
+def test_going_back_to_an_older_commit_adds_no_commits(repo, monkeypatch):
+    """回合中 ``reset`` 回舊的 commit：開始的 HEAD 的祖先不算新的；祖先數不完時是不知道（None）."""
+    git, root = repo
+    for i in range(4):
+        _write(root, "a.txt", f"{i}\n")
+        _commit(git, root, f"c{i}")
+    before = asyncio.run(git_read.snapshot(str(root)))
+    git(root, "reset", "-q", "--hard", "HEAD~2")
+    assert asyncio.run(git_read.compare_snapshots(str(root), before)).commits == 0
+    monkeypatch.setattr(git_read, "MAX_TURN_ANCESTORS", 1)  # 只標得到開始的 HEAD
+    assert asyncio.run(git_read.compare_snapshots(str(root), before)).commits is None
+
+
 def test_config_and_ignore_rule_changes_are_flagged(repo):
     git, root = repo
     _write(root, "a.txt", "a\n")
@@ -458,6 +487,53 @@ def test_config_and_ignore_rule_changes_are_flagged(repo):
     _write(root, "sub/.gitignore", "*\n")
     changed = asyncio.run(git_read.compare_snapshots(str(root), before))
     assert changed.config_changed and changed.commits == 0
+
+
+def _turn(root, change) -> git_read.TurnChanges:
+    before = asyncio.run(git_read.snapshot(str(root)))
+    change()
+    return asyncio.run(git_read.compare_snapshots(str(root), before))
+
+
+def test_turn_changes_show_other_repos_and_names_they_do_not_read(repo):
+    """回合卡片不無聲藏東西：另一個 repo 列成一個資料夾，不安全的名稱列成「無法顯示」."""
+    git, root = repo
+    _write(root, "keep~1.py", "k\n")
+    _commit(git, root)
+
+    def change() -> None:
+        for folder in ("tools", "empty", "short"):
+            _write(root, f"{folder}/x.txt", "x\n")
+        (root / "tools" / ".git").mkdir()
+        _write(root, "empty/.git", b"")
+        (root / "short" / "git~1").mkdir()
+        for name in ("evil~1.py", "run~12", "dir~1/in.txt"):
+            _write(root, name, "e\n")
+        _write(root, "keep~1.py", "changed\n")
+        _later(root, "keep~1.py")
+
+    after = _turn(root, change)
+    shown = {f.path: (f.change, f.additions, f.hash) for f in after.files}
+    folder, odd = ("added", None, None), ("unreadable", None, None)
+    assert shown == {
+        "tools/": folder, "empty/": folder, "short/": folder,
+        "evil~1.py": odd, "run~12": odd, "keep~1.py": odd,
+    }  # fmt: skip
+    assert after.approximate and after.unlisted == 1  # dir~1 裡面沒看
+
+
+@pytest.mark.skipif(ON_WINDOWS, reason="Windows 不能建這些名稱")
+def test_turn_changes_show_names_windows_cannot_have(repo):
+    git, root = repo
+    _write(root, "a.txt", "a\n")
+    _commit(git, root)
+
+    def change() -> None:
+        for name in ("a:b", "con.py", "dot.", "bell\x07.txt"):
+            _write(root, name, "n\n")
+
+    shown = {f.path: f.change for f in _turn(root, change).files}
+    assert shown == dict.fromkeys(["a:b", "con.py", "dot.", "bell\\x07.txt"], "unreadable")
 
 
 def test_a_snapshot_that_could_not_be_taken_carries_its_state(tmp_path):
@@ -487,3 +563,6 @@ def test_a_gitdir_inside_the_project_is_not_listed_as_new_files(tmp_path, monkey
     snap = asyncio.run(git_read.snapshot(str(root)))
     assert not any(p.startswith("src/fake/") for p in snap.files)
     assert "src/fake/config" in snap.meta
+    with pytest.raises(git_read.GitStateError) as caught:  # gitdir 裡的檔不給 diff
+        asyncio.run(git_read.file_diff(str(root), "src/fake/config"))
+    assert (caught.value.state, caught.value.reason) == (git_read.BAD_REQUEST, "path")

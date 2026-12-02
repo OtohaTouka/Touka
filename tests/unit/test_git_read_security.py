@@ -15,19 +15,23 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import gc
 import os
 import threading
 from typing import TYPE_CHECKING
 
 import pytest
-from memory_server.utils.zone_paths import ZonePathRequiredError
+from memory_server.utils import no_follow
+from memory_server.utils.zone_paths import Anchor, MarkerState, ZoneMarkers, ZonePathRequiredError
 from src.services import git_read
+from src.services import resource_manager as rm_module
 from src.services.resource_manager import resource_manager as rm
 from src.utils import git_ignore
 from src.utils.git_objects import GIT_TOO_LARGE, GIT_ZONE, GitReadError, ObjectStore
 from src.utils.repo_paths import is_repo_part
+from src.utils.time_utils import get_monotonic_ms
 
-from tests.support.git_builders import index_entry, index_file
+from tests.support.git_builders import index_entry, index_file, loose
 from tests.support.real_git import real_git
 from tests.support.zone_records import expect_zone_refusal
 
@@ -37,9 +41,13 @@ if TYPE_CHECKING:
 SETTINGS = ("core.autocrlf=false", "init.defaultBranch=main")
 
 
+STAT_FIELDS = ("st_mode", "st_ino", "st_dev", "st_nlink", "st_uid", "st_gid", "st_size",
+               "st_atime", "st_mtime", "st_ctime")  # fmt: skip
+
+
 @pytest.fixture(autouse=True)
 def _free_slots(monkeypatch):
-    monkeypatch.setattr(git_read._Slots, "used", 0)
+    monkeypatch.setattr(git_read._Slots, "used", dict.fromkeys(git_read._Slots.used, 0))
 
 
 def _write(root: Path, name: str, data: str | bytes) -> None:
@@ -91,21 +99,21 @@ def test_parallel_reads_are_capped_and_a_cancelled_read_keeps_its_slot(monkeypat
         first = asyncio.create_task(git_read.status("p"))
         second = asyncio.create_task(git_read.head_summary("p"))
         await asyncio.sleep(0)
-        assert git_read._Slots.used == git_read.MAX_PARALLEL_READS
+        assert git_read._Slots.used[git_read.READS] == git_read.MAX_PARALLEL_READS
         with pytest.raises(git_read.GitBusyError):
             await git_read.log("p")
         first.cancel()
         with pytest.raises(asyncio.CancelledError):
             await first
         with pytest.raises(git_read.GitBusyError):  # 執行緒還在跑：名額不還
-            await git_read.snapshot("p")
+            await git_read.branches("p")
         gate.set()
         assert (await second).state == git_read.NO_GIT
         for _ in range(1000):
-            if git_read._Slots.used == 0:
+            if git_read._Slots.used[git_read.READS] == 0:
                 break
             await asyncio.sleep(0.01)
-        assert git_read._Slots.used == 0
+        assert git_read._Slots.used[git_read.READS] == 0
         assert (await git_read.status("p")).state == git_read.NO_GIT
 
     asyncio.run(scenario())
@@ -153,12 +161,10 @@ def test_files_under_the_gitdir_count_toward_the_snapshot_cap(repo, monkeypatch)
 def test_reaching_the_listing_cap_counts_as_too_large(tmp_path):
     for name in ["a", "b", "c"]:
         _write(tmp_path, f"d/{name}", "x")
-    assert len(rm.project_list(tmp_path, ("d",), 4)) == 3
     assert rm.git_list(tmp_path, ("d",), 4) == [("a", "file"), ("b", "file"), ("c", "file")]
-    for call in (rm.project_list, rm.git_list):
-        with pytest.raises(GitReadError) as caught:
-            call(tmp_path, ("d",), 3)
-        assert caught.value.reason == GIT_TOO_LARGE
+    with pytest.raises(GitReadError) as caught:
+        rm.git_list(tmp_path, ("d",), 3)
+    assert caught.value.reason == GIT_TOO_LARGE
 
 
 def test_the_file_list_is_cut_but_the_counts_are_whole(repo, monkeypatch):
@@ -233,7 +239,8 @@ def test_limits_on_log_and_diff_lines_are_clamped(repo):
 @pytest.mark.parametrize(
     "name",
     [".env", "conf/.env.local", "id_rsa", "keys/server.PEM", "users.json",
-     "ToukaHeartbeat/config.json", "deploy/app.keystore"],
+     "ToukaHeartbeat/config.json", "deploy/app.keystore", ".git-credentials", ".netrc",
+     "web/.npmrc", "vault/x.KDBX"],
 )  # fmt: skip
 def test_secret_files_never_show_content_or_ids(repo, name):
     git, root = repo
@@ -245,6 +252,69 @@ def test_secret_files_never_show_content_or_ids(repo, name):
     assert found.hidden and found.status == "modified"
     assert (found.lines, found.hash, found.additions) == ((), None, None)
     assert not found.changed_since
+
+
+def test_a_secret_file_cannot_be_compared_with_any_commit(repo):
+    """拿自己做的 commit 當基準就能驗證猜的內容：隱藏檔只能和 HEAD、index 比."""
+    git, root = repo
+    _write(root, ".env", "TOKEN=1\n")
+    git(root, "add", "-f", ".env")
+    git(root, "commit", "-q", "-m", "s")
+    guess = git(root, "rev-parse", "HEAD").stdout.decode().strip()
+    _write(root, "a.txt", "x\n")
+    git(root, "commit", "-qam", "later")
+    refused = _refused(git_read.file_diff(str(root), ".env", base=guess))
+    assert (refused.state, refused.reason) == (git_read.BAD_REQUEST, "base")
+    assert _diff(root, ".env").hidden and _diff(root, ".env", base=git_read.BASE_INDEX).hidden
+
+
+def test_a_deleted_secret_file_shows_no_line_counts(repo):
+    git, root = repo
+    _write(root, ".env", "A=1\nB=2\n")
+    git(root, "add", "-f", ".env")
+    git(root, "commit", "-q", "-m", "s")
+    before = asyncio.run(git_read.snapshot(str(root)))
+    (root / ".env").unlink()
+    after = asyncio.run(git_read.compare_snapshots(str(root), before))
+    assert [(f.path, f.change, f.additions, f.deletions) for f in after.files] == [
+        (".env", "deleted", None, None)
+    ]
+
+
+def test_a_broken_parent_commit_is_an_error_not_a_shorter_history(repo):
+    """只有找不到的父 commit（淺複製）能略過；壞掉的（雜湊不對）不能讓 log、commit 數少算."""
+    git, root = repo
+    before = asyncio.run(git_read.snapshot(str(root)))
+    for i in range(3):
+        _write(root, "a.txt", f"{i}\n")
+        git(root, "commit", "-qam", f"c{i}")
+    middle = git(root, "rev-parse", "HEAD~1").stdout.decode().strip()
+    obj = root / ".git" / "objects" / middle[:2] / middle[2:]
+    obj.chmod(0o644)
+    obj.write_bytes(loose("commit", b"tree " + b"0" * 40 + b"\n\nforged\n"))
+    refused = _refused(git_read.log(str(root)))
+    assert (refused.state, refused.reason) == (git_read.UNSUPPORTED, "git_invalid")
+    after = asyncio.run(git_read.compare_snapshots(str(root), before))
+    assert (after.state, after.reason) == (git_read.UNSUPPORTED, "git_invalid")
+
+
+@pytest.mark.parametrize("field", ["st_ino", "st_nlink"])
+def test_a_file_that_changes_while_it_is_opened_is_refused(repo, monkeypatch, field):
+    """開檔前的 lstat 與開檔後的 fstat 要是同一個檔、連結數相同（換掉、剛好拿掉 hardlink）."""
+    _git, root = repo
+    os.link(root / "a.txt", root / "twin.txt")  # 開檔前 nlink 是 2
+    real = rm_module.open_read_no_follow
+
+    def changed(path):
+        handle, info = real(path)
+        values = [getattr(info, name) for name in STAT_FIELDS]
+        values[STAT_FIELDS.index(field)] = 1 if field == "st_nlink" else info.st_ino + 1
+        return handle, os.stat_result(values)
+
+    monkeypatch.setattr(rm_module, "open_read_no_follow", changed)
+    with pytest.raises(GitReadError) as caught:
+        rm.project_read(str(root), ("twin.txt",), 100)
+    assert caught.value.reason == "git_invalid"
 
 
 def test_a_hardlinked_file_is_hidden(repo):
@@ -410,3 +480,132 @@ def test_unsafe_index_names_never_reach_the_file_system(repo, monkeypatch):
     assert found.state == git_read.OK and found.approximate
     assert all(is_repo_part(part) for parts in seen for part in parts)
     assert {"../evil", "GIT~1/x", "ok/../../x"} <= {f.path for f in found.files}
+
+
+# --- DEV-B：每個請求只驗一次根、走一次樹（ADR-0341 PR 1b） ------------------------------------
+
+
+def test_one_request_checks_the_project_root_once(repo, monkeypatch):
+    """根的檢查（字面上的區、身分記號）每個請求一次，不是每個資料夾、每個檔一次."""
+    _git, root = repo
+    for i in range(5):
+        _write(root, f"d{i}/x.txt", "x\n")
+    _write(root, "a.txt", "changed\n")
+    calls: list[str] = []
+    real = rm_module._plain_tree
+
+    def counting(path, method):
+        calls.append(method)
+        return real(path, method)
+
+    monkeypatch.setattr(rm_module, "_plain_tree", counting)
+    for call in (git_read.status, git_read.snapshot, git_read.head_summary):
+        calls.clear()
+        asyncio.run(call(str(root)))
+        assert len(calls) == 1, calls
+    calls.clear()
+    _diff(root, "a.txt")
+    assert len(calls) == 1, calls
+
+
+def test_a_snapshot_of_a_few_hundred_folders_fits_its_time_limit(repo):
+    """每個資料夾的固定成本：300 個資料夾的快照要在回合開始的 1.5 秒內拍完."""
+    _git, root = repo
+    for i in range(300):
+        _write(root, f"d{i:03d}/f.txt", "x\n")
+    started = get_monotonic_ms()
+    snap = asyncio.run(git_read.snapshot(str(root)))
+    assert snap.state == git_read.OK, (snap.state, get_monotonic_ms() - started)
+    assert len(snap.files) == 303
+
+
+def test_turn_snapshots_have_their_own_slots(monkeypatch):
+    """畫面與工具的讀取佔滿時，回合快照仍拿得到名額（各自一組）."""
+    gate = threading.Event()
+
+    def slow(_root, _budget):
+        gate.wait(30)
+        raise git_read.GitStateError(git_read.NO_GIT)
+
+    monkeypatch.setattr(git_read, "_open", slow)
+
+    async def scenario() -> None:
+        full = range(git_read.MAX_PARALLEL_READS)
+        reads = [asyncio.create_task(git_read.status("p")) for _ in full]
+        await asyncio.sleep(0)
+        with pytest.raises(git_read.GitBusyError):
+            await git_read.log("p")
+        snap = asyncio.create_task(git_read.snapshot("p"))
+        await asyncio.sleep(0)
+        gate.set()
+        assert (await snap).state == git_read.NO_GIT
+        await asyncio.gather(*reads)
+
+    asyncio.run(scenario())
+
+
+class _MountedZone(ZoneMarkers):
+    """名為 ``mounted`` 的資料夾當成代理人資料夾（模擬經別的掛載路徑碰到的區，字面看不出來）."""
+
+    def child(self, parent, path, name, info):
+        if name == "mounted":
+            return MarkerState("zone", Anchor.PERSONAL_DRIVE, ("Alice",))
+        return super().child(parent, path, name, info)
+
+
+def test_a_folder_that_is_an_agent_folder_by_identity_is_refused(repo, monkeypatch):
+    _git, root = repo
+    _write(root, "mounted/secret.txt", "s\n")
+    monkeypatch.setattr(rm_module, "ZoneMarkers", _MountedZone, raising=False)
+    monkeypatch.setattr(no_follow, "ZoneMarkers", _MountedZone)  # 走訪也認身分
+    with expect_zone_refusal(ZonePathRequiredError):
+        refused = _refused(git_read.file_diff(str(root), "mounted/secret.txt"))
+    assert (refused.state, refused.reason) == (git_read.UNSUPPORTED, GIT_ZONE)
+    with expect_zone_refusal(ZonePathRequiredError):
+        found = _status(root)
+    assert (found.state, found.reason) == (git_read.UNSUPPORTED, GIT_ZONE)
+
+
+def test_a_very_deep_index_is_too_large_without_running_for_minutes(repo):
+    """2,000 項、每項 1,000 層的 index：狀態與快照在明確上限內回 too_large（不是每層建前綴）."""
+    _git, root = repo
+    deep = b"/".join([b"d"] * 1000)
+    names = sorted(deep + b"/f%04d" % i for i in range(2000))
+    _write(root, ".git/index", index_file([index_entry(name) for name in names]))
+    gc.disable()  # 量時間時不讓垃圾回收插進來
+    try:
+        started = get_monotonic_ms()
+        calls = (git_read.status, git_read.snapshot)
+        found = [asyncio.run(call(str(root))).state for call in calls]
+        took = get_monotonic_ms() - started
+    finally:
+        gc.enable()
+    assert found == [git_read.TOO_LARGE, git_read.TOO_LARGE]
+    assert took < 5_000, took
+
+
+def test_reading_to_compare_stops_at_the_request_budget(repo, monkeypatch):
+    """比內容的額度：剩下的不夠就整個請求太大，讀的上限是剩下的額度（不先照讀）."""
+    _git, root = repo
+    before = asyncio.run(git_read.snapshot(str(root)))
+    for name in ("big1.txt", "big2.txt"):
+        _write(root, name, "x" * 3000)
+    monkeypatch.setattr(git_read, "MAX_HASH_BYTES", 4000)
+    asked: list[int] = []
+    real = rm.project_read
+
+    def watched(root_, parts, max_bytes):
+        asked.append(max_bytes)
+        return real(root_, parts, max_bytes)
+
+    monkeypatch.setattr(git_read.rm, "project_read", watched)
+    after = asyncio.run(git_read.compare_snapshots(str(root), before))
+    assert after.state == git_read.TOO_LARGE
+    assert asked == [4000, 1000]
+
+
+def test_a_diff_of_a_folder_is_a_bad_request(repo):
+    _git, root = repo
+    _write(root, "d/x.txt", "x")
+    refused = _refused(git_read.file_diff(str(root), "d"))
+    assert (refused.state, refused.reason) == (git_read.BAD_REQUEST, "path")

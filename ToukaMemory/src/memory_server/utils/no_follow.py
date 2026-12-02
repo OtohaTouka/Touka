@@ -1153,15 +1153,16 @@ def walk_select_pruned(
     want: Callable[[WalkEntry], bool],
     anchors: Iterable[Anchor] = ENFORCED_ANCHORS,
     skip_dir: Callable[[tuple[str, ...]], bool] | None = None,
+    max_names: int | None = None,
 ) -> Iterator[tuple[WalkEntry, IO[bytes] | None, os.stat_result | None]]:
     """同 ``walk_pruned``（連結也列出），每一項都給；``want`` 為真的一般檔案另外不跟隨地開好.
 
     開好的給（項目, 檔案, fstat），拿下一項前由這裡關掉；其他給（項目, None, None）。要開的在
     開檔前被換成連結時種類改成 ``link``（計入 ``links``），開不了的改成 ``unreadable``（記進
-    ``errors``）。下載專案用（ADR-0332 PR B）：名單以外的不開。
+    ``errors``）。下載專案用（ADR-0332 PR B）：名單以外的不開。``max_names`` 同 ``walk_pruned``。
     """
     settings = _pruned_settings(roots, report, anchors, skip_dir)
-    settings.show_links = True
+    settings.show_links, settings.max_names = True, max_names
     for entry, opener in _walk(Path(root), settings):
         if opener is None or not want(entry):
             yield entry, None, None

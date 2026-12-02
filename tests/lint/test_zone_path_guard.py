@@ -3992,6 +3992,12 @@ T3_ALLOWED: dict[str, tuple[int, str]] = {
         1,
         "關掉事前的包含判斷，證明下載途中遇到區根仍整個拒絕、不留 zip（第二道檢查）",
     ),
+    "tests.unit.test_git_read_security:"
+    "test_a_folder_that_is_an_agent_folder_by_identity_is_refused": (
+        2,
+        "讓一個資料夾以身分是區（模擬經別的掛載路徑碰到，字面看不出來），證明讀 git 的讀檔與走訪"
+        "都拒絕（ADR-0341 PR 1b）",
+    ),
     "tests.unit.test_resource_manager_zone:events": (2, _OBSERVE),
     "tests.unit.test_zone_paths:_same_identity": (1, _ALIAS),
     "tests.unit.test_zone_paths:events": (2, _OBSERVE),

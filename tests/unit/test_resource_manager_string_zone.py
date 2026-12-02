@@ -230,7 +230,7 @@ def test_reading_git_data_of_a_folder_that_holds_a_drive_is_refused(project, dat
         lambda: rm.git_list(project, (".git",), 10),
         lambda: rm.git_pack(project, (".git", "objects", "pack", "p.pack")),
         lambda: rm.project_lstat(project, ("src",)),
-        lambda: rm.project_list(project, (), 10),
+        lambda: rm.git_root(project),
         lambda: rm.project_read(project, ("src", "a.txt"), 1024),
     )
     for call in calls:

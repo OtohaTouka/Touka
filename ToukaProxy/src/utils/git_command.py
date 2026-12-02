@@ -159,3 +159,8 @@ PRIVATE_KEY_NAMES: Final[frozenset[str]] = frozenset(
     {"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ecdsa_sk", "id_ed25519_sk"}
 )
 PRIVATE_KEY_SUFFIXES: Final = (".pem", ".key", ".ppk", ".p12", ".pfx", ".jks", ".keystore")
+# 帳密一類的檔名（同上，兩邊共用）
+CREDENTIAL_FILE_NAMES: Final[frozenset[str]] = frozenset(
+    {".git-credentials", ".netrc", ".npmrc", ".pypirc", ".pgpass", ".htpasswd", "secring.gpg"}
+)
+CREDENTIAL_FILE_SUFFIXES: Final = (".kdbx", ".p8", ".pkcs12")
