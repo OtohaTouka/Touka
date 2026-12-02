@@ -2587,7 +2587,8 @@
       "creation_label": "Creating:",
       "tool_fallback": "Tool",
       "tool_retry": "Retry {{attempt}}/{{max}}",
-      "token_usage": "{{total}} tok this round · ${{cost}}"
+      "token_usage": "{{total}} tok this round · ${{cost}}",
+      "review_usage": "Reviewer ${{cost}}"
     }
   },
   "app": {

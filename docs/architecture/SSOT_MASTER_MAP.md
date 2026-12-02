@@ -182,6 +182,7 @@
 | 內建價目表、查證日期、家族估價、已公告的漲價（ADR-0311） | `services/providers/pricing.py` `_BUILTIN_PRICING`、`PRICING_VERIFIED_AT`、`_FAMILY_KEYS`、`_EXACT_ONLY_KEYS`、`_SCHEDULED_PRICING` | `telemetry`、`cost_guard`、`services/models/pricing_status.py` |
 | 每日用量與快取命中率（ADR-0311） | `services/telemetry.py` `DAILY_USAGE_RETENTION_DAYS`、`CACHE_HIT_WINDOW_DAYS`、`cache_hit_rates` | `routers/stats.py` |
 | 整次 run 金額（畫面 `token_usage` 與稽核 CSV 同一個值） | `services/telemetry.py` `run_cost_usd`、`is_long_prompt`；`handlers/react_core.py` `_RunUsage.long_totals` | `react_core`、`log_usage_audit(cost_usd=)` |
+| 這一回合 Auto 審查員的花費（畫面另外一顆，不加進 `token_usage`；ADR-0342 PR C） | `services/auto_reviewer.py` `ReviewUsage`、`_usage_of`、`REVIEW_USAGE_CTX`；`services/tool_executor.py` `_report_review_usage`；`utils/progress_events.py` `review_usage_event` | `ToolExecutor` 送審處；子代理（`tools/subagent_tools.py`）與心跳的每個脈衝（`routers/heartbeat.py`）歸零；ToukaChat `useProgress.describeProgress`、`AgentActivityStrip` |
 | 審查員等待預設與上限 | `models/autonomy.py` `AutoReviewConfig.timeout_s`（60，`gt=0, le=120`）＋`config/autonomy.json.example`；前端 `useAutoReviewSettings` `REVIEWER_TIMEOUT_MAX_S`（對齊 `le=120`） | `auto_reviewer._config`；ToukaChat 審查員卡片 |
 | 人工實測的最壞估價取貴檔 | `tests/smoke/manual/memory_eval_probe.py` `_dearest_rate` | 記憶評估工具、`thinking_latency_probe.py` |
 | 記憶評估的價目依據（查不到拒跑、家族估價標示；ADR-0284） | `tests/smoke/manual/memory_eval_probe.py` `_price_basis`（讀 `pricing.resolve` 與價目表私有部分） | 記憶評估工具（延遲實測腳本不用） |

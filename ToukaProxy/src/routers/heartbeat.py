@@ -45,6 +45,7 @@ from src.services import destructive_ops, home_handover
 from src.services.activity_registry import activity_registry
 from src.services.auth_service import AuthService  # noqa: TC001
 from src.services.authorization_gateway import require_admin_authority
+from src.services.auto_reviewer import NO_REVIEW_USAGE, REVIEW_USAGE_CTX
 from src.services.autonomy import autonomy_service
 from src.services.continuity_events import (
     heartbeat_run_key,
@@ -675,10 +676,12 @@ async def _process_heartbeat_loop(
             )
             logger.info(f"🌈 [Heartbeat-BG] Executing Pulse {i + 1}/{pulse_count}...")
 
-            # 執行單次脈衝（ctx 由每個脈衝共用：先清掉上一次留下的模型失敗記號與種類）
+            # 執行單次脈衝（ctx 由每個脈衝共用：先清掉上一次留下的模型失敗記號與種類，
+            # 審查員花費的累計也從零算，每個脈衝是一則回覆）
             ctx["heartbeat_wake"] = replace(wake, pulse=i + 1, total=pulse_count)
             ctx["model_failed"] = False
             ctx["model_error_type"] = None
+            ctx[REVIEW_USAGE_CTX] = NO_REVIEW_USAGE
             turns = await _execute_single_pulse(
                 final_session_id,
                 identity,
