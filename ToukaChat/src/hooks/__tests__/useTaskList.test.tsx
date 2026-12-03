@@ -178,6 +178,8 @@ describe('useTaskListSync', () => {
   beforeEach(() => {
     vi.mocked(fetchTouka).mockReset();
     vi.mocked(fetchTouka).mockImplementation(async () => reply(200, { board: VIEW }));
+    // 測試順序是亂的：上一組「沒登入」那題把 scope.current 設成 null，這裡也要放回
+    scope.current = { id: 1 };
     scope.active = true;
     clearTaskLists();
   });

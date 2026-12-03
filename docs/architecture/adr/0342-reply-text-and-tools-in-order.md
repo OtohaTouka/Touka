@@ -87,6 +87,7 @@
 
 - `tests/unit/test_reviewer_cost.py`：有回答的審查帶回 token 與花費（四欄相加）；被截斷與讀不懂的也算；沒拿到結果與沒問模型的是零；專案規則檢查加上自己那次（沒違反、違反、失敗三種），規則讀不到保留第一次；同一回合兩次送審（第二次失敗、跳卡被拒）送累計值；新的一輪從零開始；沒送審不送事件；同一輪兩個工具同時送審，累計值一路往上、最後是兩次的加總；執行器不會再呼叫記帳與稽核（`accumulate_token_usage`、`log_usage_audit`）；子代理與心跳的每個脈衝從零開始；Claude 原生出口不送 `token_usage`、照送 `review_usage`。
 - `ToukaChat/src/components/chat/__tests__/AgentActivityStrip.test.tsx`：「審查員 $y」排在本回合花費後面、本回合的數字不變；只有審查員那份時照樣顯示。
+- 實際驗證（2026-12-03 補，第 150 項）：`e2e-real/reviewer-cost.spec.ts` 在 Auto 派子代理，測試後端的審查員是假模型、一律放行（ADR-0295 決定 13）；活動列「本回合」後面有不是零的「審查員 $」、不跳批准，重新整理後還在。
 
 ## 驗證（PR B）
 
@@ -95,6 +96,7 @@
 - `tests/proxy/test_subagent_stats.py`：`/v1/stats` 的 `subagents`（一般、無痕、沒有、讀不懂、無痕卻帶目標的不列、靈魂資料夾裡的不看），沒有用量權限的人拿不到。
 - `tests/unit/test_adapter_contract.py`：Gemini 兩次執行的工具編號不重複。
 - `ToukaChat/src/lib/__tests__/session_activity.test.ts`（子代理壞了只丟掉子代理、舊後端）、`SessionActivityProvider.test.tsx`（依對話分開、內容沒變沿用、查不到就清掉）、`SubagentCard.test.tsx`（兩個沒取代號的背景子代理只有還在跑的那張寫還在跑、目標前 80 字、等它做完、群組序號、數字與只有空白的代號、沒派出去的不畫、參數壞掉）、`ToolGroupRow.test.tsx`（子代理還在跑的組算執行中、自己打開）、`RunningSubagentsBar.test.tsx`（含 `RunningSubagentsScope` 只放這段對話的）、`MessageItem.test.tsx`、`ChatArea.test.tsx`（只有最新一則回覆）、`TokenUsage.test.tsx`（一般、無痕、舊紀錄、內建屬性名字）。
+- 實際驗證（2026-12-03 補，第 150 項）：`e2e-real/subagent-cards.spec.ts` 把子代理自己的第一次模型呼叫扣住，看卡片的代號、還在跑、目標與背景執行，以及上方「目前 1 個子代理在跑」；放行後那一組自己收起、按開不再寫還在跑，Token Usage 寫是誰派的、做什麼；等它做完的那種另用一個沒有 `mission_tools` 的靈魂。
 
 ## 驗證（PR A）
 

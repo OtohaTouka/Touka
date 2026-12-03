@@ -10,7 +10,9 @@ import {
   expectLastReplyMarkedFailed,
   expectNoSaveNotice,
   loginInBrowser,
+  newChatWith,
   openChat,
+  reloadAndSettle,
   renameChat,
   selectSoul,
   sendMessage,
@@ -59,11 +61,6 @@ async function openHome(page: Page, title: string): Promise<void> {
   await page.getByRole("treeitem", { name: new RegExp(`，家對話：${title}`) }).getByTitle(title).click();
 }
 
-async function newChatWith(page: Page, soul: string): Promise<void> {
-  await page.getByRole("button", { name: "新增對話" }).click();
-  await selectSoul(page, soul);
-}
-
 /** 舊家只能看（ADR-0306）：輸入框換成說明和「設為家」。 */
 async function expectOldHomeReadOnly(page: Page): Promise<void> {
   await expect(page.getByTestId("old-home-notice")).toBeVisible();
@@ -83,15 +80,6 @@ async function expectOldHomeRefused(page: Page, sessionId: string, text: string)
   await expect.poll(async () => savedUserTexts(sessionId)).not.toContain(text);
   expect((await modelCalls()).some((call) => call.lastText.includes(text))).toBe(false);
   await composer(page).fill("");
-}
-
-/** 重新整理，等畫面查完這段對話的串流狀態、該做的請求都做完。 */
-async function reloadAndSettle(page: Page): Promise<void> {
-  const checked = page.waitForResponse((response) => response.url().includes("/stream/state"));
-  await page.reload();
-  await composer(page).waitFor();
-  await checked;
-  await page.waitForLoadState("networkidle");
 }
 
 // API 準備排在瀏覽器登入之前（以前再登入會換掉瀏覽器的 refresh token；ADR-0334 之後每次登入各算一處，順序照舊）。

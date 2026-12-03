@@ -37,6 +37,11 @@ export const MCP_FORM_MESSAGE = "實際驗證：請填這個欄位";
 export const MCP_SERVER = "e2e";
 export const MCP_TOOL = `${MCP_SERVER}__ask_form`;
 export const SUBAGENT_GOAL = "實際驗證：子代理的目標";
+// 子代理卡片（ADR-0342 PR B）：每個情境的目標後面帶不同的字，Token Usage 才分得出是哪一次
+export const SUBAGENT_HOLD_GOAL = "實際驗證：扣住的子代理";
+// 審查員（auto_reviewer）的系統提示開頭，和 ToukaProxy/src/services/auto_reviewer.py 的 SYSTEM_PROMPT 同一句
+export const REVIEWER_PROMPT_START = "You review ONE pending action";
+export const REVIEWER_REASON = "實際驗證：假審查員放行";
 export const TASK_SUBJECTS = { T1: "實際驗證：第一個任務", T2: "實際驗證：第二個任務" };
 // 任務清單畫面（ADR-0343 PR 4）
 export const TASK_RUN_GOAL = "實際驗證：任務清單";
@@ -61,6 +66,7 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
     args: () => ({ questions: [{ question: ASK_QUESTION, options: [ASK_ANSWER, "停下"] }], _timeout: 3 }),
   },
   E2E_CALL_SUBAGENT: { tool: "dispatch_subagent", args: () => ({ goal: SUBAGENT_GOAL }) },
+  E2E_CALL_SUBAGENT_HOLD: { tool: "dispatch_subagent", args: (tag) => ({ goal: subagentHoldGoal(tag) }) },
   E2E_CALL_MISSION: {
     tool: "mission_tools",
     args: () => ({
@@ -148,6 +154,18 @@ export function expiringAskRequest(): string {
 
 export function subagentRequest(): string {
   return "E2E_CALL_SUBAGENT:go 請派子代理";
+}
+
+/**
+ * 目標後面帶扣住的觸發字：子代理自己的第一次模型呼叫被扣住，等 releaseModel。主代理那邊只有工具參數
+ * 帶到這段字，最後一則不是 user，不會被扣。
+ */
+function subagentHoldGoal(tag: string): string {
+  return `${SUBAGENT_HOLD_GOAL}${tag} ${MODEL_HOLD_REQUEST}`;
+}
+
+export function subagentHoldRequest(tag: string): string {
+  return `E2E_CALL_SUBAGENT_HOLD:${tag} 請派子代理`;
 }
 
 export function missionRequest(): string {
