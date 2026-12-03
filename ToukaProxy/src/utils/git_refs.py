@@ -24,7 +24,7 @@ from src.utils.git_objects import (
     check_oid,
     controlled,
 )
-from src.utils.repo_paths import is_safe_part
+from src.utils.repo_paths import is_repo_part, is_safe_part
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -182,16 +182,18 @@ def parse_commondir(data: bytes) -> str:
 def resolve_inside(root: Path, base: tuple[str, ...], text: str) -> tuple[str, ...] | None:
     """``text``（絕對，或相對 ``root/base``）字面整理 ``..`` 後在 ``root`` 裡面時回段落，否則 None.
 
-    整理只看字面：呼叫端已確認 ``root/base`` 路上沒有連結，所以 ``..`` 不會經連結走到別處；回來的
-    段落還要由 RM 不跟隨連結地確認存在。專案根本身與名稱不安全的段落也回 None。
+    只收開頭的 ``..``：呼叫端已確認 ``root/base`` 路上沒有連結，不會經連結走到別處；回來的段落
+    還要由 RM 不跟隨連結地確認存在。專案根、不安全、像 8.3 短名的段落（``.git`` 可以）回 None。
     """
-    candidate = Path(text)
+    candidate, steps = Path(text), Path(text).parts
+    if ".." in steps[steps.count("..") :] or (candidate.drive and not candidate.root):
+        return None  # 中間的 ..：前一段是連結時 git 走到別處；C:gd：git 看那顆磁碟的目前位置
     full = candidate if candidate.is_absolute() else root.joinpath(*base, candidate)
     normal = Path(os.path.normpath(full))
     if normal == root or not normal.is_relative_to(root):
         return None
     parts = normal.relative_to(root).parts
-    return parts if all(is_safe_part(part) for part in parts) else None
+    return parts if all(part == ".git" or is_repo_part(part) for part in parts) else None
 
 
 @controlled

@@ -51,6 +51,7 @@ EXPECTED_RETRY = {
     "git_list": True,
     "git_pack": True,
     "project_lstat": True,
+    "project_read": True,  # 讀 git 的狀態與快照（ADR-0341 PR 1b）
     "read_project_rules_file": True,  # 給審查員的規則「從 AGENTS.md 匯入」（ADR-0340 E3）
     "list_directory": True,
     "list_child_names": True,
@@ -107,6 +108,7 @@ EXPECTED_EXEMPT = {
     "zone_walk": ("generator", "走訪"),
     "zone_walk_open": ("generator", "開檔"),
     "project_walk": ("generator", "開檔"),
+    "git_walk": ("generator", "走訪"),  # ADR-0341 PR 1b
     "zone_handoff": ("generator", "交出"),
     "handoff_cwd": ("generator", "交出"),
 }
@@ -116,6 +118,8 @@ EXPECTED_PRIVATE_RETRY = {
     "_git_file": True,
     "_git_dirs": True,
     "_not_a_folder": True,
+    "_repo_path": True,  # 讀 git 路上每一層比對區的身分（ADR-0341 PR 1b）
+    "_zone_checked": True,
 }
 
 IO_MODULES = ("os", "shutil", "tempfile", "zipfile", "io")

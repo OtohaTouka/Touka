@@ -801,13 +801,15 @@ class WalkReport:
     走訪檢查；資料夾略過時底下整個不進去）；
     ``errors``：（相對 POSIX 路徑, errno）——讀不到、太深（``WALK_TOO_DEEP``）、
     走訪途中被換掉（``WALK_CHANGED``）、換了檔案系統（``EXDEV``）；
-    ``pruned``：``walk_pruned`` 剪掉的區根（錨點, 段落；整個錨點時段落是空的）。
+    ``pruned``：``walk_pruned`` 剪掉的區根（錨點, 段落；整個錨點時段落是空的）；
+    ``truncated``：有資料夾讀到 ``max_names`` 個名稱（可能沒讀完）。
     """
 
     links: int = 0
     bad_names: list[str] = field(default_factory=list)
     errors: list[tuple[str, int]] = field(default_factory=list)
     pruned: list[tuple[Anchor, tuple[str, ...]]] = field(default_factory=list)
+    truncated: bool = False
 
 
 class WalkEntry(NamedTuple):
@@ -828,7 +830,8 @@ class _WalkSettings:
     show_links: bool = False
     list_depth: int | None = None
     root_dev: int = 0
-    max_names: int | None = None  # 每個資料夾最多讀幾項（呼叫端數到上限就停）
+    max_names: int | None = None  # 每個資料夾最多讀幾項（讀到上限記 ``truncated``）
+    skip_name: Callable[[tuple[str, ...]], bool] | None = None  # 回真：不 lstat，呼叫端自己記
 
 
 def _walk(
@@ -879,10 +882,13 @@ def _walk_dir[H](
     except OSError as exc:
         found.errors.append(("/".join(parts), exc.errno or 0))
         return
+    found.truncated |= len(names) == settings.max_names  # 只看名稱數：lstat 時不見的也算
     dirs: list[tuple[str, os.stat_result]] = []
     for name in names:
         if settings.check_names and not is_zone_segment(name):
             found.bad_names.append("/".join((*parts, name)))
+            continue
+        if settings.skip_name is not None and settings.skip_name((*parts, name)):
             continue
         try:
             info = ops.lstat(holder, name, shown / name)
@@ -1153,15 +1159,18 @@ def walk_select_pruned(
     want: Callable[[WalkEntry], bool],
     anchors: Iterable[Anchor] = ENFORCED_ANCHORS,
     skip_dir: Callable[[tuple[str, ...]], bool] | None = None,
+    max_names: int | None = None,
+    skip_name: Callable[[tuple[str, ...]], bool] | None = None,
 ) -> Iterator[tuple[WalkEntry, IO[bytes] | None, os.stat_result | None]]:
     """同 ``walk_pruned``（連結也列出），每一項都給；``want`` 為真的一般檔案另外不跟隨地開好.
 
     開好的給（項目, 檔案, fstat），拿下一項前由這裡關掉；其他給（項目, None, None）。要開的在
     開檔前被換成連結時種類改成 ``link``（計入 ``links``），開不了的改成 ``unreadable``（記進
-    ``errors``）。下載專案用（ADR-0332 PR B）：名單以外的不開。
+    ``errors``）。下載專案用（ADR-0332 PR B）：名單以外的不開。``max_names`` 同 ``walk_pruned``；
+    ``skip_name`` 收每個名稱的段落（lstat 之前），回真就不 lstat、不列。
     """
     settings = _pruned_settings(roots, report, anchors, skip_dir)
-    settings.show_links = True
+    settings.show_links, settings.max_names, settings.skip_name = True, max_names, skip_name
     for entry, opener in _walk(Path(root), settings):
         if opener is None or not want(entry):
             yield entry, None, None

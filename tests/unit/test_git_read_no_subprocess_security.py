@@ -8,13 +8,14 @@ worktrees）——全部仍要成功，替身一次都沒被叫到。repo 用 ``
 
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
 import sys
 from typing import TYPE_CHECKING
 
 import pytest
-from src.services import execution_broker
+from src.services import execution_broker, git_read
 from src.services.resource_manager import resource_manager
 from src.utils import git_index, git_refs
 from src.utils.git_config import MAX_CONFIG_BYTES, parse_config
@@ -129,6 +130,24 @@ def test_every_read_path_works_without_starting_a_process(repo, no_spawning):
     assert split_repo_path(entry.name) == ("README.md",)
     assert resource_manager.project_lstat(root, ("README.md",)) is not None
     assert find_secrets("sk-" + "x" * 20) != []
+    assert no_spawning == []
+
+
+def test_the_git_read_service_works_without_starting_a_process(repo, no_spawning):
+    """PR 1b 的服務層（狀態、diff、log、分支、HEAD、快照與比較）也一樣，執行緒裡也不跑."""
+    root, head = repo
+    found = asyncio.run(git_read.status(str(root)))
+    assert found.state == git_read.OK and found.head.id == head
+    assert {(f.path, f.staged + f.worktree) for f in found.files} == {("src/a.txt", "D.")}
+    assert asyncio.run(git_read.head_summary(str(root))).branch == "main"
+    assert [c.id for c in asyncio.run(git_read.log(str(root)))] == [head]
+    assert asyncio.run(git_read.branches(str(root)))[0] == "main"
+    deleted = asyncio.run(git_read.file_diff(str(root), "src/a.txt"))
+    assert (deleted.status, deleted.deletions) == ("deleted", 51)
+    before = asyncio.run(git_read.snapshot(str(root)))
+    (root / "README.md").write_bytes(b"# changed\n")
+    after = asyncio.run(git_read.compare_snapshots(str(root), before))
+    assert [(f.path, f.change) for f in after.files] == [("README.md", "modified")]
     assert no_spawning == []
 
 

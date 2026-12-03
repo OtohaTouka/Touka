@@ -38,6 +38,8 @@ GIT_TOO_LARGE = "git_too_large"
 GIT_TOO_DEEP = "git_too_deep"
 GIT_MISSING = "git_missing"
 GIT_LINK = "git_link"
+GIT_ZONE = "git_zone"  # 專案根包含代理人資料夾（RM 拒絕；ADR-0341 PR 1b）
+GIT_TIMEOUT = "git_timeout"  # 呼叫端給的時限到了（不繼承 OSError，不會被當成壞資料）
 
 MAX_OBJECT_BYTES = 32 * 1024 * 1024  # 一個物件（含 delta 的中間結果）
 MAX_CHAIN_BYTES = 64 * 1024 * 1024  # 一條 delta 鏈裡所有 delta 加起來
@@ -46,6 +48,7 @@ MAX_STORE_WORK = 1024 * 1024 * 1024  # 一個 store：解壓、重組、驗雜�
 DELTA_OP_WORK = 1024  # 一條 delta 指令在 Python 約 0.3 微秒，約等於複製 1 KiB
 _ENTRY_WORK = 16 * 1024  # 每個 pack 項目、每次查 loose：讀檔頭、開 zlib、套 delta、放快取
 MAX_DELTA_DEPTH = 1000
+MAX_STORE_READS = 20_000  # 一個 store 讀幾個物件（慢的檔案系統上耗時看次數）
 MAX_TREE_ENTRIES = 200_000
 MAX_TREE_DEPTH = 64
 MAX_PACKS = 256
@@ -510,8 +513,11 @@ class ObjectStore:
     root: Path | str
     objects: tuple[str, ...]
     max_work: int = MAX_STORE_WORK
+    max_reads: int = MAX_STORE_READS
+    on_read: Callable[[], None] | None = None  # 每次讀之前呼叫（時限；丟 GitReadError）
     _packs: list[_Pack] | None = field(default=None, init=False)
     _work: int = field(default=0, init=False)
+    _reads: int = field(default=0, init=False)
     _cache: OrderedDict[tuple[tuple[str, ...], int], tuple[str, bytes]] = field(
         default_factory=OrderedDict, init=False
     )
@@ -534,8 +540,13 @@ class ObjectStore:
     def read(
         self, oid: str, *, kind: str | None = None, max_bytes: int = MAX_OBJECT_BYTES
     ) -> GitObject:
-        """讀一個物件並驗雜湊；``kind`` 給了就要相同."""
+        """讀一個物件並驗雜湊；``kind`` 給了就要相同；超過 ``max_reads`` 次丟 ``GIT_TOO_LARGE``."""
         check_oid(oid)
+        self._reads += 1
+        if self._reads > self.max_reads:
+            raise GitReadError(GIT_TOO_LARGE)
+        if self.on_read is not None:
+            self.on_read()
         located = self._locate(oid)  # 和 git 同順序：pack 裡的不用再查一次 loose
         found = self._read_packed(*located, oid, max_bytes) if located else None
         if found is None and (found := self._read_loose(oid, max_bytes)) is None:
