@@ -26,7 +26,11 @@ from src.adapters.schemas import (
     OpenAIChatRequest,
     OpenAIMessage,
 )
-from src.middleware.layers.context import ContextLayer, render_mission_block
+from src.middleware.layers.context import (
+    MISSION_PLAIN_WORDS_HINT,
+    ContextLayer,
+    render_mission_block,
+)
 from src.middleware.layers.tool import ToolLayer
 from src.middleware.pipeline import ProxyPipeline
 from src.models.context import PipelineContext
@@ -184,3 +188,13 @@ def test_render_mission_block_format():
     assert "✅ t1" in block  # DONE 圖示
     assert "⏳ t2" in block  # DOING 圖示
     assert "(依賴: t1)" in block  # 依賴渲染
+
+
+def test_render_mission_block_asks_for_plain_words_with_the_user():
+    """試用時靈魂對使用者說 t1、DONE、看板（12/03）：清單前先提醒跟使用者用一般說法."""
+    block = render_mission_block(_fake_mission())
+
+    assert block.count(MISSION_PLAIN_WORDS_HINT) == 1
+    assert block.index(MISSION_PLAIN_WORDS_HINT) < block.index("✅ t1")
+    for word in ("t1", "DONE", "看板"):
+        assert word in MISSION_PLAIN_WORDS_HINT

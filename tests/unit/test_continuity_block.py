@@ -676,6 +676,35 @@ async def test_recent_completions_window_limit_and_order(clock: dict[str, float]
     )
 
 
+async def test_recent_completions_only_from_this_conversation(clock: dict[str, float]) -> None:
+    """清單每段對話一張、編號都從 t1 起（ADR-0343）：別段對話的完成不放進來（12/03 試用時串到）."""
+    here, other = _sid(), _sid()
+    await _event("task_done", at=_ms(NOW - 3600), subject="m1/t1", session_id=other,
+                 metadata={"task_id": "t1"})
+    await _event("mission_completed", at=_ms(NOW - 3000), subject="1a2b3c4d-m", session_id=other)
+    await _event("task_done", at=_ms(NOW - 600), subject="m2/t2", session_id=here,
+                 metadata={"task_id": "t2"})
+    await _event("task_done", at=_ms(NOW - 300), subject="m0/t3", metadata={"task_id": "t3"})
+
+    def recent(block: str) -> str:
+        return next(row for row in block.splitlines() if row.startswith(f"- {cs.RECENT_LABEL}"))
+
+    assert recent(await _v1(here)) == (
+        f"- {cs.RECENT_LABEL}: task t2 done 10m ago, {_minute(NOW - 600)} {cs.ACTIVITY_RECORD}"
+    )
+    assert recent(await _v1(other)) == (
+        f"- {cs.RECENT_LABEL}: mission 1a2b3c4d completed 50m ago, {_minute(NOW - 3000)}; "
+        f"task t1 done 1h 0m ago, {_minute(NOW - 3600)} {cs.ACTIVITY_RECORD}"
+    )
+    # 不屬於任何對話的請求只看不屬於任何對話的那張
+    assert recent(await _v1()) == (
+        f"- {cs.RECENT_LABEL}: task t3 done 5m ago, {_minute(NOW - 300)} {cs.ACTIVITY_RECORD}"
+    )
+    assert "this conversation" in cs.RECENT_LABEL
+    nothing = f"- {cs.RECENT_LABEL}: {cs.NONE_RECORDED} {cs.ACTIVITY_RECORD}"
+    assert recent(await _v1(_sid())) == nothing
+
+
 async def test_records_start_only_when_something_is_unrecorded(clock: dict[str, float]) -> None:
     start = NOW - 10 * DAY
     await set_system_setting(TRUSTED_TIMELINE_EPOCH_KEY, str(_ms(start)))

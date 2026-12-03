@@ -1,11 +1,11 @@
 # ADR-0343：任務清單每段對話一張
 
-- 狀態：✅ 已實作（PR 1 每段對話一張；PR 2 加、改、拿掉與規則；PR 3 即時推到畫面與讀取入口；PR 4 網頁畫面與拿掉舊入口）
+- 狀態：✅ 已實作（PR 1 每段對話一張；PR 2 加、改、拿掉與規則；PR 3 即時推到畫面與讀取入口；PR 4 網頁畫面與拿掉舊入口；2026-12-03 試用後修正，§24、§25）
 - 日期：2026-12-01
 - 決策者：維護者（總覽板第 133 項第 2 題甲「任務清單沿用任務看板改造」；task-list 一頁計畫第 4.2 版 12/01 17:21 回「全部照建議」：第 1 題甲「這次只有靈魂能改清單」、第 2 題甲「排程叫醒照每段對話一張」）
 - 相關：[ADR-0045](0045-mission-board-fsm-and-artifacts-decoupling.md)（禁令 30 的 FSM，不改）、[ADR-0051](0051-dispatch-callback-channel.md)（派工回呼憑證放在 `metadata`）、[ADR-0134](0134-in-process-subagent-dispatch.md)（子代理沒有任務工具）、[ADR-0137](0137-adversarial-review-subsystem.md)（互審的落盤不變式與考卷鎖）、[ADR-0231](0231-session-persistence-outcomes-and-revisions.md)（持久模式的條件提交與 UI 串流准入改綁）、[ADR-0266](0266-claude-tool-schema-root-combinators.md)（PR 2 改工具合約時照守）、[ADR-0274](0274-memory-conversation-search.md)（無痕讀寫不到舊對話；無痕不提供任務清單同一個方向）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（區塊與模式）、[ADR-0325](0325-mission-board-system-folder.md)（看板位置與整檔操作）、[ADR-0331](0331-complexity-ratchet.md)（複雜度棘輪）
 - 修訂 ADR-0325（檔案內容改第 2 版、改名逐張改編號、匯出改全部清單；位置與鎖不變，已回指）
-- 影響範圍：ToukaMemory `models/mission.py`（`MissionBook`）、`services/mission_manager.py`（第 2 版存檔、`conversation` 參數、讀不懂不寫、上限、刪除／搬移單張、列出）；ToukaProxy 新 `services/mission_conversation.py`（`board_conversation`）、新 `tools/builtin/offered_schemas.py`（工具清單的過濾規則）、`tools/mission_tools.py`、`middleware/layers/tool.py`、`middleware/layers/context.py`（拆掉看板分支）、`services/continuity_service.py`、`services/review/review_loop.py`、`services/mission_boards.py`（刪對話、換家、啟動綁家與清孤兒）、`routers/ui_sessions.py`、`routers/proxy.py`（`ui_persistent_turn`）、`utils/async_db.py`（`session_binding`、`has_any_session`）、`services/gdpr_export_service.py`、`main.py`。PR 2：ToukaMemory `services/mission_manager.py`（加改拿掉、規則純函式、上限、`TaskListRuleError`）、拆掉 `tools/mission_tools.py`（與 `tools/__init__.py` 的登記、`tools/schemas.py` 的 Memory 版 schema）；ToukaProxy `tools/mission_tools.py`（一個動作一個函式）、`tools/contracts.py`（三個新動作）、`middleware/layers/tool.py`（讀不到的那一行）、`services/mission_conversation.py`（`BOARD_NOT_READ_NOTE`）、`services/hooks/lifecycle.py`、`services/prompt_blocks.py`、`config/auth_policies.json`（與 `.example`）；ToukaDispatch `server.py`。PR 3：ToukaProxy 新 `models/task_list.py`（畫面資料模型）、新 `utils/task_list_events.py`（轉換與事件）、`models/session_persistence.py`（`TRANSPORT_MODELS`）、`tools/mission_tools.py`（收尾送事件、`get_board` 每欄一行）、`services/mission_status.py`（`board_text`，自 `middleware/layers/context.py` 搬來）、`services/mission_conversation.py`（發請求的人能用這段對話）、`utils/async_db.py`（`session_binding` 多讀擁有者）、`routers/ui_sessions.py`（讀取入口）
+- 影響範圍：ToukaMemory `models/mission.py`（`MissionBook`）、`services/mission_manager.py`（第 2 版存檔、`conversation` 參數、讀不懂不寫、上限、刪除／搬移單張、列出）；ToukaProxy 新 `services/mission_conversation.py`（`board_conversation`）、新 `tools/builtin/offered_schemas.py`（工具清單的過濾規則）、`tools/mission_tools.py`、`middleware/layers/tool.py`、`middleware/layers/context.py`（拆掉看板分支）、`services/continuity_service.py`、`services/review/review_loop.py`、`services/mission_boards.py`（刪對話、換家、啟動綁家與清孤兒）、`routers/ui_sessions.py`、`routers/proxy.py`（`ui_persistent_turn`）、`utils/async_db.py`（`session_binding`、`has_any_session`）、`services/gdpr_export_service.py`、`main.py`。PR 2：ToukaMemory `services/mission_manager.py`（加改拿掉、規則純函式、上限、`TaskListRuleError`）、拆掉 `tools/mission_tools.py`（與 `tools/__init__.py` 的登記、`tools/schemas.py` 的 Memory 版 schema）；ToukaProxy `tools/mission_tools.py`（一個動作一個函式）、`tools/contracts.py`（三個新動作）、`middleware/layers/tool.py`（讀不到的那一行）、`services/mission_conversation.py`（`BOARD_NOT_READ_NOTE`）、`services/hooks/lifecycle.py`、`services/prompt_blocks.py`、`config/auth_policies.json`（與 `.example`）；ToukaDispatch `server.py`。PR 3：ToukaProxy 新 `models/task_list.py`（畫面資料模型）、新 `utils/task_list_events.py`（轉換與事件）、`models/session_persistence.py`（`TRANSPORT_MODELS`）、`tools/mission_tools.py`（收尾送事件、`get_board` 每欄一行）、`services/mission_status.py`（`board_text`，自 `middleware/layers/context.py` 搬來）、`services/mission_conversation.py`（發請求的人能用這段對話）、`utils/async_db.py`（`session_binding` 多讀擁有者）、`routers/ui_sessions.py`（讀取入口）。試用後修正（2026-12-03）：ToukaProxy `utils/continuity_events_db.py`（最近完成只取這段對話）、`services/continuity_service.py`（`RECENT_LABEL`）、`middleware/layers/context.py`（`MISSION_PLAIN_WORDS_HINT`）
 
 ## 背景
 
@@ -210,6 +210,21 @@
 - 舊入口的測試改指新入口或刪掉（每條刪掉的都有新入口的對應測試，見驗證）；`endpoint_auth_allowlist.py` 原本就沒有它。
 - 拿掉 `PlanTracker`、`MissionBoard`、`lib/mission_utils.ts`、`useArtifacts` 的 `missionData`、`touka_mission_updated` 視窗事件與它們的翻譯（ADR-0342 決定 12、已知限制與驗證已註明）。進度提示「自主回合」改叫「工具輪」，用量分類 `mission_awareness` 改叫「任務清單」。
 
+## 決定（試用後修正，2026-12-03）
+
+維護者的試用（總覽板第 149 項，継燈代走）發現兩件事：另開一段對話請靈魂列兩步時，靈魂說「t1 在 15:50 就完成了」，那是前一段對話的清單；靈魂跟使用者說進度時用了「看板」「DONE／TODO」「t1」。
+
+### 24. `<continuity>` 的「最近完成」只取這段對話
+
+- 原因：清單改成每段對話一張（§3），`<mission_awareness>` 與看板那一行都照對話讀，但「最近完成」（ADR-0267 §6）仍讀這個靈魂全部的 `task_done`／`mission_completed`／`mission_finalized`。每張清單的編號都從 t1 起，模型分不出是哪一張。
+- 做法：`continuity_events_db._RECENT` 多一個條件 `session_id IS ?`，用這一輪的對話編號（和記事件時同一個來源，`ctx` 的 `session_id`）。沒有對話的請求只對到沒有對話的事件。標籤改成 `Recently completed in this conversation (…)`，和 `Last message from a human (any conversation)` 對照。
+- 心跳和家對話共用對話編號，所以家模式的排程叫醒照樣看得到家裡做完的步驟。
+
+### 25. 清單區塊提醒跟使用者用一般說法
+
+- `render_mission_block` 在標題下加一行 `MISSION_PLAIN_WORDS_HINT`：清單是給模型看的內部狀態，跟使用者說進度時用一般說法（例如「第一步做完了」），不說 t1、DONE、看板這類編號與狀態字。
+- 只是提示，不擋：模型仍可能照用；工具結果與 `get_board` 的寫法不變。
+
 ## 外部派工：程式不動、行為會變
 
 ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案上限照樣套用；PR 2 之後還有每張 50 步、步驟描述 500 字、步驟編號 64 字（可印字元、不含空白）、驗證指令 2,000 字、產出檔案路徑 512 字、開發規範與相依步驟的上限、做完的步驟不能再帶內容、再標一次完成沒寫入就不送回呼。外部派工的看板（DispatchAgent）照舊每次整張覆蓋、不套換新規則。外部派工目前沒接通，影響小；已寫進外部派工的交班檔（PR 2）。
@@ -253,6 +268,7 @@ ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案
 - 讀不到時記錯的 `logSSOTError` 本身若丟例外，那一格停在讀取中、期間要求的再讀被丟掉，直到下一次要讀（理論情況：logger 本身不丟）。
 - 讀取的佇列以對話編號為準、不分帳號：舊帳號的讀取掛住時，換帳號後同一個對話編號的讀取要等它逾時（`TASK_LIST_READ_TIMEOUT_MS`，20 秒）才送；舊帳號那次的結果照樣不寫（要讓佇列認帳號超過 3 行，沒做）。
 - 讀取的逾時含讀回應內容；`fetchTouka` 送出前若要先續期憑證，續期本身沒有逾時（所有請求共用的路徑），掛住時讀取也跟著等。
+- 「最近完成」照記事件時的對話編號分（§24）：換家之後，舊家做完的步驟不出現在新家（清單本身會搬過去）；改 DispatchAgent 看板的靈魂，完成事件記在動手那段對話。
 
 ## 驗證（PR 1）
 
@@ -291,3 +307,9 @@ ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案
 - DEV-B 第 1 輪修正的測試：`taskListStore.test.ts`（時鐘倒退時送出後沒有新事件就以讀回的為準、讀取期間收到時間相同的事件留事件那版與做完記號、做完記號只跟同一張、`needsFullRead`、傳輸層不匯入 store）；`useTaskList.test.tsx`（解析回應期間與出錯時換了帳號都不寫、不記錯，同時只跑一個讀取〔50 則事件併成 2 次〕、照順序寫不倒退、讀到 `null` 時再讀一次）；`TaskListPanel.test.tsx`（改用 props、收起時不讀、打開時只讀一次、不認得的審查狀態照原文不經過翻譯）；`TaskListDock.test.tsx`（8 步以內也有高度上限、0 步不畫清單、不認得的步驟狀態用後備圖示）；`ChatArea.test.tsx`（Footer 是固定的元件）。改壞 16 條都有對應的測試變紅。
 - DEV-B 第 2 輪修正的測試：`useTaskList.test.tsx`（讀取掛住：逾時後標讀不到、佇列解開、之後的讀取真的送出，`AbortSignal.timeout` 在測試裡換成可控制的 signal；沒登入不標讀取中）；`TaskListPanel.test.tsx`（有舊的完整版時讀不到，照樣畫舊的、標頭下面提示並可重試；「審查：」後面沒有字面空白，間距用 `ml-1`）。改壞驗證見交件紀錄。
 - 實際驗證 `ToukaChat/e2e-real/task-list.spec.ts`（真前端、真後端、假模型）。
+
+## 驗證（試用後修正）
+
+- `tests/unit/test_continuity_block.py::test_recent_completions_only_from_this_conversation`：兩段對話與沒有對話各有完成事件，各自只看到自己的；新的對話寫「none recorded」；標籤寫明這段對話。原本 7 天、最多 3 筆、排序的測試照過。
+- `tests/unit/test_mission_awareness_pipeline_order.py::test_render_mission_block_asks_for_plain_words_with_the_user`：提醒只出現一次、在步驟之前。
+- 改壞驗證：拿掉 `session_id IS ?` 的作用、拿掉區塊裡的提醒，各自只有上面那條變紅；還原後檔案雜湊一致。

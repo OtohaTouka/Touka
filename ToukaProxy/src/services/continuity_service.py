@@ -155,7 +155,8 @@ HUMAN_LABEL = "Last message from a human (any conversation)"
 RUN_LABEL = "Last autonomous run"
 RUN_LABEL_HEARTBEAT = "Previous autonomous run (before this one)"
 RECENT_LABEL = (
-    f"Recently completed (last {RECENT_WINDOW_DAYS} days, newest first, max {RECENT_LIMIT})"
+    f"Recently completed in this conversation (last {RECENT_WINDOW_DAYS} days, newest first, "
+    f"max {RECENT_LIMIT})"
 )
 RECORDS_START_LABEL = "Activity records start"
 # 家裡：最近在群聊與 SNS 說過話（ADR-0323 家-4）；內容不在這段對話

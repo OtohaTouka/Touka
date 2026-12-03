@@ -33,6 +33,11 @@ COMMANDS_START_HERE = (
     "refused because of its isolation checks, it is refused outright (no approval card, never "
     "run another way); tell the user the reason."
 )
+# 試用時靈魂對使用者說 t1、DONE、看板（2026-12-03）：清單是給模型看的，跟人說進度用一般說法
+MISSION_PLAIN_WORDS_HINT = (
+    "（這份清單是給你看的內部狀態；跟使用者說進度時用一般說法，例如「第一步做完了」，"
+    "不要說 t1、DONE、看板這類編號與狀態字）"
+)
 
 
 async def _commands_start_in_project(project_id: str) -> bool:
@@ -99,6 +104,7 @@ def render_mission_block(mission: Any) -> str:
     awareness_block = [
         f"\n<{MISSION_AWARENESS}>",
         "### 📋 目前任務狀態 (Current Mission Progress)",
+        MISSION_PLAIN_WORDS_HINT,
         f"**大目標**: {board_text(mission.goal)}",
         f"**進度**: {len([t for t in mission.tasks if t.status == 'DONE'])}"
         f"/{len(mission.tasks)}",

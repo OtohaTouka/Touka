@@ -149,9 +149,11 @@ _LAST_RUN = (
     "WHERE agent_id = ? AND kind IN ('heartbeat_finished', 'heartbeat_skipped') "
     "ORDER BY occurred_at DESC, rowid DESC LIMIT 1"
 )
+# 只取這段對話的（清單每段對話一張，ADR-0343）；``IS`` 讓沒有對話的請求只對到沒有對話的事件
 _RECENT = (
     "SELECT kind, occurred_at, subject, metadata FROM continuity_events "
-    "WHERE agent_id = ? AND kind IN ('task_done', 'mission_completed', 'mission_finalized') "
+    "WHERE agent_id = ? AND session_id IS ? "
+    "AND kind IN ('task_done', 'mission_completed', 'mission_finalized') "
     "AND occurred_at >= ? ORDER BY occurred_at DESC, rowid DESC LIMIT ?"
 )
 # 最近在群聊與 SNS 說過幾次、最後一次（家裡那一行，ADR-0323）
@@ -207,7 +209,7 @@ async def read_snapshot(
         human = await _scalar(db, _LAST_HUMAN, (agent, skip))
         async with db.execute(_LAST_RUN, (agent,)) as cursor:
             run = await cursor.fetchone()
-        async with db.execute(_RECENT, (agent, since_ms, limit)) as cursor:
+        async with db.execute(_RECENT, (agent, session_id, since_ms, limit)) as cursor:
             recent = await cursor.fetchall()
         records_start = await _records_start(db, identity)
         turns: list[Any] = []
