@@ -258,7 +258,7 @@
   - 加清單前綴（`1a2b3c4d/t1`）：還是看得到 t1。
   - 只在撞名時拿掉：出事的正是建清單那一輪，那時還沒有清單，判斷不了。
   - 家與心跳保留編號（計畫第 1 版，DEV-A 退回）：理由見上。
-- 最長的情況變短（別張的那幾筆少了編號），`test_full_block_stays_small` 上限不動。
+- 最長的情況變短（別張的那幾筆少了編號），量到 1,659，`test_full_block_stays_small` 上限不動。
 
 ## 外部派工：程式不動、行為會變
 
@@ -366,3 +366,13 @@ ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案
 - `test_continuity_block.py::test_other_conversations_completions_are_only_background`：只有這段對話做完的不加；多一筆別段對話的就在最近完成下一行加一次；沒有對話的請求、心跳、SNS 觸發的回合、家對話不加。讀不到清單時也加（`test_recent_completions_only_say_the_conversation_when_the_board_is_unread`）；舊家做完、標成目前這張的不加（`test_recent_completions_mark_the_current_list`）；兩段對話共用不屬於任何對話的那張、在另一段做完的也不加（`test_a_shared_list_done_elsewhere_is_the_current_list_not_background`，DEV-B 第 2 輪）。
 - `test_full_block_stays_small`：兩筆 `this conversation, another task list` 加一筆別段對話的，量到 1,662，上限 1,700。
 - 實際驗證 `task-list.spec.ts` 的「第二段對話問進度」：甲做完 R1、乙建清單後在乙問進度，送給假模型的文字裡 R1 標 `(another conversation)`、有只當背景那一行與一般說法的提醒、沒有 `(current task list)`；回甲再問，R1 標 `(current task list)`、沒有只當背景那一行。建清單那一輪（還沒有工具結果、不是審查員的那次呼叫）帶的工具說明有一般說法那句（假模型多記一欄 `toolText`）。CI 每個 PR 都跑、不花額度。
+
+## 驗證（第三次試用後，§27）
+
+- `test_continuity_block.py::test_other_lists_steps_carry_no_task_id`：這段還沒有清單（建清單那一輪）時，別段對話與這段對話另一張的 t1 都寫成 `a task done`，區塊裡沒有 `task t1`；心跳、家對話也一樣；沒有對話的請求照舊帶編號；mission 那筆照舊。
+- `test_two_lists_that_both_finished_t1_show_one_task_id`：兩張清單的 t1 都做完，區塊裡 `task t1` 只出現一次，標 `(current task list)`（維護者要的撞名情況）。
+- 既有測試跟著改：標對話、標目前這張、讀不到清單（`(this conversation)` 照舊帶編號、`(another conversation)` 不帶）三個測試的期望字串。`test_sns_mission_privacy_security.py` 的事件補 `mission_id`、改在最近完成那一行斷言（原本看整個區塊，看板那行也有編號，會照過）。
+- 記憶評估離線測試 `test_continuity_suite_shows_only_this_scenarios_timeline`：預放在另一段對話的完成寫成 `a task done`，區塊裡沒有 `repair-0921`、`catalog-0815`；`test_scenarios.py` 的寬鬆規則集合等於整個時間軸套件。實測（會計量）這次沒跑。
+- `test_full_block_stays_small`：量到 1,659（原本 1,662），上限 1,700 不動。
+- 實際驗證 `task-list.spec.ts` 的「第二段對話問進度」：乙建清單那一輪與問進度那一輪，送給假模型的文字都有 `a task done … (another conversation)`、沒有 `task R1`；回甲照舊 `task R1 done … (current task list)`。
+- 改壞驗證 7 項都有測試變紅：全部帶編號（單元 6 個、離線評估 1 個、實際驗證在建清單那一輪）；目前這張也拿掉（4 個，含撞名與 SNS）；這段對話的另一張保留編號（3 個）；讀不到清單時 `(this conversation)` 也拿掉（1 個）；沒有對話的請求也拿掉（5 個）；家保留編號（1 個）；心跳保留編號（1 個）。
