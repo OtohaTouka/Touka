@@ -74,12 +74,13 @@
 - Last message from a human (any conversation): 2d 4h ago, 2026-10-13 12:02 (activity record)
 - Last autonomous run: ended 6h 0m ago, …, 3/3 pulses, completed (activity record)
 - Recently completed (any conversation, last 7 days, newest first, max 3): task T3 done … (current task list); mission 1a2b3c4d finalized … (another conversation) (activity record)
+- (another conversation) items are background: mention them only if the user asks
 - Mission board: … details are in the <mission_awareness> block. (mission board)
 - Activity records start … (Asia/Taipei); anything earlier was not recorded.
 ```
 
 - 這段對話上一輪：記憶體（伺服器，標 `(server memory)`，絕不出現前端時間的標示）→ 事件表 user_turn（同一個對話、排除這一輪的訊息 id，重新生成時這一輪已記過）→ 對話樹（標成可能來自使用者裝置的時鐘，絕不寫進事件表）→ 不知道。
-- 上次人類訊息：任何對話的 user_turn，排除這一輪。上次自主執行：只算有結束紀錄的 run。最近完成：`task_done`／`mission_completed`／`mission_finalized`，7 天內、最多 3 筆（2026-12-03 ADR-0343 §24 修訂：照舊列所有對話的，每筆標 `(current task list)`、`(this conversation, another task list)` 或 `(another conversation)`；讀不到看板時只標對話，沒有對話的請求不標；標籤加 any conversation）；只顯示 kind、`safe_ref` 過的任務 id、mission uuid 前 8 碼與時間。任務看板照舊讀 MissionManager（SSOT）。
+- 上次人類訊息：任何對話的 user_turn，排除這一輪。上次自主執行：只算有結束紀錄的 run。最近完成：`task_done`／`mission_completed`／`mission_finalized`，7 天內、最多 3 筆（2026-12-03 ADR-0343 §24 修訂：照舊列所有對話的，每筆標 `(current task list)`、`(this conversation, another task list)` 或 `(another conversation)`；讀不到看板時只標對話，沒有對話的請求不標；標籤加 any conversation。同日 §26：有標另一段對話的，下一行說那些只當背景、使用者問起才提，家對話不加）；只顯示 kind、`safe_ref` 過的任務 id、mission uuid 前 8 碼與時間。任務看板照舊讀 MissionManager（SSOT）。
 - 可信紀錄起點只在上面三行有「none recorded」時出現（之前沒記不代表沒發生）。
 - HEADER 加一句「存進記憶時寫絕對日期，不要寫『N 小時前』」。
 - 一次請求只開一條連線讀事件表（`read_snapshot`）。讀不到時三行寫 `unavailable (the activity record could not be read)`、不出現起點行，區塊照樣送出、不丟例外。

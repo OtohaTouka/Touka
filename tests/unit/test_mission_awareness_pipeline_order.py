@@ -35,6 +35,7 @@ from src.middleware.layers.tool import ToolLayer
 from src.middleware.pipeline import ProxyPipeline
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
+from src.services.mission_status import PLAIN_PROGRESS_WORDS
 from src.utils.permission_grants import NameGrant
 
 # ToolLayer step 12 以區域匯入 MissionManager；於來源模組 patch 類別方法即可攔截。
@@ -198,3 +199,4 @@ def test_render_mission_block_asks_for_plain_words_with_the_user():
     assert block.index(MISSION_PLAIN_WORDS_HINT) < block.index("✅ t1")
     for word in ("t1", "DONE", "看板"):
         assert word in MISSION_PLAIN_WORDS_HINT
+    assert PLAIN_PROGRESS_WORDS in MISSION_PLAIN_WORDS_HINT  # 和工具說明同一句（第 149 項試用）

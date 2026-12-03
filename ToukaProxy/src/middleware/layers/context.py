@@ -11,7 +11,12 @@ from src.middleware.base import ProxyLayer
 from src.models.context import PipelineContext
 from src.services.isolation.profiles import configured_projects_root
 from src.services.isolation.project_space import structural_scope
-from src.services.mission_status import board_text, task_reason, task_status_parts
+from src.services.mission_status import (
+    PLAIN_PROGRESS_WORDS,
+    board_text,
+    task_reason,
+    task_status_parts,
+)
 from src.services.prompt_blocks import (
     ALL_BLOCK_TAGS,
     ARTIFACT_CHECKS,
@@ -34,10 +39,7 @@ COMMANDS_START_HERE = (
     "run another way); tell the user the reason."
 )
 # 試用時靈魂對使用者說 t1、DONE、看板（2026-12-03）：清單是給模型看的，跟人說進度用一般說法
-MISSION_PLAIN_WORDS_HINT = (
-    "（這份清單是給你看的內部狀態；跟使用者說進度時用一般說法，例如「第一步做完了」，"
-    "不要說 t1、DONE、看板這類編號與狀態字）"
-)
+MISSION_PLAIN_WORDS_HINT = f"（這份清單是給你看的內部狀態；{PLAIN_PROGRESS_WORDS}）"
 
 
 async def _commands_start_in_project(project_id: str) -> bool:

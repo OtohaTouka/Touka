@@ -36,6 +36,7 @@ from src.models.identity import AgentIdentity
 from src.services import auto_reviewer as auto_reviewer_module
 from src.services.hooks import lifecycle
 from src.services.mission_conversation import BOARD_NOT_READ_NOTE, ConversationLookupError
+from src.services.mission_status import PLAIN_PROGRESS_WORDS
 from src.services.prompt_blocks import build_harness_context
 from src.services.review import review_loop
 from src.services.tool_errors import INTERNAL_ERROR, VALIDATION_ERROR
@@ -553,6 +554,8 @@ def test_the_tool_and_the_harness_explain_the_new_actions() -> None:
         assert action in description
     assert "每段對話一張" in description
     assert "不能整張換新" in description
+    # 建清單的那一輪還沒有清單區塊，提醒要在工具說明裡（第 149 項試用，12/03）
+    assert PLAIN_PROGRESS_WORDS in description
     assert "tracked per conversation (mission_tools)" in block
 
 

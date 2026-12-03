@@ -163,6 +163,11 @@ RECENT_CURRENT_LIST = "current task list"
 RECENT_OTHER_LIST_HERE = "this conversation, another task list"
 RECENT_HERE = "this conversation"  # 讀不到清單時只標對話，不說是不是目前這張
 RECENT_ELSEWHERE = "another conversation"
+# 試用時靈魂每次都主動提起別段對話做完的步驟（第 149 項，2026-12-03）：有那種的才加這一行，
+# 家裡要看全部、不加（ADR-0343 §26）
+RECENT_ELSEWHERE_NOTE = (
+    f"({RECENT_ELSEWHERE}) items are background: mention them only if the user asks"
+)
 # 讀看板失敗時 `_mission_line` 回的清單編號（清單編號是 uuid，不會是這個字）
 BOARD_UNREAD = "(unread)"
 RECORDS_START_LABEL = "Activity records start"
@@ -562,6 +567,15 @@ def _recent_line(now_s: float, timeline: TimelineSnapshot | None, current_list: 
     return f"- {RECENT_LABEL}: {items} {ACTIVITY_RECORD}"
 
 
+def _recent_background_line(timeline: TimelineSnapshot | None, at_home: bool | None) -> str | None:
+    """最近完成有標成別段對話的才加：那些只當背景（ADR-0343 §26）；家裡不加."""
+    if timeline is None or at_home is True:
+        return None
+    if not any(item[-1] is False for item in timeline.recent):  # 第 5 欄：是不是這段對話
+        return None
+    return f"- {RECENT_ELSEWHERE_NOTE}"
+
+
 def _records_start_line(timeline: TimelineSnapshot | None) -> str | None:
     """只在有「沒有紀錄」時告訴模型可信紀錄從哪裡開始（之前的沒有記，不代表沒發生）。"""
     if timeline is None or timeline.records_start_ms is None:
@@ -659,6 +673,9 @@ async def build_continuity_block(
         if not sns:  # 外人觸發的回合不帶看板與最近完成的任務（照無痕；ToolLayer 也不放看板）
             board, current_list = await _mission_line(identity, now_s, mission_ctx)
             lines.append(_recent_line(now_s, timeline, current_list))
+            background = _recent_background_line(timeline, at_home)
+            if background is not None:
+                lines.append(background)
             lines.append(board)
         running = running_subagents_line(soul, session_id, now_s)
         if running is not None:
