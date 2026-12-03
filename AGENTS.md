@@ -111,6 +111,7 @@ cd ToukaChat && npm run test  # vitest auth tests
 ```bash
 cd ToukaChat && npm run test:e2e:real  # 用到埠 4901～4905；截圖在系統暫存的 touka-e2e-real/shots
 ```
+新增或改變畫面上看得到的功能時，同一個 PR 要加對應的實際驗證測試（`ToukaChat/e2e-real/`；ADR-0295 決定 14）。
 
 **修改 ToukaIDE 時額外執行（compile／package 必須串行，避免共寫 `dist/`）：**
 ```powershell

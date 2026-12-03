@@ -25,7 +25,10 @@ export async function resetRecorders(): Promise<void> {
   await getJson(`${HOOK_SINK_ORIGIN}/_reset`);
 }
 
-/** 從現在算起第 n 次呼叫模型時先不回，等 releaseModel。 */
+/**
+ * 從現在算起第 n 次呼叫模型時先不回，等 releaseModel。Auto 對話裡審查員的呼叫也算一次，而且不會被扣：
+ * 第 n 次剛好是審查員時，這次扣住就不見了。
+ */
 export async function holdModelCall(n: number): Promise<void> {
   await getJson(`${FAKE_MODEL_ORIGIN}/_hold/${n}`);
 }

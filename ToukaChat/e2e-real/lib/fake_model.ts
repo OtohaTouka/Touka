@@ -11,6 +11,8 @@ import {
   MODEL_EMPTY_REPLY_REQUEST,
   MODEL_HOLD_REQUEST,
   MODEL_NO_REPLY_REQUEST,
+  REVIEWER_PROMPT_START,
+  REVIEWER_REASON,
   toolRequestIn,
   toolSequenceIn,
 } from "./constants";
@@ -27,6 +29,8 @@ export interface ModelCall {
   turnText: string;
   /** 最後一則 user 之後回來了幾個工具結果。 */
   toolResults: number;
+  /** Auto 審查員的呼叫（系統提示是審查員的、沒帶工具）。 */
+  reviewer: boolean;
 }
 
 interface ChatMessage {
@@ -51,7 +55,11 @@ interface ToolCallOut {
   function: { name: string; arguments: string };
 }
 
-const USAGE = { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 };
+type Usage = { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+
+const USAGE: Usage = { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 };
+// 審查員的用量放大，畫面上的金額才不是 $0.0000（沒有定價的模型照預設價，約 $0.0375）
+const REVIEWER_USAGE: Usage = { prompt_tokens: 10_000, completion_tokens: 500, total_tokens: 10_500 };
 
 function contentText(content: unknown): string {
   return typeof content === "string" ? content : JSON.stringify(content ?? "");
@@ -84,7 +92,7 @@ function assistantReply(call: ModelCall): AssistantMessage {
   return { role: "assistant", content: FAKE_TEXT_REPLY };
 }
 
-function writeStream(res: http.ServerResponse, model: string, message: AssistantMessage): void {
+function writeStream(res: http.ServerResponse, model: string, message: AssistantMessage, usage: Usage = USAGE): void {
   const base = { id: "c1", object: "chat.completion.chunk", created: 1, model };
   const send = (body: object) => res.write(`data: ${JSON.stringify(body)}\n\n`);
   res.writeHead(200, { "content-type": "text/event-stream" });
@@ -92,10 +100,10 @@ function writeStream(res: http.ServerResponse, model: string, message: Assistant
     send({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: message.content } }] });
     const toolCalls = message.tool_calls.map((call, index) => ({ index, ...call }));
     send({ ...base, choices: [{ index: 0, delta: { tool_calls: toolCalls } }] });
-    send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: USAGE });
+    send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage });
   } else {
     send({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: message.content } }] });
-    send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: USAGE });
+    send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage });
   }
   res.end("data: [DONE]\n\n");
 }
@@ -103,6 +111,24 @@ function writeStream(res: http.ServerResponse, model: string, message: Assistant
 function writeJson(res: http.ServerResponse, body: unknown): void {
   res.setHeader("content-type", "application/json");
   res.end(JSON.stringify(body));
+}
+
+function writeReply(res: http.ServerResponse, call: ModelCall, message: AssistantMessage, usage: Usage = USAGE): void {
+  if (call.stream) return writeStream(res, call.model, message, usage);
+  return writeJson(res, {
+    id: "c1",
+    object: "chat.completion",
+    created: 1,
+    model: call.model,
+    choices: [{ index: 0, message, finish_reason: "tool_calls" in message ? "tool_calls" : "stop" }],
+    usage,
+  });
+}
+
+/** 審查員一律放行；判決要是剛好兩欄的 JSON，多一欄就算看不懂。 */
+function answerReview(res: http.ServerResponse, call: ModelCall): void {
+  const verdict = JSON.stringify({ verdict: "allow", reason: REVIEWER_REASON });
+  return writeReply(res, call, { role: "assistant", content: verdict }, REVIEWER_USAGE);
 }
 
 /** OpenAI 相容的假模型。後端每輪一次拿完整回覆（一般 JSON），串流也支援。`/_calls` 給測試核對。 */
@@ -158,8 +184,13 @@ export function createFakeModel(): http.Server {
         tools: (body.tools ?? []).flatMap((tool) => tool.function?.name ?? []),
         turnText: lastUser >= 0 ? contentText(messages[lastUser].content) : "",
         toolResults: messages.slice(lastUser + 1).filter((message) => message.role === "tool").length,
+        reviewer: !body.tools?.length && messages.some(
+          (message) => message.role === "system" && contentText(message.content).includes(REVIEWER_PROMPT_START),
+        ),
       };
       calls.push(call);
+      // 審查員看得到使用者的話（可能帶扣住的觸發字），排在扣住判斷前面
+      if (call.reviewer) return answerReview(res, call);
       const waiting = calls.length === holdAtCall
         || (call.lastRole === "user" && call.lastText.includes(MODEL_HOLD_REQUEST))
         || (call.toolResults > 0 && Boolean(toolSequenceIn(call.turnText)?.holdEachStep));
@@ -214,14 +245,5 @@ function answer(res: http.ServerResponse, call: ModelCall): void {
       usage: USAGE,
     });
   }
-  const message = assistantReply(call);
-  if (call.stream) return writeStream(res, call.model, message);
-  return writeJson(res, {
-    id: "c1",
-    object: "chat.completion",
-    created: 1,
-    model: call.model,
-    choices: [{ index: 0, message, finish_reason: "tool_calls" in message ? "tool_calls" : "stop" }],
-    usage: USAGE,
-  });
+  return writeReply(res, call, assistantReply(call));
 }
