@@ -163,6 +163,11 @@ RECENT_CURRENT_LIST = "current task list"
 RECENT_OTHER_LIST_HERE = "this conversation, another task list"
 RECENT_HERE = "this conversation"  # 讀不到清單時只標對話，不說是不是目前這張
 RECENT_ELSEWHERE = "another conversation"
+# 試用時靈魂每次都主動提起別段對話做完的步驟（第 149 項，2026-12-03）：有標成另一段對話的才加
+# 這一行；家裡要看全部、心跳沒有人在場，都不加（ADR-0343 §26）
+RECENT_ELSEWHERE_NOTE = (
+    f"({RECENT_ELSEWHERE}) items are background: mention them only if the user asks"
+)
 # 讀看板失敗時 `_mission_line` 回的清單編號（清單編號是 uuid，不會是這個字）
 BOARD_UNREAD = "(unread)"
 RECORDS_START_LABEL = "Activity records start"
@@ -402,12 +407,16 @@ def _completed_item(
     """只用系統產生的 id 與過濾過的任務 id；不顯示任何描述文字。標明是哪張清單的."""
     if kind == "task_done":
         what = f"task {safe_ref(metadata.get('task_id', '?'))} done"
-        event_list = metadata.get("mission_id")
     else:
         mission = safe_ref(subject[:_MISSION_REF_CHARS])
         what = f"mission {mission} {'finalized' if kind == 'mission_finalized' else 'completed'}"
-        event_list = subject
-    return f"{what} {_when(now_s, epoch_ms)}{_which_list(here, event_list, current_list)}"
+    tag = _which_list(here, _event_list(kind, subject, metadata), current_list)
+    return f"{what} {_when(now_s, epoch_ms)}{tag}"
+
+
+def _event_list(kind: str, subject: str, metadata: dict) -> object:
+    """事件屬於哪張清單：`task_done` 看 metadata 的 `mission_id`，另兩種的主題就是清單編號."""
+    return metadata.get("mission_id") if kind == "task_done" else subject
 
 
 def running_subagents_line(soul: AgentIdentity, session_id: str | None, now_s: float) -> str | None:
@@ -562,6 +571,28 @@ def _recent_line(now_s: float, timeline: TimelineSnapshot | None, current_list: 
     return f"- {RECENT_LABEL}: {items} {ACTIVITY_RECORD}"
 
 
+def _recent_background_line(
+    timeline: TimelineSnapshot | None,
+    current_list: str | None,
+    *,
+    at_home: bool | None,
+    heartbeat: bool,
+) -> str | None:
+    """最近完成有一筆標成 `(another conversation)` 的才加：那些只當背景（ADR-0343 §26）.
+
+    照模型看到的標記判斷（別段對話做完、但是目前這張的，標的是目前這張，不算）。家裡要看全部、
+    心跳沒有人在場（這一輪的工作可能正需要那些），都不加。
+    """
+    if timeline is None or at_home is True or heartbeat:
+        return None
+    elsewhere = f" ({RECENT_ELSEWHERE})"
+    tags = (
+        _which_list(here, _event_list(kind, subject, metadata), current_list)
+        for kind, _at, subject, metadata, here in timeline.recent
+    )
+    return f"- {RECENT_ELSEWHERE_NOTE}" if elsewhere in tags else None
+
+
 def _records_start_line(timeline: TimelineSnapshot | None) -> str | None:
     """只在有「沒有紀錄」時告訴模型可信紀錄從哪裡開始（之前的沒有記，不代表沒發生）。"""
     if timeline is None or timeline.records_start_ms is None:
@@ -659,6 +690,11 @@ async def build_continuity_block(
         if not sns:  # 外人觸發的回合不帶看板與最近完成的任務（照無痕；ToolLayer 也不放看板）
             board, current_list = await _mission_line(identity, now_s, mission_ctx)
             lines.append(_recent_line(now_s, timeline, current_list))
+            background = _recent_background_line(
+                timeline, current_list, at_home=at_home, heartbeat=heartbeat
+            )
+            if background is not None:
+                lines.append(background)
             lines.append(board)
         running = running_subagents_line(soul, session_id, now_s)
         if running is not None:

@@ -39,7 +39,7 @@ from src.services.dispatch_callback_store import get_callback_store
 from src.services.hooks.lifecycle import notify_task_completed, notify_tasks_created
 from src.services.isolation.policy import session_project_id_strict, session_project_root
 from src.services.mission_conversation import ConversationLookupError, board_conversation
-from src.services.mission_status import board_text, task_status_parts
+from src.services.mission_status import PLAIN_PROGRESS_WORDS, board_text, task_status_parts
 from src.services.resource_manager import resource_manager
 from src.services.subagent_registry import subagent_registry
 from src.services.tool_errors import (
@@ -760,7 +760,7 @@ MISSION_TOOLS_SCHEMA = {
             "清單（可依合理假設拆解，毋須先追問細節）；執行中以 update_status 回報、"
             "get_board 查看。計畫要調整時用 add_tasks 加步驟、edit_task 改寫或 remove_task "
             "拿掉還沒開始的步驟，不要為了改一步重建整張：做到一半的清單不能整張換新。"
-            "身分由系統自動注入。"
+            f"{PLAIN_PROGRESS_WORDS}。身分由系統自動注入。"
         ),
         "parameters": native_parameters("mission_tools"),
     },

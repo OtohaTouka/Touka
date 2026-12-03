@@ -2,6 +2,11 @@ import { expect, test, type Page } from "@playwright/test";
 import { newSoulAccount, PASSWORD, seedChats } from "./lib/activity";
 import { adminLogin } from "./lib/api";
 import {
+  missionRequest,
+  PLAIN_PROGRESS_WORDS,
+  RECENT_BACKGROUND_NOTE,
+  RECENT_CURRENT_TAG,
+  RECENT_ELSEWHERE_TAG,
   TASK_ADDED,
   TASK_EDITED,
   TASK_RUN_GOAL,
@@ -11,6 +16,7 @@ import {
   taskRunRequest,
 } from "./lib/constants";
 import { modelCalls, modelHeldCount, releaseModel, resetRecorders } from "./lib/control";
+import type { ModelCall } from "./lib/fake_model";
 import { approveButton } from "./lib/hook_checks";
 import { clickChatInList, composer, loginInBrowser, sendMessage, shot } from "./lib/ui";
 
@@ -51,6 +57,16 @@ async function sendAndFinish(page: Page, text: string, toolResults: number): Pro
     }, { timeout: 30_000 })
     .toBe(true);
   await expect(stopButton(page)).toHaveCount(0, { timeout: 30_000 });
+}
+
+/** 這句話那一輪的第一次模型呼叫（還沒有工具結果、不是審查員）。 */
+async function firstCallFor(text: string): Promise<ModelCall | undefined> {
+  return (await modelCalls()).find((each) => each.turnText.includes(text) && each.toolResults === 0 && !each.reviewer);
+}
+
+/** 送給模型的全部文字，含系統備註。 */
+async function promptFor(text: string): Promise<string> {
+  return (await firstCallFor(text))?.allText ?? "";
 }
 
 /** 停靠列在最後一則訊息的下面。 */
@@ -161,4 +177,32 @@ test("兩段對話各一張，切回來各自正確；做完的清單到你下�
   await sendAndFinish(page, "實際驗證：再說一句話", 0);
   await expect(dock(page)).toHaveCount(0);
   await shot(page, info, "done-hidden-after-next-message");
+});
+
+test("第二段對話問進度：給模型的備註把第一段做完的步驟標成另一段對話、只當背景", async ({ page }, info) => {
+  // 第 149 項試用（12/03）：第二段對話的靈魂把第一段的步驟當成這段的，修好後又每次主動提起
+  await openSeededChat(page, "task-scope", "TaskScopeSoul", ["範圍甲", "範圍乙"]);
+  const askSecond = "實際驗證：乙現在進度如何";
+  const askFirst = "實際驗證：甲現在進度如何";
+
+  await sendAndFinish(page, taskRunRequest(false), 3); // 甲：R1 做完
+  await clickChatInList(page, "範圍乙");
+  await sendAndFinish(page, missionRequest(), 1); // 乙：另一張清單，還沒做
+  // 建清單的那一輪還沒有清單區塊，提醒要在工具說明裡（第 149 項試用）
+  expect((await firstCallFor(missionRequest()))?.toolText).toContain(PLAIN_PROGRESS_WORDS);
+  await sendAndFinish(page, askSecond, 0);
+  await expect(dock(page)).toContainText("任務清單 0／2");
+  const second = await promptFor(askSecond);
+  expect(second).toMatch(/task R1 done [^;\n]*\(another conversation\)/);
+  expect(second).toContain(RECENT_ELSEWHERE_TAG);
+  expect(second).toContain(RECENT_BACKGROUND_NOTE);
+  expect(second).not.toContain(RECENT_CURRENT_TAG);
+  expect(second).toContain(PLAIN_PROGRESS_WORDS); // 這一輪開始時已有清單
+  await shot(page, info, "second-chat-asks");
+
+  await clickChatInList(page, "範圍甲");
+  await sendAndFinish(page, askFirst, 0);
+  const first = await promptFor(askFirst);
+  expect(first).toMatch(/task R1 done [^;\n]*\(current task list\)/);
+  expect(first).not.toContain(RECENT_BACKGROUND_NOTE); // 只有這段對話做完的
 });
