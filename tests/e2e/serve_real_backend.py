@@ -34,6 +34,7 @@ parser.add_argument("--fake-model-api-key", required=True)
 parser.add_argument("--web-origin", required=True)
 parser.add_argument("--fake-mcp-port", type=int, required=True)
 parser.add_argument("--heartbeat-token", required=True)
+parser.add_argument("--reviewer-model", required=True)
 args = parser.parse_args()
 
 sandbox_root = Path(enable_smoke_sandbox("e2e_real"))
@@ -74,6 +75,12 @@ os.environ.update(  # noqa: ENV_SSOT_VIOLATION - 沙盒建好之後、載入產�
     json.dumps({"mcpServers": {"e2e": {"url": f"http://{HOST}:{args.fake_mcp_port}/mcp"}}}),
     encoding="utf-8",
 )
+# Auto 的審查員也用假模型（一律放行，ADR-0295 決定 13）：設定頁的審查員選單只收原生供應商的模型，
+# 只能在載入產品之前改沙盒裡的設定。只有切到 Auto 的對話會送審。
+autonomy_file = sandbox_root / "config" / "autonomy.json"
+autonomy = json.loads(autonomy_file.read_text(encoding="utf-8"))
+autonomy["auto_review"]["model"] = args.reviewer_model
+autonomy_file.write_text(json.dumps(autonomy), encoding="utf-8")
 sys.stdout.write(f"SANDBOX_ROOT={sandbox_root}\n")
 sys.stdout.flush()
 

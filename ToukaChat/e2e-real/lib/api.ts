@@ -55,16 +55,18 @@ export async function replaceInitialPassword(email: string, current: string, nex
   await call("POST", "/v1/auth/change-password", token, { current_password: current, new_password: next });
 }
 
-/** 新靈魂預設 Base 沒有工具，要指定 Owner 才看得到工具。 */
-export async function createSoul(token: string, soulId: string = SOUL_ID): Promise<void> {
+export const SOUL_TOOLS = ["read", "write", "list", "ask_user", "dispatch_subagent", "mission_tools", MCP_TOOL];
+
+/**
+ * 新靈魂預設 Base 沒有工具，要指定 Owner 才看得到工具。工具清單有 `mission_tools` 時派子代理走背景，
+ * 沒有就等它做完。
+ */
+export async function createSoul(token: string, soulId: string = SOUL_ID, tools: readonly string[] = SOUL_TOOLS): Promise<void> {
   await call("POST", "/v1/souls", token, {
     agent_id: soulId,
     name: soulId,
     persona: "實際驗證用",
-    config: {
-      base_model: FAKE_MODEL_ID,
-      enabled_tools: ["read", "write", "list", "ask_user", "dispatch_subagent", "mission_tools", MCP_TOOL],
-    },
+    config: { base_model: FAKE_MODEL_ID, enabled_tools: tools },
   });
   const identity = await call<{ agent_overrides?: Record<string, unknown> }>("GET", "/v1/identity", token);
   await call("POST", "/v1/identity", token, {
@@ -218,7 +220,7 @@ export async function savedMessages(token: string, sessionId: string): Promise<S
 
 export interface SavedSnapshot {
   revision: string;
-  session: { title: string; is_home: boolean; home_for_agent: string | null };
+  session: { title: string; is_home: boolean; home_for_agent: string | null; auth_level?: string };
 }
 
 /** 存檔裡這段對話的版本與欄位；畫面重新核對時讀的就是這個。 */

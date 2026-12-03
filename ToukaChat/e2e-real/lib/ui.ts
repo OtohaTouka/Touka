@@ -55,10 +55,43 @@ export async function selectSoul(page: Page, soulId: string = SOUL_ID): Promise<
   await expect(picker).toContainText(soulId);
 }
 
+/** 新增一段對話再選靈魂（新增對話時選單會換回預設模型）；畫面上的模式選單要有對話才出現。 */
+export async function newChatWith(page: Page, soul: string = SOUL_ID): Promise<void> {
+  await page.getByRole("button", { name: "新增對話" }).click();
+  await selectSoul(page, soul);
+}
+
 /** 用 Enter 送：換模型的提示可能還蓋在「傳送」鈕上，點按鈕要等提示消失。 */
 export async function sendMessage(page: Page, text: string): Promise<void> {
   await composer(page).fill(text);
   await composer(page).press("Enter");
+}
+
+/** 重新整理，等畫面查完這段對話的串流狀態、該做的請求都做完。 */
+export async function reloadAndSettle(page: Page): Promise<void> {
+  const checked = page.waitForResponse((response) => response.url().includes("/stream/state"));
+  await page.reload();
+  await composer(page).waitFor();
+  await checked;
+  await page.waitForLoadState("networkidle");
+}
+
+/** 輸入框上方的模式選單換成 Auto（Manual 和 Auto 之間不用確認）。 */
+export async function switchToAuto(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Manual", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Auto/ }).click();
+  await expect(page.getByRole("button", { name: "Auto", exact: true })).toBeVisible();
+}
+
+/**
+ * 右邊的工具面板打開到 SYSTEM 分頁（Token Usage 在這裡，每 8 秒更新）。開關按一下是切換，所以先看它的
+ * aria-expanded；面板收起時裡面的分頁仍算看得見，不能拿來判斷。
+ */
+export async function openSystemPanel(page: Page): Promise<void> {
+  const toggle = page.getByRole("button", { name: "工具面板", exact: true });
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await page.getByRole("button", { name: "SYSTEM", exact: true }).click();
 }
 
 /** 沒有保存提示：沒有通知、沒有「重新核對保存結果」按鈕，也沒有保存的狀態列。 */
