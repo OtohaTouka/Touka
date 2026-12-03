@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections import OrderedDict
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -676,6 +677,124 @@ async def test_recent_completions_window_limit_and_order(clock: dict[str, float]
     )
 
 
+async def test_recent_completions_say_which_conversation(clock: dict[str, float]) -> None:
+    """清單每段對話一張、編號都從 t1 起（ADR-0343）：每筆標明是哪段對話的（12/03 試用）."""
+    here, other = _sid(), _sid()
+    await _event("task_done", at=_ms(NOW - 3600), subject="m1/t1", session_id=other,
+                 metadata={"task_id": "t1"})
+    await _event("mission_completed", at=_ms(NOW - 3000), subject="1a2b3c4d-m", session_id=other)
+    await _event("task_done", at=_ms(NOW - 600), subject="m2/t2", session_id=here,
+                 metadata={"task_id": "t2"})
+    await _event("task_done", at=_ms(NOW - 300), subject="m0/t3", metadata={"task_id": "t3"})
+
+    def recent(block: str) -> str:
+        return next(row for row in block.splitlines() if row.startswith(f"- {cs.RECENT_LABEL}"))
+
+    def items(*parts: str) -> str:
+        return f"- {cs.RECENT_LABEL}: {'; '.join(parts)} {cs.ACTIVITY_RECORD}"
+
+    t3 = f"task t3 done 5m ago, {_minute(NOW - 300)}"
+    t2 = f"task t2 done 10m ago, {_minute(NOW - 600)}"
+    mission = f"mission 1a2b3c4d completed 50m ago, {_minute(NOW - 3000)}"
+    # 這裡沒有目前的清單：這段對話做完的都算這段對話的另一張
+    this, another = f"({cs.RECENT_OTHER_LIST_HERE})", f"({cs.RECENT_ELSEWHERE})"
+    assert recent(await _v1(here)) == items(
+        f"{t3} {another}", f"{t2} {this}", f"{mission} {another}"
+    )
+    assert recent(await _v1(other)) == items(
+        f"{t3} {another}", f"{t2} {another}", f"{mission} {this}"
+    )
+    assert recent(await _v1(_sid())) == items(
+        f"{t3} {another}", f"{t2} {another}", f"{mission} {another}"
+    )
+    # 不屬於任何對話的請求不標
+    assert recent(await _v1()) == items(t3, t2, mission)
+    assert "any conversation" in cs.RECENT_LABEL
+
+
+async def test_recent_completions_mark_the_current_list(
+    clock: dict[str, float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """同一段對話換過清單、或清單換家搬過來：照清單編號標，不只看對話（DEV-B 第 2 輪）."""
+    here, old_home = _sid(), _sid()
+    monkeypatch.setattr(cs, "board_conversation", AsyncMock(return_value=here))
+    mission = await MissionManager().initialize_mission(
+        identity=_soul(), goal="g", initial_tasks=[{"id": "t1", "description": "x"}],
+        conversation=here,
+    )
+    current = mission.mission_id
+    for at, sid, list_id, task in (
+        (600, here, current, "t1"),  # 目前這張
+        (1200, here, "an-earlier-list", "t1"),  # 同一段對話換掉的那張、或外部派工的看板
+        (1800, old_home, current, "t2"),  # 換家前在舊家做完的，清單已經搬過來
+    ):
+        await _event("task_done", at=_ms(NOW - at), subject=f"{list_id}/{task}", session_id=sid,
+                     metadata={"mission_id": list_id, "task_id": task})
+
+    def recent() -> str:
+        return next(row for row in block.splitlines() if row.startswith(f"- {cs.RECENT_LABEL}"))
+
+    def done(task: str, ago: str, at: int, tag: str) -> str:
+        return f"task {task} done {ago} ago, {_minute(NOW - at)} ({tag})"
+
+    block = await _v1(here, mission_ctx=_ctx(here))
+    assert recent() == (
+        f"- {cs.RECENT_LABEL}: {done('t1', '10m', 600, cs.RECENT_CURRENT_LIST)}; "
+        f"{done('t1', '20m', 1200, cs.RECENT_OTHER_LIST_HERE)}; "
+        f"{done('t2', '30m', 1800, cs.RECENT_CURRENT_LIST)} {cs.ACTIVITY_RECORD}"
+    )
+    # 整張做完：mission 那筆也是目前這張
+    await _event("mission_completed", at=_ms(NOW - 60), subject=current, session_id=here)
+    block = await _v1(here, mission_ctx=_ctx(here))
+    assert recent().split(": ", 1)[1].startswith(
+        f"mission {current[:8]} completed 1m ago, {_minute(NOW - 60)} ({cs.RECENT_CURRENT_LIST}); "
+    )
+
+
+async def test_recent_completions_only_say_the_conversation_when_the_board_is_unread(
+    clock: dict[str, float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """讀不到清單時不說是不是目前這張：只標對話（DEV-B 第 3 輪）."""
+    here = _sid()
+    monkeypatch.setattr(cs, "board_conversation", AsyncMock(side_effect=RuntimeError("down")))
+    await _event("task_done", at=_ms(NOW - 600), subject="m1/t1", session_id=here,
+                 metadata={"mission_id": "m1", "task_id": "t1"})
+    await _event("task_done", at=_ms(NOW - 1200), subject="m2/t1", session_id=_sid(),
+                 metadata={"mission_id": "m2", "task_id": "t1"})
+    block = await _v1(here, mission_ctx=_ctx(here))
+    assert f"- {cs.MISSION_LABEL}: unknown (read failed)" in block
+    assert (
+        f"task t1 done 10m ago, {_minute(NOW - 600)} ({cs.RECENT_HERE}); "
+        f"task t1 done 20m ago, {_minute(NOW - 1200)} ({cs.RECENT_ELSEWHERE}) "
+        f"{cs.ACTIVITY_RECORD}"
+    ) in block
+
+
+async def test_mission_line_returns_the_list_even_when_it_is_done(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """整張做完時不放看板，但做完的那幾筆仍是目前這張（§24）."""
+    done = SimpleNamespace(mission_id="m-done", status="DONE", tasks=[], updated_at=NOW)
+    manager = SimpleNamespace(get_current_mission=AsyncMock(return_value=done))
+    monkeypatch.setattr(cs, "board_conversation", AsyncMock(return_value="c"))
+    monkeypatch.setattr(cs, "MissionManager", lambda: manager)
+    line, current = await cs._mission_line(_soul(), NOW, _ctx("c"))
+    assert cs.NO_ACTIVE_MISSION in line
+    assert current == "m-done"
+
+
+async def test_mission_line_treats_a_bad_board_as_unread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """清單形狀不對（沒有編號）也只當成讀不到，不讓整輪失敗（DEV-B 第 3 輪）."""
+    odd = SimpleNamespace(status="DOING", tasks=[], updated_at=NOW)
+    manager = SimpleNamespace(get_current_mission=AsyncMock(return_value=odd))
+    monkeypatch.setattr(cs, "board_conversation", AsyncMock(return_value="c"))
+    monkeypatch.setattr(cs, "MissionManager", lambda: manager)
+    assert await cs._mission_line(_soul(), NOW, _ctx("c")) == (
+        f"- {cs.MISSION_LABEL}: unknown (read failed)",
+        cs.BOARD_UNREAD,
+    )
+
+
 async def test_records_start_only_when_something_is_unrecorded(clock: dict[str, float]) -> None:
     start = NOW - 10 * DAY
     await set_system_setting(TRUSTED_TIMELINE_EPOCH_KEY, str(_ms(start)))
@@ -757,17 +876,19 @@ async def test_full_block_stays_small(clock: dict[str, float]) -> None:
         subject="r1",
         metadata={"pulses_total": 3, "pulses_done": 3, "turns": 9, "end": "completed"},
     )
-    for index in range(3):
+    for index in range(3):  # 最長的標記：這段對話的另一張清單（ADR-0343 §24）
         await _event(
             "task_done",
             at=_ms(NOW - index * 3600),
             subject=f"m/T{index}",
+            session_id=sid,
             metadata={"task_id": f"T{index}"},
         )
     block = await _v1(sid)
     assert _BREAK_NOTE_PREFIX in block  # 真的測到補在行尾的那種
-    # 較早幾輪那一行最長約 300 字（11/24 加），其他行不變
-    assert len(block) <= 1550
+    assert block.count(f"({cs.RECENT_OTHER_LIST_HERE})") == 3
+    # 較早幾輪那一行最長約 300 字（11/24 加）；最近完成每筆標清單，最長多約 120 字（12/03 加）
+    assert len(block) <= 1650  # 12/03 量到 1596
 
 
 async def test_model_written_task_ids_are_only_shown_hashed(clock: dict[str, float]) -> None:

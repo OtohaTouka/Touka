@@ -177,6 +177,7 @@ async def test_snapshot_reads_only_this_soul_and_leaves_out_this_turn() -> None:
         _row("t2", "task_doing", at=50, subject="m/T1"),  # 不是完成
         _row("t3", "task_done", at=60, subject="m/T2"),
         _row("t4", "mission_completed", at=70, subject="m"),
+        _row("t5", "task_done", at=65, subject="m/T3", session_id="chat-a"),
         _row("o1", "user_turn", at=99, subject="m-x", session_id="chat-a", agent=OTHER),
     ):
         await db_mod.insert_event(row)
@@ -190,11 +191,18 @@ async def test_snapshot_reads_only_this_soul_and_leaves_out_this_turn() -> None:
     assert snapshot.last_turn_here_ms == 10
     assert snapshot.last_human_ms == 20
     assert snapshot.last_run == ("heartbeat_finished", 35, {"end": "completed"})
-    assert [(kind, at) for kind, at, _subject, _meta in snapshot.recent] == [
-        ("mission_completed", 70),
-        ("task_done", 60),
+    # 每段對話的完成都讀，另外標是不是這段對話的（ADR-0343 §24）
+    assert [(kind, at, here) for kind, at, _subject, _meta, here in snapshot.recent] == [
+        ("mission_completed", 70, False),
+        ("task_done", 65, True),
+        ("task_done", 60, False),
     ]
     assert snapshot.records_start_ms == 7  # 全域與這個靈魂的起點取較晚的
+    # 空字串和寫入時一樣當成沒有對話：不標
+    blank = await db_mod.read_snapshot(
+        SOUL, session_id="", exclude_message_id=None, since_ms=6, limit=3
+    )
+    assert [here for *_rest, here in blank.recent] == [None, None, None]
     empty = await db_mod.read_snapshot(
         OTHER, session_id=None, exclude_message_id=None, since_ms=0, limit=3
     )
