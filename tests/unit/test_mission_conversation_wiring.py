@@ -193,7 +193,7 @@ async def test_a_lookup_error_shows_no_board_in_the_read_paths(
     with patch("src.middleware.layers.tool.permission_service", _allow_all()):
         await ToolLayer().process(request, ctx)
     assert "GOAL-PLAIN" not in request.system
-    assert "read failed" in await cs._mission_line(A, 0.0, ctx)
+    assert "read failed" in (await cs._mission_line(A, 0.0, ctx))[0]
     assert finder.await_count == 2
 
 
@@ -485,11 +485,11 @@ async def test_the_now_block_reads_this_conversations_board(
     finder = AsyncMock(return_value="c1")
     monkeypatch.setattr(cs, "board_conversation", finder)
     ctx = _ctx(A, "c1")
-    line = await cs._mission_line(A, 0.0, ctx)
+    line, _list = await cs._mission_line(A, 0.0, ctx)
     assert "here" in line and "there" not in line
     finder.assert_awaited_with(ctx, A)
     finder.return_value = None
-    assert cs.NO_ACTIVE_MISSION in await cs._mission_line(A, 0.0, ctx)
+    assert cs.NO_ACTIVE_MISSION in (await cs._mission_line(A, 0.0, ctx))[0]
 
 
 async def test_inject_continuity_passes_the_request_context(

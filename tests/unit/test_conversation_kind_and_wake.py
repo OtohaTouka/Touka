@@ -42,7 +42,7 @@ def _isolated(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cs, "_last_request_at", OrderedDict())
     monkeypatch.setattr(cs, "get_current_epoch", lambda: NOW)
     monkeypatch.setattr(cs, "_read_timeline", AsyncMock(return_value=None))
-    monkeypatch.setattr(cs, "_mission_line", AsyncMock(return_value="- Mission board: n/a"))
+    monkeypatch.setattr(cs, "_mission_line", AsyncMock(return_value=("- Mission board: n/a", None)))
     monkeypatch.setattr(cs, "unreported_children", AsyncMock(return_value=Unreported(0, None)))
 
 

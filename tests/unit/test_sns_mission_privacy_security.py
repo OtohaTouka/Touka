@@ -37,7 +37,9 @@ def _mission() -> SimpleNamespace:
         artifact_ref=None,
         updated_at=_NOW - 60,
     )
-    return SimpleNamespace(status="DOING", goal=_GOAL, tasks=[task], updated_at=_NOW - 60)
+    return SimpleNamespace(
+        mission_id="m1", status="DOING", goal=_GOAL, tasks=[task], updated_at=_NOW - 60
+    )
 
 
 def _timeline() -> TimelineSnapshot:

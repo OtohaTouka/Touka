@@ -365,7 +365,7 @@ async def test_a_failed_or_undelivered_sns_turn_is_not_recorded(
 def frozen(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cs, "_last_request_at", OrderedDict())
     monkeypatch.setattr(cs, "get_current_epoch", lambda: NOW)
-    monkeypatch.setattr(cs, "_mission_line", AsyncMock(return_value="- Mission board: n/a"))
+    monkeypatch.setattr(cs, "_mission_line", AsyncMock(return_value=("- Mission board: n/a", None)))
     monkeypatch.setattr(cs, "unreported_children", AsyncMock(return_value=Unreported(0, None)))
     monkeypatch.setattr(cs.session_service, "home_session_ids", AsyncMock(return_value=["home-1"]))
 

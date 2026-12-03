@@ -1,6 +1,6 @@
 # ADR-0267：記憶系統第二批段 4：可信活動時間軸與時間感（continuity v1）
 
-- 狀態：✅ 已接受（維護者 2026-10-15 核准記憶系統第二批計畫，心跳也注入；本 ADR 是第 4 段的 PR，照一般驗收）〔ADR-0285 修訂已知限制最後一條：看板那一行的任務 id 也改用 `safe_ref`〕〔ADR-0286 修訂記憶事件的時機：封存只在 `archive_fact` 回 archived 或 detached 時記〕〔[ADR-0086](0086-incognito-mode.md) 2026-11-24 修訂：無痕時 ToolLayer 也不讀看板、不放 `<mission_awareness>`，和本 ADR 的「無痕不讀任務看板」一致〕〔[ADR-0343](0343-task-list-per-conversation.md) §24 2026-12-03 修訂：最近完成每筆標明 this／another conversation，標籤加 any conversation〕
+- 狀態：✅ 已接受（維護者 2026-10-15 核准記憶系統第二批計畫，心跳也注入；本 ADR 是第 4 段的 PR，照一般驗收）〔ADR-0285 修訂已知限制最後一條：看板那一行的任務 id 也改用 `safe_ref`〕〔ADR-0286 修訂記憶事件的時機：封存只在 `archive_fact` 回 archived 或 detached 時記〕〔[ADR-0086](0086-incognito-mode.md) 2026-11-24 修訂：無痕時 ToolLayer 也不讀看板、不放 `<mission_awareness>`，和本 ADR 的「無痕不讀任務看板」一致〕〔[ADR-0343](0343-task-list-per-conversation.md) §24 2026-12-03 修訂：最近完成每筆標明是目前清單、這段對話的另一張或另一段對話，標籤加 any conversation，區塊上限約 1,650〕
 - 修訂：2026-11-24 `<continuity>` 在「這段對話上一輪」後面多一行這段對話較早幾輪的時間（user_turn，最近 5 輪、舊到新、隔 1 小時以上標出間隔；長間隔已經掉出清單時，同一行補上最近一次長間隔）；沒有紀錄或讀不到就不加，心跳、無痕與 SNS 觸發的請求不加（SNS 的家模式借用家的 session）。區塊上限因此從約 1,200 字元變成約 1,550 字元，每次請求多兩個查詢：一個走索引取最近 5 輪，一個找最近一次長間隔（走索引掃這個靈魂全部的 user_turn 再篩這段對話，和既有的「上一輪」查詢同一級；事件表變大時可再加 `(agent_id, kind, session_id, occurred_at)` 索引）。已知：編輯或刪掉的舊分支那幾輪也會列出（時間仍是人真的送出的時間）；「上一輪」從記憶體取值時，兩行可能對不上（兩行都標來源）；只顯示最近一次長間隔，之後又有一次超過 1 小時但較短的間隔時，會換成那一次。前一輪的區塊不存進紀錄，模型回頭看自己說過的「隔了幾天」找不到依據，曾把對的話收回（維護者 11/24 試用）。2026-11-19 新事件 `group_turn`、`sns_turn`（會重複發生，只記在哪）；家裡多一行最近 24 小時在群聊與 SNS 說過幾次，子對話與心跳頻道多一行自己的編號（by [ADR-0323](0323-group-heartbeat-home-tool-results.md) PR 3）。2026-11-19 不是靈魂的代理人跑心跳也注入精簡 `<continuity>`，心跳多一行沒帶技能與專案（by [ADR-0323](0323-group-heartbeat-home-tool-results.md) PR 2）。2026-11-19 `<continuity>` 多「這段對話是什麼」一行，心跳另寫第幾個脈衝、被誰叫醒與重跑說明（ADR-0322 PR 3）。2026-11-17 心跳結束原因多 `crashed`（重啟時發現沒跑完）、新事件種類 `heartbeat_skipped`（入口被擋，原因只有固定列舉），是「只在做成之後記」的例外；模型錯誤另記種類（[ADR-0318](0318-stop-timeout-failure-made-clear.md) 決定 9）。同日在家裡多一行「其他對話有新活動、還沒回報」（段數與最後活動時間，標對話紀錄的時間），SNS 觸發的請求不加（[ADR-0319](0319-tool-records-carried-into-next-turn.md) 第 10 點）。2026-11-18 再多一行「背景派出、最近結束的子代理」（結果種類、讀過沒有，沒讀的附讀結果的憑證），SNS 觸發的請求不加（ADR-0319 第 12 點）。
 - 日期：2026-10-15
 - 決策者：維護者
@@ -73,13 +73,13 @@
 - Since your previous turn in this conversation: 12m (server memory)
 - Last message from a human (any conversation): 2d 4h ago, 2026-10-13 12:02 (activity record)
 - Last autonomous run: ended 6h 0m ago, …, 3/3 pulses, completed (activity record)
-- Recently completed (any conversation, last 7 days, newest first, max 3): task T3 done … (this conversation); mission 1a2b3c4d finalized … (another conversation) (activity record)
+- Recently completed (any conversation, last 7 days, newest first, max 3): task T3 done … (current task list); mission 1a2b3c4d finalized … (another conversation) (activity record)
 - Mission board: … details are in the <mission_awareness> block. (mission board)
 - Activity records start … (Asia/Taipei); anything earlier was not recorded.
 ```
 
 - 這段對話上一輪：記憶體（伺服器，標 `(server memory)`，絕不出現前端時間的標示）→ 事件表 user_turn（同一個對話、排除這一輪的訊息 id，重新生成時這一輪已記過）→ 對話樹（標成可能來自使用者裝置的時鐘，絕不寫進事件表）→ 不知道。
-- 上次人類訊息：任何對話的 user_turn，排除這一輪。上次自主執行：只算有結束紀錄的 run。最近完成：`task_done`／`mission_completed`／`mission_finalized`，7 天內、最多 3 筆（2026-12-03 ADR-0343 §24 修訂：照舊列所有對話的，每筆標 `(this conversation)` 或 `(another conversation)`，標籤加 any conversation）；只顯示 kind、`safe_ref` 過的任務 id、mission uuid 前 8 碼與時間。任務看板照舊讀 MissionManager（SSOT）。
+- 上次人類訊息：任何對話的 user_turn，排除這一輪。上次自主執行：只算有結束紀錄的 run。最近完成：`task_done`／`mission_completed`／`mission_finalized`，7 天內、最多 3 筆（2026-12-03 ADR-0343 §24 修訂：照舊列所有對話的，每筆標 `(current task list)`、`(this conversation, another task list)` 或 `(another conversation)`，標籤加 any conversation）；只顯示 kind、`safe_ref` 過的任務 id、mission uuid 前 8 碼與時間。任務看板照舊讀 MissionManager（SSOT）。
 - 可信紀錄起點只在上面三行有「none recorded」時出現（之前沒記不代表沒發生）。
 - HEADER 加一句「存進記憶時寫絕對日期，不要寫『N 小時前』」。
 - 一次請求只開一條連線讀事件表（`read_snapshot`）。讀不到時三行寫 `unavailable (the activity record could not be read)`、不出現起點行，區塊照樣送出、不丟例外。

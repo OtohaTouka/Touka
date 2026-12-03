@@ -158,8 +158,9 @@ RECENT_LABEL = (
     f"Recently completed (any conversation, last {RECENT_WINDOW_DAYS} days, newest first, "
     f"max {RECENT_LIMIT})"
 )
-# 每筆標明是不是這段對話的（ADR-0343 §24）；沒有對話的請求不標
-RECENT_HERE = "this conversation"
+# 每筆標明是哪張清單的（編號都從 t1 起，ADR-0343 §24）；沒有對話的請求不標
+RECENT_CURRENT_LIST = "current task list"
+RECENT_OTHER_LIST_HERE = "this conversation, another task list"
 RECENT_ELSEWHERE = "another conversation"
 RECORDS_START_LABEL = "Activity records start"
 # 家裡：最近在群聊與 SNS 說過話（ADR-0323 家-4）；內容不在這段對話
@@ -375,17 +376,33 @@ def _run_line(now_s: float, timeline: TimelineSnapshot | None, *, heartbeat: boo
     return f"- {label}: ended {_when(now_s, at_ms)}, {detail} {ACTIVITY_RECORD}"
 
 
+def _which_list(here: bool | None, event_list: object, current_list: str | None) -> str:
+    """目前這張（含換家搬過來的）＞這段對話的另一張（換過清單、外部派工的看板）＞另一段對話."""
+    if here is None:
+        return ""
+    if current_list is not None and event_list == current_list:
+        return f" ({RECENT_CURRENT_LIST})"
+    return f" ({RECENT_OTHER_LIST_HERE if here else RECENT_ELSEWHERE})"
+
+
 def _completed_item(
-    now_s: float, kind: str, epoch_ms: int, subject: str, metadata: dict, here: bool | None
+    now_s: float,
+    current_list: str | None,
+    kind: str,
+    epoch_ms: int,
+    subject: str,
+    metadata: dict,
+    here: bool | None,
 ) -> str:
-    """只用系統產生的 id 與過濾過的任務 id；不顯示任何描述文字。標明是不是這段對話的."""
+    """只用系統產生的 id 與過濾過的任務 id；不顯示任何描述文字。標明是哪張清單的."""
     if kind == "task_done":
         what = f"task {safe_ref(metadata.get('task_id', '?'))} done"
+        event_list = metadata.get("mission_id")
     else:
         mission = safe_ref(subject[:_MISSION_REF_CHARS])
         what = f"mission {mission} {'finalized' if kind == 'mission_finalized' else 'completed'}"
-    where = "" if here is None else f" ({RECENT_HERE if here else RECENT_ELSEWHERE})"
-    return f"{what} {_when(now_s, epoch_ms)}{where}"
+        event_list = subject
+    return f"{what} {_when(now_s, epoch_ms)}{_which_list(here, event_list, current_list)}"
 
 
 def running_subagents_line(soul: AgentIdentity, session_id: str | None, now_s: float) -> str | None:
@@ -531,12 +548,12 @@ def _elsewhere_line(now_s: float, timeline: TimelineSnapshot | None) -> str | No
     return f"- {ELSEWHERE_LABEL} {' and '.join(parts)}; {ELSEWHERE_NOT_HERE} {ACTIVITY_RECORD}"
 
 
-def _recent_line(now_s: float, timeline: TimelineSnapshot | None) -> str:
+def _recent_line(now_s: float, timeline: TimelineSnapshot | None, current_list: str | None) -> str:
     if timeline is None:
         return f"- {RECENT_LABEL}: {TIMELINE_UNAVAILABLE}"
     if not timeline.recent:
         return f"- {RECENT_LABEL}: {NONE_RECORDED} {ACTIVITY_RECORD}"
-    items = "; ".join(_completed_item(now_s, *item) for item in timeline.recent)
+    items = "; ".join(_completed_item(now_s, current_list, *item) for item in timeline.recent)
     return f"- {RECENT_LABEL}: {items} {ACTIVITY_RECORD}"
 
 
@@ -556,19 +573,23 @@ def _ago(now_s: float, then_s: float | None) -> str:
     return f"{format_elapsed(elapsed_seconds(now_s, then_s, 's'))} ago" if then_s else "unknown"
 
 
-async def _mission_line(identity: AgentIdentity, now_s: float, ctx: Any) -> str:
+async def _mission_line(
+    identity: AgentIdentity, now_s: float, ctx: Any
+) -> tuple[str, str | None]:
     """和 ToolLayer 讀同一張任務清單（ctx 的身分、這段對話，ADR-0343）。SNS、無痕不讀看板.
 
-    要讀清單時才查對話；查詢出錯和讀不到一樣（DEV-B 修正）。
+    要讀清單時才查對話；查詢出錯和讀不到一樣（DEV-B 修正）。另回這張清單的編號（做完了也回），
+    給「最近完成」標哪幾筆是目前這張的（§24）。
     """
     try:
         conversation = await board_conversation(ctx, identity)
         mission = await MissionManager().get_current_mission(identity, conversation=conversation)
     except Exception:
         logger.exception("continuity: reading mission board failed")
-        return f"- {MISSION_LABEL}: unknown (read failed)"
+        return f"- {MISSION_LABEL}: unknown (read failed)", None
+    current_list = mission.mission_id if mission else None
     if not mission or mission.status == "DONE":  # 與 ToolLayer 注入 mission_awareness 同條件
-        return f"- {MISSION_LABEL}: {NO_ACTIVE_MISSION} {MISSION_BOARD}"
+        return f"- {MISSION_LABEL}: {NO_ACTIVE_MISSION} {MISSION_BOARD}", current_list
     # 任務 id 是模型取的：這個區塊標成事實，id 只顯示過濾過的參照（ADR-0285）
     doing = [f"{safe_ref(t.id)} (updated {_ago(now_s, t.updated_at)})" for t in mission.tasks
              if t.status == "DOING"]
@@ -576,7 +597,7 @@ async def _mission_line(identity: AgentIdentity, now_s: float, ctx: Any) -> str:
         f"- {MISSION_LABEL}: updated {_ago(now_s, mission.updated_at)}; in progress: "
         f"{', '.join(doing) or 'none'}; details are in the <{MISSION_AWARENESS}> block. "
         f"{MISSION_BOARD}"
-    )
+    ), current_list
 
 
 async def build_continuity_block(
@@ -631,8 +652,9 @@ async def build_continuity_block(
         lines.append(_human_line(now_s, timeline))
         lines.append(_run_line(now_s, timeline, heartbeat=heartbeat))
         if not sns:  # 外人觸發的回合不帶看板與最近完成的任務（照無痕；ToolLayer 也不放看板）
-            lines.append(_recent_line(now_s, timeline))
-            lines.append(await _mission_line(identity, now_s, mission_ctx))
+            board, current_list = await _mission_line(identity, now_s, mission_ctx)
+            lines.append(_recent_line(now_s, timeline, current_list))
+            lines.append(board)
         running = running_subagents_line(soul, session_id, now_s)
         if running is not None:
             lines.append(running)

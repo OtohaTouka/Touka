@@ -214,11 +214,16 @@
 
 維護者的試用（總覽板第 149 項，継燈代走）發現兩件事：另開一段對話請靈魂列兩步時，靈魂說「t1 在 15:50 就完成了」，那是前一段對話的清單；靈魂跟使用者說進度時用了「看板」「DONE／TODO」「t1」。
 
-### 24. `<continuity>` 的「最近完成」每筆標明是不是這段對話
+### 24. `<continuity>` 的「最近完成」每筆標明是哪張清單的
 
-- 原因：清單改成每段對話一張（§3），`<mission_awareness>` 與看板那一行都照對話讀，但「最近完成」（ADR-0267 §6）列的是這個靈魂所有對話的 `task_done`／`mission_completed`／`mission_finalized`，沒標是哪段。每張清單的編號都從 t1 起，模型分不出是哪一張。
-- 做法：照舊列這個靈魂所有對話的（7 天、最多 3 筆），每筆後面標 `(this conversation)` 或 `(another conversation)`；標籤改成 `Recently completed (any conversation, …)`，和 `Last message from a human (any conversation)` 對照。`_RECENT` 多讀一欄 `session_id IS ?`，用這一輪的對話編號（和記事件時同一個來源，`ctx` 的 `session_id`；空字串和寫入時一樣當成沒有對話）。沒有對話的請求不標。
-- 沒選只列這段對話的（第一版 `41a1ea66`，DEV-B 退回）：獨立模式的排程叫醒在自己的頻道做完的事，回到家就完全看不到，ADR-0267 要的「靈魂知道自己最近做了什麼」少了一塊；記憶評估的 `continuity_recent_done` 情境（完成記在較早的另一段對話）會穩定答不出來；新對話「最近完成」幾乎都是空的，可信紀錄起點那行每輪都會多出來。
+- 原因：清單改成每段對話一張（§3），`<mission_awareness>` 與看板那一行都照對話讀，但「最近完成」（ADR-0267 §6）列的是這個靈魂所有對話的 `task_done`／`mission_completed`／`mission_finalized`，沒標是哪張。每張清單的編號都從 t1 起，模型分不出是哪一張。
+- 做法：照舊列這個靈魂所有對話的（7 天、最多 3 筆），每筆後面標一個：
+  - `(current task list)`：事件的清單編號（`task_done` 的 metadata `mission_id`、另兩種的主題）就是這一輪讀到的這段對話的清單（做完了也算；換家搬過來的清單，在舊家做完的步驟也算）。
+  - `(this conversation, another task list)`：這段對話做完、但不是目前這張（同一段對話整張做完後換了新的、或改外部派工看板）。
+  - `(another conversation)`：其他對話做完的（含不屬於任何對話的那張）。
+- 標籤改成 `Recently completed (any conversation, …)`，和 `Last message from a human (any conversation)` 對照。`_RECENT` 多讀一欄 `session_id IS ?`，用這一輪的對話編號（和記事件時同一個來源，`ctx` 的 `session_id`；空字串和寫入時一樣當成沒有對話）。目前清單的編號由 `_mission_line` 讀看板時一併回傳，不多讀一次。沒有對話的請求不標。
+- 區塊最長多約 120 字（三筆都是最長的標記）；`test_full_block_stays_small` 改用這種情況，上限 1,650。
+- 沒選只列這段對話的（第一版 `41a1ea66`，DEV-B 第 1 輪退回）：獨立模式的排程叫醒在自己的頻道做完的事，回到家就完全看不到，ADR-0267 要的「靈魂知道自己最近做了什麼」少了一塊；記憶評估的 `continuity_recent_done` 情境（完成記在較早的另一段對話）會穩定答不出來；新對話「最近完成」幾乎都是空的，可信紀錄起點那行每輪都會多出來。只標對話（第二版 `56ea52a6`）也不夠：同一段對話換了新清單後，舊清單的 t1 會標成這段對話（DEV-B 第 2 輪）。
 
 ### 25. 清單區塊提醒跟使用者用一般說法
 
@@ -268,8 +273,8 @@ ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案
 - 讀不到時記錯的 `logSSOTError` 本身若丟例外，那一格停在讀取中、期間要求的再讀被丟掉，直到下一次要讀（理論情況：logger 本身不丟）。
 - 讀取的佇列以對話編號為準、不分帳號：舊帳號的讀取掛住時，換帳號後同一個對話編號的讀取要等它逾時（`TASK_LIST_READ_TIMEOUT_MS`，20 秒）才送；舊帳號那次的結果照樣不寫（要讓佇列認帳號超過 3 行，沒做）。
 - 讀取的逾時含讀回應內容；`fetchTouka` 送出前若要先續期憑證，續期本身沒有逾時（所有請求共用的路徑），掛住時讀取也跟著等。
-- 「最近完成」照記事件時的對話編號標（§24）：換家之後，舊家做完的步驟在新家標成 `another conversation`（清單本身會搬過去）；改 DispatchAgent 看板的靈魂，完成事件標在動手那段對話。
-- 記事件用的是這一輪原本的對話編號，清單用的是核對過的 `board_conversation`：核對不過（例如 IDE 的請求者不是對話擁有者）時，改的是不屬於任何對話的那張，事件卻標成這段對話（少見，不會串到別人）。
+- 「最近完成」的標記只是提示（§24）：模型仍可能沒注意，把另一張清單的 t1 當成這張的；下次試用再看一次。
+- 記事件用的是這一輪原本的對話編號，清單用的是核對過的 `board_conversation`：核對不過（例如 IDE 的請求者不是對話擁有者）時，改的是不屬於任何對話的那張，事件記在這段對話；之後在這段對話讀，標成 `this conversation, another task list`（少見，不會串到別人）。
 - 最多 3 筆、新到舊：別段對話最近做完很多事時，這段對話做完的步驟可能被擠出去；這段對話目前清單的狀態仍在 `<mission_awareness>`。
 - 一般說法的提醒（§25）只在清單還沒全部做完、有注入 `<mission_awareness>` 時出現；做完之後的那幾輪，模型從 `<continuity>` 和 `get_board` 讀到的仍是 t1、DONE 這類字。
 
@@ -313,8 +318,10 @@ ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案
 
 ## 驗證（試用後修正）
 
-- `tests/unit/test_continuity_block.py::test_recent_completions_say_which_conversation`：兩段對話與沒有對話各有完成事件，從這段、另一段、新的對話讀，各筆標得對；沒有對話的請求不標；標籤寫 any conversation。`test_full_block_stays_small` 的三筆完成在這個例子都標 `another conversation`，是最長的情況，仍在上限內。
+- `tests/unit/test_continuity_block.py::test_recent_completions_say_which_conversation`：兩段對話與沒有對話各有完成事件，從這段、另一段、新的對話讀，各筆標得對；沒有對話的請求不標；標籤寫 any conversation。
+- `tests/unit/test_continuity_block.py::test_recent_completions_mark_the_current_list`：目前這張、同一段對話的另一張、換家前在舊家做完的（同一張）、整張做完的 mission 事件，各自標得對。
+- `test_full_block_stays_small`：三筆都是 `this conversation, another task list`（最長），量到 1,596，上限改 1,650。
 - `tests/unit/test_continuity_events_db.py`：快照讀到所有對話的完成並帶「是不是這段對話」；對話編號是空字串時不標。
 - `tests/unit/test_mission_awareness_pipeline_order.py::test_render_mission_block_asks_for_plain_words_with_the_user`：提醒只出現一次、在步驟之前。
-- 記憶評估的離線測試（`continuity_recent_done` 的前提）與 ADR-0267 原本的測試不用改，照過。
+- 記憶評估的離線測試（`continuity_recent_done` 的前提）與 ADR-0267 原本的測試不用改，照過；`_mission_line` 改回傳（文字, 清單編號），三個測試檔的呼叫跟著改。
 - 改壞驗證與全套 pytest 結果見交件紀錄。
