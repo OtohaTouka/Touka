@@ -41,7 +41,13 @@ _CONTENT_SECRET_PATTERNS = (
     # 上一條沒遮到的 Basic 與短的 Bearer（整段標頭換掉）。值照 RFC 7235 的 token68 字元集，
     # 遇到別的字就停，不吃後面的中文與 JSON 結構；前面不要 `\b`，`HTTP_AUTHORIZATION:` 也算
     re.compile(
-        r"Authorization" + _WS + r"*:" + _WS + r"*(?:Basic|Bearer)" + _WS + r"+"
+        r"Authorization"
+        + _WS
+        + r"*:"
+        + _WS
+        + r"*(?:Basic|Bearer)"
+        + _WS
+        + r"+"
         + r"[A-Za-z0-9._~+/-]+=*",
         _IGNORE_CASE,
     ),
@@ -147,9 +153,13 @@ SECRET_SCAN_OVERLAP = 4 * 1024
 SECRET_SCAN_MS = 60_000  # 整次掃描的總時限
 MAX_SECRET_HITS = 1000  # 超過不截斷：和逾時一樣丟 ``SecretScanIncompleteError``
 PRIVATE_KEY = "private_key"
-_BEGIN_MARK = "-----BEGIN "
-_PRIVATE_KEY_LABEL = re.compile(r"[A-Z ]{0,64}PRIVATE KEY-----", re.ASCII)
-_LABEL_WINDOW = 64 + len("PRIVATE KEY-----")
+# 私鑰的開頭標記 → 後面要接的（PEM 與 PGP、SSH2 只認 PRIVATE KEY；PuTTY 的 .ppk 接版本與冒號）
+_PRIVATE_KEY_MARKS = (
+    ("-----BEGIN ", re.compile(r"[A-Z0-9_ -]{0,64}PRIVATE KEY(?: BLOCK)?-----", re.ASCII)),
+    ("---- BEGIN SSH2 ", re.compile(r"[A-Z0-9_ -]{0,64}PRIVATE KEY ----", re.ASCII)),
+    ("PuTTY-User-Key-File-", re.compile(r"[0-9]{1,3}: ", re.ASCII)),
+)
+_LABEL_WINDOW = 64 + len("PRIVATE KEY BLOCK-----")
 # 樣式開頭 → 種類（看樣式的字，不看在 tuple 裡的位置）；認不得的是 secret
 _KIND_BY_PREFIX = (
     (r"\bBearer", "bearer_token"),
@@ -171,11 +181,12 @@ class SecretScanIncompleteError(Exception):
 
 @dataclass(frozen=True)
 class SecretHit:
-    """一個疑似金鑰：開頭的字元位置、第幾行（從 1 起）、種類."""
+    """一個疑似金鑰：開頭的字元位置、第幾行（從 1 起）、種類、結束位置（私鑰是標記的結尾）."""
 
     start: int
     line: int
     kind: str
+    end: int
 
 
 def _kind_of(pattern: re.Pattern[str]) -> str:
@@ -188,19 +199,20 @@ def _check_time(started: float) -> None:
         raise SecretScanIncompleteError
 
 
-def _private_keys(text: str, found: dict[int, str], started: float) -> None:
-    """找 ``-----BEGIN <大寫與空白>PRIVATE KEY-----``：每個標記只看固定長度，整體線性."""
-    pos = text.find(_BEGIN_MARK)
-    while pos >= 0 and len(found) <= MAX_SECRET_HITS:
-        label = pos + len(_BEGIN_MARK)
-        if _PRIVATE_KEY_LABEL.match(text, label, label + _LABEL_WINDOW):
-            found.setdefault(pos, PRIVATE_KEY)
-        _check_time(started)
-        pos = text.find(_BEGIN_MARK, label)
+def _private_keys(text: str, found: dict[int, tuple[str, int]], started: float) -> None:
+    """找私鑰的開頭標記（``_PRIVATE_KEY_MARKS``）：每個標記只看固定長度，整體線性."""
+    for mark, label_pattern in _PRIVATE_KEY_MARKS:
+        pos = text.find(mark)
+        while pos >= 0 and len(found) <= MAX_SECRET_HITS:
+            label = pos + len(mark)
+            if marker := label_pattern.match(text, label, label + _LABEL_WINDOW):
+                found.setdefault(pos, (PRIVATE_KEY, marker.end()))
+            _check_time(started)
+            pos = text.find(mark, label)
 
 
-def _chunk_hits(chunk: str, first: bool, last: bool) -> list[tuple[int, str]]:
-    r"""一段裡的命中（段內位置, 種類）；段落邊界造出來的命中不算（相鄰的段會正確地找到）.
+def _chunk_hits(chunk: str, first: bool, last: bool) -> list[tuple[int, str, int]]:
+    r"""一段裡的命中（段內開頭, 種類, 段內結尾）；段落邊界造出來的命中不算（相鄰的段會正確地找到）.
 
     不是第一段時，在位置 0 的命中不算（``\b`` 把段落開頭當成字的邊界）；不是最後一段時，碰到段尾
     又比重疊短的不算（例如 ``(?!...)`` 把段尾當成結束）。
@@ -215,16 +227,17 @@ def _chunk_hits(chunk: str, first: bool, last: bool) -> list[tuple[int, str]]:
                 not last and end == len(chunk) and end - start < SECRET_SCAN_OVERLAP
             )
             if not at_edge:
-                hits.append((start, _kind_of(pattern)))
+                hits.append((start, _kind_of(pattern), end))
     return hits
 
 
-def _with_lines(text: str, found: dict[int, str]) -> list[SecretHit]:
+def _with_lines(text: str, found: dict[int, tuple[str, int]]) -> list[SecretHit]:
     hits, line, counted = [], 1, 0
     for start in sorted(found):
         line += text.count("\n", counted, start)
         counted = start
-        hits.append(SecretHit(start, line, found[start]))
+        kind, end = found[start]
+        hits.append(SecretHit(start, line, kind, end))
     return hits
 
 
@@ -237,14 +250,14 @@ def find_secrets(text: str) -> list[SecretHit]:
     PRIVATE KEY 看到 BEGIN 標記就算（大的私鑰區塊會跨段，不要求同一段裡有 END）。
     """
     started = get_monotonic_ms()
-    found: dict[int, str] = {}
+    found: dict[int, tuple[str, int]] = {}
     _private_keys(text, found, started)
     step, offset = SECRET_SCAN_CHUNK - SECRET_SCAN_OVERLAP, 0
     while offset < len(text) and len(found) <= MAX_SECRET_HITS:
         last = offset + SECRET_SCAN_CHUNK >= len(text)
         chunk = text[offset : offset + SECRET_SCAN_CHUNK]
-        for start, kind in _chunk_hits(chunk, offset == 0, last):
-            found.setdefault(offset + start, kind)
+        for start, kind, end in _chunk_hits(chunk, offset == 0, last):
+            found.setdefault(offset + start, (kind, offset + end))
         _check_time(started)
         offset += step
     if len(found) > MAX_SECRET_HITS:

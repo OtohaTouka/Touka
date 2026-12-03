@@ -390,7 +390,7 @@
 
 | 責任 | 唯一來源 | 使用者 |
 |---|---|---|
-| git 指令名單：git 2.47 內建子指令、F8 的推送一類與代管平台工具、看與整理暫存區的子指令、每個子指令准許的選項、全域選項、受保護分支名（ADR-0341） | `src/utils/git_command.py` | `hard_floor` 的 F8；之後的 `git_write`（受保護分支名） |
+| git 指令名單：git 2.47 內建子指令、F8 的推送一類與代管平台工具、看與整理暫存區的子指令、每個子指令准許的選項、全域選項、受保護分支名、私鑰與帳密檔名（`PRIVATE_KEY_NAMES`、`PRIVATE_KEY_SUFFIXES`、`CREDENTIAL_FILE_NAMES`、`CREDENTIAL_FILE_SUFFIXES`）、`git_write` 的加固前綴與檢查（ADR-0341） | `src/utils/git_command.py` | `hard_floor` 的 F8；`git_write`（受保護分支名與 `is_writable_branch`、私鑰與不能 commit 的檔名、`has_bidi_control`、`hardened_git_argv`、執行器的固定 PATH `GIT_SEARCH_PATH`）；之後讀 git 的狀態（私鑰與帳密檔名不顯示內容） |
 | 硬地板類別（F1–F8）與「只有人能核准」的類別（程式常數，設定檔關不掉） | `src/utils/hard_floor.py`（`classify_hard_floor`、`HUMAN_ONLY_CATEGORIES`） | `AuthPoliciesConfig.evaluate` 最前面（Gate 2、`classify_command`、MCP MRTR、工具廣告都經過它） |
 | `HUMAN_ONLY` 無人在場的錯誤 | `approval_flow.human_only_unavailable_error` | `ToolExecutor` |
 | 三種模式名稱與舊值讀取對照 | `src/utils/auth_mode.py`（`AuthMode`、`AUTH_MODE_READ_MAP`、`normalize_auth_mode`） | 儲存層讀取、ToolLayer、`ui_sessions`、`debug`、`heartbeat`、MCP MRTR；前端型別來自 openapi |
@@ -817,6 +817,7 @@ repo 是代理人寫得到的：讀取一律在 proxy 內用純 Python 讀 `.git
 | 文字 diff | `utils/git_diff.py`：`text_diff`、`is_binary`、`TextDiff`、上限 `MAX_DIFF_BYTES`、`MAX_DIFF_LINES`、`MAX_EDIT_DISTANCE`、`CONTEXT_LINES` |
 | 不顯示內容的私鑰與帳密檔名 | `utils/git_command.py` 的 `PRIVATE_KEY_NAMES`、`PRIVATE_KEY_SUFFIXES`、`CREDENTIAL_FILE_NAMES`、`CREDENTIAL_FILE_SUFFIXES`（讀 git 不顯示、PR 4a 的 `git_write` 不 commit；比對前 `repo_paths.folded_name`）；另加 `st_nlink > 1` 的檔與私鑰標記從開頭 8 KiB 內開始的檔（`git_read._hidden`；私鑰用 `secrets.find_secrets` 的 `PRIVATE_KEY`） |
 | 讀 git 的專案根、走訪與讀專案檔（帶 stat） | `ResourceManager.git_root`（一個請求一個 `GitRoot`：根與區只驗一次，之後路上每一層比對區的身分）、`git_walk`（走一次專案根、連結也列出、`skip_name` 的名稱不 lstat、資料夾讀到 `max_names` 個名稱算太大、途中遇到區整個拒絕）、`project_read`（附開檔後的 fstat；開檔前後要是同一個檔） |
+| git 寫入（`commit`、`new_branch`，PR 4a） | 檢查與流程 `services/git_write.py`（`commit`、`new_branch`、`GitRunner` 合約、`GitWriteRefused`）；工具與執行器呼叫 `tools/builtin/git_write_tool.py`（`ExecutorGit`）；前綴、分支名、檔名與訊息的判斷 `utils/git_command.py`；風險 `models/safety.py` 的 `BUILTIN_TOOL_RISK`、`MIN_TOOL_RISK`、`SUBAGENT_DENIED_TOOLS`；專用空間以外 DENY `services/isolation/policy.py` |
 
 ### 4. 工具調用大一統 (Unified Tooling SSOT)
 *   **調用模式**: 系統全面收攏為 **Command-Action Dispatcher** 模式。

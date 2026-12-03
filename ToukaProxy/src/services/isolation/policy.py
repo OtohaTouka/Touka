@@ -40,8 +40,10 @@ from src.services.isolation.status import (
 from src.services.resource_manager import resource_manager
 from src.utils.async_db import PLACEHOLDER_PROJECT_ID, session_service
 from src.utils.isolation_policy import (
+    GIT_WRITE_TOOL,
     ISOLATION_REQUIRED_TOOLS,
     ISOLATION_WIRED_ACTIONS,
+    NOT_IN_PROJECT_SPACE,
     RUNNER_NOT_WIRED,
     TERMINAL_TOOLS,
     VERIFY_ACTION,
@@ -58,8 +60,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# 會在專案裡執行的指令（終端與互審的驗證指令）
-PROJECT_TOOLS = TERMINAL_TOOLS | {VERIFY_ACTION}
+# 會在專案裡執行的指令（終端、互審的驗證指令與 git 寫入工具）
+PROJECT_TOOLS = TERMINAL_TOOLS | {VERIFY_ACTION, GIT_WRITE_TOOL}
 _GENERIC_DENIAL_SUGGESTION = (
     "Do not retry this tool; explain the restriction to the user or use an allowed alternative."
 )
@@ -164,6 +166,9 @@ async def _decide(
     if ctx.get("subagent_run") is True and not structural_scope(project_root, projects).dedicated:
         # 子代理只在專用空間的專案裡跑指令，不退回自己的個人空間（ADR-0333）
         return LevelDecision("none", PROJECT_NOT_IN_EXECUTOR), project_root
+    if tool == GIT_WRITE_TOOL and not structural_scope(project_root, projects).dedicated:
+        # git 寫入只在專用空間（ADR-0341）：其他專案任何模式都拒絕，不跳卡、不送審
+        return LevelDecision("none", NOT_IN_PROJECT_SPACE, refused=True), project_root
     attended = commands_attended(ctx)
     try:
         decision = await isolation_monitor.level_for(identity, project_root, attended=attended)
@@ -228,6 +233,11 @@ def denial_text(tool: str, role: str, reason: str | None) -> tuple[str, str]:
     refused = (reason or "").removeprefix(PROJECT_SPACE_DENY_PREFIX)
     if not reason or refused == reason:
         return f"Tool '{tool}' was denied by policy for role '{role}'.", _GENERIC_DENIAL_SUGGESTION
+    if refused == NOT_IN_PROJECT_SPACE:
+        return (
+            f"Tool '{tool}' only works for projects in the dedicated project space.",
+            "Do not retry; read git state with other tools, or tell the user.",
+        )
     message = (
         f"Commands in this project cannot run ({refused}): projects in the dedicated project "
         "space only run in the isolated executor, and this one did not pass its checks."

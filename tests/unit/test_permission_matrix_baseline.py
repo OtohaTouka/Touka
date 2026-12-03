@@ -219,9 +219,10 @@ def test_mcp_matrix(service, case, server, tool):
 
 
 def test_registry_tool_count_is_frozen():
-    """42 個工具（11/30 加開發者通道，ADR-0335）。新增工具會讓這條紅——那是提醒你覆核新工具
-    該落在哪些角色，不是誤報。"""
-    assert len(ALL_TOOLS) == 42
+    """43 個工具（11/30 加開發者通道，ADR-0335；12/02 加 git 寫入 `git_write`，ADR-0341）。
+    新增工具會讓這條紅——那是提醒你覆核新工具該落在哪些角色，不是誤報。
+    `git_write` 照 Owner、Debugger 的開放式授權列得出，子代理不列（程式另外一律拒絕）。"""
+    assert len(ALL_TOOLS) == 43
     assert SOUL_TOOLS <= ALL_TOOLS
     assert SUBAGENT_TOOLS <= ALL_TOOLS
 

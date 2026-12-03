@@ -31,7 +31,12 @@ from src.services.isolation.consent import ConsentKey, consent_ledger, consent_s
 from src.services.isolation.policy import policy_level
 from src.services.isolation.profiles import authorize_derived_path, current_layout
 from src.services.isolation.status import isolation_monitor
-from src.utils.isolation_policy import ISOLATION_UNWIRED_TOOLS, RUNNER_NOT_WIRED, VERIFY_ACTION
+from src.utils.isolation_policy import (
+    GIT_WRITE_TOOL,
+    ISOLATION_UNWIRED_TOOLS,
+    RUNNER_NOT_WIRED,
+    VERIFY_ACTION,
+)
 from src.utils.model_text import single_line
 from src.utils.tool_events import (
     ToolCallEvent,
@@ -58,6 +63,10 @@ APPROVAL_COMMAND_PREVIEW_LIMIT = 8 * 1024  # command 完整上卡（A7），只�
 APPROVAL_UNISOLATED_PREVIEW_LIMIT = 64 * 1024
 # 要執行的程式不在參數裡（卡上看不到）：未隔離時一律不能在卡上核准
 UNISOLATED_UNSHOWABLE_TOOLS: frozenset[str] = frozenset({"verify_mcp_locally"})
+# 和 command 一樣完整上卡的參數（git_write 的檔案清單與訊息：人要看到 commit 的全部，ADR-0341）
+APPROVAL_FULL_PREVIEW_ARGS: Final[dict[str, frozenset[str]]] = {
+    GIT_WRITE_TOOL: frozenset({"paths", "message"})
+}
 ISOLATION_ACK_FIELD = "isolation_ack"
 ISOLATION_UNACKNOWLEDGED = "isolation_unacknowledged"
 ISOLATION_INCOMPLETE = "isolation_incomplete"
@@ -172,20 +181,23 @@ def _isolation_verdict(
     return ISOLATION_UNACKNOWLEDGED
 
 
-def _preview_limit(key: str, *, unisolated: bool = False) -> int:
+def _preview_limit(key: str, *, unisolated: bool = False, tool: str = "") -> int:
     if unisolated:
         return APPROVAL_UNISOLATED_PREVIEW_LIMIT
-    return APPROVAL_COMMAND_PREVIEW_LIMIT if key == "command" else APPROVAL_PREVIEW_LIMIT
+    full = key == "command" or key in APPROVAL_FULL_PREVIEW_ARGS.get(tool, ())
+    return APPROVAL_COMMAND_PREVIEW_LIMIT if full else APPROVAL_PREVIEW_LIMIT
 
 
-def approval_preview_truncated(args: dict[str, Any], *, unisolated: bool = False) -> bool:
+def approval_preview_truncated(
+    args: dict[str, Any], *, unisolated: bool = False, tool: str = ""
+) -> bool:
     """審批卡上有沒有參數被截斷（ADR-0246：截斷時不產生 IDE「由人核准」標記）。
 
     IDE 標記只用預設上限（``tool_executor`` 不帶 ``unisolated``）：未隔離卡放寬的上限不影響它。
     """
     return any(
         len(value if isinstance(value, str) else str(value))
-        > _preview_limit(key, unisolated=unisolated)
+        > _preview_limit(key, unisolated=unisolated, tool=tool)
         for key, value in args.items()
         if not (value is None or isinstance(value, (bool, int, float)))
     )
@@ -198,19 +210,22 @@ def _unisolated_card_complete(tool: str, args: dict[str, Any]) -> bool:
     )
 
 
-def approval_args_preview(args: dict[str, Any], *, unisolated: bool = False) -> dict[str, Any]:
+def approval_args_preview(
+    args: dict[str, Any], *, unisolated: bool = False, tool: str = ""
+) -> dict[str, Any]:
     """審批卡用參數預覽（純函式）：``command`` 保留到 8 KB，其他長值截到 200 字.
 
-    ``unisolated``（去處是未隔離）：每個值都保留到 64 KiB。
+    ``APPROVAL_FULL_PREVIEW_ARGS`` 列的參數和 ``command`` 一樣保留到 8 KB（工具由 ``tool`` 給）。
+    ``unisolated``（去處是未隔離）：每個值都保留到 64 KiB。``paths`` 最前、``message`` 最後。
     """
     preview: dict[str, Any] = {}
-    for key, value in args.items():
+    for key, value in sorted(args.items(), key=lambda kv: (kv[0] == "message", kv[0] != "paths")):
         if value is None or isinstance(value, (bool, int, float)):
             preview[key] = value
             continue
         text = value if isinstance(value, str) else str(value)
         is_command = key == "command"
-        limit = _preview_limit(key, unisolated=unisolated)
+        limit = _preview_limit(key, unisolated=unisolated, tool=tool)
         if len(text) > limit:
             overflow = len(text) - limit
             marker = (
@@ -390,7 +405,7 @@ async def await_human_approval(
     key = ConsentKey(agent_id, session_id or "", call_id)
     isolation = await card_isolation(key, name)
     unisolated = isolation is not None and isolation.fallback == "direct"
-    preview = approval_args_preview(args, unisolated=unisolated)
+    preview = approval_args_preview(args, unisolated=unisolated, tool=name)
     if isolation is not None and unisolated:
         isolation = replace(isolation, complete=_unisolated_card_complete(name, args))
     registered = await approval_service.register(

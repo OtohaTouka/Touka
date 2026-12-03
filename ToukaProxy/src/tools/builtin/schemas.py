@@ -478,6 +478,21 @@ DEV_CHANNEL_SCHEMA = {
     },
 }
 
+GIT_WRITE_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "git_write",
+        "description": (
+            "在專用空間（touka-projects）的專案裡 commit，或從目前的 commit 建新分支並切過去。"
+            "核准規則和終端指令一樣（Manual 跳卡、Auto 送審查員、YOLO 直接做；沒人在場拒絕）。"
+            "commit 要寫明目前的分支與這次的全部檔案：main、master 一律拒絕（新 repo 先用 "
+            "new_branch 建功能分支）；暫存區有清單以外的改動、檔案裡有疑似金鑰、.env 與私鑰一類的檔"
+            "都拒絕，只說哪個檔哪一行。不能 push，也不能切到已經有的分支。"
+        ),
+        "parameters": native_parameters("git_write"),
+    },
+}
+
 ASK_USER_SCHEMA = {
     "type": "function",
     "function": {
@@ -630,6 +645,7 @@ builtin_tools_schema = [
     EXECUTE_COMMAND_SCHEMA,
     GET_COMMAND_RESULT_SCHEMA,
     STOP_COMMAND_SCHEMA,
+    GIT_WRITE_SCHEMA,
     SEND_MESSAGE_SCHEMA,
     *FILE_VERB_SCHEMAS,
     CONNECT_MCP_SERVER_SCHEMA,
