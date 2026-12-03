@@ -43,7 +43,9 @@ def _task(task_id: str, *, status: str = "DOING", **fields: Any) -> SimpleNamesp
 
 
 def _mission(*tasks: SimpleNamespace, goal: str = "GOAL") -> SimpleNamespace:
-    return SimpleNamespace(goal=goal, status="ACTIVE", updated_at=NOW - 60, tasks=list(tasks))
+    return SimpleNamespace(
+        mission_id="m-probe", goal=goal, status="ACTIVE", updated_at=NOW - 60, tasks=list(tasks)
+    )
 
 
 class _Board:

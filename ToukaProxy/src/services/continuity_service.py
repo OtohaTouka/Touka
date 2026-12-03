@@ -161,7 +161,10 @@ RECENT_LABEL = (
 # 每筆標明是哪張清單的（編號都從 t1 起，ADR-0343 §24）；沒有對話的請求不標
 RECENT_CURRENT_LIST = "current task list"
 RECENT_OTHER_LIST_HERE = "this conversation, another task list"
+RECENT_HERE = "this conversation"  # 讀不到清單時只標對話，不說是不是目前這張
 RECENT_ELSEWHERE = "another conversation"
+# 讀看板失敗時 `_mission_line` 回的清單編號（清單編號是 uuid，不會是這個字）
+BOARD_UNREAD = "(unread)"
 RECORDS_START_LABEL = "Activity records start"
 # 家裡：最近在群聊與 SNS 說過話（ADR-0323 家-4）；內容不在這段對話
 ELSEWHERE_WINDOW_HOURS = 24
@@ -380,6 +383,8 @@ def _which_list(here: bool | None, event_list: object, current_list: str | None)
     """目前這張（含換家搬過來的）＞這段對話的另一張（換過清單、外部派工的看板）＞另一段對話."""
     if here is None:
         return ""
+    if current_list == BOARD_UNREAD:
+        return f" ({RECENT_HERE if here else RECENT_ELSEWHERE})"
     if current_list is not None and event_list == current_list:
         return f" ({RECENT_CURRENT_LIST})"
     return f" ({RECENT_OTHER_LIST_HERE if here else RECENT_ELSEWHERE})"
@@ -584,10 +589,10 @@ async def _mission_line(
     try:
         conversation = await board_conversation(ctx, identity)
         mission = await MissionManager().get_current_mission(identity, conversation=conversation)
-    except Exception:
+        current_list = mission.mission_id if mission else None
+    except Exception:  # 這裡出錯不能讓整輪失敗（SoulLayer 外面沒有接）
         logger.exception("continuity: reading mission board failed")
-        return f"- {MISSION_LABEL}: unknown (read failed)", None
-    current_list = mission.mission_id if mission else None
+        return f"- {MISSION_LABEL}: unknown (read failed)", BOARD_UNREAD
     if not mission or mission.status == "DONE":  # 與 ToolLayer 注入 mission_awareness 同條件
         return f"- {MISSION_LABEL}: {NO_ACTIVE_MISSION} {MISSION_BOARD}", current_list
     # 任務 id 是模型取的：這個區塊標成事實，id 只顯示過濾過的參照（ADR-0285）

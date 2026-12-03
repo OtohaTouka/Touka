@@ -751,6 +751,25 @@ async def test_recent_completions_mark_the_current_list(
     )
 
 
+async def test_recent_completions_only_say_the_conversation_when_the_board_is_unread(
+    clock: dict[str, float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """讀不到清單時不說是不是目前這張：只標對話（DEV-B 第 3 輪）."""
+    here = _sid()
+    monkeypatch.setattr(cs, "board_conversation", AsyncMock(side_effect=RuntimeError("down")))
+    await _event("task_done", at=_ms(NOW - 600), subject="m1/t1", session_id=here,
+                 metadata={"mission_id": "m1", "task_id": "t1"})
+    await _event("task_done", at=_ms(NOW - 1200), subject="m2/t1", session_id=_sid(),
+                 metadata={"mission_id": "m2", "task_id": "t1"})
+    block = await _v1(here, mission_ctx=_ctx(here))
+    assert f"- {cs.MISSION_LABEL}: unknown (read failed)" in block
+    assert (
+        f"task t1 done 10m ago, {_minute(NOW - 600)} ({cs.RECENT_HERE}); "
+        f"task t1 done 20m ago, {_minute(NOW - 1200)} ({cs.RECENT_ELSEWHERE}) "
+        f"{cs.ACTIVITY_RECORD}"
+    ) in block
+
+
 async def test_mission_line_returns_the_list_even_when_it_is_done(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -762,6 +781,18 @@ async def test_mission_line_returns_the_list_even_when_it_is_done(
     line, current = await cs._mission_line(_soul(), NOW, _ctx("c"))
     assert cs.NO_ACTIVE_MISSION in line
     assert current == "m-done"
+
+
+async def test_mission_line_treats_a_bad_board_as_unread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """清單形狀不對（沒有編號）也只當成讀不到，不讓整輪失敗（DEV-B 第 3 輪）."""
+    odd = SimpleNamespace(status="DOING", tasks=[], updated_at=NOW)
+    manager = SimpleNamespace(get_current_mission=AsyncMock(return_value=odd))
+    monkeypatch.setattr(cs, "board_conversation", AsyncMock(return_value="c"))
+    monkeypatch.setattr(cs, "MissionManager", lambda: manager)
+    assert await cs._mission_line(_soul(), NOW, _ctx("c")) == (
+        f"- {cs.MISSION_LABEL}: unknown (read failed)",
+        cs.BOARD_UNREAD,
+    )
 
 
 async def test_records_start_only_when_something_is_unrecorded(clock: dict[str, float]) -> None:
