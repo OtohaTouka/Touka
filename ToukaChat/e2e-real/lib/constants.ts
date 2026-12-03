@@ -50,9 +50,11 @@ export const TASK_ADDED = "實際驗證：加上的步驟";
 export const TASK_EDITED = "實際驗證：改過的步驟";
 // 給模型的「最近完成」每筆標哪段對話、別段對話只當背景（ADR-0343 §24、§26），和清單前的說法提醒；
 // 原文在 ToukaProxy/src/services/continuity_service.py 的 RECENT_CURRENT_LIST、RECENT_ELSEWHERE、
-// RECENT_ELSEWHERE_NOTE 與 src/services/mission_status.py 的 PLAIN_PROGRESS_WORDS，改那邊要一起改這裡
+// RECENT_ELSEWHERE_NOTE、OTHER_LIST_TASK_DONE 與 src/services/mission_status.py 的
+// PLAIN_PROGRESS_WORDS，改那邊要一起改這裡
 export const RECENT_CURRENT_TAG = "(current task list)";
 export const RECENT_ELSEWHERE_TAG = "(another conversation)";
+export const OTHER_LIST_TASK_DONE = "a task done";
 export const RECENT_BACKGROUND_NOTE = "items are background: mention them only if the user asks";
 export const PLAIN_PROGRESS_WORDS = "跟使用者說進度時用一般說法";
 

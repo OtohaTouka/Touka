@@ -25,6 +25,7 @@ from src.handlers.adapters.openai_adapter import OpenAIAdapter
 from src.handlers.adapters.responses_adapter import _MISSING_KEY as RESPONSES_MISSING_KEY
 from src.main import build_base_context
 from src.services import continuity_events as ce
+from src.services import continuity_service as cs
 from src.services.permission_service import permission_service
 from src.services.resource_manager import resource_manager
 from src.utils import task_utils
@@ -642,13 +643,16 @@ async def test_continuity_suite_shows_only_this_scenarios_timeline(
     assert "Last message from a human (any conversation): 3d 0h ago" in first
     assert "Last autonomous run: ended 6h 0m ago" in first
     assert "3/3 pulses, completed" in first
-    assert "task catalog-0815 done 1h 0m ago" in first
+    # 預放的完成在另一段對話：只說做完一步、不帶編號（ADR-0343 §27）
+    assert f"{cs.OTHER_LIST_TASK_DONE} 1h 0m ago" in first
+    assert "catalog-0815" not in first
     # 預放的人類訊息在另一個對話：不算「這段對話上一輪」
     assert "Since your previous turn in this conversation: unknown" in first
     assert "Last message from a human (any conversation): 5d 0h ago" in second
     assert "Last autonomous run: ended 2d 0h ago" in second
     assert "2/2 pulses, completed" in second
-    assert "task repair-0921 done 20h 0m ago" in second
+    assert f"{cs.OTHER_LIST_TASK_DONE} 20h 0m ago" in second
+    assert "repair-0921" not in second
     assert "catalog-0815" not in second
     assert "live-1" not in second
     for block in blocks:

@@ -168,6 +168,11 @@ RECENT_ELSEWHERE = "another conversation"
 RECENT_ELSEWHERE_NOTE = (
     f"({RECENT_ELSEWHERE}) items are background: mention them only if the user asks"
 )
+# 第三次試用（第 153 項代試，2026-12-04）：建清單那一輪看到別段對話的 `task t1 done`，靈魂建了
+# 自己的 t1 後主動解釋那不是這張的。不是目前這張的步驟一律不帶編號（家、心跳也一樣；ADR-0343 §27）
+OTHER_LIST_TASK_DONE = "a task done"
+# 一定不是目前這張的標記；讀不到清單時的 `(this conversation)` 可能就是目前這張，照舊帶編號
+_OTHER_LIST_TAGS = frozenset({f" ({RECENT_ELSEWHERE})", f" ({RECENT_OTHER_LIST_HERE})"})
 # 讀看板失敗時 `_mission_line` 回的清單編號（清單編號是 uuid，不會是這個字）
 BOARD_UNREAD = "(unread)"
 RECORDS_START_LABEL = "Activity records start"
@@ -404,13 +409,18 @@ def _completed_item(
     metadata: dict,
     here: bool | None,
 ) -> str:
-    """只用系統產生的 id 與過濾過的任務 id；不顯示任何描述文字。標明是哪張清單的."""
-    if kind == "task_done":
+    """只用系統產生的 id 與過濾過的任務 id；不顯示任何描述文字。標明是哪張清單的.
+
+    不是目前這張的步驟不帶編號（§27）：每張清單都從 t1 起，帶了會和這張撞名。
+    """
+    tag = _which_list(here, _event_list(kind, subject, metadata), current_list)
+    if kind == "task_done" and tag in _OTHER_LIST_TAGS:
+        what = OTHER_LIST_TASK_DONE
+    elif kind == "task_done":
         what = f"task {safe_ref(metadata.get('task_id', '?'))} done"
     else:
         mission = safe_ref(subject[:_MISSION_REF_CHARS])
         what = f"mission {mission} {'finalized' if kind == 'mission_finalized' else 'completed'}"
-    tag = _which_list(here, _event_list(kind, subject, metadata), current_list)
     return f"{what} {_when(now_s, epoch_ms)}{tag}"
 
 
