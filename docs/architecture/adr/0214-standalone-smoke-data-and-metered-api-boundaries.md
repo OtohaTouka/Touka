@@ -151,4 +151,4 @@ production repairs、focused tests 與本 ADR／文件索引。回滾不得恢�
 
 > **補記（2026-11-30，[ADR-0335](0335-dev-channel.md) §8）**：`AGENTS.md` DATA_PROTECTION 多一段開發者通道例外：遊戲開發期間、開關打開時，継初、継燈帶開發者憑證從本機呼叫 `/dev-channel/dev/*` 是常設同意，不再逐次問；只限這幾個入口，其他 live probe 照本 ADR 逐次同意，自動化測試照舊全在沙盒。
 
-> **補記（2026-12-04，[ADR-0344](0344-browser-probe-toukatester-exception.md)）**：`AGENTS.md` DATA_PROTECTION 再多一段代試例外：維護者逐批核准（照禁令 61 揭露並寫明寫入範圍）的瀏覽器代試，継初、継燈可用測試帳號經 Touka 網頁寫入 ToukaTester 的對話、清單、記憶與該帳號自己的紀錄；其他靈魂、全域設定、使用者清單與 `soul/` 不含，也不直接動 `data/`。沒有常設同意，自動化測試照舊全在沙盒。
+> **補記（2026-12-04，[ADR-0344](0344-browser-probe-toukatester-exception.md)）**：`AGENTS.md` DATA_PROTECTION 再多一段代試例外：維護者逐批核准（照禁令 61 揭露並寫明寫入範圍）的瀏覽器代試，継初、継燈可用測試帳號經 Touka 網頁寫入 ToukaTester 的對話、清單、記憶與該帳號自己的紀錄；其他靈魂、全域設定、`soul/` 與建立、停用、刪除帳號或改它的權限與密碼不含，也不直接動 `data/`。沒有常設同意，自動化測試照舊全在沙盒。
