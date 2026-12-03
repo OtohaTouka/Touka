@@ -149,11 +149,10 @@ _LAST_RUN = (
     "WHERE agent_id = ? AND kind IN ('heartbeat_finished', 'heartbeat_skipped') "
     "ORDER BY occurred_at DESC, rowid DESC LIMIT 1"
 )
-# 只取這段對話的（清單每段對話一張，ADR-0343）；``IS`` 讓沒有對話的請求只對到沒有對話的事件
+# 第 5 欄：是不是這段對話做完的（清單每段對話一張、編號都從 t1 起，ADR-0343 §24）
 _RECENT = (
-    "SELECT kind, occurred_at, subject, metadata FROM continuity_events "
-    "WHERE agent_id = ? AND session_id IS ? "
-    "AND kind IN ('task_done', 'mission_completed', 'mission_finalized') "
+    "SELECT kind, occurred_at, subject, metadata, session_id IS ? FROM continuity_events "
+    "WHERE agent_id = ? AND kind IN ('task_done', 'mission_completed', 'mission_finalized') "
     "AND occurred_at >= ? ORDER BY occurred_at DESC, rowid DESC LIMIT ?"
 )
 # 最近在群聊與 SNS 說過幾次、最後一次（家裡那一行，ADR-0323）
@@ -172,7 +171,8 @@ class TimelineSnapshot:
     last_turn_here_ms: int | None
     last_human_ms: int | None
     last_run: tuple[str, int, dict[str, Any]] | None  # 種類（結束或入口被擋）、毫秒、metadata
-    recent: tuple[tuple[str, int, str, dict[str, Any]], ...]
+    # 種類、毫秒、主題、metadata、是不是這段對話（沒有對話的請求是 None）
+    recent: tuple[tuple[str, int, str, dict[str, Any], bool | None], ...]
     records_start_ms: int | None
     elsewhere: tuple[tuple[str, int, int], ...] = ()  # 種類、次數、最後一次的毫秒
     turns_here_ms: tuple[int, ...] = ()  # 這段對話較早幾輪的 user_turn，舊到新，不含這一輪
@@ -209,7 +209,7 @@ async def read_snapshot(
         human = await _scalar(db, _LAST_HUMAN, (agent, skip))
         async with db.execute(_LAST_RUN, (agent,)) as cursor:
             run = await cursor.fetchone()
-        async with db.execute(_RECENT, (agent, session_id, since_ms, limit)) as cursor:
+        async with db.execute(_RECENT, (session_id, agent, since_ms, limit)) as cursor:
             recent = await cursor.fetchall()
         records_start = await _records_start(db, identity)
         turns: list[Any] = []
@@ -231,7 +231,15 @@ async def read_snapshot(
         last_human_ms=human,
         last_run=(run[0], int(run[1]), json.loads(run[2] or "{}")) if run else None,
         recent=tuple(
-            (row[0], int(row[1]), row[2], json.loads(row[3] or "{}")) for row in recent
+            (
+                row[0],
+                int(row[1]),
+                row[2],
+                json.loads(row[3] or "{}"),
+                # 沒有對話（含空字串，和寫入時 `continuity_events._session` 一樣）不標
+                bool(row[4]) if session_id else None,
+            )
+            for row in recent
         ),
         records_start_ms=records_start,
         elsewhere=tuple((row[0], int(row[1]), int(row[2])) for row in elsewhere),

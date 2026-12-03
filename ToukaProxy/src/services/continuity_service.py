@@ -155,9 +155,12 @@ HUMAN_LABEL = "Last message from a human (any conversation)"
 RUN_LABEL = "Last autonomous run"
 RUN_LABEL_HEARTBEAT = "Previous autonomous run (before this one)"
 RECENT_LABEL = (
-    f"Recently completed in this conversation (last {RECENT_WINDOW_DAYS} days, newest first, "
+    f"Recently completed (any conversation, last {RECENT_WINDOW_DAYS} days, newest first, "
     f"max {RECENT_LIMIT})"
 )
+# 每筆標明是不是這段對話的（ADR-0343 §24）；沒有對話的請求不標
+RECENT_HERE = "this conversation"
+RECENT_ELSEWHERE = "another conversation"
 RECORDS_START_LABEL = "Activity records start"
 # 家裡：最近在群聊與 SNS 說過話（ADR-0323 家-4）；內容不在這段對話
 ELSEWHERE_WINDOW_HOURS = 24
@@ -372,14 +375,17 @@ def _run_line(now_s: float, timeline: TimelineSnapshot | None, *, heartbeat: boo
     return f"- {label}: ended {_when(now_s, at_ms)}, {detail} {ACTIVITY_RECORD}"
 
 
-def _completed_item(now_s: float, kind: str, epoch_ms: int, subject: str, metadata: dict) -> str:
-    """只用系統產生的 id 與過濾過的任務 id；不顯示任何描述文字。"""
+def _completed_item(
+    now_s: float, kind: str, epoch_ms: int, subject: str, metadata: dict, here: bool | None
+) -> str:
+    """只用系統產生的 id 與過濾過的任務 id；不顯示任何描述文字。標明是不是這段對話的."""
     if kind == "task_done":
         what = f"task {safe_ref(metadata.get('task_id', '?'))} done"
     else:
         mission = safe_ref(subject[:_MISSION_REF_CHARS])
         what = f"mission {mission} {'finalized' if kind == 'mission_finalized' else 'completed'}"
-    return f"{what} {_when(now_s, epoch_ms)}"
+    where = "" if here is None else f" ({RECENT_HERE if here else RECENT_ELSEWHERE})"
+    return f"{what} {_when(now_s, epoch_ms)}{where}"
 
 
 def running_subagents_line(soul: AgentIdentity, session_id: str | None, now_s: float) -> str | None:

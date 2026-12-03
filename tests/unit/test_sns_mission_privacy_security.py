@@ -46,7 +46,7 @@ def _timeline() -> TimelineSnapshot:
         last_turn_here_ms=None,
         last_human_ms=done,
         last_run=None,
-        recent=(("task_done", done, "m1", {"task_id": _TASK_ID}),),
+        recent=(("task_done", done, "m1", {"task_id": _TASK_ID}, True),),
         records_start_ms=done,
     )
 

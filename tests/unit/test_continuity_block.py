@@ -676,8 +676,8 @@ async def test_recent_completions_window_limit_and_order(clock: dict[str, float]
     )
 
 
-async def test_recent_completions_only_from_this_conversation(clock: dict[str, float]) -> None:
-    """清單每段對話一張、編號都從 t1 起（ADR-0343）：別段對話的完成不放進來（12/03 試用時串到）."""
+async def test_recent_completions_say_which_conversation(clock: dict[str, float]) -> None:
+    """清單每段對話一張、編號都從 t1 起（ADR-0343）：每筆標明是不是這段對話的（12/03 試用）."""
     here, other = _sid(), _sid()
     await _event("task_done", at=_ms(NOW - 3600), subject="m1/t1", session_id=other,
                  metadata={"task_id": "t1"})
@@ -689,20 +689,25 @@ async def test_recent_completions_only_from_this_conversation(clock: dict[str, f
     def recent(block: str) -> str:
         return next(row for row in block.splitlines() if row.startswith(f"- {cs.RECENT_LABEL}"))
 
-    assert recent(await _v1(here)) == (
-        f"- {cs.RECENT_LABEL}: task t2 done 10m ago, {_minute(NOW - 600)} {cs.ACTIVITY_RECORD}"
+    def items(*parts: str) -> str:
+        return f"- {cs.RECENT_LABEL}: {'; '.join(parts)} {cs.ACTIVITY_RECORD}"
+
+    t3 = f"task t3 done 5m ago, {_minute(NOW - 300)}"
+    t2 = f"task t2 done 10m ago, {_minute(NOW - 600)}"
+    mission = f"mission 1a2b3c4d completed 50m ago, {_minute(NOW - 3000)}"
+    this, another = f"({cs.RECENT_HERE})", f"({cs.RECENT_ELSEWHERE})"
+    assert recent(await _v1(here)) == items(
+        f"{t3} {another}", f"{t2} {this}", f"{mission} {another}"
     )
-    assert recent(await _v1(other)) == (
-        f"- {cs.RECENT_LABEL}: mission 1a2b3c4d completed 50m ago, {_minute(NOW - 3000)}; "
-        f"task t1 done 1h 0m ago, {_minute(NOW - 3600)} {cs.ACTIVITY_RECORD}"
+    assert recent(await _v1(other)) == items(
+        f"{t3} {another}", f"{t2} {another}", f"{mission} {this}"
     )
-    # 不屬於任何對話的請求只看不屬於任何對話的那張
-    assert recent(await _v1()) == (
-        f"- {cs.RECENT_LABEL}: task t3 done 5m ago, {_minute(NOW - 300)} {cs.ACTIVITY_RECORD}"
+    assert recent(await _v1(_sid())) == items(
+        f"{t3} {another}", f"{t2} {another}", f"{mission} {another}"
     )
-    assert "this conversation" in cs.RECENT_LABEL
-    nothing = f"- {cs.RECENT_LABEL}: {cs.NONE_RECORDED} {cs.ACTIVITY_RECORD}"
-    assert recent(await _v1(_sid())) == nothing
+    # 不屬於任何對話的請求不標
+    assert recent(await _v1()) == items(t3, t2, mission)
+    assert "any conversation" in cs.RECENT_LABEL
 
 
 async def test_records_start_only_when_something_is_unrecorded(clock: dict[str, float]) -> None:
