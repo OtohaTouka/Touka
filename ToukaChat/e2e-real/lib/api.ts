@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { SessionActivity } from "@/lib/types";
+import type { McpServerStatus, SessionActivity } from "@/lib/types";
 import {
   API_ORIGIN,
   ENV_EMAIL,
@@ -121,12 +121,6 @@ export async function createProject(token: string, id: string, name: string): Pr
     root_path: path.join(sandboxRoot, "e2e-real-project"),
     description: "實際驗證用",
   });
-}
-
-export interface McpServerStatus {
-  name: string;
-  status: string;
-  last_error: string | null;
 }
 
 /** 產品看到的 MCP 伺服器狀態；每次會對連著的伺服器做一次健康檢查（list_tools）。 */

@@ -30,9 +30,10 @@ function resolveFile(urlPath: string): string | null {
 function builtFor(origin: string): boolean {
   const chunks = path.join(WEB_ROOT, "_next", "static");
   if (!fs.existsSync(chunks)) return false;
+  const pattern = new RegExp(`${origin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\d)`);
   return fs.readdirSync(chunks, { recursive: true, encoding: "utf8" }).some((entry) => {
     const file = path.join(chunks, entry);
-    return entry.endsWith(".js") && fs.readFileSync(file, "utf8").includes(origin);
+    return entry.endsWith(".js") && pattern.test(fs.readFileSync(file, "utf8"));
   });
 }
 

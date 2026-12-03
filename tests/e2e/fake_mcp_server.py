@@ -34,7 +34,7 @@ KEEP_ALIVE_S = 3600
 FORM_MESSAGE = "實際驗證：請填這個欄位"
 
 CONTROL_PATH = "/control/abort-next"
-MCP_PATH = "/mcp"
+MCP_PATHS = ("/mcp", "/mcp/")
 
 Scope = dict[str, Any]
 Message = dict[str, Any]
@@ -145,6 +145,8 @@ def _abort_connection(scope: Scope) -> bool:
     """用 scope 的 client 找到這次請求的連線並硬斷；找不到就回 False."""
     state = switch.uvicorn_server.server_state if switch.uvicorn_server else None
     client = tuple(scope.get("client") or ())
+    if not client:
+        return False
     for connection in list(state.connections if state else []):
         if tuple(getattr(connection, "client", None) or ()) == client:
             connection.transport.abort()
@@ -158,7 +160,7 @@ def with_abort_switch(app: App) -> App:
             return await app(scope, receive, send)
         if scope["path"] == CONTROL_PATH:
             return await _reply(send, *_control(scope))
-        if not (switch.armed and scope["method"] == "POST" and scope["path"].startswith(MCP_PATH)):
+        if not (switch.armed and scope["method"] == "POST" and scope["path"] in MCP_PATHS):
             return await app(scope, receive, send)
         body, messages = await _read_all(receive)
         if not _is_target(body, switch.method):

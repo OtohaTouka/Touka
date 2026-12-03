@@ -1,7 +1,8 @@
 import { expect, type TestInfo } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { mcpServers, restartMcp, type McpServerStatus } from "./api";
+import type { McpServerStatus } from "@/lib/types";
+import { mcpServers, restartMcp } from "./api";
 import { BACKEND_LOG, FAKE_MCP_ORIGIN, MCP_LOST_LOG_LINE, MCP_RECONNECTS_LOG, MCP_SERVER } from "./constants";
 
 // MCP 連線斷了，產品不會自己重連（ADR-0295 決定 15）：一次斷線會讓之後所有用 MCP 的測試一起紅。
@@ -22,6 +23,8 @@ interface ReconnectRecord {
   test: string;
   status: string;
   lastError: string | null;
+  /** 重啟端點回的結果（restarted 才算成功）。 */
+  restart: string;
 }
 
 async function switchCall(method: "GET" | "POST" | "DELETE", query = ""): Promise<{ armed: boolean }> {
@@ -93,15 +96,17 @@ async function restartAndRecord(
   before: McpServerStatus,
   kind: ReconnectKind,
 ): Promise<void> {
+  const lostLinesSeen = mcpLostLines();
+  const result = await restartMcp(token, MCP_SERVER);
   const record: ReconnectRecord = {
     kind,
-    lostLinesSeen: mcpLostLines(),
+    lostLinesSeen,
     file: path.basename(testInfo.file),
     test: testInfo.titlePath.join(" › "),
     status: before.status,
-    lastError: before.last_error,
+    lastError: before.last_error ?? null,
+    restart: result.status,
   };
-  const result = await restartMcp(token, MCP_SERVER);
   fs.appendFileSync(MCP_RECONNECTS_LOG, `${JSON.stringify(record)}\n`);
   process.stderr.write(`[e2e-real] MCP ${kind}: ${JSON.stringify(record)}\n`);
   testInfo.annotations.push({ type: "mcp-reconnected", description: `${kind}: ${before.last_error ?? before.status}` });
@@ -118,7 +123,9 @@ export async function ensureMcpConnected(token: string, testInfo: TestInfo): Pro
   const before = await settledStatus(token);
   if (before.status === "connected") return;
   if (before.status !== "error" || !(await hasUnhandledLoss())) {
-    throw new Error(`MCP ${MCP_SERVER} is not usable and did not lose its connection: ${JSON.stringify(before)}`);
+    const failedRestart = reconnectRecords().findLast((record) => record.restart !== "restarted");
+    const hint = failedRestart ? `; an earlier restart failed: ${JSON.stringify(failedRestart)}` : "";
+    throw new Error(`MCP ${MCP_SERVER} is not usable and did not lose its connection: ${JSON.stringify(before)}${hint}`);
   }
   await restartAndRecord(token, testInfo, before, "reconnect");
 }
@@ -149,7 +156,10 @@ export async function cleanUpMcp(token: string, testInfo: TestInfo): Promise<voi
   try {
     await disarmMcpAbort();
     const status = await e2eStatus(token);
-    if (status.status !== "connected") await restartAndRecord(token, testInfo, status, "cleanup");
+    if (status.status === "connected") return;
+    // 先等斷線紀錄寫進 backend.log，記下的行數才不會少算（少算時之後別的錯誤會被當成斷線）
+    if (status.status === "error") await hasUnhandledLoss();
+    await restartAndRecord(token, testInfo, status, "cleanup");
   } catch (error) {
     process.stderr.write(`[e2e-real] MCP cleanup failed: ${String(error)}\n`);
   }

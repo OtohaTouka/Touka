@@ -35,7 +35,7 @@
     - 假 MCP、假模型、hook 接收端的閒置時間都設成 1 小時，永遠是客戶端先丟連線；`tests/lint/test_e2e_real_contract.py` 釘住三處都至少 60 秒。
     - 假 MCP 多一個只給測試用的斷線開關（`/control/abort-next`，只綁本機）：下一個帶 id 的 MCP 請求（可只限 `tools/call`）在回應前把那條連線硬斷，重現產品的失聯。
     - 用 MCP 的測試開頭呼叫 `ensureMcpConnected`（`lib/mcp.ts`）：連著就不做事；只有確實是連線斷了（`backend.log` 多了斷線紀錄而且狀態是 error）才按重新啟動，並寫一行到輸出資料夾的 `mcp-reconnects.log`、印到 stderr、加註記；清單是空的、開機沒連上、斷路器開著或其他錯誤，一律讓測試失敗。只看斷線紀錄、不看 `last_error`：工具呼叫中途斷線時，工具失敗的錯誤可能比斷線的晚寫進去。
-    - 隔離只擋連帶：真的又斷線時，第一條碰到的測試照樣紅。算「連續 20 次沒有因為不穩而失敗」（決定 8）時，`mcp-reconnects.log` 裡有不是 `mcp-recovery.spec.ts` 的 `reconnect` 紀錄，那次也算一次不穩。
+    - 隔離只擋連帶：真的又斷線時，斷在用 MCP 的測試裡，那一條照樣紅；斷在不用 MCP 的測試裡，只會留下一筆 `reconnect`，CI 照樣綠、要看產物才知道。算「連續 20 次沒有因為不穩而失敗」（決定 8）時，`mcp-reconnects.log` 裡有不是 `mcp-recovery.spec.ts` 的 `reconnect` 紀錄，那次也算一次不穩。
 16. **埠可以整組換（2026-12-04，修訂決定 5）**：環境變數 `E2E_REAL_PORT_BASE`（沒設是 4901；整數、1024～65531）決定五個埠（base～base+4），非預設時輸出資料夾預設改成 `touka-e2e-real-<base>`。前端建置時把後端網址寫進打包好的程式，`static_web.ts` 啟動前核對 `out/` 裡有這次的後端網址，對不上（用別的 base 建的，或被平常的 `next build` 蓋掉）就報錯。同一個工作資料夾不能同時跑兩套（`out/` 與產生的檔共用），要同時跑請用不同工作資料夾與不同 base。
 
 ## 碰不到的地方
