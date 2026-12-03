@@ -21,6 +21,9 @@ IsolationLevel = Literal["none", "landlock", "executor"]
 ISOLATION_LEVELS: tuple[str, ...] = get_args(IsolationLevel)
 
 TERMINAL_ACTION = "terminal_execute"
+# git 寫入工具（ADR-0341）：只在專用空間的專案、在執行器裡跑；不是專用空間的專案在政策就拒絕
+GIT_WRITE_TOOL = "git_write"
+NOT_IN_PROJECT_SPACE = "not_in_project_space"
 # 終端以外、一定要在隔離下執行的工具（含兩個演化舊別名）
 ISOLATION_REQUIRED_TOOLS: frozenset[str] = frozenset(
     {
@@ -29,6 +32,7 @@ ISOLATION_REQUIRED_TOOLS: frozenset[str] = frozenset(
         "verify_mcp_locally",
         "create_mcp",
         "scaffold_mcp",
+        GIT_WRITE_TOOL,
     }
 )
 # 終端工具的兩個註冊名（同 BUILTIN_EXECUTION_BINDINGS）與互審驗證指令（同意帳本的種類名）
@@ -44,6 +48,7 @@ ISOLATION_WIRED_ACTIONS: frozenset[str] = TERMINAL_TOOLS | {
     "verify_mcp_locally",
     "create_mcp",
     "scaffold_mcp",
+    GIT_WRITE_TOOL,
 }
 RUNNER_NOT_WIRED = "runner_not_wired"
 # 要隔離、但沒接 runner 的動作：審批卡依工具一律寫「未隔離」（direct），不看帳本與原因

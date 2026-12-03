@@ -835,11 +835,14 @@ def test_a_private_key_under_any_name_is_hidden_by_its_content(repo, name):
 
 
 LONGEST_MARK = b"-----BEGIN " + b"A" * 64 + b"PRIVATE KEY-----"  # 1b 的 secrets 認得的最長標記
+# 4a 的 secrets 另認 ` BLOCK`（PGP）：64 字標籤接 ` BLOCK` 是最長的標記，97 位元組
+LONGEST_BLOCK_MARK = b"-----BEGIN " + b"A" * 64 + b"PRIVATE KEY BLOCK-----"
 
 
 @pytest.mark.parametrize(
     ("start", "key"),
-    [(at, KEYS["id_ed25519_work"]) for at in (8170, 8181, 8185, 8192)] + [(8191, LONGEST_MARK)],
+    [(at, KEYS["id_ed25519_work"]) for at in (8170, 8181, 8185, 8192)]
+    + [(8191, LONGEST_MARK), (8191, LONGEST_BLOCK_MARK)],
 )
 def test_a_key_mark_starting_in_the_first_8_kib_is_found_across_the_edge(repo, start, key):
     """標記從開頭 8 KiB 內開始、跨過邊界：照樣認得（多看一個標記的長度）."""

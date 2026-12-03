@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from src.utils.command_safety import effective_shell
-from src.utils.isolation_policy import TERMINAL_TOOLS, VERIFY_ACTION
+from src.utils.isolation_policy import GIT_WRITE_TOOL, TERMINAL_TOOLS, VERIFY_ACTION
 from src.utils.time_utils import get_current_epoch
 
 if TYPE_CHECKING:
@@ -115,6 +115,8 @@ def _payload(tool: str, args: Mapping[str, Any]) -> tuple[Any, ...]:
         launch = (get("name"), get("command"), _str_list(get("args")), _canonical(get("env") or {}))
         tools = _canonical(get("tools") or []) if tool == "scaffold_mcp" else None
         return (tool, *launch, tools)
+    if tool == GIT_WRITE_TOOL:  # 分支、訊息、檔案清單（順序照參數）
+        return (tool, get("action"), get("branch"), get("message"), _str_list(get("paths")))
     return ("other", tool, _canonical(dict(args)))
 
 

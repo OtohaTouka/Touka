@@ -64,6 +64,7 @@ ACTION_PROFILES = {
     "verify_mcp_locally": "evolution",
     "create_mcp": "mcp_self",
     "scaffold_mcp": "mcp_scaffold",
+    "git_write": "agent_command",  # ADR-0341：專用空間的專案 profile（prepare_command）
 }
 # Landlock 的讀與執行；其他權利都算可寫
 _READ_ONLY = landlock.READ_FILE | landlock.READ_DIR | landlock.EXECUTE

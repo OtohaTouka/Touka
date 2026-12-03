@@ -615,6 +615,8 @@ def test_the_floor_only_raises_and_does_not_hide_the_tool(tmp_path: Path) -> Non
     assert MIN_TOOL_RISK == {
         ("local_files", "propose"): "dangerous",
         ("dev_channel", "report"): "dangerous",  # ADR-0335
+        ("git_write", "commit"): "dangerous",  # ADR-0341
+        ("git_write", "new_branch"): "dangerous",
     }
 
 
@@ -635,7 +637,7 @@ def test_bad_hot_reload_never_loosens(tmp_path: Path) -> None:
 
 
 def test_builtin_only_covers_this_tool() -> None:
-    assert set(BUILTIN_TOOL_RISK) == {"local_files", "dev_channel"}
+    assert set(BUILTIN_TOOL_RISK) == {"local_files", "dev_channel", "git_write"}
 
 
 def test_shipped_example_matches_builtin() -> None:

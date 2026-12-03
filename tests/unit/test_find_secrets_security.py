@@ -45,7 +45,9 @@ def test_each_kind_is_found_with_its_place_and_no_text(kind, sample):
     hits = find_secrets(text)
     assert [(h.kind, h.line) for h in hits] == [(kind, 2)]
     assert text[hits[0].start :].startswith(sample.split()[0][:3])
-    assert set(SecretHit.__dataclass_fields__) == {"start", "line", "kind"}
+    assert hits[0].start < hits[0].end <= text.index(" in it")
+    # 只回位置（end 給 git_write 比對 HEAD 有沒有同一段，ADR-0341 PR 4a），不回比對到的文字
+    assert set(SecretHit.__dataclass_fields__) == {"start", "line", "kind", "end"}
 
 
 def test_clean_text_has_no_hits():
@@ -58,6 +60,44 @@ def test_a_private_key_header_is_enough():
     """大的私鑰區塊會跨段：看到 BEGIN 就算，不要求 END."""
     text = "x\n" * 10 + "-----BEGIN OPENSSH PRIVATE KEY-----\n" + "A" * (CHUNK * 3)
     assert [(h.kind, h.line) for h in find_secrets(text)] == [("private_key", 11)]
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "-----BEGIN PGP PRIVATE KEY BLOCK-----",
+        "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----",
+        "PuTTY-User-Key-File-3: ssh-ed25519",
+        "PuTTY-User-Key-File-2: ssh-rsa",
+        "-----BEGIN ED25519 PRIVATE KEY-----",
+        "-----BEGIN X25519 PRIVATE KEY-----",
+        "-----BEGIN OPENSSH_PRIVATE KEY-----",
+        "---- BEGIN SSH2 ED25519-V1 PRIVATE KEY ----",
+    ],
+)
+def test_pgp_ssh2_and_putty_private_keys(header):
+    text = f"x\n{header}\nAAAA\n"
+    hits = find_secrets(text)
+    assert [(h.kind, h.line) for h in hits] == [("private_key", 2)]
+    assert text[hits[0].start : hits[0].end] in header
+
+
+def test_public_keys_in_those_formats_are_not_private_keys():
+    text = "---- BEGIN SSH2 PUBLIC KEY ----\nAAAA\n-----BEGIN PGP PUBLIC KEY BLOCK-----\n"
+    assert find_secrets(text) == []
+
+
+def test_the_label_window_fits_64_characters_and_block():
+    """標籤最多 64 字再接 ``PRIVATE KEY BLOCK-----``：剛好放得下；65 字就不算."""
+    longest = "-----BEGIN " + "A" * 64 + "PRIVATE KEY BLOCK-----\n"
+    assert [h.kind for h in find_secrets(longest)] == ["private_key"]
+    assert find_secrets("-----BEGIN " + "A" * 65 + "PRIVATE KEY BLOCK-----\n") == []
+
+
+def test_code_that_parses_ppk_files_is_not_a_private_key():
+    """真的 .ppk 是 ``PuTTY-User-Key-File-<版本>: ``；只寫了標記字串的原始碼不算."""
+    assert find_secrets('MAGIC = b"PuTTY-User-Key-File-"\nif line.startswith(MAGIC):\n') == []
+    assert find_secrets("PuTTY-User-Key-File-1234: x") == []  # 版本最多 3 位數：標記長度有上限
 
 
 def test_many_begin_lines_are_linear():

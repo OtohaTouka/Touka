@@ -21,6 +21,7 @@ import asyncio
 import errno
 import json
 import os
+import shlex
 import shutil
 import signal
 import sys
@@ -32,7 +33,9 @@ from typing import TYPE_CHECKING
 from src.models.identity import AgentIdentity
 from src.sandbox_kernel.framing import SOCKET_NAME, TOKEN_NAME
 from src.sandbox_kernel.spec import DEFAULT_BLOCK_PORTS
+from src.services import git_write
 from src.services.execution_broker import spawn_exec
+from src.services.git_write import GitStep
 from src.services.isolation.consent import ExecutionGrant
 from src.services.isolation.profiles import (
     build_agent_command_profile,
@@ -41,12 +44,14 @@ from src.services.isolation.profiles import (
 )
 from src.services.isolation.runners import ExecRequest, ProfileSource, RunnerBroker
 from src.services.isolation.status import IsolationMonitor
+from src.utils.git_command import GIT_SEARCH_PATH, hardened_git_argv
 
 from tests import network_guard
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Sequence
 
+    from src.services.git_write import GitRunner
     from src.services.isolation.profiles import SandboxLayout, SandboxProfile
 
 OWNER, OTHER = "Alice", "Bob"
@@ -58,6 +63,7 @@ DISCONNECT_AFTER_SECONDS = 3.0  # 本機逾時：殺掉 relay，執行器要收�
 STOP_WITHIN_SECONDS = 2.0  # 遠端要在這段時間內停下
 MAX_SECONDS = 2  # 執行器端的上限（START 的 max_seconds）
 PROJECT, NEIGHBOUR = "alpha", "beta"  # 專用空間裡的兩個專案
+GIT_PROJECT, PREFIX_PROJECT = "gamma", "delta"  # git_write 的 repo（ADR-0341）
 NEIGHBOUR_CONTENT = "only-beta-may-read-this"
 HOME_MARK = "[user]\n\tname = alpha\n"
 # 執行器容器裡不該有的東西（金鑰與工作區的其他內容）：相對工作區掛載點（專用空間的上一層）
@@ -204,7 +210,9 @@ async def run_agent(
     return await _run(session, source, argv, timeout=timeout, max_seconds=max_seconds)
 
 
-async def run_project(session: Session, name: str, argv: tuple[str, ...]) -> Outcome:
+async def run_project(
+    session: Session, name: str, argv: tuple[str, ...], *, path: str = AGENT_PATH
+) -> Outcome:
     """專用空間的專案指令（ADR-0332）：專案的 profile、來源標成 dedicated（只用執行器）."""
 
     async def build(location: str, executor_state: str | None) -> SandboxProfile:
@@ -214,7 +222,7 @@ async def run_project(session: Session, name: str, argv: tuple[str, ...]) -> Out
             executor_state=executor_state,
         )
 
-    return await _run(session, ProfileSource(build, None, dedicated=True), argv)
+    return await _run(session, ProfileSource(build, None, dedicated=True), argv, path=path)
 
 
 async def _run(
@@ -224,10 +232,11 @@ async def _run(
     *,
     timeout: float = COMMAND_SECONDS,
     max_seconds: int | None = None,
+    path: str = AGENT_PATH,
 ) -> Outcome:
     acquired = await session.broker.acquire(session.grant, source)
     request = ExecRequest(
-        argv=argv, env={"PATH": AGENT_PATH}, profile=acquired.profile, max_seconds=max_seconds
+        argv=argv, env={"PATH": path}, profile=acquired.profile, max_seconds=max_seconds
     )
     plan = acquired.runner.plan(request)
     started = time.monotonic()
@@ -358,6 +367,100 @@ async def check_git(session: Session) -> bool:
     outcome = await run_agent(session, ("sh", "-c", script))
     ok = outcome.code == 0 and "git-ok" in outcome.output and "dubious" not in outcome.output
     return emit("git_without_dubious_ownership", ok, output=outcome.output[-300:])
+
+
+def _fresh_project(session: Session, name: str) -> Path:
+    root = session.project(name)
+    shutil.rmtree(root, ignore_errors=True)
+    root.mkdir()
+    return root
+
+
+def _git_runner(session: Session, name: str) -> GitRunner:
+    """git_write 的執行器那一段：照正式的專案 profile 與固定 PATH 在執行器裡跑（ADR-0341）."""
+
+    async def run(argv: Sequence[str]) -> GitStep:
+        outcome = await run_project(session, name, tuple(argv), path=GIT_SEARCH_PATH)
+        return GitStep(outcome.code, outcome.output)
+
+    return run
+
+
+# repo 埋的程式：被執行就在 repo 根留下 ran-marker（clean filter 照樣把內容原樣吐回）
+_EVIL_SCRIPT = '#!/bin/sh\necho "$0 $*" >> {marker}\ncat\n'
+_PLANTED = """
+git init -q -b feature . && git config user.name t && git config user.email t@t
+printf 'one\\n' > a.txt && git add a.txt && git commit -q -m first
+mkdir -p .git/hooks && printf '%s' "$EVIL" > evil.sh && chmod +x evil.sh
+for h in reference-transaction pre-commit post-commit post-index-change; do
+  cp evil.sh ".git/hooks/$h"
+done
+printf '* filter=evil\\n' > .gitattributes
+git config filter.evil.clean "$PWD/evil.sh" && git config core.fsmonitor "$PWD/evil.sh"
+git config commit.gpgSign true && git config gpg.program "$PWD/evil.sh"
+git config core.pager "$PWD/evil.sh" && printf 'two\\n' > a.txt && echo planted
+"""
+
+
+async def check_git_write(session: Session) -> bool:
+    """git_write 的 commit 在執行器裡成功.
+
+    repo 埋的 hook、filter、fsmonitor、簽章與 pager 都沒跑。
+    """
+    root = _fresh_project(session, GIT_PROJECT)
+    evil = _EVIL_SCRIPT.format(marker=shlex.quote(str(root / "ran-marker")))
+    script = f"EVIL={shlex.quote(evil)}; {_PLANTED}"
+    planted = await run_project(session, GIT_PROJECT, ("sh", "-c", f"set -e; {script}"))
+    runner = _git_runner(session, GIT_PROJECT)
+    try:
+        owner = AgentIdentity.for_role(OWNER, "Owner", capabilities=[])
+        new = await git_write.commit(
+            str(root), runner, owner, branch="feature", message="via git_write", paths=["a.txt"]
+        )
+    except git_write.GitWriteRefused as exc:
+        return emit("git_write_commit", False, planted=planted.output[-300:], error=exc.tool_error)
+    after = await run_project(
+        session, GIT_PROJECT, ("sh", "-c", "git rev-parse feature; cat ran-marker 2>/dev/null; :")
+    )
+    ok = planted.code == 0 and after.output.split() == [new]
+    return emit("git_write_commit_without_repo_programs", ok, output=after.output[-300:])
+
+
+_PREFIX_PROBE = """
+git init -q -b main . && git config user.name t && git config user.email t@t
+printf 'one\\n' > a.txt && git add a.txt && git commit -q -m first
+git symbolic-ref refs/heads/alias refs/heads/main
+main=$(git rev-parse main); new=$(git commit-tree -m two -p "$main" "$main^{tree}")
+$PREFIX update-ref --no-deref refs/heads/alias "$new" "$main" || true
+echo "main_kept=$([ "$(git rev-parse main)" = "$main" ] && echo yes || echo no)"
+printf 'gone\\n' > x.txt && git add x.txt && oid=$(git rev-parse :x.txt)
+rm ".git/objects/$(echo "$oid" | cut -c1-2)/$(echo "$oid" | cut -c3-)"
+git config core.repositoryformatversion 1 && git config extensions.partialClone origin
+git config remote.origin.promisor true && git config protocol.ext.allow always
+git config remote.origin.url "ext::sh -c touch% $PWD/ran-control"
+git write-tree >/dev/null 2>&1 || true
+echo "control=$([ -e ran-control ] && echo ran || echo quiet)"
+git config remote.origin.url "ext::sh -c touch% $PWD/ran-fetch"
+$PREFIX write-tree >/dev/null 2>&1 || true
+echo "lazy_fetch=$([ -e ran-fetch ] && echo ran || echo quiet)"
+git config core.worktree ../../beta
+echo "toplevel=$($PREFIX rev-parse --show-toplevel)"
+"""
+
+
+async def check_git_hardened_prefix(session: Session) -> bool:
+    """容器的 git 2.47 照前綴走.
+
+    ``--no-deref`` 不改到 main、``--no-lazy-fetch`` 擋住 ``ext::``、``--work-tree=.`` 定住頂層。
+    """
+    root = _fresh_project(session, PREFIX_PROJECT)
+    prefix = " ".join(hardened_git_argv(".git", OWNER))  # 沒有空白與萬用字元：照空白拆就對
+    script = f"PREFIX={shlex.quote(prefix)}; {_PREFIX_PROBE}"
+    outcome = await run_project(session, PREFIX_PROJECT, ("sh", "-c", f"set -e; {script}"))
+    found = dict(line.split("=", 1) for line in outcome.output.splitlines() if "=" in line)
+    expected = {"main_kept": "yes", "control": "ran", "lazy_fetch": "quiet", "toplevel": str(root)}
+    ok = outcome.code == 0 and all(found.get(key) == value for key, value in expected.items())
+    return emit("git_write_hardened_prefix", ok, found=found, output=outcome.output[-300:])
 
 
 async def check_project_space_ready(session: Session) -> bool:
@@ -494,6 +597,8 @@ async def run_checks(args: argparse.Namespace) -> int:
         lambda: check_max_seconds(session),
         lambda: check_orphans(session),
         lambda: check_git(session),
+        lambda: check_git_write(session),
+        lambda: check_git_hardened_prefix(session),
     ]
     results = []
     for check in checks:

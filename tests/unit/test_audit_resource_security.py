@@ -377,6 +377,8 @@ _EXPECTED_POLICY_CONTEXTS = sorted(
             "'terminal_execute' if is_terminal else 'tool_call'",
             "args.get('command', name) if is_terminal else name",
         ),
+        # git 寫入工具重新分類（ADR-0341 PR 4a）：resource 是固定的工具名，不放使用者給的內容
+        ("tools/builtin/git_write_tool.py", "'tool_call'", "GIT_WRITE_TOOL"),
     ]
 )
 # update 不是字面字典的 model_copy：看不出改了哪些欄位，人看過才列進來。
