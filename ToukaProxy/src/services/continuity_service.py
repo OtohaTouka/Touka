@@ -590,7 +590,7 @@ async def _mission_line(
         conversation = await board_conversation(ctx, identity)
         mission = await MissionManager().get_current_mission(identity, conversation=conversation)
         current_list = mission.mission_id if mission else None
-    except Exception:  # 這裡出錯不能讓整輪失敗（SoulLayer 外面沒有接）
+    except Exception:  # 讀看板與清單編號出錯只當成讀不到（SoulLayer 外面沒有接）
         logger.exception("continuity: reading mission board failed")
         return f"- {MISSION_LABEL}: unknown (read failed)", BOARD_UNREAD
     if not mission or mission.status == "DONE":  # 與 ToolLayer 注入 mission_awareness 同條件

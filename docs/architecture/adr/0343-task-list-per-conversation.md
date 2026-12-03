@@ -321,7 +321,7 @@ ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案
 
 - `tests/unit/test_continuity_block.py::test_recent_completions_say_which_conversation`：兩段對話與沒有對話各有完成事件，從這段、另一段、新的對話讀，各筆標得對；沒有對話的請求不標；標籤寫 any conversation。
 - `tests/unit/test_continuity_block.py::test_recent_completions_mark_the_current_list`：目前這張、同一段對話的另一張、換家前在舊家做完的（同一張）、整張做完的 mission 事件，各自標得對。
-- `test_recent_completions_only_say_the_conversation_when_the_board_is_unread`：讀看板失敗時只標對話。`test_mission_board_boundary_security.py` 的假清單補上 `mission_id`（讀清單編號也移進 try：替身沒有這個欄位時，第 3 輪讓兩條安全測試變紅；正式程式出錯只當成讀不到，不讓整輪失敗）。
+- `test_recent_completions_only_say_the_conversation_when_the_board_is_unread`：讀看板失敗時只標對話。`test_mission_board_boundary_security.py` 的假清單補上 `mission_id`。讀清單編號也移進 try（替身沒有這個欄位時，第 3 輪讓兩條安全測試變紅）：讀清單編號出錯只當成讀不到，由 `test_mission_line_treats_a_bad_board_as_unread` 守著；後面讀狀態與步驟的欄位仍在 try 外，正式的 `MissionState` 經 Pydantic 驗證、欄位都是必填。
 - `test_full_block_stays_small`：三筆都是最長的標記 `this conversation, another task list`（任務編號是一般長度），量到 1,596，上限改 1,650。
 - `tests/unit/test_continuity_events_db.py`：快照讀到所有對話的完成並帶「是不是這段對話」；對話編號是空字串時不標。
 - `tests/unit/test_mission_awareness_pipeline_order.py::test_render_mission_block_asks_for_plain_words_with_the_user`：提醒只出現一次、在步驟之前。
