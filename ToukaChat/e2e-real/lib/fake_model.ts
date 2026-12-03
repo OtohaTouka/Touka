@@ -25,6 +25,8 @@ export interface ModelCall {
   /** 這次請求所有訊息的文字（看前情、舊家內容有沒有帶到）。 */
   allText: string;
   tools: string[];
+  /** 這次帶的所有工具說明（看建清單那一輪看不看得到提醒；ADR-0343 §26）。 */
+  toolText: string;
   /** 最後一則 user 的文字：工具結果回來時也看得到這一輪是什麼要求。 */
   turnText: string;
   /** 最後一則 user 之後回來了幾個工具結果。 */
@@ -42,7 +44,7 @@ interface ChatRequest {
   model?: string;
   stream?: boolean;
   messages?: ChatMessage[];
-  tools?: { function?: { name?: string } }[];
+  tools?: { function?: { name?: string; description?: string } }[];
 }
 
 type AssistantMessage =
@@ -182,6 +184,7 @@ export function createFakeModel(): http.Server {
         lastText: contentText(last.content),
         allText: (body.messages ?? []).map((message) => contentText(message.content)).join("\n"),
         tools: (body.tools ?? []).flatMap((tool) => tool.function?.name ?? []),
+        toolText: (body.tools ?? []).map((tool) => tool.function?.description ?? "").join("\n"),
         turnText: lastUser >= 0 ? contentText(messages[lastUser].content) : "",
         toolResults: messages.slice(lastUser + 1).filter((message) => message.role === "tool").length,
         reviewer: !body.tools?.length && messages.some(

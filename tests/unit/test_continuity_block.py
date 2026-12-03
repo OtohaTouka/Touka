@@ -743,12 +743,30 @@ async def test_recent_completions_mark_the_current_list(
         f"{done('t1', '20m', 1200, cs.RECENT_OTHER_LIST_HERE)}; "
         f"{done('t2', '30m', 1800, cs.RECENT_CURRENT_LIST)} {cs.ACTIVITY_RECORD}"
     )
+    # 舊家做完的那筆不是這段對話，但標的是目前這張：沒有標成另一段對話的，不加只當背景那行（§26）
+    assert cs.RECENT_ELSEWHERE_NOTE not in block
     # 整張做完：mission 那筆也是目前這張
     await _event("mission_completed", at=_ms(NOW - 60), subject=current, session_id=here)
     block = await _v1(here, mission_ctx=_ctx(here))
     assert recent().split(": ", 1)[1].startswith(
         f"mission {current[:8]} completed 1m ago, {_minute(NOW - 60)} ({cs.RECENT_CURRENT_LIST}); "
     )
+
+
+async def test_a_shared_list_done_elsewhere_is_the_current_list_not_background(
+    clock: dict[str, float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """兩段對話都用不屬於任何對話的那張（例如沒綁對話的請求）：標目前這張，不加只當背景那行（§26）."""
+    here, other = _sid(), _sid()
+    monkeypatch.setattr(cs, "board_conversation", AsyncMock(return_value=None))
+    mission = await MissionManager().initialize_mission(
+        identity=_soul(), goal="g", initial_tasks=[{"id": "t1", "description": "x"}],
+    )
+    await _event("task_done", at=_ms(NOW - 600), subject=f"{mission.mission_id}/t1",
+                 session_id=other, metadata={"mission_id": mission.mission_id, "task_id": "t1"})
+    block = await _v1(here, mission_ctx=_ctx(here))
+    assert f"task t1 done 10m ago, {_minute(NOW - 600)} ({cs.RECENT_CURRENT_LIST})" in block
+    assert cs.RECENT_ELSEWHERE_NOTE not in block
 
 
 async def test_recent_completions_only_say_the_conversation_when_the_board_is_unread(
@@ -768,6 +786,38 @@ async def test_recent_completions_only_say_the_conversation_when_the_board_is_un
         f"task t1 done 20m ago, {_minute(NOW - 1200)} ({cs.RECENT_ELSEWHERE}) "
         f"{cs.ACTIVITY_RECORD}"
     ) in block
+    assert f"- {cs.RECENT_ELSEWHERE_NOTE}" in block  # 讀不到清單也照樣只當背景
+
+
+async def test_other_conversations_completions_are_only_background(
+    clock: dict[str, float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """試用時靈魂每次都主動提起別段對話做完的步驟（第 149 項，12/03）.
+
+    最近完成裡有別段對話的，緊接著加一行說那些只當背景、使用者問起才提；家裡要看全部，不加。
+    """
+    here, other = _sid(), _sid()
+    note = f"- {cs.RECENT_ELSEWHERE_NOTE}"
+    await _event("task_done", at=_ms(NOW - 600), subject="m1/t1", session_id=here,
+                 metadata={"task_id": "t1"})
+    assert note not in await _v1(here)  # 只有這段對話做完的
+    await _event("task_done", at=_ms(NOW - 300), subject="m2/t2", session_id=other,
+                 metadata={"task_id": "t2"})
+    rows = (await _v1(here)).splitlines()
+    recent_at = next(i for i, row in enumerate(rows) if row.startswith(f"- {cs.RECENT_LABEL}"))
+    assert rows[recent_at + 1] == note
+    assert rows.count(note) == 1
+    assert cs.RECENT_ELSEWHERE in cs.RECENT_ELSEWHERE_NOTE
+    assert note not in await _v1()  # 不屬於任何對話的請求不標，也不加
+    # 心跳沒有人在場，這一輪的工作（例如整理進度）可能正需要別段對話做完的事
+    assert note not in await _v1(here, heartbeat=True)
+    sns = await cs.build_continuity_block(
+        soul=_soul(), session_id=here, identity=_soul(), incognito=False, sns=True,
+        mission_ctx=None,
+    )
+    assert note not in sns  # 外人觸發的回合連最近完成都不放
+    monkeypatch.setattr(cs.session_service, "home_session_ids", AsyncMock(return_value=[here]))
+    assert note not in await _v1(here)
 
 
 async def test_mission_line_returns_the_list_even_when_it_is_done(
@@ -876,19 +926,23 @@ async def test_full_block_stays_small(clock: dict[str, float]) -> None:
         subject="r1",
         metadata={"pulses_total": 3, "pulses_done": 3, "turns": 9, "end": "completed"},
     )
-    for index in range(3):  # 最長的標記：這段對話的另一張清單（ADR-0343 §24）
+    # 最長的標記是這段對話的另一張清單（ADR-0343 §24）；有一筆別段對話的就多一行「只當背景」，
+    # 兩筆最長的加一筆別段對話的比三筆最長的長（§26）
+    for index in range(3):
         await _event(
             "task_done",
             at=_ms(NOW - index * 3600),
             subject=f"m/T{index}",
-            session_id=sid,
+            session_id=sid if index < 2 else _sid(),
             metadata={"task_id": f"T{index}"},
         )
     block = await _v1(sid)
     assert _BREAK_NOTE_PREFIX in block  # 真的測到補在行尾的那種
-    assert block.count(f"({cs.RECENT_OTHER_LIST_HERE})") == 3
-    # 較早幾輪那一行最長約 300 字（11/24 加）；最近完成每筆標清單，最長多約 120 字（12/03 加）
-    assert len(block) <= 1650  # 12/03 量到 1596
+    assert block.count(f"({cs.RECENT_OTHER_LIST_HERE})") == 2
+    assert f"- {cs.RECENT_ELSEWHERE_NOTE}" in block
+    # 較早幾輪那一行最長約 300 字（11/24 加）；最近完成每筆標清單，最長多約 120 字（12/03 加）；
+    # 別段對話只當背景那一行約 80 字（12/03 晚上加）
+    assert len(block) <= 1700  # 12/03 晚上量到 1662
 
 
 async def test_model_written_task_ids_are_only_shown_hashed(clock: dict[str, float]) -> None:

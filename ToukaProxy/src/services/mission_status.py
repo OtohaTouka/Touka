@@ -22,6 +22,11 @@ TASK_ICONS: dict[str, str] = {
 # 只有卡住或失敗的才寫原因
 _REASON_STATUSES = frozenset({"BLOCKED", "FAILED"})
 REASON_LIMIT = 120
+# 試用時靈魂對使用者說 t1、DONE、看板（2026-12-03）：清單是給模型看的，跟人說進度用一般說法。
+# 清單區塊與 mission_tools 的工具說明共用（建清單的那一輪還沒有清單區塊；ADR-0343 §25、§26）
+PLAIN_PROGRESS_WORDS = (
+    "跟使用者說進度時用一般說法，例如「第一步做完了」，不要說 t1、TODO、DONE、看板這類編號與狀態字"
+)
 
 
 def _status_word(status: Any) -> str:
