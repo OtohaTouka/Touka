@@ -341,6 +341,6 @@ ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案
 ## 驗證（第二次試用後，§26）
 
 - `test_mission_tools_actions.py::test_the_tool_and_the_harness_explain_the_new_actions`：工具說明有 `PLAIN_PROGRESS_WORDS`；`test_mission_awareness_pipeline_order.py`：清單區塊的提醒也是同一句。
-- `test_continuity_block.py::test_other_conversations_completions_are_only_background`：只有這段對話做完的不加；多一筆別段對話的就在最近完成下一行加一次；沒有對話的請求、心跳、SNS 觸發的回合、家對話不加。讀不到清單時也加（`test_recent_completions_only_say_the_conversation_when_the_board_is_unread`）；舊家做完、標成目前這張的不加（`test_recent_completions_mark_the_current_list`）。
+- `test_continuity_block.py::test_other_conversations_completions_are_only_background`：只有這段對話做完的不加；多一筆別段對話的就在最近完成下一行加一次；沒有對話的請求、心跳、SNS 觸發的回合、家對話不加。讀不到清單時也加（`test_recent_completions_only_say_the_conversation_when_the_board_is_unread`）；舊家做完、標成目前這張的不加（`test_recent_completions_mark_the_current_list`）；兩段對話共用不屬於任何對話的那張、在另一段做完的也不加（`test_a_shared_list_done_elsewhere_is_the_current_list_not_background`，DEV-B 第 2 輪）。
 - `test_full_block_stays_small`：兩筆 `this conversation, another task list` 加一筆別段對話的，量到 1,662，上限 1,700。
 - 實際驗證 `task-list.spec.ts` 的「第二段對話問進度」：甲做完 R1、乙建清單後在乙問進度，送給假模型的文字裡 R1 標 `(another conversation)`、有只當背景那一行與一般說法的提醒、沒有 `(current task list)`；回甲再問，R1 標 `(current task list)`、沒有只當背景那一行。建清單那一輪（還沒有工具結果、不是審查員的那次呼叫）帶的工具說明有一般說法那句（假模型多記一欄 `toolText`）。CI 每個 PR 都跑、不花額度。

@@ -753,6 +753,22 @@ async def test_recent_completions_mark_the_current_list(
     )
 
 
+async def test_a_shared_list_done_elsewhere_is_the_current_list_not_background(
+    clock: dict[str, float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """兩段對話都用不屬於任何對話的那張（例如沒綁對話的請求）：標目前這張，不加只當背景那行（§26）."""
+    here, other = _sid(), _sid()
+    monkeypatch.setattr(cs, "board_conversation", AsyncMock(return_value=None))
+    mission = await MissionManager().initialize_mission(
+        identity=_soul(), goal="g", initial_tasks=[{"id": "t1", "description": "x"}],
+    )
+    await _event("task_done", at=_ms(NOW - 600), subject=f"{mission.mission_id}/t1",
+                 session_id=other, metadata={"mission_id": mission.mission_id, "task_id": "t1"})
+    block = await _v1(here, mission_ctx=_ctx(here))
+    assert f"task t1 done 10m ago, {_minute(NOW - 600)} ({cs.RECENT_CURRENT_LIST})" in block
+    assert cs.RECENT_ELSEWHERE_NOTE not in block
+
+
 async def test_recent_completions_only_say_the_conversation_when_the_board_is_unread(
     clock: dict[str, float], monkeypatch: pytest.MonkeyPatch
 ) -> None:
