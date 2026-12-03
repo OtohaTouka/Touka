@@ -197,6 +197,6 @@ def test_render_mission_block_asks_for_plain_words_with_the_user():
 
     assert block.count(MISSION_PLAIN_WORDS_HINT) == 1
     assert block.index(MISSION_PLAIN_WORDS_HINT) < block.index("✅ t1")
-    for word in ("t1", "DONE", "看板"):
+    for word in ("t1", "TODO", "DONE", "看板"):
         assert word in MISSION_PLAIN_WORDS_HINT
     assert PLAIN_PROGRESS_WORDS in MISSION_PLAIN_WORDS_HINT  # 和工具說明同一句（第 149 項試用）

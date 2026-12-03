@@ -235,8 +235,9 @@
 
 §24、§25 上線後維護者請継初代試第 149 項（12/03 22:20，ToukaTester、Auto，3 則訊息）：第二段對話兩次都正確說出那個完成是另一段對話的、這張還是 0／2。另外看到兩件事：建清單的那一輪滿口 t1、DONE、TODO、看板；之後每一輪都主動提起另一段對話的完成。
 
-- 一般說法的那句抽成 `mission_status.PLAIN_PROGRESS_WORDS`，清單區塊（§25，`MISSION_PLAIN_WORDS_HINT` 改成引用它）與 `mission_tools` 的工具說明共用。原因：`<mission_awareness>` 在一輪開始時組好，建清單的那一輪還沒有清單、看不到提醒；工具說明每輪都在。
-- 最近完成裡有標 `(another conversation)` 的（含讀不到清單時），緊接著加一行 `RECENT_ELSEWHERE_NOTE`：那些只當背景，使用者問起才提。沒有那種時不加，區塊和之前一樣。家對話不加：家裡要看得到全部（ADR-0319 家-2）。
+- 一般說法的那句抽成 `mission_status.PLAIN_PROGRESS_WORDS`（同時補上試用時也出現的 TODO），清單區塊（§25，`MISSION_PLAIN_WORDS_HINT` 改成引用它）與 `mission_tools` 的工具說明共用。原因：`<mission_awareness>` 在一輪開始時組好，建清單的那一輪還沒有清單、看不到提醒；工具說明每輪都在。
+- 最近完成裡有一筆標 `(another conversation)` 的（含讀不到清單時），緊接著加一行 `RECENT_ELSEWHERE_NOTE`：那些只當背景，使用者問起才提。照模型看到的標記判斷：別段對話做完、但標成目前這張的（換家搬過來，或兩段對話都用不屬於任何對話的那張）不算（DEV-B 第 1 輪）。沒有那種時不加，區塊和之前一樣。
+- 家對話不加：家裡要看得到全部（ADR-0319 家-2）。心跳不加：沒有人在場，這一輪的工作（例如整理進度回報）可能正需要那些（DEV-B 第 1 輪）。SNS 觸發的回合本來就不放最近完成。
 - 最長的情況變成兩筆最長的標記加一筆別段對話的、多這一行，量到 1,662，`test_full_block_stays_small` 上限改 1,700。
 
 ## 外部派工：程式不動、行為會變
@@ -286,7 +287,7 @@ ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案
 - 記事件用的是這一輪原本的對話編號，清單用的是核對過的 `board_conversation`：核對不過（例如 IDE 的請求者不是對話擁有者）時，改的是不屬於任何對話的那張，事件記在這段對話；同一個請求者之後再讀，讀到的也是那張，標 `current task list`；換成核對得過的人在這段對話讀時，標成 `this conversation, another task list`（少見，不會串到別人）。
 - 最多 3 筆、新到舊：別段對話最近做完很多事時，這段對話做完的步驟可能被擠出去；這段對話目前清單的狀態仍在 `<mission_awareness>`。
 - 一般說法的提醒（§25）在清單區塊裡只在清單還沒全部做完時出現；§26 起工具說明每輪都有同一句，但做完之後的那幾輪，模型從 `<continuity>` 和 `get_board` 讀到的仍是 t1、DONE 這類字，只靠工具說明那一句。
-- 別段對話的只當背景（§26）也只是提示：使用者沒問時模型仍可能提；使用者問「其他對話做得怎樣」時要能提，所以不拿掉那幾筆。
+- 別段對話的只當背景（§26）也只是提示：使用者沒問時模型仍可能提；使用者問「其他對話做得怎樣」時要能提，所以不拿掉那幾筆。家對話照設計沒有這一行，靈魂在家仍可能每輪主動提起別段對話的完成（試用時的第二個問題在家不處理）。
 
 ## 驗證（PR 1）
 
@@ -340,6 +341,6 @@ ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案
 ## 驗證（第二次試用後，§26）
 
 - `test_mission_tools_actions.py::test_the_tool_and_the_harness_explain_the_new_actions`：工具說明有 `PLAIN_PROGRESS_WORDS`；`test_mission_awareness_pipeline_order.py`：清單區塊的提醒也是同一句。
-- `test_continuity_block.py::test_other_conversations_completions_are_only_background`：只有這段對話做完的不加；多一筆別段對話的就在最近完成下一行加一次；沒有對話的請求、家對話不加。讀不到清單時也加（`test_recent_completions_only_say_the_conversation_when_the_board_is_unread`）。
+- `test_continuity_block.py::test_other_conversations_completions_are_only_background`：只有這段對話做完的不加；多一筆別段對話的就在最近完成下一行加一次；沒有對話的請求、心跳、SNS 觸發的回合、家對話不加。讀不到清單時也加（`test_recent_completions_only_say_the_conversation_when_the_board_is_unread`）；舊家做完、標成目前這張的不加（`test_recent_completions_mark_the_current_list`）。
 - `test_full_block_stays_small`：兩筆 `this conversation, another task list` 加一筆別段對話的，量到 1,662，上限 1,700。
-- 實際驗證 `task-list.spec.ts` 的「第二段對話問進度」：甲做完 R1、乙建清單後在乙問進度，送給假模型的文字裡 R1 標 `(another conversation)`、有只當背景那一行與一般說法的提醒、沒有 `(current task list)`；回甲再問，R1 標 `(current task list)`、沒有只當背景那一行。CI 每個 PR 都跑、不花額度。
+- 實際驗證 `task-list.spec.ts` 的「第二段對話問進度」：甲做完 R1、乙建清單後在乙問進度，送給假模型的文字裡 R1 標 `(another conversation)`、有只當背景那一行與一般說法的提醒、沒有 `(current task list)`；回甲再問，R1 標 `(current task list)`、沒有只當背景那一行。建清單那一輪（還沒有工具結果、不是審查員的那次呼叫）帶的工具說明有一般說法那句（假模型多記一欄 `toolText`）。CI 每個 PR 都跑、不花額度。

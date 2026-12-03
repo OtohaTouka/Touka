@@ -743,6 +743,8 @@ async def test_recent_completions_mark_the_current_list(
         f"{done('t1', '20m', 1200, cs.RECENT_OTHER_LIST_HERE)}; "
         f"{done('t2', '30m', 1800, cs.RECENT_CURRENT_LIST)} {cs.ACTIVITY_RECORD}"
     )
+    # 舊家做完的那筆不是這段對話，但標的是目前這張：沒有標成另一段對話的，不加只當背景那行（§26）
+    assert cs.RECENT_ELSEWHERE_NOTE not in block
     # 整張做完：mission 那筆也是目前這張
     await _event("mission_completed", at=_ms(NOW - 60), subject=current, session_id=here)
     block = await _v1(here, mission_ctx=_ctx(here))
@@ -791,6 +793,13 @@ async def test_other_conversations_completions_are_only_background(
     assert rows.count(note) == 1
     assert cs.RECENT_ELSEWHERE in cs.RECENT_ELSEWHERE_NOTE
     assert note not in await _v1()  # 不屬於任何對話的請求不標，也不加
+    # 心跳沒有人在場，這一輪的工作（例如整理進度）可能正需要別段對話做完的事
+    assert note not in await _v1(here, heartbeat=True)
+    sns = await cs.build_continuity_block(
+        soul=_soul(), session_id=here, identity=_soul(), incognito=False, sns=True,
+        mission_ctx=None,
+    )
+    assert note not in sns  # 外人觸發的回合連最近完成都不放
     monkeypatch.setattr(cs.session_service, "home_session_ids", AsyncMock(return_value=[here]))
     assert note not in await _v1(here)
 

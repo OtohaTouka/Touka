@@ -16,6 +16,7 @@ import {
   taskRunRequest,
 } from "./lib/constants";
 import { modelCalls, modelHeldCount, releaseModel, resetRecorders } from "./lib/control";
+import type { ModelCall } from "./lib/fake_model";
 import { approveButton } from "./lib/hook_checks";
 import { clickChatInList, composer, loginInBrowser, sendMessage, shot } from "./lib/ui";
 
@@ -58,10 +59,14 @@ async function sendAndFinish(page: Page, text: string, toolResults: number): Pro
   await expect(stopButton(page)).toHaveCount(0, { timeout: 30_000 });
 }
 
-/** 這句話那一輪（沒有工具結果）送給模型的全部文字，含系統備註。 */
+/** 這句話那一輪的第一次模型呼叫（還沒有工具結果、不是審查員）。 */
+async function firstCallFor(text: string): Promise<ModelCall | undefined> {
+  return (await modelCalls()).find((each) => each.turnText.includes(text) && each.toolResults === 0 && !each.reviewer);
+}
+
+/** 送給模型的全部文字，含系統備註。 */
 async function promptFor(text: string): Promise<string> {
-  const call = (await modelCalls()).find((each) => each.turnText.includes(text) && each.toolResults === 0);
-  return call?.allText ?? "";
+  return (await firstCallFor(text))?.allText ?? "";
 }
 
 /** 停靠列在最後一則訊息的下面。 */
@@ -183,6 +188,8 @@ test("第二段對話問進度：給模型的備註把第一段做完的步驟�
   await sendAndFinish(page, taskRunRequest(false), 3); // 甲：R1 做完
   await clickChatInList(page, "範圍乙");
   await sendAndFinish(page, missionRequest(), 1); // 乙：另一張清單，還沒做
+  // 建清單的那一輪還沒有清單區塊，提醒要在工具說明裡（第 149 項試用）
+  expect((await firstCallFor(missionRequest()))?.toolText).toContain(PLAIN_PROGRESS_WORDS);
   await sendAndFinish(page, askSecond, 0);
   await expect(dock(page)).toContainText("任務清單 0／2");
   const second = await promptFor(askSecond);
