@@ -10,8 +10,9 @@ import { loginInBrowser, newChatWith, openChat, reloadAndSettle, sendMessage, sh
 
 let adminToken = "";
 
-// 本回合花費在前、審查員花費在後；審查員的金額不是零（假模型把審查員的用量放大）
-const COSTS_IN_ORDER = /本回合 .+ tok · \$\d+\.\d{4}.*審查員 \$(?!0\.0000)\d+\.\d{4}/;
+// 本回合花費在前、審查員花費在後；審查員的金額不是零（假模型把審查員的用量放大）。本回合的 token 不含
+// 審查員那份：主代理每次 2 token，審查員 10,500，加進去就會變成五位數
+const COSTS_IN_ORDER = /本回合 \d{1,3} tok · \$\d+\.\d{4}.*審查員 \$(?!0\.0000)\d+\.\d{4}/;
 
 // hook 要人確認時執行器跳過審查員，先關掉 hooks
 test.beforeEach(async ({ page }) => {

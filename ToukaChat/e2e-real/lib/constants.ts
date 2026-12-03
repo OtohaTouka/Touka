@@ -37,7 +37,7 @@ export const MCP_FORM_MESSAGE = "實際驗證：請填這個欄位";
 export const MCP_SERVER = "e2e";
 export const MCP_TOOL = `${MCP_SERVER}__ask_form`;
 export const SUBAGENT_GOAL = "實際驗證：子代理的目標";
-// 子代理卡片（ADR-0342 PR B）：每個情境的目標開頭不同，Token Usage 才分得出是哪一次
+// 子代理卡片（ADR-0342 PR B）：每個情境的目標後面帶不同的字，Token Usage 才分得出是哪一次
 export const SUBAGENT_HOLD_GOAL = "實際驗證：扣住的子代理";
 // 審查員（auto_reviewer）的系統提示開頭，和 ToukaProxy/src/services/auto_reviewer.py 的 SYSTEM_PROMPT 同一句
 export const REVIEWER_PROMPT_START = "You review ONE pending action";
