@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { CHAT_ROOT, WEB_ORIGIN } from "./constants";
+import { API_ORIGIN, CHAT_ROOT, WEB_ORIGIN } from "./constants";
 
 const WEB_ROOT = path.join(CHAT_ROOT, "out");
 const MIME: Record<string, string> = {
@@ -26,10 +26,23 @@ function resolveFile(urlPath: string): string | null {
   return null;
 }
 
+/** 前端建置時把後端網址寫進打包好的程式；換了埠（或被平常的 next build 蓋掉）就對不上。 */
+function builtFor(origin: string): boolean {
+  const chunks = path.join(WEB_ROOT, "_next", "static");
+  if (!fs.existsSync(chunks)) return false;
+  return fs.readdirSync(chunks, { recursive: true, encoding: "utf8" }).some((entry) => {
+    const file = path.join(chunks, entry);
+    return entry.endsWith(".js") && fs.readFileSync(file, "utf8").includes(origin);
+  });
+}
+
 /** 送打包好的正式版畫面（`out/`），不是開發模式。 */
 export function createStaticWeb(): http.Server {
   if (!fs.existsSync(path.join(WEB_ROOT, "index.html"))) {
     throw new Error(`${WEB_ROOT} has no build; run npm run test:e2e:real (it builds first)`);
+  }
+  if (!builtFor(API_ORIGIN)) {
+    throw new Error(`${WEB_ROOT} was not built for ${API_ORIGIN}; rebuild with the same E2E_REAL_PORT_BASE`);
   }
   return http.createServer((req, res) => {
     const file = resolveFile(decodeURIComponent(new URL(req.url ?? "/", WEB_ORIGIN).pathname));
