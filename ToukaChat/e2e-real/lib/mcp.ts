@@ -40,7 +40,7 @@ export async function mcpAbortArmed(): Promise<boolean> {
   return (await switchCall("GET")).armed;
 }
 
-export async function disarmMcpAbort(): Promise<void> {
+async function disarmMcpAbort(): Promise<void> {
   await switchCall("DELETE");
 }
 
