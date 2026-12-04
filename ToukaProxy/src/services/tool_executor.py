@@ -67,7 +67,7 @@ from src.services.parent_turn import parent_turn_active
 from src.services.permission_service import permission_service
 from src.services.soul_service import soul_service
 from src.tools.builtin import BUILTIN_EXECUTION_BINDINGS, LEGACY_ADVERTISED_SUCCESSORS
-from src.tools.builtin.schemas import missing_required_error
+from src.tools.builtin.schemas import LEGACY_SHIM_SCHEMAS, missing_required_error
 from src.tools.contracts import PUBLIC_TOOL_CONTRACTS, validate_native_arguments
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER, build_execution_context_kwargs
 from src.tools.execution_policy import ToolExecutionClass, classify_registered_tool
@@ -84,6 +84,7 @@ from src.utils.presence import (
     project_subagent_parent,
 )
 from src.utils.progress_events import repair_event, review_usage_event
+from src.utils.schema_fields import declared_fields
 from src.utils.secret_text import sanitize_error_text
 from src.utils.time_utils import (
     get_current_epoch,
@@ -291,6 +292,29 @@ def _approval_note(
     )
 
 
+# 舊名的審批卡一律用舊工具自己的欄位（靜態 SSOT），不用後繼工具的欄位（ADR-0345）
+_LEGACY_CARD_FIELDS: dict[str, tuple[str, ...]] = {
+    schema["function"]["name"]: declared_fields(schema["function"].get("parameters"))
+    for schema in LEGACY_SHIM_SCHEMAS
+}
+
+
+def _card_fields(
+    name: str, advertised: object, server: str | None, tool: str | None
+) -> tuple[str, ...] | None:
+    """審批卡逐一列出的欄位：舊名用自己的，其他照這一輪列給模型的定義；拿不到 → None。"""
+    if not server and name in _LEGACY_CARD_FIELDS:
+        return _LEGACY_CARD_FIELDS[name] or None
+    if not isinstance(advertised, AdvertisedTools):
+        return None
+    return advertised.fields_of(name, server=server, tool=tool)
+
+
+def _card_reserved(server: str | None) -> frozenset[str]:
+    """執行時系統會蓋掉的鍵：MCP 只補 ``agent_id``，原生與外掛工具是注入的中繼參數。"""
+    return approval_flow.MCP_CARD_RESERVED if server else approval_flow.NATIVE_CARD_RESERVED
+
+
 @dataclass(frozen=True)
 class _ApprovalCall:
     """核准段要看的這一次呼叫（唯讀）；``execute_to_queue`` 在政策、hook 與預覽之後組好。"""
@@ -312,6 +336,9 @@ class _ApprovalCall:
     is_terminal: bool
     isolation: LevelDecision
     builtin: bool
+    # 審批卡逐一列出的欄位（這一輪的定義；None 走保守規則）與執行時系統會蓋掉的鍵（ADR-0345）
+    card_fields: tuple[str, ...] | None = None
+    card_reserved: frozenset[str] = approval_flow.NATIVE_CARD_RESERVED
 
 
 @dataclass(frozen=True)
@@ -479,10 +506,12 @@ class ToolExecutor:
         return self._enforce_advertised
 
     def _offer_denial(
-        self, name: str, ctx: Any, handler: str | None, server: str | None, tool: str | None
+        self, name: str, advertised: Any, handler: str | None, server: str | None, tool: str | None
     ) -> str | None:
-        """核對這一輪的清單；放行回 None，否則回結構化錯誤（不進 PaC／審查員／審批卡）."""
-        advertised = ctx.get("advertised_tools")
+        """核對這一輪的清單；放行回 None，否則回結構化錯誤（不進 PaC／審查員／審批卡）.
+
+        ``advertised`` 是 ``execute_to_queue`` 從 ctx 讀的那一份（只讀一次，審批卡也用它）。
+        """
         available = isinstance(advertised, AdvertisedTools)
         if handler is None:  # 不是 builtin／memory／plugin：MCP 核對 (伺服器, 裸工具名)
             if available and server and advertised.permits_mcp(server, tool or ""):
@@ -546,11 +575,14 @@ class ToolExecutor:
         tool_preview: ToolPreview | None = None,
         on_resolved: Callable[[ApprovalResolution], None] | None = None,
         stopped: Callable[[], bool] | None = None,
+        card_fields: tuple[str, ...] | None = None,
+        card_reserved: frozenset[str] = approval_flow.NATIVE_CARD_RESERVED,
+        on_card_truncated: Callable[[bool], None] | None = None,
     ) -> str:
         """統一審批 broker（H2）：委派 ``approval_flow.await_human_approval``。
 
         回 "approved"|"rejected"|"cancelled"|"timeout"|"queue_full"。風險章在此依本模組的政策 SSOT
-        求出。
+        求出。卡上的參數照 ``card_fields``／``card_reserved`` 排（ADR-0345）。
         """
         risk = "dangerous"
         if permission_service.policies:
@@ -570,6 +602,9 @@ class ToolExecutor:
             tool_preview=tool_preview,
             on_resolved=on_resolved,
             stopped=stopped,
+            card_fields=card_fields,
+            card_reserved=card_reserved,
+            on_card_truncated=on_card_truncated,
         )
 
     async def _clear_for_execution(self, call: _ApprovalCall) -> _Clearance:
@@ -676,6 +711,7 @@ class ToolExecutor:
         """跳審批卡等人決定；沒核准時送錯誤事件與結束記號（不送小提示）再發 PermissionDenied。"""
         name, args, ctx = call.name, call.args, call.ctx
         resolutions: list[ApprovalResolution] = []
+        card_truncated: list[bool] = []  # 卡上參數有沒有截斷（和卡片同一次計算）
         verdict = await self._await_human_approval(
             name=name,
             args=args,
@@ -691,12 +727,15 @@ class ToolExecutor:
             tool_preview=call.preview,
             on_resolved=resolutions.append,
             stopped=lambda: request_stopped(ctx),
+            card_fields=call.card_fields,
+            card_reserved=call.card_reserved,
+            on_card_truncated=card_truncated.append,
         )
         resolution = resolutions[-1] if resolutions else None
         if verdict == "approved":
             return _Clearance(
                 hitl_preapproved=True,
-                card_complete=not approval_flow.approval_preview_truncated(args, tool=name),
+                card_complete=bool(card_truncated) and not card_truncated[-1],
                 approved_by=approved_by,
                 escalated_reason=escalated_reason,
                 resolution=resolution,
@@ -833,10 +872,11 @@ class ToolExecutor:
             mcp_server, mcp_tool_name = self.protocol_manager.resolve_tool(name)
 
         # 這一輪清單核對（模型迴圈）：角色權限之後、軸 B／PaC／審查員／審批卡之前；使用者各自授權
-        # 的 MCP 另外再核一次在場條件（ADR-0281 T1）
+        # 的 MCP 另外再核一次在場條件（ADR-0281 T1）。清單只在這裡讀一次，審批卡的欄位也從它查
+        advertised = ctx.get("advertised_tools")
         offer_denial = (
             (
-                self._offer_denial(name, ctx, handler_source, mcp_server, mcp_tool_name)
+                self._offer_denial(name, advertised, handler_source, mcp_server, mcp_tool_name)
                 or self._user_scope_denial(name, ctx, mcp_server)
             )
             if self._enforce_advertised
@@ -1101,6 +1141,8 @@ class ToolExecutor:
                 is_terminal=is_terminal,
                 isolation=isolation,
                 builtin=handler_source == "builtin",
+                card_fields=_card_fields(name, advertised, mcp_server, mcp_tool_name),
+                card_reserved=_card_reserved(mcp_server),
             )
         )
         if clearance.blocked is not None:
