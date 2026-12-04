@@ -34,6 +34,7 @@ SECURITY_FLOORS = {
     "@modelcontextprotocol/client": "2.3.0",
     "@modelcontextprotocol/node": "2.1.0",
     "@azure/msal-node": "7.1.0",
+    "dompurify": "3.5.0",
 }
 IDE_ONLY_PACKAGES = ("@modelcontextprotocol/client", "@modelcontextprotocol/node", "@azure/msal-node")
 PROJECT_PACKAGES = {
