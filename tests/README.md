@@ -1409,6 +1409,7 @@ python scripts/guard_all.py
 | `tests/unit/connections.artifactChecks.test.ts` | ADR-0339：`artifact_checks` 兩種協定都只送給 Touka 後端，直連其他廠商不帶 |
 | `e2e-real/artifact-panel.spec.ts` ⭐ | artifact-feedback PR 1 實際驗證：`import React, { useState }` 的計數器真的掛上去、按得動；第二個成品出來後停在「2 / 2」、較新灰掉，按較舊回到「1 / 2」 |
 | `e2e-real/artifact-checks.spec.ts` ⭐ | ADR-0339 實際驗證：一則回覆裡五種會出問題的成品（網頁丟錯、React 匯入 recharts、流程圖語法錯、外部資源被擋、框自己換頁）逐一顯示後送下一則，假模型收到的最後一則 user 有 `<artifact_checks>` 列出這五種；第一輪不附 |
+| `e2e-real/artifact-game.spec.ts` ⭐ | 遊戲開發彩排前的實際驗證：成品區裡一個完整文件形狀的小遊戲（假模型回覆）畫布在動（格數增加、像素改變）；切到原尺寸後，還沒點預覽時按鍵留在 Touka 頁面、遊戲收不到，點一下預覽之後按鍵只進遊戲、Touka 頁面收不到；空白鍵不讓框捲動（按遊戲不擋的 PageDown 當反向對照，等捲動停了只捲約一頁）；中途框沒有重掛；重新整理後打開成品區、點一下還能玩 |
 | `src/hooks/__tests__/useProjectReviewerRules.test.ts`、`src/components/projects/__tests__/ProjectReviewerRules.test.tsx` | ADR-0340 E3 給審查員的規則：讀、存、匯入的請求路徑（專案編號經過編碼）與失敗時帶回的錯誤碼；沒有專案不送請求；匯入只放進欄位、不存，拿掉看不見的字元時提醒幾個；沒改過或超過上限不能存；不能改的人只能看；讀不到時整區不顯示 |
 | `e2e-real/other-port.spec.ts` ⭐ | ADR-0337 實際驗證：同一台電腦另一個埠（主機名稱和後端相同）的網頁讀不到登入卡；用 no-cors 送續期、登出、登出所有地方之後續期卡沒變；把 Touka 框起來只看到提示、卡仍沒變；最後重新整理 Touka 仍是登入狀態（專用帳號） |
 | `src/lib/__tests__/git_display.test.ts`、`src/hooks/__tests__/useProjectGit.test.ts`、`src/components/git/__tests__/DiffViewer.test.tsx`、`src/components/projects/__tests__/GitPanel.test.tsx`、`src/components/layout/__tests__/ProjectBranchChip.test.tsx` | ADR-0341 PR 2 專案的 git 畫面：不可印的字跳脫、同一個網址不重疊、忙碌保留舊結果、回合結束重讀；diff 對話框的隱藏／二進位／太大／之後又改過與失敗說明；側欄分組、點檔名用原路徑開 diff；頂列「專案名・分支」、worktree 標記、推到 main 的提醒 |

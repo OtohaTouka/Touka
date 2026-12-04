@@ -94,6 +94,14 @@ export async function openSystemPanel(page: Page): Promise<void> {
   await page.getByRole("button", { name: "SYSTEM", exact: true }).click();
 }
 
+/** 右邊的工具面板打開到 ARTIFACTS 分頁（重新整理後成品區的開關不會保留）；開關的判斷同 openSystemPanel。 */
+export async function openArtifactsPanel(page: Page): Promise<void> {
+  const toggle = page.getByRole("button", { name: "工具面板", exact: true });
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await page.getByRole("button", { name: /^ARTIFACTS/ }).click();
+}
+
 /** 沒有保存提示：沒有通知、沒有「重新核對保存結果」按鈕，也沒有保存的狀態列。 */
 export async function expectNoSaveNotice(page: Page): Promise<void> {
   await expect(page.getByText("儲存工作階段失敗")).toHaveCount(0);
