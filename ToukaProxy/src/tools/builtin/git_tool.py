@@ -6,13 +6,14 @@
 
 輸出：檔名、分支、作者、commit 訊息與 diff 的每一行先跳脫不可印的字元（diff 留 tab），組到
 ``MAX_OUTPUT_BYTES`` 就停（後面反正會被截掉，跳脫在事件迴圈上做）；再在執行緒裡分段把疑似金鑰換成
-``<redacted>``（不卡住 proxy；私鑰遮到結尾標記），最後才截到 ``MAX_OUTPUT_BYTES``（截斷點上的金鑰先
-整個遮掉）。``.env`` 類、私鑰類、Touka 密碼檔只說隱藏。
+``<redacted>``（不卡住 proxy；私鑰從開頭標記遮到最後），最後才截到 ``MAX_OUTPUT_BYTES``
+（截斷點上的金鑰先整個遮掉）。``.env`` 類、私鑰類、Touka 密碼檔只說隱藏。
 """
 
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import TYPE_CHECKING, Any
 
 from src.models.identity import AgentIdentity
@@ -44,6 +45,8 @@ MAX_OUTPUT_BYTES = 60 * 1024
 MASK_LOOKAHEAD_BYTES = 8 * 1024
 CUT_NOTE = "\n[output cut at 60 KB]"
 _TIME_CHARS = len("2026-01-01 00:00")
+# 金鑰樣式會用到的字：多看那段的尾端一串這種字，可能是切在中間的金鑰
+_KEY_CHARS = re.compile(r"[A-Za-z0-9_.~+/=-]*")
 _DIFF_CONTENT = (" ", "+", "-")  # diff 內容的行；hunk 標頭是 @@，沒有換行的標記是反斜線
 # 畫面與工具共用 2 個名額：每個靈魂同時一個（同時跑的子代理佔不滿，ADR-0341 PR 2 的每人一個）
 _PER_SOUL = OneAtATime()
@@ -257,8 +260,9 @@ def _shown(text: str) -> str:
             return masked
     else:
         window = data[: MAX_OUTPUT_BYTES + MASK_LOOKAHEAD_BYTES].decode("utf-8", "ignore")
-        # 尾端可能切在金鑰中間（前面遮掉很多時會整段被顯示）：退到最後一個空白
-        window = window[: max(window.rfind(" "), window.rfind("\n"), 0) or len(window)]
+        # 尾端那串像金鑰的字可能切在金鑰中間（前面遮掉很多時會整段被顯示）：不到 8 KB 就拿掉
+        tail = _KEY_CHARS.match(window[::-1]).end()
+        window = window[: len(window) - tail] if tail <= MASK_LOOKAHEAD_BYTES else window
         masked = mask_found_secrets(window)
     keep = MAX_OUTPUT_BYTES - len(CUT_NOTE.encode("utf-8"))
     return masked.encode("utf-8")[:keep].decode("utf-8", "ignore") + CUT_NOTE

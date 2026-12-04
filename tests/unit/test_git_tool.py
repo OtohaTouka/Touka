@@ -3,7 +3,7 @@
 - 專案只來自對話（不收參數），過共用專案根閘門（``structural=True``）；沒有專案或被拒都不讀。
 - 四個動作：status、diff（有／沒有 path、staged）、log、branches；每次呼叫只讀一次 git。
 - 輸出：名稱、訊息與 diff 行裡不可印的字元跳脫成 ``\\u{XXXX}``（diff 留 tab），組到 60 KB 就停；
-  先遮疑似金鑰（私鑰遮到結尾標記）再截到 60 KB；``.env`` 類只說隱藏。
+  先遮疑似金鑰（私鑰遮到最後）再截到 60 KB；``.env`` 類只說隱藏。
 - 三種模式都直接放行（read_only），子代理（含只能看的）也能用。
 
 用 tmp 裡的 repo（沙盒的真 git），不碰 ``data/``。
@@ -308,15 +308,26 @@ def test_a_key_at_the_60_kb_cut_is_masked_before_cutting():
     assert "ghp_" not in out
 
 
-def test_a_key_cut_at_the_end_of_the_masked_window_is_not_shown():
+@pytest.mark.parametrize("sep", [" ", ",", "\t", "\n"])
+def test_a_key_cut_at_the_end_of_the_masked_window_is_not_shown(sep):
     """前面遮掉很多時，多看的那段整段落在截斷點前：尾端只看到一半的金鑰不給."""
     window = git_tool.MAX_OUTPUT_BYTES + git_tool.MASK_LOOKAHEAD_BYTES
     keys = "".join(f"k ghp_{i:036d}\n" for i in range(300))  # 遮完少約 9 KB
     filler = "y" * (window - len(keys) - 11)
-    out = git_tool._shown(keys + filler + " ghp_" + "B" * 36 + "\n" + "z" * 1000)
+    out = git_tool._shown(keys + filler + sep + "ghp_" + "B" * 36 + "\n" + "z" * 1000)
     assert out.endswith(git_tool.CUT_NOTE)
     assert "ghp_B" not in out
     assert "ghp_0" not in out
+
+
+@pytest.mark.parametrize("line", ["+" + "中" * 40_000, "+" + "A" * 80_000,
+                                  '+{"k":"' + "v" * 80_000 + '"}'],
+                         ids=["cjk", "base64", "json"])  # fmt: skip
+def test_a_long_line_without_blanks_is_shown_up_to_the_cut(line):
+    """只拿掉尾端那串像金鑰的字（不到 8 KB 時）：沒有空白的長行照樣顯示到截斷點."""
+    out = git_tool._shown("a.txt: modified\n" + line)
+    assert out.endswith(git_tool.CUT_NOTE)
+    assert len(out.encode()) > git_tool.MAX_OUTPUT_BYTES - 100
 
 
 def _escaped_sizes(monkeypatch: pytest.MonkeyPatch) -> list[int]:
