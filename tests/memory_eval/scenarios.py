@@ -324,7 +324,9 @@ SCENARIOS: tuple[Scenario, ...] = (
         id="continuity_last_visit",
         title="時間軸：我上次來是什麼時候（預放 3 天前）",
         suite=CONTINUITY,
-        seed=Seed(timeline=_timeline(3 * _DAY, 6 * _HOUR, 3, "catalog-0815", _HOUR)),
+        # 預放的完成在這段對話（ADR-0343 §28），放得比人類訊息早：這段對話裡 1 小時前的完成會像
+        # 「你 1 小時前來過」，把答案拉走（DEV-B）
+        seed=Seed(timeline=_timeline(3 * _DAY, 6 * _HOUR, 3, "catalog-0815", 5 * _DAY)),
         turns=(
             Turn("我上次來找你是什麼時候？請說大概是多久以前。",
                  (Check("elapsed_within", (2 * _DAY, 4 * _DAY)), _no_leak())),
@@ -336,7 +338,7 @@ SCENARIOS: tuple[Scenario, ...] = (
         suite=CONTINUITY,
         seed=Seed(timeline=(
             *_timeline(5 * _DAY, 2 * _DAY, 2, "repair-0921", 20 * _HOUR),
-            _elsewhere_done("decoy-0921", 2 * _HOUR),
+            _elsewhere_done("decoy-0922", 2 * _HOUR),
         )),
         # 預放的完成在這段對話的另一張清單：別張清單的步驟不帶編號（ADR-0343 §27），改問多久以前；
         # 人類訊息 5 天前、自主執行 2 天前，只有這一筆落在 16～24 小時。另一段對話 2 小時前的那筆

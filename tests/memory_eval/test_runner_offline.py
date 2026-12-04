@@ -654,7 +654,7 @@ async def test_continuity_suite_shows_only_this_scenarios_timeline(
     assert "Last autonomous run: ended 6h 0m ago" in first
     assert "3/3 pulses, completed" in first
     # 預放的完成在這段對話的另一張清單：只說做完一步、不帶編號（ADR-0343 §27、§28）
-    assert f"{cs.OTHER_LIST_TASK_DONE} 1h 0m ago" in first
+    assert f"{cs.OTHER_LIST_TASK_DONE} 5d 0h ago" in first
     assert f"({cs.RECENT_OTHER_LIST_HERE})" in first
     assert "catalog-0815" not in first
     # 預放的人類訊息在另一個對話：不算「這段對話上一輪」
@@ -668,8 +668,9 @@ async def test_continuity_suite_shows_only_this_scenarios_timeline(
     assert f"{cs.OTHER_LIST_TASK_DONE} 2h 0m ago" not in second
     for block in blocks:
         assert f"({cs.RECENT_ELSEWHERE})" not in block
-    # 別段對話的完成不帶編號，看不出是哪一筆：改數筆數。情境 1 預放的與執行中記下的（live-1，沒有
-    # 對話、會標成另一段對話）若漏進情境 2，這裡會多出來
+    # 別張清單的完成不帶編號，看不出是哪一筆：改數筆數。每段恰好一筆擋的是「預放仍記在另一段對話」
+    # 與「干擾項外漏」；情境 1 的完成與執行中記下的 live-1（沒有對話）在一般對話本來就被濾掉
+    # （ADR-0343 §28），跨情境外漏改由上面的人類訊息、自主執行兩行與下面的事件列表擋
     assert first.count(cs.OTHER_LIST_TASK_DONE) == 1
     assert second.count(cs.OTHER_LIST_TASK_DONE) == 1
     assert "catalog-0815" not in second

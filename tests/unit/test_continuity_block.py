@@ -1095,7 +1095,8 @@ async def test_full_block_stays_small(clock: dict[str, float]) -> None:
     # 較早幾輪那一行最長約 300 字（11/24 加）；最近完成每筆標清單，最長多約 120 字（12/03 加）；
     # 別段對話只當背景那一行約 80 字（12/03 晚上加，12/04 §28 拿掉）
     # 別張清單的步驟不帶編號（12/04，§27），三筆各少一點
-    assert len(block) <= 1700  # 12/03 晚上量到 1662；12/04 量到 1659
+    # 上限不動：一般情況變短，家另有幾行（ADR-0343 §28）
+    assert len(block) <= 1700  # 12/03 晚上量到 1662；12/04 量到 1659；12/04 §28 量到 1594
 
 
 async def test_model_written_task_ids_are_only_shown_hashed(clock: dict[str, float]) -> None:

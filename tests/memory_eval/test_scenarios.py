@@ -54,6 +54,9 @@ def test_continuity_suite_seeds_every_timeline_line_and_asks_once() -> None:
         kinds = {event.kind for event in scenario.seed.timeline}
         assert {"user_turn", "heartbeat_finished"} <= kinds, scenario.id
         assert kinds & {"task_done", "mission_completed", "mission_finalized"}, scenario.id
+        # 一般對話的最近完成只列這段對話的（ADR-0343 §28）：至少一筆記在情境自己的對話
+        done = {"task_done", "mission_completed", "mission_finalized"}
+        assert any(e.here for e in scenario.seed.timeline if e.kind in done), scenario.id
         assert all(event.age_s > 0 for event in scenario.seed.timeline), scenario.id
         assert len(scenario.turns) == 1, scenario.id
         assert not scenario.turns[0].new_session, scenario.id

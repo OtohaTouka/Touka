@@ -218,6 +218,7 @@ async def test_snapshot_can_read_only_this_conversations_completions() -> None:
     for row in (
         _row("a1", "task_done", at=10, subject="m/A1", session_id="chat-a"),
         _row("a2", "mission_completed", at=12, subject="m-a", session_id="chat-a"),
+        _row("a5", "task_done", at=13, subject="m/A5", session_id="chat-a"),
         _row("a3", "task_done", at=14, subject="m/A3", session_id="chat-a"),
         _row("a4", "mission_finalized", at=16, subject="m-a2", session_id="chat-a"),
         _row("b1", "task_done", at=20, subject="m/B1", session_id="chat-b"),
@@ -225,7 +226,7 @@ async def test_snapshot_can_read_only_this_conversations_completions() -> None:
         _row("b3", "task_done", at=40, subject="m/B3", session_id="chat-b"),
         _row("n1", "task_done", at=50, subject="m/N1"),  # 不屬於任何對話
         _row("o1", "task_done", at=60, subject="m/O1", session_id="chat-a", agent=OTHER),
-        _row("d1", "task_doing", at=70, subject="m/A5", session_id="chat-a"),  # 不是完成
+        _row("d1", "task_doing", at=70, subject="m/A6", session_id="chat-a"),  # 不是完成
     ):
         await db_mod.insert_event(row)
 
@@ -236,10 +237,11 @@ async def test_snapshot_can_read_only_this_conversations_completions() -> None:
         )
         return [(kind, at, here) for kind, at, _subject, _meta, here in snapshot.recent]
 
+    # 時間窗內這段對話有 4 筆（10 在時間窗之前）：只回最新 3 筆
     assert await recent("chat-a") == [
         ("mission_finalized", 16, True),
         ("task_done", 14, True),
-        ("mission_completed", 12, True),  # 10 在時間窗之前
+        ("task_done", 13, True),
     ]
     assert await recent("chat-c") == []
     # 沒有對話編號：照舊每段對話的最新 3 筆、不標

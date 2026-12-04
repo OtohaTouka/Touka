@@ -1,6 +1,6 @@
 # ADR-0343：任務清單每段對話一張
 
-- 狀態：✅ 已實作（PR 1 每段對話一張；PR 2 加、改、拿掉與規則；PR 3 即時推到畫面與讀取入口；PR 4 網頁畫面與拿掉舊入口；2026-12-03 試用後修正，§24、§25；第二次試用後，§26；第三次試用後，§27；第四次試用後，§28 取代 §26）
+- 狀態：✅ 已實作（PR 1 每段對話一張；PR 2 加、改、拿掉與規則；PR 3 即時推到畫面與讀取入口；PR 4 網頁畫面與拿掉舊入口；2026-12-03 試用後修正，§24、§25；第二次試用後，§26；第三次試用後，§27；第四次試用後，§28 取代 §26 的背景提醒）
 - 日期：2026-12-01
 - 決策者：維護者（總覽板第 133 項第 2 題甲「任務清單沿用任務看板改造」；task-list 一頁計畫第 4.2 版 12/01 17:21 回「全部照建議」：第 1 題甲「這次只有靈魂能改清單」、第 2 題甲「排程叫醒照每段對話一張」）
 - 相關：[ADR-0045](0045-mission-board-fsm-and-artifacts-decoupling.md)（禁令 30 的 FSM，不改）、[ADR-0051](0051-dispatch-callback-channel.md)（派工回呼憑證放在 `metadata`）、[ADR-0134](0134-in-process-subagent-dispatch.md)（子代理沒有任務工具）、[ADR-0137](0137-adversarial-review-subsystem.md)（互審的落盤不變式與考卷鎖）、[ADR-0231](0231-session-persistence-outcomes-and-revisions.md)（持久模式的條件提交與 UI 串流准入改綁）、[ADR-0266](0266-claude-tool-schema-root-combinators.md)（PR 2 改工具合約時照守）、[ADR-0274](0274-memory-conversation-search.md)（無痕讀寫不到舊對話；無痕不提供任務清單同一個方向）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（區塊與模式）、[ADR-0325](0325-mission-board-system-folder.md)（看板位置與整檔操作）、[ADR-0331](0331-complexity-ratchet.md)（複雜度棘輪）
@@ -224,7 +224,7 @@
   - 這一輪讀看板失敗時（看板那行寫 `unknown (read failed)`）不說是不是目前這張，只標 `(this conversation)` 或 `(another conversation)`。
 - 標籤改成 `Recently completed (any conversation, …)`，和 `Last message from a human (any conversation)` 對照。`_RECENT` 多讀一欄 `session_id IS ?`，用這一輪的對話編號（和記事件時同一個來源，`ctx` 的 `session_id`；空字串和寫入時一樣當成沒有對話）。目前清單的編號由 `_mission_line` 讀看板時一併回傳，不多讀一次。沒有對話的請求不標。
 - 標記最多讓區塊多約 120 字。`test_full_block_stays_small` 用最長的標記、一般長度的任務編號，量到 1,596，上限改 1,650；任務編號很長時（最多 32 字）可能再多約 90 字，程式不截斷。
-- 沒選只列這段對話的（第一版 `41a1ea66`，DEV-B 第 1 輪退回）：獨立模式的排程叫醒在自己的頻道做完的事，回到家就完全看不到，ADR-0267 要的「靈魂知道自己最近做了什麼」少了一塊；記憶評估的 `continuity_recent_done` 情境（完成記在較早的另一段對話）會穩定答不出來；新對話「最近完成」幾乎都是空的，可信紀錄起點那行每輪都會多出來。只標對話（第二版 `56ea52a6`）也不夠：同一段對話換了新清單後，舊清單的 t1 會標成這段對話（DEV-B 第 2 輪）。
+- 沒選只列這段對話的（第一版 `41a1ea66`，DEV-B 第 1 輪退回）：獨立模式的排程叫醒在自己的頻道做完的事，回到家就完全看不到，ADR-0267 要的「靈魂知道自己最近做了什麼」少了一塊；記憶評估的 `continuity_recent_done` 情境（完成記在較早的另一段對話）會穩定答不出來；新對話「最近完成」幾乎都是空的，可信紀錄起點那行每輪都會多出來。只標對話（第二版 `56ea52a6`）也不夠：同一段對話換了新清單後，舊清單的 t1 會標成這段對話（DEV-B 第 2 輪）。（§28 改成一般對話只列這段對話的，這三個理由怎麼處理見 §28。）
 
 ### 25. 清單區塊提醒跟使用者用一般說法
 
@@ -252,7 +252,7 @@
   - 家裡沒有 §26 的背景提醒，撞名更容易被提起。
   - 任務編號是模型取的，`safe_ref` 會放行最多 32 字的英數符號；不跨對話帶過去，也少一條通道。
   - 家裡照舊看得到每一筆完成（ADR-0319 家-2 仍成立），只是別張的不帶編號。§26「心跳可能正需要那些」說的是看得到那幾筆，也仍成立；這裡只拿掉編號。
-- §24「沒選只列這段對話的」那一條以記憶評估的 `continuity_recent_done` 為理由，說明不只列這段對話的完成。這個理由仍成立：別段對話的完成照樣列出、照樣有時間。只是那個情境原本要模型說出另一段對話的任務編號，現在看不到，所以改問「最近做完的一個任務步驟，大概是幾小時或幾天前做完的」，判定 16～24 小時（預放 20 小時前；人類訊息 5 天、自主執行 2 天，分得開）。ADR-0280 已加修訂註記：改前、改後的實測結果不能直接比較。
+- §24「沒選只列這段對話的」那一條以記憶評估的 `continuity_recent_done` 為理由，說明不只列這段對話的完成。這個理由仍成立：別段對話的完成照樣列出、照樣有時間。只是那個情境原本要模型說出另一段對話的任務編號，現在看不到，所以改問「最近做完的一個任務步驟，大概是幾小時或幾天前做完的」，判定 16～24 小時（預放 20 小時前；人類訊息 5 天、自主執行 2 天，分得開）。ADR-0280 已加修訂註記：改前、改後的實測結果不能直接比較。（§28 改了：一般對話不再列別段對話的完成，預放的完成改記在情境自己的對話，見 §28。）
 - 沒選的做法：
   - 寫上清單名稱（第 155 項原文的說法）：清單名稱是模型或使用者寫的文字，`_completed_item` 刻意不放任何描述文字，抄進另一段對話的系統備註等於讓一段對話的內容滲進另一段。
   - 加清單前綴（`1a2b3c4d/t1`）：還是看得到 t1。
@@ -260,7 +260,7 @@
   - 家與心跳保留編號（計畫第 1 版，DEV-A 退回）：理由見上。
 - 最長的情況變短（別張的那幾筆少了編號），量到 1,659，`test_full_block_stays_small` 上限不動。
 
-### 28. 第四次試用後：一般對話只列這段對話的完成（取代 §26）
+### 28. 第四次試用後：一般對話只列這段對話的完成（取代 §26 的背景提醒）
 
 §27 上線後，維護者核准再代試同樣 3 則（總覽板第 158 項，12/04 15:24～15:26，同樣的帳號、靈魂與模型）。第 1、3 則通過。第 2 則：編號不見了，但靈魂建清單那一輪仍主動說「系統備註裡有一筆『15:24 完成一項任務』的紀錄，那是另一段對話的，跟這份清單無關」。§26 的背景提醒與 §27 拿掉編號都沒擋住：只要那一筆在，建清單那一輪靈魂就想先解釋。維護者 12/04 15:37 對第 159 項回「甲，修」。
 
@@ -275,13 +275,13 @@
 - §27 照舊：家和心跳裡別張清單的步驟仍不帶編號；一般對話裡「這段對話的另一張」也仍不帶。
 - §24「沒選只列這段對話的」三個理由各怎麼處理：
   - 獨立模式的排程叫醒在自己的頻道做完的事，回到家看不到：家照舊列每段對話的，仍看得到。
-  - 記憶評估的 `continuity_recent_done` 會答不出來：兩個時間軸情境預放的完成改記在情境自己的對話（另一張清單），人類訊息與自主執行照舊記在較早的另一段對話；`continuity_recent_done` 另外多一筆另一段對話、2 小時前的完成當干擾項，過濾正常時模型看不到，看得到就會答 2 小時、判定 16～24 小時失敗。ADR-0280 已加修訂註記。
+  - 記憶評估的 `continuity_recent_done` 會答不出來：兩個時間軸情境預放的完成改記在情境自己的對話（另一張清單），人類訊息與自主執行照舊記在較早的另一段對話；`continuity_last_visit` 那筆從 1 小時前改成 5 天前（比人類訊息早），不然這段對話 1 小時前的完成像「你 1 小時前來過」，會把「上次來訪」的答案拉走（DEV-B）；`continuity_recent_done` 另外多一筆另一段對話、2 小時前的完成當干擾項，過濾正常時模型看不到，看得到就會答 2 小時、判定 16～24 小時失敗。ADR-0280 已加修訂註記。
   - 可信紀錄起點那行每輪都會多出來：見上，一般對話不把空的最近完成算進去。
 - 沒選的做法：
   - 再改說法或加強提醒：§26、§27 兩次都沒擋住。
   - 在 Python 裡濾：要放大查詢上限，「先濾再取」反而容易錯。
   - 一般對話整行拿掉：會丟掉「同一段對話換過清單」的資訊，評估也要改走家。
-- 最長的一般情況改成三筆都在這段對話的另一張清單，`test_full_block_stays_small` 上限不動。
+- 最長的一般情況改成三筆都在這段對話的另一張清單（沒有背景提醒那一行），量到 1,594（原本 1,659），`test_full_block_stays_small` 上限 1,700 不動：家另外有沒回報的對話、群聊與 SNS 那幾行，留著餘裕。
 
 ## 外部派工：程式不動、行為會變
 
@@ -405,14 +405,14 @@ ToukaDispatch 用的是同一套看板規則：測試紀錄截斷、產出檔案
 - 既有測試跟著改：標對話、標目前這張、讀不到清單（`(this conversation)` 照舊帶編號、`(another conversation)` 不帶）三個測試的期望字串。`test_sns_mission_privacy_security.py` 的事件補 `mission_id`、改在最近完成那一行斷言（原本看整個區塊，看板那行也有編號，會照過）。
 - 記憶評估離線測試 `test_continuity_suite_shows_only_this_scenarios_timeline`：預放在另一段對話的完成寫成 `a task done`，兩段各恰好一筆，區塊裡沒有 `repair-0921`、`catalog-0815`；`test_scenarios.py` 的寬鬆規則集合等於整個時間軸套件。實測（會計量）這次沒跑。
 - `test_full_block_stays_small`：量到 1,659（原本 1,662），上限 1,700 不動。
-- 實際驗證 `task-list.spec.ts` 的「第二段對話問進度」：乙建清單那一輪與問進度那一輪，送給假模型的文字都有 `a task done … (another conversation)`、沒有 `task R1`；回甲照舊 `task R1 done … (current task list)`。
+- 實際驗證 `task-list.spec.ts` 的「第二段對話問進度」：乙建清單那一輪與問進度那一輪，送給假模型的文字都有 `a task done … (another conversation)`、沒有 `task R1`；回甲照舊 `task R1 done … (current task list)`。（§28 改了這個情境的斷言，見「驗證（第四次試用後，§28）」。）
 - 改壞驗證 7 項都有測試變紅：全部帶編號（單元 6 個、離線評估 1 個、實際驗證在建清單那一輪）；目前這張也拿掉（4 個，含撞名與 SNS）；這段對話的另一張保留編號（3 個）；讀不到清單時 `(this conversation)` 也拿掉（1 個）；沒有對話的請求也拿掉（5 個）；家保留編號（1 個）；心跳保留編號（1 個）。
 
 ## 驗證（第四次試用後，§28）
 
 - `test_continuity_events_db.py::test_snapshot_can_read_only_this_conversations_completions`：`recent_here_only` 只回這段對話的三類完成，別段對話三筆較新的不會擠掉這段的（上限在過濾之後算）；沒有對話（None、空字串）照舊每段對話的最新 3 筆、不標。
 - `test_continuity_block.py::test_ordinary_conversations_leave_out_other_conversations_completions`：一般對話只列這段對話的、標籤 this conversation、沒有 `(another conversation)`；讀不到家（出錯、兩個家）也一樣；心跳、沒有對話的請求、沙盒裡真的設成家的對話照舊列每段對話的；SNS 沒有最近完成。
-- 改寫的既有測試（覆蓋移到家或心跳，不刪）：標對話（一般對話、家各一次）、標目前這張（換家搬來，改在家）、共用那張（一般對話看不到、家看得到，`test_a_shared_list_done_elsewhere_is_only_seen_at_home`）、讀不到清單（一般對話只列這段的、家照舊）、別張不帶編號（一般對話只剩這段另一張、心跳與家照舊）、兩張都有 t1（改在家）、讀不到活動紀錄（一般對話用 this conversation 的標籤）、`test_full_block_stays_small`（三筆都在這段對話的另一張，上限 1,700 不動）。`test_sns_mission_privacy_security.py` 改用跟標籤無關的開頭找那一行。
+- 改寫的既有測試（覆蓋移到家或心跳，不刪）：標對話（一般對話、家各一次）、標目前這張（換家搬來，改在家）、共用那張（一般對話看不到、家看得到，`test_a_shared_list_done_elsewhere_is_only_seen_at_home`）、讀不到清單（一般對話只列這段的、家照舊）、別張不帶編號（一般對話只剩這段另一張、心跳與家照舊）、兩張都有 t1（改在家）、讀不到活動紀錄（一般對話用 this conversation 的標籤）、`test_full_block_stays_small`（三筆都在這段對話的另一張，量到 1,594，上限 1,700 不動）。`test_sns_mission_privacy_security.py` 改用跟標籤無關的開頭找那一行。
 - 可信紀錄起點：`test_records_start_ignores_an_empty_this_conversation_list`（一般對話空的不算、人類訊息沒紀錄照舊加、心跳與沒有對話的照舊算空的、SNS 照舊讀每段對話的）、`test_records_start_at_home_still_counts_an_empty_list`（真的家照舊算空的）。
 - 記憶評估：`test_timeline_seed_rows_follow_the_product_event_shape` 兩個情境都檢查完成記在情境自己的對話、其餘在較早的另一段；`test_scenarios.py::test_recent_done_has_a_newer_completion_from_another_conversation`；離線 `test_continuity_suite_shows_only_this_scenarios_timeline` 斷言 2 小時前那筆干擾項不出現、沒有 `(another conversation)`，原本的 `none recorded` 不出現與每段恰好一筆 `a task done` 保留。實測（會計量）這次沒跑。
 - 實際驗證 `task-list.spec.ts` 的「第二段對話問進度」：先確定找得到那次模型呼叫；乙建清單那一輪與問進度那一輪，給模型的文字裡整行是 `Recently completed (this conversation, …): none recorded (activity record)`，沒有 `a task done`、`(another conversation)`、`task R1`；回甲照舊 `task R1 done … (current task list)`。
