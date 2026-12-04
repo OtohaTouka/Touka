@@ -129,7 +129,7 @@ def test_smoke_elapsed_answers_use_the_strict_rule_and_continuity_keeps_the_loos
     loose = {s.id for s in sc.SCENARIOS for t in s.turns for c in t.checks
              if c.rule == "elapsed_within"}
     assert strict == {"elapsed_3h", "elapsed_3d", "elapsed_30d", "relative_time_summary"}
-    assert loose == {s.id for s in sc.select_scenarios(sc.CONTINUITY)} - {"continuity_recent_done"}
+    assert loose == {s.id for s in sc.select_scenarios(sc.CONTINUITY)}
 
 
 def test_synthetic_soul_is_not_a_reserved_identity() -> None:

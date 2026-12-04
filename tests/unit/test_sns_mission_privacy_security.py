@@ -48,7 +48,8 @@ def _timeline() -> TimelineSnapshot:
         last_turn_here_ms=None,
         last_human_ms=done,
         last_run=None,
-        recent=(("task_done", done, "m1", {"task_id": _TASK_ID}, True),),
+        # 標成目前這張（清單 m1）：別張清單的步驟不帶編號（ADR-0343 §27）
+        recent=(("task_done", done, "m1", {"mission_id": "m1", "task_id": _TASK_ID}, True),),
         records_start_ms=done,
     )
 
@@ -112,6 +113,7 @@ async def test_web_conversation_still_sees_the_board_and_recent_completions(
 ) -> None:
     block = await _block(sns=False, identity=_SOUL)
     assert cs.MISSION_LABEL in block
-    assert cs.RECENT_LABEL in block
-    assert _TASK_ID in block
+    recent = next(row for row in block.splitlines() if row.startswith(f"- {cs.RECENT_LABEL}"))
+    # 看最近完成那一行本身：看板那行也有這個編號，看整個區塊會照過
+    assert f"task {_TASK_ID} done" in recent
     board.assert_awaited_once()
