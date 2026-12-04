@@ -4,7 +4,7 @@
 - 日期：2026-11-04
 - 決策者：維護者
 - 相關：ADR-0103（smoke 反死鎖）、ADR-0214（測試沙盒）、ADR-0243（臨時查驗限沙盒）、ADR-0292（Hook）。
-- 影響範圍：新增 `tests/e2e/serve_real_backend.py`、`ToukaChat/playwright.real.config.ts`、`ToukaChat/e2e-real/`、`.github/workflows/e2e-real.yml`、`tests/lint/test_e2e_real_contract.py`；修改 `ToukaChat/package.json`（`test:e2e:real`）、`ToukaChat/knip.config.ts`、`ToukaChat/tsconfig.build.json`、`ToukaChat/scripts/lib/orphaned_tests_logic.ts`（`e2e-real/` 不是 Vitest 測試）；丙-2 新增 `tests/e2e/fake_mcp_server.py`；2026-11-09 新增 `tests/e2e/proactor_close_fix.py`（決定 12）；2026-12-03 `serve_real_backend.py` 多一個參數 `--reviewer-model`（決定 13）；2026-12-04 `fake_mcp_server.py` 的閒置時間與斷線開關、新增 `ToukaChat/e2e-real/lib/mcp.ts` 與 `mcp-recovery.spec.ts`、`lib/constants.ts` 的 `E2E_REAL_PORT_BASE`、`lib/static_web.ts` 核對建置的後端網址、`lib/fake_model.ts` 與 `lib/hook_sink.ts` 的閒置時間（決定 15、16）。環境本身沒有改產品程式。
+- 影響範圍：新增 `tests/e2e/serve_real_backend.py`、`ToukaChat/playwright.real.config.ts`、`ToukaChat/e2e-real/`、`.github/workflows/e2e-real.yml`、`tests/lint/test_e2e_real_contract.py`；修改 `ToukaChat/package.json`（`test:e2e:real`）、`ToukaChat/knip.config.ts`、`ToukaChat/tsconfig.build.json`、`ToukaChat/scripts/lib/orphaned_tests_logic.ts`（`e2e-real/` 不是 Vitest 測試）；丙-2 新增 `tests/e2e/fake_mcp_server.py`；2026-11-09 新增 `tests/e2e/proactor_close_fix.py`（決定 12）；2026-12-03 `serve_real_backend.py` 多一個參數 `--reviewer-model`（決定 13）；2026-12-04 `fake_mcp_server.py` 的閒置時間與斷線開關、新增 `ToukaChat/e2e-real/lib/mcp.ts` 與 `mcp-recovery.spec.ts`、`lib/constants.ts` 的 `E2E_REAL_PORT_BASE`、`lib/static_web.ts` 核對建置的後端網址、`lib/fake_model.ts` 與 `lib/hook_sink.ts` 的閒置時間（決定 15、16）；2026-12-04 `e2e-real.yml` 加合進 dev 後與每天的執行、只有 PR 會取消、排程測 dev 且不用快取、標出測的 commit、斷線警告（決定 17、18）。環境本身沒有改產品程式。
 
 ## 背景
 
@@ -22,7 +22,7 @@
 5. **固定埠 4901～4905**：前端建置時要寫死後端網址。被占用就報錯，不碰別的程式；後端與假 MCP 的埠先確認空著，否則會打到別人身上。〔2026-12-04 修訂：預設仍是 4901～4905，可以整組換，見決定 16。〕
 6. **輸出放在 repo 外面**：`E2E_REAL_OUTPUT_DIR`，預設系統暫存的 `touka-e2e-real`。每條路徑留截圖給審查員核對；trace 只在失敗時留，內容只有沙盒假資料與用完就丟的測試帳號。CI 把這個資料夾傳成產物，保留 7 天。
 7. **放寬登入限制只限這個沙盒**：每次頁面載入都會換一次 refresh token，產品預設的次數上限不夠跑完整套，`serve_real_backend.py` 放寬 `AUTH_RATE_LIMIT_MAX`。產品設定不變。
-8. **GitHub 上的自動檢查先不列為必過**：每個進 dev 和 main 的 PR 都跑，不用 secrets。瀏覽器測試可能不穩，連續 20 次沒有因為測試不穩而失敗，再由維護者決定要不要改成必過。
+8. **GitHub 上的自動檢查先不列為必過**：每個進 dev 和 main 的 PR 都跑，不用 secrets。瀏覽器測試可能不穩，連續 20 次沒有因為測試不穩而失敗，再由維護者決定要不要改成必過。〔2026-12-04 修訂：合進 dev 後與每天也跑，見決定 17；20 次的數法見決定 18。〕
 9. **模型探索打開，和一般 smoke 沙盒不同**：沙盒預設關掉模型探索，但假模型要靠它才進得了模型選單，所以 `serve_real_backend.py` 打開 `ENABLE_DYNAMIC_MODELS`；連線設定只有本機的假模型，探索也只會連到它。代價是 ADR-0103 提過的關機風險：探索留下的背景工作可能讓 Windows 上的關機卡住。這裡有 60 秒的關機逾時，逾時就強制結束並判失敗，不會默默過去。
 10. **假 MCP 跑在後端的行程裡**：`tests/e2e/fake_mcp_server.py` 是真的 `MCPServer`，在 `serve_real_backend.py` 的另一個執行緒啟動，產品經真的 HTTP 連過去；一個工具用表單向人要資料，把答案回傳。測試結束時跟著行程結束。
 11. **心跳帶權杖打喚醒端點**：這裡沒有跑排程服務。`global-setup.ts` 每次產生一個權杖，以參數交給後端、以環境變數交給測試行程，teardown 確認它沒有落到 `backend.log`。測試用的靈魂有 `heartbeat_awakening`，擁有者是登入過的沙盒管理員。設定 hook 與看紀錄照樣走畫面。
@@ -30,13 +30,27 @@
     - 本機對照（Windows、Python 3.12.13，每次 85 條）：修之前 3 次有 1 次卡住；卡住那次唯一一筆收尾錯誤落在主服務接受的連線上，20 秒後 `connections=0 tasks=0`，伺服器的連線計數還是 1，主執行緒閒置。修之後 8 次收尾全部乾淨，其中 1 次實際修復了主服務的連線，照常結束。瀏覽器斷線後做了什麼讓這一步報錯，細節沒有查到；用 Python 客戶端重現不出來。
     - 產品不受這個修正影響。正式部署只有 Linux（ADR-0116），`run_proxy.ps1` 用 `--reload`，uvicorn 這時選 Selector 迴圈，都不走這段；其他沒有 reload 的 Windows 啟動方式（`src/main.py` 直接跑、Heartbeat、Dispatch）仍可能遇到，連按兩次 Ctrl+C 也出不來，不在這次範圍。
 13. **審查員用假模型、一律放行（2026-12-03）**：`serve_real_backend.py` 在載入產品之前，把沙盒 `autonomy.json` 的 `auto_review.model` 設成假模型（名稱由 `lib/backend.ts` 傳入）。設定頁的審查員選單只收原生供應商的模型，這一項走不了畫面，是決定 4 的例外。假模型認出審查員的呼叫（系統提示的開頭、沒帶工具）就回放行，用量放大到畫面看得到金額。聊天裡只有切到 Auto 的對話會送審，其他聊天情境都是 Manual。心跳是 Auto，但沒有人在場時審查員直接轉人、不問模型，心跳的提示也不叫工具，所以都不受影響。審查員擋什麼、放什麼不在這裡驗，由單元測試涵蓋。
-14. **畫面功能的 PR 附實際驗證（2026-12-03，維護者核准）**：新增或改變畫面上看得到的功能時，同一個 PR 要加對應的實際驗證測試；元件測試看不到真的後端事件、每 8 秒的查詢與存檔。第一批補的是子代理卡片與審查員花費（ADR-0342 PR B、PR C）。
+14. **畫面功能的 PR 附實際驗證（2026-12-03，維護者核准）**：新增或改變畫面上看得到的功能時，同一個 PR 要加對應的實際驗證測試；元件測試看不到真的後端事件、每 8 秒的查詢與存檔。第一批補的是子代理卡片與審查員花費（ADR-0342 PR B、PR C）。〔2026-12-04 擴大：改到要跨前後端、跨回合或重新整理後才組得出來的靈魂輸入也要附，見決定 17。〕
 15. **假伺服器撐得比客戶端久，MCP 斷線不連帶（2026-12-04，維護者核准第 151 項第 3 題甲：只改測試）**：PR #220 的第一次執行有 3 條 MCP 測試一起紅，後端紀錄 `MCP 連線中斷 server=e2e：ReadError`，重跑全綠。原因是閒置切斷的時間對撞：產品的 HTTP 客戶端閒置 5 秒丟連線，uvicorn 與 Node 的伺服器預設也是 5 秒，而伺服器從送完回應就開始計時、比客戶端早一點；客戶端剛好拿伺服器已經關掉的連線送請求，就收到 ReadError（Windows 多半是 RemoteProtocolError）。MCP 客戶端把它往外拋，整條連線結束；產品不自動重連，之後的 MCP 測試全部失敗。只用 uvicorn＋httpx 的本機實驗：閒置 0.2 秒、請求間隔 0.2 秒時 300 次錯 63 次，閒置 600 秒時 0 次。
     - 假 MCP、假模型、hook 接收端的閒置時間都設成 1 小時，永遠是客戶端先丟連線；`tests/lint/test_e2e_real_contract.py` 釘住三處都至少 60 秒。
     - 假 MCP 多一個只給測試用的斷線開關（`/control/abort-next`，只綁本機）：下一個帶 id 的 MCP 請求（可只限 `tools/call`）在回應前把那條連線硬斷，重現產品的失聯。
     - 用 MCP 的測試開頭呼叫 `ensureMcpConnected`（`lib/mcp.ts`）：連著就不做事；只有確實是連線斷了（`backend.log` 多了斷線紀錄而且狀態是 error）才按重新啟動，並寫一行到輸出資料夾的 `mcp-reconnects.log`、印到 stderr、加註記；清單是空的、開機沒連上、斷路器開著或其他錯誤，一律讓測試失敗。只看斷線紀錄、不看 `last_error`：工具呼叫中途斷線時，工具失敗的錯誤可能比斷線的晚寫進去。
-    - 隔離只擋連帶：真的又斷線時，斷在用 MCP 的測試裡，那一條照樣紅；斷在不用 MCP 的測試裡，只會留下一筆 `reconnect`，CI 照樣綠、要看產物才知道。算「連續 20 次沒有因為不穩而失敗」（決定 8）時，`mcp-reconnects.log` 裡有不是 `mcp-recovery.spec.ts` 的 `reconnect` 紀錄，那次也算一次不穩。
+    - 隔離只擋連帶：真的又斷線時，斷在用 MCP 的測試裡，那一條照樣紅；斷在不用 MCP 的測試裡，只會留下一筆 `reconnect`，CI 照樣綠、要看產物才知道。算「連續 20 次沒有因為不穩而失敗」（決定 8）時，`mcp-reconnects.log` 裡有不是 `mcp-recovery.spec.ts` 的 `reconnect` 紀錄，那次也算一次不穩。〔2026-12-04 修訂：重連紀錄看不到斷在最後一支 MCP 測試之後的斷線，改數 `backend.log` 的斷線行，見決定 17、18。〕
 16. **埠可以整組換（2026-12-04，修訂決定 5）**：環境變數 `E2E_REAL_PORT_BASE`（沒設是 4901；整數、1024～65531）決定五個埠（base～base+4），非預設時輸出資料夾預設改成 `touka-e2e-real-<base>`。前端建置時把後端網址寫進打包好的程式，`static_web.ts` 啟動前核對 `out/` 裡有這次的後端網址，對不上（用別的 base 建的，或被平常的 `next build` 蓋掉）就報錯。同一個工作資料夾不能同時跑兩套（`out/` 與產生的檔共用），要同時跑請用不同工作資料夾與不同 base。
+17. **例行跑（2026-12-04，維護者核准第 152 項）**：`e2e-real.yml` 在三種時機跑：進 dev、main 的 PR；合進 dev 之後；每天一次測 dev（排程，台北 03:23，避開整點）。
+    - 只有 PR 會取消舊的；合進 dev、排程、手動每次各自一組。同一組不取消時（預設 `queue: single`）GitHub 只留一個等候中、把較早等候的取消；`queue: max` 一個接一個排，合併密集時會塞住，所以不用。
+    - 排程只從預設分支讀 workflow 檔，所以 checkout 明講 `dev`。列表上顯示的 commit 是 main 的，每次印一個「Tested commit」notice 標出實際測的 commit。排程在 main 的範圍跑、測的卻是 dev，所以不讀不寫 uv 快取（和 dep-audit 同理）。
+    - 排程的限制：main 收到這個檔之後才開始；GitHub 常延後數小時（這個 repo 的 dep-audit 晚 4～20 小時）；公開 repo 60 天沒有動靜會停用；失敗通知寄給最初建立 workflow、最後改 cron 或重新啟用排程的人。合進 dev 那次失敗，也會照觸發帳號的通知設定通知它。
+    - 斷線警告：測試跑完數 `backend.log` 裡產品寫的 `MCP 連線中斷 server=e2e`，比故意斷的次數多就發「Unexpected MCP drop」，每次也印一行實際數字；e2e 那一步成功但 log 不在或數不出數字時發「MCP drop check skipped」。故意斷線的測試被跳過時斷線行會變少、把真的斷線抵掉，所以靜態檢查不准 `mcp-recovery.spec.ts` 有 skip、fixme、only。故意斷的次數 `INTENTIONAL_MCP_DROPS` 由靜態檢查比對 spec 裡 `breakMcpViaHealthCheck(`、`armMcpAbort(` 的呼叫次數；比的是程式裡的呼叫，不是實際執行次數，寫進迴圈或共用 helper 就會數錯。產品只在連線自己斷掉時寫這一行（`_on_connection_lost`），主動關閉與重啟不寫；本機單跑 mcp-recovery 與跑完整套（113 條）都剛好 2 行。警告不讓工作失敗：決定 15 的隔離只擋連帶，這個警告是決定 18 數無故變紅的證據。
+    - 範圍擴大（修訂決定 14）：改到畫面，或改到要跨前後端、跨回合或重新整理後才組得出來的靈魂輸入（例如系統提示的區塊、工具說明）時，同一個 PR 附實際驗證。只改一個小函式的用單元測試就好。還不是必過，自動合併不會等它，所以 PR 上綠了才開自動合併；合併後也要等 dev 那次綠，dev 紅了由紅的那次所測 commit 的合併者修，紅著不更新部署。
+18. **無故變紅與 20 次（2026-12-04）**：dev 上連續 20 次沒有無故變紅，再由維護者決定要不要在 GitHub 把它改成必過。
+    - 算一次：dev 上的執行（合進 dev、每天的排程），第一次（attempt 1）就成功，而且沒有「Unexpected MCP drop」。手動跑的與 PR 上的不算。
+    - 只看 `id: e2e` 那一步（`npm run test:e2e:real`，含前端建置與後端啟動）：它失敗才算紅；其他步驟失敗（安裝、下載、上傳產物）與取消，不算也不歸零，重跑即可。逾時也一樣：卡在 e2e 那一步算紅，卡在其他步驟不算。
+    - 歸零：dev 上紅了，同一個 commit 重跑一次就綠；dev 上綠但有「Unexpected MCP drop」；PR 上同一個 commit 重跑就綠的也算。查出是那個 commit 改壞了 MCP 的，不歸零、也不算一次。
+    - 排程那次重跑會重新 checkout 當下的 dev，不一定是同一個 commit：紅了先看「Tested commit」，dev 已經動了，就改重跑那個 commit 合進 dev 時的那次執行來判斷。排程用的是 main 的 workflow 檔，比 dev 的舊（例如故意斷線的次數或步驟不同）時，那次不算也不歸零。
+    - 重跑還是紅：先當成真的去查。查出是改壞了：不歸零、也不算一次，修正的 PR 附那次的執行網址。查出是測試不穩（修的是等待、競態、假伺服器這類）：改判無故變紅、歸零。
+    - e2e 那一步成功卻出現「MCP drop check skipped」：不算也不歸零，先修 workflow。e2e 那一步沒成功時沒有 log 是正常的，只印一行普通訊息、不發這個警告。
+    - 查法：`gh run list --workflow e2e-real.yml --event push -L 200 --json databaseId,event,headBranch,headSha,attempt,conclusion`，排程那次把 `--event` 換成 `schedule`（預設只列 20 筆，而且混著 PR 的執行）。不是 success 的都要看；`attempt` 大於 1 的要看前一次；綠的用 `gh run view <id>` 看有沒有警告；排程那次測的 commit 看「Tested commit」。光看列表分不出無故變紅與真的抓到，所以每次歸零或判定抓到改壞，由重跑或修的人記在修正 PR 的說明或維護者的進度紀錄，附執行網址。
 
 ## 碰不到的地方
 
@@ -47,6 +61,7 @@
 - PostCompact 心跳與聊天兩條都驗。聊天側剪裁和收尾保存搶版本 2026-11-06 修好（ADR-0302），聊天那條另驗存檔真的變短、摘要只叫一次模型、下一則不用恢復，收尾保存拖慢在上限內與超過上限各一條。
 - 精選 MCP 清單在沙盒裡是空的：清單不空時，打開設定頁就會去 npm 查下載量，那在這裡算違規，所以這份清單的畫面沒有走到。
 - 這套不證明模型的行為：假模型只照標記回覆。
+- 斷線警告（決定 17）只數產品記成 `MCP 連線中斷` 的斷線；別種失敗（例如請求逾時但連線沒斷）不在警告裡。
 - 工具失敗時給 hook 的錯誤遮罩沒有走畫面：這條路徑走到的錯誤訊息本來就不帶路徑與憑證，遮罩由 `tests/unit/test_hook_tool_events_security.py` 驗。
 - 隔離層級改變的 Notification 不走畫面：這個環境換不了隔離狀態，由 `tests/unit/test_isolation_status.py` 驗。
 - 網路防護只管後端這個 Python 行程：後端再開的子行程不受管；Windows 上以 IP 字面值發起的 async 連線不會觸發它看的事件；瀏覽器與 Node 端的假伺服器都不在防護內。這些路徑若連外，這套不會變紅。
@@ -71,6 +86,6 @@
 
 ## 後果
 
-- 每個 PR 多一個約 5 分鐘的自動檢查（24 條路徑本機 2 分 10 秒，另加前端建置；測試變多會再長一些）。
+- 每個 PR 多一個自動檢查：最初 24 條路徑約 5 分鐘，2026-12 約 20～28 分鐘。2026-12-04 起每次合進 dev 與每天各多跑一次（公開 repo 不收費）。
 - 不改依賴。CI 多用一個 Action（`actions/upload-artifact`），照 repo 慣例釘 commit。
 - 之後改畫面或流程時，改到測試走的路徑要跟著改測試；選取元素用角色與使用者看得到的文字，所以改文案也可能讓它變紅。
