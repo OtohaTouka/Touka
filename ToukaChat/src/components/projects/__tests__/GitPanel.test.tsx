@@ -55,6 +55,11 @@ describe('GitPanel', () => {
     expect(screen.queryByRole('button', { name: i18n.t('git.open_diff', { path: 'newdir/' }) })).toBeNull();
   });
 
+  it('讀得到時也一定說：自己打 git 會照 repo 的設定執行程式', () => {
+    render(<GitPanel projectId="p" />);
+    expect(screen.getByText(i18n.t('git.run_warning'))).toBeInTheDocument();
+  });
+
   it('點檔名用原本的路徑開 diff', () => {
     render(<GitPanel projectId="p" />);
     fireEvent.click(screen.getByRole('button', { name: i18n.t('git.open_diff', { path: 'new\\u000a.js' }) }));
@@ -87,6 +92,8 @@ describe('GitPanel', () => {
     expect(screen.getByText(i18n.t(key))).toBeInTheDocument();
     expect(screen.queryByText(i18n.t('git.changes'))).toBeNull();
     expect(screen.queryByText(i18n.t('git.push_unknown')) !== null).toBe(unknown);
+    // 自己在資料夾打 git 會照 repo 的設定執行程式：有 git 時一定說
+    expect(screen.queryByText(i18n.t('git.run_warning')) !== null).toBe(s !== 'no_git');
   });
 
   it('忙碌時說忙碌、照樣顯示舊的；按重新整理', () => {

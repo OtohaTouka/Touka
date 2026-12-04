@@ -2939,6 +2939,7 @@
     "truncated": "只列前 {{count}} 個檔",
     "push_to_main": "注意：在終端不帶參數 git push 可能會推到 main 或 master（這個 repo 的設定，或這個分支的上游是 main）",
     "push_unknown": "看不出不帶參數的 git push 會推到哪裡",
+    "run_warning": "在這個資料夾自己打 git 指令時，git 會照 repo 裡的設定執行程式（靈魂改得到）；推送前先檢查，或用乾淨的 clone。",
     "label_separator": "，",
     "worktrees": "另外開了 {{count}} 個 worktree",
     "worktree_item": "{{name}}：{{branch}}",
@@ -2947,7 +2948,7 @@
     "chip_label_no_branch": "專案 {{project}}",
     "open_diff": "看 {{path}} 的 diff",
     "state": {
-      "no_git": "這個專案還沒有 git",
+      "no_git": "這個專案資料夾自己沒有 git（上層資料夾可能有）",
       "unsupported": "這個 repo 的格式不支援",
       "outside": "git 資料在專案外，看不到",
       "too_large": "專案太大，git 狀態不列",
