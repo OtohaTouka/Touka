@@ -87,7 +87,8 @@ test("成品區的小遊戲：畫布在動、點了才收鍵、空白鍵不捲�
     await expect(page.getByText(NO_ERROR)).toBeVisible({ timeout: 30_000 });
     const run = await runOf(game);
 
-    // 4. 還沒點預覽：焦點在輸入框，按鍵留在 Touka 頁面，遊戲一次都沒收到
+    // 4. 還沒點預覽：焦點在輸入框，按鍵留在 Touka 頁面，遊戲一次都沒收到。這一步是對照組（證明框外的計數器
+    //    數得到、給第 5 步一個起點）；焦點是這裡明確放回輸入框的，不驗「框載入或重掛時不搶焦點」
     await installTopKeyCounter(page);
     await composer(page).focus();
     await expect(composer(page)).toBeFocused();

@@ -251,7 +251,7 @@ export const ARTIFACT_BLOCKED_HOST = "cdn.example.com";
 // 鍵盤掛在 window、一載入就收（不等點擊），keydown 裡直接改狀態；畫布每格把格數畫上去；頁面比框高很多，
 // 量得出捲了多少。不用 eval、字串 setTimeout、Worker（離線規則沒開）。
 export const ARTIFACT_GAME_REQUEST = "E2E_ARTIFACT_GAME 給我小遊戲";
-export const ARTIFACT_GAME_HTML = [
+const ARTIFACT_GAME_HTML = [
   "<!DOCTYPE html>",
   "<html><head><meta charset=\"utf-8\"><title>E2E 小遊戲</title>",
   "<style>#game{display:block;background:#111}#tall{height:4000px}</style>",
