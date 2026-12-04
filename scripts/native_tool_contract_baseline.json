@@ -5777,9 +5777,26 @@
         "reads": [],
         "dynamic": []
       },
+      "_when": {
+        "parameters": [
+          "epoch"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "_commit_line": {
         "parameters": [
           "commit"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_fill": {
+        "parameters": [
+          "lines",
+          "more"
         ],
         "kwargs": null,
         "reads": [],
@@ -5824,6 +5841,15 @@
         "parameters": [
           "root",
           "staged"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_diff_line": {
+        "parameters": [
+          "line",
+          "crlf"
         ],
         "kwargs": null,
         "reads": [],
@@ -5900,7 +5926,21 @@
         ],
         "dynamic": []
       },
-      "_cut": {
+      "_soul_of": {
+        "parameters": [
+          "identity",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "subagent_run"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_shown": {
         "parameters": [
           "text"
         ],
@@ -5914,6 +5954,10 @@
         ],
         "kwargs": "kwargs",
         "reads": [
+          [
+            "kwargs",
+            "_ctx"
+          ],
           [
             "kwargs",
             "identity"

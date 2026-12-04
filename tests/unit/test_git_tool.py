@@ -234,6 +234,15 @@ async def test_a_key_right_after_an_escaped_character_is_still_masked(repo, befo
     assert out.count("<redacted>") == 2
 
 
+async def test_a_long_first_line_always_ends_with_a_cut_mark(repo, tmp_path):
+    """第一行在空白裡被切掉時，去掉空白後變短也要接「…」（不然看起來像完整的訊息）."""
+    git, root, _ = repo
+    message = tmp_path / "message.txt"
+    message.write_bytes(b"a" * 900 + b" " * (3 * 8192) + b"tail\n")
+    git(root, "commit", "-q", "--allow-empty", "-F", str(message))
+    assert (await _run("log", limit=1)).endswith("a" * 900 + git_read.CUT_MARK)
+
+
 async def test_crlf_files_do_not_show_a_cr_on_every_line(repo):
     git, root, _ = repo
     (root / "a.txt").write_bytes(b"one\r\ntwo\r\n")

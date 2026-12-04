@@ -362,15 +362,15 @@ def _commit(repo: _Repo, oid: str) -> Commit:
     return parse_commit(repo.store.read(oid, kind="commit").data)
 
 
-def _cut(text: str, limit: int) -> str:
-    return text if len(text) <= limit else text[:limit] + CUT_MARK
+def _cut(text: str, limit: int, *, cut: bool = False) -> str:
+    """超過 ``limit`` 字（或讀的時候已經切過）就切掉並接 ``CUT_MARK``."""
+    return text[:limit] + CUT_MARK if cut or len(text) > limit else text
 
 
 def _info(oid: str, commit: Commit) -> CommitInfo:
     author = _cut(commit.author.split(" <", 1)[0], MAX_AUTHOR_CHARS)
-    return CommitInfo(
-        oid, oid[:SHORT_ID], _cut(commit.subject, MAX_SUBJECT_CHARS), commit.time, author
-    )
+    subject = _cut(commit.subject, MAX_SUBJECT_CHARS, cut=commit.subject_cut)
+    return CommitInfo(oid, oid[:SHORT_ID], subject, commit.time, author)
 
 
 def _tree_of(repo: _Repo, commit_id: str | None) -> dict[bytes, tuple[int, str]]:

@@ -831,6 +831,30 @@ def test_parsing_a_huge_commit_does_not_copy_its_message():
     assert peak < len(data) // 4, peak
 
 
+def test_a_first_line_cut_inside_blank_space_still_says_so():
+    """切到上限後再去頭尾空白可能變短：仍記得被切過（``git_read`` 照它接「…」）."""
+    limit = git_objects.MAX_COMMIT_TEXT_BYTES
+    found = parse_commit(commit("1" * 40, (), b"a" * 900 + b" " * (2 * limit) + b"tail\n"))
+    assert (found.subject, found.subject_cut) == ("a" * 900, True)
+    blank = parse_commit(commit("1" * 40, (), b" " * (2 * limit) + b"tail\n"))
+    assert (blank.subject, blank.subject_cut) == ("", True)
+    whole = parse_commit(commit("1" * 40, (), b"a" * (limit - 1) + b"\nbody\n"))
+    assert whole.subject_cut is False
+    exact = parse_commit(commit("1" * 40, (), b"a" * limit))  # 剛好到上限、沒有換行：沒有切
+    assert exact.subject_cut is False
+
+
+def test_a_commit_without_a_blank_line_is_refused_without_copying_it():
+    data = b"tree " + b"1" * 40 + b"\n" + b"x" * (4 * 1024 * 1024)
+    tracemalloc.start()
+    try:
+        assert _reason(lambda: parse_commit(data)) == git_objects.GIT_INVALID
+        _now, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < len(data) // 4, peak
+
+
 @pytest.mark.parametrize(
     "data",
     [
