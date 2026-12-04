@@ -2,13 +2,13 @@
 /**
  * 對話上方的「專案名・分支」（ADR-0341 PR 2）：桌面在 `MainAreaControls` 的插槽，手機在頂列。
  * 這段對話沒綁專案時不顯示；repo 另外開了 worktree 時多一個小標記（滑過去看名稱與分支）；
- * repo 設定讓不帶參數的 push 可能推到 main 時多一個提醒（也寫進報讀器讀的標籤）。換專案、
- * 這段對話一回合結束時重讀（換到同一個專案的另一段對話不重讀）。
+ * repo 設定讓不帶參數的 push 可能推到 main 時多一個提醒（也寫進報讀器讀的標籤）；讀不了時多一個問號
+ * （看不出不帶參數的 push 會推到哪裡，也寫進標籤）。換專案、這段對話一回合結束時重讀（換到同一個專案的另一段對話不重讀）。
  */
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, FolderGit2, Layers } from "lucide-react";
+import { AlertTriangle, CircleHelp, FolderGit2, Layers } from "lucide-react";
 import { useProjectGitHead, useTurnEndKey } from "@/hooks/useProjectGit";
-import { shownGitName } from "@/lib/git_display";
+import { gitPushUnknown, shownGitName } from "@/lib/git_display";
 import { useChat } from "@/lib/providers/ChatProvider";
 import { useProjects } from "@/lib/providers/ProjectProvider";
 import { useSessionList } from "@/lib/providers/SessionListProvider";
@@ -35,10 +35,12 @@ export function ProjectBranchChip() {
   const branch = branchText(head);
   const worktrees = head?.state === "ok" ? head.worktrees ?? [] : [];
   const pushToMain = head?.state === "ok" && head.push_to_main === true;
+  const pushUnknown = head ? gitPushUnknown(head.state) : false;
   const label = [
     branch ? t("git.chip_label", { project, branch }) : t("git.chip_label_no_branch", { project }),
     ...(worktrees.length > 0 ? [t("git.worktrees", { count: worktrees.length })] : []),
     ...(pushToMain ? [t("git.push_to_main")] : []),
+    ...(pushUnknown ? [t("git.push_unknown")] : []),
   ].join(t("git.label_separator"));
 
   return (
@@ -65,6 +67,11 @@ export function ProjectBranchChip() {
       {pushToMain && (
         <span className="shrink-0 text-destructive" title={t("git.push_to_main")} aria-hidden="true">
           <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+        </span>
+      )}
+      {pushUnknown && (
+        <span className="shrink-0" title={t("git.push_unknown")} aria-hidden="true">
+          <CircleHelp className="w-3.5 h-3.5" aria-hidden="true" />
         </span>
       )}
     </div>

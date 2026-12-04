@@ -1,11 +1,14 @@
 /**
- * 專案 git 畫面的資料（ADR-0341 PR 2）：網址、同一個專案的請求排隊、還沒開始的同一個網址共用、
- * 已經開始的不共用、忙碌時保留舊的結果、讀不了時帶回狀態與原因、回合結束時重讀。
+ * 專案 git 畫面的資料（ADR-0341 PR 2）：網址、這個分頁的請求排成一條（換專案也排）、還沒開始的
+ * 同一個網址共用、已經開始的不共用、卡住的請求逾時、忙碌時保留舊的結果、讀不了時帶回狀態與原因、
+ * 回合結束時重讀。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { fetchTouka } from '@/lib/connections';
-import { fetchGitDiff, useProjectGitHead, useProjectGitStatus, useTurnEndKey } from '../useProjectGit';
+import {
+  GIT_REQUEST_TIMEOUT_MS, fetchGitDiff, useProjectGitHead, useProjectGitStatus, useTurnEndKey,
+} from '../useProjectGit';
 
 let isSending = false;
 
@@ -44,7 +47,7 @@ describe('useProjectGit', () => {
     expect(fetchTouka).toHaveBeenCalledTimes(1);
   });
 
-  it('同一個專案的頂列與側欄排隊，一次一個（不同時佔兩個名額）', async () => {
+  it('同一個分頁的頂列與側欄排隊，一次一個（不同時佔兩個名額）', async () => {
     let release: (value: Response) => void = () => {};
     vi.mocked(fetchTouka).mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
     vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, STATUS));
@@ -59,6 +62,43 @@ describe('useProjectGit', () => {
     await waitFor(() => expect(status.result.current.status).toEqual(STATUS));
     expect(head.result.current).toEqual(HEAD);
     expect(fetchTouka).toHaveBeenCalledTimes(2);
+  });
+
+  it('換專案時新專案排在舊的後面（後端每個人同時一個讀取，不會撞到 429）', async () => {
+    let release: (value: Response) => void = () => {};
+    vi.mocked(fetchTouka).mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+    const other = { ...HEAD, branch: 'other' };
+    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, other));
+    const a = renderHook(() => useProjectGitHead('qa', 0));
+    const b = renderHook(() => useProjectGitHead('qb', 0));
+    await waitFor(() => expect(fetchTouka).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(fetchTouka).toHaveBeenCalledTimes(1); // B 等 A 讀完
+    release(reply(200, HEAD));
+    await waitFor(() => expect(b.result.current).toEqual(other));
+    expect(a.result.current).toEqual(HEAD);
+  });
+
+  it('一個請求卡住時逾時當成讀不了，後面的請求照樣送出', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      vi.mocked(fetchTouka).mockImplementationOnce((_proxy, _path, options) => new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener('abort', () => reject(new DOMException('timed out', 'AbortError')));
+      }));
+      vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, HEAD));
+      const stuck = renderHook(() => useProjectGitStatus('ta', 0));
+      const next = renderHook(() => useProjectGitHead('tb', 0));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(GIT_REQUEST_TIMEOUT_MS);
+      });
+      expect(stuck.result.current.failed).toBe(true);
+      expect(stuck.result.current.loading).toBe(false);
+      expect(next.result.current).toEqual(HEAD);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('已經開始的讀取不共用：回合結束時再要一次，會在它之後重讀', async () => {

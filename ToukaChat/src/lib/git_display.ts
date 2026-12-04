@@ -4,7 +4,7 @@
  * repo 是代理人寫得到的：檔名與 commit 訊息可能有換行、ESC、改變文字方向（U+202E）、零寬字元，
  * 原樣顯示會騙人或弄亂畫面。顯示前把控制、格式、私用、未指定、行與段落分隔、孤立代理字元、
  * 預設可忽略的字元（異體字選擇符等）、點字空白，以及一般空白以外的空白都寫成跳脫碼；反斜線寫成兩個
- * （跳脫碼才不會被偽造）。靈魂的 git 工具用同一套規則（後端 `utils/hidden_text.escape_hidden`）。
+ * （跳脫碼才不會被偽造）。PR 4b 的後端 `git` 工具要用同一套規則。
  */
 
 const ESCAPED = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}\p{Cs}\p{Default_Ignorable_Code_Point}]/u;
@@ -54,6 +54,11 @@ export function gitStateKey(state: string, reason?: string | null): string {
   if (reason === "ignore_rules") return "git.state.ignore_rules";
   const known = ["no_git", "unsupported", "outside", "too_large", "timeout"];
   return known.includes(state) ? `git.state.${state}` : "git.state.unreadable";
+}
+
+/** 讀不了（沒有 git 以外的狀態）時看不出不帶參數的 push 會推到哪裡：側欄與頂列都要說。 */
+export function gitPushUnknown(state: string): boolean {
+  return state !== "ok" && state !== "no_git";
 }
 
 /** 側欄檔案的分組：衝突、已暫存、已修改、新檔（同一個檔可以同時已暫存又已修改）。 */

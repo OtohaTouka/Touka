@@ -77,14 +77,16 @@ describe('GitPanel', () => {
   });
 
   it.each([
-    ['no_git', null, 'git.state.no_git'],
-    ['too_large', 'git_zone', 'git.state.git_zone'],
-    ['outside', 'gitdir_outside', 'git.state.outside'],
-  ])('讀不了（%s／%s）照狀態說明', (s, reason, key) => {
+    ['no_git', null, 'git.state.no_git', false],
+    ['too_large', 'git_zone', 'git.state.git_zone', true],
+    ['outside', 'gitdir_outside', 'git.state.outside', true],
+    ['unsupported', 'config', 'git.state.unsupported', true],
+  ])('讀不了（%s／%s）照狀態說明；沒有 git 以外的都說看不出 push 會推到哪裡', (s, reason, key, unknown) => {
     state.status = { ...STATUS, state: s, reason };
     render(<GitPanel projectId="p" />);
     expect(screen.getByText(i18n.t(key))).toBeInTheDocument();
     expect(screen.queryByText(i18n.t('git.changes'))).toBeNull();
+    expect(screen.queryByText(i18n.t('git.push_unknown')) !== null).toBe(unknown);
   });
 
   it('忙碌時說忙碌、照樣顯示舊的；按重新整理', () => {

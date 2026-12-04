@@ -10,7 +10,9 @@ import { Button } from "@/components/ui/button";
 import { DiffViewer } from "@/components/git/DiffViewer";
 import { useProjectGitStatus, useTurnEndKey } from "@/hooks/useProjectGit";
 import { errorMsg } from "@/lib/error_handler";
-import { gitFileGroups, gitStateKey, shownGitName, shownGitText, type GitFileGroup } from "@/lib/git_display";
+import {
+  gitFileGroups, gitPushUnknown, gitStateKey, shownGitName, shownGitText, type GitFileGroup,
+} from "@/lib/git_display";
 import type { GitFileView, GitStatusView } from "@/lib/types";
 import { formatToTaipeiDate } from "@/lib/time_utils";
 import { cn } from "@/lib/utils";
@@ -161,7 +163,12 @@ export default function GitPanel({ projectId }: { projectId: string }) {
         {!status ? (
           !busy && !failed && <p className="text-xs text-muted-foreground">{t("git.loading")}</p>
         ) : status.state !== "ok" ? (
-          <p className="text-xs text-muted-foreground">{t(gitStateKey(status.state, status.reason))}</p>
+          <>
+            <p className="text-xs text-muted-foreground">{t(gitStateKey(status.state, status.reason))}</p>
+            {gitPushUnknown(status.state) && (
+              <p className="text-xs text-muted-foreground">{t("git.push_unknown")}</p>
+            )}
+          </>
         ) : (
           <>
             <BranchLine status={status} />
