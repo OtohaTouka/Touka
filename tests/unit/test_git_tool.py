@@ -308,7 +308,7 @@ def test_a_key_at_the_60_kb_cut_is_masked_before_cutting():
     assert "ghp_" not in out
 
 
-@pytest.mark.parametrize("sep", [" ", ",", "\t", "\n"])
+@pytest.mark.parametrize("sep", [" ", ",", "\t", "\n", "="])  # =：前面那串也是像金鑰的字
 def test_a_key_cut_at_the_end_of_the_masked_window_is_not_shown(sep):
     """前面遮掉很多時，多看的那段整段落在截斷點前：尾端只看到一半的金鑰不給."""
     window = git_tool.MAX_OUTPUT_BYTES + git_tool.MASK_LOOKAHEAD_BYTES
@@ -326,6 +326,13 @@ def test_a_key_cut_at_the_end_of_the_masked_window_is_not_shown(sep):
 def test_a_long_line_without_blanks_is_shown_up_to_the_cut(line):
     """只拿掉尾端那串像金鑰的字（不到 8 KB 時）：沒有空白的長行照樣顯示到截斷點."""
     out = git_tool._shown("a.txt: modified\n" + line)
+    assert out.endswith(git_tool.CUT_NOTE)
+    assert len(out.encode()) > git_tool.MAX_OUTPUT_BYTES - 100
+
+
+def test_output_just_over_60_kb_keeps_its_last_line():
+    """60～68 KB 時多看的那段就是整份、結尾沒被切到：尾端那串不拿掉，照樣顯示到截斷點."""
+    out = git_tool._shown("a.txt: modified\n" + "x\n" * 28_000 + "+" + "A" * 7_000)
     assert out.endswith(git_tool.CUT_NOTE)
     assert len(out.encode()) > git_tool.MAX_OUTPUT_BYTES - 100
 
