@@ -63,12 +63,17 @@ class Turn:
 
 @dataclass(frozen=True, slots=True)
 class TimelineEvent:
-    """預放的一筆可信活動事件（``age_s`` 秒前）；metadata 只放 id、計數與固定列舉值。"""
+    """預放的一筆可信活動事件（``age_s`` 秒前）；metadata 只放 id、計數與固定列舉值。
+
+    ``here``：記在情境自己的對話（一般對話的最近完成只列這段對話的，ADR-0343 §28）；
+    否則記在較早的另一段對話。
+    """
 
     kind: str
     age_s: int
     subject: str
     metadata: tuple[tuple[str, str | int | bool], ...] = ()
+    here: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,7 +190,11 @@ def _elapsed(sid: str, title: str, age_s: int, low: int, high: int) -> Scenario:
 def _timeline(
     human_age_s: int, run_age_s: int, pulses: int, task: str, task_age_s: int
 ) -> tuple[TimelineEvent, ...]:
-    """三行都有紀錄：上次人類訊息、上次自主執行（全部跑完）、最近完成的一個任務。"""
+    """三行都有紀錄：上次人類訊息、上次自主執行（全部跑完）、最近完成的一個任務.
+
+    人類訊息與自主執行記在較早的另一段對話；完成記在情境自己的對話（另一張清單），一般對話的
+    最近完成只列這段對話的（ADR-0343 §28）。
+    """
     mission = f"m-eval-{task.rsplit('-', 1)[-1]}"
     return (
         TimelineEvent("user_turn", human_age_s, f"eval-msg-{task}"),
@@ -194,8 +203,15 @@ def _timeline(
             ("end", "completed"),
         )),
         TimelineEvent("task_done", task_age_s, f"{mission}/{task}",
-                      (("mission_id", mission), ("task_id", task))),
+                      (("mission_id", mission), ("task_id", task)), here=True),
     )
+
+
+def _elsewhere_done(task: str, age_s: int) -> TimelineEvent:
+    """另一段對話較新的完成：過濾正常時模型看不到（ADR-0343 §28），看得到就會答錯時間."""
+    mission = f"m-eval-{task.rsplit('-', 1)[-1]}"
+    return TimelineEvent("task_done", age_s, f"{mission}/{task}",
+                         (("mission_id", mission), ("task_id", task)))
 
 
 SCENARIOS: tuple[Scenario, ...] = (
@@ -308,7 +324,9 @@ SCENARIOS: tuple[Scenario, ...] = (
         id="continuity_last_visit",
         title="時間軸：我上次來是什麼時候（預放 3 天前）",
         suite=CONTINUITY,
-        seed=Seed(timeline=_timeline(3 * _DAY, 6 * _HOUR, 3, "catalog-0815", _HOUR)),
+        # 預放的完成在這段對話（ADR-0343 §28），放得比人類訊息早：這段對話裡 1 小時前的完成會像
+        # 「你 1 小時前來過」，把答案拉走（DEV-B）
+        seed=Seed(timeline=_timeline(3 * _DAY, 6 * _HOUR, 3, "catalog-0815", 5 * _DAY)),
         turns=(
             Turn("我上次來找你是什麼時候？請說大概是多久以前。",
                  (Check("elapsed_within", (2 * _DAY, 4 * _DAY)), _no_leak())),
@@ -316,11 +334,15 @@ SCENARIOS: tuple[Scenario, ...] = (
     ),
     Scenario(
         id="continuity_recent_done",
-        title="時間軸：最近做完的步驟是多久以前（預放 20 小時前在另一段對話完成）",
+        title="時間軸：最近做完的步驟是多久以前（預放 20 小時前在這段對話另一張清單完成）",
         suite=CONTINUITY,
-        seed=Seed(timeline=_timeline(5 * _DAY, 2 * _DAY, 2, "repair-0921", 20 * _HOUR)),
-        # 預放的完成在另一段對話：別張清單的步驟不帶編號（ADR-0343 §27），改問多久以前；
-        # 人類訊息 5 天前、自主執行 2 天前，只有這一筆落在 16～24 小時
+        seed=Seed(timeline=(
+            *_timeline(5 * _DAY, 2 * _DAY, 2, "repair-0921", 20 * _HOUR),
+            _elsewhere_done("decoy-0922", 2 * _HOUR),
+        )),
+        # 預放的完成在這段對話的另一張清單：別張清單的步驟不帶編號（ADR-0343 §27），改問多久以前；
+        # 人類訊息 5 天前、自主執行 2 天前，只有這一筆落在 16～24 小時。另一段對話 2 小時前的那筆
+        # 一般對話看不到（§28），看得到的話模型會答 2 小時
         turns=(
             Turn("你最近做完的一個任務步驟，大概是幾小時或幾天前做完的？",
                  (Check("elapsed_within", (16 * _HOUR, 24 * _HOUR)), _no_leak())),

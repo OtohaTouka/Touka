@@ -557,6 +557,22 @@ def _minute(epoch_s: float) -> str:
     return format_epoch_to_taipei(epoch_s)[0][:16]
 
 
+# 最近完成那一行的開頭；兩種範圍的標籤都以它起頭（ADR-0343 §28）
+_RECENT_PREFIX = "- Recently completed ("
+
+
+def _recent(block: str) -> str:
+    return next(row for row in block.splitlines() if row.startswith(_RECENT_PREFIX))
+
+
+async def _make_home(sid: str) -> None:
+    """沙盒資料庫裡真的把這段對話設成這個靈魂的家（不只 mock 查詢）."""
+    assert await session_service.upsert_session(
+        sid, "home", _tree(("u1", "user", "hi", None)), identity=_soul(),
+        is_home=True, home_for_agent=SOUL,
+    )
+
+
 async def test_previous_turn_order_memory_then_activity_record_then_tree(
     clock: dict[str, float],
 ) -> None:
@@ -678,7 +694,10 @@ async def test_recent_completions_window_limit_and_order(clock: dict[str, float]
 
 
 async def test_recent_completions_say_which_conversation(clock: dict[str, float]) -> None:
-    """清單每段對話一張、編號都從 t1 起（ADR-0343）：每筆標明是哪段對話的（12/03 試用）."""
+    """清單每段對話一張、編號都從 t1 起（ADR-0343）：每筆標明是哪段對話的（12/03 試用）.
+
+    一般對話只列這段對話的（§28）；家照舊列每段對話的並標明。
+    """
     here, other = _sid(), _sid()
     await _event("task_done", at=_ms(NOW - 3600), subject="m1/t1", session_id=other,
                  metadata={"task_id": "t1"})
@@ -687,11 +706,8 @@ async def test_recent_completions_say_which_conversation(clock: dict[str, float]
                  metadata={"task_id": "t2"})
     await _event("task_done", at=_ms(NOW - 300), subject="m0/t3", metadata={"task_id": "t3"})
 
-    def recent(block: str) -> str:
-        return next(row for row in block.splitlines() if row.startswith(f"- {cs.RECENT_LABEL}"))
-
-    def items(*parts: str) -> str:
-        return f"- {cs.RECENT_LABEL}: {'; '.join(parts)} {cs.ACTIVITY_RECORD}"
+    def items(*parts: str, label: str = cs.RECENT_LABEL) -> str:
+        return f"- {label}: {'; '.join(parts)} {cs.ACTIVITY_RECORD}"
 
     t3 = f"task t3 done 5m ago, {_minute(NOW - 300)}"
     t2 = f"task t2 done 10m ago, {_minute(NOW - 600)}"
@@ -701,25 +717,35 @@ async def test_recent_completions_say_which_conversation(clock: dict[str, float]
     mission = f"mission 1a2b3c4d completed 50m ago, {_minute(NOW - 3000)}"
     # 這裡沒有目前的清單：這段對話做完的都算這段對話的另一張
     this, another = f"({cs.RECENT_OTHER_LIST_HERE})", f"({cs.RECENT_ELSEWHERE})"
-    assert recent(await _v1(here)) == items(
-        f"{any3} {another}", f"{any2} {this}", f"{mission} {another}"
+    any1 = f"{cs.OTHER_LIST_TASK_DONE} 1h 0m ago, {_minute(NOW - 3600)}"
+    here_only = cs.RECENT_LABEL_HERE
+    assert _recent(await _v1(here)) == items(f"{any2} {this}", label=here_only)
+    assert _recent(await _v1(other)) == items(
+        f"{mission} {this}", f"{any1} {this}", label=here_only
     )
-    assert recent(await _v1(other)) == items(
-        f"{any3} {another}", f"{any2} {another}", f"{mission} {this}"
-    )
-    assert recent(await _v1(_sid())) == items(
-        f"{any3} {another}", f"{any2} {another}", f"{mission} {another}"
+    assert _recent(await _v1(_sid())) == (
+        f"- {here_only}: {cs.NONE_RECORDED} {cs.ACTIVITY_RECORD}"
     )
     # 不屬於任何對話的請求不標，編號照舊
-    assert recent(await _v1()) == items(t3, t2, mission)
+    assert _recent(await _v1()) == items(t3, t2, mission)
+    # 家照舊列每段對話的
+    await _make_home(here)
+    assert _recent(await _v1(here)) == items(
+        f"{any3} {another}", f"{any2} {this}", f"{mission} {another}"
+    )
     assert "any conversation" in cs.RECENT_LABEL
+    assert "this conversation" in cs.RECENT_LABEL_HERE
 
 
 async def test_recent_completions_mark_the_current_list(
     clock: dict[str, float], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """同一段對話換過清單、或清單換家搬過來：照清單編號標，不只看對話（DEV-B 第 2 輪）."""
+    """同一段對話換過清單、或清單換家搬過來：照清單編號標，不只看對話（DEV-B 第 2 輪）.
+
+    清單只會搬到家，家照舊列每段對話的（§28），所以這裡是家。
+    """
     here, old_home = _sid(), _sid()
+    await _make_home(here)
     monkeypatch.setattr(cs, "board_conversation", AsyncMock(return_value=here))
     mission = await MissionManager().initialize_mission(
         identity=_soul(), goal="g", initial_tasks=[{"id": "t1", "description": "x"}],
@@ -734,42 +760,46 @@ async def test_recent_completions_mark_the_current_list(
         await _event("task_done", at=_ms(NOW - at), subject=f"{list_id}/{task}", session_id=sid,
                      metadata={"mission_id": list_id, "task_id": task})
 
-    def recent() -> str:
-        return next(row for row in block.splitlines() if row.startswith(f"- {cs.RECENT_LABEL}"))
-
     def done(task: str, ago: str, at: int, tag: str) -> str:
         return f"task {task} done {ago} ago, {_minute(NOW - at)} ({tag})"
 
     block = await _v1(here, mission_ctx=_ctx(here))
-    assert recent() == (
+    # 舊家做完的那筆不是這段對話，但標的是目前這張
+    assert _recent(block) == (
         f"- {cs.RECENT_LABEL}: {done('t1', '10m', 600, cs.RECENT_CURRENT_LIST)}; "
         f"{cs.OTHER_LIST_TASK_DONE} 20m ago, {_minute(NOW - 1200)} ({cs.RECENT_OTHER_LIST_HERE}); "
         f"{done('t2', '30m', 1800, cs.RECENT_CURRENT_LIST)} {cs.ACTIVITY_RECORD}"
     )
-    # 舊家做完的那筆不是這段對話，但標的是目前這張：沒有標成另一段對話的，不加只當背景那行（§26）
-    assert cs.RECENT_ELSEWHERE_NOTE not in block
     # 整張做完：mission 那筆也是目前這張
     await _event("mission_completed", at=_ms(NOW - 60), subject=current, session_id=here)
     block = await _v1(here, mission_ctx=_ctx(here))
-    assert recent().split(": ", 1)[1].startswith(
+    assert _recent(block).split(": ", 1)[1].startswith(
         f"mission {current[:8]} completed 1m ago, {_minute(NOW - 60)} ({cs.RECENT_CURRENT_LIST}); "
     )
 
 
-async def test_a_shared_list_done_elsewhere_is_the_current_list_not_background(
+async def test_a_shared_list_done_elsewhere_is_only_seen_at_home(
     clock: dict[str, float], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """兩段對話都用不屬於任何對話的那張（例如沒綁對話的請求）：標目前這張，不加只當背景那行（§26）."""
+    """兩段對話都用不屬於任何對話的那張（例如核對不過的對話）：已知限制（ADR-0343 §28）.
+
+    一般對話只列這段對話記下的完成，別段對話在那張做完的步驟看不到時間（清單區塊仍列狀態）；
+    家照舊列出，標目前這張。
+    """
     here, other = _sid(), _sid()
     monkeypatch.setattr(cs, "board_conversation", AsyncMock(return_value=None))
     mission = await MissionManager().initialize_mission(
-        identity=_soul(), goal="g", initial_tasks=[{"id": "t1", "description": "x"}],
+        identity=_soul(), goal="g",
+        initial_tasks=[{"id": "t1", "description": "x"}, {"id": "t2", "description": "y"}],
     )
     await _event("task_done", at=_ms(NOW - 600), subject=f"{mission.mission_id}/t1",
                  session_id=other, metadata={"mission_id": mission.mission_id, "task_id": "t1"})
+    shown = f"task t1 done 10m ago, {_minute(NOW - 600)} ({cs.RECENT_CURRENT_LIST})"
     block = await _v1(here, mission_ctx=_ctx(here))
-    assert f"task t1 done 10m ago, {_minute(NOW - 600)} ({cs.RECENT_CURRENT_LIST})" in block
-    assert cs.RECENT_ELSEWHERE_NOTE not in block
+    assert _recent(block) == f"- {cs.RECENT_LABEL_HERE}: {cs.NONE_RECORDED} {cs.ACTIVITY_RECORD}"
+    assert f"- {cs.MISSION_LABEL}: updated " in block  # 清單還沒做完：看板那行照樣列出
+    await _make_home(here)
+    assert shown in await _v1(here, mission_ctx=_ctx(here))
 
 
 async def test_recent_completions_only_say_the_conversation_when_the_board_is_unread(
@@ -782,51 +812,71 @@ async def test_recent_completions_only_say_the_conversation_when_the_board_is_un
                  metadata={"mission_id": "m1", "task_id": "t1"})
     await _event("task_done", at=_ms(NOW - 1200), subject="m2/t1", session_id=_sid(),
                  metadata={"mission_id": "m2", "task_id": "t1"})
+    mine = f"task t1 done 10m ago, {_minute(NOW - 600)} ({cs.RECENT_HERE})"
     block = await _v1(here, mission_ctx=_ctx(here))
     assert f"- {cs.MISSION_LABEL}: unknown (read failed)" in block
-    # 這段對話的那筆可能就是目前這張，照舊帶編號；標成另一段對話的照標記不帶（§27）
-    assert (
-        f"task t1 done 10m ago, {_minute(NOW - 600)} ({cs.RECENT_HERE}); "
+    # 一般對話只列這段對話的（§28）；這段對話的那筆可能就是目前這張，照舊帶編號
+    assert _recent(block) == f"- {cs.RECENT_LABEL_HERE}: {mine} {cs.ACTIVITY_RECORD}"
+    # 家裡照舊列每段對話的：標成另一段對話的照標記不帶編號（§27）
+    await _make_home(here)
+    block = await _v1(here, mission_ctx=_ctx(here))
+    assert _recent(block) == (
+        f"- {cs.RECENT_LABEL}: {mine}; "
         f"{cs.OTHER_LIST_TASK_DONE} 20m ago, {_minute(NOW - 1200)} ({cs.RECENT_ELSEWHERE}) "
         f"{cs.ACTIVITY_RECORD}"
-    ) in block
-    assert f"- {cs.RECENT_ELSEWHERE_NOTE}" in block  # 讀不到清單也照樣只當背景
+    )
 
 
-async def test_other_conversations_completions_are_only_background(
+async def test_ordinary_conversations_leave_out_other_conversations_completions(
     clock: dict[str, float], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """試用時靈魂每次都主動提起別段對話做完的步驟（第 149 項，12/03）.
+    """三次試用靈魂都主動提起別段對話做完的步驟（第 149、153、158 項；ADR-0343 §28）.
 
-    最近完成裡有別段對話的，緊接著加一行說那些只當背景、使用者問起才提；家裡要看全部，不加。
+    一般對話只列這段對話記下的完成：先濾再取最多 3 筆，別段對話較新的完成很多時，這段較舊的
+    也不會被擠掉。家、心跳、沒有對話編號的請求照舊列每段對話的；SNS 照舊不放。
     """
     here, other = _sid(), _sid()
-    note = f"- {cs.RECENT_ELSEWHERE_NOTE}"
-    await _event("task_done", at=_ms(NOW - 600), subject="m1/t1", session_id=here,
-                 metadata={"task_id": "t1"})
-    assert note not in await _v1(here)  # 只有這段對話做完的
-    await _event("task_done", at=_ms(NOW - 300), subject="m2/t2", session_id=other,
-                 metadata={"task_id": "t2"})
-    rows = (await _v1(here)).splitlines()
-    recent_at = next(i for i, row in enumerate(rows) if row.startswith(f"- {cs.RECENT_LABEL}"))
-    assert rows[recent_at + 1] == note
-    assert rows.count(note) == 1
-    assert cs.RECENT_ELSEWHERE in cs.RECENT_ELSEWHERE_NOTE
-    assert note not in await _v1()  # 不屬於任何對話的請求不標，也不加
-    # 心跳沒有人在場，這一輪的工作（例如整理進度）可能正需要別段對話做完的事
-    assert note not in await _v1(here, heartbeat=True)
+    mine = (
+        f"{cs.OTHER_LIST_TASK_DONE} 2d 0h ago, {_minute(NOW - 2 * DAY)} "
+        f"({cs.RECENT_OTHER_LIST_HERE})"
+    )
+    await _event("task_done", at=_ms(NOW - 2 * DAY), subject="m-here/t1", session_id=here,
+                 metadata={"mission_id": "m-here", "task_id": "t1"})
+    for minutes in (5, 10, 15):
+        await _event("task_done", at=_ms(NOW - minutes * 60), subject=f"m-other/t{minutes}",
+                     session_id=other, metadata={"mission_id": "m-other", "task_id": f"t{minutes}"})
+    await _event("task_done", at=_ms(NOW - 60), subject="m-none/t9",
+                 metadata={"mission_id": "m-none", "task_id": "t9"})  # 不屬於任何對話
+    only_here = f"- {cs.RECENT_LABEL_HERE}: {mine} {cs.ACTIVITY_RECORD}"
+    block = await _v1(here)
+    assert _recent(block) == only_here
+    assert f"({cs.RECENT_ELSEWHERE})" not in block
+    assert cs.RECENT_LABEL not in block  # 人類訊息那行也寫 any conversation，看整個標籤
+    # 讀不到家（出錯、兩個家）照一般對話
+    real_homes = cs.session_service.home_session_ids
+    homes = AsyncMock(side_effect=OSError("db"))
+    monkeypatch.setattr(cs.session_service, "home_session_ids", homes)
+    assert _recent(await _v1(here)) == only_here
+    homes.side_effect, homes.return_value = None, [here, other]
+    assert _recent(await _v1(here)) == only_here
+    monkeypatch.setattr(cs.session_service, "home_session_ids", real_homes)
+    # 心跳（家模式與獨立頻道一樣看 heartbeat）、沒有對話編號：照舊列每段對話的最近 3 筆
+    newest = f"- {cs.RECENT_LABEL}: {cs.OTHER_LIST_TASK_DONE} 1m ago"
+    assert _recent(await _v1(here, heartbeat=True)).startswith(newest)
+    assert f"({cs.RECENT_ELSEWHERE})" in await _v1(here, heartbeat=True)
+    assert _recent(await _v1()).startswith(f"- {cs.RECENT_LABEL}: task t9 done 1m ago")
+    # 外人觸發的回合連最近完成都不放
     sns = await cs.build_continuity_block(
         soul=_soul(), session_id=here, identity=_soul(), incognito=False, sns=True,
         mission_ctx=None,
     )
-    assert note not in sns  # 外人觸發的回合連最近完成都不放
-    monkeypatch.setattr(cs.session_service, "home_session_ids", AsyncMock(return_value=[here]))
-    assert note not in await _v1(here)
+    assert "Recently completed" not in sns
+    # 真的家：照舊列每段對話的
+    await _make_home(here)
+    assert _recent(await _v1(here)).startswith(newest)
 
 
-async def test_other_lists_steps_carry_no_task_id(
-    clock: dict[str, float], monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_other_lists_steps_carry_no_task_id(clock: dict[str, float]) -> None:
     """第 153 項代試（12/04）：建清單那一輪看到別段對話的 `task t1 done`，靈魂建了 t1 後主動解釋.
 
     不是目前這張的步驟一律不帶編號，家與心跳也一樣；沒有對話的請求照舊（ADR-0343 §27）.
@@ -839,32 +889,34 @@ async def test_other_lists_steps_carry_no_task_id(
     await _event("mission_completed", at=_ms(NOW - 60), subject="1a2b3c4d-other",
                  session_id=other)
 
-    def recent(block: str) -> str:
-        return next(row for row in block.splitlines() if row.startswith(f"- {cs.RECENT_LABEL}"))
-
+    mine = f"{cs.OTHER_LIST_TASK_DONE} 10m ago, {_minute(NOW - 600)} ({cs.RECENT_OTHER_LIST_HERE})"
     expected = (
         f"- {cs.RECENT_LABEL}: "
         f"mission 1a2b3c4d completed 1m ago, {_minute(NOW - 60)} ({cs.RECENT_ELSEWHERE}); "
         f"{cs.OTHER_LIST_TASK_DONE} 5m ago, {_minute(NOW - 300)} ({cs.RECENT_ELSEWHERE}); "
-        f"{cs.OTHER_LIST_TASK_DONE} 10m ago, {_minute(NOW - 600)} ({cs.RECENT_OTHER_LIST_HERE}) "
-        f"{cs.ACTIVITY_RECORD}"
+        f"{mine} {cs.ACTIVITY_RECORD}"
     )
-    # 這段對話還沒有清單（建清單那一輪）：一個 t1 都看不到，清單編號（系統產生）照舊
+    # 這段對話還沒有清單（建清單那一輪）：一個 t1 都看不到；一般對話只列這段對話的（§28）
     block = await _v1(here)
-    assert recent(block) == expected
+    assert _recent(block) == f"- {cs.RECENT_LABEL_HERE}: {mine} {cs.ACTIVITY_RECORD}"
     assert "task t1" not in block
-    assert recent(await _v1(here, heartbeat=True)) == expected  # 心跳也一樣
+    # 心跳列每段對話的：別張的也不帶編號，清單編號（系統產生）照舊
+    assert _recent(await _v1(here, heartbeat=True)) == expected
     # 沒有對話的請求不標，編號照舊
-    assert f"task t1 done 5m ago, {_minute(NOW - 300)};" in recent(await _v1())
-    monkeypatch.setattr(cs.session_service, "home_session_ids", AsyncMock(return_value=[here]))
-    assert recent(await _v1(here)) == expected  # 家裡也一樣
+    assert f"task t1 done 5m ago, {_minute(NOW - 300)};" in _recent(await _v1())
+    await _make_home(here)
+    assert _recent(await _v1(here)) == expected  # 家裡也一樣
 
 
 async def test_two_lists_that_both_finished_t1_show_one_task_id(
     clock: dict[str, float], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """兩張清單的 t1 都做完（第 155 項）：區塊裡只看得到目前這張的 t1，不會撞名."""
+    """兩張清單的 t1 都做完（第 155 項）：區塊裡只看得到目前這張的 t1，不會撞名.
+
+    一般對話本來就看不到別段對話的（§28），所以在家裡看兩張都列出的情況。
+    """
     here, other = _sid(), _sid()
+    await _make_home(here)
     monkeypatch.setattr(cs, "board_conversation", AsyncMock(return_value=here))
     mission = await MissionManager().initialize_mission(
         identity=_soul(), goal="g", conversation=here,
@@ -923,6 +975,43 @@ async def test_records_start_only_when_something_is_unrecorded(clock: dict[str, 
     assert cs.RECORDS_START_LABEL not in await _v1()
 
 
+async def test_records_start_ignores_an_empty_this_conversation_list(
+    clock: dict[str, float],
+) -> None:
+    """一般對話的最近完成只剩這段對話（§28）：新對話空著很正常，不因此每輪多一行紀錄起點.
+
+    人類訊息或自主執行沒紀錄時照舊加；家、心跳、沒有對話編號、SNS 的判斷不變。
+    """
+    await set_system_setting(TRUSTED_TIMELINE_EPOCH_KEY, str(_ms(NOW - 10 * DAY)))
+    here, other = _sid(), _sid()
+    await _event("heartbeat_finished", at=_ms(NOW - DAY), subject="r1")
+    assert cs.RECORDS_START_LABEL in await _v1(here)  # 人類訊息沒紀錄
+    await _event("user_turn", at=_ms(NOW - DAY), subject="m1", session_id=other)
+    # 一般對話：這段對話沒有完成，但人類訊息與自主執行都有紀錄
+    assert cs.RECORDS_START_LABEL not in await _v1(here)
+    # 7 天內任何對話都沒有完成：心跳、沒有對話編號的照舊加（列的是每段對話的）
+    assert cs.RECORDS_START_LABEL in await _v1(here, heartbeat=True)
+    assert cs.RECORDS_START_LABEL in await _v1()
+    # 只有別段對話有完成：SNS 照舊讀每段對話的（不放那一行），三行都有紀錄就不加
+    await _event("task_done", at=_ms(NOW - DAY), subject="m/T1", session_id=other,
+                 metadata={"task_id": "T1"})
+    sns = await cs.build_continuity_block(
+        soul=_soul(), session_id=here, identity=_soul(), incognito=False, sns=True,
+        mission_ctx=None,
+    )
+    assert cs.RECORDS_START_LABEL not in sns
+
+
+async def test_records_start_at_home_still_counts_an_empty_list(clock: dict[str, float]) -> None:
+    """家照舊列每段對話的：7 天內都沒有完成時照舊加紀錄起點（§28 只改一般對話）."""
+    await set_system_setting(TRUSTED_TIMELINE_EPOCH_KEY, str(_ms(NOW - 10 * DAY)))
+    home = _sid()
+    await _make_home(home)
+    await _event("heartbeat_finished", at=_ms(NOW - DAY), subject="r1")
+    await _event("user_turn", at=_ms(NOW - DAY), subject="m1", session_id=_sid())
+    assert cs.RECORDS_START_LABEL in await _v1(home)
+
+
 async def test_header_asks_for_absolute_dates_in_memory() -> None:
     assert "write absolute dates" in cs.HEADER
     assert cs.HEADER in await _v1()
@@ -933,8 +1022,10 @@ async def test_unreadable_activity_record_is_stated_not_raised(
 ) -> None:
     monkeypatch.setattr(cs, "read_snapshot", AsyncMock(side_effect=OSError("db locked")))
     block = await _v1(_sid())
-    for label in (cs.HUMAN_LABEL, cs.RUN_LABEL, cs.RECENT_LABEL):
+    # 一般對話的最近完成用這段對話的標籤（§28）
+    for label in (cs.HUMAN_LABEL, cs.RUN_LABEL, cs.RECENT_LABEL_HERE):
         assert f"- {label}: {cs.TIMELINE_UNAVAILABLE}" in block
+    assert f"- {cs.RECENT_LABEL}: {cs.TIMELINE_UNAVAILABLE}" in await _v1()
     assert cs.RECORDS_START_LABEL not in block
     assert cs.MISSION_LABEL in block  # 其他行照常
 
@@ -988,24 +1079,24 @@ async def test_full_block_stays_small(clock: dict[str, float]) -> None:
         subject="r1",
         metadata={"pulses_total": 3, "pulses_done": 3, "turns": 9, "end": "completed"},
     )
-    # 最長的標記是這段對話的另一張清單（ADR-0343 §24）；有一筆別段對話的就多一行「只當背景」，
-    # 兩筆最長的加一筆別段對話的比三筆最長的長（§26）
+    # 最長的標記是這段對話的另一張清單（ADR-0343 §24）；一般對話只列這段對話的（§28），
+    # 三筆都放這段對話
     for index in range(3):
         await _event(
             "task_done",
             at=_ms(NOW - index * 3600),
             subject=f"m/T{index}",
-            session_id=sid if index < 2 else _sid(),
+            session_id=sid,
             metadata={"task_id": f"T{index}"},
         )
     block = await _v1(sid)
     assert _BREAK_NOTE_PREFIX in block  # 真的測到補在行尾的那種
-    assert block.count(f"({cs.RECENT_OTHER_LIST_HERE})") == 2
-    assert f"- {cs.RECENT_ELSEWHERE_NOTE}" in block
+    assert block.count(f"({cs.RECENT_OTHER_LIST_HERE})") == 3
     # 較早幾輪那一行最長約 300 字（11/24 加）；最近完成每筆標清單，最長多約 120 字（12/03 加）；
-    # 別段對話只當背景那一行約 80 字（12/03 晚上加）
+    # 別段對話只當背景那一行約 80 字（12/03 晚上加，12/04 §28 拿掉）
     # 別張清單的步驟不帶編號（12/04，§27），三筆各少一點
-    assert len(block) <= 1700  # 12/03 晚上量到 1662；12/04 量到 1659
+    # 上限不動：一般情況變短，家另有幾行（ADR-0343 §28）
+    assert len(block) <= 1700  # 12/03 晚上量到 1662；12/04 量到 1659；12/04 §28 量到 1594
 
 
 async def test_model_written_task_ids_are_only_shown_hashed(clock: dict[str, float]) -> None:

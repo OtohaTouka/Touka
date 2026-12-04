@@ -54,6 +54,9 @@ def test_continuity_suite_seeds_every_timeline_line_and_asks_once() -> None:
         kinds = {event.kind for event in scenario.seed.timeline}
         assert {"user_turn", "heartbeat_finished"} <= kinds, scenario.id
         assert kinds & {"task_done", "mission_completed", "mission_finalized"}, scenario.id
+        # 一般對話的最近完成只列這段對話的（ADR-0343 §28）：至少一筆記在情境自己的對話
+        done = {"task_done", "mission_completed", "mission_finalized"}
+        assert any(e.here for e in scenario.seed.timeline if e.kind in done), scenario.id
         assert all(event.age_s > 0 for event in scenario.seed.timeline), scenario.id
         assert len(scenario.turns) == 1, scenario.id
         assert not scenario.turns[0].new_session, scenario.id
@@ -66,6 +69,20 @@ def test_continuity_scenarios_do_not_share_completed_items() -> None:
         subjects = {e.subject for e in scenario.seed.timeline}
         assert not subjects & seen, scenario.id
         seen |= subjects
+
+
+def test_recent_done_has_a_newer_completion_from_another_conversation() -> None:
+    """一般對話只看得到這段對話的完成（ADR-0343 §28）：另一段對話較新的那筆要看不到.
+
+    看得到的話模型會答 2 小時，判定 16～24 小時就失敗，實測也擋得住「不過濾」。
+    """
+    hour = 3600
+    scenario = sc.select_scenarios(sc.CONTINUITY, ["continuity_recent_done"])[0]
+    done = [event for event in scenario.seed.timeline if event.kind == "task_done"]
+    here = [event for event in done if event.here]
+    elsewhere = [event for event in done if not event.here]
+    assert [16 * hour <= event.age_s <= 24 * hour for event in here] == [True]
+    assert elsewhere and all(event.age_s < 16 * hour for event in elsewhere)
 
 
 def test_every_turn_is_judged_by_known_rules() -> None:

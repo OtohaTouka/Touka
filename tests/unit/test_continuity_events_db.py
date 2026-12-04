@@ -209,6 +209,47 @@ async def test_snapshot_reads_only_this_soul_and_leaves_out_this_turn() -> None:
     assert (empty.last_turn_here_ms, empty.last_human_ms, empty.recent) == (None, 99, ())
 
 
+async def test_snapshot_can_read_only_this_conversations_completions() -> None:
+    """一般對話只讀這段對話的完成（ADR-0343 §28）：先濾再取，上限在過濾之後算.
+
+    沒有對話編號（None 或空字串，和寫入時一樣）時照舊讀每段對話的。
+    """
+    await init_db_async()
+    for row in (
+        _row("a1", "task_done", at=10, subject="m/A1", session_id="chat-a"),
+        _row("a2", "mission_completed", at=12, subject="m-a", session_id="chat-a"),
+        _row("a5", "task_done", at=13, subject="m/A5", session_id="chat-a"),
+        _row("a3", "task_done", at=14, subject="m/A3", session_id="chat-a"),
+        _row("a4", "mission_finalized", at=16, subject="m-a2", session_id="chat-a"),
+        _row("b1", "task_done", at=20, subject="m/B1", session_id="chat-b"),
+        _row("b2", "task_done", at=30, subject="m/B2", session_id="chat-b"),
+        _row("b3", "task_done", at=40, subject="m/B3", session_id="chat-b"),
+        _row("n1", "task_done", at=50, subject="m/N1"),  # 不屬於任何對話
+        _row("o1", "task_done", at=60, subject="m/O1", session_id="chat-a", agent=OTHER),
+        _row("d1", "task_doing", at=70, subject="m/A6", session_id="chat-a"),  # 不是完成
+    ):
+        await db_mod.insert_event(row)
+
+    async def recent(session_id: str | None) -> list[tuple[str, int, bool | None]]:
+        snapshot = await db_mod.read_snapshot(
+            SOUL, session_id=session_id, exclude_message_id=None, since_ms=11, limit=3,
+            recent_here_only=True,
+        )
+        return [(kind, at, here) for kind, at, _subject, _meta, here in snapshot.recent]
+
+    # 時間窗內這段對話有 4 筆（10 在時間窗之前）：只回最新 3 筆
+    assert await recent("chat-a") == [
+        ("mission_finalized", 16, True),
+        ("task_done", 14, True),
+        ("task_done", 13, True),
+    ]
+    assert await recent("chat-c") == []
+    # 沒有對話編號：照舊每段對話的最新 3 筆、不標
+    unscoped = [("task_done", 50, None), ("task_done", 40, None), ("task_done", 30, None)]
+    assert await recent(None) == unscoped
+    assert await recent("") == unscoped
+
+
 async def test_snapshot_lists_the_latest_earlier_turns_in_this_conversation() -> None:
     """這段對話較早幾輪的 user_turn：舊到新、只取最近幾筆、不含這一輪、別的對話與靈魂不算."""
     await init_db_async()
