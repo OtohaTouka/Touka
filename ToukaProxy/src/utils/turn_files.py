@@ -22,8 +22,10 @@ MAX_TURN_COMMITS = 50
 MAX_PATH_CHARS = 4096
 MAX_PROJECT_CHARS = 200
 BUSY = "busy"  # 快照名額滿了：卡片說忙碌，不能無聲
-# no_git／outside／unsupported／too_large 只在回合結束時才變成那樣時送（開始時就是的不送卡片）
-TURN_FILES_STATES = ("ok", BUSY, "too_large", "timeout", "unsupported", "no_git", "outside")
+FAILED = "failed"  # 拍快照或比對時意外出錯：卡片說比對出錯，不能無聲
+# no_git／outside／unsupported／too_large 只在一頭是那樣時送（開始和結束都是的不送卡片）
+_NOT_COMPARED = ("too_large", "timeout", "unsupported", "no_git", "outside")
+TURN_FILES_STATES = ("ok", BUSY, FAILED, *_NOT_COMPARED)
 FILE_CHANGES = ("added", "modified", "deleted", "unreadable")
 
 _OID = re.compile(r"[0-9a-f]{40}")

@@ -3004,6 +3004,7 @@
       "repo": "Another repo",
       "state": {
         "busy": "Several turns were being compared at once; this turn was not compared",
+        "failed": "Comparing failed; this turn was not compared",
         "too_large": "The project is too large; this turn was not compared",
         "timeout": "Comparing took too long; this turn was not compared",
         "unsupported": "This repo's format was not supported for part of this turn; this turn was not compared",

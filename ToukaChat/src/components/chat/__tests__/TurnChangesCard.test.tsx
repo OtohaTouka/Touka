@@ -117,6 +117,11 @@ describe('TurnChangesCard', () => {
     expect(card).not.toHaveTextContent('改了');
   });
 
+  it('says comparing failed instead of staying silent', () => {
+    render(<TurnChangesCard changed={{ ...CARD, state: 'failed', commits: null, files: [] }} />);
+    expect(screen.getByRole('region')).toHaveTextContent('比對時出了錯，這一回合沒有比對');
+  });
+
   it('draws nothing for a stored card of the wrong shape', () => {
     const { container } = render(<TurnChangesCard changed={{ ...CARD, files: 'game.js' }} />);
     expect(container).toBeEmptyDOMElement();

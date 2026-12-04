@@ -41,6 +41,7 @@ from src.utils.async_db import SessionSnapshot, init_db_async, session_service
 from src.utils.history_manager import TreeMessageManager
 from src.utils.tool_records import annotate_history
 from src.utils.tool_step_collector import ToolStepCollector
+from src.utils.touka_dirs import SCAN_LIMIT
 from src.utils.turn_files import CHANGED_FILES_FIELD, TURN_FILES_EVENT, stored_turn_files
 
 from tests.support.real_git import real_git
@@ -249,6 +250,15 @@ async def test_rechecking_an_unreadable_start_when_busy_says_busy(monkeypatch):
     assert event is not None and event["state"] == turn_files.BUSY
 
 
+async def test_a_project_that_stays_too_large_does_not_pop_a_card_on_a_slow_recheck(monkeypatch):
+    """開始時太大、結束時再拍到時限（數不到上限）：還是當成讀不了，一直太大的專案不偶爾跳卡片."""
+    found = AsyncMock(
+        side_effect=[git_read.Snapshot(git_read.TOO_LARGE), git_read.Snapshot(git_read.TIMEOUT)]
+    )
+    monkeypatch.setattr(git_turn_changes.git_read, "snapshot", found)
+    assert await _finished(TurnFilesTracker("p1", "/synthetic/root")) is None
+
+
 async def test_a_turn_that_only_commits_earlier_edits_still_gets_a_card(repo):
     """回合前就改好的檔，回合中只 commit：沒有檔被碰，但多了一個 commit."""
     git, root = repo
@@ -292,7 +302,9 @@ def test_a_card_always_fits_what_is_stored():
     assert stored_turn_files(event) is not None
 
 
-@pytest.mark.parametrize("state", [git_read.OK, turn_files.BUSY, git_read.TIMEOUT, *_QUIET])
+@pytest.mark.parametrize(
+    "state", [git_read.OK, turn_files.BUSY, turn_files.FAILED, git_read.TIMEOUT, *_QUIET]
+)
 def test_every_state_a_card_can_have_is_stored(state):
     file = git_read.TurnFile("a.txt", "added", 1, 0, "c" * 40)
     changes = git_read.TurnChanges(state, "r", files=(file,) if state == git_read.OK else ())
@@ -313,6 +325,16 @@ async def test_the_tracker_uses_the_projects_shared_root_gate(monkeypatch):
     assert (await turn_files_tracker({}, "s1", soul)).root is None
     found.return_value = None
     assert (await turn_files_tracker({}, "s1", soul)).root is None
+    # 閘門的掃描還沒完（一般使用者的靈魂，前景只等一下）：結束時再問，放行了說沒有比對，還沒完不送
+    found.return_value = "p1"
+    gate.return_value = ProjectRootVerdict("/synthetic/root", True, SCAN_LIMIT)
+    pending = await turn_files_tracker({}, "s1", soul)
+    await pending.start()
+    gate.return_value = ProjectRootVerdict("/synthetic/root", True, None)
+    late = await pending.finish()
+    assert late is not None and late["state"] == git_read.TIMEOUT and late["project"] == "p1"
+    gate.return_value = ProjectRootVerdict("/synthetic/root", True, SCAN_LIMIT)
+    assert await _finished(await turn_files_tracker({}, "s1", soul)) is None
     # 解析出錯（例如帳號檔讀不了）：這一輪沒有卡片，照常進行
     found.return_value = "p1"
     gate.side_effect = RuntimeError("synthetic users file")
@@ -484,14 +506,16 @@ async def test_a_stopped_turn_is_not_compared(ui):
 
 
 @pytest.mark.parametrize("broken", ["snapshot", "compare_snapshots"])
-async def test_a_card_that_fails_to_build_does_not_lose_the_reply(ui, monkeypatch, broken):
+async def test_a_card_that_fails_to_build_says_so_and_keeps_the_reply(ui, monkeypatch, broken):
+    """拍快照或比對時意外出錯：卡片說比對出錯（不無聲，不然出錯就能藏掉一回合），回覆照存."""
     ok = AsyncMock(return_value=git_read.Snapshot(git_read.OK))
     monkeypatch.setattr(git_turn_changes.git_read, "snapshot", ok)
     monkeypatch.setattr(git_turn_changes.git_read, broken, AsyncMock(side_effect=OSError("x")))
     tracker = TurnFilesTracker("p1", "/synthetic/root")
     terminal, node, cards = await _pump(ui, tracker, _text("改好了"))
     assert terminal.persistence.status == "saved" and node["content"] == "改好了"
-    assert cards == []
+    assert [card["state"] for card in cards] == [turn_files.FAILED]
+    assert node["changedFiles"]["state"] == turn_files.FAILED
 
 
 async def test_a_card_that_fails_to_send_still_ends_the_turn(ui):

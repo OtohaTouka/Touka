@@ -32,7 +32,7 @@ describe('parseTurnFiles', () => {
     expect(parseTurnFiles({ ...EVENT, project: null })).toMatchObject({ project: null, files: [FILE] });
   });
 
-  it.each(['busy', 'too_large', 'timeout', 'unsupported', 'no_git', 'outside'])(
+  it.each(['busy', 'failed', 'too_large', 'timeout', 'unsupported', 'no_git', 'outside'])(
     'keeps a card whose turn was not compared (%s)',
     (state) => {
       expect(parseTurnFiles({ ...EVENT, state, files: [] })).toMatchObject({ state });
