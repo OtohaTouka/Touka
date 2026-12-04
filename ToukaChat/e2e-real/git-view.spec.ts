@@ -16,14 +16,19 @@ test("專案的 git：頂列寫分支、側欄列 commit 與改動、點檔名�
   const repo = new SandboxRepo(FOLDER);
   try {
     repo.write("game.js", "let score = 0;\nlet lives = 3;\n");
+    // 路徑很長的檔（標題折成好幾行）：每一行都改，diff 很長
+    const deep = `${"a".repeat(50)}/${"b".repeat(50)}/${"c".repeat(50)}/evil.js`;
+    const wave = (n: number) => Array.from({ length: 40 }, (_, i) => `let d${i} = ${i + n};\n`).join("");
+    repo.write(deep, wave(0));
     repo.git("init", "-q");
-    repo.git("add", "game.js");
+    repo.git("add", "game.js", deep);
     repo.git("commit", "-q", "-m", "第一版\u202Eexe.js");
     repo.git("switch", "-q", "-c", "feature");
     // 最後一行很長（中間墊一長串空白）：對話框要能橫向捲到行尾，看得到後面的字
     // 中間多 40 行：diff 夠長，畫面很矮時對話框才會撐出畫面（下面量）
     const filler = Array.from({ length: 40 }, (_, i) => `let wave${i} = ${i};\n`).join("");
     repo.write("game.js", `let score = 0;\nlet lives = 5;\n${filler}let level = 1;${" ".repeat(300)}// TAIL-MARK\n`);
+    repo.write(deep, wave(1));
     repo.write(".env", "TOKEN=secret-should-not-show\n");
     // 一般帳號的專案根要在工作區裡；這裡用管理員，專案放沙盒
     await createProject(admin, PROJECT, "方塊專案", FOLDER);
@@ -41,7 +46,7 @@ test("專案的 git：頂列寫分支、側欄列 commit 與改動、點檔名�
     await expect(panel.getByText("分支 feature")).toBeVisible();
     // commit 訊息裡改變文字方向的字顯示成跳脫碼
     await expect(panel.getByText("第一版\\u202eexe.js")).toBeVisible();
-    await expect(panel.getByText("已修改 (1)")).toBeVisible();
+    await expect(panel.getByText("已修改 (2)")).toBeVisible();
     await expect(panel.getByText("新檔 (1)")).toBeVisible();
     await shot(page, info, "panel", panel);
 
@@ -65,6 +70,20 @@ test("專案的 git：頂列寫分支、側欄列 commit 與改動、點檔名�
     const lastLine = dialog.getByText(/TAIL-MARK/);
     await lastLine.scrollIntoViewIfNeeded();
     await expect(lastLine).toBeInViewport();
+    await page.keyboard.press("Escape");
+    // 路徑很長：標題不被壓扁（整個看得到），diff 區也不被壓到只剩一兩行，對話框自己捲
+    await panel.getByRole("button", { name: `看 ${deep} 的 diff` }).click();
+    await expect(dialog.getByText("+let d39 = 40;")).toBeAttached();
+    const squeeze = await dialog.evaluate((el) => {
+      const title = el.querySelector("h2");
+      const pre = el.querySelector("pre");
+      return {
+        title: title ? title.scrollHeight - title.clientHeight : -1,
+        pre: pre ? pre.clientHeight : 0,
+      };
+    });
+    expect(squeeze.title).toBeLessThanOrEqual(1);
+    expect(squeeze.pre).toBeGreaterThanOrEqual(120);
     if (size) await page.setViewportSize(size);
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);

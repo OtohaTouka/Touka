@@ -63,7 +63,7 @@ function DiffBody({ diff }: { diff: GitDiffView }) {
   const counted = diff.additions != null && diff.deletions != null;
   const lines = diff.lines ?? [];
   return (
-    <div className="flex flex-col gap-3 min-h-0">
+    <div className="flex flex-col gap-3 shrink-0">
       <div className="flex items-center gap-3 text-xs">
         <span className="font-semibold text-foreground">{t(`git.change.${diff.status}`, { defaultValue: diff.status })}</span>
         {counted && (
@@ -114,7 +114,7 @@ export function DiffViewer({ projectId, path, onClose, base, expect }: DiffViewe
         overlayClassName="bg-black/60 backdrop-blur-sm"
         className="bg-card border border-border rounded-2xl shadow-2xl w-11/12 max-w-4xl max-h-[85vh] overflow-y-auto p-5 flex flex-col gap-3"
       >
-        <DialogTitle className="text-sm font-semibold text-foreground font-mono break-all overflow-hidden">
+        <DialogTitle className="text-sm font-semibold text-foreground font-mono break-all overflow-hidden shrink-0">
           {shownGitName(path ?? "")}
         </DialogTitle>
         <DialogDescription className="text-xs text-muted-foreground">

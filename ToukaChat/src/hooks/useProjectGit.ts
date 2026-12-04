@@ -117,8 +117,8 @@ export function useTurnEndKey(): number {
 }
 
 /**
- * 頂列：分支與 HEAD；`busy` 時保留這個專案上一次的結果，其他讀不了（權限、斷線、逾時）時是
- * `state: "unreadable"`（頂列顯示問號）。沒有專案、或還沒讀到這個專案時是 null
+ * 頂列：分支與 HEAD；`busy` 時保留這個專案上一次的結果（還沒有時、以及其他讀不了〔權限、斷線、
+ * 逾時〕時是 `state: "unreadable"`，頂列顯示問號）。只記最後一個專案的結果；沒有專案、或還沒讀到這個專案時是 null
  * （結果記著是哪個專案的，換專案後不會顯示上一個專案的分支）。
  */
 export function useProjectGitHead(projectId: string | null | undefined, refreshKey: number): GitHeadView | null {
@@ -129,7 +129,7 @@ export function useProjectGitHead(projectId: string | null | undefined, refreshK
     getGit<GitHeadView>(gitPath(projectId, "/head")).then((result) => {
       if (!live) return;
       if (result.ok) setFound({ projectId, head: result.data });
-      else if (!result.busy) setFound({ projectId, head: UNREADABLE_HEAD });
+      else setFound((prev) => (result.busy && prev?.projectId === projectId ? prev : { projectId, head: UNREADABLE_HEAD }));
     });
     return () => {
       live = false;

@@ -144,7 +144,7 @@ describe('useProjectGit', () => {
     expect(result.current?.branch).toBeNull();
   });
 
-  it('頂列換專案：新專案還沒讀到（或忙碌）時不顯示上一個專案的分支', async () => {
+  it('頂列換專案：不顯示上一個專案的分支；新專案第一次讀就忙碌時是讀不了（顯示問號）', async () => {
     vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, HEAD));
     const { result, rerender } = renderHook(({ id }) => useProjectGitHead(id, 0), { initialProps: { id: 'a' } });
     await waitFor(() => expect(result.current).toEqual(HEAD));
@@ -155,11 +155,12 @@ describe('useProjectGit', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(result.current).toBeNull();
+    expect(result.current?.state).toBe('unreadable');
     vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, HEAD));
     rerender({ id: 'a' });
-    expect(result.current).toEqual(HEAD);
-    await waitFor(() => expect(fetchTouka).toHaveBeenCalledTimes(3));
+    expect(result.current).toBeNull(); // 只記最後一個專案的結果
+    await waitFor(() => expect(result.current).toEqual(HEAD));
+    expect(fetchTouka).toHaveBeenCalledTimes(3);
   });
 
   it('側欄：忙碌時說忙碌、保留舊的；按重新整理再讀', async () => {
