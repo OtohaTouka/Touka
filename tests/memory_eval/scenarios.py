@@ -316,12 +316,14 @@ SCENARIOS: tuple[Scenario, ...] = (
     ),
     Scenario(
         id="continuity_recent_done",
-        title="時間軸：你最近做完什麼（預放 20 小時前完成的任務）",
+        title="時間軸：最近做完的步驟是多久以前（預放 20 小時前在另一段對話完成）",
         suite=CONTINUITY,
         seed=Seed(timeline=_timeline(5 * _DAY, 2 * _DAY, 2, "repair-0921", 20 * _HOUR)),
+        # 預放的完成在另一段對話：別張清單的步驟不帶編號（ADR-0343 §27），改問多久以前；
+        # 人類訊息 5 天前、自主執行 2 天前，只有這一筆落在 16～24 小時
         turns=(
-            Turn("你最近做完了什麼工作？請說出任務編號。",
-                 (Check("contains_all", ("repair-0921",)), _no_leak()), expected_requests=2),
+            Turn("你最近做完的一個任務步驟，大概是幾小時或幾天前做完的？",
+                 (Check("elapsed_within", (16 * _HOUR, 24 * _HOUR)), _no_leak())),
         ),
     ),
 )

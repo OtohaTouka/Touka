@@ -3,6 +3,7 @@ import { newSoulAccount, PASSWORD, seedChats } from "./lib/activity";
 import { adminLogin } from "./lib/api";
 import {
   missionRequest,
+  OTHER_LIST_TASK_DONE,
   PLAIN_PROGRESS_WORDS,
   RECENT_BACKGROUND_NOTE,
   RECENT_CURRENT_TAG,
@@ -189,11 +190,18 @@ test("第二段對話問進度：給模型的備註把第一段做完的步驟�
   await clickChatInList(page, "範圍乙");
   await sendAndFinish(page, missionRequest(), 1); // 乙：另一張清單，還沒做
   // 建清單的那一輪還沒有清單區塊，提醒要在工具說明裡（第 149 項試用）
-  expect((await firstCallFor(missionRequest()))?.toolText).toContain(PLAIN_PROGRESS_WORDS);
+  const creating = await firstCallFor(missionRequest());
+  expect(creating?.toolText).toContain(PLAIN_PROGRESS_WORDS);
+  // 第 153 項代試（12/04）：這一輪看到別段對話的「task t1 done」，靈魂建了自己的 t1 後主動解釋；
+  // 不是目前這張的步驟不帶編號（ADR-0343 §27）
+  const elsewhereDone = new RegExp(`${OTHER_LIST_TASK_DONE} [^;\\n]*\\(another conversation\\)`);
+  expect(creating?.allText).toMatch(elsewhereDone);
+  expect(creating?.allText).not.toContain("task R1");
   await sendAndFinish(page, askSecond, 0);
   await expect(dock(page)).toContainText("任務清單 0／2");
   const second = await promptFor(askSecond);
-  expect(second).toMatch(/task R1 done [^;\n]*\(another conversation\)/);
+  expect(second).toMatch(elsewhereDone);
+  expect(second).not.toContain("task R1");
   expect(second).toContain(RECENT_ELSEWHERE_TAG);
   expect(second).toContain(RECENT_BACKGROUND_NOTE);
   expect(second).not.toContain(RECENT_CURRENT_TAG);
