@@ -302,6 +302,8 @@ HASH_BAD = {
     "fullwidth letters": chr(0xFF4F) + chr(0xFF4B),
     "fullwidth vertical line": "ok" + chr(0xFF5C),
     "parenthesized ideograph": "ok" + chr(0x3231),
+    "superscript paren": "ok" + chr(0x207D),  # NFKC 是 (，不寬也不被標記
+    "parenthesized digit": "ok" + chr(0x2474),
     "hebrew": "ok " + chr(0x05D0),
     "arabic-indic digit": "ok " + chr(0x0661),
     "selector after a letter": "a" + chr(0xFE0F),
@@ -374,6 +376,8 @@ def test_plainly_visible_definition():
     assert not plainly_visible(" ")
     assert plainly_visible("中") and plainly_visible("é") and plainly_visible(chr(0x30A2))
     for code in (0xFF0C, 0x3001, 0xFF4F, 0xFF03, 0x3231, 0x05D0, 0x0661, 0x2800, 0x1F389, 0x0301):
+        assert not plainly_visible(chr(code)), hex(code)
+    for code in (0x207D, 0x208D, 0x2474):  # NFKC 含 shell 符號（括號）
         assert not plainly_visible(chr(code)), hex(code)
 
 
