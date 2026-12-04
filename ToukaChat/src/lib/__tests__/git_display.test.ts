@@ -3,7 +3,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import i18n from '@/lib/i18n';
-import { gitFileGroups, gitStateKey, shownGitText } from '../git_display';
+import { gitFileGroups, gitStateKey, shownDiffLine, shownGitName, shownGitText } from '../git_display';
 
 describe('shownGitText', () => {
   it.each([
@@ -26,6 +26,27 @@ describe('shownGitText', () => {
 
   it('偽造的跳脫碼看得出來（反斜線變兩個）', () => {
     expect(shownGitText('\\u202e')).toBe('\\\\u202e');
+  });
+});
+
+const ch = (code: number) => String.fromCodePoint(code);
+
+describe('名稱與文字', () => {
+  it.each([0x034f, 0x180b, 0xfe00, 0xe0100, 0x2800, 0x3164])('預設可忽略的字與點字空白 U+%s 兩種都跳脫', (code) => {
+    expect(shownGitName(`x${ch(code)}y`)).toMatch(/^x\\[uU]/);
+    expect(shownGitText(`x${ch(code)}y`)).toMatch(/^x\\[uU]/);
+  });
+
+  it('文字留下 tab、全形空白與表情符號的選擇符；名稱連它們也跳脫', () => {
+    const keeps = `\t${ch(0x3000)}${ch(0xfe0f)}`;
+    expect(shownGitText(`a${keeps}b`)).toBe(`a${keeps}b`);
+    expect(shownGitName(`main${ch(0xfe0f)}`)).toBe('main\\ufe0f');
+    expect(shownGitName('a\tb')).toBe('a\\u0009b');
+  });
+
+  it('diff 的行：行尾一個 CR 不顯示，中間的照樣跳脫', () => {
+    expect(shownDiffLine('+a\r')).toBe('+a');
+    expect(shownDiffLine('+a\rb\r')).toBe('+a\\u000db');
   });
 });
 

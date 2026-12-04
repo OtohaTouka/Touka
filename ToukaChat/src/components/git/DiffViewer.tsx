@@ -2,7 +2,8 @@
 /**
  * 一個檔的 diff 對話框（ADR-0341 PR 2；回合卡片 PR 3 也用）。
  *
- * 檔名與每一行一律當純文字顯示、不可印的字寫成跳脫碼（`shownGitText`）。隱藏的檔（`.env` 類、
+ * 檔名與每一行一律當純文字顯示、不可印的字寫成跳脫碼（`shownGitName`、`shownDiffLine`；diff 的行
+ * 留 tab，CRLF 檔行尾的 CR 不顯示）。每一行裁掉超出的部分（大量組合字元疊不到別行）。隱藏的檔（`.env` 類、
  * 私鑰、Touka 的密碼檔名）、二進位、太大的檔只說原因，不顯示內容。
  */
 import { useEffect, useState } from "react";
@@ -10,7 +11,8 @@ import { useTranslation } from "react-i18next";
 import { Loader2 } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { fetchGitDiff, type GitResult } from "@/hooks/useProjectGit";
-import { gitStateKey, shownGitText } from "@/lib/git_display";
+import { errorMsg } from "@/lib/error_handler";
+import { gitStateKey, shownDiffLine, shownGitName } from "@/lib/git_display";
 import type { GitDiffView } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -32,11 +34,11 @@ function lineClass(line: string): string {
   return "text-foreground/80";
 }
 
-function failureKey(result: Extract<GitResult<GitDiffView>, { ok: false }>): string {
-  if (result.busy) return "git.busy";
-  if (result.code === "PROJECT_GIT_UNSUPPORTED") return gitStateKey(result.state ?? "", result.reason);
-  if (result.code === "VALIDATION_ERROR") return "git.diff.not_available";
-  return "git.diff.failed";
+function failureText(result: Extract<GitResult<GitDiffView>, { ok: false }>, t: (key: string) => string): string {
+  if (result.busy) return errorMsg("PROJECT_GIT_BUSY");
+  if (result.code === "PROJECT_GIT_UNSUPPORTED") return t(gitStateKey(result.state ?? "", result.reason));
+  if (result.code === "VALIDATION_ERROR") return t("git.diff.not_available");
+  return t("git.diff.failed");
 }
 
 function DiffNotice({ diff }: { diff: GitDiffView }) {
@@ -47,6 +49,7 @@ function DiffNotice({ diff }: { diff: GitDiffView }) {
   else if (diff.binary) notes.push(t("git.diff.binary"));
   else if (diff.too_large) notes.push(t("git.diff.too_large"));
   if (diff.truncated) notes.push(t("git.diff.truncated"));
+  if ((diff.lines ?? []).some((line) => line.endsWith("\r"))) notes.push(t("git.diff.crlf"));
   if (notes.length === 0) return null;
   return (
     <ul className="flex flex-col gap-1 text-xs text-muted-foreground">
@@ -74,8 +77,8 @@ function DiffBody({ diff }: { diff: GitDiffView }) {
       {lines.length > 0 && (
         <pre className="text-xs font-mono overflow-auto custom-scrollbar max-h-96 rounded-lg border border-border bg-background">
           {lines.map((line, index) => (
-            <div key={index} className={cn("px-2 whitespace-pre", lineClass(line))}>
-              {shownGitText(line) || " "}
+            <div key={index} className={cn("px-2 whitespace-pre overflow-hidden", lineClass(line))}>
+              {shownDiffLine(line) || " "}
             </div>
           ))}
         </pre>
@@ -107,8 +110,8 @@ export function DiffViewer({ projectId, path, onClose, base, expect }: DiffViewe
         overlayClassName="bg-black/60 backdrop-blur-sm"
         className="bg-card border border-border rounded-2xl shadow-2xl w-11/12 max-w-4xl p-5 flex flex-col gap-3"
       >
-        <DialogTitle className="text-sm font-semibold text-foreground font-mono break-all">
-          {shownGitText(path ?? "")}
+        <DialogTitle className="text-sm font-semibold text-foreground font-mono break-all overflow-hidden">
+          {shownGitName(path ?? "")}
         </DialogTitle>
         <DialogDescription className="text-xs text-muted-foreground">
           {t(base ? "git.diff.against_commit" : "git.diff.against_head", { commit: (base ?? "").slice(0, 7) })}
@@ -121,7 +124,7 @@ export function DiffViewer({ projectId, path, onClose, base, expect }: DiffViewe
         ) : result.ok ? (
           <DiffBody diff={result.data} />
         ) : (
-          <p role="alert" className="text-xs text-destructive">{t(failureKey(result))}</p>
+          <p role="alert" className="text-xs text-destructive">{failureText(result, t)}</p>
         )}
       </DialogContent>
     </Dialog>

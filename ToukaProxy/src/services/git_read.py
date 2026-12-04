@@ -675,22 +675,32 @@ def _head_fields(repo: _Repo) -> dict[str, Any]:
 
 
 def _branch_name(ref: str) -> str:
-    return ref.removeprefix("refs/heads/")
+    """推送目的地的簡寫（照 git）：``refs/heads/main``、``heads/main``、``main`` 都是 main."""
+    return ref.removeprefix("refs/").removeprefix("heads/")
 
 
 def _push_to_main(config: RepoConfig, branch: str | None) -> bool:
-    """不帶參數的 push 會把別的分支推到 main 或 master（只看 repo 自己的設定）."""
+    """不帶參數的 push 可能推到 main 或 master（只看 repo 自己的設定；寧可多報）.
+
+    算的：``remote.*.push`` 的目的地是 main／master（簡寫、同名推同名也算：本機的 main 代理人改
+    ref 檔就能移動）、有萬用字元或是 ``:``；``push.default=matching``；任何 ``remote.*.mirror``；
+    config 有 include（讀不全）；目前的分支不是 main／master，而它的上游（``branch.<b>.merge``）是
+    （``push.default`` 可能寫在看不到的全域設定）。目前就在 main 上時不算（人推 main 是預期的）。
+    """
+    if config.has_include or config.mirror or config.push_default == "matching":
+        return True
     for spec in config.push_specs:
-        source, _colon, target = spec.removeprefix("+").partition(":")
-        target = target if _colon else source
-        moved = _branch_name(source).upper() != _branch_name(target).upper()
-        if not spec.startswith("^") and moved and is_protected_branch(_branch_name(target)):
+        if spec.startswith("^"):
+            continue
+        source, colon, target = spec.removeprefix("+").partition(":")
+        # 沒寫目的地的 HEAD 是推目前的分支到同名，和沒設定時一樣（目前就在 main 上時不算）
+        target = (target if colon else source).strip()
+        if not target or "*" in target or is_protected_branch(_branch_name(target)):
             return True
     if branch is None or is_protected_branch(branch):
         return False
     merge = dict(config.merges).get(branch)
-    upstream = config.push_default in {"upstream", "tracking"}
-    return upstream and merge is not None and is_protected_branch(_branch_name(merge))
+    return merge is not None and is_protected_branch(_branch_name(merge))
 
 
 def _status(repo: _Repo) -> GitStatus:

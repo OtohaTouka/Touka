@@ -26,6 +26,7 @@ from src.services import git_read
 from src.services.authorization_gateway import require_authenticated
 from src.services.project_root_gate import check_project_root
 from src.utils.git_objects import GitReadError, check_oid
+from src.utils.one_at_a_time import KeyBusyError, OneAtATime
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -36,6 +37,8 @@ _require_authenticated = require_authenticated  # 授權閘道（ADR-0245；Guar
 
 MAX_PATH_CHARS = 4096
 OID_CHARS = 40
+# 讀 git 的名額全系統只有幾個：同一個人同時只能佔一個（多開分頁的另一個回忙碌）
+_PER_PERSON = OneAtATime()
 
 
 async def _root(project_id: str, identity: AgentIdentity) -> str:
@@ -54,8 +57,8 @@ async def _read[T](
 ) -> T:
     root = await _root(project_id, identity)
     try:
-        return await work(root)
-    except git_read.GitBusyError as exc:
+        return await _PER_PERSON.run(identity.agent_id, work(root))
+    except (KeyBusyError, git_read.GitBusyError) as exc:
         raise ToukaException(ErrorCode.PROJECT_GIT_BUSY) from exc
 
 

@@ -51,6 +51,12 @@ describe('ProjectBranchChip', () => {
     expect(seen).toEqual(['p1']);
   });
 
+  it('分支名連表情符號的選擇符也跳脫（看起來和 main 一樣的分支）', () => {
+    head = { ...OK, branch: `main${String.fromCodePoint(0xfe0f)}` };
+    render(<ProjectBranchChip />);
+    expect(screen.getByText('・main\\ufe0f')).toBeInTheDocument();
+  });
+
   it('沒有 git 時只寫專案名', () => {
     head = { ...OK, state: 'no_git', branch: null };
     render(<ProjectBranchChip />);
@@ -64,18 +70,18 @@ describe('ProjectBranchChip', () => {
     expect(screen.getByText('・ccccccc')).toBeInTheDocument();
   });
 
-  it('另外開了 worktree：小標記，滑過去看名稱與分支', () => {
+  it('另外開了 worktree：小標記（滑過去看名稱與分支），報讀器讀得到數量', () => {
     head = { ...OK, worktrees: [{ name: 'wt1', branch: 'x', path: '/p/wt1' }, { name: 'wt2', branch: null, path: '/p/wt2' }] };
     render(<ProjectBranchChip />);
-    const marker = screen.getByLabelText(i18n.t('git.worktrees', { count: 2 }));
-    expect(marker.getAttribute('title')).toBe(
-      [i18n.t('git.worktree_item', { name: 'wt1', branch: 'x' }), i18n.t('git.worktree_detached', { name: 'wt2' })].join('\n'),
-    );
+    const items = [i18n.t('git.worktree_item', { name: 'wt1', branch: 'x' }), i18n.t('git.worktree_detached', { name: 'wt2' })];
+    expect(document.querySelector('[title*="wt1"]')?.getAttribute('title')).toBe(items.join('\n'));
+    expect(screen.getByRole('status').getAttribute('aria-label')).toContain(i18n.t('git.worktrees', { count: 2 }));
   });
 
-  it('設定會推到 main 時有提醒', () => {
+  it('設定會推到 main 時有提醒，報讀器也讀得到', () => {
     head = { ...OK, push_to_main: true };
     render(<ProjectBranchChip />);
-    expect(screen.getByLabelText(i18n.t('git.push_to_main'))).toBeInTheDocument();
+    expect(screen.getByTitle(i18n.t('git.push_to_main'))).toBeInTheDocument();
+    expect(screen.getByRole('status').getAttribute('aria-label')).toContain(i18n.t('git.push_to_main'));
   });
 });

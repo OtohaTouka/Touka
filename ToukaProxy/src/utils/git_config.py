@@ -53,6 +53,7 @@ class RepoConfig:
     push_default: str | None = None  # 不帶參數 push 的規則（畫面提示會不會推到 main，PR 2）
     merges: tuple[tuple[str, str], ...] = ()  # （分支, branch.<分支>.merge）
     push_specs: tuple[str, ...] = ()  # 所有 remote.*.push（可以有很多個，每個都算）
+    mirror: bool = False  # 有任何 remote.*.mirror（不帶參數 push 會整份強推）
 
     def unsupported(self) -> str | None:
         """不支援 git 寫入工具的原因；支援回 None."""
@@ -195,4 +196,9 @@ def parse_config(data: bytes, *, max_entries: int = MAX_CONFIG_ENTRIES) -> RepoC
             if section == "branch" and sub is not None and key == "merge" and value is not None
         ),
         push_specs=pushes,
+        mirror=any(
+            _bool(value)
+            for (section, sub, key), value in entries.items()
+            if section == "remote" and sub is not None and key == "mirror"
+        ),
     )

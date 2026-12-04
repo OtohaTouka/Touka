@@ -90,7 +90,7 @@ describe('GitPanel', () => {
   it('忙碌時說忙碌、照樣顯示舊的；按重新整理', () => {
     state.busy = true;
     render(<GitPanel projectId="p" />);
-    expect(screen.getByRole('status').textContent).toBe(i18n.t('git.busy'));
+    expect(screen.getByRole('status').textContent).toBe(i18n.t('error.project.git_busy'));
     expect(screen.getByText(i18n.t('git.branch', { branch: 'feature' }))).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: i18n.t('git.refresh') }));
     expect(refresh).toHaveBeenCalled();

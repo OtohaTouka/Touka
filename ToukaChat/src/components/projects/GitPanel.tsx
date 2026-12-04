@@ -9,7 +9,8 @@ import { AlertTriangle, GitBranch, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DiffViewer } from "@/components/git/DiffViewer";
 import { useProjectGitStatus, useTurnEndKey } from "@/hooks/useProjectGit";
-import { gitFileGroups, gitStateKey, shownGitText, type GitFileGroup } from "@/lib/git_display";
+import { errorMsg } from "@/lib/error_handler";
+import { gitFileGroups, gitStateKey, shownGitName, shownGitText, type GitFileGroup } from "@/lib/git_display";
 import type { GitFileView, GitStatusView } from "@/lib/types";
 import { formatToTaipeiDate } from "@/lib/time_utils";
 import { cn } from "@/lib/utils";
@@ -38,20 +39,22 @@ function BranchLine({ status }: { status: GitStatusView }) {
     <div className="flex flex-col gap-1 text-xs">
       <span className="font-mono text-foreground truncate">
         {status.branch
-          ? t("git.branch", { branch: shownGitText(status.branch) })
+          ? t("git.branch", { branch: shownGitName(status.branch) })
           : t("git.detached", { commit: (status.detached ?? "").slice(0, 7) })}
       </span>
       {worktrees.length > 0 && (
-        <span
-          className="text-muted-foreground"
-          title={worktrees
-            .map((w) => (w.branch
-              ? t("git.worktree_item", { name: shownGitText(w.name), branch: shownGitText(w.branch) })
-              : t("git.worktree_detached", { name: shownGitText(w.name) })))
-            .join("\n")}
-        >
-          {t("git.worktrees", { count: worktrees.length })}
-        </span>
+        <div className="flex flex-col gap-0.5 text-muted-foreground">
+          <span>{t("git.worktrees", { count: worktrees.length })}</span>
+          <ul className="flex flex-col gap-0.5 pl-2 font-mono">
+            {worktrees.map((w) => (
+              <li key={w.name} className="truncate">
+                {w.branch
+                  ? t("git.worktree_item", { name: shownGitName(w.name), branch: shownGitName(w.branch) })
+                  : t("git.worktree_detached", { name: shownGitName(w.name) })}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       {status.push_to_main && (
         <span role="note" className="flex items-start gap-1 text-destructive">
@@ -94,7 +97,7 @@ function FileGroup({ group, files, onOpen }: { group: GitFileGroup; files: GitFi
         {t(`git.group.${group}`)} ({files.length})
       </span>
       {files.map((file) => {
-        const shown = shownGitText(file.path);
+        const shown = shownGitName(file.path);
         const folder = file.path.endsWith("/");
         return folder ? (
           <span key={file.path} className="px-1.5 py-0.5 text-xs font-mono text-foreground/70 truncate">{shown}</span>
@@ -153,7 +156,7 @@ export default function GitPanel({ projectId }: { projectId: string }) {
         </Button>
       </div>
       <div className="flex flex-col gap-3 bg-background rounded-xl border border-border p-3">
-        {busy && <p role="status" className="text-xs text-muted-foreground">{t("git.busy")}</p>}
+        {busy && <p role="status" className="text-xs text-muted-foreground">{errorMsg("PROJECT_GIT_BUSY")}</p>}
         {failed && !status && <p role="alert" className="text-xs text-destructive">{t("git.failed")}</p>}
         {!status ? (
           !busy && !failed && <p className="text-xs text-muted-foreground">{t("git.loading")}</p>

@@ -5,14 +5,18 @@
 - 讀不了：頂列與側欄照 ``state`` 回 200；diff 回 409 ``PROJECT_GIT_UNSUPPORTED``（帶 state
   與原因）；路徑、base、expect 不合格 422 ``VALIDATION_ERROR``。
 - ``.env`` 類的檔 diff 只說隱藏，不給內容。
-- repo 設定讓「不帶參數的 push」推到 main 或 master 時，頂列與側欄都帶 ``push_to_main``。
+- repo 設定讓「不帶參數的 push」可能推到 main 或 master 時，頂列與側欄都帶 ``push_to_main``
+  （寧可多報：簡寫、萬用字元、同名推同名、matching、mirror、include、上游是 main 都算）。
+- 同一個人同時只能讀一個（全系統名額只有幾個）；請求斷線時名額等讀完才放。
 
 用這個測試自己的資料庫與 tmp 裡的 repo（沙盒的真 git），不碰 ``data/``；端點直接呼叫函式。
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+import asyncio
+from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -24,11 +28,10 @@ from src.services import git_read
 from src.services.project_root_gate import ProjectRootVerdict
 from src.services.resource_manager import resource_manager
 from src.utils.async_db import get_async_db, init_db_async
+from src.utils.git_objects import GIT_ZONE
+from src.utils.one_at_a_time import KeyBusyError, OneAtATime
 
 from tests.support.real_git import real_git
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 OWNER = AgentIdentity.for_role(agent_id="userA", role="Base", is_human=True, capabilities=[])
 OTHER = AgentIdentity.for_role(agent_id="userB", role="Base", is_human=True, capabilities=[])
@@ -40,6 +43,11 @@ SETTINGS = ("core.autocrlf=false", "init.defaultBranch=main")
 @pytest.fixture(autouse=True)
 def _free_slots(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(git_read._Slots, "used", dict.fromkeys(git_read._Slots.used, 0))
+
+
+@pytest.fixture(autouse=True)
+def _fresh_per_person(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(project_git, "_PER_PERSON", OneAtATime())
 
 
 @pytest.fixture
@@ -142,6 +150,32 @@ async def test_people_who_cannot_see_the_project_get_403_on_every_endpoint(ident
 
 
 @pytest.mark.usefixtures("project")
+async def test_nothing_reads_git_before_the_access_check(monkeypatch):
+    def explode(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError
+
+    for name in ("head_summary", "status", "file_diff"):
+        monkeypatch.setattr(git_read, name, explode)
+    for call in (
+        project_git.get_git_head(REPO, OTHER),
+        project_git.get_git_status(REPO, OTHER),
+        project_git.get_git_diff(REPO, OTHER, path="a.txt"),
+    ):
+        assert (await _refused(call)).status_code == 403
+
+
+def test_the_reasons_the_web_ui_names_exist_on_the_backend():
+    """前端 ``gitStateKey`` 寫死的原因碼要和後端一樣（git_zone、ignore_rules）."""
+    root = Path(__file__).resolve().parents[2]
+    shown = (root / "ToukaChat/src/lib/git_display.ts").read_text(encoding="utf-8")
+    read = (root / "ToukaProxy/src/services/git_read.py").read_text(encoding="utf-8")
+    assert GIT_ZONE == "git_zone"
+    assert '"git_zone"' in shown
+    assert '"ignore_rules"' in shown
+    assert '"ignore_rules"' in read
+
+
+@pytest.mark.usefixtures("project")
 async def test_the_shared_project_root_gate_is_used_with_the_structural_check(monkeypatch):
     seen: list[tuple[str, bool]] = []
 
@@ -176,6 +210,55 @@ async def test_full_read_slots_answer_429_busy(monkeypatch):
 
 
 @pytest.mark.usefixtures("project")
+async def test_one_person_reads_one_at_a_time_and_a_dropped_request_keeps_its_slot(monkeypatch):
+    """同一個人：第二個讀取回忙碌；請求斷線時等讀完才放（不然斷線重送能一直佔名額）."""
+    gate, real = asyncio.Event(), git_read.head_summary
+
+    async def slow(root: str) -> git_read.HeadSummary:
+        await gate.wait()
+        return await real(root)
+
+    monkeypatch.setattr(git_read, "head_summary", slow)
+    first = asyncio.create_task(project_git.get_git_head(REPO, OWNER))
+    await asyncio.sleep(0)
+    for _ in range(100):
+        if not first.done() and await _busy_for(OWNER):
+            break
+        await asyncio.sleep(0.01)
+    assert await _busy_for(OWNER)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    assert await _busy_for(OWNER)  # 斷線了，讀取還在跑：名額不放
+    gate.set()
+    for _ in range(100):
+        if not await _busy_for(OWNER):
+            break
+        await asyncio.sleep(0.01)
+    assert (await project_git.get_git_head(REPO, OWNER)).state == "ok"
+
+
+async def _busy_for(identity: AgentIdentity) -> bool:
+    try:
+        await project_git._PER_PERSON.run(identity.agent_id, asyncio.sleep(0))
+    except KeyBusyError:
+        return True
+    return False
+
+
+async def test_one_at_a_time_only_blocks_the_same_key():
+    limiter, gate = OneAtATime(), asyncio.Event()
+    first = asyncio.create_task(limiter.run("a", gate.wait()))
+    await asyncio.sleep(0)
+    with pytest.raises(KeyBusyError):
+        await limiter.run("a", asyncio.sleep(0))
+    assert await limiter.run("b", asyncio.sleep(0, result=1)) == 1
+    gate.set()
+    await first
+    assert await limiter.run("a", asyncio.sleep(0, result=2)) == 2
+
+
+@pytest.mark.usefixtures("project")
 @pytest.mark.parametrize(
     ("kwargs", "reason"),
     [
@@ -203,10 +286,14 @@ async def test_bad_diff_parameters_are_422(kwargs, reason):
         ((("push.default", "upstream"), ("branch.feature.merge", "refs/heads/main")), True),
         ((("push.default", "tracking"), ("branch.feature.merge", "refs/heads/Master")), True),
         ((("push.default", "upstream"), ("branch.feature.merge", "main")), True),
+        ((("push.default", "upstream"), ("branch.feature.merge", "heads/main")), True),  # 簡寫
+        # 上游是 main：push.default 可能寫在看不到的全域設定，不看它
+        ((("push.default", "simple"), ("branch.feature.merge", "refs/heads/main")), True),
+        ((("branch.feature.merge", "refs/heads/main"),), True),
         ((("push.default", "upstream"), ("branch.other.merge", "refs/heads/main")), False),
-        ((("push.default", "simple"), ("branch.feature.merge", "refs/heads/main")), False),
         ((("branch.feature.merge", "refs/heads/feature"),), False),
         ((("remote.origin.push", "HEAD:refs/heads/main"),), True),
+        ((("remote.origin.push", "HEAD:heads/main"),), True),
         ((("remote.origin.push", "+refs/heads/feature:main"),), True),
         # 多個值每一個都算：推到 main 的那個在前面也要看到
         (
@@ -217,8 +304,18 @@ async def test_bad_diff_parameters_are_422(kwargs, reason):
             True,
         ),
         ((("remote.origin.push", "^refs/heads/feature:main"),), False),
-        ((("remote.origin.push", "refs/heads/main:refs/heads/main"),), False),
-        ((("remote.origin.push", "refs/heads/*:refs/heads/*"),), False),
+        # 同名推同名也算：本機的 main 代理人改 ref 檔就能移動
+        ((("remote.origin.push", "refs/heads/main:refs/heads/main"),), True),
+        ((("remote.origin.push", "refs/heads/*:refs/heads/*"),), True),  # 萬用字元
+        ((("remote.origin.push", "refs/heads/wip/*:refs/heads/*"),), True),
+        ((("remote.origin.push", ":"),), True),  # matching
+        ((("remote.origin.push", "refs/heads/feature:refs/heads/feature"),), False),
+        ((("remote.origin.push", "HEAD"),), False),  # 推到同名的 feature
+        ((("push.default", "matching"),), True),
+        ((("push.default", "current"),), False),
+        ((("remote.origin.mirror", "true"),), True),
+        ((("remote.origin.mirror", "false"),), False),
+        ((("include.path", "more.cfg"),), True),  # include 讀不全：當成可能
     ],
 )
 async def test_push_to_main_is_flagged_when_a_bare_push_would_land_on_main(

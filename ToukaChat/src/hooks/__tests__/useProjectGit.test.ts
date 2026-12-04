@@ -1,6 +1,6 @@
 /**
- * 專案 git 畫面的資料（ADR-0341 PR 2）：網址、同一個網址同時只發一個請求、忙碌時保留舊的結果、
- * 讀不了時帶回狀態與原因、回合結束時重讀。
+ * 專案 git 畫面的資料（ADR-0341 PR 2）：網址、同一個專案的請求排隊、還沒開始的同一個網址共用、
+ * 已經開始的不共用、忙碌時保留舊的結果、讀不了時帶回狀態與原因、回合結束時重讀。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
@@ -35,15 +35,52 @@ describe('useProjectGit', () => {
     expect(fetchTouka).toHaveBeenCalledTimes(1);
   });
 
-  it('同一個網址還在等時不再發一次（頂列與側欄同時更新不重疊）', async () => {
-    let release: (value: Response) => void = () => {};
-    vi.mocked(fetchTouka).mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+  it('同一個網址同時要兩次、還沒開始時只送一次', async () => {
+    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, HEAD));
     const first = renderHook(() => useProjectGitHead('p', 0));
     const second = renderHook(() => useProjectGitHead('p', 0));
-    expect(fetchTouka).toHaveBeenCalledTimes(1);
-    release(reply(200, HEAD));
     await waitFor(() => expect(first.result.current).toEqual(HEAD));
     await waitFor(() => expect(second.result.current).toEqual(HEAD));
+    expect(fetchTouka).toHaveBeenCalledTimes(1);
+  });
+
+  it('同一個專案的頂列與側欄排隊，一次一個（不同時佔兩個名額）', async () => {
+    let release: (value: Response) => void = () => {};
+    vi.mocked(fetchTouka).mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, STATUS));
+    const head = renderHook(() => useProjectGitHead('q', 0));
+    const status = renderHook(() => useProjectGitStatus('q', 0));
+    await waitFor(() => expect(fetchTouka).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(fetchTouka).toHaveBeenCalledTimes(1); // 側欄等頂列讀完
+    release(reply(200, HEAD));
+    await waitFor(() => expect(status.result.current.status).toEqual(STATUS));
+    expect(head.result.current).toEqual(HEAD);
+    expect(fetchTouka).toHaveBeenCalledTimes(2);
+  });
+
+  it('已經開始的讀取不共用：回合結束時再要一次，會在它之後重讀', async () => {
+    let release: (value: Response) => void = () => {};
+    vi.mocked(fetchTouka).mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+    const later = { ...STATUS, branch: 'after-turn' };
+    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, later));
+    const { result, rerender } = renderHook(({ key }) => useProjectGitStatus('r', key), { initialProps: { key: 0 } });
+    await waitFor(() => expect(fetchTouka).toHaveBeenCalledTimes(1));
+    rerender({ key: 1 }); // 回合結束：第一次讀取還沒回來
+    release(reply(200, STATUS));
+    await waitFor(() => expect(result.current.status).toEqual(later));
+    expect(fetchTouka).toHaveBeenCalledTimes(2);
+  });
+
+  it('側欄：讀不了（權限、斷線）時說讀不了，不停在讀取中', async () => {
+    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(403, { detail: { code: 'AUTH_PERMISSION_DENIED' } }));
+    const { result } = renderHook(() => useProjectGitStatus('s', 0));
+    await waitFor(() => expect(result.current.failed).toBe(true));
+    expect(result.current.loading).toBe(false);
+    expect(result.current.busy).toBe(false);
+    expect(result.current.status).toBeNull();
   });
 
   it('忙碌（429）時保留上一次的結果；其他失敗清掉', async () => {
@@ -96,9 +133,12 @@ describe('useProjectGit', () => {
     vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, STATUS));
     const { result, rerender } = renderHook(({ id }) => useProjectGitStatus(id, 0), { initialProps: { id: 'a' } });
     await waitFor(() => expect(result.current.status).toEqual(STATUS));
-    vi.mocked(fetchTouka).mockReturnValueOnce(new Promise(() => {}));
+    let release: (value: Response) => void = () => {};
+    vi.mocked(fetchTouka).mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
     rerender({ id: 'b' });
     expect(result.current.status).toBeNull();
+    release(reply(200, STATUS)); // 不留著沒結束的請求（佇列是整個模組共用的）
+    await waitFor(() => expect(result.current.status).toEqual(STATUS));
   });
 
   it('diff：帶路徑、base、expect；讀不了時帶回狀態與原因', async () => {

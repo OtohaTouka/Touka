@@ -4,10 +4,10 @@
 
 ## 專案的 git：頂列分支、側欄 git 區塊、diff 對話框（ADR-0341 PR 2）
 
-- 資料層 `hooks/useProjectGit.ts`：`useProjectGitHead(projectId, key)`、`useProjectGitStatus(projectId, key)`（`{status, loading, busy, failed, refresh}`）、`fetchGitDiff(projectId, path, {base, expect})`、`useTurnEndKey()`（這段對話送出中 → 沒在送時加一）。同一個網址還在等時共用同一個請求；429 `PROJECT_GIT_BUSY` 時 `busy`，保留上一次的結果；不輪詢。型別是 `lib/types.ts` 的 `GitHeadView`、`GitStatusView`、`GitFileView`、`GitCommitView`、`GitDiffView`。
-- 頂列：`MainAreaControls` 多一個插槽 `projectSlot`，對話畫面放 `layout/ProjectBranchChip`（「專案名・分支」，沒綁專案不顯示；worktree 小標記；`push_to_main` 提醒）；手機版放在頂列標題旁。
+- 資料層 `hooks/useProjectGit.ts`：`useProjectGitHead(projectId, key)`、`useProjectGitStatus(projectId, key)`（`{status, loading, busy, failed, refresh}`）、`fetchGitDiff(projectId, path, {base, expect})`、`useTurnEndKey()`（這段對話送出中 → 沒在送時加一）。同一個專案的請求排隊、一次一個；還沒開始的同一個網址共用，已經開始的不共用（排一個新的，結果才看得到剛改的檔）；429 `PROJECT_GIT_BUSY` 時 `busy`，保留上一次的結果、說明用 `errorMsg`；不輪詢。型別是 `lib/types.ts` 的 `GitHeadView`、`GitStatusView`、`GitFileView`、`GitCommitView`、`GitDiffView`。
+- 頂列：`MainAreaControls` 多一個插槽 `projectSlot`，對話畫面放 `layout/ProjectBranchChip`（「專案名・分支」，沒綁專案不顯示；worktree 小標記；`push_to_main` 提醒；報讀器標籤含 worktree 數量與提醒）；手機版放在頂列標題旁。
 - 專案側欄（`ProjectSidebarView`）最上面多 `projects/GitPanel`（`key=projectId`）：分支、最近的 commit、衝突／已暫存／已修改／新檔，點檔名開 `git/DiffViewer`（和上次 commit 比；PR 3 的回合卡片也會用 `base`、`expect`）。
-- 顯示規則 `lib/git_display.ts`：檔名、分支、commit 訊息與 diff 的每一行一律純文字，`shownGitText` 把控制、格式、私用、未指定、分隔字元與孤立代理字元寫成跳脫碼（反斜線寫兩個）；`gitStateKey` 是讀不了時的說明。
+- 顯示規則 `lib/git_display.ts`：一律純文字。`shownGitName`（檔名、分支、worktree、專案名）把控制、格式、私用、未指定、行段分隔、孤立代理字元、預設可忽略的字元、點字空白與一般空白以外的空白寫成跳脫碼（反斜線寫兩個）；`shownGitText`（commit 訊息、作者）另外留下 tab、全形空白與表情符號的選擇符；`shownDiffLine` 再拿掉行尾一個 CR（CRLF 的檔整份說一次）。後端 `git` 工具（PR 4b）用同一套規則。`gitStateKey` 是讀不了時的說明。
 
 ## 網頁換成後端的本機名字（login-refresh PR 1）
 

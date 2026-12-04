@@ -2,12 +2,13 @@
 /**
  * 對話上方的「專案名・分支」（ADR-0341 PR 2）：桌面在 `MainAreaControls` 的插槽，手機在頂列。
  * 這段對話沒綁專案時不顯示；repo 另外開了 worktree 時多一個小標記（滑過去看名稱與分支）；
- * repo 設定會讓不帶參數的 push 推到 main 時多一個提醒。換對話、回合結束時重讀。
+ * repo 設定讓不帶參數的 push 可能推到 main 時多一個提醒（也寫進報讀器讀的標籤）。換專案、
+ * 這段對話一回合結束時重讀（換到同一個專案的另一段對話不重讀）。
  */
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, FolderGit2, Layers } from "lucide-react";
 import { useProjectGitHead, useTurnEndKey } from "@/hooks/useProjectGit";
-import { shownGitText } from "@/lib/git_display";
+import { shownGitName } from "@/lib/git_display";
 import { useChat } from "@/lib/providers/ChatProvider";
 import { useProjects } from "@/lib/providers/ProjectProvider";
 import { useSessionList } from "@/lib/providers/SessionListProvider";
@@ -17,7 +18,7 @@ const SHORT_COMMIT = 7;
 
 function branchText(head: GitHeadView | null): string | null {
   if (!head || head.state !== "ok") return null;
-  if (head.branch) return shownGitText(head.branch);
+  if (head.branch) return shownGitName(head.branch);
   return head.detached ? head.detached.slice(0, SHORT_COMMIT) : null;
 }
 
@@ -30,10 +31,15 @@ export function ProjectBranchChip() {
   const head = useProjectGitHead(projectId, useTurnEndKey());
   if (!projectId) return null;
 
-  const project = shownGitText(projects.find((p) => p.id === projectId)?.name ?? projectId);
+  const project = shownGitName(projects.find((p) => p.id === projectId)?.name ?? projectId);
   const branch = branchText(head);
   const worktrees = head?.state === "ok" ? head.worktrees ?? [] : [];
-  const label = branch ? t("git.chip_label", { project, branch }) : t("git.chip_label_no_branch", { project });
+  const pushToMain = head?.state === "ok" && head.push_to_main === true;
+  const label = [
+    branch ? t("git.chip_label", { project, branch }) : t("git.chip_label_no_branch", { project }),
+    ...(worktrees.length > 0 ? [t("git.worktrees", { count: worktrees.length })] : []),
+    ...(pushToMain ? [t("git.push_to_main")] : []),
+  ].join(t("git.label_separator"));
 
   return (
     <div className="flex items-center gap-1.5 min-w-0 px-2 text-xs text-muted-foreground" title={label} aria-label={label} role="status">
@@ -47,17 +53,17 @@ export function ProjectBranchChip() {
           className="flex items-center gap-0.5 shrink-0"
           title={worktrees
             .map((w) => (w.branch
-              ? t("git.worktree_item", { name: shownGitText(w.name), branch: shownGitText(w.branch) })
-              : t("git.worktree_detached", { name: shownGitText(w.name) })))
+              ? t("git.worktree_item", { name: shownGitName(w.name), branch: shownGitName(w.branch) })
+              : t("git.worktree_detached", { name: shownGitName(w.name) })))
             .join("\n")}
-          aria-label={t("git.worktrees", { count: worktrees.length })}
+          aria-hidden="true"
         >
           <Layers className="w-3 h-3" aria-hidden="true" />
           {worktrees.length}
         </span>
       )}
-      {head?.state === "ok" && head.push_to_main && (
-        <span className="shrink-0 text-destructive" title={t("git.push_to_main")} aria-label={t("git.push_to_main")}>
+      {pushToMain && (
+        <span className="shrink-0 text-destructive" title={t("git.push_to_main")} aria-hidden="true">
           <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
         </span>
       )}
