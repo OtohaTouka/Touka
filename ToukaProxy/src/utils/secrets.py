@@ -160,11 +160,9 @@ _PRIVATE_KEY_MARKS = (
     ("PuTTY-User-Key-File-", re.compile(r"[0-9]{1,3}: ", re.ASCII)),
 )
 _LABEL_WINDOW = 64 + len("PRIVATE KEY BLOCK-----")
-# 遮私鑰（``mask_found_secrets``）：開頭標記之後這麼多字裡找結尾標記，遮到它那一行的行尾；PEM 與 PGP
-# 是 -----END，SSH2 是 ---- END SSH2，PuTTY 的 .ppk 最後一行是 Private-MAC。找不到就遮到最後並說明
-PRIVATE_KEY_MAX_CHARS = 64 * 1024
-_PRIVATE_KEY_ENDS = ("-----END ", "---- END SSH2 ", "Private-MAC: ")
-PRIVATE_KEY_TO_END = "<redacted to the end: a private key with no end marker>"
+# 遮私鑰（``mask_found_secrets``）：從開頭標記遮到最後，換成這句說明。結尾標記不可靠：diff 裡它
+# 可能是被刪掉的舊行或別的區塊（公鑰）的結尾，夾在私鑰開頭與本體之間（ADR-0341 PR 4b）
+PRIVATE_KEY_TO_END = "<redacted to the end: a private key starts here>"
 # 樣式開頭 → 種類（看樣式的字，不看在 tuple 裡的位置）；認不得的是 secret
 _KIND_BY_PREFIX = (
     (r"\bBearer", "bearer_token"),
@@ -270,36 +268,22 @@ def find_secrets(text: str) -> list[SecretHit]:
     return _with_lines(text, found)
 
 
-def _private_key_end(text: str, after: int) -> int | None:
-    """``after`` 之後 ``PRIVATE_KEY_MAX_CHARS`` 字內最近的結尾標記那一行的行尾；找不到回 None."""
-    stop = min(len(text), after + PRIVATE_KEY_MAX_CHARS)
-    found = [pos for end in _PRIVATE_KEY_ENDS if (pos := text.find(end, after, stop)) >= 0]
-    if not found:
-        return None
-    line_end = text.find("\n", min(found))
-    return len(text) if line_end < 0 else line_end
-
-
 def mask_found_secrets(text: str) -> str:
     """把 ``find_secrets`` 找到的換成 ``<redacted>``（git 工具的輸出，ADR-0341 PR 4b）.
 
     用的是 ``redact_secrets_from_content`` 的同一組樣式，但分段掃：時間和長度成正比，在執行緒裡跑時
-    每段之間會讓出 GIL。私鑰從開頭標記遮到結尾標記那一行（``_private_key_end``）；找不到結尾標記
-    時遮到最後，換成 ``PRIVATE_KEY_TO_END``（說明後面為什麼不見了）。掃描沒做完丟
-    ``SecretScanIncompleteError``（呼叫端整份不給）。
+    每段之間會讓出 GIL。私鑰從開頭標記遮到最後，換成 ``PRIVATE_KEY_TO_END``（說明後面為什麼
+    不見了）。掃描沒做完丟 ``SecretScanIncompleteError``（呼叫端整份不給）。
     """
     out: list[str] = []
     shown_to = 0
     for hit in find_secrets(text):
-        end, mark = hit.end, "<redacted>"
-        if hit.kind == PRIVATE_KEY:
-            key_end = _private_key_end(text, hit.end)
-            end, mark = (len(text), PRIVATE_KEY_TO_END) if key_end is None else (key_end, mark)
-        if hit.start < shown_to:  # 和前一個重疊：併進去（遮到最後時換成說明）
-            if end > shown_to:
-                shown_to = end
-                out[-1] = PRIVATE_KEY_TO_END if mark == PRIVATE_KEY_TO_END else out[-1]
+        to_end = hit.kind == PRIVATE_KEY
+        end = len(text) if to_end else hit.end
+        if hit.start < shown_to:  # 和前一個重疊：併進去（私鑰照樣遮到最後並說明）
+            shown_to = max(shown_to, end)
+            out[-1] = PRIVATE_KEY_TO_END if to_end else out[-1]
             continue
-        out += [text[shown_to : hit.start], mark]
+        out += [text[shown_to : hit.start], PRIVATE_KEY_TO_END if to_end else "<redacted>"]
         shown_to = end
     return "".join([*out, text[shown_to:]])

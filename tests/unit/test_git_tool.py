@@ -29,7 +29,6 @@ from src.utils.hidden_text import escape_hidden
 from src.utils.one_at_a_time import OneAtATime
 from src.utils.presence import PARENT_IDENTITY, SUBAGENT_ROLE
 from src.utils.secrets import (
-    PRIVATE_KEY_MAX_CHARS,
     PRIVATE_KEY_TO_END,
     mask_found_secrets,
     redact_secrets_from_content,
@@ -283,24 +282,21 @@ async def test_secrets_in_the_output_are_masked(repo):
     assert KEY not in await _run("log")
 
 
-def test_a_private_key_is_hidden_up_to_its_end_marker():
+def test_a_private_key_hides_everything_after_its_marker_and_says_so():
     begin, end = "-----BEGIN RSA PRIVATE KEY-----", "-----END RSA PRIVATE KEY-----"
     whole = f"+ok\n+{begin}\n+MIIEabc\n+{end}\n+after"
-    assert mask_found_secrets(whole) == "+ok\n+<redacted>\n+after"
-    # 沒有結尾標記（diff 只有開頭那段、commit 訊息裡的標記）或太遠：遮到最後，並說明
-    assert mask_found_secrets(f"+ok\n+{begin}\n+MIIEabc\n+after") == f"+ok\n+{PRIVATE_KEY_TO_END}"
-    far = f"{begin}\n" + "A" * PRIVATE_KEY_MAX_CHARS + f"\n{end}\nafter"
-    assert mask_found_secrets(far) == PRIVATE_KEY_TO_END
-    # 前一個命中蓋到私鑰標記的開頭（標頭的值吃到 -----BEGIN）：照樣遮到結尾標記
+    assert mask_found_secrets(whole) == f"+ok\n+{PRIVATE_KEY_TO_END}"
+    # 結尾標記不可靠：公鑰換成私鑰時，被刪掉的公鑰結尾夾在私鑰開頭與本體之間（DEV-B 第 2 輪）
+    swapped = (
+        "+-----BEGIN PGP PRIVATE KEY BLOCK-----\n \n"
+        "------END PGP PUBLIC KEY BLOCK-----\n+SECRETBODY\n+-----END PGP PRIVATE KEY BLOCK-----"
+    )
+    assert "SECRETBODY" not in mask_found_secrets(swapped)
+    # 前一個命中蓋到私鑰標記的開頭（標頭的值吃到 -----BEGIN）：照樣遮到最後並說明
     header = f"+Authorization: Bearer {begin}\n+MIIEabc\n+{end}\n+after"
-    assert mask_found_secrets(header) == "+<redacted>\n+after"
-    open_header = f"+Authorization: Bearer {begin}\n+MIIEabc"
-    assert mask_found_secrets(open_header) == f"+{PRIVATE_KEY_TO_END}"
-    # SSH2 與 PuTTY 的結尾
-    ssh2 = "---- BEGIN SSH2 PRIVATE KEY ----\nAAAA\n---- END SSH2 PRIVATE KEY ----\nz"
-    assert mask_found_secrets(ssh2) == "<redacted>\nz"
+    assert mask_found_secrets(header) == f"+{PRIVATE_KEY_TO_END}"
     putty = "PuTTY-User-Key-File-3: ssh-ed25519\nPrivate-Lines: 1\nAAAA\nPrivate-MAC: 0a1b\nz"
-    assert mask_found_secrets(putty) == "<redacted>\nz"
+    assert mask_found_secrets(putty) == PRIVATE_KEY_TO_END
 
 
 def test_a_key_at_the_60_kb_cut_is_masked_before_cutting():
@@ -310,6 +306,17 @@ def test_a_key_at_the_60_kb_cut_is_masked_before_cutting():
     assert out.endswith(git_tool.CUT_NOTE)
     assert len(out.encode()) <= git_tool.MAX_OUTPUT_BYTES
     assert "ghp_" not in out
+
+
+def test_a_key_cut_at_the_end_of_the_masked_window_is_not_shown():
+    """前面遮掉很多時，多看的那段整段落在截斷點前：尾端只看到一半的金鑰不給."""
+    window = git_tool.MAX_OUTPUT_BYTES + git_tool.MASK_LOOKAHEAD_BYTES
+    keys = "".join(f"k ghp_{i:036d}\n" for i in range(300))  # 遮完少約 9 KB
+    filler = "y" * (window - len(keys) - 11)
+    out = git_tool._shown(keys + filler + " ghp_" + "B" * 36 + "\n" + "z" * 1000)
+    assert out.endswith(git_tool.CUT_NOTE)
+    assert "ghp_B" not in out
+    assert "ghp_0" not in out
 
 
 def _escaped_sizes(monkeypatch: pytest.MonkeyPatch) -> list[int]:

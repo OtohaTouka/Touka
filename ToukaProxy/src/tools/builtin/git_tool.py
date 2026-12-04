@@ -257,6 +257,8 @@ def _shown(text: str) -> str:
             return masked
     else:
         window = data[: MAX_OUTPUT_BYTES + MASK_LOOKAHEAD_BYTES].decode("utf-8", "ignore")
+        # 尾端可能切在金鑰中間（前面遮掉很多時會整段被顯示）：退到最後一個空白
+        window = window[: max(window.rfind(" "), window.rfind("\n"), 0) or len(window)]
         masked = mask_found_secrets(window)
     keep = MAX_OUTPUT_BYTES - len(CUT_NOTE.encode("utf-8"))
     return masked.encode("utf-8")[:keep].decode("utf-8", "ignore") + CUT_NOTE
