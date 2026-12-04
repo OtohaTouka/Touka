@@ -235,7 +235,7 @@
 - vulture 基準：4a 接上後拿掉 11 個（`git_dir_of`、`project_lstat`、`parse_config`、`unsupported`、`flatten_tree`、`parse_commit`、`read_branch`、`read_head`、`is_secret_path`、`split_repo_path`、`find_secrets`）；`list_branches`、`list_worktrees` 留給 1b／4b。
 - PR 1b：`git_command.py` 的私鑰與帳密檔名段落和 4a 是同一段，後合併的 PR 只留一份（4a 合併 1b 時已只留一份）。
 - PR 2：畫面要顯示 `git_write` 被拒的原因時，照 `reason` 對應錯誤碼（4a 沒用到 1233～1236）。
-- 審批卡的完整修法（所有工具）：內建合約工具的卡片改用驗證後的參數，或不畫會被拿掉的鍵；継初另開小 PR，4a 合併後做。
+- 審批卡的完整修法（所有工具）：內建合約工具的卡片改用驗證後的參數，或不畫會被拿掉的鍵；継初另開小 PR，4a 合併後做。〔已由 [ADR-0345](0345-approval-card-declared-fields.md) 做完：卡片照這一輪的工具定義逐一列欄位，其他收成最後一列。〕
 - 1b 的 `git_read` 判斷檔案開頭是不是私鑰時只照 UTF-8 解，有 BOM 的 UTF-16 私鑰認不出來；4a、1b 都合併後和 base64 編碼的 PEM 一起處理。
 
 ## 不採用

@@ -43,7 +43,7 @@ from src.utils.isolation_policy import (
     RUNNER_NOT_WIRED,
     VERIFY_ACTION,
 )
-from src.utils.model_text import single_line
+from src.utils.model_text import single_line, visible_line_breaks
 from src.utils.tool_events import (
     ToolCallEvent,
     tool_approval_request_event,
@@ -71,15 +71,18 @@ APPROVAL_COMMAND_PREVIEW_LIMIT = 8 * 1024  # command 完整上卡（A7），只�
 APPROVAL_UNISOLATED_PREVIEW_LIMIT = 64 * 1024
 # 要執行的程式不在參數裡（卡上看不到）：未隔離時一律不能在卡上核准
 UNISOLATED_UNSHOWABLE_TOOLS: frozenset[str] = frozenset({"verify_mcp_locally"})
-# 和 command 一樣完整上卡、保留換行的參數（git_write 的檔案清單與訊息：人要看到 commit 的全部，
-# ADR-0341；演化工具與舊名 write_mcp_implementation 的程式碼，ADR-0345）
+# 和 command 一樣完整上卡、保留多行的內容欄位（git_write 的檔案清單與訊息：人要看到 commit 的全部，
+# ADR-0341；演化工具與舊名 write_mcp_implementation 的程式碼，ADR-0345）。內容欄位排在一般欄位之後
 APPROVAL_FULL_PREVIEW_ARGS: Final[dict[str, frozenset[str]]] = {
     GIT_WRITE_TOOL: frozenset({"paths", "message"}),
     "evolution_implement_and_verify": frozenset({"code"}),
     "write_mcp_implementation": frozenset({"code"}),
 }
-# 卡上排在一般欄位之後的內容欄位（再加上 APPROVAL_FULL_PREVIEW_ARGS 列的；message 一律最後）
-CARD_CONTENT_FIELDS: Final = frozenset({"command", "code"})
+# 和內容欄位一樣到 8 KB、但照一般欄位排、換行照轉的清單（依賴清單本身截在 200 字就藏得住東西）
+APPROVAL_LONG_PREVIEW_ARGS: Final[dict[str, frozenset[str]]] = {
+    "evolution_implement_and_verify": frozenset({"dependencies"}),
+    "write_mcp_implementation": frozenset({"dependencies"}),
+}
 # 收起來的那一列：固定、不是數字的鍵（前端 Object.entries 會把數字鍵排到最前）
 CARD_OTHER_FIELDS_KEY: Final = "(other fields)"
 # 執行時系統會蓋掉的鍵：原生與外掛工具是注入的中繼參數加 identity，MCP 是補上的 agent_id
@@ -216,14 +219,15 @@ class CardArguments:
 
 
 def _content_field(key: str, tool: str) -> bool:
-    """保留換行、上限 8 KB 的內容欄位：``command`` 與 ``APPROVAL_FULL_PREVIEW_ARGS`` 列的。"""
+    """保留多行、上限 8 KB、排在一般欄位之後的內容欄位：``command`` 與名單列的（唯一定義）。"""
     return key == "command" or key in APPROVAL_FULL_PREVIEW_ARGS.get(tool, ())
 
 
 def _preview_limit(key: str, *, unisolated: bool, tool: str) -> int:
     if unisolated:
         return APPROVAL_UNISOLATED_PREVIEW_LIMIT
-    return APPROVAL_COMMAND_PREVIEW_LIMIT if _content_field(key, tool) else APPROVAL_PREVIEW_LIMIT
+    long_value = _content_field(key, tool) or key in APPROVAL_LONG_PREVIEW_ARGS.get(tool, ())
+    return APPROVAL_COMMAND_PREVIEW_LIMIT if long_value else APPROVAL_PREVIEW_LIMIT
 
 
 def _card_rank(key: str, tool: str) -> int:
@@ -232,7 +236,7 @@ def _card_rank(key: str, tool: str) -> int:
         return 0
     if key == "message":
         return 3
-    return 2 if key in CARD_CONTENT_FIELDS or _content_field(key, tool) else 1
+    return 2 if _content_field(key, tool) else 1
 
 
 def _folded(key: object, declared: Mapping[str, int] | None, reserved: frozenset[str]) -> bool:
@@ -278,9 +282,10 @@ def card_arguments(
     其他欄位照原本的順序列，只把系統鍵、數字鍵與同名的收起列收起來。``reserved`` 是執行時
     系統會蓋掉的鍵（原生與外掛用 ``NATIVE_CARD_RESERVED``，MCP 用 ``MCP_CARD_RESERVED``）。
 
-    值的寫法：``command`` 這類內容欄位保留換行、到 8 KB；其他欄位換行轉 ``⏎``、到 200 字；
-    ``unisolated``（去處是未隔離）時每個值到 64 KiB，換行照樣轉。收起的項目各自寫成 JSON、
-    短的在前接成最後一列，也照一般欄位截斷；這一列被截也算截斷。
+    值的寫法：``command`` 這類內容欄位保留多行、到 8 KB，但 LF 以外的換行字元都轉成 ``⏎`` 加
+    LF（畫面上的斷行不比執行端認得的少）；依賴清單這類也到 8 KB；其他欄位換行轉 ``⏎``、到
+    200 字；``unisolated``（去處是未隔離）時每個值到 64 KiB，換行照樣轉。收起的項目各自寫成
+    JSON、短的在前接成最後一列，也照一般欄位截斷；這一列被截也算截斷。
     """
     declared = {name: index for index, name in enumerate(fields)} if fields else None
     position = {key: index for index, key in enumerate(args)}
@@ -298,8 +303,7 @@ def card_arguments(
             preview[key] = value
             continue
         text = value if isinstance(value, str) else str(value)
-        if not _content_field(key, tool):
-            text = single_line(text)
+        text = visible_line_breaks(text) if _content_field(key, tool) else single_line(text)
         limit = _preview_limit(key, unisolated=unisolated, tool=tool)
         preview[key], cut = _clip(text, limit, command=key == "command")
         truncated = truncated or cut

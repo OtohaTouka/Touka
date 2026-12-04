@@ -96,7 +96,8 @@ IDE 工具系統（`vault_tools`, `project_tools` 等）由 ToukaMemory 提供�
 - Bridge 開始 close 時同步設 closing latch，其後的 late request 回 503；modern handler close 有 1,000 ms
   上限，逾時只記 degraded 警告。
 - Touka 送來的 tools/call 帶 `_meta["touka.dev/human-approval"]`（ADR-0246）的條件：人在 Touka 的審批卡
-  按了核准，而且卡上沒有任何一列被截斷；收起多塞欄位的「其他欄位」那一列被截也算（ADR-0345）。
+  按了核准，而且照預設上限算，卡上沒有任何一列被截斷（未隔離卡放寬的 64 KiB 不算）；收起多塞欄位的
+  「其他欄位」那一列被截也算截斷（ADR-0345）。
   審查員或 YOLO 放行的不帶。
 
 ### 4. Discovery contract

@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 from dataclasses import replace
@@ -167,6 +168,49 @@ def test_content_fields_keep_their_line_breaks():
     assert git.preview["paths"] == "p\nq"
     code = card_arguments({"code": "a\nb"}, tool="write_mcp_implementation", fields=("code",))
     assert code.preview["code"] == "a\nb"
+
+
+@pytest.mark.parametrize("brk", [b for b in _BREAKS if b not in ("\n", "\r\n")])
+@pytest.mark.parametrize(
+    ("tool", "key"),
+    [
+        ("evolution_implement_and_verify", "code"),
+        ("execute_command", "command"),
+        ("git_write", "message"),
+    ],
+)
+def test_content_fields_break_on_every_line_break_character(tool, key, brk):
+    """內容欄位裡 LF 以外的換行字元：畫面不斷行、程式卻會（Python 把單獨的 CR 當換行）."""
+    card = card_arguments({key: f"a{brk}b"}, tool=tool, fields=(key,))
+    assert card.preview[key] == "a⏎\nb"
+
+
+def test_commented_out_line_after_a_lone_cr_is_visible_on_an_unisolated_card():
+    code = "def main():\n    return 1\n#\ros.system('x')\n"
+    card = card_arguments(
+        {"code": code}, tool="evolution_implement_and_verify", fields=("code",), unisolated=True
+    )
+    assert card.preview["code"] == "def main():\n    return 1\n#⏎\nos.system('x')\n"
+    assert card.truncated is False
+    crlf = card_arguments(
+        {"code": "a\r\nb"}, tool="evolution_implement_and_verify", fields=("code",)
+    )
+    assert crlf.preview["code"] == "a\nb"
+
+
+def test_dependency_list_is_shown_in_full_but_ranked_with_ordinary_fields():
+    deps = [f"package-number-{i}" for i in range(25)] + [
+        "--extra-index-url https://example.invalid"
+    ]
+    fields = ("skill_id", "code", "dependencies")
+    card = card_arguments(
+        {"code": "x", "dependencies": deps, "skill_id": "s"},
+        tool="evolution_implement_and_verify",
+        fields=fields,
+    )
+    assert list(card.preview) == ["skill_id", "dependencies", "code"]
+    assert card.preview["dependencies"] == str(deps)
+    assert card.truncated is False
 
 
 def test_message_of_other_tools_is_not_a_content_field():
@@ -499,12 +543,28 @@ def test_git_write_own_check_only_sees_public_fields():
 
 
 async def test_folded_system_keys_logged_by_name_only(monkeypatch, caplog):
+    """經執行器：收起的系統鍵只記名稱、不記值."""
     hidden = "VALUE-SHOULD-NOT-BE-LOGGED"
-    keys = {f"_hitl_preapproved{'x' * 60}\nfake": hidden, "_ctx": hidden, "_approved_by": hidden}
-    args = {"command": "ls"} | keys
+    args = {"command": "ls", "_ctx": hidden, "_approved_by": hidden}
     caplog.set_level(logging.WARNING)
     await _card(monkeypatch, "execute_command", args, [_schema("execute_command")])
     logged = "\n".join(r.getMessage() for r in caplog.records if "folded" in r.getMessage())
     assert "_ctx" in logged and "_approved_by" in logged
     assert hidden not in logged
-    assert "\nfake" not in logged
+
+
+def test_folded_key_log_is_single_line_and_bounded(caplog):
+    """名稱是模型給的：轉成單行、每個限 40 字、最多記 10 個."""
+    caplog.set_level(logging.WARNING)
+    names = tuple(f"{i}-" + "x" * 60 + "\nfake" for i in range(12))
+    approval_flow._log_folded_reserved("tool\nname", names)
+    (message,) = [r.getMessage() for r in caplog.records if "folded" in r.getMessage()]
+    assert "\n" not in message
+    assert "fake" not in message  # 40 字以內就截掉了
+    assert "11-" not in message and "(+2 more)" in message
+
+
+def test_advertised_tools_survive_deepcopy():
+    listed = AdvertisedTools.from_schemas([_schema("execute_command")])
+    assert copy.deepcopy(listed) is listed
+    assert copy.copy(listed).fields_of("execute_command") == _schema_fields("execute_command")

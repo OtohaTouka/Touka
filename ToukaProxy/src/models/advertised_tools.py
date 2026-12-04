@@ -40,6 +40,14 @@ class AdvertisedTools:
         object.__setattr__(self, "native", frozenset(self.native))
         object.__setattr__(self, "mcp", frozenset(tuple(pair) for pair in self.mcp))
 
+    def __copy__(self) -> AdvertisedTools:
+        """本來就不可變：複製就是自己（``MappingProxyType`` 不能 deepcopy）。"""
+        return self
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> AdvertisedTools:
+        """同 ``__copy__``：連帶 ``PipelineContext`` 一起 deepcopy 時也不會出錯。"""
+        return self
+
     @classmethod
     def from_schemas(cls, schemas: Iterable[Any]) -> AdvertisedTools:
         """由注入的 OpenAI 形狀 schema 算清單；帶 server 的是 MCP（沒有裸名時用廣告名）。"""
