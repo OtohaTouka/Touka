@@ -47,7 +47,7 @@ from src.utils.schema_fields import declared_fields
 
 _IDENTITY = AgentIdentity.for_role(agent_id="CardFieldsProbe", role="Owner", is_human=False)
 OTHER = CARD_OTHER_FIELDS_KEY
-_BREAKS = ["\r\n", "\n", "\r", "\v", "\f", "\x85", " ", " "]
+_BREAKS = ["\r\n", "\n", "\r", "\v", "\f", "\x85", chr(0x2028), chr(0x2029)]
 _PAD = "\n" * 199
 
 
@@ -154,7 +154,7 @@ def test_line_breaks_in_short_fields_become_visible_marks(brk):
 @pytest.mark.parametrize("brk", _BREAKS)
 def test_line_breaks_inside_other_fields_row_are_escaped(brk):
     card = card_arguments({"x": f"a{brk}b"}, tool="t", fields=("title",))
-    for raw in ("\r", "\n", "\v", "\f", "\x85", " ", " "):
+    for raw in ("\r", "\n", "\v", "\f", "\x85", chr(0x2028), chr(0x2029)):
         assert raw not in card.preview[OTHER]
 
 
