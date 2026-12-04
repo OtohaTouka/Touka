@@ -247,6 +247,53 @@ export const ARTIFACT_HTML_TEXT = "這是網頁成品";
 export const ARTIFACT_CHECKS_REQUEST = "E2E_ARTIFACT_CHECKS 給我五個成品";
 export const ARTIFACT_BOOM = "E2E_BOOM 網頁丟錯";
 export const ARTIFACT_BLOCKED_HOST = "cdn.example.com";
+// 成品區裡的小遊戲（彩排前，game-preview-e2e）：照靈魂多半會寫的完整文件形狀；每次載入一個 run 偵測重掛；
+// 鍵盤掛在 window、一載入就收（不等點擊），keydown 裡直接改狀態；畫布每格把格數畫上去；頁面比框高很多，
+// 量得出捲了多少。不用 eval、字串 setTimeout、Worker（離線規則沒開）。
+export const ARTIFACT_GAME_REQUEST = "E2E_ARTIFACT_GAME 給我小遊戲";
+export const ARTIFACT_GAME_HTML = [
+  "<!DOCTYPE html>",
+  "<html><head><meta charset=\"utf-8\"><title>E2E 小遊戲</title>",
+  "<style>#game{display:block;background:#111}#tall{height:4000px}</style>",
+  "</head><body>",
+  "<p id=\"hint\">點一下畫面開始</p>",
+  "<p id=\"run\"></p>",
+  "<p id=\"state\">x=0 jumps=0 keys=0</p>",
+  "<p id=\"frames\">frames=0</p>",
+  "<canvas id=\"game\" width=\"200\" height=\"120\"></canvas>",
+  "<div id=\"tall\"></div>",
+  "<script>",
+  "(function () {",
+  "  var run = String(Math.floor(Math.random() * 1e9));",
+  "  document.getElementById(\"run\").textContent = \"run=\" + run;",
+  "  var x = 0, jumps = 0, keys = 0, frames = 0;",
+  "  var state = document.getElementById(\"state\");",
+  "  window.addEventListener(\"keydown\", function (e) {",
+  "    keys += 1;",
+  "    if (e.key === \"ArrowRight\") { x += 1; e.preventDefault(); }",
+  "    else if (e.key === \"ArrowLeft\") { x -= 1; e.preventDefault(); }",
+  "    else if (e.key === \"ArrowUp\" || e.key === \"ArrowDown\") { e.preventDefault(); }",
+  "    else if (e.code === \"Space\") { jumps += 1; e.preventDefault(); }",
+  "    state.textContent = \"x=\" + x + \" jumps=\" + jumps + \" keys=\" + keys;",
+  "  });",
+  "  var canvas = document.getElementById(\"game\");",
+  "  var ctx = canvas.getContext(\"2d\");",
+  "  var counter = document.getElementById(\"frames\");",
+  "  function draw() {",
+  "    frames += 1;",
+  "    ctx.fillStyle = \"#111\";",
+  "    ctx.fillRect(0, 0, canvas.width, canvas.height);",
+  "    ctx.fillStyle = \"#4c8\";",
+  "    ctx.font = \"20px sans-serif\";",
+  "    ctx.fillText(String(frames), 10, 60);",
+  "    counter.textContent = \"frames=\" + frames;",
+  "    requestAnimationFrame(draw);",
+  "  }",
+  "  requestAnimationFrame(draw);",
+  "})();",
+  "</script>",
+  "</body></html>",
+].join("\n");
 export const ARTIFACT_REPLIES: ReadonlyArray<readonly [string, string]> = [
   [ARTIFACT_REACT_REQUEST, [
     "計數器：",
@@ -287,6 +334,7 @@ export const ARTIFACT_REPLIES: ReadonlyArray<readonly [string, string]> = [
     "<p>會跳走</p><script>addEventListener(\"load\",function(){setTimeout(function(){location.href=\"about:blank\";},800);});</script>",
     "```",
   ].join("\n")],
+  [ARTIFACT_GAME_REQUEST, ["小遊戲：", "", "```html", ARTIFACT_GAME_HTML, "```"].join("\n")],
 ];
 
 // global-setup 交給測試行程的環境變數（只有沙盒帳號）。
