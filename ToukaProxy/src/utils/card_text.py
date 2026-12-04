@@ -113,6 +113,22 @@ def marked_flags(text: str) -> list[bool]:
     return flags
 
 
+def marked_at(text: str, j: int) -> bool:
+    """第 ``j`` 個字要不要畫成記號，和 ``marked_flags(text)[j]`` 相同，但只往前走到附加符號串的開頭.
+
+    不是附加符號的字要不要標不看前文，所以從那裡往後算就夠；大檔不用整段算。
+    """
+    start = j
+    while start > 0 and _combining(text[start]):
+        start -= 1
+    prev, marked = (text[start - 1] if start > 0 else ""), False
+    for i in range(start, j + 1):
+        ch = text[i]
+        marked = _marked_after(ch, prev, marked)
+        prev = ch
+    return marked
+
+
 def _piece(text: str, i: int, flag: bool, *, multiline: bool, name: bool) -> tuple[str, int]:
     """第 ``i`` 個字畫成什麼、吃掉幾個原字（CRLF 一起吃）。"""
     ch = text[i]
@@ -173,12 +189,12 @@ def _looks_like_continuation(ch: str) -> bool:
     return any(unicodedata.normalize(form, ch) in _CONTINUATION for form in ("NFKC", "NFC"))
 
 
-def _hash_trusted(text: str, i: int, flags: list[bool]) -> bool:
+def _hash_trusted(text: str, i: int) -> bool:
     """第 ``i`` 個字（井號）前面是行首、空白，或看得見的字（附加符號往前找底字）。"""
     j = i - 1
     if j < 0 or text[j] in _BLANKS:
         return True
-    if flags[j]:
+    if marked_at(text, j):
         return False  # 被標記的字優先：不再往前找底字
     while j >= 0 and _combining(text[j]):
         j -= 1
@@ -209,11 +225,9 @@ def problems(text: str, *, executed: bool) -> tuple[str, ...]:
         found.append(f"line break ({_codes(breaks)})")
     if not executed:
         return tuple(found)
-    flags = marked_flags(text)
+    # 只看每個井號與 LF 前面那一段（大檔不卡事件迴圈）
     before_hash = {
-        text[m.start() - 1]
-        for m in re.finditer("#", text)
-        if not _hash_trusted(text, m.start(), flags)
+        text[m.start() - 1] for m in re.finditer("#", text) if not _hash_trusted(text, m.start())
     }
     if before_hash:
         found.append(f"'#' right after {_codes(before_hash)}")

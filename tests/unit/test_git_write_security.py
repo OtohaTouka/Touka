@@ -373,10 +373,11 @@ def test_extra_keys_cannot_push_paths_off_the_card():
     [
         {"paths": [f"src/{'d' * 40}/file_{i:03d}.py" for i in range(200)], "message": "m"},
         {"paths": ["a"], "message": "m", "branch": "b" * 300},
+        {"paths": ["a"], "message": "m" + chr(0x0C) + "n"},  # 卡片畫不出來（ADR-0346）
     ],
 )
 async def test_a_card_that_cut_something_off_cannot_approve(args):
-    """卡上有參數被截斷時，人按的核准不算（審查員與 YOLO 不看卡）."""
+    """卡上有參數被截斷或畫不出來時，人按的核准不算（審查員與 YOLO 不看卡）."""
     args = {"branch": "f", **args}
     out = await git_write_tool.git_write(
         "commit", identity=SOUL, _ctx={}, auth_level="Manual", _hitl_preapproved=True, **args

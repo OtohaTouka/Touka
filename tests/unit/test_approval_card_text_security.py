@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import logging
 import unicodedata
@@ -216,9 +217,38 @@ def test_cut_never_splits_crlf():
     assert (cut.text, cut.hidden) == ("ab", 4)
 
 
+class _Watched(str):
+    """逐字走過整段（``for ch in text``）就失敗，並記下用索引讀了幾次（正規式在 C 層讀，不算）."""
+
+    reads = 0
+
+    def __iter__(self) -> Iterator[str]:
+        pytest.fail("walked the whole text")
+
+    def __getitem__(self, key: Any) -> str:
+        self.reads += 1
+        return super().__getitem__(key)
+
+
 def test_render_reads_only_up_to_the_limit():
-    big = render("x" * 2_000_000, multiline=False, limit=200)
+    text = _Watched("x" * 2_000_000)
+    big = render(text, multiline=False, limit=200)
     assert (big.text, big.hidden) == ("x" * 200, 2_000_000 - 200)
+
+
+def test_hash_and_continuation_rules_read_only_near_each_hash_and_line_break():
+    """大檔不卡事件迴圈：井號與續行只往前看附加符號串與行尾那一段."""
+    text = _Watched("x" * 1_000_000 + " e" + chr(0x0301) * 3 + "# note \\\n  next\n")
+    assert problems(text, executed=True) == ()
+    assert text.reads < 100
+
+
+def test_marked_at_matches_marked_flags():
+    alphabet = ["a", " ", "\n", chr(0x0301), chr(0xFE0F), chr(0x267B), chr(0x200B), chr(0x2800)]
+    for chars in itertools.product(alphabet, repeat=4):
+        text = "".join(chars)
+        flags = card_text.marked_flags(text)
+        assert [card_text.marked_at(text, j) for j in range(len(text))] == flags, repr(text)
 
 
 # ── 拒絕條件 P1：各執行端看法不一的換行字（任何值）────────────────────────────
