@@ -109,11 +109,11 @@ python -m pytest tests/       # 全綠
 cd ToukaChat && npm run test  # vitest auth tests
 ```
 
-**改到 ToukaChat 或會影響畫面的後端行為時再跑實際驗證（真前端、真後端、假模型；全在沙盒、不花額度；ADR-0295）：**
+**改到畫面，或改到要跨前後端、跨回合或重新整理後才組得出來的靈魂輸入時，跑實際驗證（真前端、真後端、假模型；全在沙盒、不花額度；ADR-0295）：**
 ```bash
-cd ToukaChat && npm run test:e2e:real  # 用到埠 4901～4905；截圖在系統暫存的 touka-e2e-real/shots
+cd ToukaChat && npm run test:e2e:real  # 預設埠 4901～4905（E2E_REAL_PORT_BASE 整組換）；截圖在系統暫存的 touka-e2e-real/shots
 ```
-新增或改變畫面上看得到的功能時，同一個 PR 要加對應的實際驗證測試（`ToukaChat/e2e-real/`；ADR-0295 決定 14）。
+這兩種改動要在同一個 PR 加對應的實際驗證測試（`ToukaChat/e2e-real/`；ADR-0295 決定 14、17）；CI 的實際驗證還不是必過，綠了才開自動合併。
 
 **修改 ToukaIDE 時額外執行（compile／package 必須串行，避免共寫 `dist/`）：**
 ```powershell

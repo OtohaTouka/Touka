@@ -27,6 +27,21 @@ READ_ONLY = {"contents": "read"}
 PRODUCT_PACKAGES = {"src", "memory_server", "toukaheartbeat", "toukadispatch"}
 CLOSE_FIX_CALL = "proactor_close_fix.install"
 SERVE_CALL = "uvicorn_server.run"
+# 例行跑（ADR-0295 決定 17、18）
+E2E_SPECS = ROOT / "ToukaChat/e2e-real"
+OUTPUT_DIR = "${{ runner.temp }}/e2e-real-output"
+PR_ONLY_CANCEL = "${{ github.event_name == 'pull_request' }}"
+RUN_GROUP = (
+    "e2e-real-${{ github.event_name == 'pull_request' && "
+    "format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}"
+)
+DAILY_REF = "${{ github.event_name == 'schedule' && 'dev' || '' }}"
+CACHE_UNLESS_DAILY = "${{ github.event_name != 'schedule' }}"
+TESTED_COMMIT = 'echo "::notice title=Tested commit::$(git rev-parse HEAD)"'
+DROP_CHECK_IF = "${{ !cancelled() && steps.e2e.outcome != 'skipped' }}"
+DROP_WARNING = "::warning title=Unexpected MCP drop::"
+INTENTIONAL_DROP_CALL = re.compile(r"\b(?:breakMcpViaHealthCheck|armMcpAbort)\(")
+ABORT_SWITCH_PATH = "/control/abort-next"
 
 
 def _workflow() -> dict:
@@ -35,6 +50,21 @@ def _workflow() -> dict:
 
 def _steps(workflow: dict) -> list[dict]:
     return [step for job in workflow["jobs"].values() for step in job["steps"]]
+
+
+def _step(steps: list[dict], key: str, value: str) -> dict:
+    found = [step for step in steps if str(step.get(key, "")).startswith(value)]
+    assert len(found) == 1, (key, value)
+    return found[0]
+
+
+def _lost_log_line() -> str:
+    """constants.ts 的 MCP_LOST_LOG_LINE 展開後的字（產品寫進 backend.log 的斷線行）."""
+    constants = (E2E_LIB / "constants.ts").read_text(encoding="utf-8")
+    server = re.search(r'export const MCP_SERVER = "([^"]+)";', constants)
+    template = re.search(r"export const MCP_LOST_LOG_LINE = `([^`]+)`;", constants)
+    assert server and template
+    return template.group(1).replace("${MCP_SERVER}", server.group(1))
 
 
 def _imported_packages(node: ast.AST) -> set[str]:
@@ -81,10 +111,67 @@ def test_workflow_has_no_secrets_and_read_only_permissions() -> None:
         assert job.get("permissions", READ_ONLY) == READ_ONLY, name
 
 
-def test_workflow_triggers_only_on_prs_into_dev_and_main_or_by_hand() -> None:
+def test_workflow_runs_on_prs_after_merging_into_dev_daily_and_by_hand() -> None:
     triggers = _workflow()[True]  # PyYAML 把 on 讀成 True
-    assert set(triggers) == {"pull_request", "workflow_dispatch"}
+    assert set(triggers) == {"pull_request", "push", "schedule", "workflow_dispatch"}
     assert set(triggers["pull_request"]["branches"]) == {"dev", "main"}
+    # 進 main 一律經 PR；push 不加任何篩選以外的條件
+    assert triggers["push"] == {"branches": ["dev"]}
+    assert len(triggers["schedule"]) == 1 and set(triggers["schedule"][0]) == {"cron"}
+
+
+def test_only_pr_runs_cancel_each_other() -> None:
+    # 同一組不取消時 GitHub 只留一個等候中，所以 dev、排程、手動要每次各自一組
+    concurrency = _workflow()["concurrency"]
+    assert concurrency == {"group": RUN_GROUP, "cancel-in-progress": PR_ONLY_CANCEL}
+
+
+def test_the_daily_run_tests_dev_and_shows_which_commit() -> None:
+    steps = _steps(_workflow())
+    checkout = _step(steps, "uses", "actions/checkout@")
+    assert checkout["with"]["ref"] == DAILY_REF
+    # 排程在 main 的範圍跑、測的卻是 dev：不讀不寫快取
+    assert _step(steps, "uses", "astral-sh/setup-uv@")["with"]["enable-cache"] == CACHE_UNLESS_DAILY
+    tested = _step(steps, "name", "Tested commit")
+    assert tested["run"].strip() == TESTED_COMMIT
+    assert steps.index(checkout) < steps.index(tested)
+
+
+def test_unexpected_mcp_drops_are_reported() -> None:
+    steps = _steps(_workflow())
+    run_e2e = _step(steps, "id", "e2e")
+    report = _step(steps, "name", "Report unexpected MCP drops")
+    upload = _step(steps, "uses", "actions/upload-artifact@")
+    assert steps.index(run_e2e) < steps.index(report) < steps.index(upload)
+    assert report["if"] == DROP_CHECK_IF
+    assert run_e2e["env"]["E2E_REAL_OUTPUT_DIR"] == OUTPUT_DIR
+    assert report["env"]["E2E_REAL_OUTPUT_DIR"] == OUTPUT_DIR
+    assert upload["with"]["path"] == OUTPUT_DIR
+    script = report["run"]
+    assert 'log="$E2E_REAL_OUTPUT_DIR/backend.log"' in script
+    assert f'grep -F -c "{_lost_log_line()}" "$log" || true' in script
+    warnings = [line for line in script.splitlines() if DROP_WARNING in line]
+    assert len(warnings) == 1 and "$extra" in warnings[0]
+    assert "$(" not in warnings[0] and "`" not in warnings[0]
+
+
+def test_intentional_drops_match_the_specs_that_cut_the_connection() -> None:
+    # 數的是程式裡的呼叫次數，不是實際執行次數：寫進迴圈或共用 helper 就會數錯
+    report = _step(_steps(_workflow()), "name", "Report unexpected MCP drops")
+    calls: dict[str, int] = {}
+    for path in E2E_SPECS.rglob("*.ts"):
+        if path == E2E_LIB / "mcp.ts":
+            continue
+        source = path.read_text(encoding="utf-8")
+        assert ABORT_SWITCH_PATH not in source, path.name  # 開關只經 lib/mcp.ts 打
+        if count := len(INTENTIONAL_DROP_CALL.findall(source)):
+            calls[path.name] = count
+    assert calls == {"mcp-recovery.spec.ts": int(report["env"]["INTENTIONAL_MCP_DROPS"])}
+
+
+def test_no_run_step_interpolates_expressions() -> None:
+    for step in _steps(_workflow()):
+        assert "${{" not in step.get("run", ""), step.get("name", step.get("uses"))
 
 
 def test_workflow_pins_actions_and_does_not_keep_the_checkout_credential() -> None:

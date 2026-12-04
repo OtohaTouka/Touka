@@ -26,7 +26,7 @@ E#17（ADR-0118）為了讓 `127.0.0.1` 與區網 IP 開的網頁能用，後端
    - 網頁最外層（`AuthProvider` 外面）的 `FrameGuard` 給 `npm run dev` 等不經過 serve 的情況：只要被框（`window.top !== window.self`，不分來源，和 `frame-ancestors 'none'` 一致）就只顯示一行「請直接用瀏覽器開這個網址」，`AuthProvider` 那一層從來不掛上、不續期、不打 API。判斷在模組載入時同步做：被框時 React 第一次畫面就只畫提示，主控台會出現一次 React 418（和預先產生的 HTML 不同），這是預期的。**不能**為了消掉這個錯誤把判斷移到 `useEffect` 或 `useSyncExternalStore`：那樣第一輪會照預先產生的 HTML 掛上 `AuthProvider`，被框的那份就會去續期換卡。正常開啟時匯出的 HTML 與主題腳本不變。
    - Touka 自己的框（成品預覽、流程圖）都用 `srcdoc`，不載入網頁本身，不受影響。
 6. **埠的解析只在 `utils/ports.py`**：`parse_port`（沿用 `int(str(value).strip())`，`bool` 不算，範圍 1～`sandbox_kernel.spec.MAX_PORT`）與 `url_port`（只取網址明寫的埠，**不**補 scheme 的預設埠：隔離層拿它擋 Touka 自己的埠，補了會擋到 80／443）。隔離層 `profiles.py` 的兩個私有函式改用它們，擋的埠不變；隔離層其他地方各自的埠檢查不動。
-7. **compose 把 `CHAT_PORT` 傳給後端**（`CHAT_PORT=${CHAT_PORT:-3001}`），和 `touka-chat` 發布的埠同一個值；實際驗證的後端另設 `CHAT_PORT=4903`（`localhost` 與 `127.0.0.1` 兩種名字都要能用）。
+7. **compose 把 `CHAT_PORT` 傳給後端**（`CHAT_PORT=${CHAT_PORT:-3001}`），和 `touka-chat` 發布的埠同一個值；實際驗證的後端另設 `CHAT_PORT=4903`（`localhost` 與 `127.0.0.1` 兩種名字都要能用）。〔2026-12-04 補記：實際驗證的埠可以整組換，`CHAT_PORT` 是 base+2，預設 4903；見 ADR-0295 決定 16。〕
 
 ## 修不到的
 

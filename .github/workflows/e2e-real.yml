@@ -1,19 +1,29 @@
 name: E2E Real
 
 # 實際驗證（ADR-0295）：真前端、真後端（smoke 沙盒）、假模型，不用任何金鑰、不連外部模型。
-# 先不列為必過：連續 20 次沒有因為測試不穩而失敗，再由維護者決定要不要改成必過。
+# 進 dev、main 的 PR，合進 dev 之後，每天一次測 dev（決定 17）。
+# 先不列為必過：dev 上連續 20 次沒有無故變紅（數法見決定 18），再由維護者決定要不要改成必過。
+# 排程只從預設分支（main）讀這個檔，main 收到之後才開始；常延後數小時；公開 repo 60 天沒有動靜
+# 會被停用；失敗通知寄給最初建立 workflow、最後改 cron 或重新啟用排程的人。
 
 on:
   pull_request:
     branches: [main, dev]
+  push:
+    branches: [dev]
+  schedule:
+    # 台北 03:23；避開整點，GitHub 文件說整點最容易延後或被丟掉
+    - cron: "23 19 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# 只有 PR 會取消舊的。同一組不取消時（預設 queue: single）GitHub 只留一個等候中、把較早等候的取消，
+# 所以合進 dev、排程、手動每次各自一組；不用 queue: max，它一個接一個排，合併密集時會塞住
 concurrency:
-  group: e2e-real-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: e2e-real-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   e2e-real:
@@ -26,10 +36,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # 排程從 main 讀這個檔，要明講測 dev；其他事件給空字串＝預設（PR 的合併結果、推送的 commit）
+          ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
+      # 排程那次在列表上顯示的 commit 是 main 的，看這一行才知道測了哪個 dev commit
+      - name: Tested commit
+        run: echo "::notice title=Tested commit::$(git rev-parse HEAD)"
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: "0.12.1"
-          enable-cache: true
+          # 排程在 main 的範圍跑、測的卻是 dev：不讀不寫快取，免得 dev 的快取被每個分支讀到
+          enable-cache: ${{ github.event_name != 'schedule' }}
           cache-dependency-glob: uv.lock
       - run: uv sync --locked --all-packages --python 3.12
         working-directory: .
@@ -40,9 +56,34 @@ jobs:
       - run: npm install -g --ignore-scripts --no-audit --no-fund npm@11.19.1
       - run: npm ci --ignore-scripts
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e:real
+      - id: e2e
+        run: npm run test:e2e:real
         env:
           E2E_REAL_OUTPUT_DIR: ${{ runner.temp }}/e2e-real-output
+      # 數產品寫進 backend.log 的斷線行，比故意斷的多就發警告；不讓工作失敗，決定 18 用它數無故變紅。
+      # INTENTIONAL_MCP_DROPS 要等於 spec 裡故意斷線的呼叫次數（靜態檢查會比）
+      - name: Report unexpected MCP drops
+        if: ${{ !cancelled() && steps.e2e.outcome != 'skipped' }}
+        env:
+          E2E_REAL_OUTPUT_DIR: ${{ runner.temp }}/e2e-real-output
+          INTENTIONAL_MCP_DROPS: "2"
+        run: |
+          log="$E2E_REAL_OUTPUT_DIR/backend.log"
+          drops=""
+          if [ -f "$log" ] && [ -r "$log" ]; then
+            drops=$(grep -F -c "MCP 連線中斷 server=e2e" "$log" || true)
+          fi
+          case $drops in
+            '' | *[!0-9]*)
+              echo "::warning title=MCP drop check skipped::backend.log is missing or unreadable"
+              exit 0
+              ;;
+          esac
+          echo "MCP drops in backend.log: $drops (intentional $INTENTIONAL_MCP_DROPS)"
+          extra=$((drops - INTENTIONAL_MCP_DROPS))
+          if [ "$extra" -gt 0 ]; then
+            echo "::warning title=Unexpected MCP drop::$extra unexpected; see backend.log and mcp-reconnects.log in the artifact"
+          fi
       # 截圖與失敗時的 trace 給人核對；內容只有沙盒假資料與用完就丟的測試帳號
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

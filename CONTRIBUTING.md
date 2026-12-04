@@ -116,8 +116,9 @@ python -B -m pytest tests/
 # 6. 前端測試（CI 會跑）：npm run test 會先產生 artifact runtime 再跑 vitest
 cd ToukaChat && npm run test && cd ..
 
-# 6-1. 實際驗證（CI 會跑，先不列為必過）：真前端、真後端、假模型，全在沙盒、不花額度。改到畫面或
-#      畫面會用到的後端行為時跑；要有 .venv 與 Playwright 的瀏覽器（npx playwright install chromium）
+# 6-1. 實際驗證（CI 在 PR、合進 dev 後、每天都跑，先不列為必過）：真前端、真後端、假模型，全在沙盒、
+#      不花額度。改到畫面，或改到要跨前後端、跨回合或重新整理後才組得出來的靈魂輸入時跑，並在同一個 PR
+#      附對應的測試；要有 .venv 與 Playwright 的瀏覽器（npx playwright install chromium）
 cd ToukaChat && npm run test:e2e:real && cd ..
 
 # 7. ToukaIDE 測試、型別檢查、建置（CI 會跑）：照順序一個跑完再跑下一個，compile 與 package 會寫同一個 dist/
