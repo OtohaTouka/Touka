@@ -171,7 +171,8 @@ RECENT_ELSEWHERE_NOTE = (
 # 第三次試用（第 153 項代試，2026-12-04）：建清單那一輪看到別段對話的 `task t1 done`，靈魂建了
 # 自己的 t1 後主動解釋那不是這張的。不是目前這張的步驟一律不帶編號（家、心跳也一樣；ADR-0343 §27）
 OTHER_LIST_TASK_DONE = "a task done"
-# 一定不是目前這張的標記；讀不到清單時的 `(this conversation)` 可能就是目前這張，照舊帶編號
+# 照模型看到的標記判斷（和 §26 一樣）：這兩種標記不帶編號。讀不到清單時的 `(this conversation)`
+# 可能就是目前這張，照舊帶；同時標成另一段對話的，偶爾其實是目前這張（換家搬來、共用那張），也不帶
 _OTHER_LIST_TAGS = frozenset({f" ({RECENT_ELSEWHERE})", f" ({RECENT_OTHER_LIST_HERE})"})
 # 讀看板失敗時 `_mission_line` 回的清單編號（清單編號是 uuid，不會是這個字）
 BOARD_UNREAD = "(unread)"

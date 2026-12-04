@@ -653,6 +653,10 @@ async def test_continuity_suite_shows_only_this_scenarios_timeline(
     assert "2/2 pulses, completed" in second
     assert f"{cs.OTHER_LIST_TASK_DONE} 20h 0m ago" in second
     assert "repair-0921" not in second
+    # 別段對話的完成不帶編號，看不出是哪一筆：改數筆數。情境 1 預放的與執行中記下的（live-1，沒有
+    # 對話、會標成另一段對話）若漏進情境 2，這裡會多出來
+    assert first.count(cs.OTHER_LIST_TASK_DONE) == 1
+    assert second.count(cs.OTHER_LIST_TASK_DONE) == 1
     assert "catalog-0815" not in second
     assert "live-1" not in second
     for block in blocks:

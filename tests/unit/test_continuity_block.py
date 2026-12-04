@@ -784,7 +784,7 @@ async def test_recent_completions_only_say_the_conversation_when_the_board_is_un
                  metadata={"mission_id": "m2", "task_id": "t1"})
     block = await _v1(here, mission_ctx=_ctx(here))
     assert f"- {cs.MISSION_LABEL}: unknown (read failed)" in block
-    # 這段對話的那筆可能就是目前這張，照舊帶編號；另一段對話的一定不是，不帶（§27）
+    # 這段對話的那筆可能就是目前這張，照舊帶編號；標成另一段對話的照標記不帶（§27）
     assert (
         f"task t1 done 10m ago, {_minute(NOW - 600)} ({cs.RECENT_HERE}); "
         f"{cs.OTHER_LIST_TASK_DONE} 20m ago, {_minute(NOW - 1200)} ({cs.RECENT_ELSEWHERE}) "

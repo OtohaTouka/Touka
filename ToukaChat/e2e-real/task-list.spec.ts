@@ -194,12 +194,13 @@ test("第二段對話問進度：給模型的備註把第一段做完的步驟�
   expect(creating?.toolText).toContain(PLAIN_PROGRESS_WORDS);
   // 第 153 項代試（12/04）：這一輪看到別段對話的「task t1 done」，靈魂建了自己的 t1 後主動解釋；
   // 不是目前這張的步驟不帶編號（ADR-0343 §27）
-  expect(creating?.allText).toContain(`${OTHER_LIST_TASK_DONE} `);
+  const elsewhereDone = new RegExp(`${OTHER_LIST_TASK_DONE} [^;\\n]*\\(another conversation\\)`);
+  expect(creating?.allText).toMatch(elsewhereDone);
   expect(creating?.allText).not.toContain("task R1");
   await sendAndFinish(page, askSecond, 0);
   await expect(dock(page)).toContainText("任務清單 0／2");
   const second = await promptFor(askSecond);
-  expect(second).toMatch(new RegExp(`${OTHER_LIST_TASK_DONE} [^;\\n]*\\(another conversation\\)`));
+  expect(second).toMatch(elsewhereDone);
   expect(second).not.toContain("task R1");
   expect(second).toContain(RECENT_ELSEWHERE_TAG);
   expect(second).toContain(RECENT_BACKGROUND_NOTE);
