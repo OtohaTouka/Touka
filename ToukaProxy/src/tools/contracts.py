@@ -21,7 +21,7 @@ from memory_server.tools.contracts import (
 )
 from pydantic import Field, ValidationError, field_validator, model_validator
 from src.models import dev_channel as dev_channel_model
-from src.services.git_read import MAX_LOG
+from src.services.git_read import DEFAULT_LOG, MAX_LOG
 from src.services.tool_errors import VALIDATION_ERROR, build_tool_error
 from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
 from src.utils.git_command import MAX_COMMIT_MESSAGE_CHARS, MAX_COMMIT_PATHS
@@ -454,7 +454,9 @@ class DevReportInput(PublicToolInput):
         max_length=dev_channel_model.MAX_WHAT_HAPPENED_CHARS,
         description="發生什麼事（可貼錯誤訊息）",
     )
-    doing: str = Field("", max_length=dev_channel_model.MAX_DOING_CHARS, description="當時在做什麼")
+    doing: str = Field(
+        "", max_length=dev_channel_model.MAX_DOING_CHARS, description="當時在做什麼"
+    )
     tool_name: str = Field(
         "", max_length=dev_channel_model.MAX_TOOL_NAME_CHARS, description="和哪個工具有關"
     )
@@ -536,7 +538,7 @@ class GitLogInput(PublicToolInput):
     """Public input model for GitLog."""
 
     action: Literal["log"]
-    limit: int = Field(20, ge=1, le=MAX_LOG, description="最近幾個 commit")
+    limit: int = Field(DEFAULT_LOG, ge=1, le=MAX_LOG, description="最近幾個 commit")
 
 
 class GitBranchesInput(PublicToolInput):

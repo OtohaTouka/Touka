@@ -2,8 +2,8 @@
 
 - 專案只來自對話（不收參數），過共用專案根閘門（``structural=True``）；沒有專案或被拒都不讀。
 - 四個動作：status、diff（有／沒有 path、staged）、log、branches；每次呼叫只讀一次 git。
-- 輸出：名稱、訊息與 diff 行裡不可印的字元跳脫（diff 留 tab），整份截到 60 KB，再遮疑似金鑰；
-  ``.env`` 類只說隱藏。
+- 輸出：名稱、訊息與 diff 行裡不可印的字元跳脫成 ``\\u{XXXX}``（diff 留 tab），組到 60 KB 就停；
+  先遮疑似金鑰（私鑰遮到結尾標記）再截到 60 KB；``.env`` 類只說隱藏。
 - 三種模式都直接放行（read_only），子代理（含只能看的）也能用。
 
 用 tmp 裡的 repo（沙盒的真 git），不碰 ``data/``。
@@ -24,9 +24,16 @@ from src.services import git_read
 from src.services.project_root_gate import ProjectRootVerdict
 from src.tools.builtin import git_tool, tool_registry
 from src.tools.contracts import validate_native_arguments
+from src.utils.git_diff import NO_NEWLINE
 from src.utils.hidden_text import escape_hidden
 from src.utils.one_at_a_time import OneAtATime
-from src.utils.secrets import mask_found_secrets, redact_secrets_from_content
+from src.utils.presence import PARENT_IDENTITY, SUBAGENT_ROLE
+from src.utils.secrets import (
+    PRIVATE_KEY_MAX_CHARS,
+    PRIVATE_KEY_TO_END,
+    mask_found_secrets,
+    redact_secrets_from_content,
+)
 from src.utils.time_utils import get_monotonic_ms
 
 from tests.support.real_git import real_git
@@ -123,6 +130,20 @@ async def test_diff_without_a_path_lists_the_changed_files(repo):
     assert ".env" not in staged.splitlines()
 
 
+async def test_diff_without_a_path_says_when_the_file_list_was_cut(repo):
+    """status 只列前 500 個檔（新檔也佔名額）：被截斷時不能說「沒有改動」."""
+    git, root, _ = repo
+    (root / "zz.txt").write_bytes(b"z\n")
+    git(root, "add", "zz.txt")
+    git(root, "commit", "-q", "-am", "zz")
+    (root / "zz.txt").write_bytes(b"Z\n")
+    for i in range(git_read.MAX_STATUS_FILES + 10):
+        (root / f"b{i:03d}.tmp").write_bytes(b"x")
+    out = await _run("diff")
+    assert "No unstaged changes." not in out
+    assert f"first {git_read.MAX_STATUS_FILES} files" in out
+
+
 async def test_a_secret_like_file_only_says_it_is_hidden(repo):
     out = await _run("diff", path=".env")
     assert "Content not shown" in out
@@ -168,42 +189,79 @@ async def test_names_messages_and_lines_escape_characters_that_hide_or_fake_text
     git(root, "commit", "-q", "-m", "evil\u202esubject\x1b[31m")
     status = await _run("status")
     assert "\u202e" not in status
-    assert "x\\u202eexe.js" not in status  # 已 commit、沒改：不在檔案清單
+    assert "x\\u{202e}exe.js" not in status  # 已 commit、沒改：不在檔案清單
     log = await _run("log")
-    assert "evil\\u202esubject\\u001b[31m" in log
+    assert "evil\\u{202e}subject\\u{001b}[31m" in log
     assert "\x1b" not in log
     (root / "x\u202eexe.js").write_bytes(b"a\xe2\x80\x8bb\tc\nnew\n")
     diff = await _run("diff", path="x\u202eexe.js")
-    assert "x\\u202eexe.js: modified" in diff
+    assert "x\\u{202e}exe.js: modified" in diff
     assert "+new" in diff.splitlines()
     assert "\u200b" not in diff
 
 
-def test_escaping_matches_the_web_ui_rule():
-    """同前端 ``shownGitText``：控制、格式、私用、未指派、行段分隔、孤立代理、一般空白以外的空白."""
+def test_escaping_marks_the_same_characters_as_the_web_ui():
+    r"""同前端 ``shownGitText`` 的字元（控制、格式、私用、未指派、行段分隔、孤立代理、特殊空白）.
+
+    寫法是 ``\u{XXXX}``（前端給人看，是 ``\uXXXX``）：結尾是 ``}``，後面的字才算新的字，開頭要字
+    邊界的金鑰樣式照樣比得到。
+    """
     assert escape_hidden("a\\b") == "a\\\\b"
     assert escape_hidden("a b") == "a b"
-    for ch, code in [("\n", "\\u000a"), ("\u00a0", "\\u00a0"), ("\u2028", "\\u2028"),
-                     ("\ue000", "\\ue000"), ("\U000e0041", "\\U000e0041"), ("\ud800", "\\ud800"),
-                     ("\u0378", "\\u0378")]:  # fmt: skip
+    for ch, code in [("\n", "\\u{000a}"), ("\u00a0", "\\u{00a0}"), ("\u2028", "\\u{2028}"),
+                     ("\ue000", "\\u{e000}"), ("\U000e0041", "\\u{e0041}"), ("\ud800", "\\u{d800}"),
+                     ("\u0378", "\\u{0378}")]:  # fmt: skip
         assert escape_hidden(f"x{ch}y") == f"x{code}y"
     # 預設可忽略、卻不是格式字元的（組合字元連接符、蒙古文選擇符、異體字選擇符）與點字空白
     for code in (0x034F, 0x180B, 0xFE00, 0xE0100, 0x2800):
-        assert escape_hidden(f"x{chr(code)}y").startswith("x\\")
+        assert escape_hidden(f"x{chr(code)}y") == f"x\\u{{{code:04x}}}y"
     # 一般文字留下 tab、全形空白、表情符號的選擇符；名稱（分支、檔名）連它們也跳脫
     keeps = "\t" + chr(0x3000) + chr(0xFE0F)
     assert escape_hidden(f"a{keeps}b") == f"a{keeps}b"
-    assert escape_hidden(f"main{chr(0xFE0F)}", name=True) == "main\\ufe0f"
-    assert escape_hidden("a\tb", name=True) == "a\\u0009b"
+    assert escape_hidden(f"main{chr(0xFE0F)}", name=True) == "main\\u{fe0f}"
+    assert escape_hidden("a\tb", name=True) == "a\\u{0009}b"
+
+
+@pytest.mark.parametrize("before", ["\ufeff", "\u00a0", "\u200b", "\x1b", "\x0b"])
+async def test_a_key_right_after_an_escaped_character_is_still_masked(repo, before):
+    """BOM 開頭的權杖檔、NBSP、零寬字元、ESC 緊接在金鑰前面：跳脫完照樣遮得到."""
+    _git, root, _ = repo
+    aws = "AKIA" + "ABCDEFGHIJKLMNOP"
+    (root / "a.txt").write_bytes(f"{before}{KEY}\nid={before}{aws}\n".encode())
+    out = await _run("diff", path="a.txt")
+    assert KEY not in out
+    assert aws not in out
+    assert out.count("<redacted>") == 2
 
 
 async def test_crlf_files_do_not_show_a_cr_on_every_line(repo):
-    _git, root, _ = repo
+    git, root, _ = repo
+    (root / "a.txt").write_bytes(b"one\r\ntwo\r\n")
+    git(root, "commit", "-q", "-am", "crlf")
     (root / "a.txt").write_bytes(b"one\r\nTWO\r\n")
     out = await _run("diff", path="a.txt")
     assert "+TWO" in out.splitlines()
-    assert "\\u000d" not in out
+    assert "\\u{000d}" not in out
     assert "CRLF line endings" in out
+
+
+async def test_mixed_line_endings_show_each_cr(repo):
+    """只有部分行是 CRLF（或改動只是加了 CR）：每個 CR 都寫出來，不然兩行看起來一模一樣."""
+    _git, root, _ = repo
+    (root / "a.txt").write_bytes(b"one\r\nTWO\n")
+    out = await _run("diff", path="a.txt")
+    assert "+one\\u{000d}" in out.splitlines()
+    assert "-one" in out.splitlines()
+    assert "+TWO" in out.splitlines()
+    assert "CRLF line endings" not in out
+
+
+async def test_the_no_newline_marker_is_shown_as_git_shows_it(repo):
+    _git, root, _ = repo
+    (root / "a.txt").write_bytes(b"one\nTWO")
+    out = await _run("diff", path="a.txt")
+    assert NO_NEWLINE in out.splitlines()
+    assert "\\" + NO_NEWLINE not in out
 
 
 async def test_secrets_in_the_output_are_masked(repo):
@@ -216,13 +274,89 @@ async def test_secrets_in_the_output_are_masked(repo):
     assert KEY not in await _run("log")
 
 
-def test_a_private_key_hides_everything_after_its_marker():
-    text = "+ok\n+-----BEGIN RSA PRIVATE KEY-----\n+MIIEabc\n+-----END RSA PRIVATE KEY-----\n+after"
-    masked = mask_found_secrets(text)
-    assert masked == "+ok\n+<redacted>"
-    # 前一個命中蓋到私鑰標記的開頭（標頭的值吃到 -----BEGIN）：私鑰照樣遮到最後
-    header = "+Authorization: Bearer -----BEGIN RSA PRIVATE KEY-----\n+MIIEabc\n+after"
-    assert mask_found_secrets(header) == "+<redacted>"
+def test_a_private_key_is_hidden_up_to_its_end_marker():
+    begin, end = "-----BEGIN RSA PRIVATE KEY-----", "-----END RSA PRIVATE KEY-----"
+    whole = f"+ok\n+{begin}\n+MIIEabc\n+{end}\n+after"
+    assert mask_found_secrets(whole) == "+ok\n+<redacted>\n+after"
+    # 沒有結尾標記（diff 只有開頭那段、commit 訊息裡的標記）或太遠：遮到最後，並說明
+    assert mask_found_secrets(f"+ok\n+{begin}\n+MIIEabc\n+after") == f"+ok\n+{PRIVATE_KEY_TO_END}"
+    far = f"{begin}\n" + "A" * PRIVATE_KEY_MAX_CHARS + f"\n{end}\nafter"
+    assert mask_found_secrets(far) == PRIVATE_KEY_TO_END
+    # 前一個命中蓋到私鑰標記的開頭（標頭的值吃到 -----BEGIN）：照樣遮到結尾標記
+    header = f"+Authorization: Bearer {begin}\n+MIIEabc\n+{end}\n+after"
+    assert mask_found_secrets(header) == "+<redacted>\n+after"
+    open_header = f"+Authorization: Bearer {begin}\n+MIIEabc"
+    assert mask_found_secrets(open_header) == f"+{PRIVATE_KEY_TO_END}"
+    # SSH2 與 PuTTY 的結尾
+    ssh2 = "---- BEGIN SSH2 PRIVATE KEY ----\nAAAA\n---- END SSH2 PRIVATE KEY ----\nz"
+    assert mask_found_secrets(ssh2) == "<redacted>\nz"
+    putty = "PuTTY-User-Key-File-3: ssh-ed25519\nPrivate-Lines: 1\nAAAA\nPrivate-MAC: 0a1b\nz"
+    assert mask_found_secrets(putty) == "<redacted>\nz"
+
+
+def test_a_key_at_the_60_kb_cut_is_masked_before_cutting():
+    """先截才遮的話，剛好被截斷的金鑰剩下的字比不到樣式，前面那幾個字會露出來."""
+    keep = git_tool.MAX_OUTPUT_BYTES - len(git_tool.CUT_NOTE.encode())
+    out = git_tool._shown("x" * (keep - 10) + " " + KEY + "\n" + "y" * 1000)
+    assert out.endswith(git_tool.CUT_NOTE)
+    assert len(out.encode()) <= git_tool.MAX_OUTPUT_BYTES
+    assert "ghp_" not in out
+
+
+def _escaped_sizes(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    sizes, real = [], git_tool.escape_hidden
+
+    def counted(text: str, **kwargs: Any) -> str:
+        out = real(text, **kwargs)
+        sizes.append(len(out))
+        return out
+
+    monkeypatch.setattr(git_tool, "escape_hidden", counted)
+    return sizes
+
+
+def _commits(count: int, subject: str) -> list[git_read.CommitInfo]:
+    return [
+        git_read.CommitInfo(f"{i:040x}", f"{i:07x}", subject, 1_700_000_000, "me")
+        for i in range(count)
+    ]
+
+
+@pytest.mark.parametrize("action", ["status", "log", "branches"])
+async def test_formatting_stops_once_the_output_is_over_60_kb(repo, monkeypatch, action):
+    """後面反正會被截掉：累計超過 60 KB 就不再組、不再跳脫（跳脫在事件迴圈上做，每字約 0.5 µs）."""
+    subject = "\x01" * git_read.MAX_SUBJECT_CHARS  # 跳脫後 8 倍長
+    files = tuple(git_read.FileState(f"d/{'p' * 4000}{i}", ".", "M") for i in range(500))
+    found = git_read.GitStatus(
+        git_read.OK, branch="main", files=files, recent_commits=tuple(_commits(5, subject))
+    )
+
+    async def fake_status(_root: str) -> git_read.GitStatus:
+        return found
+
+    async def fake_log(_root: str, _limit: int) -> list[git_read.CommitInfo]:
+        return _commits(git_read.MAX_LOG, subject)
+
+    async def fake_branches(_root: str) -> tuple[str, list[tuple[str, str]]]:
+        return "main", [(f"{'b' * 240}{i:05d}", "0" * 40) for i in range(10_000)]
+
+    monkeypatch.setattr(git_read, "status", fake_status)
+    monkeypatch.setattr(git_read, "log", fake_log)
+    monkeypatch.setattr(git_read, "branches", fake_branches)
+    sizes = _escaped_sizes(monkeypatch)
+    out = await (_run(action, limit=git_read.MAX_LOG) if action == "log" else _run(action))
+    assert out.endswith(git_tool.CUT_NOTE)
+    assert sum(sizes) < 2 * git_tool.MAX_OUTPUT_BYTES, sum(sizes)
+
+
+async def test_a_commit_time_out_of_range_shows_a_question_mark(repo, monkeypatch):
+    """很遠的未來（Windows 上一萬年內也會）讓時間換算失敗：只顯示問號，log 與 status 照常."""
+
+    async def far_log(_root: str, _limit: int) -> list[git_read.CommitInfo]:
+        return [git_read.CommitInfo("a" * 40, "aaaaaaa", "far", 99_999_999_999_999, "me")]
+
+    monkeypatch.setattr(git_read, "log", far_log)
+    assert await _run("log") == "aaaaaaa ? me: far"
 
 
 async def test_output_is_cut_at_60_kb(repo):
@@ -332,6 +466,37 @@ async def test_one_soul_reads_one_at_a_time(repo, monkeypatch):
     assert (await first).startswith("On branch main")
     assert (await second).startswith("On branch main")
     assert (await _run("status")).startswith("On branch main")
+
+
+def _subagent(name: str, parent: AgentIdentity) -> tuple[AgentIdentity, dict]:
+    """真的子代理的樣子：每個都有自己的 agent_id，ctx 記著派它的靈魂（subagent_tools）."""
+    identity = AgentIdentity.for_role(agent_id=f"__subagent_{name}__", role=SUBAGENT_ROLE)
+    return identity, {"project_id": "p1", "subagent_run": True, PARENT_IDENTITY: parent}
+
+
+async def test_subagents_of_one_soul_share_its_one_read(repo, monkeypatch):
+    """子代理每次派出都有新的 agent_id：要算在派它的靈魂頭上，不然同時跑的子代理會佔滿名額."""
+    real, release = git_read.status, asyncio.Event()
+
+    async def held(root: str) -> Any:
+        await release.wait()
+        return await real(root)
+
+    monkeypatch.setattr(git_read, "status", held)
+    first_id, first_ctx = _subagent("aaaaaaaa", SOUL)
+    first = asyncio.ensure_future(git_tool.git("status", identity=first_id, _ctx=first_ctx))
+    await asyncio.sleep(0)
+    second_id, second_ctx = _subagent("bbbbbbbb", SOUL)
+    second = git_tool.git("status", identity=second_id, _ctx=second_ctx)
+    assert _error(await asyncio.wait_for(second, 5))["reason"] == "busy"
+    assert _error(await asyncio.wait_for(_run("status"), 5))["reason"] == "busy"  # 靈魂自己也算
+    other = AgentIdentity.for_role("soulY", "Owner", is_human=False, capabilities=[])
+    third_id, third_ctx = _subagent("cccccccc", other)
+    third = asyncio.ensure_future(git_tool.git("status", identity=third_id, _ctx=third_ctx))
+    await asyncio.sleep(0)
+    release.set()
+    assert (await first).startswith("On branch main")
+    assert (await third).startswith("On branch main")
 
 
 async def test_a_read_only_subagent_can_use_it(repo):

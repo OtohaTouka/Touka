@@ -48,8 +48,8 @@ def remove_hidden_characters(
     return kept, len(text) - len(kept)
 
 
-# 顯示時跳脫（ADR-0341 PR 4b 的 git 工具；同前端 ``lib/git_display.ts``）：看不見的字元（含
-# ``IGNORABLE_RANGES``）、一般空白以外的空白（不換行空白、全形空白等）與點字空白都寫成跳脫碼
+# 顯示時跳脫（ADR-0341 PR 4b 的 git 工具；跳脫的字元同前端 ``lib/git_display.ts``）：看不見的字元
+# （含 ``IGNORABLE_RANGES``）、一般空白以外的空白（不換行空白、全形空白等）與點字空白都寫成跳脫碼
 _ESCAPED_CATEGORIES: Final = HIDDEN_CATEGORIES | {"Zs"}
 _BLANK_LOOKING: Final = frozenset({chr(0x2800)})  # 點字空白：看起來是空白，類別卻是 So
 # 一般文字（commit 訊息、diff 的行）照樣顯示：tab、全形空白、表情符號的兩個選擇符；名稱（檔名、
@@ -66,18 +66,18 @@ def _escaped(ch: str, name: bool) -> bool:
 
 
 def escape_hidden(text: str, *, name: bool = False) -> str:
-    r"""把看不見的字元與一般空白以外的空白寫成 ``\uXXXX``（BMP 外 ``\UXXXXXXXX``）.
+    r"""把看不見的字元與一般空白以外的空白寫成 ``\u{XXXX}``（至少 4 位十六進位）.
 
-    反斜線寫成兩個（跳脫碼才不會被偽造）；一般空白照原樣。``name`` 是 False 時另外留下
-    ``_TEXT_KEEPS``。
+    結尾是 ``}``：緊接在後的字是新的字的開頭，開頭要字邊界的金鑰樣式（``ghp_``、``sk-``、``AKIA``）
+    照樣比得到（前端給人看，寫成 ``\uXXXX``，跳脫的字元相同）。反斜線寫成兩個（跳脫碼才不會
+    被偽造）；一般空白照原樣。``name`` 是 False 時另外留下 ``_TEXT_KEEPS``。
     """
     out: list[str] = []
     for ch in text:
-        code = ord(ch)
         if ch == "\\":
             out.append("\\\\")
         elif _escaped(ch, name):
-            out.append(f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}")
+            out.append(f"\\u{{{ord(ch):04x}}}")
         else:
             out.append(ch)
     return "".join(out)
