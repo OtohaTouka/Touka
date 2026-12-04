@@ -5761,10 +5761,17 @@
       }
     },
     "ToukaProxy/src/tools/builtin/git_tool.py": {
-      "_shown": {
+      "_name": {
         "parameters": [
-          "text",
-          "keep"
+          "text"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_text": {
+        "parameters": [
+          "text"
         ],
         "kwargs": null,
         "reads": [],
