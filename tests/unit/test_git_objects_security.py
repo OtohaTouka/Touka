@@ -791,7 +791,44 @@ def test_a_commit_is_parsed():
     found = parse_commit(data)
     assert found.tree == "1" * 40 and found.parents == ("2" * 40, "3" * 40)
     assert found.time == 1_700_000_000 and found.subject == "Subject line"
-    assert found.author.startswith("A U Thor") and found.message == "Subject line\n\nBody\n"
+    assert found.author.startswith("A U Thor") and found.committer.startswith("C O Mitter")
+
+
+def test_only_the_start_of_a_huge_commit_is_decoded():
+    """一個 commit 可到 32 MiB：整份訊息不解碼、不留，作者與 committer 也只解碼開頭.
+
+    解碼成字串最多變 4 倍（一個 BMP 以外的字），好幾個一起留著會吃掉好幾 GiB。
+    """
+    limit = git_objects.MAX_COMMIT_TEXT_BYTES
+    emoji = "\U0001f600".encode()
+    message = emoji + b"a" * (2 * limit) + b"\n\n" + emoji + b"b" * (4 * limit)
+    data = commit("1" * 40, (), message)
+    data = data.replace(b"author A U Thor", b"author " + b"n" * (3 * limit), 1)
+    data = data.replace(b"committer C O Mitter", b"committer " + b"m" * (3 * limit), 1)
+    found = parse_commit(data)
+    assert found.subject == "\U0001f600" + "a" * (limit - len(emoji))
+    assert found.author == "n" * limit
+    assert found.committer == "m" * limit
+    assert found.time == 1_700_000_000  # 時間在很長的那行最後，照樣讀得到
+    assert not hasattr(found, "message")
+
+
+def test_a_subject_cut_inside_a_character_is_still_text():
+    limit = git_objects.MAX_COMMIT_TEXT_BYTES
+    found = parse_commit(commit("1" * 40, (), b"a" + "\u4e2d".encode() * limit))
+    assert found.subject.startswith("a\u4e2d")
+    assert len(found.subject.encode()) <= limit + 3  # 切到半個字時補一個替代字元
+
+
+def test_parsing_a_huge_commit_does_not_copy_its_message():
+    data = commit("1" * 40, (), "\U0001f600".encode() + b"a" * (4 * 1024 * 1024))
+    tracemalloc.start()
+    try:
+        parse_commit(data)
+        _now, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < len(data) // 4, peak
 
 
 @pytest.mark.parametrize(
