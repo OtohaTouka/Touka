@@ -38,6 +38,7 @@ import {
   lastToolResultForModel,
 } from "./lib/hook_checks";
 import { HANG_MS, HOOK_FORM_ANSWER, SUBAGENT_CONTEXT, hookUrl } from "./lib/hook_sink";
+import { ensureMcpConnected } from "./lib/mcp";
 import {
   addHttpHook,
   composer,
@@ -489,6 +490,7 @@ test("心跳的模型失敗：StopFailure 有發，結束原因是模型失敗�
 });
 
 test("MCP 要資料：hook 回代填時表單照樣跳，答案是人填的，也發通知", async ({ page }, info) => {
+  await ensureMcpConnected(adminToken, info);
   await openHooksTab(page);
   await enableHooks(page);
   await addHttpHook(page, "Elicitation", {
@@ -539,6 +541,7 @@ test("MCP 要資料：hook 回代填時表單照樣跳，答案是人填的，�
 });
 
 test("MCP 要資料：hook 拒絕時不跳表單，也不發通知", async ({ page }, info) => {
+  await ensureMcpConnected(adminToken, info);
   await openHooksTab(page);
   await enableHooks(page);
   await addHttpHook(page, "Elicitation", {

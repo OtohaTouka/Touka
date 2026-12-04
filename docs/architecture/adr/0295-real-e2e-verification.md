@@ -4,7 +4,7 @@
 - 日期：2026-11-04
 - 決策者：維護者
 - 相關：ADR-0103（smoke 反死鎖）、ADR-0214（測試沙盒）、ADR-0243（臨時查驗限沙盒）、ADR-0292（Hook）。
-- 影響範圍：新增 `tests/e2e/serve_real_backend.py`、`ToukaChat/playwright.real.config.ts`、`ToukaChat/e2e-real/`、`.github/workflows/e2e-real.yml`、`tests/lint/test_e2e_real_contract.py`；修改 `ToukaChat/package.json`（`test:e2e:real`）、`ToukaChat/knip.config.ts`、`ToukaChat/tsconfig.build.json`、`ToukaChat/scripts/lib/orphaned_tests_logic.ts`（`e2e-real/` 不是 Vitest 測試）；丙-2 新增 `tests/e2e/fake_mcp_server.py`；2026-11-09 新增 `tests/e2e/proactor_close_fix.py`（決定 12）；2026-12-03 `serve_real_backend.py` 多一個參數 `--reviewer-model`（決定 13）。環境本身沒有改產品程式。
+- 影響範圍：新增 `tests/e2e/serve_real_backend.py`、`ToukaChat/playwright.real.config.ts`、`ToukaChat/e2e-real/`、`.github/workflows/e2e-real.yml`、`tests/lint/test_e2e_real_contract.py`；修改 `ToukaChat/package.json`（`test:e2e:real`）、`ToukaChat/knip.config.ts`、`ToukaChat/tsconfig.build.json`、`ToukaChat/scripts/lib/orphaned_tests_logic.ts`（`e2e-real/` 不是 Vitest 測試）；丙-2 新增 `tests/e2e/fake_mcp_server.py`；2026-11-09 新增 `tests/e2e/proactor_close_fix.py`（決定 12）；2026-12-03 `serve_real_backend.py` 多一個參數 `--reviewer-model`（決定 13）；2026-12-04 `fake_mcp_server.py` 的閒置時間與斷線開關、新增 `ToukaChat/e2e-real/lib/mcp.ts` 與 `mcp-recovery.spec.ts`、`lib/constants.ts` 的 `E2E_REAL_PORT_BASE`、`lib/static_web.ts` 核對建置的後端網址、`lib/fake_model.ts` 與 `lib/hook_sink.ts` 的閒置時間（決定 15、16）。環境本身沒有改產品程式。
 
 ## 背景
 
@@ -19,7 +19,7 @@
    - 模型設定只有本機的假模型。設定裡的金鑰是標明不是真金鑰的固定字串，用來確認設定值不會出現在 hook 的事件內容。
 3. **看結束碼，不看有沒有跑完**：測試結束時關掉後端的標準輸入，後端正常結束；atexit 清沙盒、把外連違規變成非 0 結束碼，Playwright 的 global teardown 看到非 0 就判整體失敗，錯誤訊息帶出被擋的目的地。逾時才強制結束，此時也判失敗，並且只刪後端印出來、核對過位置的沙盒路徑。teardown 也確認 `backend.log` 裡沒有測試帳號的密碼，因為它會傳成 CI 產物。
 4. **設定走畫面，準備走 API**：設定 hook、觸發、看執行紀錄都走畫面。帳號與靈魂的準備，以及每個測試開始前的重置走 API，而且要排在瀏覽器登入之前（再登入會換掉瀏覽器的 refresh token）。〔2026-11-30 補記：ADR-0334 之後每次登入各算一處裝置，API 再登入不會換掉瀏覽器的卡；順序照舊，理由不再成立。〕
-5. **固定埠 4901～4905**：前端建置時要寫死後端網址。被占用就報錯，不碰別的程式；後端與假 MCP 的埠先確認空著，否則會打到別人身上。
+5. **固定埠 4901～4905**：前端建置時要寫死後端網址。被占用就報錯，不碰別的程式；後端與假 MCP 的埠先確認空著，否則會打到別人身上。〔2026-12-04 修訂：預設仍是 4901～4905，可以整組換，見決定 16。〕
 6. **輸出放在 repo 外面**：`E2E_REAL_OUTPUT_DIR`，預設系統暫存的 `touka-e2e-real`。每條路徑留截圖給審查員核對；trace 只在失敗時留，內容只有沙盒假資料與用完就丟的測試帳號。CI 把這個資料夾傳成產物，保留 7 天。
 7. **放寬登入限制只限這個沙盒**：每次頁面載入都會換一次 refresh token，產品預設的次數上限不夠跑完整套，`serve_real_backend.py` 放寬 `AUTH_RATE_LIMIT_MAX`。產品設定不變。
 8. **GitHub 上的自動檢查先不列為必過**：每個進 dev 和 main 的 PR 都跑，不用 secrets。瀏覽器測試可能不穩，連續 20 次沒有因為測試不穩而失敗，再由維護者決定要不要改成必過。
@@ -31,10 +31,17 @@
     - 產品不受這個修正影響。正式部署只有 Linux（ADR-0116），`run_proxy.ps1` 用 `--reload`，uvicorn 這時選 Selector 迴圈，都不走這段；其他沒有 reload 的 Windows 啟動方式（`src/main.py` 直接跑、Heartbeat、Dispatch）仍可能遇到，連按兩次 Ctrl+C 也出不來，不在這次範圍。
 13. **審查員用假模型、一律放行（2026-12-03）**：`serve_real_backend.py` 在載入產品之前，把沙盒 `autonomy.json` 的 `auto_review.model` 設成假模型（名稱由 `lib/backend.ts` 傳入）。設定頁的審查員選單只收原生供應商的模型，這一項走不了畫面，是決定 4 的例外。假模型認出審查員的呼叫（系統提示的開頭、沒帶工具）就回放行，用量放大到畫面看得到金額。聊天裡只有切到 Auto 的對話會送審，其他聊天情境都是 Manual。心跳是 Auto，但沒有人在場時審查員直接轉人、不問模型，心跳的提示也不叫工具，所以都不受影響。審查員擋什麼、放什麼不在這裡驗，由單元測試涵蓋。
 14. **畫面功能的 PR 附實際驗證（2026-12-03，維護者核准）**：新增或改變畫面上看得到的功能時，同一個 PR 要加對應的實際驗證測試；元件測試看不到真的後端事件、每 8 秒的查詢與存檔。第一批補的是子代理卡片與審查員花費（ADR-0342 PR B、PR C）。
+15. **假伺服器撐得比客戶端久，MCP 斷線不連帶（2026-12-04，維護者核准第 151 項第 3 題甲：只改測試）**：PR #220 的第一次執行有 3 條 MCP 測試一起紅，後端紀錄 `MCP 連線中斷 server=e2e：ReadError`，重跑全綠。原因是閒置切斷的時間對撞：產品的 HTTP 客戶端閒置 5 秒丟連線，uvicorn 與 Node 的伺服器預設也是 5 秒，而伺服器從送完回應就開始計時、比客戶端早一點；客戶端剛好拿伺服器已經關掉的連線送請求，就收到 ReadError（Windows 多半是 RemoteProtocolError）。MCP 客戶端把它往外拋，整條連線結束；產品不自動重連，之後的 MCP 測試全部失敗。只用 uvicorn＋httpx 的本機實驗：閒置 0.2 秒、請求間隔 0.2 秒時 300 次錯 63 次，閒置 600 秒時 0 次。
+    - 假 MCP、假模型、hook 接收端的閒置時間都設成 1 小時，永遠是客戶端先丟連線；`tests/lint/test_e2e_real_contract.py` 釘住三處都至少 60 秒。
+    - 假 MCP 多一個只給測試用的斷線開關（`/control/abort-next`，只綁本機）：下一個帶 id 的 MCP 請求（可只限 `tools/call`）在回應前把那條連線硬斷，重現產品的失聯。
+    - 用 MCP 的測試開頭呼叫 `ensureMcpConnected`（`lib/mcp.ts`）：連著就不做事；只有確實是連線斷了（`backend.log` 多了斷線紀錄而且狀態是 error）才按重新啟動，並寫一行到輸出資料夾的 `mcp-reconnects.log`、印到 stderr、加註記；清單是空的、開機沒連上、斷路器開著或其他錯誤，一律讓測試失敗。只看斷線紀錄、不看 `last_error`：工具呼叫中途斷線時，工具失敗的錯誤可能比斷線的晚寫進去。
+    - 隔離只擋連帶：真的又斷線時，斷在用 MCP 的測試裡，那一條照樣紅；斷在不用 MCP 的測試裡，只會留下一筆 `reconnect`，CI 照樣綠、要看產物才知道。算「連續 20 次沒有因為不穩而失敗」（決定 8）時，`mcp-reconnects.log` 裡有不是 `mcp-recovery.spec.ts` 的 `reconnect` 紀錄，那次也算一次不穩。
+16. **埠可以整組換（2026-12-04，修訂決定 5）**：環境變數 `E2E_REAL_PORT_BASE`（沒設是 4901；整數、1024～65531）決定五個埠（base～base+4），非預設時輸出資料夾預設改成 `touka-e2e-real-<base>`。前端建置時把後端網址寫進打包好的程式，`static_web.ts` 啟動前核對 `out/` 裡有這次的後端網址，對不上（用別的 base 建的，或被平常的 `next build` 蓋掉）就報錯。同一個工作資料夾不能同時跑兩套（`out/` 與產生的檔共用），要同時跑請用不同工作資料夾與不同 base。
 
 ## 碰不到的地方
 
 - 不經 nginx 與 Docker（部署路徑另有測試）。
+- 產品的 MCP 連線斷了不會自動重連（`_on_connection_lost` 只記錯誤）：`mcp-recovery.spec.ts` 釘住這個現況，產品改成自動重連時要改這支。真的 MCP 伺服器若也用 uvicorn 預設的 5 秒閒置，平常使用也可能遇到同一種斷線（決定 15），這裡不驗。
 - 不起心跳服務：喚醒由測試打端點（決定 11），排程與 Heartbeat 服務那一段沒有走到。
 - 手動切分（`export_legacy`）只歸檔，剪是前端做的，沒有對應的事件，所以 PreCompact、PostCompact 只走自動剪裁。
 - PostCompact 心跳與聊天兩條都驗。聊天側剪裁和收尾保存搶版本 2026-11-06 修好（ADR-0302），聊天那條另驗存檔真的變短、摘要只叫一次模型、下一則不用恢復，收尾保存拖慢在上限內與超過上限各一條。

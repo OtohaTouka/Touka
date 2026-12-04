@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { SessionActivity } from "@/lib/types";
+import type { McpServerStatus, SessionActivity } from "@/lib/types";
 import {
   API_ORIGIN,
   ENV_EMAIL,
@@ -121,6 +121,16 @@ export async function createProject(token: string, id: string, name: string): Pr
     root_path: path.join(sandboxRoot, "e2e-real-project"),
     description: "實際驗證用",
   });
+}
+
+/** 產品看到的 MCP 伺服器狀態；每次會對連著的伺服器做一次健康檢查（list_tools）。 */
+export async function mcpServers(token: string): Promise<McpServerStatus[]> {
+  return (await call<{ servers: McpServerStatus[] }>("GET", "/v1/mcp/list", token)).servers;
+}
+
+/** 設定頁的「重新啟動」；`status` 是 restarted、failed、busy 或 waiting。 */
+export function restartMcp(token: string, name: string): Promise<{ status: string; server: McpServerStatus | null }> {
+  return call("POST", `/v1/mcp/${name}/restart`, token);
 }
 
 export async function disableHooks(token: string): Promise<void> {

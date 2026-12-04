@@ -1,5 +1,5 @@
 import http from "node:http";
-import { HOOK_SINK_ORIGIN } from "./constants";
+import { HOOK_SINK_ORIGIN, SERVER_KEEP_ALIVE_MS } from "./constants";
 
 export type HookReply =
   | "ok"
@@ -94,7 +94,7 @@ export function hookUrl(reply: HookReply): string {
 /** 收 http hook 的小伺服器：路徑決定怎麼回，收到的內容經 `/_received` 給測試核對。 */
 export function createHookSink(): http.Server {
   let received: ReceivedHook[] = [];
-  return http.createServer((req, res) => {
+  const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
@@ -123,4 +123,6 @@ export function createHookSink(): http.Server {
       else answer();
     });
   });
+  server.keepAliveTimeout = SERVER_KEEP_ALIVE_MS;
+  return server;
 }
