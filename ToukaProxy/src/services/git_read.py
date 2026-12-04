@@ -90,6 +90,10 @@ MAX_HASH_BYTES = 256 * 1024 * 1024  # 一次請求為了比內容讀進的檔案
 MAX_IGNORE_TOTAL = 4 * 1024 * 1024  # 一次請求讀進的忽略規則檔合計
 MAX_STATUS_FILES = 500
 MAX_LOG = 50
+# commit 訊息第一行與作者名的上限（commit 物件可到 32 MiB，原樣交出去會卡住回應與顯示）
+MAX_SUBJECT_CHARS = 1_000
+MAX_AUTHOR_CHARS = 200
+CUT_MARK = "\u2026"
 RECENT_COMMITS = 5
 MAX_TURN_FILES = 200
 MAX_TURN_COMMITS = 50
@@ -357,9 +361,15 @@ def _commit(repo: _Repo, oid: str) -> Commit:
     return parse_commit(repo.store.read(oid, kind="commit").data)
 
 
+def _cut(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit] + CUT_MARK
+
+
 def _info(oid: str, commit: Commit) -> CommitInfo:
-    author = commit.author.split(" <", 1)[0]
-    return CommitInfo(oid, oid[:SHORT_ID], commit.subject, commit.time, author)
+    author = _cut(commit.author.split(" <", 1)[0], MAX_AUTHOR_CHARS)
+    return CommitInfo(
+        oid, oid[:SHORT_ID], _cut(commit.subject, MAX_SUBJECT_CHARS), commit.time, author
+    )
 
 
 def _tree_of(repo: _Repo, commit_id: str | None) -> dict[bytes, tuple[int, str]]:

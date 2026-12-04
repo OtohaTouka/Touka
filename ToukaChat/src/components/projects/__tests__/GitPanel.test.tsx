@@ -92,8 +92,8 @@ describe('GitPanel', () => {
     expect(screen.getByText(i18n.t(key))).toBeInTheDocument();
     expect(screen.queryByText(i18n.t('git.changes'))).toBeNull();
     expect(screen.queryByText(i18n.t('git.push_unknown')) !== null).toBe(unknown);
-    // 自己在資料夾打 git 會照 repo 的設定執行程式：有 git 時一定說
-    expect(screen.queryByText(i18n.t('git.run_warning')) !== null).toBe(s !== 'no_git');
+    // 自己在資料夾打 git 會照 repo 的設定執行程式：一律說（沒有 git 時上層資料夾也可能有）
+    expect(screen.getByText(i18n.t('git.run_warning'))).toBeInTheDocument();
   });
 
   it('忙碌時說忙碌、照樣顯示舊的；按重新整理', () => {
@@ -109,5 +109,12 @@ describe('GitPanel', () => {
     state = { status: null, loading: false, busy: false, failed: true };
     render(<GitPanel projectId="p" />);
     expect(screen.getByRole('alert').textContent).toBe(i18n.t('git.failed'));
+    expect(screen.getByText(i18n.t('git.run_warning'))).toBeInTheDocument();
+  });
+
+  it('第一次讀就忙碌時也說：自己打 git 會照 repo 的設定執行程式', () => {
+    state = { status: null, loading: false, busy: true, failed: false };
+    render(<GitPanel projectId="p" />);
+    expect(screen.getByText(i18n.t('git.run_warning'))).toBeInTheDocument();
   });
 });

@@ -178,9 +178,7 @@ export default function GitPanel({ projectId }: { projectId: string }) {
             <Changes status={status} onOpen={setOpenPath} />
           </>
         )}
-        {status && status.state !== "no_git" && (
-          <p className="text-xs text-muted-foreground">{t("git.run_warning")}</p>
-        )}
+        <p className="text-xs text-muted-foreground">{t("git.run_warning")}</p>
       </div>
       <DiffViewer projectId={projectId} path={openPath} onClose={() => setOpenPath(null)} />
     </section>

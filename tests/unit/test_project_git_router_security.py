@@ -340,6 +340,20 @@ async def test_main_pushing_to_its_own_upstream_is_not_flagged(project):
     assert (head.branch, head.push_to_main) == ("main", False)
 
 
+async def test_long_commit_subjects_and_authors_are_cut(project, tmp_path):
+    """訊息第一行與作者名有上限：一個 commit 物件可到 32 MiB，原樣交出去會卡住 proxy 與瀏覽器."""
+    git, repo = project
+    message = tmp_path / "message.txt"
+    message.write_text("x" * 200_000 + "\n\nbody", encoding="utf-8")
+    git(repo, "-c", f"user.name={'n' * 500}", "commit", "-q", "--allow-empty", "-F", str(message))
+    head = await project_git.get_git_head(REPO, OWNER)
+    status = await project_git.get_git_status(REPO, OWNER)
+    for commit in (head.head, status.recent_commits[0]):
+        assert commit.subject == "x" * git_read.MAX_SUBJECT_CHARS + "\u2026"
+        assert commit.author == "n" * git_read.MAX_AUTHOR_CHARS + "\u2026"
+    assert status.recent_commits[1].subject == "first"
+
+
 # --- 掛載 ---------------------------------------------------------------------------------------
 
 
