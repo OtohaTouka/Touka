@@ -1,6 +1,6 @@
 # ADR-0345：審批卡只逐一列出工具宣告的欄位
 
-- 狀態：✅ 已實作（approval-args；修訂 ADR-0137 補記第 3 點、ADR-0246 決定 3〔A7〕與 U2c-7 `human_approved` 的來源、ADR-0275 §11、ADR-0341 的審批卡預覽與已知限制；補註 ADR-0266 影響範圍；五份均已回指）
+- 狀態：✅ 已實作（approval-args；修訂 ADR-0137 補記第 3 點、ADR-0246 決定 3〔A7〕與 U2c-7 `human_approved` 的來源、ADR-0275 §11、ADR-0341 的審批卡預覽與已知限制；補註 ADR-0266 影響範圍；五份均已回指；決定 5 與「假註解」「雙向控制字元」兩條已知限制 2026-12-05 由 ADR-0346 修訂）
 - 日期：2026-12-04
 - 決策者：維護者（12/04 22:05 對彩排前的工作回「1、2、4 都做」，這是第 1 件；來源是 git 4a 第 3 輪對抗式審查 M1）。一頁計畫第 3.1 版經 DEV-A 三輪
 - 相關：[ADR-0137](0137-adversarial-review-subsystem.md)（command 完整上卡）、[ADR-0246](0246-model-layer-stage-2b-2c.md)（截斷時人按的核准不帶 IDE 標記）、[ADR-0275](0275-mcp-server-and-creation-trial-isolation.md)（未隔離卡的完整性）、[ADR-0341](0341-git-visible-and-usable.md)（`paths`／`message` 的位置）、[ADR-0266](0266-claude-tool-schema-root-combinators.md)（根層組合子的欄位）、[ADR-0331](0331-complexity-ratchet.md)（`execute_to_queue` 的複雜度基準不變）
