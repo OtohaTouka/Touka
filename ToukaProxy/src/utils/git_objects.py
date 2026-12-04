@@ -159,7 +159,8 @@ class TreeEntry:
 class Commit:
     """commit 的欄位；``time`` 是 committer 的 epoch 秒，看不懂時是 None.
 
-    ``author``、``committer`` 與 ``subject``（訊息的第一行）各只有前 ``MAX_COMMIT_TEXT_BYTES``。
+    ``author``、``committer`` 與 ``subject``（訊息的第一行）各只有前 ``MAX_COMMIT_TEXT_BYTES``；
+    ``subject_cut``：第一行超過上限被切掉（去掉頭尾空白後可能變短，顯示時照它接截斷記號）。
     """
 
     tree: str
@@ -168,6 +169,7 @@ class Commit:
     committer: str
     time: int | None
     subject: str
+    subject_cut: bool = False
 
 
 def object_id(kind: str, data: bytes) -> str:
@@ -767,8 +769,10 @@ def parse_commit(data: bytes) -> Commit:
     訊息只看第一行的前 ``MAX_COMMIT_TEXT_BYTES``（不複製、不解碼其餘的部分）。
     """
     split = data.find(b"\n\n")
+    if split < 0:  # 先拒絕再切（不然整份先複製一次）
+        raise GitReadError(GIT_INVALID)
     lines = data[:split].split(b"\n")
-    if split < 0 or not lines[0].startswith(b"tree "):
+    if not lines[0].startswith(b"tree "):
         raise GitReadError(GIT_INVALID)
     values: dict[bytes, list[bytes]] = {}
     for line in lines:
@@ -786,12 +790,14 @@ def parse_commit(data: bytes) -> Commit:
         check_oid(oid)
     committer = values.get(b"committer", [b""])[0]
     start = split + 2
-    end = data.find(b"\n", start, start + MAX_COMMIT_TEXT_BYTES)
+    stop = start + MAX_COMMIT_TEXT_BYTES
+    end = data.find(b"\n", start, stop)
     return Commit(
         tree_id,
         tuple(parent_ids),
         _commit_text(values.get(b"author", [b""])[0]),
         _commit_text(committer),
         _commit_time(committer),  # 時間在行尾：看整行
-        _commit_text(data[start : end if end >= 0 else start + MAX_COMMIT_TEXT_BYTES]).strip(),
+        _commit_text(data[start : end if end >= 0 else stop]).strip(),
+        subject_cut=end < 0 and len(data) > stop,
     )
