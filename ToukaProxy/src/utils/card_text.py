@@ -15,7 +15,6 @@
 
 from __future__ import annotations
 
-import codecs
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -51,8 +50,12 @@ RTL_BIDI_CLASSES: Final = frozenset({"R", "AL", "AN"})
 _SHELL_SIGNIFICANT: Final = frozenset(";&|()<>#\\`")
 _CONTINUATION: Final = frozenset("\\`")
 _BLANKS: Final = ("", " ", "\t", "\n")
-# PEP 263 的編碼宣告（前兩行）：Python 讀檔時照它解碼，UTF-7 能把看得見的 +AAo- 變成換行
-_CODING: Final = re.compile(r"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)", re.ASCII)
+# PEP 263 的編碼宣告：Python 讀檔時照它解碼，UTF-7 能把看得見的 +AAo- 變成換行。Python 只看前兩行，
+# 但指令裡用 heredoc 寫的檔案，宣告可能在任何一行，所以每一行都看
+_CODING: Final = re.compile(r"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)", re.ASCII | re.MULTILINE)
+# UTF-8 的寫法（轉小寫、底線換成連字號後；另外 utf-8- 開頭的也算，同 Python 的 get_normal_name）。
+# 只比對寫法、不查編碼表：查不認得的名字會試著匯入模組，結果還會存進不會清的快取
+_UTF8_NAMES: Final = frozenset({"utf-8", "utf8", "u8", "utf", "cp65001", "utf8-ucs2", "utf8-ucs4"})
 # 同一個字的判斷會重複很多次（大檔裡的井號、換行）：記住最近用過的字
 _CHAR_CACHE: Final = 4096
 
@@ -224,17 +227,11 @@ def _continuation_broken(text: str, lf: int) -> bool:
 
 
 def _foreign_coding(text: str) -> str | None:
-    """前兩行宣告了 UTF-8 以外的原始碼編碼就回它的名字（認不得的也算）."""
-    for line in text.split("\n", 2)[:2]:
-        match = _CODING.match(line)
-        if match is None:
-            continue
-        try:
-            if codecs.lookup(match.group(1)).name == "utf-8":
-                continue
-        except LookupError:
-            pass
-        return match.group(1)
+    """有一行宣告了 UTF-8 以外的原始碼編碼就回它的名字（認不得的也算；只比對寫法）."""
+    for match in _CODING.finditer(text):
+        name = match.group(1).lower().replace("_", "-")
+        if name not in _UTF8_NAMES and not name.startswith("utf-8-"):
+            return match.group(1)
     return None
 
 

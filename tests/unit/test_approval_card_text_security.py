@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import itertools
 import json
 import logging
@@ -451,6 +452,7 @@ def test_characters_named_like_blanks_are_reviewed():
         "#!/usr/bin/env python\n# vim: set fileencoding=utf-7 :\n",
         "# coding=latin-1\n",
         "# coding: no-such-codec\n",
+        "cd work\ncat > p.py <<'EOF'\n# -*- coding: utf-7 -*-\n",  # heredoc：第 3 行
     ],
 )
 def test_a_source_encoding_other_than_utf8_is_a_problem_in_executed_fields(head):
@@ -465,9 +467,23 @@ def test_utf8_or_no_encoding_declaration_is_fine():
         "# -*- coding: utf-8 -*-\nx = 1\n",
         "# coding: UTF8\nx = 1\n",
         "x = 1  # coding: utf-7\n",
-        "a\nb\n# coding: utf-7\n",
+        "# coding: utf_8\n",
+        "# vim: set fileencoding=UTF-8 :\n",
+        "# coding: utf-8-sig\n",
     ):
         assert problems(text, executed=True) == (), text
+
+
+def test_encoding_names_are_matched_without_looking_up_codecs(monkeypatch):
+    """查不認得的編碼名稱會匯入模組、存進不會清的快取：只比對寫法."""
+
+    def _lookup(name: str) -> codecs.CodecInfo:
+        pytest.fail(f"looked up {name}")
+
+    monkeypatch.setattr(codecs, "lookup", _lookup)
+    for i in range(50):
+        assert problems(f"# coding: zz-probe-{i}\nx = 1\n", executed=True)
+    assert problems("# coding: UTF-8\nx = 1\n", executed=True) == ()
 
 
 # ── 審批卡：欄位、名稱與「其他欄位」那一列 ─────────────────────────────────────
