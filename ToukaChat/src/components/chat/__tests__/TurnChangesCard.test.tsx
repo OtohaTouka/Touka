@@ -103,7 +103,7 @@ describe('TurnChangesCard', () => {
     [{ commits: 50 }, '新增 50 個以上的 commit'],
     [{ config_changed: true }, 'git 設定或忽略規則改了：可能有改動沒列出來'],
     [{ truncated: true }, '只列前 5 個檔'],
-    [{ unlisted: 2 }, '另有 2 個名稱不安全的項目沒列'],
+    [{ unlisted: 2 }, '另有 2 個名稱不安全或太長的項目沒列'],
     [{ approximate: true }, '這個 repo 有 Touka 不讀的設定'],
   ])('says what it could not see (%o)', (change, text) => {
     render(<TurnChangesCard changed={{ ...CARD, ...change }} />);
@@ -129,8 +129,8 @@ describe('TurnChangesCard', () => {
   });
 
   it.each([
-    [1, '1 more item with an unsafe name is not listed'],
-    [2, '2 more items with unsafe names are not listed'],
+    [1, '1 more item with an unsafe or over-long name is not listed'],
+    [2, '2 more items with unsafe or over-long names are not listed'],
   ])('counts unlisted items in English (%i)', async (unlisted, text) => {
     await i18n.changeLanguage('en');
     render(<TurnChangesCard changed={{ ...CARD, unlisted }} />);

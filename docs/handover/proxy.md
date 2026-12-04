@@ -12,7 +12,7 @@
 - **任務清單推到畫面與讀取入口（2026-12-02，ADR-0343 PR 3；在 `dev`，等下一版）**：`mission_tools` 的收尾 `_push_task_list` 在寫好清單後送串流事件 `task_list`（精簡版；只在串流請求 `resumable_stream`〔網頁、IDE、直接打聊天端點〕、有人在場、核對過的對話、擁有者不是 DispatchAgent 時）；新入口 `GET /v1/ui/sessions/{session_id}/task-list` 回完整版（`_can_access_session`，不看標頭）。畫面資料模型是純合約 `models/task_list.py`（上限照抄存檔上限、測試釘住），轉換只在 `utils/task_list_events.py`。`board_conversation` 多核對發請求的人能用這段對話（網頁 `can_access_session`；IDE、直接打 API 要是對話擁有者）。`get_board` 每欄一行、中和區塊標籤（`mission_status.board_text`）。網頁的白名單與畫面在 PR 4。
 - **git 看得到、靈魂會用，第一個 PR（2026-12-01，ADR-0341，git-integration PR 5；在 `dev`，等下一版）**：底線多 F8：終端裡的推送、開 PR、`gh` 一類，以及「看」與「整理暫存區」以外的 git 指令（commit、merge、reset、刪或強制移動分支、改 git 設定…）三種模式都只有人能核准、沒人在場拒絕；名單在 `utils/git_command.py`。換靈魂存對話不再寫 `.touka_handover.md`（已經有的不刪）。
   - 已做：PR 1a（讀 git 的底層）、4a（`git_write`：commit 與 new_branch，只在專用空間、在執行器裡跑；已知限制見 ADR-0341 與 SECURITY「git 的已知限制」）。
-  - 還沒做：4b（`git` 工具），範圍見 ADR-0341；1b（狀態、diff、快照）、2（畫面的三個唯讀端點）與 3（回合卡片：網頁與心跳每回合比一次專案，事件 `turn_files` 存進 `changedFiles`、不送給模型；開始時就沒有 git 或什麼都沒改不送、按停止不比對；已知限制見 ADR-0341）已做。
+  - 還沒做：4b（`git` 工具），範圍見 ADR-0341；1b（狀態、diff、快照）、2（畫面的三個唯讀端點）與 3（回合卡片：網頁與心跳每回合比一次專案，事件 `turn_files` 存進 `changedFiles`、不送給模型；開始和結束時都沒有 git 或什麼都沒改不送、按停止不比對；已知限制見 ADR-0341）已做。
   - 後續任務：既有遮金鑰的 PRIVATE KEY、JWT 樣式遇到特別排列的大量輸入是平方時間（見 SECURITY「git 的已知限制」），要和前端 `toolRecords.ts` 一起改。
   - 後續任務：F1–F7 的指令位置還不認 shell 保留字（`if rm …`）與合寫的 `-lc`（`bash -lc 'rm …'`）；F8 已經認（ADR-0341 已知限制）。
 - **成品預覽結果附給靈魂（2026-12-01，ADR-0339，artifact-feedback PR 2；在 `dev`，等下一版）**：請求欄位 `artifact_checks`（寬鬆接收、逐筆驗證、不送廠商），只在網頁那條路而且不是群聊時，`ContextLayer` 在最後一則 user 尾端附 `<artifact_checks>`（不進歷史）。

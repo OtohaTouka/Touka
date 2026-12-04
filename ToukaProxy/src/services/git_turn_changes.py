@@ -6,9 +6,10 @@
   沒有專案、根被拒絕時什麼都不做。
 - 按停止的回合不要呼叫 ``finish``（白白掃一次、佔住快照名額）。
 - 快照名額滿了（同時超過兩個回合）不無聲：卡片說忙碌。
-- 回合開始時就沒有 git、git 資料在專案外、格式不支援或專案太大（畫面的 git 區已經說明，
-  每則回覆都出一張只會吵），或什麼都沒改時不送卡片。開始時好好的、結束時變成這些狀態（例如
-  回合中刪了 ``.git``、寫了不支援的設定）照送，不能用這招把一整回合藏起來。
+- 回合開始和結束時都沒有 git、git 資料在專案外、格式不支援或專案太大（畫面的 git 區已經說明，
+  每則回覆都出一張只會吵），或什麼都沒改時不送卡片。只有一頭是這些狀態（回合中刪了 ``.git``、
+  寫了不支援的設定，或反過來在回合中修好）照送、說這一回合沒有比對，不能用這招把一整回合藏起來；
+  開始時讀不了的回合，結束時要再拍一次快照才知道（會用一個名額）。
 - 送出的事件一定過得了 ``stored_turn_files``：太長的路徑不列、數進 ``unlisted``；
   太長的專案編號不帶（卡片不能點開 diff）。整張不見就是無聲藏東西。
 - 解析、比對或組事件時的意外錯誤只記 log，這一輪照常。
@@ -51,7 +52,6 @@ def turn_files_event(project_id: str, changes: git_read.TurnChanges) -> dict[str
     del event["reason"]
     event["project"] = project_id if len(project_id) <= MAX_PROJECT_CHARS else None
     event["unlisted"] += dropped
-    event["approximate"] = changes.approximate or dropped > 0
     return event
 
 
@@ -93,13 +93,24 @@ class TurnFilesTracker:
             collector.feed(card)
 
     async def _compare(self, root: str, project_id: str) -> dict[str, Any] | None:
-        if self._before is not None and self._before.state in _QUIET_START:
-            return None
+        before = self._before
+        if before is not None and before.state in _QUIET_START:
+            return await _recheck(root, project_id, before.state)
         changes = git_read.TurnChanges(BUSY)
-        if self._before is not None:
+        if before is not None:
             with contextlib.suppress(git_read.GitBusyError):
-                changes = await git_read.compare_snapshots(root, self._before)
+                changes = await git_read.compare_snapshots(root, before)
         return turn_files_event(project_id, changes)
+
+
+async def _recheck(root: str, project_id: str, started: str) -> dict[str, Any] | None:
+    """開始時讀不了的回合，結束時再看一次：也讀不了才不送；讀得到了照開始的狀態說沒有比對."""
+    changes = git_read.TurnChanges(BUSY)
+    with contextlib.suppress(git_read.GitBusyError):
+        if (await git_read.snapshot(root)).state in _QUIET_START:
+            return None
+        changes = git_read.TurnChanges(started)
+    return turn_files_event(project_id, changes)
 
 
 NO_TURN_FILES = TurnFilesTracker()  # 沒有專案：什麼都不做（不改狀態，可以共用）

@@ -194,7 +194,7 @@ _QUIET = [git_read.NO_GIT, git_read.OUTSIDE, git_read.UNSUPPORTED, git_read.TOO_
 
 @pytest.mark.parametrize("state", _QUIET)
 async def test_a_project_that_was_already_unreadable_gets_no_card(monkeypatch, state):
-    """開始時就是這些狀態：畫面的 git 區已經說明，每則回覆都出一張只會吵（不比對、不佔名額）."""
+    """開始和結束時都是這些狀態：畫面的 git 區已經說明，每則回覆都出一張只會吵（不比對）."""
     found = AsyncMock(return_value=git_read.Snapshot(state))
     monkeypatch.setattr(git_turn_changes.git_read, "snapshot", found)
     compare = AsyncMock()
@@ -212,6 +212,41 @@ async def test_breaking_the_repo_during_the_turn_does_not_hide_the_turn(repo, mo
     event = await _finished(TurnFilesTracker("p1", str(root)))
     assert event is not None and event["state"] == state
     assert stored_turn_files(event) is not None
+
+
+async def test_fixing_the_repo_during_the_turn_does_not_hide_the_turn(repo):
+    """上一回合留下 Touka 不支援的設定（真 git 照常能用），這一回合改檔、commit 再改回來：照送."""
+    git, root = repo
+    git(root, "config", "core.repositoryformatversion", "1")
+    tracker = TurnFilesTracker("p1", str(root))
+    await tracker.start()
+    assert tracker._before is not None and tracker._before.state == git_read.UNSUPPORTED
+    (root / "a.txt").write_bytes(b"one\nTWO\n")
+    git(root, "commit", "-q", "-am", "hidden edit")
+    git(root, "config", "core.repositoryformatversion", "0")
+    event = await tracker.finish()
+    assert event is not None and event["state"] == git_read.UNSUPPORTED
+    assert stored_turn_files(event) is not None
+
+
+async def test_bringing_git_back_during_the_turn_does_not_hide_the_turn(repo):
+    """上一回合把 .git 搬走，這一回合搬回來、改檔：照送「有一段時間讀不到」."""
+    _git, root = repo
+    (root / ".git").rename(root / ".gitx")
+    tracker = TurnFilesTracker("p1", str(root))
+    await tracker.start()
+    (root / ".gitx").rename(root / ".git")
+    (root / "a.txt").write_bytes(b"changed\n")
+    event = await tracker.finish()
+    assert event is not None and event["state"] == git_read.NO_GIT
+
+
+async def test_rechecking_an_unreadable_start_when_busy_says_busy(monkeypatch):
+    """開始時讀不了、結束時要再拍一次但名額滿了：不知道有沒有修好，說忙碌（不無聲）."""
+    found = AsyncMock(side_effect=[git_read.Snapshot(git_read.NO_GIT), git_read.GitBusyError()])
+    monkeypatch.setattr(git_turn_changes.git_read, "snapshot", found)
+    event = await _finished(TurnFilesTracker("p1", "/synthetic/root"))
+    assert event is not None and event["state"] == turn_files.BUSY
 
 
 async def test_a_turn_that_only_commits_earlier_edits_still_gets_a_card(repo):
@@ -252,7 +287,8 @@ def test_a_card_always_fits_what_is_stored():
     event = git_turn_changes.turn_files_event(project, changes)
     assert event is not None
     assert [f["path"] for f in event["files"]] == ["game.js"]
-    assert (event["unlisted"], event["approximate"], event["project"]) == (1, True, None)
+    # 沒列的數進 unlisted（畫面說「名稱不安全或太長」）；不標 approximate（「有不讀的設定」）
+    assert (event["unlisted"], event["approximate"], event["project"]) == (1, False, None)
     assert stored_turn_files(event) is not None
 
 

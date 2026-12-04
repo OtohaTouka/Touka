@@ -3000,20 +3000,20 @@
       "commits_unknown": "Could not count this turn's new commits (for example, history was rewritten)",
       "config_changed": "Git settings or ignore rules changed: some changes may not be listed",
       "truncated": "Only the first {{count}} files are listed",
-      "unlisted": "{{count}} more items with unsafe names are not listed",
+      "unlisted": "{{count}} more items with unsafe or over-long names are not listed",
       "repo": "Another repo",
       "state": {
         "busy": "Several turns were being compared at once; this turn was not compared",
         "too_large": "The project is too large; this turn was not compared",
         "timeout": "Comparing took too long; this turn was not compared",
-        "unsupported": "This repo's format is not supported; this turn was not compared",
-        "no_git": "The project's git disappeared during this turn; this turn was not compared",
-        "outside": "The git data moved outside the project during this turn; this turn was not compared"
+        "unsupported": "This repo's format was not supported for part of this turn; this turn was not compared",
+        "no_git": "The project's git could not be read for part of this turn; this turn was not compared",
+        "outside": "The git data was outside the project for part of this turn; this turn was not compared"
       },
       "summary_more": "Changed more than {{count}} files this turn",
       "head_moved": "HEAD moved without new commits (for example, a reset or a branch switch)",
-      "unlisted_one": "{{count}} more item with an unsafe name is not listed",
-      "unlisted_other": "{{count}} more items with unsafe names are not listed"
+      "unlisted_one": "{{count}} more item with an unsafe or over-long name is not listed",
+      "unlisted_other": "{{count}} more items with unsafe or over-long names are not listed"
     }
   }
 }
