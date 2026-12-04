@@ -35,6 +35,11 @@ describe('DiffViewer', () => {
     expect(document.querySelector('b')).toBeNull();
     // 上下裁切（疊在一起的組合字元不蓋到別行）；左右不裁（長行捲得到行尾，實際驗證量寬度）
     expect(screen.getByText('-old').className).toContain('overflow-y-clip');
+    // 標題與 diff 區不縮：內容太多時由對話框自己捲（不然長檔名被截、diff 區被壓扁；實際驗證量高度）
+    expect(screen.getByRole('heading').className).toContain('shrink-0');
+    const body = screen.getByText('-old').closest('pre')?.parentElement;
+    expect(body?.className).toContain('shrink-0');
+    expect(body?.className).not.toContain('min-h-0');
   });
 
   it.each([
