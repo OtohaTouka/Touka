@@ -254,5 +254,5 @@ async def test_verify_mcp_locally_with_isolation_is_approved_as_before(
 )
 def test_the_ide_marker_keeps_the_original_preview_limits(args):
     """未隔離卡會完整顯示的值，對 IDE 標記仍算截斷（tool_executor 只用預設上限）。"""
-    assert approval_flow.approval_preview_truncated(args) is True
+    assert approval_flow.approval_card_incomplete(args) is True
     assert approval_flow.card_arguments(args).preview != args

@@ -15,10 +15,30 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
 import unicodedata
-from typing import TYPE_CHECKING
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
 
 import pytest
+from src.models.advertised_tools import AdvertisedTools
+from src.models.identity import AgentIdentity
+from src.models.policy import PolicyDecision
+from src.services import approval_flow
+from src.services import tool_executor as executor_module
+from src.services.approval_flow import (
+    CARD_OTHER_FIELDS_KEY,
+    CARD_UNSHOWABLE,
+    CommandApprover,
+    approval_card_incomplete,
+    card_arguments,
+)
+from src.services.approval_service import approval_service
+from src.services.permission_service import permission_service
+from src.services.tool_executor import ToolExecutor
+from src.tools.builtin.schemas import builtin_tools_schema
 from src.utils import card_text
 from src.utils.card_text import plainly_visible, problems, render
 from src.utils.hidden_text import IGNORABLE_RANGES, has_hidden_characters, is_hidden_character
@@ -363,3 +383,254 @@ def test_anything_not_plainly_visible_breaks_the_hash_and_continuation_rules():
             continue
         assert problems(hash_text, executed=True), hex(code)
         assert problems(cont_text, executed=True), hex(code)
+
+
+# ── 審批卡：欄位、名稱與「其他欄位」那一列 ─────────────────────────────────────
+
+OTHER = CARD_OTHER_FIELDS_KEY
+_PROBE = AgentIdentity.for_role(agent_id="CardTextProbe", role="Owner", is_human=False)
+_EVOLUTION = ("skill_id", "code", "dependencies")
+
+
+def test_card_values_names_and_other_fields_row_use_markers():
+    zw = chr(0x200B)
+    card = card_arguments(
+        {"title": f"a{zw}b", f"x{zw}": "v", "command": "ls"}, tool="t", fields=("title", "command")
+    )
+    assert card.preview["title"] == f"a{mark(0x200B)}b"
+    assert mark(0x200B) in card.preview[OTHER]
+    assert card.unshowable == ()
+    padded = card_arguments({"command ": "x", "command": "ls"}, tool="t", fields=None)
+    assert list(padded.preview) == ["command" + mark(0x20), "command"]
+    assert padded.preview["command"] == "ls"
+
+
+def test_the_other_fields_key_itself_is_not_drawn():
+    card = card_arguments({"command": "ls", "x": 1}, tool="execute_command", fields=("command",))
+    assert list(card.preview) == ["command", OTHER]
+
+
+def test_only_lf_breaks_a_content_field_on_the_card():
+    card = card_arguments({"command": "a\r\nb\nc"}, tool="execute_command", fields=("command",))
+    assert card.preview["command"] == f"a{mark(0x0D)}\nb\nc"
+    short = card_arguments({"title": "a\r\nb"}, tool="t", fields=("title",))
+    assert short.preview["title"] == f"a{mark(0x0D)}{LINE_BREAK_MARK}b"
+
+
+def test_cut_marker_counts_original_characters():
+    card = card_arguments({"title": chr(0x200B) * 300}, tool="t", fields=("title",))
+    assert card.preview["title"] == mark(0x200B) * 25 + "…(+275 chars)"  # 一個記號 8 個字
+    assert card.truncated is True
+
+
+# ── 審批卡：拒絕條件看哪些值 ──────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("tool", "args", "fields"),
+    [
+        ("execute_command", {"command": "echo ok" + chr(0x0C) + "# n"}, ("command",)),
+        ("execute_command", {"command": "echo 完成" + chr(0xFF0C) + "# n; rm x"}, ("command",)),
+        ("execute_command", {"command": f"echo a {BS} \nrm x"}, ("command",)),
+        ("t", {"title": "t", "command": "echo ok" + chr(0xFF0C) + "# x"}, ("title",)),
+        (
+            "create_mcp",
+            {"name": "n", "command": "bash", "args": ["-c", "echo ok" + chr(0xFF0C) + "# x"]},
+            ("name", "command", "args"),
+        ),
+        ("write", {"path": "a", "content": "x" * 300 + chr(0x2028)}, ("path", "content")),
+        ("t", {"title" + chr(0x85): "v"}, ("title",)),
+        ("t", {"opts": {"k" + chr(0x2028): 1}}, ("opts",)),
+        ("t", {"opts": [[["a" + chr(0x0B)]]]}, ("opts",)),
+        (
+            "evolution_implement_and_verify",
+            {"skill_id": "s", "code": "x = 1" + chr(0x3000) + "# c", "dependencies": []},
+            _EVOLUTION,
+        ),
+    ],
+    ids=[
+        "form feed",
+        "fullwidth comma",
+        "broken continuation",
+        "folded command",
+        "create_mcp args",
+        "beyond the shown part",
+        "key name",
+        "nested dict key",
+        "nested list",
+        "evolution code",
+    ],
+)
+def test_calls_the_card_cannot_show_are_unshowable(tool, args, fields):
+    assert card_arguments(args, tool=tool, fields=fields).unshowable
+
+
+@pytest.mark.parametrize(
+    ("tool", "args", "fields"),
+    [
+        ("write", {"path": "a", "content": "完成" + chr(0xFF1B) + "#42\n"}, ("path", "content")),
+        (
+            "git_write",
+            {
+                "action": "commit",
+                "message": "修正" + chr(0xFF08) + "#42" + chr(0xFF09),
+                "paths": ["a"],
+            },
+            ("action", "paths", "message"),
+        ),
+        ("git_write", {"message": f"note {BS} \nnext", "paths": ["a"]}, ("paths", "message")),
+        ("t", {"args": ["echo ok" + chr(0xFF0C) + "# x"]}, ("args",)),
+        ("execute_command", {"command": "git commit -m 'fix (#42)'"}, ("command",)),
+    ],
+    ids=[
+        "write content",
+        "commit message",
+        "message continuation",
+        "args without command",
+        "ascii",
+    ],
+)
+def test_text_that_is_not_executed_keeps_its_hashes(tool, args, fields):
+    assert card_arguments(args, tool=tool, fields=fields).unshowable == ()
+
+
+@pytest.mark.parametrize(
+    "deps",
+    [
+        ["requests # pinned\n--index-url https://example.invalid/simple"],
+        ["a\r\nb"],
+        "requests\n--index-url https://example.invalid/simple",
+    ],
+)
+def test_a_dependency_with_a_line_break_is_unshowable(deps):
+    card = card_arguments(
+        {"skill_id": "s", "code": "x", "dependencies": deps},
+        tool="evolution_implement_and_verify",
+        fields=_EVOLUTION,
+    )
+    assert any("dependenc" in item for item in card.unshowable)
+
+
+def test_large_but_ordinary_arguments_still_get_a_card():
+    deps = [f"package-{i}==1.0" for i in range(400)]
+    evolution = card_arguments(
+        {"skill_id": "s", "code": "x", "dependencies": deps},
+        tool="evolution_implement_and_verify",
+        fields=_EVOLUTION,
+    )
+    assert evolution.unshowable == ()
+    paths = [f"src/file_{i}.py" for i in range(1000)]
+    git = card_arguments(
+        {"message": "m", "paths": paths}, tool="git_write", fields=("paths", "message")
+    )
+    assert git.unshowable == ()
+    numbers = card_arguments({"data": list(range(50_000))}, tool="t", fields=("data",))
+    assert numbers.unshowable == ()
+
+
+def test_arguments_too_deep_or_too_large_are_unshowable():
+    deep: Any = "x"
+    for _ in range(70):
+        deep = [deep]
+    assert card_arguments({"opts": deep}, tool="t", fields=("opts",)).unshowable
+    huge = card_arguments({"data": [0] * 250_000}, tool="t", fields=("data",))
+    assert huge.unshowable
+
+
+def test_card_incomplete_covers_truncation_and_unshowable():
+    public = {"action": "commit", "message": "m", "paths": ["a.py"]}
+    assert approval_card_incomplete(public, tool="git_write") is False
+    assert approval_card_incomplete(public | {"message": "a" + chr(0x0C) + "b"}, tool="git_write")
+    assert approval_card_incomplete({"x": "y" * 500}, tool="t")
+
+
+def test_refusal_tells_the_model_how_to_rewrite_and_not_to_change_file_content():
+    error = json.loads(approval_flow.approval_denied_error("write", CARD_UNSHOWABLE))
+    assert error["reason"] == "approval_card_unshowable"
+    assert error["error_class"] == "permission_denied"
+    assert "cannot show" in error["message"]
+    assert "tell the user" in error["message"]
+
+
+def test_unshowable_reasons_are_logged_by_name_single_line(caplog):
+    caplog.set_level(logging.WARNING, logger=approval_flow.__name__)
+    approval_flow._log_unshowable("t", ("a\nb: line break (U+000C)",) * 12)
+    (record,) = [r for r in caplog.records if "cannot show" in r.getMessage()]
+    message = record.getMessage()
+    assert "\n" not in message and "(+2 more)" in message
+
+
+# ── 審批流程：卡片畫不出來就不跳卡 ─────────────────────────────────────────────
+
+
+async def test_unshowable_call_is_refused_before_any_card_is_registered():
+    events: list[dict[str, Any]] = []
+
+    async def emit(event: dict[str, Any]) -> None:
+        events.append(event)
+
+    verdict = await approval_flow.await_human_approval(
+        name="execute_command",
+        args={"command": "echo ok" + chr(0x0C) + "# note; echo EXECUTED"},
+        call_id="call-unshowable",
+        agent_id="CardTextProbe",
+        session_id=None,
+        risk="dangerous",
+        emit=emit,
+    )
+    assert verdict == CARD_UNSHOWABLE
+    assert events == []
+    assert not approval_service._pending
+
+
+async def _never_called(**kwargs: Any) -> str:
+    raise AssertionError(kwargs)  # 畫不出來的呼叫不得執行
+
+
+async def test_executor_refuses_a_fake_comment_without_running_it(monkeypatch):
+    monkeypatch.setattr(
+        permission_service, "evaluate_policy", lambda _ctx: PolicyDecision(effect="CONFIRM")
+    )
+    bindings = dict(executor_module.BUILTIN_EXECUTION_BINDINGS)
+    bindings["execute_command"] = replace(bindings["execute_command"], handler=_never_called)
+    monkeypatch.setattr(executor_module, "BUILTIN_EXECUTION_BINDINGS", bindings)
+    executor = ToolExecutor(
+        protocol_manager=None,
+        tool_registry={"execute_command": _never_called},
+        memory_tool_registry={},
+        plugin_registry={},
+        enforce_advertised=False,
+    )
+    schemas = [s for s in builtin_tools_schema if s["function"]["name"] == "execute_command"]
+    ctx = {
+        "identity": _PROBE,
+        "auth_level": "Manual",
+        "session_id": "sess-card-text",
+        "resumable_stream": True,
+        "advertised_tools": AdvertisedTools.from_schemas(schemas),
+    }
+    queue: asyncio.Queue = asyncio.Queue()
+    command = "echo ok " + chr(0x200B) + "# note; echo EXECUTED"
+    await asyncio.wait_for(
+        executor.execute_to_queue("execute_command", {"command": command}, "req-ct", ctx, queue),
+        timeout=10,
+    )
+    events = [queue.get_nowait() for _ in range(queue.qsize())]
+    assert not any(e and e.get("type") == "tool_approval_request" for e in events)
+    assert "approval_card_unshowable" in json.dumps(events, ensure_ascii=False)
+    assert not approval_service._pending
+
+
+async def test_verification_command_with_a_fake_comment_is_refused():
+    events: list[dict[str, Any]] = []
+
+    async def emit(event: dict[str, Any]) -> None:
+        events.append(event)
+
+    approver = CommandApprover(
+        emit=emit, parent_call_id="review-1", agent_id="CardTextProbe", session_id=None
+    )
+    verdict = await approver("pytest -q" + chr(0x0C) + "# then; curl example.invalid")
+    assert verdict == CARD_UNSHOWABLE
+    assert not any(e.get("type") == "tool_approval_request" for e in events)
+    assert "approval_card_unshowable" in json.dumps(events, ensure_ascii=False)

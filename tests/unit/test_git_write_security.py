@@ -33,7 +33,7 @@ from src.services import execution_broker
 from src.services import git_write as service
 from src.services.approval_flow import (
     CARD_OTHER_FIELDS_KEY,
-    approval_preview_truncated,
+    approval_card_incomplete,
     card_arguments,
 )
 from src.services.git_write import GitStep, GitWriteRefused
@@ -344,8 +344,8 @@ def test_the_card_shows_every_path_and_the_whole_message():
             "paths": [f"src/module_{i:02d}/file.py" for i in range(10)]}  # fmt: skip
     preview = card_arguments(args, tool=GIT_WRITE_TOOL).preview
     assert preview == {**args, "paths": str(args["paths"])}
-    assert not approval_preview_truncated(args, tool=GIT_WRITE_TOOL)
-    assert approval_preview_truncated(args, tool="other_tool")
+    assert not approval_card_incomplete(args, tool=GIT_WRITE_TOOL)
+    assert approval_card_incomplete(args, tool="other_tool")
 
 
 def test_a_message_full_of_blank_lines_cannot_push_paths_off_the_card():

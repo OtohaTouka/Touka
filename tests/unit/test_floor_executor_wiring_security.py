@@ -212,7 +212,7 @@ async def test_execute_core_uses_the_shared_shell_decision(monkeypatch, zone_dri
     ],
 )
 def test_preview_truncation_detection(args, truncated):
-    assert approval_flow.approval_preview_truncated(args) is truncated
+    assert approval_flow.approval_card_incomplete(args) is truncated
 
 
 class _FakeProtocolManager:

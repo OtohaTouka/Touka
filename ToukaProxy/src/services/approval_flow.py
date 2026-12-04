@@ -11,6 +11,9 @@
 
 卡上的參數（approval-args，ADR-0345）：照這一輪送給模型的工具定義逐一列宣告的欄位；系統會蓋掉的
 鍵、名稱是數字的鍵與沒宣告的鍵收成最後一列「其他欄位」，模型塞不了欄位把要做的事擠出畫面。
+卡上的字（ADR-0346）：看不見的字畫成 ``⟨U+XXXX⟩``（``utils.card_text``）；卡片畫不出執行端讀法的
+呼叫（各執行端看法不一的換行字、會被執行的欄位裡的假註解與被打斷的續行）不跳卡，
+回 ``card_unshowable``。
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ import json
 import logging
 import re
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Final
 
@@ -37,13 +41,14 @@ from src.services.isolation.policy import policy_level
 from src.services.isolation.profiles import authorize_derived_path, current_layout
 from src.services.isolation.status import isolation_monitor
 from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
+from src.utils import card_text
 from src.utils.isolation_policy import (
     GIT_WRITE_TOOL,
     ISOLATION_UNWIRED_TOOLS,
     RUNNER_NOT_WIRED,
     VERIFY_ACTION,
 )
-from src.utils.model_text import single_line, visible_line_breaks
+from src.utils.model_text import single_line
 from src.utils.tool_events import (
     ToolCallEvent,
     tool_approval_request_event,
@@ -52,7 +57,7 @@ from src.utils.tool_events import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Mapping
+    from collections.abc import Awaitable, Callable
 
     from src.models.identity import AgentIdentity
     from src.services.approval_service import ApprovalResolution
@@ -84,6 +89,17 @@ APPROVAL_LONG_PREVIEW_ARGS: Final[dict[str, frozenset[str]]] = {
     "evolution_implement_and_verify": frozenset({"dependencies"}),
     "write_mcp_implementation": frozenset({"dependencies"}),
 }
+# 會被執行的欄位（井號與續行規則只用在這裡，ADR-0346）：任何工具的 command、同一個呼叫有 command 時
+# 的 args（create_mcp 與 MCP 常見寫法），以及這裡列的程式碼與依賴清單（requirements.txt）
+APPROVAL_EXECUTED_ARGS: Final[dict[str, frozenset[str]]] = {
+    "evolution_implement_and_verify": frozenset({"code", "dependencies"}),
+    "write_mcp_implementation": frozenset({"code", "dependencies"}),
+}
+# 卡片畫不出執行端讀法：不跳卡、直接拒絕（ADR-0346）
+CARD_UNSHOWABLE: Final = "card_unshowable"
+# 找拒絕條件時走訪參數的上限（層數、節點數）；超過就當成畫不出來
+_PROBLEM_MAX_DEPTH: Final = 64
+_PROBLEM_MAX_NODES: Final = 200_000
 # 收起來的那一列：固定、不是數字的鍵（前端 Object.entries 會把數字鍵排到最前）
 CARD_OTHER_FIELDS_KEY: Final = "(other fields)"
 # 執行時系統會蓋掉的鍵：原生與外掛工具是注入的中繼參數加 identity，MCP 是補上的 agent_id
@@ -93,6 +109,8 @@ _DIGIT_KEY: Final = re.compile("[0-9]+", re.ASCII)
 # 被收起的系統鍵寫進 log：只記名稱，每個截到這麼長、最多記幾個
 _FOLDED_LOG_NAME_CHARS: Final = 40
 _FOLDED_LOG_MAX_NAMES: Final = 10
+# 畫不出來的原因寫進 log 時，每條截到這麼長
+_UNSHOWABLE_LOG_CHARS: Final = 200
 ISOLATION_ACK_FIELD = "isolation_ack"
 ISOLATION_UNACKNOWLEDGED = "isolation_unacknowledged"
 ISOLATION_INCOMPLETE = "isolation_incomplete"
@@ -211,17 +229,26 @@ def _isolation_verdict(
 class CardArguments:
     """審批卡上的參數：``preview`` 照卡片的順序排；``truncated`` 是有沒有任何一列被截。
 
-    ``folded_reserved`` 是收進「其他欄位」的系統鍵名稱（只給 log 用，不含值）。
+    ``folded_reserved`` 是收進「其他欄位」的系統鍵名稱（只給 log 用，不含值）。``unshowable`` 是
+    卡片畫不出執行端讀法的地方（「名稱: 原因」，只給 log 與判斷）；有就不跳卡（ADR-0346）。
     """
 
     preview: dict[str, Any]
     truncated: bool
     folded_reserved: tuple[str, ...] = ()
+    unshowable: tuple[str, ...] = ()
 
 
 def _content_field(key: str, tool: str) -> bool:
     """保留多行、上限 8 KB、排在一般欄位之後的內容欄位：``command`` 與名單列的（唯一定義）。"""
     return key == "command" or key in APPROVAL_FULL_PREVIEW_ARGS.get(tool, ())
+
+
+def _executed_field(key: object, tool: str, *, has_command: bool) -> bool:
+    """會被執行的欄位（唯一定義，ADR-0346）：``command``、有 ``command`` 時的 ``args``、名單裡的."""
+    if key == "command" or (key == "args" and has_command):
+        return True
+    return key in APPROVAL_EXECUTED_ARGS.get(tool, ())
 
 
 def _long_list(key: str, tool: str) -> bool:
@@ -264,15 +291,61 @@ def _folded_item(key: object, value: Any) -> str:
     return f"{json.dumps(key if isinstance(key, str) else str(key), ensure_ascii=False)}: {text}"
 
 
-def _clip(text: str, limit: int, *, command: bool) -> tuple[str, bool]:
-    """超過上限就截掉並加記號；回傳（卡上的字、有沒有截）。"""
-    if len(text) <= limit:
-        return text, False
-    overflow = len(text) - limit
-    marker = (
-        f"\n…[truncated: {overflow} more chars not shown]" if command else f"…(+{overflow} chars)"
-    )
-    return text[:limit] + marker, True
+def _shown(text: str, limit: int, *, multiline: bool, command: bool) -> tuple[str, bool]:
+    """畫成卡上的字（``card_text.render``），超過上限就截掉並加記號；回傳（卡上的字、有沒有截）.
+
+    上限照畫好的長度算、不切開記號；記號裡的數字是沒畫出來的原字數。
+    """
+    drawn = card_text.render(text, multiline=multiline, limit=limit)
+    if not drawn.cut:
+        return drawn.text, False
+    hidden = drawn.hidden
+    marker = f"\n…[truncated: {hidden} more chars not shown]" if command else f"…(+{hidden} chars)"
+    return drawn.text + marker, True
+
+
+def _strings_in(value: Any) -> tuple[list[str], bool]:
+    """值裡所有的字串（含 dict 的鍵，迭代不遞迴）；第二個值：超過層數或節點的上限。"""
+    found: list[str] = []
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    nodes = 0
+    while stack:
+        node, depth = stack.pop()
+        nodes += 1
+        if nodes > _PROBLEM_MAX_NODES or depth > _PROBLEM_MAX_DEPTH:
+            return found, True
+        if isinstance(node, str):
+            found.append(node)
+        elif isinstance(node, Mapping):
+            stack.extend((item, depth + 1) for pair in node.items() for item in pair)
+        elif isinstance(node, (list, tuple, set, frozenset)):
+            stack.extend((item, depth + 1) for item in node)
+    return found, False
+
+
+def _dependency_line_break(value: Any) -> bool:
+    """依賴清單的一項裡有換行：寫進 requirements.txt 會多出一行（pip 用 splitlines 讀）。"""
+    items = [value] if isinstance(value, str) else value if isinstance(value, list) else []
+    return any(isinstance(item, str) and "\n" in item for item in items)
+
+
+def _card_problems(args: Mapping[Any, Any], tool: str) -> tuple[str, ...]:
+    """卡片畫不出執行端讀法的地方（整段原始值，含卡上截掉的部分；ADR-0346）."""
+    found: list[str] = []
+    has_command = "command" in args
+    for key, value in args.items():
+        name = single_line(str(key))[:_FOLDED_LOG_NAME_CHARS]
+        executed = _executed_field(key, tool, has_command=has_command)
+        texts, too_big = _strings_in(value)
+        reasons = [*card_text.problems(str(key), executed=False)]
+        for text in texts:
+            reasons += card_text.problems(text, executed=executed)
+        if too_big:
+            reasons.append("arguments too large or too deeply nested")
+        if isinstance(key, str) and _long_list(key, tool) and _dependency_line_break(value):
+            reasons.append("line break inside a dependency")
+        found += [f"{name}: {reason}" for reason in dict.fromkeys(reasons)]
+    return tuple(found)
 
 
 def card_arguments(
@@ -289,11 +362,11 @@ def card_arguments(
     其他欄位照原本的順序列，只把系統鍵、數字鍵與同名的收起列收起來。``reserved`` 是執行時
     系統會蓋掉的鍵（原生與外掛用 ``NATIVE_CARD_RESERVED``，MCP 用 ``MCP_CARD_RESERVED``）。
 
-    值的寫法：``command`` 這類內容欄位保留多行、到 8 KB，但單獨的 LF 以外的換行（含 CRLF）都轉成
-    ``⏎`` 加 LF（畫面上的斷行不比執行端認得的少）；依賴清單這類長清單也到 8 KB、排在一般欄位
-    之後、內容欄位之前；其他欄位換行轉 ``⏎``、到 200 字；``unisolated``（去處是未隔離）時每個值
-    到 64 KiB，換行照樣轉。收起的項目各自寫成 JSON、短的在前接成最後一列，也照一般欄位截斷；
-    這一列被截也算截斷。
+    值的寫法（``card_text.render``，ADR-0346）：看不見的字畫成 ``⟨U+XXXX⟩``，只有 LF 換行；
+    ``command`` 這類內容欄位保留多行、到 8 KB；依賴清單這類長清單也到 8 KB、排在一般欄位之後、
+    內容欄位之前；其他欄位的 LF 畫成 ``⏎``、到 200 字；``unisolated``（去處是未隔離）時每個值
+    到 64 KiB。參數名稱另外把空白與 tab 也畫成記號。收起的項目各自寫成 JSON、短的在前接成最後
+    一列，也照一般欄位截斷；這一列被截也算截斷。``unshowable`` 看整段原始值（``_card_problems``）。
     """
     declared = {name: index for index, name in enumerate(fields)} if fields else None
     position = {key: index for index, key in enumerate(args)}
@@ -307,24 +380,26 @@ def card_arguments(
     truncated = False
     for key in listed:
         value = args[key]
+        label = card_text.render(key, multiline=False, limit=None, name=True).text
         if value is None or isinstance(value, (bool, int, float)):
-            preview[key] = value
+            preview[label] = value
             continue
         text = value if isinstance(value, str) else str(value)
-        text = visible_line_breaks(text) if _content_field(key, tool) else single_line(text)
         limit = _preview_limit(key, unisolated=unisolated, tool=tool)
-        preview[key], cut = _clip(text, limit, command=key == "command")
+        preview[label], cut = _shown(
+            text, limit, multiline=_content_field(key, tool), command=key == "command"
+        )
         truncated = truncated or cut
     if folded:
-        row = single_line(", ".join(sorted((_folded_item(k, args[k]) for k in folded), key=len)))
+        row = ", ".join(sorted((_folded_item(k, args[k]) for k in folded), key=len))
         limit = APPROVAL_UNISOLATED_PREVIEW_LIMIT if unisolated else APPROVAL_PREVIEW_LIMIT
-        preview[CARD_OTHER_FIELDS_KEY], cut = _clip(row, limit, command=False)
+        preview[CARD_OTHER_FIELDS_KEY], cut = _shown(row, limit, multiline=False, command=False)
         truncated = truncated or cut
     system_keys = tuple(key for key in folded if isinstance(key, str) and key in reserved)
-    return CardArguments(preview, truncated, system_keys)
+    return CardArguments(preview, truncated, system_keys, _card_problems(args, tool))
 
 
-def approval_preview_truncated(
+def approval_card_incomplete(
     args: Mapping[Any, Any],
     *,
     unisolated: bool = False,
@@ -332,14 +407,13 @@ def approval_preview_truncated(
     fields: tuple[str, ...] | None = None,
     reserved: frozenset[str] = NATIVE_CARD_RESERVED,
 ) -> bool:
-    """審批卡上有沒有參數被截斷；規則見 ``card_arguments``。
+    """審批卡沒有照實顯示全部：有參數被截斷，或有畫不出執行端讀法的地方（``card_arguments``）。
 
-    ``git_write`` 自己的檢查用（只給驗證過的參數、不帶欄位清單）。執行器不另算：卡片與截斷
-    在 ``await_human_approval`` 同一次算出（ADR-0345）。
+    ``git_write`` 自己的檢查用（只給驗證過的參數、不帶欄位清單）。執行器不另算：卡片、截斷與
+    畫不出來在 ``await_human_approval`` 同一次算出（ADR-0345、ADR-0346）。
     """
-    return card_arguments(
-        args, tool=tool, fields=fields, reserved=reserved, unisolated=unisolated
-    ).truncated
+    card = card_arguments(args, tool=tool, fields=fields, reserved=reserved, unisolated=unisolated)
+    return card.truncated or bool(card.unshowable)
 
 
 def _log_folded_reserved(tool: str, names: tuple[str, ...]) -> None:
@@ -352,6 +426,20 @@ def _log_folded_reserved(tool: str, names: tuple[str, ...]) -> None:
         single_line(tool)[:_FOLDED_LOG_NAME_CHARS],
         ", ".join(shown),
         f" (+{len(names) - len(shown)} more)" if len(names) > len(shown) else "",
+    )
+
+
+def _log_unshowable(tool: str, reasons: tuple[str, ...]) -> None:
+    """卡片畫不出來、不跳卡時記一筆：名稱與原因（單行、有上限），不記值。"""
+    shown = [
+        single_line(reason)[:_UNSHOWABLE_LOG_CHARS] for reason in reasons[:_FOLDED_LOG_MAX_NAMES]
+    ]
+    logger.warning(
+        "🙈 Approval card cannot show %s's arguments as executors read them; nobody was asked: "
+        "%s%s",
+        single_line(tool)[:_FOLDED_LOG_NAME_CHARS],
+        "; ".join(shown),
+        f" (+{len(reasons) - len(shown)} more)" if len(reasons) > len(shown) else "",
     )
 
 
@@ -401,10 +489,27 @@ def with_approval_note(result_text: str, note: str) -> str:
     return f"{result_text}\n\n{note}"
 
 
-def approval_denied_error(name: str, verdict: str, review_reason: str | None = None) -> str:
-    """審批未通過的模型面結構化錯誤（verdict ∈ rejected/cancelled/timeout/queue_full/isolation_*）。
+# 卡片畫不出來時給模型的說明（固定文字，不回顯參數；ADR-0346）
+_CARD_UNSHOWABLE_DETAIL: Final = (
+    "The approval card cannot show these arguments the way a shell or interpreter would read "
+    "them, so no person was asked and nothing ran. Causes: a line-break character other than "
+    "LF or CRLF (form feed, vertical tab, a lone carriage return, U+2028 and similar); in a "
+    "command, its args, code or a dependency list, a '#' right after something other than a "
+    "space, a line start or a plainly visible character (an invisible character, an emoji, "
+    "full-width punctuation or a right-to-left letter), or a line-end backslash or backtick "
+    "followed by anything before the line break; a line break inside a dependency; or "
+    "arguments too large or too deeply nested. Rewrite the call without them (for example "
+    "printf '\\f', a space before '#', half-width punctuation, no trailing characters after a "
+    "line-end backslash). If text to be written to a file must stay exactly as it is, stop "
+    "and tell the user instead of changing it."
+)
 
-    審查員轉人時附上它的理由（ADR-0318）。
+
+def approval_denied_error(name: str, verdict: str, review_reason: str | None = None) -> str:
+    """審批未通過的模型面結構化錯誤.
+
+    verdict ∈ rejected/cancelled/timeout/queue_full/isolation_*/card_unshowable；審查員轉人時附上
+    它的理由（ADR-0318）。
     """
     detail = {
         "rejected": "The user rejected this tool call.",
@@ -423,6 +528,7 @@ def approval_denied_error(name: str, verdict: str, review_reason: str | None = N
             "run (an argument over 64 KiB, or code that is not in the arguments), so it cannot "
             "be approved."
         ),
+        CARD_UNSHOWABLE: _CARD_UNSHOWABLE_DETAIL,
     }.get(verdict, "Approval was not granted.")
     escalation = escalation_note(review_reason)
     if escalation:
@@ -493,6 +599,14 @@ def auto_review_no_human_error(
     )
 
 
+def _refuse_unshowable(name: str, card: CardArguments) -> bool:
+    """卡片畫不出執行端讀法：記一筆、不跳卡（ADR-0346）。"""
+    if not card.unshowable:
+        return False
+    _log_unshowable(name, card.unshowable)
+    return True
+
+
 async def await_human_approval(
     *,
     name: str,
@@ -513,8 +627,10 @@ async def await_human_approval(
     card_reserved: frozenset[str] = NATIVE_CARD_RESERVED,
     on_card_truncated: Callable[[bool], None] | None = None,
 ) -> str:
-    """回 "approved"|"rejected"|"cancelled"|"timeout"|"queue_full"。
+    """回 "approved"|"rejected"|"cancelled"|"timeout"|"queue_full"|"card_unshowable"。
 
+    卡片畫不出執行端讀法時（``CardArguments.unshowable``，ADR-0346）不登記、不推卡，直接回
+    ``card_unshowable``，和佇列滿一樣。
     先登記後推卡（避免極速 approve 撞 404）；解算事件一律回推（含逾時），卡片狀態可收斂。
     卡上帶 Auto 審查員轉人的理由與「只有人能核准」標記（有值才帶，ADR-0246）；hook 要求人核准時
     另帶 hook 的理由（可為空字串，ADR-0292）。有預覽時卡上帶小幫手掃描到的清單，解算結果交給
@@ -524,11 +640,13 @@ async def await_human_approval(
     卡上的參數照 ``card_fields``（這個工具宣告的欄位）與 ``card_reserved`` 排（ADR-0345）；
     預設上限下有沒有截斷交給 ``on_card_truncated``（執行器據此決定 MCP 的 ``human_approved``）。
     """
+    default = card_arguments(args, tool=name, fields=card_fields, reserved=card_reserved)
+    if _refuse_unshowable(name, default):
+        return CARD_UNSHOWABLE
     exec_id = f"appr_{uuid.uuid4().hex[:10]}"
     key = ConsentKey(agent_id, session_id or "", call_id)
     isolation = await card_isolation(key, name)
     unisolated = isolation is not None and isolation.fallback == "direct"
-    default = card_arguments(args, tool=name, fields=card_fields, reserved=card_reserved)
     shown = (
         card_arguments(args, tool=name, fields=card_fields, reserved=card_reserved, unisolated=True)
         if unisolated
