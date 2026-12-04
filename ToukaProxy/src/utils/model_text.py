@@ -28,14 +28,15 @@ def single_line(text: str) -> str:
 
 
 def _visible_break(match: re.Match[str]) -> str:
-    return "\n" if match.group() in ("\n", "\r\n") else LINE_BREAK_MARK + "\n"
+    return "\n" if match.group() == "\n" else LINE_BREAK_MARK + "\n"
 
 
 def visible_line_breaks(text: str) -> str:
     """保留多行，但每個換行字元在畫面上都真的換行（審批卡的程式與指令，ADR-0345）.
 
-    LF 照舊、CRLF 收成一個 LF；單獨的 CR、VT、FF、檔案／群組／記錄分隔字元、NEL、U+2028、U+2029
-    換成 ``⏎`` 加 LF。瀏覽器的 pre-wrap 不在這些字元斷行，Python 這類程式卻當成換行：不轉的話，
-    畫面上像是被註解掉的那一行其實會執行。
+    只有單獨的 LF 照舊；CRLF、單獨的 CR、VT、FF、檔案／群組／記錄分隔字元、NEL、U+2028、U+2029
+    換成 ``⏎`` 加 LF。瀏覽器的 pre-wrap 不在 LF 以外的字元斷行，Python 卻把單獨的 CR 當換行，
+    其他字元也會被 ``str.splitlines`` 或 JavaScript 這類執行端當成換行：不轉的話，畫面上像是被
+    註解掉的那一行其實會執行。CRLF 也標出來：bash 這類執行端會把 CR 留在那一行的結尾。
     """
     return _LINE_BREAK.sub(_visible_break, text)

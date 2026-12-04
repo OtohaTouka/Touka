@@ -6,9 +6,11 @@
 
 修補後（只改卡片怎麼畫，不改執行、驗證、hook 與審查員）：
 - 照這一輪送給模型的工具定義逐一列宣告欄位（舊名用自己的欄位、MCP 合併分支）；
-- 順序：``paths`` → 非內容欄位 → 內容欄位（``command``、``code``、``message``…）→「其他欄位」；
+- 順序：``paths`` → 一般欄位 → 長清單（依賴清單）→ 內容欄位（``command``、``code``…）→
+  ``message`` →「其他欄位」；
 - 其他全部收成一列「其他欄位」（短的在前、截到 200 字、換行轉 ⏎），被截算截斷；
-- 非內容欄位的換行一律轉 ⏎（一般卡與未隔離卡都一樣）。
+- 非內容欄位的換行一律轉 ⏎（一般卡與未隔離卡都一樣）；內容欄位保留多行，但單獨的 LF 以外的
+  換行（含 CRLF）轉成 ⏎ 加 LF。
 
 全部 sandbox：政策以 monkeypatch 固定為 CONFIRM，工具是記錄器，審批由測試直接拒絕或核准。
 """
@@ -105,8 +107,20 @@ def test_evolution_code_cannot_push_the_dependency_list_down():
         "submit_for_deploy": True,
     }
     card = card_arguments(args, tool="evolution_implement_and_verify", fields=fields)
-    assert list(card.preview) == ["skill_id", "dependencies", "submit_for_deploy", "code"]
+    assert list(card.preview) == ["skill_id", "submit_for_deploy", "dependencies", "code"]
     assert card.preview["code"] == args["code"]  # 內容欄位保留換行、完整上卡
+
+
+def test_real_evolution_schema_puts_short_fields_before_the_dependency_list():
+    """照真的工具定義：依賴清單擠不掉後面宣告的短欄位，程式碼也擠不掉依賴清單."""
+    fields = _schema_fields("evolution_implement_and_verify")
+    assert {"code", "dependencies"} <= set(fields)
+    args: dict[str, Any] = dict.fromkeys(fields, "v")
+    args["dependencies"] = [f"package-number-{i}" for i in range(400)]
+    args["code"] = "\n" * 8000 + "x"
+    card = card_arguments(args, tool="evolution_implement_and_verify", fields=fields)
+    short = [name for name in fields if name not in ("dependencies", "code")]
+    assert list(card.preview) == [*short, "dependencies", "code"]
 
 
 @pytest.mark.parametrize("key", ["0", "10", "4294967294", "007"])
@@ -170,7 +184,7 @@ def test_content_fields_keep_their_line_breaks():
     assert code.preview["code"] == "a\nb"
 
 
-@pytest.mark.parametrize("brk", [b for b in _BREAKS if b not in ("\n", "\r\n")])
+@pytest.mark.parametrize("brk", [b for b in _BREAKS if b != "\n"])
 @pytest.mark.parametrize(
     ("tool", "key"),
     [
@@ -180,7 +194,8 @@ def test_content_fields_keep_their_line_breaks():
     ],
 )
 def test_content_fields_break_on_every_line_break_character(tool, key, brk):
-    """內容欄位裡 LF 以外的換行字元：畫面不斷行、程式卻會（Python 把單獨的 CR 當換行）."""
+    """內容欄位裡單獨的 LF 以外的換行：畫面不斷行或看不出來、執行端卻不一樣（Python 把單獨的
+    CR 當換行；bash 把 CRLF 的 CR 留在行尾）."""
     card = card_arguments({key: f"a{brk}b"}, tool=tool, fields=(key,))
     assert card.preview[key] == "a⏎\nb"
 
@@ -195,10 +210,10 @@ def test_commented_out_line_after_a_lone_cr_is_visible_on_an_unisolated_card():
     crlf = card_arguments(
         {"code": "a\r\nb"}, tool="evolution_implement_and_verify", fields=("code",)
     )
-    assert crlf.preview["code"] == "a\nb"
+    assert crlf.preview["code"] == "a⏎\nb"
 
 
-def test_dependency_list_is_shown_in_full_but_ranked_with_ordinary_fields():
+def test_dependency_list_is_shown_in_full_after_ordinary_fields():
     deps = [f"package-number-{i}" for i in range(25)] + [
         "--extra-index-url https://example.invalid"
     ]
@@ -556,12 +571,13 @@ async def test_folded_system_keys_logged_by_name_only(monkeypatch, caplog):
 def test_folded_key_log_is_single_line_and_bounded(caplog):
     """名稱是模型給的：轉成單行、每個限 40 字、最多記 10 個."""
     caplog.set_level(logging.WARNING)
-    names = tuple(f"{i}-" + "x" * 60 + "\nfake" for i in range(12))
+    names = ("short\nname", *(f"{i}-" + "x" * 60 + "\nfake" for i in range(11)))
     approval_flow._log_folded_reserved("tool\nname", names)
     (message,) = [r.getMessage() for r in caplog.records if "folded" in r.getMessage()]
     assert "\n" not in message
+    assert "short⏎name" in message and "tool⏎name" in message  # 40 字以內的換行也轉成 ⏎
     assert "fake" not in message  # 40 字以內就截掉了
-    assert "11-" not in message and "(+2 more)" in message
+    assert "9-" not in message and "(+2 more)" in message
 
 
 def test_advertised_tools_survive_deepcopy():

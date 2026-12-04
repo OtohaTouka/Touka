@@ -44,7 +44,7 @@ class AdvertisedTools:
         """本來就不可變：複製就是自己（``MappingProxyType`` 不能 deepcopy）。"""
         return self
 
-    def __deepcopy__(self, memo: dict[int, Any]) -> AdvertisedTools:
+    def __deepcopy__(self, _memo: dict[int, Any]) -> AdvertisedTools:
         """同 ``__copy__``：連帶 ``PipelineContext`` 一起 deepcopy 時也不會出錯。"""
         return self
 

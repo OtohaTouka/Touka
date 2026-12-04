@@ -78,7 +78,8 @@ APPROVAL_FULL_PREVIEW_ARGS: Final[dict[str, frozenset[str]]] = {
     "evolution_implement_and_verify": frozenset({"code"}),
     "write_mcp_implementation": frozenset({"code"}),
 }
-# 和內容欄位一樣到 8 KB、但照一般欄位排、換行照轉的清單（依賴清單本身截在 200 字就藏得住東西）
+# 和內容欄位一樣到 8 KB、換行照轉的長清單（依賴清單截在 200 字就藏得住東西）；排在一般欄位之後、
+# 內容欄位之前：長清單擠不掉短欄位，程式碼也擠不掉長清單
 APPROVAL_LONG_PREVIEW_ARGS: Final[dict[str, frozenset[str]]] = {
     "evolution_implement_and_verify": frozenset({"dependencies"}),
     "write_mcp_implementation": frozenset({"dependencies"}),
@@ -223,20 +224,26 @@ def _content_field(key: str, tool: str) -> bool:
     return key == "command" or key in APPROVAL_FULL_PREVIEW_ARGS.get(tool, ())
 
 
+def _long_list(key: str, tool: str) -> bool:
+    return key in APPROVAL_LONG_PREVIEW_ARGS.get(tool, ())
+
+
 def _preview_limit(key: str, *, unisolated: bool, tool: str) -> int:
     if unisolated:
         return APPROVAL_UNISOLATED_PREVIEW_LIMIT
-    long_value = _content_field(key, tool) or key in APPROVAL_LONG_PREVIEW_ARGS.get(tool, ())
+    long_value = _content_field(key, tool) or _long_list(key, tool)
     return APPROVAL_COMMAND_PREVIEW_LIMIT if long_value else APPROVAL_PREVIEW_LIMIT
 
 
 def _card_rank(key: str, tool: str) -> int:
-    """``paths`` 最前、一般欄位、內容欄位、``message`` 最後（內容欄位長，擠不掉短欄位）。"""
+    """``paths`` 最前，再來一般欄位、長清單、內容欄位，``message`` 最後（長的擠不掉短的）。"""
     if key == "paths":
         return 0
     if key == "message":
+        return 4
+    if _content_field(key, tool):
         return 3
-    return 2 if _content_field(key, tool) else 1
+    return 2 if _long_list(key, tool) else 1
 
 
 def _folded(key: object, declared: Mapping[str, int] | None, reserved: frozenset[str]) -> bool:
@@ -282,10 +289,11 @@ def card_arguments(
     其他欄位照原本的順序列，只把系統鍵、數字鍵與同名的收起列收起來。``reserved`` 是執行時
     系統會蓋掉的鍵（原生與外掛用 ``NATIVE_CARD_RESERVED``，MCP 用 ``MCP_CARD_RESERVED``）。
 
-    值的寫法：``command`` 這類內容欄位保留多行、到 8 KB，但 LF 以外的換行字元都轉成 ``⏎`` 加
-    LF（畫面上的斷行不比執行端認得的少）；依賴清單這類也到 8 KB；其他欄位換行轉 ``⏎``、到
-    200 字；``unisolated``（去處是未隔離）時每個值到 64 KiB，換行照樣轉。收起的項目各自寫成
-    JSON、短的在前接成最後一列，也照一般欄位截斷；這一列被截也算截斷。
+    值的寫法：``command`` 這類內容欄位保留多行、到 8 KB，但單獨的 LF 以外的換行（含 CRLF）都轉成
+    ``⏎`` 加 LF（畫面上的斷行不比執行端認得的少）；依賴清單這類長清單也到 8 KB、排在一般欄位
+    之後、內容欄位之前；其他欄位換行轉 ``⏎``、到 200 字；``unisolated``（去處是未隔離）時每個值
+    到 64 KiB，換行照樣轉。收起的項目各自寫成 JSON、短的在前接成最後一列，也照一般欄位截斷；
+    這一列被截也算截斷。
     """
     declared = {name: index for index, name in enumerate(fields)} if fields else None
     position = {key: index for index, key in enumerate(args)}
@@ -522,9 +530,7 @@ async def await_human_approval(
     unisolated = isolation is not None and isolation.fallback == "direct"
     default = card_arguments(args, tool=name, fields=card_fields, reserved=card_reserved)
     shown = (
-        card_arguments(
-            args, tool=name, fields=card_fields, reserved=card_reserved, unisolated=True
-        )
+        card_arguments(args, tool=name, fields=card_fields, reserved=card_reserved, unisolated=True)
         if unisolated
         else default
     )
