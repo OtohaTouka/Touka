@@ -273,6 +273,7 @@ async def test_command_the_card_cannot_show_tells_the_model_why(critic_calls):
         "approval_card_unshowable",
     )
     assert "cannot show" in payload["message"]
+    assert "not run: not run" not in payload["message"]
     assert "Tell the user" in payload["suggestion"]
     assert "Wait for the human" not in payload["suggestion"]
     assert not any(e["type"] == "tool_approval_request" for e in events)

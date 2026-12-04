@@ -101,7 +101,7 @@ DENIED_BY_REVIEWER = "denied by the Auto reviewer"
 NO_ISOLATED_ENVIRONMENT = "requires an isolated execution environment, but none is available"
 AGENT_BUSY = "not run: this agent is being reset or deleted"  # ADR-0293 R11
 CARD_UNSHOWABLE_COMMAND = (  # ADR-0346：人在場，但卡片畫不出 shell 的讀法，沒有問人
-    "not run: the approval card cannot show this command the way the shell reads it"
+    "the approval card cannot show this command the way the shell reads it"
 )
 # 審批卡的結果（核准以外）對到的理由；其他（逾時、佇列滿、取消）都是沒等到人的決定
 _VERDICT_REASONS = {"rejected": REJECTED_BY_HUMAN, CARD_UNSHOWABLE: CARD_UNSHOWABLE_COMMAND}
