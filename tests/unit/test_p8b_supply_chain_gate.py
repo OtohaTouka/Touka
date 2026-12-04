@@ -38,7 +38,7 @@ DEV_ENGINES = {
     },
 }
 AUDIT_SAFE_DIRECT_DEPENDENCIES = {
-    "dompurify": "3.4.17",
+    "dompurify": "3.5.0",
     "mermaid": "11.16.1",
 }
 AUDIT_SAFE_OVERRIDES = {
