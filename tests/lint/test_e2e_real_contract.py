@@ -41,6 +41,9 @@ TESTED_COMMIT = 'echo "::notice title=Tested commit::$(git rev-parse HEAD)"'
 DROP_CHECK_IF = "${{ !cancelled() && steps.e2e.outcome != 'skipped' }}"
 DROP_WARNING = "::warning title=Unexpected MCP drop::"
 INTENTIONAL_DROP_CALL = re.compile(r"\b(?:breakMcpViaHealthCheck|armMcpAbort)\(")
+ARM_CALL = re.compile(r"\barmMcpAbort\(")
+SHELL_VARIABLE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)")
+TEST_SKIPS = re.compile(r"\btest\.(?:skip|fixme|only)\b|\.(?:skip|fixme)\(")
 ABORT_SWITCH_PATH = "/control/abort-next"
 
 
@@ -115,7 +118,7 @@ def test_workflow_runs_on_prs_after_merging_into_dev_daily_and_by_hand() -> None
     triggers = _workflow()[True]  # PyYAML 把 on 讀成 True
     assert set(triggers) == {"pull_request", "push", "schedule", "workflow_dispatch"}
     assert set(triggers["pull_request"]["branches"]) == {"dev", "main"}
-    # 進 main 一律經 PR；push 不加任何篩選以外的條件
+    # 進 main 一律經 PR；push 只篩 dev，不加 tags、paths 等條件
     assert triggers["push"] == {"branches": ["dev"]}
     assert len(triggers["schedule"]) == 1 and set(triggers["schedule"][0]) == {"cron"}
 
@@ -144,14 +147,17 @@ def test_unexpected_mcp_drops_are_reported() -> None:
     upload = _step(steps, "uses", "actions/upload-artifact@")
     assert steps.index(run_e2e) < steps.index(report) < steps.index(upload)
     assert report["if"] == DROP_CHECK_IF
+    assert report["env"]["E2E_OUTCOME"] == "${{ steps.e2e.outcome }}"
     assert run_e2e["env"]["E2E_REAL_OUTPUT_DIR"] == OUTPUT_DIR
     assert report["env"]["E2E_REAL_OUTPUT_DIR"] == OUTPUT_DIR
     assert upload["with"]["path"] == OUTPUT_DIR
     script = report["run"]
     assert 'log="$E2E_REAL_OUTPUT_DIR/backend.log"' in script
     assert f'grep -F -c "{_lost_log_line()}" "$log" || true' in script
+    assert "extra=$((drops - INTENTIONAL_MCP_DROPS))" in script
+    assert 'if [ "$extra" -gt 0 ]; then' in script
     warnings = [line for line in script.splitlines() if DROP_WARNING in line]
-    assert len(warnings) == 1 and "$extra" in warnings[0]
+    assert len(warnings) == 1 and SHELL_VARIABLE.findall(warnings[0]) == ["extra"]
     assert "$(" not in warnings[0] and "`" not in warnings[0]
 
 
@@ -167,6 +173,10 @@ def test_intentional_drops_match_the_specs_that_cut_the_connection() -> None:
         if count := len(INTENTIONAL_DROP_CALL.findall(source)):
             calls[path.name] = count
     assert calls == {"mcp-recovery.spec.ts": int(report["env"]["INTENTIONAL_MCP_DROPS"])}
+    # lib/mcp.ts 裡只有定義與 breakMcpViaHealthCheck 那一次；多包一層 helper 就數不到
+    assert len(ARM_CALL.findall((E2E_LIB / "mcp.ts").read_text(encoding="utf-8"))) == 2
+    # 故意斷線的測試被跳過時，斷線行變少，會把真的斷線抵掉
+    assert not TEST_SKIPS.search((E2E_SPECS / "mcp-recovery.spec.ts").read_text(encoding="utf-8"))
 
 
 def test_no_run_step_interpolates_expressions() -> None:

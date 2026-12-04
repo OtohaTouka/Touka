@@ -67,6 +67,7 @@ jobs:
         env:
           E2E_REAL_OUTPUT_DIR: ${{ runner.temp }}/e2e-real-output
           INTENTIONAL_MCP_DROPS: "2"
+          E2E_OUTCOME: ${{ steps.e2e.outcome }}
         run: |
           log="$E2E_REAL_OUTPUT_DIR/backend.log"
           drops=""
@@ -75,7 +76,11 @@ jobs:
           fi
           case $drops in
             '' | *[!0-9]*)
-              echo "::warning title=MCP drop check skipped::backend.log is missing or unreadable"
+              if [ "$E2E_OUTCOME" = "success" ]; then
+                echo "::warning title=MCP drop check skipped::backend.log is missing or unreadable"
+              else
+                echo "MCP drop check skipped: the e2e step did not succeed"
+              fi
               exit 0
               ;;
           esac

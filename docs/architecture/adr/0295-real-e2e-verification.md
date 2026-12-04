@@ -41,14 +41,16 @@
     - 只有 PR 會取消舊的；合進 dev、排程、手動每次各自一組。同一組不取消時（預設 `queue: single`）GitHub 只留一個等候中、把較早等候的取消；`queue: max` 一個接一個排，合併密集時會塞住，所以不用。
     - 排程只從預設分支讀 workflow 檔，所以 checkout 明講 `dev`。列表上顯示的 commit 是 main 的，每次印一個「Tested commit」notice 標出實際測的 commit。排程在 main 的範圍跑、測的卻是 dev，所以不讀不寫 uv 快取（和 dep-audit 同理）。
     - 排程的限制：main 收到這個檔之後才開始；GitHub 常延後數小時（這個 repo 的 dep-audit 晚 4～20 小時）；公開 repo 60 天沒有動靜會停用；失敗通知寄給最初建立 workflow、最後改 cron 或重新啟用排程的人。合進 dev 那次失敗，也會照觸發帳號的通知設定通知它。
-    - 斷線警告：測試跑完數 `backend.log` 裡產品寫的 `MCP 連線中斷 server=e2e`，比故意斷的次數多就發「Unexpected MCP drop」，每次也印一行實際數字；log 不在或數不出數字時發「MCP drop check skipped」。故意斷的次數 `INTENTIONAL_MCP_DROPS` 由靜態檢查比對 spec 裡 `breakMcpViaHealthCheck(`、`armMcpAbort(` 的呼叫次數；比的是程式裡的呼叫，不是實際執行次數，寫進迴圈或共用 helper 就會數錯。產品只在連線自己斷掉時寫這一行（`_on_connection_lost`），主動關閉與重啟不寫；本機單跑 mcp-recovery 與跑完整套（113 條）都剛好 2 行。警告不讓工作失敗：決定 15 的隔離只擋連帶，這個警告是決定 18 數無故變紅的證據。
-    - 範圍擴大（修訂決定 14）：改到畫面，或改到要跨前後端、跨回合或重新整理後才組得出來的靈魂輸入（例如系統提示的區塊、工具說明）時，同一個 PR 附實際驗證。只改一個小函式的用單元測試就好。還不是必過，自動合併不會等它，所以 PR 上綠了才開自動合併。
+    - 斷線警告：測試跑完數 `backend.log` 裡產品寫的 `MCP 連線中斷 server=e2e`，比故意斷的次數多就發「Unexpected MCP drop」，每次也印一行實際數字；e2e 那一步成功但 log 不在或數不出數字時發「MCP drop check skipped」。故意斷線的測試被跳過時斷線行會變少、把真的斷線抵掉，所以靜態檢查不准 `mcp-recovery.spec.ts` 有 skip、fixme、only。故意斷的次數 `INTENTIONAL_MCP_DROPS` 由靜態檢查比對 spec 裡 `breakMcpViaHealthCheck(`、`armMcpAbort(` 的呼叫次數；比的是程式裡的呼叫，不是實際執行次數，寫進迴圈或共用 helper 就會數錯。產品只在連線自己斷掉時寫這一行（`_on_connection_lost`），主動關閉與重啟不寫；本機單跑 mcp-recovery 與跑完整套（113 條）都剛好 2 行。警告不讓工作失敗：決定 15 的隔離只擋連帶，這個警告是決定 18 數無故變紅的證據。
+    - 範圍擴大（修訂決定 14）：改到畫面，或改到要跨前後端、跨回合或重新整理後才組得出來的靈魂輸入（例如系統提示的區塊、工具說明）時，同一個 PR 附實際驗證。只改一個小函式的用單元測試就好。還不是必過，自動合併不會等它，所以 PR 上綠了才開自動合併；合併後也要等 dev 那次綠，dev 紅了由紅的那次所測 commit 的合併者修，紅著不更新部署。
 18. **無故變紅與 20 次（2026-12-04）**：dev 上連續 20 次沒有無故變紅，再由維護者決定要不要在 GitHub 把它改成必過。
     - 算一次：dev 上的執行（合進 dev、每天的排程），第一次（attempt 1）就成功，而且沒有「Unexpected MCP drop」。手動跑的與 PR 上的不算。
-    - 歸零：dev 上紅了，同一個 commit 重跑一次就綠；dev 上綠但有「Unexpected MCP drop」，除非查出是那個 commit 改壞了 MCP；PR 上同一個 commit 重跑就綠的也算。
+    - 只看 `id: e2e` 那一步（`npm run test:e2e:real`，含前端建置與後端啟動）：它失敗才算紅；其他步驟失敗（安裝、下載、上傳產物）與取消，不算也不歸零，重跑即可。逾時也一樣：卡在 e2e 那一步算紅，卡在其他步驟不算。
+    - 歸零：dev 上紅了，同一個 commit 重跑一次就綠；dev 上綠但有「Unexpected MCP drop」；PR 上同一個 commit 重跑就綠的也算。查出是那個 commit 改壞了 MCP 的，不歸零、也不算一次。
+    - 排程那次重跑會重新 checkout 當下的 dev，不一定是同一個 commit：紅了先看「Tested commit」，dev 已經動了，就改重跑那個 commit 合進 dev 時的那次執行來判斷。排程用的是 main 的 workflow 檔，比 dev 的舊（例如故意斷線的次數或步驟不同）時，那次不算也不歸零。
     - 重跑還是紅：先當成真的去查。查出是改壞了：不歸零、也不算一次，修正的 PR 附那次的執行網址。查出是測試不穩（修的是等待、競態、假伺服器這類）：改判無故變紅、歸零。
-    - 不算也不歸零：失敗的步驟排在 `npm run test:e2e:real` 前面（安裝、下載），重跑即可；「MCP drop check skipped」，先修 workflow。前端建置與後端啟動都在 `test:e2e:real` 裡，算紅；逾時也算紅。
-    - 查法：`gh run list --workflow e2e-real.yml --json databaseId,event,headBranch,headSha,attempt,conclusion`。不是 success 的都要看；`attempt` 大於 1 的要看前一次；綠的用 `gh run view <id>` 看有沒有警告；排程那次測的 commit 看「Tested commit」。光看列表分不出無故變紅與真的抓到，所以每次歸零或判定抓到改壞，由重跑或修的人記在修正 PR 的說明或維護者的進度紀錄，附執行網址。
+    - e2e 那一步成功卻出現「MCP drop check skipped」：不算也不歸零，先修 workflow。e2e 那一步沒成功時沒有 log 是正常的，只印一行普通訊息、不發這個警告。
+    - 查法：`gh run list --workflow e2e-real.yml --event push -L 200 --json databaseId,event,headBranch,headSha,attempt,conclusion`，排程那次把 `--event` 換成 `schedule`（預設只列 20 筆，而且混著 PR 的執行）。不是 success 的都要看；`attempt` 大於 1 的要看前一次；綠的用 `gh run view <id>` 看有沒有警告；排程那次測的 commit 看「Tested commit」。光看列表分不出無故變紅與真的抓到，所以每次歸零或判定抓到改壞，由重跑或修的人記在修正 PR 的說明或維護者的進度紀錄，附執行網址。
 
 ## 碰不到的地方
 
