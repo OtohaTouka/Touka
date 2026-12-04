@@ -11,7 +11,7 @@
   寫了不支援的設定，或反過來在回合中修好）照送、說這一回合沒有比對，不能用這招把一整回合藏起來；
   開始時讀不了的回合，結束時要再拍一次快照才知道（會用一個名額）。
 - 回合開始時閘門還沒查完（一般使用者的靈魂要掃描專案根，前景只等一下）：檔案工具之後可能放行，
-  結束時再問一次閘門，放行了就說這一回合沒有比對（``timeout``）。
+  結束時一律說這一回合沒有比對（``timeout``）。
 - 送出的事件一定過得了 ``stored_turn_files``：太長的路徑不列、數進 ``unlisted``；
   太長的專案編號不帶（卡片不能點開 diff）。整張不見就是無聲藏東西。
 - 拍快照、比對時的意外錯誤記 log，卡片說比對出錯（``failed``），這一輪照常；解析專案時出錯沒有卡片。
@@ -21,7 +21,6 @@
 from __future__ import annotations
 
 import contextlib
-import functools
 import logging
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
@@ -33,7 +32,7 @@ from src.utils.touka_dirs import SCAN_LIMIT
 from src.utils.turn_files import BUSY, FAILED, MAX_PATH_CHARS, MAX_PROJECT_CHARS, TURN_FILES_EVENT
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Mapping
+    from collections.abc import Mapping
 
     from src.models.identity import AgentIdentity
     from src.utils.tool_step_collector import ToolStepCollector
@@ -62,17 +61,14 @@ def turn_files_event(project_id: str, changes: git_read.TurnChanges) -> dict[str
 class TurnFilesTracker:
     """一個回合（網頁一輪、心跳一個脈衝）的檔案改動；沒有 ``root`` 時什麼都不做.
 
-    ``gate``：回合開始時閘門還沒查完（掃描超過前景等待），結束時再問；放行了就說這一回合沒有比對。
+    ``unchecked``：回合開始時閘門還沒查完（掃描超過前景等待）。檔案工具之後可能放行，結束時一律
+    說這一回合沒有比對（不再問閘門、不讀任何檔；再問也可能還沒查完）。
     """
 
     def __init__(
-        self,
-        project_id: str | None = None,
-        root: str | None = None,
-        *,
-        gate: Callable[[], Awaitable[bool]] | None = None,
+        self, project_id: str | None = None, root: str | None = None, *, unchecked: bool = False
     ) -> None:
-        self.project_id, self.root, self._gate = project_id, root, gate
+        self.project_id, self.root, self._unchecked = project_id, root, unchecked
         self._before: git_read.Snapshot | None = None
 
     async def start(self) -> None:
@@ -93,7 +89,7 @@ class TurnFilesTracker:
             return None
         try:
             if self.root is None:
-                return await self._after_gate(self.project_id)
+                return self._not_checked(self.project_id)
             return await self._compare(self.root, self.project_id)
         except Exception:
             logger.exception("Comparing the turn's snapshots failed; the card says so.")
@@ -107,8 +103,8 @@ class TurnFilesTracker:
         if card is not None:
             collector.feed(card)
 
-    async def _after_gate(self, project_id: str) -> dict[str, Any] | None:
-        if self._gate is None or not await self._gate():
+    def _not_checked(self, project_id: str) -> dict[str, Any] | None:
+        if not self._unchecked:
             return None
         return turn_files_event(project_id, git_read.TurnChanges(git_read.TIMEOUT))
 
@@ -152,10 +148,6 @@ async def turn_files_tracker(
     except Exception:
         logger.exception("Could not resolve the turn's project; no file card for this turn.")
         return NO_TURN_FILES
-    if verdict.reason == SCAN_LIMIT:  # 掃描還沒完：檔案工具之後可能放行，結束時再問
-        return TurnFilesTracker(project_id, gate=functools.partial(_allowed, project_id, identity))
+    if verdict.reason == SCAN_LIMIT:  # 掃描還沒完：檔案工具之後可能放行，結束時說沒有比對
+        return TurnFilesTracker(project_id, unchecked=True)
     return TurnFilesTracker(project_id, verdict.root if verdict.reason is None else None)
-
-
-async def _allowed(project_id: str, identity: AgentIdentity | None) -> bool:
-    return (await check_project_root(project_id, identity, structural=True)).reason is None

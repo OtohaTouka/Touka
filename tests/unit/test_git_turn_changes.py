@@ -325,16 +325,15 @@ async def test_the_tracker_uses_the_projects_shared_root_gate(monkeypatch):
     assert (await turn_files_tracker({}, "s1", soul)).root is None
     found.return_value = None
     assert (await turn_files_tracker({}, "s1", soul)).root is None
-    # 閘門的掃描還沒完（一般使用者的靈魂，前景只等一下）：結束時再問，放行了說沒有比對，還沒完不送
+    # 閘門的掃描還沒完（一般使用者的靈魂，前景只等一下）：檔案工具之後可能放行，
+    # 結束時一律說沒有比對；不再問閘門（再問也可能還沒查完，那一回合就藏起來了）
     found.return_value = "p1"
     gate.return_value = ProjectRootVerdict("/synthetic/root", True, SCAN_LIMIT)
     pending = await turn_files_tracker({}, "s1", soul)
-    await pending.start()
-    gate.return_value = ProjectRootVerdict("/synthetic/root", True, None)
-    late = await pending.finish()
+    asked = gate.await_count
+    late = await _finished(pending)
     assert late is not None and late["state"] == git_read.TIMEOUT and late["project"] == "p1"
-    gate.return_value = ProjectRootVerdict("/synthetic/root", True, SCAN_LIMIT)
-    assert await _finished(await turn_files_tracker({}, "s1", soul)) is None
+    assert gate.await_count == asked
     # 解析出錯（例如帳號檔讀不了）：這一輪沒有卡片，照常進行
     found.return_value = "p1"
     gate.side_effect = RuntimeError("synthetic users file")

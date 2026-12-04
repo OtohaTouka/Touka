@@ -13,7 +13,7 @@ export const MAX_TURN_FILES = 200;
 export const MAX_TURN_COMMITS = 50;
 export const MAX_PATH_CHARS = 4096;
 export const MAX_PROJECT_CHARS = 200;
-// no_git／outside／unsupported／too_large 只在回合結束時才變成那樣時送（開始時就是的不送卡片）
+// no_git／outside／unsupported／too_large 只在一頭是那樣時送（開始和結束都是的不送卡片）；failed 是意外出錯
 const TURN_FILES_STATES = ['ok', 'busy', 'failed', 'too_large', 'timeout', 'unsupported', 'no_git', 'outside'] as const;
 const FILE_CHANGES = ['added', 'modified', 'deleted', 'unreadable'] as const;
 
