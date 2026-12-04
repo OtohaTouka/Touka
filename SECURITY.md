@@ -240,6 +240,15 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 
 以下是歷次內部審計與修補的紀錄。C1–N12、P1–P34、DA1–DA28、SP1–SP8 這類編號是當時審計批次裡的項目代號；設計與取捨寫在各項附的 ADR。開源之前的修補發生在私人 repo，文中的 PR 編號與 commit 在這個 repo 找不到。
 
+### 模型多塞的欄位能把審批卡上真正要做的事擠出畫面（2026-12-04，approval-args，ADR-0345）
+
+| 弱點 | 修正與驗證 |
+|---|---|
+| 審批卡照模型原樣送來的參數逐一列出。模型可以多塞執行前會被系統蓋掉的鍵（`_ctx`、`session_id`、`identity` 這類）、名稱是數字的鍵（前端 `Object.entries` 一定排最前），或工具沒宣告、舊工具用 `**kwargs` 照收的鍵，再塞滿換行，把指令、分支或依賴清單擠到要捲動才看得到的地方（git 4a 第 3 輪對抗式審查 M1） | 卡片照這一輪送給模型的工具定義逐一列宣告的欄位（`AdvertisedTools` 多記欄位；舊名用舊工具自己的欄位；MCP 合併根層分支的欄位）；系統會蓋掉的鍵、數字鍵與沒宣告的鍵收成最後一列「其他欄位」（各自寫成 JSON、短的在前、截到 200 字、換行轉 ⏎）；順序是 `paths`、一般欄位、內容欄位（`command`、`code`…）、`message`、其他欄位；非內容欄位的換行一律轉 ⏎。只改卡片怎麼畫：執行拿到的參數、驗證、hook 與審查員都不變。`tests/unit/test_approval_card_fields_security.py`、`ToukaChat/e2e-real/approval-card-fields.spec.ts` |
+| 卡片與「有沒有截斷」各算各的：卡上被截、伺服器端卻當成完整（MCP 的 `human_approved`、未隔離卡能不能核准） | 預覽與截斷一次算出（`approval_flow.card_arguments`），執行器用同一次的結果；「其他欄位」那一列被截也算截斷：人按的核准不帶 MCP 的 `human_approved`，未隔離卡不能核准。同上 |
+
+殘餘風險：Auto 審查員與 hook 拿到的仍是模型原樣送來的參數；未隔離卡每個值最多 64 KiB，不換行的長字串仍會折成很多行（根本解法是前端每個值限高，之後的畫面工作）；拿不到欄位清單時（`/debug/execute`、`git_write` 自己的檢查）鍵數不設限；MCP 開放 schema（沒宣告欄位）的參數都在「其他欄位」那一列裡；很多個很小的鍵仍能把沒宣告、但執行時會用到的舊別名（`memory_tools` 的 `importance_min`、`mission_tools` 的 `artifact_ref`）推出那一列的 200 字；Unicode 雙向控制字元與堆疊組合符號沒處理。
+
 ### 推送與改 git 紀錄只靠模式規則、交班檔寫出所有靈魂的名字（2026-12-01，git-integration PR 5，ADR-0341）
 
 | 弱點 | 修正與驗證 |

@@ -8,12 +8,17 @@
 請求必須回傳卡片上的降級去處（``payload.isolation_ack``），對得上才記同意，否則不算核准。
 去處是未隔離（direct）時，每個參數值完整上卡到 64 KiB；仍有截斷、或要執行的程式不在參數裡，
 卡片標 ``complete: false``，伺服器端不算核准、不記同意（C2-3 必做 ③）。
+
+卡上的參數（approval-args，ADR-0345）：照這一輪送給模型的工具定義逐一列宣告的欄位；系統會蓋掉的
+鍵、名稱是數字的鍵與沒宣告的鍵收成最後一列「其他欄位」，模型塞不了欄位把要做的事擠出畫面。
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import re
 import uuid
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Final
@@ -31,6 +36,7 @@ from src.services.isolation.consent import ConsentKey, consent_ledger, consent_s
 from src.services.isolation.policy import policy_level
 from src.services.isolation.profiles import authorize_derived_path, current_layout
 from src.services.isolation.status import isolation_monitor
+from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
 from src.utils.isolation_policy import (
     GIT_WRITE_TOOL,
     ISOLATION_UNWIRED_TOOLS,
@@ -57,16 +63,32 @@ if TYPE_CHECKING:
 
     EventSink = Callable[[dict[str, Any]], Awaitable[None]]
 
+logger = logging.getLogger(__name__)
+
 APPROVAL_PREVIEW_LIMIT = 200  # 一般參數值截斷（大載荷如 write.content 不全量上卡）
 APPROVAL_COMMAND_PREVIEW_LIMIT = 8 * 1024  # command 完整上卡（A7），只在超過 8 KB 時截斷
 # 未隔離卡的每個值（含 command）完整上卡的上限；仍超過就不能在卡上核准
 APPROVAL_UNISOLATED_PREVIEW_LIMIT = 64 * 1024
 # 要執行的程式不在參數裡（卡上看不到）：未隔離時一律不能在卡上核准
 UNISOLATED_UNSHOWABLE_TOOLS: frozenset[str] = frozenset({"verify_mcp_locally"})
-# 和 command 一樣完整上卡的參數（git_write 的檔案清單與訊息：人要看到 commit 的全部，ADR-0341）
+# 和 command 一樣完整上卡、保留換行的參數（git_write 的檔案清單與訊息：人要看到 commit 的全部，
+# ADR-0341；演化工具與舊名 write_mcp_implementation 的程式碼，ADR-0345）
 APPROVAL_FULL_PREVIEW_ARGS: Final[dict[str, frozenset[str]]] = {
-    GIT_WRITE_TOOL: frozenset({"paths", "message"})
+    GIT_WRITE_TOOL: frozenset({"paths", "message"}),
+    "evolution_implement_and_verify": frozenset({"code"}),
+    "write_mcp_implementation": frozenset({"code"}),
 }
+# 卡上排在一般欄位之後的內容欄位（再加上 APPROVAL_FULL_PREVIEW_ARGS 列的；message 一律最後）
+CARD_CONTENT_FIELDS: Final = frozenset({"command", "code"})
+# 收起來的那一列：固定、不是數字的鍵（前端 Object.entries 會把數字鍵排到最前）
+CARD_OTHER_FIELDS_KEY: Final = "(other fields)"
+# 執行時系統會蓋掉的鍵：原生與外掛工具是注入的中繼參數加 identity，MCP 是補上的 agent_id
+NATIVE_CARD_RESERVED: Final = EXECUTION_CONTEXT_KWARG_NAMES | {"identity"}
+MCP_CARD_RESERVED: Final = frozenset({"agent_id"})
+_DIGIT_KEY: Final = re.compile("[0-9]+", re.ASCII)
+# 被收起的系統鍵寫進 log：只記名稱，每個截到這麼長、最多記幾個
+_FOLDED_LOG_NAME_CHARS: Final = 40
+_FOLDED_LOG_MAX_NAMES: Final = 10
 ISOLATION_ACK_FIELD = "isolation_ack"
 ISOLATION_UNACKNOWLEDGED = "isolation_unacknowledged"
 ISOLATION_INCOMPLETE = "isolation_incomplete"
@@ -181,61 +203,144 @@ def _isolation_verdict(
     return ISOLATION_UNACKNOWLEDGED
 
 
-def _preview_limit(key: str, *, unisolated: bool = False, tool: str = "") -> int:
+@dataclass(frozen=True)
+class CardArguments:
+    """審批卡上的參數：``preview`` 照卡片的順序排；``truncated`` 是有沒有任何一列被截。
+
+    ``folded_reserved`` 是收進「其他欄位」的系統鍵名稱（只給 log 用，不含值）。
+    """
+
+    preview: dict[str, Any]
+    truncated: bool
+    folded_reserved: tuple[str, ...] = ()
+
+
+def _content_field(key: str, tool: str) -> bool:
+    """保留換行、上限 8 KB 的內容欄位：``command`` 與 ``APPROVAL_FULL_PREVIEW_ARGS`` 列的。"""
+    return key == "command" or key in APPROVAL_FULL_PREVIEW_ARGS.get(tool, ())
+
+
+def _preview_limit(key: str, *, unisolated: bool, tool: str) -> int:
     if unisolated:
         return APPROVAL_UNISOLATED_PREVIEW_LIMIT
-    full = key == "command" or key in APPROVAL_FULL_PREVIEW_ARGS.get(tool, ())
-    return APPROVAL_COMMAND_PREVIEW_LIMIT if full else APPROVAL_PREVIEW_LIMIT
+    return APPROVAL_COMMAND_PREVIEW_LIMIT if _content_field(key, tool) else APPROVAL_PREVIEW_LIMIT
 
 
-def approval_preview_truncated(
-    args: dict[str, Any], *, unisolated: bool = False, tool: str = ""
-) -> bool:
-    """審批卡上有沒有參數被截斷（ADR-0246：截斷時不產生 IDE「由人核准」標記）。
+def _card_rank(key: str, tool: str) -> int:
+    """``paths`` 最前、一般欄位、內容欄位、``message`` 最後（內容欄位長，擠不掉短欄位）。"""
+    if key == "paths":
+        return 0
+    if key == "message":
+        return 3
+    return 2 if key in CARD_CONTENT_FIELDS or _content_field(key, tool) else 1
 
-    IDE 標記只用預設上限（``tool_executor`` 不帶 ``unisolated``）：未隔離卡放寬的上限不影響它。
-    """
-    return any(
-        len(value if isinstance(value, str) else str(value))
-        > _preview_limit(key, unisolated=unisolated, tool=tool)
-        for key, value in args.items()
-        if not (value is None or isinstance(value, (bool, int, float)))
+
+def _folded(key: object, declared: Mapping[str, int] | None, reserved: frozenset[str]) -> bool:
+    """收進「其他欄位」：系統會蓋掉的、名稱是數字的、同名的收起列、有清單時沒宣告的。"""
+    if not isinstance(key, str) or key == CARD_OTHER_FIELDS_KEY or key in reserved:
+        return True
+    if _DIGIT_KEY.fullmatch(key):
+        return True  # 宣告過也收：前端一定把數字鍵排最前
+    return declared is not None and key not in declared
+
+
+def _folded_item(key: object, value: Any) -> str:
+    """收起的一項寫成 ``"鍵": 值`` 的 JSON；寫不成 JSON 的值只寫型別名稱。"""
+    try:
+        text = json.dumps(value, ensure_ascii=False, default=str)
+    except (TypeError, ValueError, RecursionError):
+        text = json.dumps(f"<{type(value).__name__}>")
+    return f"{json.dumps(key if isinstance(key, str) else str(key), ensure_ascii=False)}: {text}"
+
+
+def _clip(text: str, limit: int, *, command: bool) -> tuple[str, bool]:
+    """超過上限就截掉並加記號；回傳（卡上的字、有沒有截）。"""
+    if len(text) <= limit:
+        return text, False
+    overflow = len(text) - limit
+    marker = (
+        f"\n…[truncated: {overflow} more chars not shown]" if command else f"…(+{overflow} chars)"
     )
+    return text[:limit] + marker, True
 
 
-def _unisolated_card_complete(tool: str, args: dict[str, Any]) -> bool:
-    """未隔離卡有沒有完整顯示要執行的內容：程式不在參數裡的工具不算；有值超過上限也不算。"""
-    return tool not in UNISOLATED_UNSHOWABLE_TOOLS and not approval_preview_truncated(
-        args, unisolated=True
-    )
+def card_arguments(
+    args: Mapping[Any, Any],
+    *,
+    tool: str = "",
+    fields: tuple[str, ...] | None = None,
+    reserved: frozenset[str] = NATIVE_CARD_RESERVED,
+    unisolated: bool = False,
+) -> CardArguments:
+    """審批卡上的參數與有沒有截斷，一次算出（純函式，不改 ``args``）.
 
+    ``fields`` 是這個工具宣告的欄位（照模型看到的那份定義）；拿不到或是空的就走保守規則：
+    其他欄位照原本的順序列，只把系統鍵、數字鍵與同名的收起列收起來。``reserved`` 是執行時
+    系統會蓋掉的鍵（原生與外掛用 ``NATIVE_CARD_RESERVED``，MCP 用 ``MCP_CARD_RESERVED``）。
 
-def approval_args_preview(
-    args: dict[str, Any], *, unisolated: bool = False, tool: str = ""
-) -> dict[str, Any]:
-    """審批卡用參數預覽（純函式）：``command`` 保留到 8 KB，其他長值截到 200 字.
-
-    ``APPROVAL_FULL_PREVIEW_ARGS`` 列的參數和 ``command`` 一樣保留到 8 KB（工具由 ``tool`` 給）。
-    ``unisolated``（去處是未隔離）：每個值都保留到 64 KiB。``paths`` 最前、``message`` 最後。
+    值的寫法：``command`` 這類內容欄位保留換行、到 8 KB；其他欄位換行轉 ``⏎``、到 200 字；
+    ``unisolated``（去處是未隔離）時每個值到 64 KiB，換行照樣轉。收起的項目各自寫成 JSON、
+    短的在前接成最後一列，也照一般欄位截斷；這一列被截也算截斷。
     """
+    declared = {name: index for index, name in enumerate(fields)} if fields else None
+    position = {key: index for index, key in enumerate(args)}
+    fold = {key: _folded(key, declared, reserved) for key in args}
+    folded = [key for key, hidden in fold.items() if hidden]
+    listed = sorted(
+        (key for key, hidden in fold.items() if not hidden),
+        key=lambda key: (_card_rank(key, tool), (declared or position)[key]),
+    )
     preview: dict[str, Any] = {}
-    for key, value in sorted(args.items(), key=lambda kv: (kv[0] == "message", kv[0] != "paths")):
+    truncated = False
+    for key in listed:
+        value = args[key]
         if value is None or isinstance(value, (bool, int, float)):
             preview[key] = value
             continue
         text = value if isinstance(value, str) else str(value)
-        is_command = key == "command"
+        if not _content_field(key, tool):
+            text = single_line(text)
         limit = _preview_limit(key, unisolated=unisolated, tool=tool)
-        if len(text) > limit:
-            overflow = len(text) - limit
-            marker = (
-                f"\n…[truncated: {overflow} more chars not shown]"
-                if is_command
-                else f"…(+{overflow} chars)"
-            )
-            text = text[:limit] + marker
-        preview[key] = text
-    return preview
+        preview[key], cut = _clip(text, limit, command=key == "command")
+        truncated = truncated or cut
+    if folded:
+        row = single_line(", ".join(sorted((_folded_item(k, args[k]) for k in folded), key=len)))
+        limit = APPROVAL_UNISOLATED_PREVIEW_LIMIT if unisolated else APPROVAL_PREVIEW_LIMIT
+        preview[CARD_OTHER_FIELDS_KEY], cut = _clip(row, limit, command=False)
+        truncated = truncated or cut
+    system_keys = tuple(key for key in folded if isinstance(key, str) and key in reserved)
+    return CardArguments(preview, truncated, system_keys)
+
+
+def approval_preview_truncated(
+    args: Mapping[Any, Any],
+    *,
+    unisolated: bool = False,
+    tool: str = "",
+    fields: tuple[str, ...] | None = None,
+    reserved: frozenset[str] = NATIVE_CARD_RESERVED,
+) -> bool:
+    """審批卡上有沒有參數被截斷；規則見 ``card_arguments``。
+
+    ``git_write`` 自己的檢查用（只給驗證過的參數、不帶欄位清單）。執行器不另算：卡片與截斷
+    在 ``await_human_approval`` 同一次算出（ADR-0345）。
+    """
+    return card_arguments(
+        args, tool=tool, fields=fields, reserved=reserved, unisolated=unisolated
+    ).truncated
+
+
+def _log_folded_reserved(tool: str, names: tuple[str, ...]) -> None:
+    """有系統鍵被收起時記一筆：只記名稱（模型給的，單行、有上限），不記值。"""
+    if not names:
+        return
+    shown = [single_line(name)[:_FOLDED_LOG_NAME_CHARS] for name in names[:_FOLDED_LOG_MAX_NAMES]]
+    logger.warning(
+        "🗂️ Approval card folded system keys for %s: %s%s",
+        single_line(tool)[:_FOLDED_LOG_NAME_CHARS],
+        ", ".join(shown),
+        f" (+{len(names) - len(shown)} more)" if len(names) > len(shown) else "",
+    )
 
 
 # 經過核准才執行的工具，結果後面附一行說是誰放行的（ADR-0318 決定 10）；給模型看的固定文字
@@ -392,6 +497,9 @@ async def await_human_approval(
     tool_preview: ToolPreview | None = None,
     on_resolved: Callable[[ApprovalResolution], None] | None = None,
     stopped: Callable[[], bool] | None = None,
+    card_fields: tuple[str, ...] | None = None,
+    card_reserved: frozenset[str] = NATIVE_CARD_RESERVED,
+    on_card_truncated: Callable[[bool], None] | None = None,
 ) -> str:
     """回 "approved"|"rejected"|"cancelled"|"timeout"|"queue_full"。
 
@@ -400,14 +508,29 @@ async def await_human_approval(
     另帶 hook 的理由（可為空字串，ADR-0292）。有預覽時卡上帶小幫手掃描到的清單，解算結果交給
     ``on_resolved``，由執行器判斷是不是配對的人看過整份清單才按的（ADR-0317）。``stopped``
     說這一輪被停止了時，還在等的卡收成「已取消」（ADR-0318）。
+
+    卡上的參數照 ``card_fields``（這個工具宣告的欄位）與 ``card_reserved`` 排（ADR-0345）；
+    預設上限下有沒有截斷交給 ``on_card_truncated``（執行器據此決定 MCP 的 ``human_approved``）。
     """
     exec_id = f"appr_{uuid.uuid4().hex[:10]}"
     key = ConsentKey(agent_id, session_id or "", call_id)
     isolation = await card_isolation(key, name)
     unisolated = isolation is not None and isolation.fallback == "direct"
-    preview = approval_args_preview(args, unisolated=unisolated, tool=name)
+    default = card_arguments(args, tool=name, fields=card_fields, reserved=card_reserved)
+    shown = (
+        card_arguments(
+            args, tool=name, fields=card_fields, reserved=card_reserved, unisolated=True
+        )
+        if unisolated
+        else default
+    )
+    preview = shown.preview
+    if on_card_truncated is not None:
+        on_card_truncated(default.truncated)
+    _log_folded_reserved(name, default.folded_reserved)
     if isolation is not None and unisolated:
-        isolation = replace(isolation, complete=_unisolated_card_complete(name, args))
+        complete = name not in UNISOLATED_UNSHOWABLE_TOOLS and not shown.truncated
+        isolation = replace(isolation, complete=complete)
     registered = await approval_service.register(
         exec_id,
         tool_name=name,

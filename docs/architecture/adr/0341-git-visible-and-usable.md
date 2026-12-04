@@ -122,7 +122,7 @@
 - **`info/attributes`**（PR 4a）：計畫寫 `.git/info/attributes` 指定 filter；實作 gitdir 與 commondir 的都看，內容不分大小寫出現 `filter` 就拒絕（多擋可以接受）。
 - **計畫沒寫、4a 多做的**：工具照 `auth_level` 重新分類（和終端一樣）；讀 git 被拒的原因分開回報（連結、太大、符號 ref、格式不支援）；執行器裡的 git 登記到執行中子程序（終端與互審驗證都有登記）。產品行數因此超過原本的停止線 1,000，維護者在總覽板第 142 項改成 1,100；DEV-B 審查第 2 輪的修正（100664、分支名、雙向控制字元、私鑰標記、BOM、執行位元、小修）在第 145 項改成 1,175；第 3 輪（訊息排最後、訊息掃金鑰、像 commit 編號與 `*_HEAD` 的分支名、`i18n.commitEncoding`、BOM 後接 UTF-8、遠端名稱開頭的分支）照同一條線做完，剛好 1,175；第 4 輪（新分支查只差大小寫的分支、卡上 `paths` 排第一、先看 UTF-16 的 BOM、訊息裡落單的 surrogate、`git describe` 格式的分支名、PuTTY 版本最多 3 位數、錯誤訊息說出新規則、路徑裡的金鑰）都是 0 行的改法，仍是 1,175；第 5 輪（HEAD 還沒有 commit 時也查只差大小寫的分支、`refs/<名稱>`、路徑 `isprintable()`、訊息不收 Cf）也是 0 行。
 - **私鑰檔名只有一份**（PR 4a、1b）：兩個 PR 原本各自寫一份私鑰檔名；照継初的安排放在 `git_command.py` 同一個位置、內容相同（`PRIVATE_KEY_NAMES`、`PRIVATE_KEY_SUFFIXES`）。1b 審查發現讀 git 照樣顯示 `.git-credentials` 這類檔的內容、4a 卻不准 commit，兩邊名單對不上；帳密檔名也改成同一段共用（`CREDENTIAL_FILE_NAMES`、`CREDENTIAL_FILE_SUFFIXES`，順便加了 `.pypirc`、`.pgpass`、`.htpasswd`、`secring.gpg`、`.kdbx`、`.p8`、`.pkcs12`）。`git_write` 不能 commit 的檔名就是這兩份，沒有自己的清單。
-- **審批卡預覽**（PR 4a）：計畫寫「`services/tool_previews.py` 若適用」。那裡只有本機小幫手的可用性預覽，不適用；審批卡原本一般參數只留 200 字（10 個短路徑就看不全，DEV-B 審查 HIGH），改成 `approval_flow` 讓 `git_write` 的 `paths`、`message` 和 `command` 一樣保留到 8 KB，仍被截斷時人按的核准不算。
+- **審批卡預覽**（PR 4a）：計畫寫「`services/tool_previews.py` 若適用」。那裡只有本機小幫手的可用性預覽，不適用；審批卡原本一般參數只留 200 字（10 個短路徑就看不全，DEV-B 審查 HIGH），改成 `approval_flow` 讓 `git_write` 的 `paths`、`message` 和 `command` 一樣保留到 8 KB，仍被截斷時人按的核准不算。〔[ADR-0345](0345-approval-card-declared-fields.md) 修訂：`paths` 仍最前、`message` 排在一般欄位與內容欄位之後，「其他欄位」那一列最後。〕
 - **`isolation.compose.yml` 沒改**（PR 4a）：容器測試的執行器映像已經有 git，`tests/docker/executor_check.py` 加兩項檢查就夠。
 
 ## 後果
@@ -198,7 +198,7 @@
 - 同名的 ref 檢查會多擋：`refs/tags/<名稱>`、`refs/<名稱>` 是資料夾（有 `<名稱>/v1` 這類 tag，或 `refs/notes/commits`）時，名稱也算被用掉（例如 `notes`）；`cafe`、`1234` 這類全是十六進位字的分支名，與 `fix-gcafe`、`feature-g1234` 這類 `-g` 接 4 個以上十六進位字結尾的（像 `git describe` 的格式）也拒絕。
 - 每次 commit 與 new_branch 都讀整個 packed-refs（上限 8 MiB），超過回 `too_large`。
 - 「分支已經有」（`_branch_exists`，共用的 `git_refs.read_branch`）比 packed-refs 時分大小寫；只差大小寫的已有分支改由同名檢查擋下，所以 NTFS 上 packed 裡已有 `feature` 時新建 `Feature` 回 `bad_branch_name`，不是 `branch_exists`。
-- 審批卡畫的是模型送來、還沒驗證的參數：內建工具的合約驗證在核准之後才拿掉多帶的鍵（`request_id`、`agent_id`、`model`、`session_id`、`_ctx` 這類），這些鍵塞滿換行仍能把 `branch`、`message` 推到卡片要捲動的地方；`paths` 一定在最上面。所有工具原本都有這個弱點，完整修法交給後面的小 PR（見下面「交給後面 PR 的事項」）。
+- 審批卡畫的是模型送來、還沒驗證的參數：內建工具的合約驗證在核准之後才拿掉多帶的鍵（`request_id`、`agent_id`、`model`、`session_id`、`_ctx` 這類），這些鍵塞滿換行仍能把 `branch`、`message` 推到卡片要捲動的地方；`paths` 一定在最上面。所有工具原本都有這個弱點，完整修法交給後面的小 PR（見下面「交給後面 PR 的事項」）。〔已由 [ADR-0345](0345-approval-card-declared-fields.md) 修好：這些鍵收成最後一列「其他欄位」，換行轉成 `⏎`。〕
 - `.git` 最上層任何內容是 commit 編號的檔，都會遮住同名的分支（git 解析簡寫時先找那裡）；`AUTO_MERGE`、`MERGE_AUTOSTASH`、`BISECT_EXPECTED_REV`、`NOTES_MERGE_*` 這類 git 自己用、不以 `_HEAD` 結尾的名字仍能當分支名。前提是有人寫得到 `.git`。
 - loose 裡已有 `topic/x` 時建 `topic`，回的是 `repo_invalid`（「git 資料讀不安全」），訊息會讓人以為 repo 壞了；只在 packed 時正確回 `bad_branch_name`。
 - 遠端只在 `.git/config` 設好、還沒有任何 ref 時，第一段是遠端名稱的分支擋不到；分支建好之後才加的遠端也擋不到。
