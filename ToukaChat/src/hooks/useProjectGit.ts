@@ -3,7 +3,8 @@
  * 專案 git 畫面的資料（ADR-0341 PR 2，DIP：元件不直接打 API）。
  *
  * - 這個分頁的 git 請求排成一條、一次一個（後端每個人同時只能有一個讀取：換專案時新專案排在舊的
- *   後面，不會撞到 429；回合結束時頂列與側欄一起要讀也一樣）。每個請求最多等 20 秒。
+ *   後面，不會撞到 429；回合結束時頂列與側欄一起要讀也一樣）。每個請求最多等 20 秒（含送出前
+ *   續期 token 那段：時間到就不等，佇列照樣往下走）。
  * - 還在排隊、沒開始的同一個網址就共用；已經開始的不共用（它可能看不到剛改的檔），排一個新的。
  * - 後端讀 git 的名額滿了回 429：`busy`，畫面保留上一次的結果、不重試。
  * - 不輪詢：換專案、回合結束、按重新整理時才讀。
@@ -35,13 +36,24 @@ async function readFailure(res: Response): Promise<GitFailure> {
   };
 }
 
+async function read<T>(proxy: string, path: string, signal: AbortSignal): Promise<GitResult<T>> {
+  const res = await fetchTouka(proxy, path, { signal });
+  if (!res.ok) return readFailure(res);
+  return { ok: true, data: (await res.json()) as T };
+}
+
+/** 時間到就當成讀不了並取消請求；`fetchTouka` 送出前的等待（續期 token）不看 signal，也不等它。 */
 async function readGit<T>(proxy: string, path: string): Promise<GitResult<T>> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), GIT_REQUEST_TIMEOUT_MS);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<GitFailure>((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve({ ok: false, busy: false });
+    }, GIT_REQUEST_TIMEOUT_MS);
+  });
   try {
-    const res = await fetchTouka(proxy, path, { signal: controller.signal });
-    if (!res.ok) return await readFailure(res);
-    return { ok: true, data: (await res.json()) as T };
+    return await Promise.race([read<T>(proxy, path, controller.signal), timedOut]);
   } finally {
     clearTimeout(timer);
   }
@@ -87,6 +99,11 @@ export function fetchGitDiff(
   return getGit<GitDiffView>(gitPath(projectId, `/diff?${query.toString()}`));
 }
 
+/** 頂列讀不了（不是忙碌）時的結果：沒有分支，`state` 不是 ok，顯示問號。 */
+const UNREADABLE_HEAD: GitHeadView = {
+  state: "unreadable", reason: null, branch: null, detached: null, head: null, worktrees: [], push_to_main: false,
+};
+
 /** 這段對話的一回合結束（送出中 → 沒在送）時加一；拿來當重新讀取的鍵。 */
 export function useTurnEndKey(): number {
   const { isSending } = useChat();
@@ -100,7 +117,8 @@ export function useTurnEndKey(): number {
 }
 
 /**
- * 頂列：分支與 HEAD；`busy` 時保留這個專案上一次的結果。沒有專案、或還沒讀到這個專案時是 null
+ * 頂列：分支與 HEAD；`busy` 時保留這個專案上一次的結果，其他讀不了（權限、斷線、逾時）時是
+ * `state: "unreadable"`（頂列顯示問號）。沒有專案、或還沒讀到這個專案時是 null
  * （結果記著是哪個專案的，換專案後不會顯示上一個專案的分支）。
  */
 export function useProjectGitHead(projectId: string | null | undefined, refreshKey: number): GitHeadView | null {
@@ -111,7 +129,7 @@ export function useProjectGitHead(projectId: string | null | undefined, refreshK
     getGit<GitHeadView>(gitPath(projectId, "/head")).then((result) => {
       if (!live) return;
       if (result.ok) setFound({ projectId, head: result.data });
-      else if (!result.busy) setFound(null);
+      else if (!result.busy) setFound({ projectId, head: UNREADABLE_HEAD });
     });
     return () => {
       live = false;

@@ -2949,6 +2949,7 @@
     "truncated": "Only the first {{count}} files are listed",
     "push_to_main": "Note: a plain git push in the terminal may push to main or master (this repo's settings, or this branch's upstream is main)",
     "push_unknown": "Cannot tell where a plain git push would go",
+    "run_warning": "Running git yourself in this folder runs programs from the repo's settings, which the soul can change. Check them before pushing, or push from a clean clone.",
     "label_separator": ", ",
     "worktrees": "{{count}} more worktrees",
     "worktrees_one": "{{count}} more worktree",
@@ -2959,7 +2960,7 @@
     "chip_label_no_branch": "Project {{project}}",
     "open_diff": "Show the diff of {{path}}",
     "state": {
-      "no_git": "This project has no git yet",
+      "no_git": "This project folder has no git of its own (a parent folder may have one)",
       "unsupported": "This repo's format is not supported",
       "outside": "The git data is outside the project and cannot be read",
       "too_large": "The project is too large to list its git status",

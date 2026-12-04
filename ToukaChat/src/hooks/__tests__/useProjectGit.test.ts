@@ -81,12 +81,15 @@ describe('useProjectGit', () => {
     expect(a.result.current).toEqual(HEAD);
   });
 
-  it('一個請求卡住時逾時當成讀不了，後面的請求照樣送出', async () => {
+  it('一個請求卡住時逾時當成讀不了（連不理會中止的等待也一樣），後面的請求照樣送出', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
-      vi.mocked(fetchTouka).mockImplementationOnce((_proxy, _path, options) => new Promise((_resolve, reject) => {
-        options?.signal?.addEventListener('abort', () => reject(new DOMException('timed out', 'AbortError')));
-      }));
+      let signal: AbortSignal | undefined;
+      // 例如送出前在續期 token：那段等待不看 signal，只能不等它
+      vi.mocked(fetchTouka).mockImplementationOnce((_proxy, _path, options) => {
+        signal = options?.signal ?? undefined;
+        return new Promise(() => {});
+      });
       vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, HEAD));
       const stuck = renderHook(() => useProjectGitStatus('ta', 0));
       const next = renderHook(() => useProjectGitHead('tb', 0));
@@ -96,6 +99,7 @@ describe('useProjectGit', () => {
       expect(stuck.result.current.failed).toBe(true);
       expect(stuck.result.current.loading).toBe(false);
       expect(next.result.current).toEqual(HEAD);
+      expect(signal?.aborted).toBe(true); // 真的送出去的請求也取消
     } finally {
       vi.useRealTimers();
     }
@@ -123,7 +127,7 @@ describe('useProjectGit', () => {
     expect(result.current.status).toBeNull();
   });
 
-  it('忙碌（429）時保留上一次的結果；其他失敗清掉', async () => {
+  it('忙碌（429）時保留上一次的結果；其他失敗換成讀不了（頂列顯示問號）', async () => {
     vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, HEAD));
     const { result, rerender } = renderHook(({ key }) => useProjectGitHead('p', key), { initialProps: { key: 0 } });
     await waitFor(() => expect(result.current).toEqual(HEAD));
@@ -136,7 +140,8 @@ describe('useProjectGit', () => {
     expect(result.current).toEqual(HEAD);
     vi.mocked(fetchTouka).mockResolvedValueOnce(reply(403, { detail: { code: 'AUTH_PERMISSION_DENIED' } }));
     rerender({ key: 2 });
-    await waitFor(() => expect(result.current).toBeNull());
+    await waitFor(() => expect(result.current?.state).toBe('unreadable'));
+    expect(result.current?.branch).toBeNull();
   });
 
   it('頂列換專案：新專案還沒讀到（或忙碌）時不顯示上一個專案的分支', async () => {

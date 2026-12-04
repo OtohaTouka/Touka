@@ -33,6 +33,8 @@ describe('DiffViewer', () => {
     expect(screen.getByText('+1')).toBeInTheDocument();
     expect(screen.getByText('−1')).toBeInTheDocument();
     expect(document.querySelector('b')).toBeNull();
+    // 上下裁切（疊在一起的組合字元不蓋到別行）；左右不裁（長行捲得到行尾，實際驗證量寬度）
+    expect(screen.getByText('-old').className).toContain('overflow-y-clip');
   });
 
   it.each([

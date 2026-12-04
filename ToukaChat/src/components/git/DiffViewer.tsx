@@ -112,7 +112,7 @@ export function DiffViewer({ projectId, path, onClose, base, expect }: DiffViewe
     <Dialog open={path !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent
         overlayClassName="bg-black/60 backdrop-blur-sm"
-        className="bg-card border border-border rounded-2xl shadow-2xl w-11/12 max-w-4xl p-5 flex flex-col gap-3"
+        className="bg-card border border-border rounded-2xl shadow-2xl w-11/12 max-w-4xl max-h-[85vh] overflow-y-auto p-5 flex flex-col gap-3"
       >
         <DialogTitle className="text-sm font-semibold text-foreground font-mono break-all overflow-hidden">
           {shownGitName(path ?? "")}

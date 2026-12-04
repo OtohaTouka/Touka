@@ -20,8 +20,10 @@ test("專案的 git：頂列寫分支、側欄列 commit 與改動、點檔名�
     repo.git("add", "game.js");
     repo.git("commit", "-q", "-m", "第一版\u202Eexe.js");
     repo.git("switch", "-q", "-c", "feature");
-    // 第三行很長（中間墊一長串空白）：對話框要能橫向捲到行尾，看得到後面的字
-    repo.write("game.js", `let score = 0;\nlet lives = 5;\nlet level = 1;${" ".repeat(300)}// TAIL-MARK\n`);
+    // 最後一行很長（中間墊一長串空白）：對話框要能橫向捲到行尾，看得到後面的字
+    // 中間多 40 行：diff 夠長，畫面很矮時對話框才會撐出畫面（下面量）
+    const filler = Array.from({ length: 40 }, (_, i) => `let wave${i} = ${i};\n`).join("");
+    repo.write("game.js", `let score = 0;\nlet lives = 5;\n${filler}let level = 1;${" ".repeat(300)}// TAIL-MARK\n`);
     repo.write(".env", "TOKEN=secret-should-not-show\n");
     // 一般帳號的專案根要在工作區裡；這裡用管理員，專案放沙盒
     await createProject(admin, PROJECT, "方塊專案", FOLDER);
@@ -55,6 +57,15 @@ test("專案的 git：頂列寫分支、側欄列 commit 與改動、點檔名�
     expect(tail.line).toBeLessThanOrEqual(1); // 那一行沒有被裁掉
     expect(tail.pre).toBeGreaterThan(0); // 對話框可以橫向捲
     await shot(page, info, "diff", dialog);
+    // 畫面很矮（橫放的手機）：對話框不超出畫面，捲得到最後一行
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 812, height: 375 });
+    const box = await dialog.boundingBox();
+    expect(box !== null && box.y >= 0 && box.y + box.height <= 375).toBe(true);
+    const lastLine = dialog.getByText(/TAIL-MARK/);
+    await lastLine.scrollIntoViewIfNeeded();
+    await expect(lastLine).toBeInViewport();
+    if (size) await page.setViewportSize(size);
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
 
