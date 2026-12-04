@@ -5,9 +5,9 @@ import {
   missionRequest,
   OTHER_LIST_TASK_DONE,
   PLAIN_PROGRESS_WORDS,
-  RECENT_BACKGROUND_NOTE,
   RECENT_CURRENT_TAG,
   RECENT_ELSEWHERE_TAG,
+  RECENT_HERE_NONE,
   TASK_ADDED,
   TASK_EDITED,
   TASK_RUN_GOAL,
@@ -180,8 +180,9 @@ test("兩段對話各一張，切回來各自正確；做完的清單到你下�
   await shot(page, info, "done-hidden-after-next-message");
 });
 
-test("第二段對話問進度：給模型的備註把第一段做完的步驟標成另一段對話、只當背景", async ({ page }, info) => {
-  // 第 149 項試用（12/03）：第二段對話的靈魂把第一段的步驟當成這段的，修好後又每次主動提起
+test("第二段對話問進度：給模型的備註不放第一段做完的步驟", async ({ page }, info) => {
+  // 第 149 項試用（12/03）：第二段對話的靈魂把第一段的步驟當成這段的，修好後又每次主動提起；
+  // §26 的背景提醒、§27 拿掉編號都沒擋住（第 153、158 項代試），一般對話只列這段對話的（ADR-0343 §28）
   await openSeededChat(page, "task-scope", "TaskScopeSoul", ["範圍甲", "範圍乙"]);
   const askSecond = "實際驗證：乙現在進度如何";
   const askFirst = "實際驗證：甲現在進度如何";
@@ -191,19 +192,22 @@ test("第二段對話問進度：給模型的備註把第一段做完的步驟�
   await sendAndFinish(page, missionRequest(), 1); // 乙：另一張清單，還沒做
   // 建清單的那一輪還沒有清單區塊，提醒要在工具說明裡（第 149 項試用）
   const creating = await firstCallFor(missionRequest());
+  expect(creating).toBeDefined(); // 找不到那次呼叫時下面的「沒有」會白過
   expect(creating?.toolText).toContain(PLAIN_PROGRESS_WORDS);
-  // 第 153 項代試（12/04）：這一輪看到別段對話的「task t1 done」，靈魂建了自己的 t1 後主動解釋；
-  // 不是目前這張的步驟不帶編號（ADR-0343 §27）
-  const elsewhereDone = new RegExp(`${OTHER_LIST_TASK_DONE} [^;\\n]*\\(another conversation\\)`);
-  expect(creating?.allText).toMatch(elsewhereDone);
+  // 第一段的完成那時已記下，但不在這段對話：整行只寫這段對話沒有完成
+  expect(creating?.allText.split("\n")).toContain(RECENT_HERE_NONE);
+  expect(creating?.allText).not.toContain(OTHER_LIST_TASK_DONE);
+  expect(creating?.allText).not.toContain(RECENT_ELSEWHERE_TAG);
   expect(creating?.allText).not.toContain("task R1");
   await sendAndFinish(page, askSecond, 0);
   await expect(dock(page)).toContainText("任務清單 0／2");
-  const second = await promptFor(askSecond);
-  expect(second).toMatch(elsewhereDone);
+  const askingSecond = await firstCallFor(askSecond);
+  expect(askingSecond).toBeDefined();
+  const second = askingSecond?.allText ?? "";
+  expect(second.split("\n")).toContain(RECENT_HERE_NONE);
+  expect(second).not.toContain(OTHER_LIST_TASK_DONE);
+  expect(second).not.toContain(RECENT_ELSEWHERE_TAG);
   expect(second).not.toContain("task R1");
-  expect(second).toContain(RECENT_ELSEWHERE_TAG);
-  expect(second).toContain(RECENT_BACKGROUND_NOTE);
   expect(second).not.toContain(RECENT_CURRENT_TAG);
   expect(second).toContain(PLAIN_PROGRESS_WORDS); // 這一輪開始時已有清單
   await shot(page, info, "second-chat-asks");
@@ -212,5 +216,5 @@ test("第二段對話問進度：給模型的備註把第一段做完的步驟�
   await sendAndFinish(page, askFirst, 0);
   const first = await promptFor(askFirst);
   expect(first).toMatch(/task R1 done [^;\n]*\(current task list\)/);
-  expect(first).not.toContain(RECENT_BACKGROUND_NOTE); // 只有這段對話做完的
+  expect(first).not.toContain(RECENT_ELSEWHERE_TAG); // 只有這段對話做完的
 });

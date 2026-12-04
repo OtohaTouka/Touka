@@ -477,7 +477,7 @@ class MemoryEvalDriver:
             auth_level=self._auth_level, **extra,
         )
 
-    async def _reset_timeline(self, scenario: Scenario, soul_id: str) -> None:
+    async def _reset_timeline(self, scenario: Scenario, session_id: str, soul_id: str) -> None:
         """等背景寫入做完 → 清掉合成靈魂的事件 → 寫入這個情境的時間點（產品的讀寫函式）。
 
         可信紀錄起點記成最早那筆預放事件的時間（三行都有紀錄時模型本來就看不到這行）。
@@ -485,7 +485,7 @@ class MemoryEvalDriver:
         pending = await drain_activity_writes()
         if pending:
             raise ActivityWritesPending(pending)
-        rows = seeding.plan_timeline(scenario, self._now_ms(), soul_id)
+        rows = seeding.plan_timeline(scenario, self._now_ms(), soul_id, session_id)
         start = min((row.occurred_at for row in rows), default=self._now_ms())
         await purge_agent_events(seeding.soul_identity(soul_id), marker_ms=start)
         for row in rows:
@@ -494,7 +494,7 @@ class MemoryEvalDriver:
     async def seed(self, scenario: Scenario, session_id: str, soul_id: str) -> dict[str, Any]:
         """植入情境資料（時間軸、目前 session、家對話、前情摘要、事實），回目前 session 的樹。"""
         if self._activity_record:
-            await self._reset_timeline(scenario, soul_id)
+            await self._reset_timeline(scenario, session_id, soul_id)
         plan = seeding.plan_seed(scenario, self._now_ms())
         await self._save_tree(session_id, plan.session_tree, soul_id,
                               context_summary=plan.summary or None)

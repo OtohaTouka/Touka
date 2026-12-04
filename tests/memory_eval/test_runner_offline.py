@@ -281,10 +281,12 @@ def test_stub_name_recalls_a_paraphrase_from_a_real_local_store(
     assert [hit["fact_id"] for hit in hits] == ["fact-cat"]
 
 
-def test_timeline_seed_rows_follow_the_product_event_shape() -> None:
-    scenario = sc.select_scenarios(sc.CONTINUITY, ["continuity_last_visit"])[0]
+@pytest.mark.parametrize("scenario_id", ["continuity_last_visit", "continuity_recent_done"])
+def test_timeline_seed_rows_follow_the_product_event_shape(scenario_id: str) -> None:
+    scenario = sc.select_scenarios(sc.CONTINUITY, [scenario_id])[0]
+    session_id = f"memory-eval-{scenario.id}-abc12345"
 
-    rows = seeding.plan_timeline(scenario, NOW_MS, SOUL_1)
+    rows = seeding.plan_timeline(scenario, NOW_MS, SOUL_1, session_id)
 
     assert [row.kind for row in rows] == [event.kind for event in scenario.seed.timeline]
     for row, event in zip(rows, scenario.seed.timeline, strict=True):
@@ -292,7 +294,15 @@ def test_timeline_seed_rows_follow_the_product_event_shape() -> None:
         assert row.occurred_at == NOW_MS - event.age_s * 1000
         assert row.event_id == ce.event_id(row.kind, row.agent, row.subject, row.occurred_at)
         assert row.metadata == dict(event.metadata)
-        assert row.session_id == f"memory-eval-{scenario.id}-earlier"
+        earlier = f"memory-eval-{scenario.id}-earlier"
+        assert row.session_id == (session_id if event.here else earlier)
+    # 一般對話只看得到這段對話的完成（ADR-0343 §28）：要問的那筆完成記在情境自己的對話；
+    # 人類訊息、自主執行記在較早的另一段，不會變成「這段對話上一輪」
+    here = {row.kind for row in rows if row.session_id == session_id}
+    assert here == {"task_done"}
+    assert {"user_turn", "heartbeat_finished"} <= {
+        row.kind for row in rows if row.session_id != session_id
+    }
 
 
 def test_continuity_seeds_use_only_product_event_kinds() -> None:
@@ -643,8 +653,9 @@ async def test_continuity_suite_shows_only_this_scenarios_timeline(
     assert "Last message from a human (any conversation): 3d 0h ago" in first
     assert "Last autonomous run: ended 6h 0m ago" in first
     assert "3/3 pulses, completed" in first
-    # 預放的完成在另一段對話：只說做完一步、不帶編號（ADR-0343 §27）
+    # 預放的完成在這段對話的另一張清單：只說做完一步、不帶編號（ADR-0343 §27、§28）
     assert f"{cs.OTHER_LIST_TASK_DONE} 1h 0m ago" in first
+    assert f"({cs.RECENT_OTHER_LIST_HERE})" in first
     assert "catalog-0815" not in first
     # 預放的人類訊息在另一個對話：不算「這段對話上一輪」
     assert "Since your previous turn in this conversation: unknown" in first
@@ -653,6 +664,10 @@ async def test_continuity_suite_shows_only_this_scenarios_timeline(
     assert "2/2 pulses, completed" in second
     assert f"{cs.OTHER_LIST_TASK_DONE} 20h 0m ago" in second
     assert "repair-0921" not in second
+    # 另外預放在另一段對話、2 小時前的那筆：一般對話看不到（§28），不然模型會答 2 小時
+    assert f"{cs.OTHER_LIST_TASK_DONE} 2h 0m ago" not in second
+    for block in blocks:
+        assert f"({cs.RECENT_ELSEWHERE})" not in block
     # 別段對話的完成不帶編號，看不出是哪一筆：改數筆數。情境 1 預放的與執行中記下的（live-1，沒有
     # 對話、會標成另一段對話）若漏進情境 2，這裡會多出來
     assert first.count(cs.OTHER_LIST_TASK_DONE) == 1

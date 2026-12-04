@@ -101,7 +101,8 @@ async def test_sns_continuity_has_no_board_and_no_recent_completions(
 ) -> None:
     block = await _block(sns=True, identity=identity)
     assert cs.MISSION_LABEL not in block
-    assert cs.RECENT_LABEL not in block
+    # 最近完成有兩種範圍的標籤（ADR-0343 §28）：看共同的開頭，哪一種都不能出現
+    assert "Recently completed" not in block
     assert _TASK_ID not in block
     board.assert_not_awaited()
     # 時間與「這是 SNS、不是擁有者」照樣有
@@ -113,7 +114,7 @@ async def test_web_conversation_still_sees_the_board_and_recent_completions(
 ) -> None:
     block = await _block(sns=False, identity=_SOUL)
     assert cs.MISSION_LABEL in block
-    recent = next(row for row in block.splitlines() if row.startswith(f"- {cs.RECENT_LABEL}"))
+    recent = next(row for row in block.splitlines() if row.startswith("- Recently completed"))
     # 看最近完成那一行本身：看板那行也有這個編號，看整個區塊會照過
     assert f"task {_TASK_ID} done" in recent
     board.assert_awaited_once()

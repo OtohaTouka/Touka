@@ -18,6 +18,7 @@
   沒有紀錄或讀不到就不加；心跳、無痕與 SNS 觸發的請求不加（SNS 的家模式會借用家的
   session，列出的會是擁有者的時間）。
 - 上次有人類訊息、上次自主執行、最近完成：可信活動事件（``utils/continuity_events_db``）。
+  最近完成在一般對話只列這段對話記下的，家、心跳、沒有對話的請求列每段對話的（ADR-0343 §28）。
 - 任務看板：MissionManager 唯讀（SSOT），只補 ``<mission_awareness>`` 沒有的時間。
 - 可信紀錄起點：只在有「沒有紀錄」時出現。
 - 這段對話是什麼、心跳第幾個脈衝與被誰叫醒（ADR-0322 PR 3）：先看觸發來源，再看是不是家。
@@ -154,25 +155,23 @@ UNKNOWN_PREVIOUS = "unknown (no record of when the previous turn happened)"
 HUMAN_LABEL = "Last message from a human (any conversation)"
 RUN_LABEL = "Last autonomous run"
 RUN_LABEL_HEARTBEAT = "Previous autonomous run (before this one)"
-RECENT_LABEL = (
-    f"Recently completed (any conversation, last {RECENT_WINDOW_DAYS} days, newest first, "
+_RECENT_LABEL = (
+    f"Recently completed ({{scope}}, last {RECENT_WINDOW_DAYS} days, newest first, "
     f"max {RECENT_LIMIT})"
 )
+RECENT_LABEL = _RECENT_LABEL.format(scope="any conversation")
+# 一般對話只列這段對話記下的完成（三次試用都主動提起別段對話的，第 158 項；ADR-0343 §28）
+RECENT_LABEL_HERE = _RECENT_LABEL.format(scope="this conversation")
 # 每筆標明是哪張清單的（編號都從 t1 起，ADR-0343 §24）；沒有對話的請求不標
 RECENT_CURRENT_LIST = "current task list"
 RECENT_OTHER_LIST_HERE = "this conversation, another task list"
 RECENT_HERE = "this conversation"  # 讀不到清單時只標對話，不說是不是目前這張
-RECENT_ELSEWHERE = "another conversation"
-# 試用時靈魂每次都主動提起別段對話做完的步驟（第 149 項，2026-12-03）：有標成另一段對話的才加
-# 這一行；家裡要看全部、心跳沒有人在場，都不加（ADR-0343 §26）
-RECENT_ELSEWHERE_NOTE = (
-    f"({RECENT_ELSEWHERE}) items are background: mention them only if the user asks"
-)
+RECENT_ELSEWHERE = "another conversation"  # 只在家、心跳出現（一般對話不列別段對話的，§28）
 # 第三次試用（第 153 項代試，2026-12-04）：建清單那一輪看到別段對話的 `task t1 done`，靈魂建了
 # 自己的 t1 後主動解釋那不是這張的。不是目前這張的步驟一律不帶編號（家、心跳也一樣；ADR-0343 §27）
 OTHER_LIST_TASK_DONE = "a task done"
-# 照模型看到的標記判斷（和 §26 一樣）：這兩種標記不帶編號。讀不到清單時的 `(this conversation)`
-# 可能就是目前這張，照舊帶；同時標成另一段對話的，偶爾其實是目前這張（換家搬來、共用那張），也不帶
+# 照模型看到的標記判斷：這兩種標記不帶編號。讀不到清單時的 `(this conversation)` 可能就是目前
+# 這張，照舊帶；同時標成另一段對話的，偶爾其實是目前這張（換家搬來、共用那張），也不帶
 _OTHER_LIST_TAGS = frozenset({f" ({RECENT_ELSEWHERE})", f" ({RECENT_OTHER_LIST_HERE})"})
 # 讀看板失敗時 `_mission_line` 回的清單編號（清單編號是 uuid，不會是這個字）
 BOARD_UNREAD = "(unread)"
@@ -268,6 +267,7 @@ async def _read_timeline(
     *,
     elsewhere: bool = False,
     turns: bool = False,
+    recent_here_only: bool = False,
 ) -> TimelineSnapshot | None:
     """一次讀完這個靈魂的活動事件；讀不到回 None（照實寫讀不到，不丟例外）。"""
     try:
@@ -285,6 +285,7 @@ async def _read_timeline(
             ),
             turns_here_limit=EARLIER_TURNS_SHOWN if turns else 0,
             turns_break_ms=EARLIER_TURNS_BREAK_SECONDS * _MS_PER_SECOND if turns else 0,
+            recent_here_only=recent_here_only,
         )
     except Exception:
         logger.exception("continuity: reading the activity record failed")
@@ -573,42 +574,28 @@ def _elsewhere_line(now_s: float, timeline: TimelineSnapshot | None) -> str | No
     return f"- {ELSEWHERE_LABEL} {' and '.join(parts)}; {ELSEWHERE_NOT_HERE} {ACTIVITY_RECORD}"
 
 
-def _recent_line(now_s: float, timeline: TimelineSnapshot | None, current_list: str | None) -> str:
+def _recent_line(
+    now_s: float, timeline: TimelineSnapshot | None, current_list: str | None, *, here_only: bool
+) -> str:
+    """最近完成；一般對話只列這段對話的、標籤寫明（ADR-0343 §28），其餘列每段對話的."""
+    label = RECENT_LABEL_HERE if here_only else RECENT_LABEL
     if timeline is None:
-        return f"- {RECENT_LABEL}: {TIMELINE_UNAVAILABLE}"
+        return f"- {label}: {TIMELINE_UNAVAILABLE}"
     if not timeline.recent:
-        return f"- {RECENT_LABEL}: {NONE_RECORDED} {ACTIVITY_RECORD}"
+        return f"- {label}: {NONE_RECORDED} {ACTIVITY_RECORD}"
     items = "; ".join(_completed_item(now_s, current_list, *item) for item in timeline.recent)
-    return f"- {RECENT_LABEL}: {items} {ACTIVITY_RECORD}"
+    return f"- {label}: {items} {ACTIVITY_RECORD}"
 
 
-def _recent_background_line(
-    timeline: TimelineSnapshot | None,
-    current_list: str | None,
-    *,
-    at_home: bool | None,
-    heartbeat: bool,
-) -> str | None:
-    """最近完成有一筆標成 `(another conversation)` 的才加：那些只當背景（ADR-0343 §26）.
+def _records_start_line(timeline: TimelineSnapshot | None, *, here_only: bool) -> str | None:
+    """只在有「沒有紀錄」時告訴模型可信紀錄從哪裡開始（之前的沒有記，不代表沒發生）.
 
-    照模型看到的標記判斷（別段對話做完、但是目前這張的，標的是目前這張，不算）。家裡要看全部、
-    心跳沒有人在場（這一輪的工作可能正需要那些），都不加。
+    一般對話的最近完成只剩這段對話（§28），新對話空著很正常，不算「沒有紀錄」。
     """
-    if timeline is None or at_home is True or heartbeat:
-        return None
-    elsewhere = f" ({RECENT_ELSEWHERE})"
-    tags = (
-        _which_list(here, _event_list(kind, subject, metadata), current_list)
-        for kind, _at, subject, metadata, here in timeline.recent
-    )
-    return f"- {RECENT_ELSEWHERE_NOTE}" if elsewhere in tags else None
-
-
-def _records_start_line(timeline: TimelineSnapshot | None) -> str | None:
-    """只在有「沒有紀錄」時告訴模型可信紀錄從哪裡開始（之前的沒有記，不代表沒發生）。"""
     if timeline is None or timeline.records_start_ms is None:
         return None
-    if timeline.last_human_ms is not None and timeline.last_run is not None and timeline.recent:
+    recorded = bool(timeline.recent) or here_only
+    if timeline.last_human_ms is not None and timeline.last_run is not None and recorded:
         return None
     return (
         f"- {RECORDS_START_LABEL} {_at_minute(timeline.records_start_ms)} (Asia/Taipei); "
@@ -674,6 +661,9 @@ async def build_continuity_block(
         lines.append(f"- {CONVERSATION_LABEL}: {KIND_INCOGNITO}")
     else:
         at_home = await _at_home(soul, session_id) if session_id and not sns else False
+        # 一般對話（有對話、不是家〔含讀不到家〕、不是心跳、不是 SNS）的最近完成只列這段對話的
+        # （ADR-0343 §28）；讀取、標籤、紀錄起點都看這一個判斷
+        here_only = bool(session_id) and not heartbeat and not sns and at_home is not True
         if session_id:
             lines.append(_conversation_line(session_id, at_home, heartbeat=heartbeat, sns=sns))
             own_id = None if sns else _conversation_id_line(session_id, at_home)
@@ -686,6 +676,7 @@ async def build_continuity_block(
             now_s,
             elsewhere=at_home is True,
             turns=not heartbeat and not sns,
+            recent_here_only=here_only,
         )
         if heartbeat:
             lines.append(HEARTBEAT_LINE)
@@ -700,12 +691,7 @@ async def build_continuity_block(
         lines.append(_run_line(now_s, timeline, heartbeat=heartbeat))
         if not sns:  # 外人觸發的回合不帶看板與最近完成的任務（照無痕；ToolLayer 也不放看板）
             board, current_list = await _mission_line(identity, now_s, mission_ctx)
-            lines.append(_recent_line(now_s, timeline, current_list))
-            background = _recent_background_line(
-                timeline, current_list, at_home=at_home, heartbeat=heartbeat
-            )
-            if background is not None:
-                lines.append(background)
+            lines.append(_recent_line(now_s, timeline, current_list, here_only=here_only))
             lines.append(board)
         running = running_subagents_line(soul, session_id, now_s)
         if running is not None:
@@ -719,7 +705,7 @@ async def build_continuity_block(
         elsewhere = _elsewhere_line(now_s, timeline) if at_home else None
         if elsewhere is not None:
             lines.append(elsewhere)
-        start = _records_start_line(timeline)
+        start = _records_start_line(timeline, here_only=here_only)
         if start is not None:
             lines.append(start)
     return wrap_block(CONTINUITY, "\n".join(lines))

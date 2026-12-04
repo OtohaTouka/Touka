@@ -187,18 +187,22 @@ def plan_seed(scenario: Scenario, now_ms: int) -> SeedPlan:
                     _archive_payload(scenario, now_ms))
 
 
-def plan_timeline(scenario: Scenario, now_ms: int, soul_id: str) -> tuple[EventRow, ...]:
-    """情境預放的活動事件：合成靈魂名下、產品的事件 id 規則，都記在另一個較早的對話。
+def plan_timeline(
+    scenario: Scenario, now_ms: int, soul_id: str, session_id: str
+) -> tuple[EventRow, ...]:
+    """情境預放的活動事件：合成靈魂名下、產品的事件 id 規則.
 
-    人類訊息不在這個情境的對話裡，所以不會被當成「這段對話上一輪」。
+    標 ``here`` 的記在情境自己的對話 ``session_id``（一般對話的最近完成只列這段對話的，
+    ADR-0343 §28），其餘記在另一個較早的對話。人類訊息不在這個情境的對話裡，所以不會被當成
+    「這段對話上一輪」。
     """
-    session_id = f"memory-eval-{scenario.id}-earlier"
+    earlier = f"memory-eval-{scenario.id}-earlier"
     rows = []
     for event in scenario.seed.timeline:
         occurred = now_ms - event.age_s * _MS
         rows.append(EventRow(
             event_id=event_id(event.kind, soul_id, event.subject, occurred), agent=soul_id,
             kind=event.kind, occurred_at=occurred, subject=event.subject,
-            session_id=session_id, metadata=dict(event.metadata),
+            session_id=session_id if event.here else earlier, metadata=dict(event.metadata),
         ))
     return tuple(rows)

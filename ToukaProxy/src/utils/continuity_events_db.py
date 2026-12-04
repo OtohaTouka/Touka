@@ -155,6 +155,14 @@ _RECENT = (
     "WHERE agent_id = ? AND kind IN ('task_done', 'mission_completed', 'mission_finalized') "
     "AND occurred_at >= ? ORDER BY occurred_at DESC, rowid DESC LIMIT ?"
 )
+# 一般對話只列這段對話記下的完成（ADR-0343 §28）：先濾再取，別段對話較新的很多時這段的不被擠掉。
+# 和 `_RECENT` 同樣的欄位；`session_id = ?` 本來就排除沒有對話的（NULL）
+_RECENT_HERE = (
+    "SELECT kind, occurred_at, subject, metadata, session_id IS ? FROM continuity_events "
+    "WHERE agent_id = ? AND session_id = ? "
+    "AND kind IN ('task_done', 'mission_completed', 'mission_finalized') "
+    "AND occurred_at >= ? ORDER BY occurred_at DESC, rowid DESC LIMIT ?"
+)
 # 最近在群聊與 SNS 說過幾次、最後一次（家裡那一行，ADR-0323）
 _ELSEWHERE = (
     "SELECT kind, COUNT(*), MAX(occurred_at) FROM continuity_events "
@@ -195,13 +203,22 @@ async def read_snapshot(
     elsewhere_since_ms: int | None = None,
     turns_here_limit: int = 0,
     turns_break_ms: int = 0,
+    recent_here_only: bool = False,
 ) -> TimelineSnapshot:
     """一條連線讀完 continuity 要的事件（不含這一輪的訊息）；讀不到丟例外.
 
     ``turns_here_limit`` 大於 0 而且有 session 時，另外讀這段對話最近幾輪的時間；
     ``turns_break_ms`` 也大於 0 時，再讀最近一次和前一輪隔了這麼久以上的那一輪。
+    ``recent_here_only`` 而且有 session 時，最近完成只讀這段對話的（ADR-0343 §28）；沒有 session
+    （含空字串）時照舊讀每段對話的。
     """
     agent, skip = identity.agent_id, exclude_message_id or ""
+    if recent_here_only and session_id:
+        recent_query, recent_params = (
+            _RECENT_HERE, (session_id, agent, session_id, since_ms, limit)
+        )
+    else:
+        recent_query, recent_params = _RECENT, (session_id, agent, since_ms, limit)
     async with get_async_db() as db:
         here = (
             await _scalar(db, _LAST_TURN_HERE, (agent, session_id, skip)) if session_id else None
@@ -209,7 +226,7 @@ async def read_snapshot(
         human = await _scalar(db, _LAST_HUMAN, (agent, skip))
         async with db.execute(_LAST_RUN, (agent,)) as cursor:
             run = await cursor.fetchone()
-        async with db.execute(_RECENT, (session_id, agent, since_ms, limit)) as cursor:
+        async with db.execute(recent_query, recent_params) as cursor:
             recent = await cursor.fetchall()
         records_start = await _records_start(db, identity)
         turns: list[Any] = []
