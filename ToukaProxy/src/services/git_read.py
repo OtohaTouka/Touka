@@ -35,6 +35,7 @@ from src.utils.git_command import (
     CREDENTIAL_FILE_SUFFIXES,
     PRIVATE_KEY_NAMES,
     PRIVATE_KEY_SUFFIXES,
+    is_protected_branch,
 )
 from src.utils.git_config import MAX_CONFIG_BYTES, parse_config
 from src.utils.git_diff import MAX_DIFF_BYTES, MAX_DIFF_LINES, is_binary, text_diff
@@ -151,7 +152,12 @@ class CommitInfo:
 
 @dataclass(frozen=True)
 class HeadSummary:
-    """頂列：``state`` 不是 ``ok`` 時其他欄位是空的."""
+    """頂列：``state`` 不是 ``ok`` 時其他欄位是空的.
+
+    ``push_to_main``：照 repo 自己的設定，人在終端不帶參數 ``git push`` 會推到 main 或 master
+    （``push.default`` 是 upstream 而這個分支的 merge 指到它們，或 ``remote.*.push`` 把別的
+    分支推過去）。
+    """
 
     state: str
     reason: str | None = None
@@ -159,6 +165,7 @@ class HeadSummary:
     detached: str | None = None
     head: CommitInfo | None = None
     worktrees: tuple[git_refs.Worktree, ...] = ()
+    push_to_main: bool = False
 
 
 @dataclass(frozen=True)
@@ -663,7 +670,27 @@ def _head_fields(repo: _Repo) -> dict[str, Any]:
     worktrees = git_refs.list_worktrees(rm, repo.root, repo.dirs.common_dir)
     head = _info(repo.head_id, _commit(repo, repo.head_id)) if repo.head_id else None
     branch, detached = repo.head.branch, repo.head.detached
-    return {"branch": branch, "detached": detached, "head": head, "worktrees": tuple(worktrees)}
+    fields = {"branch": branch, "detached": detached, "head": head, "worktrees": tuple(worktrees)}
+    return fields | {"push_to_main": _push_to_main(repo.config, branch)}
+
+
+def _branch_name(ref: str) -> str:
+    return ref.removeprefix("refs/heads/")
+
+
+def _push_to_main(config: RepoConfig, branch: str | None) -> bool:
+    """不帶參數的 push 會把別的分支推到 main 或 master（只看 repo 自己的設定）."""
+    for spec in config.push_specs:
+        source, _colon, target = spec.removeprefix("+").partition(":")
+        target = target if _colon else source
+        moved = _branch_name(source).upper() != _branch_name(target).upper()
+        if not spec.startswith("^") and moved and is_protected_branch(_branch_name(target)):
+            return True
+    if branch is None or is_protected_branch(branch):
+        return False
+    merge = dict(config.merges).get(branch)
+    upstream = config.push_default in {"upstream", "tracking"}
+    return upstream and merge is not None and is_protected_branch(_branch_name(merge))
 
 
 def _status(repo: _Repo) -> GitStatus:

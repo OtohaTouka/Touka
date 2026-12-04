@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { PanelLeftOpen, PanelRightClose, PanelRightOpen, Settings } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -20,6 +20,8 @@ interface MainAreaControlsProps {
   onToggleSettings: () => void;
   /** 這次收起是不是按鈕要求的（問一次就清掉）；面板掛上時自己同步的那次回 false，不搶焦點。 */
   takeFocusRequest: (open: boolean) => boolean;
+  /** 左邊按鈕旁的插槽：對話畫面放「專案名・分支」（ADR-0341 PR 2）。 */
+  projectSlot?: ReactNode;
 }
 
 const ICON_BUTTON =
@@ -38,6 +40,7 @@ export function MainAreaControls({
   isSettingsOpen,
   onToggleSettings,
   takeFocusRequest,
+  projectSlot,
 }: MainAreaControlsProps) {
   const { t } = useTranslation();
   const hasSetupNotice = useHasSetupNotice();
@@ -63,7 +66,7 @@ export function MainAreaControls({
 
   return (
     <div className="h-10 shrink-0 flex items-center justify-between px-2 bg-background">
-      <div className="flex items-center">
+      <div className="flex items-center min-w-0">
         {!isIDE && isLeftSidebarCollapsed && (
           <button
             ref={expandRef}
@@ -78,6 +81,7 @@ export function MainAreaControls({
             <SessionAttentionDot status={attention} />
           </button>
         )}
+        {projectSlot}
       </div>
       <div className="flex items-center">
         {isIDE ? (

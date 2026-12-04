@@ -6291,6 +6291,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/projects/{project_id}/git/head": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Git Head
+         * @description 頂列：分支、HEAD 的 commit、另外開的 worktree、會不會推到 main.
+         */
+        get: operations["get_git_head_v1_ui_projects__project_id__git_head_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/projects/{project_id}/git": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Git Status
+         * @description 側欄：分支、最近 5 個 commit、已暫存／已修改／新檔（最多 500 個）.
+         */
+        get: operations["get_git_status_v1_ui_projects__project_id__git_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/projects/{project_id}/git/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Git Diff
+         * @description 一個檔的工作區內容和 ``base`` 比；``expect`` 是之前看到的內容編號（不同就標出來）.
+         */
+        get: operations["get_git_diff_v1_ui_projects__project_id__git_diff_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/projects/{project_id}/git/head": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Git Head
+         * @description 頂列：分支、HEAD 的 commit、另外開的 worktree、會不會推到 main.
+         */
+        get: operations["get_git_head_ui_projects__project_id__git_head_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/projects/{project_id}/git": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Git Status
+         * @description 側欄：分支、最近 5 個 commit、已暫存／已修改／新檔（最多 500 個）.
+         */
+        get: operations["get_git_status_ui_projects__project_id__git_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/projects/{project_id}/git/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Git Diff
+         * @description 一個檔的工作區內容和 ``base`` 比；``expect`` 是之前看到的內容編號（不同就標出來）.
+         */
+        get: operations["get_git_diff_ui_projects__project_id__git_diff_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ui/sessions/{session_id}/interjections": {
         parameters: {
             query?: never;
@@ -8972,6 +9092,164 @@ export interface components {
             session_id: string;
             /** Finished At */
             finished_at: number;
+        };
+        /**
+         * GitCommitView
+         * @description 一個 commit：``time`` 是 committer 的 epoch 秒，``author`` 只有名字.
+         */
+        GitCommitView: {
+            /** Id */
+            id: string;
+            /** Short */
+            short: string;
+            /** Subject */
+            subject: string;
+            /** Time */
+            time: number | null;
+            /** Author */
+            author: string;
+        };
+        /**
+         * GitDiffView
+         * @description 一個檔和上次 commit（或指定的 commit）比；``hash`` 是現在內容的編號.
+         *
+         *     ``changed_since``：和請求帶的 ``expect`` 不同（看過之後又改了）。``hidden`` 時沒有內容。
+         */
+        GitDiffView: {
+            /** Path */
+            path: string;
+            /** Status */
+            status: string;
+            /**
+             * Binary
+             * @default false
+             */
+            binary: boolean;
+            /**
+             * Too Large
+             * @default false
+             */
+            too_large: boolean;
+            /**
+             * Hidden
+             * @default false
+             */
+            hidden: boolean;
+            /** Additions */
+            additions?: number | null;
+            /** Deletions */
+            deletions?: number | null;
+            /** Lines */
+            lines?: string[];
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+            /**
+             * Changed Since
+             * @default false
+             */
+            changed_since: boolean;
+            /** Hash */
+            hash?: string | null;
+        };
+        /**
+         * GitFileView
+         * @description ``staged``／``worktree`` 照 ``git status --porcelain=v2`` 的 XY；新檔兩個都是 ``?``.
+         */
+        GitFileView: {
+            /** Path */
+            path: string;
+            /** Staged */
+            staged: string;
+            /** Worktree */
+            worktree: string;
+        };
+        /**
+         * GitHeadView
+         * @description 頂列：``state`` 是 ok、no_git、unsupported、outside、too_large 或 timeout.
+         *
+         *     ``state`` 不是 ok 時其他欄位是空的；``reason`` 是更細的原因（例如 ``git_zone``）。
+         *     ``push_to_main``：照 repo 自己的設定，不帶參數的 ``git push`` 會推到 main 或 master。
+         */
+        GitHeadView: {
+            /** State */
+            state: string;
+            /** Reason */
+            reason?: string | null;
+            /** Branch */
+            branch?: string | null;
+            /** Detached */
+            detached?: string | null;
+            head?: components["schemas"]["GitCommitView"] | null;
+            /** Worktrees */
+            worktrees?: components["schemas"]["GitWorktreeView"][];
+            /**
+             * Push To Main
+             * @default false
+             */
+            push_to_main: boolean;
+        };
+        /**
+         * GitStatusView
+         * @description 側欄：``files`` 依路徑排序、最多 500 個（``truncated``），``counts`` 是全部的.
+         *
+         *     ``approximate``：repo 有 Touka 不讀的設定（換行轉換、include 等），可能和 git 算的不同；
+         *     ``untracked_listed`` 是 False 時忽略規則太多，新檔不列。
+         */
+        GitStatusView: {
+            /** State */
+            state: string;
+            /** Reason */
+            reason?: string | null;
+            /** Branch */
+            branch?: string | null;
+            /** Detached */
+            detached?: string | null;
+            head?: components["schemas"]["GitCommitView"] | null;
+            /** Worktrees */
+            worktrees?: components["schemas"]["GitWorktreeView"][];
+            /**
+             * Push To Main
+             * @default false
+             */
+            push_to_main: boolean;
+            /** Recent Commits */
+            recent_commits?: components["schemas"]["GitCommitView"][];
+            /** Counts */
+            counts?: {
+                [key: string]: number;
+            };
+            /** Files */
+            files?: components["schemas"]["GitFileView"][];
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+            /**
+             * Approximate
+             * @default false
+             */
+            approximate: boolean;
+            /**
+             * Untracked Listed
+             * @default true
+             */
+            untracked_listed: boolean;
+        };
+        /**
+         * GitWorktreeView
+         * @description repo 另外開的 worktree：分支讀不懂或 detached 時是 None；``path`` 只顯示.
+         */
+        GitWorktreeView: {
+            /** Name */
+            name: string;
+            /** Branch */
+            branch: string | null;
+            /** Path */
+            path: string;
         };
         /**
          * GlobalConfig
@@ -23138,6 +23416,200 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewerRulesImport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_git_head_v1_ui_projects__project_id__git_head_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHeadView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_git_status_v1_ui_projects__project_id__git_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitStatusView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_git_diff_v1_ui_projects__project_id__git_diff_get: {
+        parameters: {
+            query: {
+                path: string;
+                base?: string;
+                expect?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitDiffView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_git_head_ui_projects__project_id__git_head_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHeadView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_git_status_ui_projects__project_id__git_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitStatusView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_git_diff_ui_projects__project_id__git_diff_get: {
+        parameters: {
+            query: {
+                path: string;
+                base?: string;
+                expect?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitDiffView"];
                 };
             };
             /** @description Validation Error */

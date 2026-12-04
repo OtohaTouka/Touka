@@ -818,6 +818,7 @@ repo 是代理人寫得到的：讀取一律在 proxy 內用純 Python 讀 `.git
 | 不顯示內容的私鑰與帳密檔名 | `utils/git_command.py` 的 `PRIVATE_KEY_NAMES`、`PRIVATE_KEY_SUFFIXES`、`CREDENTIAL_FILE_NAMES`、`CREDENTIAL_FILE_SUFFIXES`（讀 git 不顯示、PR 4a 的 `git_write` 不 commit；比對前 `repo_paths.folded_name`）；另加 `st_nlink > 1` 的檔與私鑰標記從開頭 8 KiB 內開始的檔（`git_read._hidden`；私鑰用 `secrets.find_secrets` 的 `PRIVATE_KEY`） |
 | 讀 git 的專案根、走訪與讀專案檔（帶 stat） | `ResourceManager.git_root`（一個請求一個 `GitRoot`：根與區只驗一次，之後路上每一層比對區的身分）、`git_walk`（走一次專案根、連結也列出、`skip_name` 的名稱不 lstat、資料夾讀到 `max_names` 個名稱算太大、途中遇到區整個拒絕）、`project_read`（附開檔後的 fstat；開檔前後要是同一個檔） |
 | git 寫入（`commit`、`new_branch`，PR 4a） | 檢查與流程 `services/git_write.py`（`commit`、`new_branch`、`GitRunner` 合約、`GitWriteRefused`）；工具與執行器呼叫 `tools/builtin/git_write_tool.py`（`ExecutorGit`）；前綴、分支名、檔名與訊息的判斷 `utils/git_command.py`；風險 `models/safety.py` 的 `BUILTIN_TOOL_RISK`、`MIN_TOOL_RISK`、`SUBAGENT_DENIED_TOOLS`；專用空間以外 DENY `services/isolation/policy.py` |
+| git 畫面（頂列、側欄、diff，PR 2） | 端點 `routers/project_git.py`（`/ui/projects/{id}/git/head`、`/git`、`/git/diff`；回應 `models/project_git.py`）；推到 main 的判斷 `services/git_read._push_to_main`（設定來自 `utils/git_config.py` 的 `push_default`、`merges`、`push_specs`）；前端資料層 `hooks/useProjectGit.ts`、顯示跳脫與狀態說明 `lib/git_display.ts`（`shownGitText`、`gitStateKey`、`gitFileGroups`） |
 
 ### 4. 工具調用大一統 (Unified Tooling SSOT)
 *   **調用模式**: 系統全面收攏為 **Command-Action Dispatcher** 模式。

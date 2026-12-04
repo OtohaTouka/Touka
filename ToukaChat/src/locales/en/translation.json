@@ -2922,7 +2922,65 @@
       "rules_file_missing": "This project has no AGENTS.md in its root folder. You can write the rules in the field directly.",
       "rules_file_unreadable": "The AGENTS.md in the project root is not a regular file (for example a shortcut or a folder), so it was not imported.",
       "rules_file_too_large": "AGENTS.md is larger than 256 KB. Paste only the part the reviewer needs into the field.",
-      "rules_hidden_characters": "The rules contain invisible characters (such as zero-width or text-direction characters, or soft hyphens copied from a web page). Remove them and save again."
+      "rules_hidden_characters": "The rules contain invisible characters (such as zero-width or text-direction characters, or soft hyphens copied from a web page). Remove them and save again.",
+      "git_busy": "Too many git reads at once. Refresh again in a moment.",
+      "git_unsupported": "Could not read this project's git"
+    }
+  },
+  "git": {
+    "heading": "Git",
+    "refresh": "Refresh git status",
+    "loading": "Loading…",
+    "busy": "Too many git reads at once. Refresh again in a moment.",
+    "failed": "Could not read the git status",
+    "branch": "Branch {{branch}}",
+    "detached": "Not on a branch ({{commit}})",
+    "no_commits": "No commits yet",
+    "recent_commits": "Recent commits",
+    "changes": "Changes",
+    "no_changes": "No changes",
+    "group": {
+      "conflicts": "Conflicts",
+      "staged": "Staged",
+      "unstaged": "Modified",
+      "untracked": "New files"
+    },
+    "approximate": "This repo has settings Touka does not read (line-ending conversion, include, and so on). The status may differ from git's.",
+    "untracked_not_listed": "Too many ignore rules; new files are not listed",
+    "truncated": "Only the first {{count}} files are listed",
+    "push_to_main": "Note: with this repo's settings, a plain git push in the terminal would push to main or master",
+    "worktrees": "{{count}} more worktrees",
+    "worktree_item": "{{name}}: {{branch}}",
+    "worktree_detached": "{{name}}: not on a branch",
+    "chip_label": "Project {{project}}, branch {{branch}}",
+    "chip_label_no_branch": "Project {{project}}",
+    "open_diff": "Show the diff of {{path}}",
+    "state": {
+      "no_git": "This project has no git yet",
+      "unsupported": "This repo's format is not supported",
+      "outside": "The git data is outside the project and cannot be read",
+      "too_large": "The project is too large to list its git status",
+      "timeout": "Reading git took too long. Try again in a moment.",
+      "git_zone": "The project folder contains an agent folder, so the git status is not listed",
+      "ignore_rules": "Too many ignore rules, so the git status is not listed",
+      "unreadable": "Could not read this project's git"
+    },
+    "diff": {
+      "against_head": "Compared with the last commit",
+      "against_commit": "Compared with commit {{commit}}",
+      "changed_since": "The file changed again after you looked; this is the current content",
+      "hidden": "This file may hold passwords or keys, so its content is not shown",
+      "binary": "Binary file; content not shown",
+      "too_large": "The file or the change is too large to show",
+      "truncated": "Only the beginning is shown",
+      "not_available": "No diff for this item",
+      "failed": "Could not read the diff"
+    },
+    "change": {
+      "added": "Added",
+      "modified": "Modified",
+      "deleted": "Deleted",
+      "unchanged": "Unchanged"
     }
   }
 }

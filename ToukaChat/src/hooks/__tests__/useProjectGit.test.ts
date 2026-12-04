@@ -1,0 +1,134 @@
+/**
+ * 專案 git 畫面的資料（ADR-0341 PR 2）：網址、同一個網址同時只發一個請求、忙碌時保留舊的結果、
+ * 讀不了時帶回狀態與原因、回合結束時重讀。
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { fetchTouka } from '@/lib/connections';
+import { fetchGitDiff, useProjectGitHead, useProjectGitStatus, useTurnEndKey } from '../useProjectGit';
+
+let isSending = false;
+
+vi.mock('@/lib/connections', () => ({
+  getActiveProxyUrl: () => 'http://proxy.test',
+  fetchTouka: vi.fn(),
+}));
+vi.mock('@/lib/providers/ChatProvider', () => ({ useChat: () => ({ isSending }) }));
+
+const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+const HEAD = { state: 'ok', branch: 'feature', detached: null, head: null, worktrees: [], push_to_main: false };
+const STATUS = { ...HEAD, recent_commits: [], counts: {}, files: [], truncated: false, approximate: false, untracked_listed: true };
+const BUSY = { detail: { code: 'PROJECT_GIT_BUSY', id: 1233 } };
+
+describe('useProjectGit', () => {
+  beforeEach(() => {
+    vi.mocked(fetchTouka).mockReset();
+    isSending = false;
+  });
+
+  it('頂列讀 /git/head（專案編號經過編碼）；沒有專案不送請求', async () => {
+    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, HEAD));
+    const { result } = renderHook(() => useProjectGitHead('proj 1', 0));
+    await waitFor(() => expect(result.current).toEqual(HEAD));
+    expect(vi.mocked(fetchTouka).mock.calls[0][1]).toBe('/v1/ui/projects/proj%201/git/head');
+    renderHook(() => useProjectGitHead(null, 0));
+    expect(fetchTouka).toHaveBeenCalledTimes(1);
+  });
+
+  it('同一個網址還在等時不再發一次（頂列與側欄同時更新不重疊）', async () => {
+    let release: (value: Response) => void = () => {};
+    vi.mocked(fetchTouka).mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+    const first = renderHook(() => useProjectGitHead('p', 0));
+    const second = renderHook(() => useProjectGitHead('p', 0));
+    expect(fetchTouka).toHaveBeenCalledTimes(1);
+    release(reply(200, HEAD));
+    await waitFor(() => expect(first.result.current).toEqual(HEAD));
+    await waitFor(() => expect(second.result.current).toEqual(HEAD));
+  });
+
+  it('忙碌（429）時保留上一次的結果；其他失敗清掉', async () => {
+    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, HEAD));
+    const { result, rerender } = renderHook(({ key }) => useProjectGitHead('p', key), { initialProps: { key: 0 } });
+    await waitFor(() => expect(result.current).toEqual(HEAD));
+    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(429, BUSY));
+    rerender({ key: 1 });
+    await waitFor(() => expect(fetchTouka).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0)); // 等 429 的結果真的回來
+    });
+    expect(result.current).toEqual(HEAD);
+    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(403, { detail: { code: 'AUTH_PERMISSION_DENIED' } }));
+    rerender({ key: 2 });
+    await waitFor(() => expect(result.current).toBeNull());
+  });
+
+  it('頂列換專案：新專案還沒讀到（或忙碌）時不顯示上一個專案的分支', async () => {
+    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, HEAD));
+    const { result, rerender } = renderHook(({ id }) => useProjectGitHead(id, 0), { initialProps: { id: 'a' } });
+    await waitFor(() => expect(result.current).toEqual(HEAD));
+    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(429, BUSY));
+    rerender({ id: 'b' });
+    expect(result.current).toBeNull();
+    await waitFor(() => expect(fetchTouka).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(result.current).toBeNull();
+    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, HEAD));
+    rerender({ id: 'a' });
+    expect(result.current).toEqual(HEAD);
+    await waitFor(() => expect(fetchTouka).toHaveBeenCalledTimes(3));
+  });
+
+  it('側欄：忙碌時說忙碌、保留舊的；按重新整理再讀', async () => {
+    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, STATUS));
+    const { result } = renderHook(() => useProjectGitStatus('p', 0));
+    await waitFor(() => expect(result.current.status).toEqual(STATUS));
+    expect(vi.mocked(fetchTouka).mock.calls[0][1]).toBe('/v1/ui/projects/p/git');
+    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(429, BUSY));
+    act(() => result.current.refresh());
+    await waitFor(() => expect(result.current.busy).toBe(true));
+    expect(result.current.status).toEqual(STATUS);
+    expect(result.current.loading).toBe(false);
+  });
+
+  it('側欄：換專案時先清掉別的專案的結果', async () => {
+    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, STATUS));
+    const { result, rerender } = renderHook(({ id }) => useProjectGitStatus(id, 0), { initialProps: { id: 'a' } });
+    await waitFor(() => expect(result.current.status).toEqual(STATUS));
+    vi.mocked(fetchTouka).mockReturnValueOnce(new Promise(() => {}));
+    rerender({ id: 'b' });
+    expect(result.current.status).toBeNull();
+  });
+
+  it('diff：帶路徑、base、expect；讀不了時帶回狀態與原因', async () => {
+    vi.mocked(fetchTouka).mockResolvedValueOnce(
+      reply(409, { detail: { code: 'PROJECT_GIT_UNSUPPORTED', state: 'too_large', reason: 'git_zone' } }),
+    );
+    const found = await fetchGitDiff('p', 'src/a b.js', { base: 'a'.repeat(40), expect: 'b'.repeat(40) });
+    expect(found).toEqual({
+      ok: false, busy: false, code: 'PROJECT_GIT_UNSUPPORTED', state: 'too_large', reason: 'git_zone',
+    });
+    const url = new URL(vi.mocked(fetchTouka).mock.calls[0][1] as string, 'http://x');
+    expect(url.pathname).toBe('/v1/ui/projects/p/git/diff');
+    expect(Object.fromEntries(url.searchParams)).toEqual({ path: 'src/a b.js', base: 'a'.repeat(40), expect: 'b'.repeat(40) });
+  });
+
+  it('斷線時回失敗、不丟例外，下一次照樣能再讀', async () => {
+    vi.mocked(fetchTouka).mockRejectedValueOnce(new Error('offline'));
+    expect(await fetchGitDiff('p', 'a.txt')).toEqual({ ok: false, busy: false });
+    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, { path: 'a.txt', status: 'modified' }));
+    expect(await fetchGitDiff('p', 'a.txt')).toMatchObject({ ok: true });
+  });
+
+  it('回合結束（送出中 → 沒在送）時鍵加一', () => {
+    const { result, rerender } = renderHook(() => useTurnEndKey());
+    expect(result.current).toBe(0);
+    isSending = true;
+    rerender();
+    expect(result.current).toBe(0);
+    isSending = false;
+    rerender();
+    expect(result.current).toBe(1);
+  });
+});

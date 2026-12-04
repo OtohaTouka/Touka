@@ -111,14 +111,14 @@ export async function setChatHome(token: string, sessionId: string, agentId: str
   await call("POST", "/v1/ui/sessions/set_home", token, { session_id: sessionId, agent_id: agentId, is_home: true });
 }
 
-/** 根目錄放沙盒裡：對話掛上專案時後端會在那裡寫交班檔，相對路徑會寫到後端的工作目錄。 */
-export async function createProject(token: string, id: string, name: string): Promise<void> {
+/** 根目錄放沙盒裡（`folder` 是沙盒裡的資料夾名）：相對路徑會落到後端的工作目錄。 */
+export async function createProject(token: string, id: string, name: string, folder = "e2e-real-project"): Promise<void> {
   const sandboxRoot = process.env[ENV_SANDBOX_ROOT];
   if (!sandboxRoot) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
   await call("POST", "/v1/ui/projects/save", token, {
     id,
     name,
-    root_path: path.join(sandboxRoot, "e2e-real-project"),
+    root_path: path.join(sandboxRoot, folder),
     description: "實際驗證用",
   });
 }

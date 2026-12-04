@@ -23,6 +23,7 @@ import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import WorkspaceSettings from './WorkspaceSettings';
 import ProjectReviewerRules from './ProjectReviewerRules';
+import GitPanel from './GitPanel';
 
 import { useProjects, ProjectOverview, FileNode } from '@/hooks/useProjects';
 
@@ -107,6 +108,8 @@ export default function ProjectSidebarView() {
                                 <span className="truncate">{overview?.project.root_path}</span>
                             </div>
                         </div>
+
+                        <GitPanel key={projectId} projectId={projectId} />
 
                         {/* File Tree */}
                         <div className="flex flex-col gap-2">
