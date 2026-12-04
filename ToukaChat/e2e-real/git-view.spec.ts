@@ -71,9 +71,12 @@ test("專案的 git：頂列寫分支、側欄列 commit 與改動、點檔名�
     await lastLine.scrollIntoViewIfNeeded();
     await expect(lastLine).toBeInViewport();
     await page.keyboard.press("Escape");
-    // 路徑很長：標題不被壓扁（整個看得到），diff 區也不被壓到只剩一兩行，對話框自己捲
+    // 路徑很長：標題不被壓扁（整個看得到），diff 區也不被壓到只剩一兩行，對話框自己捲。
+    // 先回到原本的大小再點：畫面很矮時側欄的按鈕在畫面外，CI 上還有隔離警告列蓋住
+    if (size) await page.setViewportSize(size);
     await panel.getByRole("button", { name: `看 ${deep} 的 diff` }).click();
     await expect(dialog.getByText("+let d39 = 40;")).toBeAttached();
+    await page.setViewportSize({ width: 812, height: 375 });
     const squeeze = await dialog.evaluate((el) => {
       const title = el.querySelector("h2");
       const pre = el.querySelector("pre");
