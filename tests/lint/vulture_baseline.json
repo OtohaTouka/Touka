@@ -52,8 +52,6 @@
   "ToukaProxy/src/services/dispatch_callback_store.py:function:_reset_callback_store": 1,
   "ToukaProxy/src/services/embedding_service.py:function:reset_download_state": 1,
   "ToukaProxy/src/services/git_read.py:function:compare_snapshots": 1,
-  "ToukaProxy/src/services/git_read.py:function:file_diff": 1,
-  "ToukaProxy/src/services/git_read.py:function:head_summary": 1,
   "ToukaProxy/src/services/hooks/background.py:function:in_flight_count": 1,
   "ToukaProxy/src/services/memory_scrub/leftovers.py:function:sweep_snapshot_leftovers": 1,
   "ToukaProxy/src/services/memory_scrub/snapshots.py:function:scrub_snapshots": 1,

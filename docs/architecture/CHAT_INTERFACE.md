@@ -2,6 +2,13 @@
 
 > **TL;DR** — 所有 HTTP 請求走 `fetchTouka()`（FETCH_SSOT）；`localStorage.*` 必須用 `useLocalStorage` hook（LOCALSTORAGE_SSOT）；`console.*` 禁止，`error_handler.ts` 靠行內 noqa（CONSOLE_BAN）；來回計算 SSOT：`countRounds()` in `export-utils.ts`；模型輸出的 Markdown 只經 `SafeMarkdown` 顯示（外部圖片不自動載入，ADR-0294）；ToukaChat 跑在 port 3001（`npm run dev` 只開網頁）。
 
+## 專案的 git：頂列分支、側欄 git 區塊、diff 對話框（ADR-0341 PR 2）
+
+- 資料層 `hooks/useProjectGit.ts`：`useProjectGitHead(projectId, key)`、`useProjectGitStatus(projectId, key)`（`{status, loading, busy, failed, refresh}`）、`fetchGitDiff(projectId, path, {base, expect})`、`useTurnEndKey()`（這段對話送出中 → 沒在送時加一）。同一個專案的請求排隊、一次一個；還沒開始的同一個網址共用，已經開始的不共用（排一個新的，結果才看得到剛改的檔）；429 `PROJECT_GIT_BUSY` 時 `busy`，保留上一次的結果、說明用 `errorMsg`；不輪詢。型別是 `lib/types.ts` 的 `GitHeadView`、`GitStatusView`、`GitFileView`、`GitCommitView`、`GitDiffView`。
+- 頂列：`MainAreaControls` 多一個插槽 `projectSlot`，對話畫面放 `layout/ProjectBranchChip`（「專案名・分支」，沒綁專案不顯示；worktree 小標記；`push_to_main` 提醒；報讀器標籤含 worktree 數量與提醒）；手機版放在頂列標題旁。
+- 專案側欄（`ProjectSidebarView`）最上面多 `projects/GitPanel`（`key=projectId`）：分支、最近的 commit、衝突／已暫存／已修改／新檔，點檔名開 `git/DiffViewer`（和上次 commit 比；PR 3 的回合卡片也會用 `base`、`expect`）。
+- 顯示規則 `lib/git_display.ts`：一律純文字。`shownGitName`（檔名、分支、worktree、專案名）把控制、格式、私用、未指定、行段分隔、孤立代理字元、預設可忽略的字元、點字空白與一般空白以外的空白寫成跳脫碼（反斜線寫兩個）；`shownGitText`（commit 訊息、作者）另外留下 tab、全形空白與表情符號的選擇符；`shownDiffLine` 再拿掉行尾一個 CR（CRLF 的檔整份說一次）。後端 `git` 工具（PR 4b）用同一套規則。`gitStateKey` 是讀不了時的說明。
+
 ## 網頁換成後端的本機名字（login-refresh PR 1）
 
 - `lib/canonical_host.ts` 的 `settleLoopbackHost(activeProxyUrl, defaultProxyUrl)` 在 `AuthContext` 登入啟動、打 `/auth/refresh` 之前呼叫。網頁與生效的後端（`getActiveProxyUrl()`）都是 `localhost` 或 `127.0.0.1`、名字不同、協定相同，而且生效的後端網址經 `normalizeProxyUrl` 等於 `CONFIG.PROXY_URL` 時，`location.replace` 到後端的名字（埠、路徑、查詢、`#` 原樣），加一次性記號 `touka_loopback=1`，這次不續期、保持載入中。到了新網址看到記號只用 `history.replaceState` 拿掉，不再換，所以最多換一次。

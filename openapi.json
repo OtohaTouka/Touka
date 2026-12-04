@@ -15058,6 +15058,370 @@
         }
       }
     },
+    "/v1/ui/projects/{project_id}/git/head": {
+      "get": {
+        "tags": [
+          "Project git"
+        ],
+        "summary": "Get Git Head",
+        "description": "頂列：分支、HEAD 的 commit、另外開的 worktree、會不會推到 main.",
+        "operationId": "get_git_head_v1_ui_projects__project_id__git_head_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHeadView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ui/projects/{project_id}/git": {
+      "get": {
+        "tags": [
+          "Project git"
+        ],
+        "summary": "Get Git Status",
+        "description": "側欄：分支、最近 5 個 commit、已暫存／已修改／新檔（最多 500 個）.",
+        "operationId": "get_git_status_v1_ui_projects__project_id__git_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitStatusView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ui/projects/{project_id}/git/diff": {
+      "get": {
+        "tags": [
+          "Project git"
+        ],
+        "summary": "Get Git Diff",
+        "description": "一個檔的工作區內容和 ``base`` 比；``expect`` 是之前看到的內容編號（不同就標出來）.",
+        "operationId": "get_git_diff_v1_ui_projects__project_id__git_diff_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 4096,
+              "title": "Path"
+            }
+          },
+          {
+            "name": "base",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 40,
+              "default": "HEAD",
+              "title": "Base"
+            }
+          },
+          {
+            "name": "expect",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 40
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expect"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitDiffView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/projects/{project_id}/git/head": {
+      "get": {
+        "tags": [
+          "Project git"
+        ],
+        "summary": "Get Git Head",
+        "description": "頂列：分支、HEAD 的 commit、另外開的 worktree、會不會推到 main.",
+        "operationId": "get_git_head_ui_projects__project_id__git_head_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHeadView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/projects/{project_id}/git": {
+      "get": {
+        "tags": [
+          "Project git"
+        ],
+        "summary": "Get Git Status",
+        "description": "側欄：分支、最近 5 個 commit、已暫存／已修改／新檔（最多 500 個）.",
+        "operationId": "get_git_status_ui_projects__project_id__git_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitStatusView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/projects/{project_id}/git/diff": {
+      "get": {
+        "tags": [
+          "Project git"
+        ],
+        "summary": "Get Git Diff",
+        "description": "一個檔的工作區內容和 ``base`` 比；``expect`` 是之前看到的內容編號（不同就標出來）.",
+        "operationId": "get_git_diff_ui_projects__project_id__git_diff_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 4096,
+              "title": "Path"
+            }
+          },
+          {
+            "name": "base",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 40,
+              "default": "HEAD",
+              "title": "Base"
+            }
+          },
+          {
+            "name": "expect",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 40
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expect"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitDiffView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ui/sessions/{session_id}/interjections": {
       "post": {
         "tags": [
@@ -21188,6 +21552,360 @@
         ],
         "title": "FinishedActivity",
         "description": "``since`` 之後結束的心跳。"
+      },
+      "GitCommitView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "short": {
+            "type": "string",
+            "title": "Short"
+          },
+          "subject": {
+            "type": "string",
+            "title": "Subject"
+          },
+          "time": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time"
+          },
+          "author": {
+            "type": "string",
+            "title": "Author"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "short",
+          "subject",
+          "time",
+          "author"
+        ],
+        "title": "GitCommitView",
+        "description": "一個 commit：``time`` 是 committer 的 epoch 秒，``author`` 只有名字."
+      },
+      "GitDiffView": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "binary": {
+            "type": "boolean",
+            "title": "Binary",
+            "default": false
+          },
+          "too_large": {
+            "type": "boolean",
+            "title": "Too Large",
+            "default": false
+          },
+          "hidden": {
+            "type": "boolean",
+            "title": "Hidden",
+            "default": false
+          },
+          "additions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Additions"
+          },
+          "deletions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deletions"
+          },
+          "lines": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Lines"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "default": false
+          },
+          "changed_since": {
+            "type": "boolean",
+            "title": "Changed Since",
+            "default": false
+          },
+          "hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hash"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "status"
+        ],
+        "title": "GitDiffView",
+        "description": "一個檔和上次 commit（或指定的 commit）比；``hash`` 是現在內容的編號.\n\n``changed_since``：和請求帶的 ``expect`` 不同（看過之後又改了）。``hidden`` 時沒有內容。"
+      },
+      "GitFileView": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "staged": {
+            "type": "string",
+            "title": "Staged"
+          },
+          "worktree": {
+            "type": "string",
+            "title": "Worktree"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "staged",
+          "worktree"
+        ],
+        "title": "GitFileView",
+        "description": "``staged``／``worktree`` 照 ``git status --porcelain=v2`` 的 XY；新檔兩個都是 ``?``."
+      },
+      "GitHeadView": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch"
+          },
+          "detached": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detached"
+          },
+          "head": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GitCommitView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "worktrees": {
+            "items": {
+              "$ref": "#/components/schemas/GitWorktreeView"
+            },
+            "type": "array",
+            "title": "Worktrees"
+          },
+          "push_to_main": {
+            "type": "boolean",
+            "title": "Push To Main",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "GitHeadView",
+        "description": "頂列：``state`` 是 ok、no_git、unsupported、outside、too_large 或 timeout.\n\n``state`` 不是 ok 時其他欄位是空的；``reason`` 是更細的原因（例如 ``git_zone``）。\n``push_to_main``：照 repo 自己的設定，不帶參數的 ``git push`` 會推到 main 或 master。"
+      },
+      "GitStatusView": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch"
+          },
+          "detached": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detached"
+          },
+          "head": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GitCommitView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "worktrees": {
+            "items": {
+              "$ref": "#/components/schemas/GitWorktreeView"
+            },
+            "type": "array",
+            "title": "Worktrees"
+          },
+          "push_to_main": {
+            "type": "boolean",
+            "title": "Push To Main",
+            "default": false
+          },
+          "recent_commits": {
+            "items": {
+              "$ref": "#/components/schemas/GitCommitView"
+            },
+            "type": "array",
+            "title": "Recent Commits"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Counts"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/GitFileView"
+            },
+            "type": "array",
+            "title": "Files"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "default": false
+          },
+          "approximate": {
+            "type": "boolean",
+            "title": "Approximate",
+            "default": false
+          },
+          "untracked_listed": {
+            "type": "boolean",
+            "title": "Untracked Listed",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "GitStatusView",
+        "description": "側欄：``files`` 依路徑排序、最多 500 個（``truncated``），``counts`` 是全部的.\n\n``approximate``：repo 有 Touka 不讀的設定（換行轉換、include 等），可能和 git 算的不同；\n``untracked_listed`` 是 False 時忽略規則太多，新檔不列。"
+      },
+      "GitWorktreeView": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "branch",
+          "path"
+        ],
+        "title": "GitWorktreeView",
+        "description": "repo 另外開的 worktree：分支讀不懂或 detached 時是 None；``path`` 只顯示."
       },
       "GlobalConfig": {
         "properties": {

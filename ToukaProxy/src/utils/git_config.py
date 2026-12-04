@@ -50,6 +50,10 @@ class RepoConfig:
     has_include: bool
     ignorecase: bool = False
     excludes_file: str | None = None  # 讀 git 不讀它（狀態標成可能不準）
+    push_default: str | None = None  # 不帶參數 push 的規則（畫面提示會不會推到 main，PR 2）
+    merges: tuple[tuple[str, str], ...] = ()  # （分支, branch.<分支>.merge）
+    push_specs: tuple[str, ...] = ()  # 所有 remote.*.push（可以有很多個，每個都算）
+    mirror: bool = False  # 有任何 remote.*.mirror（不帶參數 push 會整份強推）
 
     def unsupported(self) -> str | None:
         """不支援 git 寫入工具的原因；支援回 None."""
@@ -111,9 +115,10 @@ def _section(line: str) -> tuple[str, str | None]:
     return name.casefold(), None
 
 
-def _entries(text: str, max_entries: int) -> tuple[Entries, bool]:
-    """所有鍵，以及有沒有 include 段（沒有鍵的 include 段也算）."""
+def _entries(text: str, max_entries: int) -> tuple[Entries, bool, tuple[str, ...]]:
+    """所有鍵、有沒有 include 段（沒有鍵的 include 段也算），以及每一個 ``remote.*.push`` 值."""
     entries: Entries = {}
+    pushes: list[str] = []
     section: tuple[str, str | None] | None = None
     include, lines, i = False, text.split("\n"), -1
     while i + 1 < len(lines):
@@ -136,9 +141,11 @@ def _entries(text: str, max_entries: int) -> tuple[Entries, bool]:
         key = (*section, match.group(1).casefold())
         entries.pop(key, None)  # 最後一個值算數
         entries[key] = value
-        if len(entries) > max_entries:
+        if key[0] == "remote" and key[2] == "push" and value is not None:
+            pushes.append(value)  # 多值的鍵：每一個都會用到
+        if len(entries) > max_entries or len(pushes) > max_entries:
             raise GitReadError(GIT_TOO_LARGE)
-    return entries, include
+    return entries, include, tuple(pushes)
 
 
 def _bool(value: str | None) -> bool:
@@ -163,7 +170,7 @@ def parse_config(data: bytes, *, max_entries: int = MAX_CONFIG_ENTRIES) -> RepoC
         text = data.decode("utf-8").replace("\r\n", "\n")
     except UnicodeDecodeError as exc:
         raise GitReadError(GIT_INVALID) from exc
-    entries, include = _entries(text, max_entries)
+    entries, include, pushes = _entries(text, max_entries)
     version = entries.get(("core", None, "repositoryformatversion"), "0")
     if version is None or not _VERSION.fullmatch(version):
         raise GitReadError(GIT_INVALID)
@@ -182,4 +189,16 @@ def parse_config(data: bytes, *, max_entries: int = MAX_CONFIG_ENTRIES) -> RepoC
         has_include=include,
         ignorecase=bool(_optional_bool(entries, ("core", None, "ignorecase"))),
         excludes_file=entries.get(("core", None, "excludesfile")),
+        push_default=entries.get(("push", None, "default")),
+        merges=tuple(
+            (sub, value)
+            for (section, sub, key), value in entries.items()
+            if section == "branch" and sub is not None and key == "merge" and value is not None
+        ),
+        push_specs=pushes,
+        mirror=any(
+            _bool(value)
+            for (section, sub, key), value in entries.items()
+            if section == "remote" and sub is not None and key == "mirror"
+        ),
     )

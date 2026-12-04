@@ -82,6 +82,8 @@ vi.mock('@/components/LeftSidebar', () => ({
     },
 }));
 vi.mock('@/components/RightSidebar', () => ({ default: () => <div data-testid="right-sidebar" /> }));
+// 專案名・分支（ADR-0341 PR 2）有自己的測試；這裡只看版面
+vi.mock('@/components/layout/ProjectBranchChip', () => ({ ProjectBranchChip: () => null }));
 vi.mock('@/components/chat/ChatArea', () => ({ ChatArea: () => <div data-testid="chat-area" /> }));
 vi.mock('@/components/layout/SoulStudio', () => ({ SoulStudio: () => <div /> }));
 vi.mock('@/components/layout/ModelStudio', () => ({ ModelStudio: () => <div /> }));
