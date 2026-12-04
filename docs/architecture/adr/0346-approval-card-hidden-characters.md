@@ -4,7 +4,7 @@
 - 日期：2026-12-05
 - 決策者：維護者（12/05 02:37 對第 162 項第 2 題回「甲」：bash 假註解另開後續；12/05 03:49 核准一頁計畫，最後審查加對抗式複審）。一頁計畫 v4.1 經 DEV-A 四輪
 - 相關：[ADR-0345](0345-approval-card-declared-fields.md)（卡片只列宣告的欄位、內容欄位的換行）、[ADR-0335](0335-dev-channel.md)、[ADR-0340](0340-command-output-files-and-project-reviewer-rules.md)（`utils/hidden_text`，看不見的字元的唯一來源）、[ADR-0275](0275-mcp-server-and-creation-trial-isolation.md) §11（未隔離卡的完整性）、[ADR-0246](0246-model-layer-stage-2b-2c.md)（U2c-7 人按的核准）
-- 影響範圍：新 `ToukaProxy/src/utils/card_text.py`（`Rendered`、`render`、`problems`、`plainly_visible`、`marked_flags`、`marked_at`、`marker`、`MARK_OPEN`、`MARK_CLOSE`、`AMBIGUOUS_BREAKS`、`BLANK_LOOKING`、`CARD_MARK_LOOKALIKES`、`EMOJI_SELECTORS`、`RTL_BIDI_CLASSES`）；`utils/hidden_text.py`（公開單字判斷 `is_hidden_character`，行為不變）；`services/approval_flow.py`（`APPROVAL_EXECUTED_ARGS`、`CARD_UNSHOWABLE`、`CardArguments.unshowable`、`_executed_field`、`_card_problems`、`_shown` 取代 `_clip`；`approval_preview_truncated` 改名 `approval_card_incomplete`；`approval_denied_error` 多一種 verdict；`await_human_approval` 先判斷再登記）；`tools/builtin/git_write_tool.py`（改用 `approval_card_incomplete`、拒絕訊息）；`utils/model_text.py`（拿掉 `visible_line_breaks`）；測試 `tests/unit/test_approval_card_text_security.py`（新）、`test_approval_card_fields_security.py`、`test_tool_approval_exits.py`、`test_hook_tool_events_security.py` 與三個改名的測試；`ToukaChat/e2e-real/approval-card-hidden-chars.spec.ts`（新）、`e2e-real/lib/constants.ts`（`E2E_CALL_HIDDEN_WRITE`、`E2E_CALL_UNSHOWABLE_WRITE`）；前端程式不動
+- 影響範圍：新 `ToukaProxy/src/utils/card_text.py`（`Rendered`、`render`、`problems`、`plainly_visible`、`marked_flags`、`marked_at`、`marker`、`MARK_OPEN`、`MARK_CLOSE`、`AMBIGUOUS_BREAKS`、`BLANK_LOOKING`、`CARD_MARK_LOOKALIKES`、`EMOJI_SELECTORS`、`RTL_BIDI_CLASSES`）；`utils/hidden_text.py`（公開單字判斷 `is_hidden_character`，行為不變）；`services/approval_flow.py`（`APPROVAL_EXECUTED_ARGS`、`APPROVAL_DEPENDENCY_ARGS`、`CARD_UNSHOWABLE`、`CardArguments.unshowable`、`_executed_field`、`_card_problems`、`_shown` 取代 `_clip`；`approval_preview_truncated` 改名 `approval_card_incomplete`；`approval_denied_error` 多一種 verdict；`await_human_approval` 先判斷再登記）；`tools/builtin/git_write_tool.py`（改用 `approval_card_incomplete`、拒絕訊息）；`services/review/evidence.py`（`CARD_UNSHOWABLE_COMMAND`）、`services/review/review_loop.py`、`tools/mission_tools.py`（互審驗證指令被拒的原因與建議）；`services/tool_executor.py`（說明文字）；`utils/model_text.py`（拿掉 `visible_line_breaks`）；測試 `tests/unit/test_approval_card_text_security.py`（新）、`test_approval_card_fields_security.py`、`test_tool_approval_exits.py`、`test_hook_tool_events_security.py`、`test_review_awaiting_human_security.py` 與三個改名的測試；`ToukaChat/e2e-real/approval-card-hidden-chars.spec.ts`（新）、`e2e-real/lib/constants.ts`（`E2E_CALL_HIDDEN_WRITE`、`E2E_CALL_UNSHOWABLE_WRITE`）；前端程式不動
 
 ## 背景
 
@@ -21,7 +21,7 @@ ADR-0345 的已知限制「bash 指令的假註解」：卡片只把換行類字
 
 1. **卡上畫成記號的字**（`card_text.render`）：寫成 `⟨U+XXXX⟩`（大寫十六進位、至少 4 位）。不用 `\u200b` 這種跳脫碼：指令裡反斜線是語法，跳脫碼和真的指令文字分不出來。畫成記號的有：
    - 看不見的字：`hidden_text.is_hidden_character(…, ignorable=True)`（Cc、Cf、Co、Cs、Cn、Zl、Zp 與預設可忽略的字；tab、LF 除外）；
-   - ASCII 空白以外的 Zs（不換行空白、全形空白等）與畫成空白的符號 `BLANK_LOOKING`（U+2800、U+1D159，不求窮盡）；
+   - ASCII 空白以外的 Zs（不換行空白、全形空白等）與畫成空白的字 `BLANK_LOOKING`（U+2800、U+1D159，以及設計上就是空白的埃及象形文字 U+13441、U+13442；不求窮盡，測試把名稱含 BLANK、FILLER、SPACE 的「看得見的字」和審過的清單比對）；
    - 沒有可見底字的附加符號（M*）：在開頭、空白／tab／LF 之後、或接在被標記的字之後；表情符號選擇符 U+FE0E、U+FE0F 前一字不是 So 時也標；
    - 雙向類別 R、AL、AN 的字（希伯來、阿拉伯字母與阿拉伯數字）：卡上沒有會被瀏覽器重排的字；
    - Unicode 認定等同 ASCII 的字：NFKC 後是 `#`（U+FF03、U+FE5F），或 NFC 後就是 ASCII（U+037E 希臘問號、U+1FEF、U+212A）。全形標點不標；
@@ -33,12 +33,13 @@ ADR-0345 的已知限制「bash 指令的假註解」：卡片只把換行類字
    - P1（任何值與參數名稱）：有決定 2 列的各執行端看法不一的換行字。
    - P2（會被執行的欄位）：`#` 的前一字不是值的開頭、LF、空白、tab 或「看得見的字」。被標記的字一律算不是，而且優先；沒被標記的附加符號往前找底字。
    - P3（會被執行的欄位）：LF 前面往前跳過至少一個「不是看得見的字」後碰到 ASCII `\` 或反引號（續行被打斷）；或緊接 LF（或跳過之後）是 NFKC／NFC 等於 `\`、反引號的非 ASCII 字。反引號接 CRLF 是 PowerShell 的正常續行，不算。
-   - P4（依賴清單）：一項裡有 LF（`requirements.txt` 會多出一行）；清單是字串時同樣看。
+   - P4（依賴清單，`APPROVAL_DEPENDENCY_ARGS`）：清單裡任何字串（含 dict 的鍵與巢狀的值）有 LF（`requirements.txt` 會多出一行）；清單是字串時同樣看。
+   - P5（會被執行的欄位）：前兩行有 PEP 263 編碼宣告，而且不是 UTF-8（認不得的也算）。Python 讀檔時照宣告解碼，UTF-7 能把看得見的 `+AAo-` 變成換行：卡上是兩行註解，實際多跑一行。
    - 「看得見的字」（`plainly_visible`，預設拒絕）：ASCII 0x21–0x7E；或非 ASCII、類別 L*／N*／P*、`render` 不會標、`east_asian_width` 不是 F、不是寬的標點，而且 NFKC 後不含 `;&|()<>#\`、反引號與空白。漢字、假名照樣信任。
-   - P2、P3 只看每個 `#` 與 LF 前面那一段（`marked_at` 只往前走到附加符號串的開頭；P1 是正規式），大檔不卡事件迴圈。
+   - P2、P3 只看每個 `#` 與 LF 前面那一段（`marked_at` 只往前走到附加符號串的開頭；P1 是正規式），大檔不卡事件迴圈；單字判斷記住最近 4,096 個字，ASCII 可見字直接放行。
 5. **會被執行的欄位**（`approval_flow._executed_field`，唯一定義）：任何工具的 `command`（含收進「其他欄位」的）、同一個呼叫有 `command` 時的 `args`（內建 `create_mcp` 與 MCP 常見寫法），以及 `APPROVAL_EXECUTED_ARGS` 列的 `evolution_implement_and_verify`、`write_mcp_implementation` 的 `code` 與 `dependencies`。P2、P3 只用在這裡：其他欄位（要寫進檔案的內容、commit 訊息）這次呼叫不會被當成指令讀，而中文內容裡「；#42」很常見。
-6. **走訪**（`_card_problems`）：每個參數名稱、每個字串值，以及 list／tuple／set／dict 裡的每個字串葉值與 dict 鍵；迭代不遞迴；層數超過 64 或節點超過 200,000（數字等也算節點）就是「參數太大或太深」，同樣不跳卡。
-7. **流程**：`await_human_approval` 先算預設上限的卡片，有 `unshowable` 就記一筆 warning（工具名與原因，單行，最多 10 條、每條 200 字，不記值），回新 verdict `card_unshowable`，不登記、不推卡、不問人（和佇列滿一樣）。執行器與互審的 `CommandApprover` 照舊把非 approved 的 verdict 交給 `approval_denied_error`：模型收到 permission_denied、reason `approval_card_unshowable`，說明是固定英文（不回顯參數），列出每一類寫法怎麼改，並要求「要寫進檔案的內容必須照原樣時，停下告訴使用者，不要為了過卡改內容」。`approval_preview_truncated` 改名 `approval_card_incomplete`（截斷或畫不出來都算），`git_write` 自己的檢查跟著用，拒絕訊息說明兩種原因。
+6. **走訪**（`_card_problems`）：每個參數名稱、每個字串值，以及 list／tuple／set／dict 裡的每個字串葉值與 dict 鍵；迭代不遞迴；層數超過 64 或節點超過 200,000（數字等也算節點）就是「參數太大或太深」，同樣不跳卡；字串合計超過 4,000,000 字也一樣（模型一次輸出不到這麼多）。
+7. **流程**：`await_human_approval` 先算預設上限的卡片，有 `unshowable` 就記一筆 warning（工具名與原因，單行，最多 10 條、每條 200 字，不記值），回新 verdict `card_unshowable`，不登記、不推卡、不問人（和佇列滿一樣）。執行器照舊把非 approved 的 verdict 交給 `approval_denied_error`：模型收到 permission_denied、reason `approval_card_unshowable`，說明是固定英文（不回顯參數），列出每一類寫法怎麼改，並要求「要寫進檔案的內容必須照原樣時，停下告訴使用者，不要為了過卡改內容」。`approval_preview_truncated` 改名 `approval_card_incomplete`（截斷或畫不出來都算），`git_write` 自己的檢查跟著用，拒絕訊息說明兩種原因。互審的驗證指令（`CommandApprover`）：畫面上那一步同樣是 `approval_card_unshowable`；`request_review` 回給模型的 reason 也是 `approval_card_unshowable`（`evidence.CARD_UNSHOWABLE_COMMAND` → `review_loop._HUMAN_GATE`），建議是告訴使用者驗證指令要改寫，不是「等人回來」；這一輪照樣不送審、不計次數、不上鎖。
 8. **前端不改**：`ToolApprovalCard` 照字串原樣顯示；被拒的呼叫沒有卡，走既有的 permission_denied 顯示。前提：參數格的外框由左到右，前端不得加 `dir=auto` 或 `unicode-bidi: plaintext`（12/05 `git grep` 查過 ToukaChat 沒有）。
 
 ## 和計畫不同的地方
@@ -47,6 +48,8 @@ ADR-0345 的已知限制「bash 指令的假註解」：卡片只把換行類字
 - `_executed_field(key, tool, *, has_command)`：只需要「同一個呼叫有沒有 `command`」，不傳整個參數。
 - 「畫不出來」的 log 每條原因截到 200 字（`_UNSHOWABLE_LOG_CHARS`），條數沿用 `_FOLDED_LOG_MAX_NAMES`；計畫寫的是整個沿用 `_FOLDED_LOG_*`，但原因前面已經有截到 40 字的名稱，再截到 40 字會看不出原因。
 - `git_write` 的 reason 代碼仍是 `card_truncated`（只改說明文字），避免改動既有的拒絕代碼。
+- 計畫說執行器與 `CommandApprover` 不用改；實際上互審那條路在 `evidence` 把 `card_unshowable` 歸成「沒等到人」，模型會被叫去「等人回來再試」。最後審查（一般 MEDIUM、對抗式 LOW）之後加了 `CARD_UNSHOWABLE_COMMAND` 與對應的原因和建議。
+- 最後審查之後補的：P2、P3 改成只看附近（`marked_at`，計畫本來就這樣寫，初版整段算）；依賴清單的 P4 看所有字串，含 dict 的鍵（對抗式 M2：`write_mcp_implementation` 沒有參數合約，dict 的鍵會被接成 `requirements.txt`）；埃及象形文字的空白字加進 `BLANK_LOOKING`，決定 1 原本寫的「P2、P3 不靠它」不成立（對抗式 M1）；新增 P5 編碼宣告（對抗式 L4，計畫沒有）；字串合計上限、單字判斷快取與 ASCII 直接放行（對抗式 L1）；依賴清單的 P4 改用自己的常數 `APPROVAL_DEPENDENCY_ARGS`，不再掛在決定顯示長度的長清單上；換行字只留 `AMBIGUOUS_BREAKS` 一份，正規式由它產生（一般 LOW）。
 
 ## 已知限制
 
@@ -59,10 +62,17 @@ ADR-0345 的已知限制「bash 指令的假註解」：卡片只把換行類字
 - list／dict 值照舊寫成 Python 的 `repr`：不可印的字在 repr 裡已經是 `\x0c`、`\u200b` 這種跳脫碼，可印但看不見的字才會變記號，兩種寫法並存。
 - 會多出記號的正常內容：組合型 emoji 中間的連接字（U+200D）、接在一般文字後的變體符號（例如 ℹ、‼ 後面接 U+FE0F，鍵帽數字是 `1` 加 U+FE0F、U+20E3）、全形空白、希伯來文與阿拉伯文整段變成碼位。
 - 會被拒、要模型改寫的正常寫法：指令或程式裡中文標點或全形英數緊貼 `#`（例如用終端下 `git commit -m "修正（#42）"`）、emoji 或全形空白緊貼 `#`、行尾 `\` 或反引號後面多了空白；Windows 原生模式下 `\` 接 CRLF 的指令；任何參數（含要寫進檔案的內容）裡有換頁字元、單獨的 CR、U+2028。
-- 右到左重排、全形標點留白的畫面效果是依 Unicode 規則推算，未在瀏覽器實際畫出。
+- 記號會把字數撐大，截斷提早：右到左的字或組合型 emoji 很多時，一般欄位約 26 個字、`git_write` 的訊息約 1,000 字就截斷或被拒（以前是 200、8,192）；截斷的連帶影響照舊（MCP 不帶 `human_approved`、IDE 會再問一次，未隔離卡不能核准）。
+- `code` 欄位裡 `\` 接 CRLF 的 Python 續行會被拒（P3 不分執行端，Windows 原生模式下的 shell 指令也一樣）。
+- 長得像記號括號的字（〈、‹、❬）與其他像 `⏎` 的箭頭（⮠、↩、⮑、↳）不標：中文內容常用〈〉，而冒充的記號只會多顯示看得見的字，藏不了東西。
+- 編碼宣告只檢查會被執行的欄位的前兩行；先用寫檔工具寫一個 `.py`、之後再執行，不在這次範圍。
+- 最壞情況下檢查是線性變慢：大量 `#` 或非 ASCII 字，每百萬字約 1 秒；字串合計 4,000,000 字以上直接不跳卡。
+- 範圍外、這次沒碰：Auto 審查員的理由（`review_reason`）原樣上卡；終端在 WSL 用 `wsl --cd … bash -c` 沒加 `--exec`，指令可能先經預設 shell 解讀一次（未實測）。
+- 右到左重排、全形標點留白、埃及象形文字空白的畫面效果是依 Unicode 規則推算，未在瀏覽器實際畫出。
 
 ## 驗證
 
-- 單元測試 `tests/unit/test_approval_card_text_security.py`：每類標記各一例、附加符號與選擇符、全形標點與長得像的字不標（釘住現況）、記號冒充、參數名稱、換行與 CRLF、截斷不切開記號；P1～P4 判定表每一格；性質測試（所有 Zs、Zl、Zp、Cc、Cf、可忽略的字、`BLANK_LOOKING`、雙向類別 R／AL／AN 在 `render` 裡不是被標記就是空白／tab／LF；BMP 與幾個補充平面裡所有不是「看得見的字」的字緊貼 `#` 都被 P2 擋、放在 `\` 與 LF 之間都被 P3 擋）；`card_arguments` 走訪（收起的 `command`、`create_mcp` 的 `args`、卡上截掉之後的部分、參數名稱、巢狀 dict 鍵與 list、太深太大）與不誤擋（一般欄位的「；#42」、400 項依賴、1,000 個路徑、5 萬個數字）；`await_human_approval` 不登記、不推卡；執行器與 `CommandApprover` 回 `approval_card_unshowable`。
+- 單元測試 `tests/unit/test_approval_card_text_security.py`：每類標記各一例、附加符號與選擇符、全形標點與長得像的字不標（釘住現況）、記號冒充、參數名稱、換行與 CRLF、截斷不切開記號；P1～P5 判定表每一格；名稱含 BLANK、FILLER、SPACE 的「看得見的字」和審過的清單一致；性質測試（所有 Zs、Zl、Zp、Cc、Cf、可忽略的字、`BLANK_LOOKING`、雙向類別 R／AL／AN 在 `render` 裡不是被標記就是空白／tab／LF；BMP 與幾個補充平面裡所有不是「看得見的字」的字緊貼 `#` 都被 P2 擋、放在 `\` 與 LF 之間都被 P3 擋）；`card_arguments` 走訪（收起的 `command`、`create_mcp` 的 `args`、卡上截掉之後的部分、參數名稱、巢狀 dict 鍵與 list、太深太大）、依賴清單寫成 dict 或巢狀、字串合計超過上限，與不誤擋（一般欄位的「；#42」、400 項依賴、1,000 個路徑、5 萬個數字）；P2、P3 只讀井號與換行附近；`await_human_approval` 不登記、不推卡；執行器（`execute_command` 的三種假註解、`create_mcp` 的 `args`）與 `CommandApprover` 回 `approval_card_unshowable`；`test_review_awaiting_human_security.py`：互審驗證指令畫不出來時 `request_review` 回 `approval_card_unshowable`、建議告訴使用者，不送審、不計次數、不上鎖。
+- 改壞驗證：56 項（每條規則拿掉或放寬一處），全部有測試變紅；先跑沒改壞的綠基準。
 - 既有測試：`test_approval_card_fields_security.py` 的換行規則照新規則改；`test_tool_approval_exits.py`、`test_hook_tool_events_security.py` 加 `card_unshowable` 出口。
 - 實際驗證 `ToukaChat/e2e-real/approval-card-hidden-chars.spec.ts`：路徑夾著 NBSP、U+200B、U+202E 時，按任何按鈕之前卡上是三個記號、整頁文字裡沒有原字元，重新整理後照樣；路徑夾著 FF 時不跳卡、沒寫檔、模型收到 `approval_card_unshowable`、步驟展開看得到說明。

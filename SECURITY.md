@@ -244,12 +244,13 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 
 | 弱點 | 修正與驗證 |
 |---|---|
-| bash 的「假註解」（ADR-0345 已知限制，第 2 輪對抗式 HIGH）：`#` 前面緊貼 FF、VT、單獨的 CR、NEL、U+2028、NBSP、零寬空白、點字空白、希臘問號或全形標點時，bash 不把 `#` 當註解，後面的指令照樣執行；卡上那段看起來是註解（零寬空白這類直接看不見）。PowerShell 對其中幾個字的看法和 bash 相反 | 卡上把看不見的字、ASCII 空白以外的空白、畫成空白的符號、沒有可見底字的附加符號、Unicode 認定等同 ASCII 的字與卡片自己的記號都畫成 `⟨U+XXXX⟩`（`utils/card_text.render`；看不見的字仍以 `utils/hidden_text` 為準）。任何參數裡有各執行端看法不一的換行字（單獨的 CR、VT、FF、FS、GS、RS、NEL、U+2028、U+2029），或會被執行的欄位（`command`、有 `command` 時的 `args`、演化工具的 `code` 與 `dependencies`）裡 `#` 的前一字不是開頭、LF、空白、tab 或「看得見的字」（預設拒絕），整個呼叫不跳卡、不執行，回 `permission_denied`、reason `approval_card_unshowable`（`card_text.problems`，看整段原始值、參數名稱與巢狀的值）。`tests/unit/test_approval_card_text_security.py`、`ToukaChat/e2e-real/approval-card-hidden-chars.spec.ts` |
+| bash 的「假註解」（ADR-0345 已知限制，第 2 輪對抗式 HIGH）：`#` 前面緊貼 FF、VT、單獨的 CR、NEL、U+2028、NBSP、零寬空白、點字空白、希臘問號或全形標點時，bash 不把 `#` 當註解，後面的指令照樣執行；卡上那段看起來是註解（零寬空白這類直接看不見）。PowerShell 對其中幾個字的看法和 bash 相反 | 卡上把看不見的字、ASCII 空白以外的空白、畫成空白的字（含埃及象形文字的空白字，對抗式最後審查 M1）、沒有可見底字的附加符號、Unicode 認定等同 ASCII 的字與卡片自己的記號都畫成 `⟨U+XXXX⟩`（`utils/card_text.render`；看不見的字仍以 `utils/hidden_text` 為準）。任何參數裡有各執行端看法不一的換行字（單獨的 CR、VT、FF、FS、GS、RS、NEL、U+2028、U+2029），或會被執行的欄位（`command`、有 `command` 時的 `args`、演化工具的 `code` 與 `dependencies`）裡 `#` 的前一字不是開頭、LF、空白、tab 或「看得見的字」（預設拒絕），整個呼叫不跳卡、不執行，回 `permission_denied`、reason `approval_card_unshowable`（`card_text.problems`，看整段原始值、參數名稱與巢狀的值）。`tests/unit/test_approval_card_text_security.py`、`ToukaChat/e2e-real/approval-card-hidden-chars.spec.ts` |
 | 行尾 `\` 或反引號後面藏一個空白或看不見的字：卡上看起來是「接到下一行」，bash、PowerShell 卻把下一行當成另一條指令 | 會被執行的欄位裡，LF 前往前跳過「不是看得見的字」後碰到 `\` 或反引號，或行尾是 Unicode 認定等同 `\`、反引號的字，一樣不跳卡（反引號接 CRLF 是 PowerShell 的正常續行，照常跳卡）。同上 |
 | 希伯來、阿拉伯文會被瀏覽器左右重排（依雙向演算法推算），能把真正要執行的字排到 `#` 後面 | 雙向類別 R、AL、AN 的字一律畫成記號，卡上沒有會重排的字；參數格維持由左到右（前端不得加 `dir=auto` 或 `unicode-bidi: plaintext`）。同上 |
-| 依賴清單的一項藏換行：寫進 `requirements.txt` 會多出一行（pip 用 `splitlines` 讀） | 依賴清單的項目（或清單本身是字串時）有 LF 就不跳卡。同上 |
+| 依賴清單的一項藏換行：寫進 `requirements.txt` 會多出一行（pip 用 `splitlines` 讀）；寫成 dict 時接起來的是鍵（舊名 `write_mcp_implementation` 沒有參數合約，對抗式最後審查 M2） | 依賴清單裡任何字串（含 dict 的鍵與巢狀的值，或清單本身是字串）有 LF 就不跳卡（`APPROVAL_DEPENDENCY_ARGS`）。同上 |
+| Python 原始碼的編碼宣告：`# coding: utf-7` 讓看得見的 `+AAo-` 在 Python 讀檔時變成換行，卡上是兩行註解，實際多跑一行（對抗式最後審查 L4） | 會被執行的欄位前兩行宣告 UTF-8 以外的編碼（認不得的也算）就不跳卡。同上 |
 
-殘餘風險：字都看得見、但不懂 shell 會讀錯的寫法（`ok#note`、`ok\ # note`、引號、heredoc）；只是長得像、Unicode 不認定相同的字（♯、⧵、彎引號）照原樣顯示；長行自動折行讓 `#` 落在下一行開頭、疊很多層的附加符號；MCP 工具裡 `command`、`args` 以外被當成指令執行的欄位不套用 `#` 與續行規則（仍有記號與換行字那條）；演化部署視窗、舊終端通道、技能安裝視窗沒處理；Auto 審查員與 hook 仍拿原始參數；list、dict 值的 repr 跳脫碼與記號兩種寫法並存。會被拒、要模型改寫的正常寫法（指令裡中文標點緊貼 `#`、行尾 `\` 後多空白、任何參數裡的換頁字元）見 ADR-0346 已知限制。
+殘餘風險：字都看得見、但不懂 shell 會讀錯的寫法（`ok#note`、`ok\ # note`、引號、heredoc）；只是長得像、Unicode 不認定相同的字（♯、⧵、彎引號）照原樣顯示；長行自動折行讓 `#` 落在下一行開頭、疊很多層的附加符號；MCP 工具裡 `command`、`args` 以外被當成指令執行的欄位不套用 `#` 與續行規則（仍有記號與換行字那條）；演化部署視窗、舊終端通道、技能安裝視窗沒處理；Auto 審查員與 hook 仍拿原始參數；list、dict 值的 repr 跳脫碼與記號兩種寫法並存；記號把字數撐大，右到左的字或組合型 emoji 很多時截斷提早；長得像記號括號的字（〈、‹）不標；編碼宣告只看會被執行的欄位前兩行；終端在 WSL 沒加 `--exec`，指令可能被預設 shell 先解讀一次（未實測）。會被拒、要模型改寫的正常寫法（指令裡中文標點緊貼 `#`、行尾 `\` 後多空白、任何參數裡的換頁字元）見 ADR-0346 已知限制。
 
 ### 模型多塞的欄位能把審批卡上真正要做的事擠出畫面（2026-12-04，approval-args，ADR-0345）
 

@@ -15,9 +15,11 @@
 
 from __future__ import annotations
 
+import codecs
 import re
 import unicodedata
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Final
 
 from src.utils.hidden_text import is_hidden_character
@@ -31,11 +33,13 @@ MARK_CLOSE: Final = chr(0x27E9)
 AMBIGUOUS_BREAKS: Final = frozenset(
     {"\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", chr(0x2028), chr(0x2029)}
 )
+# 單獨的 CR（CRLF 的 CR 不算）與其他換行字；由上面的集合產生，只有一份清單
 _AMBIGUOUS_BREAK: Final = re.compile(
-    "\r(?!\n)|[\x0b\x0c\x1c\x1d\x1e\x85" + chr(0x2028) + chr(0x2029) + "]"
+    "\r(?!\n)|[" + "".join(sorted(AMBIGUOUS_BREAKS - {"\r"})) + "]"
 )
-# 字型會畫成空白的可見字（不求窮盡；井號與續行的規則不靠它，靠「看得見的字」預設拒絕）
-BLANK_LOOKING: Final = frozenset({chr(0x2800), chr(0x1D159)})
+# 字型會畫成空白的可見字：點字空白、空音符，以及設計上就是空白的埃及象形文字（Lo，不加進來就會被
+# 當成「看得見的字」）。不求窮盡；測試把名稱含 BLANK、FILLER、SPACE 的字和審過的清單比對
+BLANK_LOOKING: Final = frozenset({chr(0x2800), chr(0x1D159), chr(0x13441), chr(0x13442)})
 # 卡片自己的記號與長得像 ⏎ 的箭頭：模型打出來也畫成記號
 CARD_MARK_LOOKALIKES: Final = frozenset(
     {MARK_OPEN, LINE_BREAK_MARK, chr(0x21B5), chr(0x2B90), chr(0x21B2), chr(0x2936)}
@@ -47,6 +51,10 @@ RTL_BIDI_CLASSES: Final = frozenset({"R", "AL", "AN"})
 _SHELL_SIGNIFICANT: Final = frozenset(";&|()<>#\\`")
 _CONTINUATION: Final = frozenset("\\`")
 _BLANKS: Final = ("", " ", "\t", "\n")
+# PEP 263 的編碼宣告（前兩行）：Python 讀檔時照它解碼，UTF-7 能把看得見的 +AAo- 變成換行
+_CODING: Final = re.compile(r"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)", re.ASCII)
+# 同一個字的判斷會重複很多次（大檔裡的井號、換行）：記住最近用過的字
+_CHAR_CACHE: Final = 4096
 
 
 @dataclass(frozen=True)
@@ -74,6 +82,7 @@ def _same_as_ascii(ch: str) -> bool:
     return unicodedata.normalize("NFKC", ch) == "#" or unicodedata.normalize("NFC", ch).isascii()
 
 
+@lru_cache(maxsize=_CHAR_CACHE)
 def _always_marked(ch: str) -> bool:
     """不看前後文就要畫成記號的字（tab 與 LF 不算）。"""
     if ch in "\t\n":
@@ -162,6 +171,7 @@ def render(text: str, *, multiline: bool, limit: int | None, name: bool = False)
     return Rendered("".join(out), len(text) - i)
 
 
+@lru_cache(maxsize=_CHAR_CACHE)
 def plainly_visible(ch: str) -> bool:
     """「看得見的字」：井號的前一字、續行到換行之間，卡片只信任這些（預設拒絕）.
 
@@ -192,8 +202,8 @@ def _looks_like_continuation(ch: str) -> bool:
 def _hash_trusted(text: str, i: int) -> bool:
     """第 ``i`` 個字（井號）前面是行首、空白，或看得見的字（附加符號往前找底字）。"""
     j = i - 1
-    if j < 0 or text[j] in _BLANKS:
-        return True
+    if j < 0 or text[j] in _BLANKS or "!" <= text[j] <= "~":
+        return True  # ASCII 可見字從不被標記
     if marked_at(text, j):
         return False  # 被標記的字優先：不再往前找底字
     while j >= 0 and _combining(text[j]):
@@ -211,6 +221,21 @@ def _continuation_broken(text: str, lf: int) -> bool:
             return True
         j, skipped = j - 1, skipped + 1
     return skipped > 0 and j >= 0 and text[j] in _CONTINUATION
+
+
+def _foreign_coding(text: str) -> str | None:
+    """前兩行宣告了 UTF-8 以外的原始碼編碼就回它的名字（認不得的也算）."""
+    for line in text.split("\n", 2)[:2]:
+        match = _CODING.match(line)
+        if match is None:
+            continue
+        try:
+            if codecs.lookup(match.group(1)).name == "utf-8":
+                continue
+        except LookupError:
+            pass
+        return match.group(1)
+    return None
 
 
 def _codes(chars: set[str]) -> str:
@@ -231,6 +256,9 @@ def problems(text: str, *, executed: bool) -> tuple[str, ...]:
     }
     if before_hash:
         found.append(f"'#' right after {_codes(before_hash)}")
+    coding = _foreign_coding(text)
+    if coding:
+        found.append(f"source encoding declaration ({coding})")
     if any(_continuation_broken(text, m.start()) for m in re.finditer("\n", text)):
         found.append("line-end backslash or backtick not followed directly by the line break")
     return tuple(found)

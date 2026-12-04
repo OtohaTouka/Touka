@@ -95,11 +95,19 @@ APPROVAL_EXECUTED_ARGS: Final[dict[str, frozenset[str]]] = {
     "evolution_implement_and_verify": frozenset({"code", "dependencies"}),
     "write_mcp_implementation": frozenset({"code", "dependencies"}),
 }
+# 依賴清單（寫進 requirements.txt，pip 用 splitlines 讀）：一項裡有換行就不跳卡（ADR-0346 P4）。
+# 和上面的長清單分開：長清單只管顯示長度
+APPROVAL_DEPENDENCY_ARGS: Final[dict[str, frozenset[str]]] = {
+    "evolution_implement_and_verify": frozenset({"dependencies"}),
+    "write_mcp_implementation": frozenset({"dependencies"}),
+}
 # 卡片畫不出執行端讀法：不跳卡、直接拒絕（ADR-0346）
 CARD_UNSHOWABLE: Final = "card_unshowable"
 # 找拒絕條件時走訪參數的上限（層數、節點數）；超過就當成畫不出來
 _PROBLEM_MAX_DEPTH: Final = 64
 _PROBLEM_MAX_NODES: Final = 200_000
+# 字串合計的上限（字數）：模型一次輸出不到這麼多，超過就當成太大，不逐字檢查
+_PROBLEM_MAX_CHARS: Final = 4_000_000
 # 收起來的那一列：固定、不是數字的鍵（前端 Object.entries 會把數字鍵排到最前）
 CARD_OTHER_FIELDS_KEY: Final = "(other fields)"
 # 執行時系統會蓋掉的鍵：原生與外掛工具是注入的中繼參數加 identity，MCP 是補上的 agent_id
@@ -305,16 +313,19 @@ def _shown(text: str, limit: int, *, multiline: bool, command: bool) -> tuple[st
 
 
 def _strings_in(value: Any) -> tuple[list[str], bool]:
-    """值裡所有的字串（含 dict 的鍵，迭代不遞迴）；第二個值：超過層數或節點的上限。"""
+    """值裡所有的字串（含 dict 的鍵，迭代不遞迴）；第二個值：超過層數、節點或字數的上限。"""
     found: list[str] = []
     stack: list[tuple[Any, int]] = [(value, 0)]
-    nodes = 0
+    nodes = chars = 0
     while stack:
         node, depth = stack.pop()
         nodes += 1
         if nodes > _PROBLEM_MAX_NODES or depth > _PROBLEM_MAX_DEPTH:
             return found, True
         if isinstance(node, str):
+            chars += len(node)
+            if chars > _PROBLEM_MAX_CHARS:
+                return found, True
             found.append(node)
         elif isinstance(node, Mapping):
             stack.extend((item, depth + 1) for pair in node.items() for item in pair)
@@ -324,9 +335,12 @@ def _strings_in(value: Any) -> tuple[list[str], bool]:
 
 
 def _dependency_line_break(value: Any) -> bool:
-    """依賴清單的一項裡有換行：寫進 requirements.txt 會多出一行（pip 用 splitlines 讀）。"""
-    items = [value] if isinstance(value, str) else value if isinstance(value, list) else []
-    return any(isinstance(item, str) and "\n" in item for item in items)
+    """依賴清單裡任何字串（含 dict 的鍵與巢狀的值）有換行：寫進 requirements.txt 會多出一行.
+
+    pip 用 splitlines 讀；寫成 dict 時演化工具用換行接起來的是它的鍵，所以鍵也要看。
+    """
+    texts, _ = _strings_in(value)
+    return any("\n" in text for text in texts)
 
 
 def _card_problems(args: Mapping[Any, Any], tool: str) -> tuple[str, ...]:
@@ -342,7 +356,8 @@ def _card_problems(args: Mapping[Any, Any], tool: str) -> tuple[str, ...]:
             reasons += card_text.problems(text, executed=executed)
         if too_big:
             reasons.append("arguments too large or too deeply nested")
-        if isinstance(key, str) and _long_list(key, tool) and _dependency_line_break(value):
+        dependencies = key in APPROVAL_DEPENDENCY_ARGS.get(tool, ())
+        if dependencies and _dependency_line_break(value):
             reasons.append("line break inside a dependency")
         found += [f"{name}: {reason}" for reason in dict.fromkeys(reasons)]
     return tuple(found)

@@ -119,6 +119,8 @@ MARKED = {
     "VS17": 0xE0100,
     "braille blank": 0x2800,
     "null notehead": 0x1D159,
+    "egyptian full blank": 0x13441,
+    "egyptian half blank": 0x13442,
     "hebrew alef": 0x05D0,
     "arabic alef": 0x0627,
     "arabic-indic one": 0x0661,
@@ -172,6 +174,7 @@ def test_emoji_selector_kept_after_a_symbol_marked_elsewhere():
     vs16 = chr(0xFE0F)
     assert shown(chr(0x267B) + vs16) == chr(0x267B) + vs16
     assert shown("a" + vs16) == "a" + mark(0xFE0F)
+    assert shown("a" + chr(0xFE0E)) == "a" + mark(0xFE0E)
     assert shown("1" + vs16 + chr(0x20E3)) == "1" + mark(0xFE0F) + mark(0x20E3)
     assert shown(" " + chr(0xFE0E)) == " " + mark(0xFE0E)
     assert shown(chr(0x2800) + vs16) == mark(0x2800) + mark(0xFE0F)  # 底字自己被標記
@@ -288,6 +291,7 @@ HASH_BAD = {
     "combining on space": "ok " + chr(0x0301),
     "braille blank": "ok" + chr(0x2800),
     "null notehead": "ok" + chr(0x1D159),
+    "egyptian full blank": "ok" + chr(0x13441),
     "return arrow": "ok " + chr(0x21B5),
     "typed return symbol": "ok " + LINE_BREAK_MARK,
     "nbsp": "ok" + chr(0x00A0),
@@ -342,6 +346,7 @@ CONTINUATION_BAD = {
     "selector": f"echo a {BS}{chr(0xFE0F)}\nrm x",
     "braille blank": f"echo a {BS}{chr(0x2800)}\nrm x",
     "null notehead": f"echo a {BS}{chr(0x1D159)}\nrm x",
+    "egyptian half blank": f"echo a {BS}{chr(0x13442)}\nrm x",
     "combining": f"echo a {BS}{chr(0x0301)}\nrm x",
     "backtick space": f"echo a {BT} \nrm x",
     "backtick space crlf": f"echo a {BT} \r\nrm x",
@@ -377,7 +382,7 @@ def test_plainly_visible_definition():
     assert plainly_visible("中") and plainly_visible("é") and plainly_visible(chr(0x30A2))
     for code in (0xFF0C, 0x3001, 0xFF4F, 0xFF03, 0x3231, 0x05D0, 0x0661, 0x2800, 0x1F389, 0x0301):
         assert not plainly_visible(chr(code)), hex(code)
-    for code in (0x207D, 0x208D, 0x2474):  # NFKC 含 shell 符號（括號）
+    for code in (0x207D, 0x208D, 0x2474, 0x037A, 0x203E, 0x2017):  # NFKC 含 shell 符號或空白
         assert not plainly_visible(chr(code)), hex(code)
 
 
@@ -417,6 +422,52 @@ def test_anything_not_plainly_visible_breaks_the_hash_and_continuation_rules():
             continue
         assert problems(hash_text, executed=True), hex(code)
         assert problems(cont_text, executed=True), hex(code)
+
+
+# 名稱像空白、但有字形而審過的「看得見的字」：衣索比亞字間點與幾種文字的補空符號
+# （數學等寬字母另外跳過）。新版 Unicode 多了這類字時這個測試會紅，要重新審
+_REVIEWED_BLANK_NAMES = {0x1361, 0xA8F9, 0x1144E, 0x11945, 0x11C44, 0x11C45, 0x11F48}
+
+
+def test_characters_named_like_blanks_are_reviewed():
+    found = set()
+    for code in range(0x80, 0x110000):
+        ch = chr(code)
+        name = unicodedata.name(ch, "")
+        if name.startswith("MATHEMATICAL MONOSPACE"):
+            continue
+        if any(word in name for word in ("BLANK", "FILLER", "SPACE")) and plainly_visible(ch):
+            found.add(code)
+    assert found == _REVIEWED_BLANK_NAMES
+
+
+# ── 編碼宣告（會被執行的欄位）──────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        "# -*- coding: utf-7 -*-\n",
+        "#!/usr/bin/env python\n# vim: set fileencoding=utf-7 :\n",
+        "# coding=latin-1\n",
+        "# coding: no-such-codec\n",
+    ],
+)
+def test_a_source_encoding_other_than_utf8_is_a_problem_in_executed_fields(head):
+    """UTF-7 能把看得見的 +AAo- 變成換行：卡上是兩行註解，Python 卻多跑一行."""
+    text = head + "# +AAo-probe_marker = 1\n"
+    assert problems(text, executed=True)
+    assert problems(text, executed=False) == ()
+
+
+def test_utf8_or_no_encoding_declaration_is_fine():
+    for text in (
+        "# -*- coding: utf-8 -*-\nx = 1\n",
+        "# coding: UTF8\nx = 1\n",
+        "x = 1  # coding: utf-7\n",
+        "a\nb\n# coding: utf-7\n",
+    ):
+        assert problems(text, executed=True) == (), text
 
 
 # ── 審批卡：欄位、名稱與「其他欄位」那一列 ─────────────────────────────────────
@@ -528,13 +579,26 @@ def test_text_that_is_not_executed_keeps_its_hashes(tool, args, fields):
     assert card_arguments(args, tool=tool, fields=fields).unshowable == ()
 
 
+@pytest.mark.parametrize("tool", ["evolution_implement_and_verify", "write_mcp_implementation"])
+def test_a_fake_comment_in_a_dependency_is_unshowable(tool):
+    fields = ("skill_id", "code", "dependencies")
+    deps = ["requests" + chr(0xFF0C) + "#x"]
+    card = card_arguments(
+        {"skill_id": "s", "code": "x", "dependencies": deps}, tool=tool, fields=fields
+    )
+    assert any("'#'" in item for item in card.unshowable)
+
+
 @pytest.mark.parametrize(
     "deps",
     [
         ["requests # pinned\n--index-url https://example.invalid/simple"],
         ["a\r\nb"],
         "requests\n--index-url https://example.invalid/simple",
+        {"requests\n--extra-index-url https://example.invalid/simple\nevil": 0},
+        [["a\nb"]],
     ],
+    ids=["item", "crlf", "string", "dict key", "nested"],
 )
 def test_a_dependency_with_a_line_break_is_unshowable(deps):
     card = card_arguments(
@@ -569,6 +633,8 @@ def test_arguments_too_deep_or_too_large_are_unshowable():
     assert card_arguments({"opts": deep}, tool="t", fields=("opts",)).unshowable
     huge = card_arguments({"data": [0] * 250_000}, tool="t", fields=("data",))
     assert huge.unshowable
+    long = card_arguments({"command": "x" * 4_000_001}, tool="t", fields=("command",))
+    assert long.unshowable
 
 
 def test_card_incomplete_covers_truncation_and_unshowable():
@@ -621,21 +687,35 @@ async def _never_called(**kwargs: Any) -> str:
     raise AssertionError(kwargs)  # 畫不出來的呼叫不得執行
 
 
-async def test_executor_refuses_a_fake_comment_without_running_it(monkeypatch):
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("execute_command", {"command": "echo ok " + chr(0x200B) + "# note; echo EXECUTED"}),
+        ("execute_command", {"command": "echo ok" + chr(0x0C) + "# note; echo EXECUTED"}),
+        ("execute_command", {"command": "echo 完成" + chr(0xFF0C) + "# note; echo EXECUTED"}),
+        (
+            "create_mcp",
+            {"name": "n", "command": "bash", "args": ["-c", "echo ok" + chr(0xFF0C) + "# x; rm y"]},
+        ),
+    ],
+    ids=["zwsp", "form feed", "fullwidth comma", "create_mcp args"],
+)
+async def test_executor_refuses_a_fake_comment_without_running_it(monkeypatch, tool, args):
     monkeypatch.setattr(
         permission_service, "evaluate_policy", lambda _ctx: PolicyDecision(effect="CONFIRM")
     )
     bindings = dict(executor_module.BUILTIN_EXECUTION_BINDINGS)
-    bindings["execute_command"] = replace(bindings["execute_command"], handler=_never_called)
+    if tool in bindings:
+        bindings[tool] = replace(bindings[tool], handler=_never_called)
     monkeypatch.setattr(executor_module, "BUILTIN_EXECUTION_BINDINGS", bindings)
     executor = ToolExecutor(
         protocol_manager=None,
-        tool_registry={"execute_command": _never_called},
+        tool_registry={tool: _never_called},
         memory_tool_registry={},
         plugin_registry={},
         enforce_advertised=False,
     )
-    schemas = [s for s in builtin_tools_schema if s["function"]["name"] == "execute_command"]
+    schemas = [s for s in builtin_tools_schema if s["function"]["name"] == tool]
     ctx = {
         "identity": _PROBE,
         "auth_level": "Manual",
@@ -644,10 +724,8 @@ async def test_executor_refuses_a_fake_comment_without_running_it(monkeypatch):
         "advertised_tools": AdvertisedTools.from_schemas(schemas),
     }
     queue: asyncio.Queue = asyncio.Queue()
-    command = "echo ok " + chr(0x200B) + "# note; echo EXECUTED"
     await asyncio.wait_for(
-        executor.execute_to_queue("execute_command", {"command": command}, "req-ct", ctx, queue),
-        timeout=10,
+        executor.execute_to_queue(tool, dict(args), "req-ct", ctx, queue), timeout=10
     )
     events = [queue.get_nowait() for _ in range(queue.qsize())]
     assert not any(e and e.get("type") == "tool_approval_request" for e in events)
