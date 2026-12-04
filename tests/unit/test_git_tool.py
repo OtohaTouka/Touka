@@ -320,6 +320,24 @@ def test_a_key_cut_at_the_end_of_the_masked_window_is_not_shown(sep):
     assert "ghp_0" not in out
 
 
+def _key_at_the_cut_after_a_trim(kind: str) -> str:
+    keep = git_tool.MAX_OUTPUT_BYTES - len(git_tool.CUT_NOTE.encode())
+    if kind == "google":  # 金鑰跨在截斷點上，前後都是像金鑰的字
+        return "A" * (keep - 9) + "=AIza" + "B" * 35 + "=" + "A" * 20_000
+    # 前面遮掉一把變短，緊接截斷點的那把只剩開頭幾個字
+    first = "k ghp_" + "0" * 36 + "\n"
+    return first + "y" * (61_435 - len(first)) + "=ghp_" + "C" * 36 + "y" * 20_000
+
+
+@pytest.mark.parametrize("kind", ["google", "github"])
+def test_a_key_near_the_cut_is_masked_before_the_tail_is_trimmed(kind):
+    """先拿掉尾端再遮的話，拿掉的地方可能切在金鑰中間、剩下的半把比不到樣式（DEV-B 第 5 輪）."""
+    out = git_tool._shown(_key_at_the_cut_after_a_trim(kind))
+    assert out.endswith(git_tool.CUT_NOTE)
+    assert "AIza" not in out
+    assert "ghp_" not in out
+
+
 @pytest.mark.parametrize("line", ["+" + "中" * 40_000, "+" + "A" * 80_000,
                                   '+{"k":"' + "v" * 80_000 + '"}'],
                          ids=["cjk", "base64", "json"])  # fmt: skip

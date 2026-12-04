@@ -260,12 +260,12 @@ def _shown(text: str) -> str:
             return masked
     else:
         window = data[: MAX_OUTPUT_BYTES + MASK_LOOKAHEAD_BYTES].decode("utf-8", "ignore")
-        if len(data) > MAX_OUTPUT_BYTES + MASK_LOOKAHEAD_BYTES:
-            # 多看那段被切到：尾端那串像金鑰的字可能切在金鑰中間（前面遮掉很多時會整段被顯示），
-            # 最多拿掉 8 KB（剩下的仍不少於截斷點，長行照樣顯示到截斷點）
-            tail = _KEY_CHARS.match(window[::-1]).end()
-            window = window[: len(window) - min(tail, MASK_LOOKAHEAD_BYTES)]
         masked = mask_found_secrets(window)
+        if len(data) > MAX_OUTPUT_BYTES + MASK_LOOKAHEAD_BYTES:
+            # 多看那段被切到：遮完後尾端那串像金鑰的字可能是切在金鑰中間、沒遮到的半把（前面遮掉
+            # 很多時會整段被顯示），最多拿掉 8 KB（先遮才拿：拿掉的地方不會再切出新的半把）
+            tail = _KEY_CHARS.match(masked[::-1]).end()
+            masked = masked[: len(masked) - min(tail, MASK_LOOKAHEAD_BYTES)]
     keep = MAX_OUTPUT_BYTES - len(CUT_NOTE.encode("utf-8"))
     return masked.encode("utf-8")[:keep].decode("utf-8", "ignore") + CUT_NOTE
 
