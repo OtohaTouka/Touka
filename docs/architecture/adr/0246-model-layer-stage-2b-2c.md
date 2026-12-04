@@ -39,7 +39,7 @@
    - 指令要先解析得出才過政策閘，不為跑不起來的指令跳卡。
    - 只有互動會話（可信 kwarg `_interactive`，有事件出口與 `_call_id`）才建 approver。子代理不建：子 loop 只收文字，卡送不到人，所以子 ctx 帶 `subagent_run`，`request_review` 立刻當無人在場處理，不必等 180 秒逾時。
    - 核准後審查若中途拋例外，已開的驗證步驟以 `internal_error` 收尾，例外照常往上。
-3. **完整指令（A7）**：預覽對 `command` 保留到 8 KB（模組常數 `APPROVAL_COMMAND_PREVIEW_LIMIT`，禁令 18），超過才截斷並附 `…[truncated: N more chars not shown]`；其他參數仍截到 200 字。審批卡改成換行顯示（`whitespace-pre-wrap break-all`，捲動區高度 `max-h-64`），只用標準 class（禁令 49）。
+3. **完整指令（A7）**：預覽對 `command` 保留到 8 KB（模組常數 `APPROVAL_COMMAND_PREVIEW_LIMIT`，禁令 18），超過才截斷並附 `…[truncated: N more chars not shown]`；其他參數仍截到 200 字。審批卡改成換行顯示（`whitespace-pre-wrap break-all`，捲動區高度 `max-h-64`），只用標準 class（禁令 49）。〔[ADR-0345](0345-approval-card-declared-fields.md) 修訂：卡上只逐一列這一輪工具定義宣告的欄位，其他收成最後一列「其他欄位」；一般欄位的換行轉成 `⏎`。〕
 4. **卡在人類這一關（B1，決策 P6）**：
    - 審批結果對應固定理由：沒有 approver（無人在場）→ `AWAITING_HUMAN_APPROVAL`；逾時、佇列滿或其他未知結果 → `NO_HUMAN_DECISION`（fail-closed）；被拒 → `REJECTED_BY_HUMAN`。
    - `run_review_round` 見到任一條，本輪標 `BLOCKED_FOR_HUMAN` 後直接返回：不呼叫 critic、不扣次數、不上鎖，也不佔 mission 子 loop 名額。
@@ -276,7 +276,7 @@ F6 核對：原生工具只有 `send_message` 與舊名 `sns_control` 以靈魂�
 1. **兩種模式**：IDE 沒有能叫審查員的連線，`ToukaIDE/src/mcp/authPolicy.ts` 只剩 Manual／YOLO。IDE 自己那份 SafeAuto 前綴清單（含 `npm install`、`cat `，前綴比對、不看串接）刪掉，ReadOnly 選項也拿掉。IDE 的模式只在記憶體、重啟回 Manual，沒有舊值要對照；`toukaide.toggleYolo` 改切到 YOLO。IDE 聊天送給 Proxy 的 `auth_level` 變成 `Manual`／`YOLO`，Proxy 本來就不拿它當模式來源（U2c-4）。
 2. **黑名單直接拒絕**：命中 IDE 黑名單（git 的 main／master、checkout、push、reset，docker stop／restart／rm，rm -rf、format、drop table）在兩種模式都拒絕，不再變成確認視窗，人類核准標記也解不開。原本只給黑名單用的「⚠️ 危險」確認視窗一起拿掉。
 3. **人類核准過的動作不再問第二次**（決定 9：IDE 不重複確認，事先核准的變寬）：
-   - **來源**：ToolExecutor 只在人類於 Touka 審批卡核准（可信 `_hitl_preapproved=True`）時把 `McpRequestContext.human_approved` 設成 True；審查員放行（`_approved_by="auto_reviewer"`）、YOLO 放行、模型在參數裡自帶的同名欄位都是 False。`ProtocolManager` 的 ToukaUI 分支把它交給 `call_ide_tool`。
+   - **來源**：ToolExecutor 只在人類於 Touka 審批卡核准（可信 `_hitl_preapproved=True`）時把 `McpRequestContext.human_approved` 設成 True（卡上有任何一列被截斷時不設，含 [ADR-0345](0345-approval-card-declared-fields.md) 的「其他欄位」那一列；截斷與卡片同一次計算）；審查員放行（`_approved_by="auto_reviewer"`）、YOLO 放行、模型在參數裡自帶的同名欄位都是 False。`ProtocolManager` 的 ToukaUI 分支把它交給 `call_ide_tool`。
    - **格式**：`call_ide_tool(human_approved=True)` 在 tools/call 的 `_meta` 放 `"touka.dev/human-approval": {"v": 1, "nonce", "exp", "mac"}`（`utils/ide_human_approval.py`，純函式＋常數，禁令 18）。`nonce` 是 16 bytes 隨機 hex；`exp` 是現在＋60 秒（epoch ms）；`mac` 是 HMAC-SHA256，金鑰是這次 IDE session 的 discovery bearer（ADR-0202），內容是 `touka-ide-human-approval/v1`、nonce、exp、工具名、完整參數 canonical JSON（鍵排序、緊湊、不轉 ASCII）的 SHA-256，用換行串起來。
    - **驗證**（`ToukaIDE/src/mcp/humanApproval.ts`）：只讀 `_meta`，而工具只有經 loopback＋bearer 的 `/mcp` 才叫得到。格式不對、過期、`exp` 超過現在＋120 秒、nonce 用過、MAC 對不上（換工具、換參數、換 session 金鑰）都當成沒有標記；通過就記下 nonce 到過期為止，只能用一次。通過時跳過 Manual 的確認視窗（終端、git commit）與寫檔的 diff 審核；YOLO 本來就不問。
    - **範圍**：只限人類卡片核准過的那一次呼叫；其他情況照 IDE 自己的模式（Manual 跳視窗）。
