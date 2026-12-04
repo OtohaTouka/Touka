@@ -2938,6 +2938,7 @@
     "untracked_not_listed": "忽略規則太多，新檔不列",
     "truncated": "只列前 {{count}} 個檔",
     "push_to_main": "注意：在終端不帶參數 git push 可能會推到 main 或 master（這個 repo 的設定，或這個分支的上游是 main）",
+    "push_unknown": "看不出不帶參數的 git push 會推到哪裡",
     "label_separator": "，",
     "worktrees": "另外開了 {{count}} 個 worktree",
     "worktree_item": "{{name}}：{{branch}}",
@@ -2947,7 +2948,7 @@
     "open_diff": "看 {{path}} 的 diff",
     "state": {
       "no_git": "這個專案還沒有 git",
-      "unsupported": "這個 repo 的格式不支援（也看不出不帶參數的 push 會推到哪裡）",
+      "unsupported": "這個 repo 的格式不支援",
       "outside": "git 資料在專案外，看不到",
       "too_large": "專案太大，git 狀態不列",
       "timeout": "讀 git 太久，請稍後再試",

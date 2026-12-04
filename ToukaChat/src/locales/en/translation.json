@@ -2948,6 +2948,7 @@
     "untracked_not_listed": "Too many ignore rules; new files are not listed",
     "truncated": "Only the first {{count}} files are listed",
     "push_to_main": "Note: a plain git push in the terminal may push to main or master (this repo's settings, or this branch's upstream is main)",
+    "push_unknown": "Cannot tell where a plain git push would go",
     "label_separator": ", ",
     "worktrees": "{{count}} more worktrees",
     "worktrees_one": "{{count}} more worktree",
@@ -2959,7 +2960,7 @@
     "open_diff": "Show the diff of {{path}}",
     "state": {
       "no_git": "This project has no git yet",
-      "unsupported": "This repo's format is not supported (so it is unclear where a plain push would go)",
+      "unsupported": "This repo's format is not supported",
       "outside": "The git data is outside the project and cannot be read",
       "too_large": "The project is too large to list its git status",
       "timeout": "Reading git took too long. Try again in a moment.",

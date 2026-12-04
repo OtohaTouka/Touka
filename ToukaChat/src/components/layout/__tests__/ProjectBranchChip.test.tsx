@@ -64,6 +64,17 @@ describe('ProjectBranchChip', () => {
     expect(screen.getByRole('status', { name: label })).toBeInTheDocument();
   });
 
+  it('讀不了時多一個問號，報讀器讀得到看不出 push 會推到哪裡；沒有 git 時不加', () => {
+    head = { ...OK, state: 'too_large', branch: null };
+    const { unmount } = render(<ProjectBranchChip />);
+    expect(screen.getByTitle(i18n.t('git.push_unknown'))).toBeInTheDocument();
+    expect(screen.getByRole('status').getAttribute('aria-label')).toContain(i18n.t('git.push_unknown'));
+    unmount();
+    head = { ...OK, state: 'no_git', branch: null };
+    render(<ProjectBranchChip />);
+    expect(screen.queryByTitle(i18n.t('git.push_unknown'))).toBeNull();
+  });
+
   it('沒在分支上時寫短編號', () => {
     head = { ...OK, branch: null, detached: 'c'.repeat(40) };
     render(<ProjectBranchChip />);

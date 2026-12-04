@@ -315,6 +315,8 @@ async def test_bad_diff_parameters_are_422(kwargs, reason):
         ((("push.default", "current"),), False),
         ((("remote.origin.mirror", "true"),), True),
         ((("remote.origin.mirror", "false"),), False),
+        # 看不懂的值：git 到 push 時才報錯，這裡當成會推（不讓整塊變不支援）
+        ((("remote.origin.mirror", "maybe"),), True),
         ((("include.path", "more.cfg"),), True),  # include 讀不全：當成可能
     ],
 )

@@ -76,11 +76,15 @@ function DiffBody({ diff }: { diff: GitDiffView }) {
       <DiffNotice diff={diff} />
       {lines.length > 0 && (
         <pre className="text-xs font-mono overflow-auto custom-scrollbar max-h-96 rounded-lg border border-border bg-background">
-          {lines.map((line, index) => (
-            <div key={index} className={cn("px-2 whitespace-pre overflow-hidden", lineClass(line))}>
-              {shownDiffLine(line) || " "}
-            </div>
-          ))}
+          {/* 每一行和最長那行一樣寬：長行不被裁掉、可以橫向捲到行尾（底色也到行尾）；
+              上下照樣裁（疊在一起的組合字元不會蓋到別行） */}
+          <div className="inline-block min-w-full">
+            {lines.map((line, index) => (
+              <div key={index} className={cn("px-2 whitespace-pre overflow-y-clip", lineClass(line))}>
+                {shownDiffLine(line) || " "}
+              </div>
+            ))}
+          </div>
         </pre>
       )}
     </div>

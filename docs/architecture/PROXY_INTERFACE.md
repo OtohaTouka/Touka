@@ -14,7 +14,7 @@
 
 - 新路由 `routers/project_git.py`（只讀，`/v1` 對等）：`GET /v1/ui/projects/{id}/git/head` 回 `GitHeadView` `{state, reason, branch, detached, head, worktrees, push_to_main}`；`GET /v1/ui/projects/{id}/git` 回 `GitStatusView`（再加 `recent_commits`〔≤5〕、`counts`、`files`〔≤500，`staged`／`worktree` 照 porcelain v2 的 XY〕、`truncated`、`approximate`、`untracked_listed`）；`GET /v1/ui/projects/{id}/git/diff?path=&base=HEAD|<40 hex>&expect=<40 hex>` 回 `GitDiffView` `{path, status, binary, too_large, hidden, additions, deletions, lines, truncated, changed_since, hash}`。
 - 權限：看得到專案的人（同 `/files`），再過共用專案根閘門（`structural=True`）；不過 403 `AUTH_PERMISSION_DENIED`。讀 git 的名額滿了，或同一個人已經有一個讀取在跑（多開分頁；請求斷線時等讀完才放），429 `PROJECT_GIT_BUSY`（1233）；`/git/head` 與 `/git` 讀不了時照 `state` 回 200（`no_git`、`unsupported`、`outside`、`too_large`、`timeout`，`reason` 更細，例如 `git_zone`）；diff 讀不了 409 `PROJECT_GIT_UNSUPPORTED`（1234，帶 `state`、`reason`）；`path`、`base`、`expect` 不合格 422 `VALIDATION_ERROR`（`reason` 是哪一個）。
-- `push_to_main`：不帶參數的 `git push` 可能推到 main 或 master（寧可多報）：任何 `remote.*.push` 的目的地是 main／master（簡寫、同名推同名也算）、有萬用字元或是 `:`；`push.default=matching`；`remote.*.mirror`；config 有 include；目前的分支不是 main／master 而它的 `branch.<b>.merge` 是（不看 `push.default`，它可能寫在全域設定）。目前就在 main 上時不算。全部經 `services/git_read`，不跑 git；`.env` 類、私鑰、Touka 密碼檔名的 diff 只回 `hidden`。
+- `push_to_main`：不帶參數的 `git push` 可能推到 main 或 master（寧可多報）：任何 `remote.*.push` 的目的地是 main／master（簡寫、同名推同名也算）、有萬用字元或是 `:`；`push.default=matching`；`remote.*.mirror`（值看不懂也算）；config 有 include；目前的分支不是 main／master 而它的 `branch.<b>.merge` 是（不看 `push.default`，它可能寫在全域設定；目前就在 main 上時這一條不算）。全域設定與 repo 裡的 hook 看不到（ADR-0341 已知限制）。全部經 `services/git_read`，不跑 git；`.env` 類、私鑰、Touka 密碼檔名的 diff 只回 `hidden`。
 
 ## 靈魂的 git 寫入工具 `git_write`（2026-12-02，ADR-0341 git-integration PR 4a）
 

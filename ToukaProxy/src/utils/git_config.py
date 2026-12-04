@@ -157,6 +157,11 @@ def _bool(value: str | None) -> bool:
     raise GitReadError(GIT_INVALID)
 
 
+def _maybe_true(value: str | None) -> bool:
+    """看不懂的值當成 True（寧可多報；git 要到用的時候才報錯，這裡報錯會讓整個 git 畫面不支援）."""
+    return value is None or value.casefold() not in _FALSE
+
+
 def _optional_bool(entries: Entries, key: tuple[str, str | None, str]) -> bool | None:
     return _bool(entries[key]) if key in entries else None
 
@@ -197,7 +202,7 @@ def parse_config(data: bytes, *, max_entries: int = MAX_CONFIG_ENTRIES) -> RepoC
         ),
         push_specs=pushes,
         mirror=any(
-            _bool(value)
+            _maybe_true(value)
             for (section, sub, key), value in entries.items()
             if section == "remote" and sub is not None and key == "mirror"
         ),

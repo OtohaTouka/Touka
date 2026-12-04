@@ -2,7 +2,8 @@
 /**
  * 專案 git 畫面的資料（ADR-0341 PR 2，DIP：元件不直接打 API）。
  *
- * - 同一個專案的請求排隊、一次一個（頂列與側欄在回合結束時一起要讀，也不會同時佔兩個名額）。
+ * - 這個分頁的 git 請求排成一條、一次一個（後端每個人同時只能有一個讀取：換專案時新專案排在舊的
+ *   後面，不會撞到 429；回合結束時頂列與側欄一起要讀也一樣）。每個請求最多等 20 秒。
  * - 還在排隊、沒開始的同一個網址就共用；已經開始的不共用（它可能看不到剛改的檔），排一個新的。
  * - 後端讀 git 的名額滿了回 429：`busy`，畫面保留上一次的結果、不重試。
  * - 不輪詢：換專案、回合結束、按重新整理時才讀。
@@ -18,8 +19,10 @@ export type GitResult<T> = { ok: true; data: T } | GitFailure;
 
 /** 還沒開始的請求（鍵：代理位址＋網址）。 */
 const waiting = new Map<string, Promise<GitResult<unknown>>>();
-/** 每個專案排在最後的請求（鍵：代理位址＋專案）。 */
+/** 排在最後的請求（鍵：代理位址）。 */
 const queues = new Map<string, Promise<unknown>>();
+/** 一個請求最多等多久（後端讀 git 的時限 10 秒加上傳輸）：卡住的連線不會讓整條佇列停住。 */
+export const GIT_REQUEST_TIMEOUT_MS = 20_000;
 
 async function readFailure(res: Response): Promise<GitFailure> {
   const code = await getResponseErrorCode(res);
@@ -33,19 +36,24 @@ async function readFailure(res: Response): Promise<GitFailure> {
 }
 
 async function readGit<T>(proxy: string, path: string): Promise<GitResult<T>> {
-  const res = await fetchTouka(proxy, path);
-  if (!res.ok) return readFailure(res);
-  return { ok: true, data: (await res.json()) as T };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GIT_REQUEST_TIMEOUT_MS);
+  try {
+    const res = await fetchTouka(proxy, path, { signal: controller.signal });
+    if (!res.ok) return await readFailure(res);
+    return { ok: true, data: (await res.json()) as T };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-/** 排進這個專案的佇列；同一個網址還沒開始就共用。出錯（斷線）回 `ok: false` 並記下。 */
-function getGit<T>(projectId: string, path: string): Promise<GitResult<T>> {
+/** 排進這個分頁的佇列；同一個網址還沒開始就共用。出錯（斷線、逾時）回 `ok: false` 並記下。 */
+function getGit<T>(path: string): Promise<GitResult<T>> {
   const proxy = getActiveProxyUrl();
   const key = `${proxy} ${path}`;
   const shared = waiting.get(key);
   if (shared) return shared as Promise<GitResult<T>>;
-  const queueKey = `${proxy} ${projectId}`;
-  const before = queues.get(queueKey) ?? Promise.resolve();
+  const before = queues.get(proxy) ?? Promise.resolve();
   const run = before
     .then(() => {
       waiting.delete(key);
@@ -56,9 +64,9 @@ function getGit<T>(projectId: string, path: string): Promise<GitResult<T>> {
       return { ok: false, busy: false };
     });
   waiting.set(key, run);
-  queues.set(queueKey, run);
+  queues.set(proxy, run);
   void run.then(() => {
-    if (queues.get(queueKey) === run) queues.delete(queueKey);
+    if (queues.get(proxy) === run) queues.delete(proxy);
   });
   return run;
 }
@@ -76,7 +84,7 @@ export function fetchGitDiff(
   const query = new URLSearchParams({ path });
   if (options.base) query.set("base", options.base);
   if (options.expect) query.set("expect", options.expect);
-  return getGit<GitDiffView>(projectId, gitPath(projectId, `/diff?${query.toString()}`));
+  return getGit<GitDiffView>(gitPath(projectId, `/diff?${query.toString()}`));
 }
 
 /** 這段對話的一回合結束（送出中 → 沒在送）時加一；拿來當重新讀取的鍵。 */
@@ -100,7 +108,7 @@ export function useProjectGitHead(projectId: string | null | undefined, refreshK
   useEffect(() => {
     let live = true;
     if (!projectId) return;
-    getGit<GitHeadView>(projectId, gitPath(projectId, "/head")).then((result) => {
+    getGit<GitHeadView>(gitPath(projectId, "/head")).then((result) => {
       if (!live) return;
       if (result.ok) setFound({ projectId, head: result.data });
       else if (!result.busy) setFound(null);
@@ -140,7 +148,7 @@ export function useProjectGitStatus(projectId: string | null | undefined, refres
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 讀取中的標記跟著這次的請求
     setLoading(Boolean(projectId));
     if (!projectId) return;
-    getGit<GitStatusView>(projectId, gitPath(projectId, "")).then((result) => {
+    getGit<GitStatusView>(gitPath(projectId, "")).then((result) => {
       if (!live) return;
       setLoading(false);
       setBusy(!result.ok && result.busy);

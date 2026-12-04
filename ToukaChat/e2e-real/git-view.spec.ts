@@ -20,7 +20,8 @@ test("專案的 git：頂列寫分支、側欄列 commit 與改動、點檔名�
     repo.git("add", "game.js");
     repo.git("commit", "-q", "-m", "第一版\u202Eexe.js");
     repo.git("switch", "-q", "-c", "feature");
-    repo.write("game.js", "let score = 0;\nlet lives = 5;\nlet level = 1;\n");
+    // 第三行很長（中間墊一長串空白）：對話框要能橫向捲到行尾，看得到後面的字
+    repo.write("game.js", `let score = 0;\nlet lives = 5;\nlet level = 1;${" ".repeat(300)}// TAIL-MARK\n`);
     repo.write(".env", "TOKEN=secret-should-not-show\n");
     // 一般帳號的專案根要在工作區裡；這裡用管理員，專案放沙盒
     await createProject(admin, PROJECT, "方塊專案", FOLDER);
@@ -47,6 +48,12 @@ test("專案的 git：頂列寫分支、側欄列 commit 與改動、點檔名�
     await expect(dialog.getByText("-let lives = 3;")).toBeVisible();
     await expect(dialog.getByText("+let lives = 5;")).toBeVisible();
     await expect(dialog.getByText("+let level = 1;")).toBeVisible();
+    const tail = await dialog.getByText(/TAIL-MARK/).evaluate((line) => {
+      const pre = line.closest("pre");
+      return { line: line.scrollWidth - line.clientWidth, pre: pre ? pre.scrollWidth - pre.clientWidth : 0 };
+    });
+    expect(tail.line).toBeLessThanOrEqual(1); // 那一行沒有被裁掉
+    expect(tail.pre).toBeGreaterThan(0); // 對話框可以橫向捲
     await shot(page, info, "diff", dialog);
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);

@@ -3,7 +3,9 @@
  */
 import { describe, it, expect } from 'vitest';
 import i18n from '@/lib/i18n';
-import { gitFileGroups, gitStateKey, shownDiffLine, shownGitName, shownGitText } from '../git_display';
+import {
+  gitFileGroups, gitPushUnknown, gitStateKey, shownDiffLine, shownGitName, shownGitText,
+} from '../git_display';
 
 describe('shownGitText', () => {
   it.each([
@@ -61,6 +63,16 @@ describe('gitStateKey', () => {
     expect(gitStateKey(state, reason)).toBe(key);
     expect(i18n.exists(key, { lng: 'zh-TW' })).toBe(true);
     expect(i18n.exists(key, { lng: 'en' })).toBe(true);
+  });
+});
+
+describe('gitPushUnknown', () => {
+  it('沒有 git 以外的讀不了狀態都看不出不帶參數的 push 會推到哪裡', () => {
+    expect(gitPushUnknown('ok')).toBe(false);
+    expect(gitPushUnknown('no_git')).toBe(false);
+    for (const state of ['unsupported', 'outside', 'too_large', 'timeout', 'other']) {
+      expect(gitPushUnknown(state)).toBe(true);
+    }
   });
 });
 
