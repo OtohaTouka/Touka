@@ -46,3 +46,38 @@ def remove_hidden_characters(
     """拿掉 ``allowed`` 以外的看不見的字元；回（剩下的文字, 拿掉幾個）。"""
     kept = "".join(ch for ch in text if not _hidden(ch, allowed, ignorable))
     return kept, len(text) - len(kept)
+
+
+# 顯示時跳脫（ADR-0341 PR 4b 的 git 工具；同前端 ``lib/git_display.ts``）：看不見的字元（含
+# ``IGNORABLE_RANGES``）、一般空白以外的空白（不換行空白、全形空白等）與點字空白都寫成跳脫碼
+_ESCAPED_CATEGORIES: Final = HIDDEN_CATEGORIES | {"Zs"}
+_BLANK_LOOKING: Final = frozenset({chr(0x2800)})  # 點字空白：看起來是空白，類別卻是 So
+# 一般文字（commit 訊息、diff 的行）照樣顯示：tab、全形空白、表情符號的兩個選擇符；名稱（檔名、
+# 分支）也跳脫它們（``main`` 加 U+FE0F 在畫面上就是 ``main``）
+_TEXT_KEEPS: Final = frozenset({"\t", chr(0x3000), chr(0xFE0E), chr(0xFE0F)})
+
+
+def _escaped(ch: str, name: bool) -> bool:
+    if ch == " " or (not name and ch in _TEXT_KEEPS):
+        return False
+    if unicodedata.category(ch) in _ESCAPED_CATEGORIES or ch in _BLANK_LOOKING or ch in _TEXT_KEEPS:
+        return True
+    return any(ord(ch) in span for span in IGNORABLE_RANGES)
+
+
+def escape_hidden(text: str, *, name: bool = False) -> str:
+    r"""把看不見的字元與一般空白以外的空白寫成 ``\uXXXX``（BMP 外 ``\UXXXXXXXX``）.
+
+    反斜線寫成兩個（跳脫碼才不會被偽造）；一般空白照原樣。``name`` 是 False 時另外留下
+    ``_TEXT_KEEPS``。
+    """
+    out: list[str] = []
+    for ch in text:
+        code = ord(ch)
+        if ch == "\\":
+            out.append("\\\\")
+        elif _escaped(ch, name):
+            out.append(f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}")
+        else:
+            out.append(ch)
+    return "".join(out)

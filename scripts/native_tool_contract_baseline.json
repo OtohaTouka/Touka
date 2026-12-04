@@ -33,6 +33,7 @@
         "execute_command": "Lambda(args=arguments(posonlyargs=[], args=[], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='kwargs'), defaults=[]), body=Call(func=Attribute(value=Call(func=Name(id='__import__', ctx=Load()), args=[Constant(value='src.tools.terminal')], keywords=[keyword(arg='fromlist', value=List(elts=[Constant(value='execute_command')], ctx=Load()))]), attr='execute_command', ctx=Load()), args=[], keywords=[keyword(value=Name(id='kwargs', ctx=Load()))]))",
         "get_command_result": "Lambda(args=arguments(posonlyargs=[], args=[], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='kwargs'), defaults=[]), body=Call(func=Attribute(value=Call(func=Name(id='__import__', ctx=Load()), args=[Constant(value='src.tools.terminal')], keywords=[keyword(arg='fromlist', value=List(elts=[Constant(value='get_command_result')], ctx=Load()))]), attr='get_command_result', ctx=Load()), args=[], keywords=[keyword(value=Name(id='kwargs', ctx=Load()))]))",
         "stop_command": "Lambda(args=arguments(posonlyargs=[], args=[], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='kwargs'), defaults=[]), body=Call(func=Attribute(value=Call(func=Name(id='__import__', ctx=Load()), args=[Constant(value='src.tools.terminal')], keywords=[keyword(arg='fromlist', value=List(elts=[Constant(value='stop_command')], ctx=Load()))]), attr='stop_command', ctx=Load()), args=[], keywords=[keyword(value=Name(id='kwargs', ctx=Load()))]))",
+        "git": "Name(id='git', ctx=Load())",
         "git_write": "Name(id='git_write', ctx=Load())",
         "dispatch_subagent": "Lambda(args=arguments(posonlyargs=[], args=[], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='kwargs'), defaults=[]), body=Call(func=Attribute(value=Call(func=Name(id='__import__', ctx=Load()), args=[Constant(value='src.tools.subagent_tools')], keywords=[keyword(arg='fromlist', value=List(elts=[Constant(value='dispatch_subagent')], ctx=Load()))]), attr='dispatch_subagent', ctx=Load()), args=[], keywords=[keyword(value=Name(id='kwargs', ctx=Load()))]))",
         "dispatch_subagent_group": "Lambda(args=arguments(posonlyargs=[], args=[], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='kwargs'), defaults=[]), body=Call(func=Attribute(value=Call(func=Name(id='__import__', ctx=Load()), args=[Constant(value='src.tools.subagent_tools')], keywords=[keyword(arg='fromlist', value=List(elts=[Constant(value='dispatch_subagent_group')], ctx=Load()))]), attr='dispatch_subagent_group', ctx=Load()), args=[], keywords=[keyword(value=Name(id='kwargs', ctx=Load()))]))",
@@ -70,6 +71,7 @@
         "ImportFrom(module='evolution', names=[alias(name='request_mcp_creation', asname='request_mcp_creation')], level=1)",
         "ImportFrom(module='evolution', names=[alias(name='verify_mcp_locally', asname='verify_mcp_locally')], level=1)",
         "ImportFrom(module='evolution', names=[alias(name='write_mcp_implementation', asname='write_mcp_implementation')], level=1)",
+        "ImportFrom(module='git_tool', names=[alias(name='git', asname='git')], level=1)",
         "ImportFrom(module='git_write_tool', names=[alias(name='git_write', asname='git_write')], level=1)",
         "ImportFrom(module='interaction', names=[alias(name='ask_user', asname='ask_user')], level=1)",
         "ImportFrom(module='local_helper', names=[alias(name='local_files', asname='local_files')], level=1)",
@@ -126,6 +128,7 @@
     "execute_command": "existing_public",
     "find": "existing_public",
     "get_command_result": "existing_public",
+    "git": "typed",
     "git_write": "typed",
     "grep": "existing_public",
     "ide_open_diff": "typed",
@@ -877,6 +880,27 @@
       "models": [
         "GitCommitInput",
         "GitNewBranchInput"
+      ],
+      "aliases": {},
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/builtin/git_tool.py",
+      "function": "git",
+      "models": [
+        "GitStatusInput",
+        "GitDiffInput",
+        "GitLogInput",
+        "GitBranchesInput"
       ],
       "aliases": {},
       "trusted": [
@@ -5731,6 +5755,161 @@
           [
             "kwargs",
             "paths"
+          ]
+        ],
+        "dynamic": []
+      }
+    },
+    "ToukaProxy/src/tools/builtin/git_tool.py": {
+      "_shown": {
+        "parameters": [
+          "text",
+          "keep"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_commit_line": {
+        "parameters": [
+          "commit"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_checked": {
+        "parameters": [
+          "state",
+          "reason"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_status": {
+        "parameters": [
+          "root",
+          "_args"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "counts",
+            "conflicts"
+          ],
+          [
+            "counts",
+            "staged"
+          ],
+          [
+            "counts",
+            "unstaged"
+          ],
+          [
+            "counts",
+            "untracked"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_changed_files": {
+        "parameters": [
+          "root",
+          "staged"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_diff": {
+        "parameters": [
+          "root",
+          "args"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "args",
+            "max_lines"
+          ],
+          [
+            "args",
+            "path"
+          ],
+          [
+            "args",
+            "staged"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_log": {
+        "parameters": [
+          "root",
+          "args"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "args",
+            "limit"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_branches": {
+        "parameters": [
+          "root",
+          "_args"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_state_error": {
+        "parameters": [
+          "exc"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_project_root": {
+        "parameters": [
+          "kwargs",
+          "identity"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "session_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_cut": {
+        "parameters": [
+          "text"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "git": {
+        "parameters": [
+          "action"
+        ],
+        "kwargs": "kwargs",
+        "reads": [
+          [
+            "kwargs",
+            "identity"
           ]
         ],
         "dynamic": []

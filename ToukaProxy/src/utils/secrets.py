@@ -263,3 +263,21 @@ def find_secrets(text: str) -> list[SecretHit]:
     if len(found) > MAX_SECRET_HITS:
         raise SecretScanIncompleteError
     return _with_lines(text, found)
+
+
+def mask_found_secrets(text: str) -> str:
+    """把 ``find_secrets`` 找到的換成 ``<redacted>``（git 工具的輸出，ADR-0341 PR 4b）.
+
+    用的是 ``redact_secrets_from_content`` 的同一組樣式，但分段掃：時間和長度成正比，在執行緒裡跑時
+    每段之間會讓出 GIL。私鑰從開頭標記起遮到最後（結尾標記有好幾種寫法，不猜）。掃描沒做完丟
+    ``SecretScanIncompleteError``（呼叫端整份不給）。
+    """
+    out: list[str] = []
+    shown_to = 0
+    for hit in find_secrets(text):
+        if hit.start < shown_to:  # 和前一個重疊：併進去
+            shown_to = max(shown_to, hit.end)
+            continue
+        out += [text[shown_to : hit.start], "<redacted>"]
+        shown_to = len(text) if hit.kind == PRIVATE_KEY else hit.end
+    return "".join([*out, text[shown_to:]])
