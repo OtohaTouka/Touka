@@ -28,7 +28,7 @@ from src.services import git_read
 from src.services.project_root_gate import ProjectRootVerdict
 from src.services.resource_manager import resource_manager
 from src.utils.async_db import get_async_db, init_db_async
-from src.utils.git_objects import GIT_ZONE
+from src.utils.git_objects import GIT_ZONE, MAX_COMMIT_TEXT_BYTES
 from src.utils.one_at_a_time import KeyBusyError, OneAtATime
 
 from tests.support.real_git import real_git
@@ -352,6 +352,16 @@ async def test_long_commit_subjects_and_authors_are_cut(project, tmp_path):
         assert commit.subject == "x" * git_read.MAX_SUBJECT_CHARS + "\u2026"
         assert commit.author == "n" * git_read.MAX_AUTHOR_CHARS + "\u2026"
     assert status.recent_commits[1].subject == "first"
+
+
+async def test_a_first_line_cut_inside_blank_space_still_ends_with_a_cut_mark(project, tmp_path):
+    """讀 commit 時第一行被切掉，去掉空白後變短：仍要接「…」，不然看起來像完整的訊息."""
+    git, repo = project
+    message = tmp_path / "message.txt"
+    message.write_bytes(b"a" * 900 + b" " * (3 * MAX_COMMIT_TEXT_BYTES) + b"tail\n")
+    git(repo, "commit", "-q", "--allow-empty", "-F", str(message))
+    head = await project_git.get_git_head(REPO, OWNER)
+    assert head.head.subject == "a" * 900 + "\u2026"
 
 
 # --- 掛載 ---------------------------------------------------------------------------------------
