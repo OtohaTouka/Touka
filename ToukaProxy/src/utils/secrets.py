@@ -275,9 +275,10 @@ def mask_found_secrets(text: str) -> str:
     out: list[str] = []
     shown_to = 0
     for hit in find_secrets(text):
-        if hit.start < shown_to:  # 和前一個重疊：併進去
-            shown_to = max(shown_to, hit.end)
+        end = len(text) if hit.kind == PRIVATE_KEY else hit.end
+        if hit.start < shown_to:  # 和前一個重疊：併進去（私鑰照樣遮到最後）
+            shown_to = max(shown_to, end)
             continue
         out += [text[shown_to : hit.start], "<redacted>"]
-        shown_to = len(text) if hit.kind == PRIVATE_KEY else hit.end
+        shown_to = end
     return "".join([*out, text[shown_to:]])

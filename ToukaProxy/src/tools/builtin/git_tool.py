@@ -28,6 +28,7 @@ from src.services.tool_errors import (
 )
 from src.utils.git_diff import MAX_DIFF_LINES
 from src.utils.hidden_text import escape_hidden
+from src.utils.one_at_a_time import KeyBusyError, OneAtATime
 from src.utils.secrets import SecretScanIncompleteError, mask_found_secrets
 from src.utils.time_utils import format_epoch_to_taipei
 
@@ -39,6 +40,8 @@ DEFAULT_LOG = 20
 MAX_OUTPUT_BYTES = 60 * 1024
 CUT_NOTE = "\n[output cut at 60 KB]"
 _TIME_CHARS = len("2026-01-01 00:00")
+# 畫面與工具共用 2 個名額：每個靈魂同時一個（同時跑的子代理佔不滿，ADR-0341 PR 2 的每人一個）
+_PER_SOUL = OneAtATime()
 
 
 def _name(text: str | None) -> str:
@@ -210,8 +213,8 @@ async def git(action: str = "", **kwargs: Any) -> str:
             reason="no_project",
         )
     try:
-        lines = await _RUN[action](root, kwargs)
-    except git_read.GitBusyError:
+        lines = await _PER_SOUL.run(identity.agent_id, _RUN[action](root, kwargs))
+    except (KeyBusyError, git_read.GitBusyError):
         return build_tool_error(
             INTERNAL_ERROR, "Git reading is busy.", suggestion="Retry once.", reason="busy"
         )

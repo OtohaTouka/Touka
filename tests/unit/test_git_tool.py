@@ -25,6 +25,7 @@ from src.services.project_root_gate import ProjectRootVerdict
 from src.tools.builtin import git_tool, tool_registry
 from src.tools.contracts import validate_native_arguments
 from src.utils.hidden_text import escape_hidden
+from src.utils.one_at_a_time import OneAtATime
 from src.utils.secrets import mask_found_secrets, redact_secrets_from_content
 from src.utils.time_utils import get_monotonic_ms
 
@@ -39,6 +40,7 @@ KEY = "ghp_" + "a1B2c3D4e5F6g7H8i9J0"  # 遮罩樣式認得的形狀（假的）
 @pytest.fixture(autouse=True)
 def _free_slots(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(git_read._Slots, "used", dict.fromkeys(git_read._Slots.used, 0))
+    monkeypatch.setattr(git_tool, "_PER_SOUL", OneAtATime())
 
 
 @pytest.fixture
@@ -218,6 +220,9 @@ def test_a_private_key_hides_everything_after_its_marker():
     text = "+ok\n+-----BEGIN RSA PRIVATE KEY-----\n+MIIEabc\n+-----END RSA PRIVATE KEY-----\n+after"
     masked = mask_found_secrets(text)
     assert masked == "+ok\n+<redacted>"
+    # 前一個命中蓋到私鑰標記的開頭（標頭的值吃到 -----BEGIN）：私鑰照樣遮到最後
+    header = "+Authorization: Bearer -----BEGIN RSA PRIVATE KEY-----\n+MIIEabc\n+after"
+    assert mask_found_secrets(header) == "+<redacted>"
 
 
 async def test_output_is_cut_at_60_kb(repo):
@@ -305,6 +310,28 @@ async def test_states_busy_and_bad_requests_become_tool_errors(repo, tmp_path, m
     monkeypatch.setattr(git_read._Slots, "used", dict.fromkeys(git_read._Slots.used, 99))
     busy = _error(await _run("status"))
     assert busy["reason"] == "busy"
+
+
+async def test_one_soul_reads_one_at_a_time(repo, monkeypatch):
+    """畫面與工具共用 2 個名額：同時跑的子代理不能把它們佔滿（每個靈魂同時一個）."""
+    real, release = git_read.status, asyncio.Event()
+
+    async def held(root: str) -> Any:
+        await release.wait()
+        return await real(root)
+
+    monkeypatch.setattr(git_read, "status", held)
+    first = asyncio.ensure_future(_run("status"))
+    await asyncio.sleep(0)
+    assert _error(await asyncio.wait_for(_run("status"), 5))["reason"] == "busy"
+    other = AgentIdentity.for_role("soulY", "Owner", is_human=False, capabilities=[])
+    ctx = {"project_id": "p1"}
+    second = asyncio.ensure_future(git_tool.git("status", identity=other, _ctx=ctx))
+    await asyncio.sleep(0)
+    release.set()
+    assert (await first).startswith("On branch main")
+    assert (await second).startswith("On branch main")
+    assert (await _run("status")).startswith("On branch main")
 
 
 async def test_a_read_only_subagent_can_use_it(repo):
