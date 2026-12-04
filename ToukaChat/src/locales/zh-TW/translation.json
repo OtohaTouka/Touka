@@ -2973,7 +2973,25 @@
       "added": "新增",
       "modified": "修改",
       "deleted": "刪除",
-      "unchanged": "沒有改變"
+      "unchanged": "沒有改變",
+      "unreadable": "不讀"
+    },
+    "turn": {
+      "label": "這一回合改的檔",
+      "summary": "這一回合改了 {{count}} 個檔",
+      "commits": "新增 {{count}} 個 commit",
+      "commits_max": "新增 {{count}} 個以上的 commit",
+      "commits_unknown": "算不出這一回合新增了幾個 commit（例如改寫了歷史）",
+      "config_changed": "git 設定或忽略規則改了：可能有改動沒列出來",
+      "truncated": "只列前 {{count}} 個檔",
+      "unlisted": "另有 {{count}} 個名稱不安全的項目沒列",
+      "repo": "另一個 repo",
+      "state": {
+        "busy": "同時有好幾個回合在比對，這一回合沒有比對",
+        "too_large": "專案太大，這一回合沒有比對",
+        "timeout": "比對太久，這一回合沒有比對",
+        "unsupported": "這個 repo 的格式不支援，這一回合沒有比對"
+      }
     }
   }
 }

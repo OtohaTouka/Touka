@@ -84,9 +84,16 @@ export const RECENT_ELSEWHERE_TAG = "(another conversation)";
 export const OTHER_LIST_TASK_DONE = "a task done";
 export const PLAIN_PROGRESS_WORDS = "跟使用者說進度時用一般說法";
 
+// 回合卡片（ADR-0341 PR 3）：靈魂在專案裡改檔時寫進去的內容
+export const PROJECT_WRITE_CONTENT = "let score = 1;\n";
+
 // 假模型看使用者訊息裡的標記決定叫哪個工具，`:` 後面是檔名。
 const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => object }> = {
   E2E_CALL_WRITE: { tool: "write", args: (path) => ({ scope: "personal", path, content: "x" }) },
+  E2E_CALL_PROJECTWRITE: {
+    tool: "write",
+    args: (path) => ({ scope: "project", path, content: PROJECT_WRITE_CONTENT }),
+  },
   // 讀不存在的檔：工具開始跑之後才失敗
   E2E_CALL_READ: { tool: "read", args: (path) => ({ scope: "personal", path }) },
   // 少了必要參數 content
@@ -169,6 +176,11 @@ export function toolRequestIn(text: string): { tool: string; args: string } | nu
 /** 假模型看到就叫 write 工具，寫這個檔名。 */
 export function writeRequest(fileName: string): string {
   return `E2E_CALL_WRITE:${fileName} 請寫一個檔案`;
+}
+
+/** 假模型看到就叫 write 工具，寫進對話綁的專案。 */
+export function projectWriteRequest(fileName: string): string {
+  return `E2E_CALL_PROJECTWRITE:${fileName} 請改專案裡的檔`;
 }
 
 export function readRequest(fileName: string): string {

@@ -2985,7 +2985,29 @@
       "added": "Added",
       "modified": "Modified",
       "deleted": "Deleted",
-      "unchanged": "Unchanged"
+      "unchanged": "Unchanged",
+      "unreadable": "Not read"
+    },
+    "turn": {
+      "label": "Files changed this turn",
+      "summary": "Changed {{count}} files this turn",
+      "summary_one": "Changed {{count}} file this turn",
+      "summary_other": "Changed {{count}} files this turn",
+      "commits": "{{count}} new commits",
+      "commits_one": "{{count}} new commit",
+      "commits_other": "{{count}} new commits",
+      "commits_max": "{{count}} or more new commits",
+      "commits_unknown": "Could not count this turn's new commits (for example, history was rewritten)",
+      "config_changed": "Git settings or ignore rules changed: some changes may not be listed",
+      "truncated": "Only the first {{count}} files are listed",
+      "unlisted": "{{count}} more items with unsafe names are not listed",
+      "repo": "Another repo",
+      "state": {
+        "busy": "Several turns were being compared at once; this turn was not compared",
+        "too_large": "The project is too large; this turn was not compared",
+        "timeout": "Comparing took too long; this turn was not compared",
+        "unsupported": "This repo's format is not supported; this turn was not compared"
+      }
     }
   }
 }

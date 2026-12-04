@@ -8,6 +8,7 @@
 - 頂列：`MainAreaControls` 多一個插槽 `projectSlot`，對話畫面放 `layout/ProjectBranchChip`（「專案名・分支」，沒綁專案不顯示；worktree 小標記；`push_to_main` 提醒；讀不了〔`no_git` 以外〕時的問號；報讀器標籤含 worktree 數量與這兩種提醒）；手機版放在頂列標題旁。
 - 專案側欄（`ProjectSidebarView`）最上面多 `projects/GitPanel`（`key=projectId`）：分支、最近的 commit、衝突／已暫存／已修改／新檔，最下面一律有一句提醒（自己在資料夾打 git 會照 repo 的設定執行程式；沒有 git、讀不到、忙碌時也有）；點檔名開 `git/DiffViewer`（對話框最高 85% 畫面高、超過在裡面捲，標題與 diff 區不被壓縮；和上次 commit 比；PR 3 的回合卡片也會用 `base`、`expect`）。
 - 顯示規則 `lib/git_display.ts`：一律純文字。`shownGitName`（檔名、分支、worktree、專案名）把控制、格式、私用、未指定、行段分隔、孤立代理字元、預設可忽略的字元、點字空白與一般空白以外的空白寫成跳脫碼（反斜線寫兩個）；`shownGitText`（commit 訊息、作者）另外留下 tab、全形空白與表情符號的選擇符；`shownDiffLine` 再拿掉行尾一個 CR（CRLF 的檔整份說一次）。後端 `git` 工具（PR 4b）要用同一套規則。`gitStateKey` 是讀不了時的說明，`gitPushUnknown` 決定要不要另外說「看不出不帶參數的 git push 會推到哪裡」。diff 的行和最長那行一樣寬、可以橫向捲到行尾（不裁長行）。
+- 回合卡片（PR 3）：`turn_files` 事件過 `connections.ts` 的白名單，`stream_tree` 照 `lib/chat/turnFiles.ts` 的 `parseTurnFiles` 驗過後存進助理節點的 `changedFiles`（整份換掉；型別是 `unknown`，存下的也照同一個函式讀）；`MessageItem` 在回覆下方放 `chat/TurnChangesCard`。點檔名開 `git/DiffViewer`（`base` 是回合開始的 HEAD、`expect` 是回合結束的內容編號）；`buildApiHistory` 只送內容，卡片不送給模型。
 
 ## 網頁換成後端的本機名字（login-refresh PR 1）
 
