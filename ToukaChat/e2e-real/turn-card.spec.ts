@@ -52,9 +52,10 @@ test("回合卡片：靈魂改了專案裡的檔，回覆下方列出來、點�
     await clickChatInList(page, TITLE);
     await expect(page.getByRole("region", { name: "這一回合改的檔" })).toContainText("這一回合改了 1 個檔");
 
-    // 什麼都沒改的回合不出卡片
+    // 什麼都沒改的回合不出卡片：等回合結束（停止鈕消失；卡片在結束前送）再數
     await sendMessage(page, "只是聊聊");
     await expect(page.getByText(FAKE_TEXT_REPLY).first()).toBeVisible();
+    await expect(page.getByTitle("停止", { exact: true })).toHaveCount(0, { timeout: 30_000 });
     await expect(page.getByRole("region", { name: "這一回合改的檔" })).toHaveCount(1);
   } finally {
     repo.release();

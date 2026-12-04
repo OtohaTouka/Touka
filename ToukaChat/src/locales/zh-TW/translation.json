@@ -2990,8 +2990,12 @@
         "busy": "同時有好幾個回合在比對，這一回合沒有比對",
         "too_large": "專案太大，這一回合沒有比對",
         "timeout": "比對太久，這一回合沒有比對",
-        "unsupported": "這個 repo 的格式不支援，這一回合沒有比對"
-      }
+        "unsupported": "這個 repo 的格式不支援，這一回合沒有比對",
+        "no_git": "這一回合中專案的 git 不見了，沒有比對",
+        "outside": "這一回合中 git 資料移到專案外，沒有比對"
+      },
+      "summary_more": "這一回合改了 {{count}} 個以上的檔",
+      "head_moved": "HEAD 換了，但沒有新的 commit（例如 reset、切換分支）"
     }
   }
 }

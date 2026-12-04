@@ -28,7 +28,20 @@ describe('parseTurnFiles', () => {
       .not.toBeNull();
   });
 
+  it('keeps a card without a project (the id was too long to send)', () => {
+    expect(parseTurnFiles({ ...EVENT, project: null })).toMatchObject({ project: null, files: [FILE] });
+  });
+
+  it.each(['busy', 'too_large', 'timeout', 'unsupported', 'no_git', 'outside'])(
+    'keeps a card whose turn was not compared (%s)',
+    (state) => {
+      expect(parseTurnFiles({ ...EVENT, state, files: [] })).toMatchObject({ state });
+    },
+  );
+
   it.each([
+    ['empty project', { project: '' }],
+    ['project not text', { project: 1 }],
     ['state', { state: 'weird' }],
     ['base', { base: 'zz' }],
     ['commits below zero', { commits: -1 }],

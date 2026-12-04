@@ -22,7 +22,8 @@ MAX_TURN_COMMITS = 50
 MAX_PATH_CHARS = 4096
 MAX_PROJECT_CHARS = 200
 BUSY = "busy"  # 快照名額滿了：卡片說忙碌，不能無聲
-TURN_FILES_STATES = ("ok", BUSY, "too_large", "timeout", "unsupported")
+# no_git／outside／unsupported／too_large 只在回合結束時才變成那樣時送（開始時就是的不送卡片）
+TURN_FILES_STATES = ("ok", BUSY, "too_large", "timeout", "unsupported", "no_git", "outside")
 FILE_CHANGES = ("added", "modified", "deleted", "unreadable")
 
 _OID = re.compile(r"[0-9a-f]{40}")
@@ -61,9 +62,10 @@ def stored_turn_files(event: Any) -> dict[str, Any] | None:
     if not isinstance(event, dict) or event.get("state") not in TURN_FILES_STATES:
         return None
     project, commits, files = event.get("project"), event.get("commits"), event.get("files")
+    named = isinstance(project, str) and 0 < len(project) <= MAX_PROJECT_CHARS
+    project_ok = project is None or named
     if (
-        not isinstance(project, str)
-        or not 0 < len(project) <= MAX_PROJECT_CHARS
+        not project_ok
         or not _oid(event.get("base"))
         or not _oid(event.get("head"))
         or not (commits is None or _count(commits, MAX_TURN_COMMITS))

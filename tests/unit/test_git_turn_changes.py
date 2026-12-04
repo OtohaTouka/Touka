@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import copy
 import json
 import re
@@ -19,6 +21,7 @@ import pytest
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.models.session_persistence import (
+    IncognitoStreamAdmission,
     PersistedStreamAdmission,
     SavedResult,
     UiGenerationStopped,
@@ -28,6 +31,7 @@ from src.routers import heartbeat
 from src.services import dispatcher as dispatcher_mod
 from src.services import git_read, git_turn_changes
 from src.services.git_turn_changes import TurnFilesTracker, turn_files_tracker
+from src.services.hooks import stopping
 from src.services.interjection_queue import InMemoryInterjectionQueue
 from src.services.project_root_gate import ProjectRootVerdict
 from src.services.soul_service import SoulService
@@ -182,14 +186,82 @@ async def test_a_turn_that_could_not_be_compared_says_which_way(repo, monkeypatc
     assert event is not None
     assert (event["state"], event["commits"], event["files"]) == (state, None, [])
     assert "synthetic-reason" not in json.dumps(event)
+    assert stored_turn_files(event) is not None
 
 
-@pytest.mark.parametrize("state", [git_read.NO_GIT, git_read.OUTSIDE])
-async def test_states_the_git_panel_already_explains_send_no_card(repo, monkeypatch, state):
+_QUIET = [git_read.NO_GIT, git_read.OUTSIDE, git_read.UNSUPPORTED, git_read.TOO_LARGE]
+
+
+@pytest.mark.parametrize("state", _QUIET)
+async def test_a_project_that_was_already_unreadable_gets_no_card(monkeypatch, state):
+    """開始時就是這些狀態：畫面的 git 區已經說明，每則回覆都出一張只會吵（不比對、不佔名額）."""
+    found = AsyncMock(return_value=git_read.Snapshot(state))
+    monkeypatch.setattr(git_turn_changes.git_read, "snapshot", found)
+    compare = AsyncMock()
+    monkeypatch.setattr(git_turn_changes.git_read, "compare_snapshots", compare)
+    assert await _finished(TurnFilesTracker("p1", "/synthetic/root")) is None
+    compare.assert_not_awaited()
+
+
+@pytest.mark.parametrize("state", _QUIET)
+async def test_breaking_the_repo_during_the_turn_does_not_hide_the_turn(repo, monkeypatch, state):
+    """開始時好好的、回合中刪了 .git 或寫了不支援的設定：照送，不能用這招藏起一整回合."""
     _git, root = repo
     found = AsyncMock(return_value=git_read.TurnChanges(state))
     monkeypatch.setattr(git_turn_changes.git_read, "compare_snapshots", found)
-    assert await _finished(TurnFilesTracker("p1", str(root))) is None
+    event = await _finished(TurnFilesTracker("p1", str(root)))
+    assert event is not None and event["state"] == state
+    assert stored_turn_files(event) is not None
+
+
+async def test_a_turn_that_only_commits_earlier_edits_still_gets_a_card(repo):
+    """回合前就改好的檔，回合中只 commit：沒有檔被碰，但多了一個 commit."""
+    git, root = repo
+    (root / "a.txt").write_bytes(b"one\nTWO\n")
+    tracker = TurnFilesTracker("p1", str(root))
+    await tracker.start()
+    git(root, "commit", "-q", "-am", "commit the earlier edit")
+    event = await tracker.finish()
+    assert event is not None and (event["commits"], event["files"]) == (1, [])
+
+
+async def test_hiding_a_new_file_with_info_exclude_is_reported(repo):
+    """回合中在 .git/info/exclude 加一行再建那個檔：檔不列，但卡片說設定改了."""
+    _git, root = repo
+    tracker = TurnFilesTracker("p1", str(root))
+    await tracker.start()
+    exclude = root / ".git" / "info" / "exclude"
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    exclude.write_bytes(b"secret.txt\n")
+    (root / "secret.txt").write_bytes(b"x\n")
+    event = await tracker.finish()
+    assert event is not None and event["config_changed"] is True and event["files"] == []
+
+
+def test_a_card_always_fits_what_is_stored():
+    """太長的路徑不列、數進 unlisted；太長的專案編號不帶：整張不見就是無聲藏東西."""
+    long_path = "d/" * 2100 + "x.txt"
+    changes = git_read.TurnChanges(
+        git_read.OK, base=HEAD, head=HEAD, commits=0,
+        files=(
+            git_read.TurnFile(long_path, "unreadable", None, None, None),
+            git_read.TurnFile("game.js", "modified", 1, 1, "b" * 40),
+        ),
+    )  # fmt: skip
+    project = "p" * (turn_files.MAX_PROJECT_CHARS + 1)
+    event = git_turn_changes.turn_files_event(project, changes)
+    assert event is not None
+    assert [f["path"] for f in event["files"]] == ["game.js"]
+    assert (event["unlisted"], event["approximate"], event["project"]) == (1, True, None)
+    assert stored_turn_files(event) is not None
+
+
+@pytest.mark.parametrize("state", [git_read.OK, turn_files.BUSY, git_read.TIMEOUT, *_QUIET])
+def test_every_state_a_card_can_have_is_stored(state):
+    file = git_read.TurnFile("a.txt", "added", 1, 0, "c" * 40)
+    changes = git_read.TurnChanges(state, "r", files=(file,) if state == git_read.OK else ())
+    event = git_turn_changes.turn_files_event("p1", changes)
+    assert event is not None and stored_turn_files(event) is not None
 
 
 async def test_the_tracker_uses_the_projects_shared_root_gate(monkeypatch):
@@ -205,6 +277,11 @@ async def test_the_tracker_uses_the_projects_shared_root_gate(monkeypatch):
     assert (await turn_files_tracker({}, "s1", soul)).root is None
     found.return_value = None
     assert (await turn_files_tracker({}, "s1", soul)).root is None
+    # 解析出錯（例如帳號檔讀不了）：這一輪沒有卡片，照常進行
+    found.return_value = "p1"
+    gate.side_effect = RuntimeError("synthetic users file")
+    broken = await turn_files_tracker({}, "s1", soul)
+    assert broken.root is None and await _finished(broken) is None
 
 
 # --- 存檔與驗證 ------------------------------------------------------------------------------
@@ -260,8 +337,9 @@ def test_the_card_never_reaches_the_model():
 # --- 網頁串流泵 ------------------------------------------------------------------------------
 
 
-class _Tracker:
+class _Tracker(TurnFilesTracker):
     def __init__(self, event: dict[str, Any] | None) -> None:
+        super().__init__("p1", "/synthetic/root")
         self.event, self.started, self.finished = event, 0, 0
 
     async def start(self) -> None:
@@ -287,20 +365,34 @@ async def ui(tmp_path, monkeypatch) -> StreamBufferService:
     return buffer
 
 
-async def _pump(buffer, tracker, *chunks: str, stop: BaseException | None = None):
-    tree = {
-        "messages": {"user": {"id": "user", "role": "user", "content": "hi", "parentId": None}},
-        "currentId": "user",
-    }
-    assert await session_service.upsert_session("s1", "UI", tree, owner_user_id=UI_OWNER.agent_id)
-    snapshot = await session_service.read_persistence_snapshot("s1", UI_OWNER)
-    admission = PersistedStreamAdmission(
-        mode="persistent",
-        revision=snapshot.revision,
-        user_parent_id="user",
-        assistant_node_id="assistant",
-    )
-    entry = await buffer.create("s1", identity=UI_OWNER, admission=admission)
+async def _admit(buffer, *, incognito: bool = False):
+    if incognito:
+        admission: Any = IncognitoStreamAdmission(
+            mode="incognito", user_parent_id="user", assistant_node_id="assistant"
+        )
+    else:
+        tree = {
+            "messages": {"user": {"id": "user", "role": "user", "content": "hi", "parentId": None}},
+            "currentId": "user",
+        }
+        assert await session_service.upsert_session(
+            "s1", "UI", tree, owner_user_id=UI_OWNER.agent_id
+        )
+        snapshot = await session_service.read_persistence_snapshot("s1", UI_OWNER)
+        admission = PersistedStreamAdmission(
+            mode="persistent", revision=snapshot.revision, user_parent_id="user",
+            assistant_node_id="assistant",
+        )  # fmt: skip
+    return admission, await buffer.create("s1", identity=UI_OWNER, admission=admission)
+
+
+def _cards(entry: Any) -> list[dict[str, Any]]:
+    sent = [json.loads(c[6:]) for c in entry.chunks if c.startswith("data: {")]
+    return [event for event in sent if event.get("type") == TURN_FILES_EVENT]
+
+
+async def _pump(buffer, tracker, *chunks: str, stop: BaseException | None = None, **admit: Any):
+    admission, entry = await _admit(buffer, **admit)
 
     async def generation():
         for chunk in chunks:
@@ -312,9 +404,8 @@ async def _pump(buffer, tracker, *chunks: str, stop: BaseException | None = None
         generation(), "s1", entry.stream_id, "m", UI_OWNER, admission, turn_files=tracker
     )
     saved = await session_service.read_persistence_snapshot("s1", UI_OWNER)
-    sent = [json.loads(c[6:]) for c in entry.chunks if c.startswith("data: {")]
-    cards = [event for event in sent if event.get("type") == TURN_FILES_EVENT]
-    return entry.terminal, saved.session["messages"]["messages"].get("assistant", {}), cards
+    messages = saved.session["messages"]["messages"] if saved.session else {}
+    return entry.terminal, messages.get("assistant", {}), _cards(entry)
 
 
 def _text(text: str) -> str:
@@ -367,10 +458,100 @@ async def test_a_card_that_fails_to_build_does_not_lose_the_reply(ui, monkeypatc
     assert cards == []
 
 
+async def test_a_card_that_fails_to_send_still_ends_the_turn(ui):
+    tracker = _Tracker(EVENT)
+    tracker.finish = AsyncMock(side_effect=RuntimeError("synthetic"))
+    terminal, node, cards = await _pump(ui, tracker, _text("改好了"))
+    assert terminal.persistence.status == "saved" and node["content"] == "改好了"
+    assert cards == []
+
+
+async def test_an_incognito_turn_shows_the_card_without_storing_it(ui):
+    terminal, node, cards = await _pump(ui, _Tracker(EVENT), _text("改好了"), incognito=True)
+    assert cards == [EVENT] and node == {}
+    assert (terminal.persistence.status, terminal.persistence.reason) == ("skipped", "incognito")
+
+
+async def test_the_real_stop_cancels_the_turn_without_comparing(ui):
+    """網頁的停止是取消串流泵的工作（``stream_buffer_service.cancel``）：不比對、不送."""
+    tracker = _Tracker(EVENT)
+    admission, entry = await _admit(ui)
+    release = asyncio.Event()
+
+    async def generation():
+        yield _text("halfway")
+        await release.wait()
+
+    task = asyncio.create_task(
+        dispatcher_mod._pump_ui_stream(
+            generation(), "s1", entry.stream_id, "m", UI_OWNER, admission, turn_files=tracker
+        )
+    )
+    ui.attach_task("s1", task, stream_id=entry.stream_id)
+    for _ in range(500):  # 等到已經在生成（最多 5 秒）
+        if any("halfway" in chunk for chunk in entry.chunks):
+            break
+        await asyncio.sleep(0.01)
+    assert await ui.cancel("s1", stream_id=entry.stream_id)
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    assert (tracker.started, tracker.finished, _cards(entry)) == (1, 0, [])
+    assert entry.terminal.generation == "cancelled"
+
+
+async def test_a_turn_cancelled_while_comparing_still_ends_its_stream(ui):
+    """結束時的比對（最多 3 秒）中被取消：串流照取消收尾，不存那一輪，不留下沒收尾的串流."""
+    comparing, never = asyncio.Event(), asyncio.Event()
+
+    class _Slow(_Tracker):
+        async def finish(self) -> dict[str, Any] | None:
+            comparing.set()
+            await never.wait()
+            return None
+
+    tracker = _Slow(EVENT)
+    admission, entry = await _admit(ui)
+
+    async def generation():
+        yield _text("done")
+
+    task = asyncio.create_task(
+        dispatcher_mod._pump_ui_stream(
+            generation(), "s1", entry.stream_id, "m", UI_OWNER, admission, turn_files=tracker
+        )
+    )
+    await asyncio.wait_for(comparing.wait(), 5)
+    task.cancel()  # 不經 stream_buffer_service.cancel（例如關機）：串流要自己收尾
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    assert entry.terminal is not None and entry.terminal.generation == "cancelled"
+    saved = await session_service.read_persistence_snapshot("s1", UI_OWNER)
+    assert "assistant" not in saved.session["messages"]["messages"]
+
+
+async def test_a_failure_before_generating_does_not_compare(ui, monkeypatch):
+    """還沒開始生成就失敗（例如讀不了對話）：沒有拍快照，也不送假的「忙碌」."""
+    tracker = _Tracker(EVENT)
+    admission, entry = await _admit(ui)
+    broken = MagicMock(read_persistence_snapshot=AsyncMock(side_effect=RuntimeError("db")))
+    monkeypatch.setattr(dispatcher_mod, "session_service", broken)
+
+    async def generation():
+        yield _text("不會到這裡")
+
+    await dispatcher_mod._pump_ui_stream(
+        generation(), "s1", entry.stream_id, "m", UI_OWNER, admission, turn_files=tracker
+    )
+    assert (tracker.started, tracker.finished, _cards(entry)) == (0, 0, [])
+    assert entry.terminal.generation == "error"
+
+
 # --- 心跳 ------------------------------------------------------------------------------------
 
 
-async def _pulse(monkeypatch, tracker, *events: dict[str, Any]) -> list[dict[str, Any]]:
+async def _pulse(
+    monkeypatch, tracker, *events: dict[str, Any], ctx: PipelineContext | None = None
+) -> list[dict[str, Any]]:
     saved: list[dict[str, Any]] = []
 
     async def _chunks():
@@ -404,7 +585,7 @@ async def _pulse(monkeypatch, tracker, *events: dict[str, Any]) -> list[dict[str
     monkeypatch.setattr(heartbeat, "turn_files_tracker", AsyncMock(return_value=tracker))
     identity = AgentIdentity.for_role(agent_id="Alice", role="Owner")
     await heartbeat._execute_single_pulse(
-        "s", identity, "claude-sonnet-4-6", PipelineContext(), 1, 0.0, ""
+        "s", identity, "claude-sonnet-4-6", ctx or PipelineContext(), 1, 0.0, ""
     )
     return (
         []
@@ -429,5 +610,17 @@ async def test_a_stopped_pulse_is_not_compared(monkeypatch):
     tracker = _Tracker(EVENT)
     stopped = {"type": "turn_notice", "kind": "interrupted", "params": {}}
     assistants = await _pulse(monkeypatch, tracker, stopped)
+    assert (tracker.started, tracker.finished) == (1, 0)
+    assert all(CHANGED_FILES_FIELD not in n for n in assistants)
+
+
+async def test_a_pulse_stopped_during_the_run_is_not_compared(monkeypatch):
+    """停止後同一對話的下一則請求清掉旗標，迴圈看不到、不送中斷的小提示；這次執行的停止記錄照樣算."""
+    monkeypatch.setattr(stopping.rhythm_service, "stop_count", lambda _session_id: 1)
+    tracker = _Tracker(EVENT)
+    ctx = PipelineContext()
+    ctx[stopping.STOP_BASELINE_KEY] = 0
+    text = {"choices": [{"delta": {"content": "做完了"}}]}
+    assistants = await _pulse(monkeypatch, tracker, text, ctx=ctx)
     assert (tracker.started, tracker.finished) == (1, 0)
     assert all(CHANGED_FILES_FIELD not in n for n in assistants)

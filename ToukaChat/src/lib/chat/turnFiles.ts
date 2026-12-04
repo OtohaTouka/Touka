@@ -13,7 +13,8 @@ export const MAX_TURN_FILES = 200;
 export const MAX_TURN_COMMITS = 50;
 export const MAX_PATH_CHARS = 4096;
 export const MAX_PROJECT_CHARS = 200;
-const TURN_FILES_STATES = ['ok', 'busy', 'too_large', 'timeout', 'unsupported'] as const;
+// no_git／outside／unsupported／too_large 只在回合結束時才變成那樣時送（開始時就是的不送卡片）
+const TURN_FILES_STATES = ['ok', 'busy', 'too_large', 'timeout', 'unsupported', 'no_git', 'outside'] as const;
 const FILE_CHANGES = ['added', 'modified', 'deleted', 'unreadable'] as const;
 
 export type TurnFilesState = (typeof TURN_FILES_STATES)[number];
@@ -29,7 +30,8 @@ export interface TurnFile {
 }
 
 export interface TurnFiles {
-  project: string;
+  /** 專案編號；太長時後端不帶（null），卡片不能點開 diff。 */
+  project: string | null;
   state: TurnFilesState;
   /** 回合開始與結束時的 HEAD。 */
   base: string | null;
@@ -73,14 +75,16 @@ export function parseTurnFiles(raw: unknown): TurnFiles | null {
   const event = raw as Record<string, unknown>;
   const { project, state, base, head, commits, unlisted, files } = event;
   const flags = ['config_changed', 'truncated', 'approximate'].every((key) => typeof event[key] === 'boolean');
-  if (typeof project !== 'string' || !project || Array.from(project).length > MAX_PROJECT_CHARS ||
+  const projectOk = project === null ||
+    (typeof project === 'string' && project.length > 0 && Array.from(project).length <= MAX_PROJECT_CHARS);
+  if (!projectOk ||
       !isOneOf(TURN_FILES_STATES, state) || !isOid(base) || !isOid(head) ||
       !(commits === null || isCount(commits, MAX_TURN_COMMITS)) || !isCount(unlisted) || !flags ||
       !Array.isArray(files) || files.length > MAX_TURN_FILES) return null;
   const parsed = files.map(parseFile);
   if (parsed.some((file) => file === null)) return null;
   return {
-    project, state, base, head, commits: commits as number | null, unlisted,
+    project: project as string | null, state, base, head, commits: commits as number | null, unlisted,
     config_changed: event.config_changed as boolean, truncated: event.truncated as boolean,
     approximate: event.approximate as boolean, files: parsed as TurnFile[],
   };

@@ -51,7 +51,44 @@ describe('TurnChangesCard', () => {
     fireEvent.click(screen.getByRole('button', { name: '看 game.js 的 diff' }));
     expect(opened.at(-1)).toMatchObject({ projectId: 'p1', path: 'game.js', base: BASE, expect: HASH });
     fireEvent.click(screen.getByRole('button', { name: '看 evil\\u202etxt.js 的 diff' }));
-    expect(opened.at(-1)).toMatchObject({ path: 'evil\u202Etxt.js', expect: null });
+    expect(opened.at(-1)).toMatchObject({ path: 'evil\u202Etxt.js', base: BASE, expect: null });
+  });
+
+  it('opens a file with no content details (hidden, too large) against HEAD', () => {
+    // 隱藏檔的 diff 只收 HEAD：帶回合開始的 commit 會被拒絕，看不到「不顯示內容」
+    render(<TurnChangesCard changed={CARD} />);
+    fireEvent.click(screen.getByRole('button', { name: '看 .env 的 diff' }));
+    expect(opened.at(-1)).toMatchObject({ projectId: 'p1', path: '.env', expect: null });
+    expect(opened.at(-1)?.base).toBeUndefined();
+  });
+
+  it('lists the files but offers no diff when the card has no project', () => {
+    render(<TurnChangesCard changed={{ ...CARD, project: null }} />);
+    expect(screen.getByRole('region')).toHaveTextContent('game.js');
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('says HEAD moved when there is no new commit', () => {
+    render(<TurnChangesCard changed={{ ...CARD, commits: 0 }} />);
+    expect(screen.getByRole('region')).toHaveTextContent('HEAD 換了，但沒有新的 commit');
+  });
+
+  it('does not say HEAD moved when it did not', () => {
+    render(<TurnChangesCard changed={{ ...CARD, commits: 0, head: BASE }} />);
+    expect(screen.getByRole('region')).not.toHaveTextContent('HEAD 換了');
+  });
+
+  it('titles a card with only commits by its label, not "changed 0 files"', () => {
+    render(<TurnChangesCard changed={{ ...CARD, files: [] }} />);
+    const card = screen.getByRole('region', { name: '這一回合改的檔' });
+    expect(card).toHaveTextContent('這一回合改的檔');
+    expect(card).toHaveTextContent('新增 1 個 commit');
+    expect(card).not.toHaveTextContent('改了 0');
+  });
+
+  it('says there were more files when the list was cut', () => {
+    render(<TurnChangesCard changed={{ ...CARD, truncated: true }} />);
+    expect(screen.getByRole('region')).toHaveTextContent('這一回合改了 5 個以上的檔');
   });
 
   it('does not offer a diff for another repo or an unsafe name', () => {
@@ -89,5 +126,14 @@ describe('TurnChangesCard', () => {
     await i18n.changeLanguage('en');
     render(<TurnChangesCard changed={{ ...CARD, files: CARD.files.slice(0, 1) }} />);
     expect(screen.getByRole('region', { name: 'Files changed this turn' })).toHaveTextContent('Changed 1 file this turn');
+  });
+
+  it.each([
+    [1, '1 more item with an unsafe name is not listed'],
+    [2, '2 more items with unsafe names are not listed'],
+  ])('counts unlisted items in English (%i)', async (unlisted, text) => {
+    await i18n.changeLanguage('en');
+    render(<TurnChangesCard changed={{ ...CARD, unlisted }} />);
+    expect(screen.getByRole('region')).toHaveTextContent(text);
   });
 });
