@@ -29,6 +29,7 @@ import {
 } from "./lib/constants";
 import { holdModelCall, modelCalls, modelHolding, releaseModel } from "./lib/control";
 import { approveButton } from "./lib/hook_checks";
+import { ensureMcpConnected } from "./lib/mcp";
 import { clickChatInList, composer, loginInBrowser, openSideMenu, selectSoul, sendMessage, shot } from "./lib/ui";
 
 let adminToken = "";
@@ -104,6 +105,7 @@ test("問問題沒等到回答：這一輪停下，時間到之後回覆就接�
 });
 
 test("提問與外掛工具要回應：亮等您處理，答完消失", async ({ page }, info) => {
+  await ensureMcpConnected(adminToken, info);
   const soul = "AttentionAsk";
   const { email, token } = await newSoulAccount(adminToken, "ask", [soul]);
   await seedChats(token, [{ id: "ask-a", title: "提問甲", agentId: soul, updatedAt: 1 }]);

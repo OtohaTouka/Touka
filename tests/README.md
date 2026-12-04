@@ -61,7 +61,7 @@ tests/
 ├── memory_eval/                 # 記憶長期穩定性評估：情境、規則判定、合成資料、多輪 driver、送前花費界線（離線；真模型只走人工 probe，ADR-0261、ADR-0268）
 ├── support/                     # 共用測試替身（隔離層，ADR-0272）
 ├── docker/                      # Linux 隔離測試映像、突變腳本與執行器端到端資產（ADR-0272）
-├── e2e/                         # 實際驗證的真後端啟動程式；測試本身在 ToukaChat/e2e-real（ADR-0295）
+├── e2e/                         # 實際驗證的真後端啟動程式與假 MCP（含只給測試用的斷線開關）；測試本身在 ToukaChat/e2e-real（ADR-0295）
 └── smoke/                       # 需真實服務運行的人工冒煙腳本
 ```
 
@@ -254,7 +254,7 @@ tests/
 
 | 檔案 | 說明 |
 |------|------|
-| `lint/test_e2e_real_contract.py` | 實際驗證環境（ADR-0295）的不變條件：workflow 不用 secrets、權限唯讀、Action 釘 commit；`tests/e2e/serve_real_backend.py` 在匯入產品程式之前啟用沙盒、不關網路防護、不會被 pytest 或 smoke runner 撿走，並在開始服務前裝好 Windows 連線收尾修正。 |
+| `lint/test_e2e_real_contract.py` | 實際驗證環境（ADR-0295）的不變條件：workflow 不用 secrets、權限唯讀、Action 釘 commit；`tests/e2e/serve_real_backend.py` 在匯入產品程式之前啟用沙盒、不關網路防護、不會被 pytest 或 smoke runner 撿走，並在開始服務前裝好 Windows 連線收尾修正；假 MCP、假模型、hook 接收端三處閒置設定都至少 60 秒（決定 15）。 |
 | `unit/test_e2e_proactor_close_fix.py` | 實際驗證後端的 Windows 連線收尾修正（ADR-0295）：對方重置連線時伺服器等得完、socket 真的關了；正常關閉照舊、其他錯誤不吞、子行程管線不動、沒關的連線照舊要等。用真的 asyncio 類別模擬，Linux 也跑得到；未裝修正時的那條釘住缺陷還在，Python 修好時會變紅。 |
 | `unit/test_ask_user_stop.py` | ADR-0308：提問沒等到回答時這一輪結束、不再呼叫模型；空白送出算沒回答；固定文字的內容與容錯 |
 | `unit/local_helper/test_local_helper_paths_rules.py` | ADR-0312：小幫手的路徑與檔名規則，每條拒絕規則一個案例 |
@@ -1439,6 +1439,7 @@ python scripts/guard_all.py
 | `e2e-real/hooks-baseline.spec.ts` ⭐ | ADR-0295 實際驗證（`npm run test:e2e:real`，不是 Vitest）：真前端、真後端（沙盒）、假模型走 Hook 現有四個事件：設定走畫面、hook 收到的內容鍵固定且不含設定值、執行紀錄看得到；hook 回放行時審批卡照樣跳；hook 失敗不擋動作；UserPromptSubmit 擋下時模型收不到；無痕紀錄只有時間、事件、結果。 |
 | `e2e-real/hooks-tool-events.spec.ts` ⭐ | ADR-0295 實際驗證：工具失敗、審批與通知四個事件走到底；hook 回放行時卡照樣跳、參數不被改；hook 拒絕不跳卡；工具缺參數回一般錯誤；無痕只記時間、事件、結果 |
 | `e2e-real/hooks-lifecycle.spec.ts` ⭐ | ADR-0295 實際驗證（`npm run test:e2e:real`，不是 Vitest）：其餘十一個事件走到底（設定走畫面、hook 收到的內容鍵固定、紀錄看得到）；模型失敗時畫面標示且不跑 Stop；hook 回代填時 MCP 表單照樣跳、回拒絕不跳；PreCompact 卡住不拖住聊天與 PostCompact；聊天側剪裁真的存好、摘要只叫一次、下一則不用恢復，收尾保存拖慢在上限內與超過上限各一條（ADR-0302）；ConfigChange 回擋下設定照樣存好、關閉 hooks 成功；心跳；無痕提示 |
+| `e2e-real/mcp-recovery.spec.ts` ⭐ | ADR-0295 決定 15 實際驗證：假 MCP 斷在健康檢查、斷在工具呼叫中，產品都停在失聯（後端紀錄多一行斷線、狀態 error），測試端重新啟動後工具照常用、表單答案回到模型；釘住產品斷線不自動重連的現況 |
 | `e2e-real/session-save.spec.ts` ⭐ | ADR-0295 實際驗證：這一頁新建的對話點一下再送、切走再點回來再送、設家後下一則與改名、設家又取消、輪流換家後舊家再送、連續換兩次家（清單只剩最後一段是家）、回覆還在跑時設家或把家換走、收尾保存延後期間設家（都不跳提示，ADR-0301）、回覆後重新整理（存檔不變、沒有提示、下一則直接送出）、有工具步驟的回覆重新整理後完整、原頁沒存完整內容時重播補回、模型失敗恢復後重新整理 |
 | `src/lib/__tests__/visible_text.test.ts`、`src/hooks/settings/__tests__/useDevChannel.test.ts`、`useDevChannelHistory.test.ts`、`src/components/settings/tabs/__tests__/DevChannelSwitchCard.test.tsx`、`DevChannelReports.test.tsx`、`DevChannelAnnouncements.test.tsx`、`DevChannelTab.test.tsx` | ADR-0335 PR 2：開發者通道設定頁：每一類看不見的字元跳脫、回報與公告保留的空白不同；憑證只在記憶體、作廢或換人時清掉；打開與換人的確認文案條件、關閉直接送；錯誤碼對到訊息；不可信標示、純文字、最新的在上；讀不到或壞檔照實顯示；晚回來的舊請求不蓋新結果 |
 | `src/components/chat/__tests__/IncognitoHookNotice.test.tsx` ⭐ | ADR-0292 無痕提示：有 hook 才提示、一般對話不查、中途打開下一則就提示、查不到維持上次 |

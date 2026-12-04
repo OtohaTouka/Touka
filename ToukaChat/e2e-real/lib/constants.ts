@@ -1,23 +1,44 @@
 import os from "node:os";
 import path from "node:path";
 
-// 固定埠：前端建置時要寫死後端網址；被占用就報錯，不碰別的程式（ADR-0295）。
+// 五個埠一組：預設 4901～4905，設 E2E_REAL_PORT_BASE 就整組換（ADR-0295 決定 16）。
+// 前端建置時寫死後端網址，換了要重建；被占用就報錯，不碰別的程式。
+const DEFAULT_PORT_BASE = 4901;
+const MIN_PORT_BASE = 1024;
+const MAX_PORT_BASE = 65531;
+
+function portBase(): number {
+  const raw = process.env.E2E_REAL_PORT_BASE;
+  if (raw === undefined || raw === "") return DEFAULT_PORT_BASE;
+  const base = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!(base >= MIN_PORT_BASE && base <= MAX_PORT_BASE)) {
+    throw new Error(`E2E_REAL_PORT_BASE must be a whole number from ${MIN_PORT_BASE} to ${MAX_PORT_BASE}: ${raw}`);
+  }
+  return base;
+}
+
+const PORT_BASE = portBase();
 export const LOOPBACK = "127.0.0.1";
-export const FAKE_MODEL_PORT = 4901;
-export const API_PORT = 4902;
-export const WEB_PORT = 4903;
-export const HOOK_SINK_PORT = 4904;
-export const FAKE_MCP_PORT = 4905;
+export const FAKE_MODEL_PORT = PORT_BASE;
+export const API_PORT = PORT_BASE + 1;
+export const WEB_PORT = PORT_BASE + 2;
+export const HOOK_SINK_PORT = PORT_BASE + 3;
+export const FAKE_MCP_PORT = PORT_BASE + 4;
 export const FAKE_MODEL_ORIGIN = `http://${LOOPBACK}:${FAKE_MODEL_PORT}`;
 export const API_ORIGIN = `http://${LOOPBACK}:${API_PORT}`;
 export const WEB_ORIGIN = `http://${LOOPBACK}:${WEB_PORT}`;
 export const HOOK_SINK_ORIGIN = `http://${LOOPBACK}:${HOOK_SINK_PORT}`;
+// 產品的 HTTP 客戶端閒置 5 秒就丟連線，Node 預設也是 5 秒；兩邊同時到期時，客戶端可能拿已關的連線送請求。
+// 假伺服器撐久一點，永遠是客戶端先丟（ADR-0295 決定 15）。
+export const SERVER_KEEP_ALIVE_MS = 3_600_000;
 
 export const CHAT_ROOT = path.resolve(__dirname, "..", "..");
 export const REPO_ROOT = path.resolve(CHAT_ROOT, "..");
 
-// 輸出都在 repo 外面；CI 把這個資料夾傳成產物。
-export const OUTPUT_DIR = process.env.E2E_REAL_OUTPUT_DIR || path.join(os.tmpdir(), "touka-e2e-real");
+// 輸出都在 repo 外面；CI 把這個資料夾傳成產物。換了埠就換一個資料夾，兩套同時跑不會寫到同一處。
+export const OUTPUT_DIR =
+  process.env.E2E_REAL_OUTPUT_DIR ||
+  path.join(os.tmpdir(), PORT_BASE === DEFAULT_PORT_BASE ? "touka-e2e-real" : `touka-e2e-real-${PORT_BASE}`);
 export const SHOTS_DIR = path.join(OUTPUT_DIR, "shots");
 export const BACKEND_LOG = path.join(OUTPUT_DIR, "backend.log");
 
@@ -36,6 +57,11 @@ export const ASK_TIMED_OUT_TOOL_RESULT = "未在時限內回答";
 export const MCP_FORM_MESSAGE = "實際驗證：請填這個欄位";
 export const MCP_SERVER = "e2e";
 export const MCP_TOOL = `${MCP_SERVER}__ask_form`;
+export const FAKE_MCP_ORIGIN = `http://${LOOPBACK}:${FAKE_MCP_PORT}`;
+// 和 ToukaProxy/src/protocols/manager.py `_on_connection_lost` 的 WARNING 同一句開頭：產品判定這條 MCP 連線斷了
+export const MCP_LOST_LOG_LINE = `MCP 連線中斷 server=${MCP_SERVER}`;
+// 每次重連一行（JSON）；CI 會把整個輸出資料夾當產物傳出去（ADR-0295 決定 15）
+export const MCP_RECONNECTS_LOG = path.join(OUTPUT_DIR, "mcp-reconnects.log");
 export const SUBAGENT_GOAL = "實際驗證：子代理的目標";
 // 子代理卡片（ADR-0342 PR B）：每個情境的目標後面帶不同的字，Token Usage 才分得出是哪一次
 export const SUBAGENT_HOLD_GOAL = "實際驗證：扣住的子代理";

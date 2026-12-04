@@ -13,6 +13,7 @@ import {
   MODEL_NO_REPLY_REQUEST,
   REVIEWER_PROMPT_START,
   REVIEWER_REASON,
+  SERVER_KEEP_ALIVE_MS,
   toolRequestIn,
   toolSequenceIn,
 } from "./constants";
@@ -139,7 +140,7 @@ export function createFakeModel(): http.Server {
   // 「第幾次呼叫才等」：心跳的 init_prompt 只進第一輪，第二輪之後認不出來，只能數次數
   let holdAtCall = 0;
   let held: { res: http.ServerResponse; call: ModelCall }[] = [];
-  return http.createServer((req, res) => {
+  const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
@@ -204,6 +205,8 @@ export function createFakeModel(): http.Server {
       return answer(res, call);
     });
   });
+  server.keepAliveTimeout = SERVER_KEEP_ALIVE_MS;
+  return server;
 }
 
 /**

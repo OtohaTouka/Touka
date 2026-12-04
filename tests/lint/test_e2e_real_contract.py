@@ -15,6 +15,12 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/e2e-real.yml"
 BACKEND = ROOT / "tests/e2e/serve_real_backend.py"
+FAKE_MCP = ROOT / "tests/e2e/fake_mcp_server.py"
+E2E_LIB = ROOT / "ToukaChat/e2e-real/lib"
+NODE_SERVERS = ("fake_model.ts", "hook_sink.ts")
+# 產品的 HTTP 客戶端閒置 5 秒就丟連線；測試用的伺服器要撐得比它久很多，
+# 才不會兩邊同時到期（ADR-0295 決定 15）
+MIN_KEEP_ALIVE_S = 60
 PINNED_ACTION = re.compile(r"[^@]+@[0-9a-f]{40}")
 CREDENTIAL_USE = re.compile(r"\bsecrets\b|github\.token|GITHUB_TOKEN")
 READ_ONLY = {"contents": "read"}
@@ -206,3 +212,94 @@ def test_backend_keeps_the_network_guard_on() -> None:
 def test_backend_is_not_picked_up_by_automated_runners() -> None:
     # pytest 只收 test_*.py；run_all_smoke_tests 只收 smoke_*.py
     assert not BACKEND.name.startswith(("test_", "smoke_"))
+
+
+def _number(node: ast.expr) -> float | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, int | float):
+        return float(node.value)
+    return None
+
+
+def _module_number(tree: ast.Module, name: str) -> float | None:
+    for statement in tree.body:
+        if not isinstance(statement, ast.Assign):
+            continue
+        if any(isinstance(target, ast.Name) and target.id == name for target in statement.targets):
+            return _number(statement.value)
+    return None
+
+
+def _is_config_call(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "Config"
+    )
+
+
+def _uvicorn_keep_alive_s(source: str) -> float | None:
+    """`uvicorn.Config(..., timeout_keep_alive=...)` 的值；可以是數字或模組層級常數."""
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if not _is_config_call(node):
+            continue
+        for keyword in node.keywords:
+            if keyword.arg != "timeout_keep_alive":
+                continue
+            if isinstance(keyword.value, ast.Name):
+                return _module_number(tree, keyword.value.id)
+            return _number(keyword.value)
+    return None
+
+
+def _node_keep_alive_ms(source: str, constants: str) -> float | None:
+    """`server.keepAliveTimeout = ...` 的值（毫秒）；可以是數字或 constants.ts 匯出的常數."""
+    match = re.search(r"\.keepAliveTimeout\s*=\s*([A-Za-z_][A-Za-z0-9_]*|[0-9_]+)\s*;", source)
+    if not match:
+        return None
+    token = match.group(1)
+    if not token[0].isdigit():
+        constant = re.search(rf"export const {token}\s*=\s*([0-9_]+)\s*;", constants)
+        if not constant:
+            return None
+        token = constant.group(1)
+    return float(token.replace("_", ""))
+
+
+def test_fake_mcp_server_outlives_the_client_idle_timeout() -> None:
+    seconds = _uvicorn_keep_alive_s(FAKE_MCP.read_text(encoding="utf-8"))
+    assert seconds is not None and seconds >= MIN_KEEP_ALIVE_S
+
+
+@pytest.mark.parametrize("name", NODE_SERVERS)
+def test_node_fake_servers_outlive_the_client_idle_timeout(name: str) -> None:
+    constants = (E2E_LIB / "constants.ts").read_text(encoding="utf-8")
+    milliseconds = _node_keep_alive_ms((E2E_LIB / name).read_text(encoding="utf-8"), constants)
+    assert milliseconds is not None and milliseconds >= MIN_KEEP_ALIVE_S * 1000
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import uvicorn\nuvicorn.Config(app, port=1)\n",
+        "import uvicorn\nuvicorn.Config(app, timeout_keep_alive=5)\n",
+        "import uvicorn\nKEEP = 5\nuvicorn.Config(app, timeout_keep_alive=KEEP)\n",
+    ],
+)
+def test_keep_alive_check_rejects_short_or_missing(source: str) -> None:
+    seconds = _uvicorn_keep_alive_s(source)
+    assert seconds is None or seconds < MIN_KEEP_ALIVE_S
+
+
+@pytest.mark.parametrize(
+    ("source", "constants"),
+    [
+        ("const server = http.createServer(handler);\n", ""),
+        ("server.keepAliveTimeout = 5_000;\n", ""),
+        ("server.keepAliveTimeout = IDLE;\n", "export const IDLE = 5000;\n"),
+        ("server.keepAliveTimeout = MISSING;\n", "export const IDLE = 3_600_000;\n"),
+    ],
+)
+def test_node_keep_alive_check_rejects_short_or_missing(source: str, constants: str) -> None:
+    milliseconds = _node_keep_alive_ms(source, constants)
+    assert milliseconds is None or milliseconds < MIN_KEEP_ALIVE_S * 1000
