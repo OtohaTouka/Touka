@@ -520,13 +520,16 @@ _CARD_UNSHOWABLE_DETAIL: Final = (
 )
 
 
-def approval_denied_error(name: str, verdict: str, review_reason: str | None = None) -> str:
+def approval_denied_error(
+    name: str, verdict: str, review_reason: str | None = None, *, detail: str | None = None
+) -> str:
     """審批未通過的模型面結構化錯誤.
 
     verdict ∈ rejected/cancelled/timeout/queue_full/isolation_*/card_unshowable；審查員轉人時附上
-    它的理由（ADR-0318）。
+    它的理由（ADR-0318）。``detail`` 換掉預設說明：審批卡以外的核准畫面（演化部署、技能安裝）
+    畫不出來時，要改的不是這次呼叫的參數（ADR-0347）。
     """
-    detail = {
+    detail = detail or {
         "rejected": "The user rejected this tool call.",
         "cancelled": (
             "The approval was cancelled before anyone decided (the card was closed or the turn "
@@ -612,6 +615,16 @@ def auto_review_no_human_error(
         reason="auto_review_headless_terminal" if headless_terminal else "auto_review_escalated",
         touka_error_code=code.value,
     )
+
+
+def window_unshowable(
+    name: str, reasons: tuple[str, ...], *, detail: str | None = None
+) -> str | None:
+    """審批卡以外的核准畫面畫不出來：記一筆、回模型面的拒絕；沒有問題回 None（ADR-0347）。"""
+    if not reasons:
+        return None
+    _log_unshowable(name, reasons)
+    return approval_denied_error(name, CARD_UNSHOWABLE, detail=detail)
 
 
 def _refuse_unshowable(name: str, card: CardArguments) -> bool:

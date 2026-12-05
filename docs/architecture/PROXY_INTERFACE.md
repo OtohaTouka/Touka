@@ -2,6 +2,14 @@
 
 > **TL;DR** — JWT 雙軌 Token（Access 1h + Refresh 30d；`auth_service.py` `now_sec + 3600` 為 SSOT）；所有端點需 `Depends(get_verified_identity)` 或在 `endpoint_auth_allowlist.py`；三種模式 Manual/Auto/YOLO＋程式常數底線＋Auto 審查員（ADR-0246）；`/heartbeat/awaken` token 驗證唯一入口 `verify_heartbeat_token()` Depends；MCP workload OAuth（ADR-0207）只開 HEARTBEAT、要求單一 Proxy process＋local filesystem lock，enterprise 維持 fail-closed；MCP client／server 為 modern-only `2026-07-28`（ADR-0221），discovery 錯誤 fail-loud 不重連 legacy；`/v1/creation/*` 創建端點限 Owner/admin。
 
+## 其他核准畫面也照實畫看不見的字（2026-12-05，ADR-0347）
+
+- `tool_approval_request` 的 `review_reason`、`hook_reason` 是畫好的字（看不見的字、右到左的字變 `⟨U+XXXX⟩`，換行照留；`utils/approval_window.shown`）。欄位有無與空字串的意思不變。
+- `skill_creation_approval_request`：`source_code` 照 CPython 讀檔換行（CRLF 與單獨的 CR 都是 LF、檔頭 BOM 拿掉）再畫，`name`、`description`、`command` 是畫好的字。`server.py` 畫不出 Python 讀法（ADR-0346 的 P1～P5，另加 NUL）時不送這個事件，`request_mcp_creation` 回 `permission_denied`、`reason: "approval_card_unshowable"`。
+- `skill_install_approval_request`：`name`、`description`、`permissions`、`skill_id`、`command` 是畫好的字；`command` 與 `args` 每項另把空白、tab 畫成記號（前端用空白接成一行）；`env_requirements` 是原值（前端回傳 `env_vars` 的鍵）。市場項目的指令或參數畫不出來、型別不對（`command` 不是字串、`args`／`env_requirements` 不是字串清單）或環境變數名稱需要記號時不送這個事件，`request_skill_install` 回 `permission_denied`、`reason: "approval_card_unshowable"`（說明請使用者修正 `skill_market.json`）。
+- 舊終端通道的 `bash_approval_request`：`command` 是畫好的字；畫不出 shell 讀法的指令不送事件，`execute_command` 回 `permission_denied`、`reason: "approval_card_unshowable"`（見 `IDE_INTERFACE.md`）。
+- 前端照字串原樣顯示；EvolutionModal 與卡上理由那格不得加 `dir=auto` 或 `unicode-bidi: plaintext`。
+
 ## 靈魂看 git 的工具 `git`（2026-12-04，ADR-0341 git-integration PR 4b）
 
 - 新原生工具 `git`（`tools/builtin/git_tool.py`，讀取經 `services/git_read`，不跑 git）：`action` 是 `status`、`diff`（`path?` repo 內相對路徑、`staged?`、`max_lines?` 1～2,000）、`log`（`limit?` 1～50，預設 20）、`branches`。`diff` 的 `staged` 是暫存區對 HEAD，不然是工作區對暫存區；沒給 `path` 時列出有改動的檔（不含新檔；只從 status 的前 500 個檔裡挑，被截斷時說可能還有），給了是那個檔的 hunk（沒追蹤或被忽略的檔以 added 顯示全文）。專案只來自 ctx／session（不收參數），過共用專案根閘門（`structural=True`）。
