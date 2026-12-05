@@ -34,6 +34,7 @@ from src.services.authorization_gateway import can_access_session
 from src.services.chat_trim_wait import ClosingSave, closing_saves
 from src.services.destructive_ops import running_heartbeats
 from src.services.dispatchers import dispatch_group_stream, get_stream_generator
+from src.services.git_turn_changes import NO_TURN_FILES, TurnFilesTracker, turn_files_tracker
 from src.services.hooks import events as hook_events
 from src.services.hooks.lifecycle import notify_stop_failure
 from src.services.hooks.stopping import stopped_since_start
@@ -47,6 +48,7 @@ from src.utils.history_manager import TreeMessageManager
 from src.utils.mcp_request_identity import is_group_model
 from src.utils.presence import TURN_STREAM_ID
 from src.utils.session_scope import is_ui_turn_base
+from src.utils.sse import sse_line
 from src.utils.task_utils import spawn_logged
 from src.utils.text_position import utf16_len
 from src.utils.time_utils import get_current_epoch
@@ -155,8 +157,12 @@ async def _pump_ui_stream(
     requester: AgentIdentity,
     admission: UiPersistence,
     execution: AgentIdentity | None = None,
+    turn_files: TurnFilesTracker = NO_TURN_FILES,
 ) -> None:
-    """明示 UI 契約：固定基底、獨立生成/保存終態；不自動保存生成失敗的部分。"""
+    """明示 UI 契約：固定基底、獨立生成/保存終態；不自動保存生成失敗的部分。
+
+    ``turn_files``：回合卡片（ADR-0341 PR 3），生成前拍快照；正常結束與出錯時送卡片，按停止不送。
+    """
     result: SaveResult = _unknown_ui_save()
     snapshot: SessionSnapshot | None = None
     full_content = ""
@@ -174,6 +180,7 @@ async def _pump_ui_stream(
             if execution:
                 session_service.require_scope(snapshot.session, execution)
         generating = True
+        await turn_files.start()
         async for chunk in gen:
             if not await stream_buffer_service.append(session_id, chunk, stream_id=stream_id):
                 return
@@ -183,6 +190,14 @@ async def _pump_ui_stream(
         await stream_buffer_service.finish(session_id, "cancelled", stream_id=stream_id)
         raise
     except UiGenerationStopped as stopped:
+        await _send_turn_files(
+            turn_files,
+            session_id,
+            stream_id,
+            tool_steps,
+            started=generating,
+            ending=stopped.generation,
+        )
         await stream_buffer_service.finish(
             session_id,
             stopped.generation,
@@ -193,6 +208,9 @@ async def _pump_ui_stream(
         )
         return
     except Exception:
+        await _send_turn_files(
+            turn_files, session_id, stream_id, tool_steps, started=generating, ending="error"
+        )
         await stream_buffer_service.finish(
             session_id,
             "error",
@@ -201,6 +219,9 @@ async def _pump_ui_stream(
         )
         return
     else:
+        await _send_turn_files(
+            turn_files, session_id, stream_id, tool_steps, started=True, ending="done"
+        )
         if admission.mode == "incognito":
             result = SkippedResult(status="skipped", reason="incognito")
         elif not full_content.strip() and not tool_steps.node_fields():
@@ -239,6 +260,34 @@ async def _pump_ui_stream(
         )
     finally:
         await gen.aclose()
+
+
+async def _send_turn_files(
+    tracker: TurnFilesTracker,
+    session_id: str,
+    stream_id: str,
+    tool_steps: ToolStepCollector,
+    *,
+    started: bool,
+    ending: str,
+) -> None:
+    """回合卡片：送給畫面，也記進這一輪要存的欄位（無痕照常顯示、不存）.
+
+    還沒開始生成、按停止的不比對；正常結束與出錯照送。送不出去只記 log，這一輪照常收尾。
+    比對中被取消（最多 3 秒）：串流照取消收尾再往外丟，不留下沒收尾的串流。
+    """
+    if not started or ending == "cancelled":
+        return
+    try:
+        event = await tracker.finish()
+        if event is not None:
+            tool_steps.feed(event)
+            await stream_buffer_service.append(session_id, sse_line(event), stream_id=stream_id)
+    except asyncio.CancelledError:
+        await stream_buffer_service.finish(session_id, "cancelled", stream_id=stream_id)
+        raise
+    except Exception:
+        logger.exception("Sending the turn's file card failed; the turn still ends normally.")
 
 
 def _extract_delta_text(line: str) -> str:
@@ -658,6 +707,8 @@ async def dispatch_request(
             admission = admission.model_copy(update={"revision": snapshot.revision})
         else:
             execution = None
+        # 回合卡片的專案在建立串流之前解析：出錯時還沒有收不了尾的串流（ADR-0341 PR 3）
+        turn_files = await turn_files_tracker(context, session_id, identity)
         # 換綁對話的交易期間按的停止在這裡擋下（同一對話之後的請求清不掉，見 hooks.stopping）
         _refuse_if_stopped(context)
         try:
@@ -671,7 +722,7 @@ async def dispatch_request(
         producer = spawn_logged(
             _pump_ui_stream(
                 stream_generator(), session_id, entry.stream_id, model_name, requester, admission,
-                execution,
+                execution, turn_files,
             ),
             name=f"ui-stream-pump:{session_id}",
         )

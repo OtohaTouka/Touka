@@ -2985,7 +2985,36 @@
       "added": "Added",
       "modified": "Modified",
       "deleted": "Deleted",
-      "unchanged": "Unchanged"
+      "unchanged": "Unchanged",
+      "unreadable": "Not read"
+    },
+    "turn": {
+      "label": "Files changed this turn",
+      "summary": "Changed {{count}} files this turn",
+      "summary_one": "Changed {{count}} file this turn",
+      "summary_other": "Changed {{count}} files this turn",
+      "commits": "{{count}} new commits",
+      "commits_one": "{{count}} new commit",
+      "commits_other": "{{count}} new commits",
+      "commits_max": "{{count}} or more new commits",
+      "commits_unknown": "Could not count this turn's new commits (for example, history was rewritten)",
+      "config_changed": "Git settings or ignore rules changed: some changes may not be listed",
+      "truncated": "Only the first {{count}} files are listed",
+      "unlisted": "{{count}} more items with unsafe or over-long names are not listed",
+      "repo": "Another repo",
+      "state": {
+        "busy": "Several turns were being compared at once; this turn was not compared",
+        "failed": "Comparing failed; this turn was not compared",
+        "too_large": "The project is too large; this turn was not compared",
+        "timeout": "Comparing or checking the project folder took too long; this turn was not compared",
+        "unsupported": "This repo's format was not supported for part of this turn; this turn was not compared",
+        "no_git": "The project's git could not be read for part of this turn; this turn was not compared",
+        "outside": "The git data was outside the project for part of this turn; this turn was not compared"
+      },
+      "summary_more": "Changed more than {{count}} files this turn",
+      "head_moved": "HEAD moved without new commits (for example, a reset or a branch switch)",
+      "unlisted_one": "{{count}} more item with an unsafe or over-long name is not listed",
+      "unlisted_other": "{{count}} more items with unsafe or over-long names are not listed"
     }
   }
 }
