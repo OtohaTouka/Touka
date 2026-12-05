@@ -120,8 +120,10 @@ test.describe("技能安裝視窗", () => {
         (event) => event.type === "skill_install_approval_request" && event.skill_id === MARKET_SKILL_SHOWN,
       );
       expect(request?.id).toBeTruthy();
-      await rejectTerminalApproval(adminToken, String(request?.id));
+      // 先關視窗再拒絕：拒絕送到之後視窗可能自己收掉，那時再按會撲空
       await dialog.getByRole("button", { name: "下次再說", exact: true }).click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await rejectTerminalApproval(adminToken, String(request?.id));
       await expect(afterToolReply(page)).toBeVisible({ timeout: 30_000 });
       expect(await lastToolResultForModel()).toContain("Rejected");
     } finally {
