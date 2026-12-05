@@ -1815,6 +1815,8 @@ class ProtocolManager:
         request_context: McpRequestContext,
     ) -> McpCompleteOutcome:
         """在明確 request context 下呼叫工具並回傳 canonical outcome。"""
+        # 只轉送這兩個名字，ToukaIDE 的終端、寫檔、git commit 從這裡叫不到（ADR-0246）。要轉送
+        # 它們時，IDE 的確認畫面要一起改成只顯示 Touka 畫好的字（ADR-0347「不做」第 1 條）。
         if server_name == "ToukaUI" and tool_name in ["openDiff", "closeDiff"]:
             try:
                 result = await call_ide_tool(
