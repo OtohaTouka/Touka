@@ -10,6 +10,14 @@
 - 舊終端通道的 `bash_approval_request`：`command` 是畫好的字；畫不出 shell 讀法的指令不送事件，`execute_command` 回 `permission_denied`、`reason: "approval_card_unshowable"`（見 `IDE_INTERFACE.md`）。
 - 前端照字串原樣顯示；EvolutionModal 與卡上理由那格不得加 `dir=auto` 或 `unicode-bidi: plaintext`。
 
+## 靈魂看 git 的工具 `git`（2026-12-04，ADR-0341 git-integration PR 4b）
+
+- 新原生工具 `git`（`tools/builtin/git_tool.py`，讀取經 `services/git_read`，不跑 git）：`action` 是 `status`、`diff`（`path?` repo 內相對路徑、`staged?`、`max_lines?` 1～2,000）、`log`（`limit?` 1～50，預設 20）、`branches`。`diff` 的 `staged` 是暫存區對 HEAD，不然是工作區對暫存區；沒給 `path` 時列出有改動的檔（不含新檔；只從 status 的前 500 個檔裡挑，被截斷時說可能還有），給了是那個檔的 hunk（沒追蹤或被忽略的檔以 added 顯示全文）。專案只來自 ctx／session（不收參數），過共用專案根閘門（`structural=True`）。
+- 核准：四個動作都是 `read_only`（`BUILTIN_TOOL_RISK`、範例政策），三種模式都直接放行；子代理（含只能看的）也能用（`permissions.json` 的 Subagent 名單加 `git`；Owner 是 `*`、Debugger 繼承）。
+- 輸出是純文字：檔名、分支、worktree 裡看不見的字元、一般空白以外的空白、異體字選擇符與點字空白寫成 `\u{XXXX}`（`utils/hidden_text.escape_hidden(name=True)`；結尾是 `}`，後面的字才算新的字），反斜線寫成兩個；作者、commit 訊息與 diff 的行另外留下 tab、全形空白、表情符號的選擇符；diff 每個內容行都是 CRLF 時行尾的 CR 不顯示、整份說一次，只有部分是就每個都寫出來；`\ No newline at end of file` 原樣。組到 60 KB 就停；在執行緒裡分段把疑似金鑰換成 `<redacted>`（`utils/secrets.mask_found_secrets`，超過時多看截斷點後 8 KB；多看那段被切到時，整段遮完後尾端那串像金鑰的字最多拿掉 8 KB；私鑰從開頭標記遮到最後並換成 `<redacted to the end: a private key starts here>`），再截到 60 KB（結尾 `[output cut at 60 KB]`）。commit 時間換算不了顯示 `?`。`.env` 類、私鑰與帳密檔、Touka 密碼檔只說隱藏。
+- 錯誤一律 `build_tool_error`：`reason` 是 `bad_action`、`no_project`（沒有專案或閘門拒絕）、`busy`（`internal_error`：讀 git 的名額滿了，或同一個靈魂〔含它派出的子代理〕已經有一個讀取在跑；建議重試一次）、`path`（`validation_error`）、`secret_scan`（疑似金鑰太多或掃不完，整份不給）；讀不了照 `state`：`no_git` 是 `resource_not_found`、`timeout` 是 `timeout_exceeded`，其他是 `permission_denied`。
+- 端點、OpenAPI、錯誤碼都不變。
+
 ## 專案的 git 畫面端點（2026-12-04，ADR-0341 git-integration PR 2）
 
 - 新路由 `routers/project_git.py`（只讀，`/v1` 對等）：`GET /v1/ui/projects/{id}/git/head` 回 `GitHeadView` `{state, reason, branch, detached, head, worktrees, push_to_main}`；`GET /v1/ui/projects/{id}/git` 回 `GitStatusView`（再加 `recent_commits`〔≤5〕、`counts`、`files`〔≤500，`staged`／`worktree` 照 porcelain v2 的 XY〕、`truncated`、`approximate`、`untracked_listed`）；`GET /v1/ui/projects/{id}/git/diff?path=&base=HEAD|<40 hex>&expect=<40 hex>` 回 `GitDiffView` `{path, status, binary, too_large, hidden, additions, deletions, lines, truncated, changed_since, hash}`。

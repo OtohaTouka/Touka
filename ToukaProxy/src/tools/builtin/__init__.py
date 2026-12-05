@@ -45,6 +45,7 @@ from .evolution import (
 from .evolution import (
     write_mcp_implementation as write_mcp_implementation,
 )
+from .git_tool import git as git
 from .git_write_tool import git_write as git_write
 from .interaction import ask_user as ask_user
 from .local_helper import local_files as local_files
@@ -118,7 +119,8 @@ tool_registry = {
     "stop_command": lambda **kwargs: __import__(
         "src.tools.terminal", fromlist=["stop_command"]
     ).stop_command(**kwargs),
-    # git 寫入（ADR-0341）：只在專用空間的專案、在執行器裡跑
+    # git（ADR-0341）：看（只讀、不跑 git）與寫入（只在專用空間的專案、在執行器裡跑）
+    "git": git,
     "git_write": git_write,
     # in-process 子代理派發（Phase 1 MVP；延遲載入避免 import factory/handlers 連鎖）
     "dispatch_subagent": lambda **kwargs: __import__(

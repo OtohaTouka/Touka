@@ -106,6 +106,15 @@
           "new_branch": "dangerous"
         }
       },
+      "git": {
+        "action_param": "action",
+        "actions": {
+          "status": "read_only",
+          "diff": "read_only",
+          "log": "read_only",
+          "branches": "read_only"
+        }
+      },
       "project_tools": {
         "action_param": "action",
         "actions": {
