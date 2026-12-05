@@ -35,6 +35,7 @@ from src.utils.git_command import (
     CREDENTIAL_FILE_SUFFIXES,
     PRIVATE_KEY_NAMES,
     PRIVATE_KEY_SUFFIXES,
+    is_protected_branch,
 )
 from src.utils.git_config import MAX_CONFIG_BYTES, parse_config
 from src.utils.git_diff import MAX_DIFF_BYTES, MAX_DIFF_LINES, is_binary, text_diff
@@ -89,6 +90,10 @@ MAX_HASH_BYTES = 256 * 1024 * 1024  # 一次請求為了比內容讀進的檔案
 MAX_IGNORE_TOTAL = 4 * 1024 * 1024  # 一次請求讀進的忽略規則檔合計
 MAX_STATUS_FILES = 500
 MAX_LOG = 50
+# commit 訊息第一行與作者名的上限（commit 物件可到 32 MiB，原樣交出去會卡住回應與顯示）
+MAX_SUBJECT_CHARS = 1_000
+MAX_AUTHOR_CHARS = 200
+CUT_MARK = "\u2026"
 RECENT_COMMITS = 5
 MAX_TURN_FILES = 200
 MAX_TURN_COMMITS = 50
@@ -151,7 +156,12 @@ class CommitInfo:
 
 @dataclass(frozen=True)
 class HeadSummary:
-    """頂列：``state`` 不是 ``ok`` 時其他欄位是空的."""
+    """頂列：``state`` 不是 ``ok`` 時其他欄位是空的.
+
+    ``push_to_main``：照 repo 自己的設定，人在終端不帶參數 ``git push`` 會推到 main 或 master
+    （``push.default`` 是 upstream 而這個分支的 merge 指到它們，或 ``remote.*.push`` 把別的
+    分支推過去）。
+    """
 
     state: str
     reason: str | None = None
@@ -159,6 +169,7 @@ class HeadSummary:
     detached: str | None = None
     head: CommitInfo | None = None
     worktrees: tuple[git_refs.Worktree, ...] = ()
+    push_to_main: bool = False
 
 
 @dataclass(frozen=True)
@@ -350,9 +361,15 @@ def _commit(repo: _Repo, oid: str) -> Commit:
     return parse_commit(repo.store.read(oid, kind="commit").data)
 
 
+def _cut(text: str, limit: int, *, cut: bool = False) -> str:
+    """超過 ``limit`` 字（或讀的時候已經切過）就切掉並接 ``CUT_MARK``."""
+    return text[:limit] + CUT_MARK if cut or len(text) > limit else text
+
+
 def _info(oid: str, commit: Commit) -> CommitInfo:
-    author = commit.author.split(" <", 1)[0]
-    return CommitInfo(oid, oid[:SHORT_ID], commit.subject, commit.time, author)
+    author = _cut(commit.author.split(" <", 1)[0], MAX_AUTHOR_CHARS)
+    subject = _cut(commit.subject, MAX_SUBJECT_CHARS, cut=commit.subject_cut)
+    return CommitInfo(oid, oid[:SHORT_ID], subject, commit.time, author)
 
 
 def _tree_of(repo: _Repo, commit_id: str | None) -> dict[bytes, tuple[int, str]]:
@@ -663,7 +680,37 @@ def _head_fields(repo: _Repo) -> dict[str, Any]:
     worktrees = git_refs.list_worktrees(rm, repo.root, repo.dirs.common_dir)
     head = _info(repo.head_id, _commit(repo, repo.head_id)) if repo.head_id else None
     branch, detached = repo.head.branch, repo.head.detached
-    return {"branch": branch, "detached": detached, "head": head, "worktrees": tuple(worktrees)}
+    fields = {"branch": branch, "detached": detached, "head": head, "worktrees": tuple(worktrees)}
+    return fields | {"push_to_main": _push_to_main(repo.config, branch)}
+
+
+def _branch_name(ref: str) -> str:
+    """推送目的地的簡寫（照 git）：``refs/heads/main``、``heads/main``、``main`` 都是 main."""
+    return ref.removeprefix("refs/").removeprefix("heads/")
+
+
+def _push_to_main(config: RepoConfig, branch: str | None) -> bool:
+    """不帶參數的 push 可能推到 main 或 master（只看 repo 自己的設定；寧可多報）.
+
+    算的：``remote.*.push`` 的目的地是 main／master（簡寫、同名推同名也算：本機的 main 代理人改
+    ref 檔就能移動）、有萬用字元或是 ``:``；``push.default=matching``；任何 ``remote.*.mirror``；
+    config 有 include（讀不全）；目前的分支不是 main／master，而它的上游（``branch.<b>.merge``）是
+    （``push.default`` 可能寫在看不到的全域設定）。目前就在 main 上時不算（人推 main 是預期的）。
+    """
+    if config.has_include or config.mirror or config.push_default == "matching":
+        return True
+    for spec in config.push_specs:
+        if spec.startswith("^"):
+            continue
+        source, colon, target = spec.removeprefix("+").partition(":")
+        # 沒寫目的地的 HEAD 是推目前的分支到同名，和沒設定時一樣（目前就在 main 上時不算）
+        target = (target if colon else source).strip()
+        if not target or "*" in target or is_protected_branch(_branch_name(target)):
+            return True
+    if branch is None or is_protected_branch(branch):
+        return False
+    merge = dict(config.merges).get(branch)
+    return merge is not None and is_protected_branch(_branch_name(merge))
 
 
 def _status(repo: _Repo) -> GitStatus:

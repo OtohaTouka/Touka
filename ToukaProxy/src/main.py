@@ -94,6 +94,7 @@ from .routers.models import router as models_router
 from .routers.observability import check_embedding_index_at_startup, collect_memory_notices
 from .routers.observability import router as observability_router
 from .routers.permissions import router as permissions_router
+from .routers.project_git import router as project_git_router
 from .routers.project_rules import router as project_rules_router
 from .routers.proxy import router as proxy_router
 from .routers.setup import router as setup_router
@@ -763,6 +764,7 @@ CORE_ROUTERS = [
     system_router,
     ui_sessions_router,
     project_rules_router,  # ADR-0340 E3：給審查員的專案規則
+    project_git_router,  # ADR-0341 PR 2：專案的 git 畫面（只讀）
     ui_interjections_router,
     setup_router,
     feedback_router,

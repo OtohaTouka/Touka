@@ -371,6 +371,18 @@
     "msg": "規則裡有看不見的字元（例如零寬、改變文字方向或從網頁複製帶進來的軟連字號），請刪掉再存",
     "i18n": "error.project.rules_hidden_characters"
   },
+  "PROJECT_GIT_BUSY": {
+    "id": 1233,
+    "status": 429,
+    "msg": "同時讀 git 的請求太多，請稍後再重新整理",
+    "i18n": "error.project.git_busy"
+  },
+  "PROJECT_GIT_UNSUPPORTED": {
+    "id": 1234,
+    "status": 409,
+    "msg": "讀不了這個專案的 git（沒有 git、格式不支援、git 資料在專案外、太大或讀太久）",
+    "i18n": "error.project.git_unsupported"
+  },
   "TERMINAL_APPROVAL_NOT_FOUND": {
     "id": 1208,
     "status": 404,

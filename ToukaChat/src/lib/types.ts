@@ -13,6 +13,11 @@ export type BufferedStreamState = components['schemas']['BufferedStreamState'];
 export type Interjection = components['schemas']['Interjection'];
 export type ReviewerRulesView = components['schemas']['ReviewerRulesView'];
 export type ReviewerRulesImport = components['schemas']['ReviewerRulesImport'];
+export type GitCommitView = components['schemas']['GitCommitView'];
+export type GitHeadView = components['schemas']['GitHeadView'];
+export type GitStatusView = components['schemas']['GitStatusView'];
+export type GitFileView = components['schemas']['GitFileView'];
+export type GitDiffView = components['schemas']['GitDiffView'];
 // 任務清單（ADR-0343）：串流事件的精簡版、讀取入口的完整版
 export type TaskListSummary = components['schemas']['TaskListSummary'];
 export type TaskListView = components['schemas']['TaskListView'];

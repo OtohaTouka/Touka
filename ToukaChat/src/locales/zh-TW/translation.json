@@ -2912,7 +2912,68 @@
       "rules_file_missing": "專案根目錄沒有 AGENTS.md，可以直接在欄位裡寫規則。",
       "rules_file_unreadable": "專案根目錄的 AGENTS.md 不是一般檔案（例如捷徑或資料夾），沒有匯入。",
       "rules_file_too_large": "AGENTS.md 超過 256 KB，請直接在欄位裡貼上要給審查員的部分。",
-      "rules_hidden_characters": "規則裡有看不見的字元（例如零寬、改變文字方向，或從網頁複製帶進來的軟連字號），請刪掉再存。"
+      "rules_hidden_characters": "規則裡有看不見的字元（例如零寬、改變文字方向，或從網頁複製帶進來的軟連字號），請刪掉再存。",
+      "git_busy": "同時讀 git 的請求太多，請稍後再重新整理",
+      "git_unsupported": "讀不了這個專案的 git"
+    }
+  },
+  "git": {
+    "heading": "Git",
+    "refresh": "重新整理 git 狀態",
+    "loading": "讀取中…",
+    "failed": "讀不到 git 狀態",
+    "branch": "分支 {{branch}}",
+    "detached": "沒有在分支上（{{commit}}）",
+    "no_commits": "還沒有 commit",
+    "recent_commits": "最近的 commit",
+    "changes": "改動",
+    "no_changes": "沒有改動",
+    "group": {
+      "conflicts": "衝突",
+      "staged": "已暫存",
+      "unstaged": "已修改",
+      "untracked": "新檔"
+    },
+    "approximate": "這個 repo 有 Touka 不讀的設定（換行轉換、include 等），狀態可能和 git 算的不同",
+    "untracked_not_listed": "忽略規則太多，新檔不列",
+    "truncated": "只列前 {{count}} 個檔",
+    "push_to_main": "注意：在終端不帶參數 git push 可能會推到 main 或 master（這個 repo 的設定，或這個分支的上游是 main）",
+    "push_unknown": "看不出不帶參數的 git push 會推到哪裡",
+    "run_warning": "在這個資料夾自己打 git 指令時，git 會照 repo 裡的設定執行程式（靈魂改得到）；推送前先檢查，或用乾淨的 clone。",
+    "label_separator": "，",
+    "worktrees": "另外開了 {{count}} 個 worktree",
+    "worktree_item": "{{name}}：{{branch}}",
+    "worktree_detached": "{{name}}：沒有在分支上",
+    "chip_label": "專案 {{project}}，分支 {{branch}}",
+    "chip_label_no_branch": "專案 {{project}}",
+    "open_diff": "看 {{path}} 的 diff",
+    "state": {
+      "no_git": "這個專案資料夾自己沒有 git（上層資料夾可能有）",
+      "unsupported": "這個 repo 的格式不支援",
+      "outside": "git 資料在專案外，看不到",
+      "too_large": "專案太大，git 狀態不列",
+      "timeout": "讀 git 太久，請稍後再試",
+      "git_zone": "專案根包含代理人資料夾，git 狀態不列",
+      "ignore_rules": "忽略規則太多，git 狀態不列",
+      "unreadable": "讀不了這個專案的 git"
+    },
+    "diff": {
+      "against_head": "和上次 commit 比",
+      "against_commit": "和 commit {{commit}} 比",
+      "changed_since": "看過之後這個檔又改過，下面是現在的內容",
+      "hidden": "這個檔可能有密碼或金鑰，不顯示內容",
+      "binary": "二進位檔，不顯示內容",
+      "too_large": "檔案太大或改動太多，不顯示內容",
+      "truncated": "只顯示前面的部分",
+      "crlf": "這個檔用 CRLF 換行：每行結尾的 CR 沒有顯示",
+      "not_available": "這個項目看不了 diff",
+      "failed": "讀不到 diff"
+    },
+    "change": {
+      "added": "新增",
+      "modified": "修改",
+      "deleted": "刪除",
+      "unchanged": "沒有改變"
     }
   }
 }

@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { ChatArea } from '@/components/chat/ChatArea';
 import { MainAreaControls } from '@/components/layout/MainAreaControls';
+import { ProjectBranchChip } from '@/components/layout/ProjectBranchChip';
 import { MobileMenuButton } from '@/components/layout/MobileMenuButton';
 import {
   MessageSquare,  BarChart4,
@@ -269,7 +270,7 @@ function ChatLobby() {
       {isMobile ? (
         <main id="main-content" className="flex-1 flex flex-col min-w-0 relative h-full">
           <header className={cn("border-b border-border flex items-center justify-between shrink-0 bg-background z-20 h-16 px-4")}>
-             <div className="flex items-center gap-1">
+             <div className="flex items-center gap-1 min-w-0">
                 <Sheet open={!isSidebarCollapsed} onOpenChange={(open) => setIsSidebarCollapsed(!open)}>
                   <SheetTrigger asChild>
                     <MobileMenuButton />
@@ -294,6 +295,7 @@ function ChatLobby() {
                   <MessageSquare className="text-primary shrink-0" size={24} />
                   <h1 className="text-lg font-black tracking-tight uppercase italic truncate">Touka</h1>
                 </div>
+                {viewMode === "chat" && <ProjectBranchChip />}
              </div>
               <div className="flex items-center gap-2">
                 <button onClick={handleToggleRightSidebar} className={cn("p-1.5 rounded-lg transition-colors", isRightSidebarOpen ? "bg-primary/10 text-primary" : "text-muted-foreground")}>
@@ -367,6 +369,7 @@ function ChatLobby() {
                 onToggleRightSidebar={handleToggleRightSidebar}
                 isSettingsOpen={viewMode === "settings"}
                 onToggleSettings={() => setViewMode(viewMode === "settings" ? "chat" : "settings")}
+                projectSlot={viewMode === "chat" ? <ProjectBranchChip /> : null}
               />
 
               <div className="flex-1 overflow-hidden relative">
