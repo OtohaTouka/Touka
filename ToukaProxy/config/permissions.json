@@ -31,7 +31,8 @@
         "execute_command",
         "get_command_result",
         "stop_command",
-        "dev_channel"
+        "dev_channel",
+        "git"
       ],
       "denied_tools": ["update_my_soul", "edit_soul"],
       "allowed_mcp_servers": []

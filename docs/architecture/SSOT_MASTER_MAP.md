@@ -788,7 +788,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/services/dev_channel_failures.py` | 最近工具失敗（只在記憶體，以靈魂與對話分開）；只由 `react_core.run_react_loop` 寫。 |
 | `ToukaProxy/src/services/dev_channel_auth.py` 的 `require_dev_channel_token` | 開發者入口唯一的閘：開關檔讀檔出錯時不判斷憑證、一律 503 `DEV_CHANNEL_BUSY`；其餘憑證錯 401、開關關著或開啟者已不是啟用中的管理員 404；只回開關狀態，不產生身分。 |
 | `ToukaProxy/src/services/authorization_gateway.py` 的 `is_active_admin` | 開啟者現在是不是啟用中的管理員（開發者閘與 `owned_only_by_active_admin` 共用）。 |
-| `ToukaProxy/src/utils/hidden_text.py` 的 `has_hidden_characters` | 看不見的字元（控制、格式、私用、代理對、未指派、行與段落分隔）判斷；開發者通道的公告與對象用它拒收；審批卡用單字判斷 `is_hidden_character` 決定哪些字畫成記號（`utils/card_text`，ADR-0346）。另有兩份同樣的類別清單：命令列小工具（只用標準函式庫）與設定頁的 `ToukaChat/src/lib/visible_text.ts`（兩者再加變體選擇符，用來顯示時跳脫）；`test_dev_channel_cli.py` 與 `test_dev_channel_visible_text_sync.py` 比對三份一致。 |
+| `ToukaProxy/src/utils/hidden_text.py` 的 `has_hidden_characters` | 看不見的字元（控制、格式、私用、代理對、未指派、行與段落分隔）判斷；開發者通道的公告與對象用它拒收；審批卡用單字判斷 `is_hidden_character` 決定哪些字畫成記號（`utils/card_text`，ADR-0346）。另有兩份同樣的類別清單：命令列小工具（只用標準函式庫）與設定頁的 `ToukaChat/src/lib/visible_text.ts`（兩者再加變體選擇符，用來顯示時跳脫）；`test_dev_channel_cli.py` 與 `test_dev_channel_visible_text_sync.py` 比對三份一致。同檔的 `escape_hidden` 是 git 工具的顯示跳脫（見「靈魂看 git 的工具」那列）。 |
 | `ToukaProxy/src/services/active_work.py` 的 `active_work_counts` | 正在跑的工作數量（七類加合計；串流含還沒開始串流的網頁請求，要在事件迴圈上呼叫）；開發者入口與遊戲開發期間更新 Docker 前的檢查都用它，各類數字只從各自的登記表算。 |
 
 ### 3-K. 資訊安全守衛層：只信任 Touka 自己的網頁（ADR-0337）
@@ -822,6 +822,7 @@ repo 是代理人寫得到的：讀取一律在 proxy 內用純 Python 讀 `.git
 | 讀 git 的專案根、走訪與讀專案檔（帶 stat） | `ResourceManager.git_root`（一個請求一個 `GitRoot`：根與區只驗一次，之後路上每一層比對區的身分）、`git_walk`（走一次專案根、連結也列出、`skip_name` 的名稱不 lstat、資料夾讀到 `max_names` 個名稱算太大、途中遇到區整個拒絕）、`project_read`（附開檔後的 fstat；開檔前後要是同一個檔） |
 | git 寫入（`commit`、`new_branch`，PR 4a） | 檢查與流程 `services/git_write.py`（`commit`、`new_branch`、`GitRunner` 合約、`GitWriteRefused`）；工具與執行器呼叫 `tools/builtin/git_write_tool.py`（`ExecutorGit`）；前綴、分支名、檔名與訊息的判斷 `utils/git_command.py`；風險 `models/safety.py` 的 `BUILTIN_TOOL_RISK`、`MIN_TOOL_RISK`、`SUBAGENT_DENIED_TOOLS`；專用空間以外 DENY `services/isolation/policy.py` |
 | git 畫面（頂列、側欄、diff，PR 2） | 端點 `routers/project_git.py`（`/ui/projects/{id}/git/head`、`/git`、`/git/diff`；回應 `models/project_git.py`）；推到 main 的判斷 `services/git_read._push_to_main`（設定來自 `utils/git_config.py` 的 `push_default`、`merges`、`push_specs`）；前端資料層 `hooks/useProjectGit.ts`、顯示跳脫與狀態說明 `lib/git_display.ts`（`shownGitText`、`gitStateKey`、`gitFileGroups`） |
+| 靈魂看 git 的工具 `git`（PR 4b） | `tools/builtin/git_tool.py`（`git`、`ACTIONS`、`MAX_OUTPUT_BYTES`、`MASK_LOOKAHEAD_BYTES`、每個靈魂同時一個讀取 `_PER_SOUL`，子代理算派它的靈魂）；log 的預設與上限 `services/git_read.py` 的 `DEFAULT_LOG`、`MAX_LOG`；合約 `tools/contracts.py` 的 `GIT_ACTION_CONTRACTS`；顯示跳脫 `utils/hidden_text.escape_hidden`（字元同前端 `lib/git_display.ts`，寫成 `\u{XXXX}`，`test_git_tool.py` 對照）；遮金鑰 `utils/secrets.mask_found_secrets`（`find_secrets` 的樣式；私鑰從開頭標記遮到最後，換成 `PRIVATE_KEY_TO_END`） |
 
 ### 4. 工具調用大一統 (Unified Tooling SSOT)
 *   **調用模式**: 系統全面收攏為 **Command-Action Dispatcher** 模式。

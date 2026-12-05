@@ -493,6 +493,20 @@ GIT_WRITE_SCHEMA = {
     },
 }
 
+GIT_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "git",
+        "description": (
+            "看這段對話的專案的 git（只讀，不跑 git、不會改任何東西）：status（分支、檔案狀態、最近的 "
+            "commit）、diff（一個檔的改動；不給 path 時列出有改動的檔；staged 看已暫存的）、log（最近的 "
+            "commit）、branches。.env 與私鑰一類的檔只說隱藏；輸出最多 60 KB，疑似金鑰會遮掉。"
+            "要 commit 或建分支用 git_write。"
+        ),
+        "parameters": native_parameters("git"),
+    },
+}
+
 ASK_USER_SCHEMA = {
     "type": "function",
     "function": {
@@ -645,6 +659,7 @@ builtin_tools_schema = [
     EXECUTE_COMMAND_SCHEMA,
     GET_COMMAND_RESULT_SCHEMA,
     STOP_COMMAND_SCHEMA,
+    GIT_SCHEMA,
     GIT_WRITE_SCHEMA,
     SEND_MESSAGE_SCHEMA,
     *FILE_VERB_SCHEMAS,
