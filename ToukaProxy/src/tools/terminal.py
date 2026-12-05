@@ -561,7 +561,9 @@ async def _execute_core(
                 "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command,
             ]
         else:
-            cmd_args = ["wsl", "--cd", win_to_wsl_path(cwd), "bash", "-c", command]
+            # --exec：不經發行版的預設 shell，指令只被 bash 讀一次（和審批卡的讀法相同）；
+            # --cd 要在它前面（--exec 之後 wsl.exe 不再解析選項）。ADR-0346 修訂。
+            cmd_args = ["wsl", "--cd", win_to_wsl_path(cwd), "--exec", "bash", "-c", command]
         prepared = await prepare_command(
             scope, cmd_args, clean_env, Path(cwd), max_seconds=executor_max_seconds(timeout)
         )
