@@ -580,10 +580,11 @@ DISPATCH_SUBAGENT_SCHEMA = {
     "function": {
         "name": "dispatch_subagent",
         "description": (
-            "派出一個 in-process 子代理（Touka 內部執行，不外派外部 AI）非同步完成"
-            "單一自包含任務。立即回傳 callback_token——之後用 mission_tools("
+            "派出一個 in-process 子代理（Touka 內部執行，不外派外部 AI）完成單一自包含任務。"
+            "對話綁專案、可寫的子代理一律等它做完才回、直接帶回結果（它改的檔才列在這一回合）；"
+            "只能看的（read_only=true 或對話沒綁專案）立即回傳 callback_token——之後用 mission_tools("
             "action='await_dispatch_result', callback_token=...) 等待結果，期間可先"
-            "做其他事；這一輪沒有 mission_tools 時，改成等子代理做完才回、直接帶回結果。"
+            "做其他事；這一輪沒有 mission_tools 時，一律等子代理做完才回。"
             "子代理以受限工具面（Subagent）獨立執行、看不到你的對話上下文、"
             "也無法再派子代理。對話綁專案時，子代理看得到同一個專案（scope=project）；"
             "要它只看不改（例如審查者）就加 read_only=true。"
@@ -642,7 +643,7 @@ DISPATCH_SUBAGENT_GROUP_SCHEMA = {
             + SUBAGENT_WRITE_RULE
             + NO_PROJECT_GROUP_RULE
             + "何時不要用：子任務彼此相依（改逐一"
-            "派）、或需要「先派了先做別的」的非阻塞語義（改用 dispatch_subagent 拿 token）。"
+            "派）、或只能看的子代理需要「先派了先做別的」的非阻塞語義（改用 dispatch_subagent 拿 token）。"
         ),
         "parameters": native_parameters("dispatch_subagent_group"),
     },

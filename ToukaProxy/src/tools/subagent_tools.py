@@ -8,7 +8,8 @@
   開子 loop；完成（或失敗）後 ``DispatchCallbackStore.deliver_result`` **in-process
   直呼**（繞過 HTTP 回呼路由），喚醒既有 ``mission_tools(action="await_dispatch_result")``
   ——等待工具零改動重用（ADR-0051 語義不變）。這一輪沒列 ``mission_tools`` 時沒有工具
-  能收憑證，改成等子代理做完、直接帶回結果（ADR-0316 PR 2 補記）。
+  能收憑證，改成等子代理做完、直接帶回結果（ADR-0316 PR 2 補記）。只有只能看的子代理走
+  這條：綁專案、可寫的一律等它做完，它改的檔才在派它的那一回合（ADR-0341 修訂）。
 - **臨時身分不落盤**：``__subagent_{hex}__`` ＋ Subagent 角色（ADR-0245，工具照抄原
   Guest）；全路徑不呼 ``record_working_brain``／soul 寫入（提案 §7.2-3 污染風險）。
   Subagent 權限面天然不含 ``dispatch_subagent``（Gate 1 不廣告＋Gate 2 拒絕）＝遞迴
@@ -170,6 +171,9 @@ COMMANDS_NOTE = (
 # 同步派工時告訴主代理為什麼等做完才回
 _NO_BOARD_WAIT = "因為這一輪沒有任務看板工具（mission_tools），這次等子代理做完才回。"
 _COMMANDS_WAIT = "因為這個子代理能在專案裡跑指令（你這一輪結束就會被收掉），這次等它做完才回。"
+_PROJECT_WRITE_WAIT = "因為這個子代理能改專案的檔（改的檔要列在這一回合），這次等它做完才回。"
+# 背景派出的一律只能看（ADR-0341 修訂）；靈魂沒要只能看時，回覆寫明（禁令 59）
+_BACKGROUND_READ_ONLY_NOTE = "這個子代理只能看（對話沒綁專案或專案解析不到），不會改任何檔案。"
 
 # --------------------------------------------------------------------------- #
 # 內部：子代理請求組裝與子 loop 執行
@@ -936,13 +940,20 @@ def _can_await_later(ctx: Any) -> bool:
     return "mission_tools" in advertised.native
 
 
-async def _needs_turn(
+async def _wait_reason(
     ctx: Any, identity: AgentIdentity | None, read_only: bool, stream_id: str | None
-) -> bool:
-    """能在專案裡跑指令的子代理一律等它做完：先回憑證的話，那一輪一結束指令就被收掉（ADR-0333）."""
-    if not subagent_project_commands(ctx, dedicated=True, read_only=read_only, stream_id=stream_id):
-        return False  # 不必查專案
-    return (await _subagent_scope(ctx, identity, read_only, stream_id)).project_commands
+) -> str | None:
+    """要等子代理做完的原因；只能看的回 None（可以背景跑）。
+
+    能跑指令的：先回憑證的話，那一輪一結束指令就被收掉（ADR-0333）。能改專案的：那一輪結束後才改
+    的檔不在任何回合卡片上（ADR-0341 修訂）；Manual 下它的寫入其實會被拒，照樣等，不在派出時猜政策。
+    """
+    if read_only:
+        return None  # 不必查專案
+    scope = await _subagent_scope(ctx, identity, read_only, stream_id)
+    if scope.project_commands:
+        return _COMMANDS_WAIT
+    return None if scope.read_only else _PROJECT_WRITE_WAIT
 
 
 async def _dispatch_and_wait(
@@ -958,7 +969,7 @@ async def _dispatch_and_wait(
     why: str = _NO_BOARD_WAIT,
     call_id: str | None = None,
 ) -> str:
-    """沒有看板工具、或子代理能跑指令時：等它做完，直接把結果放進工具回覆（ADR-0316、ADR-0333）。
+    """沒有看板工具、或子代理能跑指令、能改專案時：等它做完，直接把結果放進工具回覆（ADR-0316、ADR-0333、ADR-0341）。
 
     和 ``run_subagent_group`` 同一條路（同一個 ``_run_subagent``）；不產生憑證、不寫耐久結果。
     """
@@ -1007,10 +1018,10 @@ async def dispatch_subagent(
 ) -> str:
     """派出一個 in-process 子代理非同步執行單一自包含任務.
 
-    立即回傳 ``callback_token``；主 agent 之後以
+    只能看的子代理立即回傳 ``callback_token``；主 agent 之後以
     ``mission_tools(action="await_dispatch_result", callback_token=...)`` 等待結果。
-    這一輪沒列 ``mission_tools``、或子代理能在專案裡跑指令（ADR-0333）時，改成等它做完、直接
-    帶回結果（``_dispatch_and_wait``）。
+    這一輪沒列 ``mission_tools``、或子代理能在專案裡跑指令（ADR-0333）、能改專案（綁專案、
+    沒指定只能看；ADR-0341 修訂）時，改成等它做完、直接帶回結果（``_dispatch_and_wait``）。
 
     Args:
         goal: 子任務目標與完整指示（子代理只看得到這段，必須自包含）。
@@ -1039,20 +1050,21 @@ async def dispatch_subagent(
     parent_stream_id = current_stream_id(_ctx)
     call_id = _kwargs.get("_call_id")
 
-    board = _can_await_later(_ctx)
-    commands = board and await _needs_turn(
-        _ctx, identity, _is_read_only(read_only), parent_stream_id
-    )
-    if commands or not board:
+    asked_read_only = _is_read_only(read_only)
+    if not _can_await_later(_ctx):
+        why: str | None = _NO_BOARD_WAIT
+    else:
+        why = await _wait_reason(_ctx, identity, asked_read_only, parent_stream_id)
+    if why:
         return await _dispatch_and_wait(
-            why=_COMMANDS_WAIT if commands else _NO_BOARD_WAIT,
+            why=why,
             goal=str(goal),
             identity=identity,
             request_id=request_id,
             base_ctx=_ctx,
             model=(sub_model or "").strip() or (model or "").strip() or None,
             task_id=task_id,
-            read_only=_is_read_only(read_only),
+            read_only=asked_read_only,
             parent_stream_id=parent_stream_id,
             call_id=call_id,
         )
@@ -1072,7 +1084,9 @@ async def dispatch_subagent(
             base_ctx=_ctx,
             model=(sub_model or "").strip() or (model or "").strip() or None,
             task_id=task_id,
-            read_only=_is_read_only(read_only),
+            # 只有只能看的走到這裡；開跑時用子代理身分重算，專案可能解析到：強制只能看
+            # （ADR-0341 修訂）
+            read_only=True,
             parent_stream_id=parent_stream_id,
             call_id=call_id,
         ),
@@ -1080,8 +1094,9 @@ async def dispatch_subagent(
     )
 
     label = _label_of(task_id)
+    note = "" if asked_read_only else _BACKGROUND_READ_ONLY_NOTE
     return tool_errors.build_tool_success(
-        f"已在 Touka 內部派出子代理（{label}）執行中。",
+        f"已在 Touka 內部派出子代理（{label}）執行中。{note}",
         callback_token=token,
         dispatch_mode="in-process",
         next_step=(
@@ -1102,8 +1117,8 @@ async def dispatch_subagent_group(
     """同時派多個 in-process 子代理各跑各的，**阻塞至全部完成**後匯總回報.
 
     適合把一個大任務拆成數個彼此獨立的子任務並行完成再收斂。並發有上限、單次
-    子任務數有上限（防無限展開）；單一子代理失敗不沉全組。需要「先派了先做別的」
-    的非阻塞語義時，改用 ``dispatch_subagent``（逐一 token）。
+    子任務數有上限（防無限展開）；單一子代理失敗不沉全組。只能看的子代理需要「先派了先做別的」
+    的非阻塞語義時，改用 ``dispatch_subagent``（逐一 token；能改專案的那邊也等做完）。
 
     Args:
         subtasks: 子任務清單，每項 ``{goal, task_id?, sub_model?, read_only?}``；goal 必須自包含。

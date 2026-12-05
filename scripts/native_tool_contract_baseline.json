@@ -4947,7 +4947,7 @@
         ],
         "dynamic": []
       },
-      "_needs_turn": {
+      "_wait_reason": {
         "parameters": [
           "ctx",
           "identity",

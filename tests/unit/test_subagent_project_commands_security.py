@@ -921,10 +921,15 @@ async def test_a_subagent_that_can_run_commands_is_always_awaited(dedicated, str
     }
     await subagent_tools.dispatch_subagent(goal="做", identity=A, request_id="r", _ctx=ctx)
     assert waited == [subagent_tools._COMMANDS_WAIT]
-    result = await subagent_tools.dispatch_subagent(
+    # 不能跑指令、但能改專案的也等（ADR-0341 修訂）；只能看的才回憑證
+    await subagent_tools.dispatch_subagent(
         goal="做", identity=A, request_id="r", _ctx={**ctx, "auth_level": "Manual"}
     )
-    assert "callback_token" in result and len(waited) == 1  # 不能跑指令的照舊回憑證
+    assert waited == [subagent_tools._COMMANDS_WAIT, subagent_tools._PROJECT_WRITE_WAIT]
+    result = await subagent_tools.dispatch_subagent(
+        goal="做", identity=A, request_id="r", _ctx=ctx, read_only=True
+    )
+    assert "callback_token" in result and len(waited) == 2
 
 
 async def test_assembled_after_the_turn_ended_it_does_not_get_it(dedicated, stream, monkeypatch):

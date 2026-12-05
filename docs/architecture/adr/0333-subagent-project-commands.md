@@ -1,6 +1,7 @@
 # ADR-0333：子代理在專用空間的專案裡跑指令（窄開關）
 
 - 狀態：✅ 已實作（融合段 3）。一頁計畫第 3.1 版由維護者核准（2026-11-26，總覽板第 113 項全部照建議：核准開工、YOLO 一起放寬、對抗式複審一次）。
+- 修訂（2026-12-06，[ADR-0341](0341-git-visible-and-usable.md) 第 172 項甲）：「一律等它做完」擴大到綁專案、可寫的子代理（`_wait_reason` 取代 `_needs_turn`），背景那條一律只能看；已知限制第一條改寫。
 - 日期：2026-11-26
 - 決策者：維護者
 - 相關（本 ADR 修訂）：
@@ -15,7 +16,7 @@
   - 政策：`models/safety.py`（`SUBAGENT_DENY_PREFIX`、`SUBAGENT_COMMAND_TOOLS`、`_subagent_command_denial`）；`services/isolation/policy.py`（`commands_attended`、子代理只在專用空間的專案、`denial_text` 的子代理說法）；`middleware/layers/tool.py` 與 `services/tool_executor.py` 的政策 environment
   - 審查員：`services/auto_reviewer.py`（`ReviewRequest.subagent_command`）；`services/tool_executor.py`（記帳身分、擋下次數的鍵、deny 的建議）；`services/approval_flow.py`（`auto_review_denied_error` 的 `suggestion`）
   - 終端：`tools/terminal.py`（`commands_attended`、子代理不建個人空間、開指令前再確認、子代理不走舊審批通道、`stop_agent_commands(..., error=)`、前景被收掉的原因）；`services/process_registry.py`（代理人登記表加鎖）
-  - 子代理：`tools/subagent_tools.py`（`SubagentScope`、`_subagent_scope`、`_needs_turn`、`_TurnCommands`、監看、結束時一律收指令、`COMMANDS_NOTE`、串流編號從派工工具一路傳下）；`tools/builtin/schemas.py`（`dispatch_subagent` 說明）
+  - 子代理：`tools/subagent_tools.py`（`SubagentScope`、`_subagent_scope`、`_needs_turn`（2026-12-06 起是 `_wait_reason`）、`_TurnCommands`、監看、結束時一律收指令、`COMMANDS_NOTE`、串流編號從派工工具一路傳下）；`tools/builtin/schemas.py`（`dispatch_subagent` 說明）
   - 權限：`ToukaProxy/config/permissions.json` 與 `.example`（Subagent 加 `execute_command`、`get_command_result`、`stop_command`）
   - Guard #45 基準：`scripts/native_tool_contract_baseline.json`
 
@@ -43,7 +44,7 @@
 - 那一輪自己的串流編號由 `dispatcher` 在建好串流緩衝後寫進這一輪的 ctx（`TURN_STREAM_ID`，伺服器寫，模型與用戶端寫不到）。`parent_turn.current_stream_id` 只認這個編號，而且它還得是這個對話正在回覆的那一輪；不是就 None。不去查「這個對話現在哪一輪在回覆」：那樣沒有串流的請求（`stream:false` 的 API 腳本）會借到網頁那一輪，被新一輪取代時舊一輪的工具也可能記到新編號（對抗式複審第 1～3 位）。
 - 派工工具（`dispatch_subagent`、`dispatch_subagent_group`）一進入、第一個 await 之前就記下編號，往下傳到 `_run_subagent`。
 - `parent_turn_active(ctx)`：窄開關打開，而且 `stream_buffer_service.is_stream_active(parent_session_id, parent_stream_id)`（同一個串流編號、而且還是 active）。新的一輪會換新的編號，所以這個條件只會從真變假，不會再變回真；切成 Manual 再送新訊息也一樣。對話頁的停止鈕在那一輪回覆時都在；關掉分頁不算結束（ADR-0081：那一輪照樣跑完），這段時間子代理照樣能跑，回到對話頁看得到停止鈕。
-- 能跑指令的子代理一律等它做完才回（`_needs_turn`）：這一輪列了看板工具（`mission_tools`）時，`dispatch_subagent` 原本先回憑證、子代理在背景跑，你這一輪先結束的話，它的指令就被收掉。派出前先算窄開關，打開就走同步那條路（回覆說明為什麼等）；群組派工本來就等全部做完（對抗式複審第 4 位）。
+- 能跑指令的子代理一律等它做完才回（`_needs_turn`；2026-12-06 起併進 `_wait_reason`，能改專案的也等，見 ADR-0341 修訂）：這一輪列了看板工具（`mission_tools`）時，`dispatch_subagent` 原本先回憑證、子代理在背景跑，你這一輪先結束的話，它的指令就被收掉。派出前先算窄開關，打開就走同步那條路（回覆說明為什麼等）；群組派工本來就等全部做完（對抗式複審第 4 位）。
 
 ### 3. 政策（兩道關卡都擋）
 
@@ -94,7 +95,7 @@
 
 ## 已知限制
 
-- 那一輪結束後，還沒做完的子代理仍可以用檔案工具改專案裡的檔，最長 10 分鐘，這段時間沒有停止鈕（原本就有的行為，只有指令會被收掉）。能跑指令的子代理一律同步派出，所以只會在逾時、斷線這類情況碰到。
+- 那一輪結束後，還沒做完的子代理仍可以用檔案工具改專案裡的檔，最長 10 分鐘，這段時間沒有停止鈕（只有指令會被收掉）。能跑指令的子代理一律同步派出；2026-12-06 起綁專案、可寫的也一律同步派出、背景那條一律只能看（ADR-0341 修訂），所以只會在逾時、斷線這類情況碰到。
 - 開指令前再確認之後、行程登記之前那一輪結束：這條指令要等下一次收（最多約 0.5 秒加上準備的時間）。要完全關掉得在登記後再查一次，會加深已經凍結在複雜度基準的函式，沒有做。
 - Auto 的審查員看的是你自己說的話：規則寫明「執行代理人自己寫的程式要轉人，除非人類原話明確要求」，子代理跑它剛寫的測試很可能被轉人，而子代理沒人能按卡，轉人就是拒絕。被擋 3 次後（和派它的對話合併計算），同一個對話裡靈魂的指令也改成跳卡，直到 Touka 重開或換一段對話。要子代理跑測試，訊息裡要寫明；要不要調整審查員或另訂做法，留給維護者決定。
 - 子代理整趟最長 10 分鐘（`SUBAGENT_TIMEOUT_SECONDS`），前景指令最長 30 秒；跑測試夠不夠，第 7 項驗收時看。

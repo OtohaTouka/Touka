@@ -132,6 +132,11 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
   },
   E2E_CALL_SUBAGENT: { tool: "dispatch_subagent", args: () => ({ goal: SUBAGENT_GOAL }) },
   E2E_CALL_SUBAGENT_HOLD: { tool: "dispatch_subagent", args: (tag) => ({ goal: subagentHoldGoal(tag) }) },
+  // 派一個會寫專案檔的子代理，子代理自己的第一次模型呼叫先扣住（sub-wait，ADR-0341 修訂）
+  E2E_CALL_SUBAGENT_PROJECTWRITE: {
+    tool: "dispatch_subagent",
+    args: (path) => ({ goal: `E2E_CALL_PROJECTWRITE:${path} ${MODEL_HOLD_REQUEST}` }),
+  },
   E2E_CALL_MISSION: {
     tool: "mission_tools",
     args: () => ({
@@ -319,6 +324,11 @@ function subagentHoldGoal(tag: string): string {
 
 export function subagentHoldRequest(tag: string): string {
   return `E2E_CALL_SUBAGENT_HOLD:${tag} 請派子代理`;
+}
+
+/** 主代理派子代理；子代理的任務是寫專案裡的這個檔（假模型取目標裡的標記），開頭先被扣住。 */
+export function subagentProjectWriteRequest(fileName: string): string {
+  return `E2E_CALL_SUBAGENT_PROJECTWRITE:${fileName} 請派子代理改專案裡的檔`;
 }
 
 export function missionRequest(): string {
