@@ -6,7 +6,7 @@
 
 ## 現況
 
-- **IDE 讀寫檔不跟隨連結、連線資訊檔只給自己（2026-10-30，ADR-0294，PR B）**：ToukaIDE 的路徑檢查不再放過懸空連結，讀寫一律經 `noFollowFile.ts`（FIFO 不卡住，Linux 開檔後核對實際位置）；差異預覽按「接受」時重新檢查、路徑變了就不寫，暫存檔放在私人資料夾。Linux／macOS 上 IDE 只在自己的 0700 資料夾寫 0600 的連線資訊檔，上層暫存資料夾不安全就不寫並跳警告；Touka 只讀自己的、別人不能寫的資料夾與檔案，進不去的資料夾略過。Windows 照舊；Docker 部署本來就看不到 IDE 的連線資訊檔。POSIX 的行為由 Linux CI 的 `toukaide`、`contracts` 工作驗證。
+- **IDE 讀寫檔不跟隨連結、連線資訊檔只給自己（2026-10-30，ADR-0294，PR B）**：ToukaIDE 的路徑檢查不再放過懸空連結，讀寫一律經 `noFollowFile.ts`（FIFO 不卡住，Linux 開檔後核對實際位置）；差異預覽按「接受」時重新檢查、路徑變了就不寫，暫存檔放在私人資料夾。Linux／macOS 上 IDE 只在自己的 0700 資料夾寫 0600 的連線資訊檔，上層暫存資料夾不安全就不寫並跳警告；Touka 只讀自己的、別人不能寫的資料夾與檔案，進不去的資料夾略過。Windows 照舊；Docker 部署本來就看不到 IDE 的連線資訊檔（`WORKSPACE_ROOT` 涵蓋主機暫存資料夾時例外，見待排小項）。POSIX 的行為由 Linux CI 的 `toukaide`、`contracts` 工作驗證。
 
 ## 也和這裡有關
 
