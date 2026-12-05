@@ -699,7 +699,7 @@ RoleGrants／MCP grant→PaC→HITL→公開參數驗證→可信 context→同�
 
 ## 原生工具公開輸入與執行授權（ADR-0228）
 
-七個typed native入口共用Pydantic public-input模型生成schema及驗證；Memory定義留Memory，其餘在 `src/tools/contracts.py`。
+typed native入口（`PUBLIC_TOOL_CONTRACTS`，目前十個）共用Pydantic public-input模型生成schema及驗證；Memory定義留Memory，其餘在 `src/tools/contracts.py`。
 不廣告的舊名 `write_mcp_implementation` 照後繼工具 `evolution_implement_and_verify` 的共同欄位（`EvolutionImplementInput`，列在 `LEGACY_TOOL_CONTRACTS`）在同一處驗證：依賴必須是字串清單，不合回 `validation_error`、不執行；不產生 schema、不算 typed（ADR-0228 修訂）。
 ToolExecutor先依verified identity的RoleGrants核對實際native名稱（builtin優先，再Memory），無grant在PaC/HITL前拒絕；schema廣告或YOLO不能擴大角色權限。
 模型指定identity/session/project/runtime值先移除，再採可信Context；runtime SSOT仍為EXECUTION_CONTEXT_KWARG_NAMES。

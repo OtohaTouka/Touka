@@ -69,9 +69,9 @@ PR source workflow 最小 contents:read、immutable actions pin、固定uv0.12.1
 
 - **問題**：舊名 `write_mcp_implementation`（演化寫程式、裝依賴的舊名，後繼是 `evolution_implement_and_verify`）不在 typed 範圍，執行器只核對廣告 schema 的必要參數，而舊名不在廣告清單，等於完全沒檢查。它用 `"\n".join(dependencies)` 寫 `requirements.txt`：依賴是字串時變成每字一行、dict 只留鍵，審批卡與同意帳本看到的卻是原值（PR #232 DEV-B 對抗式審查 M2）。
 - **決策**：
-  - 共同欄位抽成 `EvolutionImplementInput`（`skill_id`、`code`、`dependencies`），`EvolutionVerifyInput` 繼承它、只加驗證與部署欄位；子類別不得重新宣告這三欄或另加檢查（測試釘住），所以兩個名字的規則只有一份。
+  - 共同欄位抽成 `EvolutionImplementInput`（`skill_id`、`code`、`dependencies`），`EvolutionVerifyInput` 繼承它、只加驗證與部署欄位；子類別不得重新宣告這三欄、另加檢查、改 `model_config` 或建構方法（測試釘住），新規則加在父類別，所以兩個名字的規則只有一份。
   - `src/tools/contracts.py` 的 `LEGACY_TOOL_CONTRACTS` 列出照後繼工具共同欄位驗證的舊名，目前只有 `write_mcp_implementation`。名單只收「執行時會把參數改寫成卡上看不出來的形狀」的舊名，內容由測試精確釘住，新增要經審查。
   - 舊名合約會驗證，但不是 typed：不廣告、不產生 schema（`native_parameters` 只查 `PUBLIC_TOOL_CONTRACTS`），也不在 Guard #45 的 typed 集合；Guard #45 基準不變。
-  - 執行器在原本驗證 typed 工具的同一處（政策與審批之後、注入可信參數之前）驗證；決策 3 的拒絕規則（未知欄、錯型別、缺必要參數）與不回顯原值的錯誤格式照用，提示改指向後繼工具。
-- **後果**：依賴寫成字串、dict、空字串、空 dict，或多塞沒宣告的欄位、漏給 `code`，原本會照跑或在工具裡出 Python 錯誤，現在回結構化的 `validation_error`、不執行。人在卡上核准後才驗證，所以仍可能先看到卡、核准後才回錯誤。`evolution_implement_and_verify` 廣告 schema 裡 `dependencies` 的位置往前移，內容與 `required` 不變。依賴項目裡藏換行仍會通過這份合約（有跳卡時由審批卡處理，見 PR #232）。
+  - 執行器在原本驗證 typed 工具的同一處（政策與審批之後、注入可信參數之前）驗證；決策 3 的拒絕規則（未知欄、錯型別、缺必要參數）與不回顯原值的錯誤格式照用，提示改寫出合約要的形狀（舊名沒有廣告欄位可查）。模型自己帶的執行中繼參數照決策 2 先移除、再注入可信值，不算多塞的欄位。
+- **後果**：依賴寫成字串、dict、空字串、空 dict，或多塞沒宣告的欄位、漏給 `code`，原本會照跑或在工具裡出 Python 錯誤，現在回結構化的 `validation_error`、不執行。人在卡上核准後才驗證，所以仍可能先看到卡、核准後才回錯誤。`evolution_implement_and_verify` 廣告 schema 裡 `dependencies` 的位置往前移，內容與 `required` 不變；驗證後的參數鍵順序跟著變，只影響工具開始事件裡的顯示順序（審批卡依層級排、不受影響）。依賴項目裡有 `str.splitlines()` 會切開的字仍會通過這份合約（有跳卡時由審批卡處理，相關 ADR-0346）。
 - 驗證：`tests/unit/test_legacy_tool_contract_security.py`；`tests/unit/test_advertised_tool_list_security.py` 的舊名放行案例改給合約收的參數。相關 ADR-0269（舊名要後繼工具都列出才放行）、ADR-0345（舊名的卡片欄位取自舊工具自己的 schema，測試釘住和合約相同）。

@@ -550,7 +550,10 @@ PUBLIC_TOOL_CONTRACTS = {
 # 只收執行時會把參數改寫成卡上看不出來的形狀的舊名：write_mcp_implementation 把依賴清單
 # "\n".join 寫進 requirements.txt，字串會變成每字一行、dict 只留鍵。
 LEGACY_TOOL_CONTRACTS = MappingProxyType({"write_mcp_implementation": EvolutionImplementInput})
-_LEGACY_SUGGESTION = "Use evolution_implement_and_verify with a list of dependency strings."
+LEGACY_CONTRACT_SUGGESTION = (
+    "Pass skill_id and code as strings and dependencies as a list of strings, "
+    "or use the advertised successor tool instead."
+)
 
 
 def has_native_contract(name: str) -> bool:
@@ -642,7 +645,7 @@ def validate_native_arguments(
         return {}, build_tool_error(
             VALIDATION_ERROR,
             "Invalid public tool arguments.",
-            suggestion=_LEGACY_SUGGESTION
+            suggestion=LEGACY_CONTRACT_SUGGESTION
             if name in LEGACY_TOOL_CONTRACTS
             else "Check the advertised fields, types and action requirements.",
             issues=issues,
