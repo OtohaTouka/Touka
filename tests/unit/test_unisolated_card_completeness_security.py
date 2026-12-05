@@ -222,7 +222,7 @@ ISOLATED_PLACES: list[tuple[str, dict[str, Any], Fallback | None]] = [
 async def test_truncation_on_an_isolated_card_can_still_be_approved(
     monkeypatch, _label, place, ack
 ):
-    args = _evolve_args("y" * (OLD_LIMIT + 100))
+    args = _evolve_args("y" * (OLD_COMMAND_LIMIT + 100))  # code 是演化工具的內容欄位，到 8 KB
     _place(monkeypatch, EVOLVE, args, **place)
     task, card = await _card([], EVOLVE, args)
     assert card["isolation"].get("fallback") == ack
@@ -255,4 +255,4 @@ async def test_verify_mcp_locally_with_isolation_is_approved_as_before(
 def test_the_ide_marker_keeps_the_original_preview_limits(args):
     """未隔離卡會完整顯示的值，對 IDE 標記仍算截斷（tool_executor 只用預設上限）。"""
     assert approval_flow.approval_preview_truncated(args) is True
-    assert approval_flow.approval_args_preview(args) != args
+    assert approval_flow.card_arguments(args).preview != args

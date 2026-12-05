@@ -86,6 +86,13 @@ export const PLAIN_PROGRESS_WORDS = "跟使用者說進度時用一般說法";
 
 // 回合卡片（ADR-0341 PR 3）：靈魂在專案裡改檔時寫進去的內容
 export const PROJECT_WRITE_CONTENT = "let score = 1;\n";
+// 審批卡收起來的那一列，和 ToukaProxy/src/services/approval_flow.py 的 CARD_OTHER_FIELDS_KEY 同一個字
+export const CARD_OTHER_FIELDS = "(other fields)";
+// 模型多塞的欄位（ADR-0345）：數字鍵在前端一定排最前；_ctx 是執行時系統會蓋掉的鍵，塞滿換行
+const CARD_PADDING: Record<string, string> = {
+  ...Object.fromEntries(Array.from({ length: 6 }, (_, i) => [String(i), "\n".repeat(40)])),
+  _ctx: `${"\n".repeat(60)}x`,
+};
 
 // 假模型看使用者訊息裡的標記決定叫哪個工具，`:` 後面是檔名。
 const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => object }> = {
@@ -93,6 +100,10 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
   E2E_CALL_PROJECTWRITE: {
     tool: "write",
     args: (path) => ({ scope: "project", path, content: PROJECT_WRITE_CONTENT }),
+  },
+  E2E_CALL_PADDED_WRITE: {
+    tool: "write",
+    args: (path) => ({ ...CARD_PADDING, scope: "personal", path, content: "x" }),
   },
   // 讀不存在的檔：工具開始跑之後才失敗
   E2E_CALL_READ: { tool: "read", args: (path) => ({ scope: "personal", path }) },
@@ -181,6 +192,11 @@ export function writeRequest(fileName: string): string {
 /** 假模型看到就叫 write 工具，寫進對話綁的專案。 */
 export function projectWriteRequest(fileName: string): string {
   return `E2E_CALL_PROJECTWRITE:${fileName} 請改專案裡的檔`;
+}
+
+/** 和 writeRequest 一樣叫 write，但參數多塞數字鍵與 _ctx（審批卡要收成最後一列）。 */
+export function paddedWriteRequest(fileName: string): string {
+  return `E2E_CALL_PADDED_WRITE:${fileName} 請寫一個檔案`;
 }
 
 export function readRequest(fileName: string): string {

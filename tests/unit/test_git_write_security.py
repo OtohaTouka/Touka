@@ -31,7 +31,11 @@ from src.models.safety import (
 )
 from src.services import execution_broker
 from src.services import git_write as service
-from src.services.approval_flow import approval_args_preview, approval_preview_truncated
+from src.services.approval_flow import (
+    CARD_OTHER_FIELDS_KEY,
+    approval_preview_truncated,
+    card_arguments,
+)
 from src.services.git_write import GitStep, GitWriteRefused
 from src.services.isolation import policy as isolation_policy_module
 from src.services.isolation.consent import consent_subject
@@ -338,7 +342,8 @@ def test_the_card_shows_every_path_and_the_whole_message():
     """審批卡：git_write 的檔案清單與訊息和 command 一樣保留到 8 KB（一般參數截到 200 字）."""
     args = {"action": "commit", "branch": "f", "message": "m" * 4000,
             "paths": [f"src/module_{i:02d}/file.py" for i in range(10)]}  # fmt: skip
-    assert approval_args_preview(args, tool=GIT_WRITE_TOOL) == {**args, "paths": str(args["paths"])}
+    preview = card_arguments(args, tool=GIT_WRITE_TOOL).preview
+    assert preview == {**args, "paths": str(args["paths"])}
     assert not approval_preview_truncated(args, tool=GIT_WRITE_TOOL)
     assert approval_preview_truncated(args, tool="other_tool")
 
@@ -346,17 +351,21 @@ def test_the_card_shows_every_path_and_the_whole_message():
 def test_a_message_full_of_blank_lines_cannot_push_paths_off_the_card():
     """訊息在 8 KB 內塞滿空行也不截斷：卡上 ``message`` 一定排在最後，``paths`` 先看得到."""
     args = {"message": "Update README" + "\n" * 3900, "paths": ["a.txt"], "action": "commit"}
-    preview = approval_args_preview(args, tool=GIT_WRITE_TOOL)
+    preview = card_arguments(args, tool=GIT_WRITE_TOOL).preview
     assert list(preview) == ["paths", "action", "message"]
-    assert list(approval_args_preview({"b": 1, "a": 2})) == ["b", "a"]  # 其他鍵照原本的順序
+    assert list(card_arguments({"b": 1, "a": 2}).preview) == ["b", "a"]  # 其他鍵照原本的順序
 
 
 def test_extra_keys_cannot_push_paths_off_the_card():
-    """驗證才拿掉的鍵（``request_id`` 等）排在前面塞換行：``paths`` 仍是第一個、``message`` 最後."""
+    """驗證才拿掉的鍵（``request_id`` 等）塞換行：收進最後一列「其他欄位」，``paths`` 仍是第一個.
+
+    ADR-0345 之前這些鍵照列在 ``paths`` 之後；現在系統會蓋掉的鍵一律收起來、換行轉成 ⏎。
+    """
     fake = "\n" * 200 + "paths: ['README.md']"
     args = {"request_id": fake, "message": "m", "branch": "f", "paths": ["a.txt"]}
-    preview = approval_args_preview(args, tool=GIT_WRITE_TOOL)
-    assert list(preview) == ["paths", "request_id", "branch", "message"]
+    preview = card_arguments(args, tool=GIT_WRITE_TOOL).preview
+    assert list(preview) == ["paths", "branch", "message", CARD_OTHER_FIELDS_KEY]
+    assert "\n" not in preview[CARD_OTHER_FIELDS_KEY]
 
 
 @pytest.mark.parametrize(
