@@ -168,6 +168,7 @@
 
 ## 待排小項
 
+- 終端的 WSL 模式用預設發行版（`wsl` 沒帶 `-d`）。裝了 Docker Desktop 的電腦上，預設可能是它內部的 `docker-desktop`（root、在 Docker 的虛擬機裡、沒有 bash）。要不要擋掉它或改成指定發行版，另外討論（2026-12-05，ADR-0346 修訂時發現；維護者授權継初代答：先記下、這次不擋）。
 - `/mcp/list` 尚無 Pydantic 回應模型，前端 `McpServerStatus` 仍為手寫型別；後端補上回應模型後，前端應改用生成型別。
 - 外部 OpenAI／Anthropic 相容客戶端帶家對話 session id、自己送完整歷史、沒有 `ui_persistence` 時，家對話會重複，後端分辨不出來（2026-10-29 修網頁版家對話重複時發現）。SNS 家對話模式原本也會讓最新一句送兩次（先寫進家對話、再只送這一句）；ADR-0292 把 SNS 外人訊息改成 pipeline 跑完才寫，已一併修好（`test_sns_gateway.py` 驗順序）。
 - 上下文快照（`context_snapshot_service.py`）沒有 session，在家對話本身照樣列出 Home Messages 一欄，沒反映 2026-10-29 起網頁版在家對話本身不插家對話。

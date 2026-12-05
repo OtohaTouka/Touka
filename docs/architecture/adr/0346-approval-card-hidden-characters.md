@@ -1,10 +1,10 @@
 # ADR-0346：審批卡照實顯示看不見的字元
 
-- 狀態：✅ 已實作（approval-hidden-chars；修訂 ADR-0345 決定 5 與「假註解」「雙向控制字元」兩條已知限制、ADR-0246 的 `request_review` 拒絕原因，均已回指）
+- 狀態：✅ 已實作（approval-hidden-chars；修訂 ADR-0345 決定 5 與「假註解」「雙向控制字元」兩條已知限制、ADR-0246 的 `request_review` 拒絕原因，均已回指；2026-12-05 修訂：WSL 終端加 `--exec`，見「修訂」）
 - 日期：2026-12-05
-- 決策者：維護者（12/05 02:37 對第 162 項第 2 題回「甲」：bash 假註解另開後續；12/05 03:49 核准一頁計畫，最後審查加對抗式複審）。一頁計畫 v4.1 經 DEV-A 四輪
+- 決策者：維護者（12/05 02:37 對第 162 項第 2 題回「甲」：bash 假註解另開後續；12/05 03:49 核准一頁計畫，最後審查加對抗式複審）。一頁計畫 v4.1 經 DEV-A 四輪。修訂：継初依維護者授權代答（12/05，WSL `--exec` 一頁計畫三題都回甲：照計畫修、不加對抗式複審、預設發行版記進待排小項）
 - 相關：[ADR-0246](0246-model-layer-stage-2b-2c.md)（`request_review` 被拒的原因）、[ADR-0345](0345-approval-card-declared-fields.md)（卡片只列宣告的欄位、內容欄位的換行）、[ADR-0335](0335-dev-channel.md)、[ADR-0340](0340-command-output-files-and-project-reviewer-rules.md)（`utils/hidden_text`，看不見的字元的唯一來源）、[ADR-0275](0275-mcp-server-and-creation-trial-isolation.md) §11（未隔離卡的完整性）、[ADR-0246](0246-model-layer-stage-2b-2c.md)（U2c-7 人按的核准）
-- 影響範圍：新 `ToukaProxy/src/utils/card_text.py`（`Rendered`、`render`、`problems`、`plainly_visible`、`marked_flags`、`marked_at`、`marker`、`MARK_OPEN`、`MARK_CLOSE`、`AMBIGUOUS_BREAKS`、`BLANK_LOOKING`、`CARD_MARK_LOOKALIKES`、`EMOJI_SELECTORS`、`RTL_BIDI_CLASSES`）；`utils/hidden_text.py`（公開單字判斷 `is_hidden_character`，行為不變）；`services/approval_flow.py`（`APPROVAL_EXECUTED_ARGS`、`APPROVAL_DEPENDENCY_ARGS`、`CARD_UNSHOWABLE`、`CardArguments.unshowable`、`_executed_field`、`_card_problems`、`_shown` 取代 `_clip`；`approval_preview_truncated` 改名 `approval_card_incomplete`；`approval_denied_error` 多一種 verdict；`await_human_approval` 先判斷再登記）；`tools/builtin/git_write_tool.py`（改用 `approval_card_incomplete`、拒絕訊息）；`services/review/evidence.py`（`CARD_UNSHOWABLE_COMMAND`）、`services/review/review_loop.py`、`tools/mission_tools.py`（互審驗證指令被拒的原因與建議）；`services/tool_executor.py`（說明文字）；`utils/model_text.py`（拿掉 `visible_line_breaks`）；測試 `tests/unit/test_approval_card_text_security.py`（新）、`test_approval_card_fields_security.py`、`test_tool_approval_exits.py`、`test_hook_tool_events_security.py`、`test_review_awaiting_human_security.py` 與三個改名的測試；`ToukaChat/e2e-real/approval-card-hidden-chars.spec.ts`（新）、`e2e-real/lib/constants.ts`（`E2E_CALL_HIDDEN_WRITE`、`E2E_CALL_UNSHOWABLE_WRITE`）；前端程式不動
+- 影響範圍：新 `ToukaProxy/src/utils/card_text.py`（`Rendered`、`render`、`problems`、`plainly_visible`、`marked_flags`、`marked_at`、`marker`、`MARK_OPEN`、`MARK_CLOSE`、`AMBIGUOUS_BREAKS`、`BLANK_LOOKING`、`CARD_MARK_LOOKALIKES`、`EMOJI_SELECTORS`、`RTL_BIDI_CLASSES`）；`utils/hidden_text.py`（公開單字判斷 `is_hidden_character`，行為不變）；`services/approval_flow.py`（`APPROVAL_EXECUTED_ARGS`、`APPROVAL_DEPENDENCY_ARGS`、`CARD_UNSHOWABLE`、`CardArguments.unshowable`、`_executed_field`、`_card_problems`、`_shown` 取代 `_clip`；`approval_preview_truncated` 改名 `approval_card_incomplete`；`approval_denied_error` 多一種 verdict；`await_human_approval` 先判斷再登記）；`tools/builtin/git_write_tool.py`（改用 `approval_card_incomplete`、拒絕訊息）；`services/review/evidence.py`（`CARD_UNSHOWABLE_COMMAND`）、`services/review/review_loop.py`、`tools/mission_tools.py`（互審驗證指令被拒的原因與建議）；`services/tool_executor.py`（說明文字）；`utils/model_text.py`（拿掉 `visible_line_breaks`）；測試 `tests/unit/test_approval_card_text_security.py`（新）、`test_approval_card_fields_security.py`、`test_tool_approval_exits.py`、`test_hook_tool_events_security.py`、`test_review_awaiting_human_security.py` 與三個改名的測試；`ToukaChat/e2e-real/approval-card-hidden-chars.spec.ts`（新）、`e2e-real/lib/constants.ts`（`E2E_CALL_HIDDEN_WRITE`、`E2E_CALL_UNSHOWABLE_WRITE`）；前端程式不動。修訂（wsl-exec）：`tools/terminal.py`（WSL 加 `--exec`）、測試 `tests/unit/test_terminal_wsl_exec_security.py`（新）
 
 ## 背景
 
@@ -68,8 +68,18 @@ ADR-0345 的已知限制「bash 指令的假註解」：卡片只把換行類字
 - 編碼宣告只看會被執行的欄位裡照字面寫出來的行（含 heredoc）；先用寫檔工具寫一個 `.py` 之後再執行，或用 `printf`、`echo -e` 的跳脫碼產生檔案，都不在這次範圍。
 - 編碼宣告會誤擋：任何會被執行的欄位（指令、Python 程式）裡，註解行只要出現 `coding:`、`coding=`（含 `decoding:`、`encoding=` 這類寫法，例如 `# decoding: base64`、`# fix encoding: big5`），後面又不是 UTF-8 的寫法，就不跳卡。Python 自己在前兩行也認這些寫法；第 3 行以後是為了 heredoc 才看，寧可多擋。
 - 最壞情況下檢查是線性變慢：大量 `#` 或非 ASCII 字，每百萬字約 1 秒；一個參數的字串合計 4,000,000 字以上直接不跳卡；這個上限每個參數各算，未隔離時同一次呼叫會算兩遍。
-- 範圍外、這次沒碰：Auto 審查員的理由（`review_reason`）原樣上卡；終端在 WSL 用 `wsl --cd … bash -c` 沒加 `--exec`，指令可能先經預設 shell 解讀一次（未實測）。
+- 範圍外、這次沒碰：Auto 審查員的理由（`review_reason`）原樣上卡。（原本這裡還列了「終端在 WSL 沒加 `--exec`」，2026-12-05 已實測並修正，見「修訂」。）
 - 右到左重排、全形標點留白、埃及象形文字空白的畫面效果是依 Unicode 規則推算，未在瀏覽器實際畫出。
+
+## 修訂（2026-12-05，wsl-exec）
+
+1. **問題**：本決定假設終端在 WSL 用 bash 讀一次指令，但 `terminal.py` 原本是 `wsl --cd <路徑> bash -c <指令>`。沒加 `--exec` 時，wsl.exe 把剩下的整段命令列原樣交給發行版預設使用者的預設 shell，等於 `$SHELL -c`，指令被讀兩次。Python 用 `list2cmdline` 加的雙引號被外層 shell 當成 shell 的雙引號，沒有空白的指令則完全不加引號。依據（2026-12-05 查證）：`wsl --help` 說 `--exec` 是「不使用預設的 Linux 殼層」執行，`--` 仍經預設 shell；Microsoft 開源的 WSL 原始碼 `src/windows/common/WslClient.cpp` 的 `WslMain`（master `b2145a3f`）註解與程式寫明「非 exec 模式經 `$SHELL -c commandLine`」，exec 模式則用 `CommandLineToArgvW` 拆參數；Microsoft Learn〈Working across file systems〉說命令列原封不動轉給 WSL。
+2. **實測**（WSL 3.0.5.0；唯一的發行版是 docker-desktop，預設 shell `/bin/sh`、沒有 bash，所以內層用 `sh -c` 示範同一個機制；只跑 echo、printf 與 `:`；不載入專案程式）：現行寫法下，`echo '$HOME'` 印出 `/root`；單引號裡的 `$(…)`、反引號被執行；`: <<'EOF'` 內文裡的 `$(…)` 被執行；`echo "price \$5"` 印出 `price `；單引號裡的 `c\\d` 變成 `c\d`；沒有空白的 `echo${IFS}'$HOME'` 印出空行。發行版沒有 bash 時，外層 sh 先執行子指令才報 `bash: not found`。加 `--exec` 後，每例都和單一 shell 的讀法相同，`--cd` 照樣生效；`wsl --exec printf %s <字串>` 用 18 種字串（引號、成串反斜線、tab、LF、`$`、反引號、`#`、中文、全形空白、emoji、空字串）往返，位元組全部相同。
+3. **影響**：只有在 Windows 原生模式（沒用 Docker）下，某條指令帶 `env="wsl"` 時才會碰到。這條路一定是未隔離執行，要人按過核准，所以不會沒人按就執行；但看卡的人照 bash 讀法以為是文字的部分會被執行，要寫進檔案的內容會被改掉。底線方面，F1–F7 看整段原文、不受影響；F8 先拿掉引號 heredoc 的內文（單一 bash 下那是資料）再判斷，所以內文裡改 git 紀錄的指令（`git reset --hard` 這類）F8 照設計不擋，現行 WSL 卻會執行，卡上就少了「只有人能核准」的標示。
+4. **決定**：改成 `wsl --cd <路徑> --exec bash -c <指令>`，`--cd` 一定放在 `--exec` 前面（`--exec` 之後 wsl.exe 不再解析選項）。`--shell-type none` 效果相同；`--` 沒有用。底線不用改：只剩 bash 讀一次，F8 的讀法就和實際執行一致。
+5. **行為變化**：WSL 指令的引號與跳脫和一般 bash 相同；發行版沒有 bash 時錯誤訊息從 `bash: not found`（127）變成 WSL 的 `execvpe(bash) failed`（1）；Linux 那邊少一層 shell 行程，預設 shell 的啟動檔（zsh 的 `.zshenv`）不再介入。Docker／Linux（`/bin/bash -c`）與 PowerShell 模式不變。相容性：官方版本紀錄（Microsoft Learn〈Release Notes for WSL〉）中 `--exec` 是 Build 17666／17763（1809）加入，`--cd` 是 Build 21286 加入，能用 `--cd` 的 WSL 一定有 `--exec`。
+6. **驗證**：`tests/unit/test_terminal_wsl_exec_security.py`：六種多讀一次就會變的寫法，整串比對 WSL 分支的啟動參數，並確認工作目錄只靠 `--cd`。spawn 用替身、隔離 runner 用 conftest 的替身，Linux CI 也能跑。改壞驗證四項（拿掉 `--exec`、換成 `--`、放到 `--cd` 前面、放到 `bash` 後面）都會變紅，先跑沒改壞的綠基準。
+7. **範圍外**：WSL 用的是預設發行版，可能是 Docker Desktop 內部的 docker-desktop（root、在 Docker 的虛擬機裡），這次不擋，記在 proxy 交班的待排小項。
 
 ## 驗證
 
