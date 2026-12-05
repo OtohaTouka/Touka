@@ -637,7 +637,7 @@ async def test_human_rejection_is_reported(monkeypatch, hooks):
     assert (await _denied_call(hooks))["reason"] == "approval_rejected"
 
 
-@pytest.mark.parametrize("verdict", ["timeout", "queue_full"])
+@pytest.mark.parametrize("verdict", ["timeout", "queue_full", "card_unshowable"])
 async def test_unanswered_cards_are_reported(monkeypatch, hooks, verdict):
     hooks.configure({"PermissionDenied": [group()]})
     executor = executor_with(monkeypatch, {"write": Recorder()})

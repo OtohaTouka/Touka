@@ -27,7 +27,8 @@ IGNORABLE_RANGES: Final = (
 )
 
 
-def _hidden(ch: str, allowed: str, ignorable: bool) -> bool:
+def is_hidden_character(ch: str, *, allowed: str = "", ignorable: bool = False) -> bool:
+    """單一個字是不是 ``allowed`` 以外的看不見的字元（審批卡的記號也用它，ADR-0346）。"""
     if ch in allowed:
         return False
     if unicodedata.category(ch) in HIDDEN_CATEGORIES:
@@ -37,14 +38,16 @@ def _hidden(ch: str, allowed: str, ignorable: bool) -> bool:
 
 def has_hidden_characters(text: str, *, allowed: str = "", ignorable: bool = False) -> bool:
     """``text`` 裡有 ``allowed`` 以外的看不見的字元（``ignorable`` 見 ``IGNORABLE_RANGES``）。"""
-    return any(_hidden(ch, allowed, ignorable) for ch in text)
+    return any(is_hidden_character(ch, allowed=allowed, ignorable=ignorable) for ch in text)
 
 
 def remove_hidden_characters(
     text: str, *, allowed: str = "", ignorable: bool = False
 ) -> tuple[str, int]:
     """拿掉 ``allowed`` 以外的看不見的字元；回（剩下的文字, 拿掉幾個）。"""
-    kept = "".join(ch for ch in text if not _hidden(ch, allowed, ignorable))
+    kept = "".join(
+        ch for ch in text if not is_hidden_character(ch, allowed=allowed, ignorable=ignorable)
+    )
     return kept, len(text) - len(kept)
 
 

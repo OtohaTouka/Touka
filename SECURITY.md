@@ -242,16 +242,28 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 
 以下是歷次內部審計與修補的紀錄。C1–N12、P1–P34、DA1–DA28、SP1–SP8 這類編號是當時審計批次裡的項目代號；設計與取捨寫在各項附的 ADR。開源之前的修補發生在私人 repo，文中的 PR 編號與 commit 在這個 repo 找不到。
 
+### 審批卡上看不見的字讓指令看起來是註解或續行，實際卻另外執行（2026-12-05，approval-hidden-chars，ADR-0346）
+
+| 弱點 | 修正與驗證 |
+|---|---|
+| bash 的「假註解」（ADR-0345 已知限制，第 2 輪對抗式 HIGH）：`#` 前面緊貼 FF、VT、單獨的 CR、NEL、U+2028、NBSP、零寬空白、點字空白、希臘問號或全形標點時，bash 不把 `#` 當註解，後面的指令照樣執行；卡上那段看起來是註解（零寬空白這類直接看不見）。PowerShell 對其中幾個字的看法和 bash 相反 | 卡上把看不見的字、ASCII 空白以外的空白、畫成空白的字（含埃及象形文字的空白字，對抗式最後審查 M1）、沒有可見底字的附加符號、Unicode 認定等同 ASCII 的字與卡片自己的記號都畫成 `⟨U+XXXX⟩`（`utils/card_text.render`；看不見的字仍以 `utils/hidden_text` 為準）。任何參數裡有各執行端看法不一的換行字（單獨的 CR、VT、FF、FS、GS、RS、NEL、U+2028、U+2029），或會被執行的欄位（`command`、有 `command` 時的 `args`、演化工具的 `code` 與 `dependencies`）裡 `#` 的前一字不是開頭、LF、空白、tab 或「看得見的字」（預設拒絕），整個呼叫不跳卡、不執行，回 `permission_denied`、reason `approval_card_unshowable`（`card_text.problems`，看整段原始值、參數名稱與巢狀的值）。`tests/unit/test_approval_card_text_security.py`、`ToukaChat/e2e-real/approval-card-hidden-chars.spec.ts` |
+| 行尾 `\` 或反引號後面藏一個空白或看不見的字：卡上看起來是「接到下一行」，bash、PowerShell 卻把下一行當成另一條指令 | 會被執行的欄位裡，LF 前往前跳過「不是看得見的字」後碰到 `\` 或反引號，或行尾是 Unicode 認定等同 `\`、反引號的字，一樣不跳卡（反引號接 CRLF 是 PowerShell 的正常續行，照常跳卡）。同上 |
+| 希伯來、阿拉伯文會被瀏覽器左右重排（依雙向演算法推算），能把真正要執行的字排到 `#` 後面 | 雙向類別 R、AL、AN 的字一律畫成記號，卡上沒有會重排的字；參數格維持由左到右（前端不得加 `dir=auto` 或 `unicode-bidi: plaintext`）。同上 |
+| 依賴清單的一項藏換行：寫進 `requirements.txt` 會多出一行（pip 用 `splitlines` 讀）；寫成 dict 時接起來的是鍵（舊名 `write_mcp_implementation` 沒有參數合約，對抗式最後審查 M2） | 依賴清單裡任何字串（含 dict 的鍵與巢狀的值，或清單本身是字串）有 LF 就不跳卡（`APPROVAL_DEPENDENCY_ARGS`）。同上 |
+| Python 原始碼的編碼宣告：`# coding: utf-7` 讓看得見的 `+AAo-` 在 Python 讀檔時變成換行，卡上是兩行註解，實際多跑一行（對抗式最後審查 L4） | 會被執行的欄位任何一行宣告 UTF-8 以外的編碼（認不得的也算；含指令裡 heredoc 寫的檔）就不跳卡；名字只和固定的 UTF-8 寫法比對、不查編碼表（查不認得的名字會匯入模組並存進不會清的快取，第 2 輪對抗式 N1）。同上 |
+
+殘餘風險：字都看得見、但不懂 shell 會讀錯的寫法（`ok#note`、`ok\ # note`、引號、heredoc）；只是長得像、Unicode 不認定相同的字（♯、⧵、彎引號）照原樣顯示；長行自動折行讓 `#` 落在下一行開頭、疊很多層的附加符號；MCP 工具裡 `command`、`args` 以外被當成指令執行的欄位不套用 `#` 與續行規則（仍有記號與換行字那條）；演化部署視窗、舊終端通道、技能安裝視窗沒處理；Auto 審查員與 hook 仍拿原始參數；list、dict 值的 repr 跳脫碼與記號兩種寫法並存；記號把字數撐大，右到左的字或組合型 emoji 很多時截斷提早；長得像記號括號的字（〈、‹）不標；編碼宣告只看會被執行的欄位裡照字面寫出來的行（用 `printf` 跳脫碼產生的檔案看不到），註解行出現 `decoding:`、`encoding=` 這類寫法也會被拒；終端在 WSL 沒加 `--exec`，指令可能被預設 shell 先解讀一次（未實測）。會被拒、要模型改寫的正常寫法（指令裡中文標點緊貼 `#`、行尾 `\` 後多空白、任何參數裡的換頁字元）見 ADR-0346 已知限制。
+
 ### 模型多塞的欄位能把審批卡上真正要做的事擠出畫面（2026-12-04，approval-args，ADR-0345）
 
 | 弱點 | 修正與驗證 |
 |---|---|
 | 審批卡照模型原樣送來的參數逐一列出。模型可以多塞執行前會被系統蓋掉的鍵（`_ctx`、`session_id`、`identity` 這類）、名稱是數字的鍵（前端 `Object.entries` 一定排最前），或工具沒宣告、舊工具用 `**kwargs` 照收的鍵，再塞滿換行，把指令、分支或依賴清單擠到要捲動才看得到的地方（git 4a 第 3 輪對抗式審查 M1） | 卡片照這一輪送給模型的工具定義逐一列宣告的欄位（`AdvertisedTools` 多記欄位；舊名用舊工具自己的欄位；MCP 合併根層分支的欄位）；系統會蓋掉的鍵、數字鍵與沒宣告的鍵收成最後一列「其他欄位」（各自寫成 JSON、短的在前、截到 200 字、換行轉 ⏎）；順序是 `paths`、一般欄位、長清單（依賴清單）、內容欄位（`command`、`code`…）、`message`、其他欄位；非內容欄位的換行一律轉 ⏎。只改卡片怎麼畫：執行拿到的參數、驗證、hook 與審查員都不變。`tests/unit/test_approval_card_fields_security.py`、`ToukaChat/e2e-real/approval-card-fields.spec.ts` |
 | 卡片與「有沒有截斷」各算各的：卡上被截、伺服器端卻當成完整（MCP 的 `human_approved`、未隔離卡能不能核准） | 預覽與截斷一次算出（`approval_flow.card_arguments`），執行器用同一次的結果；「其他欄位」那一列被截也算截斷：人按的核准不帶 MCP 的 `human_approved`，未隔離卡不能核准。同上 |
-| 程式與指令這類內容欄位照原樣上卡：單獨的 CR 在畫面上不斷行，Python 卻當成換行，卡上看起來被註解掉的一行其實會執行，未隔離卡還被判成完整（最後審查對抗式 HIGH）；U+2028、U+2029 在畫面上也不斷行，JavaScript 卻當成換行（VT、FF、NEL 也一併轉成記號，是保守做法） | 內容欄位只保留單獨的 LF：CRLF 與其他換行字元都換成 `⏎` 加 LF（`utils/model_text.visible_line_breaks`），畫面上的斷行不比 Python 這類把更多字元當換行的執行端少；CRLF 也標出來，因為 bash 會把 CR 留在行尾。同上 |
+| 程式與指令這類內容欄位照原樣上卡：單獨的 CR 在畫面上不斷行，Python 卻當成換行，卡上看起來被註解掉的一行其實會執行，未隔離卡還被判成完整（最後審查對抗式 HIGH）；U+2028、U+2029 在畫面上也不斷行，JavaScript 卻當成換行（VT、FF、NEL 也一併轉成記號，是保守做法） | 內容欄位只保留單獨的 LF：CRLF 與其他換行字元都換成 `⏎` 加 LF（`utils/model_text.visible_line_breaks`），畫面上的斷行不比 Python 這類把更多字元當換行的執行端少；CRLF 也標出來，因為 bash 會把 CR 留在行尾。同上（2026-12-05 起改由 ADR-0346：只有 LF 換行，CRLF 的 CR 畫成記號，其他換行字整個呼叫不跳卡；`visible_line_breaks` 已拿掉） |
 | 演化工具的依賴清單截在 200 字：前面放一串無害套件，後面的 `--extra-index-url` 或惡意套件就看不到（最後審查對抗式 MEDIUM） | 依賴清單到 8 KB（`APPROVAL_LONG_PREVIEW_ARGS`），自己一層：排在一般欄位之後（清單再長也擠不掉部署開關），程式碼之前（第 2 輪對抗式 MEDIUM）。同上 |
 
-殘餘風險：Auto 審查員與 hook 拿到的仍是模型原樣送來的參數；未隔離卡每個值最多 64 KiB，不換行的長字串仍會折成很多行（根本解法是前端每個值限高，之後的畫面工作）；沒宣告任何欄位的工具（MCP 開放 schema、`/debug/execute`、`git_write` 自己的檢查）走保守規則，鍵數不設限，模型能在真正的參數前面塞很多列；只宣告部分欄位、照收其他參數的 MCP，沒宣告的參數只在「其他欄位」那一列、超過 200 字看不到（卡片算截斷）；很多個很小的鍵仍能把沒宣告、但執行時會用到的舊別名（`memory_tools` 的 `importance_min`、`mission_tools` 的 `artifact_ref`）推出那一列的 200 字，舊別名也會蓋掉卡上列的宣告值；卡上看不出字串與布林的差別、大整數會失真（既有）；Unicode 雙向控制字元與堆疊組合符號沒處理；bash 指令的「假註解」（既有，第 2 輪對抗式 HIGH）：FF、VT 或零寬空白貼在 `#` 前面時 bash 不當成註解，卡上卻像一行註解（FF、VT 這次會標 `⏎` 並換行，零寬空白照樣看不見），根本解法是照 shell 畫卡並標出看不見的字元，之後的工作。
+殘餘風險：Auto 審查員與 hook 拿到的仍是模型原樣送來的參數；未隔離卡每個值最多 64 KiB，不換行的長字串仍會折成很多行（根本解法是前端每個值限高，之後的畫面工作）；沒宣告任何欄位的工具（MCP 開放 schema、`/debug/execute`、`git_write` 自己的檢查）走保守規則，鍵數不設限，模型能在真正的參數前面塞很多列；只宣告部分欄位、照收其他參數的 MCP，沒宣告的參數只在「其他欄位」那一列、超過 200 字看不到（卡片算截斷）；很多個很小的鍵仍能把沒宣告、但執行時會用到的舊別名（`memory_tools` 的 `importance_min`、`mission_tools` 的 `artifact_ref`）推出那一列的 200 字，舊別名也會蓋掉卡上列的宣告值；卡上看不出字串與布林的差別、大整數會失真（既有）；堆疊組合符號沒處理。Unicode 雙向控制字元與 bash 指令的「假註解」（既有，第 2 輪對抗式 HIGH）2026-12-05 由 ADR-0346 處理，見上一節。
 
 ### 推送與改 git 紀錄只靠模式規則、交班檔寫出所有靈魂的名字（2026-12-01，git-integration PR 5，ADR-0341）
 

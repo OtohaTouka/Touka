@@ -204,6 +204,10 @@ CARD_EXITS: dict[str, tuple[Setup, str]] = {
     "cancelled": (Setup("CONFIRM", present=True, verdict="cancelled"), "approval_cancelled"),
     "timeout": (Setup("CONFIRM", present=True, verdict="timeout"), "approval_timeout"),
     "queue_full": (Setup("CONFIRM", present=True, verdict="queue_full"), "approval_queue_full"),
+    # 卡片畫不出執行端讀法（ADR-0346）：和佇列滿一樣，沒有卡、直接拒絕
+    "card_unshowable": (
+        Setup("CONFIRM", present=True, verdict="card_unshowable"), "approval_card_unshowable"
+    ),
     "stopped": (
         Setup("CONFIRM", present=True, verdict="cancelled", stopped=True), "approval_cancelled"
     ),
