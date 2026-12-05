@@ -1,6 +1,6 @@
 # ADR-0347：其他核准畫面也照實畫看不見的字
 
-- 狀態：✅ 已實作（approval-windows-text；延伸 ADR-0346 到聊天工具審批卡以外、仍要人核准的地方）
+- 狀態：✅ 已實作（approval-windows-text；延伸 ADR-0346 到聊天工具審批卡以外、仍要人核准的地方；「不做」第 1 條 ToukaIDE 視窗 2026-12-05 更正並定下之後的做法）
 - 日期：2026-12-05
 - 決策者：維護者（12/05 核准一頁計畫 v2.2，最後審查用一位一般審查員）。計畫經 DEV-A 三輪
 - 相關：[ADR-0346](0346-approval-card-hidden-characters.md)（`card_text`：卡上怎麼畫、哪些寫法畫不了）、[ADR-0148](0148-skill-advertising-rbac-and-install-approval.md)（技能安裝自帶視窗）、[ADR-0149](0149-evolution-deploy-approval-wiring.md)（演化部署自帶視窗）、[ADR-0143](0143-hitl-unification.md)（聊天審批 broker；舊終端通道）、[ADR-0246](0246-model-layer-stage-2b-2c.md)（Auto 審查員轉人的理由）、[ADR-0292](0292-hooks.md)（hook 要人確認的理由）
@@ -44,6 +44,13 @@ ADR-0346 讓聊天裡的工具審批卡把看不見的字畫成 `⟨U+XXXX⟩`�
 ## 不做（已知限制）
 
 - ToukaIDE 自己跳出的核准視窗（Touka 的卡被截斷、沒帶 `human_approved` 時 IDE 會再問一次）：要另寫一份 IDE 用的規則，或由 Touka 經 `_meta` 帶畫好的字，之後另開。
+  〔2026-12-05 更正並定下做法（維護者核准 ide-approval-text 一頁計畫的甲：現在只改文件，跟轉送 IDE 工具一起做）〕IDE 自己的三個畫面（終端指令與 git commit 的確認視窗、寫檔的通知與差異分頁標題）都照參數原字顯示，IDE 沒有畫記號。但上面那句「IDE 會再問一次」目前不會發生：Touka 只轉送 `openDiff`／`closeDiff` 給 ToukaIDE，IDE 沒實作這兩個，終端、寫檔、git commit 從 Touka 叫不到（[ADR-0246](0246-model-layer-stage-2b-2c.md) 已知限制）。等 Touka 轉送 IDE 工具之後，沒有合法「由人核准」記號的呼叫在 IDE 的 Manual 模式都會跳視窗，例如：Auto 審查員放行、Touka 在 YOLO、使用者在 `auth_policies.json` 的 `tool_risk` 把 ToukaUI 工具標低（read_only 三種模式都不跳卡、safe 在 Auto 不跳卡）、卡被截斷，以及兩邊時鐘差太多讓記號被當成過期；前三種情況下 IDE 視窗是人唯一看到的畫面。所以轉送 IDE 工具的那份工作要一起做下面這些，實作前細節另給維護者核准：
+  1. **Touka 畫、IDE 只顯示**，規則只留 `card_text` 一份。不在 IDE 另寫：JavaScript 正規式沒有 `Bidi_Class`、`East_Asian_Width`（12/05 以 Node 24.22.3、26.11.1 與 VS Code 1.144.0 內建的 Node 24.22.1 實測），要另產字元表；IDE 的 Unicode 版本跟著 VS Code 走（實測三者都是 17.0，Touka 是 15.0），兩套規則會漂移。理由同決定 1。
+  2. Touka 在 `call_ide_tool`（`ProtocolManager` 轉送 IDE 工具走這裡；`tools/editor.py` 的舊 `ide_open_diff` 另外直連、只送 `openDiff`）對每個呼叫、不分模式帶 `_meta["touka.dev/display"]`：要顯示的欄位（`execute_terminal.command` 多行、會被執行；`git_commit.message` 多行；`write_file.file_path` 單行；名單只有一份常數，另寫和 IDE 對照的測試）用 `approval_window.shown` 畫、`value_problems` 判斷。欄位不是字串、畫好後超過上限（例如沿用卡片的 8 KB），或有任何問題時，標成畫不出來。
+  3. IDE 把 `⟨U+XXXX⟩`（`⟨U+` 加 4～6 位大寫十六進位、有效碼位、`⟩`；其他任何 `⟨` 都算對不上）還原成原字、單行欄位的 `⏎` 還原成 LF，結果必須等於要執行的原字串才顯示。`⟨`、`⏎` 本身一定被畫成記號（`card_text.CARD_MARK_LOOKALIKES`），還原沒有歧義，不需要字元表。這保證畫面上的就是要執行的；該標的字有沒有標由 `card_text` 負責。不用參數雜湊（避開兩邊 canonical JSON 不同，例如 Python `1.0` 對 JS `1`），也不加 MAC：`_meta` 只有拿到 bearer 的一方送得進來，拿得到 bearer 的程式本來就能自己算核准記號；畫好的字不是授權，重放只會顯示同樣的字。
+  4. IDE 要跳視窗時，沒帶、還原對不上、太長（IDE 端也查同一個上限，多一層；上限值和欄位名單放進同一個對照測試）或標成畫不出來，就拒絕（不跳視窗、也不執行），回固定說明；人按允許之後執行的仍是原參數。YOLO 與合法核准記號照舊不問人、直接執行，和這一條無關。影響：Manual 模式下，Touka 以外的程式要跳視窗的呼叫都會被拒；要不要留「純 ASCII 可見字照原樣顯示」的退路，實作時再決定。
+  5. 更新與撤回：先更新 Touka 再重裝擴充；只撤 Touka 這半邊、留著 IDE 那半邊，IDE 在 Manual 模式下要跳視窗的呼叫會全部被拒。
+  6. 要一起做：暫存檔名改成固定名稱或只留安全的副檔名（現在叫 `<主檔名>.touka-diff<副檔名>`，差異分頁右邊會帶出原檔名）。仍有的限制：檔案內容的差異分頁由 VS Code 自己顯示；差異分頁左邊原檔的路徑列與分頁提示仍是原始路徑。
 - 審批卡上「小幫手掃描到的清單」（`preview.text`）：要和小幫手自己視窗上的清單一致才能對照，要一起改，之後另開。
 - MCP 伺服器的表單（`mcp_interaction_request` 的 `message`、`schema`）：內容來自 MCP 伺服器，欄位名稱會被當成鍵，要另外設計；`ask_user` 的問題是使用者回答，不是核准執行。
 - 不關掉舊終端通道（產品決定）；它的 `bash_start`、`bash_result` 通知與 `/terminal/history` 裡其他事件的指令照舊（不是核准畫面，Touka 也沒有畫面顯示它們）。
