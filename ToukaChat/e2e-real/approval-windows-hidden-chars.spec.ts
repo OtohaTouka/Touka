@@ -35,7 +35,6 @@ import {
   loginInBrowser,
   newChatWith,
   openChat,
-  reloadAndSettle,
   sendMessage,
   shot,
   switchToAuto,
@@ -78,7 +77,8 @@ test("審查員轉人的理由：看不見的字畫成記號，重新整理後�
     await expectMarkedReason(page);
     await shot(page, info, "reason-marked");
 
-    await reloadAndSettle(page);
+    // 卡片還在等核准、串流開著，網路不會閒置：重新整理後直接等卡片
+    await page.reload();
     await expectMarkedReason(page);
 
     await page.getByRole("button", { name: "拒絕", exact: true }).click();

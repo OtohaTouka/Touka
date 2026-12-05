@@ -326,6 +326,9 @@ async def test_deploy_window_marks_hidden_characters(zone_data_root):
         ("# -*- coding: utf-7 -*-" + LF + "x = 1" + LF).encode(),
         ("x = 1" + FF + LF).encode(),
         ("x = 1" + NUL + LF).encode(),
+        # 整份都要看，問題在很後面也一樣
+        pytest.param((("x = 1" + LF) * 2000 + "y = 2" + FF + LF).encode(), id="late-ff"),
+        pytest.param((("x = 1" + LF) * 2000 + "y = 2" + NUL + LF).encode(), id="late-nul"),
     ],
 )
 async def test_deploy_window_refuses_code_it_cannot_show(zone_data_root, server):

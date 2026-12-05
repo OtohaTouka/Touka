@@ -1,6 +1,6 @@
 # ADR-0347：其他核准畫面也照實畫看不見的字
 
-- 狀態：🚧 進行中（approval-windows-text；延伸 ADR-0346 到聊天工具審批卡以外、仍要人核准的地方）
+- 狀態：✅ 已實作（approval-windows-text；延伸 ADR-0346 到聊天工具審批卡以外、仍要人核准的地方）
 - 日期：2026-12-05
 - 決策者：維護者（12/05 核准一頁計畫 v2.2，最後審查用一位一般審查員）。計畫經 DEV-A 三輪
 - 相關：[ADR-0346](0346-approval-card-hidden-characters.md)（`card_text`：卡上怎麼畫、哪些寫法畫不了）、[ADR-0148](0148-skill-advertising-rbac-and-install-approval.md)（技能安裝自帶視窗）、[ADR-0149](0149-evolution-deploy-approval-wiring.md)（演化部署自帶視窗）、[ADR-0143](0143-hitl-unification.md)（聊天審批 broker；舊終端通道）、[ADR-0246](0246-model-layer-stage-2b-2c.md)（Auto 審查員轉人的理由）、[ADR-0292](0292-hooks.md)（hook 要人確認的理由）
@@ -54,3 +54,4 @@ ADR-0346 讓聊天裡的工具審批卡把看不見的字畫成 `⟨U+XXXX⟩`�
 
 - 單元測試 `tests/unit/test_approval_windows_text_security.py`：`approval_window` 的畫字、會被執行的值、`file_text`（和標準函式庫的通用換行逐一對照）、`file_problems`（含 NUL、BOM、第 2 行以單獨 CR 隔開的編碼宣告）、`usable_as_key`；理由（builder 與經 `await_human_approval` 送出的卡）；演化部署（記號、五種拒絕、CRLF 與 `\r\r\n` 與單獨 CR 照 Python 換行、digest 仍綁原始位元組）；技能安裝（記號、名稱畫法、十一種拒絕含型別、核准後寫的是原值、送到聊天與 `terminal_history` 的是畫好的）；舊終端（三種拒絕不建紀錄、不呼叫審批、不執行；顯示畫好的、執行原字串；訂閱者與歷史拿到畫好的；沒有訂閱者照舊 `ui_unavailable`）。每條測試結束還原沙盒 config 的共用檔，隨機順序不影響結果。
 - 實際驗證 `ToukaChat/e2e-real/approval-windows-hidden-chars.spec.ts`：Auto 審查員轉人的理由在卡上是記號、整頁沒有原字元、重新整理後照樣；技能安裝視窗上名稱與參數的記號、參數裡的空白畫成記號，用 API 拒絕收掉、絕不按核准；參數夾著換頁字元時不跳視窗、模型收到 `approval_card_unshowable`。演化部署視窗要建 venv 與隔離 runner，叫不出來，靠單元測試（同一個視窗元件）。
+- 改壞驗證（先跑沒改壞的綠基準、同環境）：34 項各改一處，每項都有上面的單元測試變紅。改的是：理由不畫（兩種各一）；`shown` 截斷；`usable_as_key` 不看空白、不看 LF；`file_text` 不換 CRLF、只換 CRLF、不去 BOM、去掉所有 U+FEFF；`file_problems` 不看 NUL；演化部署不檢查、只檢查前 200 字、`source_code` 單行畫、不照 Python 讀法、name／description／位置參數沒畫（各一）、拒絕不帶說明；技能安裝 `command`／`args` 不檢查、型別不檢查、env 名稱與型別不檢查、`command`／`args` 不用名稱畫法、送原值、位置參數沒畫、拒絕不帶說明；舊終端不檢查、檢查放到建紀錄之後、顯示原字串、執行畫好的字串；`window_unshowable` 不帶說明。第一次跑時「只檢查前 200 字」沒有測試變紅，補了問題在 2,000 行之後的兩個案例（換頁字元、NUL）才抓到。
