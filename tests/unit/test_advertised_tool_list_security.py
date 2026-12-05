@@ -703,15 +703,18 @@ _LEGACY_CASES = [
     for name, successors in sorted(LEGACY_ADVERTISED_SUCCESSORS.items())
     for missing in [None, *sorted(successors)]
 ]
+# 有參數合約的舊名（ADR-0228 修訂）要給合約收的參數才會走到工具；其他舊名照舊
+_LEGACY_VALID_ARGS: dict[str, dict[str, Any]] = {
+    "write_mcp_implementation": {"skill_id": "s", "code": "pass"},
+}
 
 
 @pytest.mark.parametrize(("name", "missing"), _LEGACY_CASES)
 async def test_b7_legacy_name_needs_every_successor_listed(gates, ordinary_bindings, name, missing):
     handler = AsyncMock(return_value="done")
     listed = set(LEGACY_ADVERTISED_SUCCESSORS[name]) - {missing}
-    result, events = await _call(
-        _executor({name: handler}), name, _listed_ctx(listed), {"action": "list"}
-    )
+    args = _LEGACY_VALID_ARGS.get(name, {"action": "list"})
+    result, events = await _call(_executor({name: handler}), name, _listed_ctx(listed), args)
     if missing is None:
         handler.assert_awaited_once()
     else:

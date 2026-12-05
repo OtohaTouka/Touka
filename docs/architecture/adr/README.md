@@ -240,7 +240,7 @@
 | [ADR-0226](0226-debian-local-profile-vulnerability-applicability.md) | [Debian 本機部署剖面與弱點適用性邊界](0226-debian-local-profile-vulnerability-applicability.md) | ⛔ 已歸檔：由 ADR-0238 取代 | 2026-09-09 | Debian recipes／local Compose／scan／CI／runtime／Guard #30／#43／diagnostic artifact | three-product aggregate, strict blocking, loopback, UID1001, terminal Bash, finite applicability |
 
 | [ADR-0227](0227-modern-to-modern-local-upgrade.md) | [現行 modern 至新版 modern 的本機升級](0227-modern-to-modern-local-upgrade.md) | ⛔ 已歸檔：由 ADR-0238 取代 | 2026-09-14 | local cold driver／兩代原 consumer／restart retirement／activation／正常 checkout | exact source categories, retained IDs, one writer, modern rollback, create-only receipt |
-| [ADR-0228](0228-native-tool-public-input-contracts.md) | 原生工具公開輸入合約與執行 grant | 維護者核准計畫／R2 經審查接受；來源驗收中 | 2026-09-15 | Proxy／Memory／guard／PR CI | typed public input, runtime grants, provider parity, backend observations |
+| [ADR-0228](0228-native-tool-public-input-contracts.md) | 原生工具公開輸入合約與執行 grant | 維護者核准計畫／R2 經審查接受；來源驗收中（2026-12-05 修訂：舊名 `write_mcp_implementation` 照後繼工具的共同欄位驗證） | 2026-09-15 | Proxy／Memory／guard／PR CI | typed public input, runtime grants, provider parity, backend observations |
 
 | [ADR-0229](0229-trusted-tool-execution-classification.md) | 可信工具執行分類與批准例外 | B1 經審查接受；B6 尚待 | 2026-09-16 | Proxy executor／builtin registry／Guard45／pytest seed | handler identity, immutable classification, approval snapshot, public examples |
 | [ADR-0230](0230-heartbeat-transaction-and-credential-contracts.md) | Heartbeat 持久化交易、真人管理與服務憑證 | B2/B3 經審查接受；B6 尚待 | 2026-09-16 | Heartbeat／Proxy bridge／Chat／出貨模型與錯誤來源 | atomic storage, revision, ownership, shared token, source CI |

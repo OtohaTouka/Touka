@@ -72,7 +72,7 @@
 *   系統採用 Middleware Pipeline 結構處理脈衝生命週期。Context (含已驗證身分) 應由上層注入並傳遞。
 
 ### 8. 大一統工具鏈 (The Grand Unification of Tools) ⭐
-*   **原生合約與執行 grant（ADR-0228）**：七個 typed public tools 使用領域 Pydantic SSOT 同時產生 schema／驗證；Memory合約留Memory。runtime metadata仍由EXECUTION_CONTEXT_KWARG_NAMES分類，模型不能提升為trusted context。執行器依實際native名稱與RoleGrants核對角色權，先於PaC/HITL；schema可見／YOLO不擴角色權。Guard #45核分類與有限consumer形狀，sandbox provider/backend測試驗傳值；新欄位/action不得未分類。research三欄位及handler/schema不改。
+*   **原生合約與執行 grant（ADR-0228）**：typed public tools（`PUBLIC_TOOL_CONTRACTS` 列的工具）使用領域 Pydantic SSOT 同時產生 schema／驗證；Memory合約留Memory。runtime metadata仍由EXECUTION_CONTEXT_KWARG_NAMES分類，模型不能提升為trusted context。執行器依實際native名稱與RoleGrants核對角色權，先於PaC/HITL；schema可見／YOLO不擴角色權。Guard #45核分類與有限consumer形狀，sandbox provider/backend測試驗傳值；新欄位/action不得未分類。research三欄位及handler/schema不改。不廣告的舊名若執行時會改寫參數形狀，必須列進 `LEGACY_TOOL_CONTRACTS`、照後繼工具合約的共同欄位驗證（目前名單只有 `write_mcp_implementation`；其餘舊名尚未逐一核對，見 `docs/handover/proxy.md`）；共同欄位只在父類別定義一次，子類別不得重新宣告、另加檢查、改設定或建構方法（2026-12-05 修訂）。
 *   **整合模式單一部署 (Integration-Only，ADR-0116)**：記憶系統 (ToukaMemory) 以同行程 Python 函式庫整合於 ToukaProxy（`from memory_server...`）。**獨立 MCP 模式已退役**——原 `_FallbackResourceProxy` 降級代理會關閉身分隔離（`get_vault_path→None`）與路徑保護（`is_protected_path→False`），故一併移除；ToukaMemory 不再作為獨立 MCP 伺服器對外。依賴反轉接縫見禁令 6、14。
 *   **領域大管家**：Memory／Mission 保留領域 `action="..."` 分發；Vault／Project 的公開介面已是 9 個裸動詞＋scope，舊工具只保留可執行 shim。〔ADR-0119 的 Tier 1–3 已落地：9 個檔案裸動詞＋scope 取代舊工具廣告，Memory/Mission保留領域action；不是提案中。完整性補強見 ADR-0228。〕
 *   **身份感知**: 工具執行時會自動從 Context 獲取已驗證身分，並落實主權隔離。
