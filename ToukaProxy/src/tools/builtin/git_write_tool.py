@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 from src.models.identity import AgentIdentity
 from src.models.policy import PolicyContext
 from src.services import destructive_ops
-from src.services.approval_flow import approval_preview_truncated
+from src.services.approval_flow import approval_card_incomplete
 from src.services.execution_broker import spawn_exec
 from src.services.git_write import GitStep, GitWriteRefused, commit, new_branch
 from src.services.isolation.agent_command import command_scope, prepare_command, take_grant
@@ -131,7 +131,8 @@ def _approved(
 ) -> bool:
     """同終端：重新分類（在執行器裡跑時的決策），要核准的只認人的卡或審查員的放行（可信 kwarg）.
 
-    卡上有參數被截斷（人沒看到 commit 的全部）時，人按的核准不算，直接拒絕並說原因。
+    卡上沒有照實顯示全部（有參數被截斷，或有卡片畫不出 git 讀法的字，ADR-0346）時，人按的核准
+    不算，直接拒絕並說原因。
     """
     environment = {
         "auth_level": kwargs.get("auth_level", "Manual"),
@@ -144,12 +145,13 @@ def _approved(
         )
     ).effect
     human = kwargs.get("_hitl_preapproved") is True and effect != "DENY"
-    if human and approval_preview_truncated(public, tool=GIT_WRITE_TOOL):
+    if human and approval_card_incomplete(public, tool=GIT_WRITE_TOOL):
         raise GitWriteRefused(
             PERMISSION_DENIED,
             "card_truncated",
-            "The approval card could not show every path or the whole message; nothing was run. "
-            "Commit fewer files at a time or use a shorter message.",
+            "The approval card could not show every path or the whole message as git would read "
+            "them; nothing was run. Commit fewer files at a time, use a shorter message, or remove "
+            "characters the card cannot show (form feed, a lone carriage return, U+2028).",
         )
     reviewer = effect == "REVIEW" and kwargs.get("_approved_by") == APPROVED_BY_AUTO_REVIEWER
     return effect == "ALLOW" or human or reviewer

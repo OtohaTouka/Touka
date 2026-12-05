@@ -103,6 +103,16 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
   E2E_CALL_READ: { tool: "read", args: (path) => ({ scope: "personal", path }) },
   // 少了必要參數 content
   E2E_CALL_BAD_WRITE: { tool: "write", args: (path) => ({ scope: "personal", path }) },
+  // 路徑夾著看不見的字：審批卡要把它們畫成記號（ADR-0346）
+  E2E_CALL_HIDDEN_WRITE: {
+    tool: "write",
+    args: (name) => ({ scope: "personal", path: hiddenCharsPath(name), content: "x" }),
+  },
+  // 路徑夾著換頁字元：卡片畫不出執行時的讀法，不問人就拒絕
+  E2E_CALL_UNSHOWABLE_WRITE: {
+    tool: "write",
+    args: (name) => ({ scope: "personal", path: unshowablePath(name), content: "x" }),
+  },
   E2E_CALL_ASK: {
     tool: "ask_user",
     args: () => ({ questions: [{ question: ASK_QUESTION, options: [ASK_ANSWER, "停下"] }] }),
@@ -194,6 +204,42 @@ export function readRequest(fileName: string): string {
 
 export function badWriteRequest(fileName: string): string {
   return `E2E_CALL_BAD_WRITE:${fileName} 請寫一個檔案`;
+}
+
+// 審批卡畫看不見的字用的括號，和 ToukaProxy/src/utils/card_text.py 的 MARK_OPEN、MARK_CLOSE 同樣的字
+const CARD_MARK_OPEN = String.fromCodePoint(0x27e8);
+const CARD_MARK_CLOSE = String.fromCodePoint(0x27e9);
+// 不換行空格、零寬空格、右到左覆寫。原始碼裡一律用碼位寫，不放看不見的字
+export const HIDDEN_PATH_CODES = [0xa0, 0x200b, 0x202e];
+const FORM_FEED = String.fromCodePoint(0x0c);
+
+/** 卡上看到的記號，例如 ⟨U+200B⟩。 */
+export function cardMarker(code: number): string {
+  return `${CARD_MARK_OPEN}U+${code.toString(16).toUpperCase().padStart(4, "0")}${CARD_MARK_CLOSE}`;
+}
+
+/** 檔名後面依序接每個看不見的字和一個數字：name + 不換行空格 + "0" + 零寬空格 + "1" + 右到左覆寫 + "2.txt"。 */
+export function hiddenCharsPath(name: string): string {
+  return `${name}${HIDDEN_PATH_CODES.map((code, i) => `${String.fromCodePoint(code)}${i}`).join("")}.txt`;
+}
+
+/** 卡上應該看到的路徑：每個看不見的字換成記號。 */
+export function hiddenCharsPathOnCard(name: string): string {
+  return `${name}${HIDDEN_PATH_CODES.map((code, i) => `${cardMarker(code)}${i}`).join("")}.txt`;
+}
+
+export function unshowablePath(name: string): string {
+  return `${name}${FORM_FEED}x.txt`;
+}
+
+/** 假模型叫 write，路徑夾著看不見的字（卡上畫成記號）。 */
+export function hiddenWriteRequest(name: string): string {
+  return `E2E_CALL_HIDDEN_WRITE:${name} 請寫一個檔案`;
+}
+
+/** 假模型叫 write，路徑夾著換頁字元（卡片畫不出來，直接拒絕）。 */
+export function unshowableWriteRequest(name: string): string {
+  return `E2E_CALL_UNSHOWABLE_WRITE:${name} 請寫一個檔案`;
 }
 
 export function askRequest(): string {

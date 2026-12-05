@@ -321,6 +321,13 @@ def _human_gate_reply(task_id: str, outcome: Any) -> str:
         )
     elif outcome.human_gate == "agent_busy":  # ADR-0293 R11
         suggestion = "Try request_review again after the reset or deletion ends."
+    elif outcome.human_gate == "approval_card_unshowable":  # ADR-0346
+        suggestion = (
+            "Tell the user the verification command has characters the approval card cannot "
+            "show (a line break other than LF, or a '#' or line-end backslash next to an "
+            "invisible, emoji or full-width character); it has to be rewritten before "
+            "request_review can run it. Do not run the command another way."
+        )
     else:
         suggestion = (
             "Wait for the human to come back, then run request_review again "

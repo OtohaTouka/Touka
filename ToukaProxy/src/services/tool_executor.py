@@ -581,8 +581,9 @@ class ToolExecutor:
     ) -> str:
         """統一審批 broker（H2）：委派 ``approval_flow.await_human_approval``。
 
-        回 "approved"|"rejected"|"cancelled"|"timeout"|"queue_full"。風險章在此依本模組的政策 SSOT
-        求出。卡上的參數照 ``card_fields``／``card_reserved`` 排（ADR-0345）。
+        回 "approved"|"rejected"|"cancelled"|"timeout"|"queue_full"|"card_unshowable"。
+        風險章在此依本模組的政策 SSOT 求出。卡上的參數照 ``card_fields``／``card_reserved`` 排
+        （ADR-0345）。
         """
         risk = "dangerous"
         if permission_service.policies:
