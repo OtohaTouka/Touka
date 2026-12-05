@@ -380,7 +380,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 
 ## 模型溝通層第 2b 段：審批管線（ADR-0246）
 
-- 審批事件形狀不變：`tool_approval_request`（`id`＝exec_id、`call_id`、`tool`、`args`、`agent_id`、`risk`、`timeout`）與 `tool_approval_resolved`（`decision`＝`approved`／`rejected`／`timeout`），核准仍走 `/v1/tools/approve/{exec_id}`。`args.command` 改為完整送出，超過 8 KB 才截斷並附 `…[truncated: N more chars not shown]`；其他參數仍截到 200 字。
+- 審批事件形狀不變：`tool_approval_request`（`id`＝exec_id、`call_id`、`tool`、`args`、`agent_id`、`risk`、`timeout`）與 `tool_approval_resolved`（`decision`＝`approved`／`rejected`／`timeout`），核准仍走 `/v1/tools/approve/{exec_id}`。`args.command` 改為完整送出，超過 8 KB 才截斷並附 `…[truncated: N more chars not shown]`；其他參數仍截到 200 字。〔ADR-0345 修訂：`args` 只逐一列這一輪工具定義宣告的欄位，順序是 `paths`、一般欄位、長清單（演化工具的 `dependencies`，到 8 KB）、內容欄位（`command`，以及 git_write 的 `paths`、`message` 與演化工具的 `code`）、`message`；系統會蓋掉的鍵、名稱是數字的鍵與沒宣告的鍵收成最後一個鍵 `(other fields)`（各自寫成 JSON、短的在前，截到 200 字）；非內容欄位的換行轉成 `⏎`，內容欄位只保留單獨的 LF（CRLF 與其他換行字元變成 `⏎` 加 LF）。沒宣告任何欄位的工具照原順序列。〕
 - 互審驗證指令：CONFIRM 級 `verification_cmd` 在互動會話裡各自跳一張卡，`call_id` 為 `<request_review 的 call_id>:verify:<n>`（n 從 1 起），`tool` 為 `execute_command`、`risk` 為 `dangerous`。核准後同一 `call_id` 依序送 `tool_start` 與 `tool_result`（審查中途失敗為 `error_class=internal_error`）；拒絕、逾時在解算事件之後、佇列滿（不出卡）直接送 `tool_result`（`error_class=permission_denied`），指令不執行。`request_review` 卡本身不再代表指令已核准。
 - `request_review` 的驗證指令沒被核准時，回結構化 `permission_denied` JSON：`reason` 為 `human_approval_required`（無人在場，例如心跳或子代理，或卡片逾時、佇列滿）或 `human_rejected_command`（被拒），另帶 `review_status=BLOCKED_FOR_HUMAN`、`review_locked=false`、`evidence`。這一輪不呼叫 critic、不扣次數、不上鎖；往返次數達上限的永鎖仍回一般審查文字。
 - 公開 endpoint／schema 沒有改變，不重新生成 OpenAPI。
@@ -421,7 +421,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - `<continuity>` 多「這段對話是什麼」（SNS 一律外人、家、心跳在家或頻道、子對話、內部頻道、無痕）；SNS 訊息在固定開頭之後多一行平台、私訊或公開、發言者名稱（中和過）與代號、附件數（ADR-0322 PR 3）。
 - 心跳：`security_level` 的 `safe`→Auto、`full`→YOLO、其他→Manual；`/retrigger` 固定 Auto。脈衝在 `dispatch_request` 前跑 ToolLayer，請求第一次帶工具（KF-4）。
 - `/debug/execute`：YOLO 下遇到底線 F1–F4、F7、F8 指令也拒絕（`reason=human_only`）。
-- IDE：只有人類在 Touka 卡片核准時，`call_ide_tool` 才在 tools/call 的 `_meta` 放 `"touka.dev/human-approval"`（HMAC 標記，見 IDE_INTERFACE）。
+- IDE：只有人類在 Touka 卡片核准時，`call_ide_tool` 才在 tools/call 的 `_meta` 放 `"touka.dev/human-approval"`（HMAC 標記，見 IDE_INTERFACE）。卡上有任何一列被截斷（含 ADR-0345 的「其他欄位」那一列）時不放。
 - OpenAPI 已在沙盒內重生（模式 Literal、`auto_review`、審查員模型清單）。
 
 ## 專案規則檢查（第 22 項 E3，ADR-0340，禁令 70）

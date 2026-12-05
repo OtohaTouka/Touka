@@ -21,7 +21,7 @@ from src.routers import terminal as terminal_router
 from src.services import approval_service as approval_module
 from src.services import tool_errors
 from src.services import tool_executor as executor_module
-from src.services.approval_flow import approval_args_preview
+from src.services.approval_flow import card_arguments
 from src.services.approval_service import approval_service
 from src.services.permission_service import permission_service
 from src.services.tool_executor import ToolExecutor
@@ -382,10 +382,10 @@ async def test_request_approval_emits_to_chat_stream_and_resolves():
     assert approved is True
 
 
-def test_approval_args_preview_truncates_large_values():
-    preview = approval_args_preview(
+def test_card_preview_truncates_large_values():
+    preview = card_arguments(
         {"scope": "vault", "content": "x" * 5000, "count": 3, "flag": True}
-    )
+    ).preview
     assert preview["scope"] == "vault"
     assert preview["count"] == 3 and preview["flag"] is True
     assert len(preview["content"]) < 300

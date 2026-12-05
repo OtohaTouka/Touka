@@ -18,7 +18,7 @@ from src.protocols.mcp.handles import LegacyMcpHandle
 from src.protocols.mcp.owner import McpConnectionOwner
 from src.protocols.registry import ProtocolRegistry, ProtocolServerConfig
 from src.routers import mcp as mcp_router
-from src.services.approval_flow import approval_args_preview, card_isolation
+from src.services.approval_flow import card_arguments, card_isolation
 from src.services.isolation.consent import ConsentKey
 from src.services.isolation.mcp_launch import McpLaunch, McpLaunchBook, McpLaunchInfo
 from src.utils.mcp_secrets import redact_values
@@ -115,7 +115,7 @@ async def test_tool_exception_chain_does_not_expose_raw_server_error(
 
 
 async def test_mcp_approval_preview_never_contains_launch_environment(connected):
-    preview = approval_args_preview({"query": "example"})
+    preview = card_arguments({"query": "example"}).preview
     card = await card_isolation(ConsentKey("Probe", "session", "call"), "s__ping")
     assert CANARY not in json.dumps(preview) + repr(card)
     assert LINE not in json.dumps(preview) + repr(card)
