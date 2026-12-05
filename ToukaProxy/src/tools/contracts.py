@@ -21,10 +21,13 @@ from memory_server.tools.contracts import (
 )
 from pydantic import Field, ValidationError, field_validator, model_validator
 from src.models import dev_channel as dev_channel_model
+from src.services.git_read import DEFAULT_LOG, MAX_LOG
 from src.services.tool_errors import VALIDATION_ERROR, build_tool_error
 from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
 from src.utils.git_command import MAX_COMMIT_MESSAGE_CHARS, MAX_COMMIT_PATHS
+from src.utils.git_diff import MAX_DIFF_LINES
 from src.utils.git_refs import MAX_REF_NAME
+from src.utils.repo_paths import MAX_REPO_PATH_BYTES
 
 MAX_SUBAGENT_GROUP = 8
 SUBAGENT_GROUP_CONCURRENCY = 4
@@ -508,6 +511,50 @@ class GitNewBranchInput(PublicToolInput):
 GIT_WRITE_ACTION_CONTRACTS = {"commit": GitCommitInput, "new_branch": GitNewBranchInput}
 
 
+class GitStatusInput(PublicToolInput):
+    """Public input model for GitStatus（看 git，ADR-0341 PR 4b）。"""
+
+    action: Literal["status"]
+
+
+class GitDiffInput(PublicToolInput):
+    """Public input model for GitDiff."""
+
+    action: Literal["diff"]
+    path: str | None = Field(
+        None,
+        min_length=1,
+        max_length=MAX_REPO_PATH_BYTES,
+        description="repo 內的相對路徑（用 / 分隔）；不給就列出有改動的檔",
+    )
+    staged: bool = Field(
+        False,
+        description="true：已暫存的改動（HEAD 對暫存區）；false：還沒暫存的（暫存區對工作區）",
+    )
+    max_lines: int = Field(MAX_DIFF_LINES, ge=1, le=MAX_DIFF_LINES, description="diff 最多顯示幾行")
+
+
+class GitLogInput(PublicToolInput):
+    """Public input model for GitLog."""
+
+    action: Literal["log"]
+    limit: int = Field(DEFAULT_LOG, ge=1, le=MAX_LOG, description="最近幾個 commit")
+
+
+class GitBranchesInput(PublicToolInput):
+    """Public input model for GitBranches."""
+
+    action: Literal["branches"]
+
+
+GIT_ACTION_CONTRACTS = {
+    "status": GitStatusInput,
+    "diff": GitDiffInput,
+    "log": GitLogInput,
+    "branches": GitBranchesInput,
+}
+
+
 DEV_CHANNEL_ACTION_CONTRACTS = {
     "report": DevReportInput,
     "read_announcements": DevReadInput,
@@ -535,6 +582,7 @@ PUBLIC_TOOL_CONTRACTS = {
     "local_files": LOCAL_FILES_ACTION_CONTRACTS,
     "dev_channel": DEV_CHANNEL_ACTION_CONTRACTS,
     "git_write": GIT_WRITE_ACTION_CONTRACTS,
+    "git": GIT_ACTION_CONTRACTS,
 }
 
 

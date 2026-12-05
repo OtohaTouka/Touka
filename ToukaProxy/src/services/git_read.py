@@ -91,6 +91,7 @@ MAX_HASH_BYTES = 256 * 1024 * 1024  # 一次請求為了比內容讀進的檔案
 MAX_IGNORE_TOTAL = 4 * 1024 * 1024  # 一次請求讀進的忽略規則檔合計
 MAX_STATUS_FILES = 500
 MAX_LOG = 50
+DEFAULT_LOG = 20  # git 工具的 log 不給 limit 時
 # commit 訊息第一行與作者名的上限（commit 物件可到 32 MiB，原樣交出去會卡住回應與顯示）
 MAX_SUBJECT_CHARS = 1_000
 MAX_AUTHOR_CHARS = 200

@@ -287,6 +287,16 @@ BUILTIN_TOOL_RISK: dict[str, ToolRiskEntry] = {
     GIT_WRITE_TOOL: ToolRiskEntry(
         action_param="action", actions={"commit": "dangerous", "new_branch": "dangerous"}
     ),
+    # 看 git（ADR-0341 PR 4b）：只讀、不跑 git，三種模式都直接放行；舊設定檔沒列到時用這裡的
+    "git": ToolRiskEntry(
+        action_param="action",
+        actions={
+            "status": "read_only",
+            "diff": "read_only",
+            "log": "read_only",
+            "branches": "read_only",
+        },
+    ),
 }
 
 

@@ -33,7 +33,7 @@ from src.services import execution_broker
 from src.services import git_write as service
 from src.services.approval_flow import (
     CARD_OTHER_FIELDS_KEY,
-    approval_preview_truncated,
+    approval_card_incomplete,
     card_arguments,
 )
 from src.services.git_write import GitStep, GitWriteRefused
@@ -344,8 +344,8 @@ def test_the_card_shows_every_path_and_the_whole_message():
             "paths": [f"src/module_{i:02d}/file.py" for i in range(10)]}  # fmt: skip
     preview = card_arguments(args, tool=GIT_WRITE_TOOL).preview
     assert preview == {**args, "paths": str(args["paths"])}
-    assert not approval_preview_truncated(args, tool=GIT_WRITE_TOOL)
-    assert approval_preview_truncated(args, tool="other_tool")
+    assert not approval_card_incomplete(args, tool=GIT_WRITE_TOOL)
+    assert approval_card_incomplete(args, tool="other_tool")
 
 
 def test_a_message_full_of_blank_lines_cannot_push_paths_off_the_card():
@@ -373,10 +373,11 @@ def test_extra_keys_cannot_push_paths_off_the_card():
     [
         {"paths": [f"src/{'d' * 40}/file_{i:03d}.py" for i in range(200)], "message": "m"},
         {"paths": ["a"], "message": "m", "branch": "b" * 300},
+        {"paths": ["a"], "message": "m" + chr(0x0C) + "n"},  # 卡片畫不出來（ADR-0346）
     ],
 )
 async def test_a_card_that_cut_something_off_cannot_approve(args):
-    """卡上有參數被截斷時，人按的核准不算（審查員與 YOLO 不看卡）."""
+    """卡上有參數被截斷或畫不出來時，人按的核准不算（審查員與 YOLO 不看卡）."""
     args = {"branch": "f", **args}
     out = await git_write_tool.git_write(
         "commit", identity=SOUL, _ctx={}, auth_level="Manual", _hitl_preapproved=True, **args
