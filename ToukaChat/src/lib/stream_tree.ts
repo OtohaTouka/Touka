@@ -13,6 +13,7 @@ import type { ChatAttachment } from '@/lib/chat/attachment';
 import type { Interjection } from '@/lib/types';
 import { ROUND_INTERRUPTED_EVENT, parseRoundInterruptedEvent } from '@/lib/chat/interjections';
 import { MAX_NOTICES_PER_NODE, TURN_NOTICE_EVENT, parseTurnNoticeEvent } from '@/lib/chat/turnNotices';
+import { CHANGED_FILES_FIELD, TURN_FILES_EVENT, parseTurnFiles } from '@/lib/chat/turnFiles';
 import { getSystemEpoch } from './time_utils';
 
 /** 這一輪有核准卡或外掛工具的表單還在等人回應；決定送出後要等工具開始跑才換狀態，所以看 decision。 */
@@ -330,6 +331,13 @@ export function applyEventToTree(
     const current = node.notices ?? [];
     if (!notice || current.length >= MAX_NOTICES_PER_NODE) return tree;
     return { ...tree, messages: { ...tree.messages, [assistantMsgId]: { ...node, notices: [...current, notice] } } };
+  }
+
+  // ADR-0341 PR 3：回合卡片（這一回合改了哪些檔），整份換掉
+  if (event.type === TURN_FILES_EVENT) {
+    const changedFiles = parseTurnFiles(event);
+    if (!changedFiles) return tree;
+    return { ...tree, messages: { ...tree.messages, [assistantMsgId]: { ...node, [CHANGED_FILES_FIELD]: changedFiles } } };
   }
 
   if (event.type === ROUND_INTERRUPTED_EVENT) {
