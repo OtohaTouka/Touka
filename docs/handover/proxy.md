@@ -208,3 +208,4 @@
 - 既有問題（T1 審查時發現，不是 T1 造成）：MCP 回應快取 `_cache_scope` 只用人當分區，handle 與授權卻是人＋靈魂，同一個人的兩個靈魂可能共用快取回應；`require_privileged` 讓任何擁有靈魂的人都能改全域 MCP 設定（伺服器名稱等）。
 - r55（ADR-0271）：子代理與群聊會繼承主對話的少想；IDE 中止後 Proxy 端非串流請求不會跟著停、仍會花錢【推測】；並行的旁路呼叫不互相預留花費、主迴圈第一輪送前不檢查上限；`model_pricing.json` 覆寫不分檔；原生 `stop_sequences` 未轉送；原生 `between_tools` 給 Opus／Haiku 5.5 照原樣轉出（廠商會 400）；少想的實際延遲與 60 秒夠不夠都還沒實測（工具已寫，`docs/proxy/live-check-backlog.md` T1）。
 - MCP 連線（ADR-0273）：direct stdio 自己結束時仍不即時通知，隔離 stdio 已有 EOF 通知；transport 子 task 仍帶 workload bootstrap 票（啟用 heartbeat workload OAuth 前必修）；C2-3 已補 generation 安裝檢查、失聯清單略過、隔離重連與關機閘；compose 的 `stop_grace_period` 列候選。
+- 舊名參數合約（2026-12-05，ADR-0228 修訂）：`LEGACY_TOOL_CONTRACTS` 只有 `write_mcp_implementation`；其他 6 個舊名（`bash`、`vault_tools`、`project_tools`、`update_my_soul`、`sns_control`、`request_mcp_creation`）沒有逐一核對執行時會不會把參數改寫成卡上看不出來的形狀。依賴項目裡藏換行仍會通過共同合約，YOLO 加隔離不跳卡時會多寫一行 `requirements.txt`（有跳卡時由 PR #232 的審批卡拒絕）；#232 合併後可把「依賴項目不得有換行」放進 `EvolutionImplementInput`。

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import MappingProxyType
 from typing import Any, Literal
 
 from memory_server.models.mission import Task
@@ -241,14 +242,22 @@ MISSION_ACTION_CONTRACTS = {
 }
 
 
-class EvolutionVerifyInput(PublicToolInput):
-    """Public input model for EvolutionVerify."""
+class EvolutionImplementInput(PublicToolInput):
+    """演化寫程式、裝依賴的共同欄位；舊名 write_mcp_implementation 只收這些（ADR-0228 修訂）。
+
+    子類別不得重新宣告這三欄或另加檢查，否則舊名會和後繼工具分岔（測試釘住）。
+    """
 
     skill_id: str = Field(description="evolution_define 使用的 ID")
     code: str = Field(description="MCP Python 實作")
+    dependencies: list[str] | None = Field(None, description="PIP 依賴清單")
+
+
+class EvolutionVerifyInput(EvolutionImplementInput):
+    """Public input model for EvolutionVerify."""
+
     test_tool_name: str = Field(description="驗證要調用的工具名")
     test_arguments: dict[str, Any] = Field(description="驗證工具參數")
-    dependencies: list[str] | None = Field(None, description="PIP 依賴清單")
     submit_for_deploy: bool = Field(False, description="驗證成功後送既有人類審核；預設不部署")
     # Keep raw values until the existing verifier clamps ONCE. int(0.5)==0
     # must not be clamped a second time back up to the system ceiling.
@@ -537,6 +546,17 @@ PUBLIC_TOOL_CONTRACTS = {
     "git_write": GIT_WRITE_ACTION_CONTRACTS,
 }
 
+# 不廣告的舊名工具也照後繼工具的共同欄位驗證（不算 typed、不產生 schema；ADR-0228 修訂）。
+# 只收執行時會把參數改寫成卡上看不出來的形狀的舊名：write_mcp_implementation 把依賴清單
+# "\n".join 寫進 requirements.txt，字串會變成每字一行、dict 只留鍵。
+LEGACY_TOOL_CONTRACTS = MappingProxyType({"write_mcp_implementation": EvolutionImplementInput})
+_LEGACY_SUGGESTION = "Use evolution_implement_and_verify with a list of dependency strings."
+
+
+def has_native_contract(name: str) -> bool:
+    """執行器要不要先驗證這個原生工具的參數（公開 typed 工具或有合約的舊名）。"""
+    return name in PUBLIC_TOOL_CONTRACTS or name in LEGACY_TOOL_CONTRACTS
+
 
 def native_parameters(name: str) -> dict[str, Any]:
     """Canonical parameters from the selected public contract."""
@@ -576,7 +596,7 @@ def validate_native_arguments(
     name: str, arguments: dict[str, Any]
 ) -> tuple[dict[str, Any], str | None]:
     """Validate only selected native public calls; never echo untrusted values."""
-    contract = PUBLIC_TOOL_CONTRACTS.get(name)
+    contract = PUBLIC_TOOL_CONTRACTS.get(name, LEGACY_TOOL_CONTRACTS.get(name))
     if contract is None:
         return arguments, None
     public = _normalize_aliases(name, arguments)
@@ -622,7 +642,9 @@ def validate_native_arguments(
         return {}, build_tool_error(
             VALIDATION_ERROR,
             "Invalid public tool arguments.",
-            suggestion="Check the advertised fields, types and action requirements.",
+            suggestion=_LEGACY_SUGGESTION
+            if name in LEGACY_TOOL_CONTRACTS
+            else "Check the advertised fields, types and action requirements.",
             issues=issues,
         )
     result = validated.model_dump(exclude_unset=True)
