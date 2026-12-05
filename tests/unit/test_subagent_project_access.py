@@ -22,8 +22,8 @@ from src.models.advertised_tools import AdvertisedTools
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.models.safety import PolicyContext
-from src.services.permission_service import permission_service
 from src.services.git_turn_changes import TurnFilesTracker
+from src.services.permission_service import permission_service
 from src.services.resource_manager import resource_manager
 from src.tools import file_verbs, subagent_tools
 from src.tools.builtin import tool_registry
@@ -942,6 +942,7 @@ async def test_a_subagent_that_can_change_the_project_finishes_before_dispatch_r
     """Manual 下它的寫入會被拒（沒人能核准），照樣等：派出時不猜政策結果."""
     session_id, root = await _bound(world)
     client = _client(_reply(WRITE_NEW))
+    before = _subagent_tasks()  # 只看這次派出的：別的測試留下的背景工作不算
     result = await subagent_tools.dispatch_subagent(
         goal="寫一個檔", identity=A, request_id="parent", model=MODEL,
         _ctx=_parent(client, session_id, mode),
@@ -949,7 +950,7 @@ async def test_a_subagent_that_can_change_the_project_finishes_before_dispatch_r
     assert "in-process-sync" in result
     assert "callback_token" not in result
     assert subagent_tools._PROJECT_WRITE_WAIT in result
-    assert _subagent_tasks() == set()
+    assert _subagent_tasks() - before == set()
     assert (root / "new.txt").exists() is (mode != "Manual")
 
 
@@ -1014,7 +1015,10 @@ async def test_a_project_found_only_when_the_subagent_starts_still_leaves_it_rea
     )  # fmt: skip
     assert "callback_token" in result
     await _settle()
-    assert calls >= 2  # 開跑時又解析了一次，而且解析到了
+    assert calls >= 2  # 開跑時又解析了一次
+    prompt = _prompt(client)
+    assert subagent_tools.PROJECT_NOTE in prompt  # 開跑時解析到了專案
+    assert subagent_tools.READ_ONLY_NOTE in prompt
     assert "write" not in _advertised(client)
     assert not (root / "new.txt").exists()
 
@@ -1051,12 +1055,15 @@ async def test_the_files_a_subagent_writes_are_on_the_card_of_the_turn_that_sent
         await asyncio.wait_for(holding.wait(), timeout=10)
         await asyncio.sleep(0)
         assert not dispatch.done()
-    finally:
         release.set()
         result = await asyncio.wait_for(dispatch, timeout=30)
+        assert "in-process-sync" in result
+        # 派工一回來就比對（回合在這之後結束）：子代理寫的檔已經在，不靠之後才收的背景工作
+        event = await tracker.finish()
+    finally:
+        release.set()
+        await asyncio.wait_for(asyncio.gather(dispatch, return_exceptions=True), timeout=30)
         await _settle()
-    assert "in-process-sync" in result
-    event = await tracker.finish()
     assert event is not None
     assert event["state"] == "ok"
     assert [item["path"] for item in event["files"]] == ["new.txt"]

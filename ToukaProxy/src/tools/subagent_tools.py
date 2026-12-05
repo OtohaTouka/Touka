@@ -1016,7 +1016,7 @@ async def dispatch_subagent(
     read_only: Any = None,
     **_kwargs: Any,
 ) -> str:
-    """派出一個 in-process 子代理非同步執行單一自包含任務.
+    """派出一個 in-process 子代理執行單一自包含任務（只能看的非同步，其他等它做完）.
 
     只能看的子代理立即回傳 ``callback_token``；主 agent 之後以
     ``mission_tools(action="await_dispatch_result", callback_token=...)`` 等待結果。
