@@ -55,6 +55,9 @@ MAX_PACKS = 256
 MAX_IDX_BYTES = 64 * 1024 * 1024
 MAX_IDX_TOTAL = 256 * 1024 * 1024  # 一個 store 讀進的所有 idx（hardlink 不拒絕，靠這個總量封住）
 MAX_COMMIT_PARENTS = 256
+# commit 的作者、committer 與訊息第一行各只解碼這麼多（整份訊息不解碼、不留：一個 commit 可到
+# 32 MiB，解碼成字串最多變 4 倍，log 的 heap 同時留好幾個就是好幾 GiB）
+MAX_COMMIT_TEXT_BYTES = 8 * 1024
 MAX_NAME_BYTES = 4096
 MAX_FLAT_PATH_BYTES = 32 * 1024 * 1024  # flatten_tree 所有路徑加起來（同 git_index 的名稱總量）
 
@@ -154,19 +157,19 @@ class TreeEntry:
 
 @dataclass(frozen=True)
 class Commit:
-    """commit 的欄位；``time`` 是 committer 的 epoch 秒，看不懂時是 None."""
+    """commit 的欄位；``time`` 是 committer 的 epoch 秒，看不懂時是 None.
+
+    ``author``、``committer`` 與 ``subject``（訊息的第一行）各只有前 ``MAX_COMMIT_TEXT_BYTES``；
+    ``subject_cut``：第一行超過上限被切掉（去掉頭尾空白後可能變短，顯示時照它接截斷記號）。
+    """
 
     tree: str
     parents: tuple[str, ...]
     author: str
     committer: str
     time: int | None
-    message: str
-
-    @property
-    def subject(self) -> str:
-        """訊息的第一行."""
-        return self.message.split("\n", 1)[0].strip()
+    subject: str
+    subject_cut: bool = False
 
 
 def object_id(kind: str, data: bytes) -> str:
@@ -755,12 +758,21 @@ def _commit_time(committer: bytes) -> int | None:
     return int(parts[1]) if ok else None
 
 
+def _commit_text(value: bytes) -> str:
+    return value[:MAX_COMMIT_TEXT_BYTES].decode("utf-8", "replace")
+
+
 @controlled
 def parse_commit(data: bytes) -> Commit:
-    """解析 commit 物件：第一行一定是唯一的 ``tree``，``parent`` 都是合法編號."""
-    head, separator, body = data.partition(b"\n\n")
-    lines = head.split(b"\n")
-    if not separator or not lines[0].startswith(b"tree "):
+    """解析 commit 物件：第一行一定是唯一的 ``tree``，``parent`` 都是合法編號.
+
+    訊息只看第一行的前 ``MAX_COMMIT_TEXT_BYTES``（不複製、不解碼其餘的部分）。
+    """
+    split = data.find(b"\n\n")
+    if split < 0:  # 先拒絕再切（不然整份先複製一次）
+        raise GitReadError(GIT_INVALID)
+    lines = data[:split].split(b"\n")
+    if not lines[0].startswith(b"tree "):
         raise GitReadError(GIT_INVALID)
     values: dict[bytes, list[bytes]] = {}
     for line in lines:
@@ -776,13 +788,16 @@ def parse_commit(data: bytes) -> Commit:
     )
     for oid in (tree_id, *parent_ids):
         check_oid(oid)
-    author = values.get(b"author", [b""])[0]
     committer = values.get(b"committer", [b""])[0]
+    start = split + 2
+    stop = start + MAX_COMMIT_TEXT_BYTES
+    end = data.find(b"\n", start, stop)
     return Commit(
         tree_id,
         tuple(parent_ids),
-        author.decode("utf-8", "replace"),
-        committer.decode("utf-8", "replace"),
-        _commit_time(committer),
-        body.decode("utf-8", "replace"),
+        _commit_text(values.get(b"author", [b""])[0]),
+        _commit_text(committer),
+        _commit_time(committer),  # 時間在行尾：看整行
+        _commit_text(data[start : end if end >= 0 else stop]).strip(),
+        subject_cut=end < 0 and len(data) > stop,
     )
