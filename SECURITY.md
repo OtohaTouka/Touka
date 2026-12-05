@@ -242,6 +242,14 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 
 以下是歷次內部審計與修補的紀錄。C1–N12、P1–P34、DA1–DA28、SP1–SP8 這類編號是當時審計批次裡的項目代號；設計與取捨寫在各項附的 ADR。開源之前的修補發生在私人 repo，文中的 PR 編號與 commit 在這個 repo 找不到。
 
+### 舊名演化工具的依賴清單：卡上看到的和寫進安裝清單的不同（2026-12-05，mcp-shim-contract，ADR-0228 修訂）
+
+| 弱點 | 修正與驗證 |
+|---|---|
+| 舊名 `write_mcp_implementation` 沒有參數合約（執行器只核對廣告 schema 的必要參數，舊名不在廣告清單，等於沒檢查），用 `"\n".join(dependencies)` 寫 `requirements.txt`：依賴是字串 `"requests"` 時卡上顯示 `requests`、同意帳本也當成一項，實際寫成每個字母一行，pip 會試著安裝單字母名字的套件；dict 只留鍵、版本被丟掉；清單裡有非字串時寫完 `server.py` 才出錯，留下寫到一半的狀態（PR #232 DEV-B 對抗式審查 M2） | 照後繼工具 `evolution_implement_and_verify` 的共同欄位驗證：共同欄位抽成 `EvolutionImplementInput`，後繼合約繼承它；`LEGACY_TOOL_CONTRACTS` 列出舊名，執行器在政策與審批之後、執行之前驗證，依賴不是字串清單、程式碼不是字串或沒給、多塞欄位一律回 `validation_error`、不執行，錯誤不回顯模型送的值。測試釘住名單內容、子類別不得重新宣告共同欄位或另加檢查（也不得改設定或建構方法）、舊名卡片欄位與函式參數都等於合約、模型自己帶的執行中繼參數照舊被換成可信值。`tests/unit/test_legacy_tool_contract_security.py` |
+
+殘餘風險：依賴項目裡有 `str.splitlines()` 會切開的字（LF、CR、VT、FF、NEL、U+2028 等，pip 照這個切法讀）仍會通過合約：有跳卡時由審批卡整個拒絕（ADR-0346），YOLO 加隔離不跳卡時會多寫出一行；檢查在人核准之後，所以仍可能先看到卡、核准後才回錯誤；另外 6 個舊名沒有逐一核對執行時會不會改寫參數形狀（見 `docs/handover/proxy.md`）。
+
 ### 審批卡上看不見的字讓指令看起來是註解或續行，實際卻另外執行（2026-12-05，approval-hidden-chars，ADR-0346）
 
 | 弱點 | 修正與驗證 |
