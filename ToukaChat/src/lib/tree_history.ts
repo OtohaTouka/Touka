@@ -136,6 +136,8 @@ export interface MessageNode {
   deliveryPlatform?: string;
   /** ADR-0322 PR 2b：這一輪的小提示（工具計時、攔截、中斷、警告）；只給畫面看，不送給模型。 */
   notices?: TurnNotice[];
+  /** ADR-0341 PR 3：這一回合改了哪些檔（回合卡片）；只給畫面看，不送給模型。顯示前照 parseTurnFiles 讀。 */
+  changedFiles?: unknown;
 }
 
 export interface TreeHistory {

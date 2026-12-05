@@ -26,6 +26,8 @@
 畫面上的小提示（``turn_notice``，ADR-0322 PR 2b）也在這裡收：存在同一個節點的 ``notices``
 （種類與參數，每則有上限）；看到中斷的小提示就標 ``generationStopped``（心跳、SNS 這類
 不經網頁的路徑，停止時不會丟例外，下一輪靠這個旗標知道上一輪被停了）。
+
+回合卡片（``turn_files``，ADR-0341 PR 3）也在這裡收：驗證過形狀的存在 ``changedFiles``。
 """
 
 from __future__ import annotations
@@ -44,6 +46,7 @@ from src.utils.tool_events import (
     TOOL_START,
     TOOL_STREAM,
 )
+from src.utils.turn_files import CHANGED_FILES_FIELD, TURN_FILES_EVENT, stored_turn_files
 from src.utils.turn_notices import (
     MAX_NOTICES_PER_NODE,
     NOTICE_INTERRUPTED,
@@ -136,6 +139,7 @@ class ToolStepCollector:
         self._text_len = 0  # 這則回覆到目前寫了多少字（UTF-16）
         self._notices: list[dict[str, Any]] = []
         self._stopped = False
+        self._changed: dict[str, Any] | None = None
 
     def feed_sse(self, chunk: str) -> None:
         """讀一段 SSE 文字（可含多個事件）；不是 JSON 物件的資料行略過."""
@@ -171,6 +175,8 @@ class ToolStepCollector:
             self._stream(event)
         elif kind == TURN_NOTICE_EVENT:
             self._notice(event)
+        elif kind == TURN_FILES_EVENT:
+            self._changed = stored_turn_files(event)
         elif kind == TOOL_ERROR:
             step = self._by_call_id.get(str(event.get("id") or ""))
             if step is not None:
@@ -179,6 +185,11 @@ class ToolStepCollector:
                 step["result"] = _cap(message, MAX_STORED_RESULT_CHARS) if isinstance(
                     message, str) else message
                 self._times(step, event)
+
+    @property
+    def stopped(self) -> bool:
+        """看到中斷的小提示（使用者按了停止）."""
+        return self._stopped
 
     @property
     def steps(self) -> list[dict[str, Any]]:
@@ -206,6 +217,8 @@ class ToolStepCollector:
             fields[NOTICES_FIELD] = [dict(notice) for notice in self._notices]
         if self._stopped:
             fields["generationStopped"] = True
+        if self._changed is not None:
+            fields[CHANGED_FILES_FIELD] = dict(self._changed)
         return fields
 
     def _notice(self, event: dict[str, Any]) -> None:
