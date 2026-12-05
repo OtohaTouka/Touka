@@ -9,11 +9,28 @@ from __future__ import annotations
 import asyncio
 import io
 import itertools
+import json
+from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from src.services import approval_flow
+from src.config import get_config_dir
+from src.models.identity import AgentIdentity
+from src.routers import terminal as terminal_router
+from src.services import approval_flow, tool_errors
 from src.services.approval_service import approval_service
+from src.services.mcp_isolation_store import MCP_ISOLATION_FILENAME
+from src.services.resource_manager import resource_manager
+from src.tools import terminal
+from src.tools.builtin import evolution
+from src.tools.builtin.system import MARKET_FILENAME, request_skill_install
 from src.utils import approval_window, tool_events
+from src.utils.config_utils import MCP_CONFIG_FILENAME
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+_IDENTITY = AgentIdentity.for_role(agent_id="DebugAgent", role="Owner")
 
 BS = chr(92)
 CR = chr(13)
@@ -38,6 +55,31 @@ def _clean_broker():
     approval_service.reset_for_test()
     yield
     approval_service.reset_for_test()
+
+
+@pytest.fixture(autouse=True)
+def _config_files():
+    """部署與安裝會寫沙盒 config 的共用檔：每條測試結束都還原，順序不影響結果."""
+    config = get_config_dir()
+    config.mkdir(parents=True, exist_ok=True)
+    paths = [
+        config / name for name in (MCP_CONFIG_FILENAME, MCP_ISOLATION_FILENAME, MARKET_FILENAME)
+    ]
+    saved = {path: path.read_bytes() if path.exists() else None for path in paths}
+    yield
+    for path, content in saved.items():
+        if content is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_bytes(content)
+
+
+async def _until(ready: Callable[[], object]) -> None:
+    for _ in range(300):
+        if ready():
+            return
+        await asyncio.sleep(0.01)
+    pytest.fail("timed out")
 
 
 # ── approval_window：只顯示的值 ─────────────────────────────────────────────────
@@ -226,13 +268,327 @@ async def test_the_card_sent_to_the_chat_carries_the_drawn_reason():
             hook_reason="hook" + ZWSP,
         )
     )
-    for _ in range(200):
-        if approval_service._pending:  # noqa: SLF001
-            break
-        await asyncio.sleep(0.01)
-    exec_id = next(iter(approval_service._pending))  # noqa: SLF001
+    await _until(lambda: approval_service._pending)
+    exec_id = next(iter(approval_service._pending))
     await approval_service.resolve(exec_id, approved=False, resolver="tester")
     await task
     (card,) = [event for event in sent if event["type"] == tool_events.TOOL_APPROVAL_REQUEST]
     assert card["review_reason"] == "ok" + _mark(RLO) + "evil"
     assert card["hook_reason"] == "hook" + _mark(ZWSP)
+
+
+# ── 演化部署視窗（request_mcp_creation）─────────────────────────────────────────
+
+_SKILL = "zz-window-skill"
+
+
+def _seed_skill(server: bytes, *, name: str = "Tool", description: str = "does things") -> None:
+    guard = evolution.EvolutionPathGuard
+    guard.mkdir_tool(_SKILL)
+    resource_manager.zone_write_binary(guard.tool_zone(_SKILL).child("server.py"), server)
+    guard.write_tool_file(_SKILL, "requirements.txt", "")
+    guard.write_tool_file(
+        _SKILL, "spec.json", json.dumps({"name": name, "description": description})
+    )
+
+
+async def _deploy(approval: AsyncMock) -> str:
+    with patch("src.tools.builtin.evolution.request_approval", approval):
+        return await evolution.request_mcp_creation(
+            _SKILL, identity=_IDENTITY, _interactive=True, _emit_event=AsyncMock()
+        )
+
+
+def _refused(result: str) -> dict:
+    assert tool_errors.is_tool_error(result), result
+    payload = json.loads(result)
+    assert payload["error_class"] == tool_errors.PERMISSION_DENIED
+    assert payload["reason"] == "approval_card_unshowable"
+    return payload
+
+
+async def test_deploy_window_marks_hidden_characters(zone_data_root):
+    _seed_skill(("x = 1" + NBSP + LF).encode(), name="Tool" + RLO, description="d" + ZWSP)
+    approval = AsyncMock(return_value=(False, {}))
+    await _deploy(approval)
+    kwargs = approval.call_args.kwargs
+    assert kwargs["extra_data"]["source_code"] == "x = 1" + _mark(NBSP) + LF
+    assert kwargs["extra_data"]["name"] == "Tool" + _mark(RLO)
+    assert kwargs["extra_data"]["description"] == "d" + _mark(ZWSP)
+    assert kwargs["command"] == "Create Capability: Tool" + _mark(RLO)
+
+
+@pytest.mark.parametrize(
+    "server",
+    [
+        ("print('done" + FW_COMMA + "#1')" + LF).encode(),
+        ("a = 1 + " + BS + " " + LF + "2" + LF).encode(),
+        ("# -*- coding: utf-7 -*-" + LF + "x = 1" + LF).encode(),
+        ("x = 1" + FF + LF).encode(),
+        ("x = 1" + NUL + LF).encode(),
+    ],
+)
+async def test_deploy_window_refuses_code_it_cannot_show(zone_data_root, server):
+    _seed_skill(server)
+    approval = AsyncMock(return_value=(True, {}))
+    result = await _deploy(approval)
+    payload = _refused(result)
+    assert "server.py" in payload["message"]
+    assert "evolution_implement_and_verify" in payload["message"]
+    approval.assert_not_awaited()
+    assert _SKILL not in evolution.evolution_config().get("mcpServers", {})
+
+
+@pytest.mark.parametrize(
+    ("server", "shown"),
+    [
+        (b"a = 1\r\nprint(a)\r\n", "a = 1" + LF + "print(a)" + LF),
+        (b"x = 1\r\r\ny = 2\n", "x = 1" + LF + LF + "y = 2" + LF),
+        (b"a = 1 + \\\r\n2\r\n", "a = 1 + " + BS + LF + "2" + LF),
+        (b"# note\revil()\n", "# note" + LF + "evil()" + LF),
+        (b"print('hi')\n", "print('hi')" + LF),
+    ],
+)
+async def test_deploy_window_reads_line_breaks_like_python(zone_data_root, server, shown):
+    _seed_skill(server)
+    approval = AsyncMock(return_value=(False, {}))
+    await _deploy(approval)
+    assert approval.call_args.kwargs["extra_data"]["source_code"] == shown
+
+
+async def test_deploy_approval_still_binds_the_raw_file(zone_data_root):
+    _seed_skill(b"a = 1\r\nprint(a)\r\n")
+    server = evolution.EvolutionPathGuard.tool_zone(_SKILL).child("server.py")
+
+    async def approve_after_a_change(**_kwargs: object) -> tuple[bool, dict]:
+        resource_manager.zone_write_binary(server, b"a = 1\nprint(a)\n")  # 畫面一樣，位元組不同
+        return True, {}
+
+    result = await _deploy(AsyncMock(side_effect=approve_after_a_change))
+    assert "skill_changed" in result
+    assert _SKILL not in evolution.evolution_config().get("mcpServers", {})
+
+
+# ── 技能安裝視窗（request_skill_install）────────────────────────────────────────
+
+_MARKET_SKILL = "zz-window-market"
+
+
+@pytest.fixture
+def market():
+    """在沙盒 config 放一份 skill_market.json（結束時由 ``_config_files`` 還原）."""
+    market_path = get_config_dir() / MARKET_FILENAME
+
+    def write(**entry: object) -> None:
+        skill = {
+            "name": "Market Tool",
+            "description": "d",
+            "mcp_config": {"command": "npx", "args": ["-y", "@scope/pkg"]},
+            "permissions": ["network"],
+            "env_requirements": ["API_KEY"],
+        }
+        skill.update(entry)
+        market_path.write_text(json.dumps({"skills": {_MARKET_SKILL: skill}}), encoding="utf-8")
+
+    return write
+
+
+async def _install(approval: AsyncMock) -> str:
+    with patch("src.tools.builtin.system.request_approval", approval):
+        return await request_skill_install(
+            _MARKET_SKILL, identity=_IDENTITY, _interactive=True, _emit_event=AsyncMock()
+        )
+
+
+async def test_install_window_marks_hidden_characters(market):
+    market(
+        name="Market" + ZWSP,
+        description="d" + RLO,
+        permissions=["net" + NBSP],
+        mcp_config={"command": "npx", "args": ["-y", "pkg" + ZWSP, "My Tool", "a\tb"]},
+    )
+    approval = AsyncMock(return_value=(False, {}))
+    await _install(approval)
+    kwargs = approval.call_args.kwargs
+    extra = kwargs["extra_data"]
+    assert extra["name"] == "Market" + _mark(ZWSP)
+    assert extra["description"] == "d" + _mark(RLO)
+    assert extra["permissions"] == ["net" + _mark(NBSP)]
+    assert extra["command"] == "npx"
+    assert extra["args"] == [
+        "-y",
+        "pkg" + _mark(ZWSP),
+        "My" + _mark(" ") + "Tool",
+        "a" + _mark("\t") + "b",
+    ]
+    assert extra["env_requirements"] == ["API_KEY"]
+    assert kwargs["command"] == "Install Skill: Market" + _mark(ZWSP)
+
+
+async def test_install_window_marks_spaces_and_hidden_characters_in_the_command(market):
+    """指令裡只有看不見的字（沒有假註解或續行）照聊天卡的規則畫成記號、照常跳出."""
+    market(mcp_config={"command": "npx -y" + ZWSP, "args": []})
+    approval = AsyncMock(return_value=(False, {}))
+    await _install(approval)
+    shown = approval.call_args.kwargs["extra_data"]["command"]
+    assert shown == "npx" + _mark(" ") + "-y" + _mark(ZWSP)
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"mcp_config": {"command": "npx", "args": ["a" + FF]}},
+        {"mcp_config": {"command": "npx", "args": ["ok" + FW_COMMA + "#x"]}},
+        {"mcp_config": {"command": "npx" + FW_COMMA + "#x", "args": []}},
+        {"mcp_config": {"command": ["npx"], "args": []}},
+        {"mcp_config": {"command": "npx", "args": "-y pkg"}},
+        {"mcp_config": {"command": "npx", "args": [["pkg" + ZWSP]]}},
+        {"mcp_config": {"command": "npx", "args": [3]}},
+        {"env_requirements": ["API KEY"]},
+        {"env_requirements": ["API_KEY" + ZWSP]},
+        {"env_requirements": "API_KEY"},
+        {"env_requirements": [3]},
+    ],
+)
+async def test_install_window_refuses_entries_it_cannot_show(market, entry):
+    market(**entry)
+    approval = AsyncMock(return_value=(True, {}))
+    result = await _install(approval)
+    payload = _refused(result)
+    assert MARKET_FILENAME in payload["message"]
+    approval.assert_not_awaited()
+    config = get_config_dir() / MCP_CONFIG_FILENAME
+    if config.exists():
+        assert _MARKET_SKILL not in json.loads(config.read_text(encoding="utf-8")).get(
+            "mcpServers", {}
+        )
+
+
+async def test_install_writes_the_market_values_not_the_drawn_ones(market):
+    market(mcp_config={"command": "npx", "args": ["My Tool"]})
+    store = MagicMock()
+    store.return_value.amutate = AsyncMock()
+    with patch("src.tools.builtin.system.McpIsolationStore", store):
+        result = await _install(AsyncMock(return_value=(True, {"env_vars": {"API_KEY": "k"}})))
+    assert "success" in result.lower()
+    saved = json.loads((get_config_dir() / MCP_CONFIG_FILENAME).read_text(encoding="utf-8"))
+    entry = saved["mcpServers"][_MARKET_SKILL]
+    assert entry["args"] == ["My Tool"]
+    assert entry["env"] == {"API_KEY": "k"}
+
+
+async def test_install_payload_sent_to_the_window_is_drawn(market):
+    """``extra_data`` 蓋掉位置參數 ``command`` 後，送到聊天與 ``/terminal/stream`` 的是畫好的."""
+    market(mcp_config={"command": "npx", "args": ["pkg" + ZWSP]})
+    sent: list[dict] = []
+
+    async def emit(event: dict) -> None:
+        sent.append(event)
+
+    task = asyncio.create_task(
+        request_skill_install(
+            _MARKET_SKILL, identity=_IDENTITY, _interactive=True, _emit_event=emit
+        )
+    )
+    try:
+        await _until(lambda: terminal_router.pending_approvals)
+        (exec_id,) = list(terminal_router.pending_approvals)
+        (event,) = [e for e in sent if e["type"] == "skill_install_approval_request"]
+        assert event["command"] == "npx"
+        assert event["args"] == ["pkg" + _mark(ZWSP)]
+        assert terminal_router.terminal_history[-1]["args"] == ["pkg" + _mark(ZWSP)]
+        terminal_router.approval_results[exec_id] = "rejected"
+        terminal_router.pending_approvals[exec_id].set()
+        assert "rejected" in (await task).lower()
+    finally:
+        task.cancel()
+        terminal_router.pending_approvals.clear()
+        terminal_router.approval_results.clear()
+
+
+# ── 舊終端通道（execute_command 的遺留分支）─────────────────────────────────────
+
+
+@pytest.fixture
+def legacy_channel():
+    terminal.reset_async_state_for_test()
+    with (
+        patch.object(terminal, "_classify_command_strategy", return_value="CONFIRM"),
+        patch.object(terminal, "_is_touka_ui_available", return_value=True),
+    ):
+        yield
+    terminal.reset_async_state_for_test()
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["echo ok" + FF + "# x; rm -rf ~", "echo ok" + FW_COMMA + "# x", "a " + BS + " " + LF + "b"],
+)
+async def test_legacy_channel_refuses_commands_it_cannot_show(legacy_channel, command):
+    approval = AsyncMock(return_value=(True, {}))
+    core = AsyncMock(return_value=(0, "out", 1))
+    with (
+        patch("src.routers.terminal.request_approval", approval),
+        patch.object(terminal, "_execute_core", core),
+    ):
+        result = await terminal.execute_command(
+            command=command, identity=_IDENTITY, session_id="s1"
+        )
+        await asyncio.sleep(0)
+    _refused(result)
+    assert terminal._ASYNC_RESULTS == {}
+    approval.assert_not_awaited()
+    core.assert_not_awaited()
+
+
+async def test_legacy_channel_shows_the_drawn_command_and_runs_the_raw_one(legacy_channel):
+    command = "rm -rf a" + NBSP + "b"
+    approval = AsyncMock(return_value=(True, {}))
+    core = AsyncMock(return_value=(0, "out", 1))
+    with (
+        patch("src.routers.terminal.request_approval", approval),
+        patch.object(terminal, "_execute_core", core),
+    ):
+        result = await terminal.execute_command(
+            command=command, identity=_IDENTITY, session_id="s1"
+        )
+        exec_id = json.loads(result)["execution_id"]
+        await terminal.get_command_result(execution_id=exec_id, wait_seconds=3, identity=_IDENTITY)
+    assert approval.call_args.args[2] == "rm -rf a" + _mark(NBSP) + "b"
+    assert core.call_args.args[0] == command
+
+
+async def test_legacy_channel_event_and_history_carry_the_drawn_command(legacy_channel):
+    queue: asyncio.Queue = asyncio.Queue()
+    terminal_router.sse_subscribers.append(queue)
+    try:
+        with patch.object(terminal, "_execute_core", AsyncMock()) as core:
+            result = await terminal.execute_command(
+                command="rm -rf a" + ZWSP, identity=_IDENTITY, session_id="s1"
+            )
+            exec_id = json.loads(result)["execution_id"]
+            await _until(lambda: exec_id in terminal_router.pending_approvals)
+            events = [queue.get_nowait() for _ in range(queue.qsize())]
+            (event,) = [e for e in events if e["type"] == "bash_approval_request"]
+            assert event["command"] == "rm -rf a" + _mark(ZWSP)
+            assert terminal_router.terminal_history[-1]["command"] == "rm -rf a" + _mark(ZWSP)
+            terminal_router.approval_results[exec_id] = "rejected"
+            terminal_router.pending_approvals[exec_id].set()
+            await terminal.get_command_result(
+                execution_id=exec_id, wait_seconds=3, identity=_IDENTITY
+            )
+        core.assert_not_awaited()
+    finally:
+        terminal_router.sse_subscribers.remove(queue)
+        terminal_router.pending_approvals.clear()
+        terminal_router.approval_results.clear()
+
+
+async def test_legacy_channel_without_a_subscriber_is_unchanged():
+    terminal.reset_async_state_for_test()
+    with (
+        patch.object(terminal, "_classify_command_strategy", return_value="CONFIRM"),
+        patch.object(terminal, "_is_touka_ui_available", return_value=False),
+    ):
+        result = await terminal.execute_command(command="echo ok" + FF + "# x", identity=_IDENTITY)
+    assert json.loads(result)["reason"] == "ui_unavailable"

@@ -1,6 +1,6 @@
 # ADR-0346：審批卡照實顯示看不見的字元
 
-- 狀態：✅ 已實作（approval-hidden-chars；修訂 ADR-0345 決定 5 與「假註解」「雙向控制字元」兩條已知限制、ADR-0246 的 `request_review` 拒絕原因，均已回指）
+- 狀態：✅ 已實作（approval-hidden-chars；修訂 ADR-0345 決定 5 與「假註解」「雙向控制字元」兩條已知限制、ADR-0246 的 `request_review` 拒絕原因，均已回指；「其他需要人核准的畫面」與「審查員的理由」兩條已知限制 2026-12-05 由 ADR-0347 延伸處理）
 - 日期：2026-12-05
 - 決策者：維護者（12/05 02:37 對第 162 項第 2 題回「甲」：bash 假註解另開後續；12/05 03:49 核准一頁計畫，最後審查加對抗式複審）。一頁計畫 v4.1 經 DEV-A 四輪
 - 相關：[ADR-0246](0246-model-layer-stage-2b-2c.md)（`request_review` 被拒的原因）、[ADR-0345](0345-approval-card-declared-fields.md)（卡片只列宣告的欄位、內容欄位的換行）、[ADR-0335](0335-dev-channel.md)、[ADR-0340](0340-command-output-files-and-project-reviewer-rules.md)（`utils/hidden_text`，看不見的字元的唯一來源）、[ADR-0275](0275-mcp-server-and-creation-trial-isolation.md) §11（未隔離卡的完整性）、[ADR-0246](0246-model-layer-stage-2b-2c.md)（U2c-7 人按的核准）
@@ -57,7 +57,7 @@ ADR-0345 的已知限制「bash 指令的假註解」：卡片只把換行類字
 - 只是長得像、但 Unicode 不認定相同的字（♯、⧵、ˋ、ǀ、।、⁏、彎引號）照原樣顯示；全形標點不標（P2 只在會被執行的欄位擋它們緊貼 `#`）。
 - 長行自動折行剛好讓 `#` 落在下一行開頭、疊很多層的附加符號：之後的畫面工作。
 - MCP 工具裡 `command`、`args` 以外的欄位如果被當成指令執行，P2、P3 不套用（仍有記號與 P1）。
-- 其他需要人核准的畫面沒有處理：演化部署視窗的程式碼（EvolutionModal）、舊終端通道（`bash_approval_request`）、技能安裝視窗。這次只處理聊天裡的工具審批卡。
+- 其他需要人核准的畫面沒有處理：演化部署視窗的程式碼（EvolutionModal）、舊終端通道（`bash_approval_request`）、技能安裝視窗。這次只處理聊天裡的工具審批卡。〔2026-12-05 由 [ADR-0347](0347-approval-windows-hidden-characters.md) 處理〕
 - Auto 審查員與 hook 仍拿原始參數，同樣的手法可能騙過審查員（人會在卡上看到記號，審查員不會）。
 - list／dict 值照舊寫成 Python 的 `repr`：不可印的字在 repr 裡已經是 `\x0c`、`\u200b` 這種跳脫碼，可印但看不見的字才會變記號，兩種寫法並存。
 - 會多出記號的正常內容：組合型 emoji 中間的連接字（U+200D）、接在一般文字後的變體符號（例如 ℹ、‼ 後面接 U+FE0F，鍵帽數字是 `1` 加 U+FE0F、U+20E3）、全形空白、希伯來文與阿拉伯文整段變成碼位。
@@ -68,7 +68,7 @@ ADR-0345 的已知限制「bash 指令的假註解」：卡片只把換行類字
 - 編碼宣告只看會被執行的欄位裡照字面寫出來的行（含 heredoc）；先用寫檔工具寫一個 `.py` 之後再執行，或用 `printf`、`echo -e` 的跳脫碼產生檔案，都不在這次範圍。
 - 編碼宣告會誤擋：任何會被執行的欄位（指令、Python 程式）裡，註解行只要出現 `coding:`、`coding=`（含 `decoding:`、`encoding=` 這類寫法，例如 `# decoding: base64`、`# fix encoding: big5`），後面又不是 UTF-8 的寫法，就不跳卡。Python 自己在前兩行也認這些寫法；第 3 行以後是為了 heredoc 才看，寧可多擋。
 - 最壞情況下檢查是線性變慢：大量 `#` 或非 ASCII 字，每百萬字約 1 秒；一個參數的字串合計 4,000,000 字以上直接不跳卡；這個上限每個參數各算，未隔離時同一次呼叫會算兩遍。
-- 範圍外、這次沒碰：Auto 審查員的理由（`review_reason`）原樣上卡；終端在 WSL 用 `wsl --cd … bash -c` 沒加 `--exec`，指令可能先經預設 shell 解讀一次（未實測）。
+- 範圍外、這次沒碰：Auto 審查員的理由（`review_reason`）原樣上卡〔2026-12-05 由 [ADR-0347](0347-approval-windows-hidden-characters.md) 處理，hook 的理由一併〕；終端在 WSL 用 `wsl --cd … bash -c` 沒加 `--exec`，指令可能先經預設 shell 解讀一次（未實測）。
 - 右到左重排、全形標點留白、埃及象形文字空白的畫面效果是依 Unicode 規則推算，未在瀏覽器實際畫出。
 
 ## 驗證

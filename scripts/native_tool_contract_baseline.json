@@ -2841,10 +2841,6 @@
           ],
           [
             "spec",
-            "description"
-          ],
-          [
-            "spec",
             "name"
           ]
         ],
@@ -2887,6 +2883,25 @@
         "dynamic": [
           "Name(id='clean', ctx=Load())"
         ]
+      },
+      "_deploy_window": {
+        "parameters": [
+          "skill_id",
+          "spec",
+          "source_code"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "spec",
+            "description"
+          ],
+          [
+            "spec",
+            "name"
+          ]
+        ],
+        "dynamic": []
       }
     },
     "ToukaProxy/src/tools/builtin/interaction.py": {
@@ -3445,10 +3460,6 @@
         "kwargs": "kwargs",
         "reads": [
           [
-            "current_config",
-            "mcpServers"
-          ],
-          [
             "kwargs",
             "_ctx"
           ],
@@ -3465,20 +3476,8 @@
             "identity"
           ],
           [
-            "market_data",
-            "skills"
-          ],
-          [
             "payload",
             "env_vars"
-          ],
-          [
-            "skill",
-            "env_requirements"
-          ],
-          [
-            "skill",
-            "permissions"
           ]
         ],
         "dynamic": [
@@ -3520,6 +3519,62 @@
         ],
         "kwargs": null,
         "reads": [],
+        "dynamic": []
+      },
+      "_market_skill": {
+        "parameters": [
+          "skill_id"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "current_config",
+            "mcpServers"
+          ],
+          [
+            "market_data",
+            "skills"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_strings": {
+        "parameters": [
+          "value"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_install_problems": {
+        "parameters": [
+          "skill"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "skill",
+            "env_requirements"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_install_window": {
+        "parameters": [
+          "skill_id",
+          "skill"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "skill",
+            "env_requirements"
+          ],
+          [
+            "skill",
+            "permissions"
+          ]
+        ],
         "dynamic": []
       }
     },

@@ -241,6 +241,17 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 
 以下是歷次內部審計與修補的紀錄。C1–N12、P1–P34、DA1–DA28、SP1–SP8 這類編號是當時審計批次裡的項目代號；設計與取捨寫在各項附的 ADR。開源之前的修補發生在私人 repo，文中的 PR 編號與 commit 在這個 repo 找不到。
 
+### 審批卡以外的核准畫面把看不見的字原樣送給人看（2026-12-05，approval-windows-text，ADR-0347）
+
+| 弱點 | 修正與驗證 |
+|---|---|
+| 演化部署視窗（`skill_creation_approval_request`）原樣顯示模型寫的 `server.py`：單獨的 CR 在畫面上不斷行、Python 卻當成換行，假註解、看不見的字與右到左的字都能讓視窗上的程式和實際執行的不同（YOLO 下實作沒有審批卡，這是人唯一看程式的地方） | 程式照 CPython 讀檔換行（`utils/approval_window.file_text`：去掉檔頭一個 BOM，CRLF 與單獨的 CR 都換成 LF；12/05 實測執行結果相同）再照 ADR-0346 的規則畫字；畫不出 Python 讀法（P1～P5，另加 NUL）就不跳視窗、不部署，回 `permission_denied`、reason `approval_card_unshowable`。名稱與說明也畫成記號。`tests/unit/test_approval_windows_text_security.py` |
+| 技能安裝視窗（`skill_install_approval_request`）原樣顯示 `skill_market.json` 的名稱、指令與參數，參數用空白接成一行；環境變數名稱是使用者輸入金鑰時的鍵 | 名稱、說明畫成記號；指令與參數是會被執行的欄位，畫不出來就不跳視窗；指令與每個參數的空白也畫成記號（看得出分界）；`command` 不是字串、`args` 或 `env_requirements` 不是字串清單、環境變數名稱需要記號時不跳視窗；核准後寫進設定的仍是市場原值。同上，`ToukaChat/e2e-real/approval-windows-hidden-chars.spec.ts` |
+| 舊終端通道（`bash_approval_request`，給訂閱 `/terminal/stream` 的外部程式核准危險指令）原樣送出指令 | 和聊天卡同一條規則：畫不出 shell 讀法的指令直接拒絕、不建 pending 紀錄；送出（含存進 `terminal_history`）的是畫好的指令，核准後執行原字串。同上（單元測試） |
+| Auto 審查員轉人的理由（`review_reason`，模型輸出）與 hook 要人確認的理由（`hook_reason`）原樣上卡，看不見的字或方向控制字元能讓理由看起來說的是別的意思 | `tool_events.tool_approval_request_event` 把兩個理由畫成記號、換行照留（所有審批卡事件都經這裡）。同上 |
+
+殘餘風險：ToukaIDE 自己的核准視窗、審批卡上的小幫手掃描清單、MCP 表單沒處理（各自要另外設計）；舊終端通道的 `bash_start`、`bash_result` 與歷史裡其他事件的指令照舊；展開步驟看到的給模型的說明與舊對話存下的理由照舊；技能安裝的空字串參數看不見；部署視窗的換行規則只適用由 CPython 讀的檔，Linux 上未實跑。詳見 ADR-0347 已知限制。
+
 ### 審批卡上看不見的字讓指令看起來是註解或續行，實際卻另外執行（2026-12-05，approval-hidden-chars，ADR-0346）
 
 | 弱點 | 修正與驗證 |
@@ -251,7 +262,7 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 | 依賴清單的一項藏換行：寫進 `requirements.txt` 會多出一行（pip 用 `splitlines` 讀）；寫成 dict 時接起來的是鍵（舊名 `write_mcp_implementation` 沒有參數合約，對抗式最後審查 M2） | 依賴清單裡任何字串（含 dict 的鍵與巢狀的值，或清單本身是字串）有 LF 就不跳卡（`APPROVAL_DEPENDENCY_ARGS`）。同上 |
 | Python 原始碼的編碼宣告：`# coding: utf-7` 讓看得見的 `+AAo-` 在 Python 讀檔時變成換行，卡上是兩行註解，實際多跑一行（對抗式最後審查 L4） | 會被執行的欄位任何一行宣告 UTF-8 以外的編碼（認不得的也算；含指令裡 heredoc 寫的檔）就不跳卡；名字只和固定的 UTF-8 寫法比對、不查編碼表（查不認得的名字會匯入模組並存進不會清的快取，第 2 輪對抗式 N1）。同上 |
 
-殘餘風險：字都看得見、但不懂 shell 會讀錯的寫法（`ok#note`、`ok\ # note`、引號、heredoc）；只是長得像、Unicode 不認定相同的字（♯、⧵、彎引號）照原樣顯示；長行自動折行讓 `#` 落在下一行開頭、疊很多層的附加符號；MCP 工具裡 `command`、`args` 以外被當成指令執行的欄位不套用 `#` 與續行規則（仍有記號與換行字那條）；演化部署視窗、舊終端通道、技能安裝視窗沒處理；Auto 審查員與 hook 仍拿原始參數；list、dict 值的 repr 跳脫碼與記號兩種寫法並存；記號把字數撐大，右到左的字或組合型 emoji 很多時截斷提早；長得像記號括號的字（〈、‹）不標；編碼宣告只看會被執行的欄位裡照字面寫出來的行（用 `printf` 跳脫碼產生的檔案看不到），註解行出現 `decoding:`、`encoding=` 這類寫法也會被拒；終端在 WSL 沒加 `--exec`，指令可能被預設 shell 先解讀一次（未實測）。會被拒、要模型改寫的正常寫法（指令裡中文標點緊貼 `#`、行尾 `\` 後多空白、任何參數裡的換頁字元）見 ADR-0346 已知限制。
+殘餘風險：字都看得見、但不懂 shell 會讀錯的寫法（`ok#note`、`ok\ # note`、引號、heredoc）；只是長得像、Unicode 不認定相同的字（♯、⧵、彎引號）照原樣顯示；長行自動折行讓 `#` 落在下一行開頭、疊很多層的附加符號；MCP 工具裡 `command`、`args` 以外被當成指令執行的欄位不套用 `#` 與續行規則（仍有記號與換行字那條）；演化部署視窗、舊終端通道、技能安裝視窗與審查員理由已由 ADR-0347 處理（見上一節）；Auto 審查員與 hook 仍拿原始參數；list、dict 值的 repr 跳脫碼與記號兩種寫法並存；記號把字數撐大，右到左的字或組合型 emoji 很多時截斷提早；長得像記號括號的字（〈、‹）不標；編碼宣告只看會被執行的欄位裡照字面寫出來的行（用 `printf` 跳脫碼產生的檔案看不到），註解行出現 `decoding:`、`encoding=` 這類寫法也會被拒；終端在 WSL 沒加 `--exec`，指令可能被預設 shell 先解讀一次（未實測）。會被拒、要模型改寫的正常寫法（指令裡中文標點緊貼 `#`、行尾 `\` 後多空白、任何參數裡的換頁字元）見 ADR-0346 已知限制。
 
 ### 模型多塞的欄位能把審批卡上真正要做的事擠出畫面（2026-12-04，approval-args，ADR-0345）
 

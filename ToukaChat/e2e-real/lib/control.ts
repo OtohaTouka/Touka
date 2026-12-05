@@ -20,6 +20,19 @@ export function sandboxHasFile(fileName: string): boolean {
   return entries.some((entry) => path.basename(entry) === fileName);
 }
 
+/** 在沙盒的 config 資料夾放一份 JSON 設定（例如技能市場；後端每次用到才讀）。 */
+export function writeSandboxConfig(fileName: string, data: unknown): void {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  fs.writeFileSync(path.join(root, "config", fileName), JSON.stringify(data), "utf8");
+}
+
+export function removeSandboxConfig(fileName: string): void {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  fs.rmSync(path.join(root, "config", fileName), { force: true });
+}
+
 export async function resetRecorders(): Promise<void> {
   await getJson(`${FAKE_MODEL_ORIGIN}/_reset`);
   await getJson(`${HOOK_SINK_ORIGIN}/_reset`);

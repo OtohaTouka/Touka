@@ -55,6 +55,7 @@ IDE 工具系統（`vault_tools`, `project_tools` 等）由 ToukaMemory 提供�
 - **拒絕**: `POST /terminal/reject/{exec_id}`
 - **歷史**: `GET /terminal/history`
 - **說明**: 這組是舊的核准端點，四個都只收人類管理員本人，核准與拒絕還要帶信任的 `Origin`（2026-11-24，外部審查第 12 項）。聊天中的工具核准走聊天串流的審批卡與 `POST /v1/tools/approve|reject/{exec_id}`（ADR-0143）；這組目前只剩技能安裝（網頁的 `useEvolution`）與沒人在場的終端指令在用。
+- **指令的字（ADR-0347）**：`bash_approval_request` 的 `command` 是畫好的字（看不見的字、右到左的字變 `⟨U+XXXX⟩`，規則同聊天審批卡 ADR-0346），核准後執行的是原字串。畫不出 shell 讀法的指令（假註解、續行被打斷、各執行端看法不一的換行字）不送事件，`execute_command` 直接回 `permission_denied`、`reason: "approval_card_unshowable"`。`bash_start`、`bash_result` 的 `command` 照舊是原字串。技能安裝與演化部署的事件見 `PROXY_INTERFACE.md`。
 
 ---
 
