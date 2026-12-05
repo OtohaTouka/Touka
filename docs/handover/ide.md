@@ -17,4 +17,5 @@
 
 ## 待排小項
 
-目前沒有。
+- **轉送 IDE 工具時，IDE 的確認畫面一起改成顯示 Touka 畫好的字（2026-12-05，ide-approval-text）**：IDE 的終端、git commit 確認視窗與寫檔通知照參數原字顯示；目前 Touka 只轉送 `openDiff`／`closeDiff`，叫不到這些畫面。做法與限制見 ADR-0347「不做」第 1 條，實作前細節另給維護者核准。
+- **`WORKSPACE_ROOT` 涵蓋主機暫存資料夾時的 IDE 權杖（2026-12-05，未查證）**：Proxy 容器會看得到 `gemini/ide` 連線資訊檔；代理人能不能經工具讀到 bearer、能不能從容器連到只綁 127.0.0.1 的 IDE，都還沒查。預設設定（`WORKSPACE_ROOT` 未設）不受影響。

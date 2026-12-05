@@ -43,6 +43,9 @@ async def call_ide_tool(
     ``human_approved`` 只能來自人類在 Touka 審批卡上的核准（可信 ``_hitl_preapproved``）；
     為 True 時附上綁住這次呼叫的「由人核准」標記，IDE 才不跳第二次確認（ADR-0246 U2c-7）。
     審查員放行與 YOLO 放行不帶標記，照 IDE 自己的模式處理。
+
+    ProtocolManager 轉送 IDE 工具走這裡。之後轉送終端、寫檔、git commit 時，要在這裡對每個
+    呼叫帶畫好的字，IDE 的確認畫面只顯示畫好的字（ADR-0347「不做」第 1 條）。
     """
     config = ide_clients.get("ToukaUI")
     if not config:

@@ -251,7 +251,7 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 | 舊終端通道（`bash_approval_request`，給訂閱 `/terminal/stream` 的外部程式核准危險指令）原樣送出指令 | 和聊天卡同一條規則：畫不出 shell 讀法的指令直接拒絕、不建 pending 紀錄；送出（含存進 `terminal_history`）的是畫好的指令，核准後執行原字串。同上（單元測試） |
 | Auto 審查員轉人的理由（`review_reason`，模型輸出）與 hook 要人確認的理由（`hook_reason`）原樣上卡，看不見的字或方向控制字元能讓理由看起來說的是別的意思 | `tool_events.tool_approval_request_event` 把兩個理由畫成記號、換行照留（所有審批卡事件都經這裡）。同上 |
 
-殘餘風險：ToukaIDE 自己的核准視窗、審批卡上的小幫手掃描清單、MCP 表單沒處理（各自要另外設計）；舊終端通道的 `bash_start`、`bash_result` 與歷史裡其他事件的指令照舊；展開步驟看到的給模型的說明與舊對話存下的理由照舊；技能安裝的空字串參數看不見；部署視窗的換行規則只適用由 CPython 讀的檔，Linux 上未實跑。詳見 ADR-0347 已知限制。
+殘餘風險：審批卡上的小幫手掃描清單、MCP 表單沒處理（各自要另外設計）；ToukaIDE 自己的核准視窗照參數原字顯示，但目前從 Touka 叫不到（Touka 只轉送 `openDiff`／`closeDiff`，ADR-0246），要在 Touka 轉送 IDE 工具時一起做（做法見 ADR-0347「不做」第 1 條，2026-12-05 補）；舊終端通道的 `bash_start`、`bash_result` 與歷史裡其他事件的指令照舊；展開步驟看到的給模型的說明與舊對話存下的理由照舊；技能安裝的空字串參數看不見；部署視窗的換行規則只適用由 CPython 讀的檔，Linux 上未實跑。詳見 ADR-0347 已知限制。
 
 ### 審批卡上看不見的字讓指令看起來是註解或續行，實際卻另外執行（2026-12-05，approval-hidden-chars，ADR-0346）
 
