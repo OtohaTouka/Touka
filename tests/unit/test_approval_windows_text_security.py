@@ -372,6 +372,43 @@ async def test_deploy_approval_still_binds_the_raw_file(zone_data_root):
     assert _SKILL not in evolution.evolution_config().get("mcpServers", {})
 
 
+async def test_deploy_window_is_checked_and_drawn_off_the_event_loop(zone_data_root, monkeypatch):
+    """大檔的檢查與畫字都是逐字的迴圈：都在執行緒裡算，不卡住事件迴圈."""
+    _seed_skill(b"x = 1\n")
+    offloaded: list[object] = []
+    real = asyncio.to_thread
+
+    async def to_thread(func, /, *args, **kwargs):
+        offloaded.append(func)
+        return await real(func, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "to_thread", to_thread)
+    await _deploy(AsyncMock(return_value=(False, {})))
+    assert approval_window.file_problems in offloaded
+    assert evolution._deploy_window in offloaded
+
+
+async def test_deploy_refusal_reaches_the_model_through_implement_and_verify(
+    zone_data_root, monkeypatch
+):
+    """``submit_for_deploy=True`` 把部署的回傳以文字接進結果：拒絕的原因照樣看得到."""
+    _seed_skill(("x = 1" + FF + LF).encode())
+    monkeypatch.setattr(
+        evolution, "write_mcp_implementation", AsyncMock(return_value="Development Success")
+    )
+    monkeypatch.setattr(
+        evolution, "_verify_mcp", AsyncMock(return_value=evolution.VerifyOutcome(True, "ok"))
+    )
+    approval = AsyncMock(return_value=(True, {}))
+    monkeypatch.setattr(evolution, "request_approval", approval)
+    result = await evolution.evolution_implement_and_verify(
+        _SKILL, "pass", "ping", {}, submit_for_deploy=True, identity=_IDENTITY, _interactive=True
+    )
+    assert "approval_card_unshowable" in result
+    approval.assert_not_awaited()
+    assert _SKILL not in evolution.evolution_config().get("mcpServers", {})
+
+
 # ── 技能安裝視窗（request_skill_install）────────────────────────────────────────
 
 _MARKET_SKILL = "zz-window-market"
@@ -478,6 +515,42 @@ async def test_install_writes_the_market_values_not_the_drawn_ones(market):
     entry = saved["mcpServers"][_MARKET_SKILL]
     assert entry["args"] == ["My Tool"]
     assert entry["env"] == {"API_KEY": "k"}
+
+
+async def test_install_treats_null_env_requirements_as_none_needed(market):
+    """``"env_requirements": null`` 和沒寫一樣（改動前前端照常處理），不是畫不出來."""
+    market(env_requirements=None)
+    approval = AsyncMock(return_value=(False, {}))
+    await _install(approval)
+    approval.assert_awaited_once()
+    assert approval.call_args.kwargs["extra_data"]["env_requirements"] == []
+
+
+@pytest.mark.parametrize(
+    ("setup", "skill_id", "expected"),
+    [
+        ("missing", _MARKET_SKILL, "Error: Skill Market registry missing."),
+        ("unreadable", _MARKET_SKILL, "Error: Failed to read Skill Market registry."),
+        ("written", "zz-not-in-market", "Error: Skill ID 'zz-not-in-market' not found in market."),
+    ],
+)
+async def test_install_reports_why_the_market_entry_cannot_be_installed(
+    market, setup, skill_id, expected
+):
+    market_path = get_config_dir() / MARKET_FILENAME
+    if setup == "missing":
+        market_path.unlink(missing_ok=True)
+    elif setup == "unreadable":
+        market_path.write_text("not json", encoding="utf-8")
+    else:
+        market()
+    approval = AsyncMock(return_value=(True, {}))
+    with patch("src.tools.builtin.system.request_approval", approval):
+        result = await request_skill_install(
+            skill_id, identity=_IDENTITY, _interactive=True, _emit_event=AsyncMock()
+        )
+    assert result == expected
+    approval.assert_not_awaited()
 
 
 async def test_install_payload_sent_to_the_window_is_drawn(market):

@@ -108,8 +108,9 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
     tool: "write",
     args: (name) => ({ scope: "personal", path: hiddenCharsPath(name), content: "x" }),
   },
-  // 路徑夾著換頁字元：卡片畫不出執行時的讀法，不問人就拒絕
+  // 申請安裝技能市場裡的技能：跳出技能安裝視窗（ADR-0347）
   E2E_CALL_SKILL_INSTALL: { tool: "request_skill_install", args: (skill_id) => ({ skill_id }) },
+  // 路徑夾著換頁字元：卡片畫不出執行時的讀法，不問人就拒絕
   E2E_CALL_UNSHOWABLE_WRITE: {
     tool: "write",
     args: (name) => ({ scope: "personal", path: unshowablePath(name), content: "x" }),

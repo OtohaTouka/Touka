@@ -3551,12 +3551,7 @@
           "skill"
         ],
         "kwargs": null,
-        "reads": [
-          [
-            "skill",
-            "env_requirements"
-          ]
-        ],
+        "reads": [],
         "dynamic": []
       },
       "_install_window": {
@@ -3568,11 +3563,20 @@
         "reads": [
           [
             "skill",
-            "env_requirements"
-          ],
+            "permissions"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_env_names": {
+        "parameters": [
+          "skill"
+        ],
+        "kwargs": null,
+        "reads": [
           [
             "skill",
-            "permissions"
+            "env_requirements"
           ]
         ],
         "dynamic": []

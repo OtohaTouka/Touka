@@ -506,11 +506,17 @@ def _strings(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
+def _env_names(skill: dict[str, Any]) -> Any:
+    """要使用者填的環境變數名稱；沒寫或寫 null 都是不用填（改動前前端照常處理 null）."""
+    names = skill.get("env_requirements")
+    return [] if names is None else names
+
+
 def _install_problems(skill: dict[str, Any]) -> tuple[str, ...]:
     """技能安裝視窗畫不出來的地方（ADR-0347）：指令與參數會被執行，環境變數名稱會被當成鍵送回."""
     launch = skill["mcp_config"]
     command, args = launch["command"], launch["args"]
-    env = skill.get("env_requirements", [])
+    env = _env_names(skill)
     if not isinstance(command, str) or not _strings(args) or not _strings(env):
         return ("command must be a string; args and env_requirements must be lists of strings",)
     found = approval_window.value_problems([command, *args], executed=True)
@@ -535,7 +541,7 @@ def _install_window(skill_id: str, skill: dict[str, Any]) -> dict[str, Any]:
         "command": approval_window.shown(launch["command"], name=True),
         "args": approval_window.shown(launch["args"], name=True),
         "permissions": approval_window.shown(skill.get("permissions", [])),
-        "env_requirements": skill.get("env_requirements", []),
+        "env_requirements": _env_names(skill),
     }
 
 

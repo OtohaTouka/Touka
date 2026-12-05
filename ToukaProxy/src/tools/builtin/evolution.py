@@ -578,7 +578,7 @@ async def request_mcp_creation(
                 raise
         spec_raw = EvolutionPathGuard.read_tool_file(skill_id, "spec.json") or "{}"
         spec = json.loads(spec_raw)
-        # 視窗畫不出 Python 讀法的程式不跳出來（ADR-0347）；大檔在執行緒裡算
+        # 視窗畫不出 Python 讀法的程式不跳出來（ADR-0347）；檢查與畫字都是逐字迴圈，在執行緒裡算
         refused = window_unshowable(
             "request_mcp_creation",
             await asyncio.to_thread(approval_window.file_problems, source_code),
@@ -586,6 +586,7 @@ async def request_mcp_creation(
         )
         if refused:
             return refused
+        window = await asyncio.to_thread(_deploy_window, skill_id, spec, source_code)
 
         # 1. 發起 HITL 審核
         exec_id = f"create_{skill_id}_{int(get_current_epoch())}"
@@ -600,7 +601,7 @@ async def request_mcp_creation(
             identity=identity,
             command=f"Create Capability: {approval_window.shown(spec.get('name', skill_id))}",
             type="skill_creation_approval_request",
-            extra_data=_deploy_window(skill_id, spec, source_code),
+            extra_data=window,
             # H2：審批請求同步推進當前聊天 SSE（無通道時 fast-reject、不再空等）
             emit=kwargs.get("_emit_event"),
         )
