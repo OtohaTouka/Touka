@@ -226,12 +226,15 @@ def _assert_successors_share(name: str, model: type[Any]) -> None:
         assert issubclass(public, model)
         # 子類別不得重新宣告共同欄位、另加檢查、改設定或改建構：只改一邊時舊名就會被落下。
         # 父類別自己的檢查兩邊都有，不算（新規則加在父類別才是對的做法）。
+        base = model.__pydantic_decorators__
+        inherited_checks = base.field_validators.keys() | base.model_validators.keys()
         for cls in public.__mro__[: public.__mro__.index(model)]:
             assert shared.isdisjoint(vars(cls).get("__annotations__", {})), cls.__name__
             for hook in ("model_post_init", "__init__"):
                 assert hook not in vars(cls), (cls.__name__, hook)
+            # 用同一個方法名蓋掉父類別的檢查，下面依名稱跳過的比對就看不出來
+            assert inherited_checks.isdisjoint(vars(cls)), cls.__name__
         assert public.model_config == model.model_config
-        base = model.__pydantic_decorators__
         decorators = public.__pydantic_decorators__
         for key, validator in decorators.field_validators.items():
             if key in base.field_validators:
