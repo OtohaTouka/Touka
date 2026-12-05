@@ -35,6 +35,7 @@ from src.services.review.budget import (
 from src.services.review.evidence import (
     AGENT_BUSY,
     AWAITING_HUMAN_APPROVAL,
+    CARD_UNSHOWABLE_COMMAND,
     NO_HUMAN_DECISION,
     NO_ISOLATED_ENVIRONMENT,
     REJECTED_BY_HUMAN,
@@ -69,6 +70,7 @@ _HUMAN_GATE = {
     REJECTED_BY_HUMAN: "human_rejected_command",
     NO_ISOLATED_ENVIRONMENT: "isolation_unavailable",
     AGENT_BUSY: "agent_busy",
+    CARD_UNSHOWABLE_COMMAND: "approval_card_unshowable",  # ADR-0346
 }
 # 個人空間或證據檔的路上有連結（ADR-0293）：這一輪不送審、不計次數，固定原因轉人
 EVIDENCE_REFUSED = "蒐證被拒：個人空間或證據檔的路上有連結，不跟隨；需人工確認"

@@ -37,6 +37,7 @@ from memory_server.utils.no_follow import ZoneLinkRefusedError
 from memory_server.utils.zone_paths import HandoffKind, ZoneSegmentError
 
 from src.services import destructive_ops
+from src.services.approval_flow import CARD_UNSHOWABLE
 from src.services.evolution_security import EvolutionPathGuard
 from src.services.execution_broker import spawn_exec
 from src.services.isolation.agent_command import (
@@ -99,6 +100,11 @@ REJECTED_BY_HUMAN = "rejected by the human"
 DENIED_BY_REVIEWER = "denied by the Auto reviewer"
 NO_ISOLATED_ENVIRONMENT = "requires an isolated execution environment, but none is available"
 AGENT_BUSY = "not run: this agent is being reset or deleted"  # ADR-0293 R11
+CARD_UNSHOWABLE_COMMAND = (  # ADR-0346：人在場，但卡片畫不出 shell 的讀法，沒有問人
+    "the approval card cannot show this command the way the shell reads it"
+)
+# 審批卡的結果（核准以外）對到的理由；其他（逾時、佇列滿、取消）都是沒等到人的決定
+_VERDICT_REASONS = {"rejected": REJECTED_BY_HUMAN, CARD_UNSHOWABLE: CARD_UNSHOWABLE_COMMAND}
 
 # no-op 假考卷：整條等於／或以這些前綴開頭（正規化小寫後比對）。
 _NOOP_EXACT = frozenset({"true", ":", "exit 0"})
@@ -174,7 +180,7 @@ def policy_command_gate(
             )
             if verdict == "approved":
                 return None
-            return REJECTED_BY_HUMAN if verdict == "rejected" else NO_HUMAN_DECISION
+            return _VERDICT_REASONS.get(verdict, NO_HUMAN_DECISION)
         return f"denied by command policy ({strategy or 'unknown'})"
 
     return _gate

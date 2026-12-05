@@ -9,8 +9,9 @@
 - 順序：``paths`` → 一般欄位 → 長清單（依賴清單）→ 內容欄位（``command``、``code``…）→
   ``message`` →「其他欄位」；
 - 其他全部收成一列「其他欄位」（短的在前、截到 200 字、換行轉 ⏎），被截算截斷；
-- 非內容欄位的換行一律轉 ⏎（一般卡與未隔離卡都一樣）；內容欄位保留多行，但單獨的 LF 以外的
-  換行（含 CRLF）轉成 ⏎ 加 LF。
+- 只有 LF 換行（ADR-0346 修訂）：非內容欄位的 LF 轉 ⏎、內容欄位保留多行；CRLF 的 CR 與其他
+  換行類字元畫成記號，後者讓卡片畫不出來（``unshowable``；細節見
+  test_approval_card_text_security）。
 
 全部 sandbox：政策以 monkeypatch 固定為 CONFIRM，工具是記錄器，審批由測試直接拒絕或核准。
 """
@@ -159,10 +160,20 @@ def test_truncated_other_fields_row_counts_as_truncated():
 # ── 換行 ──────────────────────────────────────────────────────────────────
 
 
+def _drawn_break(brk: str, newline: str) -> str:
+    """卡上畫成什麼：LF 照 ``newline``；CRLF 的 CR 畫成記號再接 ``newline``；其他畫成記號。"""
+    if brk == "\n":
+        return newline
+    if brk == "\r\n":
+        return f"{chr(0x27E8)}U+000D{chr(0x27E9)}{newline}"
+    return f"{chr(0x27E8)}U+{ord(brk):04X}{chr(0x27E9)}"
+
+
 @pytest.mark.parametrize("brk", _BREAKS)
 def test_line_breaks_in_short_fields_become_visible_marks(brk):
     card = card_arguments({"title": f"a{brk}b"}, tool="t", fields=("title",))
-    assert card.preview["title"] == "a⏎b"
+    assert card.preview["title"] == f"a{_drawn_break(brk, '⏎')}b"
+    assert bool(card.unshowable) is (brk not in ("\n", "\r\n"))
 
 
 @pytest.mark.parametrize("brk", _BREAKS)
@@ -193,24 +204,27 @@ def test_content_fields_keep_their_line_breaks():
         ("git_write", "message"),
     ],
 )
-def test_content_fields_break_on_every_line_break_character(tool, key, brk):
-    """內容欄位裡單獨的 LF 以外的換行：畫面不斷行或看不出來、執行端卻不一樣（Python 把單獨的
-    CR 當換行；bash 把 CRLF 的 CR 留在行尾）."""
+def test_content_fields_break_only_on_lf(tool, key, brk):
+    """內容欄位裡單獨的 LF 以外的換行（ADR-0346 修訂 ADR-0345 決定 5）：CRLF 照換行、CR 畫成記號；
+    其他字各執行端看法不一（Python 把單獨的 CR 當換行，bash 不當），畫成記號、卡片畫不出來."""
     card = card_arguments({key: f"a{brk}b"}, tool=tool, fields=(key,))
-    assert card.preview[key] == "a⏎\nb"
+    assert card.preview[key] == f"a{_drawn_break(brk, chr(10))}b"
+    assert bool(card.unshowable) is (brk != "\r\n")
 
 
-def test_commented_out_line_after_a_lone_cr_is_visible_on_an_unisolated_card():
+def test_commented_out_line_after_a_lone_cr_cannot_be_shown():
     code = "def main():\n    return 1\n#\ros.system('x')\n"
     card = card_arguments(
         {"code": code}, tool="evolution_implement_and_verify", fields=("code",), unisolated=True
     )
-    assert card.preview["code"] == "def main():\n    return 1\n#⏎\nos.system('x')\n"
-    assert card.truncated is False
+    lone_cr = f"{chr(0x27E8)}U+000D{chr(0x27E9)}"
+    assert card.preview["code"] == f"def main():\n    return 1\n#{lone_cr}os.system('x')\n"
+    assert card.unshowable
     crlf = card_arguments(
         {"code": "a\r\nb"}, tool="evolution_implement_and_verify", fields=("code",)
     )
-    assert crlf.preview["code"] == "a⏎\nb"
+    assert crlf.preview["code"] == f"a{lone_cr}\nb"
+    assert crlf.unshowable == ()
 
 
 def test_dependency_list_is_shown_in_full_after_ordinary_fields():
@@ -285,7 +299,7 @@ def test_truncated_wrapper_matches_card_arguments():
     args = {str(i): _PAD for i in range(5)} | {"command": "ls"}
     kwargs = {"tool": "execute_command", "fields": ("command",)}
     assert card_arguments(args, **kwargs).truncated is True
-    assert approval_flow.approval_preview_truncated(args, **kwargs) is True
+    assert approval_flow.approval_card_incomplete(args, **kwargs) is True
 
 
 # ── 欄位清單從哪來 ────────────────────────────────────────────────────────────
@@ -552,9 +566,9 @@ async def test_mcp_human_approval_not_marked_when_other_fields_row_is_cut(monkey
 
 def test_git_write_own_check_only_sees_public_fields():
     public = {"action": "commit", "message": "m", "paths": ["a.py"]}
-    assert approval_flow.approval_preview_truncated(public, tool="git_write") is False
+    assert approval_flow.approval_card_incomplete(public, tool="git_write") is False
     padded = public | {str(i): _PAD for i in range(5)}
-    assert approval_flow.approval_preview_truncated(padded, tool="git_write") is True
+    assert approval_flow.approval_card_incomplete(padded, tool="git_write") is True
 
 
 async def test_folded_system_keys_logged_by_name_only(monkeypatch, caplog):
