@@ -513,7 +513,7 @@ ToolExecutor 只對同一已解析 handler 使用例外，模型參數不參與�
 | 責任 | 唯一來源 | 執法 |
 |---|---|---|
 | Memory公開輸入/action | `ToukaMemory/src/memory_server/tools/contracts.py` | schema生成＋public validation |
-| 其餘九個typed原生工具 | `ToukaProxy/src/tools/contracts.py` | schema生成＋executor入口 |
+| 其餘typed原生工具（`PUBLIC_TOOL_CONTRACTS` 除 memory_tools 外） | `ToukaProxy/src/tools/contracts.py` | schema生成＋executor入口 |
 | 有合約的舊名工具（照後繼工具共同欄位） | `ToukaProxy/src/tools/contracts.py` 的 `LEGACY_TOOL_CONTRACTS` | executor入口（不產生schema、不算typed；ADR-0228 修訂） |
 | trusted runtime kwargs | `ToukaProxy/src/tools/execution_context.py` | 移除模型reserved值、Context注入 |
 | native角色grant | PermissionService.resolve_grants／RoleGrants.tools | ToolExecutor執行面，先於PaC/HITL |
