@@ -1,8 +1,8 @@
 # ADR-0346：審批卡照實顯示看不見的字元
 
-- 狀態：✅ 已實作（approval-hidden-chars；修訂 ADR-0345 決定 5 與「假註解」「雙向控制字元」兩條已知限制、ADR-0246 的 `request_review` 拒絕原因，均已回指；2026-12-05 修訂：WSL 終端加 `--exec`，見「修訂」）
+- 狀態：✅ 已實作（approval-hidden-chars；修訂 ADR-0345 決定 5 與「假註解」「雙向控制字元」兩條已知限制、ADR-0246 的 `request_review` 拒絕原因，均已回指；「其他需要人核准的畫面」與「審查員的理由」兩條已知限制 2026-12-05 由 ADR-0347 延伸處理；「IDE 會再問一次」2026-12-05 更正；2026-12-05 修訂：WSL 終端加 `--exec`，見「修訂」）
 - 日期：2026-12-05
-- 決策者：維護者（12/05 02:37 對第 162 項第 2 題回「甲」：bash 假註解另開後續；12/05 03:49 核准一頁計畫，最後審查加對抗式複審）。一頁計畫 v4.1 經 DEV-A 四輪。修訂：継初依維護者授權代答（12/05，WSL `--exec` 一頁計畫三題都回甲：照計畫修、不加對抗式複審、預設發行版記進待排小項）
+- 決策者：維護者（12/05 02:37 對第 162 項第 2 題回「甲」：bash 假註解另開後續；12/05 03:49 核准一頁計畫，最後審查加對抗式複審）。一頁計畫 v4.1 經 DEV-A 四輪。修訂：維護者 12/05 22:10 對總覽板第 168 項回「甲」，核准 WSL `--exec` 一頁計畫；不加對抗式複審、預設發行版記進待排小項是継初代答，維護者看過說明後核准
 - 相關：[ADR-0246](0246-model-layer-stage-2b-2c.md)（`request_review` 被拒的原因）、[ADR-0345](0345-approval-card-declared-fields.md)（卡片只列宣告的欄位、內容欄位的換行）、[ADR-0335](0335-dev-channel.md)、[ADR-0340](0340-command-output-files-and-project-reviewer-rules.md)（`utils/hidden_text`，看不見的字元的唯一來源）、[ADR-0275](0275-mcp-server-and-creation-trial-isolation.md) §11（未隔離卡的完整性）、[ADR-0246](0246-model-layer-stage-2b-2c.md)（U2c-7 人按的核准）
 - 影響範圍：新 `ToukaProxy/src/utils/card_text.py`（`Rendered`、`render`、`problems`、`plainly_visible`、`marked_flags`、`marked_at`、`marker`、`MARK_OPEN`、`MARK_CLOSE`、`AMBIGUOUS_BREAKS`、`BLANK_LOOKING`、`CARD_MARK_LOOKALIKES`、`EMOJI_SELECTORS`、`RTL_BIDI_CLASSES`）；`utils/hidden_text.py`（公開單字判斷 `is_hidden_character`，行為不變）；`services/approval_flow.py`（`APPROVAL_EXECUTED_ARGS`、`APPROVAL_DEPENDENCY_ARGS`、`CARD_UNSHOWABLE`、`CardArguments.unshowable`、`_executed_field`、`_card_problems`、`_shown` 取代 `_clip`；`approval_preview_truncated` 改名 `approval_card_incomplete`；`approval_denied_error` 多一種 verdict；`await_human_approval` 先判斷再登記）；`tools/builtin/git_write_tool.py`（改用 `approval_card_incomplete`、拒絕訊息）；`services/review/evidence.py`（`CARD_UNSHOWABLE_COMMAND`）、`services/review/review_loop.py`、`tools/mission_tools.py`（互審驗證指令被拒的原因與建議）；`services/tool_executor.py`（說明文字）；`utils/model_text.py`（拿掉 `visible_line_breaks`）；測試 `tests/unit/test_approval_card_text_security.py`（新）、`test_approval_card_fields_security.py`、`test_tool_approval_exits.py`、`test_hook_tool_events_security.py`、`test_review_awaiting_human_security.py` 與三個改名的測試；`ToukaChat/e2e-real/approval-card-hidden-chars.spec.ts`（新）、`e2e-real/lib/constants.ts`（`E2E_CALL_HIDDEN_WRITE`、`E2E_CALL_UNSHOWABLE_WRITE`）；前端程式不動。修訂（wsl-exec）：`tools/terminal.py`（WSL 加 `--exec`）、測試 `tests/unit/test_terminal_wsl_exec_security.py`（新）
 
@@ -57,18 +57,18 @@ ADR-0345 的已知限制「bash 指令的假註解」：卡片只把換行類字
 - 只是長得像、但 Unicode 不認定相同的字（♯、⧵、ˋ、ǀ、।、⁏、彎引號）照原樣顯示；全形標點不標（P2 只在會被執行的欄位擋它們緊貼 `#`）。
 - 長行自動折行剛好讓 `#` 落在下一行開頭、疊很多層的附加符號：之後的畫面工作。
 - MCP 工具裡 `command`、`args` 以外的欄位如果被當成指令執行，P2、P3 不套用（仍有記號與 P1）。
-- 其他需要人核准的畫面沒有處理：演化部署視窗的程式碼（EvolutionModal）、舊終端通道（`bash_approval_request`）、技能安裝視窗。這次只處理聊天裡的工具審批卡。
+- 其他需要人核准的畫面沒有處理：演化部署視窗的程式碼（EvolutionModal）、舊終端通道（`bash_approval_request`）、技能安裝視窗。這次只處理聊天裡的工具審批卡。〔2026-12-05 由 [ADR-0347](0347-approval-windows-hidden-characters.md) 處理〕
 - Auto 審查員與 hook 仍拿原始參數，同樣的手法可能騙過審查員（人會在卡上看到記號，審查員不會）。
 - list／dict 值照舊寫成 Python 的 `repr`：不可印的字在 repr 裡已經是 `\x0c`、`\u200b` 這種跳脫碼，可印但看不見的字才會變記號，兩種寫法並存。
 - 會多出記號的正常內容：組合型 emoji 中間的連接字（U+200D）、接在一般文字後的變體符號（例如 ℹ、‼ 後面接 U+FE0F，鍵帽數字是 `1` 加 U+FE0F、U+20E3）、全形空白、希伯來文與阿拉伯文整段變成碼位。
 - 會被拒、要模型改寫的正常寫法：指令或程式裡中文標點或全形英數緊貼 `#`（例如用終端下 `git commit -m "修正（#42）"`）、emoji 或全形空白緊貼 `#`、行尾 `\` 或反引號後面多了空白；Windows 原生模式下 `\` 接 CRLF 的指令；任何參數（含要寫進檔案的內容）裡有換頁字元、單獨的 CR、U+2028。
-- 記號會把字數撐大，截斷提早：右到左的字或組合型 emoji 很多時，一般欄位約 26 個字、`git_write` 的訊息約 1,000 字就截斷或被拒（以前是 200、8,192）；截斷的連帶影響照舊（MCP 不帶 `human_approved`、IDE 會再問一次，未隔離卡不能核准）。
+- 記號會把字數撐大，截斷提早：右到左的字或組合型 emoji 很多時，一般欄位約 26 個字、`git_write` 的訊息約 1,000 字就截斷或被拒（以前是 200、8,192）；截斷的連帶影響照舊（MCP 不帶 `human_approved`、IDE 會再問一次，未隔離卡不能核准）。〔2026-12-05 更正：「IDE 會再問一次」目前不會發生。Touka 只轉送 `openDiff`／`closeDiff` 給 ToukaIDE，IDE 的確認視窗從 Touka 叫不到（ADR-0246 已知限制）；轉送做好之後怎麼做見 [ADR-0347](0347-approval-windows-hidden-characters.md)「不做」第 1 條。〕
 - `code` 欄位裡 `\` 接 CRLF 的 Python 續行會被拒（P3 不分執行端，Windows 原生模式下的 shell 指令也一樣）。
 - 長得像記號括號的字（〈、‹、❬）與其他像 `⏎` 的箭頭（⮠、↩、⮑、↳）不標：中文內容常用〈〉，而冒充的記號只會多顯示看得見的字，藏不了東西。
 - 編碼宣告只看會被執行的欄位裡照字面寫出來的行（含 heredoc）；先用寫檔工具寫一個 `.py` 之後再執行，或用 `printf`、`echo -e` 的跳脫碼產生檔案，都不在這次範圍。
 - 編碼宣告會誤擋：任何會被執行的欄位（指令、Python 程式）裡，註解行只要出現 `coding:`、`coding=`（含 `decoding:`、`encoding=` 這類寫法，例如 `# decoding: base64`、`# fix encoding: big5`），後面又不是 UTF-8 的寫法，就不跳卡。Python 自己在前兩行也認這些寫法；第 3 行以後是為了 heredoc 才看，寧可多擋。
 - 最壞情況下檢查是線性變慢：大量 `#` 或非 ASCII 字，每百萬字約 1 秒；一個參數的字串合計 4,000,000 字以上直接不跳卡；這個上限每個參數各算，未隔離時同一次呼叫會算兩遍。
-- 範圍外、這次沒碰：Auto 審查員的理由（`review_reason`）原樣上卡。（原本這裡還列了「終端在 WSL 沒加 `--exec`」，2026-12-05 已實測並修正，見「修訂」。）
+- 範圍外、這次沒碰：Auto 審查員的理由（`review_reason`）原樣上卡〔2026-12-05 由 [ADR-0347](0347-approval-windows-hidden-characters.md) 處理，hook 的理由一併〕。（原本這裡還列了「終端在 WSL 沒加 `--exec`」，2026-12-05 已實測並修正，見「修訂」。）
 - 右到左重排、全形標點留白、埃及象形文字空白的畫面效果是依 Unicode 規則推算，未在瀏覽器實際畫出。
 
 ## 修訂（2026-12-05，wsl-exec）

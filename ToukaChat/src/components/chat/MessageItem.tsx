@@ -17,6 +17,7 @@ import { RunningSubagentsBar } from "./RunningSubagentsBar";
 import { GenerationFailedNotice } from "./GenerationFailedNotice";
 import { DeliveryFailedNotice } from "./DeliveryFailedNotice";
 import { TurnNoticeList } from "./TurnNoticeList";
+import { TurnChangesCard } from "./TurnChangesCard";
 import { GENERATION_FAILURE_KIND } from '@/hooks/useProgress';
 import { ThinkingFold } from "./ThinkingFold";
 import { MessageNode, TreeHistory } from '@/lib/tree_history';
@@ -280,6 +281,7 @@ export const MessageItem = React.memo(({
               {msg.role === 'assistant' && msg.notices && msg.notices.length > 0 && (
                 <TurnNoticeList notices={msg.notices} stepIds={stepIds} />
               )}
+              {msg.role === 'assistant' && msg.changedFiles !== undefined && <TurnChangesCard changed={msg.changedFiles} />}
               {msg.role === 'assistant' && (msg.interjections?.length || msg.interruptions?.length) ? (
                 <InterjectionMarker interjections={msg.interjections ?? []} interruptions={msg.interruptions} />
               ) : null}

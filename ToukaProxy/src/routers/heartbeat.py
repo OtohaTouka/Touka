@@ -62,9 +62,10 @@ from src.services.continuity_service import (
     inject_heartbeat_minimal_continuity,
 )
 from src.services.dispatcher import dispatch_request
+from src.services.git_turn_changes import turn_files_tracker
 from src.services.heartbeat_schedule_bridge import HeartbeatScheduleBridge
 from src.services.hooks.lifecycle import notify_heartbeat_start, notify_heartbeat_stop
-from src.services.hooks.stopping import request_stopped, stop_baseline
+from src.services.hooks.stopping import request_stopped, stop_baseline, stopped_since_start
 from src.services.identity_router import get_verified_identity
 from src.services.identity_service import identity_service
 from src.services.mainline_service import inject_mainline
@@ -483,6 +484,9 @@ async def _execute_single_pulse(
     else:
         inject_heartbeat_minimal_continuity(chat_req, ctx, now_s=now_s)
     await _HEARTBEAT_DEV_CHANNEL_LAYER.process(chat_req, ctx)
+    # 回合卡片（ADR-0341 PR 3）：這個脈衝改了哪些檔，存在它寫的那一則；按停止的脈衝不比對
+    turn_files = await turn_files_tracker(ctx, final_session_id, identity)
+    await turn_files.start()
 
     response = await dispatch_request(
         model_name=model_name,
@@ -533,6 +537,7 @@ async def _execute_single_pulse(
             except Exception:  # noqa: S112
                 continue
 
+    await turn_files.finish_into(tool_steps, stopped=stopped_since_start(ctx))
     # 存的是去掉前後空白的文字：工具的文字位置跟著往前移、收到結尾（chat-readability A2）
     kept_text = current_turn_text.strip()
     reply_fields = tool_steps.node_fields(

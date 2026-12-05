@@ -11,8 +11,7 @@
 - **任務清單舊入口拿掉（2026-12-02，ADR-0343 PR 4；在分支）**：`GET /v1/ui/mission`（與 `/ui/mission`）拿掉、回 404；網頁改讀 `GET /v1/ui/sessions/{session_id}/task-list`。舊入口看 `X-Touka-Soul-ID` 選看板（督導身分看得到 DispatchAgent 那張），新入口只看對話綁的代理人，外部派工的看板不出現在對話裡。舊入口的測試改指新入口或刪掉（都有對應）。
 - **任務清單推到畫面與讀取入口（2026-12-02，ADR-0343 PR 3；在 `dev`，等下一版）**：`mission_tools` 的收尾 `_push_task_list` 在寫好清單後送串流事件 `task_list`（精簡版；只在串流請求 `resumable_stream`〔網頁、IDE、直接打聊天端點〕、有人在場、核對過的對話、擁有者不是 DispatchAgent 時）；新入口 `GET /v1/ui/sessions/{session_id}/task-list` 回完整版（`_can_access_session`，不看標頭）。畫面資料模型是純合約 `models/task_list.py`（上限照抄存檔上限、測試釘住），轉換只在 `utils/task_list_events.py`。`board_conversation` 多核對發請求的人能用這段對話（網頁 `can_access_session`；IDE、直接打 API 要是對話擁有者）。`get_board` 每欄一行、中和區塊標籤（`mission_status.board_text`）。網頁的白名單與畫面在 PR 4。
 - **git 看得到、靈魂會用，第一個 PR（2026-12-01，ADR-0341，git-integration PR 5；在 `dev`，等下一版）**：底線多 F8：終端裡的推送、開 PR、`gh` 一類，以及「看」與「整理暫存區」以外的 git 指令（commit、merge、reset、刪或強制移動分支、改 git 設定…）三種模式都只有人能核准、沒人在場拒絕；名單在 `utils/git_command.py`。換靈魂存對話不再寫 `.touka_handover.md`（已經有的不刪）。
-  - 已做：PR 1a（讀 git 的底層）、4a（`git_write`：commit 與 new_branch，只在專用空間、在執行器裡跑；已知限制見 ADR-0341 與 SECURITY「git 的已知限制」）。
-  - 還沒做：4b（`git` 工具）、3（回合卡片），範圍見 ADR-0341；1b（狀態、diff、快照）與 2（畫面的三個唯讀端點）已做。
+  - 已做：PR 1a（讀 git 的底層）、4a（`git_write`：commit 與 new_branch，只在專用空間、在執行器裡跑；已知限制見 ADR-0341 與 SECURITY「git 的已知限制」）、4b（看的工具 `git`：status、diff、log、branches，只讀、三種模式都放行，輸出跳脫並遮金鑰，每個靈魂同時一個讀取）、1b（狀態、diff、快照）、2（畫面的三個唯讀端點）、3（回合卡片：網頁與心跳每回合比一次專案，事件 `turn_files` 存進 `changedFiles`、不送給模型；開始和結束時都沒有 git 或什麼都沒改不送、按停止不比對；已知限制見 ADR-0341）；全部做完。
   - 後續任務：既有遮金鑰的 PRIVATE KEY、JWT 樣式遇到特別排列的大量輸入是平方時間（見 SECURITY「git 的已知限制」），要和前端 `toolRecords.ts` 一起改。
   - 後續任務：F1–F7 的指令位置還不認 shell 保留字（`if rm …`）與合寫的 `-lc`（`bash -lc 'rm …'`）；F8 已經認（ADR-0341 已知限制）。
 - **成品預覽結果附給靈魂（2026-12-01，ADR-0339，artifact-feedback PR 2；在 `dev`，等下一版）**：請求欄位 `artifact_checks`（寬鬆接收、逐筆驗證、不送廠商），只在網頁那條路而且不是群聊時，`ContextLayer` 在最後一則 user 尾端附 `<artifact_checks>`（不進歷史）。
@@ -168,7 +167,7 @@
 
 ## 待排小項
 
-- 終端的 WSL 模式用預設發行版（`wsl` 沒帶 `-d`）。裝了 Docker Desktop 的電腦上，預設可能是它內部的 `docker-desktop`（root、在 Docker 的虛擬機裡、沒有 bash）。要不要擋掉它或改成指定發行版，另外討論（2026-12-05，ADR-0346 修訂時發現；維護者授權継初代答：先記下、這次不擋）。
+- 終端的 WSL 模式用預設發行版（`wsl` 沒帶 `-d`）。裝了 Docker Desktop 的電腦上，預設可能是它內部的 `docker-desktop`（root、在 Docker 的虛擬機裡、沒有 bash）。要不要擋掉它或改成指定發行版，另外討論（2026-12-05，ADR-0346 修訂時發現；継初代答「先記下、這次不擋」，維護者看過說明後核准計畫）。
 - `/mcp/list` 尚無 Pydantic 回應模型，前端 `McpServerStatus` 仍為手寫型別；後端補上回應模型後，前端應改用生成型別。
 - 外部 OpenAI／Anthropic 相容客戶端帶家對話 session id、自己送完整歷史、沒有 `ui_persistence` 時，家對話會重複，後端分辨不出來（2026-10-29 修網頁版家對話重複時發現）。SNS 家對話模式原本也會讓最新一句送兩次（先寫進家對話、再只送這一句）；ADR-0292 把 SNS 外人訊息改成 pipeline 跑完才寫，已一併修好（`test_sns_gateway.py` 驗順序）。
 - 上下文快照（`context_snapshot_service.py`）沒有 session，在家對話本身照樣列出 Home Messages 一欄，沒反映 2026-10-29 起網頁版在家對話本身不插家對話。
@@ -209,3 +208,4 @@
 - 既有問題（T1 審查時發現，不是 T1 造成）：MCP 回應快取 `_cache_scope` 只用人當分區，handle 與授權卻是人＋靈魂，同一個人的兩個靈魂可能共用快取回應；`require_privileged` 讓任何擁有靈魂的人都能改全域 MCP 設定（伺服器名稱等）。
 - r55（ADR-0271）：子代理與群聊會繼承主對話的少想；IDE 中止後 Proxy 端非串流請求不會跟著停、仍會花錢【推測】；並行的旁路呼叫不互相預留花費、主迴圈第一輪送前不檢查上限；`model_pricing.json` 覆寫不分檔；原生 `stop_sequences` 未轉送；原生 `between_tools` 給 Opus／Haiku 5.5 照原樣轉出（廠商會 400）；少想的實際延遲與 60 秒夠不夠都還沒實測（工具已寫，`docs/proxy/live-check-backlog.md` T1）。
 - MCP 連線（ADR-0273）：direct stdio 自己結束時仍不即時通知，隔離 stdio 已有 EOF 通知；transport 子 task 仍帶 workload bootstrap 票（啟用 heartbeat workload OAuth 前必修）；C2-3 已補 generation 安裝檢查、失聯清單略過、隔離重連與關機閘；compose 的 `stop_grace_period` 列候選。
+- 舊名參數合約（2026-12-05，ADR-0228 修訂）：`LEGACY_TOOL_CONTRACTS` 只有 `write_mcp_implementation`；其他 6 個舊名（`bash`、`vault_tools`、`project_tools`、`update_my_soul`、`sns_control`、`request_mcp_creation`）沒有逐一核對執行時會不會把參數改寫成卡上看不出來的形狀。依賴項目裡有 `str.splitlines()` 會切開的字（LF 以外還有 CR、VT、FF、NEL、U+2028 等）仍會通過共同合約，YOLO 加隔離不跳卡時會多寫出一行 `requirements.txt`（有跳卡時由審批卡拒絕，ADR-0346）；可把這條檢查加在父類別 `EvolutionImplementInput`（照 `len(item.splitlines()) > 1` 判斷；`utils/card_text` 的 `AMBIGUOUS_BREAKS` 不含 LF，要共用就另外加 LF），新舊兩個名字都會套到。子類別加私有屬性時 Pydantic 會自己注入 `model_post_init`，共同合約測試會保守地變紅，到時要看是不是真的改到共同欄位。

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import MappingProxyType
 from typing import Any, Literal
 
 from memory_server.models.mission import Task
@@ -21,10 +22,13 @@ from memory_server.tools.contracts import (
 )
 from pydantic import Field, ValidationError, field_validator, model_validator
 from src.models import dev_channel as dev_channel_model
+from src.services.git_read import DEFAULT_LOG, MAX_LOG
 from src.services.tool_errors import VALIDATION_ERROR, build_tool_error
 from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
 from src.utils.git_command import MAX_COMMIT_MESSAGE_CHARS, MAX_COMMIT_PATHS
+from src.utils.git_diff import MAX_DIFF_LINES
 from src.utils.git_refs import MAX_REF_NAME
+from src.utils.repo_paths import MAX_REPO_PATH_BYTES
 
 MAX_SUBAGENT_GROUP = 8
 SUBAGENT_GROUP_CONCURRENCY = 4
@@ -241,14 +245,22 @@ MISSION_ACTION_CONTRACTS = {
 }
 
 
-class EvolutionVerifyInput(PublicToolInput):
-    """Public input model for EvolutionVerify."""
+class EvolutionImplementInput(PublicToolInput):
+    """演化寫程式、裝依賴的共同欄位；舊名 write_mcp_implementation 只收這些（ADR-0228 修訂）。
+
+    子類別不得重新宣告這三欄或另加檢查，否則舊名會和後繼工具分岔（測試釘住）。
+    """
 
     skill_id: str = Field(description="evolution_define 使用的 ID")
     code: str = Field(description="MCP Python 實作")
+    dependencies: list[str] | None = Field(None, description="PIP 依賴清單")
+
+
+class EvolutionVerifyInput(EvolutionImplementInput):
+    """Public input model for EvolutionVerify."""
+
     test_tool_name: str = Field(description="驗證要調用的工具名")
     test_arguments: dict[str, Any] = Field(description="驗證工具參數")
-    dependencies: list[str] | None = Field(None, description="PIP 依賴清單")
     submit_for_deploy: bool = Field(False, description="驗證成功後送既有人類審核；預設不部署")
     # Keep raw values until the existing verifier clamps ONCE. int(0.5)==0
     # must not be clamped a second time back up to the system ceiling.
@@ -508,6 +520,50 @@ class GitNewBranchInput(PublicToolInput):
 GIT_WRITE_ACTION_CONTRACTS = {"commit": GitCommitInput, "new_branch": GitNewBranchInput}
 
 
+class GitStatusInput(PublicToolInput):
+    """Public input model for GitStatus（看 git，ADR-0341 PR 4b）。"""
+
+    action: Literal["status"]
+
+
+class GitDiffInput(PublicToolInput):
+    """Public input model for GitDiff."""
+
+    action: Literal["diff"]
+    path: str | None = Field(
+        None,
+        min_length=1,
+        max_length=MAX_REPO_PATH_BYTES,
+        description="repo 內的相對路徑（用 / 分隔）；不給就列出有改動的檔",
+    )
+    staged: bool = Field(
+        False,
+        description="true：已暫存的改動（HEAD 對暫存區）；false：還沒暫存的（暫存區對工作區）",
+    )
+    max_lines: int = Field(MAX_DIFF_LINES, ge=1, le=MAX_DIFF_LINES, description="diff 最多顯示幾行")
+
+
+class GitLogInput(PublicToolInput):
+    """Public input model for GitLog."""
+
+    action: Literal["log"]
+    limit: int = Field(DEFAULT_LOG, ge=1, le=MAX_LOG, description="最近幾個 commit")
+
+
+class GitBranchesInput(PublicToolInput):
+    """Public input model for GitBranches."""
+
+    action: Literal["branches"]
+
+
+GIT_ACTION_CONTRACTS = {
+    "status": GitStatusInput,
+    "diff": GitDiffInput,
+    "log": GitLogInput,
+    "branches": GitBranchesInput,
+}
+
+
 DEV_CHANNEL_ACTION_CONTRACTS = {
     "report": DevReportInput,
     "read_announcements": DevReadInput,
@@ -535,7 +591,22 @@ PUBLIC_TOOL_CONTRACTS = {
     "local_files": LOCAL_FILES_ACTION_CONTRACTS,
     "dev_channel": DEV_CHANNEL_ACTION_CONTRACTS,
     "git_write": GIT_WRITE_ACTION_CONTRACTS,
+    "git": GIT_ACTION_CONTRACTS,
 }
+
+# 不廣告的舊名工具也照後繼工具的共同欄位驗證（不算 typed、不產生 schema；ADR-0228 修訂）。
+# 只收執行時會把參數改寫成卡上看不出來的形狀的舊名：write_mcp_implementation 把依賴清單
+# "\n".join 寫進 requirements.txt，字串會變成每字一行、dict 只留鍵。
+LEGACY_TOOL_CONTRACTS = MappingProxyType({"write_mcp_implementation": EvolutionImplementInput})
+LEGACY_CONTRACT_SUGGESTION = (
+    "Pass skill_id and code as strings and dependencies as a list of strings, "
+    "or use the advertised successor tool instead."
+)
+
+
+def has_native_contract(name: str) -> bool:
+    """執行器要不要先驗證這個原生工具的參數（公開 typed 工具或有合約的舊名）。"""
+    return name in PUBLIC_TOOL_CONTRACTS or name in LEGACY_TOOL_CONTRACTS
 
 
 def native_parameters(name: str) -> dict[str, Any]:
@@ -576,7 +647,7 @@ def validate_native_arguments(
     name: str, arguments: dict[str, Any]
 ) -> tuple[dict[str, Any], str | None]:
     """Validate only selected native public calls; never echo untrusted values."""
-    contract = PUBLIC_TOOL_CONTRACTS.get(name)
+    contract = PUBLIC_TOOL_CONTRACTS.get(name, LEGACY_TOOL_CONTRACTS.get(name))
     if contract is None:
         return arguments, None
     public = _normalize_aliases(name, arguments)
@@ -622,7 +693,9 @@ def validate_native_arguments(
         return {}, build_tool_error(
             VALIDATION_ERROR,
             "Invalid public tool arguments.",
-            suggestion="Check the advertised fields, types and action requirements.",
+            suggestion=LEGACY_CONTRACT_SUGGESTION
+            if name in LEGACY_TOOL_CONTRACTS
+            else "Check the advertised fields, types and action requirements.",
             issues=issues,
         )
     result = validated.model_dump(exclude_unset=True)

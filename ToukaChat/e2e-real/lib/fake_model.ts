@@ -11,6 +11,8 @@ import {
   MODEL_EMPTY_REPLY_REQUEST,
   MODEL_HOLD_REQUEST,
   MODEL_NO_REPLY_REQUEST,
+  REVIEW_ESCALATE_REQUEST,
+  REVIEWER_ESCALATE_REASON,
   REVIEWER_PROMPT_START,
   REVIEWER_REASON,
   SERVER_KEEP_ALIVE_MS,
@@ -128,9 +130,15 @@ function writeReply(res: http.ServerResponse, call: ModelCall, message: Assistan
   });
 }
 
-/** 審查員一律放行；判決要是剛好兩欄的 JSON，多一欄就算看不懂。 */
+/**
+ * 審查員平常放行；使用者訊息帶 REVIEW_ESCALATE_REQUEST 時轉給人（理由夾著看不見的字，ADR-0347）。
+ * 判決要是剛好兩欄的 JSON，多一欄就算看不懂。
+ */
 function answerReview(res: http.ServerResponse, call: ModelCall): void {
-  const verdict = JSON.stringify({ verdict: "allow", reason: REVIEWER_REASON });
+  const escalate = call.allText.includes(REVIEW_ESCALATE_REQUEST);
+  const verdict = JSON.stringify(
+    escalate ? { verdict: "escalate", reason: REVIEWER_ESCALATE_REASON } : { verdict: "allow", reason: REVIEWER_REASON },
+  );
   return writeReply(res, call, { role: "assistant", content: verdict }, REVIEWER_USAGE);
 }
 

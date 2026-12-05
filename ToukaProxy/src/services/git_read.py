@@ -67,6 +67,7 @@ from src.utils.repo_paths import (
 )
 from src.utils.secrets import PRIVATE_KEY, SecretScanIncompleteError, find_secrets
 from src.utils.time_utils import get_monotonic_ms
+from src.utils.turn_files import MAX_TURN_COMMITS, MAX_TURN_FILES
 
 if TYPE_CHECKING:
     import os
@@ -90,13 +91,12 @@ MAX_HASH_BYTES = 256 * 1024 * 1024  # 一次請求為了比內容讀進的檔案
 MAX_IGNORE_TOTAL = 4 * 1024 * 1024  # 一次請求讀進的忽略規則檔合計
 MAX_STATUS_FILES = 500
 MAX_LOG = 50
+DEFAULT_LOG = 20  # git 工具的 log 不給 limit 時
 # commit 訊息第一行與作者名的上限（commit 物件可到 32 MiB，原樣交出去會卡住回應與顯示）
 MAX_SUBJECT_CHARS = 1_000
 MAX_AUTHOR_CHARS = 200
 CUT_MARK = "\u2026"
 RECENT_COMMITS = 5
-MAX_TURN_FILES = 200
-MAX_TURN_COMMITS = 50
 MAX_TURN_ANCESTORS = 200  # 數回合中的 commit 時，開始的 HEAD 最多往回標幾個
 READ_SECONDS = 10.0
 SNAPSHOT_START_SECONDS = 1.5

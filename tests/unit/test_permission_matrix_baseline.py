@@ -40,11 +40,13 @@ ALL_TOOLS = frozenset(tool_registry)
 #   子代理（專用空間的專案、派它的那一輪有人在場且還在回覆、Auto 或 YOLO）列得出、跑得動。
 # - 第 17 項：ADR-0335 的開發者通道（暫時功能）。程式另外限制：只有開關打開、派它的靈魂能用時
 #   列得出，只能回報、讀不到公告；只能看的子代理不列。
+# - 第 18 項：ADR-0341 PR 4b 看 git 的工具 `git`（只讀、不跑 git；只能看的子代理也能用）。
 SUBAGENT_TOOLS = frozenset({
     "delete", "edit", "find", "grep", "ide_open_diff", "insert", "list",
     "project_tools", "read", "research", "undo", "vault_tools", "write",
     "execute_command", "get_command_result", "stop_command",
     "dev_channel",
+    "git",
 })
 
 ROLES = ["Owner", "Debugger", "Subagent", "Base", None]
@@ -219,10 +221,11 @@ def test_mcp_matrix(service, case, server, tool):
 
 
 def test_registry_tool_count_is_frozen():
-    """43 個工具（11/30 加開發者通道，ADR-0335；12/02 加 git 寫入 `git_write`，ADR-0341）。
-    新增工具會讓這條紅——那是提醒你覆核新工具該落在哪些角色，不是誤報。
-    `git_write` 照 Owner、Debugger 的開放式授權列得出，子代理不列（程式另外一律拒絕）。"""
-    assert len(ALL_TOOLS) == 43
+    """44 個工具（11/30 加開發者通道，ADR-0335；12/02 加 git 寫入 `git_write`、12/04 加看 git 的
+    `git`，ADR-0341）。新增工具會讓這條紅——那是提醒你覆核新工具該落在哪些角色，不是誤報。
+    `git_write` 照 Owner、Debugger 的開放式授權列得出，子代理不列（程式另外一律拒絕）；`git`
+    子代理也有（只讀）。"""
+    assert len(ALL_TOOLS) == 44
     assert SOUL_TOOLS <= ALL_TOOLS
     assert SUBAGENT_TOOLS <= ALL_TOOLS
 

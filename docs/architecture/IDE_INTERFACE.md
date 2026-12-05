@@ -55,6 +55,7 @@ IDE 工具系統（`vault_tools`, `project_tools` 等）由 ToukaMemory 提供�
 - **拒絕**: `POST /terminal/reject/{exec_id}`
 - **歷史**: `GET /terminal/history`
 - **說明**: 這組是舊的核准端點，四個都只收人類管理員本人，核准與拒絕還要帶信任的 `Origin`（2026-11-24，外部審查第 12 項）。聊天中的工具核准走聊天串流的審批卡與 `POST /v1/tools/approve|reject/{exec_id}`（ADR-0143）；這組目前只剩技能安裝（網頁的 `useEvolution`）與沒人在場的終端指令在用。
+- **指令的字（ADR-0347）**：`bash_approval_request` 的 `command` 是畫好的字（看不見的字、右到左的字變 `⟨U+XXXX⟩`，規則同聊天審批卡 ADR-0346），核准後執行的是原字串。畫不出 shell 讀法的指令（假註解、續行被打斷、各執行端看法不一的換行字）不送事件，`execute_command` 直接回 `permission_denied`、`reason: "approval_card_unshowable"`。`bash_start`、`bash_result` 的 `command` 照舊是原字串。技能安裝與演化部署的事件見 `PROXY_INTERFACE.md`。
 
 ---
 
@@ -99,6 +100,14 @@ IDE 工具系統（`vault_tools`, `project_tools` 等）由 ToukaMemory 提供�
   按了核准，而且照預設上限算，卡上沒有任何一列被截斷（未隔離卡放寬的 64 KiB 不算）；收起多塞欄位的
   「其他欄位」那一列被截也算截斷（ADR-0345）。
   審查員或 YOLO 放行的不帶。
+- IDE 自己的三個確認畫面（終端指令與 git commit 的確認視窗、寫檔的通知與差異分頁標題）照參數原字顯示，
+  看不見的字不會畫成記號。目前 Touka 只轉送 `openDiff`／`closeDiff`（IDE 沒實作這兩個），這三個畫面從
+  Touka 叫不到（ADR-0246）。Touka 轉送 IDE 工具時要一起改成：Touka 經 `_meta["touka.dev/display"]` 帶畫好的
+  字，IDE 還原核對等於原字串才顯示；拿不到、對不上或畫不出來就拒絕（不跳視窗、也不執行）
+  （ADR-0347「不做」第 1 條）。
+- 信任界線：讀得到連線資訊檔的程式就能直接叫這些工具（同一使用者的程式本來就能自己跑指令）。Docker 的
+  `WORKSPACE_ROOT` 若設成包含主機暫存資料夾（例如整個使用者資料夾），Proxy 容器裡看得到連線資訊檔；代理人能不能經工具讀到、
+  能不能從容器連到只綁 127.0.0.1 的 IDE，都未查證（記在 `docs/handover/ide.md`）。
 
 ### 4. Discovery contract
 

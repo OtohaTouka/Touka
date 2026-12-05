@@ -23,6 +23,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from src.utils import approval_window
+
 # --- wire 事件型別常量（與前端 connections.ts customEventTypes 的凍結契約）---
 TOOL_START = "tool_start"
 TOOL_STREAM = "tool_stream"
@@ -77,7 +79,8 @@ def tool_approval_request_event(
     ``id``＝exec_id（approve/reject 端點的解算鍵）；``call_id`` 供前端把卡片對到
     同一工具步驟；``args`` 為截斷後預覽（非全量）。有值才帶（ADR-0246）：
     ``review_reason``＝Auto 審查員轉人的理由；``hook_reason``＝管理員設定的 hook 要求人核准
-    （hook 沒給理由時是空字串，ADR-0292）；``human_only``＝只有人能核准（硬地板）；
+    （hook 沒給理由時是空字串，ADR-0292）；兩個理由都畫成卡上的字（看不見的字變記號，ADR-0347）；
+    ``human_only``＝只有人能核准（硬地板）；
     ``isolation``＝隔離標示 ``{level, fallback?, features, reason, reason_detail}``；
     ``preview``＝小幫手掃描到的清單 ``{text, complete, helper_window, ack?}``（ADR-0317）。
     """
@@ -91,10 +94,11 @@ def tool_approval_request_event(
         "risk": risk,
         "timeout": timeout_s,
     }
+    # 理由是模型或 hook 程式寫的字：照卡片規則畫（ADR-0347），換行照留
     if review_reason is not None:
-        event["review_reason"] = review_reason
+        event["review_reason"] = approval_window.shown(review_reason, multiline=True)
     if hook_reason is not None:
-        event["hook_reason"] = hook_reason
+        event["hook_reason"] = approval_window.shown(hook_reason, multiline=True)
     if human_only:
         event["human_only"] = True
     if isolation is not None:

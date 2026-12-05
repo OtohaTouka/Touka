@@ -27,6 +27,7 @@ from src.protocols.mcp.isolated_stdio import StderrLog
 from src.protocols.registry import ProtocolServerConfig
 from src.routers.terminal import request_approval
 from src.services import tool_errors
+from src.services.approval_flow import window_unshowable
 from src.services.autonomy import autonomy_service
 from src.services.evolution_security import EvolutionPathGuard
 from src.services.isolation.consent import ExecutionGrant
@@ -49,13 +50,25 @@ from src.services.isolation.runners import (
 from src.services.isolation.status import isolation_monitor
 from src.services.mcp_isolation_store import McpIsolationStore, assign, bound_of
 from src.services.resource_manager import resource_manager
-from src.utils import config_utils
+from src.utils import approval_window, config_utils
 from src.utils.config_utils import MCP_CONFIG_FILENAME
 from src.utils.secrets import redact_secrets_from_content
 from src.utils.time_utils import get_current_epoch
 
 logger = logging.getLogger(__name__)
 
+# 部署視窗畫不出 server.py 時給模型的說明（ADR-0347）：要改的是程式，不是這次呼叫的參數
+_DEPLOY_UNSHOWABLE_DETAIL = (
+    "The deployment window cannot show server.py the way Python reads it, so no person was "
+    "asked and nothing was deployed. Causes: a line-break character other than LF, CRLF or CR "
+    "(form feed, vertical tab, U+2028 and similar); a '#' right after something other than a "
+    "space, a line start or a plainly visible character (an invisible character, an emoji, "
+    "full-width punctuation or a right-to-left letter); a line-end backslash followed by "
+    "anything before the line break; a source encoding declaration other than UTF-8; or a NUL "
+    "character. Rewrite the program with evolution_implement_and_verify without them (for "
+    "example a space before '#', half-width punctuation, nothing after a line-end backslash). "
+    "If the code must stay exactly as it is, stop and tell the user instead of changing it."
+)
 # 演化環境建置的硬逾時（秒）；在 POSIX 同時作為 RLIMIT_CPU。
 _VENV_CREATE_TIMEOUT_SECONDS = 120
 _PIP_INSTALL_TIMEOUT_SECONDS = 600
@@ -512,6 +525,19 @@ def _save_deployment(skill_id: str, digest: tuple[bytes, ...], entry: dict[str, 
     config_utils.save_config_json(MCP_CONFIG_FILENAME, data)
 
 
+def _deploy_window(skill_id: str, spec: dict[str, Any], source_code: str) -> dict[str, Any]:
+    """部署視窗上的字（ADR-0347）：程式照 CPython 讀檔換行再畫，名稱與說明畫成記號."""
+    return {
+        "skill_id": skill_id,
+        "name": approval_window.shown(spec.get("name")),
+        "description": approval_window.shown(spec.get("description")),
+        "source_code": approval_window.shown(
+            approval_window.file_text(source_code), multiline=True
+        ),
+        "is_creation": True,
+    }
+
+
 @_skill_operation
 async def request_mcp_creation(
     skill_id: str,
@@ -552,10 +578,19 @@ async def request_mcp_creation(
                 raise
         spec_raw = EvolutionPathGuard.read_tool_file(skill_id, "spec.json") or "{}"
         spec = json.loads(spec_raw)
-            
+        # 視窗畫不出 Python 讀法的程式不跳出來（ADR-0347）；檢查與畫字都是逐字迴圈，在執行緒裡算
+        refused = window_unshowable(
+            "request_mcp_creation",
+            await asyncio.to_thread(approval_window.file_problems, source_code),
+            detail=_DEPLOY_UNSHOWABLE_DETAIL,
+        )
+        if refused:
+            return refused
+        window = await asyncio.to_thread(_deploy_window, skill_id, spec, source_code)
+
         # 1. 發起 HITL 審核
         exec_id = f"create_{skill_id}_{int(get_current_epoch())}"
-        
+
         # DA19 fix: request_approval expects `identity: AgentIdentity`, NOT `agent_id`.
         # The old `agent_id=` kwarg raised TypeError (swallowed by the except below),
         # so this tool ALWAYS failed and could never deploy. Prefer the dispatcher's
@@ -564,15 +599,9 @@ async def request_mcp_creation(
         approved, _payload = await request_approval(
             exec_id=exec_id,
             identity=identity,
-            command=f"Create Capability: {spec.get('name', skill_id)}",
+            command=f"Create Capability: {approval_window.shown(spec.get('name', skill_id))}",
             type="skill_creation_approval_request",
-            extra_data={
-                "skill_id": skill_id,
-                "name": spec.get("name"),
-                "description": spec.get("description"),
-                "source_code": source_code,
-                "is_creation": True
-            },
+            extra_data=window,
             # H2：審批請求同步推進當前聊天 SSE（無通道時 fast-reject、不再空等）
             emit=kwargs.get("_emit_event"),
         )

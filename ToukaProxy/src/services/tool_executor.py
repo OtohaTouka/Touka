@@ -68,7 +68,11 @@ from src.services.permission_service import permission_service
 from src.services.soul_service import soul_service
 from src.tools.builtin import BUILTIN_EXECUTION_BINDINGS, LEGACY_ADVERTISED_SUCCESSORS
 from src.tools.builtin.schemas import LEGACY_SHIM_SCHEMAS, missing_required_error
-from src.tools.contracts import PUBLIC_TOOL_CONTRACTS, validate_native_arguments
+from src.tools.contracts import (
+    PUBLIC_TOOL_CONTRACTS,
+    has_native_contract,
+    validate_native_arguments,
+)
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER, build_execution_context_kwargs
 from src.tools.execution_policy import ToolExecutionClass, classify_registered_tool
 from src.utils.command_safety import effective_shell
@@ -1165,9 +1169,10 @@ class ToolExecutor:
 
         # Validate only selected native public calls after policy/approval, before
         # project fallback or trusted metadata injection can consume model values.
+        # 有合約的舊名（LEGACY_TOOL_CONTRACTS）也在這裡驗證，照後繼工具的共同欄位。
         # 其他內建工具只核對廣告 schema 列的必要參數（缺了會在工具裡變成 TypeError）。
         validation_error: str | None = None
-        if name in PUBLIC_TOOL_CONTRACTS and (
+        if has_native_contract(name) and (
             name in self.tool_registry or name in self.memory_tool_registry
         ):
             args, validation_error = validate_native_arguments(name, args)

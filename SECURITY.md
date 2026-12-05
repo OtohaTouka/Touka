@@ -189,6 +189,7 @@ Touka 的權限是以「使用者都互相信任」來設計的：擁有靈魂�
 - 既有的遮金鑰規則（`utils/secrets.py` 與前端 `lib/chat/toolRecords.ts` 共用的 PRIVATE KEY、JWT 樣式）遇到特別排列的大量輸入是平方時間（安全審查實測 PRIVATE KEY 218 KiB 約 4.3 秒、JWT 64 KiB 約 0.49 秒）。git 計畫的新程式不用這兩條，舊的要前後端一起改，另列後續任務。
 - `git_write`（PR 4a）：proxy 檢查之後、git 執行之前若 `.git` 被別的指令改掉，只有 tree 比對、`hash-object` 編號比對與 `update-ref` 舊值比對把關；`update-index` 會重讀工作區、套 clean filter，擋它的是 `--attr-source=<空 tree>`、`core.attributesFile=/dev/null` 與 `info/attributes` 的檢查；被拒時檔案內容可能已寫進物件庫（沒有引用，`git gc` 會清）；按停止或執行器中途不能用時暫存區可能留著那次的項目（分支不動；其他被拒會還原，還原失敗時錯誤帶 `index_restored: false`）；金鑰掃描裡 HEAD 版本已經有同一種、同一段命中文字的不報（同一個檔裡重複或重新排列已經有的那一段不報），私鑰只看得到 BEGIN 標記，一律報；不能 commit 的檔名只看最後一段，`.aws/credentials`、`.docker/config.json`、`.kube/config` 這類要看路徑的帳密檔與 `id_rsa.bak`、`.old`、結尾 `~` 的備份名不擋（只剩金鑰掃描）；金鑰掃描只在有 BOM 時照 UTF-32／16 解碼，沒有 BOM 的 UTF-16、base64 與壓縮檔裡的金鑰掃不到；`core.filemode` 只看 repo 自己的 config，檔案照原樣 commit（不照 `core.autocrlf`、`text=auto` 換行）；雙向控制字元只在 `git_write` 的路徑與訊息擋，讀 git 的畫面照常列出；訊息裡的 U+2028 仍收（只是換行）；舊式 `PGP SECRET KEY BLOCK`、SSH1 與 age 的私鑰認不出來，金鑰中間夾零寬字元時掃描比不到；BOM 和內容的編碼不一致時掃不到；分支名稱裡的金鑰不掃（路徑裡的會擋，回 `blocked_file`）；只差大小寫的已有分支由同名檢查擋下（NTFS 上新建 `Feature` 會蓋掉 packed 裡的 `feature`，回 `bad_branch_name`）；每次 commit 與 new_branch 都讀整個 packed-refs（上限 8 MiB，超過回 `too_large`）。審批卡畫的是還沒驗證的參數：卡上 `paths` 一定排第一，但模型多帶、驗證才拿掉的鍵塞換行仍能把 `branch`、`message` 推到要捲動的地方（所有工具都有，後續小 PR 一起修）。`AUTO_MERGE`、`MERGE_AUTOSTASH` 這類不以 `_HEAD` 結尾的 git 名字仍能當分支名；遠端只在 config 設好、還沒有 ref 時，或之後才加的遠端，以它開頭的分支擋不到；只有 `origin/topic` 時建 `topic` 會改變 `git switch topic` 的結果，和檔名同名的分支會讓 `git checkout <檔名>` 切到分支；`.git` 最上層任何內容是 commit 編號的檔都會遮住同名分支（前提是有人寫得到 `.git`）。路徑掃金鑰會多擋 `sk-learn-pipeline.py`、`xox…-` 開頭、含 `Bearer ` 加 12 個以上字（會跨過 `/`）的名稱與用範例金鑰命名的測試資料，HEAD 已有的這類檔修改與刪除也擋（請使用者自己 commit）。路徑要 `isprintable()`（零寬字元、NBSP、全形空白的檔名不收），訊息不收所有 Cf（ZWJ emoji、軟連字號也不收）；`refs/<名稱>` 是資料夾時（如 `notes`）名稱也算被用掉；loose 已有 `topic/x` 時建 `topic` 回 `repo_invalid`；`FF FE 00 00` 開頭的 32 MiB 檔記憶體尖峰約 224～352 MiB，由 60 秒時限收住。
 - git 畫面（PR 2）：人自己在靈魂寫得到的 repo 裡打 git（`git push`、`git status`…），git 會照 repo 裡的設定執行程式（`.git/hooks`、`core.hooksPath`、`core.fsmonitor`、`core.sshCommand`、帶 `!` 的 `credential.helper`、`remote.*.receivepack` 等），靈魂用檔案工具就寫得到（不經底線），例如 `pre-push` hook 把 commit 推到 main；推送提示不看這些（讀到的時候沒有不代表人打指令時沒有）。推送前先檢查 `.git/hooks` 與 `.git/config`，或用乾淨的 clone（側欄 git 區塊一定有一句這個提醒）。畫面上的 diff 不遮金鑰（只給有權看專案的人）。
+- 看的工具 `git`（PR 4b）：輸出先跳脫（寫成 `\u{XXXX}`）再遮金鑰：`Bearer`、`Authorization` 與權杖之間是不換行空白這類特殊空白、金鑰中間夾零寬字元時遮不到；超過 8 KB、又剛好跨在 60 KB 截斷點或 4 KiB 分段重疊上的權杖可能沒遮。diff 片段裡沒有私鑰開頭標記時本體照樣顯示（`read` 也讀得到）；repo 內容放私鑰開頭標記或大量像金鑰的字串，能讓輸出後段被遮或整份不給（會說原因）。`.aws/credentials`、`.kube/config`、`credentials.json` 不在隱藏名單。commit 訊息第一行與作者名讀的時候就截到 1,000／200 字，跨在那裡的金鑰前段會顯示。
 
 ### 代理人指令隔離的其他已知限制
 
@@ -250,6 +251,25 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 
 殘餘風險：WSL 用的是預設發行版，可能是 Docker Desktop 內部的 docker-desktop（root、在 Docker 的虛擬機裡），這次不擋（proxy 交班待排小項）；ADR-0346 列出的其他殘餘風險不變。
 
+### 審批卡以外的核准畫面把看不見的字原樣送給人看（2026-12-05，approval-windows-text，ADR-0347）
+
+| 弱點 | 修正與驗證 |
+|---|---|
+| 演化部署視窗（`skill_creation_approval_request`）原樣顯示模型寫的 `server.py`：單獨的 CR 在畫面上不斷行、Python 卻當成換行，假註解、看不見的字與右到左的字都能讓視窗上的程式和實際執行的不同（YOLO 下實作沒有審批卡，這是人唯一看程式的地方） | 程式照 CPython 讀檔換行（`utils/approval_window.file_text`：去掉檔頭一個 BOM，CRLF 與單獨的 CR 都換成 LF；12/05 實測執行結果相同）再照 ADR-0346 的規則畫字；畫不出 Python 讀法（P1～P5，另加 NUL）就不跳視窗、不部署，回 `permission_denied`、reason `approval_card_unshowable`。名稱與說明也畫成記號。`tests/unit/test_approval_windows_text_security.py` |
+| 技能安裝視窗（`skill_install_approval_request`）原樣顯示 `skill_market.json` 的名稱、指令與參數，參數用空白接成一行；環境變數名稱是使用者輸入金鑰時的鍵 | 名稱、說明畫成記號；指令與參數是會被執行的欄位，畫不出來就不跳視窗；指令與每個參數的空白也畫成記號（看得出分界）；`command` 不是字串、`args` 或 `env_requirements` 不是字串清單、環境變數名稱需要記號時不跳視窗；核准後寫進設定的仍是市場原值。同上，`ToukaChat/e2e-real/approval-windows-hidden-chars.spec.ts` |
+| 舊終端通道（`bash_approval_request`，給訂閱 `/terminal/stream` 的外部程式核准危險指令）原樣送出指令 | 和聊天卡同一條規則：畫不出 shell 讀法的指令直接拒絕、不建 pending 紀錄；送出（含存進 `terminal_history`）的是畫好的指令，核准後執行原字串。同上（單元測試） |
+| Auto 審查員轉人的理由（`review_reason`，模型輸出）與 hook 要人確認的理由（`hook_reason`）原樣上卡，看不見的字或方向控制字元能讓理由看起來說的是別的意思 | `tool_events.tool_approval_request_event` 把兩個理由畫成記號、換行照留（所有審批卡事件都經這裡）。同上 |
+
+殘餘風險：審批卡上的小幫手掃描清單、MCP 表單沒處理（各自要另外設計）；ToukaIDE 自己的核准視窗照參數原字顯示，但目前從 Touka 叫不到（Touka 只轉送 `openDiff`／`closeDiff`，ADR-0246），要在 Touka 轉送 IDE 工具時一起做（做法見 ADR-0347「不做」第 1 條，2026-12-05 補）；舊終端通道的 `bash_start`、`bash_result` 與歷史裡其他事件的指令照舊；展開步驟看到的給模型的說明與舊對話存下的理由照舊；技能安裝的空字串參數看不見；部署視窗的換行規則只適用由 CPython 讀的檔，Linux 上未實跑。詳見 ADR-0347 已知限制。
+
+### 舊名演化工具的依賴清單：卡上看到的和寫進安裝清單的不同（2026-12-05，mcp-shim-contract，ADR-0228 修訂）
+
+| 弱點 | 修正與驗證 |
+|---|---|
+| 舊名 `write_mcp_implementation` 沒有參數合約（執行器只核對廣告 schema 的必要參數，舊名不在廣告清單，等於沒檢查），用 `"\n".join(dependencies)` 寫 `requirements.txt`：依賴是字串 `"requests"` 時卡上顯示 `requests`、同意帳本也當成一項，實際寫成每個字母一行，pip 會試著安裝單字母名字的套件；dict 只留鍵、版本被丟掉；清單裡有非字串時寫完 `server.py` 才出錯，留下寫到一半的狀態（PR #232 DEV-B 對抗式審查 M2） | 照後繼工具 `evolution_implement_and_verify` 的共同欄位驗證：共同欄位抽成 `EvolutionImplementInput`，後繼合約繼承它；`LEGACY_TOOL_CONTRACTS` 列出舊名，執行器在政策與審批之後、執行之前驗證，依賴不是字串清單、程式碼不是字串或沒給、多塞欄位一律回 `validation_error`、不執行，錯誤不回顯模型送的值。測試釘住名單內容、子類別不得重新宣告共同欄位或另加檢查（也不得改設定或建構方法）、舊名卡片欄位與函式參數都等於合約、模型自己帶的執行中繼參數照舊被換成可信值。`tests/unit/test_legacy_tool_contract_security.py` |
+
+殘餘風險：依賴項目裡有 `str.splitlines()` 會切開的字（LF、CR、VT、FF、NEL、U+2028 等，pip 照這個切法讀）仍會通過合約：有跳卡時由審批卡整個拒絕（ADR-0346），YOLO 加隔離不跳卡時會多寫出一行；檢查在人核准之後，所以仍可能先看到卡、核准後才回錯誤；另外 6 個舊名沒有逐一核對執行時會不會改寫參數形狀（見 `docs/handover/proxy.md`）。
+
 ### 審批卡上看不見的字讓指令看起來是註解或續行，實際卻另外執行（2026-12-05，approval-hidden-chars，ADR-0346）
 
 | 弱點 | 修正與驗證 |
@@ -260,7 +280,7 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 | 依賴清單的一項藏換行：寫進 `requirements.txt` 會多出一行（pip 用 `splitlines` 讀）；寫成 dict 時接起來的是鍵（舊名 `write_mcp_implementation` 沒有參數合約，對抗式最後審查 M2） | 依賴清單裡任何字串（含 dict 的鍵與巢狀的值，或清單本身是字串）有 LF 就不跳卡（`APPROVAL_DEPENDENCY_ARGS`）。同上 |
 | Python 原始碼的編碼宣告：`# coding: utf-7` 讓看得見的 `+AAo-` 在 Python 讀檔時變成換行，卡上是兩行註解，實際多跑一行（對抗式最後審查 L4） | 會被執行的欄位任何一行宣告 UTF-8 以外的編碼（認不得的也算；含指令裡 heredoc 寫的檔）就不跳卡；名字只和固定的 UTF-8 寫法比對、不查編碼表（查不認得的名字會匯入模組並存進不會清的快取，第 2 輪對抗式 N1）。同上 |
 
-殘餘風險：字都看得見、但不懂 shell 會讀錯的寫法（`ok#note`、`ok\ # note`、引號、heredoc）；只是長得像、Unicode 不認定相同的字（♯、⧵、彎引號）照原樣顯示；長行自動折行讓 `#` 落在下一行開頭、疊很多層的附加符號；MCP 工具裡 `command`、`args` 以外被當成指令執行的欄位不套用 `#` 與續行規則（仍有記號與換行字那條）；演化部署視窗、舊終端通道、技能安裝視窗沒處理；Auto 審查員與 hook 仍拿原始參數；list、dict 值的 repr 跳脫碼與記號兩種寫法並存；記號把字數撐大，右到左的字或組合型 emoji 很多時截斷提早；長得像記號括號的字（〈、‹）不標；編碼宣告只看會被執行的欄位裡照字面寫出來的行（用 `printf` 跳脫碼產生的檔案看不到），註解行出現 `decoding:`、`encoding=` 這類寫法也會被拒（終端在 WSL 沒加 `--exec` 那條 2026-12-05 已修，見上一節）。會被拒、要模型改寫的正常寫法（指令裡中文標點緊貼 `#`、行尾 `\` 後多空白、任何參數裡的換頁字元）見 ADR-0346 已知限制。
+殘餘風險：字都看得見、但不懂 shell 會讀錯的寫法（`ok#note`、`ok\ # note`、引號、heredoc）；只是長得像、Unicode 不認定相同的字（♯、⧵、彎引號）照原樣顯示；長行自動折行讓 `#` 落在下一行開頭、疊很多層的附加符號；MCP 工具裡 `command`、`args` 以外被當成指令執行的欄位不套用 `#` 與續行規則（仍有記號與換行字那條）；演化部署視窗、舊終端通道、技能安裝視窗與審查員理由已由 ADR-0347 處理（見上一節）；Auto 審查員與 hook 仍拿原始參數；list、dict 值的 repr 跳脫碼與記號兩種寫法並存；記號把字數撐大，右到左的字或組合型 emoji 很多時截斷提早；長得像記號括號的字（〈、‹）不標；編碼宣告只看會被執行的欄位裡照字面寫出來的行（用 `printf` 跳脫碼產生的檔案看不到），註解行出現 `decoding:`、`encoding=` 這類寫法也會被拒（終端在 WSL 沒加 `--exec` 那條 2026-12-05 已修，見最上面的 wsl-exec 那一節）。會被拒、要模型改寫的正常寫法（指令裡中文標點緊貼 `#`、行尾 `\` 後多空白、任何參數裡的換頁字元）見 ADR-0346 已知限制。
 
 ### 模型多塞的欄位能把審批卡上真正要做的事擠出畫面（2026-12-04，approval-args，ADR-0345）
 

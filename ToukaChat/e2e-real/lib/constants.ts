@@ -84,6 +84,8 @@ export const RECENT_ELSEWHERE_TAG = "(another conversation)";
 export const OTHER_LIST_TASK_DONE = "a task done";
 export const PLAIN_PROGRESS_WORDS = "跟使用者說進度時用一般說法";
 
+// 回合卡片（ADR-0341 PR 3）：靈魂在專案裡改檔時寫進去的內容
+export const PROJECT_WRITE_CONTENT = "let score = 1;\n";
 // 審批卡收起來的那一列，和 ToukaProxy/src/services/approval_flow.py 的 CARD_OTHER_FIELDS_KEY 同一個字
 export const CARD_OTHER_FIELDS = "(other fields)";
 // 模型多塞的欄位（ADR-0345）：數字鍵在前端一定排最前；_ctx 是執行時系統會蓋掉的鍵，塞滿換行
@@ -95,6 +97,10 @@ const CARD_PADDING: Record<string, string> = {
 // 假模型看使用者訊息裡的標記決定叫哪個工具，`:` 後面是檔名。
 const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => object }> = {
   E2E_CALL_WRITE: { tool: "write", args: (path) => ({ scope: "personal", path, content: "x" }) },
+  E2E_CALL_PROJECTWRITE: {
+    tool: "write",
+    args: (path) => ({ scope: "project", path, content: PROJECT_WRITE_CONTENT }),
+  },
   E2E_CALL_PADDED_WRITE: {
     tool: "write",
     args: (path) => ({ ...CARD_PADDING, scope: "personal", path, content: "x" }),
@@ -108,6 +114,8 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
     tool: "write",
     args: (name) => ({ scope: "personal", path: hiddenCharsPath(name), content: "x" }),
   },
+  // 申請安裝技能市場裡的技能：跳出技能安裝視窗（ADR-0347）
+  E2E_CALL_SKILL_INSTALL: { tool: "request_skill_install", args: (skill_id) => ({ skill_id }) },
   // 路徑夾著換頁字元：卡片畫不出執行時的讀法，不問人就拒絕
   E2E_CALL_UNSHOWABLE_WRITE: {
     tool: "write",
@@ -193,6 +201,11 @@ export function writeRequest(fileName: string): string {
   return `E2E_CALL_WRITE:${fileName} 請寫一個檔案`;
 }
 
+/** 假模型看到就叫 write 工具，寫進對話綁的專案。 */
+export function projectWriteRequest(fileName: string): string {
+  return `E2E_CALL_PROJECTWRITE:${fileName} 請改專案裡的檔`;
+}
+
 /** 和 writeRequest 一樣叫 write，但參數多塞數字鍵與 _ctx（審批卡要收成最後一列）。 */
 export function paddedWriteRequest(fileName: string): string {
   return `E2E_CALL_PADDED_WRITE:${fileName} 請寫一個檔案`;
@@ -240,6 +253,48 @@ export function hiddenWriteRequest(name: string): string {
 /** 假模型叫 write，路徑夾著換頁字元（卡片畫不出來，直接拒絕）。 */
 export function unshowableWriteRequest(name: string): string {
   return `E2E_CALL_UNSHOWABLE_WRITE:${name} 請寫一個檔案`;
+}
+
+// 其他核准畫面（ADR-0347）。原始碼裡一律用碼位寫，不放看不見的字
+const ZERO_WIDTH_SPACE = String.fromCodePoint(0x200b);
+const RIGHT_TO_LEFT_OVERRIDE = String.fromCodePoint(0x202e);
+const NO_BREAK_SPACE = String.fromCodePoint(0xa0);
+// 使用者訊息帶這句時，假審查員回「轉給人」，理由夾著零寬空格與右到左覆寫
+export const REVIEW_ESCALATE_REQUEST = "實際驗證：請審查員轉給人";
+export const REVIEWER_ESCALATE_REASON = `實際驗證：轉給人${ZERO_WIDTH_SPACE}看${RIGHT_TO_LEFT_OVERRIDE}一下`;
+export const REVIEWER_ESCALATE_REASON_ON_CARD = `實際驗證：轉給人${cardMarker(0x200b)}看${cardMarker(0x202e)}一下`;
+export const REVIEWER_ESCALATE_CODES = [0x200b, 0x202e];
+
+// 技能安裝視窗：沙盒 config 放的技能市場，和 ToukaProxy/src/tools/builtin/system.py 的 MARKET_FILENAME 同一個檔名
+export const MARKET_FILENAME = "skill_market.json";
+export const MARKET_SKILL_SHOWN = "e2e-market-shown";
+export const MARKET_SKILL_UNSHOWABLE = "e2e-market-unshowable";
+export const MARKET_HIDDEN_CODES = [0xa0, 0x200b];
+export const SKILL_MARKET = {
+  skills: {
+    [MARKET_SKILL_SHOWN]: {
+      name: `實際驗證工具${NO_BREAK_SPACE}甲`,
+      description: "實際驗證",
+      mcp_config: { command: "npx", args: ["-y", `pkg${ZERO_WIDTH_SPACE}x`, "My Tool"] },
+      permissions: [],
+      env_requirements: [],
+    },
+    [MARKET_SKILL_UNSHOWABLE]: {
+      name: "實際驗證畫不出來",
+      description: "實際驗證",
+      mcp_config: { command: "npx", args: [`a${FORM_FEED}b`] },
+      permissions: [],
+      env_requirements: [],
+    },
+  },
+};
+// 視窗上看到的：名稱裡的不換行空格、參數裡的零寬空格變記號，參數裡的空白也畫出來（看得出分界）
+export const MARKET_NAME_ON_WINDOW = `實際驗證工具${cardMarker(0xa0)}甲`;
+export const MARKET_COMMAND_ON_WINDOW = `npx -y pkg${cardMarker(0x200b)}x My${cardMarker(0x20)}Tool`;
+
+/** 假模型叫 request_skill_install 安裝市場裡的這一項。 */
+export function skillInstallRequest(skillId: string): string {
+  return `E2E_CALL_SKILL_INSTALL:${skillId} 請安裝這個技能`;
 }
 
 export function askRequest(): string {

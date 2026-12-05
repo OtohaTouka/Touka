@@ -27,6 +27,7 @@ from memory_server.utils.no_follow import LINK_REFUSED_MESSAGE, LinkRefusedError
 from memory_server.utils.zone_paths import HandoffKind, ZonePath, ZoneSegmentError
 from src.models.identity import AgentIdentity  # noqa: TC001, TC002
 from src.services import destructive_ops, tool_errors
+from src.services.approval_flow import window_unshowable
 from src.services.command_output_store import (
     SAVE_OUTPUT_NOT_BOOL,
     OutputTarget,
@@ -58,6 +59,7 @@ from src.services.process_registry import (
 )
 from src.services.resource_manager import resource_manager
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
+from src.utils import approval_window
 from src.utils import command_output_file as cof
 from src.utils.command_safety import (
     RUNNABLE_STRATEGIES,
@@ -659,8 +661,9 @@ async def _approve_then_execute(
     parts: list[str] = []
     try:
         import src.routers.terminal as terminal_router
+        # 送出畫好的指令（看不見的字變記號，ADR-0347）；核准後執行的仍是原字串
         approved, _payload = await terminal_router.request_approval(
-            exec_id, identity, command
+            exec_id, identity, approval_window.shown(command, multiline=True)
         )
         if not approved:
             record["status"] = "rejected"
@@ -879,6 +882,12 @@ async def execute_command(
                 suggestion=blocked_call_suggestion(kwargs.get("_ctx") or {}),
                 reason="ui_unavailable",
             )
+        # 外部程式看到的指令畫不出 shell 讀法就不送出（和聊天卡同一條規則，ADR-0347）
+        refused = window_unshowable(
+            "execute_command", approval_window.value_problems(command, executed=True)
+        )
+        if refused:
+            return refused
 
         record: dict[str, Any] = {
             "status": "approval_pending",

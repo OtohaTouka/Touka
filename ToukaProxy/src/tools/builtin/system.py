@@ -15,12 +15,13 @@ from src.models.session_persistence import SavedResult, SessionChanges
 from src.protocols.registry import ProtocolServerConfig
 from src.routers.terminal import request_approval
 from src.services import tool_errors
+from src.services.approval_flow import window_unshowable
 from src.services.mcp_isolation_store import McpIsolationStore, assign, bound_of
 from src.services.models import model_manager
 from src.services.permission_service import permission_service
 from src.services.rhythm_service import rhythm_service
 from src.services.skill_service import skill_service
-from src.utils import config_utils, mcp_tool_policy, soul_io
+from src.utils import approval_window, config_utils, mcp_tool_policy, soul_io
 from src.utils.async_db import session_service
 from src.utils.brain_persistence import get_active_brain, set_active_brain
 from src.utils.config_utils import MCP_CONFIG_FILENAME
@@ -31,6 +32,18 @@ logger = logging.getLogger(__name__)
 # --- 模組路徑常量 (SSOT) ---
 # 這些檔名將傳送至 config_utils 處理
 MARKET_FILENAME = "skill_market.json"
+# 技能安裝視窗畫不出市場項目時給模型的說明（ADR-0347）：模型改不了，要使用者改市場檔
+_INSTALL_UNSHOWABLE_DETAIL = (
+    "The skill market entry has characters the install window cannot show the way they would "
+    "run, or an environment variable name that cannot be used as a name, so no person was asked "
+    "and nothing was installed. Causes: in the command or its args, a line-break character "
+    "other than LF or CRLF, a '#' right after something other than a space, a line start or a "
+    "plainly visible character, or a line-end backslash or backtick followed by anything before "
+    "the line break; a command that is not a string, or args or env_requirements that are not "
+    "lists of strings; an environment variable name with a space, tab, line break or invisible "
+    f"character. You cannot fix this from here: tell the user to correct this entry in "
+    f"{MARKET_FILENAME}."
+)
 
 
 async def agent_control(
@@ -472,6 +485,66 @@ async def search_skill_market(
         return res
 
 
+def _market_skill(skill_id: str) -> tuple[dict[str, Any], str | None]:
+    """市場裡的這一項；不能裝時另回給模型的說明（市場缺檔、讀不到、沒有這項、已經裝了）."""
+    if not config_utils.config_exists(MARKET_FILENAME):
+        return {}, "Error: Skill Market registry missing."
+    market_data = config_utils.read_config_json(MARKET_FILENAME)
+    if not market_data:
+        return {}, "Error: Failed to read Skill Market registry."
+    skill = market_data.get("skills", {}).get(skill_id)
+    if not skill:
+        return {}, f"Error: Skill ID '{skill_id}' not found in market."
+    if config_utils.config_exists(MCP_CONFIG_FILENAME):
+        current_config = config_utils.read_config_json(MCP_CONFIG_FILENAME)
+        if current_config and skill_id in current_config.get("mcpServers", {}):
+            return {}, f"Status: Skill '{skill_id}' is already installed."
+    return skill, None
+
+
+def _strings(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _env_names(skill: dict[str, Any]) -> Any:
+    """要使用者填的環境變數名稱；沒寫或寫 null 都是不用填（改動前前端照常處理 null）."""
+    names = skill.get("env_requirements")
+    return [] if names is None else names
+
+
+def _install_problems(skill: dict[str, Any]) -> tuple[str, ...]:
+    """技能安裝視窗畫不出來的地方（ADR-0347）：指令與參數會被執行，環境變數名稱會被當成鍵送回."""
+    launch = skill["mcp_config"]
+    command, args = launch["command"], launch["args"]
+    env = _env_names(skill)
+    if not isinstance(command, str) or not _strings(args) or not _strings(env):
+        return ("command must be a string; args and env_requirements must be lists of strings",)
+    found = approval_window.value_problems([command, *args], executed=True)
+    return found + tuple(
+        f"env_requirements [{index}] cannot be used as a name"
+        for index, name in enumerate(env)
+        if not approval_window.usable_as_key(name)
+    )
+
+
+def _install_window(skill_id: str, skill: dict[str, Any]) -> dict[str, Any]:
+    """技能安裝視窗上的字（ADR-0347）：指令與每個參數的空白也畫出來（前端用空白接成一行）.
+
+    環境變數名稱照原樣（已確認不需要記號）：前端用它當回傳 ``env_vars`` 的鍵。核准後寫進設定的
+    仍是市場的原值。
+    """
+    launch = skill["mcp_config"]
+    return {
+        "skill_id": approval_window.shown(skill_id),
+        "name": approval_window.shown(skill["name"]),
+        "description": approval_window.shown(skill["description"]),
+        "command": approval_window.shown(launch["command"], name=True),
+        "args": approval_window.shown(launch["args"], name=True),
+        "permissions": approval_window.shown(skill.get("permissions", [])),
+        "env_requirements": _env_names(skill),
+    }
+
+
 async def request_skill_install(
     skill_id: str,
     **kwargs: Any,
@@ -500,43 +573,28 @@ async def request_skill_install(
             "(heartbeat/dispatch) turn. Ask the owner to install it from a chat session."
         )
 
-    if not config_utils.config_exists(MARKET_FILENAME):
-        return "Error: Skill Market registry missing."
-        
     try:
-        market_data = config_utils.read_config_json(MARKET_FILENAME)
-        if not market_data:
-            return "Error: Failed to read Skill Market registry."
-            
-        skill = market_data.get("skills", {}).get(skill_id)
-            
-        if not skill:
-            return f"Error: Skill ID '{skill_id}' not found in market."
-            
-        if config_utils.config_exists(MCP_CONFIG_FILENAME):
-            current_config = config_utils.read_config_json(MCP_CONFIG_FILENAME)
-            if current_config and skill_id in current_config.get("mcpServers", {}):
-                return f"Status: Skill '{skill_id}' is already installed."
+        skill, not_installable = _market_skill(skill_id)
+        if not_installable:
+            return not_installable
+        refused = window_unshowable(
+            "request_skill_install", _install_problems(skill), detail=_INSTALL_UNSHOWABLE_DETAIL
+        )
+        if refused:
+            return refused
+        window = _install_window(skill_id, skill)
 
         exec_id = f"install_{skill_id}_{int(get_current_epoch())}"
-        
+
         approved, payload = await request_approval(
             exec_id=exec_id,
             identity=identity,
-            command=f"Install Skill: {skill['name']}",
+            command=f"Install Skill: {window['name']}",
             type="skill_install_approval_request",
             # H2：審批請求同步推進當前聊天 SSE（ToukaChat 白名單早已認得此事件型別，
             # 但過去只推 /terminal/stream＝沒人聽 → 空等 180s 後拒絕）
             emit=kwargs.get("_emit_event"),
-            extra_data={
-                "skill_id": skill_id,
-                "name": skill["name"],
-                "description": skill["description"],
-                "command": skill["mcp_config"]["command"],
-                "args": skill["mcp_config"]["args"],
-                "permissions": skill.get("permissions", []),
-                "env_requirements": skill.get("env_requirements", [])
-            }
+            extra_data=window,
         )
         
         if not approved:

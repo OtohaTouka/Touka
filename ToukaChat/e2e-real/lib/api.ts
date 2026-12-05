@@ -205,6 +205,16 @@ export async function retitleChat(token: string, sessionId: string, title: strin
   });
 }
 
+/** 舊終端通道的紀錄（技能安裝、演化部署的視窗也記在這裡）；只收人類管理員，只掛在根路徑。 */
+export async function terminalHistory(adminToken: string): Promise<Record<string, unknown>[]> {
+  return (await call<{ history: Record<string, unknown>[] }>("GET", "/terminal/history", adminToken)).history;
+}
+
+/** 替技能安裝視窗按拒絕：視窗的「下次再說」只關視窗，後端會照舊等到逾時。 */
+export async function rejectTerminalApproval(adminToken: string, execId: string): Promise<void> {
+  await call("POST", `/terminal/reject/${execId}`, adminToken);
+}
+
 /** 另一個裝置按了停止。 */
 export async function stopChat(token: string, sessionId: string): Promise<void> {
   const { state } = await call<{ state: { stream_id: string } | null }>("GET", `/v1/ui/sessions/${sessionId}/stream/state`, token);
