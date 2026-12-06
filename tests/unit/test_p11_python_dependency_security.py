@@ -18,7 +18,7 @@ SECURITY_FLOORS = (
     ("h2", "4.4.1"),
     ("setuptools", "84.1.0"),
     ("certifi", "2026.10.19"),
-    ("filelock", "4.2.1"),
+    ("filelock", "4.3.0"),
     ("mkdocs-material", "9.7.7"),
     ("pip", "26.2"),
     ("pymdown-extensions", "11.0.1"),
