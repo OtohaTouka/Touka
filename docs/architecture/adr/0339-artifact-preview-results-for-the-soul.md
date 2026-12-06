@@ -1,6 +1,6 @@
 # ADR-0339：成品預覽結果在下一輪給靈魂看
 
-- 狀態：✅ 已實作
+- 狀態：✅ 已實作（2026-12-07 補註 by ADR-0348 修訂 B2：成品框的點擊送出不附預覽結果）
 - 日期：2026-12-01
 - 決策者：維護者（總覽板第 129 項「全部照建議」：artifact-feedback 一頁計畫第 3.1 版；只回報顯示過的預覽、最後審查加 1 位對抗式複審、合併後更新 Docker）
 - 相關：[ADR-0114](0114-interactive-react-artifacts.md)（預覽框的隔離，不變）、[ADR-0285](0285-prompt-boundaries-for-model-written-text.md)（模型寫的文字進提示前壓成一行、中和區塊 tag）、[ADR-0294](0294-no-auto-load-external-resources.md)（框可以自己換頁的已知界線）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（區塊分組）、[ADR-0292](0292-hooks.md)（hook 看到的使用者原文）、[ADR-0319](0319-tool-records-carried-into-next-turn.md)（決定 9：自由文字不帶出對話；清理規則共用 `clean_record_text`）、`SECURITY.md`

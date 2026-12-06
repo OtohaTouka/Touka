@@ -86,6 +86,8 @@ export interface StartStreamParams {
   incognito?: boolean;
   deepResearch?: boolean;
   mcpDispatcher?: boolean;
+  /** 成品框的點擊送出（ADR-0348 修訂 B2）：不附預覽結果，框寫得到的錯誤文字不能借點擊送進模型。 */
+  skipArtifactChecks?: boolean;
 }
 
 interface StreamRegistryContextType {
@@ -306,7 +308,8 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
   const startStream = useCallback(async (params: StartStreamParams): Promise<boolean> => {
     const { sessionId, baseTree, userText, resolvedInput, attachment, parentId,
       model, protocol, proxyUrl, projectId, authLevel, activeSkills,
-      onBeforeSend, onSkillInstallRequest, onAskUser, onHookBlocked, incognito, deepResearch, mcpDispatcher } = params;
+      onBeforeSend, onSkillInstallRequest, onAskUser, onHookBlocked, incognito, deepResearch, mcpDispatcher,
+      skipArtifactChecks } = params;
 
     const existing = streamsRef.current;
     // 同 session 已在進行中 → 不重入；達並發上限且為新 session → 拒絕
@@ -368,8 +371,9 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     const isGroup = model.toLowerCase() === GROUP_CHAT_ID.toLowerCase();
     const messagesForStream: ChatMessage[] = buildApiHistory(getLinearMessages(tree).slice(0, -1), userMsgId, resolvedInput,
       { toolRecords: !isGroup });
-    // 上一則回覆的成品預覽結果（ADR-0339）
-    const artifactChecks = renderChecksBefore(tree, userMsgId, { group: isGroup, incognito: !!incognito });
+    // 上一則回覆的成品預覽結果（ADR-0339）；點擊送出不附（ADR-0348 修訂 B2）
+    const artifactChecks = skipArtifactChecks ? undefined
+      : renderChecksBefore(tree, userMsgId, { group: isGroup, incognito: !!incognito });
 
     const { onChunk, onThinking, onEvent, onDone, onError } = createStreamCallbacks(sessionId, controller, onSkillInstallRequest, onAskUser,
       onHookBlocked);

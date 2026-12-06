@@ -1652,6 +1652,19 @@
     }
   },
   "chat": {
+    "touch": {
+      "part": {
+        "head": "tapped your head",
+        "face": "touched your face",
+        "hand": "held your hand",
+        "shoulder": "patted your shoulder",
+        "body": "poked you",
+        "head_pat": "stroked your head"
+      },
+      "times": "{{action}} {{count}} times",
+      "joiner": ", then ",
+      "sentence": "({{actions}})"
+    },
     "emotion_marker": {
       "label": "Expression: {{emotion}}",
       "neutral": "Neutral",
@@ -2729,6 +2742,13 @@
       "unchecked": "This check: could not be checked",
       "navigated": "This check: the preview moved to another address",
       "navigated_notice": "The preview moved to another address (maybe a link was clicked), so it was removed."
+    },
+    "touch": {
+      "switch": "Send clicks to the chat",
+      "hint": "Clicking her sends her a fixed line. Clicks in the first 5 seconds after turning this on, or within 5 seconds after she replies, don't count. Up to 3 per minute.",
+      "too_fast": "Too fast. She'll only move.",
+      "streak_off": "5 clicks in a row without typing, so this was turned off. Turning it on again allows 1 more; sending a typed message resets the count.",
+      "hidden_off": "The tab went to the background, so this was turned off."
     }
   },
   "markdown": {
