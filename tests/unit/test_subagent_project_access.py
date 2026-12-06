@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from pathlib import Path
@@ -21,6 +22,7 @@ from src.models.advertised_tools import AdvertisedTools
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.models.safety import PolicyContext
+from src.services.git_turn_changes import TurnFilesTracker
 from src.services.permission_service import permission_service
 from src.services.resource_manager import resource_manager
 from src.tools import file_verbs, subagent_tools
@@ -39,6 +41,7 @@ from src.utils.presence import is_subagent_run, subagent_cannot_write
 from src.utils.touka_dirs import LINKED_ROOT, PROTECTED_LOCATION
 
 from tests.helpers.claude_stream import delegate_stream_to_create
+from tests.support.real_git import real_git
 from tests.support.session_scope import A, seed
 from tests.support.session_scope import scope_db as scope_db
 
@@ -856,17 +859,19 @@ def test_without_the_limit_the_table_is_unchanged():
     ],
 )
 async def test_only_a_plain_false_or_nothing_means_writable(monkeypatch, given, expected):
+    """看同步那條路收到的參數：背景那條一律只能看（ADR-0341 修訂），看不出解讀."""
     seen: dict[str, Any] = {}
 
-    async def deliver(**kwargs: Any) -> None:
+    async def wait(**kwargs: Any) -> str:
         seen.update(kwargs)
+        return "{}"
 
-    monkeypatch.setattr(subagent_tools, "_run_and_deliver", deliver)
-    result = await subagent_tools.dispatch_subagent(
-        goal="做事", identity=A, request_id="r", _ctx=PipelineContext(), read_only=given
+    monkeypatch.setattr(subagent_tools, "_dispatch_and_wait", wait)
+    ctx = PipelineContext()
+    ctx.advertised_tools = AdvertisedTools(native=frozenset({"dispatch_subagent"}))
+    await subagent_tools.dispatch_subagent(
+        goal="做事", identity=A, request_id="r", _ctx=ctx, read_only=given
     )
-    assert "callback_token" in result
-    await _settle()
     assert seen["read_only"] is expected
 
 
@@ -924,3 +929,141 @@ async def test_a_conversation_without_a_real_project_gets_no_project_hint(world)
     client = _client()
     await _run(client, "chat-default")
     assert subagent_tools.PROJECT_NOTE not in _prompt(client)
+
+
+# ── 能改專案的子代理在派它的那一回合做完（ADR-0341 修訂，sub-wait）─────────────
+# 綁了專案、沒指定只能看：dispatch_subagent 等它做完才回，它改的檔才會在那一回合的卡片上。
+# 只能看的照舊先回憑證；背景那條路一律只能看開跑（派出時與開跑時專案解析結果可能不同）。
+# 這裡的 _parent 沒有工具清單，_can_await_later 為真：不等的話就會走背景。
+
+
+@pytest.mark.parametrize("mode", ["Manual", "Auto", "YOLO"])
+async def test_a_subagent_that_can_change_the_project_finishes_before_dispatch_returns(world, mode):
+    """Manual 下它的寫入會被拒（沒人能核准），照樣等：派出時不猜政策結果."""
+    session_id, root = await _bound(world)
+    client = _client(_reply(WRITE_NEW))
+    before = _subagent_tasks()  # 只看這次派出的：別的測試留下的背景工作不算
+    result = await subagent_tools.dispatch_subagent(
+        goal="寫一個檔", identity=A, request_id="parent", model=MODEL,
+        _ctx=_parent(client, session_id, mode),
+    )  # fmt: skip
+    assert "in-process-sync" in result
+    assert "callback_token" not in result
+    assert subagent_tools._PROJECT_WRITE_WAIT in result
+    assert _subagent_tasks() - before == set()
+    assert (root / "new.txt").exists() is (mode != "Manual")
+
+
+async def test_a_heartbeat_subagent_that_can_change_the_project_also_finishes_first(world):
+    session_id, root = await _bound(world)
+    client = _client(_reply(WRITE_NEW))
+    parent = _parent(client, session_id, "YOLO", heartbeat_run=True, enable_autonomy=True)
+    parent.advertised_tools = AdvertisedTools(
+        native=frozenset({"dispatch_subagent", "mission_tools"})
+    )
+    result = await subagent_tools.dispatch_subagent(
+        goal="寫一個檔", identity=A, request_id="parent", model=MODEL, _ctx=parent
+    )
+    assert "in-process-sync" in result
+    assert (root / "new.txt").exists()
+
+
+async def test_a_read_only_subagent_still_runs_in_the_background(world):
+    """靈魂自己要只能看：照舊先回憑證，回覆不多說明."""
+    session_id, root = await _bound(world)
+    client = _client(_reply(WRITE_NEW))
+    result = await subagent_tools.dispatch_subagent(
+        goal="只看", identity=A, request_id="parent", model=MODEL,
+        _ctx=_parent(client, session_id, "YOLO"), read_only=True,
+    )  # fmt: skip
+    assert "callback_token" in result
+    assert subagent_tools._BACKGROUND_READ_ONLY_NOTE not in result
+    await _settle()
+    assert not (root / "new.txt").exists()
+
+
+async def test_without_a_project_the_background_reply_says_it_only_looks(world):
+    """靈魂沒要只能看、子代理卻只能看（沒綁專案）：回覆寫明（禁令 59）."""
+    client = _client()
+    result = await subagent_tools.dispatch_subagent(
+        goal="寫一個檔", identity=A, request_id="parent", model=MODEL,
+        _ctx=_parent(client, await _unbound("none"), "YOLO"),
+    )  # fmt: skip
+    assert "callback_token" in result
+    assert subagent_tools._BACKGROUND_READ_ONLY_NOTE in result
+    await _settle()
+
+
+async def test_a_project_found_only_when_the_subagent_starts_still_leaves_it_read_only(
+    world, monkeypatch
+):
+    """派出時專案一時解析不到（走背景），開跑時又解析到：背景子代理照樣只能看."""
+    session_id, root = await _bound(world)
+    real = resource_manager.get_project_path
+    calls = 0
+
+    async def flaky(project_id: str, identity: AgentIdentity | None = None) -> str | None:
+        nonlocal calls
+        calls += 1
+        return None if calls == 1 else await real(project_id, identity)
+
+    monkeypatch.setattr(resource_manager, "get_project_path", flaky)
+    client = _client(_reply(WRITE_NEW))
+    result = await subagent_tools.dispatch_subagent(
+        goal="寫一個檔", identity=A, request_id="parent", model=MODEL,
+        _ctx=_parent(client, session_id, "YOLO"),
+    )  # fmt: skip
+    assert "callback_token" in result
+    await _settle()
+    assert calls >= 2  # 開跑時又解析了一次
+    prompt = _prompt(client)
+    assert subagent_tools.PROJECT_NOTE in prompt  # 開跑時解析到了專案
+    assert subagent_tools.READ_ONLY_NOTE in prompt
+    assert "write" not in _advertised(client)
+    assert not (root / "new.txt").exists()
+
+
+async def test_the_files_a_subagent_writes_are_on_the_card_of_the_turn_that_sent_it(
+    world, monkeypatch
+):
+    """子代理扣在寫檔前：派工還沒回（那一回合還沒結束）；放行後它寫的檔在這一回合的卡片上."""
+    git = real_git(monkeypatch, world.parent / "git-home", ("init.defaultBranch=main",))
+    session_id, root = await _bound(world)
+    git(root, "init", "-q")
+    git(root, "add", "note.txt")
+    git(root, "commit", "-q", "-m", "base")
+    tracker = TurnFilesTracker("proj-a", str(root))
+    await tracker.start()
+    holding, release = asyncio.Event(), asyncio.Event()
+
+    async def create(**kwargs: Any) -> MagicMock:
+        if len(kwargs["messages"]) > 1:
+            return _reply(text="完成")
+        holding.set()
+        await release.wait()
+        return _reply(WRITE_NEW)
+
+    client = MagicMock()
+    client.messages.create = AsyncMock(side_effect=create)
+    dispatch = asyncio.create_task(
+        subagent_tools.dispatch_subagent(
+            goal="寫一個檔", identity=A, request_id="parent", model=MODEL,
+            _ctx=_parent(client, session_id, "YOLO"),
+        )  # fmt: skip
+    )
+    try:
+        await asyncio.wait_for(holding.wait(), timeout=10)
+        await asyncio.sleep(0)
+        assert not dispatch.done()
+        release.set()
+        result = await asyncio.wait_for(dispatch, timeout=30)
+        assert "in-process-sync" in result
+        # 派工一回來就比對（回合在這之後結束）：子代理寫的檔已經在，不靠之後才收的背景工作
+        event = await tracker.finish()
+    finally:
+        release.set()
+        await asyncio.wait_for(asyncio.gather(dispatch, return_exceptions=True), timeout=30)
+        await _settle()
+    assert event is not None
+    assert event["state"] == "ok"
+    assert [item["path"] for item in event["files"]] == ["new.txt"]
