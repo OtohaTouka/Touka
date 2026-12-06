@@ -65,5 +65,5 @@
 
 - `Artifact`、`ArtifactKey` 多 `sessionId`：重新擷取時帶上目前的對話，串流中加的從 ref 讀目前的對話。`sameArtifact`、`keepIds`、`sameFields` 都比它；`ArtifactKey` 沒帶時當萬用（例如回覆結束指定要選的那個）。節點、種類、內容都相同但對話不同就不算同一個成品，id 會換、框會重掛。
 - `CheckTarget` 多 `sessionId`；store 多存目前的對話（`useChatSignalSync` 多收一個參數）；`useChatSignalRelay` 只在成品的對話等於目前的對話時送。
-- 切到正在送的對話時，成品清單照舊不換（送出中不重新擷取），舊對話的成品收不到新對話的狀態；回覆結束重新擷取後，換成新對話的成品才收得到。
-- 驗證：`useArtifacts.order.test.ts`（對話比對、萬用鍵、擷取帶對話）、`CheckedFrame.test.tsx`（成品不是目前對話的不送）、`useChatSignal.test.ts`（store 有對話）；實際驗證照舊用 `e2e-real/chat-signal.spec.ts`。
+- 切到正在送的對話時，成品清單照舊不換（送出中不重新擷取），舊對話的成品收不到新對話的狀態，停在最後一次收到的值（例如回到一半切走，就一直是在回覆，背景回完也不會變）。新對話那則還在回的回覆裡的成品，串流中加進清單時就記成新對話、當下收得到；它先前幾則回覆的成品要等回覆結束重新擷取後才收得到。
+- 驗證：`useArtifacts.order.test.ts`（對話比對、萬用鍵、擷取帶對話、換對話後串流中加的記新對話）、`CheckedFrame.test.tsx`（成品不是目前對話的不送）、`useChatSignal.test.ts`（store 有對話、只換對話也會換）。跨對話只有單元測試；實際驗證 `e2e-real/chat-signal.spec.ts` 驗單一對話。

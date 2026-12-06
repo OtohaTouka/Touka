@@ -14,7 +14,7 @@ export interface Artifact {
   sessionId?: string;
 }
 
-/** 認同一個成品用的鍵：來源回覆、種類、內容（串流中加的成品重新擷取後 id 會換，不能拿 id 來認）。 */
+/** 認同一個成品用的鍵：來源回覆、種類、內容，B1 起也比對話（串流中加的成品重新擷取後 id 會換，不能拿 id 來認）。 */
 export type ArtifactKey = Pick<Artifact, 'type' | 'content'> & { nodeId?: string; sessionId?: string };
 
 const sameArtifact = (a: Omit<Artifact, 'id'>, key: ArtifactKey): boolean =>
@@ -23,7 +23,7 @@ const sameArtifact = (a: Omit<Artifact, 'id'>, key: ArtifactKey): boolean =>
 
 /**
  * 重新擷取後選哪一個（清單一律舊的在前）：
- * 回覆結束指定的那個（最後一個符合的）→ 原本選的那個（來源回覆也要相同）→ 最新的。
+ * 回覆結束指定的那個（最後一個符合的）→ 原本選的那個（來源回覆、對話也要相同）→ 最新的。
  */
 function pickSelection(
   list: Artifact[], pending: ArtifactKey | null, previous: Artifact | undefined,
@@ -39,7 +39,7 @@ function pickSelection(
 const newArtifactId = () => Math.random().toString(36).substring(2, 9);
 
 /**
- * 重新擷取時沿用舊編號：來源回覆、種類、內容都相同的就是同一個成品，id 不換，
+ * 重新擷取時沿用舊編號：來源回覆、種類、內容、對話都相同的就是同一個成品，id 不換，
  * 預覽框才不會因 key 改變而重新掛載（React 成品的狀態不歸零）。串流中加的沒有來源回覆，一律給新 id。
  */
 function keepIds(previous: Artifact[], incoming: Omit<Artifact, 'id'>[]): Artifact[] {

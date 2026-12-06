@@ -245,7 +245,7 @@ describe('成品清單的順序與選取（擷取＋store）', () => {
 
 // avatar-plan B1（ADR-0348 修訂）：成品記著自己的對話
 describe('成品記著自己的對話', () => {
-  it('節點、種類、內容都相同但對話不同：不算同一個成品（id 換、不保留選取）', () => {
+  it('節點、種類、內容都相同但對話不同：不算同一個成品（id 換）', () => {
     state().loadArtifacts([{ title: 'A', type: 'web', content: 'same', nodeId: 'n1', sessionId: 's1' }]);
     const before = state().artifacts[0].id;
     state().loadArtifacts([{ title: 'A', type: 'web', content: 'same', nodeId: 'n1', sessionId: 's2' }]);
@@ -265,12 +265,11 @@ describe('成品記著自己的對話', () => {
     expect(current()?.title).toBe('B');
   });
 
-  it('擷取時帶上目前的對話：重新擷取與串流中加的都有', () => {
-    const { rerender } = renderHook(({ id, sending, t }) => useArtifactExtractor(id, sending, t),
+  it('擷取時帶上目前的對話：重新擷取與串流中加的都有；換到正在送的對話後，串流中加的記新的對話', () => {
+    const { result, rerender } = renderHook(({ id, sending, t }) => useArtifactExtractor(id, sending, t),
       { initialProps: { id: 's1', sending: false, t: history(['A']) } });
     expect(state().artifacts.map((a) => a.sessionId)).toEqual(['s1']);
     rerender({ id: 's2', sending: true, t: history(['A']) });
-    const { result } = renderHook(() => useArtifactExtractor('s2', true, history(['A'])));
     act(() => { result.current.processStreamChunk(html('B')); });
     expect(state().artifacts.at(-1)?.sessionId).toBe('s2');
   });

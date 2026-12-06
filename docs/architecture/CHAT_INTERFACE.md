@@ -20,8 +20,8 @@
 
 - 順序：成品清單（`hooks/useArtifacts.ts`）一律舊的在前，編號 1～N 由舊到新；下方左邊「較舊」、右邊「較新」，按鈕與面板上的 FIT／SIZE／PREVIEW／CODE／套用到專案都走翻譯（`artifacts.artifact_view.*`）。串流中的新成品加在最後。
 - 來源：重新擷取（`hooks/useArtifactExtractor.ts`）時每個成品記著來源回覆的節點 id（`nodeId`）。去重只在同一則回覆裡（`extractArtifacts` 做），不同回覆一字不差的成品各留一個。
-- 編號：重新擷取時節點 id、種類、內容都相同的成品沿用原本的 id，預覽框（`key` 是 id）不重掛，React 成品的狀態不會因為打字等重畫而歸零；什麼都沒變時 `loadArtifacts` 回傳原本的 state，不通知畫面。串流中加的成品沒有節點 id，回覆結束後的第一次重新擷取會換成帶節點 id 的新編號（預覽框重掛一次）。
-- 選取只有一條規則（store 的 `loadArtifacts`）：回覆結束時 `finalizeStream(文字, 節點 id)` 用 `selectWhenLoaded` 指定這則回覆的最後一個成品（連節點 id 一起比），之後的重新擷取出現它就選它，換對話時作廢；沒有指定時，原本選的還在（節點 id、種類、內容都相同）就保留，不在就選最新的。回覆裡沒有成品時不指定，保留原本選的。
+- 編號：重新擷取時節點 id、種類、內容（B1 起也比對話）都相同的成品沿用原本的 id，預覽框（`key` 是 id）不重掛，React 成品的狀態不會因為打字等重畫而歸零；什麼都沒變時 `loadArtifacts` 回傳原本的 state，不通知畫面。串流中加的成品沒有節點 id，回覆結束後的第一次重新擷取會換成帶節點 id 的新編號（預覽框重掛一次）。
+- 選取只有一條規則（store 的 `loadArtifacts`）：回覆結束時 `finalizeStream(文字, 節點 id)` 用 `selectWhenLoaded` 指定這則回覆的最後一個成品（連節點 id 一起比），之後的重新擷取出現它就選它，換對話時作廢；沒有指定時，原本選的還在（節點 id、種類、內容都相同，B1 起也比對話）就保留，不在就選最新的。回覆裡沒有成品時不指定，保留原本選的。
 - 串流中記的成品 id 只在送出中使用：`ChatProvider` 只在 `isSending` 時餵 `processStreamChunk`，記著的 id 不在清單了（已被重新擷取換掉）就不重加、不選，換對話時清掉；`finalizeStream` 不再用這些 id 加、改或選，免得選到失效的 id 讓預覽變空白。
 - React 成品：框裡的 `require` 只在名稱完全是 `react` 時交出已載入的 React，所以照一般寫法開頭 `import React from 'react'` 的元件能預覽；其他匯入（圖表庫、圖示庫、`react-dom`）照舊顯示「不支援匯入」（ADR-0114 修訂）。實際驗證：`e2e-real/artifact-panel.spec.ts`。
 
@@ -38,7 +38,7 @@
 - 算法：`lib/artifacts/chatSignal.ts` 的 `chatSignalOf(getLinearMessages(history), isSending)`。照畫面上的那條路；送出中最後一則助理節點有正文是在回覆、否則在想；表情跳過正在串流的那則往前取，沒有標籤是平常。ChatProvider 用 `useChatSignalSync` 寫 zustand store（`hooks/useChatSignal.ts`，值沒變不寫）。
 - 送的時機：`hooks/useChatSignalRelay.ts`，在 `CheckedFrame` 裡。`useArtifactRenderReport` 的 `liveRun` 不是 null（這次執行說了「我在」、之後的 load 都跟上了）才 `postMessage(…, "*")`；值或執行換了才重送。不是防線：成品可以先送假的「我在」再跳走（見 ADR-0348「修不到的」）。
 - 情緒標籤：`lib/artifacts/emotionTag.ts` 的 `readEmotionTag`。回覆裡的【開心】這類，六個中文名或英文別名（不分大小寫），取最後一個；程式碼區塊、行內程式碼、`<touka_artifact>` 裡的不算。回覆下方的小字 `components/chat/EmotionMarker.tsx`（`chat.emotion_marker.*`），`ChatArea` 傳 `streamingReply` 讓正在串流的那則不顯示；回覆原文照留。
-- 成品記著自己的對話（`Artifact.sessionId`，B1）：擷取時帶上目前的對話，比對同一個成品時也比它；`useChatSignalRelay` 只送給目前這段對話的成品。切到正在送的對話時清單照舊不換，舊成品收不到新對話的狀態。實際驗證：`e2e-real/chat-signal.spec.ts`。
+- 成品記著自己的對話（`Artifact.sessionId`，B1）：擷取時帶上目前的對話，比對同一個成品時也比它；`useChatSignalRelay` 只送給目前這段對話的成品。切到正在送的對話時清單照舊不換：舊成品收不到新對話的狀態，停在最後一次收到的值（例如回到一半切走就一直是在回覆）；那則還在回的回覆裡的成品當下就記成新對話、收得到。跨對話這段只有單元測試；`e2e-real/chat-signal.spec.ts` 驗單一對話的狀態。
 
 ## 網頁不能被其他網頁框住（ADR-0337）
 

@@ -32,6 +32,12 @@ describe('useChatSignalSync', () => {
     expect(useChatSignal.getState()).toMatchObject({ state: 'idle', emotion: 'sad', sessionId: 'B' });
   });
 
+  it('狀態與表情都一樣、只換了對話：store 的對話也換（新對話的成品才收得到）', () => {
+    const { rerender } = renderHook(({ id }) => useChatSignalSync(false, sessionA, id), { initialProps: { id: 'A' } });
+    rerender({ id: 'A2' });
+    expect(useChatSignal.getState()).toMatchObject({ state: 'idle', emotion: 'happy', sessionId: 'A2' });
+  });
+
   it('hook 擋下、這一輪被拿掉：回到上一則的表情', () => {
     const { rerender } = renderHook(({ sending, history }) => useChatSignalSync(sending, history, 'A'),
       { initialProps: { sending: true, history: tree([...Object.values(sessionA.messages), n('u2', 'user', 'x', 'a1')]) } });
