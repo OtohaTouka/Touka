@@ -1652,6 +1652,15 @@
     }
   },
   "chat": {
+    "emotion_marker": {
+      "label": "Expression: {{emotion}}",
+      "neutral": "Neutral",
+      "happy": "Happy",
+      "shy": "Shy",
+      "angry": "Angry",
+      "sad": "Sad",
+      "surprised": "Surprised"
+    },
     "old_home": {
       "notice": "This was a home conversation before and is now read-only. Set it as home to continue it.",
       "set_as_home": "Set as home"

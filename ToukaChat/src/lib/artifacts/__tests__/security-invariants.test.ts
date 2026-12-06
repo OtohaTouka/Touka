@@ -34,6 +34,11 @@ describe("artifact security invariants (static source scan, ADR-0114)", () => {
     "../renderCheckResults.ts",
     "../../../hooks/useArtifactRenderReport.ts",
     "../../../components/artifacts/CheckedFrame.tsx",
+    // ADR-0348：送對話狀態進框的父層程式
+    "../emotionTag.ts",
+    "../chatSignal.ts",
+    "../../../hooks/useChatSignal.ts",
+    "../../../hooks/useChatSignalRelay.ts",
   ])("#1 %s never executes code (no eval(...) / new Function(...) call)", (file) => {
     const src = read(file);
     expect(src).not.toMatch(/\beval\s*\(/);
