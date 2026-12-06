@@ -378,6 +378,21 @@ describe('ModelProvider — 模型清單載入狀態（modelsStatus）', () => {
         expect(result.current.selectedModel).toBe('b-ok');
     });
 
+    it('回應已到、內容還在讀時換了身分：讀完也不算數（世代在讀完內容後才比）', async () => {
+        const pending = queueModelRequests();
+        const { result } = renderHook(() => useModels(), { wrapper });
+        await waitFor(() => expect(pending).toHaveLength(1));
+
+        let finishBody: (body: unknown) => void = () => {};
+        const slowBody = new Promise(resolve => { finishBody = resolve; });
+        await act(async () => { pending[0]({ ok: true, status: 200, json: () => slowBody }); });
+        await act(async () => { window.dispatchEvent(new Event('touka_auth_changed')); });
+        await act(async () => { finishBody({ data: LIST_A }); });
+        expect(result.current.modelsStatus).toBe('loading');
+        expect(result.current.allModels).toEqual([]);
+        expect(result.current.selectedModel).toBe('');
+    });
+
     it('換身分前發出的 401 晚到：不會把新的載入中蓋成 failed', async () => {
         const pending = queueModelRequests();
         const { result } = renderHook(() => useModels(), { wrapper });

@@ -168,6 +168,17 @@ describe('useChatStream（委派 StreamRegistry）', () => {
       expect(reset).not.toHaveBeenCalled();
     });
 
+    it.each(['loading', 'failed'] as const)('已經選好模型時、清單 %s：照樣送出（只看有沒有模型，不看清單）', async (modelsStatus) => {
+      vi.spyOn(ModelProvider, 'useModels').mockReturnValue({ selectedModel: 'gpt-4o', modelsStatus } as never);
+      const warnSpy = vi.spyOn(toast, 'warning').mockReturnValue('toast-id');
+      const { result } = renderHook(() => useChatStream(opts('')));
+      await act(async () => { await result.current.handleSendStream('hi', null); });
+
+      expect(warnSpy).not.toHaveBeenCalled();
+      expect(startStream).toHaveBeenCalledTimes(1);
+      expect(startStream.mock.calls[0][0].model).toBe('gpt-4o');
+    });
+
     it('已開著還沒綁模型的對話、清單還在載入：一樣擋下，不把空白模型寫進對話', async () => {
       noModel('loading');
       const warnSpy = vi.spyOn(toast, 'warning').mockReturnValue('toast-id');
