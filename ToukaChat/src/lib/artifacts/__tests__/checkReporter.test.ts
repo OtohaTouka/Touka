@@ -123,10 +123,11 @@ function runHelper(nonce = 'n-chat') {
     parent,
     addEventListener: (type: string, fn: Listener) => { if (type === 'message') listeners.push(fn); },
   };
-  new Function('window', body)(win);
+  const later: (() => void)[] = [];
+  new Function('window', 'setTimeout', body)(win, (fn: () => void) => { later.push(fn); });
   const deliver = (data: unknown, source: unknown = parent) => listeners.forEach((fn) => fn({ data, source }));
   const api = win.toukaChat as { onState: (fn: (s: unknown) => void) => () => void };
-  return { win, api, deliver };
+  return { win, api, deliver, later };
 }
 
 describe('對話狀態的小幫手', () => {
@@ -152,13 +153,15 @@ describe('對話狀態的小幫手', () => {
     expect(seen).toHaveLength(1);
   });
 
-  it('一個監聽出錯不影響其他的', () => {
-    const { api, deliver } = runHelper('n1');
+  it('一個監聽出錯不影響其他的；錯誤留到下一個 task 再丟，回報程式記得到', () => {
+    const { api, deliver, later } = runHelper('n1');
     const seen: unknown[] = [];
     api.onState(() => { throw new Error('boom'); });
     api.onState((s) => seen.push(s));
     deliver(buildChatSignalMessage('n1', { state: 'replying', emotion: 'sad' }));
     expect(seen.at(-1)).toEqual({ state: 'replying', emotion: 'sad' });
+    expect(later).toHaveLength(2); // 註冊時一次、收到狀態時一次
+    expect(() => later[1]()).toThrow('boom');
   });
 
   it('toukaChat 是一般屬性（可寫、可重設）：成品頂層寫 const toukaChat 不會整段 script 出錯', () => {

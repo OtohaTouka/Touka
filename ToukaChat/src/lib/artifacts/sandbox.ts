@@ -86,13 +86,14 @@ window.addEventListener("load",function(){setTimeout(function(){post({type:"repo
 /**
  * 框裡的 `window.toukaChat`（ADR-0348），放在回報程式前面：回報程式一送「我在」，父層就可能送狀態來。
  * `onState(fn)` 註冊時先給一次目前的值（預設待機、平常），之後每次變化都給 `{state, emotion}`，回傳取消函式。
- * 只認一開始存下的 `parent`、這個 nonce、名單內的值；名單由常數放進來。一般屬性（成品頂層寫
+ * 只認一開始存下的 `parent`、這個 nonce、名單內的值；名單由常數放進來。一個監聽出錯不影響其他的，
+ * 錯誤留到下一個 task 再丟（回報程式記得到，靈魂下一輪看得到）。一般屬性（成品頂層寫
  * `const toukaChat` 不會整段 script 出錯）；成品可以不理或改掉它，影響只限它自己。
  */
 export function buildChatSignalHelper(nonce: string): string {
   return `<script>
 (function(){var P=window.parent,C=${JSON.stringify(CHAT_SIGNAL_CHANNEL)},N=${JSON.stringify(nonce)},S=${JSON.stringify(CHAT_SIGNAL_STATES)},E=${JSON.stringify(CHAT_EMOTIONS)},cur={state:S[0],emotion:E[0]},L=[];
-function give(f){try{f({state:cur.state,emotion:cur.emotion});}catch(x){}}
+function give(f){try{f({state:cur.state,emotion:cur.emotion});}catch(x){setTimeout(function(){throw x;});}}
 window.addEventListener("message",function(e){var d=e&&e.data;if(e.source!==P||!d||d.channel!==C||d.nonce!==N||d.type!=="state"||S.indexOf(d.state)<0||E.indexOf(d.emotion)<0)return;cur={state:d.state,emotion:d.emotion};L.slice().forEach(give);});
 window.toukaChat=Object.freeze({onState:function(f){if(typeof f!=="function")return function(){};L.push(f);give(f);return function(){var i=L.indexOf(f);if(i>=0)L.splice(i,1);};}});
 })();

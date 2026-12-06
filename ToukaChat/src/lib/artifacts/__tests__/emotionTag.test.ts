@@ -18,6 +18,8 @@ describe('readEmotionTag', () => {
     expect(readEmotionTag('【開心】結尾是【注意】')).toBe('happy');
     expect(readEmotionTag('【constructor】【toString】')).toBeNull();
     expect(readEmotionTag('沒有標籤')).toBeNull();
+    expect(readEmotionTag(null)).toBeNull();
+    expect(readEmotionTag(undefined)).toBeNull();
   });
 
   it('程式碼區塊、行內程式碼、成品標記裡的不算', () => {

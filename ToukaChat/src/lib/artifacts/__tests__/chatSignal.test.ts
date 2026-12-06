@@ -38,6 +38,12 @@ describe('chatSignalOf', () => {
     expect(chatSignalOf(linear(u1, a1, u2, failed), false)).toEqual({ state: 'idle', emotion: 'neutral' });
   });
 
+  it('內容不是字串（匯入的舊資料、後端的 None）也不丟錯，當成沒有字', () => {
+    const odd = (content: unknown) => ({ ...node('a2', 'assistant', '', 'u2'), content } as unknown as MessageNode);
+    expect(chatSignalOf(linear(u1, a1, u2, odd(null)), false)).toEqual({ state: 'idle', emotion: 'neutral' });
+    expect(chatSignalOf(linear(u1, a1, u2, odd(undefined)), true)).toEqual({ state: 'thinking', emotion: 'happy' });
+  });
+
   it('中段切版本後，取的是畫面最下方那則（不是 currentId 往上找到的）', () => {
     // u1 → a1 → u2 →（版本 A：a2【開心】）；u2 另一個版本 u2b → a2b【生氣】，下面接著 u3 → a3【害羞】
     const tree: TreeHistory = {

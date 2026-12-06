@@ -18,7 +18,9 @@ const FENCED = /(```|~~~)[\s\S]*?\1/g;
 const INLINE_CODE = /`[^`\n]*`/g;
 const TAG = /【([^【】\n]{1,12})】/g;
 
-export function readEmotionTag(text: string): ChatEmotion | null {
+/** 內容不是字串（匯入的舊資料、後端的 None）當成沒有標籤。 */
+export function readEmotionTag(text: unknown): ChatEmotion | null {
+  if (typeof text !== 'string') return null;
   const prose = text.replace(ARTIFACT_MARKUP, ' ').replace(FENCED, ' ').replace(INLINE_CODE, ' ');
   let found: ChatEmotion | null = null;
   for (const match of prose.matchAll(TAG)) {

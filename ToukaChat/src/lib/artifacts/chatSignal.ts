@@ -23,7 +23,9 @@ export const IDLE_SIGNAL: ChatSignal = { state: 'idle', emotion: CHAT_EMOTIONS[0
 export function chatSignalOf(linear: readonly MessageNode[], isSending: boolean): ChatSignal {
   const last = linear.at(-1);
   const streaming = isSending && last?.role === 'assistant' ? last : undefined;
-  const state: ChatSignalState = !isSending ? 'idle' : streaming?.content.trim() ? 'replying' : 'thinking';
+  // 內容不一定是字串（匯入的舊資料、後端的 None），當成沒有字
+  const text: unknown = streaming?.content;
+  const state: ChatSignalState = !isSending ? 'idle' : typeof text === 'string' && text.trim() ? 'replying' : 'thinking';
   for (let i = linear.length - 1; i >= 0; i -= 1) {
     const message = linear[i];
     if (message === streaming || message.role !== 'assistant') continue;

@@ -241,4 +241,21 @@ describe('CheckedFrame 送對話狀態', () => {
     f.hello('r2'); // 成品自己重新載入：新的執行
     expect(signals().at(-1)?.data).toMatchObject({ state: 'replying', emotion: 'happy' });
   });
+
+  it('框的內容換了（新的 nonce）或一直送新的「我在」超過上限：都停，前者等新的「我在」才送', () => {
+    const f = setup();
+    const { post, signals } = watch(f);
+    f.hello('r1');
+    f.view.rerender(<CheckedFrame title="Web Artifact" target={BOUND} docKey="k2" build={build} />);
+    const count = post.mock.calls.length;
+    act(() => { useChatSignal.setState({ state: 'thinking' }); });
+    expect(post.mock.calls.length).toBe(count);
+    f.hello('r2');
+    expect(signals().at(-1)?.data).toMatchObject({ nonce: nonces.at(-1), state: 'thinking' });
+
+    for (let i = 0; i < MAX_FRAME_RUNS; i += 1) f.hello(`spam${i}`);
+    const after = post.mock.calls.length;
+    act(() => { useChatSignal.setState({ state: 'replying' }); });
+    expect(post.mock.calls.length).toBe(after);
+  });
 });
