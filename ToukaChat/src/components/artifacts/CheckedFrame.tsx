@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { ARTIFACT_SANDBOX } from '@/lib/artifacts/sandbox';
 import { useArtifactRenderReport, type CheckTarget } from '@/hooks/useArtifactRenderReport';
+import { useChatSignalRelay } from '@/hooks/useChatSignalRelay';
 import { PreviewCheckStatus } from './PreviewCheckStatus';
 
 /**
@@ -15,7 +16,8 @@ export function CheckedFrame({ title, target, docKey, build }: {
   build: (nonce: string) => string;
 }) {
   const { t } = useTranslation();
-  const { frameRef, srcDoc, onLoad, status, problems } = useArtifactRenderReport(target, docKey, build);
+  const { frameRef, srcDoc, nonce, liveRun, onLoad, status, problems } = useArtifactRenderReport(target, docKey, build);
+  useChatSignalRelay(frameRef, nonce, liveRun);
   return (
     <div className="flex h-full w-full flex-col">
       {status === 'navigated' ? (

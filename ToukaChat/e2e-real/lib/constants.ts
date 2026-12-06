@@ -379,6 +379,10 @@ export const ARTIFACT_BLOCKED_HOST = "cdn.example.com";
 // 鍵盤掛在 window、一載入就收（不等點擊），keydown 裡直接改狀態；畫布每格把格數畫上去；頁面比框高很多，
 // 量得出捲了多少。不用 eval、字串 setTimeout、Worker（離線規則沒開）。
 export const ARTIFACT_GAME_REQUEST = "E2E_ARTIFACT_GAME 給我小遊戲";
+// ADR-0348：成品用 window.toukaChat 聽對話狀態，回覆結尾寫情緒標籤
+export const CHAT_SIGNAL_REQUEST = "E2E_CHAT_SIGNAL 給我看得到狀態的成品";
+export const CHAT_SIGNAL_SHY_REQUEST = "E2E_CHAT_SIGNAL_SHY 再一則";
+export const CHAT_SIGNAL_ELEMENT = "chat-signal";
 const ARTIFACT_GAME_HTML = [
   "<!DOCTYPE html>",
   "<html><head><meta charset=\"utf-8\"><title>E2E 小遊戲</title>",
@@ -463,6 +467,17 @@ export const ARTIFACT_REPLIES: ReadonlyArray<readonly [string, string]> = [
     "```",
   ].join("\n")],
   [ARTIFACT_GAME_REQUEST, ["小遊戲：", "", "```html", ARTIFACT_GAME_HTML, "```"].join("\n")],
+  [CHAT_SIGNAL_REQUEST, [
+    "看得到對話狀態的成品：",
+    "",
+    "```html",
+    `<p id="${CHAT_SIGNAL_ELEMENT}">none</p>`,
+    `<script>toukaChat.onState(function(s){document.getElementById("${CHAT_SIGNAL_ELEMENT}").textContent=s.state+"/"+s.emotion;});</script>`,
+    "```",
+    "",
+    "好了【開心】",
+  ].join("\n")],
+  [CHAT_SIGNAL_SHY_REQUEST, "好啦【害羞】"],
 ];
 
 // global-setup 交給測試行程的環境變數（只有沙盒帳號）。

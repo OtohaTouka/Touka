@@ -1644,6 +1644,15 @@
     }
   },
   "chat": {
+    "emotion_marker": {
+      "label": "表情：{{emotion}}",
+      "neutral": "平常",
+      "happy": "開心",
+      "shy": "害羞",
+      "angry": "生氣",
+      "sad": "難過",
+      "surprised": "驚訝"
+    },
     "old_home": {
       "notice": "這是以前的家，現在只能看。要繼續這段對話，先把它設為家。",
       "set_as_home": "設為家"

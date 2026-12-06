@@ -18,6 +18,7 @@ import { GenerationFailedNotice } from "./GenerationFailedNotice";
 import { DeliveryFailedNotice } from "./DeliveryFailedNotice";
 import { TurnNoticeList } from "./TurnNoticeList";
 import { TurnChangesCard } from "./TurnChangesCard";
+import { EmotionMarker } from "./EmotionMarker";
 import { GENERATION_FAILURE_KIND } from '@/hooks/useProgress';
 import { ThinkingFold } from "./ThinkingFold";
 import { MessageNode, TreeHistory } from '@/lib/tree_history';
@@ -59,6 +60,8 @@ interface MessageItemProps {
   groupChat?: boolean;
   /** 最新一則回覆（chat-readability A2 PR B）：上方顯示這段對話還在跑的子代理。 */
   showRunningSubagents?: boolean;
+  /** 正在串流的那則回覆（ADR-0348）：還沒寫完，不顯示情緒小標記。 */
+  streamingReply?: boolean;
 }
 
 export const MessageItem = React.memo(({
@@ -66,7 +69,8 @@ export const MessageItem = React.memo(({
   editingMessageId, setEditingMessageId, editValue, setEditValue,
   handleCopy, handleEditMessage, handleDeleteMessage,
   handleRegenerate, handleSwitchMessage, handleApplyCode,
-  feedback, onFeedback, onRequestDislike, readOnly = false, groupChat = false, showRunningSubagents = false
+  feedback, onFeedback, onRequestDislike, readOnly = false, groupChat = false, showRunningSubagents = false,
+  streamingReply = false
 }: MessageItemProps) => {
   const { t } = useTranslation();
   // 外觀打磨包：密度（聊天間距）與泡泡樣式（圓角/方角）。IDE 模式維持自身緊湊樣式不受密度影響。
@@ -281,6 +285,7 @@ export const MessageItem = React.memo(({
               {msg.role === 'assistant' && msg.notices && msg.notices.length > 0 && (
                 <TurnNoticeList notices={msg.notices} stepIds={stepIds} />
               )}
+              {msg.role === 'assistant' && !streamingReply && <EmotionMarker content={msg.content || ''} />}
               {msg.role === 'assistant' && msg.changedFiles !== undefined && <TurnChangesCard changed={msg.changedFiles} />}
               {msg.role === 'assistant' && (msg.interjections?.length || msg.interruptions?.length) ? (
                 <InterjectionMarker interjections={msg.interjections ?? []} interruptions={msg.interruptions} />

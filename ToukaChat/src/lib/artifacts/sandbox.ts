@@ -13,6 +13,8 @@ import {
   MAX_FRAME_PROBLEMS,
   REPORT_DELAY_MS,
 } from './renderCheck';
+import { CHAT_SIGNAL_CHANNEL, CHAT_SIGNAL_STATES } from './chatSignal';
+import { CHAT_EMOTIONS } from './emotionTag';
 
 // 預覽 iframe 的 CSP（離線、無外連、僅 inline）。
 // ADR-0114 複審：img/font/media-src 不放行 `https:`——否則惡意 artifact 可把資料編碼進
@@ -57,7 +59,7 @@ ${scaleMode === "original" ? "body{width:max-content}" : ""}`;
 const PROBLEM_EVENT = "touka-artifact-problem";
 
 /**
- * 預覽框裡的回報程式（ADR-0339），放在框文件最前面、比成品的程式先跑。
+ * 預覽框裡的回報程式（ADR-0339），放在對話狀態的小幫手之後、成品的程式之前。
  *
  * - 一開始就把 `window.parent` 存進區域變數，成品改不到；先送「我在」（每次執行自己產生 run）。
  * - 記沒接住的錯誤、沒處理的 Promise 拒絕、被離線規則擋下的資源（只記主機名稱）、React 文件的錯誤
@@ -81,12 +83,30 @@ window.addEventListener("load",function(){setTimeout(function(){post({type:"repo
 </script>`;
 }
 
+/**
+ * 框裡的 `window.toukaChat`（ADR-0348），放在回報程式前面：回報程式一送「我在」，父層就可能送狀態來。
+ * `onState(fn)` 註冊時先給一次目前的值（預設待機、平常），之後每次變化都給 `{state, emotion}`，回傳取消函式。
+ * 只認一開始存下的 `parent`、這個 nonce、名單內的值；名單由常數放進來。一個監聽出錯不影響其他的，
+ * 錯誤留到下一個 task 再丟（回報程式記得到，靈魂下一輪看得到）。一般屬性（成品頂層寫
+ * `const toukaChat` 不會整段 script 出錯）；成品可以不理或改掉它，影響只限它自己。
+ */
+export function buildChatSignalHelper(nonce: string): string {
+  return `<script>
+(function(){var P=window.parent,C=${JSON.stringify(CHAT_SIGNAL_CHANNEL)},N=${JSON.stringify(nonce)},S=${JSON.stringify(CHAT_SIGNAL_STATES)},E=${JSON.stringify(CHAT_EMOTIONS)},cur={state:S[0],emotion:E[0]},L=[];
+function give(f){try{f({state:cur.state,emotion:cur.emotion});}catch(x){setTimeout(function(){throw x;});}}
+window.addEventListener("message",function(e){var d=e&&e.data;if(e.source!==P||!d||d.channel!==C||d.nonce!==N||d.type!=="state"||S.indexOf(d.state)<0||E.indexOf(d.emotion)<0)return;cur={state:d.state,emotion:d.emotion};L.slice().forEach(give);});
+window.toukaChat=Object.freeze({onState:function(f){if(typeof f!=="function")return function(){};L.push(f);give(f);return function(){var i=L.indexOf(f);if(i>=0)L.splice(i,1);};}});
+})();
+</script>`;
+}
+
 /** 純 HTML/SVG 片段預覽文件（WebRenderer 用；維持既有行為，改吃共用 CSP）。 */
 export function buildWebSrcDoc(content: string, scaleMode: "fit" | "original", nonce: string): string {
   return `<!DOCTYPE html>
 <html><head>
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="${ARTIFACT_CSP}">
+${buildChatSignalHelper(nonce)}
 ${buildCheckReporter(nonce)}
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <style>${SHARED_BODY_STYLE(scaleMode)}</style>
@@ -135,6 +155,7 @@ export function buildReactSrcDoc(opts: {
 <html><head>
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="${ARTIFACT_CSP}">
+${buildChatSignalHelper(opts.nonce)}
 ${buildCheckReporter(opts.nonce)}
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <style>${SHARED_BODY_STYLE(opts.scaleMode)}
