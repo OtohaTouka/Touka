@@ -22,6 +22,7 @@ import {
   selectSoul,
   sendMessage,
   shot,
+  waitForModelPicker,
 } from "./lib/ui";
 
 const FOUR_EVENTS = ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"];
@@ -53,6 +54,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("一般對話：按傳送後假模型的回覆顯示在畫面上", async ({ page }, info) => {
+  await waitForModelPicker(page);
   await composer(page).fill("你好，這是實際驗證");
   await page.getByRole("button", { name: "傳送" }).click();
   await expect(page.getByText(FAKE_TEXT_REPLY).first()).toBeVisible();

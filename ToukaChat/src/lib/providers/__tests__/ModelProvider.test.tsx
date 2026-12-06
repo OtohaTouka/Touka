@@ -280,3 +280,144 @@ describe('ModelProvider — testModel 健康探測（P2）', () => {
         expect(getModelsCallCount).toBe(before);
     });
 });
+
+// e2e-hooks-flake：送出時要分得出「清單還在載入」「讀不到」「讀到了但沒選模型」；
+// 登入狀態一變，換身分前發出、之後才回來的舊結果不算數（和 AgentProvider 一樣）。
+describe('ModelProvider — 模型清單載入狀態（modelsStatus）', () => {
+    const LIST_A: ModelInfo[] = [{ id: 'a-ok', name: 'A', owned_by: 'p', enabled: true }];
+    const LIST_B: ModelInfo[] = [{ id: 'b-ok', name: 'B', owned_by: 'p', enabled: true }];
+    const ok = (data: ModelInfo[]) => ({ ok: true, status: 200, json: async () => ({ data }) });
+    const unauthorized = () => ({ ok: false, status: 401, json: async () => ({ detail: 'no' }) });
+
+    /** 每次 GET /v1/models 給一個自己放行的請求，測試決定誰先回來。 */
+    function queueModelRequests() {
+        const pending: Array<(response: unknown) => void> = [];
+        mockFetchTouka.mockImplementation((_url: string, path: string) => {
+            if (path !== '/v1/models') return Promise.resolve(mockModelsResponse);
+            return new Promise(resolve => { pending.push(resolve); });
+        });
+        return pending;
+    }
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+    });
+
+    it('初值是 loading；讀到清單後是 ready，並選預設模型', async () => {
+        const pending = queueModelRequests();
+        const { result } = renderHook(() => useModels(), { wrapper });
+        expect(result.current.modelsStatus).toBe('loading');
+        await waitFor(() => expect(pending).toHaveLength(1));
+        await act(async () => { pending[0](ok(LIST_A)); });
+        await waitFor(() => expect(result.current.modelsStatus).toBe('ready'));
+        expect(result.current.selectedModel).toBe('a-ok');
+    });
+
+    it('第一次就 401：failed，清單維持空的', async () => {
+        const pending = queueModelRequests();
+        const { result } = renderHook(() => useModels(), { wrapper });
+        await waitFor(() => expect(pending).toHaveLength(1));
+        await act(async () => { pending[0](unauthorized()); });
+        await waitFor(() => expect(result.current.modelsStatus).toBe('failed'));
+        expect(result.current.allModels).toEqual([]);
+        expect(result.current.selectedModel).toBe('');
+    });
+
+    it('第一次就連不上（丟例外）：failed', async () => {
+        mockFetchTouka.mockImplementation((_url: string, path: string) =>
+            path === '/v1/models' ? Promise.reject(new Error('offline')) : Promise.resolve(mockModelsResponse));
+        const { result } = renderHook(() => useModels(), { wrapper });
+        await waitFor(() => expect(result.current.modelsStatus).toBe('failed'));
+    });
+
+    it('讀到過之後重抓失敗：仍是 ready，清單不被清掉', async () => {
+        const pending = queueModelRequests();
+        const { result } = renderHook(() => useModels(), { wrapper });
+        await waitFor(() => expect(pending).toHaveLength(1));
+        await act(async () => { pending[0](ok(LIST_A)); });
+        await waitFor(() => expect(result.current.modelsStatus).toBe('ready'));
+
+        await act(async () => { window.dispatchEvent(new Event('touka_refresh_models')); });
+        await waitFor(() => expect(pending).toHaveLength(2));
+        await act(async () => { pending[1]({ ok: false, status: 500, json: async () => ({}) }); });
+        expect(result.current.modelsStatus).toBe('ready');
+        expect(result.current.allModels.map(m => m.id)).toEqual(['a-ok']);
+    });
+
+    it('登入狀態變動：回到 loading、清單清空，新結果回來才 ready', async () => {
+        const pending = queueModelRequests();
+        const { result } = renderHook(() => useModels(), { wrapper });
+        await waitFor(() => expect(pending).toHaveLength(1));
+        await act(async () => { pending[0](ok(LIST_A)); });
+        await waitFor(() => expect(result.current.modelsStatus).toBe('ready'));
+
+        await act(async () => { window.dispatchEvent(new Event('touka_auth_changed')); });
+        expect(result.current.modelsStatus).toBe('loading');
+        expect(result.current.allModels).toEqual([]);
+        await waitFor(() => expect(pending).toHaveLength(2));
+        await act(async () => { pending[1](ok(LIST_B)); });
+        await waitFor(() => expect(result.current.modelsStatus).toBe('ready'));
+        expect(result.current.allModels.map(m => m.id)).toEqual(['b-ok']);
+    });
+
+    it('換身分前發出的舊結果晚到：不改狀態、清單，也不選預設模型', async () => {
+        const pending = queueModelRequests();
+        const { result } = renderHook(() => useModels(), { wrapper });
+        await waitFor(() => expect(pending).toHaveLength(1));
+
+        await act(async () => { window.dispatchEvent(new Event('touka_auth_changed')); });
+        await waitFor(() => expect(pending).toHaveLength(2));
+        await act(async () => { pending[0](ok(LIST_A)); });
+        expect(result.current.modelsStatus).toBe('loading');
+        expect(result.current.allModels).toEqual([]);
+        expect(result.current.selectedModel).toBe('');
+
+        await act(async () => { pending[1](ok(LIST_B)); });
+        await waitFor(() => expect(result.current.modelsStatus).toBe('ready'));
+        expect(result.current.allModels.map(m => m.id)).toEqual(['b-ok']);
+        expect(result.current.selectedModel).toBe('b-ok');
+    });
+
+    it('回應已到、內容還在讀時換了身分：讀完也不算數（世代在讀完內容後才比）', async () => {
+        const pending = queueModelRequests();
+        const { result } = renderHook(() => useModels(), { wrapper });
+        await waitFor(() => expect(pending).toHaveLength(1));
+
+        let finishBody: (body: unknown) => void = () => {};
+        const slowBody = new Promise(resolve => { finishBody = resolve; });
+        await act(async () => { pending[0]({ ok: true, status: 200, json: () => slowBody }); });
+        await act(async () => { window.dispatchEvent(new Event('touka_auth_changed')); });
+        await act(async () => { finishBody({ data: LIST_A }); });
+        expect(result.current.modelsStatus).toBe('loading');
+        expect(result.current.allModels).toEqual([]);
+        expect(result.current.selectedModel).toBe('');
+    });
+
+    it('換身分前發出的 401 晚到：不會把新的載入中蓋成 failed', async () => {
+        const pending = queueModelRequests();
+        const { result } = renderHook(() => useModels(), { wrapper });
+        await waitFor(() => expect(pending).toHaveLength(1));
+
+        await act(async () => { window.dispatchEvent(new Event('touka_auth_changed')); });
+        await waitFor(() => expect(pending).toHaveLength(2));
+        await act(async () => { pending[0](unauthorized()); });
+        expect(result.current.modelsStatus).toBe('loading');
+
+        await act(async () => { pending[1](ok(LIST_B)); });
+        await waitFor(() => expect(result.current.modelsStatus).toBe('ready'));
+    });
+
+    it('讀到過、登入狀態變動後重抓失敗：failed（不是 ready）', async () => {
+        const pending = queueModelRequests();
+        const { result } = renderHook(() => useModels(), { wrapper });
+        await waitFor(() => expect(pending).toHaveLength(1));
+        await act(async () => { pending[0](ok(LIST_A)); });
+        await waitFor(() => expect(result.current.modelsStatus).toBe('ready'));
+
+        await act(async () => { window.dispatchEvent(new Event('touka_auth_changed')); });
+        await waitFor(() => expect(pending).toHaveLength(2));
+        await act(async () => { pending[1](unauthorized()); });
+        await waitFor(() => expect(result.current.modelsStatus).toBe('failed'));
+        expect(result.current.allModels).toEqual([]);
+    });
+});

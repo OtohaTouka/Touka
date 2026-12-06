@@ -132,4 +132,63 @@ describe('useChatStream（委派 StreamRegistry）', () => {
     expect(warnSpy).not.toHaveBeenCalled();
     expect(startStream).toHaveBeenCalledTimes(2);
   });
+
+  // e2e-hooks-flake：還不知道要用哪個模型就不送，有沒有開著對話都一樣；提示照模型清單的狀態分三種。
+  describe('沒有選到模型時不送出', () => {
+    let updateSession: ReturnType<typeof vi.fn>;
+
+    const noModel = (modelsStatus: 'loading' | 'ready' | 'failed') => {
+      vi.spyOn(ModelProvider, 'useModels').mockReturnValue({ selectedModel: '', modelsStatus } as never);
+    };
+
+    beforeEach(() => {
+      updateSession = vi.fn().mockResolvedValue({ status: 'saved', representation: 'full', revision: 'r' });
+      // 已開著、但還沒送過第一句（沒綁模型）的對話，例如剛按「新增對話」或「無痕對話」
+      vi.spyOn(SessionProvider, 'useSessionList').mockReturnValue({
+        sessions: [], setSessions, syncSession, updateSession,
+        getSession: (id: string) => ({ id, messages: [], title: '新對話', updatedAt: 1 }),
+      } as never);
+    });
+
+    it.each([
+      ['loading', 'hooks.use_chat_stream.models_loading'],
+      ['failed', 'hooks.use_chat_stream.models_unavailable'],
+      ['ready', 'hooks.use_chat_stream.select_agent_first'],
+    ] as const)('沒有對話、清單 %s：提示 %s，不建對話、不送、不清輸入框', async (status, key) => {
+      noModel(status);
+      const warnSpy = vi.spyOn(toast, 'warning').mockReturnValue('toast-id');
+      const reset = vi.fn();
+      const { result } = renderHook(() => useChatStream(opts('')));
+      await act(async () => { await result.current.handleSendStream('hi', null, undefined, reset); });
+
+      expect(warnSpy).toHaveBeenCalledWith(key);
+      expect(setActiveSessionId).not.toHaveBeenCalled();
+      expect(syncSession).not.toHaveBeenCalled();
+      expect(startStream).not.toHaveBeenCalled();
+      expect(reset).not.toHaveBeenCalled();
+    });
+
+    it.each(['loading', 'failed'] as const)('已經選好模型時、清單 %s：照樣送出（只看有沒有模型，不看清單）', async (modelsStatus) => {
+      vi.spyOn(ModelProvider, 'useModels').mockReturnValue({ selectedModel: 'gpt-4o', modelsStatus } as never);
+      const warnSpy = vi.spyOn(toast, 'warning').mockReturnValue('toast-id');
+      const { result } = renderHook(() => useChatStream(opts('')));
+      await act(async () => { await result.current.handleSendStream('hi', null); });
+
+      expect(warnSpy).not.toHaveBeenCalled();
+      expect(startStream).toHaveBeenCalledTimes(1);
+      expect(startStream.mock.calls[0][0].model).toBe('gpt-4o');
+    });
+
+    it('已開著還沒綁模型的對話、清單還在載入：一樣擋下，不把空白模型寫進對話', async () => {
+      noModel('loading');
+      const warnSpy = vi.spyOn(toast, 'warning').mockReturnValue('toast-id');
+      const { result } = renderHook(() => useChatStream(opts('sess-new')));
+      await act(async () => { await result.current.handleSendStream('hi', null); });
+
+      expect(warnSpy).toHaveBeenCalledWith('hooks.use_chat_stream.models_loading');
+      expect(updateSession).not.toHaveBeenCalled();
+      expect(syncSession).not.toHaveBeenCalled();
+      expect(startStream).not.toHaveBeenCalled();
+    });
+  });
 });
