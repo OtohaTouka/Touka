@@ -8,19 +8,24 @@ import { chatSignalOf, IDLE_SIGNAL, type ChatSignal } from '@/lib/artifacts/chat
 import { getLinearMessages, type TreeHistory } from '@/lib/tree_history';
 
 interface ChatSignalStore extends ChatSignal {
-  update: (next: ChatSignal) => void;
+  /** 目前這段對話（ADR-0348 修訂 B1）；只送給屬於它的成品。 */
+  sessionId: string | null;
+  update: (next: ChatSignal, sessionId: string | null) => void;
 }
 
 export const useChatSignal = create<ChatSignalStore>((set, get) => ({
   ...IDLE_SIGNAL,
-  update: (next) => {
+  sessionId: null,
+  update: (next, sessionId) => {
     const now = get();
-    if (now.state !== next.state || now.emotion !== next.emotion) set({ state: next.state, emotion: next.emotion });
+    if (now.state !== next.state || now.emotion !== next.emotion || now.sessionId !== sessionId) {
+      set({ state: next.state, emotion: next.emotion, sessionId });
+    }
   },
 }));
 
-export function useChatSignalSync(isSending: boolean, history: TreeHistory): void {
+export function useChatSignalSync(isSending: boolean, history: TreeHistory, sessionId: string | null): void {
   useEffect(() => {
-    useChatSignal.getState().update(chatSignalOf(getLinearMessages(history), isSending));
-  }, [isSending, history]);
+    useChatSignal.getState().update(chatSignalOf(getLinearMessages(history), isSending), sessionId);
+  }, [isSending, history, sessionId]);
 }

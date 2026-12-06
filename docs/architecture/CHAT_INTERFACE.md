@@ -38,7 +38,7 @@
 - 算法：`lib/artifacts/chatSignal.ts` 的 `chatSignalOf(getLinearMessages(history), isSending)`。照畫面上的那條路；送出中最後一則助理節點有正文是在回覆、否則在想；表情跳過正在串流的那則往前取，沒有標籤是平常。ChatProvider 用 `useChatSignalSync` 寫 zustand store（`hooks/useChatSignal.ts`，值沒變不寫）。
 - 送的時機：`hooks/useChatSignalRelay.ts`，在 `CheckedFrame` 裡。`useArtifactRenderReport` 的 `liveRun` 不是 null（這次執行說了「我在」、之後的 load 都跟上了）才 `postMessage(…, "*")`；值或執行換了才重送。不是防線：成品可以先送假的「我在」再跳走（見 ADR-0348「修不到的」）。
 - 情緒標籤：`lib/artifacts/emotionTag.ts` 的 `readEmotionTag`。回覆裡的【開心】這類，六個中文名或英文別名（不分大小寫），取最後一個；程式碼區塊、行內程式碼、`<touka_artifact>` 裡的不算。回覆下方的小字 `components/chat/EmotionMarker.tsx`（`chat.emotion_marker.*`），`ChatArea` 傳 `streamingReply` 讓正在串流的那則不顯示；回覆原文照留。
-- 已知限制：切到正在送的對話時，成品清單不重新擷取，舊對話的成品會照新對話的狀態演（PR B 處理）。實際驗證：`e2e-real/chat-signal.spec.ts`。
+- 成品記著自己的對話（`Artifact.sessionId`，B1）：擷取時帶上目前的對話，比對同一個成品時也比它；`useChatSignalRelay` 只送給目前這段對話的成品。切到正在送的對話時清單照舊不換，舊成品收不到新對話的狀態。實際驗證：`e2e-real/chat-signal.spec.ts`。
 
 ## 網頁不能被其他網頁框住（ADR-0337）
 

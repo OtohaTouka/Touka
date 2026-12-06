@@ -156,7 +156,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   }, [streamingSessionIds, dropAsksOf, dropInstallsOf]);
 
   const { processStreamChunk, finalizeStream } = useArtifactExtractor(activeSessionId, isSending, history);
-  useChatSignalSync(isSending, history); // ADR-0348：成品框收得到這段對話的狀態與表情
+  useChatSignalSync(isSending, history, activeSessionId || null); // ADR-0348：成品框收得到這段對話的狀態與表情
 
   // HAX G17 加固（批2 ⑤a）：無痕 session「誕生即登記」。無痕 session 僅存前端記憶體
   // （syncSession 依 ADR-0086 永不落盤），refreshSessions 整批覆蓋會把它洗出 sessions；

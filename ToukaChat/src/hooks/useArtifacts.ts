@@ -10,13 +10,16 @@ export interface Artifact {
   language?: string;
   /** 來源回覆的節點 id；串流中還沒綁到節點時沒有。 */
   nodeId?: string;
+  /** 這個成品屬於哪段對話（ADR-0348 修訂 B1）：對話狀態只送給目前這段對話的成品。 */
+  sessionId?: string;
 }
 
 /** 認同一個成品用的鍵：來源回覆、種類、內容（串流中加的成品重新擷取後 id 會換，不能拿 id 來認）。 */
-export type ArtifactKey = Pick<Artifact, 'type' | 'content'> & { nodeId?: string };
+export type ArtifactKey = Pick<Artifact, 'type' | 'content'> & { nodeId?: string; sessionId?: string };
 
 const sameArtifact = (a: Omit<Artifact, 'id'>, key: ArtifactKey): boolean =>
-  a.type === key.type && a.content === key.content && (key.nodeId === undefined || a.nodeId === key.nodeId);
+  a.type === key.type && a.content === key.content && (key.nodeId === undefined || a.nodeId === key.nodeId)
+  && (key.sessionId === undefined || a.sessionId === key.sessionId);
 
 /**
  * 重新擷取後選哪一個（清單一律舊的在前）：
@@ -43,7 +46,7 @@ function keepIds(previous: Artifact[], incoming: Omit<Artifact, 'id'>[]): Artifa
   const used = new Set<string>();
   return incoming.map((a) => {
     const old = a.nodeId === undefined ? undefined
-      : previous.find((p) => !used.has(p.id) && sameArtifact(p, { type: a.type, content: a.content, nodeId: a.nodeId }));
+      : previous.find((p) => !used.has(p.id) && sameArtifact(p, { type: a.type, content: a.content, nodeId: a.nodeId, sessionId: a.sessionId }));
     if (!old) return { ...a, id: newArtifactId() };
     used.add(old.id);
     return { ...a, id: old.id };
@@ -52,7 +55,7 @@ function keepIds(previous: Artifact[], incoming: Omit<Artifact, 'id'>[]): Artifa
 
 const sameFields = (a: Artifact, b: Artifact): boolean =>
   a.id === b.id && a.title === b.title && a.type === b.type && a.content === b.content
-  && a.language === b.language && a.nodeId === b.nodeId;
+  && a.language === b.language && a.nodeId === b.nodeId && a.sessionId === b.sessionId;
 
 interface ArtifactState {
   artifacts: Artifact[];

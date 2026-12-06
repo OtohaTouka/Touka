@@ -28,6 +28,8 @@ export interface CheckTarget {
   kind: ArtifactCheckKind;
   title: string;
   content: string;
+  /** 成品屬於哪段對話（ADR-0348 修訂 B1）；不是目前這段的就不送對話狀態。 */
+  sessionId?: string;
 }
 
 interface Tracking {

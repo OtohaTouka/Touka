@@ -15,7 +15,7 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string, o?: { count?: number }) => (o?.count !== undefined ? `${k}:${o.count}` : k) }),
 }));
 
-const BOUND: CheckTarget = { nodeId: 'a1', kind: 'web', title: 'Page', content: '<p>x</p>' };
+const BOUND: CheckTarget = { nodeId: 'a1', kind: 'web', title: 'Page', content: '<p>x</p>', sessionId: 's1' };
 let nonces: string[] = [];
 const build = (nonce: string) => { nonces.push(nonce); return `<p>${nonce}</p>`; };
 
@@ -207,7 +207,7 @@ describe('CheckedFrame', () => {
 
 // ADR-0348：這次執行說了「我在」之後，才把對話狀態與表情送進框；load 沒跟上（可能換頁）就停
 describe('CheckedFrame 送對話狀態', () => {
-  beforeEach(() => { useChatSignal.setState({ state: 'idle', emotion: 'neutral' }); });
+  beforeEach(() => { useChatSignal.setState({ state: 'idle', emotion: 'neutral', sessionId: 's1' }); });
 
   function watch(f: ReturnType<typeof setup>) {
     const post = vi.spyOn(f.frame()!.contentWindow!, 'postMessage');
@@ -257,5 +257,16 @@ describe('CheckedFrame 送對話狀態', () => {
     const after = post.mock.calls.length;
     act(() => { useChatSignal.setState({ state: 'replying' }); });
     expect(post.mock.calls.length).toBe(after);
+  });
+
+  it('成品不是目前這段對話的（例如切到正在送的對話）就不送；切回來才送', () => {
+    act(() => { useChatSignal.setState({ sessionId: 's2' }); });
+    const f = setup();
+    const { post, signals } = watch(f);
+    f.hello('r1');
+    act(() => { useChatSignal.setState({ state: 'thinking' }); });
+    expect(post).not.toHaveBeenCalled();
+    act(() => { useChatSignal.setState({ sessionId: 's1' }); });
+    expect(signals().at(-1)?.data).toMatchObject({ state: 'thinking' });
   });
 });

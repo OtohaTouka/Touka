@@ -63,14 +63,14 @@ describe('useArtifactExtractor', () => {
 
     // 整批換掉由 loadArtifacts 做（它要先看原本選的是哪個），所以不先清空；每個成品記著來源回覆
     expect(mockClearArtifacts).not.toHaveBeenCalled();
-    expect(mockLoadArtifacts).toHaveBeenCalledWith([{ content: '```\ncode\n```', type: 'code', nodeId: '1' }]);
+    expect(mockLoadArtifacts).toHaveBeenCalledWith([{ content: '```\ncode\n```', type: 'code', nodeId: '1', sessionId: 'session-1' }]);
   });
 
   it('processes stream chunk and adds artifact', () => {
     const { result } = renderHook(() => useArtifactExtractor('session-1', true, { messages: {}, currentId: null }));
 
     result.current.processStreamChunk('```\ncode chunk 1');
-    expect(mockAddArtifact).toHaveBeenCalledWith({ content: '```\ncode chunk 1', type: 'code' });
+    expect(mockAddArtifact).toHaveBeenCalledWith({ content: '```\ncode chunk 1', type: 'code', sessionId: 'session-1' });
     expect(mockSetCurrentArtifact).toHaveBeenCalledWith('art-1');
 
     result.current.processStreamChunk('```\ncode chunk 2');

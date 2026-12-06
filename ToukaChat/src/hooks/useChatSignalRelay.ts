@@ -7,11 +7,16 @@ import { useEffect, type RefObject } from 'react';
 import { useChatSignal } from './useChatSignal';
 import { buildChatSignalMessage } from '@/lib/artifacts/chatSignal';
 
-export function useChatSignalRelay(frameRef: RefObject<HTMLIFrameElement | null>, nonce: string, liveRun: string | null): void {
+export function useChatSignalRelay(
+  frameRef: RefObject<HTMLIFrameElement | null>, nonce: string, liveRun: string | null, sessionId: string | undefined,
+): void {
   const state = useChatSignal((s) => s.state);
   const emotion = useChatSignal((s) => s.emotion);
+  // 成品不是目前這段對話的（例如切到正在送的對話時清單還沒換）就不送（ADR-0348 修訂 B1）
+  const current = useChatSignal((s) => s.sessionId);
+  const mine = sessionId !== undefined && sessionId === current;
   useEffect(() => {
-    if (liveRun === null) return;
+    if (liveRun === null || !mine) return;
     frameRef.current?.contentWindow?.postMessage(buildChatSignalMessage(nonce, { state, emotion }), '*');
-  }, [frameRef, nonce, liveRun, state, emotion]);
+  }, [frameRef, nonce, liveRun, mine, state, emotion]);
 }
