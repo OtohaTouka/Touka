@@ -1322,7 +1322,7 @@ python scripts/guard_all.py
 | `src/components/chat/__tests__/SubagentCard.test.tsx`、`src/components/chat/__tests__/RunningSubagentsBar.test.tsx` | ADR-0342 PR B：派工那一步下面的子代理卡片（只有還在跑的寫還在跑、目標前 80 字、怎麼等它、群組序號、參數壞掉）；最新一則回覆上方的「目前 N 個子代理在跑」 |
 | `src/lib/providers/__tests__/StreamRegistryProvider.toolRecords.test.tsx` | ADR-0319：送出時一般對話與無痕對話把上一則回覆的工具紀錄放在它前面，群聊（`GROUP_CHAT_ID`，不分大小寫）照原文送 |
 | `src/components/chat/__tests__/ChatArea.test.tsx` | ChatArea：既有互動回歸＋P11模型切換回呼隨翻譯函式更新，不改聊天或權限邏輯；訊息導覽列至少兩條才顯示、IDE 與手機版不顯示但照樣交出捲動範圍、點擊以 `align: 'start'` 捲到那則、捲動範圍決定目前那條、依訊息捲動區的高度決定線數；ADR-0342：這段對話的模型是群聊（不分大小寫）時傳 `groupChat`；ADR-0343 PR 4：停靠列在 Virtuoso Footer、帶最後一則你的訊息，Footer 是固定的元件（重畫不換新）、讀取時機的參數 |
-| `src/components/chat/__tests__/MessageItem.test.tsx` | MessageItem：既有訊息渲染回歸＋P11切換語言後Markdown程式碼複製按鈕使用新翻譯；ADR-0342：有位置的回覆照順序畫、舊回覆照舊版面、群聊（傳入的旗標或回覆的發言者）不穿插、【重點】當文字、對到工具列的灰字併進那一列 |
+| `src/components/chat/__tests__/MessageItem.test.tsx` | MessageItem：既有訊息渲染回歸＋P11切換語言後Markdown程式碼複製按鈕使用新翻譯；ADR-0342：有位置的回覆照順序畫、舊回覆照舊版面、群聊（傳入的旗標或回覆的發言者）不穿插、【重點】當文字、對到工具列的灰字併進那一列；ADR-0348：情緒小標記（原文照留、正在串流的那則不顯示） |
 | `src/lib/chat/__tests__/messageNavigation.test.ts` | 訊息導覽列純函式：只收 user 訊息、排除 `SYSTEM_SPEAKER` 的「請繼續」（開場提示、SNS 與其他名字照收）；預覽去頭尾空白與截斷；圖片／檔案附件；超過上限時分段（含不整除）；依導覽區高度算線數上限（沒量到用 120、每 8px 一條、最少 2 條）；目前那則取範圍內第一則、否則取範圍前最近一則；分段時段內任一則都算目前。 |
 | `src/components/chat/__tests__/MessageNavigator.test.tsx` | 訊息導覽列元件：每則一條、名稱帶第幾則（分段帶範圍）與預覽、附件與沒有文字的說法；滑鼠移入浮出預覽、移開與點擊收起、按 Esc 收起（滑鼠浮出與鍵盤浮出兩種；預覽開著時那一下 Esc 不傳到輸入框，下一次才傳；預覽那條因重新分段消失後 Esc 照常傳）、預覽那條消失後又回來時預覽不會自己再出現、失焦收起；預覽是純文字不解讀 HTML／Markdown；`aria-current`；整排一個 Tab 停留點、上下鍵／Home／End 移動，線變少後仍只有一個停留點；重新分段時的焦點交接：焦點那條消失時移到涵蓋原位置的那條（不捲動）、找不到時移到 Tab 停留點（目前那條）、焦點在導覽列外或已離開導覽列（含同一份線重繪後才離開）時不搶、同一次重繪裡別的元素已拿到焦點時不搶回、焦點那條還在時不動。 |
 | `src/hooks/__tests__/useMessageNavigation.test.ts` | 訊息導覽列 hook：訊息變動時重算線、捲動範圍決定目前那則、範圍變了但目前那則沒變時不重繪、換路徑時用最新範圍重算、停用時沒有目前那則且重新啟用時立刻用停用期間的範圍；量到導覽區高度後線數跟著調整、卸載時停止觀察、停用時不觀察、量不到高度時照上限畫線；開始觀察前先同步量一次高度（ResizeObserver 還沒回報就是依高度的條數，之後仍跟著高度變）、沒有 `ResizeObserver` 時也先量一次、ResizeObserver 回報當下就重繪完（不等之後的排程）。 |
@@ -1409,14 +1409,18 @@ python scripts/guard_all.py
 | `src/components/artifacts/__tests__/ArtifactView.navigation.test.tsx` | artifact-feedback PR 1：成品區下方「較舊／較新」和編號同方向、兩端灰掉的條件、面板按鈕不再寫死英文 |
 | `src/lib/artifacts/__tests__/sandbox.reactImport.test.ts` | ADR-0114 修訂：框裡的 `require` 只在名稱完全是 `react` 時交出 React，其他名稱（含 `react-dom`、`react/jsx-runtime`）照舊丟「不支援匯入」，React 沒載入丟 runtime 錯誤 |
 | `src/lib/artifacts/__tests__/renderCheck.test.ts` | ADR-0339：框送來的訊息格式（別的 nonce、頻道、run 不收）、狀態只由問題清單推出、換頁判斷、時間常數的關係、送出上限與 code point 截斷（很長的文字只拆前段）、問題陣列先截再挑字串、run 太長不收 |
-| `src/lib/artifacts/__tests__/checkReporter.test.ts` | ADR-0339：在測試裡跑一次框裡的回報程式——先送「我在」（run 長度固定）、load 之後回報、記錯誤／Promise 拒絕／React 錯誤顯示器／被擋資源只記主機名稱、去重與上限；兩種預覽文件都放在成品程式之前 |
+| `src/lib/artifacts/__tests__/checkReporter.test.ts` | ADR-0339：在測試裡跑一次框裡的回報程式——先送「我在」（run 長度固定）、load 之後回報、記錯誤／Promise 拒絕／React 錯誤顯示器／被擋資源只記主機名稱、去重與上限；兩種預覽文件都放在成品程式之前；ADR-0348：`window.toukaChat` 先給一次目前的值、只認 parent／nonce／名單內的值、一個監聽出錯不影響其他、是可重設的一般屬性，文件順序是 CSP、`toukaChat`、回報程式、成品程式 |
 | `src/lib/artifacts/__tests__/renderCheckResults.test.ts` | ADR-0339：結果只放記憶體，只附前一則 assistant 回覆的結果、照記下的順序、同一個成品覆蓋；被停止、出錯、前面不是 assistant、群聊、無痕都不附 |
 | `src/hooks/__tests__/useArtifactExtractor.scope.test.ts` | ADR-0339：換帳號、換後端時清掉記憶體裡的預覽結果，同一個帳號重新擷取時保留 |
-| `src/components/artifacts/__tests__/CheckedFrame.test.tsx` | ADR-0339：預覽框只收自己那個框與這個 nonce 的回報、逾時是沒能檢查、多一次 load 沒有新的執行是換頁（移除框、記成中性）、成品自己重新載入與 FIT／SIZE 不算、串流中不判斷、解析時就跳走是已知限制；每次執行只收第一則回報、一直送新的「我在」就放棄（之後也不判斷換頁，等待中的換頁判斷也取消） |
+| `src/components/artifacts/__tests__/CheckedFrame.test.tsx` | ADR-0339：預覽框只收自己那個框與這個 nonce 的回報、逾時是沒能檢查、多一次 load 沒有新的執行是換頁（移除框、記成中性）、成品自己重新載入與 FIT／SIZE 不算、串流中不判斷、解析時就跳走是已知限制；每次執行只收第一則回報、一直送新的「我在」就放棄（之後也不判斷換頁，等待中的換頁判斷也取消）；ADR-0348：「我在」之後才送對話狀態（目標 `*`）、值變了重送、沒變不送、load 沒跟上就停、新的「我在」再送 |
+| `src/lib/artifacts/__tests__/emotionTag.test.ts` | ADR-0348：回覆裡的情緒標籤——六個中文名與英文別名（不分大小寫）、取最後一個、名單外與物件原型上的名字不理、程式碼區塊與行內程式碼與 `<touka_artifact>` 裡的不算 |
+| `src/lib/artifacts/__tests__/chatSignal.test.ts` | ADR-0348：對話狀態與表情——待機、在想（含只有思考）、在回覆；表情跳過正在串流的那則；停止看已出的一半、出錯沒標籤是平常；中段切版本後取畫面最下方那則；送給框的訊息格式 |
+| `src/hooks/__tests__/useChatSignal.test.ts` | ADR-0348：ChatProvider 寫的 store 跟著送出狀態、切對話、hook 擋下回到上一則；值沒變不寫 |
 | `tests/unit/connections.artifactChecks.test.ts` | ADR-0339：`artifact_checks` 兩種協定都只送給 Touka 後端，直連其他廠商不帶 |
 | `e2e-real/artifact-panel.spec.ts` ⭐ | artifact-feedback PR 1 實際驗證：`import React, { useState }` 的計數器真的掛上去、按得動；第二個成品出來後停在「2 / 2」、較新灰掉，按較舊回到「1 / 2」 |
 | `e2e-real/artifact-checks.spec.ts` ⭐ | ADR-0339 實際驗證：一則回覆裡五種會出問題的成品（網頁丟錯、React 匯入 recharts、流程圖語法錯、外部資源被擋、框自己換頁）逐一顯示後送下一則，假模型收到的最後一則 user 有 `<artifact_checks>` 列出這五種；第一輪不附 |
 | `e2e-real/artifact-game.spec.ts` ⭐ | 遊戲開發彩排前的實際驗證：成品區裡一個完整文件形狀的小遊戲（假模型回覆）畫布在動（格數增加、像素改變）；切到原尺寸後，還沒點預覽時按鍵留在 Touka 頁面、遊戲收不到，點一下預覽之後按鍵只進遊戲、Touka 頁面收不到；空白鍵不讓框捲動（按遊戲不擋的 PageDown 當反向對照，等捲動停了只捲約一頁）；中途框沒有重掛；重新整理後打開成品區、點一下還能玩 |
+| `e2e-real/chat-signal.spec.ts` ⭐ | ADR-0348 實際驗證：成品用 `toukaChat.onState` 顯示狀態——回完是 `idle/happy`、扣住模型時是 `thinking/happy`（第一則小標記還在）、第二則沒有新成品時框不換變 `idle/shy`、切程式碼再切回預覽後重送；回覆下方有「表情：開心」「表情：害羞」 |
 | `src/hooks/__tests__/useProjectReviewerRules.test.ts`、`src/components/projects/__tests__/ProjectReviewerRules.test.tsx` | ADR-0340 E3 給審查員的規則：讀、存、匯入的請求路徑（專案編號經過編碼）與失敗時帶回的錯誤碼；沒有專案不送請求；匯入只放進欄位、不存，拿掉看不見的字元時提醒幾個；沒改過或超過上限不能存；不能改的人只能看；讀不到時整區不顯示 |
 | `e2e-real/other-port.spec.ts` ⭐ | ADR-0337 實際驗證：同一台電腦另一個埠（主機名稱和後端相同）的網頁讀不到登入卡；用 no-cors 送續期、登出、登出所有地方之後續期卡沒變；把 Touka 框起來只看到提示、卡仍沒變；最後重新整理 Touka 仍是登入狀態（專用帳號） |
 | `src/lib/__tests__/git_display.test.ts`、`src/hooks/__tests__/useProjectGit.test.ts`、`src/components/git/__tests__/DiffViewer.test.tsx`、`src/components/projects/__tests__/GitPanel.test.tsx`、`src/components/layout/__tests__/ProjectBranchChip.test.tsx` | ADR-0341 PR 2 專案的 git 畫面：不可印的字跳脫、同一個網址不重疊、忙碌保留舊結果、回合結束重讀；diff 對話框的隱藏／二進位／太大／之後又改過與失敗說明；側欄分組、點檔名用原路徑開 diff；頂列「專案名・分支」、worktree 標記、推到 main 的提醒 |

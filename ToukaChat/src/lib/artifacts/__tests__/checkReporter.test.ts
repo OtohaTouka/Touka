@@ -4,8 +4,9 @@
  * 這裡只在測試裡跑固定字串。
  */
 import { describe, it, expect, vi } from 'vitest';
-import { buildCheckReporter, buildReactSrcDoc, buildWebSrcDoc } from '../sandbox';
+import { buildChatSignalHelper, buildCheckReporter, buildReactSrcDoc, buildWebSrcDoc } from '../sandbox';
 import { CHECK_CHANNEL, MAX_FRAME_PROBLEMS, readFrameMessage, REPORT_DELAY_MS } from '../renderCheck';
+import { buildChatSignalMessage, CHAT_SIGNAL_CHANNEL } from '../chatSignal';
 
 type Listener = (event: Record<string, unknown>) => void;
 
@@ -93,17 +94,76 @@ describe('回報程式', () => {
     expect(finish().problems).toHaveLength(MAX_FRAME_PROBLEMS);
   });
 
-  it('兩種預覽文件都把回報程式放在成品程式之前（CSP 之後）', () => {
+  it('兩種預覽文件的順序：CSP、對話狀態的小幫手（ADR-0348）、回報程式、成品程式', () => {
     const web = buildWebSrcDoc('<p>USER</p>', 'fit', 'n-web');
-    expect(web.indexOf('"n-web"')).toBeGreaterThan(web.indexOf('Content-Security-Policy'));
-    expect(web.indexOf('"n-web"')).toBeLessThan(web.indexOf('<p>USER</p>'));
+    const reporterAt = (doc: string) => doc.indexOf(JSON.stringify(CHECK_CHANNEL));
+    const helperAt = (doc: string) => doc.indexOf(JSON.stringify(CHAT_SIGNAL_CHANNEL));
+    expect(helperAt(web)).toBeGreaterThan(web.indexOf('Content-Security-Policy'));
+    expect(helperAt(web)).toBeLessThan(reporterAt(web));
+    expect(reporterAt(web)).toBeLessThan(web.indexOf('<p>USER</p>'));
     const react = buildReactSrcDoc({
       runtime: '/*RT*/', code: '/*USER*/', scaleMode: 'fit', nonce: 'n-react',
       messages: { noComponent: 'a', noImportPrefix: 'b', runtimeUnavailable: 'c' },
     });
-    expect(react.indexOf('"n-react"')).toBeLessThan(react.indexOf('/*RT*/'));
-    expect(react.indexOf('"n-react"')).toBeLessThan(react.indexOf('/*USER*/'));
+    expect(helperAt(react)).toBeGreaterThan(react.indexOf('Content-Security-Policy'));
+    expect(helperAt(react)).toBeLessThan(reporterAt(react));
+    expect(reporterAt(react)).toBeLessThan(react.indexOf('/*RT*/'));
+    expect(reporterAt(react)).toBeLessThan(react.indexOf('/*USER*/'));
     // React 的錯誤顯示器也交給回報程式
     expect(react).toMatch(/__artifactError=function\(m\)\{window\.dispatchEvent\(new CustomEvent\("touka-artifact-problem"/);
+  });
+});
+
+/** 對話狀態的小幫手（ADR-0348）：用假的 window 跑一次，看 window.toukaChat 收什麼、給什麼。 */
+function runHelper(nonce = 'n-chat') {
+  const body = buildChatSignalHelper(nonce).replace(/^<script>/, '').replace(/<\/script>$/, '');
+  const listeners: Listener[] = [];
+  const parent = { postMessage: vi.fn() };
+  const win: Record<string, unknown> = {
+    parent,
+    addEventListener: (type: string, fn: Listener) => { if (type === 'message') listeners.push(fn); },
+  };
+  new Function('window', body)(win);
+  const deliver = (data: unknown, source: unknown = parent) => listeners.forEach((fn) => fn({ data, source }));
+  const api = win.toukaChat as { onState: (fn: (s: unknown) => void) => () => void };
+  return { win, api, deliver };
+}
+
+describe('對話狀態的小幫手', () => {
+  it('onState 註冊時先給一次目前的值（預設待機、平常），之後每次變化都給', () => {
+    const { api, deliver } = runHelper('n1');
+    const seen: unknown[] = [];
+    api.onState((s) => seen.push(s));
+    deliver(buildChatSignalMessage('n1', { state: 'thinking', emotion: 'shy' }));
+    expect(seen).toEqual([{ state: 'idle', emotion: 'neutral' }, { state: 'thinking', emotion: 'shy' }]);
+  });
+
+  it('只認 parent、這個 nonce、名單內的值；取消後不再收', () => {
+    const { api, deliver } = runHelper('n1');
+    const seen: unknown[] = [];
+    const stop = api.onState((s) => seen.push(s));
+    deliver(buildChatSignalMessage('n1', { state: 'replying', emotion: 'happy' }), {}); // 不是 parent
+    deliver(buildChatSignalMessage('other', { state: 'replying', emotion: 'happy' })); // 別的 nonce
+    deliver({ ...buildChatSignalMessage('n1', { state: 'idle', emotion: 'happy' }), state: 'dancing' });
+    deliver({ ...buildChatSignalMessage('n1', { state: 'idle', emotion: 'happy' }), emotion: 'constructor' });
+    expect(seen).toHaveLength(1);
+    stop();
+    deliver(buildChatSignalMessage('n1', { state: 'replying', emotion: 'happy' }));
+    expect(seen).toHaveLength(1);
+  });
+
+  it('一個監聽出錯不影響其他的', () => {
+    const { api, deliver } = runHelper('n1');
+    const seen: unknown[] = [];
+    api.onState(() => { throw new Error('boom'); });
+    api.onState((s) => seen.push(s));
+    deliver(buildChatSignalMessage('n1', { state: 'replying', emotion: 'sad' }));
+    expect(seen.at(-1)).toEqual({ state: 'replying', emotion: 'sad' });
+  });
+
+  it('toukaChat 是一般屬性（可寫、可重設）：成品頂層寫 const toukaChat 不會整段 script 出錯', () => {
+    const { win } = runHelper();
+    expect(Object.getOwnPropertyDescriptor(win, 'toukaChat')).toMatchObject({ writable: true, configurable: true });
+    expect(Object.isFrozen(win.toukaChat)).toBe(true);
   });
 });

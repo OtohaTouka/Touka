@@ -50,11 +50,14 @@ export function useArtifactRenderReport(target: CheckTarget, docKey: string, bui
   // null＝檢查中
   const [status, setStatus] = useState<ArtifactCheckStatus | null>(null);
   const [problems, setProblems] = useState<string[]>([]);
+  // 這次執行說了「我在」、之後的 load 都跟上了（ADR-0348：這時才送對話狀態）；null＝不送
+  const [liveRun, setLiveRun] = useState<string | null>(null);
   if (doc.key !== docKey) {
     const nonce = newCheckNonce();
     setDoc({ key: docKey, nonce, srcDoc: build(nonce) });
     setStatus(null);
     setProblems([]);
+    setLiveRun(null);
   }
 
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -95,8 +98,10 @@ export function useArtifactRenderReport(target: CheckTarget, docKey: string, bui
           clearTimeout(t.wait);
           setProblems([]);
           setStatus(statusFromProblems(null));
+          setLiveRun(null);
           return;
         }
+        setLiveRun(keptUp(t.loads, t.runs.size) ? message.run : null);
         if (t.runs.size > 1) { // 成品自己重新載入：這次執行重新檢查
           setStatus(null);
           setProblems([]);
@@ -121,6 +126,7 @@ export function useArtifactRenderReport(target: CheckTarget, docKey: string, bui
   const onLoad = useCallback(() => {
     const t = track.current;
     t.loads += 1;
+    if (!keptUp(t.loads, t.runs.size)) setLiveRun(null); // 可能換了頁：等新的「我在」才再送（不看 watchNavigation）
     if (!watchNavigation.current || t.runs.size > MAX_FRAME_RUNS || keptUp(t.loads, t.runs.size)) return;
     clearTimeout(t.wait);
     t.wait = setTimeout(() => {
@@ -138,5 +144,5 @@ export function useArtifactRenderReport(target: CheckTarget, docKey: string, bui
     recordRenderCheck(nodeId, content, { kind, title, status, problems });
   }, [status, problems, nodeId, kind, title, content]);
 
-  return { frameRef, srcDoc: doc.srcDoc, onLoad, status, problems };
+  return { frameRef, srcDoc: doc.srcDoc, nonce: doc.nonce, liveRun, onLoad, status, problems };
 }

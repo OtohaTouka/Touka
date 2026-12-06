@@ -388,6 +388,7 @@ export function ChatArea({
               handleApplyCode={handleApplyCode}
               groupChat={isGroupChat}
               showRunningSubagents={msg.id === latestReplyId}
+              streamingReply={isSending && msg.id === latestReplyId}
               feedback={feedbackState[msg.id]}
               onFeedback={submitFeedback}
               onRequestDislike={setDislikeMsgId}

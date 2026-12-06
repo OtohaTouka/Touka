@@ -11,6 +11,7 @@ import { canonicalSoulId } from "../session_tree";
 import { Session, SkillInstallRequest, AskUserRequest, SaveResult } from "../types";
 import { getSystemEpoch } from "../time_utils";
 import { useArtifactExtractor } from "@/hooks/useArtifactExtractor";
+import { useChatSignalSync } from "@/hooks/useChatSignal";
 import { useChatStream } from "@/hooks/useChatStream";
 import { usePendingRequestQueue } from "@/hooks/usePendingRequestQueue";
 import { useStreamRegistry } from "./StreamRegistryProvider";
@@ -155,6 +156,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   }, [streamingSessionIds, dropAsksOf, dropInstallsOf]);
 
   const { processStreamChunk, finalizeStream } = useArtifactExtractor(activeSessionId, isSending, history);
+  useChatSignalSync(isSending, history); // ADR-0348：成品框收得到這段對話的狀態與表情
 
   // HAX G17 加固（批2 ⑤a）：無痕 session「誕生即登記」。無痕 session 僅存前端記憶體
   // （syncSession 依 ADR-0086 永不落盤），refreshSessions 整批覆蓋會把它洗出 sessions；

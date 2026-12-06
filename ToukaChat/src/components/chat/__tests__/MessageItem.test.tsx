@@ -367,4 +367,18 @@ describe('MessageItem：文字和工具照順序（chat-readability A2）', () =
     render(<MessageItem {...defaultProps} msg={msg} />);
     expect(screen.queryByText(/系統提示/)).toBeNull();
   });
+
+  it('ADR-0348 回覆結尾的情緒標籤顯示成小標記（原文照留）；正在串流的那則不顯示', () => {
+    translation.current = (key: string) => key;
+    const msg = { ...mockHistory.messages['2'], role: 'assistant' as const, content: '好呀【開心】' };
+    const { rerender } = render(<MessageItem {...defaultProps} msg={msg} />);
+    expect(screen.getByText('chat.emotion_marker.label')).toBeTruthy();
+    expect(screen.getByText(/好呀【開心】/)).toBeTruthy();
+    rerender(<MessageItem {...defaultProps} isSending msg={msg} streamingReply />);
+    expect(screen.queryByText('chat.emotion_marker.label')).toBeNull();
+    rerender(<MessageItem {...defaultProps} isSending msg={msg} streamingReply={false} />);
+    expect(screen.getByText('chat.emotion_marker.label')).toBeTruthy();
+    rerender(<MessageItem {...defaultProps} msg={{ ...msg, content: '沒有標籤' }} />);
+    expect(screen.queryByText('chat.emotion_marker.label')).toBeNull();
+  });
 });

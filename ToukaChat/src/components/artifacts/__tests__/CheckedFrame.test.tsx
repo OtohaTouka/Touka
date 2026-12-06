@@ -8,6 +8,8 @@ import type { CheckTarget } from '@/hooks/useArtifactRenderReport';
 import { CHECK_CHANNEL, MAX_FRAME_RUNS, RELOAD_HELLO_WAIT_MS, REPORT_TIMEOUT_MS } from '@/lib/artifacts/renderCheck';
 import { clearRenderChecks, renderChecksBefore } from '@/lib/artifacts/renderCheckResults';
 import type { TreeHistory } from '@/lib/tree_history';
+import { useChatSignal } from '@/hooks/useChatSignal';
+import { buildChatSignalMessage } from '@/lib/artifacts/chatSignal';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string, o?: { count?: number }) => (o?.count !== undefined ? `${k}:${o.count}` : k) }),
@@ -200,5 +202,43 @@ describe('CheckedFrame', () => {
     f.load(); // 這次 load 是跳過去的頁面
     act(() => { vi.advanceTimersByTime(RELOAD_HELLO_WAIT_MS); });
     expect(f.frame()).not.toBeNull();
+  });
+});
+
+// ADR-0348：這次執行說了「我在」之後，才把對話狀態與表情送進框；load 沒跟上（可能換頁）就停
+describe('CheckedFrame 送對話狀態', () => {
+  beforeEach(() => { useChatSignal.setState({ state: 'idle', emotion: 'neutral' }); });
+
+  function watch(f: ReturnType<typeof setup>) {
+    const post = vi.spyOn(f.frame()!.contentWindow!, 'postMessage');
+    const signals = () => post.mock.calls.map(([data, target]) => ({ data, target }));
+    return { post, signals };
+  }
+
+  it('「我在」之前不送；之後送目前的狀態（目標只能是 *）；值變了重送、沒變不送', () => {
+    const f = setup();
+    const { post, signals } = watch(f);
+    expect(post).not.toHaveBeenCalled();
+    f.hello('r1');
+    expect(signals()).toEqual([{ data: buildChatSignalMessage(nonces.at(-1)!, { state: 'idle', emotion: 'neutral' }), target: '*' }]);
+    act(() => { useChatSignal.setState({ state: 'thinking' }); });
+    expect(signals().at(-1)?.data).toMatchObject({ state: 'thinking', emotion: 'neutral' });
+    const count = post.mock.calls.length;
+    f.load();
+    act(() => { useChatSignal.setState({ state: 'thinking', emotion: 'neutral' }); });
+    expect(post.mock.calls.length).toBe(count);
+  });
+
+  it('load 沒跟上（可能換到別的網址）就停；新的「我在」來了才重送', () => {
+    const f = setup();
+    const { post, signals } = watch(f);
+    f.hello('r1');
+    f.load();
+    f.load(); // 多一次 load、還沒有新的執行
+    const count = post.mock.calls.length;
+    act(() => { useChatSignal.setState({ state: 'replying', emotion: 'happy' }); });
+    expect(post.mock.calls.length).toBe(count);
+    f.hello('r2'); // 成品自己重新載入：新的執行
+    expect(signals().at(-1)?.data).toMatchObject({ state: 'replying', emotion: 'happy' });
   });
 });
