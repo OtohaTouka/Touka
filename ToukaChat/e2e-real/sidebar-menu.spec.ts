@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { adminLogin, savedMessages, sessionIdByTitle } from "./lib/api";
 import { FAKE_TEXT_REPLY } from "./lib/constants";
 import { modelCalls } from "./lib/control";
-import { composer, loginInBrowser, openSideMenu, sendMessage, shot, sideMenuButton } from "./lib/ui";
+import { composer, loginInBrowser, openSideMenu, sendMessage, shot, sideMenuButton, waitForModelPicker } from "./lib/ui";
 
 // 沙盒是整合模式：非整合模式少三項，由 NavigationArea 的單元測試驗。
 const PAGES = ["專案管理", "靈魂核心", "模型工坊", "系統脈搏", "記憶寶庫", "設定"];
@@ -54,6 +54,7 @@ test("底部選單：其他選項都收進去，鍵盤打得開也關得掉", as
 });
 
 test("每個項目都到得了；按鈕標出目前畫面；點對話或新對話回到聊天", async ({ page }, info) => {
+  await waitForModelPicker(page);
   await composer(page).fill("選單實際驗證");
   await composer(page).press("Enter");
   await expect(page.getByText(FAKE_TEXT_REPLY).first()).toBeVisible();

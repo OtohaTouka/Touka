@@ -26,7 +26,8 @@ vi.mock('@/lib/connections', () => ({
   fetchTouka: vi.fn(async (_proxy: string, path: string, options?: RequestInit) => {
     let body: unknown = [];
     let userSaved = false;
-    if (path === '/v1/models') body = { data: [{ id: 'gpt-4o', name: 'GPT-4o' }] };
+    // 要是可用的模型（enabled）才會被選成預設；沒選到模型時送出會被擋下（e2e-hooks-flake）
+    if (path === '/v1/models') body = { data: [{ id: 'gpt-4o', name: 'GPT-4o', enabled: true }] };
     if (path === '/v1/ui/streams/active') body = { streams: [] };
     if (path.endsWith('/stream/state')) body = { state: null };
     if (path.endsWith('?snapshot=true')) {

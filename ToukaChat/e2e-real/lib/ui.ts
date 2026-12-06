@@ -46,6 +46,15 @@ export async function submitLogin(page: Page, email: string, password: string): 
 export async function openChat(page: Page): Promise<void> {
   await page.goto("/?view=chat");
   await composer(page).waitFor();
+  await waitForModelPicker(page);
+}
+
+/**
+ * 等模型選單選好模型（使用者看得到的「可以送了」）：輸入框比模型清單先出現，
+ * 清單還沒回來就送會被擋下（e2e-hooks-flake）。Radix 的選單沒選值時 trigger 帶 data-placeholder。
+ */
+export async function waitForModelPicker(page: Page): Promise<void> {
+  await expect(page.getByRole("combobox", { name: "選擇模型" })).not.toHaveAttribute("data-placeholder");
 }
 
 export async function selectSoul(page: Page, soulId: string = SOUL_ID): Promise<void> {

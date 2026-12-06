@@ -2530,6 +2530,8 @@
     },
     "use_chat_stream": {
       "select_agent_first": "Please select an agent (model) before starting a conversation.",
+      "models_loading": "The model list is still loading. Please wait a moment and send again.",
+      "models_unavailable": "Couldn't load the model list. Check the connection and reload.",
       "new_conversation_title": "New conversation",
       "background_limit_reached": "Background generation limit reached (up to 5 conversations at once). Stop one first or try again later."
     },

@@ -19,6 +19,7 @@ import {
   setChatAsHome,
   shot,
   unsetChatHome,
+  waitForModelPicker,
 } from "./lib/ui";
 
 let adminToken = "";
@@ -515,4 +516,29 @@ test("模型失敗前另一個裝置先改過這段對話：照舊提示，失�
   await shot(page, info, "failed-after-other-device");
   expect((await savedMessages(adminToken, id)).some((message) => message.generationFailed)).toBe(false);
   expect((await savedSnapshot(adminToken, id)).session.title).toBe("另一個裝置改過名");
+});
+
+// e2e-hooks-flake：輸入框比模型清單先出現；清單還沒回來就送，不送出、說清楚在等清單，文字留著。
+const MODEL_LIST_DELAY_MS = 2_000;
+
+test("模型清單還沒回來就按送出：提示還在載入、文字留著；清單回來後再送就有回覆", async ({ page }, info) => {
+  // 只延後清單本身（不碰 /v1/models/refresh、/{id}/health、lifecycle-alerts）；換頁那次會打兩次，都延後
+  await page.route((url) => url.pathname === "/v1/models", async (route) => {
+    if (route.request().method() === "GET") await new Promise((resolve) => setTimeout(resolve, MODEL_LIST_DELAY_MS));
+    await route.fallback();
+  });
+  // 不能用 openChat：它會等選單選好，就測不到清單還沒回來的那一段
+  await page.goto("/?view=chat");
+  await composer(page).waitFor();
+  const text = "模型清單還沒回來就送出的這一句";
+  await sendMessage(page, text);
+  await expect(page.getByText("模型清單還在載入，請稍等一下再送出。")).toBeVisible();
+  await expect(composer(page)).toHaveValue(text);
+  await shot(page, info, "models-loading");
+
+  await waitForModelPicker(page);
+  await composer(page).press("Enter");
+  await expect(page.getByText(FAKE_TEXT_REPLY).first()).toBeVisible();
+  // 模型剛好收到一次：第一次按 Enter 真的沒有送出去
+  expect((await modelCalls()).filter((call) => call.lastText.includes(text))).toHaveLength(1);
 });

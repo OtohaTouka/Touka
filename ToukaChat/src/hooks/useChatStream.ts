@@ -41,7 +41,7 @@ export function useChatStream({
   isIncognitoSession,
 }: UseChatStreamOptions) {
   const { t } = useTranslation();
-  const { selectedModel } = useModels();
+  const { selectedModel, modelsStatus } = useModels();
   const { getSession, syncSession, updateSession } = useSessionList();
   const { setLastRequestPayload, setIsSimulationMode } = useDebug();
   const { startStream, stopStream } = useStreamRegistry();
@@ -62,9 +62,17 @@ export function useChatStream({
     const baseTree: TreeHistory = sessionId ? staticHistory : { messages: {}, currentId: null };
     const finalParentId = parentIdOverride !== undefined ? parentIdOverride : baseTree.currentId;
 
+    // 還不知道要用哪個模型就不送（不管有沒有開著對話）：剛載入時清單還沒回來、剛開的新對話也還沒綁模型。
+    // 不建對話、不寫回空白模型、不清輸入框；提示照清單狀態說清楚是哪一種。
+    if (!selectedModel) {
+      toast.warning(modelsStatus === 'loading' ? t('hooks.use_chat_stream.models_loading')
+        : modelsStatus === 'failed' ? t('hooks.use_chat_stream.models_unavailable')
+        : t('hooks.use_chat_stream.select_agent_first'));
+      return;
+    }
+
     // 無 active session → 建立新對話
     if (!sessionId) {
-      if (!selectedModel) { toast.warning(t('hooks.use_chat_stream.select_agent_first')); return; }
       const newId = `session-${getSystemEpoch()}`;
       const newSess: Session = {
         id: newId, title: textToSend.slice(0, 20) || t('hooks.use_chat_stream.new_conversation_title'), messages: [],
@@ -129,7 +137,7 @@ export function useChatStream({
     // 額滿提示屬 registry 的 admission；保存失敗由保存狀態顯示，不能誤稱額滿。
     if (started) onSuccessResetInput?.();
   }, [
-    selectedModel, getSession, activeSessionId, staticHistory,
+    selectedModel, modelsStatus, getSession, activeSessionId, staticHistory,
     updateSession, syncSession, setActiveSessionId, enqueueInstall, enqueueAsk,
     setLastRequestPayload, setIsSimulationMode, startStream, isIncognitoSession, t,
   ]);
