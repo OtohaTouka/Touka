@@ -56,6 +56,7 @@ export function useChatStream({
     parentIdOverride?: string | null,
     onSuccessResetInput?: () => void,
     onHookBlocked?: (sessionId: string) => void,
+    options?: { skipArtifactChecks?: boolean }, // 成品框的點擊送出（ADR-0348 修訂 B2）
   ) => {
     const scope = captureRequestScope();
     let sessionId = activeSessionId;
@@ -127,7 +128,7 @@ export function useChatStream({
     const started = await startStream({
       sessionId, baseTree, userText: textToSend, resolvedInput, attachment, parentId: finalParentId,
       model: selectedModel, protocol, proxyUrl, projectId: projectId ?? undefined, authLevel, activeSkills,
-      onBeforeSend, incognito, deepResearch, mcpDispatcher,
+      onBeforeSend, incognito, deepResearch, mcpDispatcher, skipArtifactChecks: options?.skipArtifactChecks,
       onSkillInstallRequest: request => enqueueInstall(sentSessionId, request),
       onAskUser: request => enqueueAsk(sentSessionId, request),
       onHookBlocked: onHookBlocked ? () => onHookBlocked(sentSessionId) : undefined,

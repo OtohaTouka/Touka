@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { buildChatSignalHelper, buildCheckReporter, buildReactSrcDoc, buildWebSrcDoc } from '../sandbox';
+import { CHAT_TOUCH_CHANNEL } from '../chatTouch';
 import { CHECK_CHANNEL, MAX_FRAME_PROBLEMS, readFrameMessage, REPORT_DELAY_MS } from '../renderCheck';
 import { buildChatSignalMessage, CHAT_SIGNAL_CHANNEL } from '../chatSignal';
 
@@ -126,8 +127,8 @@ function runHelper(nonce = 'n-chat') {
   const later: (() => void)[] = [];
   new Function('window', 'setTimeout', body)(win, (fn: () => void) => { later.push(fn); });
   const deliver = (data: unknown, source: unknown = parent) => listeners.forEach((fn) => fn({ data, source }));
-  const api = win.toukaChat as { onState: (fn: (s: unknown) => void) => () => void };
-  return { win, api, deliver, later };
+  const api = win.toukaChat as { onState: (fn: (s: unknown) => void) => () => void; touch: (part: unknown) => void };
+  return { win, api, deliver, later, parent };
 }
 
 describe('對話狀態的小幫手', () => {
@@ -162,6 +163,16 @@ describe('對話狀態的小幫手', () => {
     expect(seen.at(-1)).toEqual({ state: 'replying', emotion: 'sad' });
     expect(later).toHaveLength(2); // 註冊時一次、收到狀態時一次
     expect(() => later[1]()).toThrow('boom');
+  });
+
+  it('touch(part)（ADR-0348 修訂 B2）：送頻道、nonce、部位字串給 parent，目標 "*"；部位由頁面再過濾', () => {
+    const { api, parent } = runHelper('n1');
+    api.touch('head');
+    api.touch(7);
+    expect(parent.postMessage.mock.calls).toEqual([
+      [{ channel: CHAT_TOUCH_CHANNEL, nonce: 'n1', type: 'touch', part: 'head' }, '*'],
+      [{ channel: CHAT_TOUCH_CHANNEL, nonce: 'n1', type: 'touch', part: '7' }, '*'],
+    ]);
   });
 
   it('toukaChat 是一般屬性（可寫、可重設）：成品頂層寫 const toukaChat 不會整段 script 出錯', () => {
