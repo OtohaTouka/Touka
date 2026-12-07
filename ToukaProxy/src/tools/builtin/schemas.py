@@ -575,6 +575,12 @@ NO_PROJECT_DISPATCH_RULE = (
 NO_PROJECT_GROUP_RULE = "對話沒綁專案時，子代理同 dispatch_subagent 只能查看、不能寫檔。"
 # 子代理寫個人空間誰都看不到（第 147 項甲，ADR-0309 修訂）：兩個派工工具的說明都放
 SUBAGENT_WRITE_RULE = "子代理寫檔只能寫專案。"
+# Manual 下子代理拿不到核准卡（開發者通道回報 #3）：dispatch_subagent 放整句，群組指回它
+MANUAL_SUBAGENT_RULE = (
+    "模式是 Manual 時，可寫的子代理寫檔、跑指令都要人核准，子代理拿不到核准卡，會一律被拒"
+    "（只能看的不受影響）：要子代理寫檔或跑指令，先請使用者把對話切到 Auto 或 YOLO。"
+)
+MANUAL_GROUP_RULE = "模式是 Manual 時，可寫的子代理同 dispatch_subagent 寫不了檔、跑不了指令。"
 DISPATCH_SUBAGENT_SCHEMA = {
     "type": "function",
     "function": {
@@ -590,6 +596,7 @@ DISPATCH_SUBAGENT_SCHEMA = {
             "要它只看不改（例如審查者）就加 read_only=true。"
             + SUBAGENT_WRITE_RULE
             + NO_PROJECT_DISPATCH_RULE
+            + MANUAL_SUBAGENT_RULE
             + "專案在專用空間（touka-projects）、"
             "這一輪有人在場、模式是 Auto 或 YOLO 時，可寫的子代理也能在專案裡跑指令"
             "（Auto 每條交審查員）；這時會等它做完才回，你這一輪結束後它就不能再跑。"
@@ -642,6 +649,7 @@ DISPATCH_SUBAGENT_GROUP_SCHEMA = {
             "每個子任務可各自加 read_only=true；可寫的子代理照 dispatch_subagent 的條件能跑指令。"
             + SUBAGENT_WRITE_RULE
             + NO_PROJECT_GROUP_RULE
+            + MANUAL_GROUP_RULE
             + "何時不要用：子任務彼此相依（改逐一"
             "派）、或只能看的子代理需要「先派了先做別的」的非阻塞語義（改用 dispatch_subagent 拿 token）。"
         ),

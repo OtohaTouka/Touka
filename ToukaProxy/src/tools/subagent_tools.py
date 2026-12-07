@@ -88,6 +88,7 @@ from src.utils.presence import (
     SUBAGENT_ROLE,
     is_human_present,
     subagent_project_commands,
+    subagent_writes_held,
 )
 from src.utils.secret_text import sanitize_error_text
 from src.utils.task_utils import spawn_logged
@@ -136,6 +137,12 @@ SUBAGENT_REFUSED = "子代理被模型拒答"
 SUBAGENT_SAFETY_BLOCKED = "子代理的回覆被廠商的安全過濾擋下"
 SUBAGENT_TOOL_HALLUCINATION = "子代理的回覆提到它沒有呼叫的工具（{tools}），那部分不一定真的做過"
 _SUBAGENT_NOTICE_KINDS = frozenset({NOTICE_REFUSAL, NOTICE_SAFETY, NOTICE_TOOL_HALLUCINATION})
+# 可寫的子代理在 Manual 下寫不了檔（開發者通道回報 #3）：派出時記下，跟著結果的附註交回；只是提醒
+NOTICE_MANUAL_WRITES = "subagent_manual_writes"
+SUBAGENT_MANUAL_WRITES = (
+    "這一輪是 Manual：子代理拿不到核准卡，寫檔和跑指令都會被拒；"
+    "要子代理寫檔或跑指令，先請使用者把對話切到 Auto 或 YOLO"
+)
 _NO_TEXT = "(子代理無文字產出)"
 # 父請求的目標標頭不屬於子代理：留著會讓 MonitorLayer 把父靈魂或父 session 認成目標
 # （ADR-0245 修補）
@@ -507,6 +514,8 @@ async def _run_subagent(
         )
         async with deadline:
             scope = await _subagent_scope(base_ctx, sub_identity, read_only, parent_stream_id)
+            if notices is not None and subagent_writes_held(base_ctx, read_only=scope.read_only):
+                notices.append({"kind": NOTICE_MANUAL_WRITES})
             reply = await _unless_parent_stops(
                 _assemble_and_run(
                     goal=goal,
@@ -735,6 +744,8 @@ def _notice_notes(notices: Sequence[dict[str, Any]]) -> list[str]:
         elif kind == NOTICE_TOOL_HALLUCINATION:
             tools = single_line(str(params.get("tools") or "?"))
             notes.append(SUBAGENT_TOOL_HALLUCINATION.format(tools=tools))
+        elif kind == NOTICE_MANUAL_WRITES:
+            notes.append(SUBAGENT_MANUAL_WRITES)
     return list(dict.fromkeys(notes))
 
 
