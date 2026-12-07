@@ -10,6 +10,9 @@ export function useArtifactExtractor(activeSessionId: string, isSending: boolean
   const activeStreamingArtifacts = useRef<Map<number, string>>(new Map());
   const scope = useRef(captureRequestScope());
   const mounted = useRef(true);
+  // 串流中加的成品記著目前的對話（ADR-0348 修訂 B1）；processStreamChunk 是穩定的 callback，從 ref 讀
+  const sessionRef = useRef(activeSessionId);
+  useEffect(() => { sessionRef.current = activeSessionId; }, [activeSessionId]);
 
   useEffect(() => {
     mounted.current = true;
@@ -42,7 +45,7 @@ export function useArtifactExtractor(activeSessionId: string, isSending: boolean
         discovered.forEach((art, idx) => {
           const known = activeStreamingArtifacts.current.get(idx);
           if (known === undefined) {
-            const aid = addArtifact(art);
+            const aid = addArtifact({ ...art, sessionId: sessionRef.current });
             activeStreamingArtifacts.current.set(idx, aid);
             lastAid = aid;
           } else if (artifacts.some((a) => a.id === known)) {
@@ -90,10 +93,10 @@ export function useArtifactExtractor(activeSessionId: string, isSending: boolean
     // 由舊到新、每個記著來源回覆；去重只在同一則回覆裡（extractArtifacts 已做），
     // 不同回覆的成品一字不差也各留一個。loadArtifacts 整批換掉並決定選哪一個。
     const linear = getLinearMessages(history);
-    const allExtracted: (ExtractedArtifact & { nodeId: string })[] = [];
+    const allExtracted: (ExtractedArtifact & { nodeId: string; sessionId: string })[] = [];
     linear.forEach(m => {
       if (m.role === 'assistant' && m.content) {
-        extractArtifacts(m.content).forEach(art => allExtracted.push({ ...art, nodeId: m.id }));
+        extractArtifacts(m.content).forEach(art => allExtracted.push({ ...art, nodeId: m.id, sessionId: activeSessionId }));
       }
     });
     loadArtifacts(allExtracted);

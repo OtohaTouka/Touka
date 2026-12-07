@@ -237,7 +237,7 @@ export default function ArtifactView() {
 
 /** 檢查結果要記在哪個成品（ADR-0339）；串流中還沒綁到回覆節點時 nodeId 是 undefined。 */
 const checkTarget = (artifact: Artifact, kind: CheckTarget['kind']): CheckTarget =>
-  ({ nodeId: artifact.nodeId, kind, title: artifact.title, content: artifact.content });
+  ({ nodeId: artifact.nodeId, kind, title: artifact.title, content: artifact.content, sessionId: artifact.sessionId });
 
 function WebRenderer({ artifact, scaleMode }: { artifact: Artifact, scaleMode: 'fit' | 'original' }) {
   const { content } = artifact;

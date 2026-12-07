@@ -17,7 +17,7 @@ export function CheckedFrame({ title, target, docKey, build }: {
 }) {
   const { t } = useTranslation();
   const { frameRef, srcDoc, nonce, liveRun, onLoad, status, problems } = useArtifactRenderReport(target, docKey, build);
-  useChatSignalRelay(frameRef, nonce, liveRun);
+  useChatSignalRelay(frameRef, nonce, liveRun, target.sessionId);
   return (
     <div className="flex h-full w-full flex-col">
       {status === 'navigated' ? (
