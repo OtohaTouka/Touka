@@ -100,6 +100,7 @@ test("點擊成品送回一句固定的話：開關、真人判斷、冷卻、�
     await holdModelCall(1);
     await sendMessage(page, "E2E 點擊：扣住這一輪");
     await modelHolding();
+    await page.waitForTimeout(ACTIVATION_WAIT_MS); // 按 Enter 的上層操作過期：擋下這一下的只剩「在想」
     await inFrame(page, CHAT_TOUCH_HEAD).click();
     await page.waitForTimeout(2_000);
     await releaseModel();

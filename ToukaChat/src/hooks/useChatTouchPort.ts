@@ -62,7 +62,8 @@ function recordFocusEntry(): void {
     && getSystemEpoch() - useChatTouchPort.getState().parentInputAt >= ACTIVATION_WINDOW_MS;
   useChatTouchPort.setState({ focusEntry: clean ? document.activeElement : null });
 }
-const clearFocusEntry = () => useChatTouchPort.setState({ focusEntry: null });
+/** 焦點回到上層：清掉，也算一次上層操作（框能 `parent.focus()` 把焦點彈回上層再搶回，之後要等滿 5.5 秒才算乾淨）。 */
+const clearFocusEntry = () => useChatTouchPort.setState({ focusEntry: null, parentInputAt: getSystemEpoch() });
 
 type SendStream = ReturnType<typeof useChatStream>['handleSendStream'];
 

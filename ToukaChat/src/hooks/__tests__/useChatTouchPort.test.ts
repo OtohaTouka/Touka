@@ -121,7 +121,7 @@ describe('上層自己的操作', () => {
 
 describe('焦點怎麼進框的', () => {
   it('上層失去焦點時有真人操作、上層自己 5.5 秒內沒操作，才記下焦點進了哪裡；回到上層就清掉', () => {
-    renderPort();
+    const view = renderPort();
     const frame = document.createElement('iframe');
     document.body.appendChild(frame);
     let active = true;
@@ -132,13 +132,20 @@ describe('焦點怎麼進框的', () => {
       act(() => { fireEvent.blur(window); }); // 真人點框
       expect(port().focusEntry).toBe(frame);
       act(() => { fireEvent.focus(window); });
+      expect(port()).toMatchObject({ focusEntry: null, parentInputAt: NOW }); // 回到上層也算一次上層操作
+      act(() => { fireEvent.blur(window); }); // 框 parent.focus() 彈回上層、馬上再搶回：不算乾淨
       expect(port().focusEntry).toBeNull();
+      useChatTouchPort.setState({ parentInputAt: NOW - ACTIVATION_WINDOW_MS });
       active = false; // 框自己 focus()：沒有真人操作
       act(() => { fireEvent.blur(window); });
       expect(port().focusEntry).toBeNull();
       active = true;
       useChatTouchPort.setState({ parentInputAt: NOW - 50 }); // 點了上層、框馬上搶回焦點
       act(() => { fireEvent.blur(window); });
+      expect(port().focusEntry).toBeNull();
+      view.unmount(); // 卸載後不再記
+      useChatTouchPort.setState({ parentInputAt: 0 });
+      fireEvent.blur(window);
       expect(port().focusEntry).toBeNull();
     } finally {
       Reflect.deleteProperty(document, 'activeElement');
