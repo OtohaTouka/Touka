@@ -38,8 +38,10 @@ from src.tools.builtin.schemas import (
 )
 from src.tools.mission_tools import MISSION_TOOLS_SCHEMA, mission_tools
 from src.tools.project_tools import PROJECT_TOOLS_SCHEMA
-from src.tools.terminal import EXECUTE_COMMAND_SCHEMA
+from src.tools.terminal import BASH_SCHEMA, EXECUTE_COMMAND_SCHEMA
 from src.tools.vault_tools import VAULT_TOOLS_SCHEMA
+from src.utils import command_safety
+from src.utils.command_safety import effective_shell, shell_note
 from src.utils.permission_grants import NameGrant
 
 # --------------------------------------------------------------------------- #
@@ -206,6 +208,27 @@ def test_execute_command_boundary_notes():
     desc = _fn(EXECUTE_COMMAND_SCHEMA)["description"]
     assert "何時不要用" in desc
     assert "read" in desc  # 檔案讀寫優先走統一檔案動詞
+
+
+def test_execute_command_describes_the_shell_it_really_runs():
+    """開發者通道回報 #1：說明照 effective_shell 實際用的 shell 寫，舊名 shim 也一樣。"""
+    note = shell_note(effective_shell())
+    assert note in _fn(EXECUTE_COMMAND_SCHEMA)["description"]
+    assert note in _fn(BASH_SCHEMA)["description"]
+
+
+def test_execute_command_says_bash_on_linux(monkeypatch):
+    """Docker（Linux）一律 bash、不看 env：說明不再寫 PowerShell 或 WSL。"""
+    monkeypatch.setattr(command_safety, "sys", SimpleNamespace(platform="linux"))
+    note = shell_note(effective_shell())
+    assert "bash" in note
+    assert "env" in note
+    assert "PowerShell 或 WSL" not in note
+
+
+def test_execute_command_text_is_unchanged_on_windows(monkeypatch):
+    monkeypatch.setattr(command_safety, "sys", SimpleNamespace(platform="win32"))
+    assert shell_note(effective_shell()) == "在個人硬碟沙盒中執行 PowerShell 或 WSL 指令"
 
 
 def test_mission_tools_identity_note_and_intent():

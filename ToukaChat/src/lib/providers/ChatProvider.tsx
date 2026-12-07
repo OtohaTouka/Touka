@@ -13,6 +13,7 @@ import { getSystemEpoch } from "../time_utils";
 import { useArtifactExtractor } from "@/hooks/useArtifactExtractor";
 import { useChatSignalSync } from "@/hooks/useChatSignal";
 import { useChatStream } from "@/hooks/useChatStream";
+import { resetTouchStreak, useChatTouchPortSync } from "@/hooks/useChatTouchPort";
 import { usePendingRequestQueue } from "@/hooks/usePendingRequestQueue";
 import { useStreamRegistry } from "./StreamRegistryProvider";
 import { logSSOTError, errorMsg, getResponseErrorCode } from "@/lib/error_handler";
@@ -170,6 +171,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     staticHistory, activeSessionId, setActiveSessionId, enqueueInstall, enqueueAsk,
     isIncognitoSession,
   });
+  // ADR-0348 修訂 B2：成品框點擊的送出口；打字送出經 trackSend（送出進行中旗標）
+  const trackSend = useChatTouchPortSync({ sessionId: activeSessionId, session: storedSession, selectedModel, authLevel,
+    incognito: isIncognito, isSending, sendStream: handleSendStream });
 
   // ── ADR-0080 artifact 協調：active session 串流即時更新 + 完成回填 staticHistory ──
   // 即時 artifact 只對 active session 生效（背景串流不打擾面板），且只在還在送的時候餵
@@ -193,7 +197,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const activeIdRef = useRef(activeSessionId);
   useEffect(() => { activeIdRef.current = activeSessionId; }, [activeSessionId]);
 
-  const handleSend = useCallback(async (customText?: string, parentIdOverride?: string | null) => {
+  const sendTyped = useCallback(async (customText?: string, parentIdOverride?: string | null) => {
     const textToSend = customText ?? inputValueRef.current;
     if ((!textToSend.trim() && !attachment) || isSending) return;
     
@@ -208,6 +212,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       setAuthLevel((await refreshSessions()).find(s => s.id === activeSessionId)?.auth_level || 'Manual');
     }
     return handleSendStream(textToSend, attachment, parentIdOverride, () => {
+        resetTouchStreak(); // 你自己送出了一則：連續點擊次數歸零（ADR-0348 修訂 B2）
         if (!customText) setInputValue("");
         setAttachment(null);
     }, sessionId => {
@@ -216,6 +221,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     });
   }, [isSending, attachment, sessions, activeSessionId, selectedModel, isIncognito, updateSession,
       refreshSessions, setAuthLevel, handleSendStream, setInputValue]);
+  const handleSend = useCallback((customText?: string, parentIdOverride?: string | null) =>
+    trackSend(() => sendTyped(customText, parentIdOverride)), [trackSend, sendTyped]);
 
   // 後端只讓 admin 或靈魂擁有者存成 Auto／YOLO，其他人會被存成 Manual（ADR-0246）。
   // 存檔後重讀清單，顯示後端實際存下的模式，不等重新載入。

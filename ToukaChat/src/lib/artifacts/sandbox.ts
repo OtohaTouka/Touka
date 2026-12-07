@@ -15,6 +15,7 @@ import {
 } from './renderCheck';
 import { CHAT_SIGNAL_CHANNEL, CHAT_SIGNAL_STATES } from './chatSignal';
 import { CHAT_EMOTIONS } from './emotionTag';
+import { CHAT_TOUCH_CHANNEL } from './chatTouch';
 
 // 預覽 iframe 的 CSP（離線、無外連、僅 inline）。
 // ADR-0114 複審：img/font/media-src 不放行 `https:`——否則惡意 artifact 可把資料編碼進
@@ -89,13 +90,14 @@ window.addEventListener("load",function(){setTimeout(function(){post({type:"repo
  * 只認一開始存下的 `parent`、這個 nonce、名單內的值；名單由常數放進來。一個監聽出錯不影響其他的，
  * 錯誤留到下一個 task 再丟（回報程式記得到，靈魂下一輪看得到）。一般屬性（成品頂層寫
  * `const toukaChat` 不會整段 script 出錯）；成品可以不理或改掉它，影響只限它自己。
+ * `touch(part)`（ADR-0348 修訂 B2）把點了哪個部位送給 parent；收不收、名單與句子都由頁面決定。
  */
 export function buildChatSignalHelper(nonce: string): string {
   return `<script>
-(function(){var P=window.parent,C=${JSON.stringify(CHAT_SIGNAL_CHANNEL)},N=${JSON.stringify(nonce)},S=${JSON.stringify(CHAT_SIGNAL_STATES)},E=${JSON.stringify(CHAT_EMOTIONS)},cur={state:S[0],emotion:E[0]},L=[];
+(function(){var P=window.parent,C=${JSON.stringify(CHAT_SIGNAL_CHANNEL)},T=${JSON.stringify(CHAT_TOUCH_CHANNEL)},N=${JSON.stringify(nonce)},S=${JSON.stringify(CHAT_SIGNAL_STATES)},E=${JSON.stringify(CHAT_EMOTIONS)},cur={state:S[0],emotion:E[0]},L=[];
 function give(f){try{f({state:cur.state,emotion:cur.emotion});}catch(x){setTimeout(function(){throw x;});}}
 window.addEventListener("message",function(e){var d=e&&e.data;if(e.source!==P||!d||d.channel!==C||d.nonce!==N||d.type!=="state"||S.indexOf(d.state)<0||E.indexOf(d.emotion)<0)return;cur={state:d.state,emotion:d.emotion};L.slice().forEach(give);});
-window.toukaChat=Object.freeze({onState:function(f){if(typeof f!=="function")return function(){};L.push(f);give(f);return function(){var i=L.indexOf(f);if(i>=0)L.splice(i,1);};}});
+window.toukaChat=Object.freeze({onState:function(f){if(typeof f!=="function")return function(){};L.push(f);give(f);return function(){var i=L.indexOf(f);if(i>=0)L.splice(i,1);};},touch:function(p){P.postMessage({channel:T,nonce:N,type:"touch",part:String(p)},"*");}});
 })();
 </script>`;
 }

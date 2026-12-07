@@ -65,6 +65,7 @@ from src.utils.command_safety import (
     RUNNABLE_STRATEGIES,
     effective_shell,
     has_chaining_metacharacters,
+    shell_note,
 )
 from src.utils.isolation_policy import IsolationLevel
 from src.utils.presence import (
@@ -796,7 +797,8 @@ async def execute_command(
     Args:
         command: 要執行的完整的 Shell 指令.
         identity: 執行者的 Agent 身份物件.
-        env: 執行環境類型 ('powershell' 或 'wsl')。預設為 'powershell'.
+        env: 執行環境類型 ('powershell' 或 'wsl')，只有 Windows 看；非 Windows 一律 bash
+            （見 effective_shell）.
         background: True＝長指令背景執行、立即回 running handle 不阻塞（P2b）。
         save_output: True＝把 Touka 收到的完整輸出存進個人空間的 ``outputs/commands/``，結果附
             位置、大小與 sha256（第 22 項 E2）；被停止的存下已收到的部分。要不要核准照舊只看指令。
@@ -1117,12 +1119,16 @@ def _wrap_output(
 
 # --- [Schema 定義] ---
 
+_SHELL_NOTE = shell_note(effective_shell())  # 平台在行程內不變：載入時定一次（開發者通道回報 #1）
+
 EXECUTE_COMMAND_SCHEMA = {
     "type": "function",
     "function": {
         "name": "execute_command",
         "description": (
-            "指令執行：在個人硬碟沙盒中執行 PowerShell 或 WSL 指令。安全指令立即"
+            "指令執行："
+            + _SHELL_NOTE
+            + "。安全指令立即"
             "執行並回結果；危險指令回 approval_pending（含 execution_id）——不會"
             "卡住你，可先做其他事，之後用 get_command_result 取結果（核准與否由"
             "使用者在 ToukaUI 決定）。長時間指令（測試套件／建置）設 background=true "
@@ -1220,10 +1226,7 @@ BASH_SCHEMA = {
     "type": "function",
     "function": {
         "name": "bash",
-        "description": (
-            "（已由 execute_command 取代）指令執行：在個人硬碟沙盒中執行 "
-            "PowerShell 或 WSL 指令。"
-        ),
+        "description": "（已由 execute_command 取代）指令執行：" + _SHELL_NOTE + "。",
         "parameters": EXECUTE_COMMAND_SCHEMA["function"]["parameters"],
     },
 }

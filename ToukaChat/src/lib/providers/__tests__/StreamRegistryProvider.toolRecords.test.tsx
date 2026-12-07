@@ -9,6 +9,7 @@ import type { Session } from '@/lib/types';
 import type { ChatMessage } from '@/lib/connections';
 import type { StartStreamParams } from '../StreamRegistryProvider';
 import { GROUP_CHAT_ID } from '@/lib/chat/messageNavigation';
+import { clearRenderChecks, recordRenderCheck } from '@/lib/artifacts/renderCheckResults';
 
 const h = vi.hoisted(() => ({
   sessions: [] as Session[], wire: vi.fn(),
@@ -88,5 +89,23 @@ describe('StreamRegistryProvider sends tool records (ADR-0319)', () => {
   it('adds records in incognito chats too', async () => {
     const sent = await sentMessages('synthetic', { incognito: true });
     expect(sent[1].content).toMatch(/^〔工具紀錄/);
+  });
+});
+
+describe('StreamRegistryProvider 點擊送出不附預覽結果（ADR-0348 修訂 B2）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearRenderChecks();
+    h.sessions = [{ id: 's1', title: 't', messages: baseTree, updatedAt: 1 }];
+    h.wire.mockResolvedValue(undefined);
+    recordRenderCheck('a1', '<p>x</p>', { kind: 'web', title: 'Page', status: 'error', problems: ['frame-written text'] });
+  });
+
+  it('平常照附上一則回覆的預覽結果；skipArtifactChecks 就不附', async () => {
+    await sentMessages('synthetic');
+    expect(h.wire.mock.calls[0][1].artifactChecks?.items).toHaveLength(1);
+    h.wire.mockClear();
+    await sentMessages('synthetic', { skipArtifactChecks: true });
+    expect(h.wire.mock.calls[0][1].artifactChecks).toBeUndefined();
   });
 });

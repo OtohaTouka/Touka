@@ -39,6 +39,11 @@ describe("artifact security invariants (static source scan, ADR-0114)", () => {
     "../chatSignal.ts",
     "../../../hooks/useChatSignal.ts",
     "../../../hooks/useChatSignalRelay.ts",
+    // ADR-0348 修訂 B2：收框的點擊、送固定句子的父層程式
+    "../chatTouch.ts",
+    "../../../hooks/useChatTouch.ts",
+    "../../../hooks/useChatTouchPort.ts",
+    "../../../components/artifacts/TouchSwitch.tsx",
   ])("#1 %s never executes code (no eval(...) / new Function(...) call)", (file) => {
     const src = read(file);
     expect(src).not.toMatch(/\beval\s*\(/);
