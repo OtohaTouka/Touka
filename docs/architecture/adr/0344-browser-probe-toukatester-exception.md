@@ -4,6 +4,7 @@
 - 日期：2026-12-04
 - 決策者：維護者（總覽板第 151 項，12/04 00:23 回「151 全部照建議」，第 2 題選甲）
 - 修訂：[ADR-0214](0214-standalone-smoke-data-and-metered-api-boundaries.md)（DATA_PROTECTION 的受管測試例外；已回指）
+- 被修訂：2026-12-08 遊戲彩排期間另加一段暫時的「彩排代操作例外」：継初、継燈可經網頁用維護者自己登入的帳號登記遊戲專案、送三種彩排訊息，花費在彩排期間常設同意；彩排結束就移除（by [ADR-0349](0349-rehearsal-owner-account-exception.md)）
 - 其他相關：[ADR-0335](0335-dev-channel.md) §8（同一段的開發者通道例外，寫法照它）、[ADR-0295](0295-real-e2e-verification.md)（不花額度的實際驗證）、禁令 61（會計量的測試逐批同意）
 - 影響範圍：`AGENTS.md`（DATA_PROTECTION 一段）；程式不動
 
