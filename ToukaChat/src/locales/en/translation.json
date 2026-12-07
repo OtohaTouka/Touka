@@ -2745,7 +2745,7 @@
     },
     "touch": {
       "switch": "Send clicks to the chat",
-      "hint": "Clicking her sends her a fixed line. Clicks in the first 5 seconds after turning this on, or within 5 seconds after she replies, don't count. Up to 3 per minute.",
+      "hint": "Clicking her sends her a fixed line. Clicks within 5 seconds of turning this on, clicking or typing elsewhere on the page, or her finishing a reply don't count. Up to 3 per minute.",
       "too_fast": "Too fast. She'll only move.",
       "streak_off": "5 clicks in a row without typing, so this was turned off. Turning it on again allows 1 more; sending a typed message resets the count.",
       "hidden_off": "The tab went to the background, so this was turned off."

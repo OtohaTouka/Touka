@@ -42,13 +42,14 @@ describe('合句', () => {
 
 describe('looksHuman', () => {
   const now = 100_000;
-  const human = { activationActive: true, activeIsFrame: true, hasFocus: true, visible: true, parentInputAt: 0, now };
+  const human = { activationActive: true, activeIsFrame: true, focusEnteredCleanly: true, hasFocus: true, visible: true, parentInputAt: 0, now };
   it('框裡剛有真人操作、焦點在框上、分頁看得見、上層自己最近沒有真人操作', () => {
     expect(looksHuman(human)).toBe(true);
   });
   it('任何一項不成立都不算；上層自己在時間窗內有操作也不算（框搶焦點、使用者在輸入框打字）', () => {
     expect(looksHuman({ ...human, activationActive: false })).toBe(false);
     expect(looksHuman({ ...human, activeIsFrame: false })).toBe(false);
+    expect(looksHuman({ ...human, focusEnteredCleanly: false })).toBe(false); // 框自己搶到的焦點
     expect(looksHuman({ ...human, hasFocus: false })).toBe(false);
     expect(looksHuman({ ...human, visible: false })).toBe(false);
     expect(looksHuman({ ...human, parentInputAt: now - ACTIVATION_WINDOW_MS + 1 })).toBe(false);
@@ -80,6 +81,7 @@ describe('touchAllowedFor', () => {
     expect(touchAllowedFor({ ...ok, authLevel: 'YOLO' })).toBe(false);
     expect(touchAllowedFor({ ...ok, session: { ...home, auth_level: 'YOLO' } })).toBe(false);
     expect(touchAllowedFor({ ...ok, session: { ...home, deepResearch: true } })).toBe(false);
+    expect(touchAllowedFor({ ...ok, session: { ...home, mcpDispatcher: true } })).toBe(false);
     expect(touchAllowedFor({ ...ok, session: { ...home, agent_id: null } })).toBe(false);
     expect(touchAllowedFor({ ...ok, session: undefined })).toBe(false);
   });

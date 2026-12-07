@@ -3,7 +3,8 @@
  *
  * - 開關跟著這個預覽框（元件自己的狀態），預設關；換了成品、對話變成不開放就關。
  * - 收下一下點擊要全部成立：這個框、這個 nonce、名單內的部位、`liveRun` 在；開關開著；成品是目前的對話、
- *   對話在待機而且已經待機 `ACTIVATION_WINDOW_MS` 以上；過了上一批最後一下之後的冷卻期；像真人（`looksHuman`）。
+ *   對話在待機而且已經待機 `ACTIVATION_WINDOW_MS` 以上；過了上一批最後一下之後的冷卻期；像真人（`looksHuman`，
+ *   含焦點是真人點進這個框的）。
  *   不成立的點擊只在框裡演，不收，也不重設合併計時。
  * - 停手 `TOUCH_MERGE_MS` 後合成一句，送出前再檢查一次，不成立就放棄、不重試。離開待機時取消還沒送的那批。
  */
@@ -88,7 +89,7 @@ export function useChatTouch(
     cancel();
   }, [chatState, currentSession, cancel]);
 
-  // 開關關了、框的文件換了：不送還沒送的那批
+  // 開關關了、框的文件換了、卸載：不送還沒送的那批（卸載時也會跑這個清理）
   useEffect(() => { if (!enabled) cancel(); }, [enabled, cancel]);
   useEffect(() => cancel, [nonce, cancel]);
 
@@ -118,6 +119,7 @@ export function useChatTouch(
       const human = looksHuman({
         activationActive: navigator.userActivation?.isActive === true,
         activeIsFrame: document.activeElement === frame,
+        focusEnteredCleanly: useChatTouchPort.getState().focusEntry === frame,
         hasFocus: document.hasFocus(),
         visible: document.visibilityState === 'visible',
         parentInputAt: useChatTouchPort.getState().parentInputAt,
@@ -134,11 +136,8 @@ export function useChatTouch(
       };
     };
     window.addEventListener('message', onMessage);
-    return () => {
-      window.removeEventListener('message', onMessage);
-      cancel();
-    };
-  }, [frameRef, flush, cancel]);
+    return () => window.removeEventListener('message', onMessage);
+  }, [frameRef, flush]);
 
   const setEnabled = useCallback((on: boolean) => {
     if (on) markParentInput(); // 按開關本身就是上層的操作

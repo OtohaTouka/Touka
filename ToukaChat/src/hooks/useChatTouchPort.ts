@@ -7,28 +7,31 @@
  * - `inFlight`：打字送出與點擊送出從進入到 startStream 回來的件數；`streak`：連續幾則點擊之間沒打字送出
  *   （你自己送出一則就歸零，`resetTouchStreak`）；
  *   `sentAt`：點擊送出的時間（每分鐘上限的滑動時間窗）。全域一份，預覽框重掛不歸零。
- * - `parentInputAt`：上層頁面自己最後一次收到鍵盤或指標操作的時間。框裡的操作不會傳到上層，
+ * - `parentInputAt`：上層頁面自己最後一次收到鍵盤、輸入法或指標操作的時間。框裡的操作不會傳到上層，
  *   所以這裡記到的都不是點框。比瀏覽器算真人操作的事件多記一些，只會更嚴。
+ * - `focusEntry`：上層失去焦點那一刻焦點進了哪個元素，只在那時有真人操作、上層自己 `ACTIVATION_WINDOW_MS`
+ *   內沒操作才記（真人點框）；框自己 `focus()` 搶的、點了上層後馬上被搶回的都記 null。焦點回到上層就清掉。
  */
 import { useCallback, useEffect, useRef } from 'react';
 import { create } from 'zustand';
 import type { Session } from '@/lib/types';
 import { getSystemEpoch } from '@/lib/time_utils';
 import { useInterjectionStore } from '@/lib/chat/interjectionStore';
-import { touchAllowedFor } from '@/lib/artifacts/chatTouch';
+import { ACTIVATION_WINDOW_MS, touchAllowedFor } from '@/lib/artifacts/chatTouch';
 import type { useChatStream } from './useChatStream';
 
 export interface ChatTouchPortState {
   touchAllowed: boolean;
   sendFixed: ((sessionId: string, text: string) => boolean) | null;
   parentInputAt: number;
+  focusEntry: Element | null;
   sentAt: number[];
   streak: number;
   inFlight: number;
 }
 
 export const useChatTouchPort = create<ChatTouchPortState>(() => ({
-  touchAllowed: false, sendFixed: null, parentInputAt: 0, sentAt: [], streak: 0, inFlight: 0,
+  touchAllowed: false, sendFixed: null, parentInputAt: 0, focusEntry: null, sentAt: [], streak: 0, inFlight: 0,
 }));
 
 /** 上層自己有操作（或使用者剛打開開關）：這段時間內框裡的真人操作不算點框。 */
@@ -48,7 +51,18 @@ export function recordTouchSent(now: number): number {
   return streak + 1;
 }
 
-const PARENT_INPUT_EVENTS = ['keydown', 'mousedown', 'pointerdown', 'pointerup', 'touchend'] as const;
+const PARENT_INPUT_EVENTS = ['keydown', 'beforeinput', 'compositionend', 'mousedown', 'pointerdown', 'pointerup', 'touchend'] as const;
+
+/**
+ * 上層失去焦點（焦點進了框或別處）：那一刻像真人點進去的才記下進了哪個元素。掛在 window、不用 capture：
+ * blur／focus 不往上傳，收到的只有 window 自己的（元素的不會到這裡）。
+ */
+function recordFocusEntry(): void {
+  const clean = navigator.userActivation?.isActive === true
+    && getSystemEpoch() - useChatTouchPort.getState().parentInputAt >= ACTIVATION_WINDOW_MS;
+  useChatTouchPort.setState({ focusEntry: clean ? document.activeElement : null });
+}
+const clearFocusEntry = () => useChatTouchPort.setState({ focusEntry: null });
 
 type SendStream = ReturnType<typeof useChatStream>['handleSendStream'];
 
@@ -96,8 +110,12 @@ export function useChatTouchPortSync(input: ChatTouchPortInput): <T>(run: () => 
     useChatTouchPort.setState({ sendFixed });
     const onInput = () => markParentInput();
     for (const type of PARENT_INPUT_EVENTS) window.addEventListener(type, onInput, true);
+    window.addEventListener('blur', recordFocusEntry);
+    window.addEventListener('focus', clearFocusEntry);
     return () => {
       for (const type of PARENT_INPUT_EVENTS) window.removeEventListener(type, onInput, true);
+      window.removeEventListener('blur', recordFocusEntry);
+      window.removeEventListener('focus', clearFocusEntry);
       useChatTouchPort.setState({ sendFixed: null, touchAllowed: false });
     };
   }, [track]);

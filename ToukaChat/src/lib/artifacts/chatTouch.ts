@@ -62,6 +62,8 @@ export interface HumanSignals {
   activationActive: boolean;
   /** `document.activeElement` 是這個框。 */
   activeIsFrame: boolean;
+  /** 焦點是真人點進這個框的（上層失去焦點那一刻有真人操作、上層自己最近沒操作），不是框自己 `focus()` 搶的。 */
+  focusEnteredCleanly: boolean;
   hasFocus: boolean;
   visible: boolean;
   /** 上層頁面自己最後一次收到操作的時間。 */
@@ -70,11 +72,12 @@ export interface HumanSignals {
 }
 
 /**
- * 像不像真人點了這個框：有真人操作、焦點在框上、分頁看得見，而且上層自己最近沒有操作。
- * 最後一項排除「使用者在上層打字或按開關、框趁機搶焦點」：那時的真人操作不是點框得來的。
+ * 像不像真人點了這個框：有真人操作、焦點在框上而且是真人點進來的、分頁看得見，上層自己最近沒有操作。
+ * 排除框趁使用者在上層打字或按開關時搶焦點，也排除框自己搶到焦點後、使用者以為在輸入框而按下的鍵。
  */
 export function looksHuman(s: HumanSignals): boolean {
-  return s.activationActive && s.activeIsFrame && s.hasFocus && s.visible && s.now - s.parentInputAt >= ACTIVATION_WINDOW_MS;
+  return s.activationActive && s.activeIsFrame && s.focusEnteredCleanly && s.hasFocus && s.visible
+    && s.now - s.parentInputAt >= ACTIVATION_WINDOW_MS;
 }
 
 /** 滑動時間窗裡送過幾則。 */
@@ -87,16 +90,16 @@ const normalized = (id: string) => canonicalSoulId(id).toLowerCase();
 
 /**
  * 哪些對話開放點擊：靈魂的家對話（不含舊家、無痕、群聊），模型選的就是這個靈魂，
- * 畫面上與存下來的模式都是 Manual 或 Auto（沒存過算 Manual），沒開深入研究。
+ * 畫面上與存下來的模式都是 Manual 或 Auto（沒存過算 Manual），沒開深入研究與 MCP 動態掛載。
  * 子對話照禁令 57 指家對話以外的對話，一樣不開放。
  */
 export function touchAllowedFor({ session, selectedModel, authLevel, incognito }: {
-  session: Pick<Session, 'is_home' | 'is_old_home' | 'agent_id' | 'auth_level' | 'deepResearch'> | undefined;
+  session: Pick<Session, 'is_home' | 'is_old_home' | 'agent_id' | 'auth_level' | 'deepResearch' | 'mcpDispatcher'> | undefined;
   selectedModel: string;
   authLevel: string;
   incognito: boolean;
 }): boolean {
-  if (!session || !session.is_home || session.is_old_home || incognito || session.deepResearch) return false;
+  if (!session || !session.is_home || session.is_old_home || incognito || session.deepResearch || session.mcpDispatcher) return false;
   const soul = session.agent_id;
   if (!soul || normalized(soul) === GROUP_CHAT_ID.toLowerCase()) return false;
   if (!selectedModel || normalized(selectedModel) !== normalized(soul)) return false;

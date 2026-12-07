@@ -26,8 +26,9 @@ let visibility: DocumentVisibilityState = 'visible';
 
 function setup(target: CheckTarget = TARGET) {
   const view = render(<CheckedFrame title="Web Artifact" target={target} docKey="k1" build={build} />);
-  const rerender = (next: CheckTarget) => view.rerender(<CheckedFrame title="Web Artifact" target={next} docKey="k1" build={build} />);
+  const rerender = (next: CheckTarget, docKey = 'k1') => view.rerender(<CheckedFrame title="Web Artifact" target={next} docKey={docKey} build={build} />);
   const frame = () => screen.queryByTitle('Web Artifact') as HTMLIFrameElement | null;
+  useChatTouchPort.setState({ focusEntry: frame() }); // 焦點是真人點進這個框的
   Object.defineProperty(document, 'activeElement', { configurable: true, get: () => (focusedFrame ? frame() : document.body) });
   const post = (data: Record<string, unknown>, source: Window | null = frame()?.contentWindow ?? null) =>
     act(() => { window.dispatchEvent(new MessageEvent('message', { data: { nonce: nonces.at(-1), ...data }, source })); });
@@ -36,7 +37,7 @@ function setup(target: CheckTarget = TARGET) {
   const wait = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
   const toggle = () => screen.queryByRole('switch');
   const turnOn = () => { fireEvent.click(toggle()!); wait(ACTIVATION_WINDOW_MS); };
-  return { frame, post, touch, wait, toggle, turnOn, rerender };
+  return { frame, post, touch, wait, toggle, turnOn, rerender, unmount: view.unmount };
 }
 
 beforeEach(() => {
@@ -130,12 +131,14 @@ describe('收下與送出', () => {
     expect(send).toHaveBeenCalledWith('s1', 'chat.touch.sentence');
   });
 
-  it('不像真人（沒有真人操作、焦點不在框、分頁看不見）、上層自己剛有操作：都不收', () => {
+  it('不像真人（沒有真人操作、焦點不在框或是框自己搶到的、分頁看不見）、上層自己剛有操作：都不收', () => {
     const f = setup();
     f.turnOn();
     const tryOnce = () => { f.touch('head'); f.wait(TOUCH_MERGE_MS); };
     activation = false; tryOnce(); activation = true;
     focusedFrame = false; tryOnce(); focusedFrame = true;
+    useChatTouchPort.setState({ focusEntry: null }); tryOnce(); // 框自己 focus()，之後的按鍵落進框裡
+    useChatTouchPort.setState({ focusEntry: document.body }); tryOnce(); useChatTouchPort.setState({ focusEntry: f.frame() });
     vi.mocked(document.hasFocus).mockReturnValue(false); tryOnce(); vi.mocked(document.hasFocus).mockReturnValue(true);
     useChatTouchPort.setState({ parentInputAt: getSystemEpoch() }); tryOnce();
     expect(send).not.toHaveBeenCalled();
@@ -174,6 +177,21 @@ describe('收下與送出', () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  it('合併的 1.5 秒內框換了文件或卸載：那批不送；換文件時開關保留', () => {
+    const f = setup();
+    f.turnOn();
+    f.touch('head');
+    f.rerender(TARGET, 'k2'); // 網頁成品切縮放：換文件、不卸載
+    f.wait(TOUCH_MERGE_MS * 2);
+    expect(send).not.toHaveBeenCalled();
+    expect(f.toggle()?.getAttribute('aria-checked')).toBe('true');
+    f.post({ channel: CHECK_CHANNEL, type: 'hello', run: 'r2' });
+    f.touch('head');
+    f.unmount();
+    f.wait(TOUCH_MERGE_MS * 2);
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('離開待機又很快回到待機：還沒送的那批照樣取消', () => {
     const f = setup();
     f.turnOn();
@@ -208,8 +226,8 @@ describe('收下與送出', () => {
     const f = setup();
     f.turnOn();
     f.touch('head');
-    act(() => { change(); });
-    f.wait(TOUCH_MERGE_MS * 3);
+    act(() => { change(); vi.advanceTimersByTime(TOUCH_MERGE_MS); }); // 計時器在重畫前到點：驗的是送出前那一關
+    f.wait(TOUCH_MERGE_MS * 2);
     expect(send).not.toHaveBeenCalled();
   });
 });

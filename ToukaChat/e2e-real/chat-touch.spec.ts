@@ -6,8 +6,8 @@ import { CHAT_TOUCH_HAND, CHAT_TOUCH_HEAD, CHAT_TOUCH_REQUEST, WEB_ORIGIN } from
 import { composer, loginInBrowser, sendMessage, shot } from "./lib/ui";
 
 // ADR-0348 修訂 B2（Touka 娘前置 PR B2）：家對話裡的成品，打開開關後，真人點框會送一句固定的話。
-// 框自己呼叫、框搶焦點、剛回完補點、在想時點，都不送；送出的那一則不附預覽結果，也不動輸入框。
-// 每分鐘上限、夾附件、等著送出時切對話只用單元測試（要等一分鐘、要走檔案選擇器、時序靠計時器）。
+// 框自己呼叫、框搶焦點（含之後的按鍵）、剛回完補點、在想時點，都不送；送出的那一則不附預覽結果，也不動輸入框。
+// 只用單元測試的：每分鐘上限（e2e 要多跑約 30 秒的 4 批，假計時器更準）、夾附件（要走檔案選擇器）、等著送出時切對話（時序靠計時器）。
 
 const FRAME = 'iframe[title="Web Artifact"]';
 /** 頁面的 ACTIVATION_WINDOW_MS（5.5 秒）再留一點。 */
@@ -21,6 +21,11 @@ async function replyDone(page: Page): Promise<void> {
 
 const touchSwitch = (page: Page) => page.getByRole("switch", { name: "讓點擊送進對話" });
 const inFrame = (page: Page, id: string) => page.frameLocator(FRAME).locator(`#${id}`);
+/** 呼叫框裡的 stopAuto／startAuto（evaluate 不算真人操作）。 */
+async function auto(page: Page, name: "stopAuto" | "startAuto"): Promise<void> {
+  const frame = await (await page.locator(FRAME).elementHandle())?.contentFrame();
+  await frame?.evaluate((fn) => (window as unknown as Record<string, () => void>)[fn](), name);
+}
 
 /** 模型收到的點擊句子（使用者那一輪的最後一則）。 */
 async function touchTurns(): Promise<string[]> {
@@ -43,21 +48,28 @@ test("點擊成品送回一句固定的話：開關、真人判斷、冷卻、�
     await expect(inFrame(page, CHAT_TOUCH_HEAD)).toBeVisible();
     await expect(touchSwitch(page)).toHaveAttribute("aria-checked", "false");
 
-    // 1. 開關關著：點頭不送（框自己每秒也在點）
+    // 1. 開關關著：停掉框的自動點、先點回頁面、等過有效期再真的點框，其他條件都成立，只有開關關著
+    await auto(page, "stopAuto");
+    await composer(page).click();
+    await page.waitForTimeout(ACTIVATION_WAIT_MS);
     await inFrame(page, CHAT_TOUCH_HEAD).click();
-    await page.waitForTimeout(3_000);
+    await page.waitForTimeout(QUIET_MS);
     expect(await touchTurns()).toEqual([]);
 
-    // 2. 只按開關、不點框：框每秒搶焦點再自己點，按開關得來的真人操作不算點框
+    // 2. 只按開關、不點框：框每秒搶焦點再自己點，按開關得來的真人操作不算；搶到焦點後你按的鍵也不算
+    await auto(page, "startAuto");
     await touchSwitch(page).click();
     await expect(touchSwitch(page)).toHaveAttribute("aria-checked", "true");
+    await page.waitForTimeout(QUIET_MS);
+    await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe("IFRAME"); // 真的搶到了
+    await page.keyboard.press("a"); // 落進框裡，框的 keydown 呼叫 touch
     await page.waitForTimeout(QUIET_MS);
     expect(await touchTurns()).toEqual([]);
     await shot(page, info, "switch-on");
 
-    // 3. 真人點擊：停掉框的自動點（evaluate 不算真人操作），等過有效期，點頭 3 下、手 1 下
-    const frame = await (await page.locator(FRAME).elementHandle())?.contentFrame();
-    await frame?.evaluate(() => (window as unknown as { stopAuto: () => void }).stopAuto());
+    // 3. 真人點擊：停掉框的自動點、點回頁面（焦點離開框），等過有效期，點頭 3 下、手 1 下
+    await auto(page, "stopAuto");
+    await composer(page).click();
     await page.waitForTimeout(ACTIVATION_WAIT_MS);
     for (let i = 0; i < 3; i += 1) await inFrame(page, CHAT_TOUCH_HEAD).click();
     await inFrame(page, CHAT_TOUCH_HAND).click();
