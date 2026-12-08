@@ -130,13 +130,21 @@ async def _fetch_agent_prelude(identity: AgentIdentity) -> list[dict[str, Any]] 
         return None
 
 
-async def _fetch_agent_home_records(identity: AgentIdentity) -> dict[str, Any] | None:
-    """該 agent 的換家紀錄與回報位置（ADR-0306；只有對話編號與狀態）；讀不到回 None."""
+async def _fetch_agent_home_records(identity: AgentIdentity, user_id: str) -> dict[str, Any] | None:
+    """該 agent 的換家紀錄、回報位置（ADR-0306）與形象來源（ADR-0351）；讀不到回 None.
+
+    形象來源只給匯出的人自己設的列：共同擁有者、人類管理員設的列帶著他們的帳號與專案編號。
+    """
     try:
-        return await session_service.list_agent_home_records(identity)
+        records = await session_service.list_agent_home_records(identity)
     except Exception:
         logger.warning("GDPR export: home handover records unavailable for %s", identity.agent_id)
         return None
+    if "avatar_sources" in records:
+        records["avatar_sources"] = [
+            row for row in records["avatar_sources"] if row.get("owner_user_id") == user_id
+        ]
+    return records
 
 
 _DRIVE_LABEL = "files"
@@ -247,7 +255,7 @@ def _readme(user: User, taipei_time: str) -> str:
         "  - agents/<id>/activity_timeline.json  該 agent 的活動時間軸（只有時間與識別碼）\n"
         "  - agents/<id>/soul_prelude.json  該 agent 的前情（對話的摘要與來源註記）\n"
         "  - agents/<id>/home_handover.json  該 agent 的換家紀錄（只有對話編號與狀態）"
-        "與形象來源（哪位使用者選了哪個專案）\n"
+        "與你給它選的形象來源專案\n"
         "  - agents/<id>/mission_boards.json  該 agent 的任務清單（每段對話一張，有清單才有）\n"
         "  - agents/<id>/files/...    該 agent 的個人硬碟檔案\n"
         "  - avatar.*            你的頭像（若有）\n"
@@ -338,7 +346,7 @@ async def _collect(
                 indent=2,
             )
             prelude_count += len(prelude)
-        home_records = await _fetch_agent_home_records(identity)
+        home_records = await _fetch_agent_home_records(identity, user.id)
         if home_records is None:
             state["skipped"].append(
                 {"agent": _safe_seg(agent_id), "reason": "home_handover_unavailable"}

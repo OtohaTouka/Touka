@@ -4,9 +4,11 @@
   子資料夾與其他檔案不理。
 - 入口 ``index.jsx`` 最多 ``MAX_AVATAR_ENTRY_BYTES``、要是 UTF-8；圖片照 ``project_images``
   （png、jpg、webp，單張上限在那裡），最多 ``MAX_AVATAR_IMAGES`` 張、
-  合計 ``MAX_AVATAR_TOTAL_BYTES``，超過的、不是圖片的、硬連結都略過並記原因。
-- 版本只看名稱、大小、修改時間、inode 與連結數（不讀內容）；內容編號（sha256）依同一組值快取，
-  沒變的圖不重讀。
+  合計 ``MAX_AVATAR_TOTAL_BYTES``，超過的、不是圖片的、硬連結、名稱不是合法 UTF-8 的都略過並記原因
+  （硬連結與怪名稱在掃描時就略過，不佔張數與總量；名稱照 ``backslashreplace`` 跳脫後才列出）。
+- 版本只看名稱、大小、修改時間、ctime、裝置、inode 與連結數（不讀內容）；內容編號（sha256）
+  依同一組值快取，沒變的圖不重讀。圖片端點讀到的內容改記進快取（Windows 的 ctime 是建立時間，
+  原地改寫再改回修改時間認不出來，靠這一步讓下一次清單拿到新編號）。
 
 讀不了整個形象時丟 ``AvatarUnavailableError``（``reason`` 只是代碼）。同步函式，呼叫端用
 ``asyncio.to_thread``。
@@ -40,6 +42,8 @@ MAX_AVATAR_IMAGES = 60
 MAX_AVATAR_TOTAL_BYTES = 24 * 1024 * 1024
 # 資料夾第一層最多看幾項（含不理的檔案與資料夾）
 MAX_AVATAR_DIR_ENTRIES = 500
+# 名稱放進回應前要能編成 UTF-8；不能的跳脫後列在略過裡
+_NAME_ERRORS = "backslashreplace"
 HASH_CACHE_SIZE = 512
 VERSION_CHARS = 16
 
@@ -69,8 +73,23 @@ class FileMark:
     name: str
     size: int
     mtime_ns: int
+    ctime_ns: int
+    dev: int
     ino: int
     nlink: int
+
+    def key(self, root: str) -> tuple[object, ...]:
+        """內容編號快取的鍵：專案根加上全部摘要值."""
+        return (
+            root,
+            self.name,
+            self.size,
+            self.mtime_ns,
+            self.ctime_ns,
+            self.dev,
+            self.ino,
+            self.nlink,
+        )
 
 
 @dataclass(frozen=True)
@@ -93,7 +112,7 @@ class AvatarContent:
 
 
 class HashCache:
-    """（專案根, 名稱, 大小, 修改時間, inode, 連結數）→ sha256；最多 ``HASH_CACHE_SIZE`` 筆."""
+    """``FileMark.key`` → sha256；最多 ``HASH_CACHE_SIZE`` 筆."""
 
     def __init__(self) -> None:
         """空的快取；跨執行緒用同一把鎖."""
@@ -124,12 +143,30 @@ def _mark(root: str, name: str) -> FileMark | None:
     info = resource_manager.project_lstat(root, (AVATAR_DIR, name))
     if info is None:
         return None
-    return FileMark(name, info.st_size, info.st_mtime_ns, info.st_ino, info.st_nlink)
+    return FileMark(
+        name,
+        info.st_size,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+        info.st_dev,
+        info.st_ino,
+        info.st_nlink,
+    )
+
+
+def _shown(name: str) -> str | None:
+    """不能編成 UTF-8 的名稱（Linux 的非 UTF-8 位元組、Windows 的孤立代理字元）回跳脫後的寫法."""
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return name.encode("utf-8", _NAME_ERRORS).decode("utf-8")
+    return None
 
 
 def _listing(root: str) -> list[tuple[str, str]]:
     try:
-        entries = resource_manager.git_list(root, (AVATAR_DIR,), MAX_AVATAR_DIR_ENTRIES)
+        # git_list 數到上限就拒絕：多給一格，剛好 MAX_AVATAR_DIR_ENTRIES 項還收
+        entries = resource_manager.git_list(root, (AVATAR_DIR,), MAX_AVATAR_DIR_ENTRIES + 1)
     except GitReadError as exc:
         too_large = exc.reason == GIT_TOO_LARGE
         raise AvatarUnavailableError(FOLDER_TOO_LARGE if too_large else FOLDER_UNREADABLE) from exc
@@ -150,6 +187,8 @@ def _image_mark(root: str, name: str, kind: str) -> FileMark | str:
         return project_images.INVALID
     if mark is None:
         return project_images.MISSING
+    if mark.nlink > 1:  # 硬連結：讀的時候也會拒絕，先略過才不佔張數與總量
+        return project_images.HIDDEN
     return project_images.TOO_LARGE if mark.size > project_images.MAX_PROJECT_IMAGE_BYTES else mark
 
 
@@ -170,6 +209,10 @@ def scan_avatar(root: str) -> AvatarScan:
             continue
         if image_kind(name) is None:
             continue
+        shown = _shown(name)
+        if shown is not None:
+            skipped.append((shown, project_images.INVALID))
+            continue
         mark = _image_mark(root, name, kind)
         if isinstance(mark, str):
             skipped.append((name, mark))
@@ -184,7 +227,7 @@ def scan_avatar(root: str) -> AvatarScan:
         raise AvatarUnavailableError(MISSING_ENTRY)
     if entry.size > MAX_AVATAR_ENTRY_BYTES:
         raise AvatarUnavailableError(ENTRY_TOO_LARGE)
-    marks = [[m.name, m.size, m.mtime_ns, m.ino, m.nlink] for m in (entry, *images)]
+    marks = [list(m.key("")[1:]) for m in (entry, *images)]
     digest = hashlib.sha256(json.dumps([marks, skipped]).encode("utf-8")).hexdigest()
     return AvatarScan(entry, tuple(images), tuple(skipped), digest[:VERSION_CHARS])
 
@@ -213,7 +256,7 @@ def read_avatar(root: str, scan: AvatarScan) -> AvatarContent:
     images: list[tuple[str, int, str]] = []
     skipped = list(scan.skipped)
     for mark in scan.images:
-        key = (root, mark.name, mark.size, mark.mtime_ns, mark.ino, mark.nlink)
+        key = mark.key(root)
         digest = _HASHES.get(key)
         if digest is None:
             try:
@@ -227,7 +270,13 @@ def read_avatar(root: str, scan: AvatarScan) -> AvatarContent:
 
 
 def read_listed_image(root: str, name: str) -> ProjectImage | None:
-    """清單裡有這個名稱才讀；不在清單回 None，讀不了丟 ``ProjectImageError``."""
-    if name not in {mark.name for mark in scan_avatar(root).images}:
+    """清單裡有這個名稱才讀；不在清單回 None，讀不了丟 ``ProjectImageError``.
+
+    讀到的內容編號改記進快取：檔案原地改寫、摘要值全都沒變時，下一次清單才拿得到新的編號。
+    """
+    mark = next((m for m in scan_avatar(root).images if m.name == name), None)
+    if mark is None:
         return None
-    return read_project_image(root, (AVATAR_DIR, name))
+    image = read_project_image(root, (AVATAR_DIR, name))
+    _HASHES.put(mark.key(root), image.digest)
+    return image

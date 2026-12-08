@@ -429,7 +429,7 @@ async def test_export_includes_the_soul_prelude_of_owned_agents(zone_data_root, 
 
 
 async def test_export_includes_home_handover_records(zone_data_root, monkeypatch):
-    """換家紀錄與回報位置（ADR-0306）跟著自有 agent 匯出；只有對話編號與狀態."""
+    """換家紀錄與回報位置（ADR-0306）跟著自有 agent 匯出；形象來源只給自己設的列（ADR-0351）."""
     user = User(id="U7", email="u7@touka.io", hashed_password="h", owned_agents=["A"])
     monkeypatch.setattr(gx.session_service, "get_all_sessions", _empty)
     monkeypatch.setattr(gx.session_service, "get_all_projects", _empty)
@@ -441,6 +441,10 @@ async def test_export_includes_home_handover_records(zone_data_root, monkeypatch
         return {
             "soul_home_transitions": [{"id": 1, "old_session": "h1", "status": "pending"}],
             "soul_child_report_marks": [],
+            "avatar_sources": [
+                {"agent_id": "A", "owner_user_id": "U7", "project_id": "p_mine"},
+                {"agent_id": "A", "owner_user_id": "an-admin", "project_id": "p_theirs"},
+            ],
         }
 
     monkeypatch.setattr(gx.session_service, "list_agent_home_records", fake_records)
@@ -455,8 +459,9 @@ async def test_export_includes_home_handover_records(zone_data_root, monkeypatch
             records = json.loads(zf.read("agents/A/home_handover.json"))
             assert records["agent_id"] == "A"
             assert records["soul_home_transitions"][0]["old_session"] == "h1"
+            assert [r["project_id"] for r in records["avatar_sources"]] == ["p_mine"]
             manifest = json.loads(zf.read("manifest.json"))
-            assert manifest["counts"]["home_handover_records"] == 1
+            assert manifest["counts"]["home_handover_records"] == 2
             assert "agent_home_handover" in manifest["included"]
             assert "home_handover.json" in zf.read("README.txt").decode()
     finally:

@@ -420,6 +420,8 @@ _INVALIDATE_AGENT_SQL = {
 # 形象來源跟著專案走：刪專案、刪使用者的專案時刪列（ADR-0351）
 _FORGET_PROJECT_AVATAR_SQL = "DELETE FROM avatar_sources WHERE project_id = ?"
 _FORGET_AGENT_AVATAR_SQL = "DELETE FROM avatar_sources WHERE agent_id IN (?, ?)"
+# 刪帳號（刪使用者的專案）時，那位人類設的列全部刪，連指到別人專案的孤兒列
+_FORGET_PERSON_AVATAR_SQL = "DELETE FROM avatar_sources WHERE owner_user_id = ?"
 # 解除綁定（ADR-0326 決定 10）：刪掉的代理人的對話只留給 owner_user_id 那位人類與管理員。
 # 每句都是固定字面量（禁令 24）；名字的兩種寫法固定兩個值
 _AGENT_ROW_IDS_SQL = "SELECT id FROM user_sessions WHERE agent_id IN (?, ?)"
@@ -440,12 +442,13 @@ _INVALIDATE_ALL_SQL = {
     "soul_child_report_marks": "UPDATE soul_child_report_marks SET scope_version = 0",
     "avatar_sources": "UPDATE avatar_sources SET scope_version = 0",
 }
+# 刪靈魂前與重置後的計數不含形象來源（ADR-0351）：列可能是別人（共同擁有者、人類管理員）設的，
+# 不該擋主人刪靈魂；刪靈魂的解除綁定會刪這些列，同名重建時失效，不留給新靈魂
 _COUNT_HOME_RECORDS_SQL = {
     "soul_home_transitions": "SELECT COUNT(*) FROM soul_home_transitions WHERE agent_id IN (?, ?)",
     "soul_child_report_marks": (
         "SELECT COUNT(*) FROM soul_child_report_marks WHERE agent_id IN (?, ?)"
     ),
-    "avatar_sources": "SELECT COUNT(*) FROM avatar_sources WHERE agent_id IN (?, ?)",
 }
 _PURGE_HOME_RECORDS_SQL = {
     "soul_home_transitions": "DELETE FROM soul_home_transitions WHERE agent_id IN (?, ?)",
@@ -464,7 +467,7 @@ _LIST_HOME_RECORDS_SQL = {
     ),
 }
 _SCOPED_SOUL_TABLES = tuple(_INVALIDATE_AGENT_SQL)
-_HOME_RECORD_TABLES = tuple(_COUNT_HOME_RECORDS_SQL)
+_HOME_RECORD_TABLES = tuple(_PURGE_HOME_RECORDS_SQL)
 _CREATE_AVATAR_SOURCES_SQL = (
     "CREATE TABLE IF NOT EXISTS avatar_sources ("
     "agent_id TEXT NOT NULL, owner_user_id TEXT NOT NULL, project_id TEXT NOT NULL, "
@@ -1042,6 +1045,8 @@ class SessionService:
                 # 刪除專案設定列（不觸碰 root_path 實體資料夾）
                 await db.execute("DELETE FROM projects WHERE id = ?", (pid,))
                 await forget_project_avatar_sources(db, pid)
+            if await _has_table(db, "avatar_sources"):  # ADR-0351：這位人類設的形象來源
+                await db.execute(_FORGET_PERSON_AVATAR_SQL, (user_id,))
             await db.commit()
         return len(pids)
 
@@ -1483,10 +1488,10 @@ class SessionService:
 
     @staticmethod
     async def count_agent_home_records(identity: AgentIdentity) -> int:
-        """某靈魂的換家紀錄與回報位置筆數（重置殘留自檢用）."""
+        """某靈魂的換家紀錄與回報位置筆數（重置殘留自檢、刪靈魂前檢查用；不含形象來源）."""
         async with get_async_db() as db:
             total = 0
-            for table in _HOME_RECORD_TABLES:
+            for table in _COUNT_HOME_RECORDS_SQL:
                 cursor = await db.execute(
                     _COUNT_HOME_RECORDS_SQL[table], _session_agent_candidates(identity)
                 )
@@ -1496,7 +1501,7 @@ class SessionService:
 
     @staticmethod
     async def purge_agent_home_records(identity: AgentIdentity) -> int:
-        """刪除某靈魂的換家紀錄與回報位置（破壞性重置用）；回刪除筆數."""
+        """刪除某靈魂的換家紀錄、回報位置與形象來源（破壞性重置用）；回刪除筆數."""
         async with get_async_db() as db:
             await db.execute("BEGIN IMMEDIATE")
             total = 0
@@ -1510,7 +1515,7 @@ class SessionService:
 
     @staticmethod
     async def list_agent_home_records(identity: AgentIdentity) -> dict[str, list[dict[str, Any]]]:
-        """某靈魂的換家紀錄與回報位置（GDPR 匯出用；只有對話編號與狀態，沒有內容）."""
+        """某靈魂的換家紀錄、回報位置與形象來源（GDPR 匯出用；只有編號與狀態，沒有內容）."""
         async with get_async_db() as db:
             result: dict[str, list[dict[str, Any]]] = {}
             for table in _HOME_RECORD_TABLES:

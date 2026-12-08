@@ -15588,7 +15588,7 @@
           "Avatar"
         ],
         "summary": "Get Avatar Image",
-        "description": "清單裡的一張圖；內容編號不符 409（畫面重抓清單）.",
+        "description": "清單裡的一張圖；內容編號不符 409（畫面不帶 ``since`` 重抓清單）.",
         "operationId": "get_avatar_image_v1_ui_avatar_image_get",
         "security": [
           {
@@ -15629,11 +15629,11 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "圖片本身（不快取、不讓瀏覽器猜類型）",
             "content": {
-              "application/json": {
-                "schema": {}
-              }
+              "image/png": {},
+              "image/jpeg": {},
+              "image/webp": {}
             }
           },
           "422": {
@@ -15815,7 +15815,7 @@
           "Avatar"
         ],
         "summary": "Get Avatar Image",
-        "description": "清單裡的一張圖；內容編號不符 409（畫面重抓清單）.",
+        "description": "清單裡的一張圖；內容編號不符 409（畫面不帶 ``since`` 重抓清單）.",
         "operationId": "get_avatar_image_ui_avatar_image_get",
         "security": [
           {
@@ -15856,11 +15856,11 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "圖片本身（不快取、不讓瀏覽器猜類型）",
             "content": {
-              "application/json": {
-                "schema": {}
-              }
+              "image/png": {},
+              "image/jpeg": {},
+              "image/webp": {}
             }
           },
           "422": {

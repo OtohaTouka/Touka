@@ -8,7 +8,9 @@
   不符回 409（畫面重抓清單）；回應不讓瀏覽器猜類型、不快取。
 - 每次讀都重新檢查專案（還是那位人類的、還在專用空間），不合格回 409
   ``AVATAR_SOURCE_UNAVAILABLE`` 帶原因；沒設或已失效回 404 ``AVATAR_SOURCE_NOT_SET``。
-- 同時數：清單每人同時一個、圖片每人同時 ``MAX_IMAGE_READS`` 個，滿了 429 ``AVATAR_SOURCE_BUSY``。
+  根檢查讀到的專案根和結構層檢查用的不同（中間被改過）就拒絕。
+- 同時數：清單每人同時一個、圖片每人同時 ``MAX_IMAGE_READS`` 個，滿了 429 ``AVATAR_SOURCE_BUSY``；
+  上面的檢查也算在名額裡。
 """
 
 from __future__ import annotations
@@ -33,11 +35,13 @@ from src.models.identity import AgentIdentity  # noqa: TC001
 from src.services import avatar_source
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import require_authenticated
+from src.services.avatar_service import MEDIA_TYPES
 from src.services.avatar_source import AvatarUnavailableError
 from src.services.isolation import project_binding, project_space
 from src.services.project_download import NOT_DEDICATED_SPACE
 from src.services.project_images import ProjectImageError
 from src.services.project_root_gate import check_project_root
+from src.services.resource_manager import resource_manager
 from src.utils import avatar_sources_db
 from src.utils.async_db import get_project_root_path, session_service
 from src.utils.one_at_a_time import KeyBusyError, OneAtATime
@@ -82,7 +86,7 @@ async def _dedicated_root(identity: AgentIdentity, project_id: str, *, reading: 
     """設的人自己的、專用空間裡的專案根；設定時照原因拒絕，讀取時一律說「來源不能用」."""
 
     def refuse(code: ErrorCode, reason: str | None) -> NoReturn:
-        logger.info("Avatar source %s refused for %s (%s)", project_id, identity.agent_id, reason)
+        logger.info("Avatar source %r refused for %s (%s)", project_id, identity.agent_id, reason)
         raise ToukaException(
             ErrorCode.AVATAR_SOURCE_UNAVAILABLE if reading else code, reason=reason
         )
@@ -90,14 +94,19 @@ async def _dedicated_root(identity: AgentIdentity, project_id: str, *, reading: 
     owner = await session_service.get_project_owner(project_id)
     if not owner or owner != identity.agent_id:
         refuse(ErrorCode.AUTH_PERMISSION_DENIED, NOT_YOUR_PROJECT)
-    scope = await project_binding.project_scope(await get_project_root_path(project_id))
+    root_path = await get_project_root_path(project_id)
+    scope = await project_binding.project_scope(root_path)
     if scope.kind != "ok":
         reason = NOT_DEDICATED_SPACE if scope.kind == "outside" else scope.reason
         refuse(ErrorCode.VALIDATION_ERROR, reason)
     if not project_space.is_project_folder(scope):
         refuse(ErrorCode.PROJECT_FOLDER_MISSING, FOLDER_MISSING)
     verdict = await check_project_root(project_id, identity, structural=True)
-    if verdict.reason or not verdict.root:
+    # 根檢查自己又讀了一次專案根：和上面檢查專用空間用的不是同一個（中間被改過）就不用
+    same = root_path is not None and verdict.root == await resource_manager.translate_path(
+        root_path
+    )
+    if verdict.reason or not verdict.root or not same:
         refuse(ErrorCode.AUTH_PERMISSION_DENIED, ROOT_REFUSED)
     if not await project_binding.owns_folder(project_id, scope):
         refuse(ErrorCode.PROJECT_FOLDER_TAKEN, FOLDER_TAKEN)
@@ -131,6 +140,8 @@ async def put_avatar_source(
     saved = await avatar_sources_db.set_source(
         soul, identity.agent_id, req.project_id, get_current_epoch_ms()
     )
+    if saved is None:  # 檢查完到寫入之間專案被刪或換主人
+        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED, reason=NOT_YOUR_PROJECT)
     logger.warning(
         "AUDIT: %s set the avatar source of %s to project %r",
         identity.agent_id,
@@ -162,9 +173,9 @@ async def get_avatar(
     since: Annotated[str | None, Query(max_length=avatar_source.VERSION_CHARS)] = None,
 ) -> AvatarManifest:
     """形象清單；``since`` 和現在的版本相同時只回版本."""
-    soul, project_id, root = await _source_root(identity, agent)
 
     async def work() -> AvatarManifest:
+        soul, project_id, root = await _source_root(identity, agent)
         try:
             scan = await asyncio.to_thread(avatar_source.scan_avatar, root)
             if since == scan.version:
@@ -187,17 +198,26 @@ async def get_avatar(
     return await _limited(_MANIFEST_PER_PERSON, identity, work())
 
 
-@router.get("/avatar/image")
+@router.get(
+    "/avatar/image",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "圖片本身（不快取、不讓瀏覽器猜類型）",
+            "content": {media: {} for media in MEDIA_TYPES},
+        }
+    },
+)
 async def get_avatar_image(
     identity: Annotated[AgentIdentity, Depends(_require_authenticated)],
     agent: Annotated[str, Query(max_length=MAX_ID_CHARS)],
     name: Annotated[str, Query(max_length=MAX_NAME_CHARS)],
     image_hash: Annotated[str, Query(alias="hash", max_length=HASH_CHARS)],
 ) -> Response:
-    """清單裡的一張圖；內容編號不符 409（畫面重抓清單）."""
-    _soul_id, _project_id, root = await _source_root(identity, agent)
+    """清單裡的一張圖；內容編號不符 409（畫面不帶 ``since`` 重抓清單）."""
 
     async def work() -> Response:
+        _soul_id, _project_id, root = await _source_root(identity, agent)
         try:
             image = await asyncio.to_thread(avatar_source.read_listed_image, root, name)
         except AvatarUnavailableError as exc:

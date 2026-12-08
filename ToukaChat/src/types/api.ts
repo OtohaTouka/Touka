@@ -6464,7 +6464,7 @@ export interface paths {
         };
         /**
          * Get Avatar Image
-         * @description 清單裡的一張圖；內容編號不符 409（畫面重抓清單）.
+         * @description 清單裡的一張圖；內容編號不符 409（畫面不帶 ``since`` 重抓清單）.
          */
         get: operations["get_avatar_image_v1_ui_avatar_image_get"];
         put?: never;
@@ -6528,7 +6528,7 @@ export interface paths {
         };
         /**
          * Get Avatar Image
-         * @description 清單裡的一張圖；內容編號不符 409（畫面重抓清單）.
+         * @description 清單裡的一張圖；內容編號不符 409（畫面不帶 ``since`` 重抓清單）.
          */
         get: operations["get_avatar_image_ui_avatar_image_get"];
         put?: never;
@@ -23936,13 +23936,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description 圖片本身（不快取、不讓瀏覽器猜類型） */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "image/png": unknown;
+                    "image/jpeg": unknown;
+                    "image/webp": unknown;
                 };
             };
             /** @description Validation Error */
@@ -24065,13 +24067,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description 圖片本身（不快取、不讓瀏覽器猜類型） */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "image/png": unknown;
+                    "image/jpeg": unknown;
+                    "image/webp": unknown;
                 };
             };
             /** @description Validation Error */
