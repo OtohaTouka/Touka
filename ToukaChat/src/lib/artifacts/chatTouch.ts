@@ -3,7 +3,7 @@
  *
  * 框只能說「點了哪個部位」，部位只有固定名單；送進對話的句子由頁面寫死、走翻譯，框寫不了字。
  * 一下點擊要像真人操作才收（`looksHuman`），停手後合成一句；時間一律用 `getSystemEpoch()`。
- * 2026-12-08 修訂：部位細分成 17 個（不分左右；hair 含額頭，就是摸頭）；之前的 6 個舊名不收（維護者 12/08 決定，還沒有舊作）。
+ * 2026-12-08 修訂：部位細分成 17 個（不分左右；hair 含額頭，就是摸頭）；之前的 4 個舊名（head、head_pat、face、body）不收（維護者 12/08 決定，還沒有舊作）。
  */
 import type { Session } from '@/lib/types';
 import { canonicalSoulId } from '@/lib/session_tree';

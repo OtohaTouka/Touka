@@ -1,6 +1,6 @@
 /**
  * ADR-0348 修訂 B2：成品框送回的點擊。部位名單固定、句子由頁面寫死；真人判斷、合併、次數上限、開放的對話。
- * 2026-12-08 修訂：部位細分成 17 個，之前的 6 個舊名不收（維護者決定，還沒有舊作）。
+ * 2026-12-08 修訂：部位細分成 17 個，之前的 4 個舊名（head、head_pat、face、body）不收（維護者決定，還沒有舊作）。
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
