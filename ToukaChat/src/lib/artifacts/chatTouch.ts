@@ -3,14 +3,22 @@
  *
  * 框只能說「點了哪個部位」，部位只有固定名單；送進對話的句子由頁面寫死、走翻譯，框寫不了字。
  * 一下點擊要像真人操作才收（`looksHuman`），停手後合成一句；時間一律用 `getSystemEpoch()`。
+ * 2026-12-08 修訂：部位細分成 17 個（不分左右；hair 含額頭，就是摸頭），舊名照樣收、換成新名。
  */
 import type { Session } from '@/lib/types';
 import { canonicalSoulId } from '@/lib/session_tree';
 import { GROUP_CHAT_ID } from '@/lib/chat/messageNavigation';
 
 export const CHAT_TOUCH_CHANNEL = 'touka-chat-touch';
-const TOUCH_PARTS = ['head', 'face', 'hand', 'shoulder', 'body', 'head_pat'] as const;
+const TOUCH_PARTS = [
+  'hair', 'cheek', 'eye', 'nose', 'mouth', 'neck', 'shoulder', 'upper_arm', 'forearm', 'hand',
+  'upper_chest', 'chest', 'belly', 'crotch', 'thigh', 'calf', 'foot',
+] as const;
 export type TouchPart = (typeof TOUCH_PARTS)[number];
+/** 2026-12-08 以前的部位名照樣收、換成新名，已經寫好的成品不壞（Map 查不到原型上的名字）。 */
+const LEGACY_PARTS: ReadonlyMap<string, TouchPart> = new Map([
+  ['head', 'hair'], ['head_pat', 'hair'], ['face', 'cheek'], ['body', 'belly'],
+]);
 /** 停手多久才合成一句送出。 */
 export const TOUCH_MERGE_MS = 1500;
 /**
@@ -31,15 +39,16 @@ export const MAX_COUNT_PER_PART = 9;
 /** 一批點擊：部位與次數，照第一次點的順序。 */
 export type TouchBatch = ReadonlyArray<readonly [TouchPart, number]>;
 
-const isPart = (value: unknown): value is TouchPart =>
-  typeof value === 'string' && (TOUCH_PARTS as readonly string[]).includes(value);
+const isPart = (value: string): value is TouchPart => (TOUCH_PARTS as readonly string[]).includes(value);
 
-/** 只收這個頻道、這個 nonce、名單內的部位；其他一律 null。 */
+/** 只收這個頻道、這個 nonce、名單內的部位（舊名換成新名）；其他一律 null。 */
 export function readTouchMessage(data: unknown, nonce: string): TouchPart | null {
   if (typeof data !== 'object' || data === null) return null;
   const message = data as Record<string, unknown>;
   if (message.channel !== CHAT_TOUCH_CHANNEL || message.nonce !== nonce || message.type !== 'touch') return null;
-  return isPart(message.part) ? message.part : null;
+  const part = message.part;
+  if (typeof part !== 'string') return null;
+  return isPart(part) ? part : LEGACY_PARTS.get(part) ?? null;
 }
 
 export function addTouch(batch: TouchBatch, part: TouchPart): TouchBatch {
@@ -50,7 +59,7 @@ export function addTouch(batch: TouchBatch, part: TouchPart): TouchBatch {
 
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 
-/** 合成送出的句子，例如「（點了點妳的頭 3 下，又握了握妳的手）」。 */
+/** 合成送出的句子，例如「（摸了摸妳的頭 3 下，又握了握妳的手）」。 */
 export function touchSentence(batch: TouchBatch, t: Translate): string {
   const actions = batch.map(([part, count]) => {
     const action = t(`chat.touch.part.${part}`);

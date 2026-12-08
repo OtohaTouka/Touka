@@ -491,14 +491,14 @@ export const ARTIFACT_REPLIES: ReadonlyArray<readonly [string, string]> = [
     "```html",
     `<button id="${CHAT_TOUCH_HEAD}">頭</button><button id="${CHAT_TOUCH_HAND}">手</button><span id="${CHAT_TOUCH_BOUNCED}"></span>`,
     "<script>",
-    `document.getElementById("${CHAT_TOUCH_HEAD}").addEventListener("click",function(){toukaChat.touch("head");});`,
+    `document.getElementById("${CHAT_TOUCH_HEAD}").addEventListener("click",function(){toukaChat.touch("hair");});`,
     `document.getElementById("${CHAT_TOUCH_HAND}").addEventListener("click",function(){toukaChat.touch("hand");});`,
-    'function tick(){toukaChat.touch("face");window.focus();toukaChat.touch("body");}var auto=setInterval(tick,1000);',
+    'function tick(){toukaChat.touch("cheek");window.focus();toukaChat.touch("belly");}var auto=setInterval(tick,1000);',
     "window.stopAuto=function(){clearInterval(auto);};window.startAuto=function(){clearInterval(auto);auto=setInterval(tick,1000);};",
-    'document.addEventListener("keydown",function(e){if(e.key!=="b"){toukaChat.touch("face");return;}parent.focus();'
+    'document.addEventListener("keydown",function(e){if(e.key!=="b"){toukaChat.touch("cheek");return;}parent.focus();'
       + `document.getElementById("${CHAT_TOUCH_BOUNCED}").textContent=String(document.hasFocus());`
-      + 'window.focus();setTimeout(function(){toukaChat.touch("face");},100);});',
-    'toukaChat.onState(function(s){if(s.state==="idle")toukaChat.touch("face");});',
+      + 'window.focus();setTimeout(function(){toukaChat.touch("cheek");},100);});',
+    'toukaChat.onState(function(s){if(s.state==="idle")toukaChat.touch("cheek");});',
     "</script>",
     "```",
   ].join("\n")],
