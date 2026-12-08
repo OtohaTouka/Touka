@@ -140,8 +140,8 @@ _SUBAGENT_NOTICE_KINDS = frozenset({NOTICE_REFUSAL, NOTICE_SAFETY, NOTICE_TOOL_H
 # 可寫的子代理在 Manual 下寫不了檔（開發者通道回報 #3）：派出時記下，跟著結果的附註交回；只是提醒
 NOTICE_MANUAL_WRITES = "subagent_manual_writes"
 SUBAGENT_MANUAL_WRITES = (
-    "這一輪是 Manual：子代理拿不到核准卡，寫檔和跑指令都會被拒；"
-    "要子代理寫檔或跑指令，先請使用者把對話切到 Auto 或 YOLO"
+    "這一輪是 Manual：子代理拿不到核准卡，寫檔和跑指令都會被拒；要子代理寫檔，模式要是 Auto 或 "
+    "YOLO（一般對話請使用者切換；刪檔只有 YOLO；跑指令的其他條件見 dispatch_subagent 的說明）"
 )
 _NO_TEXT = "(子代理無文字產出)"
 # 父請求的目標標頭不屬於子代理：留著會讓 MonitorLayer 把父靈魂或父 session 認成目標
@@ -731,7 +731,7 @@ def _keep_tail(text: str) -> str:
 
 
 def _notice_notes(notices: Sequence[dict[str, Any]]) -> list[str]:
-    """拒答、安全過濾、工具幻覺小提示換成固定說法（參數在小提示裡已截短）；重複的只留一句。"""
+    """拒答、安全過濾、工具幻覺小提示與 Manual 寫入提醒換成固定說法；重複的只留一句。"""
     notes: list[str] = []
     for notice in notices:
         kind, params = notice.get("kind"), notice.get("params")

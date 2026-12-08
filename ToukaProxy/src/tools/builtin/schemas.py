@@ -578,7 +578,8 @@ SUBAGENT_WRITE_RULE = "子代理寫檔只能寫專案。"
 # Manual 下子代理拿不到核准卡（開發者通道回報 #3）：dispatch_subagent 放整句，群組指回它
 MANUAL_SUBAGENT_RULE = (
     "模式是 Manual 時，可寫的子代理寫檔、跑指令都要人核准，子代理拿不到核准卡，會一律被拒"
-    "（只能看的不受影響）：要子代理寫檔或跑指令，先請使用者把對話切到 Auto 或 YOLO。"
+    "（只能看的不受影響）：要子代理寫檔或跑指令，先請使用者把對話切到 Auto 或 YOLO"
+    "（子代理刪檔只有 YOLO 能做）。"
 )
 MANUAL_GROUP_RULE = "模式是 Manual 時，可寫的子代理同 dispatch_subagent 寫不了檔、跑不了指令。"
 DISPATCH_SUBAGENT_SCHEMA = {
