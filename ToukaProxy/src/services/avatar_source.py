@@ -78,7 +78,7 @@ class FileMark:
     ino: int
     nlink: int
 
-    def key(self, root: str) -> tuple[object, ...]:
+    def cache_key(self, root: str) -> tuple[object, ...]:
         """內容編號快取的鍵：專案根加上全部摘要值."""
         return (
             root,
@@ -112,7 +112,7 @@ class AvatarContent:
 
 
 class HashCache:
-    """``FileMark.key`` → sha256；最多 ``HASH_CACHE_SIZE`` 筆."""
+    """``FileMark.cache_key`` → sha256；最多 ``HASH_CACHE_SIZE`` 筆."""
 
     def __init__(self) -> None:
         """空的快取；跨執行緒用同一把鎖."""
@@ -227,7 +227,7 @@ def scan_avatar(root: str) -> AvatarScan:
         raise AvatarUnavailableError(MISSING_ENTRY)
     if entry.size > MAX_AVATAR_ENTRY_BYTES:
         raise AvatarUnavailableError(ENTRY_TOO_LARGE)
-    marks = [list(m.key("")[1:]) for m in (entry, *images)]
+    marks = [list(m.cache_key("")[1:]) for m in (entry, *images)]
     digest = hashlib.sha256(json.dumps([marks, skipped]).encode("utf-8")).hexdigest()
     return AvatarScan(entry, tuple(images), tuple(skipped), digest[:VERSION_CHARS])
 
@@ -256,7 +256,7 @@ def read_avatar(root: str, scan: AvatarScan) -> AvatarContent:
     images: list[tuple[str, int, str]] = []
     skipped = list(scan.skipped)
     for mark in scan.images:
-        key = mark.key(root)
+        key = mark.cache_key(root)
         digest = _HASHES.get(key)
         if digest is None:
             try:
@@ -278,5 +278,5 @@ def read_listed_image(root: str, name: str) -> ProjectImage | None:
     if mark is None:
         return None
     image = read_project_image(root, (AVATAR_DIR, name))
-    _HASHES.put(mark.key(root), image.digest)
+    _HASHES.put(mark.cache_key(root), image.digest)
     return image
