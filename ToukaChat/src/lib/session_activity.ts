@@ -8,6 +8,8 @@ export const MAX_ACTIVITY_FAILURES = 3;
 export const MAX_DISCOVERIES_PER_POLL = 5;
 /** 後端讀不出某段對話時（可能只是資料庫暫時忙），讀不出來滿幾次才放棄；中間讀到就不算。 */
 export const MAX_UNREADABLE_ATTEMPTS = 3;
+/** 切回前景時，同一段開著的對話多久之內只讀一次整段存檔（focus 和 visibilitychange 常一起來；live-refresh）。 */
+export const LIVE_PULL_THROTTLE_MS = 5_000;
 
 export type SessionWorkStatus =
   | { kind: 'awaiting' }

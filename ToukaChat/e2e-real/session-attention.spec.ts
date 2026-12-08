@@ -4,6 +4,7 @@ import {
   breathingAnywhere,
   expectBreathing,
   expectNotBreathing,
+  holdSnapshots,
   newSoulAccount,
   PASSWORD,
   pulseTitle,
@@ -406,6 +407,8 @@ test("開著的對話被心跳寫入：出現提示，點了內容更新，再�
   await loginInBrowser(page, email, PASSWORD);
   await clickChatInList(page, "提示甲");
   await activityPolled(page);
+  // 本頁自己讀存檔換上的那次扣住（live-refresh）：提示與點一下更新的路徑照舊驗
+  const pending = await holdSnapshots(page);
 
   await awakenSoulOf(soul, { sessionId: "stale-a" });
   await waitForFinished(token, "stale-a");
@@ -417,6 +420,7 @@ test("開著的對話被心跳寫入：出現提示，點了內容更新，再�
   await refresh.click();
   await expect(page.getByText(FAKE_TEXT_REPLY).first()).toBeVisible();
   await expect(refresh).toHaveCount(0);
+  pending.release();
 
   const followUp = "更新之後的下一則";
   await sendMessage(page, followUp);
@@ -433,6 +437,8 @@ test("提示還在時就送一則：存檔失敗的畫面取代提示", async ({
   await loginInBrowser(page, email, PASSWORD);
   await clickChatInList(page, "失敗甲");
   await activityPolled(page);
+  // 本頁自己讀存檔換上的那次扣住（live-refresh），送出前核對存檔那次也扣住，兩個都發出後才放行
+  const pending = await holdSnapshots(page);
 
   await awakenSoulOf(soul, { sessionId: "failed-a", initPrompt: "實際驗證：心跳寫入" });
   await waitForFinished(token, "failed-a");
@@ -440,6 +446,8 @@ test("提示還在時就送一則：存檔失敗的畫面取代提示", async ({
   await expect(refresh).toBeVisible();
 
   await sendMessage(page, "沒更新就送");
+  await expect.poll(pending.count).toBeGreaterThanOrEqual(2);
+  pending.release();
   await expect(page.getByRole("button", { name: "重新核對保存結果" })).toBeVisible();
   await expect(refresh).toHaveCount(0);
   await shot(page, info, "save-failed");
@@ -453,11 +461,16 @@ test("存檔失敗後心跳內容不會被重試蓋掉：改用存檔內容，�
   await loginInBrowser(page, email, PASSWORD);
   await clickChatInList(page, "改用甲");
   await activityPolled(page);
+  // 同上一條：自動讀存檔與送出前核對都扣住，兩個都發出後才放行
+  const pending = await holdSnapshots(page);
 
   await awakenSoulOf(soul, { sessionId: "adopt-a", initPrompt: "實際驗證：心跳寫入" });
   await waitForFinished(token, "adopt-a");
+  await expect(page.getByRole("button", { name: "點一下更新" })).toBeVisible();
   const mine = "沒更新就送的這一則";
   await sendMessage(page, mine);
+  await expect.poll(pending.count).toBeGreaterThanOrEqual(2);
+  pending.release();
   await page.getByRole("button", { name: "重新核對保存結果" }).click();
   const adopt = page.getByRole("status").getByRole("button", { name: "改用存檔內容" });
   await expect(adopt).toBeVisible();
