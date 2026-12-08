@@ -21,6 +21,7 @@ import json
 import sys
 from dataclasses import replace
 from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock
 
 import pytest
 from src.core.exceptions import ErrorCode, ToukaException
@@ -32,6 +33,7 @@ from src.services.isolation import profiles
 from src.services.isolation.profiles import SandboxLayout
 from src.services.resource_manager import resource_manager
 from src.tools import project_tools as pt
+from src.utils import async_db
 from src.utils.touka_dirs import LINKED_ROOT, PROTECTED_LOCATION, SCAN_LIMIT
 
 if TYPE_CHECKING:
@@ -411,3 +413,32 @@ async def test_registration_whose_check_did_not_finish_says_so(workspace, monkey
     assert refused.value.detail["reason"] == SCAN_LIMIT
     assert "could not finish checking" in refused.value.detail["message"]
     await ui_sessions._check_project_root(ADMIN, str(workspace / "myproj"))
+
+
+@pytest.mark.parametrize("identity", [SOUL, None])
+async def test_a_root_outside_the_workspace_says_so_without_the_path(monkeypatch, identity):
+    """開發者通道回報 #2：登記了、但在工作區外，說碰不到並指向專用空間；不說找不到、不帶路徑。"""
+    monkeypatch.setattr(async_db, "get_project_root_path", AsyncMock(return_value="/host/GameDev9"))
+    monkeypatch.setattr(resource_manager, "is_within_workspace", AsyncMock(return_value=False))
+    result = await pt.project_tools("list", project_id="game", identity=identity)
+    payload = json.loads(result)
+    assert payload["error_class"] == tool_errors.PERMISSION_DENIED
+    assert payload["reason"] == "outside_workspace"
+    assert "outside what Touka can reach" in payload["message"]
+    assert "touka-projects" in payload["suggestion"]
+    assert "GameDev9" not in result
+
+
+async def test_an_unregistered_project_is_still_not_found(monkeypatch):
+    monkeypatch.setattr(async_db, "get_project_root_path", AsyncMock(return_value=None))
+    result = await pt.project_tools("list", project_id="nope", identity=SOUL)
+    assert result == "Error: Project root for 'nope' not found."
+
+
+async def test_a_root_inside_the_workspace_that_did_not_resolve_is_still_not_found(monkeypatch):
+    """回不出根、但登記的根在工作區內：不是範圍的問題，照舊說找不到。"""
+    monkeypatch.setattr(resource_manager, "get_project_path", AsyncMock(return_value=None))
+    monkeypatch.setattr(async_db, "get_project_root_path", AsyncMock(return_value="/ws/p"))
+    monkeypatch.setattr(resource_manager, "is_within_workspace", AsyncMock(return_value=True))
+    result = await pt.project_tools("list", project_id="p", identity=SOUL)
+    assert result == "Error: Project root for 'p' not found."
