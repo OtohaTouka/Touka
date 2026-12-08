@@ -1419,7 +1419,7 @@ python scripts/guard_all.py
 | `src/lib/artifacts/__tests__/emotionTag.test.ts` | ADR-0348：回覆裡的情緒標籤——六個中文名與英文別名（不分大小寫）、取最後一個、名單外與物件原型上的名字不理、程式碼區塊與行內程式碼與 `<touka_artifact>` 裡的不算 |
 | `src/lib/artifacts/__tests__/chatSignal.test.ts` | ADR-0348：對話狀態與表情——待機、在想（含只有思考）、在回覆；表情跳過正在串流的那則；停止看已出的一半、出錯沒標籤是平常；中段切版本後取畫面最下方那則；內容不是字串不丟錯；送給框的訊息格式 |
 | `src/hooks/__tests__/useChatSignal.test.ts` | ADR-0348：ChatProvider 寫的 store 跟著送出狀態、切對話、hook 擋下回到上一則；值沒變不寫 |
-| `src/lib/artifacts/__tests__/chatTouch.test.ts` | ADR-0348 修訂 B2：點擊訊息只收這個頻道、nonce、名單內的部位；合句照第一次點的順序、每個部位最多 9 下；真人判斷（含上層自己最近有操作不算）；只差焦點進框時的提示判斷與邊界、給人看的秒數不短於門檻；滑動時間窗；開放的對話（家對話、模型是這個靈魂、Manual 或 Auto、沒開深入研究與 MCP 動態掛載；子對話、舊家、無痕、群聊、YOLO 不開放） |
+| `src/lib/artifacts/__tests__/chatTouch.test.ts` | ADR-0348 修訂 B2：點擊訊息只收這個頻道、nonce、名單內的部位（2026-12-08 起 17 個；舊名換成新名、和新名合在一起記次數；原型上的名字與非字串不收；兩個語言檔的部位鍵剛好是這 17 個）；合句照第一次點的順序、每個部位最多 9 下；真人判斷（含上層自己最近有操作不算）；只差焦點進框時的提示判斷與邊界、給人看的秒數不短於門檻；滑動時間窗；開放的對話（家對話、模型是這個靈魂、Manual 或 Auto、沒開深入研究與 MCP 動態掛載；子對話、舊家、無痕、群聊、YOLO 不開放） |
 | `src/hooks/__tests__/useChatTouchPort.test.ts` | ADR-0348 修訂 B2：ChatProvider 給點擊的送出口——照目前對話算開不開放、卸載收回；`sendFixed` 不帶附件、不動輸入框、帶 `skipArtifactChecks`，送出進行中涵蓋到送完、不歸零連續次數；不是目前對話、正在送、送出進行中、插話排著、YOLO、深入研究、MCP 動態掛載都回 false；打字送出的旗標丟錯也收回；上層的鍵盤、輸入法、滑鼠、指標、觸控都記下時間；上層失去焦點時有真人操作、上層 5.5 秒內沒操作才記下焦點進了哪個框，回到上層就清掉 |
 | `tests/unit/connections.artifactChecks.test.ts` | ADR-0339：`artifact_checks` 兩種協定都只送給 Touka 後端，直連其他廠商不帶 |
 | `e2e-real/artifact-panel.spec.ts` ⭐ | artifact-feedback PR 1 實際驗證：`import React, { useState }` 的計數器真的掛上去、按得動；第二個成品出來後停在「2 / 2」、較新灰掉，按較舊回到「1 / 2」 |

@@ -106,7 +106,7 @@ test("點擊成品送回一句固定的話：開關、真人判斷、冷卻、�
     await page.waitForTimeout(ACTIVATION_WAIT_MS);
     for (let i = 0; i < 3; i += 1) await inFrame(page, CHAT_TOUCH_HEAD).click();
     await inFrame(page, CHAT_TOUCH_HAND).click();
-    const sentence = "（點了點妳的頭 3 下，又握了握妳的手）";
+    const sentence = "（摸了摸妳的頭 3 下，又握了握妳的手）";
     await expect(page.getByText(sentence, { exact: true })).toBeVisible();
     await expect(refocusNotice(page)).toHaveCount(0);
     await replyDone(page);
@@ -125,7 +125,7 @@ test("點擊成品送回一句固定的話：開關、真人判斷、冷卻、�
     await page.keyboard.type("草稿");
     await page.waitForTimeout(ACTIVATION_WAIT_MS);
     await inFrame(page, CHAT_TOUCH_HEAD).click();
-    await expect(page.getByText("（點了點妳的頭）", { exact: true })).toBeVisible();
+    await expect(page.getByText("（摸了摸妳的頭）", { exact: true })).toBeVisible();
     await replyDone(page);
     expect(await touchTurns()).toHaveLength(2);
     await expect(composer(page)).toHaveValue("草稿");
