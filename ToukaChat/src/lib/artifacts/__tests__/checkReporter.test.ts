@@ -167,10 +167,10 @@ describe('對話狀態的小幫手', () => {
 
   it('touch(part)（ADR-0348 修訂 B2）：送頻道、nonce、部位字串給 parent，目標 "*"；部位由頁面再過濾', () => {
     const { api, parent } = runHelper('n1');
-    api.touch('head');
+    api.touch('hair');
     api.touch(7);
     expect(parent.postMessage.mock.calls).toEqual([
-      [{ channel: CHAT_TOUCH_CHANNEL, nonce: 'n1', type: 'touch', part: 'head' }, '*'],
+      [{ channel: CHAT_TOUCH_CHANNEL, nonce: 'n1', type: 'touch', part: 'hair' }, '*'],
       [{ channel: CHAT_TOUCH_CHANNEL, nonce: 'n1', type: 'touch', part: '7' }, '*'],
     ]);
   });
