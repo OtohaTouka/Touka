@@ -244,8 +244,9 @@ async def test_a_project_outside_the_workspace_is_refused(world, tmp_path):
     client = _client(_reply(READ_NOTE))
     await _run(client, "chat-out")
     results = _results(client)
-    assert "Project root for 'proj-out' not found" in results
+    assert "outside what Touka can reach" in results  # 開發者通道回報 #2：不說「找不到」
     assert TEXT_IN_A not in results
+    assert tmp_path.name not in results  # 不帶專案的實際路徑（A-fix）
 
 
 async def test_a_project_inside_a_protected_location_is_refused(world, monkeypatch):
