@@ -3,6 +3,8 @@
  * 2026-12-08 修訂：部位細分成 17 個，舊名照樣收、換成新名。
  */
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import zhTW from '@/locales/zh-TW/translation.json';
 import en from '@/locales/en/translation.json';
 import {
@@ -46,6 +48,11 @@ describe('readTouchMessage', () => {
 });
 
 describe('部位的句子', () => {
+  it('程式裡的名單就是這 17 個（以後加部位，這裡和兩個語言檔要一起加，不然句子會送出鍵名）', () => {
+    const source = readFileSync(resolve(__dirname, '../chatTouch.ts'), 'utf8');
+    const list = source.match(/const TOUCH_PARTS = \[([^\]]*)\] as const/)?.[1] ?? '';
+    expect([...list.matchAll(/'([a-z_]+)'/g)].map((m) => m[1])).toEqual(PARTS);
+  });
   it('17 個部位在 zh-TW 與 en 都有句子，翻譯檔不留舊名', () => {
     for (const locale of [zhTW, en]) {
       expect(Object.keys(locale.chat.touch.part).sort()).toEqual([...PARTS].sort());
