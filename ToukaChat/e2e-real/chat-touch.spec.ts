@@ -31,13 +31,18 @@ async function auto(page: Page, name: "stopAuto" | "startAuto"): Promise<void> {
   await frame?.evaluate((fn) => (window as unknown as Record<string, () => void>)[fn](), name);
 }
 
+/** 這個測試開始前假模型已經收過幾次（同一個假模型，別的測試的點擊句子不算；ADR-0351 PR 4 加了形象的點擊）。 */
+let callsBefore = 0;
+
 /** 模型收到的點擊句子（使用者那一輪的最後一則）。 */
 async function touchTurns(): Promise<string[]> {
-  return (await modelCalls()).filter((call) => call.lastRole === "user" && !call.reviewer && call.lastText.includes("妳"))
+  return (await modelCalls()).slice(callsBefore)
+    .filter((call) => call.lastRole === "user" && !call.reviewer && call.lastText.includes("妳"))
     .map((call) => call.lastText);
 }
 
 test("點擊成品送回一句固定的話：開關、真人判斷、冷卻、在想時不收、重建後關掉", async ({ browser }, info) => {
+  callsBefore = (await modelCalls()).length;
   const soul = "ChatTouchSoul";
   const { email, token } = await newSoulAccount(await adminLogin(), "chat-touch", [soul]);
   await seedChats(token, [{ id: "chat-touch", title: "點擊", agentId: soul, updatedAt: 1 }]);

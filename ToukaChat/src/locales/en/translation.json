@@ -1542,6 +1542,11 @@
       "unset_home": "Unset Home Conversation",
       "confirm_delete": "Confirm delete? This cannot be undone",
       "delete_conversation": "Delete Conversation",
+      "avatar_source": "Avatar source",
+      "avatar_source_none": "No avatar source",
+      "avatar_source_set": "Avatar source set",
+      "avatar_source_cleared": "Avatar source cleared",
+      "avatar_source_refused": "Avatar source not set: {{error}} ({{reason}})",
       "round_count_one": "{{count}} round",
       "round_count_other": "{{count}} rounds"
     },
@@ -2726,6 +2731,14 @@
     }
   },
   "artifacts": {
+    "avatar": {
+      "title": "Avatar",
+      "show": "Avatar",
+      "reload": "Reload avatar",
+      "unavailable": "Avatar unavailable: {{error}} ({{reason}})",
+      "missing_images": "{{count}} image(s) could not be loaded",
+      "skipped_files": "{{count}} file(s) skipped ({{reasons}})"
+    },
     "artifact_view": {
       "empty_no_artifact": "No artifact to select yet",
       "empty_hint": "AI-generated code or diagrams will appear here",

@@ -1,6 +1,6 @@
 /**
  * ADR-0348 修訂 B2：成品框送回的點擊。部位名單固定、句子由頁面寫死；真人判斷、合併、次數上限、開放的對話。
- * 2026-12-08 修訂：部位細分成 17 個，舊名照樣收、換成新名。
+ * 2026-12-08 修訂：部位細分成 17 個，之前的 4 個舊名（head、head_pat、face、body）不收（維護者決定，還沒有舊作）。
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -39,11 +39,10 @@ describe('readTouchMessage', () => {
     expect(readTouchMessage(msg({ part: ['hair'] }), 'n1')).toBeNull();
     expect(readTouchMessage('hair', 'n1')).toBeNull();
   });
-  it('2026-12-08 以前的舊名照樣收、換成新名：已經寫好的成品不壞', () => {
-    expect(readTouchMessage(msg({ part: 'head' }), 'n1')).toBe('hair');
-    expect(readTouchMessage(msg({ part: 'head_pat' }), 'n1')).toBe('hair');
-    expect(readTouchMessage(msg({ part: 'face' }), 'n1')).toBe('cheek');
-    expect(readTouchMessage(msg({ part: 'body' }), 'n1')).toBe('belly');
+  it('2026-12-08 以前的舊名不收（維護者決定，還沒有舊作）', () => {
+    for (const old of ['head', 'head_pat', 'face', 'body']) {
+      expect(readTouchMessage(msg({ part: old }), 'n1')).toBeNull();
+    }
   });
 });
 
@@ -62,13 +61,13 @@ describe('部位的句子', () => {
     expect(zhTW.chat.touch.part.hair).toBe('摸了摸妳的頭');
     expect(en.chat.touch.part.hair).toBe('stroked your head');
   });
-  it('舊名換成新名後算同一個部位，合在一起記次數', () => {
+  it('收下的部位照名字合在一起記次數，舊名不算進去', () => {
     let batch: TouchBatch = [];
-    for (const old of ['head', 'head_pat', 'hair']) {
-      const part = readTouchMessage({ channel: CHAT_TOUCH_CHANNEL, nonce: 'n1', type: 'touch', part: old }, 'n1');
+    for (const name of ['head', 'hair', 'head_pat', 'hair']) {
+      const part = readTouchMessage({ channel: CHAT_TOUCH_CHANNEL, nonce: 'n1', type: 'touch', part: name }, 'n1');
       if (part) batch = addTouch(batch, part);
     }
-    expect(batch).toEqual([['hair', 3]]);
+    expect(batch).toEqual([['hair', 2]]);
   });
 });
 

@@ -12,6 +12,7 @@ import {
 } from '@/lib/session_activity';
 import type { Session, SessionActivity } from '@/lib/types';
 import type { LiveSessionRefreshInput } from '@/hooks/useLiveSessionRefresh';
+import { useWorkEnded } from '@/hooks/useWorkEnded';
 import { SessionActivityProvider, useSessionActivity } from '../SessionActivityProvider';
 
 const state = vi.hoisted(() => ({
@@ -264,6 +265,19 @@ describe('什麼時候留小點', () => {
     await flush();
     expect(value.statusOf('a')).toBeNull();
     expect(value.statusOf('b')).toEqual({ kind: 'unseen' });
+  });
+
+  it('工作結束都通知形象同步：看著的、本分頁的、別處的都算（ADR-0351 PR 4）', async () => {
+    state.active = 'a';
+    state.streaming = ['a'];
+    const { rerender } = await mount();
+    const before = useWorkEnded.getState().count;
+    state.streaming = [];
+    rerender(tree(true));
+    await flush();
+    expect(useWorkEnded.getState().count).toBe(before + 1);
+    await poll({ finished: [{ session_id: 'b', finished_at: 2 }] });
+    expect(useWorkEnded.getState().count).toBe(before + 2);
   });
 
   it('看著的對話結束：連一下都沒寫進瀏覽器（不只是之後被清掉）', async () => {

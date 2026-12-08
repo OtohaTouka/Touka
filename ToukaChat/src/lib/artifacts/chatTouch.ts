@@ -3,7 +3,7 @@
  *
  * 框只能說「點了哪個部位」，部位只有固定名單；送進對話的句子由頁面寫死、走翻譯，框寫不了字。
  * 一下點擊要像真人操作才收（`looksHuman`），停手後合成一句；時間一律用 `getSystemEpoch()`。
- * 2026-12-08 修訂：部位細分成 17 個（不分左右；hair 含額頭，就是摸頭），舊名照樣收、換成新名。
+ * 2026-12-08 修訂：部位細分成 17 個（不分左右；hair 含額頭，就是摸頭）；之前的 4 個舊名（head、head_pat、face、body）不收（維護者 12/08 決定，還沒有舊作）。
  */
 import type { Session } from '@/lib/types';
 import { canonicalSoulId } from '@/lib/session_tree';
@@ -15,10 +15,6 @@ const TOUCH_PARTS = [
   'upper_chest', 'chest', 'belly', 'crotch', 'thigh', 'calf', 'foot',
 ] as const;
 export type TouchPart = (typeof TOUCH_PARTS)[number];
-/** 2026-12-08 以前的部位名照樣收、換成新名，已經寫好的成品不壞（Map 查不到原型上的名字）。 */
-const LEGACY_PARTS: ReadonlyMap<string, TouchPart> = new Map([
-  ['head', 'hair'], ['head_pat', 'hair'], ['face', 'cheek'], ['body', 'belly'],
-]);
 /** 停手多久才合成一句送出。 */
 export const TOUCH_MERGE_MS = 1500;
 /**
@@ -41,14 +37,14 @@ export type TouchBatch = ReadonlyArray<readonly [TouchPart, number]>;
 
 const isPart = (value: string): value is TouchPart => (TOUCH_PARTS as readonly string[]).includes(value);
 
-/** 只收這個頻道、這個 nonce、名單內的部位（舊名換成新名）；其他一律 null。 */
+/** 只收這個頻道、這個 nonce、名單內的部位；其他（含 2026-12-08 以前的舊名）一律 null。 */
 export function readTouchMessage(data: unknown, nonce: string): TouchPart | null {
   if (typeof data !== 'object' || data === null) return null;
   const message = data as Record<string, unknown>;
   if (message.channel !== CHAT_TOUCH_CHANNEL || message.nonce !== nonce || message.type !== 'touch') return null;
   const part = message.part;
   if (typeof part !== 'string') return null;
-  return isPart(part) ? part : LEGACY_PARTS.get(part) ?? null;
+  return isPart(part) ? part : null;
 }
 
 export function addTouch(batch: TouchBatch, part: TouchPart): TouchBatch {

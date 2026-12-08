@@ -59,6 +59,11 @@ const sameFields = (a: Artifact, b: Artifact): boolean =>
 
 interface ArtifactState {
   artifacts: Artifact[];
+  /**
+   * 家對話的形象（ADR-0351 PR 4）：另外放，不在 `artifacts` 裡、不參與編號，重新擷取不會洗掉；
+   * 選它時 `currentArtifactId` 是它的 id。由形象的同步 hook 設定與清掉。
+   */
+  avatar: Artifact | null;
   currentArtifactId: string | null;
   isOpen: boolean;
   activeTab: 'system' | 'artifacts' | 'project' | 'mission' | 'debug';
@@ -76,10 +81,13 @@ interface ArtifactState {
   selectWhenLoaded: (key: ArtifactKey | null) => void;
   isManuallyClosed: boolean;
   setManuallyClosed: (closed: boolean) => void;
+  /** 設定或清掉形象：新出現（或換了對話）時選它；本來選著形象時換版本照樣選著；清掉時改選最新的成品。 */
+  setAvatar: (avatar: Artifact | null) => void;
 }
 
 export const useArtifacts = create<ArtifactState>((set) => ({
   artifacts: [],
+  avatar: null,
   currentArtifactId: null,
   isOpen: false,
   activeTab: 'system',
@@ -111,21 +119,35 @@ export const useArtifacts = create<ArtifactState>((set) => ({
   updateArtifact: (id, content) => set((state) => ({
     artifacts: state.artifacts.map(a => a.id === id ? { ...a, content } : a)
   })),
-  clearArtifacts: (scopeReset = false) => set({
-    artifacts: [], currentArtifactId: null, pendingSelection: null,
-    ...(scopeReset ? { isOpen: false, activeTab: 'system' as const, isManuallyClosed: false } : {}),
-  }),
+  clearArtifacts: (scopeReset = false) => set((state) => ({
+    artifacts: [], pendingSelection: null,
+    currentArtifactId: !scopeReset && state.avatar && state.currentArtifactId === state.avatar.id ? state.avatar.id : null,
+    ...(scopeReset ? { avatar: null, isOpen: false, activeTab: 'system' as const, isManuallyClosed: false } : {}),
+  })),
   loadArtifacts: (newArtifacts) => set((state) => {
     const mapped = keepIds(state.artifacts, newArtifacts);
     const unchanged = mapped.length === state.artifacts.length && mapped.every((a, i) => sameFields(a, state.artifacts[i]));
     const artifacts = unchanged ? state.artifacts : mapped;
     const previous = state.artifacts.find((a) => a.id === state.currentArtifactId);
     const { chosen, pendingLeft } = pickSelection(artifacts, state.pendingSelection, previous);
-    const currentArtifactId = chosen?.id ?? null;
+    // 選著形象時照樣選著，除非回覆結束指定的成品出現了（ADR-0351 PR 4）
+    const avatarSelected = state.avatar !== null && state.currentArtifactId === state.avatar.id;
+    const pendingMet = state.pendingSelection !== null && pendingLeft === null;
+    const currentArtifactId = avatarSelected && !pendingMet ? state.currentArtifactId : chosen?.id ?? null;
     // 什麼都沒變就回傳原本的 state：不通知訂閱者，畫面不重畫（每打一個字都會重新擷取一次）
     if (unchanged && currentArtifactId === state.currentArtifactId && pendingLeft === state.pendingSelection) return state;
     return { artifacts, currentArtifactId, pendingSelection: pendingLeft };
   }),
   selectWhenLoaded: (key) => set((state) => (key === null && state.pendingSelection === null ? state : { pendingSelection: key })),
   setManuallyClosed: (closed) => set({ isManuallyClosed: closed }),
+  setAvatar: (avatar) => set((state) => {
+    const selected = state.avatar !== null && state.currentArtifactId === state.avatar.id;
+    if (avatar === null) {
+      if (state.avatar === null) return state;
+      return { avatar: null, currentArtifactId: selected ? state.artifacts.at(-1)?.id ?? null : state.currentArtifactId };
+    }
+    const fresh = state.avatar === null || state.avatar.sessionId !== avatar.sessionId;
+    if (!fresh && sameFields(state.avatar as Artifact, avatar)) return state;
+    return { avatar, currentArtifactId: fresh || selected ? avatar.id : state.currentArtifactId };
+  }),
 }));
