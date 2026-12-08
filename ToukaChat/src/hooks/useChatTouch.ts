@@ -5,7 +5,8 @@
  * - 收下一下點擊要全部成立：這個框、這個 nonce、名單內的部位、`liveRun` 在；開關開著；成品是目前的對話、
  *   對話在待機而且已經待機 `ACTIVATION_WINDOW_MS` 以上；過了上一批最後一下之後的冷卻期；像真人（`looksHuman`，
  *   含焦點是真人點進這個框的）。
- *   不成立的點擊只在框裡演，不收，也不重設合併計時。
+ *   不成立的點擊只在框裡演，不收，也不重設合併計時。只差焦點不是真人點進框的（`stuckOnFocusEntry`）時，
+ *   開關下方說明怎麼解開（`refocus`）；前面幾關不成立時不說明。收下一下點擊就清掉這個說明。
  * - 停手 `TOUCH_MERGE_MS` 後合成一句，送出前再檢查一次，不成立就放棄、不重試。離開待機時取消還沒送的那批。
  */
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
@@ -17,10 +18,10 @@ import { useInterjectionStore } from '@/lib/chat/interjectionStore';
 import { getSystemEpoch } from '@/lib/time_utils';
 import {
   ACTIVATION_WINDOW_MS, addTouch, looksHuman, MAX_TOUCH_PER_MINUTE, readTouchMessage, recentCount,
-  TOUCH_MERGE_MS, TOUCH_STREAK_LIMIT, touchSentence, type TouchBatch,
+  stuckOnFocusEntry, TOUCH_MERGE_MS, TOUCH_STREAK_LIMIT, touchSentence, type TouchBatch,
 } from '@/lib/artifacts/chatTouch';
 
-export type TouchNotice = 'too_fast' | 'streak_off' | 'hidden_off';
+export type TouchNotice = 'too_fast' | 'streak_off' | 'hidden_off' | 'refocus';
 
 export function useChatTouch(
   frameRef: RefObject<HTMLIFrameElement | null>, nonce: string, liveRun: string | null, target: CheckTarget,
@@ -116,7 +117,7 @@ export function useChatTouch(
       const now = getSystemEpoch();
       if (idleSince.current === null || now - idleSince.current < ACTIVATION_WINDOW_MS) return; // 剛回完
       if (now - cooldownFrom.current < ACTIVATION_WINDOW_MS) return; // 一次真人操作最多換一則
-      const human = looksHuman({
+      const signals = {
         activationActive: navigator.userActivation?.isActive === true,
         activeIsFrame: document.activeElement === frame,
         focusEnteredCleanly: useChatTouchPort.getState().focusEntry === frame,
@@ -124,8 +125,12 @@ export function useChatTouch(
         visible: document.visibilityState === 'visible',
         parentInputAt: useChatTouchPort.getState().parentInputAt,
         now,
-      });
-      if (!human) return;
+      };
+      if (!looksHuman(signals)) {
+        if (stuckOnFocusEntry(signals)) setNotice('refocus');
+        return;
+      }
+      setNotice((n) => (n === 'refocus' ? null : n));
       const current = batch.current;
       clearTimeout(current.timer);
       batch.current = {

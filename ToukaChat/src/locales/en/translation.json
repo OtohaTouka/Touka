@@ -2745,10 +2745,11 @@
     },
     "touch": {
       "switch": "Send clicks to the chat",
-      "hint": "Clicking her sends her a fixed line. Clicks within 5 seconds of turning this on, clicking or typing elsewhere on the page, or her finishing a reply don't count. If a click does nothing, click elsewhere on the page and wait 5 seconds before clicking her. Up to 3 per minute.",
+      "hint": "Clicks within {{seconds}} seconds of turning this on, using the page elsewhere, or her finishing a reply don't count. Up to {{perMinute}} per minute.",
       "too_fast": "Too fast. She'll only move.",
-      "streak_off": "5 clicks in a row without typing, so this was turned off. Turning it on again allows 1 more; sending a typed message resets the count.",
-      "hidden_off": "The tab went to the background, so this was turned off."
+      "streak_off": "{{limit}} clicks in a row without typing, so this was turned off. Turning it on again allows 1 more; sending a typed message resets the count.",
+      "hidden_off": "The tab went to the background, so this was turned off.",
+      "refocus": "Didn't count: focus didn't enter the preview by your click. Click elsewhere on the page, wait {{seconds}} seconds, then click her."
     }
   },
   "markdown": {
