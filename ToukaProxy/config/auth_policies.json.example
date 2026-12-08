@@ -64,8 +64,8 @@
           "conversations": "read_only",
           "save": "safe",
           "reindex": "safe",
-          "forget": "dangerous",
-          "manage_dups": "dangerous"
+          "forget": "safe",
+          "manage_dups": "safe"
         }
       },
       "vault_tools": {

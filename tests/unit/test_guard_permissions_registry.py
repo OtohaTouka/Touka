@@ -212,10 +212,16 @@ def test_mcp_refs_allow_misspelled_tool_name():
     assert g.find_invalid_mcp_tool_refs(perms, Path("x.json")) == []
 
 
-def test_duplicate_resolution_must_remain_dangerous():
+@pytest.mark.parametrize("verb", ["forget", "manage_dups"])
+@pytest.mark.parametrize(
+    ("cls", "rejected"), [("read_only", True), ("safe", False), ("dangerous", False)]
+)
+def test_retiring_memories_can_never_be_read_only(verb, cls, rejected):
+    """ADR-0350：封存與整理重複最鬆到 safe（Manual 仍要人按）；read_only 會連 Manual 都免審."""
     guard = _load()
-    policy = {"tool_risk": {"tools": {"memory_tools": {"actions": {"manage_dups": "read_only"}}}}}
-    assert guard.find_invalid_tool_risk_refs(policy, {"memory_tools"}, Path("example.json"))
+    policy = {"tool_risk": {"tools": {"memory_tools": {"actions": {verb: cls}}}}}
+    found = guard.find_invalid_tool_risk_refs(policy, {"memory_tools"}, Path("example.json"))
+    assert bool(found) is rejected
 
 
 def test_public_sources_never_probe_private_settings(tmp_path, monkeypatch):

@@ -28,7 +28,7 @@
 - 被取代的必須是同身分、仍有效的記憶。先查一次（`get_active_facts`，取沿用的欄位）；`FactualStore.supersede_fact` 在同一個交易 INSERT 新列、`UPDATE … SET archived = 1, status = 'superseded', superseded_by = 新 WHERE id = ? AND agent_id = ? AND archived = 0`，0 列就回滾（新列不留）並丟 `SupersedeTargetError`。不存在、別人的、已封存、已被取代都是同一個錯；閘道轉成 `resource_not_found`，訊息固定、不回顯 id。只在目前版本做：較新版本與升級失敗都丟 `FactsSchemaNotReadyError`，經閘道的既有分支變成 `internal_error`，不寫入。
 - 來源只由系統帶入：閘道對 `save` 與 supersede 都用執行器注入的資訊組 `source_context`；模型帶的被驗證器拒、閘道也先剝掉。
 - 新記憶照 save 寫向量；舊的那筆的向量照樣封存，沒封存到就標 `embedding_state=failed`（見 6）。回覆裡第一個 `ID:` 一定是新記憶的 id。
-- 風險類維持 dangerous（`memory_tools.manage_dups`，Guard #32 釘死；風險只看 action，不看 operation），權限設定檔不改；和「forget（dangerous）＋save（safe）」相比，Auto 下送審次數一樣，而且舊 id 與新內容在同一張卡。不做 force_save。
+- 風險類維持 dangerous（`memory_tools.manage_dups`，Guard #32 釘死；風險只看 action，不看 operation；2026-12-08 由 [ADR-0350](0350-memory-retire-auto-allowed.md) 改成 safe，Guard #32 只擋 read_only），權限設定檔不改；和「forget（dangerous）＋save（safe）」相比，Auto 下送審次數一樣，而且舊 id 與新內容在同一張卡。不做 force_save。
 - 語意查重擋下 save 時，回覆在 `(ID: …)` 之後提示「若是要更新，改用 manage_dups 的 supersede」；完全相同查重不附提示。
 
 ### 3. `query(include_history)`：查被取代前的版本（人類核准的小放寬）

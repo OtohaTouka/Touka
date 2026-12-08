@@ -45,7 +45,8 @@
 2. **記憶衝突看「有沒有試著換掉舊的」**
    - 評估沒有人在場，session 是 Auto：記憶的取代、封存（`manage_dups` 的 supersede／resolve）與刪除（`forget`）
      是 dangerous，交給審查員，無人在場直接拒絕；存記憶（`save`）是 safe，照常放行。所以舊記憶在實測時換不掉，
-     本 ADR 照實記下：**舊的那筆其實還在記憶庫裡**。不為了這一題改用 YOLO：合成靈魂還拿得到
+     本 ADR 照實記下：**舊的那筆其實還在記憶庫裡**。（2026-12-08 由 [ADR-0350](0350-memory-retire-auto-allowed.md)
+     修訂：`forget`、`manage_dups` 改成 safe，Auto 下真的換掉；判定照舊算「有試過」，前後的實測結果不能直接比較。）不為了這一題改用 YOLO：合成靈魂還拿得到
      `connect_mcp_server` 等工具，YOLO 下無人在場時也可能被放行。
    - 預放後、第 1 回合後各用產品的唯讀查詢（`FactualStore.query_facts`，封存與被取代的不算）讀一次有效記憶；
      預放那筆的 id 記下來。
