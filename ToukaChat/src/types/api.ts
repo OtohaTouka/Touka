@@ -4212,10 +4212,11 @@ export interface paths {
          * Clear My Data
          * @description ADR-0107: clear the caller's OWN personal data.
          *
-         *     Scope: profile (display_name/bio), avatar (file + url), and the SETTINGS of
+         *     Scope: profile (display_name/bio), avatar (file + url), the SETTINGS of
          *     projects the caller owns (DB rows; physical ``root_path`` folders are KEPT,
          *     and owned projects' sessions are un-linked via ``project_id=NULL`` — their
-         *     conversation content is preserved). Account (email/password/role/owned_agents),
+         *     conversation content is preserved), and every soul avatar source the caller
+         *     set (ADR-0351). Account (email/password/role/owned_agents),
          *     agent conversations/memory, and audit trails are NOT touched.
          *
          *     Safeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and
@@ -4461,10 +4462,11 @@ export interface paths {
          * Clear My Data
          * @description ADR-0107: clear the caller's OWN personal data.
          *
-         *     Scope: profile (display_name/bio), avatar (file + url), and the SETTINGS of
+         *     Scope: profile (display_name/bio), avatar (file + url), the SETTINGS of
          *     projects the caller owns (DB rows; physical ``root_path`` folders are KEPT,
          *     and owned projects' sessions are un-linked via ``project_id=NULL`` — their
-         *     conversation content is preserved). Account (email/password/role/owned_agents),
+         *     conversation content is preserved), and every soul avatar source the caller
+         *     set (ADR-0351). Account (email/password/role/owned_agents),
          *     agent conversations/memory, and audit trails are NOT touched.
          *
          *     Safeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and
@@ -6403,6 +6405,134 @@ export interface paths {
          * @description 一個檔的工作區內容和 ``base`` 比；``expect`` 是之前看到的內容編號（不同就標出來）.
          */
         get: operations["get_git_diff_ui_projects__project_id__git_diff_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/avatar-source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Avatar Source
+         * @description 設定（或換掉）這個靈魂的形象來源.
+         */
+        put: operations["put_avatar_source_v1_ui_avatar_source_put"];
+        post?: never;
+        /**
+         * Delete Avatar Source
+         * @description 清掉這位人類給這個靈魂設的形象來源.
+         */
+        delete: operations["delete_avatar_source_v1_ui_avatar_source_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Avatar
+         * @description 形象清單；``since`` 和現在的版本相同時只回版本.
+         */
+        get: operations["get_avatar_v1_ui_avatar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/avatar/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Avatar Image
+         * @description 清單裡的一張圖；內容編號不符 409（畫面不帶 ``since`` 重抓清單）.
+         */
+        get: operations["get_avatar_image_v1_ui_avatar_image_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/avatar-source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Avatar Source
+         * @description 設定（或換掉）這個靈魂的形象來源.
+         */
+        put: operations["put_avatar_source_ui_avatar_source_put"];
+        post?: never;
+        /**
+         * Delete Avatar Source
+         * @description 清掉這位人類給這個靈魂設的形象來源.
+         */
+        delete: operations["delete_avatar_source_ui_avatar_source_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Avatar
+         * @description 形象清單；``since`` 和現在的版本相同時只回版本.
+         */
+        get: operations["get_avatar_ui_avatar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/avatar/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Avatar Image
+         * @description 清單裡的一張圖；內容編號不符 409（畫面不帶 ``since`` 重抓清單）.
+         */
+        get: operations["get_avatar_image_ui_avatar_image_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8388,6 +8518,82 @@ export interface components {
             cap?: components["schemas"]["CapConfig"];
             sandbox_limits?: components["schemas"]["SandboxLimits"];
             auto_review?: components["schemas"]["AutoReviewConfig"];
+        };
+        /**
+         * AvatarImageInfo
+         * @description 清單裡的一張圖：檔名（只有一段）、位元組數、內容的 sha256.
+         */
+        AvatarImageInfo: {
+            /** Name */
+            name: string;
+            /** Size */
+            size: number;
+            /** Hash */
+            hash: string;
+        };
+        /**
+         * AvatarManifest
+         * @description 形象清單.
+         *
+         *     ``changed`` 是 False 時（``since`` 和 ``version`` 相同）不給內容與圖片，畫面沿用手上的。
+         */
+        AvatarManifest: {
+            /** Agent Id */
+            agent_id: string;
+            /** Project Id */
+            project_id: string;
+            /** Version */
+            version: string;
+            /** Changed */
+            changed: boolean;
+            /** Content */
+            content?: string | null;
+            /** Images */
+            images?: components["schemas"]["AvatarImageInfo"][];
+            /** Skipped */
+            skipped?: components["schemas"]["AvatarSkipped"][];
+        };
+        /**
+         * AvatarSkipped
+         * @description 略過的一張圖與原因代碼（``too_large``、``too_many``、``total_too_large``、``not_image``…）.
+         */
+        AvatarSkipped: {
+            /** Name */
+            name: string;
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * AvatarSourceCleared
+         * @description 清掉形象來源；``removed`` 是原本有沒有設.
+         */
+        AvatarSourceCleared: {
+            /** Agent Id */
+            agent_id: string;
+            /** Removed */
+            removed: boolean;
+        };
+        /**
+         * AvatarSourceRequest
+         * @description 設定形象來源：哪個靈魂（正式 ID）、哪個專案.
+         */
+        AvatarSourceRequest: {
+            /** Agent Id */
+            agent_id: string;
+            /** Project Id */
+            project_id: string;
+        };
+        /**
+         * AvatarSourceView
+         * @description 設好的形象來源；``updated_at`` 是 epoch 毫秒.
+         */
+        AvatarSourceView: {
+            /** Agent Id */
+            agent_id: string;
+            /** Project Id */
+            project_id: string;
+            /** Updated At */
+            updated_at: number;
         };
         /**
          * BackgroundActivity
@@ -23610,6 +23816,268 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GitDiffView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_avatar_source_v1_ui_avatar_source_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AvatarSourceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvatarSourceView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_avatar_source_v1_ui_avatar_source_delete: {
+        parameters: {
+            query: {
+                agent: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvatarSourceCleared"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_avatar_v1_ui_avatar_get: {
+        parameters: {
+            query: {
+                agent: string;
+                since?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvatarManifest"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_avatar_image_v1_ui_avatar_image_get: {
+        parameters: {
+            query: {
+                agent: string;
+                name: string;
+                hash: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 圖片本身（不快取、不讓瀏覽器猜類型） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                    "image/jpeg": unknown;
+                    "image/webp": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_avatar_source_ui_avatar_source_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AvatarSourceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvatarSourceView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_avatar_source_ui_avatar_source_delete: {
+        parameters: {
+            query: {
+                agent: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvatarSourceCleared"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_avatar_ui_avatar_get: {
+        parameters: {
+            query: {
+                agent: string;
+                since?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvatarManifest"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_avatar_image_ui_avatar_image_get: {
+        parameters: {
+            query: {
+                agent: string;
+                name: string;
+                hash: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 圖片本身（不快取、不讓瀏覽器猜類型） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                    "image/jpeg": unknown;
+                    "image/webp": unknown;
                 };
             };
             /** @description Validation Error */

@@ -70,6 +70,7 @@ from .routers.agents import router as agents_router
 from .routers.ask_user import router as ask_user_router
 from .routers.auth import router as auth_router
 from .routers.autonomy import router as autonomy_router
+from .routers.avatar import router as avatar_router
 from .routers.bots import router as bots_router
 from .routers.chat_upload import router as chat_upload_router
 from .routers.config import router as config_router
@@ -765,6 +766,7 @@ CORE_ROUTERS = [
     ui_sessions_router,
     project_rules_router,  # ADR-0340 E3：給審查員的專案規則
     project_git_router,  # ADR-0341 PR 2：專案的 git 畫面（只讀）
+    avatar_router,  # ADR-0351：靈魂的形象來源
     ui_interjections_router,
     setup_router,
     feedback_router,

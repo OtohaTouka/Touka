@@ -566,6 +566,36 @@ export const ERRORS = {
     msg: "Failed to save avatar image",
     i18n: "error.avatar.write_failed"
   },
+  AVATAR_SOURCE_NOT_SET: {
+    id: 1422,
+    status: 404,
+    msg: "這個靈魂還沒有設定形象來源",
+    i18n: "error.avatar_source.not_set"
+  },
+  AVATAR_SOURCE_UNAVAILABLE: {
+    id: 1423,
+    status: 409,
+    msg: "形象來源的專案現在讀不了（可能被刪除、換了主人、搬出專用空間，或形象資料夾有問題）",
+    i18n: "error.avatar_source.unavailable"
+  },
+  AVATAR_SOURCE_BUSY: {
+    id: 1424,
+    status: 429,
+    msg: "同時讀形象的請求太多，請稍後再試",
+    i18n: "error.avatar_source.busy"
+  },
+  AVATAR_IMAGE_NOT_FOUND: {
+    id: 1425,
+    status: 404,
+    msg: "形象清單裡沒有這張圖，或這張圖讀不了",
+    i18n: "error.avatar_source.image_not_found"
+  },
+  AVATAR_IMAGE_CHANGED: {
+    id: 1426,
+    status: 409,
+    msg: "這張圖已經換了，請重新讀形象清單",
+    i18n: "error.avatar_source.image_changed"
+  },
   UPLOAD_TOO_LARGE: {
     id: 4004,
     status: 413,

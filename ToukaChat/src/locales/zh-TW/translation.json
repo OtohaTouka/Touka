@@ -591,7 +591,7 @@
       "mcp_delegation_confirm_delete": "刪除後會立即封鎖新請求並等待既有請求排空。",
       "mcp_delegation_delete": "刪除委派",
       "clear_data_title": "清空我的個人資料",
-      "clear_data_hint": "清除你的顯示名稱、自我介紹、頭像,以及你建立之專案的設定。對話紀錄、AI 代理人、帳號與專案資料夾內的實體檔案都會保留。此操作不可復原。",
+      "clear_data_hint": "清除你的顯示名稱、自我介紹、頭像、你建立之專案的設定,以及你給靈魂選的形象來源。對話紀錄、AI 代理人、帳號與專案資料夾內的實體檔案都會保留。此操作不可復原。",
       "clear_data_button": "清空個人資料",
       "clear_data_confirm_title": "確定要清空個人資料嗎?",
       "clear_data_confirm_body": "此操作將清除你的顯示名稱、自我介紹、頭像與你擁有專案的設定(不刪除專案資料夾實體檔案、不動對話與代理人、保留帳號)。不可復原。請輸入密碼以確認。",
@@ -2911,6 +2911,13 @@
       "invalid_format": "不支援的圖片格式（請用 JPEG、PNG 或 WebP）",
       "too_large": "頭像圖片超過允許的大小上限",
       "write_failed": "頭像圖片儲存失敗"
+    },
+    "avatar_source": {
+      "not_set": "這個靈魂還沒有設定形象來源",
+      "unavailable": "形象來源的專案現在讀不了（可能被刪除、換了主人、搬出專用空間，或形象資料夾有問題）",
+      "busy": "同時讀形象的請求太多，請稍後再試",
+      "image_not_found": "形象清單裡沒有這張圖，或這張圖讀不了",
+      "image_changed": "這張圖已經換了，請重新讀形象清單"
     },
     "memory_scrub": {
       "not_acknowledged": "清除備份裡的記憶需要第二段確認",

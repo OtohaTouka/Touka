@@ -9837,7 +9837,7 @@
           "auth"
         ],
         "summary": "Clear My Data",
-        "description": "ADR-0107: clear the caller's OWN personal data.\n\nScope: profile (display_name/bio), avatar (file + url), and the SETTINGS of\nprojects the caller owns (DB rows; physical ``root_path`` folders are KEPT,\nand owned projects' sessions are un-linked via ``project_id=NULL`` — their\nconversation content is preserved). Account (email/password/role/owned_agents),\nagent conversations/memory, and audit trails are NOT touched.\n\nSafeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and\npassword re-entry (a stolen access token alone cannot trigger it — DA25 pattern).\nNo full-system backup (deliberately light per the data scope).",
+        "description": "ADR-0107: clear the caller's OWN personal data.\n\nScope: profile (display_name/bio), avatar (file + url), the SETTINGS of\nprojects the caller owns (DB rows; physical ``root_path`` folders are KEPT,\nand owned projects' sessions are un-linked via ``project_id=NULL`` — their\nconversation content is preserved), and every soul avatar source the caller\nset (ADR-0351). Account (email/password/role/owned_agents),\nagent conversations/memory, and audit trails are NOT touched.\n\nSafeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and\npassword re-entry (a stolen access token alone cannot trigger it — DA25 pattern).\nNo full-system backup (deliberately light per the data scope).",
         "operationId": "clear_my_data_v1_auth_clear_my_data_post",
         "requestBody": {
           "content": {
@@ -10306,7 +10306,7 @@
           "auth"
         ],
         "summary": "Clear My Data",
-        "description": "ADR-0107: clear the caller's OWN personal data.\n\nScope: profile (display_name/bio), avatar (file + url), and the SETTINGS of\nprojects the caller owns (DB rows; physical ``root_path`` folders are KEPT,\nand owned projects' sessions are un-linked via ``project_id=NULL`` — their\nconversation content is preserved). Account (email/password/role/owned_agents),\nagent conversations/memory, and audit trails are NOT touched.\n\nSafeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and\npassword re-entry (a stolen access token alone cannot trigger it — DA25 pattern).\nNo full-system backup (deliberately light per the data scope).",
+        "description": "ADR-0107: clear the caller's OWN personal data.\n\nScope: profile (display_name/bio), avatar (file + url), the SETTINGS of\nprojects the caller owns (DB rows; physical ``root_path`` folders are KEPT,\nand owned projects' sessions are un-linked via ``project_id=NULL`` — their\nconversation content is preserved), and every soul avatar source the caller\nset (ADR-0351). Account (email/password/role/owned_agents),\nagent conversations/memory, and audit trails are NOT touched.\n\nSafeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and\npassword re-entry (a stolen access token alone cannot trigger it — DA25 pattern).\nNo full-system backup (deliberately light per the data scope).",
         "operationId": "clear_my_data_auth_clear_my_data_post",
         "requestBody": {
           "content": {
@@ -15422,6 +15422,460 @@
         }
       }
     },
+    "/v1/ui/avatar-source": {
+      "put": {
+        "tags": [
+          "Avatar"
+        ],
+        "summary": "Put Avatar Source",
+        "description": "設定（或換掉）這個靈魂的形象來源.",
+        "operationId": "put_avatar_source_v1_ui_avatar_source_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AvatarSourceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvatarSourceView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Avatar"
+        ],
+        "summary": "Delete Avatar Source",
+        "description": "清掉這位人類給這個靈魂設的形象來源.",
+        "operationId": "delete_avatar_source_v1_ui_avatar_source_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "title": "Agent"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvatarSourceCleared"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ui/avatar": {
+      "get": {
+        "tags": [
+          "Avatar"
+        ],
+        "summary": "Get Avatar",
+        "description": "形象清單；``since`` 和現在的版本相同時只回版本.",
+        "operationId": "get_avatar_v1_ui_avatar_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "title": "Agent"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 16
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvatarManifest"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ui/avatar/image": {
+      "get": {
+        "tags": [
+          "Avatar"
+        ],
+        "summary": "Get Avatar Image",
+        "description": "清單裡的一張圖；內容編號不符 409（畫面不帶 ``since`` 重抓清單）.",
+        "operationId": "get_avatar_image_v1_ui_avatar_image_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "title": "Agent"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 255,
+              "title": "Name"
+            }
+          },
+          {
+            "name": "hash",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "title": "Hash"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "圖片本身（不快取、不讓瀏覽器猜類型）",
+            "content": {
+              "image/png": {},
+              "image/jpeg": {},
+              "image/webp": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/avatar-source": {
+      "put": {
+        "tags": [
+          "Avatar"
+        ],
+        "summary": "Put Avatar Source",
+        "description": "設定（或換掉）這個靈魂的形象來源.",
+        "operationId": "put_avatar_source_ui_avatar_source_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AvatarSourceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvatarSourceView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Avatar"
+        ],
+        "summary": "Delete Avatar Source",
+        "description": "清掉這位人類給這個靈魂設的形象來源.",
+        "operationId": "delete_avatar_source_ui_avatar_source_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "title": "Agent"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvatarSourceCleared"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/avatar": {
+      "get": {
+        "tags": [
+          "Avatar"
+        ],
+        "summary": "Get Avatar",
+        "description": "形象清單；``since`` 和現在的版本相同時只回版本.",
+        "operationId": "get_avatar_ui_avatar_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "title": "Agent"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 16
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvatarManifest"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/avatar/image": {
+      "get": {
+        "tags": [
+          "Avatar"
+        ],
+        "summary": "Get Avatar Image",
+        "description": "清單裡的一張圖；內容編號不符 409（畫面不帶 ``since`` 重抓清單）.",
+        "operationId": "get_avatar_image_ui_avatar_image_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "title": "Agent"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 255,
+              "title": "Name"
+            }
+          },
+          {
+            "name": "hash",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "title": "Hash"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "圖片本身（不快取、不讓瀏覽器猜類型）",
+            "content": {
+              "image/png": {},
+              "image/jpeg": {},
+              "image/webp": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ui/sessions/{session_id}/interjections": {
       "post": {
         "tags": [
@@ -20249,6 +20703,169 @@
         "type": "object",
         "title": "AutonomyConfigModel",
         "description": "自主行為系統配置模型 (SSOT)"
+      },
+      "AvatarImageInfo": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "hash": {
+            "type": "string",
+            "title": "Hash"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "size",
+          "hash"
+        ],
+        "title": "AvatarImageInfo",
+        "description": "清單裡的一張圖：檔名（只有一段）、位元組數、內容的 sha256."
+      },
+      "AvatarManifest": {
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "title": "Agent Id"
+          },
+          "project_id": {
+            "type": "string",
+            "title": "Project Id"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "changed": {
+            "type": "boolean",
+            "title": "Changed"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/AvatarImageInfo"
+            },
+            "type": "array",
+            "title": "Images"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/AvatarSkipped"
+            },
+            "type": "array",
+            "title": "Skipped"
+          }
+        },
+        "type": "object",
+        "required": [
+          "agent_id",
+          "project_id",
+          "version",
+          "changed"
+        ],
+        "title": "AvatarManifest",
+        "description": "形象清單.\n\n``changed`` 是 False 時（``since`` 和 ``version`` 相同）不給內容與圖片，畫面沿用手上的。"
+      },
+      "AvatarSkipped": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "reason"
+        ],
+        "title": "AvatarSkipped",
+        "description": "略過的一張圖與原因代碼（``too_large``、``too_many``、``total_too_large``、``not_image``…）."
+      },
+      "AvatarSourceCleared": {
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "title": "Agent Id"
+          },
+          "removed": {
+            "type": "boolean",
+            "title": "Removed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "agent_id",
+          "removed"
+        ],
+        "title": "AvatarSourceCleared",
+        "description": "清掉形象來源；``removed`` 是原本有沒有設."
+      },
+      "AvatarSourceRequest": {
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Agent Id"
+          },
+          "project_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Project Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "agent_id",
+          "project_id"
+        ],
+        "title": "AvatarSourceRequest",
+        "description": "設定形象來源：哪個靈魂（正式 ID）、哪個專案."
+      },
+      "AvatarSourceView": {
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "title": "Agent Id"
+          },
+          "project_id": {
+            "type": "string",
+            "title": "Project Id"
+          },
+          "updated_at": {
+            "type": "integer",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "agent_id",
+          "project_id",
+          "updated_at"
+        ],
+        "title": "AvatarSourceView",
+        "description": "設好的形象來源；``updated_at`` 是 epoch 毫秒."
       },
       "BackgroundActivity": {
         "properties": {

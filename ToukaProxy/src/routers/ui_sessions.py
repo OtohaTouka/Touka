@@ -74,6 +74,7 @@ from src.utils.activity_visibility import agent_visibility, record_agent
 from src.utils.async_db import (
     PLACEHOLDER_PROJECT_ID,
     SessionPersistenceError,
+    forget_project_avatar_sources,
     get_async_db,
     get_project_root_path,
     get_system_setting,
@@ -961,6 +962,7 @@ async def delete_project(
                 "UPDATE user_sessions SET project_id = NULL WHERE project_id = ?",
                 (project_id,),
             )
+            await forget_project_avatar_sources(db, project_id)  # ADR-0351
             await db.commit()
     except Exception as e:
         logger.exception("Failed to delete project %s", project_id)
