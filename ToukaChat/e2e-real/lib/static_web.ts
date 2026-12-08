@@ -37,6 +37,19 @@ function builtFor(origin: string): boolean {
   });
 }
 
+/**
+ * 正式映像的 `serve` 照 `public/serve.json` 給每個回應加的標頭（ADR-0337；frame-src 見它的 2026-12-08 修訂）。
+ * 這裡照樣加，實際驗證才是在正式的標頭下跑。只認 `source: "**"`（serve.json 現在只有這一條）。
+ */
+function servedHeaders(): ReadonlyArray<readonly [string, string]> {
+  const config = JSON.parse(fs.readFileSync(path.join(CHAT_ROOT, "public", "serve.json"), "utf8")) as {
+    headers?: Array<{ source: string; headers: Array<{ key: string; value: string }> }>;
+  };
+  const rule = config.headers?.find((entry) => entry.source === "**");
+  if (!rule) throw new Error("public/serve.json has no headers for every path");
+  return rule.headers.map((header) => [header.key, header.value] as const);
+}
+
 /** 送打包好的正式版畫面（`out/`），不是開發模式。 */
 export function createStaticWeb(): http.Server {
   if (!fs.existsSync(path.join(WEB_ROOT, "index.html"))) {
@@ -45,7 +58,9 @@ export function createStaticWeb(): http.Server {
   if (!builtFor(API_ORIGIN)) {
     throw new Error(`${WEB_ROOT} was not built for ${API_ORIGIN}; rebuild with the same E2E_REAL_PORT_BASE`);
   }
+  const headers = servedHeaders();
   return http.createServer((req, res) => {
+    for (const [key, value] of headers) res.setHeader(key, value);
     const file = resolveFile(decodeURIComponent(new URL(req.url ?? "/", WEB_ORIGIN).pathname));
     if (!file) {
       res.statusCode = 404;

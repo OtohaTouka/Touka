@@ -1,6 +1,6 @@
 # ADR-0337：後端只信任 Touka 自己的網頁
 
-- 狀態：✅ 已實作
+- 狀態：✅ 已實作（2026-12-08 修訂：頁面裡的框不能換到任何網址，`frame-src 'none'`，見文末「修訂」）
 - 日期：2026-11-30
 - 決策者：維護者（總覽板第 127 項「全部照建議」：ui-origin 一頁計畫第 3.1 版；最後審查加 2 位對抗式複審、合併後直接更新 Docker）
 - 相關：[ADR-0118](0118-setup-wizard-reliability-and-embedding-lifecycle.md)（E#17 放行本機與私網任意埠，本 ADR 收窄，已回指）、[ADR-0336](0336-logout-here-or-everywhere.md)（「代價與限制」記下的問題，已回指）、[ADR-0320](0320-ask-the-local-helper-to-open-a-folder.md)（`require_trusted_origin`，名單來源改成這裡，已回指）、[ADR-0297](0297-proxy-switch-credentials.md)（換後端）、`SECURITY.md`
@@ -51,3 +51,17 @@ E#17（ADR-0118）為了讓 `127.0.0.1` 與區網 IP 開的網頁能用，後端
 - 既有測試：`test_cors_origins.py`（webview 改成不放行、加其他埠）、`test_cloud_mode.py`（`ALLOWED_ORIGINS` 進名單）、`test_dev_channel_router.py`、`test_local_bridge_router.py`（信任來源改 3001）、`test_isolation_profiles_security.py`（擋的埠不變）。
 - 前端：`src/components/security/__tests__/FrameGuard.test.tsx`（被框時底下不畫、不掛上，所以不續期；有沒有打後端由實際驗證比對續期卡證明）、`src/lib/__tests__/framed.test.ts`、`tests/unit/serveConfig.test.ts`（serve 的格式檢查與兩個標頭）。
 - 實際驗證 `e2e-real/other-port.spec.ts`：同一台電腦另一個埠（主機名稱和後端相同）的網頁讀不到卡；用 no-cors 送續期、登出、登出所有地方之後續期卡沒變；把 Touka 框起來只看到提示、卡仍沒變；最後重新整理 Touka 仍是登入狀態。
+
+## 修訂
+
+### 2026-12-08：頁面裡的框不能換到任何網址（`frame-src`；[ADR-0351](0351-avatar-source-from-a-project.md) PR 4 的資安審查）
+
+- 背景：成品與形象的框連不了網（框裡的 CSP 是 `connect-src 'none'`），但框可以自己換頁（`location.href`、meta refresh），把框裡拿得到的東西（家對話形象的圖、你在框裡的操作、對話狀態與表情、預覽的 nonce）編進網址帶到外部（ADR-0339、0348、0351「修不到的」）。家對話的形象程式可能是 ToukaGame 或外部 repo 寫的，一打開就自動顯示，這條路的影響變大。
+- 決定：`public/serve.json` 的 CSP 改成 `frame-ancestors 'none'; frame-src 'none'`。頁面裡的框不能載入或換到任何網址；Touka 自己的框（成品預覽、流程圖）都是 `srcdoc`，不受影響。被擋下的換頁照 ADR-0339 移除框、說明原因。
+- 實際驗證的網頁伺服器（`e2e-real/lib/static_web.ts`）照 `serve.json` 加同樣的標頭，全部實際驗證都在正式的標頭下跑，等於一起驗了成品、流程圖、形象照常顯示。
+- 驗證：`tests/unit/serveConfig.test.ts`（格式與標頭）；`e2e-real/avatar-source.spec.ts` 第 6 段（形象框自己換到本機的假外部網站：沒有這條時先確認會被連到一次，加上之後一次都沒有、框被移除）。
+- 修不到的：
+  - 只在經過 `serve` 的正式網頁有效；`npm run dev` 等不經過 serve 的情況沒有這條（`frame-ancestors` 在那邊有 `FrameGuard`，換頁沒有對應的頁面端防線）。ToukaIDE 的 webview 本來就是 `default-src 'none'`。
+  - 只在 Chromium 實際驗證；Firefox、Safari 沒驗。
+  - 只擋換頁；WebRTC、DNS 預取這類路沒有試過（框沒有 `allow-same-origin`、連線照舊 `connect-src 'none'`）。
+  - 以後要讓框顯示外部網址（例如嵌入影片）時，要改這一條並重新評估。

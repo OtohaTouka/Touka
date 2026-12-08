@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { newSoulAccount, PASSWORD, row, seedChats } from "./lib/activity";
 import { adminLogin, setChatHome } from "./lib/api";
@@ -7,7 +9,8 @@ import { WEB_ORIGIN } from "./lib/constants";
 import { loginInBrowser, openArtifactsPanel, shot } from "./lib/ui";
 
 // ADR-0351 PR 4：家對話的形象掛在專案上。圖片在沙盒框裡載得出來、畫進 canvas 讀得到顏色（blob:null 實證）、
-// 點部位送固定句子、只換圖或改程式都會重新掛載、缺的圖重新載入補到就換上、記住的檢視重新整理後還原。
+// 點部位送固定句子、只換圖或改程式都會重新掛載、缺的圖重新載入補到就換上、記住的檢視重新整理後還原、
+// 框自己換到外部網址帶不出去（頁面的 frame-src；這裡的網頁伺服器照 serve.json 加標頭）。
 // 形象的兩個端點在這裡攔截回假清單與圖：在專用空間登記專案要隔離執行器清 HOME，沙盒沒有；
 // 全域開專用空間會改其他 spec 的保護根。後端端點的行為由 pytest（test_avatar_source_security.py）擋。
 
@@ -43,6 +46,7 @@ const entry = (label: string) => `export default function Avatar() {
       <span id="pixel">{pixel}</span>
       <img id="part-hair" alt="hair" src={assets["a.png"]} style={{ width: 40, height: 40 }} onLoad={readPixel} onClick={() => window.toukaChat.touch("hair")} />
       <img id="part-b" alt="b" src={assets["b.png"]} style={{ width: 10, height: 10 }} />
+      {window.LEAVE_TO ? <button id="leave" onClick={() => { window.location.href = window.LEAVE_TO + "?d=" + pixel; }}>leave</button> : null}
       <button id="save" onClick={() => window.toukaChat.saveView({ scale: 2, x: 5, y: 6 })}>save</button>
     </div>
   );
@@ -90,6 +94,22 @@ const touchSwitch = (page: Page) => page.getByRole("switch", { name: "讓點擊�
 /** 框裡那張圖的寬；框剛好在重新掛載（讀的時候被移除）時回 -1，讓 poll 再等。 */
 const imageWidth = (page: Page, id = "part-hair") =>
   inFrame(page, id).evaluate((img: HTMLImageElement) => img.naturalWidth).catch(() => -1);
+
+/** 等換頁的請求出現：比本機連線久得多。 */
+const LEAK_WAIT_MS = 3_000;
+
+/** 假的外部網站：記有沒有被連到（框換頁會打到這裡）。 */
+async function listenForLeaks(): Promise<{ url: string; hits: () => number; close: () => Promise<void> }> {
+  let count = 0;
+  const server = http.createServer((_req, res) => { count += 1; res.end("leaked"); });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}/leak`,
+    hits: () => count,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
 
 /** 這個測試開始前假模型已經收過幾次（同一個假模型，別的測試的點擊句子不算）。 */
 let callsBefore = 0;
@@ -163,6 +183,22 @@ test("家對話的形象：圖片載得出來、點部位送一句、換圖與�
     await openArtifactsPanel(page);
     await expect(inFrame(page, "view")).toHaveText("2,5,6", { timeout: 30_000 });
     await shot(page, info, "avatar-view-restored");
+
+    // 6. 框自己換到外部網址帶不出去：頁面的 frame-src（serve.json，ADR-0337 修訂）擋下，外面的伺服器一次都沒被連到
+    const leak = await listenForLeaks();
+    try {
+      source = { ...source, version: "v4", content: entry("TEXT_V3").replace("export default", `window.LEAVE_TO = ${JSON.stringify(leak.url)};
+export default`) };
+      await page.getByRole("button", { name: "重新載入形象" }).click();
+      await expect(inFrame(page, "text")).toHaveText("TEXT_V3", { timeout: 30_000 });
+      await inFrame(page, "leave").click();
+      await expect(page.getByText("預覽換到了別的網址", { exact: false })).toBeVisible(); // 被擋下的換頁照舊移除框
+      await page.waitForTimeout(LEAK_WAIT_MS);
+      expect(leak.hits()).toBe(0);
+      await shot(page, info, "avatar-leave-blocked");
+    } finally {
+      await leak.close();
+    }
   } finally {
     await context.close();
   }
