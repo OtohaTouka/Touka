@@ -36,6 +36,7 @@ from src.services.resource_manager import resource_manager
 from src.services.tool_errors import is_tool_error
 from src.tools.builtin.memory import memory_tools
 from src.utils.async_db import session_service
+from src.utils.avatar_sources_db import list_person_sources
 from src.utils.continuity_events_db import list_agent_events
 from src.utils.soul_prelude_db import list_agent_segments
 from src.utils.time_utils import format_epoch_to_taipei, get_current_epoch
@@ -130,21 +131,28 @@ async def _fetch_agent_prelude(identity: AgentIdentity) -> list[dict[str, Any]] 
         return None
 
 
-async def _fetch_agent_home_records(identity: AgentIdentity, user_id: str) -> dict[str, Any] | None:
-    """該 agent 的換家紀錄、回報位置（ADR-0306）與形象來源（ADR-0351）；讀不到回 None.
+async def _fetch_agent_home_records(identity: AgentIdentity) -> dict[str, Any] | None:
+    """該 agent 的換家紀錄與回報位置（ADR-0306；只有對話編號與狀態）；讀不到回 None.
 
-    形象來源只給匯出的人自己設的列：共同擁有者、人類管理員設的列帶著他們的帳號與專案編號。
+    形象來源（ADR-0351）不放這裡：列可能是共同擁有者、人類管理員設的，帶著他們的帳號與專案編號；
+    每個人設的列另外整份匯出（``_fetch_avatar_sources``）。
     """
     try:
         records = await session_service.list_agent_home_records(identity)
     except Exception:
         logger.warning("GDPR export: home handover records unavailable for %s", identity.agent_id)
         return None
-    if "avatar_sources" in records:
-        records["avatar_sources"] = [
-            row for row in records["avatar_sources"] if row.get("owner_user_id") == user_id
-        ]
+    records.pop("avatar_sources", None)
     return records
+
+
+async def _fetch_avatar_sources(user_id: str) -> list[dict[str, Any]] | None:
+    """這位人類設過的全部形象來源（ADR-0351；含給不是自己擁有的靈魂設的）；讀不到回 None."""
+    try:
+        return await list_person_sources(user_id)
+    except Exception:
+        logger.warning("GDPR export: avatar sources unavailable for %s", user_id)
+        return None
 
 
 _DRIVE_LABEL = "files"
@@ -251,11 +259,11 @@ def _readme(user: User, taipei_time: str) -> str:
         "  - profile.json        你的帳號基本資料（已移除密碼與權杖）\n"
         "  - conversations.json  你名下 agent 的對話記錄\n"
         "  - projects.json       你擁有的專案設定\n"
+        "  - avatar_sources.json  你給靈魂選的形象來源專案（含不是你擁有的靈魂）\n"
         "  - agents/<id>/facts.json   該 agent 的事實記憶\n"
         "  - agents/<id>/activity_timeline.json  該 agent 的活動時間軸（只有時間與識別碼）\n"
         "  - agents/<id>/soul_prelude.json  該 agent 的前情（對話的摘要與來源註記）\n"
-        "  - agents/<id>/home_handover.json  該 agent 的換家紀錄（只有對話編號與狀態）"
-        "與你給它選的形象來源專案\n"
+        "  - agents/<id>/home_handover.json  該 agent 的換家紀錄（只有對話編號與狀態）\n"
         "  - agents/<id>/mission_boards.json  該 agent 的任務清單（每段對話一張，有清單才有）\n"
         "  - agents/<id>/files/...    該 agent 的個人硬碟檔案\n"
         "  - avatar.*            你的頭像（若有）\n"
@@ -311,6 +319,15 @@ async def _collect(
         my_projects, ensure_ascii=False, indent=2, default=str
     )
 
+    # 4b) 形象來源（ADR-0351）：這位人類設過的全部列
+    avatar_sources = await _fetch_avatar_sources(user.id)
+    if avatar_sources is None:
+        state["skipped"].append({"reason": "avatar_sources_unavailable"})
+    else:
+        text_entries["avatar_sources.json"] = json.dumps(
+            avatar_sources, ensure_ascii=False, indent=2, default=str
+        )
+
     # 5) 每個自有 agent：事實記憶 + 個人硬碟檔案
     facts_count = events_count = prelude_count = home_count = 0
     for agent_id in owned:
@@ -346,7 +363,7 @@ async def _collect(
                 indent=2,
             )
             prelude_count += len(prelude)
-        home_records = await _fetch_agent_home_records(identity, user.id)
+        home_records = await _fetch_agent_home_records(identity)
         if home_records is None:
             state["skipped"].append(
                 {"agent": _safe_seg(agent_id), "reason": "home_handover_unavailable"}
@@ -380,12 +397,14 @@ async def _collect(
             "activity_events": events_count,
             "prelude_segments": prelude_count,
             "home_handover_records": home_count,
+            "avatar_sources": len(avatar_sources or []),
         },
         "included": [
             "profile",
             "avatar",
             "conversations",
             "projects",
+            "avatar_sources",
             "agent_facts",
             "agent_activity_timeline",
             "agent_soul_prelude",

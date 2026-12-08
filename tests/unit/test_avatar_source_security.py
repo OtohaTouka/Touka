@@ -594,6 +594,18 @@ async def test_releasing_a_deleted_soul_forgets_the_source(space: Path):
     assert (await session_service.list_agent_home_records(SOUL))["avatar_sources"] == []
 
 
+async def test_a_person_can_export_every_row_they_set(space: Path):
+    await _set()
+    await avatar_sources_db.set_source("OtherSoul", OWNER.agent_id, P, 2)  # 不是自己擁有的靈魂也算
+    await avatar_sources_db.set_source(SOUL_ID, CO_OWNER.agent_id, P_CO, 3)
+    await session_service.invalidate_restored_sessions()  # 失效的列也匯出
+    rows = await avatar_sources_db.list_person_sources(OWNER.agent_id)
+    assert [(r["agent_id"], r["project_id"], r["scope_version"]) for r in rows] == [
+        (SOUL_ID, P, 0),
+        ("OtherSoul", P, 0),
+    ]
+
+
 async def test_moving_home_keeps_the_source(space: Path):
     await _set()
     await seed("home1", identity=SOUL)

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from src.utils import async_db
 from src.utils.async_db import get_async_db
 
 _UPSERT = (
@@ -27,6 +28,11 @@ _GET = (
     "WHERE agent_id = ? AND owner_user_id = ? AND scope_version = 1"
 )
 _OWNS_PROJECT = "SELECT 1 FROM projects WHERE id = ? AND owner_user_id = ?"
+_HAS_TABLE = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'avatar_sources'"
+_LIST_PERSON = (
+    "SELECT agent_id, project_id, scope_version, updated_at FROM avatar_sources "
+    "WHERE owner_user_id = ? ORDER BY agent_id"
+)
 # 清掉時連失效的列一起刪（不留孤兒）；回報的「原本有沒有」只看有效的
 _DELETE = "DELETE FROM avatar_sources WHERE agent_id = ? AND owner_user_id = ?"
 
@@ -75,3 +81,18 @@ async def clear_source(agent_id: str, owner_user_id: str) -> bool:
         await db.execute(_DELETE, (agent_id, owner_user_id))
         await db.commit()
     return existed
+
+
+async def list_person_sources(owner_user_id: str) -> list[dict[str, object]]:
+    """這位人類設過的全部列（含失效的、給不是自己擁有的靈魂設的；個資匯出用）.
+
+    只讀：資料庫還沒建立或沒有這張表時回空清單，不建檔。
+    """
+    if not async_db.get_db_path().exists():  # 照模組取，測試換資料庫位置時一起換
+        return []
+    async with get_async_db() as db:
+        async with db.execute(_HAS_TABLE) as cursor:
+            if await cursor.fetchone() is None:
+                return []
+        async with db.execute(_LIST_PERSON, (owner_user_id,)) as cursor:
+            return [dict(row) for row in await cursor.fetchall()]

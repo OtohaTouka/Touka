@@ -429,7 +429,7 @@ async def test_export_includes_the_soul_prelude_of_owned_agents(zone_data_root, 
 
 
 async def test_export_includes_home_handover_records(zone_data_root, monkeypatch):
-    """換家紀錄與回報位置（ADR-0306）跟著自有 agent 匯出；形象來源只給自己設的列（ADR-0351）."""
+    """換家紀錄（ADR-0306）跟著自有 agent 匯出；形象來源另外整份匯出自己設的（ADR-0351）."""
     user = User(id="U7", email="u7@touka.io", hashed_password="h", owned_agents=["A"])
     monkeypatch.setattr(gx.session_service, "get_all_sessions", _empty)
     monkeypatch.setattr(gx.session_service, "get_all_projects", _empty)
@@ -448,6 +448,16 @@ async def test_export_includes_home_handover_records(zone_data_root, monkeypatch
         }
 
     monkeypatch.setattr(gx.session_service, "list_agent_home_records", fake_records)
+    asked: list[str] = []
+
+    async def own_sources(user_id):
+        asked.append(user_id)
+        return [
+            {"agent_id": "A", "project_id": "p_mine", "scope_version": 1, "updated_at": 1},
+            {"agent_id": "NotMine", "project_id": "p_mine", "scope_version": 0, "updated_at": 2},
+        ]
+
+    monkeypatch.setattr(gx, "list_person_sources", own_sources)
 
     async def no_facts(_identity):
         return None
@@ -459,14 +469,20 @@ async def test_export_includes_home_handover_records(zone_data_root, monkeypatch
             records = json.loads(zf.read("agents/A/home_handover.json"))
             assert records["agent_id"] == "A"
             assert records["soul_home_transitions"][0]["old_session"] == "h1"
-            assert [r["project_id"] for r in records["avatar_sources"]] == ["p_mine"]
+            assert "avatar_sources" not in records  # 別人設的列不跟著靈魂匯出
+            sources = json.loads(zf.read("avatar_sources.json"))
+            assert [s["agent_id"] for s in sources] == ["A", "NotMine"]
             manifest = json.loads(zf.read("manifest.json"))
-            assert manifest["counts"]["home_handover_records"] == 2
+            assert manifest["counts"]["home_handover_records"] == 1
+            assert manifest["counts"]["avatar_sources"] == 2
+            assert "avatar_sources" in manifest["included"]
             assert "agent_home_handover" in manifest["included"]
             assert "home_handover.json" in zf.read("README.txt").decode()
+            assert "avatar_sources.json" in zf.read("README.txt").decode()
     finally:
         enc.unlink(missing_ok=True)
     assert seen == ["A"]
+    assert asked == ["U7"]
 
 
 async def test_export_lists_an_unreadable_prelude_in_skipped(zone_data_root, monkeypatch):

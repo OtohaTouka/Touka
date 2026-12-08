@@ -9837,7 +9837,7 @@
           "auth"
         ],
         "summary": "Clear My Data",
-        "description": "ADR-0107: clear the caller's OWN personal data.\n\nScope: profile (display_name/bio), avatar (file + url), and the SETTINGS of\nprojects the caller owns (DB rows; physical ``root_path`` folders are KEPT,\nand owned projects' sessions are un-linked via ``project_id=NULL`` — their\nconversation content is preserved). Account (email/password/role/owned_agents),\nagent conversations/memory, and audit trails are NOT touched.\n\nSafeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and\npassword re-entry (a stolen access token alone cannot trigger it — DA25 pattern).\nNo full-system backup (deliberately light per the data scope).",
+        "description": "ADR-0107: clear the caller's OWN personal data.\n\nScope: profile (display_name/bio), avatar (file + url), the SETTINGS of\nprojects the caller owns (DB rows; physical ``root_path`` folders are KEPT,\nand owned projects' sessions are un-linked via ``project_id=NULL`` — their\nconversation content is preserved), and every soul avatar source the caller\nset (ADR-0351). Account (email/password/role/owned_agents),\nagent conversations/memory, and audit trails are NOT touched.\n\nSafeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and\npassword re-entry (a stolen access token alone cannot trigger it — DA25 pattern).\nNo full-system backup (deliberately light per the data scope).",
         "operationId": "clear_my_data_v1_auth_clear_my_data_post",
         "requestBody": {
           "content": {
@@ -10306,7 +10306,7 @@
           "auth"
         ],
         "summary": "Clear My Data",
-        "description": "ADR-0107: clear the caller's OWN personal data.\n\nScope: profile (display_name/bio), avatar (file + url), and the SETTINGS of\nprojects the caller owns (DB rows; physical ``root_path`` folders are KEPT,\nand owned projects' sessions are un-linked via ``project_id=NULL`` — their\nconversation content is preserved). Account (email/password/role/owned_agents),\nagent conversations/memory, and audit trails are NOT touched.\n\nSafeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and\npassword re-entry (a stolen access token alone cannot trigger it — DA25 pattern).\nNo full-system backup (deliberately light per the data scope).",
+        "description": "ADR-0107: clear the caller's OWN personal data.\n\nScope: profile (display_name/bio), avatar (file + url), the SETTINGS of\nprojects the caller owns (DB rows; physical ``root_path`` folders are KEPT,\nand owned projects' sessions are un-linked via ``project_id=NULL`` — their\nconversation content is preserved), and every soul avatar source the caller\nset (ADR-0351). Account (email/password/role/owned_agents),\nagent conversations/memory, and audit trails are NOT touched.\n\nSafeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and\npassword re-entry (a stolen access token alone cannot trigger it — DA25 pattern).\nNo full-system backup (deliberately light per the data scope).",
         "operationId": "clear_my_data_auth_clear_my_data_post",
         "requestBody": {
           "content": {

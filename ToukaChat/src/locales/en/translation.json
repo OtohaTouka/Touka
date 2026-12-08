@@ -421,7 +421,7 @@
       "mcp_delegation_confirm_delete": "Deletion blocks new requests immediately and waits for in-flight requests to drain.",
       "mcp_delegation_delete": "Delete delegation",
       "clear_data_title": "Clear my personal data",
-      "clear_data_hint": "Clears your display name, bio, avatar, and the settings of projects you created. Your conversations, AI agents, account, and the physical files inside project folders are all kept. This cannot be undone.",
+      "clear_data_hint": "Clears your display name, bio, avatar, the settings of projects you created, and the avatar sources you chose for souls. Your conversations, AI agents, account, and the physical files inside project folders are all kept. This cannot be undone.",
       "clear_data_button": "Clear personal data",
       "clear_data_confirm_title": "Clear your personal data?",
       "clear_data_confirm_body": "This clears your display name, bio, avatar, and the settings of projects you own (physical project files, conversations, agents, and your account are kept). This cannot be undone. Enter your password to confirm.",

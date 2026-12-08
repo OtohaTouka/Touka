@@ -4212,10 +4212,11 @@ export interface paths {
          * Clear My Data
          * @description ADR-0107: clear the caller's OWN personal data.
          *
-         *     Scope: profile (display_name/bio), avatar (file + url), and the SETTINGS of
+         *     Scope: profile (display_name/bio), avatar (file + url), the SETTINGS of
          *     projects the caller owns (DB rows; physical ``root_path`` folders are KEPT,
          *     and owned projects' sessions are un-linked via ``project_id=NULL`` — their
-         *     conversation content is preserved). Account (email/password/role/owned_agents),
+         *     conversation content is preserved), and every soul avatar source the caller
+         *     set (ADR-0351). Account (email/password/role/owned_agents),
          *     agent conversations/memory, and audit trails are NOT touched.
          *
          *     Safeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and
@@ -4461,10 +4462,11 @@ export interface paths {
          * Clear My Data
          * @description ADR-0107: clear the caller's OWN personal data.
          *
-         *     Scope: profile (display_name/bio), avatar (file + url), and the SETTINGS of
+         *     Scope: profile (display_name/bio), avatar (file + url), the SETTINGS of
          *     projects the caller owns (DB rows; physical ``root_path`` folders are KEPT,
          *     and owned projects' sessions are un-linked via ``project_id=NULL`` — their
-         *     conversation content is preserved). Account (email/password/role/owned_agents),
+         *     conversation content is preserved), and every soul avatar source the caller
+         *     set (ADR-0351). Account (email/password/role/owned_agents),
          *     agent conversations/memory, and audit trails are NOT touched.
          *
          *     Safeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and
