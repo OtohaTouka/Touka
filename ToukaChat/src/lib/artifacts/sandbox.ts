@@ -16,6 +16,8 @@ import {
 import { CHAT_SIGNAL_CHANNEL, CHAT_SIGNAL_STATES } from './chatSignal';
 import { CHAT_EMOTIONS } from './emotionTag';
 import { CHAT_TOUCH_CHANNEL } from './chatTouch';
+import { AVATAR_ASSETS_CHANNEL, AVATAR_VIEW_CHANNEL } from '@/lib/avatar/avatarFrame';
+import type { AvatarView } from '@/lib/avatar/avatarView';
 
 // 預覽 iframe 的 CSP（離線、無外連、僅 inline）。
 // ADR-0114 複審：img/font/media-src 不放行 `https:`——否則惡意 artifact 可把資料編碼進
@@ -91,13 +93,29 @@ window.addEventListener("load",function(){setTimeout(function(){post({type:"repo
  * 錯誤留到下一個 task 再丟（回報程式記得到，靈魂下一輪看得到）。一般屬性（成品頂層寫
  * `const toukaChat` 不會整段 script 出錯）；成品可以不理或改掉它，影響只限它自己。
  * `touch(part)`（ADR-0348 修訂 B2）把點了哪個部位送給 parent；收不收、名單與句子都由頁面決定。
+ *
+ * 形象框（ADR-0351 PR 4，`avatar` 有給才有）多三樣：`window.toukaView` 是掛載時記住的檢視（沒有是 null）；
+ * `onAssets(fn)` 收頁面送來的圖（只收第一次，轉成網址 `{名稱: 網址}`，已經收到時註冊就先給一次）；
+ * `saveView(v)` 把檢視送給 parent（收不收、怎麼驗由頁面決定）。一般成品沒有這三樣。
  */
-export function buildChatSignalHelper(nonce: string): string {
+export function buildChatSignalHelper(nonce: string, avatar?: { view: AvatarView | null }): string {
+  const avatarVars = avatar
+    ? `,AC=${JSON.stringify(AVATAR_ASSETS_CHANNEL)},VC=${JSON.stringify(AVATAR_VIEW_CHANNEL)},A=null,AL=[],V=${escapeForScript(JSON.stringify(avatar.view))}`
+    : '';
+  const avatarSetup = avatar
+    ? `window.toukaView=V?Object.freeze(V):null;
+function giveA(f){try{f(A);}catch(x){setTimeout(function(){throw x;});}}
+window.addEventListener("message",function(e){var d=e&&e.data;if(A||e.source!==P||!d||d.channel!==AC||d.nonce!==N||d.type!=="assets"||!d.assets||typeof d.assets!=="object")return;var m=Object.create(null);Object.keys(d.assets).forEach(function(k){var b=d.assets[k];if(b instanceof Blob)m[k]=URL.createObjectURL(b);});A=Object.freeze(m);AL.slice().forEach(giveA);});
+`
+    : '';
+  const avatarApi = avatar
+    ? `,onAssets:function(f){if(typeof f!=="function")return function(){};AL.push(f);if(A)giveA(f);return function(){var i=AL.indexOf(f);if(i>=0)AL.splice(i,1);};},saveView:function(v){try{P.postMessage({channel:VC,nonce:N,type:"view",view:v},"*");}catch(x){}}`
+    : '';
   return `<script>
-(function(){var P=window.parent,C=${JSON.stringify(CHAT_SIGNAL_CHANNEL)},T=${JSON.stringify(CHAT_TOUCH_CHANNEL)},N=${JSON.stringify(nonce)},S=${JSON.stringify(CHAT_SIGNAL_STATES)},E=${JSON.stringify(CHAT_EMOTIONS)},cur={state:S[0],emotion:E[0]},L=[];
+(function(){var P=window.parent,C=${JSON.stringify(CHAT_SIGNAL_CHANNEL)},T=${JSON.stringify(CHAT_TOUCH_CHANNEL)},N=${JSON.stringify(nonce)},S=${JSON.stringify(CHAT_SIGNAL_STATES)},E=${JSON.stringify(CHAT_EMOTIONS)},cur={state:S[0],emotion:E[0]},L=[]${avatarVars};
 function give(f){try{f({state:cur.state,emotion:cur.emotion});}catch(x){setTimeout(function(){throw x;});}}
 window.addEventListener("message",function(e){var d=e&&e.data;if(e.source!==P||!d||d.channel!==C||d.nonce!==N||d.type!=="state"||S.indexOf(d.state)<0||E.indexOf(d.emotion)<0)return;cur={state:d.state,emotion:d.emotion};L.slice().forEach(give);});
-window.toukaChat=Object.freeze({onState:function(f){if(typeof f!=="function")return function(){};L.push(f);give(f);return function(){var i=L.indexOf(f);if(i>=0)L.splice(i,1);};},touch:function(p){P.postMessage({channel:T,nonce:N,type:"touch",part:String(p)},"*");}});
+${avatarSetup}window.toukaChat=Object.freeze({onState:function(f){if(typeof f!=="function")return function(){};L.push(f);give(f);return function(){var i=L.indexOf(f);if(i>=0)L.splice(i,1);};},touch:function(p){P.postMessage({channel:T,nonce:N,type:"touch",part:String(p)},"*");}${avatarApi}});
 })();
 </script>`;
 }
@@ -143,6 +161,8 @@ export function buildReactSrcDoc(opts: {
   messages: ReactDocMessages;
   /** 這次渲染的 nonce（回報程式用，ADR-0339）。 */
   nonce: string;
+  /** 形象框才有（ADR-0351 PR 4）：小幫手多送圖與記住檢視。 */
+  avatar?: { view: AvatarView | null };
 }): string {
   const rt = escapeForScript(opts.runtime);
   const code = escapeForScript(opts.code);
@@ -157,7 +177,7 @@ export function buildReactSrcDoc(opts: {
 <html><head>
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="${ARTIFACT_CSP}">
-${buildChatSignalHelper(opts.nonce)}
+${buildChatSignalHelper(opts.nonce, opts.avatar)}
 ${buildCheckReporter(opts.nonce)}
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <style>${SHARED_BODY_STYLE(opts.scaleMode)}
