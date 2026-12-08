@@ -22,7 +22,7 @@ E#17（ADR-0118）為了讓 `127.0.0.1` 與區網 IP 開的網頁能用，後端
 3. **CORS**：`UiOriginCORSMiddleware` 繼承 Starlette `CORSMiddleware`，覆寫 `is_allowed_origin`（預檢與一般回應都走它），父類一律收到 `allow_origins=()`、`allow_origin_regex=None`。這樣 Starlette 的「`*` 全開」永遠不會打開；Starlette 以後改版不再呼叫這個方法時會變成全擋，不會全開。`expose_headers`（首裝領卡的 `X-New-Auth-Token`）不變；Starlette 不分來源都會加這行，但沒有 `access-control-allow-origin` 時瀏覽器整個回應都讀不到。
 4. **四個讀寫續期 cookie 的入口先查來源**：login、refresh、logout、logout/all（含 `/v1`）一開始就 `verify_origin`，refresh 在續期次數限制與讀 cookie 之前。其他埠的網頁就算用 no-cors、表單或 sendBeacon 送出（瀏覽器送 POST 一定帶 Origin），後端也先 403：不換續期卡、不用掉次數（和你共用 127.0.0.1）、不讓你被誤判成偷卡、不把你登出。沒帶 Origin 的非瀏覽器呼叫（curl、IDE、開發者通道小工具）照舊放行。ADR-0336 當時不給 logout/all 加檢查，是因為舊名單太窄；名單統一後一起加。
 5. **Touka 網頁拒絕被框起來**：不然其他埠的網頁可以把已登入的 Touka 框起來，騙你點「登出所有地方」或核准審批（同站的框會帶 cookie，請求的 Origin 又是 Touka 自己，名單擋不到）。
-   - 正式映像與 Owner 的 Docker 用 `serve -s out` 送網頁：`public/serve.json`（匯出時複製到 `out/`）讓每個回應帶 `X-Frame-Options: DENY` 與 `Content-Security-Policy: frame-ancestors 'none'`。`serve` 啟動時用 Ajv 檢查這份設定，格式不對就結束行程、網頁容器會一直重啟，所以由 `tests/unit/serveConfig.test.ts` 用 serve 自己的 Ajv 與 schema 把關。
+   - 正式映像與 Owner 的 Docker 用 `serve -s out` 送網頁：`public/serve.json`（匯出時複製到 `out/`）讓每個回應帶 `X-Frame-Options: DENY` 與 `Content-Security-Policy: frame-ancestors 'none'`〔2026-12-08 修訂：CSP 加 `frame-src 'none'`，見文末「修訂」〕。`serve` 啟動時用 Ajv 檢查這份設定，格式不對就結束行程、網頁容器會一直重啟，所以由 `tests/unit/serveConfig.test.ts` 用 serve 自己的 Ajv 與 schema 把關。
    - 網頁最外層（`AuthProvider` 外面）的 `FrameGuard` 給 `npm run dev` 等不經過 serve 的情況：只要被框（`window.top !== window.self`，不分來源，和 `frame-ancestors 'none'` 一致）就只顯示一行「請直接用瀏覽器開這個網址」，`AuthProvider` 那一層從來不掛上、不續期、不打 API。判斷在模組載入時同步做：被框時 React 第一次畫面就只畫提示，主控台會出現一次 React 418（和預先產生的 HTML 不同），這是預期的。**不能**為了消掉這個錯誤把判斷移到 `useEffect` 或 `useSyncExternalStore`：那樣第一輪會照預先產生的 HTML 掛上 `AuthProvider`，被框的那份就會去續期換卡。正常開啟時匯出的 HTML 與主題腳本不變。
    - Touka 自己的框（成品預覽、流程圖）都用 `srcdoc`，不載入網頁本身，不受影響。
 6. **埠的解析只在 `utils/ports.py`**：`parse_port`（沿用 `int(str(value).strip())`，`bool` 不算，範圍 1～`sandbox_kernel.spec.MAX_PORT`）與 `url_port`（只取網址明寫的埠，**不**補 scheme 的預設埠：隔離層拿它擋 Touka 自己的埠，補了會擋到 80／443）。隔離層 `profiles.py` 的兩個私有函式改用它們，擋的埠不變；隔離層其他地方各自的埠檢查不動。
@@ -56,12 +56,12 @@ E#17（ADR-0118）為了讓 `127.0.0.1` 與區網 IP 開的網頁能用，後端
 
 ### 2026-12-08：頁面裡的框不能換到任何網址（`frame-src`；[ADR-0351](0351-avatar-source-from-a-project.md) PR 4 的資安審查）
 
-- 背景：成品與形象的框連不了網（框裡的 CSP 是 `connect-src 'none'`），但框可以自己換頁（`location.href`、meta refresh），把框裡拿得到的東西（家對話形象的圖、你在框裡的操作、對話狀態與表情、預覽的 nonce）編進網址帶到外部（ADR-0339、0348、0351「修不到的」）。家對話的形象程式可能是 ToukaGame 或外部 repo 寫的，一打開就自動顯示，這條路的影響變大。
+- 背景：成品與形象的框不能用 fetch、XHR 這類連線（框裡的 CSP 是 `connect-src 'none'`），但框可以自己換頁（`location.href`、meta refresh），把框裡拿得到的東西（家對話形象的圖、你在框裡的操作、對話狀態與表情、預覽的 nonce）編進網址帶到外部（ADR-0339、0348、0351「修不到的」）。家對話的形象程式可能是 ToukaGame 或外部 repo 寫的，一打開就自動顯示，這條路的影響變大。
 - 決定：`public/serve.json` 的 CSP 改成 `frame-ancestors 'none'; frame-src 'none'`。頁面裡的框不能載入或換到任何網址；Touka 自己的框（成品預覽、流程圖）都是 `srcdoc`，不受影響。被擋下的換頁照 ADR-0339 移除框、說明原因。
 - 實際驗證的網頁伺服器（`e2e-real/lib/static_web.ts`）照 `serve.json` 加同樣的標頭，全部實際驗證都在正式的標頭下跑，等於一起驗了成品、流程圖、形象照常顯示。
 - 驗證：`tests/unit/serveConfig.test.ts`（格式與標頭）；`e2e-real/avatar-source.spec.ts` 第 6 段（形象框自己換到本機的假外部網站：沒有這條時先確認會被連到一次，加上之後一次都沒有、框被移除）。
 - 修不到的：
   - 只在經過 `serve` 的正式網頁有效；`npm run dev` 等不經過 serve 的情況沒有這條（`frame-ancestors` 在那邊有 `FrameGuard`，換頁沒有對應的頁面端防線）。ToukaIDE 的 webview 本來就是 `default-src 'none'`。
   - 只在 Chromium 實際驗證；Firefox、Safari 沒驗。
-  - 只擋換頁；WebRTC、DNS 預取這類路沒有試過（框沒有 `allow-same-origin`、連線照舊 `connect-src 'none'`）。
+  - **只擋換頁**。WebRTC 仍帶得出去：Chromium 151 實測，框裡的程式建 `RTCPeerConnection`、把資料放在 TURN 伺服器的帳號名稱裡，就能送到外部的 UDP 伺服器（開多個連線能分段送）；`frame-src` 擋不住，CSP 的 `webrtc` 指令 Chromium 沒有照做，在框裡刪掉 `RTCPeerConnection` 會被框自己開的 srcdoc 子框繞過。所以框收到的東西（形象的圖、你在框裡的操作、對話狀態與表情）仍可能被框裡的程式送出去。DNS 預取沒試過。這條路所有預覽框本來就有，不是這次造成的；目前沒有可靠的程式做法，真正的解法是不把敏感資料交給框，或等瀏覽器支援（資安審查，2026-12-08）。
   - 以後要讓框顯示外部網址（例如嵌入影片）時，要改這一條並重新評估。
