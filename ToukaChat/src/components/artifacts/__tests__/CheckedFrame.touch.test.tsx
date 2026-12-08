@@ -232,6 +232,99 @@ describe('收下與送出', () => {
   });
 });
 
+describe('卡住時的提示（焦點不是真人點進框的）', () => {
+  const stuckFocus = () => useChatTouchPort.setState({ focusEntry: null });
+  const notice = () => screen.queryByText('artifacts.touch.refocus');
+
+  it('只差焦點不是真人點進框的：不送、顯示提示；之後真人點進來，收下時（送出前）提示就消失', () => {
+    const f = setup();
+    f.turnOn();
+    stuckFocus();
+    f.touch('head');
+    f.wait(TOUCH_MERGE_MS);
+    expect(send).not.toHaveBeenCalled();
+    expect(notice()).toBeTruthy();
+    useChatTouchPort.setState({ focusEntry: f.frame() });
+    f.touch('head');
+    expect(notice()).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+    f.wait(TOUCH_MERGE_MS);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['沒有真人操作（框自己亂叫）', () => { activation = false; }],
+    ['焦點不在框', () => { focusedFrame = false; }],
+    ['頁面沒焦點', () => { vi.mocked(document.hasFocus).mockReturnValue(false); }],
+    ['分頁看不見', () => { visibility = 'hidden'; }],
+    ['上層剛有操作', () => { useChatTouchPort.setState({ parentInputAt: getSystemEpoch() }); }],
+  ])('焦點不乾淨，但%s：不顯示', (_name, change) => {
+    const f = setup();
+    f.turnOn();
+    stuckFocus();
+    change();
+    f.touch('head');
+    f.wait(TOUCH_MERGE_MS);
+    expect(notice()).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('焦點不乾淨，但開關關著、剛打開開關、剛回完、冷卻期內：都不顯示（這幾關在前面）', () => {
+    const f = setup();
+    f.wait(ACTIVATION_WINDOW_MS);
+    stuckFocus();
+    f.touch('head'); // 開關關著
+    expect(notice()).toBeNull();
+    fireEvent.click(f.toggle()!);
+    f.touch('head'); // 剛打開開關
+    expect(notice()).toBeNull();
+    f.wait(ACTIVATION_WINDOW_MS);
+    act(() => { useChatSignal.setState({ state: 'thinking' }); });
+    act(() => { useChatSignal.setState({ state: 'idle' }); });
+    f.touch('head'); // 剛回完
+    expect(notice()).toBeNull();
+    f.wait(ACTIVATION_WINDOW_MS);
+    useChatTouchPort.setState({ focusEntry: f.frame() });
+    f.touch('head');
+    f.wait(TOUCH_MERGE_MS);
+    expect(send).toHaveBeenCalledTimes(1);
+    stuckFocus();
+    f.touch('head'); // 冷卻期內
+    expect(notice()).toBeNull();
+    f.wait(ACTIVATION_WINDOW_MS);
+    f.touch('head'); // 對照：過了冷卻期才顯示
+    expect(notice()).toBeTruthy();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('顯示後切換開關、換了成品：提示消失', () => {
+    const f = setup();
+    f.turnOn();
+    stuckFocus();
+    f.touch('head');
+    expect(notice()).toBeTruthy();
+    fireEvent.click(f.toggle()!);
+    expect(notice()).toBeNull();
+    f.turnOn();
+    f.touch('head');
+    expect(notice()).toBeTruthy();
+    f.rerender({ ...TARGET, content: '<p>y</p>' });
+    expect(notice()).toBeNull();
+  });
+
+  it('對話變成不開放、開關被關掉：提示消失（關著的開關下不留「剛才那下」）', () => {
+    const f = setup();
+    f.turnOn();
+    stuckFocus();
+    f.touch('head');
+    expect(notice()).toBeTruthy();
+    act(() => { useChatTouchPort.setState({ touchAllowed: false }); });
+    act(() => { useChatTouchPort.setState({ touchAllowed: true }); });
+    expect(f.toggle()?.getAttribute('aria-checked')).toBe('false');
+    expect(notice()).toBeNull();
+  });
+});
+
 describe('上限與自動關', () => {
   it('每分鐘最多 MAX_TOUCH_PER_MINUTE 則：超過不送並提示', () => {
     useChatTouchPort.setState({ sentAt: Array.from({ length: MAX_TOUCH_PER_MINUTE }, () => getSystemEpoch()) });

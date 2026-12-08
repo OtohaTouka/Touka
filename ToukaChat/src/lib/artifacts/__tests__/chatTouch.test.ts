@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   ACTIVATION_WINDOW_MS, addTouch, CHAT_TOUCH_CHANNEL, looksHuman, MAX_COUNT_PER_PART, readTouchMessage,
-  recentCount, TOUCH_RATE_WINDOW_MS, touchAllowedFor, touchSentence, type TouchBatch,
+  recentCount, stuckOnFocusEntry, TOUCH_RATE_WINDOW_MS, TOUCH_WAIT_SECONDS, touchAllowedFor, touchSentence, type TouchBatch,
 } from '../chatTouch';
 
 const t = (key: string, o?: Record<string, unknown>) =>
@@ -54,6 +54,31 @@ describe('looksHuman', () => {
     expect(looksHuman({ ...human, visible: false })).toBe(false);
     expect(looksHuman({ ...human, parentInputAt: now - ACTIVATION_WINDOW_MS + 1 })).toBe(false);
     expect(looksHuman({ ...human, parentInputAt: now - ACTIVATION_WINDOW_MS })).toBe(true);
+  });
+});
+
+describe('stuckOnFocusEntry（被拒時提示怎麼解開）', () => {
+  const now = 100_000;
+  const stuck = { activationActive: true, activeIsFrame: true, focusEnteredCleanly: false, hasFocus: true, visible: true, parentInputAt: 0, now };
+  it('只差焦點不是真人點進框的：成立', () => {
+    expect(stuckOnFocusEntry(stuck)).toBe(true);
+    expect(stuckOnFocusEntry({ ...stuck, parentInputAt: now - ACTIVATION_WINDOW_MS })).toBe(true); // 和 looksHuman 一樣用 >=
+  });
+  it('像真人（會收下）或還差別的條件：不成立', () => {
+    expect(stuckOnFocusEntry({ ...stuck, focusEnteredCleanly: true })).toBe(false);
+    expect(stuckOnFocusEntry({ ...stuck, activationActive: false })).toBe(false); // 框自己亂叫
+    expect(stuckOnFocusEntry({ ...stuck, activeIsFrame: false })).toBe(false);
+    expect(stuckOnFocusEntry({ ...stuck, hasFocus: false })).toBe(false);
+    expect(stuckOnFocusEntry({ ...stuck, visible: false })).toBe(false);
+    expect(stuckOnFocusEntry({ ...stuck, parentInputAt: now - ACTIVATION_WINDOW_MS + 1 })).toBe(false); // 剛在頁面操作：那時的真人操作可能是頁面本身的，不說明
+  });
+});
+
+describe('TOUCH_WAIT_SECONDS', () => {
+  it('給人看的秒數是整數，而且不短於門檻', () => {
+    expect(Number.isInteger(TOUCH_WAIT_SECONDS)).toBe(true);
+    expect(TOUCH_WAIT_SECONDS * 1000).toBeGreaterThanOrEqual(ACTIVATION_WINDOW_MS);
+    expect((TOUCH_WAIT_SECONDS - 1) * 1000).toBeLessThan(ACTIVATION_WINDOW_MS);
   });
 });
 

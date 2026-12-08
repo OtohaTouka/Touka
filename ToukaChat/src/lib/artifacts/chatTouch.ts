@@ -18,6 +18,8 @@ export const TOUCH_MERGE_MS = 1500;
  * 剛回完（待機還沒滿這麼久）、上一批最後一下之後的冷卻期，這段時間內的點擊都不收。
  */
 export const ACTIVATION_WINDOW_MS = 5500;
+/** 給人看的等待秒數：門檻無條件進位（提示與說明用，翻譯檔不寫字面秒數）。 */
+export const TOUCH_WAIT_SECONDS = Math.ceil(ACTIVATION_WINDOW_MS / 1000);
 /** 每分鐘最多送幾則（滑動時間窗、全域一份）。 */
 export const MAX_TOUCH_PER_MINUTE = 3;
 export const TOUCH_RATE_WINDOW_MS = 60_000;
@@ -78,6 +80,14 @@ export interface HumanSignals {
 export function looksHuman(s: HumanSignals): boolean {
   return s.activationActive && s.activeIsFrame && s.focusEnteredCleanly && s.hasFocus && s.visible
     && s.now - s.parentInputAt >= ACTIVATION_WINDOW_MS;
+}
+
+/**
+ * 只差「焦點是真人點進來的」這一項（被拒時在開關下方說明怎麼解開）。綁在 `looksHuman` 上，那邊加條件這裡跟著走。
+ * 要有真人操作、上層安靜 5.5 秒（真人操作 5 秒就到期），框單靠自己湊不出來。
+ */
+export function stuckOnFocusEntry(s: HumanSignals): boolean {
+  return !s.focusEnteredCleanly && looksHuman({ ...s, focusEnteredCleanly: true });
 }
 
 /** 滑動時間窗裡送過幾則。 */
