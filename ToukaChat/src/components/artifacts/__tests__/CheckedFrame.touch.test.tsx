@@ -66,7 +66,7 @@ describe('開關', () => {
     const f = setup();
     expect(f.toggle()?.getAttribute('aria-checked')).toBe('false');
     f.wait(ACTIVATION_WINDOW_MS);
-    f.touch('head');
+    f.touch('hair');
     f.wait(TOUCH_MERGE_MS * 2);
     expect(send).not.toHaveBeenCalled();
   });
@@ -107,11 +107,11 @@ describe('開關', () => {
     const f = setup();
     f.wait(ACTIVATION_WINDOW_MS); // 待機已滿
     fireEvent.click(f.toggle()!);
-    f.touch('head');
+    f.touch('hair');
     f.wait(TOUCH_MERGE_MS);
     expect(send).not.toHaveBeenCalled();
     f.wait(ACTIVATION_WINDOW_MS);
-    f.touch('head');
+    f.touch('hair');
     f.wait(TOUCH_MERGE_MS);
     expect(send).toHaveBeenCalledTimes(1);
   });
@@ -121,7 +121,7 @@ describe('收下與送出', () => {
   it('真人點擊：停手 1.5 秒後合成一則送出，綁定點擊時的對話；被拒的點擊不重設計時', () => {
     const f = setup();
     f.turnOn();
-    f.touch('head');
+    f.touch('hair');
     f.wait(500);
     f.touch('hand');
     f.wait(1000);
@@ -134,7 +134,7 @@ describe('收下與送出', () => {
   it('不像真人（沒有真人操作、焦點不在框或是框自己搶到的、分頁看不見）、上層自己剛有操作：都不收', () => {
     const f = setup();
     f.turnOn();
-    const tryOnce = () => { f.touch('head'); f.wait(TOUCH_MERGE_MS); };
+    const tryOnce = () => { f.touch('hair'); f.wait(TOUCH_MERGE_MS); };
     activation = false; tryOnce(); activation = true;
     focusedFrame = false; tryOnce(); focusedFrame = true;
     useChatTouchPort.setState({ focusEntry: null }); tryOnce(); // 框自己 focus()，之後的按鍵落進框裡
@@ -150,11 +150,11 @@ describe('收下與送出', () => {
   it('別的框、liveRun 不在時都不收', () => {
     const f = setup();
     f.turnOn();
-    f.touch('head', window);
+    f.touch('hair', window);
     f.wait(TOUCH_MERGE_MS);
     expect(send).not.toHaveBeenCalled();
     act(() => { fireEvent.load(f.frame()!); fireEvent.load(f.frame()!); }); // load 沒跟上：liveRun 變 null
-    f.touch('head');
+    f.touch('hair');
     f.wait(TOUCH_MERGE_MS);
     expect(send).not.toHaveBeenCalled();
   });
@@ -162,17 +162,17 @@ describe('收下與送出', () => {
   it('在想時不收；離開待機時取消還沒送的那批；剛回完 5 秒內不收', () => {
     const f = setup();
     f.turnOn();
-    f.touch('head');
+    f.touch('hair');
     act(() => { useChatSignal.setState({ state: 'thinking' }); });
     f.wait(TOUCH_MERGE_MS);
-    f.touch('head');
+    f.touch('hair');
     f.wait(TOUCH_MERGE_MS);
     act(() => { useChatSignal.setState({ state: 'idle' }); });
-    f.touch('head');
+    f.touch('hair');
     f.wait(TOUCH_MERGE_MS);
     expect(send).not.toHaveBeenCalled();
     f.wait(ACTIVATION_WINDOW_MS);
-    f.touch('head');
+    f.touch('hair');
     f.wait(TOUCH_MERGE_MS);
     expect(send).toHaveBeenCalledTimes(1);
   });
@@ -180,13 +180,13 @@ describe('收下與送出', () => {
   it('合併的 1.5 秒內框換了文件或卸載：那批不送；換文件時開關保留', () => {
     const f = setup();
     f.turnOn();
-    f.touch('head');
+    f.touch('hair');
     f.rerender(TARGET, 'k2'); // 網頁成品切縮放：換文件、不卸載
     f.wait(TOUCH_MERGE_MS * 2);
     expect(send).not.toHaveBeenCalled();
     expect(f.toggle()?.getAttribute('aria-checked')).toBe('true');
     f.post({ channel: CHECK_CHANNEL, type: 'hello', run: 'r2' });
-    f.touch('head');
+    f.touch('hair');
     f.unmount();
     f.wait(TOUCH_MERGE_MS * 2);
     expect(send).not.toHaveBeenCalled();
@@ -195,7 +195,7 @@ describe('收下與送出', () => {
   it('離開待機又很快回到待機：還沒送的那批照樣取消', () => {
     const f = setup();
     f.turnOn();
-    f.touch('head');
+    f.touch('hair');
     act(() => { useChatSignal.setState({ state: 'thinking' }); });
     act(() => { useChatSignal.setState({ state: 'idle' }); });
     f.wait(TOUCH_MERGE_MS * 2);
@@ -206,13 +206,13 @@ describe('收下與送出', () => {
     send.mockReturnValueOnce(false);
     const f = setup();
     f.turnOn();
-    f.touch('head');
+    f.touch('hair');
     f.wait(TOUCH_MERGE_MS);
-    f.touch('face');
+    f.touch('cheek');
     f.wait(TOUCH_MERGE_MS);
     expect(send).toHaveBeenCalledTimes(1);
     f.wait(ACTIVATION_WINDOW_MS);
-    f.touch('face');
+    f.touch('cheek');
     f.wait(TOUCH_MERGE_MS);
     expect(send).toHaveBeenCalledTimes(2);
   });
@@ -225,7 +225,7 @@ describe('收下與送出', () => {
   ])('送出前再檢查：%s → 放棄，不重試', (_name, change) => {
     const f = setup();
     f.turnOn();
-    f.touch('head');
+    f.touch('hair');
     act(() => { change(); vi.advanceTimersByTime(TOUCH_MERGE_MS); }); // 計時器在重畫前到點：驗的是送出前那一關
     f.wait(TOUCH_MERGE_MS * 2);
     expect(send).not.toHaveBeenCalled();
@@ -240,12 +240,12 @@ describe('卡住時的提示（焦點不是真人點進框的）', () => {
     const f = setup();
     f.turnOn();
     stuckFocus();
-    f.touch('head');
+    f.touch('hair');
     f.wait(TOUCH_MERGE_MS);
     expect(send).not.toHaveBeenCalled();
     expect(notice()).toBeTruthy();
     useChatTouchPort.setState({ focusEntry: f.frame() });
-    f.touch('head');
+    f.touch('hair');
     expect(notice()).toBeNull();
     expect(send).not.toHaveBeenCalled();
     f.wait(TOUCH_MERGE_MS);
@@ -263,7 +263,7 @@ describe('卡住時的提示（焦點不是真人點進框的）', () => {
     f.turnOn();
     stuckFocus();
     change();
-    f.touch('head');
+    f.touch('hair');
     f.wait(TOUCH_MERGE_MS);
     expect(notice()).toBeNull();
     expect(send).not.toHaveBeenCalled();
@@ -273,26 +273,26 @@ describe('卡住時的提示（焦點不是真人點進框的）', () => {
     const f = setup();
     f.wait(ACTIVATION_WINDOW_MS);
     stuckFocus();
-    f.touch('head'); // 開關關著
+    f.touch('hair'); // 開關關著
     expect(notice()).toBeNull();
     fireEvent.click(f.toggle()!);
-    f.touch('head'); // 剛打開開關
+    f.touch('hair'); // 剛打開開關
     expect(notice()).toBeNull();
     f.wait(ACTIVATION_WINDOW_MS);
     act(() => { useChatSignal.setState({ state: 'thinking' }); });
     act(() => { useChatSignal.setState({ state: 'idle' }); });
-    f.touch('head'); // 剛回完
+    f.touch('hair'); // 剛回完
     expect(notice()).toBeNull();
     f.wait(ACTIVATION_WINDOW_MS);
     useChatTouchPort.setState({ focusEntry: f.frame() });
-    f.touch('head');
+    f.touch('hair');
     f.wait(TOUCH_MERGE_MS);
     expect(send).toHaveBeenCalledTimes(1);
     stuckFocus();
-    f.touch('head'); // 冷卻期內
+    f.touch('hair'); // 冷卻期內
     expect(notice()).toBeNull();
     f.wait(ACTIVATION_WINDOW_MS);
-    f.touch('head'); // 對照：過了冷卻期才顯示
+    f.touch('hair'); // 對照：過了冷卻期才顯示
     expect(notice()).toBeTruthy();
     expect(send).toHaveBeenCalledTimes(1);
   });
@@ -301,12 +301,12 @@ describe('卡住時的提示（焦點不是真人點進框的）', () => {
     const f = setup();
     f.turnOn();
     stuckFocus();
-    f.touch('head');
+    f.touch('hair');
     expect(notice()).toBeTruthy();
     fireEvent.click(f.toggle()!);
     expect(notice()).toBeNull();
     f.turnOn();
-    f.touch('head');
+    f.touch('hair');
     expect(notice()).toBeTruthy();
     f.rerender({ ...TARGET, content: '<p>y</p>' });
     expect(notice()).toBeNull();
@@ -316,7 +316,7 @@ describe('卡住時的提示（焦點不是真人點進框的）', () => {
     const f = setup();
     f.turnOn();
     stuckFocus();
-    f.touch('head');
+    f.touch('hair');
     expect(notice()).toBeTruthy();
     act(() => { useChatTouchPort.setState({ touchAllowed: false }); });
     act(() => { useChatTouchPort.setState({ touchAllowed: true }); });
@@ -330,7 +330,7 @@ describe('上限與自動關', () => {
     useChatTouchPort.setState({ sentAt: Array.from({ length: MAX_TOUCH_PER_MINUTE }, () => getSystemEpoch()) });
     const f = setup();
     f.turnOn();
-    f.touch('head');
+    f.touch('hair');
     f.wait(TOUCH_MERGE_MS);
     expect(send).not.toHaveBeenCalled();
     expect(screen.getByText('artifacts.touch.too_fast')).toBeTruthy();
@@ -340,7 +340,7 @@ describe('上限與自動關', () => {
     useChatTouchPort.setState({ streak: TOUCH_STREAK_LIMIT - 1 });
     const f = setup();
     f.turnOn();
-    f.touch('head');
+    f.touch('hair');
     f.wait(TOUCH_MERGE_MS);
     expect(send).toHaveBeenCalledTimes(1);
     expect(f.toggle()?.getAttribute('aria-checked')).toBe('false');
