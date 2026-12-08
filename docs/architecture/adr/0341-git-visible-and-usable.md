@@ -336,7 +336,7 @@
 
 維護者 12/05 要補回合卡片的已知限制「背景子代理在那一輪結束後才改的檔不在任何卡片上」；一頁計畫 sub-wait 第 2.1 版經兩輪一般審查，12/06 核准（總覽板第 172 項「172 甲」）。
 
-- **綁專案、可寫的子代理一律等它做完**：`dispatch_subagent` 用派出時算的 `_subagent_scope`，`has_project` 而且不是只能看，就走同步那條路（`_dispatch_and_wait`，原因 `_PROJECT_WRITE_WAIT`），和 ADR-0333 能跑指令的子代理同一條路（`_wait_reason` 取代 `_needs_turn`）。心跳、IDE、Manual、無痕都一樣：Manual 與無痕下子代理的寫入其實會被拒（子代理沒人在場，Manual 要人核准），照樣等；不在派出時猜政策結果，免得政策一改缺口悄悄回來。群組派工本來就等全部做完。
+- **綁專案、可寫的子代理一律等它做完**：`dispatch_subagent` 用派出時算的 `_subagent_scope`，`has_project` 而且不是只能看，就走同步那條路（`_dispatch_and_wait`，原因 `_PROJECT_WRITE_WAIT`），和 ADR-0333 能跑指令的子代理同一條路（`_wait_reason` 取代 `_needs_turn`）。心跳、IDE、Manual、無痕都一樣：Manual 與無痕下子代理的寫入其實會被拒（子代理沒人在場，Manual 要人核准），照樣等；不在派出時猜政策結果，免得政策一改缺口悄悄回來。群組派工本來就等全部做完。〔2026-12-08 修訂（開發者通道回報 #3）：Manual 與無痕下，可寫的子代理跑完時結果另附一句寫不了檔的提醒（`presence.subagent_writes_held`）；只是文字，等不等照舊不看政策。〕
 - **背景那條一律只能看**：只能看的子代理（`read_only=true` 或對話沒綁專案）照舊先回憑證，`_run_and_deliver` 一律傳 `read_only=True`。開跑時 `_run_subagent` 用子代理身分重算專案，結果可能和派出時不同（專案解析出錯回「沒有」，結果也和身分有關）；強制只能看，背景子代理才不會變成能寫，也一併擋住「派出時沒有窄開關、開跑時有」。靈魂沒要只能看時，回覆加 `_BACKGROUND_READ_ONLY_NOTE`（禁令 59：過濾要說明）。
 - **給模型看的文字**：`dispatch_subagent` 與 `dispatch_subagent_group` 的說明與 docstring、模組說明。`prompt_blocks` 的 Delegation 段沒有加句子：harness 區塊有 800 token 上限（`HARNESS_CONTEXT_MAX_TOKENS`），加一句會超過，而工具說明已經寫明。
 - **規則**：`docs/rules/proxy.md` 子代理那條擴寫成「綁專案、可寫的一律同步派出」（維護者在第 172 項一併核准，只會更嚴）。

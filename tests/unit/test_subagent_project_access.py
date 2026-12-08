@@ -30,6 +30,8 @@ from src.tools.builtin import tool_registry
 from src.tools.builtin.schemas import (
     DISPATCH_SUBAGENT_GROUP_SCHEMA,
     DISPATCH_SUBAGENT_SCHEMA,
+    MANUAL_GROUP_RULE,
+    MANUAL_SUBAGENT_RULE,
     NO_PROJECT_DISPATCH_RULE,
     NO_PROJECT_GROUP_RULE,
     SUBAGENT_WRITE_RULE,
@@ -803,6 +805,70 @@ def test_both_dispatch_tools_tell_the_soul_about_the_rule():
     assert "只能查看" in NO_PROJECT_GROUP_RULE
     read_only = DISPATCH_SUBAGENT_SCHEMA["function"]["parameters"]["properties"]["read_only"]
     assert "沒綁專案" in read_only["description"]
+
+
+def test_both_dispatch_tools_say_writable_subagents_cannot_work_in_manual():
+    """開發者通道回報 #3：Manual 下可寫的子代理寫檔、跑指令都被拒，派之前看得出來。"""
+    assert MANUAL_SUBAGENT_RULE in DISPATCH_SUBAGENT_SCHEMA["function"]["description"]
+    assert MANUAL_GROUP_RULE in DISPATCH_SUBAGENT_GROUP_SCHEMA["function"]["description"]
+    for phrase in ("Manual", "寫檔", "跑指令", "拒", "Auto 或 YOLO", "只能看"):
+        assert phrase in MANUAL_SUBAGENT_RULE
+    assert "dispatch_subagent" in MANUAL_GROUP_RULE  # 群組指回單一派工那句
+
+
+@pytest.mark.parametrize(
+    ("mode", "read_only", "extra", "told"),
+    [
+        ("Manual", False, {}, True),
+        ("Auto", False, {"incognito": True}, True),  # 無痕一律 Manual
+        ("Auto", False, {}, False),
+        ("YOLO", False, {}, False),
+        ("Manual", True, {}, False),  # 只能看的不受影響
+    ],
+)
+async def test_a_writable_subagent_in_manual_is_reported_as_unable_to_write(
+    world, mode, read_only, extra, told
+):
+    """派出時的提醒跟著結果回給靈魂；只是提醒，寫入照舊由政策擋（回報 #3）。"""
+    session_id, _ = await _bound(world)
+    notices: list[dict[str, Any]] = []
+    await subagent_tools._run_subagent(
+        goal="照指示做",
+        parent_identity=A,
+        parent_request_id="parent",
+        base_ctx=_parent(_client(), session_id, mode, **extra),
+        model=MODEL,
+        read_only=read_only,
+        notices=notices,
+    )
+    notes = subagent_tools._notice_notes(notices)
+    assert (subagent_tools.SUBAGENT_MANUAL_WRITES in notes) is told
+
+
+async def test_without_a_project_manual_adds_no_write_reminder(world):
+    notices: list[dict[str, Any]] = []
+    await subagent_tools._run_subagent(
+        goal="照指示做",
+        parent_identity=A,
+        parent_request_id="parent",
+        base_ctx=_parent(_client(), await _unbound("none"), "Manual"),
+        model=MODEL,
+        notices=notices,
+    )
+    assert subagent_tools.SUBAGENT_MANUAL_WRITES not in subagent_tools._notice_notes(notices)
+
+
+async def test_the_soul_sees_the_manual_reminder_in_the_dispatch_result(world):
+    session_id, root = await _bound(world)
+    result = await subagent_tools.dispatch_subagent(
+        goal="寫一個檔",
+        identity=A,
+        request_id="parent",
+        model=MODEL,
+        _ctx=_parent(_client(_reply(WRITE_NEW)), session_id, "Manual"),
+    )
+    assert subagent_tools.SUBAGENT_MANUAL_WRITES in result
+    assert not (root / "new.txt").exists()  # 寫入照舊被擋
 
 
 def _decision(tool: str, mode: str, *, read_only: bool, action: str | None = None) -> str:

@@ -1,0 +1,175 @@
+import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { newSoulAccount, PASSWORD, row, savedHints, seedChats, sendHeld, setTabVisibility } from "./lib/activity";
+import { adminLogin, awakenSoulOf, savedMessages, waitForFinished } from "./lib/api";
+import { FAKE_TEXT_REPLY, MODEL_HOLD_REQUEST, WEB_ORIGIN } from "./lib/constants";
+import { releaseModel } from "./lib/control";
+import { clickChatInList, expectNoSaveNotice, loginInBrowser, sendMessage, shot } from "./lib/ui";
+
+// 開著的對話跟上別處（live-refresh，ADR-0081 修訂 2026-12-08）：別的視窗送的、心跳寫的，不用按 F5。
+
+let adminToken = "";
+
+test.beforeAll(async () => {
+  adminToken = await adminLogin();
+});
+
+test.afterEach(async () => {
+  await releaseModel();
+});
+
+/** 聊天區裡的這段文字（不算側欄的對話名稱）。 */
+function inChat(page: Page, text: string) {
+  return page.getByRole("main").getByText(text, { exact: true });
+}
+
+async function openBoth(browser: Browser, email: string, title: string): Promise<{ a: Page; b: Page; contexts: BrowserContext[] }> {
+  const contexts = [
+    await browser.newContext({ baseURL: WEB_ORIGIN, locale: "zh-TW" }),
+    await browser.newContext({ baseURL: WEB_ORIGIN, locale: "zh-TW" }),
+  ];
+  const [a, b] = [await contexts[0].newPage(), await contexts[1].newPage()];
+  for (const page of [a, b]) {
+    await loginInBrowser(page, email, PASSWORD);
+    await clickChatInList(page, title);
+  }
+  return { a, b, contexts };
+}
+
+async function savedReplies(token: string, sessionId: string): Promise<number> {
+  return (await savedMessages(token, sessionId)).filter((message) => message.role === "assistant" && message.content === FAKE_TEXT_REPLY).length;
+}
+
+test("A 視窗送，B 不按 F5：活動查詢帶出別處的串流，B 接上看到這一輪與回覆，兩邊都不跳保存提示", async ({ browser }, info) => {
+  const soul = "LiveOther";
+  const { email, token } = await newSoulAccount(adminToken, "live-other", [soul]);
+  await seedChats(token, [{ id: "live-other-a", title: "兩窗甲", agentId: soul, updatedAt: 1 }]);
+  const { a, b, contexts } = await openBoth(browser, email, "兩窗甲");
+  try {
+    // B 沒有收到切回前景的事件：接上只可能是活動查詢的訊號
+    await b.evaluate(() => {
+      const seen = { count: 0 };
+      Object.assign(window, { e2eForeground: seen });
+      window.addEventListener("focus", () => { seen.count += 1; });
+      document.addEventListener("visibilitychange", () => { seen.count += 1; });
+    });
+    const remote = b.waitForResponse(async (response) => new URL(response.url()).pathname === "/v1/ui/activity" &&
+      ((await response.json()) as { streams: string[] }).streams.includes("live-other-a"));
+    await sendHeld(a);
+    await remote;
+    await expect(row(b, "兩窗甲，回覆中")).toBeVisible();
+    await expect(inChat(b, MODEL_HOLD_REQUEST)).toBeVisible();
+    await shot(b, info, "b-follows-turn");
+    await releaseModel();
+    await expect(inChat(a, FAKE_TEXT_REPLY).first()).toBeVisible();
+    await expect(inChat(b, FAKE_TEXT_REPLY).first()).toBeVisible();
+    await shot(b, info, "b-sees-reply");
+    expect(await b.evaluate(() => (window as unknown as { e2eForeground: { count: number } }).e2eForeground.count)).toBe(0);
+    await expectNoSaveNotice(a);
+    await expectNoSaveNotice(b);
+    expect(await savedReplies(token, "live-other-a")).toBe(1);
+  } finally {
+    for (const context of contexts) await context.close();
+  }
+});
+
+test("B 分頁在背景時 A 跑完：B 切回前景馬上看到", async ({ browser }, info) => {
+  const soul = "LiveLong";
+  const { email, token } = await newSoulAccount(adminToken, "live-long", [soul]);
+  await seedChats(token, [{ id: "live-long-a", title: "長回合甲", agentId: soul, updatedAt: 1 }]);
+  const { a, b, contexts } = await openBoth(browser, email, "長回合甲");
+  try {
+    await setTabVisibility(b, "hidden");
+    await sendHeld(a);
+    await releaseModel();
+    await expect(inChat(a, FAKE_TEXT_REPLY).first()).toBeVisible();
+    await expect.poll(() => savedReplies(token, "live-long-a")).toBe(1);
+    await expect(inChat(b, FAKE_TEXT_REPLY)).toHaveCount(0);
+    await setTabVisibility(b, "visible");
+    await expect(inChat(b, FAKE_TEXT_REPLY).first()).toBeVisible({ timeout: 5_000 });
+    await shot(b, info, "b-back");
+    await expectNoSaveNotice(b);
+  } finally {
+    for (const context of contexts) await context.close();
+  }
+});
+
+test("B 在回合中重新整理接回同一輪：兩邊跑完都不跳保存提示", async ({ browser }, info) => {
+  const soul = "LiveResume";
+  const { email, token } = await newSoulAccount(adminToken, "live-resume", [soul]);
+  await seedChats(token, [{ id: "live-resume-a", title: "接回甲", agentId: soul, updatedAt: 1 }]);
+  const { a, b, contexts } = await openBoth(browser, email, "接回甲");
+  try {
+    await sendHeld(a);
+    const checked = b.waitForResponse((response) => response.url().includes("/v1/ui/streams/active"));
+    await b.reload();
+    await checked;
+    await expect(inChat(b, MODEL_HOLD_REQUEST)).toBeVisible();
+    await releaseModel();
+    await expect(inChat(a, FAKE_TEXT_REPLY).first()).toBeVisible();
+    await expect(inChat(b, FAKE_TEXT_REPLY).first()).toBeVisible();
+    await expect.poll(() => savedReplies(token, "live-resume-a")).toBe(1);
+    await shot(b, info, "b-after");
+    await expectNoSaveNotice(a);
+    await expectNoSaveNotice(b);
+  } finally {
+    for (const context of contexts) await context.close();
+  }
+});
+
+test("回合前送出的清單請求晚到：畫面不退回送出前", async ({ page }, info) => {
+  const soul = "LiveLate";
+  const { email, token } = await newSoulAccount(adminToken, "live-late", [soul]);
+  await seedChats(token, [{ id: "live-late-a", title: "晚到甲", agentId: soul, updatedAt: 1 }]);
+  await loginInBrowser(page, email, PASSWORD);
+  await clickChatInList(page, "晚到甲");
+  await page.waitForLoadState("networkidle");
+
+  let deliver!: () => void;
+  const gate = new Promise<void>((resolve) => { deliver = resolve; });
+  let markFetched!: () => void;
+  const fetched = new Promise<void>((resolve) => { markFetched = resolve; });
+  let armed = true;
+  await page.route(/\/v1\/ui\/sessions$/, async (route) => {
+    if (!armed || route.request().method() !== "GET") return route.continue();
+    armed = false;
+    const response = await route.fetch();
+    markFetched();
+    await gate;
+    await route.fulfill({ response });
+  });
+  // 別的分頁寫了瀏覽器儲存區：這一頁重抓清單，拿到的是送出前的樣子
+  await page.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "e2e-other-tab" })));
+  await fetched;
+
+  const mine = "晚到之前送的這一則";
+  await sendMessage(page, mine);
+  await expect(inChat(page, FAKE_TEXT_REPLY).first()).toBeVisible();
+  await expect.poll(() => savedReplies(token, "live-late-a")).toBe(1);
+  const late = page.waitForResponse((response) => /\/v1\/ui\/sessions$/.test(new URL(response.url()).pathname));
+  deliver();
+  await late;
+  await page.waitForLoadState("networkidle");
+  await shot(page, info, "after-late-list");
+  await expect(inChat(page, mine)).toBeVisible();
+  await expect(inChat(page, FAKE_TEXT_REPLY).first()).toBeVisible();
+});
+
+test("心跳寫進開著的對話：不用點，內容自己更新、提示不留著，再送一則正常", async ({ page }, info) => {
+  const soul = "LivePulse";
+  const { email, token } = await newSoulAccount(adminToken, "live-pulse", [soul]);
+  await seedChats(token, [{ id: "live-pulse-a", title: "心跳甲", agentId: soul, updatedAt: 1 }]);
+  await loginInBrowser(page, email, PASSWORD);
+  await clickChatInList(page, "心跳甲");
+
+  await awakenSoulOf(soul, { sessionId: "live-pulse-a" });
+  await waitForFinished(token, "live-pulse-a");
+  await expect(inChat(page, FAKE_TEXT_REPLY).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "點一下更新" })).toHaveCount(0);
+  await shot(page, info, "updated");
+
+  const followUp = "自己更新之後的下一則";
+  await sendMessage(page, followUp);
+  await expect.poll(async () => (await savedMessages(token, "live-pulse-a"))
+    .some((message) => message.role === "user" && message.content === followUp)).toBe(true);
+  await expect(savedHints(page)).toHaveCount(0);
+});

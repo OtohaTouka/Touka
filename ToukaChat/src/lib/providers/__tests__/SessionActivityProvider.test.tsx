@@ -11,6 +11,7 @@ import {
   ACTIVITY_POLL_MS, MAX_ACTIVITY_FAILURES, MAX_DISCOVERIES_PER_POLL, MAX_UNREADABLE_ATTEMPTS,
 } from '@/lib/session_activity';
 import type { Session, SessionActivity } from '@/lib/types';
+import type { LiveSessionRefreshInput } from '@/hooks/useLiveSessionRefresh';
 import { SessionActivityProvider, useSessionActivity } from '../SessionActivityProvider';
 
 const state = vi.hoisted(() => ({
@@ -25,6 +26,7 @@ const state = vi.hoisted(() => ({
   userId: 'user-1' as string | undefined,
   scopeCurrent: true,
   credentialListeners: [] as (() => void)[],
+  liveInputs: [] as LiveSessionRefreshInput[],
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: state.userId ? { id: state.userId } : null }) }));
@@ -38,6 +40,7 @@ vi.mock('@/lib/connections', () => ({
   },
 }));
 vi.mock('@/lib/error_handler', () => ({ logSSOTError: vi.fn() }));
+vi.mock('@/hooks/useLiveSessionRefresh', () => ({ useLiveSessionRefresh: (input: LiveSessionRefreshInput) => { state.liveInputs.push(input); } }));
 vi.mock('@/lib/bridge', () => ({ isIDE: () => state.ide }));
 vi.mock('../SessionListProvider', () => ({
   useSessionList: () => ({ sessions: state.sessions, listLoaded: state.listLoaded, discoverSession: state.discoverSession }),
@@ -107,6 +110,7 @@ beforeEach(() => {
   state.userId = 'user-1';
   state.scopeCurrent = true;
   state.credentialListeners = [];
+  state.liveInputs = [];
   setVisibility('visible');
 });
 
@@ -609,6 +613,19 @@ describe('開著的對話有新內容', () => {
     state.streaming = [];
     rerender(tree(true));
     await flush();
+    expect(value.staleSessionId).toBeNull();
+  });
+
+  // live-refresh（ADR-0081 修訂 2026-12-08）：開著的對話跟上別處，訊號全部來自這裡的查詢
+  it('把開著的對話、對話畫面開著沒、別處在跑的、提示交給跟上別處的 hook', async () => {
+    state.active = 'a';
+    await mount({}, false);
+    expect(state.liveInputs.at(-1)).toMatchObject({ sessionId: 'a', enabled: false, remoteStreams: [], staleSessionId: null });
+    await poll({ streams: ['a', 'b'] });
+    expect(state.liveInputs.at(-1)).toMatchObject({ remoteStreams: ['a', 'b'] });
+    await poll({ streams: ['b'] });
+    expect(state.liveInputs.at(-1)).toMatchObject({ remoteStreams: ['b'], staleSessionId: 'a' });
+    act(() => state.liveInputs.at(-1)!.clearStale());
     expect(value.staleSessionId).toBeNull();
   });
 });

@@ -376,5 +376,33 @@ describe('actual registry user-turn persistence barrier', () => {
       await reload(null, 'r2');
       expect(h.resume).toHaveBeenCalledTimes(1);
     });
+    // live-refresh（ADR-0081 修訂 2026-12-08）：別處開始的回合，同一頁之後還能再查、接上
+    it('recheck asks again after the once-per-session check, follows a running stream and says so', async () => {
+      let running = false;
+      h.fetch.mockImplementation(async (_origin: string, path: string) => ({ ok: true, status: 200, json: async () =>
+        path.endsWith('/stream/state') ? (running ? state(null) : { state: null }) : { streams: [] } }));
+      h.prepare.mockResolvedValue(stored('r1'));
+      const { result } = renderHook(() => useStreamRegistry(), { wrapper });
+      let outcomes: boolean[] = [];
+      await act(async () => { outcomes = [await result.current.checkSessionStream('s1')]; });
+      running = true;
+      await act(async () => { outcomes.push(await result.current.checkSessionStream('s1')); });
+      expect(h.resume).not.toHaveBeenCalled();
+      await act(async () => { outcomes.push(await result.current.checkSessionStream('s1', { recheck: true })); });
+      expect(outcomes).toEqual([false, false, true]);
+      expect(h.resume).toHaveBeenCalledTimes(1);
+      expect(result.current.getStream('s1')?.assistantMsgId).toBe('reply');
+    });
+    it('recheck does not replay a finished turn still in the buffer (the stored copy is read instead)', async () => {
+      h.fetch.mockImplementation(async (_origin: string, path: string) => ({ ok: true, status: 200, json: async () =>
+        path.endsWith('/stream/state') ? state({ persistence: textSaved }) : { streams: [] } }));
+      h.prepare.mockResolvedValue(stored('r1'));
+      const { result } = renderHook(() => useStreamRegistry(), { wrapper });
+      let outcome: boolean | undefined;
+      await act(async () => { outcome = await result.current.checkSessionStream('s1', { recheck: true }); });
+      expect(outcome).toBe(false);
+      expect(h.prepare).not.toHaveBeenCalled();
+      expect(h.resume).not.toHaveBeenCalled();
+    });
   });
 });
