@@ -9,7 +9,7 @@ import logging
 from typing import Any
 
 from src.services import tool_errors
-from src.services.project_root_gate import check_project_root
+from src.services.project_root_gate import check_project_root, missing_root_error
 from src.utils.async_db import add_project_event
 from src.utils.touka_dirs import LINKED_ROOT, PROTECTED_LOCATION
 
@@ -84,7 +84,7 @@ async def project_tools(action: str, path: str | None = None, **kwargs: Any) -> 
     # 包含性檢查 (越界專案根目錄即拒絕)。
     verdict = await check_project_root(project_id, identity)
     if verdict.root is None:
-        return f"Error: Project root for '{project_id}' not found."
+        return await missing_root_error(project_id)  # 登記在範圍外時另外說（開發者通道回報 #2）
     if verdict.reason:
         return _root_refused(project_id, verdict.reason)
     root_bound, agent = verdict.root, verdict.agent

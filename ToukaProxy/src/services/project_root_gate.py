@@ -20,10 +20,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from src.services import tool_errors
 from src.services.authorization_gateway import only_admins_own
 from src.services.isolation import profiles
 from src.services.isolation.project_space import structural_scope
 from src.services.resource_manager import bypasses_project_jail, resource_manager
+from src.utils import async_db
 from src.utils.touka_dirs import LINKED_ROOT
 
 if TYPE_CHECKING:
@@ -32,6 +34,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 ROOT_NOT_FOUND = "root_not_found"
+OUTSIDE_WORKSPACE = "outside_workspace"  # 和登記時（ui_sessions）拒絕的原因同名
 
 
 @dataclass(frozen=True)
@@ -70,3 +73,24 @@ async def check_project_root(
             logger.warning("Project %s root refused (%s).", project_id, scope.reason)
             return ProjectRootVerdict(root, agent, scope.reason)
     return ProjectRootVerdict(root, agent, None)
+
+
+async def missing_root_error(project_id: str) -> str:
+    """檔案工具回不出專案根時給模型的訊息；只決定怎麼說，不改判斷（開發者通道回報 #2）.
+
+    登記了、但根在工作區外（``_resolve_project_path`` 因此拒絕）時說碰不到、請使用者把專案搬進來，
+    不說「找不到」；訊息不帶路徑（A-fix）。沒登記或別的原因回不出，照舊說找不到。
+    """
+    registered = await async_db.get_project_root_path(project_id)
+    if not registered or await resource_manager.is_within_workspace(registered):
+        return f"Error: Project root for '{project_id}' not found."
+    return tool_errors.build_tool_error(
+        tool_errors.PERMISSION_DENIED,
+        f"Project '{project_id}' is registered, but its folder is outside what Touka can reach.",
+        suggestion=(
+            "Do not retry with other paths. Ask the user to move the project into Touka's "
+            "workspace (with Docker: the dedicated project space touka-projects, see "
+            "README_QUICKSTART.md) and register it again."
+        ),
+        reason=OUTSIDE_WORKSPACE,
+    )
