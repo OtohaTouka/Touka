@@ -2909,6 +2909,13 @@
       "too_large": "Avatar image exceeds the maximum allowed size",
       "write_failed": "Failed to save avatar image"
     },
+    "avatar_source": {
+      "not_set": "This soul has no avatar source yet",
+      "unavailable": "The avatar source project can't be read right now (it may have been deleted, changed owner, moved out of the project space, or its avatar folder has a problem)",
+      "busy": "Too many avatar reads at once. Try again in a moment.",
+      "image_not_found": "That image isn't in the avatar listing, or it can't be read",
+      "image_changed": "That image has changed. Reload the avatar listing."
+    },
     "memory_scrub": {
       "not_acknowledged": "Clearing memory from backups needs the second confirmation",
       "collection_shared": "This soul shares its semantic index with another ID; a normal reset works, but backups cannot be cleared",

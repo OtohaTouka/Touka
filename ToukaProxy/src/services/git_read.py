@@ -384,7 +384,8 @@ def _index(repo: _Repo) -> tuple[IndexEntry, ...]:
     return entries
 
 
-def _hidden(parts: tuple[str, ...], info: os.stat_result | None, *data: bytes | None) -> bool:
+def hidden_file(parts: tuple[str, ...], info: os.stat_result | None, *data: bytes | None) -> bool:
+    """金鑰類檔名或內容、Touka 的密碼檔、硬連結：當成看不到（讀 git 與讀專案圖片共用）."""
     name = folded_name(parts[-1])
     private = name in PRIVATE_KEY_NAMES | CREDENTIAL_FILE_NAMES
     private |= name.endswith(PRIVATE_KEY_SUFFIXES + CREDENTIAL_FILE_SUFFIXES)
@@ -834,7 +835,7 @@ def _diff(repo: _Repo, request: tuple[str, ...], base: str, against: str, extra:
     new_id = object_id("blob", new) if new is not None else None
     shown: dict[str, Any] = {"path": "/".join(request), "status": _change(old_id, new_id, readable)}
     old = _blob(repo, old_id) if readable else None
-    if _hidden(request, info, new, old):
+    if hidden_file(request, info, new, old):
         if base not in {BASE_HEAD, BASE_INDEX}:  # 拿自己做的 commit 當基準就能驗證猜的內容
             raise GitStateError(BAD_REQUEST, "base")
         return FileDiff(**shown, hidden=True)  # 編號也不比（不然能拿編號猜內容）
@@ -888,13 +889,13 @@ def _turn_file(
     new, info, readable = _new_side(repo, parts, AGAINST_WORKTREE)
     new_id = object_id("blob", new) if new is not None else None
     if new is None and readable:  # 開始時還沒進 git 的也列（沒有行數）
-        hide = old_id is None or _hidden(parts, None)
+        hide = old_id is None or hidden_file(parts, None)
         counts = (None, None) if hide else _counts_of(repo, old_id, b"")
         return TurnFile(path, "deleted", *counts, None)
     if old_id is not None and old_id == new_id and before.clean.get(path) == old_id:
         return None  # 開始時乾淨、現在也和 HEAD 一樣（只是碰過）
     change = "modified" if old_id else "added"
-    if _hidden(parts, info, new) or new is None:
+    if hidden_file(parts, info, new) or new is None:
         return TurnFile(path, change, None, None, None)
     return TurnFile(path, change, *_counts_of(repo, old_id, new), new_id)
 

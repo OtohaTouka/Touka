@@ -2899,6 +2899,13 @@
       "too_large": "頭像圖片超過允許的大小上限",
       "write_failed": "頭像圖片儲存失敗"
     },
+    "avatar_source": {
+      "not_set": "這個靈魂還沒有設定形象來源",
+      "unavailable": "形象來源的專案現在讀不了（可能被刪除、換了主人、搬出專用空間，或形象資料夾有問題）",
+      "busy": "同時讀形象的請求太多，請稍後再試",
+      "image_not_found": "形象清單裡沒有這張圖，或這張圖讀不了",
+      "image_changed": "這張圖已經換了，請重新讀形象清單"
+    },
     "memory_scrub": {
       "not_acknowledged": "清除備份裡的記憶需要第二段確認",
       "collection_shared": "這個靈魂和其他 ID 共用語意索引，可以做一般重置，但無法清除備份",

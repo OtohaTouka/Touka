@@ -18,6 +18,13 @@
 - 錯誤一律 `build_tool_error`：`reason` 是 `bad_action`、`no_project`（沒有專案或閘門拒絕）、`busy`（`internal_error`：讀 git 的名額滿了，或同一個靈魂〔含它派出的子代理〕已經有一個讀取在跑；建議重試一次）、`path`（`validation_error`）、`secret_scan`（疑似金鑰太多或掃不完，整份不給）；讀不了照 `state`：`no_git` 是 `resource_not_found`、`timeout` 是 `timeout_exceeded`，其他是 `permission_denied`。
 - 端點、OpenAPI、錯誤碼都不變。
 
+## 靈魂的形象來源端點（2026-12-08，ADR-0351 PR 3）
+
+- 新路由 `routers/avatar.py`（`/v1` 對等）：`PUT /v1/ui/avatar-source` body `{agent_id, project_id}` 回 `AvatarSourceView` `{agent_id, project_id, updated_at}`；`DELETE /v1/ui/avatar-source?agent=` 回 `{agent_id, removed}`；`GET /v1/ui/avatar?agent=&since=` 回 `AvatarManifest` `{agent_id, project_id, version, changed, content, images: [{name, size, hash}], skipped: [{name, reason}]}`（`since` 等於 `version` 時 `changed: false`、不給內容）；`GET /v1/ui/avatar/image?agent=&name=&hash=` 回圖片二進位（`nosniff`、`no-store`）。
+- 權限：人類、擁有這個靈魂（或人類管理員）；靈魂用正式寫法；一個靈魂、一位人類一列，別人設的看不到。設定時專案要是自己的、在專用空間、過共用專案根閘門（`structural=True`）、沒被別的專案綁著，不合格 403／422／409；讀的時候同樣重查，不合格 409 `AVATAR_SOURCE_UNAVAILABLE` 帶 `reason`。沒設或已失效 404 `AVATAR_SOURCE_NOT_SET`。
+- 內容：專案根 `touka-avatar/` 第一層，不跟隨連結；入口 `index.jsx`（≤ 256 KB、UTF-8）；圖片 png／jpg／webp（副檔名與檔頭同一種，單張 ≤ `project_images.MAX_PROJECT_IMAGE_BYTES` 4 MB），最多 60 張、合計 24 MB，其餘略過並列 `skipped`。圖片端點只給目前清單裡的名稱（404 `AVATAR_IMAGE_NOT_FOUND`），`hash` 不符 409 `AVATAR_IMAGE_CHANGED`。
+- 同時數：清單每人同時一個、圖片每人同時 4 個，滿了 429 `AVATAR_SOURCE_BUSY`。
+
 ## 專案的 git 畫面端點（2026-12-04，ADR-0341 git-integration PR 2）
 
 - 新路由 `routers/project_git.py`（只讀，`/v1` 對等）：`GET /v1/ui/projects/{id}/git/head` 回 `GitHeadView` `{state, reason, branch, detached, head, worktrees, push_to_main}`；`GET /v1/ui/projects/{id}/git` 回 `GitStatusView`（再加 `recent_commits`〔≤5〕、`counts`、`files`〔≤500，`staged`／`worktree` 照 porcelain v2 的 XY〕、`truncated`、`approximate`、`untracked_listed`）；`GET /v1/ui/projects/{id}/git/diff?path=&base=HEAD|<40 hex>&expect=<40 hex>` 回 `GitDiffView` `{path, status, binary, too_large, hidden, additions, deletions, lines, truncated, changed_since, hash}`。

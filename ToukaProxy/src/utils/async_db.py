@@ -414,7 +414,12 @@ _INVALIDATE_AGENT_SQL = {
     "soul_child_report_marks": (
         "UPDATE soul_child_report_marks SET scope_version = 0 WHERE agent_id IN (?, ?)"
     ),
+    # 形象來源（ADR-0351）：同名的新靈魂、還原後都要重新設
+    "avatar_sources": "UPDATE avatar_sources SET scope_version = 0 WHERE agent_id IN (?, ?)",
 }
+# 形象來源跟著專案走：刪專案、刪使用者的專案時刪列（ADR-0351）
+_FORGET_PROJECT_AVATAR_SQL = "DELETE FROM avatar_sources WHERE project_id = ?"
+_FORGET_AGENT_AVATAR_SQL = "DELETE FROM avatar_sources WHERE agent_id IN (?, ?)"
 # 解除綁定（ADR-0326 決定 10）：刪掉的代理人的對話只留給 owner_user_id 那位人類與管理員。
 # 每句都是固定字面量（禁令 24）；名字的兩種寫法固定兩個值
 _AGENT_ROW_IDS_SQL = "SELECT id FROM user_sessions WHERE agent_id IN (?, ?)"
@@ -433,16 +438,19 @@ _INVALIDATE_ALL_SQL = {
     "soul_prelude_segments": "UPDATE soul_prelude_segments SET scope_version = 0",
     "soul_home_transitions": "UPDATE soul_home_transitions SET scope_version = 0",
     "soul_child_report_marks": "UPDATE soul_child_report_marks SET scope_version = 0",
+    "avatar_sources": "UPDATE avatar_sources SET scope_version = 0",
 }
 _COUNT_HOME_RECORDS_SQL = {
     "soul_home_transitions": "SELECT COUNT(*) FROM soul_home_transitions WHERE agent_id IN (?, ?)",
     "soul_child_report_marks": (
         "SELECT COUNT(*) FROM soul_child_report_marks WHERE agent_id IN (?, ?)"
     ),
+    "avatar_sources": "SELECT COUNT(*) FROM avatar_sources WHERE agent_id IN (?, ?)",
 }
 _PURGE_HOME_RECORDS_SQL = {
     "soul_home_transitions": "DELETE FROM soul_home_transitions WHERE agent_id IN (?, ?)",
     "soul_child_report_marks": "DELETE FROM soul_child_report_marks WHERE agent_id IN (?, ?)",
+    "avatar_sources": _FORGET_AGENT_AVATAR_SQL,
 }
 _LIST_HOME_RECORDS_SQL = {
     "soul_home_transitions": (
@@ -451,9 +459,24 @@ _LIST_HOME_RECORDS_SQL = {
     "soul_child_report_marks": (
         "SELECT * FROM soul_child_report_marks WHERE agent_id IN (?, ?) ORDER BY session_id"
     ),
+    "avatar_sources": (
+        "SELECT * FROM avatar_sources WHERE agent_id IN (?, ?) ORDER BY owner_user_id"
+    ),
 }
 _SCOPED_SOUL_TABLES = tuple(_INVALIDATE_AGENT_SQL)
 _HOME_RECORD_TABLES = tuple(_COUNT_HOME_RECORDS_SQL)
+_CREATE_AVATAR_SOURCES_SQL = (
+    "CREATE TABLE IF NOT EXISTS avatar_sources ("
+    "agent_id TEXT NOT NULL, owner_user_id TEXT NOT NULL, project_id TEXT NOT NULL, "
+    "scope_version INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL, "
+    "PRIMARY KEY (agent_id, owner_user_id))"
+)
+
+
+async def forget_project_avatar_sources(db: aiosqlite.Connection, project_id: str) -> None:
+    """專案刪了：指到它的形象來源一起刪（ADR-0351）；呼叫端負責 commit."""
+    if await _has_table(db, "avatar_sources"):
+        await db.execute(_FORGET_PROJECT_AVATAR_SQL, (project_id,))
 
 
 async def _homes_of(db: aiosqlite.Connection, agent_id: str) -> list[str]:
@@ -1018,6 +1041,7 @@ class SessionService:
                     )
                 # 刪除專案設定列（不觸碰 root_path 實體資料夾）
                 await db.execute("DELETE FROM projects WHERE id = ?", (pid,))
+                await forget_project_avatar_sources(db, pid)
             await db.commit()
         return len(pids)
 
@@ -1244,6 +1268,8 @@ class SessionService:
                 released = cursor.rowcount or 0
                 if await _has_table(db, "soul_child_report_marks"):
                     await db.execute(_FORGET_AGENT_MARKS_SQL, (target, alias))
+                if await _has_table(db, "avatar_sources"):  # 靈魂刪掉了，形象來源不留
+                    await db.execute(_FORGET_AGENT_AVATAR_SQL, (target, alias))
                 for table in ("soul_prelude_segments", "soul_home_transitions"):
                     if await _has_table(db, table):
                         await db.execute(_INVALIDATE_AGENT_SQL[table], (target, alias))
@@ -1717,6 +1743,8 @@ async def init_db_async() -> None:
             "ON soul_prelude_segments (agent_id, kind, source_session, dedupe_key) "
             "WHERE scope_version = 1"
         )
+        # 靈魂的形象來源（ADR-0351）：讀寫在 utils/avatar_sources_db.py；範圍版本和對話一起失效
+        await db.execute(_CREATE_AVATAR_SOURCES_SQL)
         await db.commit()
 
         # Migration: Add missing columns
