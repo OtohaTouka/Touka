@@ -1737,7 +1737,9 @@
       "delete_message_and_subsequent": "刪除此訊息及其後續",
       "previous_branch": "上一個分支",
       "next_branch": "下一個分支",
-      "apply_to_project": "套用到專案"
+      "apply_to_project": "套用到專案",
+      "code_expand": "展開（共 {{count}} 行）",
+      "code_collapse": "收起"
     },
     "thinking": {
       "title": "思考過程",
