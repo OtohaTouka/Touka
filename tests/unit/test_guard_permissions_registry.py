@@ -224,6 +224,17 @@ def test_retiring_memories_can_never_be_read_only(verb, cls, rejected):
     assert bool(found) is rejected
 
 
+@pytest.mark.parametrize(
+    ("cls", "rejected"), [("read_only", True), ("safe", False), ("dangerous", False)]
+)
+def test_memory_tool_as_a_whole_can_never_be_read_only(cls, rejected):
+    """整個記憶工具寫成一個風險類時，封存與整理重複也跟著是它，一樣不能是 read_only."""
+    guard = _load()
+    policy = {"tool_risk": {"tools": {"memory_tools": cls}}}
+    found = guard.find_invalid_tool_risk_refs(policy, {"memory_tools"}, Path("example.json"))
+    assert bool(found) is rejected
+
+
 def test_public_sources_never_probe_private_settings(tmp_path, monkeypatch):
     guard = _load()
     permission_paths = [tmp_path / p.name for p in guard._PERMISSION_FILES]

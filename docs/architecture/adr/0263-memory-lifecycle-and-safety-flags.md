@@ -1,6 +1,6 @@
 # ADR-0263：記憶系統第二批段 L：記憶會演變（一步取代）與安全標記
 
-- 狀態：✅ 已接受（維護者 2026-10-15 核准記憶系統第二批計畫；本 ADR 是第 3 段的 PR，照一般驗收）〔ADR-0286 修訂決策 7 與已知限制第 2 條：語意查詢失敗改丟錯、照實回報；forget 回四種結果〕
+- 狀態：✅ 已接受（維護者 2026-10-15 核准記憶系統第二批計畫；本 ADR 是第 3 段的 PR，照一般驗收）〔ADR-0286 修訂決策 7 與已知限制第 2 條：語意查詢失敗改丟錯、照實回報；forget 回四種結果〕〔ADR-0350 修訂 manage_dups 的風險類：改成 safe，Auto 不送審〕
 - 日期：2026-10-15
 - 決策者：維護者
 - 影響範圍：ToukaMemory（`factual.py`、新 `services/lifecycle.py`、`services/index_state.py`、`services/manager.py`、`tools/diag.py`、`tools/recall.py`、`tools/contracts.py`、`utils/content_guard.py`）；ToukaProxy 記憶閘道（`tools/builtin/memory.py`）；Guard #45 基準（`scripts/native_tool_contract_baseline.json`，1 行）；SECURITY.md
@@ -28,7 +28,7 @@
 - 被取代的必須是同身分、仍有效的記憶。先查一次（`get_active_facts`，取沿用的欄位）；`FactualStore.supersede_fact` 在同一個交易 INSERT 新列、`UPDATE … SET archived = 1, status = 'superseded', superseded_by = 新 WHERE id = ? AND agent_id = ? AND archived = 0`，0 列就回滾（新列不留）並丟 `SupersedeTargetError`。不存在、別人的、已封存、已被取代都是同一個錯；閘道轉成 `resource_not_found`，訊息固定、不回顯 id。只在目前版本做：較新版本與升級失敗都丟 `FactsSchemaNotReadyError`，經閘道的既有分支變成 `internal_error`，不寫入。
 - 來源只由系統帶入：閘道對 `save` 與 supersede 都用執行器注入的資訊組 `source_context`；模型帶的被驗證器拒、閘道也先剝掉。
 - 新記憶照 save 寫向量；舊的那筆的向量照樣封存，沒封存到就標 `embedding_state=failed`（見 6）。回覆裡第一個 `ID:` 一定是新記憶的 id。
-- 風險類維持 dangerous（`memory_tools.manage_dups`，Guard #32 釘死；風險只看 action，不看 operation；2026-12-08 由 [ADR-0350](0350-memory-retire-auto-allowed.md) 改成 safe，Guard #32 只擋 read_only），權限設定檔不改；和「forget（dangerous）＋save（safe）」相比，Auto 下送審次數一樣，而且舊 id 與新內容在同一張卡。不做 force_save。
+- 風險類維持 dangerous（`memory_tools.manage_dups`，Guard #32 釘死；風險只看 action，不看 operation），權限設定檔不改；和「forget（dangerous）＋save（safe）」相比，Auto 下送審次數一樣，而且舊 id 與新內容在同一張卡。不做 force_save。（2026-12-08 [ADR-0350](0350-memory-retire-auto-allowed.md) 把 `forget`、`manage_dups` 都改成 safe：Auto 下兩條路都不送審，Manual 仍是同一張卡；Guard #32 改成只擋 read_only。）
 - 語意查重擋下 save 時，回覆在 `(ID: …)` 之後提示「若是要更新，改用 manage_dups 的 supersede」；完全相同查重不附提示。
 
 ### 3. `query(include_history)`：查被取代前的版本（人類核准的小放寬）

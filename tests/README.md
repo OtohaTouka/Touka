@@ -966,8 +966,8 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_creation_tools.py` ⭐ | Phase D agent 工具：非 Owner→`❌ 權限不足`（facade 未被 await）、Owner→委派回 `✅`、`identity=None` 拒絕 |
 | `test_model_judge.py` ⭐ | Phase D `ModelJudge`（注入假的 Completer，ADR-0244）：float 解析、clamp[0,1]、例外與 `complete_once` 非成功→0.0 fail-safe、只呼叫一次（purpose `judge`、16 tokens）、main 注入 `complete_once`；啟用卻沒設評分模型時不啟用（ADR-0241） |
 | `test_guard_creation_sovereignty.py` ⭐ | Phase D Guard #29：缺 `_require_creation_role` 路由→違規、非 creation 模組呼叫 `register_server`→違規、`api.py` import fastapi→違規、乾淨案例＋allowlist 無違規 |
-| `test_guard_permissions_registry.py` ⭐ | Guard #32（ADR-0088）：抽 `tool_registry` 鍵為權威工具名集、permissions.json/.example 各角色與全域地板的工具名／MCP 形狀驗證、角色 deny-all 合法、現況 repo 全綠；ADR-0350：記憶的 forget、manage_dups 設成 read_only 時擋下，safe、dangerous 放行 |
-| `test_memory_retire_auto_allowed.py` | ADR-0350：`auth_policies.json` 與 `.example` 裡記憶的 forget、manage_dups 在 Auto（有人、沒人）、Manual、YOLO 下的結果，看不懂的動作仍送審；兩個動作是 safe、不是 read_only |
+| `test_guard_permissions_registry.py` ⭐ | Guard #32（ADR-0088）：抽 `tool_registry` 鍵為權威工具名集、permissions.json/.example 各角色與全域地板的工具名／MCP 形狀驗證、角色 deny-all 合法、現況 repo 全綠；ADR-0350：記憶的 forget、manage_dups 設成 read_only 時擋下，safe、dangerous 放行；整個記憶工具寫成 read_only 也擋 |
+| `test_memory_retire_auto_allowed.py` | ADR-0350：`.example` 裡記憶的 forget、manage_dups 在 Auto（有人、沒人）、Manual、YOLO 下的結果，看不懂的動作仍送審；兩個設定檔的這兩個動作都是 safe、不是 read_only（`auth_policies.json` 只讀這兩個分類） |
 | `test_research_tavily.py` ⭐ | Tavily 搜尋調校（ADR-0090）：env（`TAVILY_SEARCH_DEPTH`/`MAX_RESULTS`/`INCLUDE_ANSWER`）驅動傳參、per-call kwargs 覆寫、falsy（0/""）退回 env 預設、`answer` 置頂、僅 answer 不誤報無結果 |
 | `test_research_providers.py` ⭐ | 搜尋備援鏈（ADR-0091）：auto 降級 Tavily→SearXNG→DuckDuckGo、顯式來源、SearXNG answers 字串/物件形狀、DDG 巢狀＋畸形 RelatedTopics 守衛、降級 emit `tool_retry`、未知來源錯誤、Tavily 短路不打 httpx、顯式來源不可用提示 |
 | `test_research_google.py` ⭐ | ；ADR-0250 C5：沒有模型時（`None`、沒帶、空字串）`source="google"` 回結構化 `validation_error`（`param=model`），`source="auto"` 不當掉；Google 原生分支硬化（ADR-0091 收尾）：非 gemini 拒絕/缺金鑰不打網路、只用呼叫者的模型 POST 一次不重試（ADR-0241）、429/403/其他狀態/連線例外/空回應可診斷失敗訊息 |

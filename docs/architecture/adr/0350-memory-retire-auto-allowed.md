@@ -38,10 +38,10 @@
 
 ## 還原
 
-把兩個檔的 `forget`、`manage_dups` 改回 dangerous（Guard #32 照樣通過；要回到原本「一定要 dangerous」的下限，另外改守衛與測試）。請維護者告訴開發者開 PR，不要手改 `auth_policies.json`（受版控，手改會讓之後的更新衝突）。
+把兩個檔的 `forget`、`manage_dups` 改回 dangerous，同時改這幾個測試的預期：`test_memory_retire_auto_allowed.py`、`test_memory_lifecycle.py`、`test_native_tool_payload_contracts.py`、`tests/memory_eval/test_runner_offline.py`。Guard #32 照樣通過；要回到原本「一定要 dangerous」的下限，另外改守衛與它的測試。請維護者告訴開發者開 PR，不要手改 `auth_policies.json`（受版控，手改會讓之後的更新衝突）。
 
 ## 驗證
 
-- `tests/unit/test_memory_retire_auto_allowed.py`：兩個設定檔在 Auto（有人、沒人）、Manual、YOLO 下的結果，看不懂的動作仍 REVIEW；兩個動作是 safe、不是 read_only。
-- `tests/unit/test_guard_permissions_registry.py`：`forget`、`manage_dups` 是 read_only 時守衛擋下，safe、dangerous 放行。
+- `tests/unit/test_memory_retire_auto_allowed.py`：`.example` 在 Auto（有人、沒人）、Manual、YOLO 下的結果，看不懂的動作仍 REVIEW；兩個設定檔的這兩個動作都是 safe、不是 read_only（`auth_policies.json` 只讀這兩個分類）。
+- `tests/unit/test_guard_permissions_registry.py`：`forget`、`manage_dups` 是 read_only 時守衛擋下，safe、dangerous 放行；整個 `memory_tools` 寫成 read_only 也擋。守衛只掃 `.example`（不碰私人設定），`auth_policies.json` 的分類由上面的測試看。
 - `tests/memory_eval/test_runner_offline.py`：真 pipeline、真執行器，Auto 下取代與封存都執行、舊記憶不再有效、新記憶有效。

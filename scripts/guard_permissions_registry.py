@@ -185,6 +185,16 @@ def find_invalid_tool_risk_refs(policies: dict, valid: set[str], file: Path) -> 
         if name not in valid:
             out.append(Violation(file=file, role="", field="tool_risk.tools", name=name))
         if isinstance(entry, str):
+            # 整個工具寫成一個風險類時，底下的封存與整理重複也跟著是它
+            if entry == "read_only" and any(tool == name for tool, _ in _NEVER_READ_ONLY):
+                out.append(
+                    Violation(
+                        file=file,
+                        role="",
+                        field="tool_risk.write_floor",
+                        name=f"{name} must not be read_only",
+                    )
+                )
             if entry not in _RISK_CLASSES:
                 out.append(
                     Violation(file=file, role="", field="tool_risk.class", name=f"{name}={entry}")
