@@ -106,6 +106,24 @@ export async function delayActivityResponse(page: Page): Promise<{ fetched: Prom
   return { fetched, deliver };
 }
 
+/**
+ * 之後讀單筆存檔的請求都先扣住（live-refresh 之後，開著的對話被寫入時本頁會自己讀存檔換上）：
+ * 模擬「本頁還沒來得及跟上」。回傳已發出幾個與放行的函式；放行後攔截還在，只是直接過。
+ */
+export async function holdSnapshots(page: Page): Promise<{ count: () => number; release: () => void }> {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let count = 0;
+  await page.route(SNAPSHOT_URL, async (route) => {
+    count += 1;
+    await gate;
+    await route.continue();
+  });
+  return { count: () => count, release };
+}
+
 /** 查詢一律失敗；回傳恢復的函式。 */
 export async function failActivity(page: Page): Promise<() => Promise<void>> {
   await page.route(ACTIVITY_URL, (route) => route.fulfill({ status: 500, json: {} }));

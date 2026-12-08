@@ -3,6 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useActivityPoll } from '@/hooks/useActivityPoll';
+import { useLiveSessionRefresh } from '@/hooks/useLiveSessionRefresh';
 import { useSessionDiscovery } from '@/hooks/useSessionDiscovery';
 import { useUnseenSessions } from '@/hooks/useUnseenSessions';
 import { isIDE } from '@/lib/bridge';
@@ -193,6 +194,10 @@ function SessionActivityBody({ userId, chatVisible, children }: SessionActivityP
     };
   }, [awaitingApprovalSessionIds, pendingRequestSessionIds, streamingSessionIds, remoteStreams, background,
     unseenIds, activityTimes, sessions, staleSessionId, clearStale, subagents]);
+
+  // 開著的對話跟上別處：訊號都來自這裡的查詢，不另開計時器（live-refresh）
+  useLiveSessionRefresh({ sessionId: activeSessionId, enabled: chatVisible, remoteStreams,
+    staleSessionId: value.staleSessionId, clearStale });
 
   return <SessionActivityContext.Provider value={value}>{children}</SessionActivityContext.Provider>;
 }

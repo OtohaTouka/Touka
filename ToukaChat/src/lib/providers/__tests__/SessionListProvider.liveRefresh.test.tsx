@@ -1,0 +1,272 @@
+/**
+ * 開著的對話跟上別處（live-refresh，ADR-0081 修訂 2026-12-08）在清單 provider 這邊的三件事：
+ * 讀單筆存檔換上（受保護的不蓋）、晚到的清單不蓋本頁剛改過的內容、兩個視窗接著同一輪時後存的那邊不算保存失敗。
+ */
+import React from 'react';
+import { act, renderHook } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fetchTouka, isRequestScopeCurrent } from '@/lib/connections';
+import { ERRORS } from '@/lib/error_codes';
+import type { TreeHistory } from '@/lib/tree_history';
+import type { Session } from '@/lib/types';
+import { SessionListProvider, useSessionList } from '../SessionListProvider';
+
+vi.mock('@/lib/connections', () => ({
+  getActiveProxyUrl: () => 'http://x', fetchTouka: vi.fn(),
+  captureRequestScope: () => ({ proxyOrigin: 'http://x', authenticatedPrincipalId: 'a', authEpoch: 1 }),
+  isRequestScopeCurrent: vi.fn(() => true), subscribeCredentialScope: () => () => {},
+}));
+vi.mock('@/lib/error_handler', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/error_handler')>()),
+  logSSOTError: vi.fn(), errorMsg: (code: string) => code,
+}));
+vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
+
+type Serve = (path: string) => Response | Promise<Response>;
+const fetchMock = vi.mocked(fetchTouka);
+const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as unknown as Response;
+const node = (id: string, role: string, content: string, parentId: string | null, childrenIds: string[] = []) =>
+  ({ id, role, content, parentId, childrenIds });
+const turn = (reply?: string, user = 'hi'): TreeHistory => (reply === undefined
+  ? { currentId: 'u1', messages: { u1: node('u1', 'user', user, null) } }
+  : { currentId: 'a1', messages: { u1: node('u1', 'user', user, null, ['a1']), a1: node('a1', 'assistant', reply, 'u1') } }
+) as unknown as TreeHistory;
+const session = (messages: TreeHistory, extra: Partial<Session> = {}): Session => ({
+  id: 's1', title: 's1', messages, updatedAt: 1, agent_id: null, project_id: null, auth_level: 'Manual',
+  active_mcp_servers: [], active_skills: [], context_summary: null, ...extra,
+});
+const snapshot = (stored: Session | null, revision: string) => json(stored
+  ? { exists: true, revision, session: { ...stored, is_home: false, home_for_agent: null, last_activity_at: 1 } }
+  : { exists: false, revision, session: null });
+const persistence = (value: object, id = 's1') => json({ status: 'success', session_id: id, persistence: value });
+const conflict = () => persistence({ status: 'failed', error_code: ERRORS.SESSION_SAVE_FAILED.id });
+const saved = (revision: string, id = 's1') => persistence({ status: 'saved', representation: 'full', revision }, id);
+const currentId = (value?: Session) => (value?.messages as TreeHistory | undefined)?.currentId;
+const snapshotReads = () => fetchMock.mock.calls.filter(([, path]) => String(path).includes('snapshot=true')).length;
+
+let handlers: { list: Serve; snapshot: Serve; post: Serve };
+function serve(next: Partial<typeof handlers>) { handlers = { ...handlers, ...next }; }
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(next => { resolve = next; });
+  return { promise, resolve };
+}
+const wrapper = ({ children }: { children: React.ReactNode }) => <SessionListProvider>{children}</SessionListProvider>;
+
+async function mount(list: Session[]) {
+  serve({ list: () => json(list) });
+  const rendered = renderHook(() => useSessionList(), { wrapper });
+  await act(async () => {});
+  fetchMock.mockClear();
+  return rendered;
+}
+
+/** 這段對話先和存檔（版本 `revision`）核對過，像送出 user 那則之後的狀態。 */
+async function mountConfirmed(stored: Session, revision = 'r1') {
+  const rendered = await mount([]);
+  serve({ snapshot: () => snapshot(stored, revision) });
+  await act(async () => { await rendered.result.current.discoverSession('s1'); });
+  fetchMock.mockClear();
+  return rendered;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(isRequestScopeCurrent).mockReturnValue(true);
+  handlers = { list: () => json([]), snapshot: () => snapshot(null, 'none'), post: () => saved('r9') };
+  fetchMock.mockImplementation(async (_origin, path, options) => (options?.method === 'POST' ? handlers.post(String(path))
+    : String(path).includes('snapshot=true') ? handlers.snapshot(String(path)) : handlers.list(String(path))));
+});
+
+describe('pullStoredSession', () => {
+  it('存檔較新：換上，帶版本與輪數', async () => {
+    const { result } = await mountConfirmed(session(turn()));
+    serve({ snapshot: () => snapshot(session(turn('yo')), 'r2') });
+    let outcome: unknown;
+    await act(async () => { outcome = await result.current.pullStoredSession('s1'); });
+    expect(outcome).toBe('replaced');
+    expect(result.current.getSession('s1')).toMatchObject({ revision: 'r2', round_count: 1 });
+    expect(currentId(result.current.getSession('s1'))).toBe('a1');
+  });
+
+  it('版本相同：不動', async () => {
+    const { result } = await mountConfirmed(session(turn()));
+    const before = result.current.getSession('s1');
+    let outcome: unknown;
+    await act(async () => { outcome = await result.current.pullStoredSession('s1'); });
+    expect(outcome).toBe('current');
+    expect(result.current.getSession('s1')).toBe(before);
+  });
+
+  it('清單拿掉了版本、內容一樣：只補上版本', async () => {
+    const { result } = await mount([session(turn())]);
+    serve({ snapshot: () => snapshot(session(turn()), 'r1') });
+    let outcome: unknown;
+    await act(async () => { outcome = await result.current.pullStoredSession('s1'); });
+    expect(outcome).toBe('current');
+    expect(result.current.getSession('s1')?.revision).toBe('r1');
+  });
+
+  type Rendered = Awaited<ReturnType<typeof mountConfirmed>>;
+  const protections: [string, (rendered: Rendered) => Promise<void>][] = [
+    ['保存失敗停住', async ({ result }) => {
+      serve({ post: conflict });
+      await act(async () => { await result.current.updateSession('s1', current => ({ ...current, title: 'mine' })); });
+    }],
+    ['正在寫', async ({ result }) => {
+      serve({ post: () => new Promise<Response>(() => {}) });
+      act(() => { void result.current.updateSession('s1', current => ({ ...current, title: 'mine' })); });
+    }],
+    ['自己在跑', async ({ result }) => { act(() => { result.current.beginProducer('s1'); }); }],
+    ['外部整樹未確認', async ({ result }) => {
+      act(() => { result.current.setSessions(previous => previous.map(item => ({ ...item, title: 'mine' }))); });
+    }],
+  ];
+  it.each(protections)('受保護（%s）：不讀也不蓋', async (_name, protect) => {
+    const rendered = await mountConfirmed(session(turn()));
+    await protect(rendered);
+    fetchMock.mockClear();
+    serve({ snapshot: () => snapshot(session(turn('yo')), 'r2') });
+    let outcome: unknown;
+    await act(async () => { outcome = await rendered.result.current.pullStoredSession('s1'); });
+    expect(outcome).toBe('skipped');
+    expect(snapshotReads()).toBe(0);
+    expect(currentId(rendered.result.current.getSession('s1'))).toBe('u1');
+  });
+
+  it('讀的期間本頁改了這段：不蓋', async () => {
+    const { result } = await mountConfirmed(session(turn()));
+    const late = deferred<Response>();
+    serve({ snapshot: () => late.promise, post: () => saved('r2') });
+    let pulling!: Promise<unknown>;
+    act(() => { pulling = result.current.pullStoredSession('s1'); });
+    await act(async () => { await result.current.updateSession('s1', current => ({ ...current, title: 'mine' })); });
+    let outcome: unknown;
+    await act(async () => { late.resolve(snapshot(session(turn('yo')), 'r3')); outcome = await pulling; });
+    expect(outcome).toBe('skipped');
+    expect(result.current.getSession('s1')).toMatchObject({ title: 'mine', revision: 'r2' });
+    expect(currentId(result.current.getSession('s1'))).toBe('u1');
+  });
+
+  it('讀的期間換了帳號或後端：不蓋', async () => {
+    const { result } = await mountConfirmed(session(turn()));
+    const late = deferred<Response>();
+    serve({ snapshot: () => late.promise });
+    let pulling!: Promise<unknown>;
+    act(() => { pulling = result.current.pullStoredSession('s1'); });
+    vi.mocked(isRequestScopeCurrent).mockReturnValue(false);
+    let outcome: unknown;
+    await act(async () => { late.resolve(snapshot(session(turn('yo')), 'r2')); outcome = await pulling; });
+    expect(outcome).toBe('skipped');
+    expect(currentId(result.current.getSession('s1'))).toBe('u1');
+  });
+
+  it('存檔不存在：不動，也不停住之後的保存', async () => {
+    const { result } = await mountConfirmed(session(turn()));
+    serve({ snapshot: () => snapshot(null, 'gone') });
+    let outcome: unknown;
+    await act(async () => { outcome = await result.current.pullStoredSession('s1'); });
+    expect(outcome).toBe('skipped');
+    expect(result.current.getPersistence('s1')?.status).not.toBe('failed');
+    serve({ post: () => saved('r2') });
+    let next: unknown;
+    await act(async () => { next = await result.current.updateSession('s1', current => ({ ...current, title: 'mine' })); });
+    expect(next).toMatchObject({ status: 'saved', revision: 'r2' });
+  });
+});
+
+describe('晚到的清單不蓋本頁剛改過的內容（live-refresh 3.5）', () => {
+  it('請求期間本頁存好的那段：不被送出前的舊清單蓋回去', async () => {
+    const { result } = await mountConfirmed(session(turn()));
+    const late = deferred<Response>();
+    serve({ list: () => late.promise, post: () => saved('r2') });
+    let refreshing!: Promise<unknown>;
+    act(() => { refreshing = result.current.refreshSessions(); });
+    await act(async () => { await result.current.updateSession('s1', current => ({ ...current, messages: turn('yo') })); });
+    await act(async () => { late.resolve(json([session(turn())])); await refreshing; });
+    expect(currentId(result.current.getSession('s1'))).toBe('a1');
+    expect(result.current.getSession('s1')?.revision).toBe('r2');
+  });
+
+  it('請求期間本頁新建的對話（舊清單沒有）：不被拿掉', async () => {
+    const { result } = await mountConfirmed(session(turn()));
+    const late = deferred<Response>();
+    serve({ list: () => late.promise, post: () => saved('n-r1', 'n1'),
+      snapshot: path => (path.includes('/n1?') ? snapshot(null, 'n-r0') : snapshot(session(turn()), 'r1')) });
+    let refreshing!: Promise<unknown>;
+    act(() => { refreshing = result.current.refreshSessions(); });
+    await act(async () => { await result.current.syncSession(session(turn(), { id: 'n1', title: 'new' })); });
+    await act(async () => { late.resolve(json([session(turn())])); await refreshing; });
+    expect(result.current.getPersistence('n1')).toMatchObject({ status: 'saved', revision: 'n-r1' });
+    expect(result.current.getSession('n1')).toMatchObject({ title: 'new' });
+  });
+
+  it('兩次重抓重疊：後回來的那次照常生效', async () => {
+    const { result } = await mount([session(turn(), { title: 'v0' })]);
+    const [first, second] = [deferred<Response>(), deferred<Response>()];
+    const lists = [first.promise, second.promise];
+    serve({ list: () => lists.shift()! });
+    let one!: Promise<unknown>;
+    let two!: Promise<unknown>;
+    act(() => { one = result.current.refreshSessions(); two = result.current.refreshSessions(); });
+    await act(async () => { first.resolve(json([session(turn(), { title: 'v1' })])); await one; });
+    await act(async () => { second.resolve(json([session(turn('yo'), { title: 'v2' })])); await two; });
+    expect(result.current.getSession('s1')?.title).toBe('v2');
+  });
+});
+
+describe('兩個視窗接著同一輪（live-refresh 3.6）', () => {
+  const textSaved = { status: 'saved', representation: 'text', revision: 'r2' } as const;
+
+  async function finish(stored: Session | null, post: Serve, during?: (rendered: Awaited<ReturnType<typeof mountConfirmed>>) => void) {
+    const rendered = await mountConfirmed(session(turn()));
+    serve({ post, snapshot: () => snapshot(stored, 'r3') });
+    const producer = rendered.result.current.beginProducer('s1')!;
+    let outcome: unknown;
+    await act(async () => {
+      const done = rendered.result.current.completeProducer(producer, current => ({ ...current, messages: turn('hello') }), textSaved, 'completed');
+      during?.(rendered);
+      outcome = await done;
+    });
+    return { result: rendered.result, outcome };
+  }
+
+  it('版本衝突、存檔已有同一個回覆（同 id、同上一則、同文字）：換上存檔、當作已保存', async () => {
+    const { result, outcome } = await finish(session(turn('hello'), { title: 'other window' }), conflict);
+    expect(outcome).toEqual({ status: 'saved', representation: 'full', revision: 'r3' });
+    expect(result.current.getPersistence('s1')).toEqual(outcome);
+    expect(result.current.getSession('s1')).toMatchObject({ title: 'other window', revision: 'r3' });
+  });
+
+  it('文字不同：照舊保存失敗', async () => {
+    const { result, outcome } = await finish(session(turn('something else')), conflict);
+    expect(outcome).toMatchObject({ status: 'failed' });
+    expect(result.current.getPersistence('s1')?.status).toBe('failed');
+  });
+
+  it('上一則的內容不同：照舊保存失敗', async () => {
+    const { outcome } = await finish(session(turn('hello', 'edited elsewhere')), conflict);
+    expect(outcome).toMatchObject({ status: 'failed' });
+  });
+
+  it('回覆節點不在存檔裡：照舊保存失敗', async () => {
+    const { outcome } = await finish(session(turn()), conflict);
+    expect(outcome).toMatchObject({ status: 'failed' });
+  });
+
+  it('網路錯誤（結果不明）：不讀存檔，照舊', async () => {
+    const { outcome } = await finish(session(turn('hello')), () => ({ ok: false, status: 500, json: async () => ({}) }) as unknown as Response);
+    expect(outcome).toMatchObject({ status: 'unknown' });
+    expect(snapshotReads()).toBe(0);
+  });
+
+  it('本頁還沒送出的變更：換上存檔後照樣重播', async () => {
+    const posts = [conflict(), saved('r4')];
+    const { result, outcome } = await finish(session(turn('hello'), { title: 'other window' }), () => posts.shift()!, ({ result: list }) => {
+      void list.current.updateSession('s1', current => ({ ...current, title: 'mine' }));
+    });
+    expect(outcome).toMatchObject({ status: 'saved', revision: 'r3' });
+    expect(result.current.getSession('s1')?.title).toBe('mine');
+    expect(currentId(result.current.getSession('s1'))).toBe('a1');
+  });
+});

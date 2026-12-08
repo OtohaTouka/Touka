@@ -3,7 +3,7 @@
 - 狀態：✅ 已實作。一頁計畫由維護者核准，計畫經多輪審查。
 - 日期：2026-11-06
 - 決策者：維護者
-- 修訂：ADR-0313（2026-11-15）：存檔失敗的畫面在存檔有別人的內容時提供「改用存檔內容」，第 10 點的提示仍不顯示。ADR-0342（2026-12-02）：工作狀態多回還在跑的子代理（第 1 點的 `subagents`）。
+- 修訂：ADR-0313（2026-11-15）：存檔失敗的畫面在存檔有別人的內容時提供「改用存檔內容」，第 10 點的提示仍不顯示。ADR-0342（2026-12-02）：工作狀態多回還在跑的子代理（第 1 點的 `subagents`）。2026-12-08（live-refresh，ADR-0081 修訂）：查詢結果也拿來讓開著的對話跟上別處——別處正在跑就接上，第 10 點的提示出現時讀單筆存檔換上；換上後提示照版本變化自己消失，存檔和畫面已一樣時清掉，受保護（沒存好、正在寫、停住）時照舊留著給人點。
 - 相關：ADR-0078（失效可觀察）、ADR-0080（背景續跑）、ADR-0081（可恢復串流）、ADR-0086（無痕）、ADR-0231（對話保存可靠性）、ADR-0295（實際驗證）。
 - 影響範圍：`ToukaProxy/src/routers/ui_sessions.py`、`src/models/session_activity.py`（新）、`src/services/activity_registry.py`、`src/services/stream_buffer_service.py`、`src/utils/activity_visibility.py`（新）、`src/routers/heartbeat.py`、`src/routers/stats.py`、`ToukaChat/src/lib/providers/SessionActivityProvider.tsx`（新）、`SessionListProvider.tsx`、`src/lib/session_activity.ts`（新）、`src/hooks/useActivityPoll.ts`（新）、`useSessionDiscovery.ts`（新）、`useUnseenSessions.ts`（新）、`usePendingRequestQueue.ts`（新）、`useReducedMotionPreference.ts`（新）、`src/components/sidebar/left/SessionStatusMark.tsx`（新）、`SessionItem.tsx`、`SessionTree.tsx`、`src/components/chat/SessionUpdatedNotice.tsx`（新）、`src/app/globals.css`。
 
