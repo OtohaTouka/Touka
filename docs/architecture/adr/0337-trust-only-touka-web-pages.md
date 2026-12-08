@@ -50,7 +50,7 @@ E#17（ADR-0118）為了讓 `127.0.0.1` 與區網 IP 開的網頁能用，後端
 - `tests/unit/test_ui_origin_security.py`：名單（預設、`CHAT_PORT`、明列網址正規化、壞設定與萬用字元丟掉、`*` 不會全開、`UI_DEFAULT_URL` 只在明確設定時算、沒有任何設定時模組層的名單就是預設、啟動記錄寫出網頁埠）、埠的解析、真 app 的 CORS（網頁埠放行、其他埠與 webview 不放行）、設定頁的來源檢查、四個 cookie 入口（根路徑與 `/v1`：其他埠 403 且 session 不動、次數不用掉；網頁埠與沒帶 Origin 照常）。
 - 既有測試：`test_cors_origins.py`（webview 改成不放行、加其他埠）、`test_cloud_mode.py`（`ALLOWED_ORIGINS` 進名單）、`test_dev_channel_router.py`、`test_local_bridge_router.py`（信任來源改 3001）、`test_isolation_profiles_security.py`（擋的埠不變）。
 - 前端：`src/components/security/__tests__/FrameGuard.test.tsx`（被框時底下不畫、不掛上，所以不續期；有沒有打後端由實際驗證比對續期卡證明）、`src/lib/__tests__/framed.test.ts`、`tests/unit/serveConfig.test.ts`（serve 的格式檢查與兩個標頭）。
-- 實際驗證 `e2e-real/other-port.spec.ts`：同一台電腦另一個埠（主機名稱和後端相同）的網頁讀不到卡；用 no-cors 送續期、登出、登出所有地方之後續期卡沒變；把 Touka 框起來只看到提示、卡仍沒變；最後重新整理 Touka 仍是登入狀態。
+- 實際驗證 `e2e-real/other-port.spec.ts`：同一台電腦另一個埠（主機名稱和後端相同）的網頁讀不到卡；用 no-cors 送續期、登出、登出所有地方之後續期卡沒變；把 Touka 框起來只看到提示、卡仍沒變；最後重新整理 Touka 仍是登入狀態。〔2026-12-08 修訂：正式標頭下框直接被瀏覽器擋下，加 `?serve-headers=off` 模擬開發模式時才看到提示，見文末修訂。〕
 
 ## 修訂
 

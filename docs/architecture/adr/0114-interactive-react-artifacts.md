@@ -43,7 +43,7 @@ claude.ai 的互動能力來自**跨來源隔離**（artifact 跑在獨立 cooki
 ## 後果（Consequences）
 
 - ✅ AI 寫的 React/JSX 元件在 artifact 面板可渲染、可點擊、可互動（state/事件/canvas），**完全離線**。
-- ✅ 資安強項保留：無網路、無 same-origin、無外部資源；四不變式有測試保護。
+- ✅ 資安強項保留：無網路、無 same-origin、無外部資源；四不變式有測試保護。〔2026-12-08 補註：「無網路」指 fetch、XHR 這類連線；WebRTC 擋不住、框自己換頁要靠網頁的 `frame-src 'none'`，見威脅模型結論的補註與 [ADR-0337](0337-trust-only-touka-web-pages.md) 修訂。〕
 - ✅ 純 HTML/SVG/mermaid/markdown 行為不變；WebRenderer 改吃共用 CSP/sandbox SSOT。
 - ✅ 開源零負擔：自包含、無新基礎設施；runtime bundle 由 dev/prebuild 生成（gitignore）。
 - ⚠️ **已知限制（文件化）**：Tailwind class 不生效（無建置/CDN→引導 AI 用 inline style）；外部函式庫不可用（屬 L3/選項 B）；僅單檔元件；`@babel/standalone` 為新增 runtime 相依（lazy）；**遠端圖片/字型/媒體不載入**（複審後 CSP 收斂為 `img-src data: blob:` 等、移除 `https:` 使「離線」名副其實——含既有 WebRenderer；請用 `data:` 內嵌資源）。
