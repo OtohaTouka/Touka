@@ -94,7 +94,8 @@ interface StreamRegistryContextType {
   startStream: (params: StartStreamParams) => Promise<boolean>;
   stopStream: (sessionId: string) => void;
   getStream: (sessionId: string) => StreamState | undefined;
-  checkSessionStream: (sessionId: string) => Promise<void>;
+  /** 查這段有沒有回合在跑，有就接上；回傳有沒有接上。`recheck`：開著的對話跟上別處（live-refresh）。 */
+  checkSessionStream: (sessionId: string, options?: { recheck?: boolean }) => Promise<boolean>;
   streamingSessionIds: string[];
   /** 進行中、有核准卡或外掛工具表單在等人回應的對話。 */
   awaitingApprovalSessionIds: string[];
@@ -436,18 +437,22 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
   }, [prepareResume, beginProducer, commit, createStreamCallbacks]);
 
   const checkedSessions = useRef(new Set<string>());
-  const checkSessionStream = useCallback(async (sessionId: string) => {
+  const checkSessionStream = useCallback(async (sessionId: string, options: { recheck?: boolean } = {}): Promise<boolean> => {
     const session = getSession(sessionId);
-    if (!session || streamsRef.current[sessionId] || checkedSessions.current.has(sessionId) || session.incognito) return;
+    if (!session || streamsRef.current[sessionId] || session.incognito ||
+        (!options.recheck && checkedSessions.current.has(sessionId))) return false;
     const scope = captureRequestScope();
-    if (!isRequestScopeCurrent(scope)) return;
+    if (!isRequestScopeCurrent(scope)) return false;
     checkedSessions.current.add(sessionId);
     try {
       const response = await fetchTouka(scope!.proxyOrigin, `/v1/ui/sessions/${encodeURIComponent(sessionId)}/stream/state`, { requestScope: scope });
       const body: unknown = response.ok ? await response.json() : null;
-      if (!isRequestScopeCurrent(scope) || !body || typeof body !== 'object' || !('state' in body)) return;
+      if (!isRequestScopeCurrent(scope) || !body || typeof body !== 'object' || !('state' in body)) return false;
+      // 跟上別處只接還在跑的；已結束、還在緩衝裡的由讀存檔處理（不重播，也不進會擋送出的 prepareResume）
+      if (options.recheck && parseBufferedStreamState(body.state, sessionId)?.status !== 'active') return false;
       await resumeStream(sessionId, body.state);
-    } catch { /* 狀態不可用不能當作已保存，也不自動重送模型。 */ }
+      return !!streamsRef.current[sessionId];
+    } catch { return false; /* 狀態不可用不能當作已保存，也不自動重送模型。 */ }
   }, [getSession, resumeStream]);
 
   const resumedRef = useRef(false);

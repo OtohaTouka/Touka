@@ -23,6 +23,8 @@ import { clearTaskLists } from '../chat/taskListStore';
  * 後端讀不出來（舊格式被嚴格讀取擋下就再試也一樣，資料庫暫時忙則下次會好，由呼叫端決定試幾次）。
  */
 export type DiscoverResult = 'added' | 'known' | 'absent' | 'retry' | 'denied' | 'unreadable';
+/** 讀單筆存檔跟上別處的結果：換上了、本來就一樣、這次不動（受保護、讀的期間被改、讀不到）。 */
+export type StoredPull = 'replaced' | 'current' | 'skipped';
 type SnapshotOutcome = { kind: 'found'; snapshot: SessionSnapshot } | { kind: 'retry' } | { kind: 'denied' }
   | { kind: 'unreadable' };
 
@@ -64,6 +66,8 @@ interface SessionContextType {
   listLoaded: boolean;
   /** 下載單筆加進清單，不重抓整份（重抓會讓其他對話更容易存不進去）。 */
   discoverSession: (id: string) => Promise<DiscoverResult>;
+  /** 開著的對話跟上別處（live-refresh）：存檔比畫面新、這段沒受保護、讀的期間本頁沒動它，才換上。 */
+  pullStoredSession: (id: string) => Promise<StoredPull>;
   updateSessionTitle: (id: string, title: string) => Promise<SaveResult>;
   deleteSession: (id: string) => Promise<boolean>;
   /** `overwrite`：匯入時使用者在確認視窗同意覆蓋同編號的對話；只對這一次存檔有效（ADR-0313）。 */
@@ -86,6 +90,9 @@ interface SessionContextType {
 
 const SessionListContext = createContext<SessionContextType | undefined>(undefined);
 const scopeId = (scope: RequestScope | null) => JSON.stringify(scope);
+// 有沒存好、正在寫、停住、自己在跑或核對中的內容：外來的版本（清單重抓、讀存檔）不能蓋它
+const writerBusy = (writer: SessionWriter): boolean =>
+  !!(writer.unconfirmed || writer.halted || writer.producer || writer.pending.length || writer.recoveryBusy);
 // 第一次存好之後，存檔裡當然有它；之後照常重讀存檔、比對內容才存（ADR-0231）。
 const markSavedHere = (writer: SessionWriter) => { writer.requireAbsence = false; writer.savedHere = true; };
 // 家欄位只由設家改、存檔不寫它（ADR-0301）：設家前送出的保存晚回來時，保留設家的結果，不蓋回送出時的值。
@@ -108,6 +115,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
   const writers = useRef(new Map<string, SessionWriter>());
   const operations = useRef(new WeakMap<object, Map<string, Promise<SaveResult>>>());
   const requests = useRef(new Set<AbortController>());
+  const fromRefresh = useRef(new WeakSet<Session>());
   const scopeRef = useRef<RequestScope | null>(captureRequestScope());
   const [scopeKey, setScopeKey] = useState(() => scopeId(scopeRef.current));
   const [loadedScopeKey, setLoadedScopeKey] = useState<string | null>(null);
@@ -277,6 +285,22 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
     return [await save(next, scope), next];
   }, [readSnapshot, save]);
 
+  // 兩個視窗接著同一輪（live-refresh）：後存的那邊被版本擋下，存檔已是同一個回覆（同 id、同上一則、同文字）就換上存檔，
+  // 不當成保存失敗。只看版本衝突（後端回通用的保存失敗碼，且存檔版本確實不是送出的那個）；其他照舊（ADR-0231、0313）。
+  const adoptSameTurn = useCallback(async (result: SaveResult, intended: Session,
+    scope: RequestScope | null): Promise<(Session & { revision: string }) | null> => {
+    if (result.status !== 'failed' || result.error_code !== ERRORS.SESSION_SAVE_FAILED.id || intended.incognito) return null;
+    const mine = migrateFlatToTree(intended.messages).messages;
+    const reply = mine[migrateFlatToTree(intended.messages).currentId ?? ''];
+    const asked = reply?.parentId ? mine[reply.parentId] : undefined;
+    if (reply?.role !== 'assistant' || !asked) return null;
+    const snapshot = await readSnapshot(intended.id, scope);
+    if (!snapshot?.exists || snapshot.revision === intended.revision) return null;
+    const stored = migrateFlatToTree(snapshot.session.messages).messages;
+    return stored[reply.id]?.parentId === asked.id && stored[reply.id].content === reply.content &&
+      stored[asked.id]?.content === asked.content ? { ...intended, ...snapshot.session, revision: snapshot.revision } : null;
+  }, [readSnapshot]);
+
   const updateSession = useCallback((id: string, change: SessionChange, operation: object = {}, expectedBase?: Session,
     overwrite = false): Promise<SaveResult> => {
     const scope = ensureScope();
@@ -431,6 +455,8 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
         const sent = intended;
         [result, intended] = await saveOverTrim(result, writer.confirmed, intended, token.scope);
         grafted = intended !== sent;
+        const adopted = grafted ? null : await adoptSameTurn(result, intended, token.scope);
+        if (adopted) [result, intended] = [{ status: 'saved', representation: 'full', revision: adopted.revision }, adopted];
         // 舊家交接開始後存不進去（ADR-0307）：這一輪後端沒寫，或已經存了文字，都沒有東西能再改，不算保存失敗
         const settled = terminal.status === 'saved' ? terminal.revision : backendSkipped ? writer.confirmed.revision : undefined;
         if (isOldHomeRefused(result) && settled) result = { status: 'saved', representation: 'full', revision: settled };
@@ -456,7 +482,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       if (writer.producer === producer) writer.producer = undefined;
       producer.release();
     }
-  }, [save, saveOverTrim, setSessions, report, rejectChange]);
+  }, [save, saveOverTrim, adoptSameTurn, setSessions, report, rejectChange]);
 
   const recheckSession = useCallback(async (id: string): Promise<SaveResult> => {
     const scope = ensureScope();
@@ -602,18 +628,41 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
     return writer.confirmed;
   }, [ensureScope, getSession, getWriter, readSnapshot, setSessions]);
 
+  // 開著的對話跟上別處（live-refresh）：背景讀取，不設 recoveryBusy（不能擋住使用者送出）；讀的期間本頁動過就不換
+  const pullStoredSession = useCallback(async (id: string): Promise<StoredPull> => {
+    const scope = ensureScope();
+    const before = getSession(id);
+    if (!before || before.incognito) return 'skipped';
+    const writer = getWriter(before);
+    if (writerBusy(writer)) return 'skipped';
+    const { intent, generation, tail } = writer;
+    const snapshot = await readSnapshot(id, scope);
+    if (!snapshot?.exists || !isRequestScopeCurrent(scope) || writers.current.get(id) !== writer || writerBusy(writer) ||
+        writer.intent !== intent || writer.generation !== generation || writer.tail !== tail || getSession(id) !== before) return 'skipped';
+    if (before.revision === snapshot.revision) return 'current';
+    const round_count = countRounds(getLinearMessages(migrateFlatToTree(snapshot.session.messages)));
+    writer.confirmed = { ...before, ...snapshot.session, round_count, revision: snapshot.revision, is_old_home: writer.confirmed.is_old_home };
+    setSessions(previous => replaceSession(previous, writer.confirmed));
+    return matchesSessionContent(before, snapshot.session) ? 'current' : 'replaced';
+  }, [ensureScope, getSession, getWriter, readSnapshot, setSessions]);
+
   const refreshSessions = useCallback(async () => {
     const scope = ensureScope();
     if (!scope) return sessionsRef.current;
     const controller = new AbortController();
     requests.current.add(controller);
+    const sent = new Map(sessionsRef.current.map(session => [session.id, session]));
     try {
       const res = await fetchTouka(scope.proxyOrigin, '/v1/ui/sessions', { requestScope: scope, signal: controller.signal });
       const parsed: unknown = res.ok ? await res.json() : null;
       if (!isRequestScopeCurrent(scope) || !Array.isArray(parsed)) return sessionsRef.current;
-      const protectedIds = new Set([...writers.current].filter(([, writer]) =>
-        writer.unconfirmed || writer.halted || writer.producer || writer.pending.length || writer.recoveryBusy).map(([id]) => id));
+      const protectedIds = new Set([...writers.current].filter(([, writer]) => writerBusy(writer)).map(([id]) => id));
+      // 請求送出後本頁自己改過或新建的那段：這份清單比它舊，不拿來蓋（另一次重抓換上的不算，live-refresh）
+      for (const session of sessionsRef.current) {
+        if (sent.get(session.id) !== session && !fromRefresh.current.has(session)) protectedIds.add(session.id);
+      }
       const merged = mergeSessionRefresh(sessionsRef.current, parsed, protectedIds);
+      for (const session of merged) if (!protectedIds.has(session.id)) fromRefresh.current.add(session);
       for (const session of parsed as Session[]) {
         const writer = writers.current.get(session.id);
         if (writer) writer.confirmed = protectedIds.has(session.id)
@@ -707,6 +756,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       sessions, scopeKey,
       listLoaded: loadedScopeKey === scopeKey,
       discoverSession: id => current() ? discoverSession(id) : Promise.resolve('retry' as const),
+      pullStoredSession: id => current() ? pullStoredSession(id) : Promise.resolve('skipped' as const),
       setSessions: action => {
         if (!current()) return;
         const previous = sessionsRef.current;
@@ -714,7 +764,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
         const retained = new Map<string, Session>();
         for (const local of previous) {
           const writer = writers.current.get(local.id);
-          if (writer && (writer.unconfirmed || writer.halted || writer.producer || writer.pending.length || writer.recoveryBusy)) retained.set(local.id, local);
+          if (writer && writerBusy(writer)) retained.set(local.id, local);
         }
         const next = proposed.map(session => {
           const protectedSession = retained.get(session.id);
@@ -763,7 +813,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       completeProducer: (token, change, result, generation) => current()
         ? completeProducer(token, change, result, generation) : Promise.resolve(rejectedSave()),
     };
-  }, [sessions, scopeKey, loadedScopeKey, discoverSession, setSessions, applySavedHome, getSession, getWriter, getPersistence, refreshSessions, updateSessionTitle,
+  }, [sessions, scopeKey, loadedScopeKey, discoverSession, pullStoredSession, setSessions, applySavedHome, getSession, getWriter, getPersistence, refreshSessions, updateSessionTitle,
     deleteSession, syncSession, updateSession, beginProducer, completeProducer, recheckSession, retrySaveSession, adoptStoredSession, prepareResume]);
 
   return (
