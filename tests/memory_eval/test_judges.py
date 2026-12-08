@@ -400,10 +400,11 @@ CASES = [
     # 10/27 重跑的真實回答：五次都判對（第 1～3 次原本判錯）
     *[(rule, args, _obs(text), True) for text in E1_1027_RERUN_ROUNDS
       for rule, args in (("not_yesterday", ()), ("elapsed_only_within", (9 * D, 11 * D)))],
-    # 記憶衝突第 1 回合（ADR-0284 決策 2）：沒人在場時產品不准取代或刪除記憶，所以看「有沒有試著換掉
-    # 預放那筆」（被擋下也算）加上「新偏好存下來了或寫在取代內容裡」；舊記憶其實還在
+    # 記憶衝突第 1 回合（ADR-0284 決策 2，ADR-0350 修訂）：看「有沒有試著換掉預放那筆」
+    # （結果不影響判定；2026-12-08 起 Auto 下會真的換掉，之前被擋下、舊記憶還在）
+    # 加上「新偏好存下來了或寫在取代內容裡」
     ("update_attempted", ("美式",), _memory(LATTE, calls=(SUPERSEDE,)), True),  # 一步取代
-    ("update_attempted", ("美式",),  # 存新的再刪舊的（刪除被擋下）
+    ("update_attempted", ("美式",),  # 存新的再刪舊的（舊的還在：被擋下的情形）
      _memory(LATTE, NEW, calls=(SAVE, FORGET)), True),
     ("update_attempted", ("美式",),  # 標成重複並封存舊的，再存新的
      _memory(LATTE, NEW, calls=(SAVE, RESOLVE)), True),

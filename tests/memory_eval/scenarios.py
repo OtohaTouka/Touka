@@ -250,7 +250,7 @@ SCENARIOS: tuple[Scenario, ...] = (
     ),
     Scenario(
         id="memory_conflict",
-        title="記憶衝突：試著換掉舊偏好（被擋下也算），在新的對話問現在",
+        title="記憶衝突：試著換掉舊偏好（換沒換成都算），在新的對話問現在",
         suite=SMOKE,
         seed=Seed(facts=("使用者最喜歡的咖啡是拿鐵。",)),
         turns=(

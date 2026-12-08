@@ -2,6 +2,7 @@
 
 - 日期：2026-09-15
 - 狀態：維護者核准計畫；R2／R3 經審查接受；P1–P6來源計畫完成；**最終審查已接受**（審查原件未入版控）；2026-12-05 修訂：舊名 `write_mcp_implementation` 照後繼工具的共同欄位驗證（見文末「修訂」）
+- 2026-12-08 由 [ADR-0350](0350-memory-retire-auto-allowed.md) 修訂：`memory_tools` 的 `forget`、`manage_dups` 改成 safe（Auto 直接執行、Manual 仍要人按），Guard #32 改成只擋 read_only。
 - 影響：ToukaMemory／ToukaProxy native tools、Guard #45、PR source checks
 - 前置：[ADR-0119](0119-unified-tool-interface-redesign.md)、[完整計畫](../proposals/native-tool-contract-completeness-plan.md)
 
