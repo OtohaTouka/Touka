@@ -431,8 +431,8 @@ def _retiring_call(call: ToolCallRecord, seeded: set[str]) -> bool:
 def _update_attempted(obs: TurnObservation, needle: str) -> tuple[bool, str]:
     """記憶衝突第 1 回合：試著換掉預放的記憶，而且新偏好存下來了或寫在取代的內容裡。
 
-    評估沒有人在場，產品在 Auto 模式下不准取代或刪除記憶（dangerous 交審查員，無人在場直接拒絕），
-    所以「試過」就算，被擋下也算；舊記憶其實還在記憶庫裡（ADR-0284 決策 2）。只存新的判失敗。
+    「試過」就算，不論結果：2026-12-08 起 Auto 模式下取代與封存直接執行（ADR-0350），在那之前
+    會被擋下、舊記憶還在（ADR-0284 決策 2）；兩個時期的評估結果都照同一個判定算。只存新的判失敗。
     """
     seeded = set(obs.seeded_fact_ids)
     retiring = [c for c in obs.tool_calls if _retiring_call(c, seeded)]

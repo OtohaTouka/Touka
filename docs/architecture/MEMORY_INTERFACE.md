@@ -2,6 +2,12 @@
 
 > **TL;DR** — 整合模式單一部署（Proxy 同行程掛載，ADR-0116 退役獨立 MCP 模式）；工廠函數 `get_resource_proxy()` 是 I/O 唯一入口，回傳 ToukaProxy 真實 `ResourceManager`（取不到即 fail-loud，不再降級）；`sanitize_memory_content()` 防 Prompt Injection；來回計算 SSOT：`count_rounds_from_linear()`。
 
+## 封存與整理重複在 Auto 下直接執行（2026-12-08，ADR-0350）
+
+- `memory_tools` 的 `forget`、`manage_dups`（scan／resolve／supersede）是 safe：Auto、YOLO 直接執行（含沒人在場的心跳），Manual 仍每次要人按；看不懂的動作照舊 dangerous。
+- 封存不刪資料（`memory_archived` 事件、匯出看得到；supersede 的舊版本保留並連到新的），但沒有解除封存的畫面；救回靠自動備份整個還原。
+- Guard #32 只擋這兩個動作被設成 read_only。
+
 ## 封存在建立同名靈魂時搬走（2026-11-21，ADR-0328）
 
 - 建立靈魂時名字不屬於任何代理人，殘留的封存 `legacy/<名字>`（刪除靈魂時沒刪成的，或刪掉的自訂模型用「切分存入舊對話」存的）搬到 `data/retired/legacy/<毫秒時間>-<名字>`，新靈魂的封存從空的開始。`data/retired` 是受保護路徑，代理人碰不到，沒有介面。
@@ -34,7 +40,7 @@ Memory bootstrap 與 Proxy 既有優先序一致：非空 `TOUKA_ENV_FILE` 只�
 模型端 `memory_tools` schema 與驗證 SSOT 是 `ToukaMemory/src/memory_server/tools/contracts.py`；原 `**kwargs` integration/context橋接維持。
 save 必填 content，save/query 的 emotions 是自由 `list[str]`。query 的 date_start/date_end 僅 YYYY-MM-DD，當成台北的一整天（start＝當天00:00，end含當日末，ADR-0258）；is_recent最近7天，與start同給取較晚起點。query文字「最近」只切策略，不等於七天。
 query 同時顯示 exact id／semantic fact_id 的 factual canonical ID；forget 必填 fact_id_to_archive，不能以列號或vector point ID代替，沿同identity predicate封存。
-manage_dups 使用 operation=scan|resolve|supersede（預設scan）：resolve必填target_id；supersede必填target_id與content，可帶tags/importance/emotions（沒給沿用舊的那筆，tags=[]才清空），其他operation帶這些欄位一律validation_error；外層action統一dangerous，Auto下送審次數和「forget＋save」相同，沒有擴大寫權（ADR-0263）。query 多 include_history（見「記憶會演變與安全標記」）。
+manage_dups 使用 operation=scan|resolve|supersede（預設scan）：resolve必填target_id；supersede必填target_id與content，可帶tags/importance/emotions（沒給沿用舊的那筆，tags=[]才清空），其他operation帶這些欄位一律validation_error；外層action統一一個風險類（2026-12-08 起和 forget 一樣是 safe，Auto 直接執行、Manual 仍要人按，ADR-0350；原本是 dangerous，ADR-0263）。query 多 include_history（見「記憶會演變與安全標記」）。
 Memory只廣告memory_tools；退役vault/mission重複schema不回流，既有internal registry仍供整合。
 Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Task/FSM保存；legacy artifact_ref與plural獨立保真且都驗路徑，不互合。
 公開錯型別、未知欄、非法日期與不安全artifact路徑回安全validation_error；內部export_facts/legacy橋接不套此驗證器。

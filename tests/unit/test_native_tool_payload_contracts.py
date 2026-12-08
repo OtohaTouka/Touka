@@ -330,12 +330,13 @@ async def test_native_write_risk_and_denials_preserve_existing_gates(
         action="tool_call",
         environment={"auth_level": level, "tool_action": action},
     )
+    # ADR-0350：封存與整理重複是 safe，Auto 直接執行；Manual 仍要人按
     assert (
         policy.evaluate(context).effect
-        == {"Manual": "CONFIRM", "Auto": "REVIEW", "YOLO": "ALLOW"}[level]
+        == {"Manual": "CONFIRM", "Auto": "ALLOW", "YOLO": "ALLOW"}[level]
     )
-    # Even YOLO must obey an explicit PaC denial (e.g. blacklist).
-    if level == "YOLO":
+    # Levels that ALLOW must still obey an explicit PaC denial (e.g. blacklist).
+    if level in {"Auto", "YOLO"}:
         policy.policies.critical_blacklist = ["^memory_tools$"]
     gate = MagicMock()
     gate.get_tool_action_param.return_value = "action"
