@@ -192,7 +192,7 @@ export default`) };
       await page.getByRole("button", { name: "重新載入形象" }).click();
       await expect(inFrame(page, "text")).toHaveText("TEXT_V3", { timeout: 30_000 });
       await inFrame(page, "leave").click();
-      await expect(page.getByText("預覽換到了別的網址", { exact: false })).toBeVisible(); // 被擋下的換頁照舊移除框
+      await expect(page.getByText("已移除預覽框", { exact: false })).toBeVisible(); // 被擋下的換頁照舊移除框
       await page.waitForTimeout(LEAK_WAIT_MS);
       expect(leak.hits()).toBe(0);
       await shot(page, info, "avatar-leave-blocked");

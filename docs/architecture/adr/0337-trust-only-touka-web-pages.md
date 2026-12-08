@@ -58,7 +58,7 @@ E#17（ADR-0118）為了讓 `127.0.0.1` 與區網 IP 開的網頁能用，後端
 
 - 背景：成品與形象的框不能用 fetch、XHR 這類連線（框裡的 CSP 是 `connect-src 'none'`），但框可以自己換頁（`location.href`、meta refresh），把框裡拿得到的東西（家對話形象的圖、你在框裡的操作、對話狀態與表情、預覽的 nonce）編進網址帶到外部（ADR-0339、0348、0351「修不到的」）。家對話的形象程式可能是 ToukaGame 或外部 repo 寫的，一打開就自動顯示，這條路的影響變大。
 - 決定：`public/serve.json` 的 CSP 改成 `frame-ancestors 'none'; frame-src 'none'`。頁面裡的框不能載入或換到任何網址；Touka 自己的框（成品預覽、流程圖）都是 `srcdoc`，不受影響。被擋下的換頁照 ADR-0339 移除框、說明原因。
-- 實際驗證的網頁伺服器（`e2e-real/lib/static_web.ts`）照 `serve.json` 加同樣的標頭，全部實際驗證都在正式的標頭下跑，等於一起驗了成品、流程圖、形象照常顯示。
+- 實際驗證的網頁伺服器（`e2e-real/lib/static_web.ts`）照 `serve.json` 加同樣的標頭，全部實際驗證都在正式的標頭下跑，等於一起驗了成品、流程圖、形象照常顯示；`serve.json` 有它照搬不了的設定時直接報錯。`other-port.spec.ts` 因此改成兩段：正式標頭下框住 Touka 被瀏覽器直接擋下；網址帶 `serve-headers=off`（只有實際驗證的伺服器認得，模擬不經過 serve 的開發模式）時照舊驗 `FrameGuard` 的提示。
 - 驗證：`tests/unit/serveConfig.test.ts`（格式與標頭）；`e2e-real/avatar-source.spec.ts` 第 6 段（形象框自己換到本機的假外部網站：沒有這條時先確認會被連到一次，加上之後一次都沒有、框被移除）。
 - 修不到的：
   - 只在經過 `serve` 的正式網頁有效；`npm run dev` 等不經過 serve 的情況沒有這條（`frame-ancestors` 在那邊有 `FrameGuard`，換頁沒有對應的頁面端防線）。ToukaIDE 的 webview 本來就是 `default-src 'none'`。

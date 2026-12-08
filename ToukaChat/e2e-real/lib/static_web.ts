@@ -56,6 +56,12 @@ function servedHeaders(): ReadonlyArray<readonly [string, string]> {
   return fields.map((header) => [header.key as string, header.value as string] as const);
 }
 
+/**
+ * 網址帶這個查詢參數時，那一次回應不加 serve.json 的標頭：模擬不經過 serve 的開發模式（`npm run dev`），
+ * 給 other-port.spec.ts 驗頁面端的 FrameGuard。只有實際驗證的網頁伺服器認得它。
+ */
+export const WITHOUT_SERVE_HEADERS = "serve-headers=off";
+
 /** 送打包好的正式版畫面（`out/`），不是開發模式。 */
 export function createStaticWeb(): http.Server {
   if (!fs.existsSync(path.join(WEB_ROOT, "index.html"))) {
@@ -66,8 +72,9 @@ export function createStaticWeb(): http.Server {
   }
   const headers = servedHeaders();
   return http.createServer((req, res) => {
-    for (const [key, value] of headers) res.setHeader(key, value);
-    const file = resolveFile(decodeURIComponent(new URL(req.url ?? "/", WEB_ORIGIN).pathname));
+    const url = new URL(req.url ?? "/", WEB_ORIGIN);
+    if (url.search.slice(1) !== WITHOUT_SERVE_HEADERS) for (const [key, value] of headers) res.setHeader(key, value);
+    const file = resolveFile(decodeURIComponent(url.pathname));
     if (!file) {
       res.statusCode = 404;
       return res.end("not found");
