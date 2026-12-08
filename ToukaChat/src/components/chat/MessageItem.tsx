@@ -6,7 +6,7 @@ import Image from 'next/image';
 import { cn } from "@/lib/utils";
 import { Button } from '@/components/ui/button';
 import {
-  Copy, Play, Check, ChevronLeft, ChevronRight, Edit, Delete, RefreshCcw, Loader2, ThumbsUp, ThumbsDown, FileText
+  Copy, ChevronLeft, ChevronRight, Edit, Delete, RefreshCcw, ThumbsUp, ThumbsDown, FileText
 } from 'lucide-react';
 import { formatBytes } from '@/lib/chat/uploadClassify';
 import { ToolStepTracker } from "./ToolStepTracker";
@@ -19,6 +19,7 @@ import { DeliveryFailedNotice } from "./DeliveryFailedNotice";
 import { TurnNoticeList } from "./TurnNoticeList";
 import { TurnChangesCard } from "./TurnChangesCard";
 import { EmotionMarker } from "./EmotionMarker";
+import { CodeBlock } from "./CodeBlock";
 import { GENERATION_FAILURE_KIND } from '@/hooks/useProgress';
 import { ThinkingFold } from "./ThinkingFold";
 import { MessageNode, TreeHistory } from '@/lib/tree_history';
@@ -32,6 +33,9 @@ import { MARKDOWN_BLOCK_COMPONENTS } from "@/components/markdown/markdownBlockCo
 // 回覆文字框：區塊之間固定間距；段落自己保留換行（UX 規則，見 MARKDOWN_BLOCK_COMPONENTS）；
 // 英文單字不拆成兩行，只有一個字長到放不下時才斷（如很長的網址）
 const REPLY_TEXT_CLASS = "prose dark:prose-invert max-w-none wrap-anywhere leading-relaxed space-y-3";
+
+/** react-markdown 傳的 hast 節點裡只用得到區塊的起點（記住展開狀態用）。 */
+type CodeNode = { position?: { start?: { offset?: number } } };
 
 interface MessageItemProps {
   msg: MessageNode;
@@ -92,44 +96,31 @@ export const MessageItem = React.memo(({
     return mapping[lower] || lower;
   }, []);
 
+  // 依賴不放 t：換語言時區塊不重新掛載（CodeBlock 自己翻譯）
   const markdownComponents = React.useMemo(() => ({
     ...MARKDOWN_BLOCK_COMPONENTS,
     pre({ children }: { children?: React.ReactNode }) { return <>{children}</>; },
     // react-markdown 會傳 `node`（hast 節點），不能跟著 props 展開到 <code> 上
-    code({ className, children, node: _node, ...props }: React.ComponentPropsWithoutRef<'code'> & { node?: unknown }) {
-      const match = /language-(\w+)/.exec(className || '');
+    code({ className, children, node, ...props }: React.ComponentPropsWithoutRef<'code'> & { node?: CodeNode }) {
       const isBlock = Boolean(className) || String(children).includes('\n');
-      const codeContent = String(children).replace(/\n$/, '');
-      
       if (!isBlock) {
         return <code className={cn("bg-muted px-1 rounded text-primary font-bold", className)} {...props}>{children}</code>;
       }
-
+      const offset = node?.position?.start?.offset;
       return (
-        <div className="group/code relative my-4 rounded-xl overflow-hidden border border-border bg-muted/20 dark:bg-bubble-bg shadow-sm">
-          <div className="flex items-center justify-between px-4 py-1.5 bg-muted border-b border-border">
-            <span className="text-xs font-black uppercase tracking-widest text-muted-foreground">{match ? match[1] : 'code'}</span>
-            <div className="flex items-center gap-2">
-              {/* WCAG 2.5.8（A4）：點擊區 ≥24px（p-1.5×2 + icon12 = 24） */}
-              <button
-                onClick={() => handleCopy(codeContent)}
-                className="p-1.5 hover:text-primary transition-colors text-muted-foreground"
-                title={t('chat.message_item.copy_code')}
-              >
-                <Copy size={12} />
-              </button>
-              <ApplyButton code={codeContent} language={match?.[1]} onApply={handleApplyCode} />
-            </div>
-          </div>
-          <pre className="p-4 overflow-x-auto custom-scrollbar !bg-transparent !m-0 font-mono text-sm font-bold leading-relaxed">
-            <code className={cn(className, "!bg-transparent")} {...props}>
-              {children}
-            </code>
-          </pre>
-        </div>
+        <CodeBlock
+          code={String(children).replace(/\n$/, '')}
+          language={/language-(\w+)/.exec(className || '')?.[1]}
+          className={className}
+          foldKey={offset === undefined ? undefined : `${msg.id}:${offset}`}
+          onCopy={handleCopy}
+          onApply={handleApplyCode}
+        >
+          {children}
+        </CodeBlock>
       );
     }
-  }), [handleCopy, handleApplyCode, t]);
+  }), [handleCopy, handleApplyCode, msg.id]);
   const renderReplyText = React.useCallback((text: string) => (
     <div className={REPLY_TEXT_CLASS} style={{ fontSize: 'inherit' }}>
       <SafeMarkdown components={markdownComponents}>
@@ -381,40 +372,6 @@ export const MessageItem = React.memo(({
     </div>
   );
 });
-
-// 提取 ApplyButton 以便單獨管理狀態
-function ApplyButton({ code, language, onApply }: { code: string, language?: string, onApply: (c: string, l?: string) => Promise<boolean> }) {
-  const { t } = useTranslation();
-  const [status, setStatus] = React.useState<'idle' | 'loading' | 'success' | 'fail'>('idle');
-
-  const handleClick = async () => {
-    setStatus('loading');
-    const success = await onApply(code, language);
-    if (success) {
-      setStatus('success');
-      setTimeout(() => setStatus('idle'), 2000);
-    } else {
-      setStatus('fail');
-      setTimeout(() => setStatus('idle'), 2000);
-    }
-  };
-
-  return (
-    <button 
-      onClick={handleClick}
-      disabled={status === 'loading'}
-      className="flex items-center gap-1 px-2 py-0.5 rounded bg-primary/10 hover:bg-primary/20 text-primary text-xs font-bold transition-all disabled:opacity-50"
-      title={t('chat.message_item.apply_to_project')}
-    >
-      {status === 'loading' ? <Loader2 size={10} className="animate-spin mr-1" /> : <Play size={10} fill="currentColor" />}
-      {status === 'success' ? (
-        <span className="text-status-success font-bold text-xs flex items-center gap-1"><Check size={10}/> OK</span>
-      ) : status === 'fail' ? (
-        <span className="text-status-error font-bold text-xs">FAIL</span>
-      ) : "APPLY"}
-    </button>
-  );
-}
 
 // 設置顯示名稱以利於除錯
 MessageItem.displayName = "MessageItem";
