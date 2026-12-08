@@ -12,13 +12,15 @@ import { AVATAR_VIEW_SAVE_MS } from '@/lib/avatar/avatarView';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
 
-const TARGET: CheckTarget = { nodeId: avatarNodeId('v1'), kind: 'react', title: '形象', content: 'x', sessionId: 'home' };
+const TARGET: CheckTarget = { nodeId: avatarNodeId('v1', 1), kind: 'react', title: '形象', content: 'x', sessionId: 'home' };
 let nonces: string[] = [];
 const build = (nonce: string) => { nonces.push(nonce); return `<p>${nonce}</p>`; };
 const images = { 'a.png': new Blob(['a'], { type: 'image/png' }) };
 
 function setup(onView = vi.fn()) {
   const view = render(<CheckedFrame title="形象" target={TARGET} docKey="k1" build={build} avatar={{ images, onView }} />);
+  const swap = (next: (v: unknown) => void) =>
+    view.rerender(<CheckedFrame title="形象" target={TARGET} docKey="k1" build={build} avatar={{ images, onView: next }} />);
   const frame = () => screen.getByTitle('形象') as HTMLIFrameElement;
   const win = frame().contentWindow as Window;
   const posted = vi.spyOn(win, 'postMessage');
@@ -28,7 +30,7 @@ function setup(onView = vi.fn()) {
   const saveView = (view: unknown, extra: Record<string, unknown> = {}, source?: Window | null) =>
     send({ channel: AVATAR_VIEW_CHANNEL, type: 'view', view, ...extra }, source);
   const assetsSent = () => posted.mock.calls.filter(([message]) => (message as { channel?: string }).channel === AVATAR_ASSETS_CHANNEL);
-  return { ...view, frame, posted, hello, saveView, assetsSent, onView };
+  return { ...view, frame, posted, hello, saveView, assetsSent, onView, swap };
 }
 
 beforeEach(() => { nonces = []; vi.useFakeTimers(); });
@@ -75,6 +77,20 @@ describe('形象框', () => {
     saveView({ scale: 4, x: 0, y: 0 });
     unmount();
     expect(onView.mock.calls.at(-1)).toEqual([{ scale: 4, x: 0, y: 0 }]);
+  });
+
+  it('收到檢視時就定好存到哪裡：停手期間換了存檔函式（換靈魂、換帳號），仍存到收到時的；之後收到的才用新的', () => {
+    const { hello, saveView, onView, swap } = setup();
+    hello('r1');
+    saveView({ scale: 2, x: 0, y: 0 });
+    const next = vi.fn();
+    swap(next);
+    act(() => { vi.advanceTimersByTime(AVATAR_VIEW_SAVE_MS); });
+    expect(onView.mock.calls).toEqual([[{ scale: 2, x: 0, y: 0 }]]);
+    expect(next).not.toHaveBeenCalled();
+    saveView({ scale: 3, x: 0, y: 0 });
+    act(() => { vi.advanceTimersByTime(AVATAR_VIEW_SAVE_MS); });
+    expect(next.mock.calls).toEqual([[{ scale: 3, x: 0, y: 0 }]]);
   });
 
   it('一般成品不送圖、不收檢視', () => {

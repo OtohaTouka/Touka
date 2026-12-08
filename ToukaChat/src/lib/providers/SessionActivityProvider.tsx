@@ -6,6 +6,7 @@ import { useActivityPoll } from '@/hooks/useActivityPoll';
 import { useLiveSessionRefresh } from '@/hooks/useLiveSessionRefresh';
 import { useSessionDiscovery } from '@/hooks/useSessionDiscovery';
 import { useUnseenSessions } from '@/hooks/useUnseenSessions';
+import { signalWorkEnded } from '@/hooks/useWorkEnded';
 import { isIDE } from '@/lib/bridge';
 import { logSSOTError } from '@/lib/error_handler';
 import {
@@ -80,6 +81,7 @@ function SessionActivityBody({ userId, chatVisible, children }: SessionActivityP
   const discovery = useSessionDiscovery({ discover: discoverSession, onDropped: clearUnseen });
 
   const workEnded = useCallback((id: string, elsewhere: boolean) => {
+    signalWorkEnded(); // 形象同步聽這個（ADR-0351 PR 4）
     const { activeSessionId: active, chatVisible: viewing, sessions: known } = latest.current;
     if (elsewhere && id === active) setStaleSessionId(id);
     if (id === active && viewing) return;

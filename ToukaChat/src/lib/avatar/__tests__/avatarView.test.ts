@@ -3,7 +3,7 @@ import {
   AVATAR_VIEW_LIMITS, avatarViewKey, loadAvatarView, readAvatarView, storeAvatarView,
 } from '../avatarView';
 import {
-  AVATAR_ASSETS_CHANNEL, AVATAR_VIEW_CHANNEL, avatarNodeId, buildAvatarAssetsMessage, isAvatarNodeId,
+  AVATAR_ASSETS_CHANNEL, AVATAR_VIEW_CHANNEL, avatarNodeId, buildAvatarAssetsMessage, isAvatarImageType, isAvatarNodeId,
   readAvatarViewMessage,
 } from '../avatarFrame';
 import type { RequestScope } from '@/lib/connections';
@@ -73,8 +73,16 @@ describe('頁面和形象框之間的訊息', () => {
   });
 
   it('形象的節點是合成的，認得出來', () => {
-    expect(isAvatarNodeId(avatarNodeId('abc'))).toBe(true);
+    expect(isAvatarNodeId(avatarNodeId('abc', 1))).toBe(true);
+    expect(avatarNodeId('abc', 2)).not.toBe(avatarNodeId('abc', 1));
     expect(isAvatarNodeId('msg-123')).toBe(false);
     expect(isAvatarNodeId(undefined)).toBe(false);
+  });
+
+  it('形象圖片只收後端合約列的類型', () => {
+    for (const type of ['image/png', 'image/jpeg', 'image/webp']) expect(isAvatarImageType(type)).toBe(true);
+    for (const type of ['image/svg+xml', 'image/gif', 'text/html', '', 'image/png; charset=x', 'toString']) {
+      expect(isAvatarImageType(type)).toBe(false);
+    }
   });
 });

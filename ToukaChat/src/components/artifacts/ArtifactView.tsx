@@ -12,8 +12,7 @@ import type { ArtifactCheckStatus } from '@/lib/artifacts/renderCheck';
 import type { CheckTarget } from '@/hooks/useArtifactRenderReport';
 import { CheckedFrame } from './CheckedFrame';
 import { AvatarBar } from './AvatarBar';
-import { useAvatarFrameInput } from '@/hooks/useAvatarFrame';
-import { isAvatarNodeId } from '@/lib/avatar/avatarFrame';
+import { loadAvatarFrameView, useAvatarFrameInput } from '@/hooks/useAvatarFrame';
 import { PreviewCheckStatus } from './PreviewCheckStatus';
 import { getActiveProxyUrl, fetchTouka } from '@/lib/connections';
 import { bridgeApplyArtifact, isIDE } from '@/lib/bridge';
@@ -28,8 +27,8 @@ export default function ArtifactView() {
   const { artifacts, avatar, currentArtifactId, setCurrentArtifact } = useArtifacts();
   const currentIndex = artifacts.findIndex(a => a.id === currentArtifactId);
   // 家對話的形象另外放（ADR-0351 PR 4）：選它時不在清單裡、不參與編號
-  const currentArtifact = avatar && currentArtifactId === avatar.id ? avatar
-    : currentIndex >= 0 ? artifacts[currentIndex] : undefined;
+  const avatarSelected = !!avatar && currentArtifactId === avatar.id;
+  const currentArtifact = avatarSelected ? avatar : currentIndex >= 0 ? artifacts[currentIndex] : undefined;
   
   const [viewMode, setViewMode] = useState<'preview' | 'code'>('preview');
   const [scaleMode, setScaleMode] = useState<'fit' | 'original'>('fit');
@@ -193,9 +192,9 @@ export default function ArtifactView() {
       <div className="flex-1 overflow-auto relative">
         {viewMode === 'preview' ? (
           <div className="h-full">
-            <ErrorBoundary key={currentArtifact.id} fallback={<div className="p-8 text-center text-xs text-status-error">{t('artifacts.artifact_view.render_fatal_error')}</div>}>
+            <ErrorBoundary key={avatarSelected ? `${currentArtifact.id}$\u0000${currentArtifact.nodeId}` : currentArtifact.id} fallback={<div className="p-8 text-center text-xs text-status-error">{t('artifacts.artifact_view.render_fatal_error')}</div>}>
               {currentArtifact.type === 'web' && <WebRenderer artifact={currentArtifact} scaleMode={scaleMode} />}
-              {currentArtifact.type === 'react' && <ReactRenderer artifact={currentArtifact} scaleMode={scaleMode} />}
+              {currentArtifact.type === 'react' && <ReactRenderer artifact={currentArtifact} scaleMode={scaleMode} isAvatar={avatarSelected} />}
               {currentArtifact.type === 'mermaid' && <MermaidRenderer artifact={currentArtifact} scaleMode={scaleMode} />}
               {currentArtifact.type === 'markdown' && <MarkdownRenderer content={currentArtifact.content} />}
             </ErrorBoundary>
@@ -207,8 +206,8 @@ export default function ArtifactView() {
         )}
       </div>
 
-      {/* 成品導覽：清單一律舊的在前，編號 1～N 由舊到新；左邊較舊、右邊較新 */}
-      {artifacts.length > 1 && (
+      {/* 成品導覽：清單一律舊的在前，編號 1～N 由舊到新；左邊較舊、右邊較新。選著形象時編號是「-」，「較新」回到最新的成品 */}
+      {(artifacts.length > 1 || (avatarSelected && artifacts.length > 0)) && (
         <div className="p-2 border-t border-border flex items-center justify-between bg-muted/30 shrink-0">
           <Button
             variant="ghost"
@@ -220,14 +219,17 @@ export default function ArtifactView() {
             <ChevronLeft className="w-3 h-3 mr-1" /> {t('artifacts.artifact_view.older')}
           </Button>
           <span className="text-xs text-muted-foreground font-bold">
-            {currentIndex + 1} / {artifacts.length}
+            {avatarSelected ? '-' : currentIndex + 1} / {artifacts.length}
           </span>
           <Button
             variant="ghost"
             size="sm"
             className="h-7 text-xs px-2"
-            onClick={() => { if (currentIndex < artifacts.length - 1) setCurrentArtifact(artifacts[currentIndex + 1].id); }}
-            disabled={currentIndex >= artifacts.length - 1}
+            onClick={() => {
+              if (avatarSelected) setCurrentArtifact(artifacts[artifacts.length - 1].id);
+              else if (currentIndex < artifacts.length - 1) setCurrentArtifact(artifacts[currentIndex + 1].id);
+            }}
+            disabled={!avatarSelected && currentIndex >= artifacts.length - 1}
           >
             {t('artifacts.artifact_view.newer')} <ChevronRight className="w-3 h-3 ml-1" />
           </Button>
@@ -272,12 +274,14 @@ function WebRenderer({ artifact, scaleMode }: { artifact: Artifact, scaleMode: '
  * 組成 srcdoc 注入沙箱 iframe（同 WebRenderer 的 CSP/sandbox：離線、無 same-origin）由 React
  * 渲染、可互動。轉譯失敗顯示父層 i18n 錯誤；iframe 內執行錯誤由內嵌 error 顯示器處理。
  */
-function ReactRenderer({ artifact, scaleMode }: { artifact: Artifact, scaleMode: 'fit' | 'original' }) {
+function ReactRenderer({ artifact, scaleMode, isAvatar = false }: {
+  artifact: Artifact, scaleMode: 'fit' | 'original', isAvatar?: boolean,
+}) {
   const { t } = useTranslation();
   const { content, nodeId, title } = artifact;
-  // 形象框（ADR-0351 PR 4）：多送圖與記住檢視；節點（含版本）放進框的鍵，只換圖也重新掛載
-  const avatarFrame = useAvatarFrameInput(nodeId);
-  const [prepared, setPrepared] = useState<{ runtime: string; code: string; source: string } | null>(null);
+  // 形象框（ADR-0351 PR 4）：面板說選的是形象才多送圖與記住檢視；節點（版本與換上的圖）放進框的鍵，換了就重新掛載
+  const avatarFrame = useAvatarFrameInput(isAvatar);
+  const [prepared, setPrepared] = useState<{ runtime: string; code: string; source: string; nodeId?: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -301,14 +305,14 @@ function ReactRenderer({ artifact, scaleMode }: { artifact: Artifact, scaleMode:
         if (cancelled) return;
         if ('error' in result) {
           // 轉譯失敗（語法錯）也是這次預覽的結果，靈魂下一輪看得到（ADR-0339）
-          if (nodeId !== undefined && !isAvatarNodeId(nodeId)) {
+          if (nodeId !== undefined && !isAvatar) {
             recordRenderCheck(nodeId, content, { kind: 'react', title, status: 'error', problems: [result.error] });
           }
           setError(t('artifacts.react.transpile_failed', { error: result.error }));
           setLoading(false);
           return;
         }
-        setPrepared({ runtime: ARTIFACT_RUNTIME, code: result.code, source: content });
+        setPrepared({ runtime: ARTIFACT_RUNTIME, code: result.code, source: content, nodeId });
         setLoading(false);
       } catch (e) {
         if (cancelled) return;
@@ -319,12 +323,13 @@ function ReactRenderer({ artifact, scaleMode }: { artifact: Artifact, scaleMode:
     })();
     }, 300);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [content, scaleMode, t, nodeId, title]);
+  }, [content, scaleMode, t, nodeId, title, isAvatar]);
 
   if (error) {
     return <div className="p-4 text-xs text-destructive font-mono whitespace-pre-wrap break-all">{error}</div>;
   }
-  if (loading || !prepared) {
+  // 換了內容或節點的那一次 render 還拿著舊的轉譯結果：先轉圈，不用舊程式建框
+  if (loading || !prepared || prepared.source !== content || prepared.nodeId !== nodeId) {
     return (
       <div className="h-full flex items-center justify-center text-muted-foreground">
         <Loader2 className="h-5 w-5 animate-spin" />
@@ -340,14 +345,14 @@ function ReactRenderer({ artifact, scaleMode }: { artifact: Artifact, scaleMode:
       <CheckedFrame
         title="React Artifact"
         target={{ ...checkTarget(artifact, 'react'), content: prepared.source }} // 記在產生這個框的內容名下
-        docKey={`${scaleMode}\u0000${prepared.code}${avatarFrame ? `\u0000${nodeId}` : ''}`}
-        avatar={avatarFrame?.input ?? null}
+        docKey={`${scaleMode}\u0000${prepared.code}${avatarFrame ? `\u0000${prepared.nodeId}` : ''}`}
+        avatar={avatarFrame}
         build={(nonce) => buildReactSrcDoc({
           runtime: prepared.runtime,
           code: prepared.code,
           scaleMode,
           nonce,
-          ...(avatarFrame ? { avatar: { view: avatarFrame.view } } : {}),
+          ...(avatarFrame ? { avatar: { view: loadAvatarFrameView() } } : {}),
           messages: {
             noComponent: t('artifacts.react.no_component'),
             noImportPrefix: t('artifacts.react.no_import_prefix'),

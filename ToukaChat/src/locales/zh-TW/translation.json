@@ -2598,7 +2598,8 @@
       "show": "形象",
       "reload": "重新載入形象",
       "unavailable": "形象讀不到：{{error}}（{{reason}}）",
-      "missing_images": "有 {{count}} 張圖讀不到"
+      "missing_images": "有 {{count}} 張圖讀不到",
+      "skipped_files": "有 {{count}} 個檔案沒讀（{{reasons}}）"
     },
     "artifact_view": {
       "empty_no_artifact": "尚無可選的 Artifact",

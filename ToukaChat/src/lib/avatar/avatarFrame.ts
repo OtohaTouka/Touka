@@ -6,6 +6,7 @@
  * - 形象成品的節點是合成的（不是哪一則回覆），預覽結果不記給靈魂。
  */
 import { readAvatarView, type AvatarView } from './avatarView';
+import type { AvatarImageMediaType } from '@/lib/types';
 
 export const AVATAR_ASSETS_CHANNEL = 'touka-avatar-assets';
 export const AVATAR_VIEW_CHANNEL = 'touka-avatar-view';
@@ -14,11 +15,21 @@ export const AVATAR_VIEW_CHANNEL = 'touka-avatar-view';
 export const AVATAR_ARTIFACT_ID = 'touka-avatar';
 const AVATAR_NODE_PREFIX = 'touka-avatar:';
 
-/** 形象成品的節點：版本放進去，只換圖也會重新掛載框。 */
-export const avatarNodeId = (version: string): string => `${AVATAR_NODE_PREFIX}${version}`;
+/**
+ * 形象成品的節點：版本加上第幾次換上（同一版本補到圖也算一次），換了框就重新掛載。
+ * 是不是形象框由成品面板明確告訴預覽（選的是形象欄位），不看這個前綴；前綴只用來不記預覽結果。
+ */
+export const avatarNodeId = (version: string, round: number): string => `${AVATAR_NODE_PREFIX}${version}.${round}`;
 
 export const isAvatarNodeId = (nodeId: string | undefined): boolean =>
   nodeId !== undefined && nodeId.startsWith(AVATAR_NODE_PREFIX);
+
+/** 形象圖片收的類型：後端圖片端點合約裡的 media type，少列或多列型別檢查都會報。 */
+const AVATAR_IMAGE_TYPES: Readonly<Record<AvatarImageMediaType, true>> = {
+  'image/png': true, 'image/jpeg': true, 'image/webp': true,
+};
+
+export const isAvatarImageType = (type: string): boolean => Object.hasOwn(AVATAR_IMAGE_TYPES, type);
 
 export function buildAvatarAssetsMessage(nonce: string, assets: Readonly<Record<string, Blob>>) {
   return { channel: AVATAR_ASSETS_CHANNEL, nonce, type: 'assets', assets: { ...assets } };

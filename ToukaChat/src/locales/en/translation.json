@@ -2734,7 +2734,8 @@
       "show": "Avatar",
       "reload": "Reload avatar",
       "unavailable": "Avatar unavailable: {{error}} ({{reason}})",
-      "missing_images": "{{count}} image(s) could not be loaded"
+      "missing_images": "{{count}} image(s) could not be loaded",
+      "skipped_files": "{{count}} file(s) skipped ({{reasons}})"
     },
     "artifact_view": {
       "empty_no_artifact": "No artifact to select yet",

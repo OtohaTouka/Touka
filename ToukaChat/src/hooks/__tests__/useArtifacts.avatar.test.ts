@@ -8,7 +8,7 @@ import { AVATAR_ARTIFACT_ID, avatarNodeId } from '@/lib/avatar/avatarFrame';
 
 const avatar = (version: string, sessionId = 'home'): Artifact => ({
   id: AVATAR_ARTIFACT_ID, title: '形象', type: 'react', content: `export default () => '${version}';`,
-  nodeId: avatarNodeId(version), sessionId,
+  nodeId: avatarNodeId(version, 1), sessionId,
 });
 const reply = (label: string) => ({ title: label, type: 'web' as const, content: `<p>${label}</p>`, nodeId: label, sessionId: 'home' });
 const state = () => useArtifacts.getState();
@@ -26,7 +26,7 @@ describe('形象欄位', () => {
   it('重新擷取不洗掉，選著形象就照樣選著', () => {
     state().setAvatar(avatar('v1'));
     state().loadArtifacts([reply('a1'), reply('a2')]);
-    expect(state().avatar?.nodeId).toBe(avatarNodeId('v1'));
+    expect(state().avatar?.nodeId).toBe(avatarNodeId('v1', 1));
     expect(state().currentArtifactId).toBe(AVATAR_ARTIFACT_ID);
   });
 
@@ -43,7 +43,7 @@ describe('形象欄位', () => {
     state().setAvatar(avatar('v1'));
     state().setAvatar(avatar('v2'));
     expect(state().currentArtifactId).toBe(AVATAR_ARTIFACT_ID);
-    expect(state().avatar?.nodeId).toBe(avatarNodeId('v2'));
+    expect(state().avatar?.nodeId).toBe(avatarNodeId('v2', 1));
     state().loadArtifacts([reply('a1')]);
     state().setCurrentArtifact(state().artifacts[0].id);
     state().setAvatar(avatar('v3'));

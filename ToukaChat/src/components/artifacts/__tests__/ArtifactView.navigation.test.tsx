@@ -18,8 +18,27 @@ function show(currentArtifactId: string) {
   render(<ArtifactView />);
 }
 
+const avatar = { id: "touka-avatar", title: "形象", type: "markdown" as const, content: "# 形象", nodeId: "touka-avatar:v1.1", sessionId: "home" };
+
 describe("ArtifactView — 下方的較舊／較新", () => {
-  beforeEach(() => useArtifacts.setState({ artifacts: [], currentArtifactId: null }));
+  beforeEach(() => useArtifacts.setState({ artifacts: [], avatar: null, currentArtifactId: null }));
+
+  it("選著形象（ADR-0351 PR 4）：編號是「-」、較舊灰掉，較新回到最新的成品", () => {
+    useArtifacts.setState({ artifacts: three, avatar, currentArtifactId: avatar.id, isOpen: true, activeTab: "artifacts" });
+    render(<ArtifactView />);
+    expect(screen.getByText("- / 3")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /較舊/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /較新/ }));
+    expect(screen.getByText("3 / 3")).toBeTruthy();
+  });
+
+  it("只有一個成品時選著形象：導覽列照樣出現，回得去那個成品", () => {
+    useArtifacts.setState({ artifacts: three.slice(0, 1), avatar, currentArtifactId: avatar.id, isOpen: true, activeTab: "artifacts" });
+    render(<ArtifactView />);
+    fireEvent.click(screen.getByRole("button", { name: /較新/ }));
+    expect(useArtifacts.getState().currentArtifactId).toBe("x1");
+    expect(screen.queryByText(/\/ 1/)).toBeNull(); // 回到唯一的成品後，導覽列照舊不出現
+  });
 
   it("看最新的時是「3 / 3」：較舊可按、較新灰掉", () => {
     show("x3");

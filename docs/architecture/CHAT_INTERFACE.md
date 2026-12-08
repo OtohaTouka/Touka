@@ -4,10 +4,10 @@
 
 ## 家對話的形象（ADR-0351 PR 4）
 
-- 資料層 `hooks/useAvatarSync.ts`（ChatProvider 掛一行）：家對話（非舊家、非無痕）才讀 `GET /v1/ui/avatar`；換對話、換帳號後端重來，回覆結束、回到分頁帶 `since`，形象列的「重新載入形象」不帶；圖片 `GET /v1/ui/avatar/image` 只抓快取沒有的、同時最多 4 張，409 不帶 `since` 重抓清單一次、429 等一下再試。狀態在 `useAvatarStatus`（圖、讀不到的原因、抓不到幾張、`reload`）。
-- 成品清單 `useArtifacts` 多 `avatar` 欄位與 `setAvatar`：不在 `artifacts` 裡、不參與編號、重新擷取不洗掉；新出現或換對話時選它，回覆結束指定的成品出現才改選。形象成品是 React 成品，節點是合成的 `touka-avatar:<版本>`（`lib/avatar/avatarFrame.ts`）：版本放進框的鍵，只換圖也重新掛載；預覽結果不記給靈魂。
-- 形象框：`buildChatSignalHelper(nonce, {view})` 只在形象框多 `window.toukaView`（掛載時記住的檢視）、`toukaChat.onAssets(fn)`（框說「我在」之後頁面送一次 `{名稱: Blob}`，框裡轉成 blob 網址）、`toukaChat.saveView(v)`；頁面端 `hooks/useAvatarFrame.ts` 只收這個框、這個 nonce、「我在」之後的，照 `lib/avatar/avatarView.ts` 驗（`scale`、`x`、`y` 三個數字、範圍常數），停手一秒存進本機儲存（鍵＝帳號＋後端＋靈魂），不重新掛載。
-- 面板底下 `components/artifacts/AvatarBar.tsx`：切到形象、重新載入、讀不到的原因、抓不到幾張；不顯示圖片名稱。對話列選單（家對話）多「形象來源」子選單，經 `hooks/useAvatarSource.ts` 設定或清掉（`PUT`／`DELETE /v1/ui/avatar-source`），被拒照錯誤碼與原因提示。
+- 資料層 `hooks/useAvatarSync.ts`（ChatProvider 掛一行）：家對話（非舊家、非無痕）才讀 `GET /v1/ui/avatar`；換對話或靈魂時上一個形象先清掉、舊請求中止，換帳號後端重來；任何一段對話的工作結束（`SessionActivityProvider` 經 `hooks/useWorkEnded.ts` 通知）、回到分頁帶 `since`，形象列的「重新載入形象」不帶；圖片 `GET /v1/ui/avatar/image` 只抓快取沒有的、同時最多 4 張、只收合約列的圖片類型，409 不帶 `since` 重抓清單一次、429 等一下再試（清單也是）。狀態在 `useAvatarStatus`（圖、讀不到的原因、抓不到幾張、略過的檔案、`saveView`／`loadView`（綁在讀到形象的帳號後端與靈魂）、`reload`）。
+- 成品清單 `useArtifacts` 多 `avatar` 欄位與 `setAvatar`：不在 `artifacts` 裡、不參與編號、重新擷取不洗掉；新出現或換對話時選它，回覆結束指定的成品出現才改選。形象成品是 React 成品，節點是合成的 `touka-avatar:<版本>.<第幾次換上>`（`lib/avatar/avatarFrame.ts`）：換上的圖組合變了就換、放進框的鍵，只換圖或補到缺的圖都重新掛載；預覽結果不記給靈魂。是不是形象框由 `ArtifactView` 明確告訴 `ReactRenderer`（`isAvatar`），不看節點前綴；選著形象時下方導覽編號是「-」、「較新」回到最新的成品。
+- 形象框：`buildChatSignalHelper(nonce, {view})` 只在形象框多 `window.toukaView`（每次建框時讀的記住的檢視）、`toukaChat.onAssets(fn)`（框說「我在」之後頁面送一次 `{名稱: Blob}`，框裡轉成 blob 網址）、`toukaChat.saveView(v)`；頁面端 `hooks/useAvatarFrame.ts` 只收這個框、這個 nonce、「我在」之後的，照 `lib/avatar/avatarView.ts` 驗（`scale`、`x`、`y` 三個數字、範圍常數），框送來時就定好存到哪裡，停手一秒存進本機儲存（鍵＝帳號＋後端＋靈魂；帳號或後端不算數了就不存），不重新掛載。
+- 面板底下 `components/artifacts/AvatarBar.tsx`：切到形象、重新載入、讀不到的原因（含忙、連不上）、抓不到幾張、略過幾個檔案與原因代碼；不顯示圖片名稱。對話列選單（家對話）多「形象來源」子選單，經 `hooks/useAvatarSource.ts` 設定或清掉（`PUT`／`DELETE /v1/ui/avatar-source`），被拒照錯誤碼與原因提示。
 - 點擊照 ADR-0348 B2：形象成品的對話是家對話、可以開點擊開關；版本換時開關關掉。
 
 ## 專案的 git：頂列分支、側欄 git 區塊、diff 對話框（ADR-0341 PR 2）

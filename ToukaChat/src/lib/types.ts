@@ -152,8 +152,8 @@ export type LogoutResult = components["schemas"]["LogoutResult"];
 // 靈魂的形象來源（ADR-0351）
 export type AvatarManifest = components["schemas"]["AvatarManifest"];
 export type AvatarImageInfo = components["schemas"]["AvatarImageInfo"];
-export type AvatarSourceView = components["schemas"]["AvatarSourceView"];
-export type AvatarSourceCleared = components["schemas"]["AvatarSourceCleared"];
+/** 形象圖片端點回的類型（ADR-0351）。 */
+export type AvatarImageMediaType = keyof operations["get_avatar_image_v1_ui_avatar_image_get"]["responses"][200]["content"];
 
 export interface Skill {
     id: string;

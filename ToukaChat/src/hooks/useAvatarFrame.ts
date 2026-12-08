@@ -2,18 +2,20 @@
  * 形象框（ADR-0351 PR 4）：CheckedFrame 用。框說「我在」之後送一次圖；收框送來的檢視，驗過、停手一秒才存。
  *
  * - 送圖只在這次執行說了「我在」（`liveRun`）之後、送給這個框；每次執行（nonce＋run）只送一次。
- *   成品先假裝「我在」再換頁時，圖一樣會送過去（圖本來就是給這個框的，沒有新的外流；ADR-0351「修不到的」）。
+ *   圖會交到形象的入口程式手上（寫程式的人可能是 ToukaGame 或外部 repo 的作者）；框自己換頁能把收到的東西帶出去，
+ *   見 ADR-0351「修不到的」。
  * - 檢視只收這個框、這個 nonce、`liveRun` 在時的；內容照 `readAvatarView` 驗（固定欄位與範圍）。
+ *   收到時就記下存到哪裡（讀到這個形象的帳號、後端、靈魂），停手一秒才存；帳號或後端換了就不存。
  *   存檔不改框的內容與成品的鍵：不重新掛載、不關點擊開關。卸載前還沒存的那一次照存。
  */
 import { useEffect, useMemo, useRef, type RefObject } from 'react';
 import { useAvatarStatus } from './useAvatarSync';
-import { captureRequestScope } from '@/lib/connections';
-import { buildAvatarAssetsMessage, isAvatarNodeId, readAvatarViewMessage } from '@/lib/avatar/avatarFrame';
-import { AVATAR_VIEW_SAVE_MS, loadAvatarView, storeAvatarView, type AvatarView } from '@/lib/avatar/avatarView';
+import { buildAvatarAssetsMessage, readAvatarViewMessage } from '@/lib/avatar/avatarFrame';
+import { AVATAR_VIEW_SAVE_MS, type AvatarView } from '@/lib/avatar/avatarView';
 
 export interface AvatarFrameInput {
   images: Readonly<Record<string, Blob>>;
+  /** 存檢視；已經綁好存到哪裡。 */
   onView: (view: AvatarView) => void;
 }
 
@@ -36,19 +38,21 @@ export function useAvatarFrame(
   const enabled = avatar !== null;
   useEffect(() => {
     if (!enabled) return;
-    let pending: AvatarView | null = null;
+    let pending: (() => void) | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const save = () => {
       timer = undefined;
-      if (pending !== null) live.current.onView?.(pending);
+      const run = pending;
       pending = null;
+      run?.();
     };
     const onMessage = (event: MessageEvent) => {
       const frame = frameRef.current;
-      if (!frame || event.source !== frame.contentWindow || live.current.liveRun === null) return;
-      const view = readAvatarViewMessage(event.data, live.current.nonce);
+      const { nonce: currentNonce, liveRun: currentRun, onView } = live.current;
+      if (!frame || event.source !== frame.contentWindow || currentRun === null || onView === null) return;
+      const view = readAvatarViewMessage(event.data, currentNonce);
       if (view === null) return;
-      pending = view;
+      pending = () => onView(view); // 收到時就定好存到哪裡
       clearTimeout(timer);
       timer = setTimeout(save, AVATAR_VIEW_SAVE_MS);
     };
@@ -61,23 +65,16 @@ export function useAvatarFrame(
   }, [enabled, frameRef]);
 }
 
-/** 存框送來的檢視：存在目前的帳號、後端、靈魂名下。 */
-function saveAvatarView(view: AvatarView): void {
-  const scope = captureRequestScope();
-  const agent = useAvatarStatus.getState().agentId;
-  if (scope && agent) storeAvatarView(scope, agent, view);
+/** 選的是形象時，形象框要的東西：圖、存檢視的函式；不是形象回 null。由成品面板明確告訴，不看節點前綴。 */
+export function useAvatarFrameInput(isAvatar: boolean): AvatarFrameInput | null {
+  const images = useAvatarStatus((s) => s.images);
+  const saveView = useAvatarStatus((s) => s.saveView);
+  const agentId = useAvatarStatus((s) => s.agentId);
+  const input = useMemo(() => ({ images, onView: saveView }), [images, saveView]);
+  return isAvatar && agentId !== null ? input : null;
 }
 
-/** 目前的成品是形象時，形象框要的東西：圖、存檢視的函式、掛載時記住的檢視；不是形象回 null。 */
-export function useAvatarFrameInput(nodeId: string | undefined): { input: AvatarFrameInput; view: AvatarView | null } | null {
-  const images = useAvatarStatus((s) => s.images);
-  const agentId = useAvatarStatus((s) => s.agentId);
-  const isAvatar = isAvatarNodeId(nodeId) && agentId !== null;
-  // 換版本（節點換了，框重新掛載）時重讀一次記住的檢視
-  const view = useMemo(() => {
-    const scope = captureRequestScope();
-    return isAvatarNodeId(nodeId) && scope && agentId ? loadAvatarView(scope, agentId) : null;
-  }, [agentId, nodeId]);
-  const input = useMemo(() => ({ images, onView: saveAvatarView }), [images]);
-  return isAvatar ? { input, view } : null;
+/** 框建置時讀記住的檢視：每次掛載（換版本、切縮放）都讀最新的。 */
+export function loadAvatarFrameView(): AvatarView | null {
+  return useAvatarStatus.getState().loadView();
 }

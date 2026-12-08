@@ -176,7 +176,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const trackSend = useChatTouchPortSync({ sessionId: activeSessionId, session: storedSession, selectedModel, authLevel,
     incognito: isIncognito, isSending, sendStream: handleSendStream });
   // ADR-0351 PR 4：家對話的形象（掛在專案上）
-  useAvatarSync({ session: storedSession, incognito: isIncognito, isSending });
+  useAvatarSync({ session: storedSession, incognito: isIncognito });
 
   // ── ADR-0080 artifact 協調：active session 串流即時更新 + 完成回填 staticHistory ──
   // 即時 artifact 只對 active session 生效（背景串流不打擾面板），且只在還在送的時候餵
