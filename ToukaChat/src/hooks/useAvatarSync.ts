@@ -120,6 +120,7 @@ async function withBusyRetry<T>(pass: Pass, attempt: () => Promise<T>, isBusy: (
     const result = await attempt();
     if (!isBusy(result) || tries >= MAX_BUSY_RETRIES || !pass.current()) return result;
     await wait(BUSY_RETRY_MS);
+    if (!pass.current()) return result; // 等的時候換了帳號或對話：不再送
   }
 }
 

@@ -1,6 +1,6 @@
 # ADR-0114：互動式 React artifact 預覽 — 父層轉譯 ＋ 沙箱 iframe 內預建 runtime（離線、不放寬隔離）
 
-- **狀態**：✅ 已接受（威脅模型結論 2026-12-06 補註 by ADR-0348：頁面送進框的對話狀態與表情，框換到外部網頁時可能被送過去；2026-12-07 再補註 by ADR-0348 修訂 B2：框能在真人點擊後讓頁面送出一句固定的話）
+- **狀態**：✅ 已接受（威脅模型結論 2026-12-06 補註 by ADR-0348：頁面送進框的對話狀態與表情，框換到外部網頁時可能被送過去；2026-12-07 再補註 by ADR-0348 修訂 B2：框能在真人點擊後讓頁面送出一句固定的話；2026-12-08 補註 by ADR-0351：家對話的形象框會收到專案裡的圖）
 - **日期**：2026-06-25
 - **影響範圍**：ToukaChat（artifacts 預覽：transpile／sandbox SSOT／runtime-entry＋esbuild 產物／ArtifactView ReactRenderer／extractor 偵測／i18n）
 - **關鍵字**：artifact, React, JSX, TSX, 互動預覽, @babel/standalone, esbuild, 沙箱 iframe, srcdoc, CSP, connect-src none, allow-same-origin, 離線, 選項 A, 建基於 P2/P12/DA10
@@ -32,7 +32,7 @@ claude.ai 的互動能力來自**跨來源隔離**（artifact 跑在獨立 cooki
 
 另：注入 `<script>` 的 runtime 與使用者碼皆過 `escapeForScript`，防內容中的 `</script>` 提前關閉標籤逸出。
 
-**威脅模型結論**：相對現況**無新增權限面**——只是讓既有沙箱 iframe 多跑 inline JS（本來就允許 `script-src 'unsafe-inline'`）；token 偷不到（無 same-origin）、資料送不出（無網路）；Babel 在父層只做字串轉換、永不執行。（2026-12-06 補註：頁面現在會把對話狀態與回覆表情兩個固定值送進框，框自己換到外部網頁時可能被送過去，見 [ADR-0348](0348-artifact-frame-chat-signal.md)「修不到的」；框的隔離不變。）（2026-12-07 再補註：開放的對話裡使用者打開開關後，框在真人點擊後能讓頁面送出一輪，句子由頁面寫死、只來自部位名單，每分鐘最多 3 則；框寫不了送出的字，見 ADR-0348「修訂 B2」。）
+**威脅模型結論**：相對現況**無新增權限面**——只是讓既有沙箱 iframe 多跑 inline JS（本來就允許 `script-src 'unsafe-inline'`）；token 偷不到（無 same-origin）、資料送不出（無網路）；Babel 在父層只做字串轉換、永不執行。（2026-12-06 補註：頁面現在會把對話狀態與回覆表情兩個固定值送進框，框自己換到外部網頁時可能被送過去，見 [ADR-0348](0348-artifact-frame-chat-signal.md)「修不到的」；框的隔離不變。）（2026-12-07 再補註：開放的對話裡使用者打開開關後，框在真人點擊後能讓頁面送出一輪，句子由頁面寫死、只來自部位名單，每分鐘最多 3 則；框寫不了送出的字，見 ADR-0348「修訂 B2」。）（2026-12-08 補註：家對話的形象框（入口程式可能是 ToukaGame 或外部 repo 寫的）會收到形象專案裡的圖與記住的縮放位置，框自己換到外部網頁時可能把它們帶出去，見 [ADR-0351](0351-avatar-source-from-a-project.md)「修不到的」；框的隔離不變。）
 
 ### 被否決的方案
 

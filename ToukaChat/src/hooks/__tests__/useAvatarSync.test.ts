@@ -122,7 +122,8 @@ describe('useAvatarSync', () => {
     expect(calls('/v1/ui/avatar').at(-1)?.searchParams.has('since')).toBe(false); // 重新載入不帶 since
   });
 
-  it(`同時最多 ${MAX_IMAGE_FETCHES} 張`, async () => {
+  it(`同時最多 ${MAX_IMAGE_FETCHES} 張（後端每人 4 張，routers/avatar.py 的 MAX_IMAGE_READS）`, async () => {
+    expect(MAX_IMAGE_FETCHES).toBe(4);
     manifest.images = Array.from({ length: 10 }, (_, i) => ({ name: `x${i}.png`, hash: `h${i}` }));
     let running = 0;
     let peak = 0;

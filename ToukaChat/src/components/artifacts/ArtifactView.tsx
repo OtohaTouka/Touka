@@ -192,7 +192,7 @@ export default function ArtifactView() {
       <div className="flex-1 overflow-auto relative">
         {viewMode === 'preview' ? (
           <div className="h-full">
-            <ErrorBoundary key={avatarSelected ? `${currentArtifact.id}$\u0000${currentArtifact.nodeId}` : currentArtifact.id} fallback={<div className="p-8 text-center text-xs text-status-error">{t('artifacts.artifact_view.render_fatal_error')}</div>}>
+            <ErrorBoundary key={avatarSelected ? `${currentArtifact.id}\u0000${currentArtifact.nodeId}` : currentArtifact.id} fallback={<div className="p-8 text-center text-xs text-status-error">{t('artifacts.artifact_view.render_fatal_error')}</div>}>
               {currentArtifact.type === 'web' && <WebRenderer artifact={currentArtifact} scaleMode={scaleMode} />}
               {currentArtifact.type === 'react' && <ReactRenderer artifact={currentArtifact} scaleMode={scaleMode} isAvatar={avatarSelected} />}
               {currentArtifact.type === 'mermaid' && <MermaidRenderer artifact={currentArtifact} scaleMode={scaleMode} />}
