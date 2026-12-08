@@ -518,7 +518,7 @@ ToolExecutor 只對同一已解析 handler 使用例外，模型參數不參與�
 | 有合約的舊名工具（照後繼工具共同欄位） | `ToukaProxy/src/tools/contracts.py` 的 `LEGACY_TOOL_CONTRACTS` | executor入口（不產生schema、不算typed；ADR-0228 修訂） |
 | trusted runtime kwargs | `ToukaProxy/src/tools/execution_context.py` | 移除模型reserved值、Context注入 |
 | native角色grant | PermissionService.resolve_grants／RoleGrants.tools | ToolExecutor執行面，先於PaC/HITL |
-| action風險 | `auth_policies.json.example` 的tool_risk | Guard32＋Guard45；manage_dups保守dangerous |
+| action風險 | `auth_policies.json.example` 的tool_risk | Guard32＋Guard45；記憶的forget、manage_dups是safe、不得read_only（ADR-0350） |
 | 有限consumer分類 | `scripts/native_tool_contract_baseline.json` | Guard45 AST-only，非schema第二份拷貝 |
 
 Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見[ADR-0228](adr/0228-native-tool-public-input-contracts.md)。

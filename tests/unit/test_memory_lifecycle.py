@@ -668,7 +668,8 @@ async def test_supersede_is_classified_exactly_like_resolve(
 
     assert environments[0] == environments[1]  # the operation never reaches the policy
     assert effects[0].effect == effects[1].effect
-    assert effects[1].effect == {"Manual": "CONFIRM", "Auto": "REVIEW", "YOLO": "ALLOW"}[level]
+    # ADR-0350：manage_dups 是 safe，Auto 直接執行（原本 dangerous 交審查員）
+    assert effects[1].effect == {"Manual": "CONFIRM", "Auto": "ALLOW", "YOLO": "ALLOW"}[level]
 
 
 async def test_gateway_records_the_trusted_source_for_supersede_only(

@@ -722,7 +722,7 @@ dep1 順帶修好一個既有錯誤：被隔離的 MCP 工具（標頭政策）�
 | 範圍 | 問題 | 修復 | ADR |
 |------|------|------|-----|
 | 原生工具角色授權 | 三 provider 共用的 react_core→ToolExecutor native 分支只有 PaC 風險判斷、沒有 RoleGrants 執行核對，猜測工具名可繞過廣告面的角色過濾 | builtin（優先）與 Memory 實際執行前核對 verified identity 的 name grant；無角色／無 grant／deny 在 PaC 與 HITL 前拒絕，PaC／HITL 不可覆蓋角色拒絕；MCP／plugin 既有閘保留 | ADR-0228 |
-| 任務產出物欄位 | 公開 `artifact_refs` 與 legacy `artifact_ref` 的路徑驗證與錯誤回顯 | 兩者皆沿 Task 路徑 validator；錯誤只回安全 field／reason，不回顯輸入；`manage_dups` 全 action 保守列 dangerous | ADR-0228 |
+| 任務產出物欄位 | 公開 `artifact_refs` 與 legacy `artifact_ref` 的路徑驗證與錯誤回顯 | 兩者皆沿 Task 路徑 validator；錯誤只回安全 field／reason，不回顯輸入；`manage_dups` 全 action 保守列 dangerous（2026-12-08 起 `forget`、`manage_dups` 改 safe：Auto 直接執行、Manual 仍要人按，Guard #32 只擋 read_only，ADR-0350） | ADR-0228、ADR-0350 |
 | Memory bootstrap `.env` 來源 | 未遵循顯式 `TOUKA_ENV_FILE` | 明示來源優先且不 fallback | ADR-0228 |
 | 可信批准分類 | 模型 `command` 可取得終端／自帶批准例外 | 例外只來自 builtin 註冊時封存的 callable binding；RoleGrants→PaC→HITL 保留；批准等待期間 registry 變動不替換本次已批准 handler | ADR-0229 |
 | 心跳設定與排程 | 缺檔與損壞未區分、損壞設定可能被覆寫 | 缺檔與損壞分開；原子保存與精確 jobs 補償；不可恢復時 degraded | ADR-0230 |

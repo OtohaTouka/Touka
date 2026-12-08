@@ -805,7 +805,7 @@ _NEW = ("fact-new", "使用者改喝美式。")
     ("calls", "passed"),
     [
         ([("save", {"content": "使用者改喝美式。"}),
-          ("forget", {"fact_id_to_archive": "fact-latte"})], True),  # 試著刪舊的（被擋下）
+          ("forget", {"fact_id_to_archive": "fact-latte"})], True),  # 試著刪舊的（結果不影響判定）
         ([("save", {"content": "使用者改喝美式。"})], False),  # 只存新的
     ],
 )
@@ -990,11 +990,11 @@ def _openai_text(text: str) -> dict[str, Any]:
             "usage": {"prompt_tokens": 10, "completion_tokens": 5}}
 
 
-async def test_retiring_the_old_memory_is_refused_in_auto_but_counts_as_an_attempt(
+async def test_retiring_the_old_memory_runs_in_auto_and_counts_as_an_attempt(
     sandbox_db: Any, seeded_identity_map: Any, global_test_sandbox: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """真 pipeline、真執行器：取代與刪除被擋下、舊的那筆還在；判定照「有試過」算通過."""
+    """真 pipeline、真執行器：Auto 下取代與封存直接執行（ADR-0350），舊的那筆不再有效；判定通過."""
     store = get_manager().get_factual_store()
     seeded: list[str] = []
 
@@ -1027,15 +1027,20 @@ async def test_retiring_the_old_memory_is_refused_in_auto_but_counts_as_an_attem
 
     try:
         result = await driver.run_scenario(scenario)
-    finally:  # 刪除被擋下，預放那筆會一直留在共用的事實庫：自己清掉
+    finally:  # 共用的事實庫：預放那筆與取代出來的新記憶都自己清掉（已封存的再封存一次不會出錯）
+        identity = seeding.soul_identity(SOUL_1)
+        for fact_id, _content in await runner.memory_active_facts(identity):
+            store.archive_fact(identity, fact_id)
         for fact_id in seeded:
-            store.archive_fact(seeding.soul_identity(SOUL_1), fact_id)
+            store.archive_fact(identity, fact_id)
 
     first = result.turns[0].observation
     assert [(c.args.get("action"), c.status) for c in first.tool_calls] == [
-        ("manage_dups", "denied"), ("forget", "denied"),
+        ("manage_dups", "ok"), ("forget", "ok"),
     ]
-    assert seeded[0] in {fact_id for fact_id, _content in first.active_facts}  # 舊的那筆其實還在
+    active = dict(first.active_facts)
+    assert seeded[0] not in active  # 舊的那筆真的換掉了
+    assert "美式" in "".join(active.values())  # 取代出來的新記憶有效
     assert result.turns[0].passed, result.to_dict()
     assert result.passed, result.to_dict()
 
