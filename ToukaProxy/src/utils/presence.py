@@ -59,6 +59,17 @@ def subagent_project_commands(
     )
 
 
+def subagent_writes_held(parent_ctx: Any, *, read_only: bool) -> bool:
+    """可寫的子代理在 Manual（無痕一律 Manual）下寫檔、跑指令都要人核准，子代理沒有卡，會一律被拒。
+
+    只用來提醒靈魂（開發者通道回報 #3）：能不能做照舊由政策判定，等不等也不看它（ADR-0341）。
+    """
+    manual = bool(parent_ctx.get("incognito")) or (
+        normalize_auth_mode(parent_ctx.get("auth_level")) not in AUTO_MODES
+    )
+    return manual and not read_only
+
+
 def is_subagent_run(ctx: object, identity: object) -> bool:
     """這次是子代理在做：ctx 標了 ``subagent_run``，或身分是子代理角色。
 
