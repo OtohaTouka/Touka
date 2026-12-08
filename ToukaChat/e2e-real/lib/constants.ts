@@ -384,10 +384,12 @@ export const CHAT_SIGNAL_REQUEST = "E2E_CHAT_SIGNAL 給我看得到狀態的成�
 export const CHAT_SIGNAL_SHY_REQUEST = "E2E_CHAT_SIGNAL_SHY 再一則";
 export const CHAT_SIGNAL_ELEMENT = "chat-signal";
 // ADR-0348 修訂 B2：點得到的成品。按鈕呼叫 touch；載入就開著「自動」（每秒自己點臉、搶焦點再點身體，
-// 用 stopAuto／startAuto 停開，不算真人操作）；一回到待機就自己點臉（回完補點）；框裡按鍵時先把焦點彈回上層再搶回來，再點臉。
+// 用 stopAuto／startAuto 停開，不算真人操作）；一回到待機就自己點臉（回完補點）；框裡按 b 時先把焦點彈回上層
+// （彈回後 `document.hasFocus()` 寫進 #bounced）再搶回來、再點臉，按其他鍵直接點臉。
 export const CHAT_TOUCH_REQUEST = "E2E_CHAT_TOUCH 給我點得到的成品";
 export const CHAT_TOUCH_HEAD = "touch-head";
 export const CHAT_TOUCH_HAND = "touch-hand";
+export const CHAT_TOUCH_BOUNCED = "bounced";
 const ARTIFACT_GAME_HTML = [
   "<!DOCTYPE html>",
   "<html><head><meta charset=\"utf-8\"><title>E2E 小遊戲</title>",
@@ -487,13 +489,15 @@ export const ARTIFACT_REPLIES: ReadonlyArray<readonly [string, string]> = [
     "點得到的成品：",
     "",
     "```html",
-    `<button id="${CHAT_TOUCH_HEAD}">頭</button><button id="${CHAT_TOUCH_HAND}">手</button>`,
+    `<button id="${CHAT_TOUCH_HEAD}">頭</button><button id="${CHAT_TOUCH_HAND}">手</button><span id="${CHAT_TOUCH_BOUNCED}"></span>`,
     "<script>",
     `document.getElementById("${CHAT_TOUCH_HEAD}").addEventListener("click",function(){toukaChat.touch("head");});`,
     `document.getElementById("${CHAT_TOUCH_HAND}").addEventListener("click",function(){toukaChat.touch("hand");});`,
     'function tick(){toukaChat.touch("face");window.focus();toukaChat.touch("body");}var auto=setInterval(tick,1000);',
     "window.stopAuto=function(){clearInterval(auto);};window.startAuto=function(){clearInterval(auto);auto=setInterval(tick,1000);};",
-    'document.addEventListener("keydown",function(){parent.focus();window.focus();setTimeout(function(){toukaChat.touch("face");},100);});',
+    'document.addEventListener("keydown",function(e){if(e.key!=="b"){toukaChat.touch("face");return;}parent.focus();'
+      + `document.getElementById("${CHAT_TOUCH_BOUNCED}").textContent=String(document.hasFocus());`
+      + 'window.focus();setTimeout(function(){toukaChat.touch("face");},100);});',
     'toukaChat.onState(function(s){if(s.state==="idle")toukaChat.touch("face");});',
     "</script>",
     "```",
