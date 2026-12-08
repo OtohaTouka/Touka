@@ -1750,7 +1750,9 @@
       "delete_message_and_subsequent": "Delete this message and everything after",
       "previous_branch": "Previous branch",
       "next_branch": "Next branch",
-      "apply_to_project": "Apply to Project"
+      "apply_to_project": "Apply to Project",
+      "code_expand": "Show all {{count}} lines",
+      "code_collapse": "Show less"
     },
     "thinking": {
       "title": "Thought process",

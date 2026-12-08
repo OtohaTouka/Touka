@@ -65,6 +65,8 @@ test("成品區的小遊戲：畫布在動、點了才收鍵、空白鍵不捲�
     await expect(game.locator("#hint")).toBeVisible({ timeout: 30_000 });
     await replyDone(page);
     await expect(page.getByText(NO_ERROR)).toBeVisible({ timeout: 30_000 });
+    // codeblock-collapse：對話裡的 game.html 收起來只顯示前 15 行，預覽照樣用全文（遊戲程式多半在第 15 行之後）
+    await expect(page.getByRole("button", { name: /^展開（共 \d+ 行）$/ })).toHaveAttribute("aria-expanded", "false");
 
     // 2. 畫布在動：格數變多、畫布像素和前一次不同（CI 無頭模式不假設每秒 60 格）
     const firstFrames = await framesOf(game);
