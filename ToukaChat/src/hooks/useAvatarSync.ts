@@ -45,6 +45,12 @@ interface AvatarStatus {
 const EMPTY = { agentId: null, version: null, images: {}, problem: null, missing: 0 };
 export const useAvatarStatus = create<AvatarStatus>(() => ({ ...EMPTY, reload: () => {} }));
 
+/** 成品清單裡有形象才清（沒有就不寫，不通知訂閱者）。 */
+function dropAvatar(): void {
+  const { avatar, setAvatar } = useArtifacts.getState();
+  if (avatar) setAvatar(null);
+}
+
 /** 這段對話要不要讀形象：家對話、不是舊家、不是無痕，有綁靈魂。 */
 export function avatarSoulOf(session: Session | undefined, incognito: boolean): string | null {
   if (!session || !session.is_home || session.is_old_home || incognito || !session.agent_id) return null;
@@ -142,7 +148,7 @@ function createLoader(agent: string, sessionId: string) {
     version = null;
     cache.clear();
     useAvatarStatus.setState({ ...EMPTY, agentId: agent, problem });
-    useArtifacts.getState().setAvatar(null);
+    dropAvatar();
   };
 
   const once = async (since: string | null, retried: boolean): Promise<void> => {
@@ -203,7 +209,7 @@ export function useAvatarSync({ session, incognito, isSending }: {
   useEffect(() => {
     if (agent === null || sessionId === undefined) {
       useAvatarStatus.setState({ ...EMPTY, reload: () => {} });
-      useArtifacts.getState().setAvatar(null);
+      dropAvatar();
       return;
     }
     const current = createLoader(agent, sessionId);
@@ -215,7 +221,7 @@ export function useAvatarSync({ session, incognito, isSending }: {
     const unsubscribe = subscribeCredentialScope(() => {
       current.reset();
       useAvatarStatus.setState({ ...EMPTY, agentId: agent, reload: () => current.request(true) });
-      useArtifacts.getState().setAvatar(null);
+      dropAvatar();
       current.request(true);
     });
     return () => {

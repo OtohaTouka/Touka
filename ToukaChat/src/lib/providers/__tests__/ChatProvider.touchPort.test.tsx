@@ -11,6 +11,8 @@ vi.mock('@/hooks/useArtifacts', () => ({
   useArtifacts: Object.assign(() => ({}), { getState: () => ({ setManuallyClosed: vi.fn() }) }),
 }));
 vi.mock('@/hooks/useArtifactExtractor', () => ({ useArtifactExtractor: () => ({ processStreamChunk: vi.fn(), finalizeStream: vi.fn() }) }));
+// 家對話的形象（ADR-0351 PR 4）另外測（useAvatarSync.test.ts）
+vi.mock('@/hooks/useAvatarSync', () => ({ useAvatarSync: () => {} }));
 vi.mock('@/hooks/useChatStream', () => ({ useChatStream: () => ({ handleSendStream: h.sendStream, handleStopGeneration: vi.fn() }) }));
 vi.mock('../ModelProvider', () => ({ useModels: () => ({ availableModels: [], selectedModel: 'Soul', setSelectedModel: vi.fn() }) }));
 const sessions = [{ id: 's1', title: 's1', messages: {}, updatedAt: 1, is_home: true, agent_id: 'Soul', auth_level: 'Manual' }];

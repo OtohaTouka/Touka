@@ -2,6 +2,14 @@
 
 > **TL;DR** — 所有 HTTP 請求走 `fetchTouka()`（FETCH_SSOT）；`localStorage.*` 必須用 `useLocalStorage` hook（LOCALSTORAGE_SSOT）；`console.*` 禁止，`error_handler.ts` 靠行內 noqa（CONSOLE_BAN）；來回計算 SSOT：`countRounds()` in `export-utils.ts`；模型輸出的 Markdown 只經 `SafeMarkdown` 顯示（外部圖片不自動載入，ADR-0294）；ToukaChat 跑在 port 3001（`npm run dev` 只開網頁）。
 
+## 家對話的形象（ADR-0351 PR 4）
+
+- 資料層 `hooks/useAvatarSync.ts`（ChatProvider 掛一行）：家對話（非舊家、非無痕）才讀 `GET /v1/ui/avatar`；換對話、換帳號後端重來，回覆結束、回到分頁帶 `since`，形象列的「重新載入形象」不帶；圖片 `GET /v1/ui/avatar/image` 只抓快取沒有的、同時最多 4 張，409 不帶 `since` 重抓清單一次、429 等一下再試。狀態在 `useAvatarStatus`（圖、讀不到的原因、抓不到幾張、`reload`）。
+- 成品清單 `useArtifacts` 多 `avatar` 欄位與 `setAvatar`：不在 `artifacts` 裡、不參與編號、重新擷取不洗掉；新出現或換對話時選它，回覆結束指定的成品出現才改選。形象成品是 React 成品，節點是合成的 `touka-avatar:<版本>`（`lib/avatar/avatarFrame.ts`）：版本放進框的鍵，只換圖也重新掛載；預覽結果不記給靈魂。
+- 形象框：`buildChatSignalHelper(nonce, {view})` 只在形象框多 `window.toukaView`（掛載時記住的檢視）、`toukaChat.onAssets(fn)`（框說「我在」之後頁面送一次 `{名稱: Blob}`，框裡轉成 blob 網址）、`toukaChat.saveView(v)`；頁面端 `hooks/useAvatarFrame.ts` 只收這個框、這個 nonce、「我在」之後的，照 `lib/avatar/avatarView.ts` 驗（`scale`、`x`、`y` 三個數字、範圍常數），停手一秒存進本機儲存（鍵＝帳號＋後端＋靈魂），不重新掛載。
+- 面板底下 `components/artifacts/AvatarBar.tsx`：切到形象、重新載入、讀不到的原因、抓不到幾張；不顯示圖片名稱。對話列選單（家對話）多「形象來源」子選單，經 `hooks/useAvatarSource.ts` 設定或清掉（`PUT`／`DELETE /v1/ui/avatar-source`），被拒照錯誤碼與原因提示。
+- 點擊照 ADR-0348 B2：形象成品的對話是家對話、可以開點擊開關；版本換時開關關掉。
+
 ## 專案的 git：頂列分支、側欄 git 區塊、diff 對話框（ADR-0341 PR 2）
 
 - 資料層 `hooks/useProjectGit.ts`：`useProjectGitHead(projectId, key)`、`useProjectGitStatus(projectId, key)`（`{status, loading, busy, failed, refresh}`）、`fetchGitDiff(projectId, path, {base, expect})`、`useTurnEndKey()`（這段對話送出中 → 沒在送時加一）。這個分頁的請求排成一條、一次一個（和後端每人一個一致，換專案也排），每個最多等 20 秒（`GIT_REQUEST_TIMEOUT_MS`，含送出前續期 token 的等待）；頂列讀不了，或第一次讀就忙碌時回 `state: "unreadable"`（只記最後一個專案的結果）；還沒開始的同一個網址共用，已經開始的不共用（排一個新的，結果才看得到剛改的檔）；429 `PROJECT_GIT_BUSY` 時 `busy`，保留上一次的結果、說明用 `errorMsg`；不輪詢。型別是 `lib/types.ts` 的 `GitHeadView`、`GitStatusView`、`GitFileView`、`GitCommitView`、`GitDiffView`。
