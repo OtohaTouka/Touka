@@ -21,6 +21,7 @@ import {
   type ArtifactCheckStatus,
 } from '@/lib/artifacts/renderCheck';
 import { recordRenderCheck } from '@/lib/artifacts/renderCheckResults';
+import { isAvatarNodeId } from '@/lib/avatar/avatarFrame';
 
 export interface CheckTarget {
   /** 來源回覆的節點 id；串流中還沒綁到時沒有，那時不記結果、不判斷換頁。 */
@@ -142,7 +143,8 @@ export function useArtifactRenderReport(target: CheckTarget, docKey: string, bui
 
   const { nodeId, kind, title, content } = target;
   useEffect(() => {
-    if (status === null || nodeId === undefined) return;
+    // 形象的節點是合成的（不是哪一則回覆），結果不記給靈魂（ADR-0351 PR 4）
+    if (status === null || nodeId === undefined || isAvatarNodeId(nodeId)) return;
     recordRenderCheck(nodeId, content, { kind, title, status, problems });
   }, [status, problems, nodeId, kind, title, content]);
 

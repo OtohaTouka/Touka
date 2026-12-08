@@ -3,8 +3,9 @@
 import React from 'react';
 import { useTranslation } from "react-i18next";
 import {
-    MoreVertical, Download, Pencil, Trash2, Home, Ban, Scissors, Folder
+    MoreVertical, Download, Pencil, Trash2, Home, Ban, Scissors, Folder, UserRound
 } from "lucide-react";
+import { useAvatarSource } from '@/hooks/useAvatarSource';
 import { cn } from '@/lib/utils';
 import { Session, Project } from '@/lib/types';
 import type { SessionWorkStatus } from '@/lib/session_activity';
@@ -94,6 +95,7 @@ export function SessionItem({
   onSetProject
 }: SessionItemProps) {
   const { t } = useTranslation();
+  const { setAvatarSource, clearAvatarSource } = useAvatarSource();
   const [menuOpen, setMenuOpen] = React.useState(false);
   const rowRef = React.useRef<HTMLDivElement>(null);
   const descriptionId = React.useId();
@@ -305,6 +307,37 @@ export function SessionItem({
                 <Home className="w-4 h-4" />
                 {t('sidebar.session_item.set_as_home')}
               </DropdownMenuItem>
+            )}
+            {session.is_home && !session.is_old_home && session.agent_id && (
+              // ADR-0351 PR 4：家對話的形象掛在專案上（只能選自己在專用空間的專案，後端把關）
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger className="flex items-center gap-2 px-2 py-2 text-sm font-medium rounded-lg cursor-pointer hover:bg-accent transition-colors">
+                  <UserRound className="w-4 h-4 text-muted-foreground" />
+                  {t('sidebar.session_item.avatar_source')}
+                </DropdownMenuSubTrigger>
+                <DropdownMenuPortal>
+                  <DropdownMenuSubContent className="z-50 w-48 rounded-xl border border-border bg-popover p-1 shadow-xl">
+                    <DropdownMenuItem
+                      onClick={() => { if (session.agent_id) void clearAvatarSource(session.agent_id); }}
+                      className="flex items-center gap-2 px-2 py-2 text-sm font-medium rounded-lg cursor-pointer hover:bg-accent transition-colors"
+                    >
+                      <Ban className="w-4 h-4 text-muted-foreground" />
+                      {t('sidebar.session_item.avatar_source_none')}
+                    </DropdownMenuItem>
+                    <div className="h-px bg-border my-1" />
+                    {projects.map(p => (
+                      <DropdownMenuItem
+                        key={p.id}
+                        onClick={() => { if (session.agent_id) void setAvatarSource(session.agent_id, p.id); }}
+                        className="flex items-center gap-2 px-2 py-2 text-sm font-medium rounded-lg cursor-pointer hover:bg-accent transition-colors"
+                      >
+                        <Folder className="w-4 h-4" />
+                        <span className="truncate">{p.name}</span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuSubContent>
+                </DropdownMenuPortal>
+              </DropdownMenuSub>
             )}
             {session.is_home && (
               <DropdownMenuItem

@@ -44,6 +44,12 @@ describe("artifact security invariants (static source scan, ADR-0114)", () => {
     "../../../hooks/useChatTouch.ts",
     "../../../hooks/useChatTouchPort.ts",
     "../../../components/artifacts/TouchSwitch.tsx",
+    // ADR-0351 PR 4：送圖進形象框、收記住的檢視、讀形象的父層程式
+    "../../avatar/avatarFrame.ts",
+    "../../avatar/avatarView.ts",
+    "../../../hooks/useAvatarFrame.ts",
+    "../../../hooks/useAvatarSync.ts",
+    "../../../components/artifacts/AvatarBar.tsx",
   ])("#1 %s never executes code (no eval(...) / new Function(...) call)", (file) => {
     const src = read(file);
     expect(src).not.toMatch(/\beval\s*\(/);

@@ -14,6 +14,7 @@ import { useArtifactExtractor } from "@/hooks/useArtifactExtractor";
 import { useChatSignalSync } from "@/hooks/useChatSignal";
 import { useChatStream } from "@/hooks/useChatStream";
 import { resetTouchStreak, useChatTouchPortSync } from "@/hooks/useChatTouchPort";
+import { useAvatarSync } from "@/hooks/useAvatarSync";
 import { usePendingRequestQueue } from "@/hooks/usePendingRequestQueue";
 import { useStreamRegistry } from "./StreamRegistryProvider";
 import { logSSOTError, errorMsg, getResponseErrorCode } from "@/lib/error_handler";
@@ -174,6 +175,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   // ADR-0348 修訂 B2：成品框點擊的送出口；打字送出經 trackSend（送出進行中旗標）
   const trackSend = useChatTouchPortSync({ sessionId: activeSessionId, session: storedSession, selectedModel, authLevel,
     incognito: isIncognito, isSending, sendStream: handleSendStream });
+  // ADR-0351 PR 4：家對話的形象（掛在專案上）
+  useAvatarSync({ session: storedSession, incognito: isIncognito, isSending });
 
   // ── ADR-0080 artifact 協調：active session 串流即時更新 + 完成回填 staticHistory ──
   // 即時 artifact 只對 active session 生效（背景串流不打擾面板），且只在還在送的時候餵

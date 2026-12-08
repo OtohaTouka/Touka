@@ -1539,7 +1539,12 @@
       "set_as_home": "設為家對話",
       "unset_home": "取消家對話",
       "confirm_delete": "確認刪除？不可復原",
-      "delete_conversation": "刪除對話"
+      "delete_conversation": "刪除對話",
+      "avatar_source": "形象來源",
+      "avatar_source_none": "不用形象來源",
+      "avatar_source_set": "已設定形象來源",
+      "avatar_source_cleared": "已清掉形象來源",
+      "avatar_source_refused": "沒有設定形象來源：{{error}}（{{reason}}）"
     },
     "navigation_area": {
       "menu": "選單",
@@ -2588,6 +2593,13 @@
     }
   },
   "artifacts": {
+    "avatar": {
+      "title": "形象",
+      "show": "形象",
+      "reload": "重新載入形象",
+      "unavailable": "形象讀不到：{{error}}（{{reason}}）",
+      "missing_images": "有 {{count}} 張圖讀不到"
+    },
     "artifact_view": {
       "empty_no_artifact": "尚無可選的 Artifact",
       "empty_hint": "AI 生成的程式碼或圖表會顯示在此處",

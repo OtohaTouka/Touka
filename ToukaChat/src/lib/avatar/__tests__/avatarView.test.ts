@@ -7,11 +7,13 @@ import {
   readAvatarViewMessage,
 } from '../avatarFrame';
 import type { RequestScope } from '@/lib/connections';
+import { removeLocalStorageItem, replaceLocalStorageItem } from '@/hooks/useLocalStorage';
 
 const scope = (principal: string, origin = 'http://127.0.0.1:8000'): RequestScope =>
   ({ proxyOrigin: origin, authenticatedPrincipalId: principal, authEpoch: 1 });
 
-afterEach(() => localStorage.clear());
+const used = [scope('u1'), scope('u2'), scope('u1', 'http://other:8000')];
+afterEach(() => used.forEach((s) => ['Touka', 'Other'].forEach((agent) => removeLocalStorageItem(avatarViewKey(s, agent)))));
 
 describe('readAvatarView（ADR-0351 PR 4：框送來的是資料）', () => {
   it('收固定三個欄位、範圍內的有限數字', () => {
@@ -42,9 +44,9 @@ describe('readAvatarView（ADR-0351 PR 4：框送來的是資料）', () => {
     expect(loadAvatarView(scope('u2'), 'Touka')).toBeNull();
     expect(loadAvatarView(scope('u1', 'http://other:8000'), 'Touka')).toBeNull();
     expect(loadAvatarView(scope('u1'), 'Other')).toBeNull();
-    localStorage.setItem(avatarViewKey(scope('u1'), 'Touka'), JSON.stringify({ scale: 99, x: 0, y: 0 }));
+    replaceLocalStorageItem(avatarViewKey(scope('u1'), 'Touka'), { scale: 99, x: 0, y: 0 });
     expect(loadAvatarView(scope('u1'), 'Touka')).toBeNull();
-    localStorage.setItem(avatarViewKey(scope('u1'), 'Touka'), '{not json');
+    replaceLocalStorageItem(avatarViewKey(scope('u1'), 'Touka'), { scale: 1, x: 0, y: 0, __proto__x: 1 });
     expect(loadAvatarView(scope('u1'), 'Touka')).toBeNull();
   });
 });

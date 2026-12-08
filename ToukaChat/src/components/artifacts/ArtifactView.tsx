@@ -11,6 +11,9 @@ import { recordRenderCheck } from '@/lib/artifacts/renderCheckResults';
 import type { ArtifactCheckStatus } from '@/lib/artifacts/renderCheck';
 import type { CheckTarget } from '@/hooks/useArtifactRenderReport';
 import { CheckedFrame } from './CheckedFrame';
+import { AvatarBar } from './AvatarBar';
+import { useAvatarFrameInput } from '@/hooks/useAvatarFrame';
+import { isAvatarNodeId } from '@/lib/avatar/avatarFrame';
 import { PreviewCheckStatus } from './PreviewCheckStatus';
 import { getActiveProxyUrl, fetchTouka } from '@/lib/connections';
 import { bridgeApplyArtifact, isIDE } from '@/lib/bridge';
@@ -22,9 +25,11 @@ import { useTranslation } from 'react-i18next';
 
 export default function ArtifactView() {
   const { t } = useTranslation();
-  const { artifacts, currentArtifactId, setCurrentArtifact } = useArtifacts();
+  const { artifacts, avatar, currentArtifactId, setCurrentArtifact } = useArtifacts();
   const currentIndex = artifacts.findIndex(a => a.id === currentArtifactId);
-  const currentArtifact = currentIndex >= 0 ? artifacts[currentIndex] : undefined;
+  // 家對話的形象另外放（ADR-0351 PR 4）：選它時不在清單裡、不參與編號
+  const currentArtifact = avatar && currentArtifactId === avatar.id ? avatar
+    : currentIndex >= 0 ? artifacts[currentIndex] : undefined;
   
   const [viewMode, setViewMode] = useState<'preview' | 'code'>('preview');
   const [scaleMode, setScaleMode] = useState<'fit' | 'original'>('fit');
@@ -43,6 +48,7 @@ export default function ArtifactView() {
         <Monitor className="w-12 h-12 mb-4 opacity-20" />
         <p className="text-sm">{t('artifacts.artifact_view.empty_no_artifact')}</p>
         <p className="text-xs mt-2 opacity-60">{t('artifacts.artifact_view.empty_hint')}</p>
+        <div className="mt-4 w-full"><AvatarBar /></div>
       </div>
     );
   }
@@ -227,6 +233,7 @@ export default function ArtifactView() {
           </Button>
         </div>
       )}
+      <AvatarBar />
     </div>
   );
 }
@@ -268,6 +275,8 @@ function WebRenderer({ artifact, scaleMode }: { artifact: Artifact, scaleMode: '
 function ReactRenderer({ artifact, scaleMode }: { artifact: Artifact, scaleMode: 'fit' | 'original' }) {
   const { t } = useTranslation();
   const { content, nodeId, title } = artifact;
+  // 形象框（ADR-0351 PR 4）：多送圖與記住檢視；節點（含版本）放進框的鍵，只換圖也重新掛載
+  const avatarFrame = useAvatarFrameInput(nodeId);
   const [prepared, setPrepared] = useState<{ runtime: string; code: string; source: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -292,7 +301,7 @@ function ReactRenderer({ artifact, scaleMode }: { artifact: Artifact, scaleMode:
         if (cancelled) return;
         if ('error' in result) {
           // 轉譯失敗（語法錯）也是這次預覽的結果，靈魂下一輪看得到（ADR-0339）
-          if (nodeId !== undefined) {
+          if (nodeId !== undefined && !isAvatarNodeId(nodeId)) {
             recordRenderCheck(nodeId, content, { kind: 'react', title, status: 'error', problems: [result.error] });
           }
           setError(t('artifacts.react.transpile_failed', { error: result.error }));
@@ -331,12 +340,14 @@ function ReactRenderer({ artifact, scaleMode }: { artifact: Artifact, scaleMode:
       <CheckedFrame
         title="React Artifact"
         target={{ ...checkTarget(artifact, 'react'), content: prepared.source }} // 記在產生這個框的內容名下
-        docKey={`${scaleMode}\u0000${prepared.code}`}
+        docKey={`${scaleMode}\u0000${prepared.code}${avatarFrame ? `\u0000${nodeId}` : ''}`}
+        avatar={avatarFrame?.input ?? null}
         build={(nonce) => buildReactSrcDoc({
           runtime: prepared.runtime,
           code: prepared.code,
           scaleMode,
           nonce,
+          ...(avatarFrame ? { avatar: { view: avatarFrame.view } } : {}),
           messages: {
             noComponent: t('artifacts.react.no_component'),
             noImportPrefix: t('artifacts.react.no_import_prefix'),
