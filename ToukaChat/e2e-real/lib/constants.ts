@@ -433,7 +433,19 @@ const ARTIFACT_GAME_HTML = [
   "</script>",
   "</body></html>",
 ].join("\n");
+// codeblock-collapse：一則回覆裡一個短的、一個 60 行的程式碼區塊（python 不算成品，成品區不會打開），
+// 後面接很多段文字（在區塊底下收起時，下面還有內容）；每行編號補成兩位數，第 1 行的記號不會剛好是第 15 行的開頭
+export const CODE_FOLD_REQUEST = "E2E_CODE_FOLD 給我很長的程式";
+export const CODE_FOLD_SHORT = 'print("short_block")';
+export const codeFoldLine = (n: number) => `print("fold_line_${String(n).padStart(2, "0")}")`;
+export const CODE_FOLD_LINES = 60;
+export const CODE_FOLD_LONG = Array.from({ length: CODE_FOLD_LINES }, (_, i) => codeFoldLine(i + 1)).join("\n");
+const CODE_FOLD_TAIL = Array.from({ length: 30 }, (_, i) => `後面的說明第 ${i + 1} 段。`).join("\n\n");
+// 照請求回固定內容：成品之外也放在這裡（假模型只查這一張）
 export const ARTIFACT_REPLIES: ReadonlyArray<readonly [string, string]> = [
+  [CODE_FOLD_REQUEST, [
+    "很長的程式：", "", "```python", CODE_FOLD_SHORT, "```", "", "```python", CODE_FOLD_LONG, "```", "", CODE_FOLD_TAIL,
+  ].join("\n")],
   [ARTIFACT_REACT_REQUEST, [
     "計數器：",
     "",
