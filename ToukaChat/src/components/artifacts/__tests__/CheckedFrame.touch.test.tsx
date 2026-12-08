@@ -311,6 +311,18 @@ describe('卡住時的提示（焦點不是真人點進框的）', () => {
     f.rerender({ ...TARGET, content: '<p>y</p>' });
     expect(notice()).toBeNull();
   });
+
+  it('對話變成不開放、開關被關掉：提示消失（關著的開關下不留「剛才那下」）', () => {
+    const f = setup();
+    f.turnOn();
+    stuckFocus();
+    f.touch('head');
+    expect(notice()).toBeTruthy();
+    act(() => { useChatTouchPort.setState({ touchAllowed: false }); });
+    act(() => { useChatTouchPort.setState({ touchAllowed: true }); });
+    expect(f.toggle()?.getAttribute('aria-checked')).toBe('false');
+    expect(notice()).toBeNull();
+  });
 });
 
 describe('上限與自動關', () => {

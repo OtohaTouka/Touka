@@ -61,7 +61,8 @@ test("點擊成品送回一句固定的話：開關、真人判斷、冷卻、�
     expect(await touchTurns()).toEqual([]);
 
     // 2. 只按開關、不點框：框每秒搶焦點再自己點，按開關得來的真人操作不算；搶到焦點後你按的鍵也不算。
-    //    b：框把焦點彈回頁面再搶回（頁面算剛有操作，只要等，不出提示）；等過有效期再按 a（直接 touch）：卡住，出提示
+    //    b：框把焦點彈回頁面再搶回（記成頁面剛有操作，那時的真人操作可能是頁面本身的，不出提示）；
+    //    等過有效期再按 a（直接 touch）：只差焦點，出提示
     await auto(page, "startAuto");
     const frameHeightBefore = (await page.locator(FRAME).boundingBox())!.height;
     await touchSwitch(page).click();
@@ -86,8 +87,8 @@ test("點擊成品送回一句固定的話：開關、真人判斷、冷卻、�
     expect(await touchTurns()).toEqual([]);
     await shot(page, info, "switch-on");
 
-    // 2b. 真人的卡住路徑：停掉自動點、關掉再打開開關（清提示），馬上點頭（焦點進框不乾淨，只要等，不出提示）；
-    //     等過有效期再點頭：卡住，出提示。這兩下不送，由第 3 段的累計驗
+    // 2b. 真人的卡住路徑：停掉自動點、關掉再打開開關（清提示），馬上點頭（剛打開開關：被拒、不出提示，焦點也不算
+    //     乾淨地進了框）；等過有效期再點頭：只差焦點，出提示。這兩下不送，由第 3 段的累計驗
     await auto(page, "stopAuto");
     await touchSwitch(page).click();
     await expect(touchSwitch(page)).toHaveAttribute("aria-checked", "false");

@@ -42,7 +42,10 @@ export function useChatTouch(
     setEnabledState(false);
     setNotice(null);
   }
-  if (enabled && !available) setEnabledState(false); // 對話變成不開放、成品不是目前的對話
+  if (enabled && !available) { // 對話變成不開放、成品不是目前的對話：關掉；「剛才那下」的說明也清掉
+    setEnabledState(false);
+    setNotice((n) => (n === 'refocus' ? null : n));
+  }
 
   const live = useRef({ nonce, liveRun, enabled, available, sessionId, artifactKey, t });
   useEffect(() => { live.current = { nonce, liveRun, enabled, available, sessionId, artifactKey, t }; });

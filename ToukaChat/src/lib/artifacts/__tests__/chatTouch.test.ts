@@ -70,7 +70,7 @@ describe('stuckOnFocusEntry（被拒時提示怎麼解開）', () => {
     expect(stuckOnFocusEntry({ ...stuck, activeIsFrame: false })).toBe(false);
     expect(stuckOnFocusEntry({ ...stuck, hasFocus: false })).toBe(false);
     expect(stuckOnFocusEntry({ ...stuck, visible: false })).toBe(false);
-    expect(stuckOnFocusEntry({ ...stuck, parentInputAt: now - ACTIVATION_WINDOW_MS + 1 })).toBe(false); // 剛在頁面操作：只要等
+    expect(stuckOnFocusEntry({ ...stuck, parentInputAt: now - ACTIVATION_WINDOW_MS + 1 })).toBe(false); // 剛在頁面操作：那時的真人操作可能是頁面本身的，不說明
   });
 });
 
