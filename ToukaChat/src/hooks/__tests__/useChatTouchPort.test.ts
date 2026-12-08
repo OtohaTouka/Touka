@@ -52,9 +52,9 @@ describe('sendFixed', () => {
     useChatTouchPort.setState({ streak: 2 });
     renderPort();
     let ok = false;
-    act(() => { ok = port().sendFixed!('s1', '（點了點妳的頭）'); });
+    act(() => { ok = port().sendFixed!('s1', '（摸了摸妳的頭）'); });
     expect(ok).toBe(true);
-    expect(sendStream).toHaveBeenCalledWith('（點了點妳的頭）', null, undefined, undefined, undefined, { skipArtifactChecks: true });
+    expect(sendStream).toHaveBeenCalledWith('（摸了摸妳的頭）', null, undefined, undefined, undefined, { skipArtifactChecks: true });
     expect(port().inFlight).toBe(1);
     await act(async () => { release(); });
     expect(port()).toMatchObject({ inFlight: 0, streak: 2 });

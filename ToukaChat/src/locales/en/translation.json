@@ -1654,12 +1654,23 @@
   "chat": {
     "touch": {
       "part": {
-        "head": "tapped your head",
-        "face": "touched your face",
-        "hand": "held your hand",
+        "hair": "stroked your head",
+        "cheek": "poked your cheek",
+        "eye": "touched your eye",
+        "nose": "tapped your nose",
+        "mouth": "touched your lips",
+        "neck": "touched your neck",
         "shoulder": "patted your shoulder",
-        "body": "poked you",
-        "head_pat": "stroked your head"
+        "upper_arm": "touched your upper arm",
+        "forearm": "touched your forearm",
+        "hand": "held your hand",
+        "upper_chest": "tapped your upper chest",
+        "chest": "touched your chest",
+        "belly": "poked your tummy",
+        "crotch": "touched your groin",
+        "thigh": "touched your thigh",
+        "calf": "touched your calf",
+        "foot": "touched your foot"
       },
       "times": "{{action}} {{count}} times",
       "joiner": ", then ",
