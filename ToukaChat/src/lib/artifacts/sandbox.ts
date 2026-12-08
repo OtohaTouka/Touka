@@ -2,7 +2,8 @@
  * Artifact 預覽 iframe 的沙箱 SSOT（選項 A，ADR-0114）。
  *
  * CSP 與 sandbox 屬性集中於此，WebRenderer 與 ReactRenderer 共用，避免漂移（安全不變式 #3）。
- * 核心保證：`connect-src 'none'`（無網路→不可外洩）、無外部 script host（無 CDN）、
+ * 核心保證：`connect-src 'none'`（不能用 fetch、XHR、WebSocket 連網；WebRTC 擋不住、框自己換頁由網頁的
+ * `frame-src 'none'` 擋，見 ADR-0337 2026-12-08 修訂）、無外部 script host（無 CDN）、
  * `sandbox` **永不含 allow-same-origin**（→ 拿不到父視窗 token/cookie，安全不變式 #2）。
  * 沿襲歷次資安加固 P2 / P12 / DA10。
  */

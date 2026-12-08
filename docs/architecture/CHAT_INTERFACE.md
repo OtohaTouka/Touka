@@ -51,9 +51,9 @@
 
 ## 網頁不能被其他網頁框住（ADR-0337）
 
-- 兩層：正式映像（`serve -s out`）由 `public/serve.json` 讓每個回應帶 `X-Frame-Options: DENY` 與 `Content-Security-Policy: frame-ancestors 'none'`；`npm run dev` 等不經過 serve 的情況由網頁最外層（`AuthProvider` 外面）的 `components/security/FrameGuard.tsx` 擋。
+- 兩層：正式映像（`serve -s out`）由 `public/serve.json` 讓每個回應帶 `X-Frame-Options: DENY` 與 `Content-Security-Policy: frame-ancestors 'none'; frame-src 'none'`（後者 2026-12-08 起：頁面裡的框不能載入或換到任何網址，框不能靠換頁帶走資料；WebRTC 仍擋不住，見 ADR-0337 修訂；Touka 自己的框都是 `srcdoc`，不受影響；實際驗證的網頁伺服器 `e2e-real/lib/static_web.ts` 照這份加同樣的標頭）；`npm run dev` 等不經過 serve 的情況由網頁最外層（`AuthProvider` 外面）的 `components/security/FrameGuard.tsx` 擋。
 - `FrameGuard` 在模組載入時同步判斷（`lib/framed.ts` 的 `isFramed()`：`window.top !== window.self`，不分來源）。被框時只顯示一行提示（`app.frame_guard.open_directly`），`AuthProvider` 那一層從來不掛上、不續期、不打 API。主控台會出現一次 React 418（和預先產生的 HTML 不同），是預期的；**不能**把判斷移到 `useEffect` 或 `useSyncExternalStore`，那樣第一輪會照預先產生的 HTML 掛上 `AuthProvider`，被框的那份就會去續期換卡。
-- `serve` 啟動時用 Ajv 檢查 `serve.json`，格式不對網頁容器會一直重啟：`tests/unit/serveConfig.test.ts` 用 serve 自己的 schema 把關。Touka 自己的框（成品預覽、流程圖）用 `srcdoc`，不受影響。VS Code 內建的簡易瀏覽器把網頁放在框裡，開不了 Touka。實際驗證：`e2e-real/other-port.spec.ts`。
+- `serve` 啟動時用 Ajv 檢查 `serve.json`，格式不對網頁容器會一直重啟：`tests/unit/serveConfig.test.ts` 用 serve 自己的 schema 把關。Touka 自己的框（成品預覽、流程圖）用 `srcdoc`，不受影響。VS Code 內建的簡易瀏覽器把網頁放在框裡，開不了 Touka。實際驗證：`e2e-real/other-port.spec.ts`（正式標頭下被瀏覽器擋下；`serve-headers=off` 模擬開發模式時驗 `FrameGuard`）。
 
 ## 專案側欄的「給審查員的規則」（ADR-0340 E3）
 

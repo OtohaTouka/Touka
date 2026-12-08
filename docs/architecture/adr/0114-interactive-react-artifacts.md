@@ -1,6 +1,6 @@
 # ADR-0114：互動式 React artifact 預覽 — 父層轉譯 ＋ 沙箱 iframe 內預建 runtime（離線、不放寬隔離）
 
-- **狀態**：✅ 已接受（威脅模型結論 2026-12-06 補註 by ADR-0348：頁面送進框的對話狀態與表情，框換到外部網頁時可能被送過去；2026-12-07 再補註 by ADR-0348 修訂 B2：框能在真人點擊後讓頁面送出一句固定的話；2026-12-08 補註 by ADR-0351：家對話的形象框會收到專案裡的圖）
+- **狀態**：✅ 已接受（威脅模型結論 2026-12-06 補註 by ADR-0348：頁面送進框的對話狀態與表情，框換到外部網頁時可能被送過去；2026-12-07 再補註 by ADR-0348 修訂 B2：框能在真人點擊後讓頁面送出一句固定的話；2026-12-08 補註 by ADR-0351：家對話的形象框會收到專案裡的圖；2026-12-08 更正 by ADR-0337 修訂：WebRTC 能把框裡的資料送出去，「資料送不出」只對 fetch、XHR、換頁成立）
 - **日期**：2026-06-25
 - **影響範圍**：ToukaChat（artifacts 預覽：transpile／sandbox SSOT／runtime-entry＋esbuild 產物／ArtifactView ReactRenderer／extractor 偵測／i18n）
 - **關鍵字**：artifact, React, JSX, TSX, 互動預覽, @babel/standalone, esbuild, 沙箱 iframe, srcdoc, CSP, connect-src none, allow-same-origin, 離線, 選項 A, 建基於 P2/P12/DA10
@@ -32,7 +32,7 @@ claude.ai 的互動能力來自**跨來源隔離**（artifact 跑在獨立 cooki
 
 另：注入 `<script>` 的 runtime 與使用者碼皆過 `escapeForScript`，防內容中的 `</script>` 提前關閉標籤逸出。
 
-**威脅模型結論**：相對現況**無新增權限面**——只是讓既有沙箱 iframe 多跑 inline JS（本來就允許 `script-src 'unsafe-inline'`）；token 偷不到（無 same-origin）、資料送不出（無網路）；Babel 在父層只做字串轉換、永不執行。（2026-12-06 補註：頁面現在會把對話狀態與回覆表情兩個固定值送進框，框自己換到外部網頁時可能被送過去，見 [ADR-0348](0348-artifact-frame-chat-signal.md)「修不到的」；框的隔離不變。）（2026-12-07 再補註：開放的對話裡使用者打開開關後，框在真人點擊後能讓頁面送出一輪，句子由頁面寫死、只來自部位名單，每分鐘最多 3 則；框寫不了送出的字，見 ADR-0348「修訂 B2」。）（2026-12-08 補註：家對話的形象框（入口程式可能是 ToukaGame 或外部 repo 寫的）會收到形象專案裡的圖與記住的縮放位置，框自己換到外部網頁時可能把它們帶出去，見 [ADR-0351](0351-avatar-source-from-a-project.md)「修不到的」；框的隔離不變。）
+**威脅模型結論**：相對現況**無新增權限面**——只是讓既有沙箱 iframe 多跑 inline JS（本來就允許 `script-src 'unsafe-inline'`）；token 偷不到（無 same-origin）、資料送不出（無網路）〔2026-12-08 更正：只對 fetch、XHR、換頁成立；框裡的程式能用 WebRTC 把資料送出去，CSP 擋不住，見 [ADR-0337](0337-trust-only-touka-web-pages.md) 修訂〕；Babel 在父層只做字串轉換、永不執行。（2026-12-06 補註：頁面現在會把對話狀態與回覆表情兩個固定值送進框，框自己換到外部網頁時可能被送過去，見 [ADR-0348](0348-artifact-frame-chat-signal.md)「修不到的」；框的隔離不變。）（2026-12-07 再補註：開放的對話裡使用者打開開關後，框在真人點擊後能讓頁面送出一輪，句子由頁面寫死、只來自部位名單，每分鐘最多 3 則；框寫不了送出的字，見 ADR-0348「修訂 B2」。）（2026-12-08 補註：家對話的形象框（入口程式可能是 ToukaGame 或外部 repo 寫的）會收到形象專案裡的圖與記住的縮放位置，框自己換到外部網頁時可能把它們帶出去，見 [ADR-0351](0351-avatar-source-from-a-project.md)「修不到的」；框的隔離不變。2026-12-08 起經過 serve 的正式網頁用 `frame-src 'none'` 擋下框換頁，見 [ADR-0337](0337-trust-only-touka-web-pages.md) 修訂。）
 
 ### 被否決的方案
 
@@ -43,7 +43,7 @@ claude.ai 的互動能力來自**跨來源隔離**（artifact 跑在獨立 cooki
 ## 後果（Consequences）
 
 - ✅ AI 寫的 React/JSX 元件在 artifact 面板可渲染、可點擊、可互動（state/事件/canvas），**完全離線**。
-- ✅ 資安強項保留：無網路、無 same-origin、無外部資源；四不變式有測試保護。
+- ✅ 資安強項保留：無網路、無 same-origin、無外部資源；四不變式有測試保護。〔2026-12-08 補註：「無網路」指 fetch、XHR 這類連線；WebRTC 擋不住、框自己換頁要靠網頁的 `frame-src 'none'`，見威脅模型結論的補註與 [ADR-0337](0337-trust-only-touka-web-pages.md) 修訂。〕
 - ✅ 純 HTML/SVG/mermaid/markdown 行為不變；WebRenderer 改吃共用 CSP/sandbox SSOT。
 - ✅ 開源零負擔：自包含、無新基礎設施；runtime bundle 由 dev/prebuild 生成（gitignore）。
 - ⚠️ **已知限制（文件化）**：Tailwind class 不生效（無建置/CDN→引導 AI 用 inline style）；外部函式庫不可用（屬 L3/選項 B）；僅單檔元件；`@babel/standalone` 為新增 runtime 相依（lazy）；**遠端圖片/字型/媒體不載入**（複審後 CSP 收斂為 `img-src data: blob:` 等、移除 `https:` 使「離線」名副其實——含既有 WebRenderer；請用 `data:` 內嵌資源）。

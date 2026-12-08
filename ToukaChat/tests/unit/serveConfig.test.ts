@@ -1,7 +1,9 @@
 // @vitest-environment node
 /**
  * public/serve.json（ADR-0337）：正式映像與 Owner 的 Docker 用 `serve -s out` 送網頁，
- * 這份設定讓每個回應都帶「不准被框住」的標頭。
+ * 這份設定讓每個回應都帶「不准被框住」的標頭，以及「頁面裡的框不能換到任何網址」（frame-src，
+ * ADR-0337 2026-12-08 修訂：成品框自己換頁帶不出資料；成品與流程圖的框都是 srcdoc，不受影響）。
+ * 實際驗證的網頁伺服器（e2e-real/lib/static_web.ts）照這份加同樣的標頭。
  *
  * `serve` 啟動時用 Ajv 檢查設定，格式不對就結束行程，網頁容器會一直重啟；實際驗證的網頁伺服器
  * 不經過 serve，所以這裡用 serve 自己載入的那份 Ajv 與 schema、同樣的選項檢查。
@@ -30,13 +32,13 @@ describe('public/serve.json', () => {
         expect(ok).toBe(true);
     });
 
-    it('所有回應都帶不准框住的標頭', () => {
+    it('所有回應都帶不准框住、框不能換網址的標頭', () => {
         const rule = config.headers.find((entry: { source: string }) => entry.source === '**');
         expect(rule).toBeDefined();
         const headers = Object.fromEntries(
             rule.headers.map((h: { key: string; value: string }) => [h.key.toLowerCase(), h.value]),
         );
         expect(headers['x-frame-options']).toBe('DENY');
-        expect(headers['content-security-policy']).toBe("frame-ancestors 'none'");
+        expect(headers['content-security-policy']).toBe("frame-ancestors 'none'; frame-src 'none'");
     });
 });

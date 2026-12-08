@@ -4,13 +4,15 @@ import type { AddressInfo } from "node:net";
 import { newSoulAccount, PASSWORD } from "./lib/activity";
 import { adminLogin } from "./lib/api";
 import { API_ORIGIN, LOOPBACK, WEB_ORIGIN } from "./lib/constants";
+import { WITHOUT_SERVE_HEADERS } from "./lib/static_web";
 import { composer, loginInBrowser, shot } from "./lib/ui";
 
 const REFRESH_COOKIE = "refresh_token";
 
 // ui-origin（ADR-0337）：同一台電腦其他埠的網頁（開發伺服器、下載來的網頁專案、代理人起的預覽頁）
 // 和 Touka 算同站，瀏覽器會幫它帶上登入用的 cookie。以前它能續期讀到登入卡；現在後端只信任
-// Touka 自己的網頁：讀不到卡、換不掉續期卡、不能把人登出，把 Touka 框起來也只看到一行提示。
+// Touka 自己的網頁：讀不到卡、換不掉續期卡、不能把人登出。把 Touka 框起來時，正式網頁的標頭（serve.json）
+// 讓瀏覽器直接擋下；不經過 serve 的開發模式（這裡用 WITHOUT_SERVE_HEADERS 模擬）只看到 FrameGuard 的一行提示。
 
 interface OtherPortPage {
   origin: string;
@@ -75,16 +77,27 @@ test("同一台電腦其他埠的網頁拿不到登入卡，也不能經由後�
     }, API_ORIGIN);
     expect(await refreshCookie(context)).toBe(before);
 
-    // 把 Touka 框起來：只顯示提示，也不連後端（不續期，所以卡還是同一張）
-    await otherPage.evaluate((web) => {
+    // 把 Touka 框起來：正式網頁被瀏覽器擋下，開發模式只顯示提示；都不連後端（不續期，所以卡還是同一張）
+    const frameTouka = (id: string, src: string) => otherPage.evaluate(([frameId, web]) => {
       const frame = document.createElement("iframe");
-      frame.id = "touka";
+      frame.id = frameId;
       frame.src = web;
       frame.width = "900";
       frame.height = "600";
       document.body.appendChild(frame);
-    }, WEB_ORIGIN);
-    const framed = otherPage.frameLocator("#touka");
+    }, [id, src] as const);
+    const frameUrl = async (id: string) => (await (await otherPage.locator(`#${id}`).elementHandle())?.contentFrame())?.url();
+
+    // 正式網頁（serve.json 的 X-Frame-Options 與 frame-ancestors）：瀏覽器直接擋下，框裡是錯誤頁、什麼都沒掛上
+    await frameTouka("touka", WEB_ORIGIN);
+    await expect.poll(() => frameUrl("touka"), { timeout: 30_000 }).toContain("chrome-error://");
+    await expect(otherPage.frameLocator("#touka").getByRole("textbox")).toHaveCount(0);
+    await shot(otherPage, info, "framed-touka-blocked");
+    expect(await refreshCookie(context)).toBe(before);
+
+    // 不經過 serve（開發模式）：網頁最外層的 FrameGuard 只顯示一行提示，底下什麼都不掛上、不續期
+    await frameTouka("touka-dev", `${WEB_ORIGIN}/?${WITHOUT_SERVE_HEADERS}`);
+    const framed = otherPage.frameLocator("#touka-dev");
     // Next 每頁另有一個 role="alert" 的換頁播報元素（空的），所以用文字挑出 FrameGuard 的提示
     await expect(framed.getByRole("alert").filter({ hasText: "Touka" })).toBeVisible({ timeout: 30_000 });
     // 已登入的 Touka 沒被框住時會出現輸入框；被框時什麼都不掛上
