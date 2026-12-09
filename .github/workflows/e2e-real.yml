@@ -41,7 +41,7 @@ jobs:
       # 排程那次在列表上顯示的 commit 是 main 的，看這一行才知道測了哪個 dev commit
       - name: Tested commit
         run: echo "::notice title=Tested commit::$(git rev-parse HEAD)"
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.1"
           # 排程在 main 的範圍跑、測的卻是 dev：不讀不寫快取，免得 dev 的快取被每個分支讀到
