@@ -341,7 +341,17 @@ def test_errors_that_are_not_os_errors_do_not_stop_the_startup(auth, clock, monk
 
 
 def test_only_the_proxy_lifespan_applies_requests():
-    assert "apply_step_up_reset_requests" in inspect.getsource(main_module._lifespan_runtime)
+    assert "_apply_step_up_resets()" in inspect.getsource(main_module._lifespan_runtime)
+    assert "apply_step_up_reset_requests()" in inspect.getsource(main_module._apply_step_up_resets)
+
+
+def test_the_lifespan_wrapper_swallows_anything(monkeypatch, caplog):
+    def _boom():
+        raise RuntimeError
+
+    monkeypatch.setattr(main_module, "apply_step_up_reset_requests", _boom)
+    main_module._apply_step_up_resets()
+    assert "step-up reset" in caplog.text
 
 
 def _mutate(auth, user_id, change):
