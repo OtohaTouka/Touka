@@ -4523,6 +4523,8 @@ export interface paths {
         /**
          * Create User
          * @description Create a new user (Admin only).
+         *
+         *     ADR-0352：有人打開了本人驗證，執行的人類（Bearer 的使用者）自己也要打開。
          */
         post: operations["create_user_v1_admin_users_post"];
         delete?: never;
@@ -4554,9 +4556,7 @@ export interface paths {
         head?: never;
         /**
          * Update User
-         * @description Update a user (Admin only).
-         *
-         *     ADR-0352：目標打開了本人驗證時，執行的人類（Bearer 的使用者）也要打開。
+         * @description Update a user (Admin only); ADR-0352 帳號之間的規則同 ``create_user``。
          */
         patch: operations["update_user_v1_admin_users__user_id__patch"];
         trace?: never;
@@ -4624,6 +4624,8 @@ export interface paths {
         /**
          * Create User
          * @description Create a new user (Admin only).
+         *
+         *     ADR-0352：有人打開了本人驗證，執行的人類（Bearer 的使用者）自己也要打開。
          */
         post: operations["create_user_admin_users_post"];
         delete?: never;
@@ -4655,9 +4657,7 @@ export interface paths {
         head?: never;
         /**
          * Update User
-         * @description Update a user (Admin only).
-         *
-         *     ADR-0352：目標打開了本人驗證時，執行的人類（Bearer 的使用者）也要打開。
+         * @description Update a user (Admin only); ADR-0352 帳號之間的規則同 ``create_user``。
          */
         patch: operations["update_user_admin_users__user_id__patch"];
         trace?: never;
@@ -5132,6 +5132,8 @@ export interface paths {
          * @description 以密碼短語把備份即時加密成 WinZip-AES-256 zip 後串流下載（ADR-0108）。
          *
          *     伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。
+         *     備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，
+         *     下載的管理員自己也要打開（ADR-0352）。
          */
         post: operations["download_backup_v1_system_backups__filename__download_post"];
         delete?: never;
@@ -5372,6 +5374,8 @@ export interface paths {
          * @description 以密碼短語把備份即時加密成 WinZip-AES-256 zip 後串流下載（ADR-0108）。
          *
          *     伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。
+         *     備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，
+         *     下載的管理員自己也要打開（ADR-0352）。
          */
         post: operations["download_backup_system_backups__filename__download_post"];
         delete?: never;
@@ -6672,7 +6676,8 @@ export interface paths {
          *
          *     會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）；要確認的
          *     整筆拒絕、什麼都不寫。評估在拿設定檔鎖之前做；鎖內由 ``SetupService.apply`` 重讀再核對。
-         *     換認證金鑰會讓所有人的驗證碼 App 失效：有人打開了本人驗證，執行者自己也要打開（ADR-0352）。
+         *     每個欄位都寫進 .env，那裡也存認證金鑰：有人打開了本人驗證，執行者自己也要打開（ADR-0352；
+         *     只看 ``auth_secret`` 擋不住在別的欄位夾帶設定）。
          */
         post: operations["apply_setup_v1_admin_setup_apply_post"];
         delete?: never;
@@ -6778,7 +6783,8 @@ export interface paths {
          *
          *     會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）；要確認的
          *     整筆拒絕、什麼都不寫。評估在拿設定檔鎖之前做；鎖內由 ``SetupService.apply`` 重讀再核對。
-         *     換認證金鑰會讓所有人的驗證碼 App 失效：有人打開了本人驗證，執行者自己也要打開（ADR-0352）。
+         *     每個欄位都寫進 .env，那裡也存認證金鑰：有人打開了本人驗證，執行者自己也要打開（ADR-0352；
+         *     只看 ``auth_secret`` 擋不住在別的欄位夾帶設定）。
          */
         post: operations["apply_setup_admin_setup_apply_post"];
         delete?: never;

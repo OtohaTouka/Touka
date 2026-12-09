@@ -623,6 +623,11 @@ def persist_generated_secrets(updates: dict[str, str]) -> bool:
     return True
 
 
+def env_file_exists() -> bool:
+    """權威 .env 存在（ADR-0352：讀不存在的檔不會出錯、只讀到空的，不能當作「沒有這個鍵」）。"""
+    return resolve_env_file_path().is_file()
+
+
 def read_persisted_secret_values(keys: tuple[str, ...]) -> dict[str, str]:
     """Read selected values from the authoritative .env without logging secrets."""
     values = dotenv_values(resolve_env_file_path())

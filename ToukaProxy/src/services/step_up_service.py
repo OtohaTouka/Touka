@@ -77,13 +77,6 @@ def any_user_enrolled(users: Iterable[User]) -> bool:
     return any(is_step_up_enrolled(u) for u in users)
 
 
-def may_manage_user(actor: User | None, target: User) -> bool:
-    """帳號之間：登記了的使用者，只有同樣登記了的人類能改（ADR-0352）。"""
-    if not is_step_up_enrolled(target):
-        return True
-    return actor is not None and is_step_up_enrolled(actor)
-
-
 _ENROLL_YOURSELF_FIRST = "Turn on your own step-up verification first."
 
 
@@ -91,16 +84,12 @@ def _actor(users: Iterable[User], actor_id: str | None) -> User | None:
     return next((u for u in users if actor_id is not None and u.id == actor_id), None)
 
 
-def check_may_manage(users: Iterable[User], target: User, actor_id: str | None) -> None:
-    """``may_manage_user`` 的拒絕版；找不到執行者（沒有、剛被刪）一律當作沒登記。"""
-    if not may_manage_user(_actor(users, actor_id), target):
-        raise ToukaException(
-            ErrorCode.AUTH_PERMISSION_DENIED, detail_override=_ENROLL_YOURSELF_FIRST
-        )
-
-
 def check_global_change(users: list[User], actor_id: str | None) -> None:
-    """影響所有人的動作（還原、換認證金鑰、寫 .env）：有任何人登記了，執行者自己也要登記。"""
+    """帳號之間的規則（ADR-0352 決定 9）：有任何人登記了，執行者自己也要登記.
+
+    管理員對使用者的寫入（建立、修改、刪除）、還原、下載備份、換認證金鑰、寫 .env 都用它。
+    找不到執行者（沒給、剛被刪）一律拒絕。
+    """
     if not any_user_enrolled(users):
         return
     actor = _actor(users, actor_id)

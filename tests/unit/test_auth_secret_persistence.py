@@ -1,6 +1,7 @@
 """認證金鑰下次重啟還會是同一把嗎（ADR-0352：不是就拒絕登記 TOTP）。"""
 
 import pytest
+from src import config
 from src.core import security
 from src.core.security import AuthSecretManager
 
@@ -15,9 +16,12 @@ def _restore_manager():
     AuthSecretManager._secret, AuthSecretManager._generated_here = saved
 
 
-def _use(secret: str, *, generated: bool, stored: dict[str, str], monkeypatch) -> None:
+def _use(
+    secret: str, *, generated: bool, stored: dict[str, str], monkeypatch, exists: bool = True
+) -> None:
     AuthSecretManager._secret = secret
     AuthSecretManager._generated_here = generated
+    monkeypatch.setattr(security, "env_file_exists", lambda: exists)
     monkeypatch.setattr(security, "read_persisted_secret_values", lambda keys: dict(stored))
 
 
@@ -47,12 +51,26 @@ def test_env_file_blanked_is_not_persistent(monkeypatch):
     assert not AuthSecretManager.is_persistent()
 
 
+def test_missing_env_file_is_not_persistent(monkeypatch):
+    """讀不存在的 .env 不會出錯、只會讀到空的；那不是「金鑰從環境變數注入」。"""
+    _use(CURRENT, generated=False, stored={}, monkeypatch=monkeypatch, exists=False)
+    assert not AuthSecretManager.is_persistent()
+
+
 def test_unreadable_env_file_is_not_persistent(monkeypatch):
     AuthSecretManager._secret = CURRENT
     AuthSecretManager._generated_here = False
+    monkeypatch.setattr(security, "env_file_exists", lambda: True)
 
     def _boom(keys):
         raise OSError
 
     monkeypatch.setattr(security, "read_persisted_secret_values", _boom)
     assert not AuthSecretManager.is_persistent()
+
+
+def test_env_file_exists_follows_the_resolved_path(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "resolve_env_file_path", lambda: tmp_path / ".env")
+    assert not config.env_file_exists()
+    (tmp_path / ".env").write_text("", encoding="utf-8")
+    assert config.env_file_exists()

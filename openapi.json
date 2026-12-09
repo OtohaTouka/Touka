@@ -10429,7 +10429,7 @@
           "admin"
         ],
         "summary": "Create User",
-        "description": "Create a new user (Admin only).",
+        "description": "Create a new user (Admin only).\n\nADR-0352：有人打開了本人驗證，執行的人類（Bearer 的使用者）自己也要打開。",
         "operationId": "create_user_v1_admin_users_post",
         "requestBody": {
           "content": {
@@ -10522,7 +10522,7 @@
           "admin"
         ],
         "summary": "Update User",
-        "description": "Update a user (Admin only).\n\nADR-0352：目標打開了本人驗證時，執行的人類（Bearer 的使用者）也要打開。",
+        "description": "Update a user (Admin only); ADR-0352 帳號之間的規則同 ``create_user``。",
         "operationId": "update_user_v1_admin_users__user_id__patch",
         "security": [
           {
@@ -10745,7 +10745,7 @@
           "admin"
         ],
         "summary": "Create User",
-        "description": "Create a new user (Admin only).",
+        "description": "Create a new user (Admin only).\n\nADR-0352：有人打開了本人驗證，執行的人類（Bearer 的使用者）自己也要打開。",
         "operationId": "create_user_admin_users_post",
         "requestBody": {
           "content": {
@@ -10838,7 +10838,7 @@
           "admin"
         ],
         "summary": "Update User",
-        "description": "Update a user (Admin only).\n\nADR-0352：目標打開了本人驗證時，執行的人類（Bearer 的使用者）也要打開。",
+        "description": "Update a user (Admin only); ADR-0352 帳號之間的規則同 ``create_user``。",
         "operationId": "update_user_admin_users__user_id__patch",
         "security": [
           {
@@ -11955,7 +11955,7 @@
           "system"
         ],
         "summary": "Download Backup",
-        "description": "以密碼短語把備份即時加密成 WinZip-AES-256 zip 後串流下載（ADR-0108）。\n\n伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。",
+        "description": "以密碼短語把備份即時加密成 WinZip-AES-256 zip 後串流下載（ADR-0108）。\n\n伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。\n備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，\n下載的管理員自己也要打開（ADR-0352）。",
         "operationId": "download_backup_v1_system_backups__filename__download_post",
         "security": [
           {
@@ -12468,7 +12468,7 @@
           "system"
         ],
         "summary": "Download Backup",
-        "description": "以密碼短語把備份即時加密成 WinZip-AES-256 zip 後串流下載（ADR-0108）。\n\n伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。",
+        "description": "以密碼短語把備份即時加密成 WinZip-AES-256 zip 後串流下載（ADR-0108）。\n\n伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。\n備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，\n下載的管理員自己也要打開（ADR-0352）。",
         "operationId": "download_backup_system_backups__filename__download_post",
         "security": [
           {
@@ -16285,7 +16285,7 @@
           "setup"
         ],
         "summary": "Apply Setup",
-        "description": "Write provided setup values to .env. Admin only.\n\n會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）；要確認的\n整筆拒絕、什麼都不寫。評估在拿設定檔鎖之前做；鎖內由 ``SetupService.apply`` 重讀再核對。\n換認證金鑰會讓所有人的驗證碼 App 失效：有人打開了本人驗證，執行者自己也要打開（ADR-0352）。",
+        "description": "Write provided setup values to .env. Admin only.\n\n會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）；要確認的\n整筆拒絕、什麼都不寫。評估在拿設定檔鎖之前做；鎖內由 ``SetupService.apply`` 重讀再核對。\n每個欄位都寫進 .env，那裡也存認證金鑰：有人打開了本人驗證，執行者自己也要打開（ADR-0352；\n只看 ``auth_secret`` 擋不住在別的欄位夾帶設定）。",
         "operationId": "apply_setup_v1_admin_setup_apply_post",
         "requestBody": {
           "content": {
@@ -16511,7 +16511,7 @@
           "setup"
         ],
         "summary": "Apply Setup",
-        "description": "Write provided setup values to .env. Admin only.\n\n會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）；要確認的\n整筆拒絕、什麼都不寫。評估在拿設定檔鎖之前做；鎖內由 ``SetupService.apply`` 重讀再核對。\n換認證金鑰會讓所有人的驗證碼 App 失效：有人打開了本人驗證，執行者自己也要打開（ADR-0352）。",
+        "description": "Write provided setup values to .env. Admin only.\n\n會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）；要確認的\n整筆拒絕、什麼都不寫。評估在拿設定檔鎖之前做；鎖內由 ``SetupService.apply`` 重讀再核對。\n每個欄位都寫進 .env，那裡也存認證金鑰：有人打開了本人驗證，執行者自己也要打開（ADR-0352；\n只看 ``auth_secret`` 擋不住在別的欄位夾帶設定）。",
         "operationId": "apply_setup_admin_setup_apply_post",
         "requestBody": {
           "content": {

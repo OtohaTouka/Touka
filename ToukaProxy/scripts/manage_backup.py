@@ -139,7 +139,8 @@ def scrub_step_up_verification(raw: bytes) -> bytes:
     for user in users:
         if not isinstance(user, dict):
             continue
-        for session in user.get("refresh_sessions") or []:
+        sessions = user.get("refresh_sessions")
+        for session in sessions if isinstance(sessions, list) else []:
             if isinstance(session, dict):
                 for name in STEP_UP_SESSION_FIELDS:
                     session[name] = None
@@ -151,6 +152,7 @@ def scrub_step_up_verification(raw: bytes) -> bytes:
 
 
 def _write_atomically(dst: Path, data: bytes) -> None:
+    """暫存檔寫完再換上；已有的檔案保留原本的權限（暫存檔建立時是 0600）。"""
     fd, tmp_name = tempfile.mkstemp(prefix=f"{dst.name}.", suffix=".tmp", dir=dst.parent)
     tmp = Path(tmp_name)
     try:
@@ -158,7 +160,9 @@ def _write_atomically(dst: Path, data: bytes) -> None:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp, dst)
+        with contextlib.suppress(FileNotFoundError):
+            shutil.copymode(dst, tmp)
+        tmp.replace(dst)
     finally:
         with contextlib.suppress(FileNotFoundError):
             tmp.unlink()
@@ -169,9 +173,10 @@ def restore_proxy_config_member(
 ) -> None:
     """還原一個 ``config/proxy/`` 檔；users.json 先在記憶體裡清掉本人驗證狀態再原子寫入。
 
-    磁碟上永遠不會出現沒清過的 users.json（中途被中斷也一樣）。
+    磁碟上永遠不會出現沒清過的 users.json（中途被中斷也一樣）。大小寫不同、結尾多了句點或空白的
+    名稱也一樣清：大小寫不分、會去掉結尾句點與空白的檔案系統上，它們寫的就是 users.json。
     """
-    if arcname == USERS_FILENAME:
+    if arcname.rstrip(". ").casefold() == USERS_FILENAME:
         _write_atomically(Path(config_dir) / arcname, scrub_step_up_verification(zipf.read(member)))
         return
     zipf.extract(member, config_dir)

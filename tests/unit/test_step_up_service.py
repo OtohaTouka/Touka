@@ -13,6 +13,7 @@ from src.services import auth_service as auth_module
 from src.services import step_up_service as step_module
 from src.services.auth_service import AuthService
 from src.services.step_up_service import StepUpService, is_step_up_enrolled
+from src.services.user_service import UserService
 from src.utils import step_up_policy as policy
 from src.utils.totp import totp_code
 
@@ -559,6 +560,29 @@ def test_logout_everywhere_removes_verification(auth, svc, clock):
     with pytest.raises(ToukaException) as exc:
         svc.verify(user_id, sid, code=_code(start.secret_base32, clock, 1), digest=None)
     assert _err(exc) == "AUTH_INVALID_TOKEN"
+
+
+def test_reuse_detection_removes_verification(auth, svc, clock):
+    auth.create_user("a@test.com", PW)
+    tokens = auth.authenticate_user("a@test.com", PW)
+    user_id, sid = auth.get_user_by_email("a@test.com").id, _sid(tokens)
+    start = svc.begin_totp(user_id, sid, current_password=PW, fresh_consumed=False)
+    svc.confirm_totp(
+        user_id, sid, pending_token=start.pending_token, code=_code(start.secret_base32, clock)
+    )
+    assert _session(auth, user_id, sid).verified_at is not None
+    auth.refresh_access_token(tokens["refresh_token"])
+    clock.tick(auth_module.AUTH_REFRESH_GRACE_PERIOD_SEC + 1)
+    with pytest.raises(ToukaException):
+        auth.refresh_access_token(tokens["refresh_token"])  # 換掉的舊卡又被拿來用
+    assert _user(auth, user_id).refresh_sessions == []
+
+
+def test_admin_password_change_removes_verification(auth, svc, clock):
+    user_id, sid, _, _ = _enroll(auth, svc, clock)
+    assert _session(auth, user_id, sid).verified_at is not None
+    UserService(auth).admin_update_user(user_id, {"password": "AnotherPass123!"}, actor_id=user_id)
+    assert _user(auth, user_id).refresh_sessions == []
 
 
 def test_password_changed_outside_the_lock_voids_begin(auth, svc, clock, monkeypatch):

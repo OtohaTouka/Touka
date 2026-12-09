@@ -15,7 +15,7 @@ from src.models.user import User  # noqa: TC001
 from src.services import avatar_service
 from src.services.auth_service import AuthService, revoke_all_sessions, validate_new_password
 from src.services.resource_manager import resource_manager
-from src.services.step_up_service import check_may_manage
+from src.services.step_up_service import check_global_change
 from src.utils.time_utils import get_current_epoch
 
 logger = logging.getLogger(__name__)
@@ -42,8 +42,13 @@ class UserService:
             )
         return user
 
-    def create_user(self, email: str, password: str, **kwargs: Any) -> User:
+    def create_user(
+        self, email: str, password: str, *, actor_id: str | None = None, **kwargs: Any
+    ) -> User:
         """Create a new user with extended profile data.
+
+        ADR-0352：有人打開了本人驗證，執行者自己也要打開（同一次原子寫入裡判斷；找不到執行者一律
+        拒絕）。否則沒打開的管理員能建一個新管理員、替它打開，等於繞過帳號之間的規則。
 
         P3（認證縫）：全欄位一次原子落盤——舊制走 auth_service.create_user 落檔後，再於
         鎖外掛擴充欄位、以整物件覆蓋回寫（兩段非原子）；兩寫之間帳號已存在且可被並發
@@ -59,6 +64,7 @@ class UserService:
         result: list[User] = []
 
         def _mutate(users: list[User]) -> None:
+            check_global_change(users, actor_id)
             if any(u.email == email for u in users):
                 raise ToukaException(
                     ErrorCode.VALIDATION_ERROR, message="Email already registered"
@@ -151,8 +157,8 @@ class UserService:
     ) -> User:
         """Update any user field (Admin only).
 
-        ADR-0352：目標打開了本人驗證時，``actor_id``（執行的人類）也要打開，在同一次原子寫入裡
-        判斷；沒給或找不到執行者一律拒絕。
+        ADR-0352：有人打開了本人驗證，``actor_id``（執行的人類）自己也要打開（同 ``create_user``）。
+        不只登記了的目標：替沒登記的人升權或改密碼，同樣能做出一個自己登記的管理員。
 
         SSOT fix: read, mutate, and write happen inside one _atomic_users_write
         closure — prevents concurrent token rotation from being silently rolled back.
@@ -190,7 +196,7 @@ class UserService:
                     ErrorCode.RESOURCE_NOT_FOUND,
                     detail_override=f"User with ID {user_id} not found",
                 )
-            check_may_manage(users, user, actor_id)
+            check_global_change(users, actor_id)
             # P3（認證縫）：改 email 須查唯一性（鎖內）——create_user 有查重、admin 改
             # email 卻無，撞號後 get_user_by_email 恆命中排序在前者 → 另一帳號密碼正確也
             # 登不進（永久遮蔽）＋token 操作可能寫錯帳號。改成自己現有 email＝no-op 放行。
@@ -248,7 +254,7 @@ class UserService:
     def delete_user(self, user_id: str, *, actor_id: str | None = None) -> None:
         """Delete a user from the system.
 
-        ADR-0352：目標打開了本人驗證時，執行者也要打開（同 ``admin_update_user``）。
+        ADR-0352：有人打開了本人驗證，執行者自己也要打開（同 ``create_user``）。
 
         N11 fix: uses _atomic_users_write to prevent TOCTOU race between the
         last-admin check and the subsequent write.
@@ -260,7 +266,7 @@ class UserService:
                 # raised AttributeError → 500); use the existing 404 resource code.
                 msg = "User not found"
                 raise ToukaException(ErrorCode.RESOURCE_NOT_FOUND, detail_override=msg)
-            check_may_manage(users, user_to_delete, actor_id)
+            check_global_change(users, actor_id)
 
             if user_to_delete.role == "admin":
                 admins = [u for u in users if u.role == "admin"]

@@ -234,6 +234,7 @@ def test_corrupt_users_file_fails_closed(client):
     try:
         resp = client.post("/act", json={"x": 1})
         assert resp.status_code >= 400
+        assert resp.json()["detail"]["code"] == "PERSISTENCE_ERROR"
     finally:
         AuthService().users_file_path.write_text('{"users": []}', encoding="utf-8")
 

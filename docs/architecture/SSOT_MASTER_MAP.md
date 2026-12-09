@@ -809,9 +809,10 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/utils/step_up_policy.py` | 常數（票與登記期限、恢復碼數量與長度、TOTP 參數、兩層暫停門檻與上限、恢復嘗試上限、`STEP_UP_TICKET_HEADER`）與純判斷：期限（存發出時間）、暫停、計算窗、請求摘要、表單判斷、恢復碼、一次性憑證、TOTP 秘密封存。只在這裡定義 |
 | `ToukaProxy/src/utils/totp.py` | RFC 6238 的產生、核對（回傳對上的時間步）與 `otpauth://` 網址 |
 | `ToukaProxy/src/models/step_up.py`、`models/user.py` | users.json 的本人驗證欄位：每處的 `verified_at`、失敗與暫停、恢復嘗試、`fresh_ticket`；帳號層 `User.step_up`。`UserOut` 不帶出 |
-| `ToukaProxy/src/services/step_up_service.py` | 登記、確認、驗證、恢復、重發、關閉、單次票的唯一寫入處（經 `_atomic_users_write`）；當下驗證的判斷 `check_fresh_request`（讀 users.json 出錯一律拒絕）；`is_step_up_enrolled`、`may_manage_user`、`check_may_manage`、`check_global_change`、還原中的旗標 |
+| `ToukaProxy/src/services/step_up_service.py` | 登記、確認、驗證、恢復、重發、關閉、單次票的唯一寫入處（經 `_atomic_users_write`）；當下驗證的判斷 `check_fresh_request`（讀 users.json 出錯一律拒絕）；`is_step_up_enrolled`、帳號之間的規則 `check_global_change`（管理員對使用者的寫入、還原、下載備份、寫 `.env`）、還原中的旗標 |
+| `ToukaProxy/src/utils/env_line.py` 的 `breaks_env_line` | 寫進 `.env` 的鍵與值不能有換行或 NUL（設定精靈 `SetupService.apply`、設定頁 `EnvUpdate` 都用它） |
 | `ToukaProxy/src/services/authorization_gateway.py` 的 `require_fresh_verification`、`acting_user_id` | 當下驗證的唯一依賴（只從請求取出欄位，交給 `check_fresh_request`）；帳號之間的規則找執行者（Bearer 的 `sub`） |
-| `ToukaProxy/src/core/security.py` 的 `AuthSecretManager.is_persistent` | 認證金鑰下次重啟還是不是同一把（不是就拒絕登記 TOTP） |
+| `ToukaProxy/src/core/security.py` 的 `AuthSecretManager.is_persistent` | 認證金鑰下次重啟還是不是同一把（不是就拒絕登記 TOTP；`.env` 存不存在看 `config.env_file_exists`） |
 | `ToukaProxy/scripts/manage_backup.py` 的 `scrub_step_up_verification`、`STEP_UP_SESSION_FIELDS`、`STEP_UP_USER_FIELDS` | 還原時清掉的欄位（腳本不載入 Proxy，名稱由測試核對和 models 一致） |
 
 ### 3-K. 資訊安全守衛層：讀 git（ADR-0341）

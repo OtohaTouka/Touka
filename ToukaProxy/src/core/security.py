@@ -13,6 +13,7 @@ import threading
 
 from src.config import (  # noqa: TC001
     TOUKA_AUTH_SECRET,
+    env_file_exists,
     persist_generated_secret,
     read_persisted_secret_values,
     usable_secret,
@@ -64,10 +65,11 @@ class AuthSecretManager:
 
         這個行程自己產生的金鑰不算（就算已寫進 .env，容器的環境變數可能仍是空的，要等下次
         啟動讀回來）。``.env`` 有這個鍵時值要和現在用的相同（改了還沒重啟、或改成空的都不算）；
-        沒有這個鍵時，金鑰是從環境變數注入的，算。讀不到 ``.env`` 一律不算。
+        有 ``.env`` 但沒有這個鍵時，金鑰是從環境變數注入的，算（分不出是部署設定還是暫時設在
+        shell 裡）。``.env`` 不存在或讀不到一律不算。
         """
         current = cls.get_secret()
-        if cls._generated_here:
+        if cls._generated_here or not env_file_exists():
             return False
         try:
             stored = read_persisted_secret_values(("TOUKA_AUTH_SECRET",))

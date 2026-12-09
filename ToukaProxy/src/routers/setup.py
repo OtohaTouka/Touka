@@ -77,10 +77,10 @@ async def apply_setup(
 
     會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）；要確認的
     整筆拒絕、什麼都不寫。評估在拿設定檔鎖之前做；鎖內由 ``SetupService.apply`` 重讀再核對。
-    換認證金鑰會讓所有人的驗證碼 App 失效：有人打開了本人驗證，執行者自己也要打開（ADR-0352）。
+    每個欄位都寫進 .env，那裡也存認證金鑰：有人打開了本人驗證，執行者自己也要打開（ADR-0352；
+    只看 ``auth_secret`` 擋不住在別的欄位夾帶設定）。
     """
-    if body.auth_secret is not None:
-        check_global_change(AuthService().get_all_users(), await acting_user_id(request, _admin))
+    check_global_change(AuthService().get_all_users(), await acting_user_id(request, _admin))
     switch_checked = False
     if body.embedding_model is not None and not svc.uses_embedding_model(body.embedding_model):
         if await run_memory_job(

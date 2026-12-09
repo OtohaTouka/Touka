@@ -14,11 +14,11 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from dotenv import dotenv_values
-from fastapi import Request
 from fastapi.testclient import TestClient
 from memory_server import factual as fm
 from memory_server.utils import embedding_index as ei
 from memory_server.utils.embedding_index import TargetEvaluation, TargetOutcome
+from pydantic import ValidationError
 from src import main as main_module
 from src.core.exceptions import ErrorCode, ToukaException
 from src.main import app
@@ -30,6 +30,8 @@ from src.services import embedding_service as es
 from src.services.identity_router import get_verified_identity
 from src.services.setup_service import SetupService
 
+from tests.helpers.bare_request import bare_request
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -39,12 +41,6 @@ PARAPHRASE = "paraphrase-multilingual-MiniLM-L12-v2"
 ELSEWHERE = "example-org/some-other-model"  # 解析測試的寫入前模型，和上面都不同
 WIZARD_VALUE = "fresh-value-for-test"  # 精靈一起送的另一個欄位
 CALLER = AgentIdentity(agent_id="GuardAdmin")  # 角色由路由的 Depends 把關，這裡直接呼叫
-
-def _bare_request() -> Request:
-    """沒帶 Authorization 的請求：帳號之間的規則改用身分本身判斷（ADR-0352）。"""
-    return Request(
-        {"type": "http", "method": "POST", "path": "/", "headers": [], "query_string": b""}
-    )
 
 
 @pytest.fixture(autouse=True)
@@ -266,7 +262,7 @@ def test_settings_file_uses_a_model_only_when_every_spelling_agrees(tmp_path: Pa
 
 def _save(settings: dict[str, str]) -> dict[str, Any]:
     update = config_router.EnvUpdate(settings=settings)
-    return asyncio.run(config_router.update_env(update, _bare_request(), CALLER))
+    return asyncio.run(config_router.update_env(update, bare_request(), CALLER))
 
 
 def test_saving_other_keys_never_consults_the_index(env_file: Path, effective, evaluated) -> None:
@@ -337,7 +333,8 @@ def test_disguised_switches_are_caught(
     effective(E5)
     before = env_file.read_bytes()
 
-    with pytest.raises(ToukaException):
+    # 值裡夾帶換行的，建請求模型時就被擋下（ADR-0352 PR 1a 審查）
+    with pytest.raises((ToukaException, ValidationError)):
         _save(settings)
 
     assert env_file.read_bytes() == before
@@ -389,7 +386,7 @@ def test_a_switch_appearing_while_waiting_is_refused(
 def _apply(env: Path, **fields: str) -> dict[str, str]:
     body = setup_router.SetupApplyRequest(**fields)
     svc = SetupService(env_file_path=str(env))
-    return asyncio.run(setup_router.apply_setup(body, _bare_request(), CALLER, svc))
+    return asyncio.run(setup_router.apply_setup(body, bare_request(), CALLER, svc))
 
 
 def test_setup_apply_refuses_a_switch_needing_confirmation(

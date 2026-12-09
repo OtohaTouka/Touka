@@ -16,6 +16,7 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.services import embedding_service
 from src.services.auth_service import AuthService
 from src.services.providers import registry
+from src.utils.env_line import breaks_env_line
 
 
 def _is_running_in_docker() -> bool:
@@ -164,7 +165,18 @@ class SetupService:
         換嵌入模型預設不寫（ADR-0315）：``embedding_model`` 會改掉設定檔裡的模型時，呼叫端要先
         評估過、傳 ``embedding_switch_checked=True``；否則鎖內重讀設定檔，會換模型就整筆拒絕
         （``EMBEDDING_MODEL_SWITCH_NEEDS_CONFIRMATION``），什麼都不寫。
+        值裡有換行或 NUL 一律拒絕：會在 .env 多出一行別的設定（ADR-0352 PR 1a 審查）。
         """
+        for field, value in (
+            ("dispatch_token", dispatch_token),
+            ("auth_secret", auth_secret),
+            ("data_path", data_path),
+            ("workspace_root", workspace_root),
+            ("embedding_model", embedding_model),
+        ):
+            if value is not None and breaks_env_line(value):
+                msg = f"{field} must not contain line breaks or NUL"
+                raise ValueError(msg)
         writes: list[tuple[str, str]] = []
 
         if dispatch_token is not None:

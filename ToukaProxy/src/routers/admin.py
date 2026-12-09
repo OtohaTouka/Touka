@@ -81,13 +81,18 @@ async def get_user_detail(
 @router.post("/users", response_model=UserOut)
 async def create_user(
     data: UserCreate,
+    request: Request,
     _admin: AgentIdentity = Depends(require_admin),  # noqa: B008
     user_service: UserService = Depends(get_user_service),  # noqa: B008
 ) -> User:
-    """Create a new user (Admin only)."""
+    """Create a new user (Admin only).
+
+    ADR-0352：有人打開了本人驗證，執行的人類（Bearer 的使用者）自己也要打開。
+    """
     new_user = user_service.create_user(
         email=data.email,
         password=data.password,
+        actor_id=await acting_user_id(request, _admin),
         role=data.role,
         display_name=data.display_name,
         avatar_url=data.avatar_url,
@@ -110,10 +115,7 @@ async def update_user(
     _admin: AgentIdentity = Depends(require_admin),  # noqa: B008
     user_service: UserService = Depends(get_user_service),  # noqa: B008
 ) -> User:
-    """Update a user (Admin only).
-
-    ADR-0352：目標打開了本人驗證時，執行的人類（Bearer 的使用者）也要打開。
-    """
+    """Update a user (Admin only); ADR-0352 帳號之間的規則同 ``create_user``。"""
     updated = user_service.admin_update_user(
         user_id,
         data.model_dump(exclude_unset=True),

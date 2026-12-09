@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from src.core.security import AuthSecretManager
 from src.main import CORE_ROUTERS
+from src.main import app as real_app
 from src.routers import step_up as step_up_router
 from src.services import step_up_service as step_module
 from src.services.auth_service import AuthService
@@ -23,6 +24,7 @@ from tests.helpers.step_up_users import isolated_users
 
 PW = "RouterStepPass123!"
 HEADER = policy.STEP_UP_TICKET_HEADER
+BAD_ORIGIN = {"Origin": "https://evil.example"}
 
 app = FastAPI()
 app.include_router(step_up_router.router)
@@ -97,6 +99,39 @@ def _fresh(client, clock, secret, headers, method, url, **kwargs):
 
 def test_router_is_not_mounted_in_the_real_app_until_pr2():
     assert step_up_router.router not in CORE_ROUTERS
+    assert not [r.path for r in real_app.routes if "/auth/step-up" in getattr(r, "path", "")]
+
+
+MUTATING = [
+    ("POST", "/auth/step-up/totp/begin", {"current_password": PW}),
+    ("POST", "/auth/step-up/totp/confirm", {"pending_token": "x", "code": "123456"}),
+    ("POST", "/auth/step-up/verify", {"code": "123456"}),
+    ("POST", "/auth/step-up/recovery", {"current_password": PW, "code": "x"}),
+    ("POST", "/auth/step-up/recovery-codes", None),
+    ("DELETE", "/auth/step-up/totp", None),
+]
+
+
+@pytest.mark.parametrize(("method", "url", "body"), MUTATING)
+def test_mutating_endpoints_check_the_origin(client, clock, method, url, body):
+    headers = _login()
+    resp = client.request(method, url, headers={**headers, **BAD_ORIGIN}, json=body)
+    assert resp.status_code == 403 and resp.json()["detail"]["code"] == "AUTH_PERMISSION_DENIED"
+
+
+def test_a_wrong_origin_does_not_use_up_the_ticket(client, clock):
+    """來源檢查在當下驗證之前：被擋下的請求不會把票作廢。"""
+    headers = _login()
+    secret, _ = _enroll(client, clock, headers)
+    url = "/auth/step-up/recovery-codes"
+    digest = client.post(url, headers=headers).json()["detail"]["step_up"]["digest"]
+    ticket = client.post(
+        "/auth/step-up/verify", json={"code": clock.code(secret), "digest": digest}, headers=headers
+    ).json()["ticket"]
+    blocked = client.post(url, headers={**headers, **BAD_ORIGIN, HEADER: ticket})
+    assert blocked.status_code == 403
+    assert blocked.json()["detail"]["code"] == "AUTH_PERMISSION_DENIED"
+    assert client.post(url, headers={**headers, HEADER: ticket}).status_code == 200
 
 
 def test_enrollment_flow_and_no_store(client, clock):

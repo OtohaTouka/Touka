@@ -1,6 +1,8 @@
-"""帳號之間的規則（ADR-0352）：登記了本人驗證的使用者，只有同樣登記了的人類能改。
+"""帳號之間的規則（ADR-0352 決定 9）：有任何人登記了本人驗證，影響別人或所有人的管理動作，
+執行的人類自己也要登記。
 
-另外：有任何人登記了，還原、換認證金鑰、寫 .env 的管理員自己也要登記。
+管理員對使用者的寫入（建立、修改、刪除）、還原、下載備份、換認證金鑰、寫 .env 都算。
+沒有人登記時照舊。
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from src.models.step_up import TotpCredential
 from src.routers.admin import require_admin
 from src.routers.config import _require_config_role
 from src.services.auth_service import AuthService
+from src.services.step_up_service import check_global_change
 from src.services.user_service import UserService
 from src.utils import step_up_policy as policy
 from src.utils.time_utils import get_current_epoch
@@ -47,7 +50,7 @@ def _user(email: str, *, role: str = "normal", enrolled: bool = False):
 
         auth._atomic_users_write(_mutate)
     token = auth.authenticate_user(email, PW)["access_token"]
-    return user, {"Authorization": f"Bearer {token}"}
+    return AuthService().get_user_by_id(user.id), {"Authorization": f"Bearer {token}"}
 
 
 def _as_admin(admin_user, gate=require_admin):
@@ -56,48 +59,96 @@ def _as_admin(admin_user, gate=require_admin):
     )
 
 
+def _code(exc_info) -> str:
+    return exc_info.value.code.value
+
+
 @pytest.fixture
 def client():
     with TestClient(app, raise_server_exceptions=False) as c:
         yield c
 
 
+# ── check_global_change ─────────────────────────────────────────────
+
+
+def test_global_change_passes_while_nobody_is_enrolled():
+    plain, _ = _user("p@test.com")
+    check_global_change(AuthService().get_all_users(), None)
+    check_global_change(AuthService().get_all_users(), plain.id)
+
+
+def test_global_change_needs_an_enrolled_actor_once_anyone_is_enrolled():
+    plain, _ = _user("p@test.com")
+    enrolled, _ = _user("e@test.com", enrolled=True)
+    users = AuthService().get_all_users()
+    check_global_change(users, enrolled.id)
+    for actor in (plain.id, None, "no-such-user"):
+        with pytest.raises(ToukaException) as exc:
+            check_global_change(users, actor)
+        assert _code(exc) == DENIED
+
+
 # ── 服務層（同一次原子寫入裡判斷） ───────────────────────────────────
 
 
-def test_unenrolled_admin_cannot_update_or_delete_an_enrolled_user():
+def test_unenrolled_admin_cannot_write_any_user_once_anyone_is_enrolled():
+    """不只登記了的目標：建立、升權、改沒登記的人的密碼也不行（否則能做出一個自己登記的管理員）。"""
     admin, _ = _user("admin@test.com", role="admin")
-    target, _ = _user("t@test.com", enrolled=True)
+    plain, _ = _user("p@test.com")
+    enrolled, _ = _user("e@test.com", enrolled=True)
     svc = UserService()
     for call in (
-        lambda: svc.admin_update_user(target.id, {"status": "suspended"}, actor_id=admin.id),
-        lambda: svc.delete_user(target.id, actor_id=admin.id),
+        lambda: svc.create_user("new@test.com", PW, role="admin", actor_id=admin.id),
+        lambda: svc.admin_update_user(plain.id, {"role": "admin"}, actor_id=admin.id),
+        lambda: svc.admin_update_user(plain.id, {"password": "OtherPass123!"}, actor_id=admin.id),
+        lambda: svc.admin_update_user(enrolled.id, {"status": "suspended"}, actor_id=admin.id),
+        lambda: svc.delete_user(plain.id, actor_id=admin.id),
+        lambda: svc.delete_user(enrolled.id, actor_id=admin.id),
     ):
         with pytest.raises(ToukaException) as exc:
             call()
-        assert exc.value.code.value == DENIED
-    assert AuthService().get_user_by_id(target.id).status == "active"
+        assert _code(exc) == DENIED
+    after = {u.id: u for u in AuthService().get_all_users()}
+    assert len(after) == 3
+    assert after[plain.id].role == "normal"
+    assert after[plain.id].hashed_password == plain.hashed_password
+    assert after[enrolled.id].status == "active"
 
 
-def test_enrolled_admin_can_manage_an_enrolled_user():
+def test_enrolled_admin_can_manage_users():
     admin, _ = _user("admin@test.com", role="admin", enrolled=True)
     target, _ = _user("t@test.com", enrolled=True)
-    updated = UserService().admin_update_user(target.id, {"bio": "x"}, actor_id=admin.id)
-    assert updated.bio == "x"
-    UserService().delete_user(target.id, actor_id=admin.id)
-    assert AuthService().get_user_by_id(target.id) is None
+    svc = UserService()
+    created = svc.create_user("new@test.com", PW, actor_id=admin.id)
+    assert svc.admin_update_user(target.id, {"bio": "x"}, actor_id=admin.id).bio == "x"
+    svc.delete_user(target.id, actor_id=admin.id)
+    svc.delete_user(created.id, actor_id=admin.id)
+    assert {u.id for u in AuthService().get_all_users()} == {admin.id}
 
 
-def test_unknown_or_missing_actor_is_refused_for_enrolled_targets():
-    target, _ = _user("t@test.com", enrolled=True)
+def test_unknown_or_missing_actor_is_refused_once_anyone_is_enrolled():
+    plain, _ = _user("p@test.com")
+    _user("e@test.com", enrolled=True)
+    svc = UserService()
     for actor in (None, "no-such-user"):
-        with pytest.raises(ToukaException):
-            UserService().admin_update_user(target.id, {"bio": "x"}, actor_id=actor)
+        for call in (
+            lambda a=actor: svc.create_user("new@test.com", PW, actor_id=a),
+            lambda a=actor: svc.admin_update_user(plain.id, {"bio": "x"}, actor_id=a),
+            lambda a=actor: svc.delete_user(plain.id, actor_id=a),
+        ):
+            with pytest.raises(ToukaException) as exc:
+                call()
+            assert _code(exc) == DENIED
 
 
-def test_targets_without_step_up_are_managed_as_before():
+def test_users_are_managed_as_before_while_nobody_is_enrolled():
     target, _ = _user("t@test.com")
-    assert UserService().admin_update_user(target.id, {"bio": "x"}, actor_id=None).bio == "x"
+    svc = UserService()
+    created = svc.create_user("new@test.com", PW, actor_id=None)
+    assert svc.admin_update_user(target.id, {"bio": "x"}, actor_id=None).bio == "x"
+    svc.delete_user(created.id, actor_id=None)
+    assert AuthService().get_user_by_id(created.id) is None
 
 
 # ── 端點 ─────────────────────────────────────────────────────────────
@@ -107,10 +158,24 @@ def test_admin_endpoints_resolve_the_acting_human_from_the_bearer(client):
     admin, admin_headers = _user("admin@test.com", role="admin")
     target, _ = _user("t@test.com", enrolled=True)
     _as_admin(admin)
+    resp = client.post(
+        "/admin/users", json={"email": "new@test.com", "password": PW}, headers=admin_headers
+    )
+    assert resp.status_code == 403 and resp.json()["detail"]["code"] == DENIED
     resp = client.patch(f"/admin/users/{target.id}", json={"bio": "x"}, headers=admin_headers)
     assert resp.status_code == 403 and resp.json()["detail"]["code"] == DENIED
     resp = client.delete(f"/admin/users/{target.id}", headers=admin_headers)
     assert resp.status_code == 403 and resp.json()["detail"]["code"] == DENIED
+    assert AuthService().get_user_by_email("new@test.com") is None
+
+
+def test_enrolled_admin_creates_users_through_the_endpoint(client):
+    admin, admin_headers = _user("admin@test.com", role="admin", enrolled=True)
+    _as_admin(admin)
+    resp = client.post(
+        "/admin/users", json={"email": "new@test.com", "password": PW}, headers=admin_headers
+    )
+    assert resp.status_code == 200 and resp.json()["email"] == "new@test.com"
 
 
 def test_admin_impersonating_a_soul_is_still_judged_as_themselves(client):
@@ -134,11 +199,44 @@ def test_restore_needs_an_enrolled_admin_once_anyone_is_enrolled(client):
     assert resp.status_code == 403 and resp.json()["detail"]["code"] == DENIED
 
 
-def test_changing_the_auth_secret_needs_an_enrolled_admin(client):
+def test_enrolled_admin_gets_past_the_restore_check(client):
+    _, admin_headers = _user("admin@test.com", role="admin", enrolled=True)
+    resp = client.post(
+        "/system/restore/run",
+        json={"filename": "x.zip", "current_password": PW},
+        headers=admin_headers,
+    )
+    assert resp.json()["detail"]["code"] == "SYSTEM_BACKUP_NOT_FOUND"
+
+
+def test_downloading_a_backup_needs_an_enrolled_admin(client):
+    """備份裡有認證金鑰與 users.json：拿到就能偽造登入卡、解開別人的驗證碼 App。"""
+    _, admin_headers = _user("admin@test.com", role="admin")
+    _user("t@test.com", enrolled=True)
+    resp = client.post(
+        "/system/backups/x.zip/download", json={"passphrase": "p" * 16}, headers=admin_headers
+    )
+    assert resp.status_code == 403 and resp.json()["detail"]["code"] == DENIED
+
+
+def test_enrolled_admin_gets_past_the_download_check(client):
+    _, admin_headers = _user("admin@test.com", role="admin", enrolled=True)
+    resp = client.post(
+        "/system/backups/x.zip/download", json={"passphrase": "p" * 16}, headers=admin_headers
+    )
+    assert resp.json()["detail"]["code"] == "SYSTEM_BACKUP_NOT_FOUND"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"auth_secret": "z" * 64}, {"dispatch_token": "tok-123"}, {"embedding_model": "m"}],
+)
+def test_any_setup_write_needs_an_enrolled_admin(client, body):
+    """setup 每個欄位都寫進 .env；只看 auth_secret 擋不住夾帶別的設定。"""
     admin, admin_headers = _user("admin@test.com", role="admin")
     _user("t@test.com", enrolled=True)
     _as_admin(admin)
-    resp = client.post("/admin/setup/apply", json={"auth_secret": "z" * 64}, headers=admin_headers)
+    resp = client.post("/admin/setup/apply", json=body, headers=admin_headers)
     assert resp.status_code == 403 and resp.json()["detail"]["code"] == DENIED
 
 

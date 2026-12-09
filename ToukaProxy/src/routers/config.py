@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request
 from memory_server.utils.memory_worker import run_memory_job
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from src.config import ENV_FILE_LOCK, apply_runtime_env, resolve_env_file_path
 from src.core.exceptions import ErrorCode, ToukaException
@@ -18,6 +18,7 @@ from src.services.hooks.lifecycle import notify_config_change
 from src.services.model_manager import model_manager
 from src.services.providers import registry
 from src.services.step_up_service import check_global_change
+from src.utils.env_line import breaks_env_line
 from src.utils.secrets import MASK as _MASK  # 遮罩 SSOT（向後相容別名）
 from src.utils.secrets import mask_value as _mask_value
 
@@ -45,6 +46,15 @@ class EnvUpdate(BaseModel):
     """環境變數更新請求模型。"""
 
     settings: dict[str, str]
+
+    @field_validator("settings")
+    @classmethod
+    def _one_line_each(cls, v: dict[str, str]) -> dict[str, str]:
+        """鍵和值都不能斷行：會在 .env 多出一行別的設定（ADR-0352 PR 1a 審查）。"""
+        if any(breaks_env_line(key) or breaks_env_line(val) for key, val in v.items()):
+            msg = "keys and values must not contain line breaks or NUL"
+            raise ValueError(msg)
+        return v
 
 @router.get("/env")
 async def get_env_settings(_identity: AgentIdentity = Depends(_require_config_role)):
