@@ -4,7 +4,7 @@ import io
 import logging
 from pathlib import Path
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from memory_server.utils.memory_worker import run_memory_job
 from pydantic import BaseModel
 
@@ -12,10 +12,12 @@ from src.config import ENV_FILE_LOCK, apply_runtime_env, resolve_env_file_path
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.services import embedding_service
-from src.services.authorization_gateway import require_admin_authority
+from src.services.auth_service import AuthService
+from src.services.authorization_gateway import acting_user_id, require_admin_authority
 from src.services.hooks.lifecycle import notify_config_change
 from src.services.model_manager import model_manager
 from src.services.providers import registry
+from src.services.step_up_service import check_global_change
 from src.utils.secrets import MASK as _MASK  # 遮罩 SSOT（向後相容別名）
 from src.utils.secrets import mask_value as _mask_value
 
@@ -124,13 +126,20 @@ def _unchecked_model_change(
 
 
 @router.post("/env")
-async def update_env(update: EnvUpdate, _identity: AgentIdentity = Depends(_require_config_role)):
+async def update_env(
+    update: EnvUpdate,
+    request: Request,
+    _identity: AgentIdentity = Depends(_require_config_role),
+):
     """更新 .env 檔案內容。注意：這不會立即重啟服務。
 
     寫入會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）：要確認
     的整筆拒絕、什麼都不寫。評估在拿鎖之前（持鎖不能等，ADR-0288）；鎖內重讀，出現沒評估過的
     換法也拒絕。沒改到模型的寫入（例如只存金鑰）不看記憶。
+    .env 也存認證金鑰（寫新值或寫空字串都會讓重啟後換金鑰）：有人打開了本人驗證，執行者自己也要
+    打開（ADR-0352）。
     """
+    check_global_change(AuthService().get_all_users(), await acting_user_id(request, _identity))
     env_path, _ = _env_file_paths()
     before = _read_env_text(env_path)
     checked = embedding_service.env_model_change(before, _merge_env_text(before, update.settings))

@@ -15,6 +15,7 @@ from src.models.user import User  # noqa: TC001
 from src.services import avatar_service
 from src.services.auth_service import AuthService, revoke_all_sessions, validate_new_password
 from src.services.resource_manager import resource_manager
+from src.services.step_up_service import check_may_manage
 from src.utils.time_utils import get_current_epoch
 
 logger = logging.getLogger(__name__)
@@ -145,8 +146,13 @@ class UserService:
             with contextlib.suppress(OSError):
                 resource_manager.remove_file(get_initial_admin_password_file())
 
-    def admin_update_user(self, user_id: str, data: dict[str, Any]) -> User:
+    def admin_update_user(
+        self, user_id: str, data: dict[str, Any], *, actor_id: str | None = None
+    ) -> User:
         """Update any user field (Admin only).
+
+        ADR-0352：目標打開了本人驗證時，``actor_id``（執行的人類）也要打開，在同一次原子寫入裡
+        判斷；沒給或找不到執行者一律拒絕。
 
         SSOT fix: read, mutate, and write happen inside one _atomic_users_write
         closure — prevents concurrent token rotation from being silently rolled back.
@@ -184,6 +190,7 @@ class UserService:
                     ErrorCode.RESOURCE_NOT_FOUND,
                     detail_override=f"User with ID {user_id} not found",
                 )
+            check_may_manage(users, user, actor_id)
             # P3（認證縫）：改 email 須查唯一性（鎖內）——create_user 有查重、admin 改
             # email 卻無，撞號後 get_user_by_email 恆命中排序在前者 → 另一帳號密碼正確也
             # 登不進（永久遮蔽）＋token 操作可能寫錯帳號。改成自己現有 email＝no-op 放行。
@@ -238,8 +245,10 @@ class UserService:
                 resource_manager.remove_file(get_initial_admin_password_file())
         return result[0]
 
-    def delete_user(self, user_id: str) -> None:
+    def delete_user(self, user_id: str, *, actor_id: str | None = None) -> None:
         """Delete a user from the system.
+
+        ADR-0352：目標打開了本人驗證時，執行者也要打開（同 ``admin_update_user``）。
 
         N11 fix: uses _atomic_users_write to prevent TOCTOU race between the
         last-admin check and the subsequent write.
@@ -251,6 +260,7 @@ class UserService:
                 # raised AttributeError → 500); use the existing 404 resource code.
                 msg = "User not found"
                 raise ToukaException(ErrorCode.RESOURCE_NOT_FOUND, detail_override=msg)
+            check_may_manage(users, user_to_delete, actor_id)
 
             if user_to_delete.role == "admin":
                 admins = [u for u in users if u.role == "admin"]

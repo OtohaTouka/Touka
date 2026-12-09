@@ -6,6 +6,7 @@
 
 ## 現況
 
+- **本人驗證存在 users.json（2026-12-09，ADR-0352 PR 1a；在分支）**：退回本人驗證之前的映像時，舊程式會丟掉 `RefreshSession` 與 `User` 的本人驗證欄位，等於本人驗證被關掉、恢復碼作廢，回到新版要重新登記。換認證金鑰（`TOUKA_AUTH_SECRET`）會讓所有人的驗證碼 App 解不開，要用恢復碼重新登記；認證金鑰沒能存進 `.env` 時（容器的環境變數是空的、每次重啟都重新產生）不能登記。PR 1a 路由還沒掛，使用者還登記不了，更新 Docker 不受影響；照計畫 PR 2 合併後才更新。
 - **任務清單新動作要寫進權限設定（2026-12-02，ADR-0343 PR 2；在 `dev`，等下一版）**：`mission_tools` 多了 `add_tasks`、`edit_task`、`remove_task`，repo 的 `ToukaProxy/config/auth_policies.json` 與 `.example` 都列成 `safe`、拿掉舊的 `get`、`init`、`update`。從原始碼跑的（維護者的 Docker 直接掛 repo 的設定資料夾）更新後就生效；**用 GHCR 映像安裝的，設定檔在 `proxy-config` volume 裡、不會自動更新**，升級後要在 `auth_policies.json` 的 `tool_risk.tools.mission_tools.actions` 手動加這三個動作、值 `"safe"`。沒加時它們是 `dangerous`（安全那一側，不會放寬）：Manual 每次要人核准，Auto 每次送審查員、多花額度。見 README_QUICKSTART 第 4 節。
 - **每月巡查的通知流程（2026-11-09）**：`.github/workflows/patrol-notify.yml` 給專案暫停期間的每月巡查用，由 github-actions 開 issue 通知維護者；只能從 main 手動觸發。暫停開始時要實際觸發一次，確認維護者收得到。
 - **GHCR 的 `touka-init` 遇到特殊項目改成略過（2026-10-23，ADR-0279）**：以前資料裡只要有一個符號連結（Hugging Face 模型快取一定有）、FIFO、socket、多連結檔、setid、延伸屬性就整個拒絕，用過記憶的 GHCR 部署下一次 `up` 起不來。現在這些項目不開啟、不跟進、不修改，結果多一個 `skipped` 計數；四個掛載根目錄與兩個代理人工作區根目錄照舊嚴格；最後驗證連略過的一起比對，中途被換掉仍失敗；代理人或伺服器資料夾底下 `SCAN_SKIP_NAMES` 那些工具資料夾不往下走（init 裡的副本由測試釘住）；還要補擁有者權限位元的 setgid 資料夾在盤點時就拒絕、什麼都不改（補位元會被核心清掉 setgid）。手動跑 init 前先停 executor、heartbeat 與 proxy。CI 容器 job 用建好的 Proxy 映像在真核心上跑 `tests/docker/permission_init_real.py`；觸發路徑加 `permission_init.py`。原始碼版 compose 不受影響。

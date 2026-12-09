@@ -1,0 +1,200 @@
+"""本人驗證的端點 ``/auth/step-up/*``（ADR-0352）。
+
+1a 不把這個 router 掛進正式 app（PR 2 才掛），所以這裡用測試 app 掛它。登入卡用真的時鐘，
+本人驗證服務的時鐘往前推，好讓下一組 TOTP 碼可以用。
+"""
+
+from __future__ import annotations
+
+import jwt
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from src.core.security import AuthSecretManager
+from src.main import CORE_ROUTERS
+from src.routers import step_up as step_up_router
+from src.services import step_up_service as step_module
+from src.services.auth_service import AuthService
+from src.utils import step_up_policy as policy
+from src.utils.time_utils import get_current_epoch
+from src.utils.totp import totp_code
+
+PW = "RouterStepPass123!"
+HEADER = policy.STEP_UP_TICKET_HEADER
+
+app = FastAPI()
+app.include_router(step_up_router.router)
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = int(get_current_epoch())
+
+    def __call__(self) -> float:
+        return float(self.now)
+
+    def code(self, secret: str) -> str:
+        """推到下一個時間步，回傳那一步的碼。"""
+        self.now += policy.TOTP_PERIOD_SEC
+        return totp_code(secret, self.now // policy.TOTP_PERIOD_SEC)
+
+
+@pytest.fixture(autouse=True)
+def _clean(monkeypatch):
+    AuthService()._atomic_users_write(lambda users: users.clear())
+    monkeypatch.setattr(AuthSecretManager, "is_persistent", classmethod(lambda cls: True))
+    yield
+
+
+@pytest.fixture
+def clock(monkeypatch) -> Clock:
+    c = Clock()
+    monkeypatch.setattr(step_module, "get_current_epoch", c)
+    return c
+
+
+@pytest.fixture
+def client():
+    with TestClient(app, raise_server_exceptions=False) as c:
+        yield c
+
+
+def _login(email: str = "owner@test.com") -> dict[str, str]:
+    auth = AuthService()
+    auth.create_user(email, PW)
+    token = auth.authenticate_user(email, PW)["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _enroll(client, clock, headers) -> tuple[str, list[str]]:
+    start = client.post("/auth/step-up/totp/begin", json={"current_password": PW}, headers=headers)
+    assert start.status_code == 200
+    body = start.json()
+    done = client.post(
+        "/auth/step-up/totp/confirm",
+        json={"pending_token": body["pending_token"], "code": clock.code(body["secret_base32"])},
+        headers=headers,
+    )
+    assert done.status_code == 200
+    return body["secret_base32"], done.json()["recovery_codes"]
+
+
+def _fresh(client, clock, secret, headers, method, url, **kwargs):
+    """先打一次拿摘要，驗證換票，再帶票重送。"""
+    first = client.request(method, url, headers=headers, **kwargs)
+    assert first.status_code == 403
+    digest = first.json()["detail"]["step_up"]["digest"]
+    verified = client.post(
+        "/auth/step-up/verify", json={"code": clock.code(secret), "digest": digest}, headers=headers
+    )
+    assert verified.status_code == 200
+    return client.request(
+        method, url, headers={**headers, HEADER: verified.json()["ticket"]}, **kwargs
+    )
+
+
+def test_router_is_not_mounted_in_the_real_app_until_pr2():
+    assert step_up_router.router not in CORE_ROUTERS
+
+
+def test_enrollment_flow_and_no_store(client, clock):
+    headers = _login()
+    start = client.post("/auth/step-up/totp/begin", json={"current_password": PW}, headers=headers)
+    assert start.status_code == 200
+    assert start.headers["cache-control"] == "no-store"
+    body = start.json()
+    assert set(body) == {"secret_base32", "otpauth_uri", "pending_token", "expires_in"}
+    done = client.post(
+        "/auth/step-up/totp/confirm",
+        json={"pending_token": body["pending_token"], "code": clock.code(body["secret_base32"])},
+        headers=headers,
+    )
+    assert done.status_code == 200
+    assert done.headers["cache-control"] == "no-store"
+    assert len(done.json()["recovery_codes"]) == policy.RECOVERY_CODE_COUNT
+    status = client.get("/auth/step-up/status", headers=headers).json()
+    assert status["enrolled"] is True and status["totp"] is True
+    assert status["recovery_codes_left"] == policy.RECOVERY_CODE_COUNT
+    assert "secret" not in str(status).lower()
+
+
+def test_begin_with_wrong_password_is_refused(client, clock):
+    headers = _login()
+    resp = client.post(
+        "/auth/step-up/totp/begin", json={"current_password": "wrong-pass"}, headers=headers
+    )
+    assert resp.status_code == 403
+    assert resp.json()["detail"]["code"] == "AUTH_REAUTH_FAILED"
+
+
+def test_verify_issues_a_ticket_and_fresh_actions_need_it(client, clock):
+    headers = _login()
+    secret, codes = _enroll(client, clock, headers)
+    resp = _fresh(client, clock, secret, headers, "POST", "/auth/step-up/recovery-codes")
+    assert resp.status_code == 200
+    assert resp.headers["cache-control"] == "no-store"
+    new_codes = resp.json()["recovery_codes"]
+    assert len(new_codes) == policy.RECOVERY_CODE_COUNT and set(new_codes).isdisjoint(codes)
+
+
+def test_replacing_the_phone_goes_through_a_fresh_ticket(client, clock):
+    headers = _login()
+    secret, _ = _enroll(client, clock, headers)
+    resp = _fresh(
+        client, clock, secret, headers, "POST", "/auth/step-up/totp/begin", json={}
+    )
+    assert resp.status_code == 200
+    assert resp.json()["secret_base32"] != secret
+
+
+def test_disable_with_a_fresh_ticket_turns_it_off(client, clock):
+    headers = _login()
+    secret, _ = _enroll(client, clock, headers)
+    resp = _fresh(client, clock, secret, headers, "DELETE", "/auth/step-up/totp")
+    assert resp.status_code == 200
+    status = client.get("/auth/step-up/status", headers=headers).json()
+    assert status["enrolled"] is False and status["recovery_codes_left"] == 0
+
+
+def test_recovery_flow_through_the_endpoints(client, clock):
+    headers = _login()
+    _, codes = _enroll(client, clock, headers)
+    bad = client.post(
+        "/auth/step-up/recovery", json={"current_password": "wrong-pass", "code": codes[0]},
+        headers=headers,
+    )
+    assert bad.status_code == 403 and bad.json()["detail"]["code"] == "AUTH_STEP_UP_FAILED"
+    start = client.post(
+        "/auth/step-up/recovery", json={"current_password": PW, "code": codes[0]}, headers=headers
+    )
+    assert start.status_code == 200
+    assert start.headers["cache-control"] == "no-store"
+    body = start.json()
+    done = client.post(
+        "/auth/step-up/totp/confirm",
+        json={"pending_token": body["pending_token"], "code": clock.code(body["secret_base32"])},
+        headers=headers,
+    )
+    assert done.status_code == 200
+    assert len(done.json()["recovery_codes"]) == policy.RECOVERY_CODE_COUNT
+
+
+def test_token_without_sid_is_refused(client, clock):
+    auth = AuthService()
+    user = auth.create_user("legacy@test.com", PW)
+    auth.authenticate_user("legacy@test.com", PW)
+    now = int(get_current_epoch())
+    legacy = jwt.encode(
+        {"sub": user.id, "type": "access", "iat": now, "exp": now + 600},
+        AuthSecretManager.get_secret(), algorithm="HS256",
+    )
+    resp = client.get("/auth/step-up/status", headers={"Authorization": f"Bearer {legacy}"})
+    assert resp.status_code == 401
+
+
+def test_extra_fields_are_rejected(client, clock):
+    headers = _login()
+    resp = client.post(
+        "/auth/step-up/totp/begin", json={"current_password": PW, "role": "admin"}, headers=headers
+    )
+    assert resp.status_code == 422

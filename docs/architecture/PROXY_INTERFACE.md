@@ -2,6 +2,15 @@
 
 > **TL;DR** — JWT 雙軌 Token（Access 1h + Refresh 30d；`auth_service.py` `now_sec + 3600` 為 SSOT）；所有端點需 `Depends(get_verified_identity)` 或在 `endpoint_auth_allowlist.py`；三種模式 Manual/Auto/YOLO＋程式常數底線＋Auto 審查員（ADR-0246）；`/heartbeat/awaken` token 驗證唯一入口 `verify_heartbeat_token()` Depends；MCP workload OAuth（ADR-0207）只開 HEARTBEAT、要求單一 Proxy process＋local filesystem lock，enterprise 維持 fail-closed；MCP client／server 為 modern-only `2026-07-28`（ADR-0221），discovery 錯誤 fail-loud 不重連 legacy；`/v1/creation/*` 創建端點限 Owner/admin。
 
+## 本人驗證（2026-12-09，ADR-0352 PR 1a）
+
+- 新路由 `routers/step_up.py`（前綴 `/auth/step-up`）：**PR 1a 不掛進 `CORE_ROUTERS`，正式 app 還打不到**；PR 2（前端）掛上時才有 `/v1` 對等與 OpenAPI。端點：`GET /status` 回 `StepUpStatus` `{enrolled, totp, recovery_codes_left, verified_at_age_sec, retry_after_sec}`；`POST /totp/begin` body `{current_password?}` 回 `TotpEnrollmentStart` `{secret_base32, otpauth_uri, pending_token, expires_in}`；`POST /totp/confirm` body `{pending_token, code}` 回 `{enrolled, verified_at, recovery_codes?}`；`POST /verify` body `{method: "totp", code, digest?}` 回 `{verified_at, ticket?}`；`POST /recovery` body `{current_password, code}` 回 `TotpEnrollmentStart`；`POST /recovery-codes` 回 `{recovery_codes}`；`DELETE /totp` 回 `StepUpStatus`。
+- 都要 Bearer 的 access token（`get_current_user_session`），而且要帶 `sid`；沒有 `sid` 的舊卡 401（前端續期換新卡）。會改東西的先查來源（`verify_origin`）。回傳秘密、登記憑證、恢復碼或票的回應帶 `Cache-Control: no-store`。請求 body 多的欄位 422。
+- 當下驗證（`authorization_gateway.require_fresh_verification`）：打開了本人驗證的人類，請求要帶標頭 `X-Touka-Step-Up: <票>`；沒有或不對回 403 `AUTH_STEP_UP_REQUIRED`（1122），`detail.step_up = {level: "fresh", digest}`。前端拿 `digest` 打 `POST /verify` 換票（120 秒、只能用一次、綁這處與這個請求的方法、路徑、查詢字串、`X-Agent-ID`、內容），再帶票原樣重送。沒打開的帳號照舊通過；有人打開時代理卡拒絕；表單或 multipart 請求拒絕（`VALIDATION_ERROR`）；還原進行中回 409 `AUTH_STEP_UP_UNAVAILABLE`。1a 只套在本人驗證自己的端點（換手機、重發恢復碼、關閉），其他端點 PR 2 套。
+- 錯誤碼：`AUTH_STEP_UP_FAILED`（1123，403：碼、登記憑證、密碼加恢復碼不對）、`AUTH_STEP_UP_LOCKED`（1124，429，`detail.retry_after` 秒）、`AUTH_STEP_UP_UNAVAILABLE`（1125，409：沒登記、還原中、認證金鑰下次重啟可能會變所以不能登記、解不開秘密）。開始登記時密碼錯是 `AUTH_REAUTH_FAILED`（1111）。
+- 帳號之間：`PATCH`／`DELETE /admin/users/{id}` 的目標打開了本人驗證時，執行的人類（Bearer 的使用者，admin 用 `X-Agent-ID` 代打時仍是 admin 自己）也要打開，否則 403 `AUTH_PERMISSION_DENIED`。有任何人打開了時，`POST /system/restore/run`、帶 `auth_secret` 的 `POST /admin/setup/apply`、`POST /config/env` 的執行者也要打開。
+- users.json：`RefreshSession` 多 `verified_at`、`step_up_failures`、`step_up_locked_at`、`step_up_lock_sec`、`recovery_attempts`、`recovery_window_start`、`fresh_ticket`；`User` 多 `step_up`。`UserOut` 不變（不帶出）。還原腳本解出 users.json 時清掉每處的 `verified_at`、`fresh_ticket` 與每個帳號的 `pending_totp`。
+
 ## 其他核准畫面也照實畫看不見的字（2026-12-05，ADR-0347）
 
 - `tool_approval_request` 的 `review_reason`、`hook_reason` 是畫好的字（看不見的字、右到左的字變 `⟨U+XXXX⟩`，換行照留；`utils/approval_window.shown`）。欄位有無與空字串的意思不變。

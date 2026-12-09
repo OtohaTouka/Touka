@@ -802,6 +802,18 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/utils/ports.py` 的 `parse_port`、`url_port` | 設定值與網址裡的埠號（範圍上限沿用 `sandbox_kernel/spec.py` 的 `MAX_PORT`；`url_port` 不補預設埠）；名單與隔離層 `profiles.blocked_ports` 共用。 |
 | `ToukaChat/src/lib/framed.ts` 的 `isFramed` | 網頁有沒有被放在框裡（不分來源）；`components/security/FrameGuard.tsx` 在模組載入時用它決定要不要掛上整個網頁。正式映像另由 `ToukaChat/public/serve.json` 回不准框住、頁面裡的框不能換網址的標頭（2026-12-08 起 `frame-src 'none'`，ADR-0337 修訂）；它是網頁標頭的唯一來源，實際驗證的網頁伺服器（`e2e-real/lib/static_web.ts`）也照它加。 |
 
+### 3-K. 資訊安全守衛層：本人驗證（ADR-0352）
+
+| 來源 | 責任與使用邊界 |
+|---|---|
+| `ToukaProxy/src/utils/step_up_policy.py` | 常數（票與登記期限、恢復碼數量與長度、TOTP 參數、兩層暫停門檻與上限、恢復嘗試上限、`STEP_UP_TICKET_HEADER`）與純判斷：期限（存發出時間）、暫停、計算窗、請求摘要、表單判斷、恢復碼、一次性憑證、TOTP 秘密封存。只在這裡定義 |
+| `ToukaProxy/src/utils/totp.py` | RFC 6238 的產生、核對（回傳對上的時間步）與 `otpauth://` 網址 |
+| `ToukaProxy/src/models/step_up.py`、`models/user.py` | users.json 的本人驗證欄位：每處的 `verified_at`、失敗與暫停、恢復嘗試、`fresh_ticket`；帳號層 `User.step_up`。`UserOut` 不帶出 |
+| `ToukaProxy/src/services/step_up_service.py` | 登記、確認、驗證、恢復、重發、關閉、單次票的唯一寫入處（經 `_atomic_users_write`）；當下驗證的判斷 `check_fresh_request`（讀 users.json 出錯一律拒絕）；`is_step_up_enrolled`、`may_manage_user`、`check_may_manage`、`check_global_change`、還原中的旗標 |
+| `ToukaProxy/src/services/authorization_gateway.py` 的 `require_fresh_verification`、`acting_user_id` | 當下驗證的唯一依賴（只從請求取出欄位，交給 `check_fresh_request`）；帳號之間的規則找執行者（Bearer 的 `sub`） |
+| `ToukaProxy/src/core/security.py` 的 `AuthSecretManager.is_persistent` | 認證金鑰下次重啟還是不是同一把（不是就拒絕登記 TOTP） |
+| `ToukaProxy/scripts/manage_backup.py` 的 `scrub_step_up_verification`、`STEP_UP_SESSION_FIELDS`、`STEP_UP_USER_FIELDS` | 還原時清掉的欄位（腳本不載入 Proxy，名稱由測試核對和 models 一致） |
+
 ### 3-K. 資訊安全守衛層：讀 git（ADR-0341）
 
 repo 是代理人寫得到的：讀取一律在 proxy 內用純 Python 讀 `.git`，**任何讀取路徑都不啟動子程序**（`tests/unit/test_git_read_no_subprocess_security.py`），每個物件驗 SHA-1，所有 I/O 不跟隨連結。

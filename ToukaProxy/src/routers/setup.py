@@ -11,15 +11,18 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request  # noqa: TC002
 from memory_server.utils.memory_worker import run_memory_job
 from pydantic import BaseModel, field_validator
 
 from src.core.exceptions import ErrorCode, ToukaException
 from src.routers.admin import require_admin
 from src.services import embedding_service
+from src.services.auth_service import AuthService
+from src.services.authorization_gateway import acting_user_id
 from src.services.hooks.lifecycle import notify_config_change
 from src.services.setup_service import SetupService, SetupStatus
+from src.services.step_up_service import check_global_change
 from src.utils.task_utils import spawn_logged
 
 if TYPE_CHECKING:
@@ -66,6 +69,7 @@ async def get_setup_status(
 @router.post("/apply")
 async def apply_setup(
     body: SetupApplyRequest,
+    request: Request,
     _admin: AgentIdentity = Depends(require_admin),  # noqa: B008
     svc: SetupService = Depends(get_setup_service),  # noqa: B008
 ) -> dict[str, str]:
@@ -73,7 +77,10 @@ async def apply_setup(
 
     會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）；要確認的
     整筆拒絕、什麼都不寫。評估在拿設定檔鎖之前做；鎖內由 ``SetupService.apply`` 重讀再核對。
+    換認證金鑰會讓所有人的驗證碼 App 失效：有人打開了本人驗證，執行者自己也要打開（ADR-0352）。
     """
+    if body.auth_secret is not None:
+        check_global_change(AuthService().get_all_users(), await acting_user_id(request, _admin))
     switch_checked = False
     if body.embedding_model is not None and not svc.uses_embedding_model(body.embedding_model):
         if await run_memory_job(

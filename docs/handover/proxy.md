@@ -6,6 +6,11 @@
 
 ## 現況
 
+- **本人驗證的後端核心（2026-12-09，ADR-0352 PR 1a；在分支）**：TOTP 登記與核對、恢復碼、兩層暫停、關閉、當下驗證的單次票（`authorization_gateway.require_fresh_verification`）、帳號之間的規則（改刪使用者、還原、換認證金鑰、寫 `.env`）、還原時清掉驗證狀態。
+  - **路由還沒掛**：`routers/step_up.py` 在 PR 1a 只有測試掛，`main.py` 的 `CORE_ROUTERS` 沒有它，正式 app 打不到（`/auth/register` 公開，先掛會讓自己註冊的帳號擋住沒打開的管理員）。`step_up.py` 在 PR 2 之前沒有產品程式匯入。
+  - PR 2 要接著做：掛路由（`/v1` 對等、hook 設定分類、OpenAPI）、`require_verified_within`（看畫面 24 小時、動作 1 小時）與時間窗常數、四級驗證套到各端點（含沒列到的預設 1 小時與列舉路由的守衛）、表單與 multipart 端點（頭像、聊天上傳）怎麼套當下驗證、前端的驗證視窗與設定頁、24 小時規則、原本重打密碼的地方。
+  - PR 1b：WebAuthn、還原帶回來的驗證方式與恢復碼要重新確認、管理員重設指令。
+  - 給本機執行（継燈 PR 3／6）：`is_step_up_enrolled`、`may_manage_user`／`check_may_manage`、`User.step_up.disabled_at`；「讀不到就當作沒登記」的寬鬆查詢由継燈在 PR 3 加（`local_exec_step_up_ok`），閘門與帳號之間的規則不用它。
 - **任務清單每段對話一張（2026-12-01，ADR-0343 PR 1；在 `dev`，等下一版）**：`services/mission_conversation.board_conversation` 一處決定用哪段對話（對話存在、綁看板擁有者、呼叫者能驅動；對不上落到不屬於任何對話那張，查詢出錯時工具拒絕寫入、只讀路徑當成沒有清單；唯一放寬是持久模式換靈魂後的第一輪，旗標 `ui_persistent_turn`）。`mission_tools`、每輪注入、現在時間區塊、互審都傳這段對話；無痕不列 `mission_tools`（`tools/builtin/offered_schemas.py`）；刪對話與設家路由順便刪清單、搬清單（失敗只記 log）；`main.py` 在資料庫準備好之後呼叫 `prepare_conversation_boards`。舊入口 `GET /v1/ui/mission` 讀的是不屬於任何對話那張，PR 4 換掉；維護者的 Docker 等 PR 4 合併後才更新。
 - **任務清單工具一個動作一個函式（2026-12-02，ADR-0343 PR 2；在 `dev`，等下一版）**：`mission_tools` 只做字面比對分派、錯誤包裝與無條件的收尾 `_finish_action`（PR 3 在那裡送清單事件）；新動作 `add_tasks`、`edit_task`、`remove_task` 寫進合約與兩份 `auth_policies`（GHCR 安裝要手動加，見 [deploy](deploy.md)）。每輪注入查不到對話綁給誰時寫一行「這一輪讀不到清單」（`BOARD_NOT_READ_NOTE`）；讀不懂的清單檔回結構化錯誤、不建議重試；規則擋下與新動作缺參數回結構化的 `validation_error`；已做完的步驟申請互審在蒐證之前就擋；更新有沒有真的寫看 `MissionManager.last_update_written`（鎖裡決定；同一個狀態再標一次、沒帶內容是沒寫），沒寫就不發 TaskCompleted、不記活動。
 - **任務清單舊入口拿掉（2026-12-02，ADR-0343 PR 4；在分支）**：`GET /v1/ui/mission`（與 `/ui/mission`）拿掉、回 404；網頁改讀 `GET /v1/ui/sessions/{session_id}/task-list`。舊入口看 `X-Touka-Soul-ID` 選看板（督導身分看得到 DispatchAgent 那張），新入口只看對話綁的代理人，外部派工的看板不出現在對話裡。舊入口的測試改指新入口或刪掉（都有對應）。

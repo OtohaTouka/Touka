@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+from dataclasses import dataclass
 
 import jwt
 from fastapi import (  # noqa: TC002
@@ -32,7 +33,7 @@ from src.config import (
 from src.core.exceptions import ErrorCode, ToukaException
 from src.core.security import AuthSecretManager
 from src.models.user import LogoutResult, User, UserCreate, UserOut  # noqa: TC001
-from src.services.auth_service import AuthService, access_token_is_stale
+from src.services.auth_service import AuthService, access_token_is_stale, access_token_principal
 from src.services.avatar_service import delete_avatar, save_avatar
 from src.services.gdpr_export_service import create_encrypted_export
 from src.services.isolation.project_binding import clear_owned_projects
@@ -96,6 +97,25 @@ def get_current_user(
     if access_token_is_stale(payload, user):
         raise ToukaException(ErrorCode.AUTH_INVALID_TOKEN)
     return user
+
+
+@dataclass(frozen=True)
+class UserSession:
+    """已登入的人類與這處登入狀態的 ``sid``（本人驗證用，ADR-0352）。"""
+
+    user: User
+    sid: str
+
+
+def get_current_user_session(
+    token: str = Depends(oauth2_scheme),  # noqa: B008
+    user: User = Depends(get_current_user),  # noqa: B008
+) -> UserSession:
+    """``get_current_user`` 再加上這處的 ``sid``；沒有 ``sid`` 的舊卡回 401，讓前端續期換新卡。"""
+    principal = access_token_principal(token)
+    if principal is None or principal[0] != user.id or principal[1] is None:
+        raise ToukaException(ErrorCode.AUTH_INVALID_TOKEN)
+    return UserSession(user=user, sid=principal[1])
 
 
 class LoginRequest(BaseModel):

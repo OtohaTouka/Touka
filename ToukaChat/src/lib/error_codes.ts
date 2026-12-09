@@ -80,6 +80,30 @@ export const ERRORS = {
     msg: "Password re-authentication required for this action",
     i18n: "error.auth.reauth_failed"
   },
+  AUTH_STEP_UP_REQUIRED: {
+    id: 1122,
+    status: 403,
+    msg: "Verify it's you to continue",
+    i18n: "error.auth.step_up_required"
+  },
+  AUTH_STEP_UP_FAILED: {
+    id: 1123,
+    status: 403,
+    msg: "Verification failed",
+    i18n: "error.auth.step_up_failed"
+  },
+  AUTH_STEP_UP_LOCKED: {
+    id: 1124,
+    status: 429,
+    msg: "Too many verification attempts. Please try again later.",
+    i18n: "error.auth.step_up_locked"
+  },
+  AUTH_STEP_UP_UNAVAILABLE: {
+    id: 1125,
+    status: 409,
+    msg: "Verification is not available right now",
+    i18n: "error.auth.step_up_unavailable"
+  },
   SOUL_ALREADY_EXISTS: {
     id: 1401,
     status: 409,
