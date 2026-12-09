@@ -13,11 +13,15 @@ import hashlib
 import hmac
 import json
 import secrets
+from typing import TYPE_CHECKING
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+if TYPE_CHECKING:
+    from src.utils.ui_origin import UiOriginPolicy
 
 # ── 常數（SSOT） ─────────────────────────────────────────────────────
 
@@ -52,6 +56,31 @@ ACCOUNT_FAILURE_WINDOW_SEC = 86400
 # 恢復碼的嘗試上限，只算這處
 RECOVERY_ATTEMPTS_PER_WINDOW = 10
 RECOVERY_WINDOW_SEC = 900
+
+# 通行密鑰（WebAuthn）。RP ID 寫死，不從請求推導；IP 不能當 RP ID，所以只能從 localhost 開
+WEBAUTHN_RP_ID = "localhost"
+WEBAUTHN_RP_NAME = "Touka"
+WEBAUTHN_CHALLENGE_BYTES = 32
+WEBAUTHN_TIMEOUT_MS = 120000  # 給瀏覽器的逾時
+WEBAUTHN_CHALLENGE_TTL_SEC = 180  # 伺服器端：登記、驗證、重新確認的 challenge
+WEBAUTHN_MAX_CREDENTIALS = 10  # 每個帳號
+WEBAUTHN_NAME_MAX_CHARS = 64
+WEBAUTHN_CREDENTIAL_ID_MAX_BYTES = 1023  # 規格上限，套件不檢查
+WEBAUTHN_USER_ID_MAX_BYTES = 64  # 規格上限
+WEBAUTHN_RSA_MIN_BITS = 2048
+WEBAUTHN_CREDENTIAL_JSON_MAX_BYTES = 16384
+# 每處 options＋verify 的記憶體限速（通行密鑰不算兩層失敗、不受暫停）
+WEBAUTHN_ATTEMPTS_PER_WINDOW = 20
+WEBAUTHN_ATTEMPT_WINDOW_SEC = 300
+# 恢復登記（兩種方式）的期限；這段時間是「恢復進行中」，舊方式不能用
+RECOVERY_PENDING_TTL_SEC = 600
+# 重新確認（還原帶回來的方式）第一步到第二步的期限
+RECONFIRM_TTL_SEC = 180
+# 管理員重設請求：放在 users.json 所在資料夾底下的這個子資料夾（備份只收根目錄的 *.json，不收它）；
+# 超過這個時間沒被套用就丟掉
+RESET_REQUEST_DIRNAME = "step_up_reset_requests"
+RESET_REQUEST_MAX_AGE_SEC = 86400
+_DEFAULT_PORTS = {"http": 80, "https": 443}
 
 # 封存格式的版本與金鑰派生用途（換格式時換版本字串）
 _SEAL_VERSION = "v1"
@@ -104,6 +133,23 @@ def window_expired(window_start: int | None, now: int, window_sec: int) -> bool:
         return True
     elapsed = now - window_start
     return elapsed < 0 or elapsed > window_sec
+
+
+# ── 通行密鑰允許的網頁來源 ───────────────────────────────────────────
+
+
+def webauthn_origins(policy: UiOriginPolicy) -> list[str]:
+    """通行密鑰接受的網頁來源：網頁埠的 ``http://localhost:埠``，加上明列的 localhost 來源.
+
+    寫成瀏覽器 ``clientDataJSON.origin`` 的樣子（80／443 省略）；私網 IP、``127.0.0.1`` 都不收
+    （RP ID 是 localhost，瀏覽器在那些位址根本不給用）。
+    """
+    found = {f"http://{WEBAUTHN_RP_ID}:{port}" for port in policy.ports}
+    for scheme, host, port in policy.origins:
+        if host == WEBAUTHN_RP_ID:
+            suffix = "" if _DEFAULT_PORTS.get(scheme) == port else f":{port}"
+            found.add(f"{scheme}://{host}{suffix}")
+    return sorted(found)
 
 
 # ── 請求摘要 ─────────────────────────────────────────────────────────

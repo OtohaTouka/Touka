@@ -806,14 +806,18 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 
 | 來源 | 責任與使用邊界 |
 |---|---|
-| `ToukaProxy/src/utils/step_up_policy.py` | 常數（票與登記期限、恢復碼數量與長度、TOTP 參數、兩層暫停門檻與上限、恢復嘗試上限、`STEP_UP_TICKET_HEADER`）與純判斷：期限（存發出時間）、暫停、計算窗、請求摘要、表單判斷、恢復碼、一次性憑證、TOTP 秘密封存。只在這裡定義 |
+| `ToukaProxy/src/utils/step_up_policy.py` | 常數（票與登記期限、恢復碼數量與長度、TOTP 參數、兩層暫停門檻與上限、恢復嘗試上限、`STEP_UP_TICKET_HEADER`；1b：`WEBAUTHN_*`（RP ID、challenge、期限、把數、大小上限、限速）、`RECOVERY_PENDING_TTL_SEC`、`RECONFIRM_TTL_SEC`、`RESET_REQUEST_DIRNAME`、`RESET_REQUEST_MAX_AGE_SEC`）與純判斷：期限（存發出時間）、暫停、計算窗、請求摘要、表單判斷、恢復碼、一次性憑證、TOTP 秘密封存、通行密鑰接受的來源 `webauthn_origins`。只在這裡定義 |
 | `ToukaProxy/src/utils/totp.py` | RFC 6238 的產生、核對（回傳對上的時間步）與 `otpauth://` 網址 |
 | `ToukaProxy/src/models/step_up.py`、`models/user.py` | users.json 的本人驗證欄位：每處的 `verified_at`、失敗與暫停、恢復嘗試、`fresh_ticket`；帳號層 `User.step_up`。`UserOut` 不帶出 |
-| `ToukaProxy/src/services/step_up_service.py` | 登記、確認、驗證、恢復、重發、關閉、單次票的唯一寫入處（經 `_atomic_users_write`）；當下驗證的判斷 `check_fresh_request`（讀 users.json 出錯一律拒絕）；`is_step_up_enrolled`、帳號之間的規則 `check_global_change`（管理員對使用者的寫入、還原、下載備份、寫 `.env`）、還原中的旗標 |
+| `ToukaProxy/src/services/step_up_service.py` | TOTP 的登記、確認、驗證、恢復，重發恢復碼、移除 TOTP、關閉、單次票、狀態（經 `_atomic_users_write`）；當下驗證的判斷 `check_fresh_request`（讀 users.json 出錯一律拒絕）；帳號之間的規則 `check_global_change`（管理員對使用者的寫入、還原、下載備份、寫 `.env`）、還原中的旗標 |
+| `ToukaProxy/src/services/step_up_core.py` | 本人驗證服務共用的唯一一份：`FreshVerification`（帶票的方式版本）、已登記 `is_step_up_enrolled`、能用的 `usable_totp`／`usable_keys`／`has_usable`、恢復進行中 `recovery_until`、失效規則 `methods_changed`／`turn_off`／`remove_or_turn_off`（ADR-0352 第 15 點的表）、失敗與暫停、恢復的前半段 |
+| `ToukaProxy/src/services/step_up_webauthn_service.py`、`step_up_reconfirm_service.py`、`step_up_reset_service.py` | 通行密鑰的登記、驗證、恢復、重試、移除；重新確認還原帶回來的方式（兩步）；管理員重設請求的寫入與 Proxy 啟動時套用（`apply_step_up_reset_requests`，只在 `main.py` 的 lifespan 呼叫） |
+| `ToukaProxy/src/utils/webauthn_ceremony.py` | 唯一匯入 py_webauthn 的模組（測試釘住）：選項、登記與驗證的核對；補套件不做的 `crossOrigin`、`credential_id` 長度、RSA 長度檢查；任何例外都轉成失敗 |
 | `ToukaProxy/src/utils/env_line.py` 的 `breaks_env_line`、`safe_env_key`、`safe_env_value`、`safe_model_name` | 寫進 `.env` 的鍵與值：兩個讀者（python-dotenv、Docker compose）都讀成同一行、同一個設定（設定精靈的請求模型與 `SetupService.apply` 經 `setup_value_problem`、設定頁 `EnvUpdate`、換嵌入模型的請求模型與 `apply_switch` 都用它） |
 | `ToukaProxy/src/services/authorization_gateway.py` 的 `require_fresh_verification`、`acting_user_id` | 當下驗證的唯一依賴（只從請求取出欄位，交給 `check_fresh_request`）；帳號之間的規則找執行者（Bearer 的 `sub`） |
 | `ToukaProxy/src/core/security.py` 的 `AuthSecretManager.is_persistent` | 認證金鑰下次重啟還是不是同一把（不是就拒絕登記 TOTP；`.env` 存不存在看 `config.env_file_exists`） |
-| `ToukaProxy/scripts/manage_backup.py` 的 `scrub_step_up_verification`、`STEP_UP_SESSION_FIELDS`、`STEP_UP_USER_FIELDS` | 還原時清掉的欄位（腳本不載入 Proxy，名稱由測試核對和 models 一致） |
+| `ToukaProxy/scripts/manage_backup.py` 的 `scrub_step_up_verification`、`STEP_UP_SESSION_FIELDS`、`STEP_UP_USER_FIELDS`、`STEP_UP_MERGE_FIELDS` | 還原時清掉的欄位，以及帶回來的方式和還原前的 users.json 比對（腳本不載入 Proxy，名稱由測試核對和 models 一致） |
+| `ToukaProxy/scripts/step_up_reset.py` | 管理員重設的主機指令：只讀 users.json、寫請求檔，不寫 users.json |
 
 ### 3-K. 資訊安全守衛層：讀 git（ADR-0341）
 

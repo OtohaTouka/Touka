@@ -1,0 +1,286 @@
+"""管理員重設本人驗證（ADR-0352 PR 1b）：主機上的指令只寫請求檔，Proxy 啟動時套用.
+
+全部在 conftest 沙盒：請求檔放在沙盒 users.json 旁的專用資料夾。
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import inspect
+import json
+import os
+from pathlib import Path
+
+import pytest
+from src import main as main_module
+from src.core.security import AuthSecretManager
+from src.models.step_up import StepUpResetRequest
+from src.services import step_up_reset_service as reset
+from src.services import step_up_service as step_module
+from src.services.auth_service import AuthService
+from src.services.step_up_service import StepUpService
+from src.utils import step_up_policy as policy
+from src.utils.totp import totp_code
+
+from tests.helpers.step_up_users import (
+    NO_TICKET,
+    PW,
+    install_clock,
+    isolated_users,
+    login,
+    user_of,
+)
+
+EMAIL = "owner@test.com"
+_SCRIPTS = Path(__file__).resolve().parents[2] / "ToukaProxy" / "scripts"
+
+
+def _load(name: str):
+    # 根目錄也有 scripts 套件，照檔案路徑載入 ToukaProxy 的腳本
+    spec = importlib.util.spec_from_file_location(f"proxy_script_{name}", _SCRIPTS / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+reset_command = _load("step_up_reset")
+manage_backup = _load("manage_backup")
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    return install_clock(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def _clean(monkeypatch):
+    with isolated_users():
+        monkeypatch.setattr(AuthSecretManager, "is_persistent", classmethod(lambda cls: True))
+        step_module.clear_restore_running()
+        folder = reset.reset_request_dir(AuthService())
+        for leftover in folder.glob("*") if folder.is_dir() else []:
+            leftover.unlink()
+        yield
+        for leftover in folder.glob("*") if folder.is_dir() else []:
+            leftover.unlink()
+
+
+@pytest.fixture
+def auth() -> AuthService:
+    return AuthService()
+
+
+def _enrolled(auth, clock):
+    """登記 TOTP、另外再登入一處；回 (使用者 id, 兩個 sid)."""
+    svc = StepUpService(auth)
+    auth.create_user(EMAIL, PW)
+    user_id, sid = login(auth, EMAIL)
+    start = svc.begin_totp(user_id, sid, current_password=PW, fresh=NO_TICKET)
+    code = totp_code(start.secret_base32, clock.now // policy.TOTP_PERIOD_SEC)
+    svc.confirm_totp(user_id, sid, pending_token=start.pending_token, code=code)
+    _, other = login(auth, EMAIL)
+    return user_id, (sid, other)
+
+
+def _requests(auth) -> list:
+    folder = reset.reset_request_dir(auth)
+    return sorted(folder.glob("*")) if folder.is_dir() else []
+
+
+# ── 主機上的指令 ─────────────────────────────────────────────────────
+
+
+def test_without_yes_nothing_is_written(auth, clock, capsys):
+    _enrolled(auth, clock)
+    before = auth.users_file_path.read_bytes()
+    assert reset_command.main(["--user", EMAIL]) == 0
+    assert _requests(auth) == []
+    assert auth.users_file_path.read_bytes() == before
+    out = capsys.readouterr().out
+    assert "--yes" in out and "1 authenticator app" in out
+
+
+def test_yes_writes_only_the_request_file(auth, clock, capsys):
+    user_id, _ = _enrolled(auth, clock)
+    before = auth.users_file_path.read_bytes()
+    assert reset_command.main(["--user", EMAIL, "--yes", "--keep-sessions"]) == 0
+    assert auth.users_file_path.read_bytes() == before
+    (path,) = _requests(auth)
+    request = StepUpResetRequest.model_validate_json(path.read_text(encoding="utf-8"))
+    assert request.user_id == user_id and request.keep_sessions
+    assert request.temp_password_hash is None
+    assert len(request.request_id) == 64
+    assert not list(path.parent.glob("*.tmp"))
+    assert "restart" in capsys.readouterr().out
+
+
+def test_temp_password_is_printed_once_and_only_its_hash_is_stored(auth, clock, capsys):
+    _enrolled(auth, clock)
+    reset_command.main(["--user", EMAIL, "--yes", "--temp-password"])
+    out = capsys.readouterr().out
+    temp = next(line.split(": ", 1)[1] for line in out.splitlines() if "Temporary password" in line)
+    (path,) = _requests(auth)
+    raw = path.read_text(encoding="utf-8")
+    assert temp not in raw
+    request = StepUpResetRequest.model_validate_json(raw)
+    assert auth.verify_password(temp, request.temp_password_hash)
+
+
+def test_an_unknown_account_writes_nothing(auth, clock):
+    assert reset_command.main(["--user", "nobody@test.com", "--yes"]) == 1
+    assert _requests(auth) == []
+
+
+def test_the_backup_does_not_collect_the_request_folder(auth, clock, tmp_path):
+    _enrolled(auth, clock)
+    reset_command.main(["--user", EMAIL, "--yes"])
+    resolver = manage_backup.PathResolver(
+        str(tmp_path), env_path=tmp_path / ".env", data_root=tmp_path,
+        config_dir=auth.users_file_path.parent,
+    )
+    names = [str(arc) for _, arc in manage_backup.BackupEngine(resolver).collect_items()]
+    assert names and not any(policy.RESET_REQUEST_DIRNAME in name for name in names)
+
+
+# ── Proxy 啟動時套用 ─────────────────────────────────────────────────
+
+
+def test_applying_turns_it_off_and_logs_out_everywhere(auth, clock):
+    user_id, _ = _enrolled(auth, clock)
+
+    def _lock(user):
+        user.step_up.locked_at, user.step_up.lock_sec = clock.now, 60
+        user.refresh_sessions[0].step_up_failures = 4
+
+    _mutate(auth, user_id, _lock)
+    role_before = user_of(auth, user_id).role
+    reset_command.main(["--user", EMAIL, "--yes"])
+    assert reset.apply_step_up_reset_requests(auth) == 1
+    user = user_of(auth, user_id)
+    assert user.step_up.totp is None and user.step_up.recovery_code_hashes == []
+    assert user.step_up.lock_sec == 0 and user.step_up.disabled_at == clock.now
+    assert user.refresh_sessions == [] and user.tokens_revoked_at == clock.now
+    assert user.role == role_before
+    assert _requests(auth) == []
+
+
+def test_keep_sessions_keeps_them_but_clears_their_state(auth, clock):
+    user_id, sids = _enrolled(auth, clock)
+    _mutate(auth, user_id, lambda u: setattr(u.refresh_sessions[0], "step_up_failures", 4))
+    reset_command.main(["--user", EMAIL, "--yes", "--keep-sessions"])
+    reset.apply_step_up_reset_requests(auth)
+    user = user_of(auth, user_id)
+    assert sorted(s.sid for s in user.refresh_sessions) == sorted(sids)
+    assert all(s.verified_at is None and s.step_up_failures == 0 for s in user.refresh_sessions)
+
+
+def test_temp_password_replaces_the_password_and_must_be_changed(auth, clock, capsys):
+    user_id, _ = _enrolled(auth, clock)
+    reset_command.main(["--user", EMAIL, "--yes", "--temp-password"])
+    out = capsys.readouterr().out
+    temp = next(line.split(": ", 1)[1] for line in out.splitlines() if "Temporary password" in line)
+    reset.apply_step_up_reset_requests(auth)
+    user = user_of(auth, user_id)
+    assert user.is_temp_password
+    assert auth.verify_password(temp, user.hashed_password)
+    assert not auth.verify_password(PW, user.hashed_password)
+
+
+def test_a_method_change_before_the_restart_does_not_void_the_request(auth, clock):
+    user_id, _ = _enrolled(auth, clock)
+    reset_command.main(["--user", EMAIL, "--yes"])
+    _mutate(auth, user_id, lambda u: setattr(u.step_up, "methods_epoch", 50))
+    assert reset.apply_step_up_reset_requests(auth) == 1
+    assert user_of(auth, user_id).step_up.totp is None
+
+
+def test_a_request_is_applied_only_once_even_if_its_file_stays(auth, clock):
+    user_id, (sid, _) = _enrolled(auth, clock)
+    reset_command.main(["--user", EMAIL, "--yes", "--keep-sessions"])
+    (path,) = _requests(auth)
+    saved = path.read_bytes()
+    reset.apply_step_up_reset_requests(auth)
+    path.write_bytes(saved)  # 刪檔失敗、當掉：請求檔還在
+    clock.tick(60)
+    svc = StepUpService(auth)
+    start = svc.begin_totp(user_id, sid, current_password=PW, fresh=NO_TICKET)
+    code = totp_code(start.secret_base32, clock.now // policy.TOTP_PERIOD_SEC)
+    svc.confirm_totp(user_id, sid, pending_token=start.pending_token, code=code)
+    assert reset.apply_step_up_reset_requests(auth) == 0
+    assert user_of(auth, user_id).step_up.totp is not None
+    assert _requests(auth) == []
+
+
+def test_requests_older_than_a_day_are_dropped(auth, clock):
+    user_id, _ = _enrolled(auth, clock)
+    reset_command.main(["--user", EMAIL, "--yes"])
+    clock.tick(policy.RESET_REQUEST_MAX_AGE_SEC + 1)
+    assert reset.apply_step_up_reset_requests(auth) == 0
+    assert user_of(auth, user_id).step_up.totp is not None
+    assert _requests(auth) == []
+
+
+def test_the_file_content_decides_the_account_not_its_name(auth, clock):
+    user_id, _ = _enrolled(auth, clock)
+    auth.create_user("other@test.com", PW)
+    other = auth.get_user_by_email("other@test.com")
+    reset_command.main(["--user", EMAIL, "--yes"])
+    (path,) = _requests(auth)
+    path.rename(path.parent / reset.reset_request_name(other.id))
+    reset.apply_step_up_reset_requests(auth)
+    assert user_of(auth, user_id).step_up.totp is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges on Windows")
+def test_links_are_not_followed(auth, clock, tmp_path):
+    user_id, _ = _enrolled(auth, clock)
+    reset_command.main(["--user", EMAIL, "--yes"])
+    (path,) = _requests(auth)
+    target = tmp_path / "elsewhere.json"
+    path.rename(target)
+    path.symlink_to(target)
+    assert reset.apply_step_up_reset_requests(auth) == 0
+    assert user_of(auth, user_id).step_up.totp is not None
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["not json", json.dumps({"request_id": "x"}), json.dumps({"extra": 1})],
+)
+def test_broken_requests_only_warn_and_are_removed(auth, clock, content):
+    user_id, _ = _enrolled(auth, clock)
+    folder = reset.reset_request_dir(auth)
+    folder.mkdir(exist_ok=True)
+    (folder / "broken.json").write_text(content, encoding="utf-8")
+    assert reset.apply_step_up_reset_requests(auth) == 0
+    assert _requests(auth) == []
+    assert user_of(auth, user_id).step_up.totp is not None
+
+
+def test_unknown_users_and_unreadable_users_json_only_warn(auth, clock, monkeypatch):
+    _enrolled(auth, clock)
+    reset_command.main(["--user", EMAIL, "--yes"])
+    (path,) = _requests(auth)
+    request = StepUpResetRequest.model_validate_json(path.read_text(encoding="utf-8"))
+    path.write_text(request.model_copy(update={"user_id": "gone"}).model_dump_json(), "utf-8")
+    assert reset.apply_step_up_reset_requests(auth) == 0
+    reset_command.main(["--user", EMAIL, "--yes"])
+
+    def _broken(_self):
+        raise OSError
+
+    monkeypatch.setattr(AuthService, "_read_users", _broken)
+    assert reset.apply_step_up_reset_requests(auth) == 0
+
+
+def test_only_the_proxy_lifespan_applies_requests():
+    assert "apply_step_up_reset_requests" in inspect.getsource(main_module._lifespan_runtime)
+
+
+def _mutate(auth, user_id, change):
+    def _apply(users):
+        for user in users:
+            if user.id == user_id:
+                change(user)
+
+    auth._atomic_users_write(_apply)

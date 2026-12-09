@@ -133,6 +133,7 @@ from .services.permission_service import permission_service
 from .services.resource_manager import resource_manager
 from .services.skill_service import skill_service
 from .services.sns_gateway import sns_gateway
+from .services.step_up_reset_service import apply_step_up_reset_requests
 from .services.subagent_results import prune_expired_results
 from .services.zone_file_response import zone_file_response
 from .tools.builtin import builtin_tools_schema, tool_registry
@@ -386,6 +387,9 @@ async def _lifespan_runtime(
         AuthService().ensure_admin_user(all_agent_ids)
     except Exception as e:
         logger.error(f"❌ Failed to bootstrap admin user: {e}", exc_info=True)
+
+    # ADR-0352：套用主機上留下的本人驗證重設請求（只在這裡；命令列工具不會套用）。不會丟錯誤
+    apply_step_up_reset_requests()
 
     # 初始化 Context 並存入 app.state（SSOT：與計分卡 CLI 共用 build_base_context）
     app.state.context = build_base_context()

@@ -106,8 +106,14 @@ PUBLISH_RETRY_DELAY_S = 0.5
 _SUPPORTS_DIR_FSYNC = os.name != "nt"  # Windows 不支援對資料夾 fsync
 # 本人驗證（ADR-0352）：還原時清掉的欄位。腳本不載入 Proxy，名稱由測試核對和 models 一致。
 USERS_FILENAME = "users.json"
-STEP_UP_SESSION_FIELDS = ("verified_at", "fresh_ticket")
-STEP_UP_USER_FIELDS = ("pending_totp",)
+STEP_UP_SESSION_FIELDS = ("verified_at", "fresh_ticket", "webauthn_challenge", "pending_reconfirm")
+STEP_UP_USER_FIELDS = ("pending_totp", "pending_webauthn")
+# 還原比對（PR 1b）讀寫的欄位
+STEP_UP_MERGE_FIELDS = (
+    "totp", "webauthn", "secret_sealed", "last_counter", "needs_reconfirm", "credential_id",
+    "public_key", "sign_count", "recovery_code_hashes", "methods_epoch", "enabled_at",
+    "disabled_at",
+)
 
 
 class OAuthRestoreConflictError(RuntimeError):
@@ -122,12 +128,114 @@ def _env_key(line: str) -> str | None:
     return key or None
 
 
-def scrub_step_up_verification(raw: bytes) -> bytes:
-    """清掉備份裡 users.json 的本人驗證狀態（ADR-0352）.
+def _user_id(user: object) -> str | None:
+    """使用者的 id；不是字串（清單、物件不能拿來對照）一律當成沒有."""
+    uid = user.get("id") if isinstance(user, dict) else None
+    return uid if isinstance(uid, str) else None
 
-    還原會連同已登出、被撤銷的登入狀態一起蓋回來；它們的驗證時間、單次票，以及每個帳號登記中
-    的秘密都清掉，登記好的驗證方式與恢復碼不動。讀不懂就原樣回傳、不中斷還原（那時 .env 已經
-    蓋回去了）；Proxy 讀到壞檔會拒絕，結果一樣。
+
+def _users_by_id(raw: bytes | None) -> dict[str, dict] | None:
+    """還原前 users.json 的使用者（以 id 對照）；不存在或讀不懂回 None."""
+    try:
+        doc = json.loads(raw.decode("utf-8")) if raw is not None else None
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    users = doc.get("users") if isinstance(doc, dict) else None
+    if not isinstance(users, list):
+        return None
+    return {uid: u for u in users if (uid := _user_id(u)) is not None}
+
+
+def _larger(*values: object) -> int | None:
+    found = [v for v in values if isinstance(v, int) and not isinstance(v, bool)]
+    return max(found) if found else None
+
+
+def _readable(step_up: object) -> bool:
+    """看得懂的 step_up：totp 是物件或空、通行密鑰是物件清單、恢復碼是字串清單."""
+    if not isinstance(step_up, dict):
+        return False
+    totp = step_up.get("totp")
+    keys = step_up.get("webauthn", [])
+    codes = step_up.get("recovery_code_hashes", [])
+    return (
+        (totp is None or isinstance(totp, dict))
+        and isinstance(keys, list) and all(isinstance(k, dict) for k in keys)
+        and isinstance(codes, list) and all(isinstance(c, str) for c in codes)
+    )
+
+
+def _wait_all(step_up: dict, *, keep_codes: bool = False) -> None:
+    """帶回來的方式（看得懂的那些）全部待確認；``keep_codes`` 為假時清空恢復碼."""
+    totp = step_up.get("totp")
+    if isinstance(totp, dict):
+        totp["needs_reconfirm"] = True
+    keys = step_up.get("webauthn")
+    for key in keys if isinstance(keys, list) else []:
+        if isinstance(key, dict):
+            key["needs_reconfirm"] = True
+    if not keep_codes:
+        step_up["recovery_code_hashes"] = []
+
+
+def _merge_totp(totp: dict, before: object) -> None:
+    sealed = totp.get("secret_sealed")
+    if not isinstance(before, dict) or not isinstance(sealed, str) or sealed != before.get(
+        "secret_sealed"
+    ):
+        totp["needs_reconfirm"] = True
+        return
+    totp["needs_reconfirm"] = bool(totp.get("needs_reconfirm") or before.get("needs_reconfirm"))
+    totp["last_counter"] = _larger(totp.get("last_counter"), before.get("last_counter"))
+
+
+def _merge_key(key: dict, before_keys: list) -> None:
+    cid = key.get("credential_id")
+    match = next((b for b in before_keys if b.get("credential_id") == cid), None)
+    if match is None:
+        key["needs_reconfirm"] = True
+    elif match.get("public_key") == key.get("public_key"):
+        key["needs_reconfirm"] = bool(key.get("needs_reconfirm") or match.get("needs_reconfirm"))
+        key["sign_count"] = _larger(key.get("sign_count"), match.get("sign_count")) or 0
+    else:
+        key["public_key"], key["sign_count"] = match.get("public_key"), match.get("sign_count")
+        key["needs_reconfirm"] = True
+
+
+def _merge_step_up(step_up: dict, prior_user: dict | None, *, reinstall: bool) -> None:
+    """備份帶回來的驗證方式和還原前比（ADR-0352 PR 1b 還原比對）；結果不比任一邊寬鬆."""
+    prior = prior_user.get("step_up") if prior_user is not None else None
+    prior_epoch = prior.get("methods_epoch") if isinstance(prior, dict) else None
+    step_up["methods_epoch"] = (_larger(step_up.get("methods_epoch"), prior_epoch) or 0) + 1
+    unknown_prior = prior_user is not None and prior is not None and not _readable(prior)
+    if not _readable(step_up) or unknown_prior:
+        _wait_all(step_up)
+    elif prior_user is None:
+        _wait_all(step_up, keep_codes=reinstall)
+    elif not isinstance(prior, dict) or (prior.get("totp") is None and not prior.get("webauthn")):
+        step_up.update(
+            totp=None, webauthn=[], recovery_code_hashes=[], enabled_at=None,
+            disabled_at=prior.get("disabled_at") if isinstance(prior, dict) else None,
+        )
+    else:
+        totp = step_up.get("totp")
+        if isinstance(totp, dict):
+            _merge_totp(totp, prior.get("totp"))
+        for key in step_up.get("webauthn", []):
+            _merge_key(key, prior.get("webauthn", []))
+        before_codes = set(prior.get("recovery_code_hashes", []))
+        codes = step_up.get("recovery_code_hashes", [])
+        step_up["recovery_code_hashes"] = [h for h in codes if h in before_codes]
+
+
+def scrub_step_up_verification(raw: bytes, current: bytes | None) -> bytes:
+    """清掉備份裡 users.json 的本人驗證狀態，並和還原前的比對（ADR-0352）.
+
+    還原會連同已登出、被撤銷的登入狀態一起蓋回來；它們的驗證時間、單次票、challenge 與重新確認，
+    以及每個帳號登記中的秘密都清掉。帶回來的驗證方式和 ``current``（還原前目的地的 users.json，
+    不存在或讀不到是 None）比對：同一個留著（計數取大）、不同或只有備份有的待確認、恢復碼取交集、
+    還原前已關閉的移除、方式版本取大加一；備份裡沒有任何帳號還在（重灌後還原）時保留備份的
+    恢復碼。讀不懂就原樣回傳、不中斷還原（那時 .env 已經蓋回去了）；Proxy 讀到壞檔會拒絕。
     """
     try:
         doc = json.loads(raw.decode("utf-8"))
@@ -136,6 +244,8 @@ def scrub_step_up_verification(raw: bytes) -> bytes:
     users = doc.get("users") if isinstance(doc, dict) else None
     if not isinstance(users, list):
         return raw
+    before = _users_by_id(current)
+    reinstall = before is None or not any(_user_id(u) in before for u in users)
     for user in users:
         if not isinstance(user, dict):
             continue
@@ -148,6 +258,9 @@ def scrub_step_up_verification(raw: bytes) -> bytes:
         if isinstance(step_up, dict):
             for name in STEP_UP_USER_FIELDS:
                 step_up[name] = None
+            uid = _user_id(user)
+            prior_user = before.get(uid) if before is not None and uid is not None else None
+            _merge_step_up(step_up, prior_user, reinstall=reinstall)
     return json.dumps(doc, indent=2, ensure_ascii=False).encode("utf-8")
 
 
@@ -177,7 +290,12 @@ def restore_proxy_config_member(
     名稱也一樣清：大小寫不分、會去掉結尾句點與空白的檔案系統上，它們寫的就是 users.json。
     """
     if arcname.rstrip(". ").casefold() == USERS_FILENAME:
-        _write_atomically(Path(config_dir) / arcname, scrub_step_up_verification(zipf.read(member)))
+        dst = Path(config_dir) / arcname
+        try:
+            current = dst.read_bytes()
+        except OSError:
+            current = None
+        _write_atomically(dst, scrub_step_up_verification(zipf.read(member), current))
         return
     zipf.extract(member, config_dir)
     # Move to correct location if needed (Zip preserves structure)

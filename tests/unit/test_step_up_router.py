@@ -14,12 +14,15 @@ from src.core.security import AuthSecretManager
 from src.main import CORE_ROUTERS
 from src.main import app as real_app
 from src.routers import step_up as step_up_router
+from src.services import step_up_core
 from src.services import step_up_service as step_module
 from src.services.auth_service import AuthService
 from src.utils import step_up_policy as policy
 from src.utils.time_utils import get_current_epoch
 from src.utils.totp import totp_code
+from src.utils.ui_origin import UI_ORIGIN_POLICY
 
+from tests.helpers.soft_authenticator import SoftAuthenticator, challenge_of
 from tests.helpers.step_up_users import isolated_users
 
 PW = "RouterStepPass123!"
@@ -56,7 +59,7 @@ def _clean(monkeypatch):
 @pytest.fixture
 def clock(monkeypatch) -> Clock:
     c = Clock()
-    monkeypatch.setattr(step_module, "get_current_epoch", c)
+    monkeypatch.setattr(step_up_core, "get_current_epoch", c)
     return c
 
 
@@ -112,7 +115,24 @@ MUTATING = [
     ("POST", "/auth/step-up/recovery", {"current_password": PW, "code": "x"}),
     ("POST", "/auth/step-up/recovery-codes", None),
     ("DELETE", "/auth/step-up/totp", None),
+    ("POST", "/auth/step-up/webauthn/register/begin", {"current_password": PW}),
+    (
+        "POST", "/auth/step-up/webauthn/register/confirm",
+        {"pending_token": "x", "credential": {}, "name": "x"},
+    ),
+    ("POST", "/auth/step-up/webauthn/options", None),
+    ("POST", "/auth/step-up/recovery/webauthn", {"current_password": PW, "code": "x"}),
+    ("POST", "/auth/step-up/recovery/webauthn/retry", {"pending_token": "x"}),
+    ("POST", "/auth/step-up/reconfirm/begin", {"current_password": PW, "method": "totp"}),
+    ("POST", "/auth/step-up/reconfirm/confirm", {"reconfirm_token": "x", "code": "123456"}),
+    ("DELETE", "/auth/step-up/webauthn/AAAA", None),
+    ("DELETE", "/auth/step-up", None),
 ]
+
+
+@pytest.mark.parametrize(("method", "url", "body"), MUTATING)
+def test_every_endpoint_needs_a_signed_in_session(client, clock, method, url, body):
+    assert client.request(method, url, json=body).status_code == 401
 
 
 @pytest.mark.parametrize(("method", "url", "body"), MUTATING)
@@ -238,3 +258,122 @@ def test_extra_fields_are_rejected(client, clock):
         "/auth/step-up/totp/begin", json={"current_password": PW, "role": "admin"}, headers=headers
     )
     assert resp.status_code == 422
+
+
+# ── 通行密鑰（PR 1b） ───────────────────────────────────────────────
+
+ORIGIN = policy.webauthn_origins(UI_ORIGIN_POLICY)[0]
+TOO_BIG = "y" * policy.WEBAUTHN_CREDENTIAL_JSON_MAX_BYTES
+
+
+def _enroll_key(client, headers) -> SoftAuthenticator:
+    start = client.post(
+        "/auth/step-up/webauthn/register/begin", json={"current_password": PW}, headers=headers
+    )
+    assert start.status_code == 200 and start.headers["cache-control"] == "no-store"
+    body = start.json()
+    key = SoftAuthenticator()
+    done = client.post(
+        "/auth/step-up/webauthn/register/confirm",
+        json={
+            "pending_token": body["pending_token"], "name": "laptop",
+            "credential": key.register(challenge_of(body["options"]), origin=ORIGIN),
+        },
+        headers=headers,
+    )
+    assert done.status_code == 200 and done.headers["cache-control"] == "no-store"
+    assert len(done.json()["recovery_codes"]) == policy.RECOVERY_CODE_COUNT
+    return key
+
+
+def _key_ticket(client, key, headers, digest):
+    options = client.post("/auth/step-up/webauthn/options", headers=headers).json()["options"]
+    verified = client.post(
+        "/auth/step-up/verify",
+        json={
+            "method": "webauthn", "digest": digest,
+            "credential": key.assertion(challenge_of(options), origin=ORIGIN),
+        },
+        headers=headers,
+    )
+    assert verified.status_code == 200
+    return verified.json()["ticket"]
+
+
+def test_passkey_flow_through_the_endpoints(client, clock):
+    headers = _login()
+    key = _enroll_key(client, headers)
+    status = client.get("/auth/step-up/status", headers=headers).json()
+    assert status["usable"] is True and status["webauthn_origins"]
+    assert [m["type"] for m in status["methods"]] == ["webauthn"]
+    url = "/auth/step-up/recovery-codes"
+    digest = client.post(url, headers=headers).json()["detail"]["step_up"]["digest"]
+    ticket = _key_ticket(client, key, headers, digest)
+    assert client.post(url, headers={**headers, HEADER: ticket}).status_code == 200
+
+
+def test_removing_the_only_key_and_turning_off_go_through_a_ticket(client, clock):
+    headers = _login()
+    key = _enroll_key(client, headers)
+    url = f"/auth/step-up/webauthn/{key.id}"
+    digest = client.delete(url, headers=headers).json()["detail"]["step_up"]["digest"]
+    ticket = _key_ticket(client, key, headers, digest)
+    resp = client.delete(url, headers={**headers, HEADER: ticket})
+    assert resp.status_code == 200 and resp.json()["enrolled"] is False
+    secret, _ = _enroll(client, clock, headers)
+    resp = _fresh(client, clock, secret, headers, "DELETE", "/auth/step-up")
+    assert resp.status_code == 200 and resp.json()["enrolled"] is False
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"method": "webauthn", "code": "123456"},
+        {"method": "totp"},
+        {"method": "totp", "code": "123456", "credential": {}},
+        {"method": "webauthn", "credential": {"x": TOO_BIG}},
+    ],
+)
+def test_verify_needs_exactly_the_matching_proof(client, clock, body):
+    headers = _login()
+    assert client.post("/auth/step-up/verify", json=body, headers=headers).status_code == 422
+
+
+def test_passkey_attempts_are_limited_per_session(client, clock):
+    headers = _login()
+    _enroll_key(client, headers)
+    for _ in range(policy.WEBAUTHN_ATTEMPTS_PER_WINDOW):
+        assert client.post("/auth/step-up/webauthn/options", headers=headers).status_code == 200
+    limited = client.post("/auth/step-up/webauthn/options", headers=headers)
+    assert limited.status_code == 429
+    assert limited.json()["detail"]["code"] == "AUTH_STEP_UP_LOCKED"
+    other = AuthService().authenticate_user("owner@test.com", PW)["access_token"]
+    other_headers = {"Authorization": f"Bearer {other}"}
+    assert client.post("/auth/step-up/webauthn/options", headers=other_headers).status_code == 200
+
+
+def test_passkey_recovery_and_retry_through_the_endpoints(client, clock):
+    headers = _login()
+    _, codes = _enroll(client, clock, headers)
+    start = client.post(
+        "/auth/step-up/recovery/webauthn", json={"current_password": PW, "code": codes[0]},
+        headers=headers,
+    )
+    assert start.status_code == 200 and start.headers["cache-control"] == "no-store"
+    token = start.json()["pending_token"]
+    retry = client.post(
+        "/auth/step-up/recovery/webauthn/retry", json={"pending_token": token}, headers=headers
+    )
+    assert retry.status_code == 200
+    assert retry.json()["options"]["challenge"] != start.json()["options"]["challenge"]
+
+
+def test_reconfirm_begin_needs_a_ticket(client, clock):
+    headers = _login()
+    _enroll(client, clock, headers)
+    resp = client.post(
+        "/auth/step-up/reconfirm/begin", json={"current_password": PW, "method": "totp"},
+        headers=headers,
+    )
+    assert resp.status_code == 403
+    assert resp.json()["detail"]["code"] == "AUTH_STEP_UP_REQUIRED"

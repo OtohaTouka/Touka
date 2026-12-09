@@ -10,6 +10,7 @@ import pytest
 from src.core.exceptions import ToukaException
 from src.core.security import AuthSecretManager
 from src.services import auth_service as auth_module
+from src.services import step_up_core
 from src.services import step_up_service as step_module
 from src.services.auth_service import AuthService
 from src.services.step_up_service import StepUpService, is_step_up_enrolled
@@ -17,7 +18,7 @@ from src.services.user_service import UserService
 from src.utils import step_up_policy as policy
 from src.utils.totp import totp_code
 
-from tests.helpers.step_up_users import isolated_users
+from tests.helpers.step_up_users import NO_TICKET, isolated_users, ticket_for
 
 PW = "StepUpPass123!"
 T0 = 1_800_000_000
@@ -39,7 +40,7 @@ class Clock:
 def clock(monkeypatch) -> Clock:
     c = Clock()
     monkeypatch.setattr(auth_module, "get_current_epoch", c)
-    monkeypatch.setattr(step_module, "get_current_epoch", c)
+    monkeypatch.setattr(step_up_core, "get_current_epoch", c)
     return c
 
 
@@ -91,7 +92,7 @@ def _enroll(auth, svc, clock, email="owner@test.com"):
     """建帳號、登入、登記 TOTP；回傳 (user_id, sid, secret, recovery_codes)。"""
     auth.create_user(email, PW)
     user_id, sid = _login(auth, email)
-    start = svc.begin_totp(user_id, sid, current_password=PW, fresh_consumed=False)
+    start = svc.begin_totp(user_id, sid, current_password=PW, fresh=NO_TICKET)
     done = svc.confirm_totp(
         user_id, sid, pending_token=start.pending_token, code=_code(start.secret_base32, clock)
     )
@@ -109,10 +110,10 @@ def test_enable_requires_the_password(auth, svc, clock):
     auth.create_user("a@test.com", PW)
     user_id, sid = _login(auth, "a@test.com")
     with pytest.raises(ToukaException) as exc:
-        svc.begin_totp(user_id, sid, current_password="wrong-password", fresh_consumed=False)
+        svc.begin_totp(user_id, sid, current_password="wrong-password", fresh=NO_TICKET)
     assert _err(exc) == "AUTH_REAUTH_FAILED"
     with pytest.raises(ToukaException) as exc:
-        svc.begin_totp(user_id, sid, current_password=None, fresh_consumed=False)
+        svc.begin_totp(user_id, sid, current_password=None, fresh=NO_TICKET)
     assert _err(exc) == "AUTH_REAUTH_FAILED"
     assert _session(auth, user_id, sid).step_up_failures == 2
 
@@ -122,9 +123,9 @@ def test_wrong_enable_passwords_lock_this_session(auth, svc, clock):
     user_id, sid = _login(auth, "a@test.com")
     for _ in range(policy.SESSION_FAILURE_THRESHOLD):
         with pytest.raises(ToukaException):
-            svc.begin_totp(user_id, sid, current_password="wrong-password", fresh_consumed=False)
+            svc.begin_totp(user_id, sid, current_password="wrong-password", fresh=NO_TICKET)
     with pytest.raises(ToukaException) as exc:
-        svc.begin_totp(user_id, sid, current_password=PW, fresh_consumed=False)
+        svc.begin_totp(user_id, sid, current_password=PW, fresh=NO_TICKET)
     assert _err(exc) == "AUTH_STEP_UP_LOCKED"
 
 
@@ -133,14 +134,14 @@ def test_enable_is_refused_while_the_auth_secret_may_change(auth, svc, clock, mo
     auth.create_user("a@test.com", PW)
     user_id, sid = _login(auth, "a@test.com")
     with pytest.raises(ToukaException) as exc:
-        svc.begin_totp(user_id, sid, current_password=PW, fresh_consumed=False)
+        svc.begin_totp(user_id, sid, current_password=PW, fresh=NO_TICKET)
     assert _err(exc) == "AUTH_STEP_UP_UNAVAILABLE"
 
 
 def test_begin_returns_secret_uri_and_one_time_token_and_stores_only_hashes(auth, svc, clock):
     auth.create_user("a@test.com", PW)
     user_id, sid = _login(auth, "a@test.com")
-    start = svc.begin_totp(user_id, sid, current_password=PW, fresh_consumed=False)
+    start = svc.begin_totp(user_id, sid, current_password=PW, fresh=NO_TICKET)
     assert start.otpauth_uri.startswith("otpauth://totp/")
     assert start.expires_in == policy.PENDING_TOTP_TTL_SEC
     pending = _user(auth, user_id).step_up.pending_totp
@@ -155,7 +156,7 @@ def test_confirm_enables_issues_codes_and_resets_other_sessions(auth, svc, clock
     auth.create_user("a@test.com", PW)
     user_id, sid = _login(auth, "a@test.com")
     _, other_sid = _login(auth, "a@test.com")
-    start = svc.begin_totp(user_id, sid, current_password=PW, fresh_consumed=False)
+    start = svc.begin_totp(user_id, sid, current_password=PW, fresh=NO_TICKET)
     done = svc.confirm_totp(
         user_id, sid, pending_token=start.pending_token, code=_code(start.secret_base32, clock)
     )
@@ -175,7 +176,7 @@ def test_confirm_enables_issues_codes_and_resets_other_sessions(auth, svc, clock
 def test_confirm_needs_the_one_time_token_and_bad_tokens_count_nothing(auth, svc, clock):
     auth.create_user("a@test.com", PW)
     user_id, sid = _login(auth, "a@test.com")
-    start = svc.begin_totp(user_id, sid, current_password=PW, fresh_consumed=False)
+    start = svc.begin_totp(user_id, sid, current_password=PW, fresh=NO_TICKET)
     good = _code(start.secret_base32, clock)
     for token in ["", "x" * 43, start.pending_token + "x"]:
         with pytest.raises(ToukaException) as exc:
@@ -191,7 +192,7 @@ def test_confirm_from_another_session_or_after_expiry_is_refused(auth, svc, cloc
     auth.create_user("a@test.com", PW)
     user_id, sid = _login(auth, "a@test.com")
     _, other_sid = _login(auth, "a@test.com")
-    start = svc.begin_totp(user_id, sid, current_password=PW, fresh_consumed=False)
+    start = svc.begin_totp(user_id, sid, current_password=PW, fresh=NO_TICKET)
     with pytest.raises(ToukaException):
         svc.confirm_totp(
             user_id, other_sid, pending_token=start.pending_token,
@@ -208,7 +209,7 @@ def test_confirm_from_another_session_or_after_expiry_is_refused(auth, svc, cloc
 def test_wrong_confirm_codes_do_not_void_the_pending_or_count_failures(auth, svc, clock):
     auth.create_user("a@test.com", PW)
     user_id, sid = _login(auth, "a@test.com")
-    start = svc.begin_totp(user_id, sid, current_password=PW, fresh_consumed=False)
+    start = svc.begin_totp(user_id, sid, current_password=PW, fresh=NO_TICKET)
     for _ in range(10):
         with pytest.raises(ToukaException) as exc:
             svc.confirm_totp(user_id, sid, pending_token=start.pending_token, code="000000")
@@ -223,7 +224,7 @@ def test_wrong_confirm_codes_do_not_void_the_pending_or_count_failures(auth, svc
 def test_enrolled_account_cannot_begin_without_a_fresh_ticket(auth, svc, clock):
     user_id, sid, _, _ = _enroll(auth, svc, clock)
     with pytest.raises(ToukaException) as exc:
-        svc.begin_totp(user_id, sid, current_password=PW, fresh_consumed=False)
+        svc.begin_totp(user_id, sid, current_password=PW, fresh=NO_TICKET)
     assert _err(exc) == "AUTH_STEP_UP_REQUIRED"
     assert _session(auth, user_id, sid).step_up_failures == 0
 
@@ -233,7 +234,7 @@ def test_replace_swaps_the_secret_and_resets_other_sessions(auth, svc, clock):
     _, other_sid = _login(auth, "owner@test.com")
     clock.tick(30)
     svc.verify(user_id, other_sid, code=_code(old_secret, clock), digest=None)
-    start = svc.begin_totp(user_id, sid, current_password=None, fresh_consumed=True)
+    start = svc.begin_totp(user_id, sid, current_password=None, fresh=ticket_for(auth, user_id))
     assert _user(auth, user_id).step_up.pending_totp.purpose == "replace"
     clock.tick(30)
     done = svc.confirm_totp(
@@ -252,10 +253,10 @@ def test_replace_swaps_the_secret_and_resets_other_sessions(auth, svc, clock):
 def test_confirm_rechecks_the_purpose(auth, svc, clock):
     auth.create_user("a@test.com", PW)
     user_id, sid = _login(auth, "a@test.com")
-    first = svc.begin_totp(user_id, sid, current_password=PW, fresh_consumed=False)
+    first = svc.begin_totp(user_id, sid, current_password=PW, fresh=NO_TICKET)
     # 另一處搶先打開了本人驗證：原本 enable 的 pending 不能再拿來蓋掉
     _, other_sid = _login(auth, "a@test.com")
-    second = svc.begin_totp(user_id, other_sid, current_password=PW, fresh_consumed=False)
+    second = svc.begin_totp(user_id, other_sid, current_password=PW, fresh=NO_TICKET)
     svc.confirm_totp(
         user_id, other_sid, pending_token=second.pending_token,
         code=_code(second.secret_base32, clock),
@@ -285,7 +286,7 @@ def test_verify_sets_verified_at_and_a_code_cannot_be_reused(auth, svc, clock):
 def test_the_enrolment_code_cannot_be_replayed_for_verify(auth, svc, clock):
     auth.create_user("a@test.com", PW)
     user_id, sid = _login(auth, "a@test.com")
-    start = svc.begin_totp(user_id, sid, current_password=PW, fresh_consumed=False)
+    start = svc.begin_totp(user_id, sid, current_password=PW, fresh=NO_TICKET)
     code = _code(start.secret_base32, clock)
     svc.confirm_totp(user_id, sid, pending_token=start.pending_token, code=code)
     with pytest.raises(ToukaException):
@@ -298,9 +299,9 @@ def test_verify_with_digest_issues_a_single_use_ticket(auth, svc, clock):
     result = svc.verify(user_id, sid, code=_code(secret, clock), digest=DIGEST)
     assert result.ticket
     assert result.ticket not in auth.users_file_path.read_text(encoding="utf-8")
-    assert not svc.consume_fresh_ticket(user_id, sid, ticket=result.ticket, digest="b" * 64)
-    assert svc.consume_fresh_ticket(user_id, sid, ticket=result.ticket, digest=DIGEST)
-    assert not svc.consume_fresh_ticket(user_id, sid, ticket=result.ticket, digest=DIGEST)
+    assert svc.consume_fresh_ticket(user_id, sid, ticket=result.ticket, digest="b" * 64) is None
+    assert svc.consume_fresh_ticket(user_id, sid, ticket=result.ticket, digest=DIGEST) is not None
+    assert svc.consume_fresh_ticket(user_id, sid, ticket=result.ticket, digest=DIGEST) is None
 
 
 def test_ticket_is_bound_to_its_session_and_expires(auth, svc, clock):
@@ -308,9 +309,9 @@ def test_ticket_is_bound_to_its_session_and_expires(auth, svc, clock):
     _, other_sid = _login(auth, "owner@test.com")
     clock.tick(30)
     ticket = svc.verify(user_id, sid, code=_code(secret, clock), digest=DIGEST).ticket
-    assert not svc.consume_fresh_ticket(user_id, other_sid, ticket=ticket, digest=DIGEST)
+    assert svc.consume_fresh_ticket(user_id, other_sid, ticket=ticket, digest=DIGEST) is None
     clock.tick(policy.FRESH_TICKET_TTL_SEC + 1)
-    assert not svc.consume_fresh_ticket(user_id, sid, ticket=ticket, digest=DIGEST)
+    assert svc.consume_fresh_ticket(user_id, sid, ticket=ticket, digest=DIGEST) is None
 
 
 def test_ticket_issued_in_the_future_is_refused(auth, svc, clock):
@@ -318,7 +319,7 @@ def test_ticket_issued_in_the_future_is_refused(auth, svc, clock):
     clock.tick(30)
     ticket = svc.verify(user_id, sid, code=_code(secret, clock), digest=DIGEST).ticket
     clock.tick(-10)
-    assert not svc.consume_fresh_ticket(user_id, sid, ticket=ticket, digest=DIGEST)
+    assert svc.consume_fresh_ticket(user_id, sid, ticket=ticket, digest=DIGEST) is None
 
 
 def test_session_lock_kicks_in_at_threshold_and_locked_attempts_are_not_checked(auth, svc, clock):
@@ -480,18 +481,19 @@ def test_a_used_recovery_code_cannot_be_used_again(auth, svc, clock):
         svc.recover(user_id, sid, current_password=PW, code=codes[0])
 
 
-def test_recovery_secret_is_not_reachable_from_another_session(auth, svc, clock):
+def test_another_session_cannot_take_over_a_recovery_without_its_token(auth, svc, clock):
+    # 恢復確認不綁那一處（ADR-0352 R3-M2），所以登記憑證是唯一的防線：它只在恢復的回應裡出現
     user_id, sid, _, codes = _enroll(auth, svc, clock)
     _, thief_sid = _login(auth, "owner@test.com")
     start = svc.recover(user_id, sid, current_password=PW, code=codes[0])
     with pytest.raises(ToukaException):
         svc.confirm_totp(
-            user_id, thief_sid, pending_token=start.pending_token,
+            user_id, thief_sid, pending_token="stolen-guess",
             code=_code(start.secret_base32, clock),
         )
     with pytest.raises(ToukaException) as exc:
-        svc.begin_totp(user_id, thief_sid, current_password=PW, fresh_consumed=False)
-    assert _err(exc) == "AUTH_STEP_UP_REQUIRED"
+        svc.begin_totp(user_id, thief_sid, current_password=PW, fresh=NO_TICKET)
+    assert _err(exc) == "AUTH_STEP_UP_UNAVAILABLE"
     assert _user(auth, user_id).step_up.pending_totp.sid == sid
 
 
@@ -501,9 +503,9 @@ def test_recovery_secret_is_not_reachable_from_another_session(auth, svc, clock)
 def test_regenerating_codes_needs_a_fresh_ticket_and_voids_old_ones(auth, svc, clock):
     user_id, sid, _, codes = _enroll(auth, svc, clock)
     with pytest.raises(ToukaException) as exc:
-        svc.regenerate_recovery_codes(user_id, sid, fresh_consumed=False)
+        svc.regenerate_recovery_codes(user_id, sid, fresh=NO_TICKET)
     assert _err(exc) == "AUTH_STEP_UP_REQUIRED"
-    new_codes = svc.regenerate_recovery_codes(user_id, sid, fresh_consumed=True)
+    new_codes = svc.regenerate_recovery_codes(user_id, sid, fresh=ticket_for(auth, user_id))
     assert len(new_codes) == policy.RECOVERY_CODE_COUNT and set(new_codes).isdisjoint(codes)
     with pytest.raises(ToukaException):
         svc.recover(user_id, sid, current_password=PW, code=codes[0])
@@ -515,16 +517,16 @@ def test_disable_needs_a_fresh_ticket_and_clears_everything_at_once(auth, svc, c
     clock.tick(30)
     ticket = svc.verify(user_id, other_sid, code=_code(secret, clock), digest=DIGEST).ticket
     with pytest.raises(ToukaException) as exc:
-        svc.disable(user_id, sid, fresh_consumed=False)
+        svc.disable(user_id, sid, fresh=NO_TICKET)
     assert _err(exc) == "AUTH_STEP_UP_REQUIRED"
-    svc.disable(user_id, sid, fresh_consumed=True)
+    svc.disable(user_id, sid, fresh=ticket_for(auth, user_id))
     user = _user(auth, user_id)
     assert not is_step_up_enrolled(user)
     assert user.step_up.recovery_code_hashes == []
     assert user.step_up.pending_totp is None
     assert user.step_up.disabled_at == clock.now and user.step_up.enabled_at is None
     assert all(s.verified_at is None and s.fresh_ticket is None for s in user.refresh_sessions)
-    assert not svc.consume_fresh_ticket(user_id, other_sid, ticket=ticket, digest=DIGEST)
+    assert svc.consume_fresh_ticket(user_id, other_sid, ticket=ticket, digest=DIGEST) is None
 
 
 # ── 和登入狀態的關係 ─────────────────────────────────────────────────
@@ -534,7 +536,7 @@ def test_refresh_keeps_verified_at_new_login_starts_unverified(auth, svc, clock)
     auth.create_user("a@test.com", PW)
     tokens = auth.authenticate_user("a@test.com", PW)
     user_id, sid = auth.get_user_by_email("a@test.com").id, _sid(tokens)
-    start = svc.begin_totp(user_id, sid, current_password=PW, fresh_consumed=False)
+    start = svc.begin_totp(user_id, sid, current_password=PW, fresh=NO_TICKET)
     svc.confirm_totp(
         user_id, sid, pending_token=start.pending_token, code=_code(start.secret_base32, clock)
     )
@@ -551,7 +553,7 @@ def test_logout_everywhere_removes_verification(auth, svc, clock):
     auth.create_user("a@test.com", PW)
     tokens = auth.authenticate_user("a@test.com", PW)
     user_id, sid = auth.get_user_by_email("a@test.com").id, _sid(tokens)
-    start = svc.begin_totp(user_id, sid, current_password=PW, fresh_consumed=False)
+    start = svc.begin_totp(user_id, sid, current_password=PW, fresh=NO_TICKET)
     svc.confirm_totp(
         user_id, sid, pending_token=start.pending_token, code=_code(start.secret_base32, clock)
     )
@@ -566,7 +568,7 @@ def test_reuse_detection_removes_verification(auth, svc, clock):
     auth.create_user("a@test.com", PW)
     tokens = auth.authenticate_user("a@test.com", PW)
     user_id, sid = auth.get_user_by_email("a@test.com").id, _sid(tokens)
-    start = svc.begin_totp(user_id, sid, current_password=PW, fresh_consumed=False)
+    start = svc.begin_totp(user_id, sid, current_password=PW, fresh=NO_TICKET)
     svc.confirm_totp(
         user_id, sid, pending_token=start.pending_token, code=_code(start.secret_base32, clock)
     )
@@ -603,7 +605,7 @@ def test_password_changed_outside_the_lock_voids_begin(auth, svc, clock, monkeyp
 
     monkeypatch.setattr(AuthService, "verify_password", verify_then_change)
     with pytest.raises(ToukaException) as exc:
-        svc.begin_totp(user_id, sid, current_password=PW, fresh_consumed=False)
+        svc.begin_totp(user_id, sid, current_password=PW, fresh=NO_TICKET)
     assert _err(exc) == "AUTH_REAUTH_FAILED"
     assert _user(auth, user_id).step_up.pending_totp is None
 

@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI, File, UploadFile
 from fastapi.testclient import TestClient
 from src.core.security import AuthSecretManager
 from src.models.identity import AgentIdentity
-from src.models.step_up import FreshTicket, TotpCredential
+from src.models.step_up import FreshTicket, TotpCredential, WebAuthnCredential
 from src.services import step_up_service as step_module
 from src.services.auth_service import AuthService
 from src.services.authorization_gateway import require_fresh_verification
@@ -34,6 +34,13 @@ async def act(
     fresh: FreshVerification = Depends(require_fresh_verification),  # noqa: B008
 ) -> dict:
     return {"consumed": fresh.consumed, "payload": payload}
+
+
+@app.post("/act-epoch")
+async def act_epoch(
+    fresh: FreshVerification = Depends(require_fresh_verification),  # noqa: B008
+) -> dict:
+    return {"consumed": fresh.consumed, "epoch": fresh.epoch}
 
 
 @app.post("/upload")
@@ -81,14 +88,16 @@ def _enroll(user_id: str) -> None:
     AuthService()._atomic_users_write(_mutate)
 
 
-def _seed_ticket(user_id: str, sid: str, digest: str, *, issued_at: int | None = None) -> None:
+def _seed_ticket(
+    user_id: str, sid: str, digest: str, *, issued_at: int | None = None, epoch: int = 0
+) -> None:
     issued = int(get_current_epoch()) if issued_at is None else issued_at
 
     def _mutate(users):
         user = next(u for u in users if u.id == user_id)
         session = next(s for s in user.refresh_sessions if s.sid == sid)
         session.fresh_ticket = FreshTicket(
-            ticket_hash=policy.token_hash(TICKET), digest=digest, issued_at=issued
+            ticket_hash=policy.token_hash(TICKET), digest=digest, issued_at=issued, epoch=epoch
         )
 
     AuthService()._atomic_users_write(_mutate)
@@ -248,3 +257,31 @@ def test_running_restore_refuses_fresh_actions_once_anyone_is_enrolled(client):
     resp = client.post("/act", json={"x": 1}, headers=_bearer(token, **{HEADER: TICKET}))
     assert resp.status_code == 409
     assert resp.json()["detail"]["code"] == "AUTH_STEP_UP_UNAVAILABLE"
+
+
+@pytest.mark.parametrize("waiting", [False, True])
+def test_passkey_only_or_waiting_only_accounts_still_need_a_ticket(client, waiting):
+    """只有通行密鑰、或只剩還原後待確認的方式，仍算已登記（PR 1b）。"""
+    user_id, _, token = _login("key@test.com")
+
+    def _mutate(users):
+        user = next(u for u in users if u.id == user_id)
+        user.step_up.webauthn = [
+            WebAuthnCredential(
+                credential_id="AAAA", public_key="BBBB", sign_count=0, created_at=1,
+                name="key", needs_reconfirm=waiting,
+            )
+        ]
+
+    AuthService()._atomic_users_write(_mutate)
+    _required_digest(client.post("/act", json={"x": 1}, headers=_bearer(token)))
+
+
+def test_the_gate_hands_on_the_epoch_of_the_used_ticket(client):
+    """端點拿票的方式版本和現在的比，方式組合改過就要重驗（PR 1b）。"""
+    user_id, sid, token = _login("on@test.com")
+    _enroll(user_id)
+    digest = _required_digest(client.post("/act-epoch", headers=_bearer(token)))
+    _seed_ticket(user_id, sid, digest, epoch=7)
+    ok = client.post("/act-epoch", headers=_bearer(token, **{HEADER: TICKET}))
+    assert ok.json() == {"consumed": True, "epoch": 7}
