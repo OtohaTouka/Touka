@@ -19,7 +19,6 @@ from touka_local.protocol import (
     ERROR_NEEDS_NEW_PAIRING,
     ERROR_NOT_PAIRED,
     ERROR_PAIRING_CHANGED,
-    ERROR_PROTOCOL_MISMATCH,
     JOB_ID,
     PROTOCOL_VERSION,
     SIGNATURE_HEADER,
@@ -252,8 +251,8 @@ class ToukaClient:
                 raise AuthLost from exc
             if exc.code == _HTTP_CONFLICT:
                 name = _error_of(exc)
-                if name == ERROR_PROTOCOL_MISMATCH:
-                    raise ProtocolMismatch from exc
+                # 「版本不符」不在這裡認：打招呼剛核對過版號相同，這個 409 沒有章，
+                # 冒充者可以拿它叫人重裝；真的是 Touka 中途升級，下一次打招呼會說（ADR-0353）
                 if name == ERROR_NEEDS_NEW_PAIRING:
                     raise HelloRefused(_HELLO_REFUSALS[name]) from exc
             exc.close()

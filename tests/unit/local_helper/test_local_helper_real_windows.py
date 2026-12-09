@@ -39,6 +39,7 @@ from touka_local.view import (
     QUIT_LABEL,
     TRAY_TITLE,
     close_hint_text,
+    connection_text,
     tray_notice,
     tray_tooltip,
 )
@@ -620,6 +621,19 @@ def _press_close(window, monkeypatch: pytest.MonkeyPatch) -> None:
     root = window._root
     root.tk.call(root.protocol("WM_DELETE_WINDOW"))
     assert asked == []
+
+
+@pytest.mark.parametrize(
+    "state", ["not_touka", "touka_older", "unpaired", "needs_new_pairing", "pairing_changed"]
+)
+def test_long_connection_texts_wrap_inside_the_window(shown_window, state: str) -> None:
+    """冒充者造成的狀態說明很長，又是唯一的對策（ADR-0353）：狀態列要換行，不能被切掉。"""
+    window, _requests = shown_window
+    window._service.state = state
+    window._refresh()
+    window._root.update()
+    assert window._status.cget("text").endswith(connection_text(state))
+    assert window._status.winfo_reqwidth() <= window._display.px(app_module._MAIN_WRAP)
 
 
 def test_the_close_button_only_hides_the_window(shown_window, monkeypatch) -> None:

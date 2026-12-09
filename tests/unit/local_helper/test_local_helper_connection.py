@@ -434,7 +434,8 @@ def test_a_forged_proof_for_another_protocol_is_not_touka() -> None:
     ("poll", "error"),
     [
         (_http_error(401), AuthLost),
-        (_http_error(409, _error_body("LOCAL_HELPER_PROTOCOL_MISMATCH")), ProtocolMismatch),
+        # 打招呼剛核對過版號相同：沒有章的「版本不符」不叫人重裝（ADR-0353）
+        (_http_error(409, _error_body("LOCAL_HELPER_PROTOCOL_MISMATCH")), ConnectionLost),
         (_http_error(409, _error_body("LOCAL_HELPER_NEEDS_NEW_PAIRING")), HelloRefused),
         (_http_error(409, b"{}"), ConnectionLost),
         (_http_error(400), ConnectionLost),

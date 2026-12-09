@@ -475,7 +475,13 @@ class MainWindow:
     # --- 版面 ---
 
     def _build_status(self, frame: ttk.Frame) -> None:
-        self._status = ttk.Label(frame, text="", font=self._display.font(11, "bold"))
+        # 冒充者造成的狀態說明很長，又是唯一的對策（ADR-0353）：要換行，不能被切掉
+        self._status = ttk.Label(
+            frame,
+            text="",
+            font=self._display.font(11, "bold"),
+            wraplength=self._display.px(_MAIN_WRAP),
+        )
         self._status.pack(anchor="w")
         pairing = ttk.Frame(frame)
         pairing.pack(fill="x", pady=(6, 10))

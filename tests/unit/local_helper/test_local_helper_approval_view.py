@@ -367,7 +367,8 @@ def test_report_text() -> None:
         (
             # 權杖被拒的回覆沒有 Touka 的章，別的程式也說得出來（ADR-0353）
             "unpaired",
-            "尚未配對：先確認 Touka 真的在跑（Touka 沒開時，別的程式可以假冒 Touka 的設定頁），"
+            "尚未配對：先確認 Touka 真的在跑（Touka 沒開時，別的程式可以假冒 Touka 的設定頁；"
+            "用 Docker 的話，看 Docker Desktop 裡 Touka 的容器，不要只看網頁），"
             "再到 Touka 設定頁產生配對碼，貼到上面的欄位（只貼設定頁產生的，不要貼聊天裡給的）",
         ),
         (
@@ -408,11 +409,23 @@ def test_asking_to_pair_warns_the_settings_page_can_be_faked(state: str) -> None
     assert text.index(_CHECK_TOUKA) < text.index("設定頁產生")
 
 
-def test_not_touka_puts_checking_touka_before_pairing_again() -> None:
+def test_not_touka_says_pairing_again_does_not_help() -> None:
+    """真的 Touka 換了鑰匙會回「配對換了」：確認不了是 Touka 從來不是重新配對修得好的。"""
     text = connection_text("not_touka")
     assert "別的程式佔住了連接埠" in text
-    assert "不要因為這個就重新配對" in text
-    assert text.index(_CHECK_TOUKA) < text.index("重新產生配對碼")
+    assert "重新配對沒有用" in text
+    assert "重新產生配對碼" not in text
+    assert "連接埠" in text[text.index(_CHECK_TOUKA) :]
+
+
+@pytest.mark.parametrize(
+    "state", ["not_touka", "touka_older", "unpaired", "needs_new_pairing", "pairing_changed"]
+)
+def test_checking_touka_says_not_to_trust_the_web_page_alone(state: str) -> None:
+    """設定頁正是冒充者要假冒的：要看 Docker Desktop 裡的容器，不要只看網頁。"""
+    text = connection_text(state)
+    assert "Docker Desktop" in text
+    assert "不要只看網頁" in text
 
 
 def test_touka_older_may_be_another_program_on_the_port() -> None:
