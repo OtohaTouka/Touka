@@ -45,9 +45,12 @@ class Clock:
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
+    # 別的測試模擬還原成功時行程不會真的重啟，「還原中」的旗標會留著
     with isolated_users():
         monkeypatch.setattr(AuthSecretManager, "is_persistent", classmethod(lambda cls: True))
+        step_module.clear_restore_running()
         yield
+        step_module.clear_restore_running()
 
 
 @pytest.fixture
