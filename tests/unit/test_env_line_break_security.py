@@ -137,7 +137,13 @@ def test_setup_service_refuses_odd_model_names(env_file, name):
         {"embedding_model": "x\\' TOUKA_CONFIG_DIR=/attacker/dir #"},
     ],
 )
-def test_setup_endpoint_refuses_an_injected_setting(env_file, body):
+def test_setup_endpoint_refuses_an_injected_setting(env_file, monkeypatch, body):
+    """請求模型就擋下：不會先拿去記憶工作者評估換模型。"""
+    evaluated: list[str] = []
+    monkeypatch.setattr(
+        embedding_service, "model_change_requires_confirmation",
+        lambda m: evaluated.append(m) or False,
+    )
     _admin(require_admin)
     app.dependency_overrides[get_setup_service] = lambda: SetupService(
         env_file_path=str(env_file)
@@ -145,6 +151,7 @@ def test_setup_endpoint_refuses_an_injected_setting(env_file, body):
     with TestClient(app, raise_server_exceptions=False) as client:
         resp = client.post("/admin/setup/apply", json=body)
     assert resp.status_code == 422
+    assert evaluated == []
     assert env_file.read_text(encoding="utf-8") == ORIGINAL
 
 
