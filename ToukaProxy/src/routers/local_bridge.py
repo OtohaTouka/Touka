@@ -8,6 +8,7 @@
 - 協議第 5 版：小幫手送權杖之前先打招呼，Touka 用配對鑰匙推導的鑰匙蓋章回去；poll 回覆原文
   也蓋章（標頭 ``X-Touka-Local-Signature``），小幫手核對過才照做。
 - 租約：小幫手回報、Touka 只記著給配對的人看，只能要求結束（收回租約不驗本人驗證）。
+  配對的人本人驗證不 OK 時，poll 回覆帶不綁編號的結束要求（ADR-0353 決定 8）。
 """
 
 import hmac
@@ -22,6 +23,7 @@ from src.models.local_bridge import (
     MAX_JOB_RESULT_BYTES,
     PROTOCOL_VERSION,
     SIGNATURE_HEADER,
+    LocalEndLease,
     LocalFolderList,
     LocalFolderReport,
     LocalHelloRequest,
@@ -55,6 +57,7 @@ from src.services.local_bridge import (
     revoke_signer,
 )
 from src.services.local_bridge_pairing import get_local_pairing_store
+from src.services.local_lease_signal import local_exec_step_up_ok
 from src.utils.csrf_guard import require_trusted_origin, verify_origin
 from src.utils.local_bridge_host import is_loopback_host
 from src.utils.local_bridge_signing import decision_key_from_hex, key_id, sign_hello, sign_poll
@@ -238,21 +241,31 @@ async def poll(
     if key is None:
         # 沒有鑰匙就蓋不了章：絕不回沒蓋章的 200
         raise ToukaException(ErrorCode.LOCAL_HELPER_NEEDS_NEW_PAIRING)
+    # 只在小幫手回報有租約時查本人驗證，不必每次 poll 都讀使用者檔（ADR-0353 決定 8）
+    keep_lease = req.lease is None or (
+        pairing.human_id is not None and local_exec_step_up_ok(pairing.human_id)
+    )
     response = await get_local_bridge().poll(
-        pairing.generation, req.helper_version, hold=POLL_HOLD_SECONDS, lease=req.lease
+        pairing.generation,
+        req.helper_version,
+        hold=POLL_HOLD_SECONDS if keep_lease else 0,
+        lease=req.lease,
     )
     if response is None:
         raise ToukaException(ErrorCode.LOCAL_HELPER_INVALID_TOKEN)
-    reply = response.model_copy(
-        update={
-            "host_mount_roots": host_mount_roots(
-                settings.HOST_WORKSPACE_ROOT,
-                settings.SANCTUARY_DATA_PATH,
-                settings.MEMORY_SYSTEM_SRC_DIR,
-                settings.HEARTBEAT_CONFIG_DIR,
-            )
-        }
+    mounts = host_mount_roots(
+        settings.HOST_WORKSPACE_ROOT,
+        settings.SANCTUARY_DATA_PATH,
+        settings.MEMORY_SYSTEM_SRC_DIR,
+        settings.HEARTBEAT_CONFIG_DIR,
     )
+    if keep_lease:
+        reply = response.model_copy(update={"host_mount_roots": mounts})
+    else:
+        # 不綁編號：任何租約都結束，也蓋過配對的人先前要結束的那一個
+        reply = response.model_copy(
+            update={"host_mount_roots": mounts, "end_lease": LocalEndLease(lease_id=None)}
+        )
     return _signed_reply(reply, key, req.helper_nonce)
 
 

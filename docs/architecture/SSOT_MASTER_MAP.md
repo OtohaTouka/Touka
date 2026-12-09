@@ -710,6 +710,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | 先確認是 Touka、poll 回覆的章（ADR-0353） | 通道鑰匙、鑰匙編號、`sign_hello`、`sign_poll` 在 Touka `utils/local_bridge_signing.py` 與小幫手 `touka_local/signing.py`（小幫手另有 `hello_proof_ok`、`poll_signature_ok`；三方用同一組固定測資）；章的標頭 `SIGNATURE_HEADER` 在兩邊的 `protocol.py`／`models/local_bridge.py`，parity 測試核對；打招呼的格式永久不變 |
 | 打招呼只收本機的 Host（ADR-0353） | `ToukaProxy/src/utils/local_bridge_host.py` 的 `is_loopback_host` |
 | 小幫手回報的租約（Touka 端，只供參考，ADR-0353） | `ToukaProxy/src/services/local_bridge.py` 的 `lease_active`（之後的閘門也只用它）、`lease_status`、`request_end_lease`；上限 `MAX_LEASE_SECONDS` 在 `models/local_bridge.py`，小幫手 `protocol.py` 另存一份 |
+| 本人驗證不 OK 就結束租約的寬鬆查詢（ADR-0353 決定 8） | `ToukaProxy/src/services/local_lease_signal.py` 的 `local_exec_step_up_ok`（只准 `routers/local_bridge.py` 的 poll 用，`tests/unit/test_local_lease_signal.py` 釘住；閘門用 ADR-0352 的嚴格判斷） |
 | 核准前的預覽 | `ToukaProxy/src/services/tool_previews.py`（註冊表 `PREVIEWERS`） |
 | 小幫手沒做成時的說法 | `ToukaProxy/src/services/local_bridge_results.py` |
 | 風險下限 | `ToukaProxy/src/models/safety.py` 的 `MIN_TOOL_RISK` |

@@ -20,6 +20,7 @@ from src.routers import local_bridge as router_module
 from src.services.identity_router import get_verified_identity
 from src.services.local_bridge import LocalBridge
 from src.services.local_bridge_pairing import LocalPairingStore
+from src.services.local_lease_signal import local_exec_step_up_ok
 from src.utils.local_bridge_signing import key_id, sign_hello, sign_poll
 from src.utils.local_bridge_token import hash_token
 from touka_local.protocol import SIGNATURE_HEADER, error_name
@@ -48,6 +49,8 @@ def wired(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[LocalPairi
     monkeypatch.setattr(router_module, "get_local_bridge", lambda: bridge)
     monkeypatch.setattr(router_module, "get_local_pairing_store", lambda: store)
     monkeypatch.setattr(router_module, "POLL_HOLD_SECONDS", 0)
+    # 預設配對的人本人驗證 OK；要看結束訊號的測試再換掉
+    monkeypatch.setattr(router_module, "local_exec_step_up_ok", lambda _human: True)
     yield store
     app.dependency_overrides.clear()
 
@@ -322,3 +325,82 @@ def test_only_the_paired_human_sees_or_ends_the_lease(
 def test_a_malformed_lease_report_is_refused(client: TestClient, lease: dict[str, Any]) -> None:
     token, _key = _pair(client)
     assert _poll(client, token, lease=lease).status_code == 422
+
+
+# --- 本人驗證不 OK 就結束租約（ADR-0353 決定 8） ---
+
+LEASE = {"id": LEASE_ID, "remaining_seconds": 3600}
+
+
+def _asking(monkeypatch: pytest.MonkeyPatch, answer: bool) -> list[str]:
+    asked: list[str] = []
+
+    def _check(human_id: str) -> bool:
+        asked.append(human_id)
+        return answer
+
+    monkeypatch.setattr(router_module, "local_exec_step_up_ok", _check)
+    return asked
+
+
+def test_a_lease_ends_when_step_up_is_not_ok(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token, key = _pair(client)
+    asked = _asking(monkeypatch, False)
+    reply = _poll(client, token, lease=LEASE)
+    assert reply.status_code == 200
+    assert reply.json()["end_lease"] == {"lease_id": None}
+    # 結束訊號在蓋章的原文裡
+    assert reply.headers[SIGNATURE_HEADER] == sign_poll(key, nonce=NONCE, body=reply.content)
+    assert asked == [ADMIN.agent_id]
+
+
+def test_a_lease_stays_when_step_up_is_ok(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token, _key = _pair(client)
+    asked = _asking(monkeypatch, True)
+    assert _poll(client, token, lease=LEASE).json()["end_lease"] is None
+    assert asked == [ADMIN.agent_id]
+
+
+def test_step_up_is_only_read_while_a_lease_is_reported(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token, _key = _pair(client)
+    asked = _asking(monkeypatch, False)
+    assert _poll(client, token, lease=None).json()["end_lease"] is None
+    assert asked == []
+
+
+def test_step_up_ending_reaches_any_lease_even_after_an_ask_to_end(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """配對的人要結束 L 之後，本人驗證又不 OK：不綁編號的結束比較強。"""
+    token, _key = _pair(client)
+    _poll(client, token, lease=LEASE)
+    assert client.post(END_URL, json={"lease_id": LEASE_ID}, headers=ORIGIN).status_code == 200
+    _asking(monkeypatch, False)
+    assert _poll(client, token, lease=LEASE).json()["end_lease"] == {"lease_id": None}
+
+
+def test_the_end_signal_is_sent_without_waiting(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """要結束時不等滿一次 poll 的時間，馬上回。"""
+    token, _key = _pair(client)
+    monkeypatch.setattr(router_module, "POLL_HOLD_SECONDS", 30)
+    _asking(monkeypatch, False)
+    started = time.monotonic()
+    assert _poll(client, token, lease=LEASE).json()["end_lease"] == {"lease_id": None}
+    assert time.monotonic() - started < 10
+
+
+def test_an_unknown_person_ends_the_lease_with_the_real_lookup(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """沙盒的使用者檔裡沒有這個人：真的查詢回「不 OK」，往收緊的方向。"""
+    token, _key = _pair(client)
+    monkeypatch.setattr(router_module, "local_exec_step_up_ok", local_exec_step_up_ok)
+    assert _poll(client, token, lease=LEASE).json()["end_lease"] == {"lease_id": None}
