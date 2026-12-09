@@ -264,7 +264,11 @@ class LocalBridge:
             self._mismatch = (self._clock(), protocol)
 
     def lease_active(self) -> bool:
-        """小幫手在線、回報有租約、還沒到期。PR 6 的閘門也用這一個判斷。"""
+        """小幫手在線、回報有租約、還沒到期。
+
+        只反映小幫手的回報（本人驗證不 OK 時路由不記租約）；PR 6 的閘門用它之外，
+        派工當下還要另外嚴格查本人驗證（ADR-0353）。
+        """
         lease = self._lease
         return self.online and lease is not None and self._clock() < lease[1]
 

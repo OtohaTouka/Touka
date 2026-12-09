@@ -357,6 +357,19 @@ def test_a_lease_ends_when_step_up_is_not_ok(
     assert asked == [ADMIN.agent_id]
 
 
+def test_a_lease_being_ended_for_step_up_is_not_shown_as_active(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """本人驗證不 OK 時 Touka 自己要求結束：不把那個租約記成有效（之後的閘門不會誤用）。"""
+    token, _key = _pair(client)
+    _asking(monkeypatch, False)
+    _poll(client, token, lease=LEASE)
+    assert client.get(LEASE_URL).json()["state"] == "none"
+    _asking(monkeypatch, True)
+    _poll(client, token, lease=LEASE)
+    assert client.get(LEASE_URL).json()["state"] == "active"
+
+
 def test_a_lease_stays_when_step_up_is_ok(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

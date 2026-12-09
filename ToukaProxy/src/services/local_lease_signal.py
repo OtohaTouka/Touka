@@ -1,8 +1,9 @@
 """本人驗證不 OK 時要小幫手結束租約（ADR-0353 決定 8）.
 
-寬鬆查詢：只用來發「結束租約」的訊號。讀不到、正在還原、沒登記、找不到人都回 False，
-也就是「要結束」，方向是收緊。任何閘門與帳號之間的規則都不准用它（ADR-0352：閘門讀不到要擋，
-不能當成「沒登記」）；``tests/unit/test_local_lease_signal.py`` 釘住它只被
+寬鬆查詢：只用來發「結束租約」的訊號。讀不到、正在還原、沒登記、找不到人，以及查的時候
+出任何錯，都回 False，也就是「要結束」，方向是收緊（出錯變成 500 的話，結束訊號就漏送了）。
+任何閘門與帳號之間的規則都不准用它（ADR-0352：閘門讀不到要擋，不能當成「沒登記」）；
+``tests/unit/test_local_lease_signal.py`` 釘住它只被
 ``routers/local_bridge.py`` 的 ``poll`` 呼叫。
 """
 
@@ -31,14 +32,21 @@ class UserSource(Protocol):
 
 def local_exec_step_up_ok(human_id: str, users: UserSource | None = None) -> bool:
     """配對的人登記了本人驗證、讀得到、沒有正在還原。只供結束租約的訊號用。"""
+    try:
+        return _enrolled(human_id, users)
+    except (ToukaException, OSError, ValueError):
+        logger.warning("Step-up state unreadable; asking the local helper to end its lease")
+        return False
+    except Exception:
+        # 紀錄缺欄位、還原或升級到一半這類沒預料到的錯：一樣要小幫手結束租約，不往外丟
+        logger.exception("Step-up check failed; asking the local helper to end its lease")
+        return False
+
+
+def _enrolled(human_id: str, users: UserSource | None) -> bool:
     if restore_running():
         # 還原中使用者檔可能已經被蓋回，不讀
         return False
-    try:
-        everyone = (users or AuthService()).get_all_users()
-    except (ToukaException, OSError, ValueError):
-        # 讀不到就要小幫手結束租約（收緊），不往外丟；其他錯誤照常變成 500
-        logger.warning("Step-up state unreadable; asking the local helper to end its lease")
-        return False
+    everyone = (users or AuthService()).get_all_users()
     person = next((u for u in everyone if u.id == human_id), None)
     return person is not None and is_step_up_enrolled(person)

@@ -252,7 +252,8 @@ async def poll(
         pairing.generation,
         req.helper_version,
         hold=POLL_HOLD_SECONDS if keep_lease else 0,
-        lease=req.lease,
+        # 要求結束的租約不記成有效：之後的閘門與設定頁都不會把它當成還在
+        lease=req.lease if keep_lease else None,
     )
     if response is None:
         raise ToukaException(ErrorCode.LOCAL_HELPER_INVALID_TOKEN)

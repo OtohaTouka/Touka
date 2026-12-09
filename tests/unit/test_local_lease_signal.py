@@ -92,6 +92,28 @@ def test_an_unreadable_user_file_is_not_ok(error: Exception) -> None:
     assert local_exec_step_up_ok("owner", _Users(error=error)) is False
 
 
+@pytest.mark.parametrize("error", [TypeError("bad record"), KeyError("id"), AttributeError("x")])
+def test_an_unexpected_error_is_not_ok(error: Exception) -> None:
+    """查不了就要小幫手結束租約：沒預料到的錯誤也一樣，不能變成 500、漏送結束訊號。"""
+    assert local_exec_step_up_ok("owner", _Users(error=error)) is False
+
+
+def test_an_unexpected_error_while_checking_restore_is_not_ok(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _broken() -> bool:
+        raise LookupError
+
+    monkeypatch.setattr(module, "restore_running", _broken)
+    assert local_exec_step_up_ok("owner", _Users([_user("owner", enrolled=True)])) is False
+
+
+def test_an_odd_user_record_is_not_ok() -> None:
+    """紀錄缺欄位（還原或升級到一半）：判斷時丟的錯也算不 OK。"""
+    odd = SimpleNamespace(id="owner")
+    assert local_exec_step_up_ok("owner", _Users([odd])) is False
+
+
 def _python_files() -> list[str]:
     """產品與腳本的 .py：只走程式所在的資料夾，不走 ``data``、測試、虛擬環境與 node_modules。"""
     found: list[str] = []
