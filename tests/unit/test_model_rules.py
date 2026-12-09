@@ -100,23 +100,33 @@ def test_normalize_thinking(model, thinking, expected):
     assert normalize_thinking(model, thinking) == expected
 
 
+# 輸出上限照官方 All models 表（2026-12-10 查證，ADR-0254 修訂）：128K／64K；表上沒有的、
+# 認不出的維持原值（16,000 或 8,192）；4.5 以前照舊 8,192（輸入＋上限超過 200K 會被拒）。
 @pytest.mark.parametrize(("model", "thinking", "max_out", "cache_min", "mid_system"), [
-    ("claude-fable-5-1", "default_on", 16000, 512, True),
-    ("claude-mythos-5-1", "default_on", 16000, 512, True),
-    # Mythos Preview 不在官方中途 system 名單（M9-R1a）
+    ("claude-fable-5-2", "default_on", 128_000, 512, True),
+    ("claude-fable-5-1", "default_on", 128_000, 512, True),
+    ("claude-fable-5", "default_on", 128_000, 512, True),
+    ("claude-mythos-5-2", "default_on", 128_000, 512, True),
+    ("claude-mythos-5-1", "default_on", 128_000, 512, True),
+    ("claude-fable-6", "default_on", 16000, 512, True),  # 官方頁還沒有：照舊
+    ("claude-mythos-5-3", "default_on", 16000, 512, True),
+    # Mythos Preview 不在官方中途 system 名單（M9-R1a）；官方表沒列輸出上限：照舊
     ("claude-mythos-preview", "default_on", 16000, 2048, False),  # 門檻 2,048（R-3a）
-    ("claude-opus-5-5", "default_on", 16000, 512, True),
-    ("claude-sonnet-5-5", "default_on", 16000, 512, True),
-    ("claude-haiku-5-5", "default_on", 16000, 512, True),
-    ("claude-opus-5", "default_on", 16000, 512, True),
-    ("claude-sonnet-5", "default_on", 16000, 1024, False),
-    ("claude-opus-4-8", "adaptive", 16000, 1024, True),
-    ("claude-opus-4-7", "adaptive", 16000, 2048, False),
-    ("claude-opus-4-6", "adaptive", 16000, 4096, False),
-    ("claude-sonnet-4-6", "adaptive", 16000, 1024, False),
-    ("claude-opus-4-5-20251101", "budget", 16000, 4096, False),
-    ("claude-sonnet-4-5-20250929", "budget", 16000, 1024, False),
-    ("claude-haiku-4-5-20251001", "budget", 16000, 4096, False),
+    ("claude-opus-5-5", "default_on", 128_000, 512, True),
+    ("claude-sonnet-5-5", "default_on", 128_000, 512, True),
+    ("claude-haiku-5-5", "default_on", 128_000, 512, True),
+    ("claude-5-5", "default_on", 16000, 512, True),  # 5.5 認不出系列：照舊
+    ("claude-opus-5-6", "default_on", 16000, 512, True),  # 5.6 以後還沒查：照舊
+    ("claude-opus-5", "default_on", 128_000, 512, True),
+    ("claude-sonnet-5", "default_on", 128_000, 1024, False),
+    ("claude-haiku-5", "default_on", 16000, 512, True),  # 官方頁沒有：照舊
+    ("claude-opus-4-8", "adaptive", 128_000, 1024, True),
+    ("claude-opus-4-7", "adaptive", 128_000, 2048, False),
+    ("claude-opus-4-6", "adaptive", 128_000, 4096, False),
+    ("claude-sonnet-4-6", "adaptive", 128_000, 1024, False),
+    ("claude-opus-4-5-20251101", "budget", 64_000, 4096, False),
+    ("claude-sonnet-4-5-20250929", "budget", 64_000, 1024, False),
+    ("claude-haiku-4-5-20251001", "budget", 64_000, 4096, False),
     ("claude-opus-4-1-20250805", "budget", 8192, 1024, False),  # SDK 非串流上限 8192
     ("claude-sonnet-4-20250514", "budget", 8192, 1024, False),
     ("claude-3-5-haiku-20241022", "budget", 8192, 2048, False),
@@ -154,7 +164,7 @@ def test_gpt6_rows(model, responses, required):
 
 
 @pytest.mark.parametrize(("model", "requested", "budget", "sent"), [
-    ("claude-opus-5-5", None, None, 16000),
+    ("claude-opus-5-5", None, None, 128_000),
     ("claude-opus-5-5", 21333, None, 21333),
     ("claude-opus-5-5", 32768, None, 32768),  # 轉換器不壓；非串流上限在送出當下（見三種情形）
     ("claude-sonnet-4-20250514", 64000, None, 64000),
@@ -163,7 +173,7 @@ def test_gpt6_rows(model, responses, required):
     ("claude-opus-4-1-20250805", 32768, None, 32768),
     ("claude-opus-4-0", 16000, None, 16000),
     ("claude-haiku-4-5", 2048, 4000, 5024),  # budget 思考：至少 budget＋1,024
-    ("claude-haiku-4-5", None, 4000, 16000),
+    ("claude-haiku-4-5", None, 4000, 64_000),
     ("claude-opus-4-1-20250805", 1000, 4000, 5024),
     ("claude-opus-4-1-20250805", 32768, 4000, 32768),
     # R-3a：default_on 思考的型號請求值太小時提高到 8,192（思考會吃掉額度）；其他型號照請求值
@@ -213,8 +223,11 @@ def test_effort_levels_and_thinking_off_only_on_5_5(model, levels, off_mode):
 
 @pytest.mark.parametrize("model", ["claude-opus-5-6", "claude-sonnet-6", "claude-haiku-6-1"])
 def test_models_after_5_5_keep_the_old_behaviour(model):
-    """未來型號：default_on、不送 effort、不改寫 disabled、8,192 下限照舊（必改 3）。"""
-    assert claude_rules(model) == claude_rules("claude-opus-5")
+    """未來型號：default_on、不送 effort、不改寫 disabled、8,192 下限照舊（必改 3）。
+
+    Opus 5 的輸出上限改照官方 128K（ADR-0254 2026-12-10 修訂）；未來型號沒查過，照舊 16,000。
+    """
+    assert claude_rules(model) == replace(claude_rules("claude-opus-5"), default_max_output=16000)
     for minimal in (True, False):
         assert claude_thinking_plan(model, thinking=_OFF, effort="low", minimal=minimal) == (
             ClaudeThinkingPlan({"type": "disabled"}, None, False))
@@ -304,7 +317,7 @@ def test_thinking_plan_quiet_when_nothing_is_dropped(caplog):
     (_HAIKU55, 128, True, 128),  # 思考真的關了：免 8,192 下限
     (_SONNET55, 128, True, 128),
     (_OPUS55, 128, True, 8192),  # Opus 5.5 關不掉：永遠有下限
-    (_HAIKU55, None, True, 16000),  # 沒給：規則表預設
+    (_HAIKU55, None, True, 128_000),  # 沒給：規則表預設（官方上限）
     (_HAIKU55, 128, False, 8192),  # 照舊
     ("claude-opus-5", 128, True, 8192),  # 5.0 沒有關思考的規則：照舊
     ("claude-haiku-4-5", 128, True, 128),
@@ -399,11 +412,12 @@ def test_model_discovery_never_reads_rules_table(rel):
 _RULES_MODULE = ("src", "services", "models", "model_rules")
 # 只有整備送出內容的模組讀規則表：openai_to_claude（OpenAI 形狀請求轉 Claude：思考參數、
 # max_tokens）、claude_adapter（思考參數正規化、可否強制 tool_choice）、openai_adapter（3b-U2：
-# 串流開關、帶工具必送參數、禁送參數、預設輸出上限、可否強制 tool_choice）。
+# 串流開關、帶工具必送參數、禁送參數、預設輸出上限、可否強制 tool_choice）、subagent_tools（子代理
+# 請求的輸出上限，和主代理一樣用規則表預設；ADR-0254 2026-12-10 修訂）。
 _RULES_IMPORTERS = {"src.adapters.openai_to_claude", "src.handlers.adapters.claude_adapter",
                     "src.handlers.adapters.gemini_adapter", "src.handlers.adapters.openai_adapter",
                     "src.handlers.adapters.responses_adapter",
-                    "src.services.dispatchers.route_family"}
+                    "src.services.dispatchers.route_family", "src.tools.subagent_tools"}
 # 模型發現、健康檢查與模型管理：不得匯入規則表，也不得匯入上述模組來間接取得它的符號。
 _DISCOVERY = [
     p.relative_to(_SRC).as_posix() for p in sorted((_SRC / "services/models").glob("*.py"))
@@ -571,24 +585,25 @@ async def _kwargs(request) -> dict:
     return state.kwargs
 
 
-@pytest.mark.parametrize(("requested", "model", "thinking"), [
-    ("claude-opus-4-8-thinking", "claude-opus-4-8", {"type": "adaptive"}),
-    ("claude-opus-4-6-thinking", "claude-opus-4-6", {"type": "adaptive"}),  # 4.6 起 adaptive
-    ("claude-haiku-4-5-thinking", "claude-haiku-4-5", {"type": "enabled", "budget_tokens": 4000}),
+@pytest.mark.parametrize(("requested", "model", "thinking", "cap"), [
+    ("claude-opus-4-8-thinking", "claude-opus-4-8", {"type": "adaptive"}, 128_000),
+    ("claude-opus-4-6-thinking", "claude-opus-4-6", {"type": "adaptive"}, 128_000),  # 4.6 起
+    ("claude-haiku-4-5-thinking", "claude-haiku-4-5", {"type": "enabled", "budget_tokens": 4000},
+     64_000),
 ])
-async def test_thinking_suffix_reads_rules_table(requested, model, thinking):
+async def test_thinking_suffix_reads_rules_table(requested, model, thinking, cap):
     kwargs = await _kwargs(OpenAIChatRequest(model=requested, messages=_MSGS))
-    assert (kwargs["model"], kwargs["thinking"], kwargs["max_tokens"]) == (model, thinking, 16000)
+    assert (kwargs["model"], kwargs["thinking"], kwargs["max_tokens"]) == (model, thinking, cap)
 
 
 @pytest.mark.parametrize(("requested", "max_tokens", "sent_model", "sent_max"), [
     ("claude-opus-4-8", 123, "claude-opus-4-8", 123),  # 請求值優先
     ("claude-opus-5-5", 128, "claude-opus-5-5", 8192),  # default_on 下限（如 IDE 行內補全）
-    ("claude-opus-5-5", None, "claude-opus-5-5", 16000),  # 否則規則表預設
+    ("claude-opus-5-5", None, "claude-opus-5-5", 128_000),  # 否則規則表預設（官方上限）
     ("claude-opus-4-1-20250805", None, "claude-opus-4-1-20250805", 8192),
     ("claude-opus-5-5", 32768, "claude-opus-5-5", 32768),  # kwargs 不壓（送出當下才壓，附註 4）
     ("claude-opus-4-1-20250805", 32768, "claude-opus-4-1-20250805", 32768),
-    ("claude-4-5-sonnet", None, "claude-4-5-sonnet", 16000),  # 舊別名不再改寫
+    ("claude-4-5-sonnet", None, "claude-4-5-sonnet", 64_000),  # 舊別名不再改寫
 ])
 async def test_max_tokens_request_value_else_rules_default(requested, max_tokens, sent_model,
                                                           sent_max):
