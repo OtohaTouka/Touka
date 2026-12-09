@@ -634,6 +634,14 @@ def test_long_connection_texts_wrap_inside_the_window(shown_window, state: str) 
     window._root.update()
     assert window._status.cget("text").endswith(connection_text(state))
     assert window._status.winfo_reqwidth() <= window._display.px(app_module._MAIN_WRAP)
+    # 狀態列換成好幾行之後，最後放的訊息列（存配對碼的結果寫在這裡）不能被擠出視窗
+    window._notice.configure(text="已儲存。")
+    window._root.update()
+    notice = window._notice
+    assert notice.winfo_ismapped()
+    assert notice.winfo_height() >= notice.winfo_reqheight()
+    bottom = notice.winfo_rooty() + notice.winfo_height()
+    assert bottom <= window._root.winfo_rooty() + window._root.winfo_height()
 
 
 def test_the_close_button_only_hides_the_window(shown_window, monkeypatch) -> None:

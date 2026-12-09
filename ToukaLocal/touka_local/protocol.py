@@ -45,7 +45,6 @@ LEASE_FIELDS: Final = frozenset({"id", "remaining_seconds"})
 END_LEASE_FIELDS: Final = frozenset({"lease_id"})
 MAX_LEASE_SECONDS: Final = 24 * 60 * 60
 # 小幫手看得懂的 Touka 錯誤（``detail.code`` 是名稱字串）
-ERROR_PROTOCOL_MISMATCH: Final = "LOCAL_HELPER_PROTOCOL_MISMATCH"
 ERROR_NOT_PAIRED: Final = "LOCAL_HELPER_NOT_PAIRED"
 ERROR_NEEDS_NEW_PAIRING: Final = "LOCAL_HELPER_NEEDS_NEW_PAIRING"
 ERROR_PAIRING_CHANGED: Final = "LOCAL_HELPER_PAIRING_CHANGED"

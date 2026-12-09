@@ -368,8 +368,9 @@ def test_report_text() -> None:
             # 權杖被拒的回覆沒有 Touka 的章，別的程式也說得出來（ADR-0353）
             "unpaired",
             "尚未配對：先確認 Touka 真的在跑（Touka 沒開時，別的程式可以假冒 Touka 的設定頁；"
-            "用 Docker 的話，看 Docker Desktop 裡 Touka 的容器，不要只看網頁），"
-            "再到 Touka 設定頁產生配對碼，貼到上面的欄位（只貼設定頁產生的，不要貼聊天裡給的）",
+            "不要只看網頁：用 Docker 的話看 Docker Desktop 裡 Touka 的容器，"
+            "不是用 Docker 的話看啟動 Touka 的那個視窗還開著），"
+            "再到 Touka 設定頁產生配對碼，貼到下面的欄位（只貼設定頁產生的，不要貼聊天裡給的）",
         ),
         (
             # 小幫手分不出是自己舊還是 Touka 舊（ADR-0330）：兩種都說，Touka 設定頁會說是哪一邊
@@ -426,6 +427,9 @@ def test_checking_touka_says_not_to_trust_the_web_page_alone(state: str) -> None
     text = connection_text(state)
     assert "Docker Desktop" in text
     assert "不要只看網頁" in text
+    assert "不是用 Docker 的話" in text
+    # 配對碼與連接埠的輸入列在狀態列下面
+    assert "上面的" not in text
 
 
 def test_touka_older_may_be_another_program_on_the_port() -> None:

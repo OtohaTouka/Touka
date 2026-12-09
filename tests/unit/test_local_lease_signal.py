@@ -16,6 +16,8 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.services import local_lease_signal as module
 from src.services.local_lease_signal import local_exec_step_up_ok
 
+from tests.lint.test_tests_readme_listing import git_ls_files
+
 REPO = Path(__file__).resolve().parents[2]
 NAME = "local_exec_step_up_ok"
 DEFINED_IN = "ToukaProxy/src/services/local_lease_signal.py"
@@ -32,8 +34,6 @@ _SOURCE_ROOTS = (
     "scripts",
     "violations",
 )
-# data 只在最上層跳過（使用者資料）；其他層的同名資料夾照樣搜
-_TOP_SKIPPED = {"data"}
 _PRUNED = {"node_modules", "__pycache__"}
 
 
@@ -104,25 +104,21 @@ def _python_files() -> list[str]:
     return found
 
 
-def _has_python(top: Path) -> bool:
-    for _folder, dirs, files in top.walk():
-        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in _PRUNED]
-        if any(f.endswith(".py") for f in files):
-            return True
-    return False
+def _tracked_python_tops() -> set[str]:
+    """git 追蹤的 .py 在哪些最上層資料夾（根目錄的檔記成 ``"."``）。
+
+    只看追蹤的檔：在主資料夾跑時不會走進備份、專案這類使用者資料夾。
+    """
+    names = git_ls_files("*.py")
+    return {name.split("/", 1)[0] if "/" in name else "." for name in names}
 
 
 def test_the_search_covers_every_python_folder() -> None:
     """有 .py 的上層資料夾都要在搜尋範圍（或是 tests）；新增時加進 ``_SOURCE_ROOTS``。"""
     assert all((REPO / root).is_dir() for root in _SOURCE_ROOTS)
-    assert not list(REPO.glob("*.py")), "根目錄的 .py 不在搜尋範圍裡"
-    tops = [
-        top
-        for top in REPO.iterdir()
-        if top.is_dir() and not top.name.startswith(".") and top.name not in _TOP_SKIPPED
-    ]
-    with_python = {top.name for top in tops if _has_python(top)}
-    assert with_python <= set(_SOURCE_ROOTS) | {"tests"}
+    tops = _tracked_python_tops()
+    assert "." not in tops, "根目錄的 .py 不在搜尋範圍裡"
+    assert tops <= set(_SOURCE_ROOTS) | {"tests"}
 
 
 def test_only_the_poll_route_uses_it() -> None:

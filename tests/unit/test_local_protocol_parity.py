@@ -199,7 +199,6 @@ def test_the_mismatch_poll_stays_accepted() -> None:
 def test_the_errors_the_helper_reads_exist() -> None:
     helper = _constants("protocol.py")
     names = [
-        "ERROR_PROTOCOL_MISMATCH",
         "ERROR_NOT_PAIRED",
         "ERROR_NEEDS_NEW_PAIRING",
         "ERROR_PAIRING_CHANGED",

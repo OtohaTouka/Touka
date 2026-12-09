@@ -569,12 +569,14 @@ class MainWindow:
             self._batch_table.column(
                 column, width=self._display.px(width), stretch=column == "reason"
             )
-        self._batch_table.pack(fill="both", expand=True)
-        buttons = ttk.Frame(frame)
-        buttons.pack(fill="x", pady=(4, 4))
-        ttk.Button(buttons, text="復原這批的搬移", command=self._undo).pack(side="left")
+        # 訊息列與按鈕先從底部放、表格最後放：狀態列變成好幾行時，被擠小的是表格，
+        # 不是存配對碼的結果（pack 空間不夠時先擠最後放的；ADR-0353）
         self._notice = ttk.Label(frame, text="", wraplength=self._display.px(_MAIN_WRAP))
-        self._notice.pack(anchor="w")
+        self._notice.pack(side="bottom", anchor="w")
+        buttons = ttk.Frame(frame)
+        buttons.pack(side="bottom", fill="x", pady=(4, 4))
+        ttk.Button(buttons, text="復原這批的搬移", command=self._undo).pack(side="left")
+        self._batch_table.pack(fill="both", expand=True)
 
     # --- 動作 ---
 

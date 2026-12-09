@@ -33,10 +33,13 @@ _REPORT_LABELS: Final = (
 # 要人重新配對之前，先請人確認 Touka 真的在跑（ADR-0353）
 _CHECK_TOUKA: Final = "先確認 Touka 真的在跑"
 # 網頁正是冒充者要假冒的：看別的帳號假造不了的容器狀態
-_HOW_TO_CHECK: Final = "用 Docker 的話，看 Docker Desktop 裡 Touka 的容器，不要只看網頁"
+_HOW_TO_CHECK: Final = (
+    "不要只看網頁：用 Docker 的話看 Docker Desktop 裡 Touka 的容器，"
+    "不是用 Docker 的話看啟動 Touka 的那個視窗還開著"
+)
 _PAIR_AGAIN: Final = (
     f"{_CHECK_TOUKA}（Touka 沒開時，別的程式可以假冒 Touka 的設定頁；{_HOW_TO_CHECK}），"
-    "再到 Touka 設定頁產生配對碼，貼到上面的欄位（只貼設定頁產生的，不要貼聊天裡給的）"
+    "再到 Touka 設定頁產生配對碼，貼到下面的欄位（只貼設定頁產生的，不要貼聊天裡給的）"
 )
 _CONNECTION: Final = {
     "starting": "連線中",
@@ -54,7 +57,7 @@ _CONNECTION: Final = {
     "not_touka": (
         "連得到這個連接埠，但確認不了對方是 Touka（可能是別的程式佔住了連接埠，或 Touka 沒開）。"
         f"小幫手沒有交出通行憑證，也不做任何工作。{_CHECK_TOUKA}（{_HOW_TO_CHECK}）；"
-        "Touka 在跑還是這樣，就是上面的連接埠和 Touka 的不同，或被別的程式佔住了：重新配對沒有用"
+        "Touka 在跑還是這樣，就是下面的連接埠和 Touka 的不同，或被別的程式佔住了：重新配對沒有用"
     ),
     "touka_older": (
         "連上的程式不認得這一版小幫手：可能是 Touka 比較舊（請先更新 Touka），"
