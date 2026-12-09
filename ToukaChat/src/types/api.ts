@@ -4547,7 +4547,7 @@ export interface paths {
         post?: never;
         /**
          * Delete User
-         * @description Delete a user (Admin only).
+         * @description Delete a user (Admin only); ADR-0352 帳號之間的規則同 ``update_user``。
          */
         delete: operations["delete_user_v1_admin_users__user_id__delete"];
         options?: never;
@@ -4555,6 +4555,8 @@ export interface paths {
         /**
          * Update User
          * @description Update a user (Admin only).
+         *
+         *     ADR-0352：目標打開了本人驗證時，執行的人類（Bearer 的使用者）也要打開。
          */
         patch: operations["update_user_v1_admin_users__user_id__patch"];
         trace?: never;
@@ -4646,7 +4648,7 @@ export interface paths {
         post?: never;
         /**
          * Delete User
-         * @description Delete a user (Admin only).
+         * @description Delete a user (Admin only); ADR-0352 帳號之間的規則同 ``update_user``。
          */
         delete: operations["delete_user_admin_users__user_id__delete"];
         options?: never;
@@ -4654,6 +4656,8 @@ export interface paths {
         /**
          * Update User
          * @description Update a user (Admin only).
+         *
+         *     ADR-0352：目標打開了本人驗證時，執行的人類（Bearer 的使用者）也要打開。
          */
         patch: operations["update_user_admin_users__user_id__patch"];
         trace?: never;
@@ -4951,6 +4955,8 @@ export interface paths {
          *     寫入會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）：要確認
          *     的整筆拒絕、什麼都不寫。評估在拿鎖之前（持鎖不能等，ADR-0288）；鎖內重讀，出現沒評估過的
          *     換法也拒絕。沒改到模型的寫入（例如只存金鑰）不看記憶。
+         *     .env 也存認證金鑰（寫新值或寫空字串都會讓重啟後換金鑰）：有人打開了本人驗證，執行者自己也要
+         *     打開（ADR-0352）。
          */
         post: operations["update_env_v1_config_env_post"];
         delete?: never;
@@ -4979,6 +4985,8 @@ export interface paths {
          *     寫入會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）：要確認
          *     的整筆拒絕、什麼都不寫。評估在拿鎖之前（持鎖不能等，ADR-0288）；鎖內重讀，出現沒評估過的
          *     換法也拒絕。沒改到模型的寫入（例如只存金鑰）不看記憶。
+         *     .env 也存認證金鑰（寫新值或寫空字串都會讓重啟後換金鑰）：有人打開了本人驗證，執行者自己也要
+         *     打開（ADR-0352）。
          */
         post: operations["update_env_config_env_post"];
         delete?: never;
@@ -6664,6 +6672,7 @@ export interface paths {
          *
          *     會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）；要確認的
          *     整筆拒絕、什麼都不寫。評估在拿設定檔鎖之前做；鎖內由 ``SetupService.apply`` 重讀再核對。
+         *     換認證金鑰會讓所有人的驗證碼 App 失效：有人打開了本人驗證，執行者自己也要打開（ADR-0352）。
          */
         post: operations["apply_setup_v1_admin_setup_apply_post"];
         delete?: never;
@@ -6769,6 +6778,7 @@ export interface paths {
          *
          *     會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）；要確認的
          *     整筆拒絕、什麼都不寫。評估在拿設定檔鎖之前做；鎖內由 ``SetupService.apply`` 重讀再核對。
+         *     換認證金鑰會讓所有人的驗證碼 App 失效：有人打開了本人驗證，執行者自己也要打開（ADR-0352）。
          */
         post: operations["apply_setup_admin_setup_apply_post"];
         delete?: never;

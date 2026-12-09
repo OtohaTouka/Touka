@@ -59,8 +59,9 @@ def test_admin_delete_user_clears_owned_projects(client):
                 headers={"Authorization": "Bearer t"},
             )
             assert resp.status_code == 200
-            # user removed first (last-admin guard runs), THEN owned projects cleared
-            mock_user_service.delete_user.assert_called_once_with("u_target")
+            # user removed first (last-admin guard runs), THEN owned projects cleared;
+            # the acting human is passed for the ADR-0352 cross-account rule
+            mock_user_service.delete_user.assert_called_once_with("u_target", actor_id="admin-id")
             assert cleared.get("uid") == "u_target"
     finally:
         app.dependency_overrides.pop(get_user_service, None)
