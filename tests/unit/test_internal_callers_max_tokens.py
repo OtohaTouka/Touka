@@ -4,7 +4,8 @@ O20 讓 ``convert_to_openai`` 轉送「呼叫端明確給的」``max_tokens``，
 anthropic 協定時的 Anthropic 形狀入口。程式內部也有兩處在 ``AnthropicRequest`` 上寫了上限，
 但這批修改前只有 Claude 收得到（轉成其他家時一律丟掉）：
 
-- 子代理（``dispatch_subagent``）：Claude 8192；Gemini、OpenAI 相容不帶上限。
+- 子代理（``dispatch_subagent``）：Claude 用模型規則表的預設輸出上限（2026-12-10 修訂：和主代理
+  一樣照官方的模型上限，認不出的 8192）；Gemini、OpenAI 相容不帶上限。
 - 評分卡：Claude 用情境的值（512／1024）；其他家不帶上限（推理模型被截斷會誤判失敗）。
 
 路由照 factory：Claude 原生直通，其他家先經 ``convert_to_openai``。攔截各家 adapter 實際送出
@@ -124,12 +125,22 @@ async def _scorecard_request(family: str, monkeypatch: pytest.MonkeyPatch) -> An
     return captured["request"]
 
 
-# ── 子代理：Claude 8192；其他家不帶上限 ─────────────────────────────────────────
+# ── 子代理：Claude 照規則表預設；其他家不帶上限 ─────────────────────────────
 
 
-async def test_subagent_claude_still_sends_8192(monkeypatch):
+@pytest.mark.parametrize(("model", "cap"), [
+    ("claude-sonnet-5-5", 128_000),  # 官方 128K（2026-12-10 修訂前是 schema 預設 8192）
+    ("claude-sonnet-4-6", 128_000),
+    ("claude-haiku-4-5", 64_000),
+    ("claude-3-5-sonnet", 8192),  # 官方頁沒列：照舊
+    ("Alice", 8192),  # 靈魂名（規則表認不出）：照舊
+])
+async def test_subagent_claude_sends_the_model_default(monkeypatch, model, cap):
+    """ADR-0254 2026-12-10 修訂：子代理和主代理一樣用規則表的預設上限，但不算呼叫端明確給的值。"""
+    monkeypatch.setitem(_MODELS, "claude", model)
     req = await _subagent_request("claude", monkeypatch)
-    assert _output_cap("claude", await _claude_wire(req)) == 8192
+    assert "max_tokens" not in req.model_fields_set  # 轉成其他家時才不會帶過去
+    assert _output_cap("claude", await _claude_wire(req)) == cap
 
 
 @pytest.mark.parametrize("family", ["gemini", "openai"])
