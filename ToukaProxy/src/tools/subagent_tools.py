@@ -59,6 +59,7 @@ from src.services.isolation.policy import session_project_id
 from src.services.isolation.profiles import configured_projects_root
 from src.services.isolation.project_space import structural_scope
 from src.services.model_manager import model_manager
+from src.services.models.model_rules import claude_rules
 from src.services.parent_turn import ParentTurnEndedError, current_stream_id, turn_active
 from src.services.resource_manager import resource_manager
 from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS
@@ -143,7 +144,13 @@ SUBAGENT_MANUAL_WRITES = (
     "這一輪是 Manual：子代理拿不到核准卡，寫檔和跑指令都會被拒；要子代理寫檔，模式要是 Auto 或 "
     "YOLO（一般對話請使用者切換；刪檔只有 YOLO；跑指令的其他條件見 dispatch_subagent 的說明）"
 )
-_NO_TEXT = "(子代理無文字產出)"
+_NO_TEXT = "(子代理無文字產出)"  # 只交回結構化回報、沒有敘述時
+# 子代理沒做完的兩種結局（ADR-0254 2026-12-10 修訂）：以前都算 DONE，主代理以為做完了
+SUBAGENT_CUT_OFF = "輸出被截斷：子代理最後一次回覆寫到輸出上限被切斷，沒有做完。"
+SUBAGENT_NO_TEXT = (
+    "子代理沒有寫出任何文字就結束了，沒有結論也沒有回報，不能當成做完；"
+    "它可能已經改了部分檔案，請先檢查再決定要不要重派。"
+)
 # 父請求的目標標頭不屬於子代理：留著會讓 MonitorLayer 把父靈魂或父 session 認成目標
 # （ADR-0245 修補）
 _PARENT_TARGET_HEADERS = frozenset(
@@ -249,6 +256,14 @@ class SubagentTimeoutError(TimeoutError):
         self.partial = partial
 
 
+class SubagentCutOffError(Exception):
+    """最後一次回覆寫到輸出上限被切斷；``partial`` 是已經收到的文字（ADR-0254 修訂）。"""
+
+    def __init__(self, partial: str = "") -> None:
+        super().__init__("The subagent's last reply was cut off at the output token limit.")
+        self.partial = partial
+
+
 class SubagentModelError(Exception):
     """子代理的模型呼叫失敗：只帶固定的種類與失敗前寫下的文字，不帶廠商原文（ADR-0318）。"""
 
@@ -346,9 +361,25 @@ def _mark_subagent_run(
     ctx["ui_authorized"] = False
     ctx["model_failed"] = False
     ctx["model_error_type"] = None
+    ctx["final_stop_reason"] = None  # 主代理那份不帶過來，不然正常做完也像被切斷
     ctx[REVIEW_USAGE_CTX] = NO_REVIEW_USAGE  # 審查員花費從零算，不帶父代理那份（ADR-0342 PR C）
     # 主代理的看板不給子代理（子代理的任務已寫在派工情境裡；看板只由 ToolLayer 讀自己的身分注入）
     ctx["mission_awareness"] = None
+
+
+def _subagent_request(model: str, content: str) -> AnthropicRequest:
+    """子代理的請求：Claude 用規則表的預設輸出上限，但不算呼叫端明確給的值（ADR-0254 修訂）.
+
+    和主代理沒給上限時一樣（官方的模型上限；認不出的名稱，例如靈魂、臨時身分，是 8,192）。
+    ``convert_to_openai`` 只轉送明確給的 max_tokens，所以其他家照舊不帶上限（和評分卡的
+    ``_scenario_request`` 同一個道理：值照設，不記進 fields_set）。
+    """
+    request = AnthropicRequest(model=model, messages=[{"role": "user", "content": content}])
+    cap = claude_rules(model).default_max_output
+    if cap:
+        request.max_tokens = cap
+        request.model_fields_set.discard("max_tokens")
+    return request
 
 
 async def _assemble_subagent_request(
@@ -373,12 +404,10 @@ async def _assemble_subagent_request(
     if started.stopped:
         raise SubagentStoppedError
 
-    # 不寫 max_tokens：Claude 用 AnthropicRequest 的預設 8192，其他家不帶上限。
-    # convert_to_openai 會轉送呼叫端明確給的值（O20，給 IDE 的 Anthropic 入口；ADR-0254）。
+    # 輸出上限：Claude 照規則表的預設（和主代理一樣），其他家不帶（見 _subagent_request）
     prompt = _subagent_user_prompt(goal, scope, _dispatch_situation(base_ctx, parent_label))
-    request = AnthropicRequest(
-        model=(model or "").strip() or sub_identity.agent_id,
-        messages=[{"role": "user", "content": prompt + started.text}],
+    request = _subagent_request(
+        (model or "").strip() or sub_identity.agent_id, prompt + started.text
     )
 
     ctx = _derive_context(base_ctx)
@@ -540,7 +569,7 @@ async def _run_subagent(
         exc.partial = "".join(parts).strip()
         reply = exc.partial
         raise
-    except SubagentModelError as exc:
+    except (SubagentModelError, SubagentCutOffError) as exc:
         reply = exc.partial
         raise
     finally:
@@ -718,8 +747,16 @@ async def _run_assembled(
         ctx,
     )
     text = await _drain_text(stream, parts, notices)
+    stop = ctx.get("final_stop_reason")
+    failed = bool(ctx.get("model_failed")) or stop == "max_tokens" or not text
+    logger.info(
+        "in-process subagent end: %s (request_id=%s, stop=%s, status=%s, text_chars=%d)",
+        sub_identity.agent_id, sub_request_id, stop, "FAILED" if failed else "DONE", len(text),
+    )  # fmt: skip
     if ctx.get("model_failed"):
         raise SubagentModelError(ctx.get("model_error_type"), text)
+    if stop == "max_tokens":
+        raise SubagentCutOffError(text)
     return text
 
 
@@ -755,15 +792,17 @@ def _result_from_text(
     """把子代理最終文字（含 Phase 2 回報塊）收斂成結構化結果 payload（DONE）。
 
     傳輸層 status（子 loop 是否跑完）與自我宣稱層 report_status 分開承載。拒答等小提示：沒有文字時
-    寫成結果，有文字時放 ``system_notes``（不混進子代理自己的話；ADR-0323）。
+    寫成結果，有文字時放 ``system_notes``（不混進子代理自己的話；ADR-0323）。一個字都沒有時是
+    FAILED（ADR-0254 2026-12-10 修訂）。
     """
     report = parse_subagent_report(text)
     summary = _keep_tail(report.summary)
     notes = _notice_notes(notices)
+    done = bool(text.strip())
     payload: dict[str, Any] = {
         "task_id": label,
-        "status": "DONE",
-        "result_summary": summary or "；".join(notes) or _NO_TEXT,
+        "status": "DONE" if done else "FAILED",
+        "result_summary": summary or "；".join(notes) or (_NO_TEXT if done else SUBAGENT_NO_TEXT),
         "report_status": report.status,
         "claims": report.claims,
         "artifact_refs": report.artifact_refs,
@@ -785,6 +824,8 @@ def _result_from_error(exc: BaseException, label: str) -> dict[str, Any]:
         reason = f"逾時：超過約 {_limit_minutes()} 分鐘沒做完，已中止。"
     elif isinstance(exc, SubagentModelError):
         reason = f"模型錯誤（{exc.error_type}）：子代理沒有做完。"
+    elif isinstance(exc, SubagentCutOffError):
+        reason = SUBAGENT_CUT_OFF
     elif isinstance(exc, SubagentCancelledError):
         status = "CANCELLED"
         reason = "已取消：這段對話被按了停止，子代理跟著停下。"
@@ -871,6 +912,8 @@ def _log_failure(exc: Exception, what: str, *args: Any) -> None:
     """被停是使用者的決定，只記一行；其他失敗留完整追蹤。"""
     if isinstance(exc, SubagentCancelledError):
         logger.info(what + " stopped with its conversation", *args)
+    elif isinstance(exc, SubagentCutOffError):  # 結束紀錄已記下停止原因，不印追蹤
+        logger.info(what + " was cut off at the output limit", *args)
     else:
         logger.exception(what + " failed", *args)
 
