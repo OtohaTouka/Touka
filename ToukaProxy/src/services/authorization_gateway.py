@@ -240,7 +240,7 @@ async def require_fresh_verification(
         method=request.method,
         path=request.url.path,
         query=request.url.query,
-        agent_id=request.headers.get("X-Agent-ID"),
+        agent_header=request.headers.get("X-Agent-ID"),
         content_type=request.headers.get("content-type"),
         ticket=request.headers.get(STEP_UP_TICKET_HEADER),
     )

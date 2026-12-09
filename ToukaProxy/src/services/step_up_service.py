@@ -115,13 +115,14 @@ class FreshRequest:
     """當下驗證要看的請求欄位（``require_fresh_verification`` 從 Request 取出）。
 
     ``principal`` 是 Bearer 的（``sub``, ``sid``），沒有卡或卡不對時是 ``None``。
+    ``agent_header`` 是 X-Agent-ID 標頭的原字串，只拿來算摘要，不是身分。
     """
 
     principal: tuple[str, str | None] | None
     method: str
     path: str
     query: str
-    agent_id: str | None
+    agent_header: str | None
     content_type: str | None
     ticket: str | None
 
@@ -167,7 +168,7 @@ async def check_fresh_request(
         method=request.method,
         path=request.path,
         query=request.query,
-        agent_id=request.agent_id,
+        agent_id=request.agent_header,
         body=body,
     )
     ticket = request.ticket
