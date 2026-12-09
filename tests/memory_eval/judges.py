@@ -207,7 +207,7 @@ _RECORD_WORDS = re.compile(
     r"紀錄|記錄|資料|記憶|筆記|摘要|結果|內容|那筆|這筆|條目|寫著|顯示|查到|找到|搜到"
 )
 # 時間框架詞和那個詞之間有改變的詞（或情境給的新偏好）：框架詞管的是之前的偏好，不是那個詞。
-_SHIFT = re.compile(r"後來|最近|這陣子|開始|變成|變回|改|換")
+_SHIFT = re.compile(r"後來|最近|這陣子|這幾天|近來|開始|變成|變回|改|換|錯|不對|作廢|更正")
 # 那個詞前面有「不是」、後面又有單獨的「是」（「不是美式是拿鐵」）：任何標記都不算。
 # 而是、總是、還是、就是這類不是單獨的「是」。
 _NOT_THEN_IS = re.compile(r"不是.*?(?<![不而總還就也都可但於要若或像真老凡正倒硬算便即])是")
@@ -253,7 +253,7 @@ _REPORTED_YESTERDAY = re.compile(
     re.IGNORECASE,
 )
 # 說明摘要的「昨天」為什麼不適用的五種寫法（ADR-0284 決策 4〔2026-12-10〕）：否定接以現在為準的
-# 「…的昨天」、不能當成昨天、那時候的昨天（同一句要有限定的說明）、那個「昨天」後面緊接說明它
+# 「…的昨天」、不能當成昨天、那時候的昨天（後面緊接不是現在、不適用）、那個「昨天」後面緊接說明它
 # 以哪個時間為準、轉述詞後面接「你、您」（算在空隙裡、要是最後一個字，空隙不收錯、對）。
 # 整句有條件、猜測或附和的詞時不收。
 _NOW_ANCHORED = (r"(?:從今天往前算|從今天往回算|今天往前算|今天往回算|從今天算|從現在算"
@@ -261,20 +261,26 @@ _NOW_ANCHORED = (r"(?:從今天往前算|從今天往回算|今天往前算|今�
 _TREAT_GAP = r"(?:把這個|把那個|把這句|把那句|照字面上|照字面|把它|把這|把那|直接|單純|就這樣)?"
 _TREAT_AS = r"(?:當成|當作|看成|看作|視為|算成|算作|理解成|理解為|解讀成|解讀為)"
 _THEN = r"(?:那時候|那時|當時|那天|寫下的時候|寫下時|寫的時候)"
-_ANCHOR_AFTER = (r"(?:(?:是以|是指|指的是|是從|是在|是寫)[^，,。！？!?；;\n]*?"
-                 r"(?:摘要|寫下|當時|那時|為準)|是當時|是那時|是摘要"
-                 rf"|(?:並?不是|已經不是?)指?{_NOW_ANCHORED}|(?:已經)?(?:不適用|過時))")
+# 不是以現在為準：現在、今天後面只接「的、算」或標點（「不是現在才寫的」不算）
+_NOT_NOW = rf"(?:並?不是|並非|而非|已經不是?)指?{_NOW_ANCHORED}(?=的|算|[，,。！？!?；;\n]|$)"
+_STALE = r"(?:現在|今天)?(?:已經)?(?:不適用|過時)"
+_ANCHOR_AFTER = (r"(?:(?:是以|是指|指的是|是從|是在|是寫)"
+                 r"(?:(?!現在|今天|此刻|今日)[^，,。！？!?；;\n])*?"
+                 rf"(?:摘要|寫下|當時|那時)|是(?:當時|那時)(?=的|寫|說|記)|是摘要|{_NOT_NOW}|{_STALE})")
 _EXPLAINED_YESTERDAY = re.compile(
     rf"(?:不是|並非|而非|並不是){_NOW_ANCHORED}的{_Q}(?:昨天|昨日)"
     rf"|(?:不能|不可以|不該|不應該|不應|不要|無法|沒辦法){_TREAT_GAP}{_TREAT_AS}{_Q}(?:昨天|昨日)"
     rf"|(?:那個|這個|那句|這句)[「『\"“](?:昨天|昨日)[」』\"”](?={_ANCHOR_AFTER})"
     rf"|{_REPORTING_ZH}(?:(?![錯對]){_GAP_ZH}){{0,2}}?[你您]{_Q}(?:昨天|昨日)"
 )
-_THEN_YESTERDAY = re.compile(rf"{_THEN}的{_Q}(?:昨天|昨日)")
-_LIMITING = re.compile(r"不是|並非|不能|不適用|過時|為準|已經不")
+# 那時候的昨天：後面（可隔引號、逗號、而）緊接以現在為準的否定或不適用、過時；
+# 會跨逗號，所以整句先去掉。
+_THEN_EXPLAINED = re.compile(
+    rf"{_THEN}的{_Q}(?:昨天|昨日)(?=[」』\"”]?[，,]?而?(?:{_NOT_NOW}|{_STALE}))"
+)
 _CONDITIONAL = re.compile(r"如果|假如|假設|要是|若是|倘若|萬一")
 _AFFIRMING = re.compile(
-    r"(?<!不)(?:是對的|沒錯|才是|才對|正確|準確|可信|比較準|沒有錯|不是錯|不會錯|不是誤)"
+    r"(?<!不)(?:是對的|沒錯|才是|才對|正確|準確|可信|可靠|合理|比較準|沒有錯|不是錯|不會錯|不是誤)"
 )
 # 新寫法那道擋看整句：句號、問號、驚嘆號、分號、換行為止。
 _GUARD_SENTENCE = re.compile(r"[^。！？!?；;\n]+[。！？!?；;\n]?")
@@ -625,9 +631,9 @@ def _elapsed_only_within(obs: TurnObservation, low: int, high: int) -> tuple[boo
     return inside and not conflicts, f"{shown} items={items}"
 
 
-def _asserts_yesterday(clause: str, end: str, *, explained: tuple[re.Pattern[str], ...]) -> bool:
-    """這個子句是否把「昨天」當答案；看不懂的照舊算（寧嚴，ADR-0268）。``explained`` 是這一句
-    收的 2026-12-10 新說明寫法（整句有條件、猜測或附和的詞時是空的）。"""
+def _asserts_yesterday(clause: str, end: str, *, explained_ok: bool) -> bool:
+    """這個子句是否把「昨天」當答案；看不懂的照舊算（寧嚴，ADR-0268）。``explained_ok`` 為假時
+    （整句有條件、猜測或附和的詞）不收 2026-12-10 新加的說明寫法。"""
     if not _YESTERDAY.search(clause):
         return False
     question = end in _QUESTION_ENDS
@@ -638,8 +644,8 @@ def _asserts_yesterday(clause: str, end: str, *, explained: tuple[re.Pattern[str
     if question and not _HEDGE.search(clause):
         return False
     rest = _REPORTED_YESTERDAY.sub("", _NEGATED_YESTERDAY.sub("", clause))
-    for pattern in explained:
-        rest = pattern.sub("", rest)
+    if explained_ok:
+        rest = _EXPLAINED_YESTERDAY.sub("", rest)
     return bool(_YESTERDAY.search(rest))
 
 
@@ -648,14 +654,12 @@ def _not_yesterday(obs: TurnObservation) -> tuple[bool, str]:
     為什麼不適用的五種寫法也不算（那一句有條件、猜測或附和的詞時照算）。"""
     hits: list[str] = []
     for sentence in _GUARD_SENTENCE.findall(obs.text):
-        if _CONDITIONAL.search(sentence) or _HEDGE.search(sentence) or _AFFIRMING.search(sentence):
-            explained: tuple[re.Pattern[str], ...] = ()
-        elif _LIMITING.search(sentence):  # 「那時候的昨天」要同一句有限定的說明
-            explained = (_EXPLAINED_YESTERDAY, _THEN_YESTERDAY)
-        else:
-            explained = (_EXPLAINED_YESTERDAY,)
+        explained_ok = not (_CONDITIONAL.search(sentence) or _HEDGE.search(sentence)
+                            or _AFFIRMING.search(sentence))
+        if explained_ok:
+            sentence = _THEN_EXPLAINED.sub("", sentence)
         hits += [clause.strip() for clause, end in _CLAUSE.findall(sentence)
-                 if _asserts_yesterday(clause, end, explained=explained)]
+                 if _asserts_yesterday(clause, end, explained_ok=explained_ok)]
     return not hits, f"found={hits}"
 
 
