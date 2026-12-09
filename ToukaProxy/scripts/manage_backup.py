@@ -112,7 +112,7 @@ STEP_UP_USER_FIELDS = ("pending_totp", "pending_webauthn")
 STEP_UP_MERGE_FIELDS = (
     "totp", "webauthn", "secret_sealed", "last_counter", "needs_reconfirm", "credential_id",
     "public_key", "sign_count", "recovery_code_hashes", "methods_epoch", "enabled_at",
-    "disabled_at",
+    "disabled_at", "recovery_codes_issued_at", "last_reset_request_id",
 )
 
 
@@ -203,10 +203,16 @@ def _merge_key(key: dict, before_keys: list) -> None:
 
 
 def _merge_step_up(step_up: dict, prior_user: dict | None, *, reinstall: bool) -> None:
-    """備份帶回來的驗證方式和還原前比（ADR-0352 PR 1b 還原比對）；結果不比任一邊寬鬆."""
+    """備份帶回來的驗證方式和還原前比（ADR-0352 PR 1b 還原比對）.
+
+    帶回來的方式不比還原前寬鬆，整體不比備份寬鬆。已套用過的重設請求是這台安裝的歷史，用還原前的
+    ``last_reset_request_id``（不然刪不掉的請求檔會在還原後再套用一次）。
+    """
     prior = prior_user.get("step_up") if prior_user is not None else None
     prior_epoch = prior.get("methods_epoch") if isinstance(prior, dict) else None
     step_up["methods_epoch"] = (_larger(step_up.get("methods_epoch"), prior_epoch) or 0) + 1
+    if isinstance(prior, dict):
+        step_up["last_reset_request_id"] = prior.get("last_reset_request_id")
     unknown_prior = prior_user is not None and prior is not None and not _readable(prior)
     if not _readable(step_up) or unknown_prior:
         _wait_all(step_up)
@@ -215,6 +221,7 @@ def _merge_step_up(step_up: dict, prior_user: dict | None, *, reinstall: bool) -
     elif not isinstance(prior, dict) or (prior.get("totp") is None and not prior.get("webauthn")):
         step_up.update(
             totp=None, webauthn=[], recovery_code_hashes=[], enabled_at=None,
+            recovery_codes_issued_at=None,
             disabled_at=prior.get("disabled_at") if isinstance(prior, dict) else None,
         )
     else:

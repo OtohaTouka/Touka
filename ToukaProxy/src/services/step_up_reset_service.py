@@ -4,6 +4,9 @@ users.json 的鎖只在 Proxy 行程裡，另一個行程直接寫會互相蓋�
 （``scripts/step_up_reset.py``）不寫 users.json。請求檔放在 users.json 所在資料夾的專用子資料夾
 （備份不收），一個帳號一個檔；讀檔一律經模型驗證、不跟隨連結、不拿檔名當身分。同一份請求只套用
 一次（``last_reset_request_id``），超過 24 小時丟掉。任何錯誤只記警告，不中斷啟動。
+
+暫時密碼只換密碼雜湊、一律登出所有地方並記下改密碼的時間，不設 ``is_temp_password``：那個旗標
+同時決定系統有沒有人認領（ADR-0144），單人安裝設了就會重新打開免登入的本機發卡（禁令 60）。
 """
 
 from __future__ import annotations
@@ -78,11 +81,11 @@ def _apply(auth: AuthService, request: StepUpResetRequest) -> bool:
         for session in user.refresh_sessions:
             core.reset_session_failures(session)
             session.recovery_attempts, session.recovery_window_start = 0, None
-        if not request.keep_sessions:
-            revoke_all_sessions(user, at)
         if request.temp_password_hash:
             user.hashed_password = request.temp_password_hash
-            user.is_temp_password = True
+            user.password_changed_at = at
+        if request.temp_password_hash or not request.keep_sessions:
+            revoke_all_sessions(user, at)
         result.outcome = Outcome.OK
 
     applied = core.write(auth, _mutate).outcome is Outcome.OK
@@ -100,18 +103,18 @@ def _apply(auth: AuthService, request: StepUpResetRequest) -> bool:
 def _discard(path: Path) -> None:
     try:
         resource_manager.remove_file_no_follow(path)
-    except OSError:
-        logger.warning("Could not remove step-up reset request %s", path.name)
+    except Exception:  # 連結迴圈、代理人區的連結等也不能中斷啟動
+        logger.warning("Could not remove step-up reset request %s", path.name, exc_info=True)
 
 
 def apply_step_up_reset_requests(auth: AuthService | None = None) -> int:
     """套用所有請求並刪掉請求檔，回套用了幾個；只在 Proxy 啟動時呼叫，任何錯誤都不往外丟."""
-    auth = auth or AuthService()
-    folder = reset_request_dir(auth)
     try:
+        auth = auth or AuthService()
+        folder = reset_request_dir(auth)
         names = resource_manager.list_child_names(folder)
-    except OSError:
-        logger.warning("Could not list step-up reset requests")
+    except Exception:  # 連結迴圈、代理人區的連結等也不能中斷啟動
+        logger.warning("Could not list step-up reset requests", exc_info=True)
         return 0
     applied = 0
     for name in sorted(names):

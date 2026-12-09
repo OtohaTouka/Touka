@@ -252,9 +252,9 @@ def test_recovery_codes_keep_only_those_on_both_sides():
 
 def test_turned_off_after_the_backup_removes_what_the_backup_brings():
     before = {"totp": None, "webauthn": [], "disabled_at": 123, "enabled_at": None}
-    merged = _merged(_on(enabled_at=50), before)
+    merged = _merged(_on(enabled_at=50, recovery_codes_issued_at=40), before)
     assert merged["totp"] is None and merged["webauthn"] == []
-    assert merged["recovery_code_hashes"] == []
+    assert merged["recovery_code_hashes"] == [] and merged["recovery_codes_issued_at"] is None
     assert merged["enabled_at"] is None and merged["disabled_at"] == 123
 
 
@@ -273,6 +273,15 @@ def test_an_unreadable_step_up_before_is_handled_conservatively(before):
     assert merged["totp"]["needs_reconfirm"] is True
     assert all(k["needs_reconfirm"] for k in merged["webauthn"])
     assert merged["recovery_code_hashes"] == []
+
+
+def test_the_applied_reset_marker_is_taken_from_before_the_restore():
+    # 刪不掉的重設請求不能在還原後再套用一次（審查 1b：會把方式與密碼改回去）
+    applied = "b" * 64
+    merged = _merged(_on(last_reset_request_id="a" * 64), _on(last_reset_request_id=applied))
+    assert merged["last_reset_request_id"] == applied
+    merged = _merged(_on(last_reset_request_id="a" * 64), {"totp": None, "webauthn": []})
+    assert merged["last_reset_request_id"] is None
 
 
 def test_a_restore_after_reinstall_keeps_the_backup_codes():

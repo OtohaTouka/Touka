@@ -388,8 +388,11 @@ async def _lifespan_runtime(
     except Exception as e:
         logger.error(f"❌ Failed to bootstrap admin user: {e}", exc_info=True)
 
-    # ADR-0352：套用主機上留下的本人驗證重設請求（只在這裡；命令列工具不會套用）。不會丟錯誤
-    apply_step_up_reset_requests()
+    # ADR-0352：套用主機上留下的本人驗證重設請求（只在這裡；命令列工具不會套用）
+    try:
+        apply_step_up_reset_requests()
+    except Exception:  # 函式本身已接住；這裡是最後一道，不讓啟動陷入重啟循環
+        logger.error("Applying step-up reset requests failed", exc_info=True)
 
     # 初始化 Context 並存入 app.state（SSOT：與計分卡 CLI 共用 build_base_context）
     app.state.context = build_base_context()

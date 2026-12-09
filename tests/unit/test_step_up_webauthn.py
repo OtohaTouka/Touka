@@ -243,6 +243,17 @@ def test_a_credential_id_registered_anywhere_cannot_be_registered_again(auth, ke
     assert not is_step_up_enrolled(user_of(auth, other_id))
 
 
+def test_the_same_account_cannot_add_a_key_it_already_has(auth, keys, clock):
+    user_id, sid, key, _ = _enable_key(auth, keys)
+    start = keys.begin(user_id, sid, current_password=None, fresh=ticket_for(auth, user_id))
+    with pytest.raises(ToukaException):
+        keys.confirm(
+            user_id, sid, pending_token=start.pending_token,
+            credential=key.register(challenge_of(start.options)), name="again",
+        )
+    assert len(user_of(auth, user_id).step_up.webauthn) == 1
+
+
 def test_enable_is_bound_to_its_session_and_expires(auth, keys, clock):
     auth.create_user("a@test.com", PW)
     user_id, sid = login(auth, "a@test.com")
@@ -374,6 +385,18 @@ def test_options_need_a_usable_key_and_no_restore(auth, keys, svc, clock):
     with pytest.raises(ToukaException) as exc:
         keys.options(user_id, sid)
     assert err(exc) == "AUTH_STEP_UP_UNAVAILABLE"
+
+
+def test_a_waiting_key_cannot_verify_even_when_another_key_is_usable(auth, keys, clock):
+    # A 能用、B 待確認（還原帶回來、可能是被偷的舊手機）：拿 A 換到的 challenge 用 B 簽，要失敗
+    user_id, sid, usable, waiting = _two_keys_one_waiting(auth, keys)
+    counts = {k.credential_id: k.sign_count for k in user_of(auth, user_id).step_up.webauthn}
+    with pytest.raises(ToukaException):
+        _verify_key(keys, user_id, sid, waiting, digest="d" * 64)
+    after = user_of(auth, user_id)
+    assert {k.credential_id: k.sign_count for k in after.step_up.webauthn} == counts
+    assert session_of(auth, user_id, sid).fresh_ticket is None
+    assert usable.id in counts
 
 
 def test_methods_waiting_for_reconfirm_cannot_verify(auth, keys, svc, clock):

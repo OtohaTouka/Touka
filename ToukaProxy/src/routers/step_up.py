@@ -131,8 +131,9 @@ async def step_up_webauthn_confirm(
     response: Response,
     session: UserSession = Depends(get_current_user_session),  # noqa: B008
 ) -> TotpConfirmResult:
-    """用登記憑證＋瀏覽器的回應確認；從關閉打開或用恢復碼重新開始時附上新的恢復碼。"""
+    """用登記憑證＋瀏覽器的回應確認；從關閉打開或用恢復碼重新開始時附上新的恢復碼。依 sid 限速。"""
     _no_store(response)
+    _count_passkey_attempt(session.sid)
     return StepUpWebAuthnService().confirm(
         session.user.id, session.sid, pending_token=body.pending_token,
         credential=body.credential, name=body.name,
@@ -207,8 +208,9 @@ async def step_up_recovery_webauthn_retry(
     response: Response,
     session: UserSession = Depends(get_current_user_session),  # noqa: B008
 ) -> WebAuthnRegistrationStart:
-    """通行密鑰的恢復登記失敗後重拿選項，不必再用一組恢復碼。"""
+    """通行密鑰的恢復登記失敗後重拿選項，不必再用一組恢復碼。依 sid 限速。"""
     _no_store(response)
+    _count_passkey_attempt(session.sid)
     return StepUpWebAuthnService().retry_recovery(
         session.user.id, session.sid, pending_token=body.pending_token
     )
@@ -246,7 +248,8 @@ async def step_up_reconfirm_confirm(
     body: ReconfirmConfirmRequest,
     session: UserSession = Depends(get_current_user_session),  # noqa: B008
 ) -> StepUpStatus:
-    """第二步：那個方式本身的證明；成功後它就能用了。"""
+    """第二步：那個方式本身的證明；成功後它就能用了。依 sid 限速。"""
+    _count_passkey_attempt(session.sid)
     StepUpReconfirmService().confirm(
         session.user.id, session.sid, reconfirm_token=body.reconfirm_token,
         code=body.code, credential=body.credential,

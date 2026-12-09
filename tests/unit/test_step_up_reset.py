@@ -126,6 +126,14 @@ def test_temp_password_is_printed_once_and_only_its_hash_is_stored(auth, clock, 
     assert auth.verify_password(temp, request.temp_password_hash)
 
 
+def test_temp_password_cannot_keep_sessions(auth, clock, capsys):
+    # 暫時密碼是防密碼外洩，一律登出所有地方；兩個一起用是矛盾的
+    _enrolled(auth, clock)
+    assert reset_command.main(["--user", EMAIL, "--yes", "--temp-password", "--keep-sessions"]) == 2
+    assert _requests(auth) == []
+    assert "--keep-sessions" in capsys.readouterr().out
+
+
 def test_an_unknown_account_writes_nothing(auth, clock):
     assert reset_command.main(["--user", "nobody@test.com", "--yes"]) == 1
     assert _requests(auth) == []
@@ -174,16 +182,29 @@ def test_keep_sessions_keeps_them_but_clears_their_state(auth, clock):
     assert all(s.verified_at is None and s.step_up_failures == 0 for s in user.refresh_sessions)
 
 
-def test_temp_password_replaces_the_password_and_must_be_changed(auth, clock, capsys):
+def test_temp_password_replaces_the_password_and_keeps_the_install_claimed(auth, clock, capsys):
     user_id, _ = _enrolled(auth, clock)
+    assert auth.any_claimed_user()
     reset_command.main(["--user", EMAIL, "--yes", "--temp-password"])
     out = capsys.readouterr().out
     temp = next(line.split(": ", 1)[1] for line in out.splitlines() if "Temporary password" in line)
     reset.apply_step_up_reset_requests(auth)
     user = user_of(auth, user_id)
-    assert user.is_temp_password
     assert auth.verify_password(temp, user.hashed_password)
     assert not auth.verify_password(PW, user.hashed_password)
+    # 不設 is_temp_password：單人安裝設了就回到沒人認領，免登入的本機發卡重新打開（禁令 60）
+    assert not user.is_temp_password and auth.any_claimed_user()
+    assert user.password_changed_at == clock.now and user.refresh_sessions == []
+
+
+def test_temp_password_logs_out_everywhere_even_if_the_request_keeps_sessions(auth, clock):
+    user_id, _ = _enrolled(auth, clock)
+    request = reset.new_reset_request(
+        user_id, keep_sessions=True, temp_password_hash=auth.hash_password("Temp-Pass-123")
+    )
+    reset.write_reset_request(auth, request)
+    assert reset.apply_step_up_reset_requests(auth) == 1
+    assert user_of(auth, user_id).refresh_sessions == []
 
 
 def test_a_method_change_before_the_restart_does_not_void_the_request(auth, clock):
@@ -271,6 +292,20 @@ def test_unknown_users_and_unreadable_users_json_only_warn(auth, clock, monkeypa
 
     monkeypatch.setattr(AuthService, "_read_users", _broken)
     assert reset.apply_step_up_reset_requests(auth) == 0
+
+
+@pytest.mark.parametrize("broken", ["list_child_names", "remove_file_no_follow"])
+def test_errors_that_are_not_os_errors_do_not_stop_the_startup(auth, clock, monkeypatch, broken):
+    # 連結迴圈（RuntimeError）、代理人區的連結（TypeError）之類也只記警告，不讓 Proxy 起不來
+    _enrolled(auth, clock)
+    reset_command.main(["--user", EMAIL, "--yes"])
+
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError
+
+    monkeypatch.setattr(reset.resource_manager, broken, _boom)
+    applied = reset.apply_step_up_reset_requests(auth)
+    assert applied == (0 if broken == "list_child_names" else 1)
 
 
 def test_only_the_proxy_lifespan_applies_requests():

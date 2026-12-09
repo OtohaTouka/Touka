@@ -11,7 +11,8 @@ Proxy 下次啟動時才套用（users.json 的鎖只在 Proxy 行程裡）。�
     docker compose restart proxy                                        # 重開才套用
 
 ``--keep-sessions`` 保留登入狀態（預設登出所有地方）；``--temp-password`` 另外產生一組暫時密碼，
-只印在這裡，請求檔只放雜湊。代理人不得對實際安裝跑這個指令（AGENTS.md DATA_PROTECTION）。
+只印在這裡，請求檔只放雜湊，一律登出所有地方（不能和 ``--keep-sessions`` 一起用）。代理人不得
+對實際安裝跑這個指令（AGENTS.md DATA_PROTECTION）。
 """
 
 from __future__ import annotations
@@ -36,6 +37,9 @@ def main(argv: list[str] | None = None) -> int:
         "--temp-password", action="store_true", help="also set a temporary password"
     )
     args = parser.parse_args(argv)
+    if args.keep_sessions and args.temp_password:
+        print("--temp-password always signs out everywhere; drop --keep-sessions.")
+        return 2
 
     auth = AuthService()
     user = auth.get_user_by_email(args.user)

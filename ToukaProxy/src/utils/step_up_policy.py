@@ -20,6 +20,8 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+from src.utils.ui_origin import WEB_SCHEMES
+
 if TYPE_CHECKING:
     from src.utils.ui_origin import UiOriginPolicy
 
@@ -80,7 +82,9 @@ RECONFIRM_TTL_SEC = 180
 # 超過這個時間沒被套用就丟掉
 RESET_REQUEST_DIRNAME = "step_up_reset_requests"
 RESET_REQUEST_MAX_AGE_SEC = 86400
-_DEFAULT_PORTS = {"http": 80, "https": 443}
+# 請求摘要的金鑰：每個行程啟動時隨機產生、只在記憶體。摘要只要撐過「403 → 驗證 → 重送」這一段；
+# 存進 users.json 與備份的摘要沒有金鑰就拿來離線猜內容（例如帶密碼的請求；1b 審查）
+_DIGEST_KEY = secrets.token_bytes(32)
 
 # 封存格式的版本與金鑰派生用途（換格式時換版本字串）
 _SEAL_VERSION = "v1"
@@ -147,7 +151,7 @@ def webauthn_origins(policy: UiOriginPolicy) -> list[str]:
     found = {f"http://{WEBAUTHN_RP_ID}:{port}" for port in policy.ports}
     for scheme, host, port in policy.origins:
         if host == WEBAUTHN_RP_ID:
-            suffix = "" if _DEFAULT_PORTS.get(scheme) == port else f":{port}"
+            suffix = "" if WEB_SCHEMES.get(scheme) == port else f":{port}"
             found.add(f"{scheme}://{host}{suffix}")
     return sorted(found)
 
@@ -161,7 +165,8 @@ def request_digest(
     """當下驗證綁定的請求摘要。
 
     欄位以 JSON 陣列編碼，彼此不會混淆；``X-Agent-ID`` 也算在內（同樣的請求換一個靈魂就是
-    另一件事）。方法不分大小寫，``X-Agent-ID`` 去掉前後空白。
+    另一件事）。方法不分大小寫，``X-Agent-ID`` 去掉前後空白。用行程內的隨機金鑰做 HMAC，
+    Proxy 重開後舊摘要對不上（重新驗證就好）。
     """
     canonical = json.dumps(
         [
@@ -174,7 +179,7 @@ def request_digest(
         ensure_ascii=False,
         separators=(",", ":"),
     )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return hmac.new(_DIGEST_KEY, canonical.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def is_form_content_type(content_type: str | None) -> bool:

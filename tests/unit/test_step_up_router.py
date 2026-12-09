@@ -341,8 +341,8 @@ def test_verify_needs_exactly_the_matching_proof(client, clock, body):
 
 def test_passkey_attempts_are_limited_per_session(client, clock):
     headers = _login()
-    _enroll_key(client, headers)
-    for _ in range(policy.WEBAUTHN_ATTEMPTS_PER_WINDOW):
+    _enroll_key(client, headers)  # 登記的確認也算一次
+    for _ in range(policy.WEBAUTHN_ATTEMPTS_PER_WINDOW - 1):
         assert client.post("/auth/step-up/webauthn/options", headers=headers).status_code == 200
     limited = client.post("/auth/step-up/webauthn/options", headers=headers)
     assert limited.status_code == 429
@@ -350,6 +350,25 @@ def test_passkey_attempts_are_limited_per_session(client, clock):
     other = AuthService().authenticate_user("owner@test.com", PW)["access_token"]
     other_headers = {"Authorization": f"Bearer {other}"}
     assert client.post("/auth/step-up/webauthn/options", headers=other_headers).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("url", "body"),
+    [
+        ("/auth/step-up/webauthn/register/confirm",
+         {"pending_token": "x" * 43, "credential": {"id": "x"}, "name": "k"}),
+        ("/auth/step-up/recovery/webauthn/retry", {"pending_token": "x" * 43}),
+        ("/auth/step-up/reconfirm/confirm", {"reconfirm_token": "x" * 43, "code": "123456"}),
+    ],
+)
+def test_confirm_retry_and_reconfirm_share_the_passkey_limit(client, clock, url, body):
+    # 每次都整份讀寫 users.json、做核對：用掉一組恢復碼的人不能拿來一直打（1b 審查）
+    headers = _login()
+    for _ in range(policy.WEBAUTHN_ATTEMPTS_PER_WINDOW):
+        assert client.post(url, json=body, headers=headers).status_code != 429
+    limited = client.post(url, json=body, headers=headers)
+    assert limited.status_code == 429
+    assert limited.json()["detail"]["code"] == "AUTH_STEP_UP_LOCKED"
 
 
 def test_passkey_recovery_and_retry_through_the_endpoints(client, clock):
