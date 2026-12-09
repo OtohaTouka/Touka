@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from dotenv import dotenv_values, set_key
+from fastapi import Request
 from src import config
 from src.models.identity import AgentIdentity
 from src.routers import config as config_router
@@ -29,10 +30,16 @@ JOIN_TIMEOUT_S = 5.0
 KEY, VALUE = "TOUKA_ENV_LOCK_TEST", "written"
 CALLER = AgentIdentity(agent_id="LockAdmin")  # 角色由路由的 Depends 把關，這裡直接呼叫
 
+def _bare_request() -> Request:
+    """沒帶 Authorization 的請求：帳號之間的規則改用身分本身判斷（ADR-0352）。"""
+    return Request(
+        {"type": "http", "method": "POST", "path": "/", "headers": [], "query_string": b""}
+    )
+
 
 def _settings_page(_env: Path) -> None:
     update = config_router.EnvUpdate(settings={KEY: VALUE})
-    asyncio.run(config_router.update_env(update, CALLER))
+    asyncio.run(config_router.update_env(update, _bare_request(), CALLER))
 
 
 def _one_secret(_env: Path) -> None:

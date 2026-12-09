@@ -71,6 +71,7 @@ def _rejected(caplog: pytest.LogCaptureFixture) -> list[str]:
 def _auth(ok: bool = True) -> Mock:
     auth = Mock()
     auth.verify_password.return_value = ok
+    auth.get_all_users.return_value = []  # 沒有人打開本人驗證（ADR-0352 帳號之間的規則放行）
     return auth
 
 
@@ -386,7 +387,7 @@ async def test_e14_restore_is_refused_while_a_scrub_runs(monkeypatch: pytest.Mon
     try:
         auth = _auth()
         request = system_router.RestoreRequest(filename="Touka_Backup_x.zip", current_password="pw")
-        user = SimpleNamespace(role="admin", hashed_password="h")
+        user = SimpleNamespace(id="admin-id", role="admin", hashed_password="h")
         monkeypatch.setattr(system_router, "verify_origin", lambda _r: None)
         with pytest.raises(ToukaException) as exc:
             await system_router.run_restore(request, Mock(), None, user, auth)
@@ -422,7 +423,7 @@ async def test_e15_another_reset_is_refused_while_a_scrub_or_reset_runs(
 
 async def test_e19_restore_is_refused_while_a_reset_runs(monkeypatch: pytest.MonkeyPatch) -> None:
     request = system_router.RestoreRequest(filename="Touka_Backup_x.zip", current_password="pw")
-    user = SimpleNamespace(role="admin", hashed_password="h")
+    user = SimpleNamespace(id="admin-id", role="admin", hashed_password="h")
     monkeypatch.setattr(system_router, "verify_origin", lambda _r: None)
     async with O._reset_lock:
         with pytest.raises(ToukaException) as exc:

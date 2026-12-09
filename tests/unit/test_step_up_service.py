@@ -16,6 +16,8 @@ from src.services.step_up_service import StepUpService, is_step_up_enrolled
 from src.utils import step_up_policy as policy
 from src.utils.totp import totp_code
 
+from tests.helpers.step_up_users import isolated_users
+
 PW = "StepUpPass123!"
 T0 = 1_800_000_000
 DIGEST = "a" * 64
@@ -42,11 +44,11 @@ def clock(monkeypatch) -> Clock:
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
-    AuthService()._atomic_users_write(lambda users: users.clear())
-    monkeypatch.setattr(AuthSecretManager, "is_persistent", classmethod(lambda cls: True))
-    step_module.clear_restore_running()
-    yield
-    step_module.clear_restore_running()
+    with isolated_users():
+        monkeypatch.setattr(AuthSecretManager, "is_persistent", classmethod(lambda cls: True))
+        step_module.clear_restore_running()
+        yield
+        step_module.clear_restore_running()
 
 
 @pytest.fixture

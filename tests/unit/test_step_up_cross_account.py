@@ -19,14 +19,16 @@ from src.services.user_service import UserService
 from src.utils import step_up_policy as policy
 from src.utils.time_utils import get_current_epoch
 
+from tests.helpers.step_up_users import isolated_users
+
 PW = "CrossAccountPass123!"
 DENIED = "AUTH_PERMISSION_DENIED"
 
 
 @pytest.fixture(autouse=True)
 def _clean():
-    AuthService()._atomic_users_write(lambda users: users.clear())
-    yield
+    with isolated_users():
+        yield
     app.dependency_overrides.clear()
 
 

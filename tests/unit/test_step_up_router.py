@@ -19,6 +19,8 @@ from src.utils import step_up_policy as policy
 from src.utils.time_utils import get_current_epoch
 from src.utils.totp import totp_code
 
+from tests.helpers.step_up_users import isolated_users
+
 PW = "RouterStepPass123!"
 HEADER = policy.STEP_UP_TICKET_HEADER
 
@@ -41,9 +43,9 @@ class Clock:
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
-    AuthService()._atomic_users_write(lambda users: users.clear())
-    monkeypatch.setattr(AuthSecretManager, "is_persistent", classmethod(lambda cls: True))
-    yield
+    with isolated_users():
+        monkeypatch.setattr(AuthSecretManager, "is_persistent", classmethod(lambda cls: True))
+        yield
 
 
 @pytest.fixture

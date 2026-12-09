@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from dotenv import dotenv_values
+from fastapi import Request
 from fastapi.testclient import TestClient
 from memory_server import factual as fm
 from memory_server.utils import embedding_index as ei
@@ -38,6 +39,12 @@ PARAPHRASE = "paraphrase-multilingual-MiniLM-L12-v2"
 ELSEWHERE = "example-org/some-other-model"  # 解析測試的寫入前模型，和上面都不同
 WIZARD_VALUE = "fresh-value-for-test"  # 精靈一起送的另一個欄位
 CALLER = AgentIdentity(agent_id="GuardAdmin")  # 角色由路由的 Depends 把關，這裡直接呼叫
+
+def _bare_request() -> Request:
+    """沒帶 Authorization 的請求：帳號之間的規則改用身分本身判斷（ADR-0352）。"""
+    return Request(
+        {"type": "http", "method": "POST", "path": "/", "headers": [], "query_string": b""}
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -258,7 +265,8 @@ def test_settings_file_uses_a_model_only_when_every_spelling_agrees(tmp_path: Pa
 
 
 def _save(settings: dict[str, str]) -> dict[str, Any]:
-    return asyncio.run(config_router.update_env(config_router.EnvUpdate(settings=settings), CALLER))
+    update = config_router.EnvUpdate(settings=settings)
+    return asyncio.run(config_router.update_env(update, _bare_request(), CALLER))
 
 
 def test_saving_other_keys_never_consults_the_index(env_file: Path, effective, evaluated) -> None:
@@ -380,7 +388,8 @@ def test_a_switch_appearing_while_waiting_is_refused(
 
 def _apply(env: Path, **fields: str) -> dict[str, str]:
     body = setup_router.SetupApplyRequest(**fields)
-    return asyncio.run(setup_router.apply_setup(body, CALLER, SetupService(env_file_path=str(env))))
+    svc = SetupService(env_file_path=str(env))
+    return asyncio.run(setup_router.apply_setup(body, _bare_request(), CALLER, svc))
 
 
 def test_setup_apply_refuses_a_switch_needing_confirmation(

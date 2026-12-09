@@ -19,6 +19,8 @@ from src.services.step_up_service import FreshVerification
 from src.utils import step_up_policy as policy
 from src.utils.time_utils import get_current_epoch
 
+from tests.helpers.step_up_users import isolated_users
+
 PW = "FreshGatePass123!"
 TICKET = "ticket-value-for-tests"
 HEADER = policy.STEP_UP_TICKET_HEADER
@@ -44,10 +46,10 @@ async def upload(
 
 @pytest.fixture(autouse=True)
 def _clean():
-    AuthService()._atomic_users_write(lambda users: users.clear())
-    step_module.clear_restore_running()
-    yield
-    step_module.clear_restore_running()
+    with isolated_users():
+        step_module.clear_restore_running()
+        yield
+        step_module.clear_restore_running()
     app.dependency_overrides.clear()
 
 
