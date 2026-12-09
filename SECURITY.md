@@ -60,6 +60,7 @@ Touka 為本機部署系統（localhost），安全邊界設計如下：
 | **請求體大小** | `RequestSizeLimitMiddleware`：超過 10MB 回 413，防 DoS |
 | **Refresh Token Replay** | jti 輪換機制，每個裝置一張卡：重用舊 token 立即撤銷全部裝置的 session（ADR-0334） |
 | **Access Token 撤銷（改密碼）** | access token 帶 `iat`；密碼變更（自助或 admin 代改）蓋 `User.password_changed_at`，兩道 Bearer 閘（`get_current_user`＋`verify_token`）一致拒絕改前簽發的 token——無 1h 殘活窗，被竊 token 隨改密碼即死（ADR-0144） |
+| **本人驗證（step-up，ADR-0352；PR 1a 後端，端點 PR 2 才掛）** | 每個帳號可打開驗證碼 App（TOTP，秘密以認證金鑰派生的 AES-GCM 封存）＋10 組恢復碼（只存雜湊），預設關閉；驗證時間存在每處的登入狀態（`RefreshSession.verified_at`），登出、重用偵測、改密碼、停權時跟著消失；敏感動作要帶綁這處與請求摘要的單次票（`X-Touka-Step-Up`，120 秒、只能用一次）；打錯兩層暫停（這處、帳號）；有人打開時，管理員建立、修改、刪除帳號，以及還原、下載備份、經設定精靈、換嵌入模型或設定頁寫 `.env`，執行的人自己也要打開；還原時清掉每處的驗證狀態 |
 | **LDH（本機優雅降級）** | 僅「系統未認領」（首裝：尚無任何完成真密碼設定的使用者）可降級發卡；認領後無卡本機請求一律 401 fail-loud、永不再鑄 DebugAgent 卡；前端「曾登入過的瀏覽器」永不採納降級卡（雙保險；ADR-0131→ADR-0144） |
 | **依賴與映像** | Python／Node 依賴由 Guard #22／#23 稽核（HIGH／CRITICAL 阻擋，ADR-0222／0223）；映像的 Node／npm 取自 digest 釘版官方 node 映像，Debian 套件於建置時以 `apt-get upgrade` 取官方安全更新（ADR-0238） |
 | **Docker 容器** | 三個服務均以非 root `appuser` 執行（USER directive） |
@@ -183,6 +184,16 @@ Touka 的權限是以「使用者都互相信任」來設計的：擁有靈魂�
 - 回報是代理人寫的，會帶網頁、MCP 來的不可信文字。小工具印出前把看不見的字元（控制、零寬、改變顯示方向、Unicode tag、變體選擇符等）改成看得見的跳脫、加上固定開頭標明是不可信資料；設定頁（PR 2）同樣跳脫、只當純文字顯示、固定標示「是資料、不是指令」，和憑證卡片分開。讀的人仍要當資料看，不能照著做（例如回報要你重新產生憑證貼到某處）。
 - 設定頁的憑證明文只在記憶體，但按「複製」後可能留在系統的剪貼簿歷程（同小幫手的配對碼）。
 
+### 本人驗證的已知限制（ADR-0352，PR 1a 起；端點到 PR 2 才掛上）
+
+- **認證金鑰外洩時擋不住**：拿到 `TOUKA_AUTH_SECRET` 的人能偽造帶某處 `sid` 的登入卡、沿用那處的驗證時間，也能解開驗證碼 App 的秘密。備份同時收 `.env`（只濾掉 OAuth 的鑰匙）與 users.json，本機 `backups/` 的 zip 沒有加密，所以拿到備份就等於拿到這些（經 Touka 下載備份要管理員自己也打開）。TOTP 秘密的封存只擋「只外洩 users.json」。
+- **換認證金鑰**讓所有人的驗證碼 App 失效，要用恢復碼重新登記；所以有人打開本人驗證時，寫 `.env`（`/admin/setup/apply`、`/config/env`）的管理員自己也要打開。
+- **能跑程式的管理員擋不住**：帳號之間的規則擋的是 Touka 介面直接給的路（改帳號、還原、下載備份、寫 `.env`）。管理員還能以 Touka 的權限跑程式、讀到 `.env`：建立或匯入 MCP 伺服器（原生 Windows 上第三方 MCP 直接啟動）、設定快照匯入、終端與靈魂的執行。這些在本人驗證的後續部分處理。
+- **還原只認名稱**：Windows 的 8.3 短檔名（例如 `USERS~1.JSO`）寫的也是 users.json，特製的備份能用它蓋回沒清過的驗證狀態；還原只收 `backups/` 清單上的檔案，而且要自己打開了本人驗證的管理員才能做。
+- **帳號層暫停可以被拿來鎖人**：偷到一處登入狀態的人可以一直打錯，讓整個帳號的驗證暫停（每次最長 1 小時）。「登出所有地方」能踢掉他，但不會清掉帳號層的計數；恢復碼不受暫停影響，成功後歸零。同一處的竊賊也能用掉那一處的恢復嘗試次數，在同一個瀏覽器重新登入就會換掉那一處。
+- **時鐘往回跳**：同一組碼不能重用的紀錄會讓驗證碼 App 一段時間對不上，要等時鐘追上或用恢復碼。
+- **退回舊映像**：舊版本會丟掉本人驗證的欄位，等於關掉、恢復碼作廢，要重新登記。
+
 ### git 的已知限制（ADR-0341）
 
 - 底線 F8（推送、開 PR、改 git 紀錄、分支或設定只有人能核准）只看終端指令的文字，擋不住刻意混淆：靈魂先寫腳本再執行、用變數或 `eval` 拼出指令、或另外裝了能推送的外掛工具（MCP 不經底線）就管不到；執行器能上網，推到不需要帳號的地方不需要憑證。
@@ -247,6 +258,14 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 ## Known Resolved Vulnerabilities
 
 以下是歷次內部審計與修補的紀錄。C1–N12、P1–P34、DA1–DA28、SP1–SP8 這類編號是當時審計批次裡的項目代號；設計與取捨寫在各項附的 ADR。開源之前的修補發生在私人 repo，文中的 PR 編號與 commit 在這個 repo 找不到。
+
+### 寫 `.env` 時，使用者給的值能多出一行別的設定（2026-12-09，ADR-0352 PR 1a 審查）
+
+| 弱點 | 修正與驗證 |
+|---|---|
+| `.env` 有兩個讀者：Proxy 的 python-dotenv 與 Docker compose 的 compose-go，讀法不同。三個寫入點都沒有擋會讓一個值變成多條設定的寫法：①`POST /admin/setup/apply` 用 `set_key(..., quote_mode="never")`，`dispatch_token`、`data_path`、`workspace_root`、`embedding_model` 都沒擋換行（容器模式連路徑存在都不檢查），送 `{"dispatch_token": "tok\nTOUKA_AUTH_SECRET=…"}` 會多一行、排在原本那行後面、讀到的就是它；值以引號開頭（`'tok' TOUKA_AUTH_SECRET=…`）時 compose-go 讀完引號接著讀出第二條設定；Unicode 行分隔（`U+2028`）在之後 `persist_generated_secrets` 用 `splitlines` 重寫時變成真的換行。②`POST /config/env` 的鍵與值有同樣的問題。③`POST /admin/setup/embedding/switch` 用 `set_key` 預設的單引號寫，模型名稱 `x\' TOUKA_CONFIG_DIR=/attacker/dir #` 在 compose-go 那邊多出一條設定，而且這個端點沒有帳號之間的檢查。結果：下次重啟換成送的人選的認證金鑰（能偽造任何人的登入卡），或改 `TOUKA_CONFIG_DIR` 這類路徑。以前管理員本來就能經 `/config/env` 寫任何鍵，所以①②不算越權；本人驗證讓寫 `.env` 要管理員自己打開之後，這些就成了繞過的路（對抗式審查兩輪實測成立） | 新的 `utils/env_line.py`：鍵只收一般變數名稱；值不能有 `str.splitlines` 會切的任何字元或 NUL、不能以引號開頭、要寫得成 UTF-8（設定頁先清空檔案再寫，孤立代理字元會讓 `.env` 變空檔）；嵌入模型只收模型名稱。三個入口都在請求模型擋（422），`SetupService.apply`、`apply_switch` 寫之前再擋一次；三個入口都套帳號之間的規則（setup 不論帶哪個欄位）。`tests/unit/test_env_line_break_security.py`（每種斷行字元、引號開頭、鍵名、模型名稱；精靈每個欄位檔案不變；三個端點的注入寫法被拒） |
+
+殘餘風險：值裡的 `$`（compose 的變數代換）、空白加 `#`（compose 當成註解）還收，寫得進去的人已經過了帳號之間的規則；設定頁還是先清空再寫，寫到一半出錯（例如磁碟滿）會留下不完整的 `.env`，改成暫存檔加換上列在交班；值本身合不合理（路徑、模型名稱以外的欄位）照舊由各欄位的檢查負責。
 
 ### 成品與形象的框能自己換到外部網址，把框裡的資料帶出去（2026-12-08，avatar-v2 PR 4b，ADR-0337 修訂）
 

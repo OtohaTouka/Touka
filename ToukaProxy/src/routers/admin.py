@@ -19,7 +19,11 @@ from src.routers.system import restore_in_progress
 from src.services.agent_reset.last_result import last_reset
 from src.services.agent_reset.orchestrator import reset_agent_data, scrub_rejected
 from src.services.auth_service import AuthService
-from src.services.authorization_gateway import require_admin_authority, require_admin_human
+from src.services.authorization_gateway import (
+    acting_user_id,
+    require_admin_authority,
+    require_admin_human,
+)
 from src.services.isolation.project_binding import clear_owned_projects
 from src.services.user_service import UserService
 from src.utils.csrf_guard import verify_origin
@@ -77,13 +81,18 @@ async def get_user_detail(
 @router.post("/users", response_model=UserOut)
 async def create_user(
     data: UserCreate,
+    request: Request,
     _admin: AgentIdentity = Depends(require_admin),  # noqa: B008
     user_service: UserService = Depends(get_user_service),  # noqa: B008
 ) -> User:
-    """Create a new user (Admin only)."""
+    """Create a new user (Admin only).
+
+    ADR-0352：有人打開了本人驗證，執行的人類（Bearer 的使用者）自己也要打開。
+    """
     new_user = user_service.create_user(
         email=data.email,
         password=data.password,
+        actor_id=await acting_user_id(request, _admin),
         role=data.role,
         display_name=data.display_name,
         avatar_url=data.avatar_url,
@@ -102,11 +111,16 @@ async def create_user(
 async def update_user(
     user_id: str,
     data: AdminUpdateUserRequest,
+    request: Request,
     _admin: AgentIdentity = Depends(require_admin),  # noqa: B008
     user_service: UserService = Depends(get_user_service),  # noqa: B008
 ) -> User:
-    """Update a user (Admin only)."""
-    updated = user_service.admin_update_user(user_id, data.model_dump(exclude_unset=True))
+    """Update a user (Admin only); ADR-0352 帳號之間的規則同 ``create_user``。"""
+    updated = user_service.admin_update_user(
+        user_id,
+        data.model_dump(exclude_unset=True),
+        actor_id=await acting_user_id(request, _admin),
+    )
     logger.warning(  # P27 fix: audit trail for admin user updates
         "AUDIT: admin %s updated user %s with role %s",
         _admin.agent_id,
@@ -119,11 +133,12 @@ async def update_user(
 @router.delete("/users/{user_id}")
 async def delete_user(
     user_id: str,
+    request: Request,
     _admin: AgentIdentity = Depends(require_admin),
     user_service: UserService = Depends(get_user_service)
 ) -> dict:
-    """Delete a user (Admin only)."""
-    user_service.delete_user(user_id)
+    """Delete a user (Admin only); ADR-0352 帳號之間的規則同 ``update_user``。"""
+    user_service.delete_user(user_id, actor_id=await acting_user_id(request, _admin))
     # F-fix: also remove the deleted user's owned project rows (un-link their sessions,
     # keep physical root_path folders) — mirrors clear_my_data (auth.py). Without this
     # the rows keep a dangling owner_user_id and become inaccessible to non-admins.

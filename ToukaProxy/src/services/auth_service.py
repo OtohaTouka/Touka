@@ -26,6 +26,7 @@ from src.core.exceptions import ErrorCode, ToukaException, load_error_definition
 from src.core.security import AuthSecretManager
 from src.models.user import RefreshSession, User
 from src.services.resource_manager import resource_manager
+from src.utils import step_up_policy
 from src.utils.time_utils import get_current_epoch
 
 load_error_definitions()  # Trigger loading of errors.json in case it was cached
@@ -118,6 +119,27 @@ def _session_id_in(refresh_token: str | None, user_id: str) -> str | None:
     if payload.get("type") != "refresh" or payload.get("sub") != user_id:
         return None
     return sid if isinstance(sid, str) else None
+
+
+def access_token_principal(token: str | None) -> tuple[str, str | None] | None:
+    """人類 access token 的 ``(sub, sid)``；簽章不對、過期或不是 access 回 None（ADR-0352）。
+
+    本人驗證用它找「請求背後的人類與那一處」：admin 用 X-Agent-ID 代打時，身分變成靈魂，
+    但 Bearer 仍是那位 admin 自己的卡。只讀卡，不查使用者；呼叫端自己讀 users.json。
+    """
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(
+            token, AuthSecretManager.get_secret(), algorithms=["HS256"],
+            options={"verify_iat": False},
+        )
+    except jwt.InvalidTokenError:
+        return None
+    sub, sid = payload.get("sub"), payload.get("sid")
+    if payload.get("type") != "access" or not isinstance(sub, str) or not sub:
+        return None
+    return sub, sid if isinstance(sid, str) and sid else None
 
 
 def _new_session(now_sec: int, legacy_jti: str | None = None) -> RefreshSession:
@@ -473,6 +495,11 @@ class AuthService:
         except Exception:
             logger.exception("❌ Password verification failed")
             return False
+
+    @staticmethod
+    def hash_recovery_code(user_id: str, normalized_code: str) -> str:
+        """本人驗證恢復碼的雜湊（ADR-0352）：高熵亂數，用綁使用者的 SHA-256，不用 bcrypt。"""
+        return step_up_policy.hash_recovery_code(user_id, normalized_code)
 
     def get_all_users(self) -> list[User]:
         """Get all registered users."""

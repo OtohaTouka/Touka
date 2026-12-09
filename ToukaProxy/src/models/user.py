@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from pydantic import BaseModel, EmailStr, Field, model_validator  # noqa: TC002
+from src.models.step_up import FreshTicket, StepUpState
 
 
 class UserBase(BaseModel):
@@ -38,6 +39,14 @@ class RefreshSession(BaseModel):
     created_at: int
     last_used_at: int
     legacy_jti: str | None = None  # 從升級前沒有 sid 的舊卡轉換來時，那張舊卡的 jti
+    # 本人驗證（ADR-0352）：這處最後一次通過驗證的時間。續期不重設；這處被移除就跟著消失。
+    verified_at: int | None = None
+    step_up_failures: int = 0
+    step_up_locked_at: int | None = None
+    step_up_lock_sec: int = 0
+    recovery_attempts: int = 0
+    recovery_window_start: int | None = None
+    fresh_ticket: FreshTicket | None = None
 
 
 def latest_refresh_exp(sessions: Iterable[RefreshSession], legacy_exp: int | None) -> int | None:
@@ -69,6 +78,8 @@ class User(UserBase):
     last_active_at: int | None = None
     created_at: int | None = None
     owned_agents: list[str] = Field(default_factory=list)
+    # 本人驗證（ADR-0352）；沒有 TOTP＝關閉。UserOut 是明確欄位，不會帶出去。
+    step_up: StepUpState = Field(default_factory=StepUpState)
 
     def latest_refresh_exp(self) -> int | None:
         """這個帳號最晚的續期卡到期時間。"""

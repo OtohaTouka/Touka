@@ -34,7 +34,7 @@ from src.models.identity import AgentIdentity
 from src.protocols.mcp.environment import LaunchEnvironmentPolicy
 from src.routers import system as system_router
 from src.services import permission_service as permission_module
-from src.services import system_backup
+from src.services import step_up_service, system_backup
 from src.services.agent_reset import orchestrator
 from src.services.evolution_security import EvolutionPathGuard
 from src.services.isolation import evolution_command
@@ -443,6 +443,8 @@ def test_restore_uses_current_interpreter_without_timeout(tmp_path, monkeypatch)
     monkeypatch.setattr(system_router.time, "sleep", lambda _s: None)
     monkeypatch.setattr(system_router, "run_sync", _fake_run)
     monkeypatch.setattr(system_router.os, "_exit", exits.append)
+    # 還原成功時行程會重啟，「還原中」的旗標不清；這裡不重啟，換一個只給這個測試的旗標
+    monkeypatch.setattr(step_up_service, "_restore_running", threading.Event())
 
     system_router._execute_restore(tmp_path / "manage_backup.py", tmp_path / "b.zip")
 

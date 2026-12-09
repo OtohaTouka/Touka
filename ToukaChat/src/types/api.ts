@@ -4523,6 +4523,8 @@ export interface paths {
         /**
          * Create User
          * @description Create a new user (Admin only).
+         *
+         *     ADR-0352：有人打開了本人驗證，執行的人類（Bearer 的使用者）自己也要打開。
          */
         post: operations["create_user_v1_admin_users_post"];
         delete?: never;
@@ -4547,14 +4549,14 @@ export interface paths {
         post?: never;
         /**
          * Delete User
-         * @description Delete a user (Admin only).
+         * @description Delete a user (Admin only); ADR-0352 帳號之間的規則同 ``update_user``。
          */
         delete: operations["delete_user_v1_admin_users__user_id__delete"];
         options?: never;
         head?: never;
         /**
          * Update User
-         * @description Update a user (Admin only).
+         * @description Update a user (Admin only); ADR-0352 帳號之間的規則同 ``create_user``。
          */
         patch: operations["update_user_v1_admin_users__user_id__patch"];
         trace?: never;
@@ -4622,6 +4624,8 @@ export interface paths {
         /**
          * Create User
          * @description Create a new user (Admin only).
+         *
+         *     ADR-0352：有人打開了本人驗證，執行的人類（Bearer 的使用者）自己也要打開。
          */
         post: operations["create_user_admin_users_post"];
         delete?: never;
@@ -4646,14 +4650,14 @@ export interface paths {
         post?: never;
         /**
          * Delete User
-         * @description Delete a user (Admin only).
+         * @description Delete a user (Admin only); ADR-0352 帳號之間的規則同 ``update_user``。
          */
         delete: operations["delete_user_admin_users__user_id__delete"];
         options?: never;
         head?: never;
         /**
          * Update User
-         * @description Update a user (Admin only).
+         * @description Update a user (Admin only); ADR-0352 帳號之間的規則同 ``create_user``。
          */
         patch: operations["update_user_admin_users__user_id__patch"];
         trace?: never;
@@ -4951,6 +4955,8 @@ export interface paths {
          *     寫入會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）：要確認
          *     的整筆拒絕、什麼都不寫。評估在拿鎖之前（持鎖不能等，ADR-0288）；鎖內重讀，出現沒評估過的
          *     換法也拒絕。沒改到模型的寫入（例如只存金鑰）不看記憶。
+         *     .env 也存認證金鑰（寫新值或寫空字串都會讓重啟後換金鑰）：有人打開了本人驗證，執行者自己也要
+         *     打開（ADR-0352）。
          */
         post: operations["update_env_v1_config_env_post"];
         delete?: never;
@@ -4979,6 +4985,8 @@ export interface paths {
          *     寫入會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）：要確認
          *     的整筆拒絕、什麼都不寫。評估在拿鎖之前（持鎖不能等，ADR-0288）；鎖內重讀，出現沒評估過的
          *     換法也拒絕。沒改到模型的寫入（例如只存金鑰）不看記憶。
+         *     .env 也存認證金鑰（寫新值或寫空字串都會讓重啟後換金鑰）：有人打開了本人驗證，執行者自己也要
+         *     打開（ADR-0352）。
          */
         post: operations["update_env_config_env_post"];
         delete?: never;
@@ -5124,6 +5132,8 @@ export interface paths {
          * @description 以密碼短語把備份即時加密成 WinZip-AES-256 zip 後串流下載（ADR-0108）。
          *
          *     伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。
+         *     備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，
+         *     下載的管理員自己也要打開（ADR-0352）。
          */
         post: operations["download_backup_v1_system_backups__filename__download_post"];
         delete?: never;
@@ -5364,6 +5374,8 @@ export interface paths {
          * @description 以密碼短語把備份即時加密成 WinZip-AES-256 zip 後串流下載（ADR-0108）。
          *
          *     伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。
+         *     備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，
+         *     下載的管理員自己也要打開（ADR-0352）。
          */
         post: operations["download_backup_system_backups__filename__download_post"];
         delete?: never;
@@ -6664,6 +6676,8 @@ export interface paths {
          *
          *     會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）；要確認的
          *     整筆拒絕、什麼都不寫。評估在拿設定檔鎖之前做；鎖內由 ``SetupService.apply`` 重讀再核對。
+         *     每個欄位都寫進 .env，那裡也存認證金鑰：有人打開了本人驗證，執行者自己也要打開（ADR-0352；
+         *     只看 ``auth_secret`` 擋不住在別的欄位夾帶設定）。
          */
         post: operations["apply_setup_v1_admin_setup_apply_post"];
         delete?: never;
@@ -6726,6 +6740,7 @@ export interface paths {
          * @description 切換嵌入模型。偵測到既有記憶且換不同模型時，未 force 則回 confirmation_required（不寫入）。
          *
          *     force=True（使用者已確認）才寫入 EMBEDDING_MODEL 並重置向量單例；**絕不自動 re-embed**。
+         *     會寫 .env、換掉所有人的記憶模型：有人打開了本人驗證，執行者自己也要打開（ADR-0352）。
          */
         post: operations["switch_embedding_model_v1_admin_setup_embedding_switch_post"];
         delete?: never;
@@ -6769,6 +6784,8 @@ export interface paths {
          *
          *     會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）；要確認的
          *     整筆拒絕、什麼都不寫。評估在拿設定檔鎖之前做；鎖內由 ``SetupService.apply`` 重讀再核對。
+         *     每個欄位都寫進 .env，那裡也存認證金鑰：有人打開了本人驗證，執行者自己也要打開（ADR-0352；
+         *     只看 ``auth_secret`` 擋不住在別的欄位夾帶設定）。
          */
         post: operations["apply_setup_admin_setup_apply_post"];
         delete?: never;
@@ -6831,6 +6848,7 @@ export interface paths {
          * @description 切換嵌入模型。偵測到既有記憶且換不同模型時，未 force 則回 confirmation_required（不寫入）。
          *
          *     force=True（使用者已確認）才寫入 EMBEDDING_MODEL 並重置向量單例；**絕不自動 re-embed**。
+         *     會寫 .env、換掉所有人的記憶模型：有人打開了本人驗證，執行者自己也要打開（ADR-0352）。
          */
         post: operations["switch_embedding_model_admin_setup_embedding_switch_post"];
         delete?: never;

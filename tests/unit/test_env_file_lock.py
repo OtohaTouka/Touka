@@ -20,6 +20,8 @@ from src.routers import config as config_router
 from src.services import embedding_service
 from src.services.setup_service import SetupService
 
+from tests.helpers.bare_request import bare_request
+
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
@@ -32,7 +34,7 @@ CALLER = AgentIdentity(agent_id="LockAdmin")  # 角色由路由的 Depends 把�
 
 def _settings_page(_env: Path) -> None:
     update = config_router.EnvUpdate(settings={KEY: VALUE})
-    asyncio.run(config_router.update_env(update, CALLER))
+    asyncio.run(config_router.update_env(update, bare_request(), CALLER))
 
 
 def _one_secret(_env: Path) -> None:

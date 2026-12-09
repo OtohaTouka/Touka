@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 from memory_server import factual as fm
 from memory_server.utils import embedding_index as ei
 from memory_server.utils.embedding_index import TargetEvaluation, TargetOutcome
+from pydantic import ValidationError
 from src import main as main_module
 from src.core.exceptions import ErrorCode, ToukaException
 from src.main import app
@@ -28,6 +29,8 @@ from src.routers import setup as setup_router
 from src.services import embedding_service as es
 from src.services.identity_router import get_verified_identity
 from src.services.setup_service import SetupService
+
+from tests.helpers.bare_request import bare_request
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -258,7 +261,8 @@ def test_settings_file_uses_a_model_only_when_every_spelling_agrees(tmp_path: Pa
 
 
 def _save(settings: dict[str, str]) -> dict[str, Any]:
-    return asyncio.run(config_router.update_env(config_router.EnvUpdate(settings=settings), CALLER))
+    update = config_router.EnvUpdate(settings=settings)
+    return asyncio.run(config_router.update_env(update, bare_request(), CALLER))
 
 
 def test_saving_other_keys_never_consults_the_index(env_file: Path, effective, evaluated) -> None:
@@ -314,13 +318,9 @@ def test_same_model_in_another_spelling_skips_the_check(
 @pytest.mark.parametrize(
     "settings",
     [
-        {" EMBEDDING_MODEL": PARAPHRASE},
-        {"export EMBEDDING_MODEL": PARAPHRASE},
         {"embedding_model": PARAPHRASE},
-        {"SOME_SETTING": f"on\nEMBEDDING_MODEL={PARAPHRASE}"},
         # 舊寫法的鍵留著原模型：解析看起來沒變，實際載入的卻是新模型（DEV-B M1）
         {"EMBEDDING_MODEL": PARAPHRASE, "embedding_model": E5},
-        {"EMBEDDING_MODEL": PARAPHRASE, "SOME_SETTING": f"on\nembedding_model={E5}"},
     ],
 )
 def test_disguised_switches_are_caught(
@@ -330,6 +330,28 @@ def test_disguised_switches_are_caught(
     before = env_file.read_bytes()
 
     with pytest.raises(ToukaException):
+        _save(settings)
+
+    assert env_file.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {" EMBEDDING_MODEL": PARAPHRASE},
+        {"export EMBEDDING_MODEL": PARAPHRASE},
+        {"SOME_SETTING": f"on\nEMBEDDING_MODEL={PARAPHRASE}"},
+        {"EMBEDDING_MODEL": PARAPHRASE, "SOME_SETTING": f"on\nembedding_model={E5}"},
+    ],
+)
+def test_disguised_keys_and_line_breaks_never_reach_the_file(
+    env_file: Path, effective, evaluated, settings: dict[str, str]
+) -> None:
+    """鍵不是一般變數名稱、值夾帶換行：建請求模型時就擋下（ADR-0352 PR 1a 審查）."""
+    effective(E5)
+    before = env_file.read_bytes()
+
+    with pytest.raises(ValidationError):
         _save(settings)
 
     assert env_file.read_bytes() == before
@@ -380,7 +402,8 @@ def test_a_switch_appearing_while_waiting_is_refused(
 
 def _apply(env: Path, **fields: str) -> dict[str, str]:
     body = setup_router.SetupApplyRequest(**fields)
-    return asyncio.run(setup_router.apply_setup(body, CALLER, SetupService(env_file_path=str(env))))
+    svc = SetupService(env_file_path=str(env))
+    return asyncio.run(setup_router.apply_setup(body, bare_request(), CALLER, svc))
 
 
 def test_setup_apply_refuses_a_switch_needing_confirmation(

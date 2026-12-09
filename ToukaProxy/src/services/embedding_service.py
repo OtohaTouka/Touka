@@ -34,6 +34,7 @@ from memory_server.utils.embedding_index import (
 )
 
 from src.config import ENV_FILE_LOCK, apply_runtime_env, resolve_env_file_path
+from src.utils.env_line import safe_model_name
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -360,6 +361,9 @@ def apply_switch(target_model: str) -> None:
     if not target:
         msg = "target_model must not be empty"
         raise ValueError(msg)  # noqa: TRY003
+    if not safe_model_name(target):  # 用單引號寫進 .env，第二道（請求模型已擋；ADR-0352）
+        msg = "target_model must be a model name such as owner/name"
+        raise ValueError(msg)
     env_path = resolve_env_file_path()
     with ENV_FILE_LOCK:  # 在記憶工作者上寫，和主迴圈上寫 .env 的地方互斥（ADR-0288）
         set_key(str(env_path), "EMBEDDING_MODEL", target)

@@ -30,6 +30,7 @@ from src.routers import connections as connections_router
 from src.routers import system as system_router
 from src.sandbox_kernel import spec as kernel_spec
 from src.services import settings_snapshot_service as settings_snapshot
+from src.services import step_up_service
 from src.services.identity_router import get_verified_identity
 from src.services.isolation import block_ports as bp
 from src.services.isolation import status as status_module
@@ -356,6 +357,8 @@ def test_restore_blocks_the_restored_connections(tmp_path, monkeypatch, fails):
     monkeypatch.setattr(system_router, "run_sync", _restore)
     monkeypatch.setattr(system_router.os, "_exit", exits.append)  # 不能真的結束測試行程
     monkeypatch.setattr(system_router, "_last_restore", RestoreStatus(state="idle"))
+    # 還原成功時行程會重啟、「還原中」的旗標不清；這裡不重啟，換一個只給這個測試的旗標（ADR-0352）
+    monkeypatch.setattr(step_up_service, "_restore_running", threading.Event())
     system_router._execute_restore(tmp_path / "manage_backup.py", tmp_path / "b.zip")
     assert exits == ([] if fails else [0])
     assert f"http://localhost:{UPSTREAM}/v1" in model_manager.route_endpoints()

@@ -16,6 +16,7 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.services import embedding_service
 from src.services.auth_service import AuthService
 from src.services.providers import registry
+from src.utils.env_line import safe_env_value, safe_model_name
 
 
 def _is_running_in_docker() -> bool:
@@ -49,6 +50,18 @@ def _reject_public_secret(key: str, value: str, field: str) -> None:
     if is_public_secret(key, value):
         msg = f"{field} must not be a publicly known value; use a newly generated one"
         raise ValueError(msg)
+
+
+def setup_value_problem(field: str, value: str) -> str | None:
+    """設定精靈的欄位能不能寫進 .env（ADR-0352 PR 1a 審查）；能就回 None，不能回原因（不含值）。
+
+    值不能斷行、不能以引號開頭（兩個讀者讀法不同，會多出一行別的設定）；嵌入模型只收模型名稱。
+    """
+    if not safe_env_value(value):
+        return f"{field} must be plain text without line breaks or NUL, not starting with a quote"
+    if field == "embedding_model" and not safe_model_name(value):
+        return f"{field} must be a model name such as owner/name"
+    return None
 
 
 class SetupStatus(BaseModel):
@@ -164,7 +177,18 @@ class SetupService:
         換嵌入模型預設不寫（ADR-0315）：``embedding_model`` 會改掉設定檔裡的模型時，呼叫端要先
         評估過、傳 ``embedding_switch_checked=True``；否則鎖內重讀設定檔，會換模型就整筆拒絕
         （``EMBEDDING_MODEL_SWITCH_NEEDS_CONFIRMATION``），什麼都不寫。
+        每個值先過 ``setup_value_problem``（請求模型已經擋過一次，這裡是第二道）。
         """
+        for field, value in (
+            ("dispatch_token", dispatch_token),
+            ("auth_secret", auth_secret),
+            ("data_path", data_path),
+            ("workspace_root", workspace_root),
+            ("embedding_model", embedding_model),
+        ):
+            problem = None if value is None else setup_value_problem(field, value)
+            if problem is not None:
+                raise ValueError(problem)
         writes: list[tuple[str, str]] = []
 
         if dispatch_token is not None:

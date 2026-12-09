@@ -27,16 +27,22 @@
 一般使用者能用的靈魂）。
 
 ``shares_human_owner``（ADR-0303）：兩個代理人是不是有同一位人類擁有者（非人類編輯靈魂用）。
+
+``require_fresh_verification``（ADR-0352）：本人驗證的「每次都要當下驗證」；打開了本人驗證的人類，
+這個請求要帶一張綁這處、綁請求摘要的單次票。沒打開的照舊通過。
 """
 
-from fastapi import Depends
+from fastapi import Depends, Request
+from fastapi.security import HTTPAuthorizationCredentials
 
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.models.user import User
-from src.services.auth_service import AuthService
-from src.services.identity_router import get_verified_identity
+from src.services.auth_service import AuthService, access_token_principal
+from src.services.identity_router import auth_scheme, get_verified_identity
 from src.services.resource_manager import resource_manager
+from src.services.step_up_service import FreshRequest, FreshVerification, check_fresh_request
+from src.utils.step_up_policy import STEP_UP_TICKET_HEADER
 
 
 def require_privileged(
@@ -204,3 +210,38 @@ def can_access_session(
         # 「無擁有者」與 30 天分支（ADR-0245 修補）。Debugger 已於上面放行。
         return caller.agent_id == session_agent_id
     return resource_manager.is_owner(AgentIdentity(agent_id=session_agent_id), caller)
+
+
+async def acting_user_id(request: Request, identity: AgentIdentity) -> str | None:
+    """這個請求背後的人類使用者 id（ADR-0352 帳號之間的規則用）.
+
+    看 Bearer 的 ``sub``：admin 用 X-Agent-ID 代打時身分是靈魂，卡仍是 admin 自己的。沒有卡時，
+    人類身分本身；都沒有回 None（規則一律當作沒登記）。不是 Depends：端點已有自己的認證依賴。
+    """
+    credentials = await auth_scheme(request)
+    principal = access_token_principal(credentials.credentials if credentials else None)
+    if principal is not None:
+        return principal[0]
+    return identity.agent_id if identity.is_human else None
+
+
+async def require_fresh_verification(
+    request: Request,
+    _identity: AgentIdentity = Depends(get_verified_identity),  # noqa: B008
+    credentials: HTTPAuthorizationCredentials | None = Depends(auth_scheme),  # noqa: B008
+) -> FreshVerification:
+    """當下驗證（ADR-0352）：打開了本人驗證的人類，要帶綁這處與這個請求的單次票.
+
+    判斷在 ``step_up_service.check_fresh_request``；這裡只從請求取出要看的欄位。不通過回 403
+    ``AUTH_STEP_UP_REQUIRED``，附伺服器算好的摘要，前端拿去 ``/auth/step-up/verify`` 換票再重送。
+    """
+    fresh_request = FreshRequest(
+        principal=access_token_principal(credentials.credentials if credentials else None),
+        method=request.method,
+        path=request.url.path,
+        query=request.url.query,
+        agent_header=request.headers.get("X-Agent-ID"),
+        content_type=request.headers.get("content-type"),
+        ticket=request.headers.get(STEP_UP_TICKET_HEADER),
+    )
+    return await check_fresh_request(fresh_request, request.body)

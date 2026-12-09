@@ -28,8 +28,12 @@ from src.models.user import User  # noqa: TC001
 from src.routers.auth import get_auth_service, get_current_user
 from src.services import system_backup
 from src.services.agent_reset.orchestrator import reset_in_progress
-from src.services.auth_service import AuthService  # noqa: TC001
-from src.services.authorization_gateway import require_admin_authority, require_authenticated
+from src.services.auth_service import AuthService
+from src.services.authorization_gateway import (
+    acting_user_id,
+    require_admin_authority,
+    require_authenticated,
+)
 from src.services.backup_crypto import encrypt_backup_zip
 from src.services.backup_scheduler_service import load_schedule_config, persist_policy
 from src.services.execution_broker import run_sync
@@ -43,6 +47,11 @@ from src.services.settings_snapshot_service import (
     package_encrypted_snapshot,
 )
 from src.services.sliding_window_service import sliding_window_service
+from src.services.step_up_service import (
+    check_global_change,
+    clear_restore_running,
+    mark_restore_running,
+)
 from src.services.system_backup import create_backup, run_backup_job
 from src.utils.async_db import session_service
 from src.utils.child_env import child_python_env
@@ -225,6 +234,8 @@ def _execute_restore(script_path: Path, zip_path: Path) -> None:
     try:
         logger.info(f"💣 Initiating system RESTORE from: {zip_path}")
         session_service.mark_restore_pending()
+        # ADR-0352：users.json 可能已被蓋回，本人驗證這段時間一律不能用（成功會重啟、旗標跟著消失）
+        mark_restore_running()
         # 以目前的直譯器執行還原腳本（不依賴 PATH 上的 python）。不設硬逾時：還原是逐檔
         # 就地覆寫，中途被殺會讓資料一半新一半舊；卡住的還原只能重啟服務處理。
         try:
@@ -248,6 +259,7 @@ def _execute_restore(script_path: Path, zip_path: Path) -> None:
     except Exception:
         logger.exception("Restore CRITICAL failure")
         _record_restore("failed")
+        clear_restore_running()
         model_manager.reload_connections()
 
 
@@ -268,6 +280,8 @@ async def run_restore(
     verify_origin(http_request)
     if current_user.role != "admin":
         raise ToukaException(ErrorCode.AUTH_ADMIN_REQUIRED)
+    # ADR-0352：還原會蓋掉所有人的資料；有人打開了本人驗證，執行者自己也要打開
+    check_global_change(auth_service.get_all_users(), current_user.id)
     if not auth_service.verify_password(request.current_password, current_user.hashed_password):
         raise ToukaException(ErrorCode.AUTH_REAUTH_FAILED)
     if memory_scrub_in_progress():  # 清除進行中還原，會把清掉的記憶寫回並中途殺掉清除
@@ -361,8 +375,13 @@ async def download_backup(
     """以密碼短語把備份即時加密成 WinZip-AES-256 zip 後串流下載（ADR-0108）。
 
     伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。
+    備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，
+    下載的管理員自己也要打開（ADR-0352）。
     """
     verify_origin(http_request)
+    check_global_change(
+        AuthService().get_all_users(), await acting_user_id(http_request, _identity)
+    )
     backup_dir = _get_backup_dir()
     zip_path = system_backup.is_listed_snapshot(filename, backup_dir)
     # 同 delete：只接受清單上的檔名、不得逃出 backups/。

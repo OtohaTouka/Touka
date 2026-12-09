@@ -104,6 +104,10 @@ SNAPSHOT_WORKDIR_PREFIX = ".snapshot-"  # SQLite 複本的工作資料夾（中�
 PUBLISH_RENAME_ATTEMPTS = 3
 PUBLISH_RETRY_DELAY_S = 0.5
 _SUPPORTS_DIR_FSYNC = os.name != "nt"  # Windows 不支援對資料夾 fsync
+# 本人驗證（ADR-0352）：還原時清掉的欄位。腳本不載入 Proxy，名稱由測試核對和 models 一致。
+USERS_FILENAME = "users.json"
+STEP_UP_SESSION_FIELDS = ("verified_at", "fresh_ticket")
+STEP_UP_USER_FIELDS = ("pending_totp",)
 
 
 class OAuthRestoreConflictError(RuntimeError):
@@ -116,6 +120,71 @@ def _env_key(line: str) -> str | None:
         return None
     key = stripped.split("=", 1)[0].strip()
     return key or None
+
+
+def scrub_step_up_verification(raw: bytes) -> bytes:
+    """清掉備份裡 users.json 的本人驗證狀態（ADR-0352）.
+
+    還原會連同已登出、被撤銷的登入狀態一起蓋回來；它們的驗證時間、單次票，以及每個帳號登記中
+    的秘密都清掉，登記好的驗證方式與恢復碼不動。讀不懂就原樣回傳、不中斷還原（那時 .env 已經
+    蓋回去了）；Proxy 讀到壞檔會拒絕，結果一樣。
+    """
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return raw
+    users = doc.get("users") if isinstance(doc, dict) else None
+    if not isinstance(users, list):
+        return raw
+    for user in users:
+        if not isinstance(user, dict):
+            continue
+        sessions = user.get("refresh_sessions")
+        for session in sessions if isinstance(sessions, list) else []:
+            if isinstance(session, dict):
+                for name in STEP_UP_SESSION_FIELDS:
+                    session[name] = None
+        step_up = user.get("step_up")
+        if isinstance(step_up, dict):
+            for name in STEP_UP_USER_FIELDS:
+                step_up[name] = None
+    return json.dumps(doc, indent=2, ensure_ascii=False).encode("utf-8")
+
+
+def _write_atomically(dst: Path, data: bytes) -> None:
+    """暫存檔寫完再換上；已有的檔案保留原本的權限（暫存檔建立時是 0600）。"""
+    fd, tmp_name = tempfile.mkstemp(prefix=f"{dst.name}.", suffix=".tmp", dir=dst.parent)
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        with contextlib.suppress(FileNotFoundError):
+            shutil.copymode(dst, tmp)
+        tmp.replace(dst)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            tmp.unlink()
+
+
+def restore_proxy_config_member(
+    zipf: zipfile.ZipFile, member: str, arcname: str, config_dir: str
+) -> None:
+    """還原一個 ``config/proxy/`` 檔；users.json 先在記憶體裡清掉本人驗證狀態再原子寫入。
+
+    磁碟上永遠不會出現沒清過的 users.json（中途被中斷也一樣）。大小寫不同、結尾多了句點或空白的
+    名稱也一樣清：大小寫不分、會去掉結尾句點與空白的檔案系統上，它們寫的就是 users.json。
+    """
+    if arcname.rstrip(". ").casefold() == USERS_FILENAME:
+        _write_atomically(Path(config_dir) / arcname, scrub_step_up_verification(zipf.read(member)))
+        return
+    zipf.extract(member, config_dir)
+    # Move to correct location if needed (Zip preserves structure)
+    src = Path(config_dir) / member
+    dst = Path(config_dir) / arcname
+    if Path(src).exists():
+        shutil.move(src, dst)
 
 
 def _is_oauth_secret_or_rotation_key(key: str) -> bool:
@@ -546,12 +615,9 @@ class RestoreEngine:
                     if not _plain_relative(arcname):
                         report.bad_names.append(member)
                         continue
-                    zipf.extract(member, self.resolver.get_proxy_config_dir())
-                    # Move to correct location if needed (Zip preserves structure)
-                    src = Path(self.resolver.get_proxy_config_dir()) / member
-                    dst = Path(self.resolver.get_proxy_config_dir()) / arcname
-                    if Path(src).exists():
-                        shutil.move(src, dst)
+                    restore_proxy_config_member(
+                        zipf, member, arcname, self.resolver.get_proxy_config_dir()
+                    )
                 elif member == "config/heartbeat/config.json":
                     hb_parent = Path(self.resolver.get_heartbeat_config_path()).parent
                     zipf.extract(member, hb_parent)
