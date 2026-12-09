@@ -17316,13 +17316,55 @@
         ]
       }
     },
+    "/v1/local-bridge/hello": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Hello",
+        "description": "小幫手送權杖之前先確認對方是 Touka（協議第 5 版）。\n\n沒有驗證身分：只回章與 Touka 的版號，不改任何狀態，也不記版本不符（不能讓它改設定頁）。\n不看請求的版號，以後的版本也能先證明身分。不限流：全體共用的限流等於讓本機任何程式\n塞滿它、擋住小幫手；成本和帶錯權杖的 401 一樣（讀一次配對檔、算一次 HMAC）。",
+        "operationId": "hello_v1_local_bridge_hello_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalHelloRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalHelloResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/local-bridge/poll": {
       "post": {
         "tags": [
           "local-bridge"
         ],
         "summary": "Poll",
-        "description": "小幫手來拿下一件工作。",
+        "description": "小幫手來拿下一件工作。回覆原文蓋章（協議第 5 版）。",
         "operationId": "poll_v1_local_bridge_poll_post",
         "parameters": [
           {
@@ -17368,6 +17410,80 @@
             }
           }
         }
+      }
+    },
+    "/v1/local-bridge/lease": {
+      "get": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Lease Status",
+        "description": "配對的人本人看小幫手回報的租約。只供參考：真正決定能不能跑的是小幫手。",
+        "operationId": "lease_status_v1_local_bridge_lease_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalLeaseStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/local-bridge/lease/end": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "End Lease",
+        "description": "配對的人本人要小幫手結束租約。只能縮小，所以不要求本人驗證（上層計畫「收回租約不驗」）。",
+        "operationId": "end_lease_v1_local_bridge_lease_end_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalLeaseEndRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalLeaseEndResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/v1/local-bridge/folder-report": {
@@ -17740,13 +17856,55 @@
         ]
       }
     },
+    "/local-bridge/hello": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Hello",
+        "description": "小幫手送權杖之前先確認對方是 Touka（協議第 5 版）。\n\n沒有驗證身分：只回章與 Touka 的版號，不改任何狀態，也不記版本不符（不能讓它改設定頁）。\n不看請求的版號，以後的版本也能先證明身分。不限流：全體共用的限流等於讓本機任何程式\n塞滿它、擋住小幫手；成本和帶錯權杖的 401 一樣（讀一次配對檔、算一次 HMAC）。",
+        "operationId": "hello_local_bridge_hello_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalHelloRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalHelloResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/local-bridge/poll": {
       "post": {
         "tags": [
           "local-bridge"
         ],
         "summary": "Poll",
-        "description": "小幫手來拿下一件工作。",
+        "description": "小幫手來拿下一件工作。回覆原文蓋章（協議第 5 版）。",
         "operationId": "poll_local_bridge_poll_post",
         "parameters": [
           {
@@ -17792,6 +17950,80 @@
             }
           }
         }
+      }
+    },
+    "/local-bridge/lease": {
+      "get": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Lease Status",
+        "description": "配對的人本人看小幫手回報的租約。只供參考：真正決定能不能跑的是小幫手。",
+        "operationId": "lease_status_local_bridge_lease_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalLeaseStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/local-bridge/lease/end": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "End Lease",
+        "description": "配對的人本人要小幫手結束租約。只能縮小，所以不要求本人驗證（上層計畫「收回租約不驗」）。",
+        "operationId": "end_lease_local_bridge_lease_end_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalLeaseEndRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalLeaseEndResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/local-bridge/folder-report": {
@@ -24249,6 +24481,26 @@
         "title": "LocalDecision",
         "description": "照模式做的決定和 Touka 蓋的章（ADR-0317），或開放請求的章（ADR-0320）。\n\n由通道填，模型的參數碰不到。"
       },
+      "LocalEndLease": {
+        "properties": {
+          "lease_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{22}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lease Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "LocalEndLease",
+        "description": "要小幫手結束租約。``lease_id`` 是 None 時不論哪個租約都結束（本人驗證不 OK 時）。"
+      },
       "LocalFolderEntry": {
         "properties": {
           "name": {
@@ -24270,6 +24522,11 @@
           "usable": {
             "type": "boolean",
             "title": "Usable"
+          },
+          "executable": {
+            "type": "boolean",
+            "title": "Executable",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -24374,6 +24631,54 @@
         ],
         "title": "LocalFolderReport",
         "description": "小幫手回報的開放名單（ADR-0330）。\n\n``instance`` 每次啟動不同；同一次啟動裡 ``revision`` 越大越新。"
+      },
+      "LocalHelloRequest": {
+        "properties": {
+          "protocol": {
+            "type": "integer",
+            "title": "Protocol"
+          },
+          "helper_nonce": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{22}$",
+            "title": "Helper Nonce"
+          },
+          "key_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16}$",
+            "title": "Key Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "protocol",
+          "helper_nonce",
+          "key_id"
+        ],
+        "title": "LocalHelloRequest",
+        "description": "小幫手送權杖之前先打招呼（協議第 5 版）。格式永久不變，以後的版本也一樣。\n\n不帶權杖；Touka 用配對鑰匙推導出的鑰匙蓋章回去，小幫手核對過才送權杖。"
+      },
+      "LocalHelloResponse": {
+        "properties": {
+          "protocol": {
+            "type": "integer",
+            "title": "Protocol"
+          },
+          "proof": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Proof"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "protocol",
+          "proof"
+        ],
+        "title": "LocalHelloResponse",
+        "description": "Touka 的版號與章。章只證明 Touka 拿著同一把配對鑰匙，不帶任何其他資料。"
       },
       "LocalHelperStatus": {
         "properties": {
@@ -24547,6 +24852,105 @@
         "title": "LocalJobResult",
         "description": "小幫手回報的結果。``refused`` 是規則不讓做或人拒絕，``error`` 是做的時候出錯。"
       },
+      "LocalLeaseEndRequest": {
+        "properties": {
+          "lease_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{22}$",
+            "title": "Lease Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "lease_id"
+        ],
+        "title": "LocalLeaseEndRequest",
+        "description": "配對的人要小幫手結束這個租約。綁編號：舊的要求不會誤殺之後開的新租約。"
+      },
+      "LocalLeaseEndResult": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ending",
+              "changed"
+            ],
+            "title": "Status"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "LocalLeaseEndResult",
+        "description": "``ending``：之後每次 poll 都會要小幫手結束；``changed``：租約已經換了或沒了。"
+      },
+      "LocalLeaseReport": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{22}$",
+            "title": "Id"
+          },
+          "remaining_seconds": {
+            "type": "integer",
+            "maximum": 86400.0,
+            "minimum": 1.0,
+            "title": "Remaining Seconds"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "remaining_seconds"
+        ],
+        "title": "LocalLeaseReport",
+        "description": "小幫手回報的租約：編號與剩下秒數。只送秒數，Touka 用自己的時鐘算（ADR-0320）。"
+      },
+      "LocalLeaseStatus": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "none",
+              "active"
+            ],
+            "title": "State"
+          },
+          "lease_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lease Id"
+          },
+          "remaining_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining Seconds"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "LocalLeaseStatus",
+        "description": "設定頁看的租約狀態，只給配對的人。只供參考：真正決定能不能跑的是小幫手。"
+      },
       "LocalOpenRequest": {
         "properties": {
           "path": {
@@ -24673,6 +25077,28 @@
             "maxLength": 32,
             "minLength": 1,
             "title": "Helper Version"
+          },
+          "helper_nonce": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{22}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Helper Nonce"
+          },
+          "lease": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalLeaseReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -24682,7 +25108,7 @@
           "helper_version"
         ],
         "title": "LocalPollRequest",
-        "description": "小幫手來要下一件工作時帶的資料。"
+        "description": "小幫手來要下一件工作時帶的資料。\n\n第 5 版的欄位在模型裡是選填：舊小幫手送舊格式時要拿到 409（記下版本不符），不能是 422\n（ADR-0330）。版號對了之後才在端點裡強制。"
       },
       "LocalPollResponse": {
         "properties": {
@@ -24709,12 +25135,22 @@
             },
             "type": "array",
             "title": "Host Mount Roots"
+          },
+          "end_lease": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalEndLease"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
         "type": "object",
         "title": "LocalPollResponse",
-        "description": "下一件工作、已經不用做的工作編號、主機上已經掛進容器的路徑。"
+        "description": "下一件工作、已經不用做的工作編號、主機上已經掛進容器的路徑、要不要結束租約。\n\n第 5 版起回覆原文由 Touka 蓋章（標頭 ``X-Touka-Local-Signature``），小幫手核對過才照做。"
       },
       "LocalRevokeRequest": {
         "properties": {

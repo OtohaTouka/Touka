@@ -6,6 +6,7 @@
 
 ## 現況
 
+- **3a 之後更新 Docker 要一起重裝本機小幫手（2026-12-09，ADR-0353 PR 3a；在 `dev`）**：協議升到第 5 版，0.7.0 的小幫手連新的 Touka 會顯示版本不符、不能用。合併後第一次用 dev 更新維護者的 Docker 時，同時給維護者釘在那個 commit 的一行安裝指令重裝 0.8.0（第 197 項甲）；之後到 PR 5 都不改協議版號，PR 6 合併到 PR 7 合併之間不更新 Docker。退回 3a 以前的映像時，0.8.0 的小幫手會停在「Touka 比較舊」，要一起裝回 0.7.0。
 - **本人驗證存在 users.json（2026-12-09，ADR-0352 PR 1a；在分支）**：退回本人驗證之前的映像時，舊程式會丟掉 `RefreshSession` 與 `User` 的本人驗證欄位，等於本人驗證被關掉、恢復碼作廢，回到新版要重新登記。換認證金鑰（`TOUKA_AUTH_SECRET`）會讓所有人的驗證碼 App 解不開，要用恢復碼重新登記；認證金鑰沒能存進 `.env` 時（容器的環境變數是空的、每次重啟都重新產生）不能登記。PR 1a 路由還沒掛，使用者還登記不了，更新 Docker 不受影響；照計畫 PR 2 合併後才更新。
 - **任務清單新動作要寫進權限設定（2026-12-02，ADR-0343 PR 2；在 `dev`，等下一版）**：`mission_tools` 多了 `add_tasks`、`edit_task`、`remove_task`，repo 的 `ToukaProxy/config/auth_policies.json` 與 `.example` 都列成 `safe`、拿掉舊的 `get`、`init`、`update`。從原始碼跑的（維護者的 Docker 直接掛 repo 的設定資料夾）更新後就生效；**用 GHCR 映像安裝的，設定檔在 `proxy-config` volume 裡、不會自動更新**，升級後要在 `auth_policies.json` 的 `tool_risk.tools.mission_tools.actions` 手動加這三個動作、值 `"safe"`。沒加時它們是 `dangerous`（安全那一側，不會放寬）：Manual 每次要人核准，Auto 每次送審查員、多花額度。見 README_QUICKSTART 第 4 節。
 - **每月巡查的通知流程（2026-11-09）**：`.github/workflows/patrol-notify.yml` 給專案暫停期間的每月巡查用，由 github-actions 開 issue 通知維護者；只能從 main 手動觸發。暫停開始時要實際觸發一次，確認維護者收得到。

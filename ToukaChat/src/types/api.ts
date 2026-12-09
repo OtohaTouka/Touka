@@ -7123,6 +7123,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/local-bridge/hello": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hello
+         * @description 小幫手送權杖之前先確認對方是 Touka（協議第 5 版）。
+         *
+         *     沒有驗證身分：只回章與 Touka 的版號，不改任何狀態，也不記版本不符（不能讓它改設定頁）。
+         *     不看請求的版號，以後的版本也能先證明身分。不限流：全體共用的限流等於讓本機任何程式
+         *     塞滿它、擋住小幫手；成本和帶錯權杖的 401 一樣（讀一次配對檔、算一次 HMAC）。
+         */
+        post: operations["hello_v1_local_bridge_hello_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/local-bridge/poll": {
         parameters: {
             query?: never;
@@ -7134,9 +7158,49 @@ export interface paths {
         put?: never;
         /**
          * Poll
-         * @description 小幫手來拿下一件工作。
+         * @description 小幫手來拿下一件工作。回覆原文蓋章（協議第 5 版）。
          */
         post: operations["poll_v1_local_bridge_poll_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/lease": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lease Status
+         * @description 配對的人本人看小幫手回報的租約。只供參考：真正決定能不能跑的是小幫手。
+         */
+        get: operations["lease_status_v1_local_bridge_lease_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/lease/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End Lease
+         * @description 配對的人本人要小幫手結束租約。只能縮小，所以不要求本人驗證（上層計畫「收回租約不驗」）。
+         */
+        post: operations["end_lease_v1_local_bridge_lease_end_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7309,6 +7373,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/local-bridge/hello": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hello
+         * @description 小幫手送權杖之前先確認對方是 Touka（協議第 5 版）。
+         *
+         *     沒有驗證身分：只回章與 Touka 的版號，不改任何狀態，也不記版本不符（不能讓它改設定頁）。
+         *     不看請求的版號，以後的版本也能先證明身分。不限流：全體共用的限流等於讓本機任何程式
+         *     塞滿它、擋住小幫手；成本和帶錯權杖的 401 一樣（讀一次配對檔、算一次 HMAC）。
+         */
+        post: operations["hello_local_bridge_hello_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/local-bridge/poll": {
         parameters: {
             query?: never;
@@ -7320,9 +7408,49 @@ export interface paths {
         put?: never;
         /**
          * Poll
-         * @description 小幫手來拿下一件工作。
+         * @description 小幫手來拿下一件工作。回覆原文蓋章（協議第 5 版）。
          */
         post: operations["poll_local_bridge_poll_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/lease": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lease Status
+         * @description 配對的人本人看小幫手回報的租約。只供參考：真正決定能不能跑的是小幫手。
+         */
+        get: operations["lease_status_local_bridge_lease_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/lease/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End Lease
+         * @description 配對的人本人要小幫手結束租約。只能縮小，所以不要求本人驗證（上層計畫「收回租約不驗」）。
+         */
+        post: operations["end_lease_local_bridge_lease_end_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10212,6 +10340,14 @@ export interface components {
             signature: string;
         };
         /**
+         * LocalEndLease
+         * @description 要小幫手結束租約。``lease_id`` 是 None 時不論哪個租約都結束（本人驗證不 OK 時）。
+         */
+        LocalEndLease: {
+            /** Lease Id */
+            lease_id?: string | null;
+        };
+        /**
          * LocalFolderEntry
          * @description 一個開放的資料夾（ADR-0330）。完整路徑只給配對的人看，不給模型、不寫日誌。
          */
@@ -10224,6 +10360,11 @@ export interface components {
             writable: boolean;
             /** Usable */
             usable: boolean;
+            /**
+             * Executable
+             * @default false
+             */
+            executable: boolean;
         };
         /**
          * LocalFolderList
@@ -10267,6 +10408,30 @@ export interface components {
             folders: components["schemas"]["LocalFolderEntry"][];
             /** Omitted */
             omitted: number;
+        };
+        /**
+         * LocalHelloRequest
+         * @description 小幫手送權杖之前先打招呼（協議第 5 版）。格式永久不變，以後的版本也一樣。
+         *
+         *     不帶權杖；Touka 用配對鑰匙推導出的鑰匙蓋章回去，小幫手核對過才送權杖。
+         */
+        LocalHelloRequest: {
+            /** Protocol */
+            protocol: number;
+            /** Helper Nonce */
+            helper_nonce: string;
+            /** Key Id */
+            key_id: string;
+        };
+        /**
+         * LocalHelloResponse
+         * @description Touka 的版號與章。章只證明 Touka 拿著同一把配對鑰匙，不帶任何其他資料。
+         */
+        LocalHelloResponse: {
+            /** Protocol */
+            protocol: number;
+            /** Proof */
+            proof: string;
         };
         /**
          * LocalHelperStatus
@@ -10337,6 +10502,50 @@ export interface components {
             } | null;
         };
         /**
+         * LocalLeaseEndRequest
+         * @description 配對的人要小幫手結束這個租約。綁編號：舊的要求不會誤殺之後開的新租約。
+         */
+        LocalLeaseEndRequest: {
+            /** Lease Id */
+            lease_id: string;
+        };
+        /**
+         * LocalLeaseEndResult
+         * @description ``ending``：之後每次 poll 都會要小幫手結束；``changed``：租約已經換了或沒了。
+         */
+        LocalLeaseEndResult: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ending" | "changed";
+        };
+        /**
+         * LocalLeaseReport
+         * @description 小幫手回報的租約：編號與剩下秒數。只送秒數，Touka 用自己的時鐘算（ADR-0320）。
+         */
+        LocalLeaseReport: {
+            /** Id */
+            id: string;
+            /** Remaining Seconds */
+            remaining_seconds: number;
+        };
+        /**
+         * LocalLeaseStatus
+         * @description 設定頁看的租約狀態，只給配對的人。只供參考：真正決定能不能跑的是小幫手。
+         */
+        LocalLeaseStatus: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "none" | "active";
+            /** Lease Id */
+            lease_id?: string | null;
+            /** Remaining Seconds */
+            remaining_seconds?: number | null;
+        };
+        /**
          * LocalOpenRequest
          * @description 設定頁請小幫手開放的資料夾路徑（ADR-0320）。路徑規則都由小幫手判斷，這裡只擋控制字元與長度。
          */
@@ -10379,16 +10588,24 @@ export interface components {
         /**
          * LocalPollRequest
          * @description 小幫手來要下一件工作時帶的資料。
+         *
+         *     第 5 版的欄位在模型裡是選填：舊小幫手送舊格式時要拿到 409（記下版本不符），不能是 422
+         *     （ADR-0330）。版號對了之後才在端點裡強制。
          */
         LocalPollRequest: {
             /** Protocol */
             protocol: number;
             /** Helper Version */
             helper_version: string;
+            /** Helper Nonce */
+            helper_nonce?: string | null;
+            lease?: components["schemas"]["LocalLeaseReport"] | null;
         };
         /**
          * LocalPollResponse
-         * @description 下一件工作、已經不用做的工作編號、主機上已經掛進容器的路徑。
+         * @description 下一件工作、已經不用做的工作編號、主機上已經掛進容器的路徑、要不要結束租約。
+         *
+         *     第 5 版起回覆原文由 Touka 蓋章（標頭 ``X-Touka-Local-Signature``），小幫手核對過才照做。
          */
         LocalPollResponse: {
             job?: components["schemas"]["LocalJob"] | null;
@@ -10396,6 +10613,7 @@ export interface components {
             cancelled?: string[];
             /** Host Mount Roots */
             host_mount_roots?: string[];
+            end_lease?: components["schemas"]["LocalEndLease"] | null;
         };
         /**
          * LocalRevokeRequest
@@ -25039,6 +25257,39 @@ export interface operations {
             };
         };
     };
+    hello_v1_local_bridge_hello_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalHelloRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalHelloResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     poll_v1_local_bridge_poll_post: {
         parameters: {
             query?: never;
@@ -25061,6 +25312,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LocalPollResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    lease_status_v1_local_bridge_lease_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalLeaseStatus"];
+                };
+            };
+        };
+    };
+    end_lease_v1_local_bridge_lease_end_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalLeaseEndRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalLeaseEndResult"];
                 };
             };
             /** @description Validation Error */
@@ -25325,6 +25629,39 @@ export interface operations {
             };
         };
     };
+    hello_local_bridge_hello_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalHelloRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalHelloResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     poll_local_bridge_poll_post: {
         parameters: {
             query?: never;
@@ -25347,6 +25684,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LocalPollResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    lease_status_local_bridge_lease_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalLeaseStatus"];
+                };
+            };
+        };
+    };
+    end_lease_local_bridge_lease_end_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalLeaseEndRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalLeaseEndResult"];
                 };
             };
             /** @description Validation Error */

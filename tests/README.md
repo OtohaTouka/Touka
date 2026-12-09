@@ -298,11 +298,14 @@ tests/
 | `unit/local_helper/test_local_helper_mode_decisions.py` | ADR-0317：章、號碼、指紋都對又在底線內才不跳視窗；冒充與重送改跳視窗，碰到底線人還按得了核准 |
 | `unit/local_helper/test_local_helper_open_request.py` | ADR-0320：開放請求驗章、能不能開放都跳視窗、人決定前不回報、不理會撤回與 Touka 給的時間、停收與現在恢復 |
 | `unit/test_local_bridge_signing.py` | ADR-0317：Touka 蓋章、配對碼、誰決定的判斷，固定測資和小幫手相同 |
+| `unit/test_local_bridge_lease.py` | 協議第 5 版：小幫手回報的租約只供參考、過時就當沒有、Touka 只能要求結束且綁編號 |
+| `unit/test_local_bridge_host.py` | 協議第 5 版：打招呼只回應本機的 Host（擋網頁的 DNS 重新綁定） |
 | `unit/test_tool_previews.py` | ADR-0317：核准前的預覽：誰會被預覽、預覽失敗不跳卡、卡片放得下才有確認值、核准之後誰算決定的人 |
 | `unit/test_local_files_mode_approval.py` | ADR-0317：走真的工具執行器：卡片帶清單、三種模式各是誰決定、預覽失敗擋在卡片前、模型寫不進誰決定的、章驗得過 |
 | `lint/test_touka_local_boundary.py` | ADR-0312：小幫手能用的模組是允許清單，沒有執行程式與開網路入口的管道；ADR-0338：只有 `tray.py` 能叫 `tk systray`／`tk sysnotify` 的窄口、核對函式只准定義一次、禁止改函式名稱與 Tcl 變數、Tk 會轉給 Tcl 的方法、主視窗的原生對話框都有標記且只准直接寫法 |
 | `integration/test_dev_channel_router.py` | ADR-0335 PR 1b：開發者通道的入口：管理員入口只給人類管理員（代打、靈魂、一般使用者都不行）、CSRF、只有開啟者能產生憑證、換開啟者或作廢後舊憑證 401、開關關著 404、憑證不是身分、回報分頁與狀態只往前、公告的拒收條件（含看不見的字元）、存檔拒收對錯誤碼、查工作在事件迴圈上跑、只有開發者閘讀憑證標頭；PR 2：歷史入口只給人類管理員、不快取、不建檔、開關關著也看得到、壞檔標示與改名後的份數 |
 | `integration/test_local_bridge_router.py` | ADR-0312：配對只給人類管理員、權杖不等於身分、工作經端點來回 |
+| `integration/test_local_bridge_channel_security.py` | 協議第 5 版：先打招呼確認是 Touka、poll 回覆原文蓋章、配對換了或沒鑰匙、租約只能看與要求結束 |
 | `unit/test_local_files_tool.py` | ADR-0312：誰拿得到本機檔案工具、結果怎麼交給模型、參數合約、內建風險分類只在設定檔成功載入時生效 |
 | `unit/test_dev_channel_store.py` | ADR-0335：開發者通道的存檔：開關關著不建任何東西、上限與拒收、壞檔改名與編號接續、遮罩、公告只給指定的靈魂、開關檔讀檔出錯（給閘的是讀不到）與內容壞掉（當成關）分開 |
 | `unit/test_dev_channel_gate.py` | ADR-0335：誰能用開發者通道，每個條件逐一拿掉；子代理換成派它的靈魂；標頭不算身分 |

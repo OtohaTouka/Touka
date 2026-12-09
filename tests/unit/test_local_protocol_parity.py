@@ -7,24 +7,31 @@ import re
 from pathlib import Path
 from typing import get_args
 
+from src.core.exceptions import ErrorCode
 from src.models.local_bridge import (
     MAX_CONTAINED_NAMES,
     MAX_ERROR_MESSAGE_CHARS,
     MAX_JOB_RESULT_BYTES,
+    MAX_LEASE_SECONDS,
     MAX_OPEN_NAME_CHARS,
     MAX_OPEN_PATH_CHARS,
     MAX_REPORTED_FOLDERS,
     MAX_REPORTED_PATH_CHARS,
     MAX_REQUESTER_CHARS,
     PROTOCOL_VERSION,
+    SIGNATURE_HEADER,
     UNSAFE_TEXT_PATTERN,
     DecidedByMode,
     LocalAction,
     LocalDecision,
+    LocalEndLease,
     LocalFolderEntry,
     LocalFolderReport,
+    LocalHelloRequest,
+    LocalHelloResponse,
     LocalJob,
     LocalJobResult,
+    LocalLeaseReport,
     LocalPollRequest,
     LocalPollResponse,
     LocalRevokeRequest,
@@ -40,6 +47,7 @@ from src.services.local_bridge import (
     OPEN_WAIT_SECONDS,
 )
 from src.tools.builtin.local_helper import PROPOSE_STATUS_NOTE
+from src.utils import local_bridge_signing as touka_signing
 from src.utils.local_bridge_signing import (
     ACT_REQUEST_OPEN,
     ACT_REVOKE,
@@ -162,3 +170,39 @@ def test_revoke_and_open_answers_match() -> None:
     opening = _constants("open_request.py")
     assert opening["OPEN_ALREADY_OPEN"] == CODE_ALREADY_OPEN
     assert opening["MAX_CONTAINED_NAMES"] == MAX_CONTAINED_NAMES
+
+
+def test_protocol_five_constants_match() -> None:
+    """協議第 5 版：打招呼、租約、結束租約的欄位，章的標籤與標頭，兩邊相同。"""
+    helper = _constants("protocol.py")
+    signing = _constants("signing.py")
+    assert helper["HELLO_REQUEST_FIELDS"] == frozenset(LocalHelloRequest.model_fields)
+    assert helper["HELLO_RESPONSE_FIELDS"] == frozenset(LocalHelloResponse.model_fields)
+    assert helper["LEASE_FIELDS"] == frozenset(LocalLeaseReport.model_fields)
+    assert helper["END_LEASE_FIELDS"] == frozenset(LocalEndLease.model_fields)
+    assert helper["MAX_LEASE_SECONDS"] == MAX_LEASE_SECONDS
+    assert helper["SIGNATURE_HEADER"] == SIGNATURE_HEADER
+    for name in ("ACT_HELLO", "ACT_POLL", "CHANNEL_KEY_LABEL", "KEY_ID_LABEL", "KEY_ID_CHARS"):
+        assert signing[name] == getattr(touka_signing, name)
+
+
+def test_the_mismatch_poll_stays_accepted() -> None:
+    """版本不同時給 Touka 記錄的那次 poll 只帶這兩欄；Touka 要一直收得下（不能變成 422）。"""
+    helper = _constants("protocol.py")
+    assert helper["MISMATCH_POLL_FIELDS"] == frozenset({"protocol", "helper_version"})
+    required = {
+        name for name, field in LocalPollRequest.model_fields.items() if field.is_required()
+    }
+    assert required == helper["MISMATCH_POLL_FIELDS"]
+
+
+def test_the_errors_the_helper_reads_exist() -> None:
+    helper = _constants("protocol.py")
+    names = [
+        "ERROR_PROTOCOL_MISMATCH",
+        "ERROR_NOT_PAIRED",
+        "ERROR_NEEDS_NEW_PAIRING",
+        "ERROR_PAIRING_CHANGED",
+    ]
+    for name in names:
+        assert helper[name] in ErrorCode.__members__

@@ -2977,7 +2977,10 @@
       "job_gone": "This job no longer exists.",
       "result_too_large": "The helper's result is too large.",
       "not_paired": "The helper is not paired yet.",
-      "not_paired_human": "Only the person who created the pairing code can ask the helper to open a folder."
+      "not_paired_human": "Only the person who created the pairing code can ask the helper to open a folder.",
+      "needs_new_pairing": "The helper's pairing is from an older version and has no key. Create a new pairing code here and paste it into the helper.",
+      "bad_request": "The helper sent a request in the wrong format.",
+      "pairing_changed": "The helper's pairing has been replaced. Paste the new pairing code into the helper."
     },
     "project": {
       "folder_taken": "This folder is already registered as another project. A folder can only be one project.",

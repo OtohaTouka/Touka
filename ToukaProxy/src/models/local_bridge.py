@@ -8,9 +8,9 @@ from __future__ import annotations
 import re
 from typing import Any, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-PROTOCOL_VERSION: Final = 4
+PROTOCOL_VERSION: Final = 5
 MAX_JOB_RESULT_BYTES: Final = 1024 * 1024
 MAX_ERROR_MESSAGE_CHARS: Final = 2000
 MAX_REQUESTER_CHARS: Final = 128
@@ -33,6 +33,12 @@ _HEX64_PATTERN: Final = r"^[0-9a-f]{64}$"
 _NONCE_PATTERN: Final = r"^[A-Za-z0-9_-]{22}$"
 # 小幫手每次啟動產生一次（secrets.token_urlsafe(16)），和一次性號碼同樣格式
 INSTANCE_PATTERN: Final = _NONCE_PATTERN
+# 協議第 5 版：打招呼時小幫手帶的鑰匙編號（配對鑰匙單向算出的 16 個十六進位字元）
+_KEY_ID_PATTERN: Final = r"^[0-9a-f]{16}$"
+# 小幫手回報的租約最長 24 小時（上層計畫：租約 end ≤ start + 24h）
+MAX_LEASE_SECONDS: Final = 24 * 60 * 60
+# poll 回覆原文的章放在這個標頭（小幫手 protocol.py 也是這一份，parity 測試核對）
+SIGNATURE_HEADER: Final = "X-Touka-Local-Signature"
 _NO_CONTROL_CHARS: Final = r"^[^\x00-\x1f\x7f]+$"
 
 # request_open、revoke 只從設定頁送（ADR-0320、ADR-0330），模型的工具合約沒有這兩個動作
@@ -51,11 +57,42 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class LocalHelloRequest(_Strict):
+    """小幫手送權杖之前先打招呼（協議第 5 版）。格式永久不變，以後的版本也一樣。
+
+    不帶權杖；Touka 用配對鑰匙推導出的鑰匙蓋章回去，小幫手核對過才送權杖。
+    """
+
+    protocol: int
+    helper_nonce: str = Field(pattern=_NONCE_PATTERN)
+    key_id: str = Field(pattern=_KEY_ID_PATTERN)
+
+
+class LocalHelloResponse(_Strict):
+    """Touka 的版號與章。章只證明 Touka 拿著同一把配對鑰匙，不帶任何其他資料。"""
+
+    protocol: int
+    proof: str = Field(pattern=_HEX64_PATTERN)
+
+
+class LocalLeaseReport(_Strict):
+    """小幫手回報的租約：編號與剩下秒數。只送秒數，Touka 用自己的時鐘算（ADR-0320）。"""
+
+    id: str = Field(pattern=_NONCE_PATTERN)
+    remaining_seconds: int = Field(ge=1, le=MAX_LEASE_SECONDS)
+
+
 class LocalPollRequest(_Strict):
-    """小幫手來要下一件工作時帶的資料。"""
+    """小幫手來要下一件工作時帶的資料。
+
+    第 5 版的欄位在模型裡是選填：舊小幫手送舊格式時要拿到 409（記下版本不符），不能是 422
+    （ADR-0330）。版號對了之後才在端點裡強制。
+    """
 
     protocol: int
     helper_version: str = Field(min_length=1, max_length=32)
+    helper_nonce: str | None = Field(default=None, pattern=_NONCE_PATTERN)
+    lease: LocalLeaseReport | None = None
 
 
 class LocalDecision(_Strict):
@@ -82,12 +119,42 @@ class LocalJob(_Strict):
     decision: LocalDecision | None = None
 
 
+class LocalEndLease(_Strict):
+    """要小幫手結束租約。``lease_id`` 是 None 時不論哪個租約都結束（本人驗證不 OK 時）。"""
+
+    lease_id: str | None = Field(default=None, pattern=_NONCE_PATTERN)
+
+
 class LocalPollResponse(_Strict):
-    """下一件工作、已經不用做的工作編號、主機上已經掛進容器的路徑。"""
+    """下一件工作、已經不用做的工作編號、主機上已經掛進容器的路徑、要不要結束租約。
+
+    第 5 版起回覆原文由 Touka 蓋章（標頭 ``X-Touka-Local-Signature``），小幫手核對過才照做。
+    """
 
     job: LocalJob | None = None
     cancelled: list[str] = Field(default_factory=list)
     host_mount_roots: list[str] = Field(default_factory=list)
+    end_lease: LocalEndLease | None = None
+
+
+class LocalLeaseStatus(_Strict):
+    """設定頁看的租約狀態，只給配對的人。只供參考：真正決定能不能跑的是小幫手。"""
+
+    state: Literal["none", "active"]
+    lease_id: str | None = None
+    remaining_seconds: int | None = None
+
+
+class LocalLeaseEndRequest(_Strict):
+    """配對的人要小幫手結束這個租約。綁編號：舊的要求不會誤殺之後開的新租約。"""
+
+    lease_id: str = Field(pattern=_NONCE_PATTERN)
+
+
+class LocalLeaseEndResult(_Strict):
+    """``ending``：之後每次 poll 都會要小幫手結束；``changed``：租約已經換了或沒了。"""
+
+    status: Literal["ending", "changed"]
 
 
 class LocalJobResult(_Strict):
@@ -138,11 +205,20 @@ class LocalFolderEntry(_Strict):
     path: str = Field(min_length=1, max_length=MAX_REPORTED_PATH_CHARS)
     writable: bool
     usable: bool
+    # 可以跑程式的資料夾（本機執行）一定可寫；Touka 只能把它改成不可執行，不能打開
+    executable: bool = False
 
     @field_validator("name", "path")
     @classmethod
     def _shown_safely(cls, value: str) -> str:
         return _displayable(value)
+
+    @model_validator(mode="after")
+    def _executable_is_writable(self) -> LocalFolderEntry:
+        if self.executable and not self.writable:
+            msg = "an executable folder must be writable"
+            raise ValueError(msg)
+        return self
 
 
 class LocalFolderReport(_Strict):

@@ -5,8 +5,12 @@
 - 看開放名單（含完整路徑）、拿掉或改成只能讀：只給配對的人本人（ADR-0330）。
 - 輪詢、確認、回報結果、回報開放名單：只給帶權杖的小幫手。
   權杖只代表這條通道，不會變成任何身分（禁令 16）。
+- 協議第 5 版：小幫手送權杖之前先打招呼，Touka 用配對鑰匙推導的鑰匙蓋章回去；poll 回覆原文
+  也蓋章（標頭 ``X-Touka-Local-Signature``），小幫手核對過才照做。
+- 租約：小幫手回報、Touka 只記著給配對的人看，只能要求結束（收回租約不驗本人驗證）。
 """
 
+import hmac
 from typing import Annotated, Final
 
 from fastapi import APIRouter, Depends, Header, Request, Response
@@ -17,11 +21,17 @@ from src.models.identity import AgentIdentity
 from src.models.local_bridge import (
     MAX_JOB_RESULT_BYTES,
     PROTOCOL_VERSION,
+    SIGNATURE_HEADER,
     LocalFolderList,
     LocalFolderReport,
+    LocalHelloRequest,
+    LocalHelloResponse,
     LocalHelperStatus,
     LocalJobAck,
     LocalJobResult,
+    LocalLeaseEndRequest,
+    LocalLeaseEndResult,
+    LocalLeaseStatus,
     LocalOpenRequest,
     LocalOpenResult,
     LocalPairingCreated,
@@ -46,7 +56,8 @@ from src.services.local_bridge import (
 )
 from src.services.local_bridge_pairing import get_local_pairing_store
 from src.utils.csrf_guard import require_trusted_origin, verify_origin
-from src.utils.local_bridge_signing import decision_key_from_hex
+from src.utils.local_bridge_host import is_loopback_host
+from src.utils.local_bridge_signing import decision_key_from_hex, key_id, sign_hello, sign_poll
 
 router = APIRouter(prefix="/local-bridge", tags=["local-bridge"])
 
@@ -179,22 +190,60 @@ async def request_open(
     return open_result_from(result)
 
 
+@router.post("/hello", response_model=LocalHelloResponse)
+async def hello(body: LocalHelloRequest, request: Request) -> LocalHelloResponse:
+    """小幫手送權杖之前先確認對方是 Touka（協議第 5 版）。
+
+    沒有驗證身分：只回章與 Touka 的版號，不改任何狀態，也不記版本不符（不能讓它改設定頁）。
+    不看請求的版號，以後的版本也能先證明身分。不限流：全體共用的限流等於讓本機任何程式
+    塞滿它、擋住小幫手；成本和帶錯權杖的 401 一樣（讀一次配對檔、算一次 HMAC）。
+    """
+    if not is_loopback_host(request.headers.get("host")):
+        raise ToukaException(ErrorCode.LOCAL_HELPER_BAD_REQUEST)
+    record = get_local_pairing_store().current()
+    if record is None:
+        raise ToukaException(ErrorCode.LOCAL_HELPER_NOT_PAIRED)
+    key = decision_key_from_hex(record.decision_key)
+    if key is None:
+        raise ToukaException(ErrorCode.LOCAL_HELPER_NEEDS_NEW_PAIRING)
+    if not hmac.compare_digest(key_id(key), body.key_id):
+        raise ToukaException(ErrorCode.LOCAL_HELPER_PAIRING_CHANGED)
+    proof = sign_hello(key, nonce=body.helper_nonce, protocol=PROTOCOL_VERSION)
+    return LocalHelloResponse(protocol=PROTOCOL_VERSION, proof=proof)
+
+
+def _signed_reply(reply: LocalPollResponse, key: bytes, nonce: str) -> Response:
+    """回覆原文蓋章。最後一步才序列化，蓋的就是送出的位元組，兩邊不必重新序列化。"""
+    body = reply.model_dump_json().encode("utf-8")
+    return Response(
+        content=body,
+        media_type="application/json",
+        headers={SIGNATURE_HEADER: sign_poll(key, nonce=nonce, body=body)},
+    )
+
+
 @router.post("/poll", response_model=LocalPollResponse)
 async def poll(
     req: LocalPollRequest,
     pairing: Annotated[LocalPairingRecord, Depends(_require_local_helper_token)],
-) -> LocalPollResponse:
-    """小幫手來拿下一件工作。"""
+) -> Response:
+    """小幫手來拿下一件工作。回覆原文蓋章（協議第 5 版）。"""
     if req.protocol != PROTOCOL_VERSION:
         # 權杖已經驗過：設定頁才說得出是哪一邊要更新，不會顯示成「沒有開著」（ADR-0330）
         get_local_bridge().note_mismatch(req.protocol)
         raise ToukaException(ErrorCode.LOCAL_HELPER_PROTOCOL_MISMATCH)
+    if req.helper_nonce is None:
+        raise ToukaException(ErrorCode.LOCAL_HELPER_BAD_REQUEST)
+    key = decision_key_from_hex(pairing.decision_key)
+    if key is None:
+        # 沒有鑰匙就蓋不了章：絕不回沒蓋章的 200
+        raise ToukaException(ErrorCode.LOCAL_HELPER_NEEDS_NEW_PAIRING)
     response = await get_local_bridge().poll(
-        pairing.generation, req.helper_version, hold=POLL_HOLD_SECONDS
+        pairing.generation, req.helper_version, hold=POLL_HOLD_SECONDS, lease=req.lease
     )
     if response is None:
         raise ToukaException(ErrorCode.LOCAL_HELPER_INVALID_TOKEN)
-    return response.model_copy(
+    reply = response.model_copy(
         update={
             "host_mount_roots": host_mount_roots(
                 settings.HOST_WORKSPACE_ROOT,
@@ -204,6 +253,31 @@ async def poll(
             )
         }
     )
+    return _signed_reply(reply, key, req.helper_nonce)
+
+
+@router.get("/lease", response_model=LocalLeaseStatus)
+async def lease_status(
+    response: Response,
+    admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
+) -> LocalLeaseStatus:
+    """配對的人本人看小幫手回報的租約。只供參考：真正決定能不能跑的是小幫手。"""
+    _pairing_of(admin)
+    response.headers["Cache-Control"] = _NO_STORE
+    return get_local_bridge().lease_status()
+
+
+@router.post("/lease/end", response_model=LocalLeaseEndResult)
+async def end_lease(
+    body: LocalLeaseEndRequest,
+    request: Request,
+    admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
+) -> LocalLeaseEndResult:
+    """配對的人本人要小幫手結束租約。只能縮小，所以不要求本人驗證（上層計畫「收回租約不驗」）。"""
+    require_trusted_origin(request)
+    _pairing_of(admin)
+    ending = get_local_bridge().request_end_lease(body.lease_id)
+    return LocalLeaseEndResult(status="ending" if ending else "changed")
 
 
 @router.post("/folder-report", response_model=LocalJobAck)

@@ -26,7 +26,7 @@ from src.services.local_bridge_pairing import LocalPairingStore
 from src.utils.local_bridge_signing import sign_open_request, sign_revoke, text_fingerprint
 
 ADMIN = AgentIdentity.for_role("Owner", "admin", is_human=True)
-POLL = {"protocol": PROTOCOL_VERSION, "helper_version": "1.0"}
+POLL = {"protocol": PROTOCOL_VERSION, "helper_version": "1.0", "helper_nonce": "N" * 22}
 HEADER = "X-Touka-Local-Token"
 
 
@@ -437,6 +437,7 @@ def test_an_old_pairing_without_a_key_sends_nothing(
     store = router_module.get_local_pairing_store()
     record = store.current()
     assert record is not None
+    original = store.current
     old = record.model_copy(update={"decision_key": None})
     monkeypatch.setattr(store, "current", lambda: old)
     response = client.post(OPEN_URL, json={"path": WANTED}, headers=ORIGIN)
@@ -449,6 +450,8 @@ def test_an_old_pairing_without_a_key_sends_nothing(
         "usable": None,
         "contains": None,
     }
+    # 沒有鑰匙的配對 poll 不到（協議第 5 版）；換回原本的配對，看有沒有工作送出去
+    monkeypatch.setattr(store, "current", original)
     assert _poll(client, token).json()["job"] is None
 
 
@@ -919,7 +922,15 @@ def test_the_owner_sees_the_reported_folders(client: TestClient) -> None:
     assert listed.json() == {
         "state": "ok",
         "exposed": False,
-        "folders": [{"name": "Notes", "path": REPORTED_PATH, "writable": True, "usable": True}],
+        "folders": [
+            {
+                "name": "Notes",
+                "path": REPORTED_PATH,
+                "writable": True,
+                "usable": True,
+                "executable": False,
+            }
+        ],
         "omitted": 0,
     }
 
@@ -1128,7 +1139,13 @@ def test_a_revoke_is_stamped_and_updates_the_shown_list(client: TestClient) -> N
     }
     listed = client.get(FOLDERS_URL).json()
     assert listed["folders"] == [
-        {"name": "Notes", "path": REPORTED_PATH, "writable": False, "usable": True}
+        {
+            "name": "Notes",
+            "path": REPORTED_PATH,
+            "writable": False,
+            "usable": True,
+            "executable": False,
+        }
     ]
     # 縮小之前就在路上的舊回報晚到，不會把清單蓋回去
     assert _send_report(client, token, _folder_report()).status_code == 200
@@ -1254,10 +1271,13 @@ def test_an_old_pairing_without_a_key_cannot_revoke(
     store = router_module.get_local_pairing_store()
     record = store.current()
     assert record is not None
+    original = store.current
     old = record.model_copy(update={"decision_key": None})
     monkeypatch.setattr(store, "current", lambda: old)
     response = client.post(REVOKE_URL, json=REVOKE, headers=ORIGIN)
     assert response.json()["code"] == "needs_new_pairing"
+    # 沒有鑰匙的配對 poll 不到（協議第 5 版）；換回原本的配對，看有沒有工作送出去
+    monkeypatch.setattr(store, "current", original)
     assert _poll(client, token).json()["job"] is None
 
 

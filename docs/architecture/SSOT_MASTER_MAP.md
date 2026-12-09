@@ -688,7 +688,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 
 `session_scope_version` 舊列預設 0、公開投影不回傳、UPDATE 不提升；聊天搜尋須同時驗精確靈魂歸屬，不能把 marker 當授權或逐則作者證明（ADR-0277）。所有 writer 一起升級；舊共享頻道不搬移、不續寫。
 
-### 3-K. 資訊安全守衛層：本機小幫手（ADR-0312、ADR-0317、ADR-0320、ADR-0329、ADR-0338）
+### 3-K. 資訊安全守衛層：本機小幫手（ADR-0312、ADR-0317、ADR-0320、ADR-0329、ADR-0338、ADR-0353）
 
 協議的準在 `ToukaProxy/src/models/local_bridge.py`；小幫手不能載入 Touka 的程式，所以 `ToukaLocal/touka_local/protocol.py` 另存一份，`tests/unit/test_local_protocol_parity.py` 核對兩邊相同。
 
@@ -707,6 +707,9 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | 縮小名單的章與驗章（ADR-0330 2b） | Touka `utils/local_bridge_signing.py` 與小幫手 `touka_local/signing.py` 的 `sign_revoke`（`act` 是 `revoke`，三方用同一組固定測資）；小幫手驗章與回報格式在 `touka_local/revoke.py`，縮小在 `grants.py` 的 `shrink`；Touka 怎麼讀回報在 `services/local_bridge.py` 的 `revoke_result_from`、`apply_revoke` |
 | 已開放的直接回、包住上一層（ADR-0330 2b） | 小幫手 `touka_local/open_request.py` 的 `already_open`、`contained_by`、`MAX_CONTAINED_NAMES`（與 Touka `models/local_bridge.py` 的同名常數由 parity 測試核對）；Touka 怎麼讀在 `services/local_bridge.py` 的 `open_result_from` |
 | 一定要帶信任 Origin 的端點 | `ToukaProxy/src/utils/csrf_guard.py` 的 `require_trusted_origin`（開放請求，以及舊的終端核准與拒絕，ADR-0033 修訂 2026-11-24；其他端點照舊 `verify_origin`；信任的來源是 ADR-0337 的 Touka 網頁名單） |
+| 先確認是 Touka、poll 回覆的章（ADR-0353） | 通道鑰匙、鑰匙編號、`sign_hello`、`sign_poll` 在 Touka `utils/local_bridge_signing.py` 與小幫手 `touka_local/signing.py`（小幫手另有 `hello_proof_ok`、`poll_signature_ok`；三方用同一組固定測資）；章的標頭 `SIGNATURE_HEADER` 在兩邊的 `protocol.py`／`models/local_bridge.py`，parity 測試核對；打招呼的格式永久不變 |
+| 打招呼只收本機的 Host（ADR-0353） | `ToukaProxy/src/utils/local_bridge_host.py` 的 `is_loopback_host` |
+| 小幫手回報的租約（Touka 端，只供參考，ADR-0353） | `ToukaProxy/src/services/local_bridge.py` 的 `lease_active`（之後的閘門也只用它）、`lease_status`、`request_end_lease`；上限 `MAX_LEASE_SECONDS` 在 `models/local_bridge.py`，小幫手 `protocol.py` 另存一份 |
 | 核准前的預覽 | `ToukaProxy/src/services/tool_previews.py`（註冊表 `PREVIEWERS`） |
 | 小幫手沒做成時的說法 | `ToukaProxy/src/services/local_bridge_results.py` |
 | 風險下限 | `ToukaProxy/src/models/safety.py` 的 `MIN_TOOL_RISK` |
