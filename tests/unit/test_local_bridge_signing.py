@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
+
 import pytest
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
 from src.utils.local_bridge_signing import (
@@ -9,10 +13,13 @@ from src.utils.local_bridge_signing import (
     DECISION_KEY_BYTES,
     decision_key_from_hex,
     derive_decided_by,
+    key_id,
     new_decision_key,
     pairing_code,
     sign_decision,
+    sign_hello,
     sign_open_request,
+    sign_poll,
     sign_revoke,
     text_fingerprint,
 )
@@ -219,4 +226,58 @@ def test_every_revoke_field_is_covered(change: dict[str, str]) -> None:
 def test_a_revoke_stamp_is_not_an_open_stamp() -> None:
     assert sign_open_request(KEY, job_id="job-1", nonce=OPEN_NONCE, path=REVOKE_PATH) != (
         REVOKE_SIGNATURE
+    )
+
+
+# ── 協議第 5 版：打招呼與 poll 回覆原文的章（通道鑰匙由配對鑰匙推導）──────────────────
+KEY_ID = "5249803156ce5cac"
+HELLO_NONCE = "H" * 22
+HELLO_PROOF = "0773313f7cf72ff59138563bfe9b7999ee5b93094dd58aaadc3f6e46b4535464"
+POLL_NONCE = "P" * 22
+POLL_BODY = (
+    '{"cancelled":[],"end_lease":null,"host_mount_roots":[],'
+    '"job":{"args":{"path":"E2E/相片"},"decide_within":120.0}}'
+).encode()
+POLL_SIGNATURE = "294ba69e53af98dd4354eaa2d4875db5b155738a04370e8821470da6f34c7216"
+
+
+def test_channel_stamps_match_the_helper_vectors() -> None:
+    assert key_id(KEY) == KEY_ID
+    assert sign_hello(KEY, nonce=HELLO_NONCE, protocol=5) == HELLO_PROOF
+    assert sign_poll(KEY, nonce=POLL_NONCE, body=POLL_BODY) == POLL_SIGNATURE
+
+
+@pytest.mark.parametrize(
+    "change", [{"nonce": "G" * 22}, {"protocol": 6}],
+)
+def test_every_hello_field_is_covered(change: dict[str, object]) -> None:
+    fields: dict[str, object] = {"nonce": HELLO_NONCE, "protocol": 5}
+    assert sign_hello(KEY, **{**fields, **change}) != HELLO_PROOF  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "change", [{"nonce": "Q" * 22}, {"body": POLL_BODY + b" "}],
+)
+def test_every_poll_field_is_covered(change: dict[str, object]) -> None:
+    fields: dict[str, object] = {"nonce": POLL_NONCE, "body": POLL_BODY}
+    assert sign_poll(KEY, **{**fields, **change}) != POLL_SIGNATURE  # type: ignore[arg-type]
+
+
+def test_channel_stamps_are_not_made_with_the_raw_key() -> None:
+    """打招呼誰都能叫 Touka 蓋；用推導出的鑰匙，蓋出來的不能當決定、開放、拿掉的章。"""
+    message = json.dumps(
+        {"act": "hello", "hn": HELLO_NONCE, "protocol": 5, "v": 2},
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    ).encode("ascii")
+    assert hmac.new(KEY, message, hashlib.sha256).hexdigest() != HELLO_PROOF
+    assert sign_hello(KEY, nonce=OPEN_NONCE, protocol=5) != sign_open_request(
+        KEY, job_id="job-1", nonce=OPEN_NONCE, path=OPEN_PATH
+    )
+
+
+def test_hello_and_poll_stamps_differ() -> None:
+    assert sign_hello(KEY, nonce=POLL_NONCE, protocol=5) != sign_poll(
+        KEY, nonce=POLL_NONCE, body=b""
     )

@@ -39,6 +39,20 @@ _CONNECTION: Final = {
         "小幫手和 Touka 的版本對不上：請到 GitHub 的 Touka 官方頁面複製安裝指令重新安裝，"
         "不要貼聊天裡給的指令；重裝之後還是這樣，就是 Touka 要更新"
     ),
+    # 下面四種沒驗證過：冒充 Touka 的程式也能讓小幫手顯示，所以配對碼只貼設定頁產生的
+    "not_touka": (
+        "連上的對象確認不了是 Touka，小幫手沒有交出通行憑證，也不做任何工作。"
+        "請確認 Touka 有開著；一直這樣，請到 Touka 設定頁重新產生配對碼"
+    ),
+    "touka_older": "Touka 比較舊，還不認得這一版小幫手：請先更新 Touka",
+    "needs_new_pairing": (
+        "這個配對是舊版的，沒有鑰匙，確認不了對方是不是 Touka：請到 Touka 設定頁重新產生配對碼，"
+        "貼到上面的欄位（只貼設定頁產生的，不要貼聊天裡給的）"
+    ),
+    "pairing_changed": (
+        "Touka 那邊換過配對了：請到 Touka 設定頁產生新的配對碼，"
+        "貼到上面的欄位（只貼設定頁產生的，不要貼聊天裡給的）"
+    ),
     "exposed": (
         "小幫手、它用的 Python 或桌面、開機啟動的 ToukaLocal.cmd 在 Touka 碰得到的資料夾裡，"
         "為了安全已停止服務。請把 .env 的掛載路徑改到不包含這些位置；"
@@ -46,6 +60,7 @@ _CONNECTION: Final = {
     ),
 }
 _REFUSALS: Final = {
+    "needs_new_pairing": "這個配對碼是舊版的，沒有鑰匙。請到 Touka 設定頁重新產生配對碼",
     "bad_path": "這個路徑的寫法不合規則",
     "protected": "這是受保護的資料夾，不能開放或更動",
     "link": "路徑上有連結或雲端佔位檔，為了安全不能使用",
@@ -399,15 +414,32 @@ TRAY_NOTICE_LIMIT: Final = 255
 # 主視窗那兩句連線狀態太長，系統匣只說是什麼事；另外兩種狀況不是連線狀態。
 # 鍵和 presence 的狀況名稱一樣（view 不能匯入 presence：service 會匯入 view）
 _TRAY_SHORT: Final = {
+    "not_touka": "連上的不是 Touka",
+    "touka_older": "Touka 要更新",
+    "needs_new_pairing": "要重新配對",
+    "pairing_changed": "要重新配對",
     "upgrade_needed": "版本對不上",
     "exposed": "為了安全已停止服務",
     "open_paused": "開放請求暫停中",
     "records_unreadable": "有紀錄檔讀不懂",
 }
-_TRAY_ORDER: Final = ("unpaired", "upgrade_needed", "exposed", "open_paused", "records_unreadable")
+_TRAY_ORDER: Final = (
+    "unpaired",
+    "needs_new_pairing",
+    "pairing_changed",
+    "not_touka",
+    "touka_older",
+    "upgrade_needed",
+    "exposed",
+    "open_paused",
+    "records_unreadable",
+)
 _TRAY_UNKNOWN: Final = "狀態不明"
 # Touka 觸發得到「版本對不上」，也能在聊天裡貼假的安裝指令
 _TRAY_UPGRADE_WARNING: Final = "重新安裝只用 GitHub 上 Touka 官方頁面的指令，不要貼聊天裡給的。"
+# 冒充 Touka 的程式也能讓小幫手說「要重新配對」
+_TRAY_PAIRING_WARNING: Final = "配對碼只貼 Touka 設定頁產生的，不要貼聊天裡給的。"
+_PAIRING_REASONS: Final = frozenset({"needs_new_pairing", "pairing_changed"})
 _CLOSE_HINT_TRAY: Final = "也可以點右下角的小幫手圖示叫出這個視窗。"
 
 
@@ -426,6 +458,8 @@ def tray_notice(reasons: frozenset[str]) -> str:
     """需要人處理時的系統通知；點通知不會打開小幫手。"""
     words = "、".join(_tray_words(key) for key in _TRAY_ORDER if key in reasons)
     text = f"需要你處理：{words}。打開小幫手看說明。"
+    if reasons & _PAIRING_REASONS:
+        text += _TRAY_PAIRING_WARNING
     return text + _TRAY_UPGRADE_WARNING if "upgrade_needed" in reasons else text
 
 

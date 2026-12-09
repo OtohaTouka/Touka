@@ -17,9 +17,13 @@ from touka_local import tray, view
 from touka_local.presence import REASON_OPEN_PAUSED, REASON_RECORDS_UNREADABLE, attention_reasons
 from touka_local.service import (
     STATE_EXPOSED,
+    STATE_NEEDS_NEW_PAIRING,
+    STATE_NOT_TOUKA,
     STATE_OFFLINE,
     STATE_ONLINE,
+    STATE_PAIRING_CHANGED,
     STATE_STARTING,
+    STATE_TOUKA_OLDER,
     STATE_UNPAIRED,
     STATE_UPGRADE_NEEDED,
 )
@@ -42,6 +46,10 @@ STATES = (
     STATE_ONLINE,
     STATE_OFFLINE,
     STATE_UNPAIRED,
+    STATE_NEEDS_NEW_PAIRING,
+    STATE_PAIRING_CHANGED,
+    STATE_NOT_TOUKA,
+    STATE_TOUKA_OLDER,
     STATE_UPGRADE_NEEDED,
     STATE_EXPOSED,
 )
@@ -350,3 +358,13 @@ def test_the_close_hint_mentions_the_icon_only_when_it_exists() -> None:
     # 圖示建不起來時，和 0.6.0 一字不差
     assert close_hint_text(show_ready=True, tray_ready=False) == view._CLOSE_HINT_HIDE
     assert close_hint_text(show_ready=False, tray_ready=False) == view._CLOSE_HINT_MINIMIZE
+
+
+@pytest.mark.parametrize("state", [STATE_NEEDS_NEW_PAIRING, STATE_PAIRING_CHANGED])
+def test_asking_for_a_new_pairing_warns_where_codes_come_from(state: str) -> None:
+    """冒充 Touka 的程式也能讓小幫手說「要重新配對」：提醒只貼 Touka 設定頁產生的配對碼。"""
+    notice = tray_notice(frozenset({state}))
+    assert "要重新配對" in notice
+    assert "配對碼只貼 Touka 設定頁產生的" in notice
+    assert "配對碼只貼" not in tray_notice(frozenset({STATE_NOT_TOUKA}))
+    assert "只貼設定頁產生的" in connection_text(state)

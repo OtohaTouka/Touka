@@ -46,7 +46,7 @@ class _Client:
     responses: list[PollResponse] = field(default_factory=list)
     results: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
 
-    def poll(self) -> PollResponse:
+    def poll(self, *, lease: tuple[str, int] | None) -> PollResponse:
         return self.responses.pop(0)
 
     def confirm(self, _job_id: str) -> bool:

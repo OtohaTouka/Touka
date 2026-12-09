@@ -916,3 +916,36 @@ def test_run_finishes_when_autostart_cannot_be_changed(
     monkeypatch.setattr(installer, "apply_autostart", blocked)
     assert installer.run(["--touka-folder", "D:\\Touka", "--autostart"]) == 0
     assert "開機自動啟動沒有改成功" in capsys.readouterr().out
+
+
+# --- 協議第 5 版：沿用的配對沒有鑰匙時提醒重新產生配對碼 ---
+
+
+def _helper_with(tmp_path: Path, *, token: str | None, key_text: str | None, name: str) -> Path:
+    save_settings(tmp_path / "settings.json", Settings(port=8000, token=token, touka_folder=None))
+    if key_text is not None:
+        (tmp_path / name).write_text(key_text, encoding="ascii")
+    return tmp_path
+
+
+def test_the_key_file_name_matches_the_helper() -> None:
+    assert installer._KEY_FILE_NAME == settings_module.DECISION_KEY_FILE
+
+
+@pytest.mark.parametrize(
+    ("token", "key_text", "name", "warned"),
+    [
+        ("t" * 43, None, "decision_key", True),  # 舊配對碼只有權杖
+        ("t" * 43, "zz", "decision_key", True),  # 鑰匙檔壞了
+        ("t" * 43, "ab" * 32, "decision_key", False),
+        ("t" * 43, "ab" * 32, "decision_key.new", False),  # 小幫手換檔到一半
+        (None, None, "decision_key", False),  # 還沒配對：不用提醒
+    ],
+)
+def test_a_kept_pairing_without_a_key_is_pointed_out(
+    tmp_path: Path, token: str | None, key_text: str | None, name: str, warned: bool
+) -> None:
+    helper = _helper_with(tmp_path, token=token, key_text=key_text, name=name)
+    note = installer.old_pairing_note(helper)
+    assert ("重新產生配對碼" in note) is warned
+    assert note == "" or note.endswith("\n")

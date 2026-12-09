@@ -2,16 +2,24 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import logging
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from touka_local.approval import APPROVE_DELAY_SECONDS, ApprovalGate
-from touka_local.connection import AuthLost, ConnectionLost, ProtocolMismatch
+from touka_local.connection import (
+    AuthLost,
+    ConnectionLost,
+    HelloRefused,
+    NotTouka,
+    ProtocolMismatch,
+    ToukaOlder,
+)
 from touka_local.errors import Refused
 from touka_local.grants import Environment, GrantBook
 from touka_local.operations import Operations
-from touka_local.protocol import Job, PollResponse, ProtocolError
+from touka_local.protocol import EndLease, Job, PollResponse, ProtocolError
 from touka_local.service import MAX_JOB_THREADS, REMEMBERED_CANCELS, HelperService
 
 if TYPE_CHECKING:
@@ -26,8 +34,10 @@ class _Client:
     confirmed: list[str] = field(default_factory=list)
     results: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     events: list[str] = field(default_factory=list)
+    leases: list[tuple[str, int] | None] = field(default_factory=list)
 
-    def poll(self) -> PollResponse:
+    def poll(self, *, lease: tuple[str, int] | None) -> PollResponse:
+        self.leases.append(lease)
         response = self.responses.pop(0)
         if isinstance(response, Exception):
             raise response
@@ -346,11 +356,63 @@ def test_no_new_window_or_undo_while_running(service, client, gate, fs, trash, c
         (ProtocolMismatch(), "upgrade_needed"),
         (ProtocolError(), "upgrade_needed"),
         (ConnectionLost(), "offline"),
+        (NotTouka(), "not_touka"),
+        (ToukaOlder(), "touka_older"),
+        (HelloRefused("unpaired"), "unpaired"),
+        (HelloRefused("needs_new_pairing"), "needs_new_pairing"),
+        (HelloRefused("pairing_changed"), "pairing_changed"),
     ],
 )
 def test_poll_failures_set_state(service, client, error: Exception, state: str) -> None:
     _run(service, client, error)
     assert service.state == state
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        NotTouka(),
+        ToukaOlder(),
+        HelloRefused("unpaired"),
+        HelloRefused("needs_new_pairing"),
+        HelloRefused("pairing_changed"),
+        ConnectionLost(),
+    ],
+)
+def test_unverified_answers_only_change_what_is_shown(service, client, gate, fs, error) -> None:
+    """打招呼沒核對過的回答，冒充 Touka 的程式也說得出來：不關核准視窗、不放棄工作。"""
+    fs.add_file("D:\\Open\\a.txt")
+    _propose(service, client, [{"op": "delete", "path": "Open/a.txt"}])
+    pending = gate.current
+    assert pending is not None
+    _run(service, client, error)
+    assert gate.current is pending
+
+
+def test_the_poll_reports_no_lease_yet(service, client) -> None:
+    client.responses.append(_response())
+    service.poll_once()
+    assert client.leases == [None]
+
+
+def test_an_end_lease_request_is_logged_once(service, client, caplog) -> None:
+    caplog.set_level(logging.INFO, logger="touka_local.service")
+    for _ in range(3):
+        client.responses.append(replace(_response(), end_lease=EndLease(lease_id=None)))
+        service.poll_once()
+    client.responses.append(_response())
+    service.poll_once()
+    client.responses.append(replace(_response(), end_lease=EndLease(lease_id="L" * 22)))
+    service.poll_once()
+    asked = [r for r in caplog.records if "end the lease" in r.getMessage()]
+    assert len(asked) == 2
+    assert service.state == "online"
+
+
+def test_a_pairing_without_a_key_asks_for_a_new_one(service) -> None:
+    service.replace_client(None, needs_new_pairing=True)
+    assert service.state == "needs_new_pairing"
+    assert service.poll_once() is False
 
 
 def test_replacing_the_client_resets_state(service, client) -> None:

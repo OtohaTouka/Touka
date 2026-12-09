@@ -31,6 +31,7 @@ from touka_local.protocol import (
     folder_report,
 )
 from touka_local.service import STATE_EXPOSED, STATE_ONLINE, HelperService
+from touka_local.signing import sign_hello
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -55,7 +56,7 @@ def test_a_report_has_exactly_the_protocol_fields() -> None:
     assert payload["revision"] == 3
     assert payload["exposed"] is False
     assert payload["folders"] == [
-        {"name": "Open", "path": "D:\\Open", "writable": True, "usable": False}
+        {"name": "Open", "path": "D:\\Open", "writable": True, "usable": False, "executable": False}
     ]
     assert set(payload["folders"][0]) == FOLDER_ENTRY_FIELDS
     assert payload["omitted"] == 0
@@ -205,7 +206,7 @@ class _Client:
     reports: list[dict[str, Any]] = field(default_factory=list)
     report_answer: bool | Exception = True
 
-    def poll(self) -> PollResponse:
+    def poll(self, *, lease: tuple[str, int] | None) -> PollResponse:
         response = self.responses.pop(0)
         if isinstance(response, Exception):
             raise response
@@ -265,7 +266,7 @@ def test_a_successful_poll_sends_the_list(
     assert report["revision"] == book.revision
     assert report["exposed"] is False
     assert report["folders"] == [
-        {"name": "Open", "path": "D:\\Open", "writable": True, "usable": True}
+        {"name": "Open", "path": "D:\\Open", "writable": True, "usable": True, "executable": False}
     ]
     assert len(report["instance"]) == 22
 
@@ -370,18 +371,30 @@ def test_a_broken_list_does_not_stop_polling(
 # --- 連線 ---
 
 
+KEY = bytes(range(32))
+
+
 @dataclass
 class _Response:
     status: int = 200
+    body: bytes = b"{}"
+    headers: dict[str, str] = field(default_factory=dict)
 
     def read(self, _limit: int = -1) -> bytes:
-        return b"{}"
+        return self.body
 
     def __enter__(self) -> _Response:
         return self
 
     def __exit__(self, *_exc: object) -> None:
         return None
+
+
+def _hello(request: urllib.request.Request) -> _Response:
+    """先打招呼（協議第 5 版）：假的 Touka 用同一把鑰匙蓋章回去。"""
+    nonce = json.loads(request.data)["helper_nonce"]
+    proof = sign_hello(KEY, nonce=nonce, protocol=PROTOCOL_VERSION)
+    return _Response(body=json.dumps({"protocol": PROTOCOL_VERSION, "proof": proof}).encode())
 
 
 @dataclass
@@ -392,6 +405,8 @@ class _Opener:
     def open(self, request: urllib.request.Request, timeout: float) -> object:
         del timeout
         self.calls.append(request)
+        if request.full_url.endswith("/hello"):
+            return _hello(request)
         if isinstance(self.outcome, Exception):
             raise self.outcome
         return self.outcome
@@ -403,10 +418,11 @@ def _http_error(code: int) -> urllib.error.HTTPError:
 
 def test_the_report_goes_to_its_own_endpoint() -> None:
     opener = _Opener()
-    client = ToukaClient(port=8000, token=TOKEN, helper_version="0.5.0", opener=opener)
+    client = ToukaClient(port=8000, token=TOKEN, key=KEY, helper_version="0.5.0", opener=opener)
     payload = folder_report(instance=INSTANCE, revision=0, exposed=False, folders=[])
     assert client.report_folders(payload) is True
-    [request] = opener.calls
+    [hello, request] = opener.calls
+    assert hello.full_url == "http://127.0.0.1:8000/v1/local-bridge/hello"
     assert request.full_url == "http://127.0.0.1:8000/v1/local-bridge/folder-report"
     assert json.loads(request.data) == payload
 
@@ -416,7 +432,9 @@ def test_the_report_goes_to_its_own_endpoint() -> None:
     [_Response(status=204), _http_error(409), _http_error(500), urllib.error.URLError("x")],
 )
 def test_the_report_counts_only_a_200(outcome: object) -> None:
-    client = ToukaClient(port=8000, token=TOKEN, helper_version="0.5.0", opener=_Opener(outcome))
+    client = ToukaClient(
+        port=8000, token=TOKEN, key=KEY, helper_version="0.5.0", opener=_Opener(outcome)
+    )
     assert (
         client.report_folders(
             folder_report(instance=INSTANCE, revision=0, exposed=False, folders=[])

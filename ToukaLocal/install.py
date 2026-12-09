@@ -49,6 +49,13 @@ ALLOWED_FILES: Final = (
 _HELPER_FOLDER: Final = "ToukaLocal"
 _LAUNCHER_NAME: Final = "ToukaLocal.cmd"
 _SETTINGS_NAME: Final = "settings.json"
+# 和 settings.py 的 DECISION_KEY_FILE 相同（同下，測試釘住）
+_KEY_FILE_NAME: Final = "decision_key"
+_KEY_HEX: Final = re.compile(r"[0-9a-f]{64}")
+_OLD_PAIRING_NOTE: Final = (
+    "原本的配對是舊版的、沒有鑰匙，新版小幫手確認不了對方是不是 Touka："
+    "裝好後請到 Touka 設定頁重新產生配對碼，貼到小幫手的主視窗。\n"
+)
 # 和 settings.py 的 STARTUP_FOLDER 相同（安裝程式載入不到那裡，測試釘住）
 _STARTUP_FOLDER: Final = ("Microsoft", "Windows", "Start Menu", "Programs", "Startup")
 # 和 presence.py 的 BACKGROUND_FLAG 相同（同上，測試釘住）
@@ -332,6 +339,28 @@ def apply_autostart(
     return ""
 
 
+def old_pairing_note(helper_dir: Path) -> str:
+    """沿用的配對沒有鑰匙時，提醒重新產生配對碼。
+
+    協議第 5 版靠鑰匙確認對方是 Touka，沒有鑰匙的舊配對連不上；安裝程式不收配對碼，只提醒。
+    """
+    current = _read_settings(helper_dir / _SETTINGS_NAME)
+    if not isinstance(current, dict) or not isinstance(current.get("token"), str):
+        return ""
+    key_file = helper_dir / _KEY_FILE_NAME
+    for candidate in (key_file, key_file.with_name(f"{key_file.name}.new")):
+        try:
+            text = candidate.read_text(encoding="ascii").strip()
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            break
+        if _KEY_HEX.fullmatch(text):
+            return ""
+        break
+    return _OLD_PAIRING_NOTE
+
+
 def update_settings(file: Path, touka_folder: str) -> None:
     """記下 Touka 資料夾，保留已有的配對和連接埠。"""
     current = _read_settings(file)
@@ -396,6 +425,7 @@ def run(argv: list[str]) -> int:
         )
         note = copy_allowed(_source(), Path(plan.app_dir))
         update_settings(Path(plan.helper_dir) / _SETTINGS_NAME, plan.touka_folder)
+        note += old_pairing_note(Path(plan.helper_dir))
         data = launcher_bytes(plan)
         startup_data = launcher_bytes(plan, background=True)
         Path(plan.launcher).write_bytes(data)

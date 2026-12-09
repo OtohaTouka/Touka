@@ -759,7 +759,8 @@ def test_a_switch_that_cannot_be_saved_shows_as_off(main_window, monkeypatch) ->
     assert switches.following() is False
 
 
-def test_a_new_pairing_code_stores_the_key_and_an_old_one_removes_it(main_window) -> None:
+def test_a_new_pairing_code_stores_the_key_and_a_keyless_one_is_refused(main_window) -> None:
+    """協議第 5 版：沒有鑰匙就確認不了對方是不是 Touka，舊的配對碼不收，原本的配對不動。"""
     window, switches, helper = main_window
     key = bytes(range(32))
     token = "t" * 43
@@ -770,11 +771,10 @@ def test_a_new_pairing_code_stores_the_key_and_an_old_one_removes_it(main_window
     assert "重新產生配對碼" not in window._notice.cget("text")
     window._code.set("u" * 43)
     window._save_pairing()
-    assert switches.decision_key() is None
-    assert settings_module.load_decision_key(helper / settings_module.DECISION_KEY_FILE) is None
+    assert switches.decision_key() == key
+    assert settings_module.load_decision_key(helper / settings_module.DECISION_KEY_FILE) == key
+    assert load_settings(helper / "settings.json").token == token
     assert "重新產生配對碼" in window._notice.cget("text")
-    window._refresh_mode_hint()
-    assert "重新產生配對碼" in window._mode_hint.cget("text")
 
 
 def test_changing_only_the_port_keeps_the_key(main_window) -> None:
