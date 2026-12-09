@@ -4,8 +4,8 @@
   看板注入（ADR-0343 拆掉那段，任務清單只由 ToolLayer 注入）。
 - 子代理-8 (4)：背景子代理用 ``spawn_logged`` 開，正常關機
   （``cancel_all_background_tasks``）時被取消，等的一方收到「已取消」。
-- 子代理拒答：子代理這一輪的拒答、安全過濾、工具幻覺小提示記下來；沒有文字時結果寫明被拒答或被擋，
-  有文字時另附系統附註，``await_dispatch_result`` 照樣列出。
+- 子代理拒答：子代理這一輪的拒答、安全過濾、工具幻覺小提示記下來；沒有文字時結果寫明被拒答或被擋
+  （2026-12-10 起沒有文字一律 FAILED），有文字時另附系統附註，``await_dispatch_result`` 照樣列出。
 - 等候綁在這一輪：``mission_tools`` 的 ``await_dispatch_result`` 和 ``local_files``、同步派的子代理
   一樣，人按停止時一起收掉；其他 ``mission_tools`` 動作不綁。被取消的等候不標讀過，
   結果之後照樣拿得到。
@@ -151,12 +151,15 @@ async def test_draining_keeps_refusal_safety_and_hallucination_notices() -> None
         ),
         ([_notice(NOTICE_REFUSAL)], st.SUBAGENT_REFUSED),
         ([_notice(NOTICE_SAFETY)], st.SUBAGENT_SAFETY_BLOCKED),
-        ([], "(子代理無文字產出)"),
+        ([], st.SUBAGENT_NO_TEXT),
     ],
 )
 def test_a_subagent_with_no_text_says_why(notices: list[Any], summary: str) -> None:
+    """一個字都沒有就不是做完（2026-12-10 起 FAILED；以前回 DONE，主代理以為做完了）。"""
     payload = st._result_from_text("", "t1", notices)
     assert payload["result_summary"] == summary
+    assert payload["status"] == "FAILED"
+    assert st._outcome(payload) == "failed"
     assert "system_notes" not in payload
 
 
