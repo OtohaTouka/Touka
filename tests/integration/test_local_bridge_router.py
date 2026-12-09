@@ -1152,6 +1152,45 @@ def test_a_revoke_is_stamped_and_updates_the_shown_list(client: TestClient) -> N
     assert client.get(FOLDERS_URL).json()["folders"][0]["writable"] is False
 
 
+def test_read_only_also_makes_the_folder_not_executable(client: TestClient) -> None:
+    """設定頁「改成只能看」一併取消可以跑程式（可以跑程式的資料夾一定可寫，ADR-0353 決定 9）。"""
+    token = _pair(client)
+    _poll(client, token)
+    runnable = [
+        {
+            "name": "Notes",
+            "path": REPORTED_PATH,
+            "writable": True,
+            "usable": True,
+            "executable": True,
+        }
+    ]
+    assert _send_report(client, token, _folder_report(folders=runnable)).status_code == 200
+    assert client.get(FOLDERS_URL).json()["folders"][0]["executable"] is True
+    response, _job = _revoke_and_answer(client, token, _done(name="Notes", writable=False))
+    assert response.json()["status"] == "done"
+    shown = client.get(FOLDERS_URL).json()["folders"][0]
+    assert (shown["writable"], shown["executable"]) == (False, False)
+
+
+def test_a_report_of_an_executable_folder_that_is_not_writable_is_refused(
+    client: TestClient,
+) -> None:
+    token = _pair(client)
+    _poll(client, token)
+    wrong = [
+        {
+            "name": "Notes",
+            "path": REPORTED_PATH,
+            "writable": False,
+            "usable": True,
+            "executable": True,
+        }
+    ]
+    assert _send_report(client, token, _folder_report(folders=wrong)).status_code == 422
+    assert client.get(FOLDERS_URL).json()["folders"] is None
+
+
 def test_removing_takes_the_folder_off_the_shown_list(client: TestClient) -> None:
     token = _pair(client)
     _poll(client, token)

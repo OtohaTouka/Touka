@@ -11,6 +11,7 @@
   配對的人本人驗證不 OK 時，poll 回覆帶不綁編號的結束要求（ADR-0353 決定 8）。
 """
 
+import asyncio
 import hmac
 from typing import Annotated, Final
 
@@ -241,9 +242,11 @@ async def poll(
     if key is None:
         # 沒有鑰匙就蓋不了章：絕不回沒蓋章的 200
         raise ToukaException(ErrorCode.LOCAL_HELPER_NEEDS_NEW_PAIRING)
-    # 只在小幫手回報有租約時查本人驗證，不必每次 poll 都讀使用者檔（ADR-0353 決定 8）
+    # 只在小幫手回報有租約時查本人驗證，不必每次 poll 都讀使用者檔（ADR-0353 決定 8）；
+    # 讀檔是阻塞的，放到執行緒
     keep_lease = req.lease is None or (
-        pairing.human_id is not None and local_exec_step_up_ok(pairing.human_id)
+        pairing.human_id is not None
+        and await asyncio.to_thread(local_exec_step_up_ok, pairing.human_id)
     )
     response = await get_local_bridge().poll(
         pairing.generation,

@@ -330,7 +330,8 @@ class HelperService:
             # 租約要到下一版才有，這一版永遠回報沒有
             self._handle(client.poll(lease=None))
         except AuthLost:
-            # 打招呼核對過、是真的 Touka 說權杖不對，才放棄手上的工作
+            # 打招呼核對過之後才送權杖；但 401 本身沒有章，打招呼之後才佔到埠的程式也回得出來，
+            # 最壞讓小幫手放棄手上的工作、顯示「尚未配對」（只會少做；ADR-0353 後果）
             self.state = STATE_UNPAIRED
             self._abandon_work()
             self._reporter.connection_lost()

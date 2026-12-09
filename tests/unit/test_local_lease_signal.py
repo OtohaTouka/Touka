@@ -20,7 +20,19 @@ REPO = Path(__file__).resolve().parents[2]
 NAME = "local_exec_step_up_ok"
 DEFINED_IN = "ToukaProxy/src/services/local_lease_signal.py"
 USED_IN = "ToukaProxy/src/routers/local_bridge.py"
-_SKIPPED = {"node_modules", "__pycache__", "tests"}
+MODULE = "local_lease_signal"
+# 有 Python 程式的資料夾（tests 另外有自己的規則；violations 是 lint 的反例）
+_SOURCE_ROOTS = (
+    "ToukaDispatch",
+    "ToukaHeartbeat",
+    "ToukaIDE",
+    "ToukaLocal",
+    "ToukaMemory",
+    "ToukaProxy",
+    "scripts",
+    "violations",
+)
+_PRUNED = {"node_modules", "__pycache__", "data"}
 
 
 class _Users:
@@ -79,29 +91,52 @@ def test_an_unreadable_user_file_is_not_ok(error: Exception) -> None:
 
 
 def _python_files() -> list[str]:
-    """產品與腳本的 .py（不含測試、虛擬環境、node_modules）。"""
+    """產品與腳本的 .py：只走程式所在的資料夾，不走 ``data``、測試、虛擬環境與 node_modules。"""
     found: list[str] = []
-    for top in sorted(REPO.iterdir()):
-        if not top.is_dir() or top.name.startswith(".") or top.name == "tests":
-            continue
-        for path in top.rglob("*.py"):
-            parts = path.relative_to(REPO).parts
-            if any(p.startswith(".") or p in _SKIPPED for p in parts):
-                continue
-            found.append("/".join(parts))
+    for root in _SOURCE_ROOTS:
+        for folder, dirs, files in (REPO / root).walk():
+            dirs[:] = [d for d in dirs if not d.startswith(".") and d not in _PRUNED]
+            found += [
+                "/".join((folder / f).relative_to(REPO).parts) for f in files if f.endswith(".py")
+            ]
     return found
+
+
+def test_the_search_covers_every_python_package() -> None:
+    """有 pyproject.toml 的資料夾都要在搜尋範圍裡；新增 Python 資料夾時加進 ``_SOURCE_ROOTS``。"""
+    packages = {p.parent.name for p in REPO.glob("*/pyproject.toml")}
+    assert packages <= set(_SOURCE_ROOTS)
+    assert all((REPO / root).is_dir() for root in _SOURCE_ROOTS)
 
 
 def test_only_the_poll_route_uses_it() -> None:
     """寬鬆查詢只准 poll 用：定義它的模組與路由的 ``poll`` 以外都不能提到。"""
-    mentioned = [p for p in _python_files() if NAME in (REPO / p).read_text(encoding="utf-8")]
-    assert sorted(mentioned) == sorted([DEFINED_IN, USED_IN])
+    files = _python_files()
+    assert DEFINED_IN in files
+    sources = {p: (REPO / p).read_text(encoding="utf-8") for p in files}
+    assert sorted(p for p, s in sources.items() if NAME in s) == sorted([DEFINED_IN, USED_IN])
+    # 模組名稱也一樣：別處匯入整個模組再取函式，函式名稱可以不出現在那個檔
+    assert {p for p, s in sources.items() if MODULE in s} <= {DEFINED_IN, USED_IN}
 
     tree = ast.parse((REPO / USED_IN).read_text(encoding="utf-8"))
+    imports = [
+        alias
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+        if alias.name in (NAME, MODULE)
+    ]
+    # 只准原名匯入函式本身：換了名字或匯入整個模組，下面只找原名的檢查就看不到
+    assert [(a.name, a.asname) for a in imports] == [(NAME, None)]
     inside_poll: set[int] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.AsyncFunctionDef) and node.name == "poll":
             inside_poll |= {id(child) for child in ast.walk(node)}
-    uses = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == NAME]
+    uses = [
+        n
+        for n in ast.walk(tree)
+        if (isinstance(n, ast.Name) and n.id == NAME)
+        or (isinstance(n, ast.Attribute) and n.attr == NAME)
+    ]
     assert uses, "poll 要用寬鬆查詢發結束訊號"
     assert all(id(n) in inside_poll for n in uses)

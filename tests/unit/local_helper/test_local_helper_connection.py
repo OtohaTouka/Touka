@@ -499,8 +499,9 @@ def test_a_signed_but_malformed_reply_is_a_protocol_error(body: bytes) -> None:
 
 
 def test_poll_refuses_oversized_body(monkeypatch: pytest.MonkeyPatch) -> None:
+    """太大的回覆核對不了章：算「確認不了是 Touka」，不是「版本對不上」（後者會叫人重裝）。"""
     monkeypatch.setattr("touka_local.connection.MAX_RESPONSE_BYTES", 4)
-    with pytest.raises(ProtocolError):
+    with pytest.raises(NotTouka):
         _client(_Touka()).poll(lease=None)
 
 

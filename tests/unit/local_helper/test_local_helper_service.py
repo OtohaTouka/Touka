@@ -379,14 +379,27 @@ def test_poll_failures_set_state(service, client, error: Exception, state: str) 
         ConnectionLost(),
     ],
 )
-def test_unverified_answers_only_change_what_is_shown(service, client, gate, fs, error) -> None:
+def test_unverified_answers_only_change_what_is_shown(
+    service, client, gate, fs, monkeypatch, error
+) -> None:
     """打招呼沒核對過的回答，冒充 Touka 的程式也說得出來：不關核准視窗、不放棄工作。"""
     fs.add_file("D:\\Open\\a.txt")
     _propose(service, client, [{"op": "delete", "path": "Open/a.txt"}])
     pending = gate.current
     assert pending is not None
+    stops: list[bool] = []
+    monkeypatch.setattr(service, "stop_running", lambda: stops.append(True))
     _run(service, client, error)
     assert gate.current is pending
+    assert stops == []
+
+
+def test_a_refused_token_stops_running_work(service, client, monkeypatch) -> None:
+    """對照組：權杖被拒（401）才停下執行中的批次。"""
+    stops: list[bool] = []
+    monkeypatch.setattr(service, "stop_running", lambda: stops.append(True))
+    _run(service, client, AuthLost())
+    assert stops == [True]
 
 
 def test_the_poll_reports_no_lease_yet(service, client) -> None:

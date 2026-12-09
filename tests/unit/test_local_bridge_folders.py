@@ -6,7 +6,8 @@ import asyncio
 from typing import Any
 
 import pytest
-from src.models.local_bridge import PROTOCOL_VERSION, LocalFolderReport
+from pydantic import ValidationError
+from src.models.local_bridge import PROTOCOL_VERSION, LocalFolderEntry, LocalFolderReport
 from src.services.local_bridge import (
     FOLDER_REPORT_MAX_AGE_SECONDS,
     ONLINE_WINDOW_SECONDS,
@@ -175,3 +176,11 @@ def test_a_new_pairing_forgets_the_mismatch(bridge: LocalBridge) -> None:
     bridge.note_mismatch(PROTOCOL_VERSION - 1)
     bridge.invalidate(GENERATION + 1)
     assert bridge.version_problem is None
+
+
+def test_an_executable_folder_must_be_writable() -> None:
+    """可以跑程式的資料夾一定可寫（ADR-0353 決定 9）。"""
+    entry = {"name": "Run", "path": "Notes/Run", "usable": True, "executable": True}
+    assert LocalFolderEntry(**entry, writable=True).executable is True
+    with pytest.raises(ValidationError):
+        LocalFolderEntry(**entry, writable=False)

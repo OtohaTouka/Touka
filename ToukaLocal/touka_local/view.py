@@ -29,11 +29,19 @@ _REPORT_LABELS: Final = (
     ("aborted", "被中止"),
     ("not_done", "沒做"),
 )
+# Touka 沒開時別的程式可以佔住埠、假冒設定頁：
+# 要人重新配對之前，先請人確認 Touka 真的在跑（ADR-0353）
+_CHECK_TOUKA: Final = "先確認 Touka 真的在跑"
+_PAIR_AGAIN: Final = (
+    f"{_CHECK_TOUKA}（Touka 沒開時，別的程式可以假冒 Touka 的設定頁），"
+    "再到 Touka 設定頁產生配對碼，貼到上面的欄位（只貼設定頁產生的，不要貼聊天裡給的）"
+)
 _CONNECTION: Final = {
     "starting": "連線中",
     "online": "已連線",
     "offline": "連不上 Touka",
-    "unpaired": "尚未配對",
+    # 權杖被拒的回覆沒有 Touka 的章，別的程式也能讓小幫手顯示這句
+    "unpaired": f"尚未配對：{_PAIR_AGAIN}",
     # 小幫手分不出是自己舊還是 Touka 舊（ADR-0330），Touka 設定頁會說是哪一邊
     "upgrade_needed": (
         "小幫手和 Touka 的版本對不上：請到 GitHub 的 Touka 官方頁面複製安裝指令重新安裝，"
@@ -41,18 +49,16 @@ _CONNECTION: Final = {
     ),
     # 下面四種沒驗證過：冒充 Touka 的程式也能讓小幫手顯示，所以配對碼只貼設定頁產生的
     "not_touka": (
-        "連上的對象確認不了是 Touka，小幫手沒有交出通行憑證，也不做任何工作。"
-        "請確認 Touka 有開著；一直這樣，請到 Touka 設定頁重新產生配對碼"
+        "連得到這個連接埠，但確認不了對方是 Touka（可能是別的程式佔住了連接埠，或 Touka 沒開）。"
+        "小幫手沒有交出通行憑證，也不做任何工作。不要因為這個就重新配對："
+        f"{_CHECK_TOUKA}；確認在跑還是一直這樣，再到 Touka 設定頁重新產生配對碼"
     ),
-    "touka_older": "Touka 比較舊，還不認得這一版小幫手：請先更新 Touka",
-    "needs_new_pairing": (
-        "這個配對是舊版的，沒有鑰匙，確認不了對方是不是 Touka：請到 Touka 設定頁重新產生配對碼，"
-        "貼到上面的欄位（只貼設定頁產生的，不要貼聊天裡給的）"
+    "touka_older": (
+        "連上的程式不認得這一版小幫手：可能是 Touka 比較舊（請先更新 Touka），"
+        f"也可能是別的程式佔住了這個連接埠（{_CHECK_TOUKA}）"
     ),
-    "pairing_changed": (
-        "Touka 那邊換過配對了：請到 Touka 設定頁產生新的配對碼，"
-        "貼到上面的欄位（只貼設定頁產生的，不要貼聊天裡給的）"
-    ),
+    "needs_new_pairing": f"這個配對是舊版的，沒有鑰匙，確認不了對方是不是 Touka：{_PAIR_AGAIN}",
+    "pairing_changed": f"對方說 Touka 換過配對了：{_PAIR_AGAIN}",
     "exposed": (
         "小幫手、它用的 Python 或桌面、開機啟動的 ToukaLocal.cmd 在 Touka 碰得到的資料夾裡，"
         "為了安全已停止服務。請把 .env 的掛載路徑改到不包含這些位置；"
@@ -414,8 +420,9 @@ TRAY_NOTICE_LIMIT: Final = 255
 # 主視窗那兩句連線狀態太長，系統匣只說是什麼事；另外兩種狀況不是連線狀態。
 # 鍵和 presence 的狀況名稱一樣（view 不能匯入 presence：service 會匯入 view）
 _TRAY_SHORT: Final = {
+    "unpaired": "尚未配對",
     "not_touka": "連上的不是 Touka",
-    "touka_older": "Touka 要更新",
+    "touka_older": "對方不認得這一版小幫手",
     "needs_new_pairing": "要重新配對",
     "pairing_changed": "要重新配對",
     "upgrade_needed": "版本對不上",
@@ -437,9 +444,9 @@ _TRAY_ORDER: Final = (
 _TRAY_UNKNOWN: Final = "狀態不明"
 # Touka 觸發得到「版本對不上」，也能在聊天裡貼假的安裝指令
 _TRAY_UPGRADE_WARNING: Final = "重新安裝只用 GitHub 上 Touka 官方頁面的指令，不要貼聊天裡給的。"
-# 冒充 Touka 的程式也能讓小幫手說「要重新配對」
-_TRAY_PAIRING_WARNING: Final = "配對碼只貼 Touka 設定頁產生的，不要貼聊天裡給的。"
-_PAIRING_REASONS: Final = frozenset({"needs_new_pairing", "pairing_changed"})
+# 冒充 Touka 的程式也能讓小幫手說「要重新配對」或「尚未配對」
+_TRAY_PAIRING_WARNING: Final = f"{_CHECK_TOUKA}；配對碼只貼 Touka 設定頁產生的，不要貼聊天裡給的。"
+_PAIRING_REASONS: Final = frozenset({"needs_new_pairing", "pairing_changed", "unpaired"})
 _CLOSE_HINT_TRAY: Final = "也可以點右下角的小幫手圖示叫出這個視窗。"
 
 

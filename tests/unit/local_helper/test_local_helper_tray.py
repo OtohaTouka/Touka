@@ -271,14 +271,20 @@ def test_the_tooltip_names_the_helper_and_its_state(state: str) -> None:
     assert "需要你看一下" not in text
 
 
-@pytest.mark.parametrize("state", [STATE_STARTING, STATE_ONLINE, STATE_OFFLINE, STATE_UNPAIRED])
+@pytest.mark.parametrize("state", [STATE_STARTING, STATE_ONLINE, STATE_OFFLINE])
 def test_short_states_reuse_the_main_window_words(state: str) -> None:
     assert tray_tooltip(state, frozenset()) == f"{TRAY_TITLE}：{connection_text(state)}"
 
 
 @pytest.mark.parametrize(
     ("state", "short"),
-    [(STATE_UPGRADE_NEEDED, "版本對不上"), (STATE_EXPOSED, "為了安全已停止服務")],
+    [
+        (STATE_UPGRADE_NEEDED, "版本對不上"),
+        (STATE_EXPOSED, "為了安全已停止服務"),
+        # 主視窗那句多了先確認 Touka 在跑的提醒（ADR-0353）
+        (STATE_UNPAIRED, "尚未配對"),
+        (STATE_TOUKA_OLDER, "對方不認得這一版小幫手"),
+    ],
 )
 def test_long_states_get_a_short_tooltip(state: str, short: str) -> None:
     assert tray_tooltip(state, frozenset({state})) == f"{TRAY_TITLE}：{short}"
@@ -326,7 +332,8 @@ def test_the_notice_lists_every_reason_in_a_fixed_order() -> None:
         "需要你處理：為了安全已停止服務、有紀錄檔讀不懂。打開小幫手看說明。"
     )
     assert tray_notice(frozenset({STATE_UNPAIRED})) == (
-        f"需要你處理：{connection_text(STATE_UNPAIRED)}。打開小幫手看說明。"
+        "需要你處理：尚未配對。打開小幫手看說明。"
+        "先確認 Touka 真的在跑；配對碼只貼 Touka 設定頁產生的，不要貼聊天裡給的。"
     )
 
 
@@ -368,3 +375,11 @@ def test_asking_for_a_new_pairing_warns_where_codes_come_from(state: str) -> Non
     assert "配對碼只貼 Touka 設定頁產生的" in notice
     assert "配對碼只貼" not in tray_notice(frozenset({STATE_NOT_TOUKA}))
     assert "只貼設定頁產生的" in connection_text(state)
+
+
+@pytest.mark.parametrize("state", [STATE_NEEDS_NEW_PAIRING, STATE_PAIRING_CHANGED, STATE_UNPAIRED])
+def test_every_pairing_notice_asks_to_check_touka_first(state: str) -> None:
+    """「尚未配對」也是：權杖被拒的回覆沒有章，別的程式說得出來（ADR-0353）。"""
+    notice = tray_notice(frozenset({state}))
+    assert "先確認 Touka 真的在跑" in notice
+    assert notice.index("先確認 Touka 真的在跑") < notice.index("配對碼只貼")

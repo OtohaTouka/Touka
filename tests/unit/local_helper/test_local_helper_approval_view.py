@@ -364,7 +364,12 @@ def test_report_text() -> None:
     [
         ("online", "已連線"),
         ("offline", "連不上 Touka"),
-        ("unpaired", "尚未配對"),
+        (
+            # 權杖被拒的回覆沒有 Touka 的章，別的程式也說得出來（ADR-0353）
+            "unpaired",
+            "尚未配對：先確認 Touka 真的在跑（Touka 沒開時，別的程式可以假冒 Touka 的設定頁），"
+            "再到 Touka 設定頁產生配對碼，貼到上面的欄位（只貼設定頁產生的，不要貼聊天裡給的）",
+        ),
         (
             # 小幫手分不出是自己舊還是 Touka 舊（ADR-0330）：兩種都說，Touka 設定頁會說是哪一邊
             "upgrade_needed",
@@ -381,6 +386,39 @@ def test_report_text() -> None:
 )
 def test_connection_text(state: str, text: str) -> None:
     assert connection_text(state) == text
+
+
+_CHECK_TOUKA = "先確認 Touka 真的在跑"
+
+
+@pytest.mark.parametrize(
+    "state", ["not_touka", "touka_older", "unpaired", "needs_new_pairing", "pairing_changed"]
+)
+def test_states_another_program_can_cause_ask_to_check_touka_first(state: str) -> None:
+    """Touka 沒開時別的程式可以佔住埠，讓小幫手顯示這幾種狀態（ADR-0353）。"""
+    assert _CHECK_TOUKA in connection_text(state)
+
+
+@pytest.mark.parametrize("state", ["unpaired", "needs_new_pairing", "pairing_changed"])
+def test_asking_to_pair_warns_the_settings_page_can_be_faked(state: str) -> None:
+    text = connection_text(state)
+    assert "假冒 Touka 的設定頁" in text
+    assert "只貼設定頁產生的" in text
+    # 先確認 Touka 在跑，再去產生配對碼
+    assert text.index(_CHECK_TOUKA) < text.index("設定頁產生")
+
+
+def test_not_touka_puts_checking_touka_before_pairing_again() -> None:
+    text = connection_text("not_touka")
+    assert "別的程式佔住了連接埠" in text
+    assert "不要因為這個就重新配對" in text
+    assert text.index(_CHECK_TOUKA) < text.index("重新產生配對碼")
+
+
+def test_touka_older_may_be_another_program_on_the_port() -> None:
+    text = connection_text("touka_older")
+    assert "更新 Touka" in text
+    assert "別的程式佔住了這個連接埠" in text
 
 
 def test_file_name_comes_first_so_long_paths_cannot_hide_it() -> None:

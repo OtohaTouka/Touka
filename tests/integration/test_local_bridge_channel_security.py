@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -363,6 +364,27 @@ def test_a_lease_stays_when_step_up_is_ok(
     asked = _asking(monkeypatch, True)
     assert _poll(client, token, lease=LEASE).json()["end_lease"] is None
     assert asked == [ADMIN.agent_id]
+
+
+def test_step_up_is_read_off_the_event_loop(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """讀使用者檔是阻塞的檔案讀取：放到執行緒，不卡住其他請求。"""
+    where: list[str] = []
+
+    def _check(_human_id: str) -> bool:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            where.append("thread")
+        else:
+            where.append("event loop")
+        return True
+
+    monkeypatch.setattr(router_module, "local_exec_step_up_ok", _check)
+    token, _key = _pair(client)
+    _poll(client, token, lease=LEASE)
+    assert where == ["thread"]
 
 
 def test_step_up_is_only_read_while_a_lease_is_reported(

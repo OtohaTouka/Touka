@@ -262,8 +262,9 @@ class ToukaClient:
             raise ConnectionLost from exc
         if status != _HTTP_OK:
             raise ConnectionLost
+        # 太大的回覆核對不了章：別說成「版本對不上」，那會叫人重裝
         if len(body) > MAX_RESPONSE_BYTES:
-            raise ProtocolError
+            raise NotTouka
         if signature is None or not poll_signature_ok(self._key, nonce, body, signature):
             raise NotTouka
         try:
