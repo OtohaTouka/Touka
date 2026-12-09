@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from src.config import settings
-from src.utils.ports import MAX_PORT, MIN_PORT, parse_port
+from src.utils.ports import MAX_PORT, MIN_PORT, WEB_SCHEMES, parse_port
 
 if TYPE_CHECKING:
     from src.config import Settings
@@ -27,8 +27,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 DEFAULT_UI_PORT = 3001
-# scheme → Origin 沒寫埠時的預設埠
-WEB_SCHEMES: dict[str, int] = {"http": 80, "https": 443}
 # urlsplit 的 hostname 已轉小寫、IPv6 去掉方括號；範圍和 ADR-0118 的舊正規式相同（只有 127.0.0.1）
 LOOPBACK_NAMES = frozenset({"localhost", "127.0.0.1", "::1"})
 PRIVATE_NETWORKS = (

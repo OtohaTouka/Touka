@@ -9,6 +9,7 @@ import importlib.util
 import inspect
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,9 @@ from src.services.auth_service import AuthService
 from src.services.step_up_service import StepUpService
 from src.utils import step_up_policy as policy
 from src.utils.totp import totp_code
+
+if sys.platform == "win32":
+    import _winapi  # Windows 才有；建 junction 不需要權限
 
 from tests.helpers.step_up_users import (
     NO_TICKET,
@@ -292,6 +296,34 @@ def test_unknown_users_and_unreadable_users_json_only_warn(auth, clock, monkeypa
 
     monkeypatch.setattr(AuthService, "_read_users", _broken)
     assert reset.apply_step_up_reset_requests(auth) == 0
+
+
+def _link_loop(folder: Path) -> list[Path]:
+    """在資料夾裡做出互相指向的兩個連結；Windows 用 junction（不需要權限），其他用 symlink."""
+    a, b = folder / "0loop_a", folder / "zloop_b"
+    if sys.platform == "win32":
+        a.mkdir()
+        _winapi.CreateJunction(str(a), str(b))
+        a.rmdir()
+        _winapi.CreateJunction(str(b), str(a))
+    else:
+        a.symlink_to(b)
+        b.symlink_to(a)
+    return [a, b]
+
+
+def test_a_real_link_loop_does_not_stop_the_startup(auth, clock):
+    # 第 1 輪資安審查：連結迴圈讓 resolve() 丟 RuntimeError，Proxy 起不來（重啟循環）
+    user_id, _ = _enrolled(auth, clock)
+    reset_command.main(["--user", EMAIL, "--yes"])
+    links = _link_loop(reset.reset_request_dir(auth))
+    try:
+        assert reset.apply_step_up_reset_requests(auth) == 1
+        assert user_of(auth, user_id).step_up.totp is None
+    finally:
+        for link in links:
+            if os.path.lexists(link):
+                os.rmdir(link) if sys.platform == "win32" else link.unlink()
 
 
 @pytest.mark.parametrize("broken", ["list_child_names", "remove_file_no_follow"])

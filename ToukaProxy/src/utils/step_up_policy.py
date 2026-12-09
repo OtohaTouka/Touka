@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from src.utils.ui_origin import WEB_SCHEMES
+from src.utils.ports import WEB_SCHEMES
 
 if TYPE_CHECKING:
     from src.utils.ui_origin import UiOriginPolicy
@@ -160,16 +160,20 @@ def webauthn_origins(policy: UiOriginPolicy) -> list[str]:
 
 
 def request_digest(
-    *, method: str, path: str, query: str, agent_id: str | None, body: bytes
+    *, user_id: str, sid: str, method: str, path: str, query: str, agent_id: str | None,
+    body: bytes,
 ) -> str:
     """當下驗證綁定的請求摘要。
 
     欄位以 JSON 陣列編碼，彼此不會混淆；``X-Agent-ID`` 也算在內（同樣的請求換一個靈魂就是
     另一件事）。方法不分大小寫，``X-Agent-ID`` 去掉前後空白。用行程內的隨機金鑰做 HMAC，
-    Proxy 重開後舊摘要對不上（重新驗證就好）。
+    Proxy 重開後舊摘要對不上（重新驗證就好；Proxy 是單一行程，ADR-0207）。使用者與那一處也算在內：
+    別的帳號送同樣的請求拿到的摘要不同，不能拿 403 的摘要比對檔案裡留著的票（1b 第 2 輪審查）。
     """
     canonical = json.dumps(
         [
+            user_id,
+            sid,
             method.upper(),
             path,
             query,

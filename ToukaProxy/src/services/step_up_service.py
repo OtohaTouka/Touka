@@ -144,6 +144,8 @@ async def check_fresh_request(
     except RuntimeError:
         raise ToukaException(ErrorCode.VALIDATION_ERROR) from None
     digest = policy.request_digest(
+        user_id=user.id,
+        sid=sid,
         method=request.method,
         path=request.path,
         query=request.query,

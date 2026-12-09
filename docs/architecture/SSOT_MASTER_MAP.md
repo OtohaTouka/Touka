@@ -799,7 +799,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | 來源 | 責任與使用邊界 |
 |---|---|
 | `ToukaProxy/src/utils/ui_origin.py` 的 `is_ui_origin`、`UI_ORIGIN_POLICY` | 哪些網頁算 Touka 自己的唯一判斷：本機或私網、開在 Touka 網頁埠（`CHAT_PORT`，沒設就是 `DEFAULT_UI_PORT`），加上明確設定的 `UI_DEFAULT_URL` 與 `ALLOWED_ORIGINS`。CORS（`middleware/ui_origin_cors.py` 的 `UiOriginCORSMiddleware`）與 `csrf_guard` 的 `verify_origin`、`require_trusted_origin` 都用它，不另外列名單。`UI_DEFAULT_URL` 有沒有明確設定只看 `explicit_ui_default_url`。 |
-| `ToukaProxy/src/utils/ports.py` 的 `parse_port`、`url_port` | 設定值與網址裡的埠號（範圍上限沿用 `sandbox_kernel/spec.py` 的 `MAX_PORT`；`url_port` 不補預設埠）；名單與隔離層 `profiles.blocked_ports` 共用。 |
+| `ToukaProxy/src/utils/ports.py` 的 `parse_port`、`url_port`、`WEB_SCHEMES` | 設定值與網址裡的埠號（範圍上限沿用 `sandbox_kernel/spec.py` 的 `MAX_PORT`；`url_port` 不補預設埠）；名單與隔離層 `profiles.blocked_ports` 共用。`WEB_SCHEMES` 是 http／https 沒寫埠時的預設埠，網頁來源名單與通行密鑰來源（ADR-0352）共用。 |
 | `ToukaChat/src/lib/framed.ts` 的 `isFramed` | 網頁有沒有被放在框裡（不分來源）；`components/security/FrameGuard.tsx` 在模組載入時用它決定要不要掛上整個網頁。正式映像另由 `ToukaChat/public/serve.json` 回不准框住、頁面裡的框不能換網址的標頭（2026-12-08 起 `frame-src 'none'`，ADR-0337 修訂）；它是網頁標頭的唯一來源，實際驗證的網頁伺服器（`e2e-real/lib/static_web.ts`）也照它加。 |
 
 ### 3-K. 資訊安全守衛層：本人驗證（ADR-0352）

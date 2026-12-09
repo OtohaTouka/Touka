@@ -7,6 +7,8 @@ from urllib.parse import urlsplit
 from src.sandbox_kernel.spec import MAX_PORT
 
 MIN_PORT = 1
+# scheme → 網址或 Origin 沒寫埠時的預設埠（Touka 網頁來源名單與通行密鑰來源共用）
+WEB_SCHEMES: dict[str, int] = {"http": 80, "https": 443}
 
 
 def parse_port(value: object) -> int | None:
