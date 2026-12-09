@@ -58,7 +58,7 @@ def setup_value_problem(field: str, value: str) -> str | None:
     值不能斷行、不能以引號開頭（兩個讀者讀法不同，會多出一行別的設定）；嵌入模型只收模型名稱。
     """
     if not safe_env_value(value):
-        return f"{field} must not contain line breaks or NUL, or start with a quote"
+        return f"{field} must be plain text without line breaks or NUL, not starting with a quote"
     if field == "embedding_model" and not safe_model_name(value):
         return f"{field} must be a model name such as owner/name"
     return None

@@ -4,7 +4,7 @@
 - 日期：2026-12-09
 - 決策者：維護者（總覽板第 191 項回「191 1到7照建議 8丙③④，③④要拿掉…」，第 1 題用 08:09 改過的版本「兩種都做，但是多一個兩個都關掉的選項，讓使用者自己決定要不要開這個功能」，2026-12-09 08:39）
 - 相關：[ADR-0334](0334-refresh-session-per-device.md)（每處一張續期卡）、[ADR-0336](0336-logout-here-or-everywhere.md)（只登出這一處、登出所有地方）、[ADR-0337](0337-trust-only-touka-web-pages.md)（`verify_origin`）、[ADR-0239](0239-authorization-gateway-and-execution-broker.md)（授權閘道）、[ADR-0312](0312-local-helper-for-host-files.md)（本機小幫手，之後的本機執行要用本人驗證）
-- 影響範圍：ToukaProxy 新 `utils/totp.py`、`utils/step_up_policy.py`、`models/step_up.py`、`services/step_up_service.py`、`routers/step_up.py`（PR 2 才掛）；`models/user.py`（`RefreshSession`、`User.step_up`）、`core/security.py`（`is_persistent`）、`config.py`（`env_file_exists`）、`utils/env_line.py`、`services/setup_service.py`、`services/auth_service.py`（`access_token_principal`、`hash_recovery_code`）、`services/authorization_gateway.py`（`require_fresh_verification`、`acting_user_id`）、`services/user_service.py`、`routers/auth.py`（`get_current_user_session`）、`routers/admin.py`、`routers/system.py`、`routers/setup.py`、`routers/config.py`、`scripts/manage_backup.py`（還原時清除）、`errors.json.example`、`ToukaProxy/pyproject.toml`（明列 `cryptography`）
+- 影響範圍：ToukaProxy 新 `utils/totp.py`、`utils/step_up_policy.py`、`models/step_up.py`、`services/step_up_service.py`、`routers/step_up.py`（PR 2 才掛）；`models/user.py`（`RefreshSession`、`User.step_up`）、`core/security.py`（`is_persistent`）、`config.py`（`env_file_exists`）、`utils/env_line.py`、`services/setup_service.py`、`services/embedding_service.py`（`apply_switch`）、`services/auth_service.py`（`access_token_principal`、`hash_recovery_code`）、`services/authorization_gateway.py`（`require_fresh_verification`、`acting_user_id`）、`services/user_service.py`、`routers/auth.py`（`get_current_user_session`）、`routers/admin.py`、`routers/system.py`、`routers/setup.py`、`routers/config.py`、`scripts/manage_backup.py`（還原時清除）、`errors.json.example`、`ToukaProxy/pyproject.toml`（明列 `cryptography`）
 
 ## 背景
 
@@ -40,7 +40,7 @@ Owner 要讓靈魂在自己的電腦上跑指令（host-exec 計畫，第 191 �
 9. **帳號之間**（`check_global_change`）：有任何人登記了，影響別人或所有人的管理動作，執行的人類（Bearer 的使用者；admin 用 `X-Agent-ID` 代打時仍是 admin 自己）自己也要登記；找不到執行者一律拒絕。沒有人登記時照舊。
    - 管理員對使用者的寫入：`POST /admin/users`、`PATCH`／`DELETE /admin/users/{id}`，在同一次原子寫入裡判斷。只擋「改登記了的人」不夠：沒登記的管理員能建一個新管理員，或替沒登記的人升權、改密碼，再替那個帳號登記，就成了登記了的管理員。
    - 還原（`POST /system/restore/run`）、下載備份（`POST /system/backups/{f}/download`：備份裡有認證金鑰與 users.json，拿到就能偽造登入卡、解開別人的 TOTP）。
-   - 寫 `.env`：`/admin/setup/apply` 的每個欄位、`POST /admin/setup/embedding/switch`（換嵌入模型）、`POST /config/env`（那裡存認證金鑰；寫新值或寫空字串都會讓重啟後換金鑰）。寫 `.env` 的地方用 `git grep -n "set_key\|_merge_env_text"` 盤點，其餘只有自己產生的十六進位金鑰（`persist_generated_secret(s)`）與還原。
+   - 寫 `.env`：`/admin/setup/apply` 的每個欄位、`POST /admin/setup/embedding/switch`（換嵌入模型）、`POST /config/env`（那裡存認證金鑰；寫新值或寫空字串都會讓重啟後換金鑰）。寫 `.env` 的地方用 `git grep -n "set_key\|_merge_env_text"` 盤點，其餘只有自己產生的十六進位金鑰（`persist_generated_secret(s)`）、還原，與啟動時 `.env` 不存在才從 `.env.example` 複製（`core/bootstrap.py`）。
    - 寫進 `.env` 的鍵與值（`utils/env_line.py`，三個入口都在請求模型擋、回 422，寫入的函式再擋一次）：`.env` 有兩個讀者，Proxy 的 python-dotenv 與 Docker compose 的 compose-go，讀法不同。不然能在 `dispatch_token` 這類欄位夾帶一行 `TOUKA_AUTH_SECRET=`，繞過上面的判斷。
      - 鍵只收一般的變數名稱。
      - 值不能有 `str.splitlines` 會切的任何字元或 NUL（Unicode 的行分隔在之後重寫 `.env` 時會變成真的換行），也不能以引號開頭（不加引號寫入時，compose-go 讀完那段引號就接著讀下一條設定）。

@@ -11,7 +11,8 @@
   - PR 2 要接著做：掛路由（`/v1` 對等、hook 設定分類、OpenAPI）、`require_verified_within`（看畫面 24 小時、動作 1 小時）與時間窗常數、四級驗證套到各端點（含沒列到的預設 1 小時與列舉路由的守衛）、表單與 multipart 端點（頭像、聊天上傳）怎麼套當下驗證、前端的驗證視窗與設定頁、24 小時規則、原本重打密碼的地方。
   - PR 2 另外要處理（1a 審查留下的）：錯誤碼 1122～1125 還沒有前端翻譯；帳號之間的拒絕用 `AUTH_PERMISSION_DENIED` 加英文 `detail_override`，前端分不出也翻不了（禁令 44、58），PR 2 前換成專用錯誤碼；靈魂與代理人的擁有者檢查（`souls.py:589`、`admin.py:176`）；一處同時只有一張票；請求摘要只綁 `X-Agent-ID`，套到讀 `X-Touka-Soul-ID`、`X-Touka-Session-ID`、`X-ToukaChat-Session-ID` 的端點前要加進摘要或用守衛確認不讀；用 `If-Match` 的端點要確認摘要夠用；套當下驗證的端點，來源檢查一律掛成路由依賴（排在 `require_fresh_verification` 之前，否則來源不對的請求會先把票作廢），或讓閘道對非 GET 先查來源。
   - PR 2 要決定（掛路由前）：帳號之間現在看「有沒有任何人登記」，掛上路由後任何人經公開的 `/auth/register` 註冊、登記，就會讓所有沒登記的管理員不能管理帳號、還原、寫 `.env`；金鑰那時不能用來登記的話只能上主機修。選項：只讓登記了的管理員觸發、或先限制誰能登記（ADR-0352 已知限制）。
-  - 新的 `.env` 寫入點一律經 `utils/env_line.py`、套 `check_global_change`；盤點用 `git grep -n "set_key\|_merge_env_text"`。
+  - 新的 `.env` 寫入點一律經 `utils/env_line.py`、套 `check_global_change`，而且用暫存檔加 `replace` 寫（`set_key` 本身就是），不要 `open("w")` 直接寫；盤點用 `git grep -n "set_key\|_merge_env_text"`。
+  - 小修正（不在 1a）：設定頁 `update_env` 還是 `open("w")` 先清空再寫，寫到一半出錯會留下不完整或空的 `.env`；已知的觸發點（寫不成 UTF-8 的字元）在值的檢查擋掉了，改成暫存檔加 `replace` 才算根治。另外值裡有孤立代理字元時，框架的 422 回應會把值原樣放回去而寫不出來、變成 500（所有端點都一樣，不影響資料）。
   - 能跑程式的管理員入口（PR 2／3／6 逐一處理，盤點看「能取得或改變認證金鑰、`.env`、users.json，或以 Touka 權限執行程式」）：建立或匯入 MCP 伺服器（原生 Windows 上第三方 MCP 直接啟動）、設定快照匯入 `mcp_servers`／`auth_policies`、終端與靈魂的執行。
   - PR 1b：WebAuthn、還原帶回來的驗證方式與恢復碼要重新確認、管理員重設指令。
   - 給本機執行（継燈 PR 3／6）：`is_step_up_enrolled`、`check_global_change`（有人打開時執行者自己也要打開）、`User.step_up.disabled_at`；`require_fresh_verification` 讓沒打開的人直接通過，沒打開的管理員用 `X-Agent-ID` 代打別人的靈魂時也一樣，所以本機執行與核准不能只靠當下驗證，要另外要求執行者已打開；「讀不到就當作沒登記」的寬鬆查詢由継燈在 PR 3 加（`local_exec_step_up_ok`），閘門與帳號之間的規則不用它。

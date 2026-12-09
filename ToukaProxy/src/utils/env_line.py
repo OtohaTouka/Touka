@@ -9,6 +9,7 @@
 - 引號開頭：不加引號寫入時，compose-go 讀完那段引號就接著讀下一條設定。
 - 嵌入模型名稱用 ``set_key`` 預設的單引號寫入，兩邊對引號裡反斜線的讀法不同，所以只收
   Hugging Face 的名稱字元。
+- 寫不成 UTF-8 的字元（孤立的代理字元）：設定頁寫到一半丟錯時，.env 會只剩一部分或變空檔。
 
 設定精靈、設定頁、換嵌入模型寫入前都用這裡判斷。
 """
@@ -30,9 +31,21 @@ def safe_env_key(key: str) -> bool:
     return _ENV_KEY.fullmatch(key) is not None
 
 
+def _utf8_text(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def safe_env_value(value: str) -> bool:
-    """不加引號寫進 .env 時，兩個讀者都讀成這一個值、不會多出設定。"""
-    return not breaks_env_line(value) and not value.lstrip().startswith(_QUOTES)
+    """不加引號寫進 .env 時，兩個讀者都讀成這一個值、不會多出設定，也寫得出去。"""
+    return (
+        _utf8_text(value)
+        and not breaks_env_line(value)
+        and not value.lstrip().startswith(_QUOTES)
+    )
 
 
 def safe_model_name(name: str) -> bool:

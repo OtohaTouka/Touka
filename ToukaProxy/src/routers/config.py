@@ -56,8 +56,8 @@ class EnvUpdate(BaseModel):
         """
         if not all(safe_env_key(key) and safe_env_value(val) for key, val in v.items()):
             msg = (
-                "keys must be variable names; values must not contain line breaks or NUL, "
-                "or start with a quote"
+                "keys must be variable names; values must be plain text without line breaks "
+                "or NUL, not starting with a quote"
             )
             raise ValueError(msg)
         return v

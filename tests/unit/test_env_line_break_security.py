@@ -8,10 +8,13 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 from src.main import app
 from src.models.identity import AgentIdentity
+from src.routers import config as config_router
 from src.routers.config import _require_config_role
 from src.routers.setup import get_setup_service, require_admin
 from src.services import embedding_service, setup_service
@@ -25,6 +28,8 @@ BREAKS = [
     "\n", "\r", "\r\n", "\0", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029",
 ]
 QUOTED = ["'tok' X=1", '"tok" X=1', "`tok` X=1", "  'tok' X=1"]
+# 孤立的代理字元寫不成 UTF-8：設定頁以前會先清空 .env 再寫，寫到一半丟錯就留下空檔
+LONE_SURROGATE = "x" + chr(0xD800) + "y"
 SECRET_LINE = "TOUKA_AUTH_SECRET=" + "f" * 64
 ORIGINAL = "DISPATCH_TOKEN=keep-me\n"
 FIELDS = ["dispatch_token", "auth_secret", "data_path", "workspace_root", "embedding_model"]
@@ -60,6 +65,14 @@ def env_file(tmp_path, monkeypatch):
     return path
 
 
+@pytest.fixture
+def env_for_config(tmp_path, monkeypatch):
+    env, example = tmp_path / ".env", tmp_path / ".env.example"
+    env.write_text(ORIGINAL, encoding="utf-8")
+    monkeypatch.setattr(config_router, "_env_file_paths", lambda: (env, example))
+    return env
+
+
 def _admin(gate):
     app.dependency_overrides[gate] = lambda: AgentIdentity.for_role(
         agent_id="DebugAgent", role="admin", is_human=True
@@ -78,6 +91,10 @@ def test_every_line_boundary_is_caught(ch):
 @pytest.mark.parametrize("value", QUOTED)
 def test_values_starting_with_a_quote_are_refused(value):
     assert not safe_env_value(value)
+
+
+def test_values_that_cannot_be_written_as_utf8_are_refused():
+    assert not safe_env_value(LONE_SURROGATE)
 
 
 @pytest.mark.parametrize(
@@ -171,11 +188,28 @@ def test_setup_endpoint_refuses_an_injected_setting(env_file, monkeypatch, body)
         {"SOME KEY": "v"},
     ],
 )
-def test_config_env_refuses_unsafe_keys_and_values(settings):
+def test_config_env_refuses_unsafe_keys_and_values(env_for_config, settings):
     _admin(_require_config_role)
     with TestClient(app, raise_server_exceptions=False) as client:
         resp = client.post("/config/env", json={"settings": settings})
     assert resp.status_code == 422
+    assert env_for_config.read_text(encoding="utf-8") == ORIGINAL
+
+
+def test_config_env_refuses_a_value_that_cannot_be_written(env_for_config):
+    """以前設定頁先清空 .env 再寫，寫到一半丟錯就留下空檔（第 3 輪對抗式審查 S1）.
+
+    請求模型擋下來、檔案不變。回應是 500 不是 422：框架的 422 回應會把收到的值原樣放回去，
+    這個字元連回應都寫不出來（所有端點都一樣，不在這裡處理）。
+    """
+    _admin(_require_config_role)
+    # json.dumps 把代理字元寫成跳脫序列送出，伺服器解開後才是那個字元
+    body = json.dumps({"settings": {"SOME_KEY": LONE_SURROGATE}})
+    headers = {"Content-Type": "application/json"}
+    with TestClient(app, raise_server_exceptions=False) as client:
+        resp = client.post("/config/env", content=body, headers=headers)
+    assert resp.status_code in (422, 500)
+    assert env_for_config.read_text(encoding="utf-8") == ORIGINAL
 
 
 # ── 換嵌入模型 ───────────────────────────────────────────────────────
