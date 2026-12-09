@@ -40,8 +40,11 @@ Owner 要讓靈魂在自己的電腦上跑指令（host-exec 計畫，第 191 �
 9. **帳號之間**（`check_global_change`）：有任何人登記了，影響別人或所有人的管理動作，執行的人類（Bearer 的使用者；admin 用 `X-Agent-ID` 代打時仍是 admin 自己）自己也要登記；找不到執行者一律拒絕。沒有人登記時照舊。
    - 管理員對使用者的寫入：`POST /admin/users`、`PATCH`／`DELETE /admin/users/{id}`，在同一次原子寫入裡判斷。只擋「改登記了的人」不夠：沒登記的管理員能建一個新管理員，或替沒登記的人升權、改密碼，再替那個帳號登記，就成了登記了的管理員。
    - 還原（`POST /system/restore/run`）、下載備份（`POST /system/backups/{f}/download`：備份裡有認證金鑰與 users.json，拿到就能偽造登入卡、解開別人的 TOTP）。
-   - 寫 `.env`：`/admin/setup/apply` 的每個欄位、`POST /config/env`（那裡存認證金鑰；寫新值或寫空字串都會讓重啟後換金鑰）。
-   - 寫進 `.env` 的鍵與值不能有換行或 NUL（`utils/env_line.py`，兩個入口都回 422）：不然能在 `dispatch_token` 這類欄位夾帶一行 `TOUKA_AUTH_SECRET=`，繞過上面的判斷。
+   - 寫 `.env`：`/admin/setup/apply` 的每個欄位、`POST /admin/setup/embedding/switch`（換嵌入模型）、`POST /config/env`（那裡存認證金鑰；寫新值或寫空字串都會讓重啟後換金鑰）。寫 `.env` 的地方用 `git grep -n "set_key\|_merge_env_text"` 盤點，其餘只有自己產生的十六進位金鑰（`persist_generated_secret(s)`）與還原。
+   - 寫進 `.env` 的鍵與值（`utils/env_line.py`，三個入口都在請求模型擋、回 422，寫入的函式再擋一次）：`.env` 有兩個讀者，Proxy 的 python-dotenv 與 Docker compose 的 compose-go，讀法不同。不然能在 `dispatch_token` 這類欄位夾帶一行 `TOUKA_AUTH_SECRET=`，繞過上面的判斷。
+     - 鍵只收一般的變數名稱。
+     - 值不能有 `str.splitlines` 會切的任何字元或 NUL（Unicode 的行分隔在之後重寫 `.env` 時會變成真的換行），也不能以引號開頭（不加引號寫入時，compose-go 讀完那段引號就接著讀下一條設定）。
+     - 嵌入模型只收模型名稱（`名稱` 或 `擁有者/名稱`，字母、數字、`.`、`_`、`-`）：換模型用 `set_key` 預設的單引號寫，兩邊對引號裡反斜線的讀法不同。
    - 之後「會影響本機執行的設定」也用 `check_global_change`。原本只擋目標的 `may_manage_user`／`check_may_manage` 已移除。
 10. **還原**：還原整份蓋回 users.json，已登出或被撤銷的那處會連同驗證時間一起回來。
     - 還原腳本解出 users.json 時，先在記憶體裡清掉每處的 `verified_at`、`fresh_ticket` 與每個帳號的 `pending_totp`，再原子寫入；磁碟上不會出現沒清過的版本（經 Touka 還原、Owner 在主機上自己還原、中途被中斷都一樣）。名稱大小寫不同、結尾多了句點或空白的也一樣清（大小寫不分、會去掉結尾句點與空白的檔案系統上，寫的就是 users.json）。讀不懂就原樣寫入，欄位型別不對的那一筆略過，都不中斷還原（那時 `.env` 已經蓋回去了；Proxy 讀到壞檔會拒絕）。已有的 users.json 保留原本的權限。腳本不載入 Proxy，欄位名稱由測試核對和 models 一致。
@@ -62,6 +65,8 @@ Owner 要讓靈魂在自己的電腦上跑指令（host-exec 計畫，第 191 �
 
 - **認證金鑰外洩時擋不住**：拿到金鑰的人能偽造帶某處 `sid` 的卡、沿用那處的驗證時間，也能解開 TOTP 秘密。備份同時收 `.env`（只濾掉 OAuth 的鑰匙）與 users.json，本機 `backups/` 的 zip 沒加密，所以拿到備份就等於拿到這些（經 Touka 下載備份已列入帳號之間的規則）。封存只擋「只外洩 users.json」。保護 `.env` 靠 host-exec 計畫的第 0 步與籠子。
 - **能跑程式的管理員擋不住**：帳號之間的規則擋的是 Touka 介面直接給的路（改帳號、還原、下載備份、寫 `.env`）。管理員還能以 Touka 的權限跑程式、讀到 `.env`：建立或匯入 MCP 伺服器（原生 Windows 上第三方 MCP 直接啟動、有 Touka 的檔案權限）、設定快照匯入 `mcp_servers`／`auth_policies`、終端與靈魂的執行。這些在 PR 2／3／6 處理（見交班），盤點時看的是「能取得或改變認證金鑰、`.env`、users.json，或以 Touka 權限執行程式」的入口。
+- **`.env` 的其他讀法差異**：值裡的 `$`（compose 的變數代換）、空白加 `#`（compose 當成註解截掉）還收；寫得進去的人已經過了帳號之間的規則，沒有人登記時管理員本來就能直接寫任何鍵，所以不是越權。
+- **公開註冊加上「有人登記」（PR 2 要決定）**：PR 2 掛上路由後，任何人經公開的 `/auth/register` 建一般帳號並登記，所有沒登記的管理員就不能管理帳號、還原、下載備份、寫 `.env`，直到自己登記；那時認證金鑰如果不能用來登記（`is_persistent()` 是 False），能修的 setup 與 `/config/env` 也被擋，只能到主機上處理。PR 2 要決定是否只讓「登記了的管理員」觸發這條規則，或先限制誰能登記。
 - **還原只認名稱**：Windows 的 8.3 短檔名（例如 `USERS~1.JSO`）寫的也是 users.json，特製的備份能用它蓋回沒清過的內容。還原只收 `backups/` 清單上的檔案、要登記了的管理員才能做，這裡不另外擋。
 - **換認證金鑰**：所有 TOTP 解不開，要用恢復碼重新登記（所以換金鑰列入帳號之間的規則）。
 - **帳號層暫停可被拿來鎖人**：偷到一處的人可以讓帳號層一直暫停（每次最長 1 小時）。解法：「登出所有地方」踢掉他（不會清掉帳號層的計數），等暫停結束；或用恢復碼。同一處的竊賊也能用掉這處的恢復嘗試次數；在同一個瀏覽器重新登入會換掉原本那處。

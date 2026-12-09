@@ -6740,6 +6740,7 @@ export interface paths {
          * @description 切換嵌入模型。偵測到既有記憶且換不同模型時，未 force 則回 confirmation_required（不寫入）。
          *
          *     force=True（使用者已確認）才寫入 EMBEDDING_MODEL 並重置向量單例；**絕不自動 re-embed**。
+         *     會寫 .env、換掉所有人的記憶模型：有人打開了本人驗證，執行者自己也要打開（ADR-0352）。
          */
         post: operations["switch_embedding_model_v1_admin_setup_embedding_switch_post"];
         delete?: never;
@@ -6847,6 +6848,7 @@ export interface paths {
          * @description 切換嵌入模型。偵測到既有記憶且換不同模型時，未 force 則回 confirmation_required（不寫入）。
          *
          *     force=True（使用者已確認）才寫入 EMBEDDING_MODEL 並重置向量單例；**絕不自動 re-embed**。
+         *     會寫 .env、換掉所有人的記憶模型：有人打開了本人驗證，執行者自己也要打開（ADR-0352）。
          */
         post: operations["switch_embedding_model_admin_setup_embedding_switch_post"];
         delete?: never;

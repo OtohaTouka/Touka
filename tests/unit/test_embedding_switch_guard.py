@@ -318,13 +318,9 @@ def test_same_model_in_another_spelling_skips_the_check(
 @pytest.mark.parametrize(
     "settings",
     [
-        {" EMBEDDING_MODEL": PARAPHRASE},
-        {"export EMBEDDING_MODEL": PARAPHRASE},
         {"embedding_model": PARAPHRASE},
-        {"SOME_SETTING": f"on\nEMBEDDING_MODEL={PARAPHRASE}"},
         # 舊寫法的鍵留著原模型：解析看起來沒變，實際載入的卻是新模型（DEV-B M1）
         {"EMBEDDING_MODEL": PARAPHRASE, "embedding_model": E5},
-        {"EMBEDDING_MODEL": PARAPHRASE, "SOME_SETTING": f"on\nembedding_model={E5}"},
     ],
 )
 def test_disguised_switches_are_caught(
@@ -333,8 +329,29 @@ def test_disguised_switches_are_caught(
     effective(E5)
     before = env_file.read_bytes()
 
-    # 值裡夾帶換行的，建請求模型時就被擋下（ADR-0352 PR 1a 審查）
-    with pytest.raises((ToukaException, ValidationError)):
+    with pytest.raises(ToukaException):
+        _save(settings)
+
+    assert env_file.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {" EMBEDDING_MODEL": PARAPHRASE},
+        {"export EMBEDDING_MODEL": PARAPHRASE},
+        {"SOME_SETTING": f"on\nEMBEDDING_MODEL={PARAPHRASE}"},
+        {"EMBEDDING_MODEL": PARAPHRASE, "SOME_SETTING": f"on\nembedding_model={E5}"},
+    ],
+)
+def test_disguised_keys_and_line_breaks_never_reach_the_file(
+    env_file: Path, effective, evaluated, settings: dict[str, str]
+) -> None:
+    """鍵不是一般變數名稱、值夾帶換行：建請求模型時就擋下（ADR-0352 PR 1a 審查）."""
+    effective(E5)
+    before = env_file.read_bytes()
+
+    with pytest.raises(ValidationError):
         _save(settings)
 
     assert env_file.read_bytes() == before

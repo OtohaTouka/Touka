@@ -38,6 +38,8 @@ from src.services import embedding_service
 from src.services.agent_reset import delete_guard, primitives
 from src.tools.builtin import memory as proxy_memory_gateway
 
+from tests.helpers.bare_request import bare_request
+
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
@@ -382,8 +384,10 @@ async def test_embedding_switch_runs_off_the_event_loop(
     )
     monkeypatch.setattr(embedding_service, "apply_switch", _through(gate, "apply", None))
     gate.arm()
-    request = setup_router.EmbeddingSwitchRequest(model="another-model")
-    result = await asyncio.wait_for(setup_router.switch_embedding_model(request, OWNER), timeout=10)
+    body = setup_router.EmbeddingSwitchRequest(model="another-model")
+    result = await asyncio.wait_for(
+        setup_router.switch_embedding_model(body, bare_request(), OWNER), timeout=10
+    )
     assert result["status"] == "ok"
     assert {label for _, label, _ in gate.events} == {"evaluate", "apply"}
     _assert_off_loop_on_one_thread(gate)
@@ -404,8 +408,10 @@ async def test_embedding_switch_detects_and_applies_in_one_job(
 
     monkeypatch.setattr(embedding_service, "evaluate_switch", evaluate)
     monkeypatch.setattr(embedding_service, "apply_switch", lambda _model: order.append("apply"))
-    request = setup_router.EmbeddingSwitchRequest(model="another-model")
-    switch = asyncio.ensure_future(setup_router.switch_embedding_model(request, OWNER))
+    body = setup_router.EmbeddingSwitchRequest(model="another-model")
+    switch = asyncio.ensure_future(
+        setup_router.switch_embedding_model(body, bare_request(), OWNER)
+    )
     assert await asyncio.to_thread(evaluating.wait, JOB_TIMEOUT_S)
     other = asyncio.ensure_future(memory_worker.run_memory_job(order.append, "other"))
     await asyncio.sleep(0)  # 讓它排進工作者（排隊在等待之前就做完）

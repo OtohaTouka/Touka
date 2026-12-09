@@ -16,6 +16,7 @@ from src.models.identity import AgentIdentity
 from src.models.step_up import TotpCredential
 from src.routers.admin import require_admin
 from src.routers.config import _require_config_role
+from src.services import embedding_service
 from src.services.auth_service import AuthService
 from src.services.step_up_service import check_global_change
 from src.services.user_service import UserService
@@ -238,6 +239,35 @@ def test_any_setup_write_needs_an_enrolled_admin(client, body):
     _as_admin(admin)
     resp = client.post("/admin/setup/apply", json=body, headers=admin_headers)
     assert resp.status_code == 403 and resp.json()["detail"]["code"] == DENIED
+
+
+def test_switching_the_embedding_model_needs_an_enrolled_admin(client, monkeypatch):
+    """換嵌入模型寫 .env、換掉所有人的記憶模型；檢查在碰記憶之前。"""
+    called: list[str] = []
+    monkeypatch.setattr(
+        embedding_service, "switch_model",
+        lambda m, **_k: called.append(m) or {"status": "confirmation_required"},
+    )
+    admin, admin_headers = _user("admin@test.com", role="admin")
+    _user("t@test.com", enrolled=True)
+    _as_admin(admin)
+    body = {"model": "intfloat/multilingual-e5-base", "force": True}
+    resp = client.post("/admin/setup/embedding/switch", json=body, headers=admin_headers)
+    assert resp.status_code == 403 and resp.json()["detail"]["code"] == DENIED
+    assert called == []
+
+
+def test_enrolled_admin_gets_past_the_embedding_switch_check(client, monkeypatch):
+    called: list[str] = []
+    monkeypatch.setattr(
+        embedding_service, "switch_model",
+        lambda m, **_k: called.append(m) or {"status": "confirmation_required"},
+    )
+    admin, admin_headers = _user("admin@test.com", role="admin", enrolled=True)
+    _as_admin(admin)
+    body = {"model": "intfloat/multilingual-e5-base"}
+    resp = client.post("/admin/setup/embedding/switch", json=body, headers=admin_headers)
+    assert resp.status_code == 200 and called == ["intfloat/multilingual-e5-base"]
 
 
 def test_writing_the_env_file_needs_an_enrolled_admin(client):

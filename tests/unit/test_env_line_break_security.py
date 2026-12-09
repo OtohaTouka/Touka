@@ -1,7 +1,9 @@
-"""寫進 .env 的值不能夾帶換行或 NUL（2026-12-09，ADR-0352 PR 1a 審查）。
+"""寫進 .env 的鍵與值，兩個讀者都要讀成同一行、同一個設定（2026-12-09，ADR-0352 PR 1a 審查）。
 
-.env 一行一個設定：值裡的換行會多出一行別的設定，例如經 ``/admin/setup/apply`` 的
-``dispatch_token`` 夾帶 ``TOUKA_AUTH_SECRET=...``，下次重啟就換成攻擊者選的認證金鑰。
+.env 一行一個設定，讀的有 Proxy 的 python-dotenv 與 Docker compose 的 compose-go。值裡的換行、
+值以引號開頭、模型名稱裡的反斜線與引號，都可能在其中一邊多出一行別的設定，例如經
+``/admin/setup/apply`` 的 ``dispatch_token`` 夾帶 ``TOUKA_AUTH_SECRET=...``，下次重啟就換成
+攻擊者選的認證金鑰。
 """
 
 from __future__ import annotations
@@ -12,15 +14,34 @@ from src.main import app
 from src.models.identity import AgentIdentity
 from src.routers.config import _require_config_role
 from src.routers.setup import get_setup_service, require_admin
-from src.services import setup_service
+from src.services import embedding_service, setup_service
 from src.services.setup_service import SetupService
-from src.utils.env_line import breaks_env_line
+from src.utils.env_line import breaks_env_line, safe_env_key, safe_env_value, safe_model_name
 
 from tests.helpers.step_up_users import isolated_users
 
-BREAKS = ["\n", "\r", "\0"]
+# str.splitlines 會切的字元與 NUL
+BREAKS = [
+    "\n", "\r", "\r\n", "\0", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029",
+]
+QUOTED = ["'tok' X=1", '"tok" X=1', "`tok` X=1", "  'tok' X=1"]
+SECRET_LINE = "TOUKA_AUTH_SECRET=" + "f" * 64
 ORIGINAL = "DISPATCH_TOKEN=keep-me\n"
 FIELDS = ["dispatch_token", "auth_secret", "data_path", "workspace_root", "embedding_model"]
+BAD_MODEL_NAMES = [
+    "x\\' TOUKA_CONFIG_DIR=/attacker/dir #",
+    "a b",
+    "a#b",
+    "a$b",
+    "a'b",
+    'a"b',
+    "a\\b",
+    "../x",
+    "/x",
+    "a/b/c",
+    "a/..",
+    "",
+]
 
 
 @pytest.fixture(autouse=True)
@@ -32,7 +53,7 @@ def _clean():
 
 @pytest.fixture
 def env_file(tmp_path, monkeypatch):
-    # 容器模式不檢查路徑存在，才測得到路徑欄位本身的換行
+    # 容器模式不檢查路徑存在，才測得到路徑欄位本身
     monkeypatch.setattr(setup_service, "_is_running_in_docker", lambda: True)
     path = tmp_path / ".env"
     path.write_text(ORIGINAL, encoding="utf-8")
@@ -45,48 +66,131 @@ def _admin(gate):
     )
 
 
+# ── 純函式 ───────────────────────────────────────────────────────────
+
+
 @pytest.mark.parametrize("ch", BREAKS)
-def test_line_breaks_are_detected(ch):
+def test_every_line_boundary_is_caught(ch):
     assert breaks_env_line(f"a{ch}b")
-    assert not breaks_env_line("plain-value with spaces=and equals")
+    assert not safe_env_value(f"a{ch}b")
+
+
+@pytest.mark.parametrize("value", QUOTED)
+def test_values_starting_with_a_quote_are_refused(value):
+    assert not safe_env_value(value)
+
+
+@pytest.mark.parametrize(
+    "value", ["plain-value with spaces=and equals", "sub\\folder\\name", "ab'c", "p@ss#1$"]
+)
+def test_ordinary_values_are_allowed(value):
+    assert safe_env_value(value)
+
+
+@pytest.mark.parametrize("key", ["A_1", "_X", "lower_ok"])
+def test_ordinary_keys_are_allowed(key):
+    assert safe_env_key(key)
+
+
+@pytest.mark.parametrize("key", ["", "1A", "A-B", "A B", " A", "export A", "A=B", "A\nB"])
+def test_odd_keys_are_refused(key):
+    assert not safe_env_key(key)
+
+
+@pytest.mark.parametrize(
+    "name", ["all-MiniLM-L6-v2", "intfloat/multilingual-e5-base", "BAAI/bge-m3"]
+)
+def test_model_names_are_allowed(name):
+    assert safe_model_name(name)
+
+
+@pytest.mark.parametrize("name", BAD_MODEL_NAMES)
+def test_odd_model_names_are_refused(name):
+    assert not safe_model_name(name)
+
+
+# ── 設定精靈 ─────────────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize("field", FIELDS)
-@pytest.mark.parametrize("ch", BREAKS)
-def test_setup_service_refuses_line_breaks_and_writes_nothing(env_file, field, ch):
-    values = {"dispatch_token": "fine-token-value"}
-    values[field] = f"value{ch}TOUKA_AUTH_SECRET={'f' * 64}"
+@pytest.mark.parametrize("bad", [*(f"value{ch}{SECRET_LINE}" for ch in BREAKS), *QUOTED])
+def test_setup_service_refuses_and_writes_nothing(env_file, field, bad):
+    values = {"dispatch_token": "fine-token-value", field: bad}
     with pytest.raises(ValueError, match=field):
         SetupService(env_file_path=str(env_file)).apply(**values)
     assert env_file.read_text(encoding="utf-8") == ORIGINAL
 
 
-def test_setup_endpoint_refuses_an_injected_setting(env_file):
+@pytest.mark.parametrize("name", [n for n in BAD_MODEL_NAMES if n])
+def test_setup_service_refuses_odd_model_names(env_file, name):
+    with pytest.raises(ValueError, match="embedding_model"):
+        SetupService(env_file_path=str(env_file)).apply(embedding_model=name)
+    assert env_file.read_text(encoding="utf-8") == ORIGINAL
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"dispatch_token": f"tok-123\n{SECRET_LINE}"},
+        {"dispatch_token": f"'tok' {SECRET_LINE}"},
+        {"dispatch_token": f"tok\u2028{SECRET_LINE}"},
+        {"embedding_model": "x\\' TOUKA_CONFIG_DIR=/attacker/dir #"},
+    ],
+)
+def test_setup_endpoint_refuses_an_injected_setting(env_file, body):
     _admin(require_admin)
     app.dependency_overrides[get_setup_service] = lambda: SetupService(
         env_file_path=str(env_file)
     )
     with TestClient(app, raise_server_exceptions=False) as client:
-        resp = client.post(
-            "/admin/setup/apply",
-            json={"dispatch_token": f"tok-123\nTOUKA_AUTH_SECRET={'f' * 64}"},
-        )
+        resp = client.post("/admin/setup/apply", json=body)
     assert resp.status_code == 422
-    assert resp.json()["detail"]["code"] == "VALIDATION_ERROR"
     assert env_file.read_text(encoding="utf-8") == ORIGINAL
+
+
+# ── 設定頁 ───────────────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize(
     "settings",
     [
-        {"SOME_KEY": f"v\nTOUKA_AUTH_SECRET={'f' * 64}"},
+        {"SOME_KEY": f"v\n{SECRET_LINE}"},
         {"SOME_KEY": "v\rX=1"},
         {"SOME_KEY": "v\0"},
+        {"SOME_KEY": f"tok\u2028{SECRET_LINE}"},
+        {"SOME_KEY": f"'tok' {SECRET_LINE}"},
         {"SOME\nTOUKA_AUTH_SECRET": "v"},
+        {"export SOME_KEY": "v"},
+        {"SOME KEY": "v"},
     ],
 )
-def test_config_env_refuses_line_breaks_in_keys_and_values(settings):
+def test_config_env_refuses_unsafe_keys_and_values(settings):
     _admin(_require_config_role)
     with TestClient(app, raise_server_exceptions=False) as client:
         resp = client.post("/config/env", json={"settings": settings})
     assert resp.status_code == 422
+
+
+# ── 換嵌入模型 ───────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("name", [n for n in BAD_MODEL_NAMES if n])
+def test_embedding_switch_refuses_odd_model_names(monkeypatch, name):
+    """``set_key`` 用單引號寫：兩個讀者對引號裡的反斜線讀法不同，只收模型名稱字元。"""
+    called: list[str] = []
+    monkeypatch.setattr(embedding_service, "switch_model", lambda m, **_k: called.append(m))
+    _admin(require_admin)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        resp = client.post("/admin/setup/embedding/switch", json={"model": name, "force": True})
+    assert resp.status_code == 422
+    assert called == []
+
+
+@pytest.mark.parametrize("name", [n for n in BAD_MODEL_NAMES if n])
+def test_apply_switch_refuses_odd_model_names_too(monkeypatch, tmp_path, name):
+    env = tmp_path / ".env"
+    env.write_text(ORIGINAL, encoding="utf-8")
+    monkeypatch.setattr(embedding_service, "resolve_env_file_path", lambda: env)
+    with pytest.raises(ValueError, match="model name"):
+        embedding_service.apply_switch(name)
+    assert env.read_text(encoding="utf-8") == ORIGINAL

@@ -18,7 +18,7 @@ from src.services.hooks.lifecycle import notify_config_change
 from src.services.model_manager import model_manager
 from src.services.providers import registry
 from src.services.step_up_service import check_global_change
-from src.utils.env_line import breaks_env_line
+from src.utils.env_line import safe_env_key, safe_env_value
 from src.utils.secrets import MASK as _MASK  # 遮罩 SSOT（向後相容別名）
 from src.utils.secrets import mask_value as _mask_value
 
@@ -50,9 +50,15 @@ class EnvUpdate(BaseModel):
     @field_validator("settings")
     @classmethod
     def _one_line_each(cls, v: dict[str, str]) -> dict[str, str]:
-        """鍵和值都不能斷行：會在 .env 多出一行別的設定（ADR-0352 PR 1a 審查）。"""
-        if any(breaks_env_line(key) or breaks_env_line(val) for key, val in v.items()):
-            msg = "keys and values must not contain line breaks or NUL"
+        """鍵只收一般的變數名稱；值不能斷行、不能以引號開頭（ADR-0352 PR 1a 審查）.
+
+        不加引號寫入，兩個讀者（python-dotenv、Docker compose）讀法不同時會多出一行別的設定。
+        """
+        if not all(safe_env_key(key) and safe_env_value(val) for key, val in v.items()):
+            msg = (
+                "keys must be variable names; values must not contain line breaks or NUL, "
+                "or start with a quote"
+            )
             raise ValueError(msg)
         return v
 

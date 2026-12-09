@@ -60,7 +60,7 @@ Touka 為本機部署系統（localhost），安全邊界設計如下：
 | **請求體大小** | `RequestSizeLimitMiddleware`：超過 10MB 回 413，防 DoS |
 | **Refresh Token Replay** | jti 輪換機制，每個裝置一張卡：重用舊 token 立即撤銷全部裝置的 session（ADR-0334） |
 | **Access Token 撤銷（改密碼）** | access token 帶 `iat`；密碼變更（自助或 admin 代改）蓋 `User.password_changed_at`，兩道 Bearer 閘（`get_current_user`＋`verify_token`）一致拒絕改前簽發的 token——無 1h 殘活窗，被竊 token 隨改密碼即死（ADR-0144） |
-| **本人驗證（step-up，ADR-0352；PR 1a 後端，端點 PR 2 才掛）** | 每個帳號可打開驗證碼 App（TOTP，秘密以認證金鑰派生的 AES-GCM 封存）＋10 組恢復碼（只存雜湊），預設關閉；驗證時間存在每處的登入狀態（`RefreshSession.verified_at`），登出、重用偵測、改密碼、停權時跟著消失；敏感動作要帶綁這處與請求摘要的單次票（`X-Touka-Step-Up`，120 秒、只能用一次）；打錯兩層暫停（這處、帳號）；有人打開時，管理員建立、修改、刪除帳號，以及還原、下載備份、經設定精靈或設定頁寫 `.env`，執行的人自己也要打開；還原時清掉每處的驗證狀態 |
+| **本人驗證（step-up，ADR-0352；PR 1a 後端，端點 PR 2 才掛）** | 每個帳號可打開驗證碼 App（TOTP，秘密以認證金鑰派生的 AES-GCM 封存）＋10 組恢復碼（只存雜湊），預設關閉；驗證時間存在每處的登入狀態（`RefreshSession.verified_at`），登出、重用偵測、改密碼、停權時跟著消失；敏感動作要帶綁這處與請求摘要的單次票（`X-Touka-Step-Up`，120 秒、只能用一次）；打錯兩層暫停（這處、帳號）；有人打開時，管理員建立、修改、刪除帳號，以及還原、下載備份、經設定精靈、換嵌入模型或設定頁寫 `.env`，執行的人自己也要打開；還原時清掉每處的驗證狀態 |
 | **LDH（本機優雅降級）** | 僅「系統未認領」（首裝：尚無任何完成真密碼設定的使用者）可降級發卡；認領後無卡本機請求一律 401 fail-loud、永不再鑄 DebugAgent 卡；前端「曾登入過的瀏覽器」永不採納降級卡（雙保險；ADR-0131→ADR-0144） |
 | **依賴與映像** | Python／Node 依賴由 Guard #22／#23 稽核（HIGH／CRITICAL 阻擋，ADR-0222／0223）；映像的 Node／npm 取自 digest 釘版官方 node 映像，Debian 套件於建置時以 `apt-get upgrade` 取官方安全更新（ADR-0238） |
 | **Docker 容器** | 三個服務均以非 root `appuser` 執行（USER directive） |
@@ -259,13 +259,13 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 
 以下是歷次內部審計與修補的紀錄。C1–N12、P1–P34、DA1–DA28、SP1–SP8 這類編號是當時審計批次裡的項目代號；設計與取捨寫在各項附的 ADR。開源之前的修補發生在私人 repo，文中的 PR 編號與 commit 在這個 repo 找不到。
 
-### 設定精靈寫 `.env` 時，值裡的換行會多出一行別的設定（2026-12-09，ADR-0352 PR 1a 審查）
+### 寫 `.env` 時，使用者給的值能多出一行別的設定（2026-12-09，ADR-0352 PR 1a 審查）
 
 | 弱點 | 修正與驗證 |
 |---|---|
-| `POST /admin/setup/apply` 用 `set_key(..., quote_mode="never")` 寫 `.env`，`dispatch_token`、`data_path`、`workspace_root`、`embedding_model` 都沒擋換行（容器模式連路徑存在都不檢查）。送 `{"dispatch_token": "tok\nTOUKA_AUTH_SECRET=…"}` 會在 `.env` 多一行，排在原本那行後面、讀到的就是它：下次重啟換成送的人選的認證金鑰（能偽造任何人的登入卡），也能改 `TOUKA_CONFIG_DIR` 這類路徑。以前管理員本來就能經 `/config/env` 寫任何鍵，所以不算越權；本人驗證讓寫 `.env` 要管理員自己打開之後，這裡就成了繞過的路（對抗式審查實測成立）。`POST /config/env` 的鍵與值也有同樣的換行問題 | 新的 `utils/env_line.py`：鍵或值含 `\r`、`\n`、`\0` 一律拒絕。`SetupService.apply` 在寫任何東西之前檢查每個欄位（422 `VALIDATION_ERROR`），`/config/env` 的請求模型也擋（422）；`/admin/setup/apply` 不論帶哪個欄位都套帳號之間的規則。`tests/unit/test_env_line_break_security.py`（每個欄位、三種字元、檔案不變；端點夾帶設定被拒；設定頁的鍵或值斷行被拒） |
+| `.env` 有兩個讀者：Proxy 的 python-dotenv 與 Docker compose 的 compose-go，讀法不同。三個寫入點都沒有擋會讓一個值變成多條設定的寫法：①`POST /admin/setup/apply` 用 `set_key(..., quote_mode="never")`，`dispatch_token`、`data_path`、`workspace_root`、`embedding_model` 都沒擋換行（容器模式連路徑存在都不檢查），送 `{"dispatch_token": "tok\nTOUKA_AUTH_SECRET=…"}` 會多一行、排在原本那行後面、讀到的就是它；值以引號開頭（`'tok' TOUKA_AUTH_SECRET=…`）時 compose-go 讀完引號接著讀出第二條設定；Unicode 行分隔（`U+2028`）在之後 `persist_generated_secrets` 用 `splitlines` 重寫時變成真的換行。②`POST /config/env` 的鍵與值有同樣的問題。③`POST /admin/setup/embedding/switch` 用 `set_key` 預設的單引號寫，模型名稱 `x\' TOUKA_CONFIG_DIR=/attacker/dir #` 在 compose-go 那邊多出一條設定，而且這個端點沒有帳號之間的檢查。結果：下次重啟換成送的人選的認證金鑰（能偽造任何人的登入卡），或改 `TOUKA_CONFIG_DIR` 這類路徑。以前管理員本來就能經 `/config/env` 寫任何鍵，所以①②不算越權；本人驗證讓寫 `.env` 要管理員自己打開之後，這些就成了繞過的路（對抗式審查兩輪實測成立） | 新的 `utils/env_line.py`：鍵只收一般變數名稱；值不能有 `str.splitlines` 會切的任何字元或 NUL、不能以引號開頭；嵌入模型只收模型名稱。三個入口都在請求模型擋（422），`SetupService.apply`、`apply_switch` 寫之前再擋一次；三個入口都套帳號之間的規則（setup 不論帶哪個欄位）。`tests/unit/test_env_line_break_security.py`（每種斷行字元、引號開頭、鍵名、模型名稱；精靈每個欄位檔案不變；三個端點的注入寫法被拒） |
 
-殘餘風險：只擋斷行；值本身合不合理（路徑、模型名稱）照舊由各欄位的檢查負責。
+殘餘風險：值裡的 `$`（compose 的變數代換）、空白加 `#`（compose 當成註解）還收，寫得進去的人已經過了帳號之間的規則；值本身合不合理（路徑、模型名稱以外的欄位）照舊由各欄位的檢查負責。
 
 ### 成品與形象的框能自己換到外部網址，把框裡的資料帶出去（2026-12-08，avatar-v2 PR 4b，ADR-0337 修訂）
 
