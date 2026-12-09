@@ -2,6 +2,12 @@
 
 > **TL;DR** — JWT 雙軌 Token（Access 1h + Refresh 30d；`auth_service.py` `now_sec + 3600` 為 SSOT）；所有端點需 `Depends(get_verified_identity)` 或在 `endpoint_auth_allowlist.py`；三種模式 Manual/Auto/YOLO＋程式常數底線＋Auto 審查員（ADR-0246）；`/heartbeat/awaken` token 驗證唯一入口 `verify_heartbeat_token()` Depends；MCP workload OAuth（ADR-0207）只開 HEARTBEAT、要求單一 Proxy process＋local filesystem lock，enterprise 維持 fail-closed；MCP client／server 為 modern-only `2026-07-28`（ADR-0221），discovery 錯誤 fail-loud 不重連 legacy；`/v1/creation/*` 創建端點限 Owner/admin。
 
+## 寫到輸出上限（2026-12-10，ADR-0254 修訂）
+
+- 沒給 `max_tokens` 時 Claude 照官方的模型上限：4.6 以後與官方表上的 5.x、Fable、Mythos 是 128,000，4.5 是 64,000，其他照舊（16,000 或 8,192）。子代理也照這個值，但仍然只給 Claude；OpenAI、Gemini 照舊不送上限。
+- 主迴圈：一輪停在輸出上限又有工具呼叫時，最後一個呼叫不執行，模型收到 `{"error_class": "validation_error", …, "reason": "output_truncated"}`，畫面收到那個呼叫的 `tool_result`（`status: "error"`、`error_class: "validation_error"`，沒有開始事件）。
+- 子代理最後一輪停在輸出上限，或一個字都沒寫，`status` 是 `FAILED`（以前是 `DONE`）：`result_summary` 寫「輸出被截斷：…」加已做到的部分，或寫沒有文字的原因；同步派工寫「已結束：失敗」。
+
 ## 本人驗證（2026-12-09，ADR-0352 PR 1a）
 
 - 新路由 `routers/step_up.py`（前綴 `/auth/step-up`）：**PR 1a 不掛進 `CORE_ROUTERS`，正式 app 還打不到**；PR 2（前端）掛上時才有 `/v1` 對等與 OpenAPI。端點：`GET /status` 回 `StepUpStatus` `{enrolled, totp, recovery_codes_left, verified_at_age_sec, retry_after_sec}`；`POST /totp/begin` body `{current_password?}` 回 `TotpEnrollmentStart` `{secret_base32, otpauth_uri, pending_token, expires_in}`；`POST /totp/confirm` body `{pending_token, code}` 回 `{enrolled, verified_at, recovery_codes?}`；`POST /verify` body `{method: "totp", code, digest?}` 回 `{verified_at, ticket?}`；`POST /recovery` body `{current_password, code}` 回 `TotpEnrollmentStart`；`POST /recovery-codes` 回 `{recovery_codes}`；`DELETE /totp` 回 `StepUpStatus`。
@@ -423,7 +429,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 
 - Claude 走官方 SDK 1.11，目的地固定為 `config.ANTHROPIC_API_BASE_URL`（`https://api.anthropic.com`），不理會環境變數 `ANTHROPIC_BASE_URL`，也不跟隨轉址；模型發現與健康檢查用同一個目的地。
 - Claude 模型名只轉小寫、去掉 `-thinking`，不再把舊簡稱（如 `claude-4-5`）改寫成完整 ID，舊簡稱會原樣送出。`-thinking`：只收預算的型號送 `enabled`＋預設預算 4,000，4.6 以後送 `adaptive`。
-- OpenAI 形狀入口的 `max_tokens` 會照用（以前固定 8,192／20,000）；沒給時 4.5 以後 16,000、其他 8,192；超過非串流上限（21,333，Opus 4／4.1 為 8,192）會壓低，不報錯（3b 起只在主迴圈不串流時壓，見第 3b 段）。
+- OpenAI 形狀入口的 `max_tokens` 會照用（以前固定 8,192／20,000）；沒給時 4.5 以後 16,000、其他 8,192（2026-12-10 起照官方上限，見「寫到輸出上限」）；超過非串流上限（21,333，Opus 4／4.1 為 8,192）會壓低，不報錯（3b 起只在主迴圈不串流時壓，見第 3b 段）。
 - Gemini 模型名原樣送出（只去掉 `models/`）；空名、只有家族名（如 `gemini`）或含 URL 路徑字元時回 `MODEL_NOT_FOUND`。
 - Claude 快取：UI 入口的 system 和原生字串入口一樣切出穩定前綴；多則 system 依序合併；新對話第 2 輪起也有訊息斷點。
 - 公開 endpoint／schema 沒有改變，不重新生成 OpenAPI。
@@ -528,7 +534,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - 終端自我修復：`execute_command` 與 `get_command_result` 的結果帶非 0 `[EXIT_CODE: N]` 時，回給模型的工具結果後面附修復提示，串流送 `repair` 進度事件（`attempt`、`max_attempts`）；0 時重置次數。同一個 session 的同一個 `execution_id` 只計一次。只是提示文字，下一次執行照常過政策。
 - 指令輸出存成檔案（第 22 項 E2，ADR-0340）：`execute_command` 多一個選填 `save_output`（布林，預設 false），要不要核准照舊只看指令。設了時 Touka 把它收到的輸出（含逾時訊息與埠提示）存進個人空間的 `outputs/commands/<UTC 時間>-<執行編號>.txt`（時間是存檔時；子代理存進派它的靈魂的，檔名後面加 `-sub<代號>`），檔頭寫指令、結束碼或已停止、開始與結束時間；超過 5 MiB 保留開頭 1 MiB 與結尾 4 MiB。每個個人空間保留最新 50 個，只刪 Touka 的檔名。結果附位置、大小、檔案的 sha256 與存在誰的個人空間：JSON 結果是 `saved_output` 欄位 `{path, bytes, sha256, saved_in}`（`saved_in` 是 `own` 或 `dispatching_soul`；排在第一個鍵 `ok`／`error_class` 後面），文字結果是第一行 `Full output saved: <路徑> (<N> bytes, sha256 <hex>) in your personal drive`（子代理是 `in the personal drive of the soul that dispatched you`）；沒存時是 `{"not_saved": 原因}` 或 `Output not saved: 原因`（`save_output` 不是布林時也是）。前景、背景、等核准（核准後才算）、被停止都存，只存一次；背景與核准後的指令先定案結果再存，存檔途中 `stop_command` 回已完成、不改結果。`stop_command` 與 `get_command_result` 最多等 10 秒把位置附上。重置或刪除中、派它的不是靈魂、個人空間還不存在時不存；重置與刪除在清除前等自己的背景與核准後指令收尾（含存檔），再最多等 10 秒讓其他已在寫的存檔寫完。
 - 互審驗證指令的審批卡（`call_id` 為 `<request_review 的 call_id>:verify:<n>`）：Auto 審查員轉人時帶 `review_reason`，底線（`HUMAN_ONLY`）的指令帶 `human_only: true`，欄位和第 2c 段的終端卡相同。
-- Anthropic 形狀入口（`/v1/messages`）接非 Claude 模型時，呼叫端明確給的 `max_tokens` 會帶過去（Gemini 是 `generationConfig.maxOutputTokens`）；沒給時照舊不帶。仍不送取樣參數。內部呼叫端照舊：子代理不帶上限（Claude 用預設 8192），評分卡（`POST /v1/debug/scorecard/run`）的情境上限只給 Claude。L2 自訂模型設定的 `max_tokens` 在這個入口也會帶給非 Claude 的基礎模型（和 openai 協定一致）。
+- Anthropic 形狀入口（`/v1/messages`）接非 Claude 模型時，呼叫端明確給的 `max_tokens` 會帶過去（Gemini 是 `generationConfig.maxOutputTokens`）；沒給時照舊不帶。仍不送取樣參數。內部呼叫端照舊：子代理不帶上限（Claude 用預設 8192；2026-12-10 起照規則表預設，見「寫到輸出上限」），評分卡（`POST /v1/debug/scorecard/run`）的情境上限只給 Claude。L2 自訂模型設定的 `max_tokens` 在這個入口也會帶給非 Claude 的基礎模型（和 openai 協定一致）。
 - 設定：`ENABLE_SCHEDULER` 從 Settings 與 `ToukaProxy/.env.example` 刪除；舊 `.env` 還留著這個鍵時照常載入（`extra="ignore"`）。
 
 ## 記憶系統第二批段 6：系統快照與刪除靈魂（ADR-0262）

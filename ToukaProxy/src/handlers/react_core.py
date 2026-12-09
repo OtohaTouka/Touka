@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.models.session_persistence import UiGenerationStopped
+from src.services import tool_errors
 from src.services.autonomy import autonomy_service
 from src.services.context_breakdown import compute_context_breakdown
 from src.services.dev_channel_failures import record_tool_outcomes
@@ -54,7 +55,7 @@ from src.utils.progress_events import (
 )
 from src.utils.sse import sse_line
 from src.utils.time_utils import get_current_epoch
-from src.utils.tool_events import stamp_finished_at
+from src.utils.tool_events import ToolCallEvent, stamp_finished_at
 from src.utils.tool_usage import ToolUsage, executed_tools
 from src.utils.turn_notices import (
     NOTICE_COST_EXHAUSTED,
@@ -69,7 +70,7 @@ from src.utils.turn_notices import (
 )
 
 from .adapters import retry
-from .adapters.base import ProviderAdapter, RoundError, StopReason, Turn  # noqa: TC001
+from .adapters.base import ProviderAdapter, RoundError, StopReason, ToolCall, Turn  # noqa: TC001
 from .adapters.usage import PartialUsage
 from .interjections import InterjectionRound
 
@@ -92,6 +93,17 @@ SNS_FAILURE_NOTICE = "⚠️ 這一輪回覆失敗，請稍後再試。"
 _TOOLS_TIED_TO_THE_TURN = frozenset({"local_files", "dispatch_subagent", "dispatch_subagent_group"})
 # 等子代理結果也綁在這一輪（ADR-0323）：沒人收的等候不再空等，被取消時不標讀過；看板其他動作不綁
 _AWAIT_TIED = ("mission_tools", "await_dispatch_result")
+# 寫到輸出上限被切斷的工具呼叫（ADR-0254 2026-12-10 修訂）：參數不完整（Claude SDK 把沒寫完的
+# 字串整個丟掉，OpenAI 相容變成 {}），不執行，回結構化錯誤（禁令 59）
+CUT_OFF_REASON = "output_truncated"
+_CUT_OFF_MESSAGE = (
+    "This tool call was not run: your reply hit the output token limit while writing it, "
+    "so its arguments are incomplete."
+)
+_CUT_OFF_SUGGESTION = (
+    "Make the call again with less content per call, for example write the file in several "
+    "parts or use several smaller edit calls."
+)
 
 
 def _tied_to_the_turn(name: str, args: Any) -> bool:
@@ -118,6 +130,32 @@ def _read_stop_reason(adapter: ProviderAdapter, state: Any, raw: Any) -> StopRea
     except Exception:
         logger.exception("Stop reason could not be read; finish_reason stays stop")
         return "error"
+
+
+def _cut_off_call(adapter: ProviderAdapter, state: Any, raw: Any, turn: Turn) -> ToolCall | None:
+    """停在輸出上限時，這一輪最後一個工具呼叫是寫到一半被切斷的；其他情況回 None。
+
+    不分廠商：核心看不到區塊順序（``raw_assistant`` 不透明），工具呼叫在文字之後、截斷在最後。
+    剛好寫完才碰到上限的完整呼叫也會被擋，模型重寫一次就好（多一輪，沒有副作用）。
+    """
+    if not turn.tool_calls or _read_stop_reason(adapter, state, raw) != "max_tokens":
+        return None
+    return turn.tool_calls[-1]
+
+
+async def _refuse_cut_call(call: ToolCall, queue: asyncio.Queue[Any]) -> str:
+    """不執行被切斷的呼叫（不跳卡、不找審查員、不算試過）；畫面照樣收到一筆失敗結果。"""
+    result = tool_errors.build_tool_error(
+        tool_errors.VALIDATION_ERROR, _CUT_OFF_MESSAGE,
+        suggestion=_CUT_OFF_SUGGESTION, reason=CUT_OFF_REASON,
+    )
+    logger.warning("Tool call %s was cut off at the output limit and was not run", call.name)
+    await queue.put(ToolCallEvent(
+        call_id=call.id or "", tool_name=call.name, arguments={}, status="error",
+        error_class=tool_errors.VALIDATION_ERROR, result_text=result,
+    ).to_result_sse())
+    await queue.put(None)
+    return result
 
 
 def _no_reply(adapter: ProviderAdapter, state: Any, raw: Any, turn: Turn) -> bool:
@@ -584,12 +622,15 @@ async def run_react_loop(  # noqa: PLR0915
                 )
 
             adapter.append_assistant_turn(state, turn)
+            cut_off = _cut_off_call(adapter, state, raw, turn)  # 寫到上限被切斷的那一個不執行
 
             event_queue: asyncio.Queue = asyncio.Queue()
             execution_tasks = []
             for tc in turn.tool_calls:
                 task = asyncio.create_task(
-                    tool_executor.execute_to_queue(
+                    _refuse_cut_call(tc, event_queue)
+                    if tc is cut_off
+                    else tool_executor.execute_to_queue(
                         tc.name,
                         tc.args,
                         request_id,
@@ -647,6 +688,7 @@ async def run_react_loop(  # noqa: PLR0915
 
     # 3b-U5a：截斷、拒答、安全過濾照實回報；拒答與安全過濾另給一則可讀提示。
     stop = _read_stop_reason(adapter, state, final_raw)
+    context["final_stop_reason"] = stop  # 子代理據此認出最後一輪被切斷（ADR-0254 修訂）
     if stop == "refusal":
         detail = turn.refusal_text.strip()
         yield sse_line(turn_notice_event(

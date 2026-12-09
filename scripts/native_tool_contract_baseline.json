@@ -4690,6 +4690,10 @@
           ],
           [
             "ctx",
+            "final_stop_reason"
+          ],
+          [
+            "ctx",
             "model_error_type"
           ],
           [
@@ -4769,6 +4773,24 @@
           "self",
           "error_type",
           "partial"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "SubagentCutOffError.__init__": {
+        "parameters": [
+          "self",
+          "partial"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_subagent_request": {
+        "parameters": [
+          "model",
+          "content"
         ],
         "kwargs": null,
         "reads": [],

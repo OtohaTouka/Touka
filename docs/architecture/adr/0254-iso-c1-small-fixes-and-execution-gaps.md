@@ -4,6 +4,7 @@
 
 - 狀態：✅ 已接受（維護者 2026-10-15 核准隔離計畫第一批與各項做法；U1～U6 各單位已驗收，跨單位最終審查見文末驗證；[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md) 補註：缺口 2〔第三方 MCP 讀得到 `.env` 檔〕寫的「要等第二批」指的是 MCP 伺服器的隔離〔第二批第三段 C2-3，另一份 ADR〕；ADR-0272 只隔離代理人指令，這個缺口在 C2-3 合併前仍在）
 - 2026-10-16 由 [ADR-0271](0271-claude-5-5-thinking-by-purpose.md) 修訂（r55）：O20 的評分卡情境上限送 Claude 時，碰到 5.x（default_on 思考）照實際值補到 8,192（`_scenario_request` 不標 fields_set 的做法不變，其他家照舊不帶上限）
+- 2026-12-10 修訂（文末「修訂：寫到輸出上限」一節）：沒給上限時 Claude 照官方的模型上限，子代理也照它（修訂 [ADR-0247](0247-model-layer-stage-3a.md) 的規則表預設值）；寫到上限被切斷的工具呼叫不執行；子代理沒做完不回 DONE
 - 日期：2026-10-15
 - 決策者：維護者
 - 影響範圍：
@@ -243,3 +244,18 @@ ADR-0238 決策 5 寫「改為直接執行 Ruff、lint_ssot、原生工具契約
   - `tests/unit/test_idor_soul_sandbox_security.py`：中文新 ID 收，斜線與空白照擋。
   - `ToukaChat/src/components/layout/__tests__/ModelStudio.test.tsx`：改名回 500 不存檔；改名成功、存檔失敗後重試不再改名，沒存的修改還在；之後刪除刪的是新 ID；刪除失敗時模型留著；刪除回 404 照樣拿掉；沒存過的新模型不送刪除。
   - `tests/unit/test_code_review_fixes.py`、`tests/unit/test_memory_collection_collision_security.py`、`tests/unit/test_soul_session_reuse_security.py` 改成替換新的擁有權呼叫。
+
+## 修訂：寫到輸出上限（2026-12-10，子代理截斷）
+
+- 起因：遊戲彩排時 ToukaGame 派的可寫子代理（Sonnet 5.5）同一輪三次提早結束、都回 DONE：兩次只有思考就停在上限（schema 預設 8,192，思考也從裡面扣）、沒有文字；一次寫了一句話加一個 `edit`，`edit` 的參數寫到一半被切斷（SDK 把沒寫完的字串整個丟掉），照樣執行而回缺參數。
+- 輸出上限：沒給 `max_tokens` 時 Claude 用官方模型頁「All models」表的 Max output（platform.claude.com/docs/en/about-claude/models/overview，2026-12-10 查證）：Opus／Sonnet／Haiku 5.5、Opus 5、Sonnet 5、Fable 與 Mythos 5／5.1／5.2、Opus 4.6～4.8、Sonnet 4.6 是 128,000，Opus／Sonnet／Haiku 4.5 是 64,000（官方寫「128K」「64K」，取較小的解讀）。表上沒有、認不出的照舊：Mythos Preview、5.6 以後、之後的 Fable／Mythos 版本、認不出系列的 5.x 是 16,000，3.x 與認不出版本的是 8,192。Sonnet 4、Opus 4／4.1 照舊 8,192：官方寫明 4.5 以前輸入＋`max_tokens` 超過 context 會直接回驗證錯誤（4.5 以後照收、寫到滿就停），而且這幾型在 Anthropic 自己的平台已退役。非串流上限（21,333）不變。
+- 子代理和主代理一樣：`_subagent_request` 用規則表的預設值，但不記進 `model_fields_set`（和評分卡同一個道理），`convert_to_openai` 照舊不帶給其他家。O20 時「子代理維持 schema 預設 8192」的做法由這裡取代。
+- OpenAI 與 Gemini 不動：這兩家現在不送上限，由廠商決定。Gemini 文件說預設值依型號、見 `output_token_limit`，我們推論它就是型號上限（未實測）；OpenAI 文件沒寫省略時的預設，而且 `max_tokens` 已棄用、和推理模型不相容，要明確送上限得改送 `max_completion_tokens`（另案）。
+- 主迴圈：一輪停在輸出上限（`max_tokens`，含 `model_context_window_exceeded`）又有工具呼叫時，最後一個呼叫不執行（不跳卡、不找審查員、不算試過），回 `validation_error`、`reason="output_truncated"` 叫模型拆小重寫，畫面收到一筆失敗的工具結果；前面完整的照常執行。不分廠商。迴圈結束時停止原因記在 `ctx["final_stop_reason"]`。
+- 子代理：最後一輪停在輸出上限回 FAILED（「輸出被截斷：…」加已做到的部分，形狀同逾時）；一個字都沒有也回 FAILED（拒答、安全過濾照舊寫原因，其他寫「沒有寫出任何文字就結束了…」）。結束時記一行 `in-process subagent end`（停止原因、狀態、文字長度，不記內容）。
+- 已知限制（之後處理）：
+  - 送前最壞花費（`cost_guard`；現在只有 `complete_once` 用，呼叫端都自己帶小上限）以「輸出上限全用滿」估。之後主迴圈也要送前估算的話，128K 會讓估計很大、接近花費上限的執行會提早被擋，那時要改估法。現在主迴圈只看已花的錢，不會提早擋，但最後一輪能超出上限的幅度變大（最多 128K×輸出單價，例如 Opus 5.5 約 US$2.56）。
+  - 每輪串流 600 秒、子代理整體 600 秒的時限不變：以前在 16K 平順截斷的失控長回覆，現在可能變成整輪逾時、那一輪失敗（已輸出的照樣計費）。600 秒寫得完多少沒有實測。
+  - 剛好寫完才碰到上限的完整呼叫、Gemini 一次整個送出的呼叫，停在上限時也會被擋（多一輪重寫，沒有副作用）。
+  - 主代理最後一輪只有思考、停在上限、沒有文字時照舊：這一輪像正常完成（終端 `finish_reason` 是 `length`，畫面不看它、不標失敗或截斷）；整輪沒有文字也沒有工具步驟時後端不存（`no_text`），由畫面存它那份（有思考、回覆空白）一次；下一則送模型前空白回覆會被拿掉。
+- 測試：新 `tests/unit/test_truncated_output.py`；改 `test_internal_callers_max_tokens.py`（子代理改照規則表、非 Claude 照舊不帶）、`test_subagent_turn_cleanup.py`（沒有文字改 FAILED）、`test_model_rules.py`（預設值、禁令 39 匯入圖名單加 `subagent_tools`）、`tests/proxy/upstream/test_upstream_claude.py`（預設值）。

@@ -86,6 +86,11 @@ class PipelineContext(BaseModel):
     model_failure_text: str | None = Field(
         default=None, description="這一輪的失敗句，已遮罩（系統寫入）"
     )
+    # 主迴圈正常結束時最後一次模型回應的停止原因；子代理據此認出寫到上限被切斷（ADR-0254 修訂）
+    final_stop_reason: str | None = Field(
+        default=None,
+        description="最後一次模型回應的停止原因（end／max_tokens／refusal 等；系統寫入）",
+    )
 
     # 深入研究模式（ADR-0087）：旗標啟用時注入研究協調 Skill、引導多步搜尋＋引用報告
     deep_research: bool = Field(default=False, description="深入研究模式")
