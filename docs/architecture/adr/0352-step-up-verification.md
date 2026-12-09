@@ -43,7 +43,7 @@ Owner 要讓靈魂在自己的電腦上跑指令（host-exec 計畫，第 191 �
    - 寫 `.env`：`/admin/setup/apply` 的每個欄位、`POST /admin/setup/embedding/switch`（換嵌入模型）、`POST /config/env`（那裡存認證金鑰；寫新值或寫空字串都會讓重啟後換金鑰）。寫 `.env` 的地方用 `git grep -n "set_key\|_merge_env_text"` 盤點，其餘只有自己產生的十六進位金鑰（`persist_generated_secret(s)`）、還原，與啟動時 `.env` 不存在才從 `.env.example` 複製（`core/bootstrap.py`）。
    - 寫進 `.env` 的鍵與值（`utils/env_line.py`，三個入口都在請求模型擋、回 422，寫入的函式再擋一次）：`.env` 有兩個讀者，Proxy 的 python-dotenv 與 Docker compose 的 compose-go，讀法不同。不然能在 `dispatch_token` 這類欄位夾帶一行 `TOUKA_AUTH_SECRET=`，繞過上面的判斷。
      - 鍵只收一般的變數名稱。
-     - 值不能有 `str.splitlines` 會切的任何字元或 NUL（Unicode 的行分隔在之後重寫 `.env` 時會變成真的換行），也不能以引號開頭（不加引號寫入時，compose-go 讀完那段引號就接著讀下一條設定）。
+     - 值不能有 `str.splitlines` 會切的任何字元或 NUL（Unicode 的行分隔在之後重寫 `.env` 時會變成真的換行），也不能以引號開頭（不加引號寫入時，compose-go 讀完那段引號就接著讀下一條設定）；也要寫得成 UTF-8（孤立的代理字元會讓設定頁寫到一半出錯、留下空的 `.env`）。
      - 嵌入模型只收模型名稱（`名稱` 或 `擁有者/名稱`，字母、數字、`.`、`_`、`-`）：換模型用 `set_key` 預設的單引號寫，兩邊對引號裡反斜線的讀法不同。
    - 之後「會影響本機執行的設定」也用 `check_global_change`。原本只擋目標的 `may_manage_user`／`check_may_manage` 已移除。
 10. **還原**：還原整份蓋回 users.json，已登出或被撤銷的那處會連同驗證時間一起回來。
