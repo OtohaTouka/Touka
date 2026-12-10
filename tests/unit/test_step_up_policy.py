@@ -1,5 +1,7 @@
 """本人驗證的純規則（ADR-0352）：期限、暫停、摘要、恢復碼、秘密封存。"""
 
+import hashlib
+import json
 import re
 
 from src.utils import step_up_policy as policy
@@ -65,7 +67,10 @@ def test_failure_window_restarts_when_expired_missing_or_in_the_future():
 
 
 def _digest(**overrides):
-    fields = {"method": "POST", "path": "/a", "query": "x=1", "agent_id": "", "body": b"{}"}
+    fields = {
+        "user_id": "u1", "sid": "s1", "method": "POST", "path": "/a", "query": "x=1",
+        "agent_id": "", "body": b"{}",
+    }
     fields.update(overrides)
     return policy.request_digest(**fields)
 
@@ -77,6 +82,8 @@ def test_digest_is_stable_hex():
 
 def test_digest_changes_with_every_field():
     base = _digest()
+    assert _digest(user_id="u2") != base
+    assert _digest(sid="s2") != base
     assert _digest(method="PUT") != base
     assert _digest(path="/b") != base
     assert _digest(query="x=2") != base
@@ -93,6 +100,18 @@ def test_digest_method_case_and_agent_id_padding_do_not_matter():
 def test_digest_fields_cannot_bleed_into_each_other():
     assert _digest(path="/a", query="b") != _digest(path="/a?b", query="")
     assert _digest(path="/a", agent_id="b") != _digest(path="/ab", agent_id="")
+
+
+def test_digest_is_keyed_so_a_stored_one_cannot_be_recomputed(monkeypatch):
+    # 存進 users.json 與備份的摘要沒有金鑰就不能拿來離線猜內容（帶密碼的請求；1b 審查）
+    canonical = json.dumps(
+        ["u1", "s1", "POST", "/a", "x=1", "", hashlib.sha256(b"{}").hexdigest()],
+        ensure_ascii=False, separators=(",", ":"),
+    )
+    assert _digest() != hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    before = _digest()
+    monkeypatch.setattr(policy, "_DIGEST_KEY", b"another process" * 2)
+    assert _digest() != before
 
 
 def test_form_content_types_are_detected_case_insensitively():

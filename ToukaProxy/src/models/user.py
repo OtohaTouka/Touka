@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from pydantic import BaseModel, EmailStr, Field, model_validator  # noqa: TC002
-from src.models.step_up import FreshTicket, StepUpState
+from src.models.step_up import FreshTicket, PendingReconfirm, StepUpState, WebAuthnChallenge
 
 
 class UserBase(BaseModel):
@@ -47,6 +47,8 @@ class RefreshSession(BaseModel):
     recovery_attempts: int = 0
     recovery_window_start: int | None = None
     fresh_ticket: FreshTicket | None = None
+    webauthn_challenge: WebAuthnChallenge | None = None
+    pending_reconfirm: PendingReconfirm | None = None
 
 
 def latest_refresh_exp(sessions: Iterable[RefreshSession], legacy_exp: int | None) -> int | None:
