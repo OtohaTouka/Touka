@@ -58,10 +58,11 @@ def verify_revoke(job: Job, key: bytes | None) -> tuple[str, str, str]:
     return name, path, change
 
 
-def revoke_data(grant: Grant, change: str, *, instance: str, revision: int) -> dict[str, Any]:
+def revoke_data(grant: Grant, *, removed: bool, instance: str, revision: int) -> dict[str, Any]:
     """回給 Touka 的結果：拿掉的帶 ``removed``，改成只能讀的帶 ``writable``。
 
-    另帶存檔後的啟動編號與修改次數，Touka 用來丟掉縮小之前就在路上的舊回報。
+    照名單實際做了什麼回報，不照請求的改法：可以跑程式的資料夾兩種改法都整筆拿掉
+    （ADR-0353 PR 3b）。另帶存檔後的啟動編號與修改次數，Touka 用來丟掉縮小之前就在路上的舊回報。
     """
-    changed: dict[str, bool] = {"removed": True} if change == CHANGE_REMOVE else {"writable": False}
+    changed: dict[str, bool] = {"removed": True} if removed else {"writable": False}
     return {"name": grant.name, **changed, "instance": instance, "revision": revision}

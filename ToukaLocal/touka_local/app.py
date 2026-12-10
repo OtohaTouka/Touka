@@ -24,9 +24,13 @@ from touka_local.display import (
     scale_factor,
 )
 from touka_local.errors import Refused
+from touka_local.exec_locations import ExecLocations, LocationSources
+from touka_local.exec_records import ExecRecords, RecordsUnreadable
+from touka_local.executable_scan import JOB_RUNNING, ScanJob
 from touka_local.fsops import RealFs
 from touka_local.grants import GrantBook
 from touka_local.operations import Operations
+from touka_local.paths import same_path
 from touka_local.presence import (
     ALREADY_OPEN,
     HIDE,
@@ -65,6 +69,12 @@ from touka_local.tray import MENU, STEP_QUIT, STEP_SHOW, Tray, icon_kind
 from touka_local.view import (
     APPROVAL_COLUMNS,
     APPROVAL_WINDOW_WIDTH,
+    EXEC_CONFIRM_LABEL,
+    EXEC_CONFIRM_RULES,
+    EXEC_NAME_LABEL,
+    EXEC_NAME_TITLE,
+    EXEC_SCAN_TITLE,
+    EXEC_SCAN_TITLE_PLAIN,
     OPEN_ACKNOWLEDGE,
     OPEN_DEFAULT_WRITABLE,
     OPEN_INTRO,
@@ -87,6 +97,8 @@ from touka_local.view import (
     close_hint_text,
     connection_text,
     display_safe,
+    exec_progress_text,
+    exec_scan_text,
     mode_status_text,
     open_outcome_text,
     open_paused_text,
@@ -96,6 +108,7 @@ from touka_local.view import (
     report_text,
     requester_text,
     row_values,
+    scan_refused_text,
     tray_notice,
     tray_tooltip,
     undo_result_text,
@@ -104,9 +117,11 @@ from touka_local.view import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     from touka_local.approval import PendingApproval
+    from touka_local.executable_scan import ScanResult
+    from touka_local.grants import Environment, Grant
     from touka_local.open_request import OpenRequest
     from touka_local.tray import TrayView
     from touka_local.view import ApprovalRow
@@ -117,6 +132,10 @@ _REFRESH_MS: Final = 300
 _APPROVAL_WRAP: Final = APPROVAL_WINDOW_WIDTH - 40
 _APPROVAL_WINDOW_HEIGHT: Final = 520
 _MAIN_WINDOW_SIZE: Final = (780, 680)
+# 走訪視窗多久來看一次背景走訪（ADR-0353 PR 3b）
+_SCAN_POLL_MS: Final = 200
+# 名單表格裡「曾經可以跑程式」那幾列的 iid 開頭（資料夾名稱不會有這個字元）
+_RECORD_ROW: Final = "?"
 _MAIN_WRAP: Final = 740
 _FRAME_PADDING: Final = 12
 _NAMED_FONTS: Final = ("TkDefaultFont", "TkTextFont", "TkHeadingFont", "TkMenuFont")
@@ -151,6 +170,12 @@ _NOTICE_TEXT: Final = {
 
 def _spawn(work: Callable[[], None]) -> None:
     threading.Thread(target=work, daemon=True).start()
+
+
+def _access_text(grant: Grant) -> str:
+    if grant.executable:
+        return "可以跑程式"
+    return "可以改" if grant.writable else "只能看"
 
 
 def _setup_display(root: tk.Tk) -> DisplayScale:
@@ -407,6 +432,135 @@ class OpenRequestWindow:
         self._window.destroy()
 
 
+class ExecScanWindow:
+    """開放前的走訪與確認（ADR-0353 PR 3b）。走訪在背景，這裡每隔一下來看；確認鍵延遲才能按。"""
+
+    def __init__(
+        self,
+        parent: tk.Tk,
+        job: ScanJob,
+        *,
+        executable: bool,
+        on_confirm: Callable[[ScanResult], str | None],
+        on_close: Callable[[], None],
+        display: DisplayScale,
+    ) -> None:
+        self._job = job
+        self._on_confirm = on_confirm
+        self._on_close = on_close
+        self._result: ScanResult | None = None
+        self._closed = False
+        self._window = tk.Toplevel(parent)
+        self._window.title(EXEC_SCAN_TITLE if executable else EXEC_SCAN_TITLE_PLAIN)
+        self._window.geometry(
+            f"{display.px(APPROVAL_WINDOW_WIDTH)}x{display.px(_APPROVAL_WINDOW_HEIGHT)}"
+        )
+        self._window.protocol("WM_DELETE_WINDOW", self.close)
+        frame = ttk.Frame(self._window, padding=display.px(_FRAME_PADDING))
+        frame.pack(fill="both", expand=True)
+        buttons = ttk.Frame(frame)
+        buttons.pack(side="bottom", fill="x")
+        if executable:
+            ttk.Label(
+                frame,
+                text=EXEC_CONFIRM_RULES,
+                foreground=_WARNING_COLOR,
+                wraplength=display.px(_APPROVAL_WRAP),
+            ).pack(side="bottom", anchor="w", pady=8)
+        self._status = ttk.Label(frame, text=exec_progress_text(0))
+        self._status.pack(anchor="w")
+        holder = ttk.Frame(frame)
+        holder.pack(fill="both", expand=True, pady=(8, 0))
+        scrollbar = ttk.Scrollbar(holder, orient="vertical")
+        self._list = tk.Text(holder, wrap="char", yscrollcommand=scrollbar.set)
+        scrollbar.configure(command=self._list.yview)
+        self._list.configure(state="disabled")
+        scrollbar.pack(side="right", fill="y")
+        self._list.pack(side="left", fill="both", expand=True)
+        cancel = ttk.Button(buttons, text="取消", command=self.close)
+        cancel.pack(side="right")
+        label = EXEC_CONFIRM_LABEL if executable else "確認開放"
+        self._confirm = ttk.Button(buttons, text=label, command=self._confirmed, state="disabled")
+        self._confirm.pack(side="right", padx=(0, 8))
+        cancel.focus_set()
+        job.start()
+        self._window.after(_SCAN_POLL_MS, self._poll)
+
+    def _poll(self) -> None:
+        if self._closed:
+            return
+        state, seen, result, refused = self._job.state()
+        if state == JOB_RUNNING:
+            self._status.configure(text=exec_progress_text(seen))
+            self._window.after(_SCAN_POLL_MS, self._poll)
+        elif refused is not None:
+            self._status.configure(text=scan_refused_text(refused.code, refused.detail))
+        elif result is not None:
+            self._result = result
+            self._status.configure(text="檢查完了，請看完清單再確認。")
+            self._list.configure(state="normal")
+            self._list.insert("1.0", exec_scan_text(result))
+            self._list.configure(state="disabled")
+            self._window.after(int(APPROVE_DELAY_SECONDS * 1000), self._enable)
+
+    def _enable(self) -> None:
+        if not self._closed:
+            self._confirm.configure(state="normal")
+
+    def _confirmed(self) -> None:
+        if self._result is None:
+            return
+        problem = self._on_confirm(self._result)
+        if problem is None:
+            self.close()
+        else:
+            self._status.configure(text=problem)
+            self._confirm.configure(state="disabled")
+
+    def lift(self) -> None:
+        """已經開著時叫到前面。"""
+        self._window.deiconify()
+        self._window.lift()
+
+    def close(self) -> None:
+        """取消走訪、關掉視窗。"""
+        if self._closed:
+            return
+        self._closed = True
+        self._job.cancel()
+        self._window.destroy()
+        self._on_close()
+
+
+class NameWindow:
+    """新建空資料夾時輸入名稱（ADR-0353 PR 3b）。"""
+
+    def __init__(
+        self, parent: tk.Tk, *, on_done: Callable[[str | None], None], display: DisplayScale
+    ) -> None:
+        self._on_done = on_done
+        self._window = tk.Toplevel(parent)
+        self._window.title(EXEC_NAME_TITLE)
+        self._window.protocol("WM_DELETE_WINDOW", lambda: self._finish(None))
+        frame = ttk.Frame(self._window, padding=display.px(_FRAME_PADDING))
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text=EXEC_NAME_LABEL).pack(anchor="w")
+        self._entered = tk.StringVar()
+        entry = ttk.Entry(frame, textvariable=self._entered, width=40)
+        entry.pack(fill="x", pady=8)
+        buttons = ttk.Frame(frame)
+        buttons.pack(fill="x")
+        ttk.Button(buttons, text="取消", command=lambda: self._finish(None)).pack(side="right")
+        ttk.Button(buttons, text="建立", command=lambda: self._finish(self._entered.get())).pack(
+            side="right", padx=(0, 8)
+        )
+        entry.focus_set()
+
+    def _finish(self, name: str | None) -> None:
+        self._window.destroy()
+        self._on_done(name)
+
+
 class MainWindow:
     """資料夾名單、狀態、最近批次。"""
 
@@ -426,8 +580,13 @@ class MainWindow:
         show_ready: bool,
         tracker: AttentionTracker,
         make_tray: Callable[[tk.Tk, Callable[[], None], Callable[[], None]], TrayView],
+        pathext: tuple[str, ...] = (),
     ) -> None:
         self._root = root
+        self._pathext = pathext
+        self._scan_window: ExecScanWindow | None = None
+        # 曾經可以跑程式的紀錄讀不讀得懂；讀不懂只在變成讀不懂時說一次，不蓋掉別的訊息
+        self._exec_records_ok = True
         self._display = display
         self._service = service
         self._gate = gate
@@ -557,6 +716,16 @@ class MainWindow:
         )
         ttk.Button(buttons, text="切換權限", command=self._toggle).pack(side="left", padx=4)
         ttk.Button(buttons, text="拿掉", command=self._remove).pack(side="left", padx=4)
+        # 可以跑程式的資料夾只能在這裡開放（ADR-0353 PR 3b）
+        running = ttk.Frame(frame)
+        running.pack(fill="x", pady=(0, 10))
+        for text, command in (
+            ("開放成可以跑程式", self._add_exec),
+            ("改成可以跑程式", self._make_exec),
+            ("新建空資料夾並開放成可以跑程式", self._new_exec_folder),
+            ("重設紀錄", self._reset_exec_records),
+        ):
+            ttk.Button(running, text=text, command=command).pack(side="left", padx=(0, 4))
 
     def _build_batches(self, frame: ttk.Frame) -> None:
         ttk.Label(frame, text="最近批次").pack(anchor="w")
@@ -666,7 +835,10 @@ class MainWindow:
         try:
             grant = self._grants.add(chosen, writable=writable)
         except Refused as exc:
-            self._say(refusal_text(exc.code))
+            if exc.code == "needs_scan":
+                self._scan_then(chosen, executable=False, writable=writable)
+            else:
+                self._say(refusal_text(exc.code))
             return
         except OSError:
             self._say("這個資料夾讀不到，或名單存不進去，沒有開放。")
@@ -686,23 +858,149 @@ class MainWindow:
         if name is None:
             return
         grant = next((g for g in self._grants.grants() if g.name == name), None)
-        if grant is not None:
+        if grant is not None and grant.executable:
+            with self._dialogs.showing():
+                ok = messagebox.askyesno(
+                    TRAY_TITLE, "可以跑程式的資料夾只能拿掉，不能直接改權限。要拿掉嗎？"
+                )
+            if ok:
+                self._change_grants(lambda: self._grants.remove(name))
+        elif grant is not None:
             self._change_grants(
                 lambda: self._grants.set_writable(name, writable=not grant.writable)
             )
 
     def _remove(self) -> None:
         name = self._selected(self._grant_table)
-        if name is not None:
+        if name is not None and name.startswith(_RECORD_ROW):
+            self._forget_exec_record(name.removeprefix(_RECORD_ROW))
+        elif name is not None:
             self._change_grants(lambda: self._grants.remove(name))
 
     def _change_grants(self, change: Callable[[], None]) -> None:
         try:
             change()
-        except OSError:
+        except Refused as exc:
+            self._say(refusal_text(exc.code))
+            return
+        except (OSError, RecordsUnreadable):
             self._say("名單存不進去，這次沒有變更。")
             return
         self._refresh_grants()
+
+    # --- 可以跑程式的資料夾（ADR-0353 PR 3b）---
+
+    def _add_exec(self) -> None:
+        with self._dialogs.showing():
+            chosen = filedialog.askdirectory(title="選要開放成可以跑程式的資料夾")
+        if chosen:
+            self._check_then_scan(chosen)
+
+    def _make_exec(self) -> None:
+        name = self._selected(self._grant_table)
+        grant = next((g for g in self._grants.grants() if g.name == name), None)
+        if grant is not None and not grant.executable:
+            self._check_then_scan(grant.path)
+
+    def _check_then_scan(self, path: str) -> None:
+        """位置、紀錄、掛載不行的，走訪之前就說，不白等。"""
+        try:
+            checked = self._grants.check_can_add_executable(path)
+        except Refused as exc:
+            self._say(scan_refused_text(exc.code, exc.detail))
+            return
+        except OSError:
+            self._say("這個資料夾讀不到，沒有開放。")
+            return
+        self._scan_then(checked, executable=True)
+
+    def _new_exec_folder(self) -> None:
+        with self._dialogs.showing():
+            parent = filedialog.askdirectory(title="選新資料夾要建在哪裡")
+        if parent:
+            NameWindow(
+                self._root,
+                on_done=lambda name: self._made_exec_folder(parent, name),
+                display=self._display,
+            )
+
+    def _made_exec_folder(self, parent: str, name: str | None) -> None:
+        if not name:
+            return
+        try:
+            made = self._grants.create_exec_folder(parent, name.strip())
+        except Refused as exc:
+            self._say(scan_refused_text(exc.code, exc.detail))
+            return
+        except OSError:
+            self._say("這個位置讀不到，沒有建立資料夾。")
+            return
+        self._scan_then(made, executable=True)
+
+    def _scan_then(self, path: str, *, executable: bool, writable: bool = False) -> None:
+        """先走訪、人看過清單再開放。一次只開一個走訪視窗。"""
+        if self._scan_window is not None:
+            self._scan_window.lift()
+            return
+        job = ScanJob(
+            lambda **progress: self._grants.scan(
+                path, pathext=self._pathext, special_acl=winapi.acl_is_special, **progress
+            ),
+            spawn=_spawn,
+        )
+
+        def confirm(scan: ScanResult) -> str | None:
+            try:
+                if executable:
+                    grant = self._grants.add_executable(scan)
+                else:
+                    grant = self._grants.add(path, writable=writable, scan=scan)
+            except Refused as exc:
+                return scan_refused_text(exc.code, exc.detail)
+            except OSError:
+                return "這個資料夾讀不到，或名單存不進去，沒有開放。"
+            self._refresh_grants()
+            self._say(f"已開放「{grant.name}」。")
+            return None
+
+        self._scan_window = ExecScanWindow(
+            self._root,
+            job,
+            executable=executable,
+            on_confirm=confirm,
+            on_close=self._scan_closed,
+            display=self._display,
+        )
+
+    def _scan_closed(self) -> None:
+        self._scan_window = None
+
+    def _forget_exec_record(self, path: str) -> None:
+        with self._dialogs.showing():
+            ok = messagebox.askyesno(
+                TRAY_TITLE,
+                "要忘掉這個曾經可以跑程式的位置嗎？之後開放那裡不會再先檢查、也不會再提醒你。",
+            )
+        if ok:
+            self._change_grants(lambda: self._grants.forget_exec_record(path))
+
+    def _reset_exec_records(self) -> None:
+        try:
+            self._grants.exec_record_paths()
+        except RecordsUnreadable:
+            pass
+        else:
+            # 讀得懂就不用重設，也不先跳確認框
+            self._say(refusal_text("records_readable"))
+            return
+        with self._dialogs.showing():
+            ok = messagebox.askyesno(
+                TRAY_TITLE,
+                "要重設「曾經可以跑程式的位置」嗎？只會留下現在可以跑程式的資料夾，"
+                "其他舊位置要你自己注意。",
+            )
+        if ok:
+            self._change_grants(self._grants.reset_exec_records)
 
     def _undo(self) -> None:
         batch = self._selected(self._batch_table)
@@ -730,10 +1028,23 @@ class MainWindow:
                 values=(
                     grant.name,
                     grant.path,
-                    "可以改" if grant.writable else "只能看",
+                    _access_text(grant),
                     "暫停" if grant.name in paused else "開放中",
                 ),
             )
+        try:
+            records = self._grants.exec_record_paths()
+        except RecordsUnreadable:
+            if self._exec_records_ok:
+                self._say(refusal_text("records_unreadable"))
+            self._exec_records_ok = False
+            return
+        self._exec_records_ok = True
+        running = [g.path for g in self._grants.grants() if g.executable]
+        for path in records:
+            if any(same_path(path, open_path) for open_path in running):
+                continue
+            table.insert("", "end", iid=_RECORD_ROW + path, values=("", path, "", "曾經可以跑程式"))
 
     def _refresh_batches(self) -> None:
         table = self._batch_table
@@ -1016,6 +1327,32 @@ def _prepare_main_window(root: tk.Tk, *, background: bool, paired: bool, show_re
         root.withdraw()
 
 
+# 可以跑程式的資料夾的紀錄與基準（ADR-0353 PR 3b）
+EXEC_RECORDS_FOLDER: Final = "exec"
+
+
+def exec_location_sources(
+    env: Environment, fs: RealFs, environ: Mapping[str, str]
+) -> LocationSources:
+    """可以跑程式的位置規則要讀的東西（真的 Windows）。環境變數只讀、只用來多擋。"""
+    profile = env.user_profile
+
+    def is_reparse(path: str) -> bool:
+        info = fs.lstat(path)
+        return info is not None and info.is_reparse
+
+    return LocationSources(
+        user_profile=profile,
+        known_folder=winapi.known_folder_path,
+        registry_values=winapi.registry_environment,
+        environment=lambda: dict(environ),
+        expand=winapi.expand_environment,
+        resolve=winapi.real_location,
+        profile_children=lambda: fs.children(profile),
+        is_reparse=is_reparse,
+    )
+
+
 def main() -> int:
     """啟動小幫手。開機啟動檔帶 ``--background``：已經配對時不顯示主視窗。"""
     background = wants_background(sys.argv[1:])
@@ -1037,7 +1374,12 @@ def main() -> int:
     _setup_logging(helper_dir)
     fs = RealFs()
     grants = GrantBook(
-        helper_dir / "grants.json", fs=fs, env=environment, drive_type=winapi.drive_type
+        helper_dir / "grants.json",
+        fs=fs,
+        env=environment,
+        drive_type=winapi.drive_type,
+        exec_locations=ExecLocations(exec_location_sources(environment, fs, environ)),
+        exec_records=ExecRecords(helper_dir / EXEC_RECORDS_FOLDER),
     )
     operations = Operations(
         fs=fs,
@@ -1086,6 +1428,7 @@ def main() -> int:
         show_ready=show_ready,
         tracker=AttentionTracker(clock=time.monotonic),
         make_tray=_make_tray,
+        pathext=tuple(ext for ext in environ.get("PATHEXT", "").split(";") if ext),
     )
     root.mainloop()
     stop.set()

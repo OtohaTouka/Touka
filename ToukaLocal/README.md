@@ -12,7 +12,7 @@
 2. 開一般的 Windows PowerShell（不要用系統管理員，也不要用 PowerShell ISE），貼上這一行，按 Enter：
 
    ```powershell
-   $d=Join-Path $env:TEMP ("touka-helper-"+[guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null; $f=Join-Path $d 'install.ps1'; [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor 3072; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/OtohaTouka/Touka/57013642022aea323ea6c130b32d7d6ac9139238/ToukaLocal/install.ps1' -OutFile $f; if ((Get-FileHash $f -Algorithm SHA256).Hash -eq '5EDAC5C0C0B3A8B997EB2DDA6DA633FFE873596EE532C173FAB9990A2C153668') { powershell -NoProfile -ExecutionPolicy Bypass -File $f -Commit '57013642022aea323ea6c130b32d7d6ac9139238' -WorkDir $d } else { Remove-Item -Recurse $d; Write-Error 'install.ps1 does not match' }
+   $d=Join-Path $env:TEMP ("touka-helper-"+[guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null; $f=Join-Path $d 'install.ps1'; [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor 3072; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/OtohaTouka/Touka/2556e5dc4b90e594259548ee0df676cb8d6a2947/ToukaLocal/install.ps1' -OutFile $f; if ((Get-FileHash $f -Algorithm SHA256).Hash -eq 'D3B92AF2ABC1D1E58AB61EF0C448CB75163C9BB4040F111E7E66B9D083CF4161') { powershell -NoProfile -ExecutionPolicy Bypass -File $f -Commit '2556e5dc4b90e594259548ee0df676cb8d6a2947' -WorkDir $d } else { Remove-Item -Recurse $d; Write-Error 'install.ps1 does not match' }
    ```
 
 3. 它會問 Touka 資料夾在哪（完整路徑，例如 `D:\Touka`；重裝時按 Enter 沿用上次的），以及要不要開機自動啟動。小幫手會記下 Touka 資料夾，不讓你把它開放出去。
@@ -75,6 +75,26 @@ Touka 網頁：設定 → 本機小幫手 → 產生配對碼，貼到小幫手�
 - 視窗開 2 分鐘，沒決定就當作沒開放。關掉 Touka 的頁面不會收掉這個視窗。
 - 連續 3 次沒核准（含按「知道了」），小幫手暫停接收這種請求 10 分鐘；可以在主視窗按「現在恢復」，或結束小幫手再重新開啟。
 - 如果你沒有在 Touka 送出，卻跳出這個視窗，請按拒絕。
+
+### 可以跑程式的資料夾
+
+小幫手 0.8.1 起，主視窗可以把一個資料夾開放成「可以跑程式」（[ADR-0353](../docs/architecture/adr/0353-local-helper-runs-programs.md)）。這一版只先能設定，真的讓靈魂在籠子裡跑程式要等之後的版本；設定後，檔案工具（`local_files`）看不到這個資料夾。
+
+- 只能在小幫手主視窗設：「開放成可以跑程式」「改成可以跑程式」「新建空資料夾並開放成可以跑程式」。Touka 的設定頁、開放請求和模型都設不到，只能收回。
+- 開放前小幫手先唯讀檢查整個資料夾（可以取消），列出會用你的身分自動執行或載入的東西（git 的 hooks 與設定、編輯器與 AI 工具的設定、AI 工具會讀的指示檔與 `.mcp.json`、捷徑、和常用指令同名的程式）、像金鑰的檔、權限特殊的子項、名稱有看不見字元的項目。看完再按確認。
+- 這些情況不能開放：
+  - 裡面有連結、硬連結，或讀不到的子資料夾。有些工具建 venv 時會用硬連結；遇到時請新建空資料夾，讓靈魂在籠子裡自己裝。
+  - 裡面有 Windows 會改寫的名稱：結尾是點或空白、`nul`、`con.txt` 這類裝置名、`PROGRA~1` 這類短檔名。命令列工具有時會留下名為 `nul` 的檔，一般方法刪不掉，可以在命令提示字元用 `del "\\?\D:\完整路徑\nul"` 刪。
+  - 位置是使用者資料夾、文件與桌面這類系統的已知資料夾、你的工具會自動讀的位置（PATH、PYTHONPATH、HOME、git 與 PowerShell 的設定檔這類環境變數與設定），或它們的上層；也不能是小幫手自己、它用的 Python、Touka 資料夾。用 junction 搬到別處的也算。
+  - 路徑不是資料夾實際所在的位置（例如 subst 的磁碟代號），或路徑上有連結。
+  - 小幫手還沒連上 Touka（還不知道哪些位置 Touka 碰得到）。
+- 開放之後請照這幾點做，籠子擋得住籠子裡的程式，擋不住你自己去執行它寫的檔案：
+  - 裡面的東西（.bat、腳本、Python、git 指令）不要用你自己的身分執行；你原本自己在用的程式要改成交給靈魂跑。
+  - 不要用 VS Code 的信任模式打開這個資料夾；TortoiseGit 這類外掛光是瀏覽就會跑 git，不要對它開。
+  - 重要的檔案不要放進去。
+  - 先拿掉這台電腦上任何指到這個資料夾的開機啟動、排程工作、捷徑、程式的設定與環境變數（例如 git 設定裡的 `include.path`、`core.hooksPath`），不然你登入或用那些程式時，就會用你的身分跑裡面的東西。小幫手只擋得到上面列的位置，看不到設定檔裡寫的路徑。
+- 收回：主視窗「拿掉」，或 Touka 設定頁改成只能看、拿掉，都會整筆拿掉。之後這個位置（含裡面與上層）要再開放，都要先檢查、你看過清單；Touka 的開放請求碰到會跳「不能開放」的視窗。這些位置列在名單上，選了按「拿掉」就忘掉；紀錄讀不懂時按「重設紀錄」。
+- 要裝回 0.8.0 以前的小幫手之前，先在主視窗拿掉可以跑程式的資料夾：舊版讀不懂這種資料夾，會把整份名單當成讀不懂，全部不開放。
 
 ## 核准
 

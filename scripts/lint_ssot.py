@@ -875,6 +875,11 @@ class SSOTGuard(ast.NodeVisitor):
         "test_local_helper_folder_report.py",
         # ADR-0330 2b：設定頁縮小開放名單，同樣以 Windows 路徑為測試資料
         "test_local_helper_revoke.py",
+        # ADR-0353 PR 3b：可以跑程式的資料夾與位置規則，同樣以 Windows 路徑為測試資料
+        "test_local_helper_exec_grants.py",
+        "test_local_helper_exec_locations.py",
+        "test_local_helper_executable_scan.py",
+        "test_local_helper_exec_view.py",
     }
 
     def __init__(self, filename: str, ignored_lines: dict[int, set[str]] = None) -> None:

@@ -351,9 +351,17 @@ class LocalBridge:
             self._waiters.discard(waiter)
 
     def apply_revoke(
-        self, generation: int, request: LocalRevokeRequest, stamp: tuple[str, int]
+        self,
+        generation: int,
+        request: LocalRevokeRequest,
+        stamp: tuple[str, int],
+        *,
+        removed: bool,
     ) -> None:
         """縮小名單成功後，記憶體裡的清單跟著改（ADR-0330 2b），設定頁重新讀就是新的。
+
+        照小幫手**回報**做了什麼改（``removed``），不照請求的改法：可以跑程式的資料夾
+        兩種改法都會被整筆拿掉（ADR-0353 PR 3b）。
 
         ``stamp`` 是小幫手存檔後的（啟動編號, 修改次數）：縮小之前就在路上的舊回報晚到時會被
         丟掉。啟動編號和手上那份不同（小幫手剛重開、新的回報還沒到）就不改，直接清掉。手上那份
@@ -371,7 +379,7 @@ class LocalBridge:
         same = [
             entry.name == request.name and entry.path == request.path for entry in report.folders
         ]
-        if request.change == "remove":
+        if removed:
             folders = tuple(e for e, hit in zip(report.folders, same, strict=True) if not hit)
         else:
             # 改成只能讀時一併不可執行（可以跑程式的資料夾一定可寫）

@@ -1360,3 +1360,48 @@ def test_the_dialog_check_catches_an_unmarked_dialog() -> None:
     )
     counts = [_dialogs_in(window) for window in _window_classes(source)]
     assert counts == [(1, []), (1, [7])]
+
+
+# --- 可以跑程式的資料夾只能從主視窗設（ADR-0353 PR 3b）---
+
+_MAIN_WINDOW_ONLY = frozenset(
+    {"add_executable", "create_exec_folder", "reset_exec_records", "forget_exec_record"}
+)
+
+
+def _main_window_only_calls(path: Path) -> list[str]:
+    """呼叫或傳出去（``self._grants.reset_exec_records`` 當回呼）都算。"""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return [
+        f"{path.name}:{node.lineno} {node.attr}"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute) and node.attr in _MAIN_WINDOW_ONLY
+    ]
+
+
+def _adds_with_a_scan(path: Path) -> list[str]:
+    """``add(..., scan=...)`` 帶走訪結果開放：跳過「曾經可以跑程式」的重新走訪。"""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return [
+        f"{path.name}:{node.lineno}"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "add"
+        and any(keyword.arg == "scan" for keyword in node.keywords)
+    ]
+
+
+def test_only_the_main_window_opens_with_a_scan_result() -> None:
+    """走訪結果在哪裡都建得出來：只有主視窗能拿它開放（pi 審 3b L6）。"""
+    found = {path.name: _adds_with_a_scan(path) for path in _sources()}
+    assert [call for name, calls in found.items() if name != "app.py" for call in calls] == []
+    assert found["app.py"], "主視窗走訪後用 add(..., scan=...) 開放"
+
+
+def test_only_the_main_window_opens_folders_that_run_programs() -> None:
+    """Touka 的工作（service.py）、開放請求、模型都不能呼叫；只有 app.py 的主視窗可以。"""
+    calls = {path.name: _main_window_only_calls(path) for path in _sources()}
+    outside = [call for name, found in calls.items() if name != "app.py" for call in found]
+    assert outside == []
+    assert {call.split(" ")[1] for call in calls["app.py"]} == _MAIN_WINDOW_ONLY

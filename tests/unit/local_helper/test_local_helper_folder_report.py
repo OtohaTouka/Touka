@@ -48,7 +48,7 @@ def test_a_report_has_exactly_the_protocol_fields() -> None:
         instance=INSTANCE,
         revision=3,
         exposed=False,
-        folders=[("Open", "D:\\Open", True, False)],
+        folders=[("Open", "D:\\Open", True, False, False)],
     )
     assert set(payload) == FOLDER_REPORT_FIELDS
     assert payload["protocol"] == PROTOCOL_VERSION
@@ -60,6 +60,17 @@ def test_a_report_has_exactly_the_protocol_fields() -> None:
     ]
     assert set(payload["folders"][0]) == FOLDER_ENTRY_FIELDS
     assert payload["omitted"] == 0
+
+
+def test_a_folder_that_can_run_programs_is_reported_as_such() -> None:
+    """ADR-0353 PR 3b：名單回報帶真的值（3a 一律 false）。"""
+    payload = folder_report(
+        instance=INSTANCE,
+        revision=0,
+        exposed=False,
+        folders=[("ComfyUI", "D:\\AI\\ComfyUI", True, True, True)],
+    )
+    assert payload["folders"][0]["executable"] is True
 
 
 @pytest.mark.parametrize(
@@ -82,7 +93,7 @@ def test_an_entry_touka_would_refuse_is_left_out(name: str, path: str) -> None:
         instance=INSTANCE,
         revision=0,
         exposed=False,
-        folders=[(name, path, False, True), ("Good", "D:\\Good", False, True)],
+        folders=[(name, path, False, True, False), ("Good", "D:\\Good", False, True, False)],
     )
     assert [entry["name"] for entry in payload["folders"]] == ["Good"]
     assert payload["omitted"] == 1
@@ -91,7 +102,7 @@ def test_an_entry_touka_would_refuse_is_left_out(name: str, path: str) -> None:
 
 
 def test_more_than_the_limit_are_counted_not_sent() -> None:
-    folders = [(f"F{i}", f"D:\\F{i}", False, True) for i in range(MAX_REPORTED_FOLDERS + 6)]
+    folders = [(f"F{i}", f"D:\\F{i}", False, True, False) for i in range(MAX_REPORTED_FOLDERS + 6)]
     payload = folder_report(instance=INSTANCE, revision=0, exposed=False, folders=folders)
     assert [entry["name"] for entry in payload["folders"]] == [
         f"F{i}" for i in range(MAX_REPORTED_FOLDERS)

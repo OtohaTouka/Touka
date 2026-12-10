@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ctypes
+import os
+import subprocess
 import sys
 
 import pytest
@@ -19,6 +21,7 @@ import base64
 import logging
 import uuid
 from dataclasses import replace
+from pathlib import PureWindowsPath
 from typing import TYPE_CHECKING
 
 from touka_local import grants as grants_module
@@ -27,6 +30,8 @@ from touka_local import tray as tray_module
 from touka_local.approval import ApprovalGate, PendingApproval
 from touka_local.display import DisplayScale
 from touka_local.errors import Refused
+from touka_local.exec_locations import ExecLocations
+from touka_local.executable_scan import scan_folder
 from touka_local.fsops import RealFs
 from touka_local.grants import Environment, GrantBook
 from touka_local.open_request import STATE_NOT_OPENABLE, STATE_OPENABLE, checking
@@ -44,10 +49,15 @@ from touka_local.view import (
     tray_tooltip,
 )
 from touka_local.winapi import (
+    acl_is_special,
     acquire_single_instance,
     consume_show_event,
     create_show_event,
     drive_type,
+    expand_environment,
+    known_folder_path,
+    real_location,
+    registry_environment,
     signal_show_event,
 )
 
@@ -1012,3 +1022,123 @@ def test_the_open_item_brings_the_window_back_without_asking(shown_window, monke
     window._root.update()
     assert window._root.state() == "normal"
     assert asked == []
+
+
+# --- 可以跑程式的位置規則（ADR-0353 PR 3b）：真的 Windows 才讀得到 ---
+
+
+def test_every_known_folder_can_be_asked_for() -> None:
+    desktop = known_folder_path("Desktop")
+    assert desktop is not None
+    assert desktop.casefold().endswith("desktop")
+    for name in ("Documents", "Downloads", "Startup", "CommonStartup", "Public", "PublicDesktop"):
+        assert known_folder_path(name)
+
+
+def test_path_is_read_from_the_registry_without_expanding() -> None:
+    user, machine = registry_environment("Path")
+    assert "system32" in machine.casefold()
+    assert isinstance(user, str)
+    assert registry_environment("TOUKA_NO_SUCH_VALUE") == ["", ""]
+
+
+def test_variables_are_expanded_and_missing_ones_are_left_as_is() -> None:
+    windows = PureWindowsPath(expand_environment("%WINDIR%"))
+    assert windows.is_absolute()
+    assert windows.name.casefold() == "windows"
+    assert expand_environment("%TOUKA_NO_SUCH_VARIABLE%") == "%TOUKA_NO_SUCH_VARIABLE%"
+
+
+def test_the_real_location_follows_a_junction(tmp_path: Path) -> None:
+    target = tmp_path / "target"
+    target.mkdir()
+    _junction(tmp_path / "link", target)
+    assert real_location(str(tmp_path / "link" / "x")) is None
+    (target / "x").mkdir()
+    real = real_location(str(tmp_path / "link" / "x"))
+    assert real is not None
+    assert real.casefold() == real_location(str(target / "x")).casefold()  # type: ignore[union-attr]
+    assert real_location(str(tmp_path / "missing")) is None
+
+
+def test_the_real_location_rules_read_this_computer(tmp_path: Path) -> None:
+    # 用小幫手自己的展開讀這台電腦的環境變數；不存在的（原樣留下 %X%）不放
+    names = ("PATH", "USERPROFILE", "HOME", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL", "PSModulePath")
+    expanded = {name: expand_environment(f"%{name}%") for name in names}
+    environ = {name: value for name, value in expanded.items() if value != f"%{name}%"}
+    env = replace(_environment(tmp_path), user_profile=environ["USERPROFILE"])
+    checker = ExecLocations(app_module.exec_location_sources(env, RealFs(), environ))
+    assert checker.blocked()
+    with pytest.raises(Refused) as caught:
+        checker(str(tmp_path))
+    assert caught.value.code == "exec_location"
+
+
+def _icacls(path: Path, *args: str) -> None:
+    """只改測試自己建的暫存資料夾的權限。"""
+    # 固定的系統工具、參數是測試自己的暫存路徑（ADR-0353 PR 3b）
+    subprocess.run(["icacls", str(path), *args], check=True, capture_output=True)  # noqa: S603, S607
+
+
+def test_ordinary_permissions_are_not_special(tmp_path: Path) -> None:
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert acl_is_special(str(plain)) is False
+
+
+def test_permissions_that_do_not_follow_the_parent_are_special(tmp_path: Path) -> None:
+    kept = tmp_path / "kept"
+    kept.mkdir()
+    _icacls(kept, "/inheritance:d")
+    assert acl_is_special(str(kept)) is True
+
+
+def test_an_explicit_grant_to_everyone_is_special(tmp_path: Path) -> None:
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    _icacls(shared, "/grant", "*S-1-1-0:(R)")
+    assert acl_is_special(str(shared)) is True
+
+
+def test_the_scan_sees_hard_links_on_windows(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "a.txt").write_text("x", encoding="utf-8")
+    result = scan_folder(
+        str(root), fs=RealFs(), clock=lambda: 1.0, pathext=(), special_acl=acl_is_special
+    )
+    assert result.entries_seen == 1
+    os.link(root / "a.txt", tmp_path / "outside.txt")
+    with pytest.raises(Refused) as caught:
+        scan_folder(
+            str(root), fs=RealFs(), clock=lambda: 1.0, pathext=(), special_acl=acl_is_special
+        )
+    assert caught.value.code == "hard_link"
+
+
+def test_the_scan_refuses_a_junction_on_windows(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    (root / "sub").mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    _junction(root / "sub" / "link", outside)
+    with pytest.raises(Refused) as caught:
+        scan_folder(
+            str(root), fs=RealFs(), clock=lambda: 1.0, pathext=(), special_acl=acl_is_special
+        )
+    assert caught.value.code == "link"
+
+
+@pytest.mark.parametrize("name", ["lib.", "lib "])
+def test_the_scan_refuses_names_windows_would_rewrite(tmp_path: Path, name: str) -> None:
+    """結尾的點或空白只能用長路徑前綴建；一般路徑會看到 ``lib``，連結檢查會看錯。"""
+    root = tmp_path / "root"
+    (root / "lib").mkdir(parents=True)
+    os.mkdir("\\\\?\\" + str(root / "lib") + name[-1])
+    with pytest.raises(Refused) as caught:
+        scan_folder(
+            str(root), fs=RealFs(), clock=lambda: 1.0, pathext=(), special_acl=acl_is_special
+        )
+    assert caught.value.code == "bad_path"
+    assert caught.value.detail == name
+    os.rmdir("\\\\?\\" + str(root / "lib") + name[-1])
