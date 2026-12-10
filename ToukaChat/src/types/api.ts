@@ -8302,7 +8302,9 @@ export interface paths {
         put?: never;
         /**
          * Step Up Reconfirm Begin
-         * @description 重新確認還原帶回來的方式，第一步：當下驗證的票＋密碼＋指定哪一個。
+         * @description 重新確認還原帶回來的方式，第一步：當下驗證的票＋密碼＋指定哪一個.
+         *
+         *     依 sid 限速，在比對密碼之前。
          */
         post: operations["step_up_reconfirm_begin_v1_auth_step_up_reconfirm_begin_post"];
         delete?: never;
@@ -8624,7 +8626,9 @@ export interface paths {
         put?: never;
         /**
          * Step Up Reconfirm Begin
-         * @description 重新確認還原帶回來的方式，第一步：當下驗證的票＋密碼＋指定哪一個。
+         * @description 重新確認還原帶回來的方式，第一步：當下驗證的票＋密碼＋指定哪一個.
+         *
+         *     依 sid 限速，在比對密碼之前。
          */
         post: operations["step_up_reconfirm_begin_auth_step_up_reconfirm_begin_post"];
         delete?: never;
