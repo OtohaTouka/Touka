@@ -219,9 +219,14 @@ async def test_manual_start_rechecks_after_acquiring_lock(manager, change, caplo
 async def test_restart_reports_running_after_listener_wins_the_lock(manager, monkeypatch):
     monkeypatch.setattr(main_module, "protocol_manager", manager)
     monkeypatch.setattr(mcp_router, "verify_origin", Mock())
-    request = Request({"type": "http", "app": SimpleNamespace(state=SimpleNamespace(
-        context={"mcp_manual_starter": manager.manual_starter},
-    ))})
+    # 帶同意的重啟要當下驗證（ADR-0352 PR 2a）：請求要有方法、路徑與標頭；沒人打開本人驗證時照過
+    request = Request({
+        "type": "http", "method": "POST", "path": "/v1/mcp/s/restart", "headers": [],
+        "query_string": b"",
+        "app": SimpleNamespace(state=SimpleNamespace(
+            context={"mcp_manual_starter": manager.manual_starter},
+        )),
+    })
     body = McpRestartRequest(
         isolation_ack="landlock", features=["fs", "tcp"],
         generation=manager.get_installation_generation("s"),

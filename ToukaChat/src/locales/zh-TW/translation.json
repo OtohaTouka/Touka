@@ -2809,7 +2809,12 @@
       "rate_limited": "驗證嘗試次數過多，請稍後再試。",
       "logout_failed": "登出失敗",
       "reauth_failed": "密碼二次驗證失敗，此操作需要重新輸入密碼",
-      "session_expired": "登入已逾期或密碼已變更，請重新登入"
+      "session_expired": "登入已逾期或密碼已變更，請重新登入",
+      "step_up_required": "請先驗證是你本人再繼續",
+      "step_up_failed": "驗證沒有通過",
+      "step_up_locked": "驗證嘗試次數過多，請稍後再試。",
+      "step_up_unavailable": "現在不能驗證",
+      "step_up_enroll_first": "請先打開你自己的本人驗證"
     },
     "mcp_oauth": {
       "disabled": "MCP 互動式 OAuth 已停用",

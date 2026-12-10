@@ -17,6 +17,7 @@ from src.services.auth_service import AuthService
 from src.services.identity_service import identity_service, ldh_identity
 from src.services.permission_service import permission_service
 from src.services.soul_service import soul_service
+from src.services.step_up_core import is_step_up_enrolled
 from src.utils.rate_limiter import RateLimiter
 
 logger = logging.getLogger(__name__)
@@ -180,9 +181,12 @@ async def get_optional_identity(
         # 認領，無卡本機請求不再降級成 DebugAgent 亦不發卡，一律 fail-loud——
         # 07-11 事故中，人類面認證死亡後 LDH 發的 agent 面降級卡被前端採納成
         # 「殭屍身分」擋住重新登入（跨面越界）。正規通道＝登入／refresh。
-        if AuthService().any_claimed_user():
+        # ADR-0352 PR 2a D3-6：有人打開了本人驗證時也不發（讀不到使用者清單也不發）
+        refused = _ldh_refused_reason()
+        if refused is not None:
             logger.warning(
-                "🛡️ [Gate 1] LDH refused (system claimed): cardless local request from %s",
+                "🛡️ [Gate 1] LDH refused (%s): cardless local request from %s",
+                refused,
                 client_host,
             )
             return None
@@ -227,6 +231,24 @@ async def get_optional_identity(
     # 4. 無身分且非本機私網，回傳 None
     logger.warning("🚨 Anonymous access attempt from %s", client_host)
     return None
+
+
+def _ldh_refused_reason() -> str | None:
+    """首裝流程不發卡的原因：系統已認領（ADR-0144），或有人打開了本人驗證（ADR-0352 PR 2a D3-6）."""
+    if AuthService().any_claimed_user():
+        return "system claimed"
+    if _step_up_in_use():
+        return "step-up in use"
+    return None
+
+
+def _step_up_in_use() -> bool:
+    """有任何人打開了本人驗證；讀 users.json 出錯當作有（不發首裝卡，PR 2a D3-6）."""
+    try:
+        return any(is_step_up_enrolled(user) for user in AuthService().get_all_users())
+    except Exception:
+        logger.exception("🛡️ [Gate 1] LDH refused: cannot read the user list")
+        return True
 
 
 async def get_verified_identity(

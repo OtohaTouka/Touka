@@ -87,9 +87,14 @@ def value_or_error(result: Result) -> Any:
 
 
 def write(auth: AuthService, mutate: Callable[[list[User], Result], None]) -> Result:
-    """在 users.json 的鎖裡跑 ``mutate``（判斷不過時也照樣寫回失敗次數與清掉的一次性東西）."""
+    """在 users.json 的鎖裡跑 ``mutate``（判斷不過時也照樣寫回失敗次數與清掉的一次性東西）.
+
+    什麼都沒改就不寫：被拒的請求（沒打開、票不對、找不到那一處）不會每次都重寫 users.json。
+    """
     result = Result()
-    auth._atomic_users_write(lambda users: mutate(users, result))  # noqa: SLF001
+    auth._atomic_users_write(  # noqa: SLF001
+        lambda users: mutate(users, result), skip_unchanged=True
+    )
     return result
 
 
@@ -219,6 +224,15 @@ def usable_keys(user: User, at: int) -> list[WebAuthnCredential]:
 def has_usable(user: User, at: int) -> bool:
     """有沒有能用的方式."""
     return usable_totp(user, at) is not None or bool(usable_keys(user, at))
+
+
+def can_enable(user: User) -> bool:
+    """能不能從關閉打開本人驗證（ADR-0352 PR 2a D3-7）.
+
+    PR 2c 合併前一律不行（``STEP_UP_ENROLLMENT_OPEN``，呼叫時才讀）；執行者不能是暫時密碼。
+    系統還沒認領時只有暫時密碼的帳號，所以這一條也擋住了「還沒認領」。
+    """
+    return policy.STEP_UP_ENROLLMENT_OPEN and not user.is_temp_password
 
 
 def fresh_holds(fresh: FreshVerification, user: User) -> bool:

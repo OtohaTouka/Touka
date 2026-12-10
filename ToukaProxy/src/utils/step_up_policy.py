@@ -27,9 +27,18 @@ if TYPE_CHECKING:
 
 # ── 常數（SSOT） ─────────────────────────────────────────────────────
 
+# 路由等級的時間窗（PR 2a）：看畫面 24 小時、動作 1 小時內驗證過
+VIEW_WINDOW_SEC = 86400
+ACTION_WINDOW_SEC = 3600
+# 從關閉打開本人驗證（PR 2a D3-7）：PR 2c（隔離外的執行要當下驗證）合併前一律不能打開；
+# 讀的地方在呼叫時才讀這個模組屬性（測試用沙盒把它打開）
+STEP_UP_ENROLLMENT_OPEN = False
+
 # 當下驗證的單次票：發出後多久內有效；前端重送原請求時放在這個標頭
 FRESH_TICKET_TTL_SEC = 120
 STEP_UP_TICKET_HEADER = "X-Touka-Step-Up"
+# 也綁進摘要的標頭（PR 2a D5）：換一個靈魂、對話就是另一件事
+DIGEST_CONTEXT_HEADERS = ("X-Touka-Soul-ID", "X-Touka-Session-ID", "X-ToukaChat-Session-ID")
 # 登記中的 TOTP 秘密（含一次性登記憑證）有效多久
 PENDING_TOTP_TTL_SEC = 600
 
@@ -71,9 +80,10 @@ WEBAUTHN_CREDENTIAL_ID_MAX_BYTES = 1023  # 規格上限，套件不檢查
 WEBAUTHN_USER_ID_MAX_BYTES = 64  # 規格上限
 WEBAUTHN_RSA_MIN_BITS = 2048
 WEBAUTHN_CREDENTIAL_JSON_MAX_BYTES = 16384
-# 每處 options＋verify 的記憶體限速（通行密鑰不算兩層失敗、不受暫停）
-WEBAUTHN_ATTEMPTS_PER_WINDOW = 20
-WEBAUTHN_ATTEMPT_WINDOW_SEC = 300
+# 每處的記憶體限速：通行密鑰的 options、verify 與 TOTP 的 confirm、verify 共用（PR 2a D9；
+# 擋大量請求反覆重寫 users.json。TOTP 失敗另外算兩層失敗與暫停，通行密鑰不算）
+STEP_UP_ATTEMPTS_PER_WINDOW = 20
+STEP_UP_ATTEMPT_WINDOW_SEC = 300
 # 恢復登記（兩種方式）的期限；這段時間是「恢復進行中」，舊方式不能用
 RECOVERY_PENDING_TTL_SEC = 600
 # 重新確認（還原帶回來的方式）第一步到第二步的期限
@@ -161,7 +171,7 @@ def webauthn_origins(policy: UiOriginPolicy) -> list[str]:
 
 def request_digest(
     *, user_id: str, sid: str, method: str, path: str, query: str, agent_id: str | None,
-    body: bytes,
+    body: bytes, context_headers: tuple[str | None, ...] = (),
 ) -> str:
     """當下驗證綁定的請求摘要。
 
@@ -169,6 +179,7 @@ def request_digest(
     另一件事）。方法不分大小寫，``X-Agent-ID`` 去掉前後空白。用行程內的隨機金鑰做 HMAC，
     Proxy 重開後舊摘要對不上（重新驗證就好；Proxy 是單一行程，ADR-0207）。使用者與那一處也算在內：
     別的帳號送同樣的請求拿到的摘要不同，不能拿 403 的摘要比對檔案裡留著的票（1b 第 2 輪審查）。
+    ``context_headers`` 是 ``DIGEST_CONTEXT_HEADERS`` 那幾個標頭的值（PR 2a D5），同樣去掉前後空白。
     """
     canonical = json.dumps(
         [
@@ -179,6 +190,7 @@ def request_digest(
             query,
             (agent_id or "").strip(),
             hashlib.sha256(body).hexdigest(),
+            [(value or "").strip() for value in context_headers],
         ],
         ensure_ascii=False,
         separators=(",", ":"),

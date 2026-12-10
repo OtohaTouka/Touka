@@ -104,6 +104,12 @@ export const ERRORS = {
     msg: "Verification is not available right now",
     i18n: "error.auth.step_up_unavailable"
   },
+  AUTH_STEP_UP_ENROLL_FIRST: {
+    id: 1126,
+    status: 403,
+    msg: "Turn on your own step-up verification first",
+    i18n: "error.auth.step_up_enroll_first"
+  },
   SOUL_ALREADY_EXISTS: {
     id: 1401,
     status: 409,

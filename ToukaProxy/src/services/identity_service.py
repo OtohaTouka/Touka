@@ -6,12 +6,15 @@
 """
 
 import logging
-from typing import Protocol
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any, Protocol
 
 import jwt
 
 from src.core.security import AuthSecretManager
 from src.models.identity import AgentIdentity
+from src.models.user import User
 from src.services import auth_service as auth_service_module
 from src.services.agent_service import agent_service
 from src.services.permission_service import permission_service
@@ -21,6 +24,64 @@ logger = logging.getLogger(__name__)
 
 # 首裝卡（LDH）的記號（ADR-0304）：系統認領後驗卡一律拒絕
 LDH_CARD_SOURCE = "ldh"
+JWT_ALGORITHM = "HS256"
+
+
+class BearerKind(StrEnum):
+    """一張 Bearer 卡是什麼（ADR-0352 PR 2a D3-1）."""
+
+    HUMAN = "human"  # 人類的 access token（使用者還在、啟用中、沒被撤銷）
+    AGENT = "agent"  # 其他有效的卡（代理卡；含被刪帳號留下的 access 卡）
+    LDH = "ldh"  # 首裝卡，系統還沒認領
+    INVALID = "invalid"  # 解不開、沒有 sub、type 不對、停權、已撤銷、系統已認領的首裝卡
+
+
+@dataclass(frozen=True)
+class BearerClass:
+    """``classify_bearer`` 的結果；``HUMAN`` 時帶使用者與這處的 ``sid``（舊卡沒有）."""
+
+    kind: BearerKind
+    user: User | None = None
+    sid: str | None = None
+
+
+def decode_bearer(token: str) -> dict[str, Any] | None:
+    """解 Bearer 卡：驗簽章、到期與 ``iat``（和 ``routers/auth.get_current_user`` 同一組選項）."""
+    try:
+        return jwt.decode(token, AuthSecretManager.get_secret(), algorithms=[JWT_ALGORITHM])
+    except jwt.InvalidTokenError:
+        return None
+
+
+def classify_bearer(payload: dict[str, Any] | None, users: list[User]) -> BearerClass:
+    """把解開的卡分類（ADR-0352 PR 2a D3-1）；``verify_token`` 與本人驗證的閘道共用.
+
+    照 ``verify_token`` 原本的順序：沒有 ``sub``、``type`` 不是 None 或 access → 無效；``sub``
+    是使用者時，要是 access、啟用中、沒被撤銷才是人類；首裝卡只在系統還沒認領時有效；其他都是
+    代理卡（含被刪帳號留下的 access 卡）。純函式：users 由呼叫端讀。
+    """
+    if payload is None:
+        return BearerClass(BearerKind.INVALID)
+    sub = payload.get("sub")
+    card_type = payload.get("type")
+    if not isinstance(sub, str) or not sub or card_type not in (None, "access"):
+        return BearerClass(BearerKind.INVALID)
+    user = next((u for u in users if u.id == sub), None)
+    if user is not None:
+        if (
+            card_type != "access"
+            or not user.is_active
+            or auth_service_module.access_token_is_stale(payload, user)
+        ):
+            return BearerClass(BearerKind.INVALID)
+        sid = payload.get("sid")
+        return BearerClass(
+            BearerKind.HUMAN, user=user, sid=sid if isinstance(sid, str) and sid else None
+        )
+    if payload.get("src") == LDH_CARD_SOURCE:
+        claimed = auth_service_module.users_claimed(users)
+        return BearerClass(BearerKind.INVALID if claimed else BearerKind.LDH)
+    return BearerClass(BearerKind.AGENT)
 
 
 def ldh_identity(target_id: str) -> AgentIdentity:  # noqa: IDENTITY_SSOT
@@ -59,7 +120,7 @@ class JWTAuthenticationProvider(IIdentityService):
     此實作與權限系統連動，在驗證身分的同時會載入該 Agent 的角色與能力標籤 (Capabilities).
     """
 
-    ALGORITHM = "HS256"
+    ALGORITHM = JWT_ALGORITHM
     DEFAULT_EXPIRY = 3600 * 24 * 7  # 預設一週 (7天)
 
     @property
@@ -83,43 +144,18 @@ class JWTAuthenticationProvider(IIdentityService):
         """
         try:
             payload = jwt.decode(token, self.secret, algorithms=[self.ALGORITHM])
-            agent_id = payload.get("sub")
-
-            if not agent_id:
-                logger.warning("JWT missing 'sub' claim.")
+            # ADR-0352 PR 2a：分類抽成 classify_bearer，和本人驗證的閘道共用同一個判斷。
+            # #1/#3：refresh/service 卡不能當 Bearer；ADR-0304：人類只收 access，沒有 type 的卡
+            # 寫了使用者 id 也不能變成那個人；DA23：停權即失效；修復 1／ADR-0336：改密碼、
+            # 登出、被擠掉或被撤銷那一處的卡失效；首裝卡只在系統認領前有效。
+            # 讀使用者清單出錯會落到下面的 except，回 None（拒絕）
+            found = classify_bearer(payload, auth_service_module.AuthService().get_all_users())
+            agent_id = payload["sub"] if found.kind is not BearerKind.INVALID else None
+            if found.kind is BearerKind.INVALID or agent_id is None:
+                logger.warning("Rejected a Bearer card (invalid, revoked or wrong type).")
                 return None
-
-            # #1/#3 fix: reject non-access typed tokens (refresh/service) presented
-            # as a Bearer. Only access tokens (type='access') and untyped agent
-            # tokens (issue_token) may authenticate here; refresh tokens stay usable
-            # ONLY at /auth/refresh, where jti rotation/revocation runs.
-            token_type = payload.get("type")
-            if token_type not in (None, "access"):
-                logger.warning("Rejected non-access JWT type %r at Bearer gate.", token_type)
-                return None
-
-            # 1. 優先檢查是否為人類使用者 (Human RBAC SSOT)
-            auth_service = auth_service_module.AuthService()
-            user = auth_service.get_user_by_id(agent_id)
-            if user:
-                # ADR-0304：人類只收 access token。沒有 type 的卡（首裝卡、一般代理人卡）
-                # 剛好寫了使用者 id 也不能變成那個人
-                if payload.get("type") != "access":
-                    logger.warning("Rejected untyped JWT naming user %s.", agent_id)
-                    return None
-                # DA23: a suspended user's existing access tokens stop working
-                # immediately at the central Bearer gate.
-                if not user.is_active:
-                    logger.warning("Rejected token for suspended user %s.", agent_id)
-                    return None
-                # 修復 1：改密碼即撤——與 routers/auth.get_current_user 同判準
-                # （SSOT），兩道 Bearer 閘一致拒絕改密碼或撤銷前簽發的 token，以及
-                # 那一處已登出、被擠掉或被撤銷的 token（ADR-0336）。
-                if auth_service_module.access_token_is_stale(payload, user):
-                    logger.warning(
-                        "Rejected a revoked or logged-out access token for user %s.", agent_id
-                    )
-                    return None
+            if found.kind is BearerKind.HUMAN and found.user is not None:
+                user = found.user
                 return AgentIdentity(
                     agent_id=agent_id,
                     human_role=user.role,  # User.role ∈ {admin, normal}＝人類面
@@ -127,16 +163,10 @@ class JWTAuthenticationProvider(IIdentityService):
                     owned_agents=user.owned_agents,
                     capabilities=["heartbeat_awakening"] if user.role == "admin" else []
                 )
-
-            # ADR-0304：首裝卡只在系統認領前有效，身分和發卡時一樣（不帶類型旗標）。
-            # 讀使用者清單出錯會落到下面的 except，回 None（拒絕）
-            if payload.get("src") == LDH_CARD_SOURCE:
-                if auth_service.any_claimed_user():
-                    logger.warning("Rejected first-install card for %s: system claimed.", agent_id)
-                    return None
+            if found.kind is BearerKind.LDH:
                 return ldh_identity(agent_id)
 
-            # 2. 若非人類，則獲取與身分綁定的代理人角色與能力標籤 (連動 PermissionService SSOT)
+            # 非人類：獲取與身分綁定的代理人角色與能力標籤 (連動 PermissionService SSOT)
             # ADR-0147：經 agent_service 帶類型旗標（is_toukasoul/is_custom）套 tag_rules，
             # 靈魂才會解析成 Owner（而非全塌 default Base）。
             role, caps = agent_service.resolve_role_and_caps(agent_id)

@@ -84,6 +84,7 @@ def _apply(auth: AuthService, request: StepUpResetRequest) -> bool:
         if request.temp_password_hash:
             user.hashed_password = request.temp_password_hash
             user.password_changed_at = at
+            user.step_up.temp_password_set_at = at  # PR 2a D13：提示請改密碼
         if request.temp_password_hash or not request.keep_sessions:
             revoke_all_sessions(user, at)
         result.outcome = Outcome.OK

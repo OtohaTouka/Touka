@@ -1,10 +1,10 @@
 # ADR-0352：本人驗證（step-up）
 
-- 狀態：🚧 實作中（PR 1a 後端核心、1b 通行密鑰與還原比對與管理員重設；PR 2 前端與套用）
+- 狀態：🚧 實作中（PR 1a 後端核心、1b 通行密鑰與還原比對與管理員重設、2a 套到每個端點；PR 2c 隔離外的執行、2b 前端）
 - 日期：2026-12-09
 - 決策者：維護者（總覽板第 191 項回「191 1到7照建議 8丙③④，③④要拿掉…」，第 1 題用 08:09 改過的版本「兩種都做，但是多一個兩個都關掉的選項，讓使用者自己決定要不要開這個功能」，2026-12-09 08:39）
 - 相關：[ADR-0334](0334-refresh-session-per-device.md)（每處一張續期卡）、[ADR-0336](0336-logout-here-or-everywhere.md)（只登出這一處、登出所有地方）、[ADR-0337](0337-trust-only-touka-web-pages.md)（`verify_origin`）、[ADR-0239](0239-authorization-gateway-and-execution-broker.md)（授權閘道）、[ADR-0312](0312-local-helper-for-host-files.md)（本機小幫手，之後的本機執行要用本人驗證）
-- 影響範圍：ToukaProxy 新 `utils/totp.py`、`utils/step_up_policy.py`、`models/step_up.py`、`services/step_up_service.py`、`routers/step_up.py`（PR 2 才掛）；`models/user.py`（`RefreshSession`、`User.step_up`）、`core/security.py`（`is_persistent`）、`config.py`（`env_file_exists`）、`utils/env_line.py`、`services/setup_service.py`、`services/embedding_service.py`（`apply_switch`）、`services/auth_service.py`（`access_token_principal`、`hash_recovery_code`）、`services/authorization_gateway.py`（`require_fresh_verification`、`acting_user_id`）、`services/user_service.py`、`routers/auth.py`（`get_current_user_session`）、`routers/admin.py`、`routers/system.py`、`routers/setup.py`、`routers/config.py`、`scripts/manage_backup.py`（還原時清除與比對）、`errors.json.example`、`ToukaProxy/pyproject.toml`（明列 `cryptography`；1b 加 `webauthn~=3.0.1`）；1b 新 `utils/webauthn_ceremony.py`、`services/step_up_core.py`、`services/step_up_webauthn_service.py`、`services/step_up_reconfirm_service.py`、`services/step_up_reset_service.py`、`scripts/step_up_reset.py`，改 `main.py`（lifespan 套用重設請求）
+- 影響範圍：ToukaProxy 新 `utils/totp.py`、`utils/step_up_policy.py`、`models/step_up.py`、`services/step_up_service.py`、`routers/step_up.py`（PR 2a 掛上）；`models/user.py`（`RefreshSession`、`User.step_up`）、`core/security.py`（`is_persistent`）、`config.py`（`env_file_exists`）、`utils/env_line.py`、`services/setup_service.py`、`services/embedding_service.py`（`apply_switch`）、`services/auth_service.py`（`access_token_principal`、`hash_recovery_code`）、`services/authorization_gateway.py`（`require_fresh_verification`、`acting_user_id`）、`services/user_service.py`、`routers/auth.py`（`get_current_user_session`）、`routers/admin.py`、`routers/system.py`、`routers/setup.py`、`routers/config.py`、`scripts/manage_backup.py`（還原時清除與比對）、`errors.json.example`、`ToukaProxy/pyproject.toml`（明列 `cryptography`；1b 加 `webauthn~=3.0.1`）；1b 新 `utils/webauthn_ceremony.py`、`services/step_up_core.py`、`services/step_up_webauthn_service.py`、`services/step_up_reconfirm_service.py`、`services/step_up_reset_service.py`、`scripts/step_up_reset.py`，改 `main.py`（lifespan 套用重設請求）；2a 新 `utils/step_up_routes.py`，改 `main.py`（驗證閘、掛路由）、`services/identity_service.py`（`classify_bearer`）、`services/identity_router.py`（首裝流程）、`routers/ui_sessions.py`、`routers/mcp.py`、`utils/auth_mode.py`、`utils/async_db.py`、`services/step_up_reset_service.py`
 
 ## 背景
 
@@ -75,12 +75,43 @@ Owner 要讓靈魂在自己的電腦上跑指令（host-exec 計畫，第 191 �
 20. **管理員重設**（帳號被鎖、裝置全丟、恢復碼也沒了）：users.json 的鎖只在 Proxy 行程裡，所以主機上的指令 `python -m scripts.step_up_reset --user <email> [--yes] [--keep-sessions] [--temp-password]`（Docker 用 `docker compose exec proxy` 加同一個指令）只讀 users.json、寫一份重設請求到 users.json 旁的 `step_up_reset_requests/`（備份不收），Proxy 下次啟動時在 lifespan 裡套用並刪掉請求檔。請求帶隨機 `request_id` 與使用者 id（不靠檔名、不靠方式版本），套用時記進 `last_reset_request_id`，同一份只套用一次；超過 24 小時丟掉；讀檔經模型驗證、不跟隨連結；任何錯誤（不只檔案錯誤，連結迴圈、代理人區的連結也一樣）只記警告、不中斷啟動，lifespan 的呼叫處另外再包一層。套用＝關閉加上清掉每處的失敗與恢復嘗試次數，**預設登出所有地方**（`--keep-sessions` 才保留：被鎖可能是有人拿著你的登入狀態故意打錯）；`--temp-password` 另外產生一組只印在終端機的暫時密碼，請求檔只放雜湊，套用時換密碼、記下改密碼的時間（之前發的登入卡失效），一律登出所有地方（不能和 `--keep-sessions` 一起用）；**不設 `is_temp_password`**：那個旗標同時決定系統有沒有人認領（ADR-0144），單人安裝設了就會重新打開免登入的本機發卡（禁令 60），所以改密碼靠指令印出的提醒（1b 審查）。不動角色、不給 HTTP 入口。代理人不得對實際安裝跑這個指令（DATA_PROTECTION）。
 21. **狀態**加 `methods`（每個方式的類型、id、名字、建立與最後使用時間、是否同步備份、是否待確認；不回公鑰、challenge 與計數）、`usable`、`recovery_in_progress_until`、`recovery_codes_issued_at`、`webauthn_origins`（前端用自己的 `location.origin` 比對，不在裡面就提示改用 `http://localhost:埠` 開）。
 
+## 決定（PR 2a：套到每個端點，後端）
+
+Owner 12/10 回「201 甲」（PR 2 拆 2a 後端、2b 前端）、「203 甲」（修訂決定 1，見第 27 點）、「205 甲」（另開 PR 2c：隔離外的執行要當下驗證；順序 2a → 2c → 2b）。
+
+22. **驗證閘**：`authorization_gateway.step_up_gate` 掛在 `FastAPI(dependencies=...)`，排在每個路由（含 WebSocket）的依賴前面，一定要在 `include_router` 之前設（守衛 `tests/unit/test_step_up_route_levels.py` 檢查每個 API 路由的第一個依賴是它）。閘道只有一個參數 `conn: HTTPConnection`，Bearer 用 `get_authorization_scheme_param` 解析、不分大小寫（和 `HTTPBearer` 一致）。
+23. **路由驗證等級表**（`utils/step_up_routes.py`，唯一來源）：鍵是端點函式的 `__module__` 加 `__qualname__`；等級 `PUBLIC`（不收人類的登入卡）、`NONE`（沒驗證也能做）、`VIEW`（24 小時內驗證過，GET 的預設）、`ACTION`（1 小時）、`FRESH`（每次當下驗證）、`SELF`（`/auth/step-up/*` 自己處理）。會改東西的方法一定要列，守衛擋沒列的；執行時碰到沒列的當 `ACTION` 並記警告。`FRESH` 的路由不能收表單（算不出摘要），`PUBLIC` 的路由不能掛人類的登入依賴。時間窗常數 `VIEW_WINDOW_SEC`、`ACTION_WINDOW_SEC` 在 `step_up_policy`。
+24. **誰要檢查**：認卡抽成 `identity_service.classify_bearer(payload, users)`，`verify_token` 與閘道共用（人類、代理卡、首裝卡、無效四種，照 `verify_token` 原本的順序）；閘道用 `decode_bearer` 解卡，選項和 `verify_token`、`get_current_user` 一致（都驗 `iat`；三處目前各自呼叫 `jwt.decode`）。`access_token_principal` 原本關掉 `verify_iat`，一起對齊，`iat` 在未來的卡也拒絕。「系統已認領」的判斷抽成 `auth_service.users_claimed`，`any_claimed_user` 與 `classify_bearer` 共用。
+   - 沒卡、不是 Bearer、無效：閘道放行，讓端點照原本的認證回 401（過期的卡先拿到 401 去續期；匿名請求看不出有人登記）。
+   - 代理卡（含被刪帳號留下的 access 卡）：`VIEW`、`ACTION` 通過；`FRESH` 在有**管理員**打開時拒絕（和第 27 點同一個觸發條件；公開註冊的一般帳號打開，不能讓所有代理卡，例如 IDE，打不了 `FRESH`）。還原進行中一律回 409 仍看「任何人打開」（刻意比較嚴：只在還原那幾分鐘）。首裝卡：有人打開時一律拒絕（系統還沒認領時沒有人能打開，實際上不會遇到）。
+   - 人類：閘道只讀一次 users.json，讀不到就往外丟（拒絕）。打開了的人照等級檢查；沒打開的照第 27 點。帶來的當下驗證票先用這份比對，對得上才進鎖裡作廢（重驗一次），對不上不寫檔：亂填的票不能讓每個請求都重寫 users.json（第 2 輪資安 LOW-1）。本人驗證的寫入（`step_up_core.write`）一律「沒改動就不寫」（`AuthService._atomic_users_write(skip_unchanged=True)`），被拒的請求（沒打開、找不到那一處）都不寫檔；`/reconfirm/begin` 在比對密碼之前算進同一處的限速（第 3 輪資安 LOW-1）。
+   - `/auth/step-up/*` 自己的當下驗證（`require_fresh_verification`）不套第 27 點（`self_only`），前提是那個 router 每個入口都只動 Bearer 那位使用者自己的帳號；不得在那裡加會動到別人帳號的入口。
+25. **24 小時在閘道擋，續期不擋**：續期照常換卡、不登出；`VIEW` 以上超過 24 小時回 403 `AUTH_STEP_UP_REQUIRED`（`step_up.level` 是 `view`），前端開驗證視窗（PR 2b）。新登入一律是「沒驗證」，打開了的帳號每次新登入後第一個畫面就要驗證。
+26. **摘要多綁三個標頭**：`X-Touka-Soul-ID`、`X-Touka-Session-ID`、`X-ToukaChat-Session-ID`（`DIGEST_CONTEXT_HEADERS`）。從請求取欄位只有一份（`authorization_gateway.fresh_request_from`）。
+27. **有管理員打開之後，沒打開的帳號受限**（修訂決定 1，Owner 第 203 項甲）：觸發條件是有啟用中、角色 admin、打開了本人驗證的帳號（只有一般使用者登記時不觸發：任何人都能經公開註冊建一般帳號）。這時沒打開的管理員只能做 `VIEW`、`NONE`（看畫面與保護動作）；沒打開的一般使用者不能做 `FRESH`。執行者看 Bearer 那位使用者，不看 `X-Agent-ID` 換出的身分（一般使用者代打自己的靈魂時身分是 Owner，打得到全域設定）。「只影響自己」的路由（`SELF_ONLY_ROUTES`：改自己的密碼、匯出與清除自己的資料、改個人資料與頭像）不擋，懷疑被盜的人要能先換密碼。`/auth/step-up/*`（等級 `SELF`）也不擋，包括端點自己掛的 `require_fresh_verification`：不然第一位管理員打開後，其他帳號永遠打不開（DEV-B 兩位都找到的 HIGH）。拒絕用 1126 `AUTH_STEP_UP_ENROLL_FIRST`。帳號之間的規則（`check_global_change`，使用者管理、還原、下載備份、換嵌入模型、寫 `.env` 原本的呼叫處）也改看管理員、改用 1126；閘道是第一道，原本的那道留著。
+28. **要看內容才知道的四個端點**（`UPGRADES_IN_ENDPOINT`；表裡 `ACTION`，端點裡用 `authorization_gateway.require_fresh_now` 升級：先查來源、再套第 27 點、最後才作廢票）：
+   - 存檔把對話的模式往上切（Manual < Auto < YOLO；對話還不存在時當作 Manual）。
+   - 設定快照真的套用（`dry_run` 只預覽，照 `ACTION`）。
+   - 新建專案或改 `root_path`（在 `binding_lock` 裡對照當下那一列；讀不到那一列當作新建）。
+   - 帶 `isolation_ack`（同意降低隔離，可能是不隔離直接跑）重啟 MCP。
+   新入口 `POST /ui/sessions/{id}/manual`（`NONE`）：把對話切回 Manual，沒驗證也能做；和存檔同一條路（同一把鎖、交易內重驗權限），不收前端的版本，本來就是 Manual 不寫，回新版本讓前端接著整份存檔。
+29. **其他後端項目**：
+   - 首裝流程在有人打開本人驗證時不發卡（讀不到使用者清單也不發）。
+   - 不能從關閉打開的情況：系統還沒認領、執行者自己是暫時密碼，以及 **PR 2c 合併前一律不行**（`STEP_UP_ENROLLMENT_OPEN = False`，2c 打開）。2a 合併到 2c 合併之間不更新 Owner 的 Docker。
+   - 還原中，打開了的人 `VIEW` 以上回 409；`GET /system/restore/status` 是 `NONE`，前端看得到進度。
+   - TOTP 的 `/totp/confirm`、`/verify` 和通行密鑰共用每處的記憶體限速（`STEP_UP_ATTEMPTS_PER_WINDOW`，300 秒 20 次）；每次要跑 bcrypt、整份寫 users.json 的 `/totp/begin`、`/webauthn/register/begin`、`/recovery`、`/recovery/webauthn` 也計次，放在 bcrypt 之前。
+   - 主機重設帶暫時密碼時記 `temp_password_set_at`，本人或管理員改密碼時清掉；狀態多回 `temp_password_pending`（前端提示「請改密碼」，PR 2b）。
+   - `/ws/events` 只查來源：帶 Origin 而且不是 Touka 自己的網頁就以 1008 關閉。
+   - 上位計畫以外多出來的 `NONE`：六個撤銷類（開發者憑證、小幫手配對、小幫手資料夾、MCP OAuth、workload 憑證、OAuth 委派）、收回小幫手租約、`GET /auth/me`、`GET /system/restore/status`。撤銷只會縮小權限，被偷的登入狀態拿來用只能拒絕服務；兩個 GET 是前端開機與還原時必要的讀取。
+
+**2a 本身不達成「沒打開的人不能以 Touka 權限跑程式」**：那要等 PR 2c 在執行點擋（隔離外的指令、MCP、外掛、受保護位置的專案根）。2a 拿掉的「Auto 對話換範圍要當下驗證」也以 2c 的受保護專案根執行點為前提。
+
 ## 為什麼這樣選
 
 - **驗證時間放在 `RefreshSession`、不另開檔**：關閉時要在同一次寫入裡清掉所有處的驗證時間與恢復碼，同一個檔、同一把鎖才做得到（禁令 21）；session 被移除時驗證時間自動消失，不用另外同步。
-- **PR 1a 不掛路由**：`/auth/register` 是公開的，掛了以後任何人都能自己註冊、直接打 API 登記，沒登記的管理員就不能停權或刪除那個帳號、也不能還原；1a 沒有前端，Owner 沒辦法登記來解除。
+- **PR 1a 不掛路由**（PR 2a 掛上，見第 27、29 點）：`/auth/register` 是公開的，掛了以後任何人都能自己註冊、直接打 API 登記，沒登記的管理員就不能停權或刪除那個帳號、也不能還原；1a 沒有前端，Owner 沒辦法登記來解除。
 - **摘要由伺服器算給前端**：前端不用自己雜湊內容，不會算錯；票同時綁那處與那個請求，跨處、跨端點、換內容、換 `X-Agent-ID` 代打的靈魂都重放不了（其他標頭見第 3 點）。
-- **帳號之間看「有沒有人登記」、不看目標**：判斷目標的版本擋不住「先做出一個自己登記的管理員」（第 9 點）；Touka 是本機部署，管理員通常只有 Owner 一人，有人登記以後其他管理員先登記不算負擔。
+- **帳號之間看「有沒有人登記」、不看目標**：判斷目標的版本擋不住「先做出一個自己登記的管理員」（第 9 點）；Touka 是本機部署，管理員通常只有 Owner 一人，有人登記以後其他管理員先登記不算負擔。PR 2a 改成看「有沒有管理員登記」（第 27 點）：公開註冊的一般帳號登記不能讓所有沒登記的管理員被擋。
 - **不用 Google 驗證**：Google 證明不了「剛剛是你本人」（不支援要求重新驗證，自己建的 app 拿不到上次驗證時間）。
 - **每道一致性檢查都問「能不能被故意觸發來讓正當操作失敗」**（1b）：方式版本只用在「開始登記到確認」與「票到端點寫入」這兩段，管理員重設改用 `request_id`（不然拿著能用方式的人在你寫請求到重開之間改一次方式組合，重設就套不上）；恢復不綁那一處（有密碼的人能擠掉那一處）；通行密鑰不受暫停、只受每處的記憶體限速（別處的請求不會讓你這處被限速）。
 - **通行密鑰不驗 attestation**：要求 `none`，排除不了軟體驗證器謊報使用者驗證；但只有帳號本人（密碼或票）能登記，換來的是任何驗證器都能用。
@@ -88,15 +119,25 @@ Owner 要讓靈魂在自己的電腦上跑指令（host-exec 計畫，第 191 �
 ## 已知限制
 
 - **認證金鑰外洩時擋不住**：拿到金鑰的人能偽造帶某處 `sid` 的卡、沿用那處的驗證時間，也能解開 TOTP 秘密。備份同時收 `.env`（只濾掉 OAuth 的鑰匙）與 users.json，本機 `backups/` 的 zip 沒加密，所以拿到備份就等於拿到這些（經 Touka 下載備份已列入帳號之間的規則）。封存只擋「只外洩 users.json」。保護 `.env` 靠 host-exec 計畫的第 0 步與籠子。
-- **能跑程式的管理員擋不住**：帳號之間的規則擋的是 Touka 介面直接給的路（改帳號、還原、下載備份、寫 `.env`）。管理員還能以 Touka 的權限跑程式、讀到 `.env`：建立或匯入 MCP 伺服器（原生 Windows 上第三方 MCP 直接啟動、有 Touka 的檔案權限）、設定快照匯入 `mcp_servers`／`auth_policies`、終端與靈魂的執行。這些在 PR 2／3／6 處理（見交班），盤點時看的是「能取得或改變認證金鑰、`.env`、users.json，或以 Touka 權限執行程式」的入口。
+- **能跑程式的管理員擋不住（PR 2a 只擋設定的路）**：PR 2a 讓沒打開的管理員改不了 hook、MCP 設定、技能、設定快照、`debug/execute` 這些入口（第 27 點）；已打開的人、以及隔離外的執行本身（沒隔離的指令、MCP、外掛、受保護位置的專案根）要等 PR 2c 在執行點擋。還沒有任何管理員登記時，這些漏洞照舊存在（決定 1：每個人自己決定要不要開）。
 - **`.env` 的其他讀法差異**：值裡的 `$`（compose 的變數代換）、空白加 `#`（compose 當成註解截掉）還收；寫得進去的人已經過了帳號之間的規則，沒有人登記時管理員本來就能直接寫任何鍵，所以不是越權。
-- **公開註冊加上「有人登記」（PR 2 要決定）**：PR 2 掛上路由後，任何人經公開的 `/auth/register` 建一般帳號並登記，所有沒登記的管理員就不能管理帳號、還原、下載備份、寫 `.env`，直到自己登記；那時認證金鑰如果不能用來登記（`is_persistent()` 是 False），能修的 setup 與 `/config/env` 也被擋，只能到主機上處理。PR 2 要決定是否只讓「登記了的管理員」觸發這條規則，或先限制誰能登記。
+- **公開註冊加上「有人登記」**：PR 2a 已解決，觸發條件改看管理員（第 27 點）。
+- **有管理員登記之後，其他帳號要先登記才能做事**（第 203 項甲）：多管理員的安裝每位都要登記；沒打開的一般使用者照常聊天、按一般的卡，敏感設定要先打開。沒有管理員登記時，沒登記的管理員照舊能改登記了的一般使用者（管理員本來就能管一般使用者）。偷到沒登記的管理員登入狀態的人，在還沒有管理員登記時能建一個新管理員再登記，之後其他沒登記的管理員就被擋住（他已有管理員權限，只多了拒絕服務）。
+- **拿到代理卡的人不受 1 小時限制**：HTTP 上除了首裝卡沒有發代理卡的入口；ToukaIDE 用設定裡的憑證，沒有驗證視窗。代理卡碰不到 `FRESH`。
+- **拿人類 token 跑的串流腳本和真人分不出來**：照人類的規則處理。
+- **長連線只在連上時檢查**：已連上的 SSE（對話串流、終端串流）過了 24 小時還能繼續看。
+- **同一處的竊賊能用掉這處的限速次數**，讓本人在這處暫時驗證不了（換一處或登出所有地方）。
+- **第一位管理員打開前就有的東西照常有效**：開發者通道憑證、小幫手配對、command hook、MCP 設定、管理員指定在受保護位置的專案根；PR 2a 只擋新的動作（受保護位置的專案根之後由 PR 2c 管）。
+- **會寫東西的 GET 靠盤點**：守衛擋得住「會改東西的方法沒列」，擋不住「GET 但會寫」；目前盤點到的兩個（匯出上下文快照、心跳連線測試）列 `ACTION`。
+- **重新觸發中斷的對話會用 Auto 跑**：`POST /heartbeat/retrigger` 是 `ACTION`，會以 Auto 跑自己的對話 1～5 次，不經存檔的升級檢查。2a 只擋「存檔把模式往上切」，隔離外的執行由 PR 2c 在執行點擋；說明與 2b 都不要假設存檔是唯一進 Auto 的路。
+- **users.json 不存在時讀成空清單**：閘道會把這段期間的人類卡當代理卡、`FRESH` 當沒人打開。還原與寫入都用原子取代，沒找到能讓檔案短暫消失的路，所以不另外處理。
+- **一處同時一張票**：兩個當下驗證的請求同時在等，第二次驗證會蓋掉第一張票；票也可能在後面的檢查（內容格式、端點自己的角色）失敗前就被作廢。只影響使用體驗，PR 2b 的前端一次只開一個視窗、排隊重新驗證。
 - **還原只認名稱**：Windows 的 8.3 短檔名（例如 `USERS~1.JSO`）寫的也是 users.json，特製的備份能用它蓋回沒清過的內容。還原只收 `backups/` 清單上的檔案、要登記了的管理員才能做，這裡不另外擋。
 - **換認證金鑰**：所有 TOTP 解不開，要用恢復碼重新登記（所以換金鑰列入帳號之間的規則）。
 - **帳號層暫停可被拿來鎖人**：偷到一處的人可以讓帳號層一直暫停（每次最長 1 小時）。解法：「登出所有地方」踢掉他（不會清掉帳號層的計數），等暫停結束；或用恢復碼。同一處的竊賊也能用掉這處的恢復嘗試次數；在同一個瀏覽器重新登入會換掉原本那處。
 - **時鐘往回跳**：最後用過的時間步會讓 TOTP 一段時間對不上，要等時鐘追上或用恢復碼。
 - **連續兩個當下驗證**：同一組碼不能重用，第二個要等下一組碼（最多 30 秒）；通行密鑰沒有這個問題。
-- **代理卡**：既有行為裡「type=access、但使用者已被刪」的卡最多 1 小時會被當成代理身分（`identity_service.verify_token`），本人驗證照代理卡的規則處理；這個既有問題不在這裡修。
+- **代理卡**：既有行為裡「type=access、但使用者已被刪」的卡最多 1 小時會被當成代理身分（`identity_service.verify_token`，PR 2a 起是 `classify_bearer`），本人驗證照代理卡的規則處理（`FRESH` 拒絕）；這個既有問題不在這裡修。
 - **通行密鑰只能從 `localhost` 開**：用 IP 或其他網址開 Touka 時只能用 TOTP（從手機遠端用另寫計畫）。小幫手自己的通行密鑰（RP ID 不同）在 PR 4。
 - **還原的後果**：備份之後才登記的手機或通行密鑰會消失、舊的變成待確認；換手機**而且**重發恢復碼之後再還原更早的備份，沒有能用的方式、恢復碼也沒了，要跑管理員重設；備份之後被刪的帳號還原回來也只能管理員重設。
 - **拿著你裝置的人在你移除它之前能重發恢復碼**（重發只要當下驗證，業界常見做法）；PR 2 在移除畫面提示「重發恢復碼、登出所有地方」。

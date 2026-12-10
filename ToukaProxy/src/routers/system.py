@@ -33,6 +33,7 @@ from src.services.authorization_gateway import (
     acting_user_id,
     require_admin_authority,
     require_authenticated,
+    require_fresh_now,
 )
 from src.services.backup_crypto import encrypt_backup_zip
 from src.services.backup_scheduler_service import load_schedule_config, persist_policy
@@ -466,7 +467,8 @@ async def import_settings(
     """匯入設定快照（admin）。破壞性 → 套用時採密碼重輸（DA25）＋匯入前自動備份。
 
     ``dry_run=true``：只驗證與預覽（免密碼，唯讀、不寫入），供前端確認前預覽。
-    實際套用：admin＋CSRF＋密碼重輸；先建還原點（自動備份），再合併／覆蓋寫入並熱載入。
+    實際套用：admin＋CSRF＋當下驗證（ADR-0352 PR 2a D7-3）＋密碼重輸；先建還原點（自動備份），
+    再合併／覆蓋寫入並熱載入。
     無自動回滾——不滿意時以回傳的 ``pre_import_backup`` 經 /system/restore/run 手動還原。
     """
     verify_origin(http_request)
@@ -482,7 +484,8 @@ async def import_settings(
         result["pre_import_backup"] = None
         return result
 
-    # 套用：密碼重輸（DA25）→ 序列化（防併發競態）→ 還原點備份 → 套用。
+    # 套用：當下驗證（PR 2a）→ 密碼重輸（DA25）→ 序列化（防併發競態）→ 還原點備份 → 套用。
+    await require_fresh_now(http_request)
     if not auth_service.verify_password(request.current_password, current_user.hashed_password):
         raise ToukaException(ErrorCode.AUTH_REAUTH_FAILED)
     async with _settings_import_lock:

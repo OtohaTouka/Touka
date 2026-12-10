@@ -814,10 +814,13 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 
 | 來源 | 責任與使用邊界 |
 |---|---|
-| `ToukaProxy/src/utils/step_up_policy.py` | 常數（票與登記期限、恢復碼數量與長度、TOTP 參數、兩層暫停門檻與上限、恢復嘗試上限、`STEP_UP_TICKET_HEADER`；1b：`WEBAUTHN_*`（RP ID、challenge、期限、把數、大小上限、限速）、`RECOVERY_PENDING_TTL_SEC`、`RECONFIRM_TTL_SEC`、`RESET_REQUEST_DIRNAME`、`RESET_REQUEST_MAX_AGE_SEC`）與純判斷：期限（存發出時間）、暫停、計算窗、請求摘要、表單判斷、恢復碼、一次性憑證、TOTP 秘密封存、通行密鑰接受的來源 `webauthn_origins`。只在這裡定義 |
+| `ToukaProxy/src/utils/step_up_policy.py` | 常數（票與登記期限、恢復碼數量與長度、TOTP 參數、兩層暫停門檻與上限、恢復嘗試上限、`STEP_UP_TICKET_HEADER`；1b：`WEBAUTHN_*`（RP ID、challenge、期限、把數、大小上限、限速）、`RECOVERY_PENDING_TTL_SEC`、`RECONFIRM_TTL_SEC`、`RESET_REQUEST_DIRNAME`、`RESET_REQUEST_MAX_AGE_SEC`；2a：`VIEW_WINDOW_SEC`、`ACTION_WINDOW_SEC`、`STEP_UP_ENROLLMENT_OPEN`、`DIGEST_CONTEXT_HEADERS`、`STEP_UP_ATTEMPTS_*`）與純判斷：期限（存發出時間）、暫停、計算窗、請求摘要、表單判斷、恢復碼、一次性憑證、TOTP 秘密封存、通行密鑰接受的來源 `webauthn_origins`。只在這裡定義 |
 | `ToukaProxy/src/utils/totp.py` | RFC 6238 的產生、核對（回傳對上的時間步）與 `otpauth://` 網址 |
+| `ToukaProxy/src/utils/step_up_routes.py` | 路由驗證等級表（ADR-0352 PR 2a）：`StepUpLevel`、`ROUTE_LEVELS`（鍵是端點函式的模組加名稱）、端點裡再升級的 `UPGRADES_IN_ENDPOINT`、「只影響自己」的 `SELF_ONLY_ROUTES`。只在這裡定義；守衛 `tests/unit/test_step_up_route_levels.py` 列舉正式 app 的路由核對 |
+| `ToukaProxy/src/services/authorization_gateway.py` 的 `step_up_gate`、`fresh_request_from`、`require_fresh_now` | 全 app 的驗證閘（掛在 `FastAPI(dependencies=...)`）；從請求取當下驗證要看的欄位的唯一一份；端點裡依內容升級成當下驗證 |
+| `ToukaProxy/src/services/identity_service.py` 的 `classify_bearer`、`decode_bearer` | Bearer 卡的分類（人類、代理、首裝卡、無效）的唯一一份，`verify_token` 與驗證閘共用；`decode_bearer` 是驗證閘解卡用的（選項和 `verify_token`、`get_current_user` 一致）。「系統已認領」是 `auth_service.users_claimed` |
 | `ToukaProxy/src/models/step_up.py`、`models/user.py` | users.json 的本人驗證欄位：每處的 `verified_at`、失敗與暫停、恢復嘗試、`fresh_ticket`；帳號層 `User.step_up`。`UserOut` 不帶出 |
-| `ToukaProxy/src/services/step_up_service.py` | TOTP 的登記、確認、驗證、恢復，重發恢復碼、移除 TOTP、關閉、單次票、狀態（經 `_atomic_users_write`）；當下驗證的判斷 `check_fresh_request`（讀 users.json 出錯一律拒絕）；帳號之間的規則 `check_global_change`（管理員對使用者的寫入、還原、下載備份、寫 `.env`）、還原中的旗標；現在有沒有能用的方式 `has_usable_method`（給本機小幫手結束租約的寬鬆查詢，ADR-0353） |
+| `ToukaProxy/src/services/step_up_service.py` | TOTP 的登記、確認、驗證、恢復，重發恢復碼、移除 TOTP、關閉、單次票、狀態（經 `_atomic_users_write`）；當下驗證的判斷 `require_fresh_now`（驗證閘、依賴與端點升級共用；讀 users.json 出錯一律拒絕）、時間窗 `require_recent`、有管理員登記後沒打開的帳號受限 `enrollment_blocks`（2a D6）；帳號之間的規則 `check_global_change`（2a 起看管理員、回 1126；管理員對使用者的寫入、還原、下載備份、寫 `.env`）、還原中的旗標；現在有沒有能用的方式 `has_usable_method`（給本機小幫手結束租約的寬鬆查詢，ADR-0353） |
 | `ToukaProxy/src/services/step_up_core.py` | 本人驗證服務共用的唯一一份：`FreshVerification`（帶票的方式版本）、已登記 `is_step_up_enrolled`、能用的 `usable_totp`／`usable_keys`／`has_usable`、恢復進行中 `recovery_until`、失效規則 `methods_changed`／`turn_off`／`remove_or_turn_off`（ADR-0352 第 15 點的表）、失敗與暫停、恢復的前半段 |
 | `ToukaProxy/src/services/step_up_webauthn_service.py`、`step_up_reconfirm_service.py`、`step_up_reset_service.py` | 通行密鑰的登記、驗證、恢復、重試、移除；重新確認還原帶回來的方式（兩步）；管理員重設請求的寫入與 Proxy 啟動時套用（`apply_step_up_reset_requests`，只在 `main.py` 的 lifespan 呼叫） |
 | `ToukaProxy/src/utils/webauthn_ceremony.py` | 唯一匯入 py_webauthn 的模組（測試釘住）：選項、登記與驗證的核對；補套件不做的 `crossOrigin`、`credential_id` 長度、RSA 長度檢查；任何例外都轉成失敗 |

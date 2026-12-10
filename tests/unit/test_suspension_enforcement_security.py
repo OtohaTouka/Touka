@@ -59,9 +59,10 @@ class TestLoginEnforcement:
 class TestBearerGateEnforcement:
     def test_verify_token_rejects_suspended(self, monkeypatch):
         suspended = User(id="u1", email="x@t.com", hashed_password="h", status="suspended")
+        # verify_token 讀一次使用者清單（ADR-0352 PR 2a：和本人驗證的閘道共用 classify_bearer）
         monkeypatch.setattr(
-            "src.services.auth_service.AuthService.get_user_by_id",
-            lambda self, uid: suspended,
+            "src.services.auth_service.AuthService.get_all_users",
+            lambda self: [suspended],
         )
         assert identity_service.verify_token(_access_token("u1")) is None
 
@@ -70,12 +71,13 @@ class TestBearerGateEnforcement:
             id="u1", email="x@t.com", hashed_password="h", role="admin", status="active"
         )
         monkeypatch.setattr(
-            "src.services.auth_service.AuthService.get_user_by_id",
-            lambda self, uid: active,
+            "src.services.auth_service.AuthService.get_all_users",
+            lambda self: [active],
         )
         identity = identity_service.verify_token(_access_token("u1"))
         assert identity is not None
         assert identity.agent_id == "u1"
+        assert identity.is_human  # 不是被當成代理卡放行
 
     def test_get_current_user_rejects_suspended(self):
         suspended = User(id="u1", email="x@t.com", hashed_password="h", status="suspended")
