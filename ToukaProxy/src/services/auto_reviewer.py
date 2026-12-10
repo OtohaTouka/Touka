@@ -275,11 +275,11 @@ class BreakerCell:
         return self._lock
 
     def tripped_code(self) -> str | None:
-        """到門檻回原因碼（連續優先）；沒到回 None。"""
-        if self.consecutive >= MAX_CONSECUTIVE_BLOCKS:
-            return CODE_BREAKER
+        """到門檻回原因碼（累計優先：累計不能靠人核准解除，卡上不能寫成「核准就恢復」）."""
         if self.total >= MAX_TOTAL_BLOCKS:
             return CODE_BREAKER_TOTAL
+        if self.consecutive >= MAX_CONSECUTIVE_BLOCKS:
+            return CODE_BREAKER
         return None
 
     def record(self, *, blocked: bool) -> None:
@@ -337,6 +337,10 @@ class ReviewBreaker:
     def reset_for_test(self) -> None:
         """清空（測試 fixture 用）。"""
         self._scopes.clear()
+
+
+# 沒人在場的執行用的那一張表（行程記憶體，模組層級；測試由 conftest 每次清空）
+unattended_breakers = ReviewBreaker()
 
 
 def breaker_scope_for(ctx: Any, table: ReviewBreaker) -> BreakerScope | None:
@@ -521,16 +525,15 @@ class AutoReviewer:
         completer: Completer | None = None,
         *,
         config_loader: Callable[[], Any] | None = None,
-        breaker: ReviewBreaker | None = None,
         rules_loader: RulesLoader | None = None,
     ) -> None:
-        """注入 completer、設定來源（預設 autonomy.json）、P7 計數與專案規則來源.
+        """注入 completer、設定來源（預設 autonomy.json）與專案規則來源.
 
-        專案規則來源預設讀專案資料表（``project_rules_db``）。
+        專案規則來源預設讀專案資料表（``project_rules_db``）。P7 的格由呼叫端放進
+        ``ReviewRequest.breaker``（ADR-0354），審查員本身不持有計數。
         """
         self._completer = completer
         self._config_loader = config_loader or _live_config
-        self.breaker = breaker or ReviewBreaker()
         self._rules_loader = rules_loader or read_reviewer_rules
 
     def set_completer(self, completer: Completer) -> None:
@@ -742,7 +745,7 @@ class _CommandReviewer:
             human_present=self._human_present,
             user_intent=self._user_intent,
             session_id=self._session_id,
-            breaker=breaker_cell_for(self._ctx, self._reviewer.breaker),
+            breaker=breaker_cell_for(self._ctx, unattended_breakers),
             stopped=lambda: review_should_stop(self._ctx),
             isolation=agent_level.level,
             project_lookup=self._project_lookup,
@@ -751,7 +754,7 @@ class _CommandReviewer:
 
     def human_approved(self) -> None:
         """只清有人在場那一輪的 ``main``。"""
-        cell = attended_cell(self._ctx, self._reviewer.breaker)
+        cell = attended_cell(self._ctx, unattended_breakers)
         if cell is not None:
             cell.human_approved()
 

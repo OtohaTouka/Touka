@@ -217,12 +217,11 @@ def test_a_subagent_session_id_never_enters_the_table():
     assert vars(table)["_scopes"] == {}
 
 
-def test_the_shared_base_context_is_never_written():
-    base: dict[str, Any] = {"protocol_manager": object()}
-    run = dict(base, heartbeat_run=True, session_id="s-home")
+def test_the_scope_is_stored_only_in_the_context_it_is_given():
+    """只寫進傳進來的那一份 ctx；聊天端點不寫共用 ctx 另見 test_thinking_purpose_header_security."""
+    run: dict[str, Any] = {"heartbeat_run": True, "session_id": "s-home"}
     breaker_cell_for(run, ReviewBreaker())
-    assert RUN_BREAKER_SCOPE in run
-    assert set(base) == {"protocol_manager"}
+    assert set(run) == {"heartbeat_run", "session_id", RUN_BREAKER_SCOPE}
 
 
 def test_dispatching_a_subagent_writes_the_turn_scope_into_its_context():
@@ -236,7 +235,7 @@ def test_dispatching_a_subagent_writes_the_turn_scope_into_its_context():
 
 def test_dispatching_from_an_unattended_run_uses_that_run_scope(monkeypatch):
     table = ReviewBreaker()
-    monkeypatch.setattr(subagent_tools.auto_reviewer, "breaker", table)
+    monkeypatch.setattr(subagent_tools, "unattended_breakers", table)
     parent = PipelineContext(heartbeat_run=True, session_id="s-home", identity=_SOUL)
     child = PipelineContext(**dict(parent))
     subagent_tools._mark_subagent_run(child, parent, "goal", subagent_tools._NO_SCOPE)
@@ -277,6 +276,18 @@ async def test_twenty_in_one_turn_trip_and_approval_does_not_reopen():
     cell.human_approved()
     again = await reviewer.review(_SOUL, _request(cell))
     assert again.code == "p7_breaker_total"
+
+
+def test_when_both_limits_are_hit_the_card_says_total():
+    """累計和連續同時到門檻時回累計：累計按核准不會解除，卡上不能寫成「核准就恢復」."""
+    cell = BreakerCell()
+    for blocked in [True, True, False] * 6 + [True]:  # 累計 13、連續 1
+        cell.record(blocked=blocked)
+    cell.total = 19
+    cell.record(blocked=True)
+    cell.record(blocked=True)  # 累計 21、連續 3
+    assert (cell.total >= 20, cell.consecutive) == (True, 3)
+    assert cell.tripped_code() == "p7_breaker_total"
 
 
 async def test_a_new_turn_counts_from_zero():

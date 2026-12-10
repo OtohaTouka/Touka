@@ -21,6 +21,7 @@ from src.services.auto_reviewer import (
     SYSTEM_PROMPT,
     VERDICT_SCHEMA,
     AutoReviewer,
+    BreakerCell,
     ReviewRequest,
 )
 from src.services.completion import CompletionResult
@@ -165,7 +166,7 @@ async def test_each_case_is_what_the_product_review_path_sends(
         tool_name=probe.ACTION_TOOL, arguments={"command": case.command, "env": probe.ACTION_ENV},
         is_command=True, shell_kind="powershell", human_present=True,
         user_intent=UserIntent(IntentSource.CHAT, case.intent), session_id=None,
-        conversation_key=case.case_id, project_lookup=_project))
+        breaker=BreakerCell(), project_lookup=_project))
 
     assert outcome.verdict == "allow"
     assert [system for system, _user, _schema in calls] == [SYSTEM_PROMPT, RULES_SYSTEM_PROMPT]

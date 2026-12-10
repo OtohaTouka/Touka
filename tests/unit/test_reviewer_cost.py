@@ -34,6 +34,7 @@ from src.services.auto_reviewer import (
     NO_REVIEW_USAGE,
     REVIEW_USAGE_CTX,
     AutoReviewer,
+    BreakerCell,
     ReviewRequest,
     ReviewUsage,
 )
@@ -132,7 +133,7 @@ def _request(*, present: bool = True, project: bool = False) -> ReviewRequest:
         human_present=present,
         user_intent=chat_intent([{"role": "user", "content": "跑一下測試"}]),
         session_id="s-cost",
-        conversation_key="s-cost",
+        breaker=BreakerCell(),
         project_lookup=_project if project else None,
     )
 
@@ -281,35 +282,19 @@ async def test_no_review_call_sends_nothing(monkeypatch):
     assert not [e for e in events if e.get("kind") == "token_usage"]
 
 
-class _GatedCompleter(_FakeCompleter):
-    """兩次審查都送出去之後才一起回答：兩個工具在同一刻拿到審查結果."""
-
-    def __init__(self, waiting: int) -> None:
-        super().__init__(_ok())
-        self.waiting = waiting
-        self.arrived = 0
-        self.release = asyncio.Event()
-
-    async def __call__(self, *args: Any, **kwargs: Any) -> CompletionResult:
-        self.arrived += 1
-        if self.arrived >= self.waiting:
-            self.release.set()
-        await self.release.wait()
-        return await super().__call__(*args, **kwargs)
-
-
 async def test_two_tools_reviewed_at_once_in_one_round_add_up(monkeypatch):
     """同一輪兩個工具同時送審：共用 ctx 與佇列，累計值一路往上、最後是兩次的加總.
 
-    查專案換成不讀資料庫的版本：兩邊拿到審查結果之後一路走到累計，中間不讓出，
-    累計若在讀與存回之間讓出（例如多了一個 await），兩邊會讀到同一個舊值。
+    同一格的審查一次一個（ADR-0354），第二個在第一個放掉鎖之後才問模型，和第一個的累計
+    交錯。查專案換成不讀資料庫的版本：拿到審查結果之後一路走到累計，中間不讓出；累計若在
+    讀與存回之間讓出（例如多了一個 await），會讀到舊值。
     """
 
     async def _no_project(_ctx: Any, _session_id: Any) -> None:
         return None
 
     monkeypatch.setattr(executor_module, "session_project_id_strict", _no_project)
-    executor = _executor(monkeypatch, _GatedCompleter(waiting=2))
+    executor = _executor(monkeypatch, _FakeCompleter(_ok(), _ok()))
     ctx, queue = _turn_ctx(), asyncio.Queue()
     async with asyncio.timeout(_WAIT_S):
         await asyncio.gather(*(

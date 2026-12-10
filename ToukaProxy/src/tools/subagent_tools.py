@@ -53,8 +53,8 @@ from src.services import tool_errors
 from src.services.auto_reviewer import (
     NO_REVIEW_USAGE,
     REVIEW_USAGE_CTX,
-    auto_reviewer,
     breaker_scope_for,
+    unattended_breakers,
 )
 from src.services.dispatch_callback_store import get_callback_store
 from src.services.dispatchers.factory import get_stream_generator
@@ -367,7 +367,7 @@ def _mark_subagent_run(
     ctx[PARENT_IDENTITY] = parent_identity if isinstance(parent_identity, AgentIdentity) else None
     # 審查員擋下次數（ADR-0354）：算在派它那一輪（或那次沒人在場的執行）的子代理那一格，同一輪的
     # 子代理合算；父 ctx 還沒有就先建在父 ctx 上。自己的兩個鍵清掉，不從父 ctx 繼承
-    ctx[PARENT_BREAKER_SCOPE] = breaker_scope_for(base_ctx, auto_reviewer.breaker)
+    ctx[PARENT_BREAKER_SCOPE] = breaker_scope_for(base_ctx, unattended_breakers)
     ctx[TURN_BREAKER_SCOPE] = None
     ctx[RUN_BREAKER_SCOPE] = None
     # 子代理不是網頁對話，失敗記號也從零開始：三種主代理派的子代理走同一條失敗路徑（ADR-0318）

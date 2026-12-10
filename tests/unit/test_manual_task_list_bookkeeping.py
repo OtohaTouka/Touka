@@ -76,7 +76,7 @@ def test_the_list_is_exactly_the_four_bookkeeping_actions():
 def test_own_list_actions_count(action, target):
     args: dict[str, Any] = {"action": action, "target_agent_id": target}
     if action == "add_tasks":
-        args["tasks"] = [{"title": "寫測試"}]
+        args["tasks"] = [{"task_id": "T9", "description": "寫測試"}]
     assert own_task_list_bookkeeping("mission_tools", action, args, "TaskSoul") is True
 
 

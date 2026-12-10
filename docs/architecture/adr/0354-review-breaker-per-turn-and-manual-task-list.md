@@ -25,7 +25,7 @@
 ### A. 熔斷跟著「這一輪」走
 
 1. **一格、一份、一張表**：
-   - `BreakerCell`：連續被擋、累計被擋，和這一格的鎖。`tripped_code()` 回 `p7_breaker`（連續 3 次）、`p7_breaker_total`（累計 20 次）或 None；`record(blocked)`；`human_approved()` 只把連續歸零。
+   - `BreakerCell`：連續被擋、累計被擋，和這一格的鎖。`tripped_code()` 回 `p7_breaker_total`（累計 20 次）、`p7_breaker`（連續 3 次）或 None，兩個都到時回累計（累計按核准不會解除，卡上不能寫成「核准就恢復」）；`record(blocked)`；`human_approved()` 只把連續歸零。
    - `BreakerScope`：`main`（主對話）與 `subagents`（它派的子代理合算）兩格。`copy`、`deepcopy` 回傳自己，所以 ctx 被複製時（群聊成員、子代理）共用同一份。
    - `ReviewBreaker`：只給沒人在場的執行用，鍵是 `session:{對話}`，值是 `BreakerScope`，上限 `MAX_TRACKED_UNATTENDED`（4,096），超過淘汰最舊的；在用的人手上握著物件照用，被淘汰等於那段對話下次是新的（和以前一樣）。
 2. **這一次算在哪一格**（`utils/presence.breaker_kind`，純函式；`auto_reviewer.breaker_cell_for` 取格）：
@@ -43,7 +43,7 @@
    - 鎖裡沒有任何事會等人或再送審（審批卡在 `_decide` 外面），不會卡死。排隊時送一個 `touka_status`（`waiting_review: 工具名`）。
    - 這也補上一個本來就有的漏洞：同一則回覆裡同時送出的多個動作，以前能在門檻前一起溜過去。代價是同一則回覆裡有 N 個要審的動作時，等待大約 N 倍（只影響要送審的動作；PR-2 的統計可以量）。
 4. **人核准就解除，只清連續**：
-   - 統一核准卡：最終 `approved`（已經過隔離確認），而且這張卡是審查員轉人或熔斷造成的（有審查結果、不是底線），才呼叫 `human_approved()`。底線（HUMAN_ONLY）、hook 要求的、Manual 的卡核准時不動計數。
+   - 統一核准卡：最終 `approved`（已經過隔離確認），而且這張卡是審查員轉人或熔斷造成的（有審查結果、不是底線），才呼叫 `human_approved()`（`tool_executor._clear_consecutive_blocks`）。底線（HUMAN_ONLY）、hook 要求的、Manual 的卡核准時不動計數；被拒、逾時、停止都不動。
    - 互審驗證的卡：`CommandReviewer` 改成 Protocol，多一個 `human_approved()`；`evidence.policy_command_gate` 在「審查員轉人＋人核准」時呼叫。
    - 只清有人在場那一輪的 `main`：心跳、靈魂 token 的請求這些走表的，核准不清它（不能用人工清掉心跳的計數）。
    - 累計熔斷（`p7_breaker_total`）按核准不會解除，免得代理人叫人按一張無害的卡就能一直重來。
@@ -58,7 +58,7 @@
    - `own_task_list`：只在 Manual＋有人在場＋四個動作之一時才算。參數要是自己的清單（`utils/task_list_bookkeeping.own_task_list_bookkeeping`：`target_agent_id` 沒給、空字串或自己；和 `MissionManager._resolve_target_agent_id` 一致、測試釘住；加步驟帶了 `verification_cmd`、`review_required`、`review_risk` 任一個鍵〔值是什麼都算〕或 `tasks` 型別不對就不算），而且這段對話的清單查得到（`mission_conversation.board_conversation` 不是 None；查詢出錯也不算）。對不上對話、會寫到不屬於任何對話的那張時照舊跳卡。
 3. `_evaluate_rules` 的 Manual 分支前，下面全部成立才 `ALLOW`（理由 `manual_own_task_list`）：原生工具呼叫（沒有 MCP 伺服器）、在名單裡、算出來是 safe（設定檔調成 dangerous 就照設定）、`attended_turn is True`、`own_task_list is True`。黑名單、子代理、只能看的子代理在這之前就擋；底線在 `evaluate()` 裡之後才套，所以碰到底線仍是 HUMAN_ONLY。
 4. 沒人在場的 Manual（例如 Manual 心跳）照舊拒絕，不放寬。建立清單、收尾、請人審查、改別人的清單照舊跳卡。看板的狀態機（禁令 29～31）、考卷鎖、審查關卡由 `MissionManager` 照舊把關。
-5. 副作用和按卡核准後一樣：TaskCreated／TaskCompleted 只通知的 hook、continuity 事件、檔案放不下時清掉其他對話 30 天以上沒做完的清單。PreToolUse hook 仍能要求人核准，是管理員把卡加回來的方法。
+5. 副作用和按卡核准後一樣：TaskCreated／TaskCompleted 只通知的 hook、continuity 事件、檔案放不下時清掉其他對話 30 天以上沒做完的清單。PreToolUse hook 仍能要求人核准，是管理員把卡加回來的方法。不跳卡就不會跑 PermissionRequest hook，也不會發「有卡在等你」的通知（和 hook 本來「要跳卡之前才問」的語意一致）；要擋或要卡請用 PreToolUse hook。
 
 ## 取代與修訂
 
@@ -70,9 +70,15 @@
 
 熔斷變鬆，代理人被擋後可以多試幾次。擋法：每一輪仍是連續 3 次、累計 20 次；按核准不清累計；子代理合算；沒人在場的維持重開才歸零；同一輪的審查一個一個問；審查員本身的判斷與底線（F1～F8）完全不變。
 
+### 已知限制
+
+- **「一輪」比「人打一則字」寬**：一輪＝每一則帶人類主體的串流聊天請求。成品框點擊送出的固定句（ADR-0348 B2，每分鐘最多 3 則、連續 5 則沒打字就關，只開在 Manual／Auto 的家對話）、插話在回合結束時自動送出的那一則、用人類 token 串流打聊天端點的外部客戶端或腳本，每一則都是新的一輪，各自拿到新的「主對話 20＋子代理 20」。Manual 免卡在這些請求也算有人在場。人在場、看得到卡，仍符合核准的「你送下一則訊息就重新算」；伺服器分辨不出是不是人在打字。
+- **沒人在場的表項在送審前就建**：執行器在審查員的「沒人在場不送審」提早返回之前就取格，沒送審的執行也會在表裡佔一項（LRU）。表的淘汰本來就有；有人在場的對話已經不進表，整體寫入比以前少。
+- **只算單一行程**：計數在行程記憶體；多個 worker 各算各的（本來就這樣）。
+
 ## 驗證
 
-- 新測試：`tests/unit/test_review_breaker_turns.py`（哪一格、熔斷與出口、一次一個、壽命）、`tests/unit/test_manual_task_list_bookkeeping.py`（名單、參數、政策、執行器）。
+- 新測試：`tests/unit/test_review_breaker_turns.py`（哪一格、熔斷與出口、一次一個、壽命）、`tests/unit/test_review_breaker_executor.py`（執行器真路徑：核准熔斷的卡就解除、被拒與底線的卡不解除、串流不在或停止時不問模型、Manual 記帳不跳卡）、`tests/unit/test_manual_task_list_bookkeeping.py`（名單、參數、政策、執行器）。
 - 「不放寬總表」`tests/unit/test_auth_mode_not_wider_security.py`：恰好多一格 `(ReadOnly→Manual, 任務清單記帳, 有人在場)`；沒人在場、不是自己的清單不放寬。
 - 翻轉的既有測試：`test_subagent_project_commands_security.py`（子代理和主對話不再合算）、`test_auto_reviewer_security.py`（表改成只給沒人在場的執行、累計熔斷改用 `p7_breaker_total`）、`test_auto_review_execution_security.py`（計數的 API 與鍵都改了；互審核准後通知）。
 - 實際驗證：`e2e-real/task-list.spec.ts`「Manual：建清單照舊要按卡，這段對話自己清單的進度更新不跳卡」。

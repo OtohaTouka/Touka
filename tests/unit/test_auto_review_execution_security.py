@@ -738,7 +738,7 @@ async def test_mrtr_reauthorization_keeps_review_and_does_not_rereview(monkeypat
 async def test_after_p7_the_reviewer_is_not_called_and_the_human_decides(monkeypatch):
     completer = _reviewer(monkeypatch, _ALLOW)
     # 測試的 ctx 沒有回覆串流：算沒人在場那張表的這段對話（ADR-0354）
-    held = executor_module.auto_reviewer.breaker.scope("s-exec")
+    held = reviewer_module.unattended_breakers.scope("s-exec")
     for _ in range(3):
         held.main.record(blocked=True)
     recorder = _Recorder()

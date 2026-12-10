@@ -40,6 +40,7 @@ from src.services.auto_reviewer import (
     attended_cell,
     auto_reviewer,
     breaker_cell_for,
+    unattended_breakers,
 )
 from src.services.autonomy import autonomy_service
 from src.services.hooks.events import attach_to_tool_result, legacy_aliases
@@ -410,7 +411,7 @@ def _clear_consecutive_blocks(
     """
     if review is None or human_only:
         return
-    cell = attended_cell(ctx, auto_reviewer.breaker)
+    cell = attended_cell(ctx, unattended_breakers)
     if cell is not None:
         cell.human_approved()
 
@@ -716,7 +717,7 @@ class ToolExecutor:
         子代理算在派它那一輪的另一格）；同一格前面還有審查在問時，先送一個等待審查的狀態。
         """
         args, session_id = call.args, call.session_id
-        cell = breaker_cell_for(call.ctx, auto_reviewer.breaker)
+        cell = breaker_cell_for(call.ctx, unattended_breakers)
         if cell is not None and cell.lock.locked():
             await call.queue.put({"type": "touka_status", "status": f"waiting_review: {call.name}"})
         return await auto_reviewer.review(

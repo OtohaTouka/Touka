@@ -461,7 +461,7 @@ async def test_incognito_intent_is_sent_but_never_written(audits, monkeypatch, c
     assert private_text in completer.calls[0]["user"]  # ADR-0246 ④：無痕也送審
     assert all(private_text not in r.getMessage() for r in caplog.records)
     assert all(private_text not in repr(c) + repr(d) for c, d in audits)
-    assert private_text not in repr(vars(reviewer.breaker)) + repr(
+    assert private_text not in repr(vars(reviewer_module.unattended_breakers)) + repr(
         [vars(cell) for cell in _CELLS.values()]
     )
     db.assert_not_called()
