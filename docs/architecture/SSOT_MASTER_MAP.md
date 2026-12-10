@@ -407,7 +407,8 @@
 | 有沒有人在場 | `src/utils/presence.py`（`is_human_present`，只看伺服器設的 `heartbeat_run`／`subagent_run`／`dispatch_run`） | ToolExecutor、ToolLayer、MCP 互動出口 |
 | 使用者原意（審查員的資料） | `src/utils/user_intent.py`（`UserIntent`） | MonitorLayer、心跳、UI 重跑、子代理 → 審查員 |
 | 系統寫進對話的 user 訊息標記（雙端） | 後端 `src/utils/user_intent.py` 的 `SYSTEM_SPEAKER`＋前端 `lib/chat/messageNavigation.ts`（同名常數），跨端測試 `test_system_speaker_contract.py`（也核對心跳寫入端） | 心跳 nudge 寫入（`routers/heartbeat.py`）、審查員原意過濾、前端訊息導覽列 |
-| Auto 審查員（輸入格式、判決解析、P7 計數） | `services/auto_reviewer.py`；設定 `AutoReviewConfig`（`autonomy.json` 的 `auto_review`） | ToolExecutor、互審 `policy_command_gate` |
+| Auto 審查員（輸入格式、判決解析、P7 計數） | `services/auto_reviewer.py`；設定 `AutoReviewConfig`（`autonomy.json` 的 `auto_review`）；P7 的格（ADR-0354）：`BreakerCell`、`BreakerScope`、沒人在場那張表 `ReviewBreaker`，取格 `breaker_cell_for`，算哪一種 `utils/presence.breaker_kind`、`attended_turn` | ToolExecutor、互審 `policy_command_gate`（`CommandReviewer.human_approved`）、`subagent_tools._mark_subagent_run`、聊天端點 `_apply_chat_request_context` |
+| Manual 下不跳卡的內部記帳（ADR-0354） | `models/safety.py` `MANUAL_NO_CARD_ACTIONS`、`_manual_own_task_list`；參數判斷 `utils/task_list_bookkeeping.own_task_list_bookkeeping`（和 `MissionManager._resolve_target_agent_id` 一致，測試釘住） | `tool_executor._own_task_list`（environment 的 `own_task_list`、`attended_turn`） |
 | 審查員核准的可信欄位 | `tools/execution_context.py` 的 `_approved_by`＝`APPROVED_BY_AUTO_REVIEWER` | ToolExecutor → terminal（只滿足 `REVIEW`） |
 | 心跳 `security_level` → 模式 | `routers/heartbeat._SECURITY_LEVEL_TO_AUTH` | `/awaken`、`/retrigger`；前端 `heartbeat_mode.ts` 只做顯示對照 |
 | IDE「由人核准」標記格式 | Proxy `utils/ide_human_approval.py`（產生）＋ `ToukaIDE/src/mcp/humanApproval.ts`（驗證），兩邊共用測試向量 | `call_ide_tool`、IDE MCP server |
@@ -748,7 +749,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | 指令算不算有人在場 | `utils/presence.commands_attended`（`policy._decide`、`terminal.execute_command` 用） |
 | 派它的那一輪還在不在 | `services/parent_turn`（`current_stream_id`、`turn_active`、`parent_turn_active`、`subagent_turn_over`、`ParentTurnEndedError`）；這一輪自己的編號 `presence.TURN_STREAM_ID`，只由 `dispatcher.dispatch_request` 建好串流緩衝後寫；底層 `stream_buffer_service.is_stream_active` |
 | 政策的拒絕與原因 | `models/safety._subagent_command_denial`、`SUBAGENT_COMMAND_TOOLS`、`SUBAGENT_DENY_PREFIX` 與原因常數；子代理只在專用空間的專案 `services/isolation/policy._decide`；`PARENT_TURN_ENDED` 在 `utils/presence`；給模型的說法 `services/isolation/policy.denial_text` |
-| 審查員送不送、記在誰身上 | `services/auto_reviewer.ReviewRequest.subagent_command`；`services/tool_executor._review_identity`、`_review_conversation_key` |
+| 審查員送不送、記在誰身上 | `services/auto_reviewer.ReviewRequest.subagent_command`；`services/tool_executor._review_identity`；擋下次數算在哪一格見 `auto_reviewer.breaker_cell_for`（ADR-0354） |
 | 專案規則檢查（只把放行改成轉人；禁令 70、ADR-0340 E3） | `services/auto_reviewer`（`RULES_SYSTEM_PROMPT`、`RULES_SCHEMA`、`_check_rules`、`AutoReviewer._apply_project_rules`、`ReviewRequest.project_lookup`）；這一輪的專案 `services/isolation/policy.session_project_id_strict`（讀不到丟例外，`project_rules_db.read_session_project`）；規則欄位與上限 `utils/project_rules_db`（`MAX_REVIEWER_RULES_CHARS`、`RULES_ALLOWED_SPACING`、`read_reviewer_rules`、`write_reviewer_rules`）；看不見的字元 `utils/hidden_text`（`has_hidden_characters`、`remove_hidden_characters`）；誰能改 `services/authorization_gateway.can_edit_project_reviewer_rules`；匯入的檔名與讀上限 `utils/project_rules_file`、讀檔 `resource_manager.read_project_rules_file` |
 | 那一輪結束時收指令 | `tools/subagent_tools._TurnCommands`；`tools/terminal.stop_agent_commands(..., error=)`；登記表的鎖 `process_registry.ProcessRegistry._agent_lock` |
 

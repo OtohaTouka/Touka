@@ -228,7 +228,7 @@ F6 核對：原生工具只有 `send_message` 與舊名 `sns_control` 以靈魂�
    - **審查員不能推翻底線**：`allow` 只滿足 `REVIEW`。地板在判斷層先回 HUMAN_ONLY，審查員根本不會被呼叫；terminal 的 HUMAN_ONLY 只認 `_hitl_preapproved=True`。
    - 互審 `policy_command_gate` 多一個 `reviewer` 接縫：Auto 下 `REVIEW` 級驗證指令先問審查員，allow 才跑、deny 回 `denied by the Auto reviewer`、escalate 照 CONFIRM 問人（無人在場等人確認，B1 不變）。MCP MRTR 只在 DENY 時拒絕，`REVIEW` 照常通過、不重審。
 4. **設定**：`autonomy.json` 的 `auto_review` 區塊（`AutoReviewConfig`：`model`、`max_tokens`、`timeout_s`、`headless_terminal`）。`model` 預設空白；沒設模型或設定無效時，每次審查都以「審查員未設定」轉人（有人在場）或拒絕（無人在場），不呼叫模型。從已設定金鑰的模型中選是 U2c-6 的畫面（見「前端」）。
-5. **P7**：同一對話（session；沒有 session 用 request id）被審查員擋下（escalate 或 deny，含失敗）連續 3 次或累計 20 次，之後一律轉人、不再呼叫審查員；allow 只把連續次數歸零。計數只在行程記憶體（`ReviewBreaker`）：重啟歸零，超過 4,096 個對話淘汰最舊的，從不落地（無痕一律 Manual，不會送審）。互審的人類閘門不另外計數。
+5. **P7**：同一對話（session；沒有 session 用 request id）被審查員擋下（escalate 或 deny，含失敗）連續 3 次或累計 20 次，之後一律轉人、不再呼叫審查員；allow 只把連續次數歸零。計數只在行程記憶體（`ReviewBreaker`）：重啟歸零，超過 4,096 個對話淘汰最舊的，從不落地（無痕一律 Manual，不會送審）。互審的人類閘門不另外計數。（**2026-12-10 修訂**：[ADR-0354](0354-review-breaker-per-turn-and-manual-task-list.md) 改成跟著「這一輪」走：每一輪各算、子代理合算另一格、人核准審查員造成的卡就把連續歸零、累計熔斷改用 `p7_breaker_total`；沒人在場的執行照舊以對話為鍵、重開才歸零。Manual 的 safe 欄也多一個例外：有人在場時改這段對話自己清單的四個記帳動作直接放行。）
 6. **費用與稽核**：`complete_once` 把用量記在被審的靈魂身上，provider 標籤 `auto_reviewer`；超預算時不送出、算失敗（轉人或拒絕）。`audit_service.log_decision` 記 `REVIEW_<判決>` 與固定原因碼（例如 `model`、`unconfigured`、`headless_terminal`、`p7_breaker`、`failed:timeout`），不記使用者訊息，也不記模型寫的理由。
 7. **④ 審查員的資料外送範圍**：最近 3 則人類訊息（各截到 1,000 字）＋這個動作的完整參數＋shell 種類與在場與否，送到所設模型的廠商；靈魂用其他廠商也一樣。無痕對話一律 Manual、不會開 Auto，所以不會送（見「無痕對話」）。本機只記用量，不記內容。
 8. **錯誤碼**：`AUTO_REVIEW_DENIED`（1118）、`AUTO_REVIEW_HEADLESS_TERMINAL`（1119）、`AUTO_REVIEW_UNAVAILABLE`（1120），放在工具錯誤的 `touka_error_code`；翻譯由 U2c-6 補上（缺 key 時仍用 `msg` 回退）。

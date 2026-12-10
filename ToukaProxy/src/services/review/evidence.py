@@ -62,13 +62,11 @@ if TYPE_CHECKING:
     from memory_server.utils.zone_paths import ZonePath
 
     from src.models.identity import AgentIdentity
-    from src.services.auto_reviewer import ReviewOutcome as ReviewerOutcome
+    from src.services.auto_reviewer import CommandReviewer
     from src.services.isolation.consent import ExecutionGrant
 
     # 回傳拒絕理由；None＝放行。
     CommandGate = Callable[[str], Awaitable[str | None]]
-    # Auto 審查員（U2c-3）；回判決（"allow"／"escalate"／"deny"）＋理由。
-    CommandReviewer = Callable[[str], Awaitable[ReviewerOutcome]]
     # 取回這條指令經卡片核准的 grant（只能一次）；None＝沒有同意。
     ConsentTaker = Callable[[str], ExecutionGrant | None]
 
@@ -179,6 +177,8 @@ def policy_command_gate(
                 cmd, review_reason=review_reason, human_only=strategy == "HUMAN_ONLY"
             )
             if verdict == "approved":
+                if review_reason is not None and reviewer is not None:
+                    reviewer.human_approved()  # 審查員轉人的卡被人核准：連續次數歸零（ADR-0354）
                 return None
             return _VERDICT_REASONS.get(verdict, NO_HUMAN_DECISION)
         return f"denied by command policy ({strategy or 'unknown'})"

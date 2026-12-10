@@ -39,6 +39,7 @@ _ACTIONS: dict[str, tuple[str, str, str | None]] = {
     "skill_install": ("tool_call", "request_skill_install", None),  # F5
     "send_message": ("tool_call", "send_message", None),  # F6
     "memory_save": ("tool_call", "memory_tools", "save"),
+    "task_update": ("tool_call", "mission_tools", "update_status"),  # Manual 記帳（ADR-0354）
     "ls": ("terminal_execute", "ls -la", None),  # 舊白名單
     "curl": ("terminal_execute", "curl http://x", None),
     "echo_var": ("terminal_execute", "echo $HOME", None),  # 舊白名單＋變數
@@ -53,18 +54,21 @@ _OLD: dict[str, dict[str, str]] = {
     "ReadOnly": {
         "read": "ALLOW", "write": "DENY", "delete": "DENY", "mcp": "DENY",
         "skill_install": "DENY", "send_message": "DENY", "memory_save": "DENY",
+        "task_update": "DENY",
         "ls": "DENY", "curl": "DENY", "echo_var": "DENY", "ls_redirect": "DENY",
         "read_env": "DENY", "blacklisted": "DENY", "advertise_delete": "DENY",
     },
     "SafeAuto": {
         "read": "ALLOW", "write": "ALLOW", "delete": "CONFIRM", "mcp": "CONFIRM",
         "skill_install": "CONFIRM", "send_message": "CONFIRM", "memory_save": "ALLOW",
+        "task_update": "ALLOW",
         "ls": "ALLOW", "curl": "CONFIRM", "echo_var": "ALLOW", "ls_redirect": "ALLOW",
         "read_env": "HUMAN_ONLY", "blacklisted": "DENY", "advertise_delete": "CONFIRM",
     },
     "FullYOLO": {
         "read": "ALLOW", "write": "ALLOW", "delete": "ALLOW", "mcp": "ALLOW",
         "skill_install": "ALLOW", "send_message": "ALLOW", "memory_save": "ALLOW",
+        "task_update": "ALLOW",
         "ls": "ALLOW", "curl": "ALLOW", "echo_var": "ALLOW", "ls_redirect": "ALLOW",
         "read_env": "HUMAN_ONLY", "blacklisted": "DENY", "advertise_delete": "ALLOW",
     },
@@ -89,6 +93,9 @@ _APPROVED_WIDENING = frozenset(
     # Auto 經審查員放行（U2c-3；ADR-0246 決定 3、master §7-4）：終端指令與 dangerous 工具，
     # 舊 SafeAuto 要人核准，現在有人在場時審查員可能直接放行；無人在場不送審，不變寬
     | {("SafeAuto", "Auto", name, True) for name in ("curl", "delete", "mcp")}
+    # Manual 下有人在場、改這段對話自己的任務清單的記帳動作不跳卡（ADR-0354，Owner 204 甲）：
+    # 舊 ReadOnly 不能寫，現在直接跑；沒人在場照舊拒絕
+    | {("ReadOnly", "Manual", "task_update", True)}
 )  # fmt: skip
 
 _DENIED, _HUMAN, _RUNS = 0, 1, 2
@@ -114,9 +121,17 @@ def _outcome(effect: str, *, present: bool, action: str, headless_terminal: bool
     return _DENIED
 
 
-def _new_effect(mode: str, name: str) -> str:
+def _new_effect(
+    mode: str, name: str, *, present: bool = False, own_task_list: bool = True
+) -> str:
+    """``present`` 也決定執行器算的「有人在場的聊天那一輪」；``own_task_list`` 預設最寬."""
     action, resource, tool_action = _ACTIONS[name]
-    environment: dict[str, object] = {"auth_level": mode, "isolation": "landlock"}
+    environment: dict[str, object] = {
+        "auth_level": mode,
+        "isolation": "landlock",
+        "attended_turn": present,
+        "own_task_list": own_task_list,
+    }
     if tool_action is not None:
         environment["tool_action"] = tool_action
     config = AuthPoliciesConfig.model_validate(json.loads(_EXAMPLE.read_text(encoding="utf-8")))
@@ -129,8 +144,8 @@ def _widened_cells(*, headless_terminal: bool = False) -> set[tuple[str, str, st
     widened = set()
     for old, new in _PAIRS:
         for name, (action, _resource, _tool_action) in _ACTIONS.items():
-            new_effect = _new_effect(new, name)
             for present in (True, False):
+                new_effect = _new_effect(new, name, present=present)
                 before = _outcome(_OLD[old][name], present=present, action=action)
                 after = _outcome(
                     new_effect, present=present, action=action, headless_terminal=headless_terminal
@@ -147,6 +162,17 @@ def test_new_modes_are_not_wider_than_old_levels():
 def test_approved_widening_is_exactly_the_approved_cells():
     """變寬的格子恰好就是事先核准的那些（防止核准清單掩護其他變寬，或寫成空砲）。"""
     assert _widened_cells() == _APPROVED_WIDENING
+
+
+@pytest.mark.parametrize(
+    ("present", "own_task_list"), [(False, True), (True, False), (False, False)]
+)
+def test_task_list_bookkeeping_is_not_wider_without_both_conditions(
+    present: bool, own_task_list: bool
+):
+    """Manual 記帳免卡只有「有人在場」加「自己的清單」那一格（ADR-0354）。"""
+    effect = _new_effect("Manual", "task_update", present=present, own_task_list=own_task_list)
+    assert effect == "CONFIRM"
 
 
 @pytest.mark.parametrize(("old", "new"), [("SafeAuto", "Auto"), ("SafeAuto", "Manual")])
@@ -207,6 +233,8 @@ _KF4_WIDENING = frozenset(
         "read", "write", "delete", "mcp", "skill_install", "send_message", "memory_save",
         "ls", "curl", "echo_var", "ls_redirect", "advertise_delete",
     )}
+    # 任務清單的記帳是 safe 類：Auto、YOLO 本來就直接跑（ADR-0354 加進表時列出，不是新放寬）
+    | {("safe", "task_update"), ("full", "task_update")}
     | {("garbage", name) for name in (
         "read", "ls", "curl", "echo_var", "ls_redirect", "advertise_delete",
     )}

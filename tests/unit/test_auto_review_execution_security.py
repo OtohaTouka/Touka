@@ -542,15 +542,25 @@ def _verdicts(verdict: str) -> tuple[list[str], Any]:
     return seen, _review
 
 
+class _FakeCommandReviewer:
+    """假的審查員：回判決＋理由（H4）；記下人核准後的通知（ADR-0354）。"""
+
+    def __init__(self, verdict: str) -> None:
+        self.verdict = verdict
+        self.seen: list[str] = []
+        self.approvals = 0
+
+    async def __call__(self, cmd: str) -> ReviewOutcome:
+        self.seen.append(cmd)
+        return ReviewOutcome(self.verdict, "fixture reason", "fixture")
+
+    def human_approved(self) -> None:
+        self.approvals += 1
+
+
 def _outcomes(verdict: str) -> tuple[list[str], Any]:
-    """假的審查員：回判決＋理由（H4）。"""
-    seen: list[str] = []
-
-    async def _review(cmd: str) -> ReviewOutcome:
-        seen.append(cmd)
-        return ReviewOutcome(verdict, "fixture reason", "fixture")
-
-    return seen, _review
+    reviewer = _FakeCommandReviewer(verdict)
+    return reviewer.seen, reviewer
 
 
 @pytest.mark.parametrize(
@@ -568,6 +578,25 @@ async def test_review_gate_lets_the_reviewer_decide_in_auto(verdict, expected, a
     assert await gate("pytest -q") == expected
     assert reviewed == ["pytest -q"]
     assert asked == (["pytest -q"] if asked_human else [])
+    # 審查員轉人、人核准了才通知（ADR-0354）；放行與拒絕不通知
+    assert reviewer.approvals == (1 if asked_human else 0)
+
+
+@pytest.mark.parametrize("human", ["rejected", "timeout"])
+async def test_review_gate_does_not_clear_blocks_unless_the_human_approves(human):
+    _reviewed, reviewer = _outcomes("escalate")
+    _asked, approver = _verdicts(human)
+    gate = policy_command_gate(_SOUL, auth_level="Auto", approver=approver, reviewer=reviewer)
+    assert await gate("pytest -q") is not None
+    assert reviewer.approvals == 0
+
+
+async def test_review_gate_floor_card_approval_does_not_clear_blocks():
+    _reviewed, reviewer = _outcomes("allow")
+    _asked, approver = _verdicts("approved")
+    gate = policy_command_gate(_SOUL, auth_level="Auto", approver=approver, reviewer=reviewer)
+    assert await gate("cat .env") is None  # 底線的卡（HUMAN_ONLY）不送審
+    assert reviewer.approvals == 0
 
 
 async def test_review_gate_escalation_without_human_waits_for_one():
@@ -708,8 +737,10 @@ async def test_mrtr_reauthorization_keeps_review_and_does_not_rereview(monkeypat
 
 async def test_after_p7_the_reviewer_is_not_called_and_the_human_decides(monkeypatch):
     completer = _reviewer(monkeypatch, _ALLOW)
+    # 測試的 ctx 沒有回覆串流：算沒人在場那張表的這段對話（ADR-0354）
+    held = executor_module.auto_reviewer.breaker.scope("s-exec")
     for _ in range(3):
-        executor_module.auto_reviewer.breaker.record("s-exec", blocked=True)
+        held.main.record(blocked=True)
     recorder = _Recorder()
     executor = _executor(monkeypatch, {"execute_command": recorder})
     _result, events = await _run(

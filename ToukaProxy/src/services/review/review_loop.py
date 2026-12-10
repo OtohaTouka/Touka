@@ -55,7 +55,8 @@ if TYPE_CHECKING:
     from memory_server.utils.zone_paths import ZonePath
 
     from src.models.identity import AgentIdentity
-    from src.services.review.evidence import CommandApprover, CommandReviewer
+    from src.services.auto_reviewer import CommandReviewer
+    from src.services.review.evidence import CommandApprover
 
 logger = logging.getLogger(__name__)
 
