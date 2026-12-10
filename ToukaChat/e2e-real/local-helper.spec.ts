@@ -1,12 +1,55 @@
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { API_ORIGIN } from "./lib/constants";
 import { loginInBrowser, openSideMenu, shot } from "./lib/ui";
 
 const POLL_URL = `${API_ORIGIN}/v1/local-bridge/poll`;
+const HELLO_URL = `${API_ORIGIN}/v1/local-bridge/hello`;
 const WRONG_TOKEN = "e2e-not-the-real-pairing-code";
-// 協議第 4 版（ADR-0330 2b；第 2 版起配對碼是「權杖.鑰匙」，小幫手只拿權杖輪詢，鑰匙留著驗章）
-const PROTOCOL = 4;
+// 協議第 5 版：小幫手送權杖之前先打招呼，Touka 用配對鑰匙推導的鑰匙蓋章；poll 回覆原文也蓋章。
+// 配對碼是「權杖.鑰匙」，小幫手只拿權杖輪詢，鑰匙留著驗章。
+const PROTOCOL = 5;
+const SIGNATURE_HEADER = "x-touka-local-signature";
+
+function sha256(data: string | Buffer): string {
+  return createHash("sha256").update(data).digest("hex");
+}
+
+function newNonce(): string {
+  return randomBytes(16).toString("base64url");
+}
+
+/** 通道鑰匙：配對鑰匙推導出來的，打招呼與 poll 回覆的章都用它（標籤永久不改）。 */
+function channelKey(key: Buffer): Buffer {
+  return createHmac("sha256", key).update("touka-local/v5/channel", "ascii").digest();
+}
+
+function keyId(key: Buffer): string {
+  return createHmac("sha256", key).update("touka-local/key-id", "ascii").digest("hex").slice(0, 16);
+}
+
+/** 和 Touka、小幫手相同：欄位照字母排、沒有空白的 JSON（欄位都是 ASCII）做 HMAC-SHA256。 */
+function helloProof(key: Buffer, nonce: string, protocol: number): string {
+  const message = JSON.stringify({ act: "hello", hn: nonce, protocol, v: 2 });
+  return createHmac("sha256", channelKey(key)).update(message, "ascii").digest("hex");
+}
+
+/** poll 回覆的章：蓋的是送出的位元組，不必重新序列化（中文、浮點數都不會對不上）。 */
+function pollStamp(key: Buffer, nonce: string, body: Buffer): string {
+  const message = JSON.stringify({ act: "poll", body: sha256(body), hn: nonce, v: 2 });
+  return createHmac("sha256", channelKey(key)).update(message, "ascii").digest("hex");
+}
+
+async function helloAsHelper(request: APIRequestContext, key: Buffer): Promise<void> {
+  const nonce = newNonce();
+  const response = await request.post(HELLO_URL, {
+    data: { protocol: PROTOCOL, helper_nonce: nonce, key_id: keyId(key) },
+  });
+  expect(response.status()).toBe(200);
+  const body = await response.json();
+  expect(body.protocol).toBe(PROTOCOL);
+  expect(body.proof).toBe(helloProof(key, nonce, PROTOCOL));
+}
 
 async function openLocalHelperTab(page: Page): Promise<void> {
   await openSideMenu(page);
@@ -16,12 +59,33 @@ async function openLocalHelperTab(page: Page): Promise<void> {
   await page.getByRole("heading", { name: "本機小幫手" }).first().waitFor();
 }
 
-function pollAsHelper(request: APIRequestContext, token: string) {
-  return request.post(POLL_URL, {
+/** 扮小幫手輪詢。給了鑰匙就核對回覆原文的章（小幫手核對過才照做）。 */
+async function pollAsHelper(request: APIRequestContext, token: string, key?: Buffer) {
+  const nonce = newNonce();
+  const response = await request.post(POLL_URL, {
     headers: { "X-Touka-Local-Token": token },
-    data: { protocol: PROTOCOL, helper_version: "e2e" },
+    data: { protocol: PROTOCOL, helper_version: "e2e", helper_nonce: nonce, lease: null },
   });
+  if (key !== undefined && response.status() === 200) {
+    expect(response.headers()[SIGNATURE_HEADER]).toBe(pollStamp(key, nonce, await response.body()));
+  }
+  return response;
 }
+
+test("協議第 5 版的章和 Touka、小幫手的固定測資相同", () => {
+  const fixedKey = Buffer.from(Array.from({ length: 32 }, (_, index) => index));
+  expect(keyId(fixedKey)).toBe("5249803156ce5cac");
+  expect(helloProof(fixedKey, "H".repeat(22), 5)).toBe(
+    "0773313f7cf72ff59138563bfe9b7999ee5b93094dd58aaadc3f6e46b4535464",
+  );
+  const body = Buffer.from(
+    '{"cancelled":[],"end_lease":null,"host_mount_roots":[],"job":{"args":{"path":"E2E/相片"},"decide_within":120.0}}',
+    "utf8",
+  );
+  expect(pollStamp(fixedKey, "P".repeat(22), body)).toBe(
+    "294ba69e53af98dd4354eaa2d4875db5b155738a04370e8821470da6f34c7216",
+  );
+});
 
 test("設定頁配對：碼只顯示一次、小幫手連上看得到、解除後舊碼失效", async ({ page, request }, info) => {
   await loginInBrowser(page);
@@ -33,15 +97,17 @@ test("設定頁配對：碼只顯示一次、小幫手連上看得到、解除�
   const title = page.getByText("配對碼（只顯示這一次）");
   await expect(title).toBeVisible();
   const code = (await title.locator("..").locator("code").textContent()) ?? "";
-  const [token, key] = code.split(".");
+  const [token, keyText] = code.split(".");
   expect(token.length).toBeGreaterThan(20);
-  expect(key).toHaveLength(43);
+  expect(keyText).toHaveLength(43);
+  const key = Buffer.from(keyText, "base64url");
   await expect(page.getByText("已配對，小幫手沒有開著")).toBeVisible();
   await shot(page, info, "paired");
 
+  await helloAsHelper(request, key);
   expect((await pollAsHelper(request, WRONG_TOKEN)).status()).toBe(401);
   expect((await pollAsHelper(request, code)).status()).toBe(401);
-  expect((await pollAsHelper(request, token)).status()).toBe(200);
+  expect((await pollAsHelper(request, token, key)).status()).toBe(200);
   await expect(page.getByText("已連線（小幫手版本 e2e）")).toBeVisible({ timeout: 15_000 });
   await shot(page, info, "online");
 
@@ -102,14 +168,16 @@ async function pairAndConnect(page: Page, request: APIRequestContext): Promise<{
   await expect(title).toBeVisible();
   const code = (await title.locator("..").locator("code").textContent()) ?? "";
   const [token, keyText] = code.split(".");
-  expect((await pollAsHelper(request, token)).status()).toBe(200);
+  const key = Buffer.from(keyText, "base64url");
+  await helloAsHelper(request, key);
+  expect((await pollAsHelper(request, token, key)).status()).toBe(200);
   await expect(page.getByText("已連線（小幫手版本 e2e）")).toBeVisible({ timeout: 15_000 });
-  return { token, key: Buffer.from(keyText, "base64url") };
+  return { token, key };
 }
 
-async function nextJob(request: APIRequestContext, token: string): Promise<OpenJob> {
+async function nextJob(request: APIRequestContext, token: string, key: Buffer): Promise<OpenJob> {
   for (let attempt = 0; attempt < 20; attempt += 1) {
-    const body = await (await pollAsHelper(request, token)).json();
+    const body = await (await pollAsHelper(request, token, key)).json();
     if (body.job) return body.job as OpenJob;
   }
   throw new Error("no job reached the helper");
@@ -127,7 +195,7 @@ test("設定頁請小幫手開放資料夾：帶配對鑰匙的章，核准後�
   await askToOpen(page);
   await shot(page, info, "open-waiting");
 
-  const job = await nextJob(request, token);
+  const job = await nextJob(request, token, key);
   expect(job.action).toBe("request_open");
   expect(job.args).toEqual({ path: OPEN_PATH });
   expect(job.decide_within).toBe(120);
@@ -146,9 +214,9 @@ test("設定頁請小幫手開放資料夾：帶配對鑰匙的章，核准後�
 });
 
 test("設定頁請小幫手開放資料夾：小幫手沒有開放時照實顯示", async ({ page, request }, info) => {
-  const { token } = await pairAndConnect(page, request);
+  const { token, key } = await pairAndConnect(page, request);
   await askToOpen(page);
-  const job = await nextJob(request, token);
+  const job = await nextJob(request, token, key);
   const answer = await request.post(RESULT_URL(job.id), {
     headers: { "X-Touka-Local-Token": token },
     data: { status: "refused", code: "not_opened", message: "The user did not open that folder." },
@@ -236,7 +304,7 @@ test("設定頁把開放的資料夾改成只能看：帶配對鑰匙的章，�
   await shot(page, info, "revoke-confirm");
   await page.getByRole("button", { name: "確定", exact: true }).click();
 
-  const job = await nextJob(request, token);
+  const job = await nextJob(request, token, key);
   expect(job.action).toBe("revoke");
   expect(job.args).toEqual({ name: "草稿", path: DRAFTS_PATH, change: "read_only" });
   expect(job.decision.decided_by).toBe("owner_request");

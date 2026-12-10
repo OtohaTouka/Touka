@@ -688,7 +688,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 
 `session_scope_version` 舊列預設 0、公開投影不回傳、UPDATE 不提升；聊天搜尋須同時驗精確靈魂歸屬，不能把 marker 當授權或逐則作者證明（ADR-0277）。所有 writer 一起升級；舊共享頻道不搬移、不續寫。
 
-### 3-K. 資訊安全守衛層：本機小幫手（ADR-0312、ADR-0317、ADR-0320、ADR-0329、ADR-0338）
+### 3-K. 資訊安全守衛層：本機小幫手（ADR-0312、ADR-0317、ADR-0320、ADR-0329、ADR-0338、ADR-0353）
 
 協議的準在 `ToukaProxy/src/models/local_bridge.py`；小幫手不能載入 Touka 的程式，所以 `ToukaLocal/touka_local/protocol.py` 另存一份，`tests/unit/test_local_protocol_parity.py` 核對兩邊相同。
 
@@ -707,6 +707,10 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | 縮小名單的章與驗章（ADR-0330 2b） | Touka `utils/local_bridge_signing.py` 與小幫手 `touka_local/signing.py` 的 `sign_revoke`（`act` 是 `revoke`，三方用同一組固定測資）；小幫手驗章與回報格式在 `touka_local/revoke.py`，縮小在 `grants.py` 的 `shrink`；Touka 怎麼讀回報在 `services/local_bridge.py` 的 `revoke_result_from`、`apply_revoke` |
 | 已開放的直接回、包住上一層（ADR-0330 2b） | 小幫手 `touka_local/open_request.py` 的 `already_open`、`contained_by`、`MAX_CONTAINED_NAMES`（與 Touka `models/local_bridge.py` 的同名常數由 parity 測試核對）；Touka 怎麼讀在 `services/local_bridge.py` 的 `open_result_from` |
 | 一定要帶信任 Origin 的端點 | `ToukaProxy/src/utils/csrf_guard.py` 的 `require_trusted_origin`（開放請求，以及舊的終端核准與拒絕，ADR-0033 修訂 2026-11-24；其他端點照舊 `verify_origin`；信任的來源是 ADR-0337 的 Touka 網頁名單） |
+| 先確認是 Touka、poll 回覆的章（ADR-0353） | 通道鑰匙、鑰匙編號、`sign_hello`、`sign_poll` 在 Touka `utils/local_bridge_signing.py` 與小幫手 `touka_local/signing.py`（小幫手另有 `hello_proof_ok`、`poll_signature_ok`；三方用同一組固定測資）；章的標頭 `SIGNATURE_HEADER` 在兩邊的 `protocol.py`／`models/local_bridge.py`，parity 測試核對；打招呼的格式永久不變 |
+| 打招呼只收本機的 Host（ADR-0353） | `ToukaProxy/src/utils/local_bridge_host.py` 的 `is_loopback_host` |
+| 小幫手回報的租約（Touka 端，只供參考，ADR-0353） | `ToukaProxy/src/services/local_bridge.py` 的 `lease_active`（之後的閘門也只用它）、`lease_status`、`request_end_lease`；上限 `MAX_LEASE_SECONDS` 在 `models/local_bridge.py`，小幫手 `protocol.py` 另存一份 |
+| 本人驗證不 OK 就結束租約的寬鬆查詢（ADR-0353 決定 8） | `ToukaProxy/src/services/local_lease_signal.py` 的 `local_exec_step_up_ok`（只准 `routers/local_bridge.py` 的 poll 用，`tests/unit/test_local_lease_signal.py` 釘住；閘門用 ADR-0352 的嚴格判斷） |
 | 核准前的預覽 | `ToukaProxy/src/services/tool_previews.py`（註冊表 `PREVIEWERS`） |
 | 小幫手沒做成時的說法 | `ToukaProxy/src/services/local_bridge_results.py` |
 | 風險下限 | `ToukaProxy/src/models/safety.py` 的 `MIN_TOOL_RISK` |
@@ -809,7 +813,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/utils/step_up_policy.py` | 常數（票與登記期限、恢復碼數量與長度、TOTP 參數、兩層暫停門檻與上限、恢復嘗試上限、`STEP_UP_TICKET_HEADER`；1b：`WEBAUTHN_*`（RP ID、challenge、期限、把數、大小上限、限速）、`RECOVERY_PENDING_TTL_SEC`、`RECONFIRM_TTL_SEC`、`RESET_REQUEST_DIRNAME`、`RESET_REQUEST_MAX_AGE_SEC`）與純判斷：期限（存發出時間）、暫停、計算窗、請求摘要、表單判斷、恢復碼、一次性憑證、TOTP 秘密封存、通行密鑰接受的來源 `webauthn_origins`。只在這裡定義 |
 | `ToukaProxy/src/utils/totp.py` | RFC 6238 的產生、核對（回傳對上的時間步）與 `otpauth://` 網址 |
 | `ToukaProxy/src/models/step_up.py`、`models/user.py` | users.json 的本人驗證欄位：每處的 `verified_at`、失敗與暫停、恢復嘗試、`fresh_ticket`；帳號層 `User.step_up`。`UserOut` 不帶出 |
-| `ToukaProxy/src/services/step_up_service.py` | TOTP 的登記、確認、驗證、恢復，重發恢復碼、移除 TOTP、關閉、單次票、狀態（經 `_atomic_users_write`）；當下驗證的判斷 `check_fresh_request`（讀 users.json 出錯一律拒絕）；帳號之間的規則 `check_global_change`（管理員對使用者的寫入、還原、下載備份、寫 `.env`）、還原中的旗標 |
+| `ToukaProxy/src/services/step_up_service.py` | TOTP 的登記、確認、驗證、恢復，重發恢復碼、移除 TOTP、關閉、單次票、狀態（經 `_atomic_users_write`）；當下驗證的判斷 `check_fresh_request`（讀 users.json 出錯一律拒絕）；帳號之間的規則 `check_global_change`（管理員對使用者的寫入、還原、下載備份、寫 `.env`）、還原中的旗標；現在有沒有能用的方式 `has_usable_method`（給本機小幫手結束租約的寬鬆查詢，ADR-0353） |
 | `ToukaProxy/src/services/step_up_core.py` | 本人驗證服務共用的唯一一份：`FreshVerification`（帶票的方式版本）、已登記 `is_step_up_enrolled`、能用的 `usable_totp`／`usable_keys`／`has_usable`、恢復進行中 `recovery_until`、失效規則 `methods_changed`／`turn_off`／`remove_or_turn_off`（ADR-0352 第 15 點的表）、失敗與暫停、恢復的前半段 |
 | `ToukaProxy/src/services/step_up_webauthn_service.py`、`step_up_reconfirm_service.py`、`step_up_reset_service.py` | 通行密鑰的登記、驗證、恢復、重試、移除；重新確認還原帶回來的方式（兩步）；管理員重設請求的寫入與 Proxy 啟動時套用（`apply_step_up_reset_requests`，只在 `main.py` 的 lifespan 呼叫） |
 | `ToukaProxy/src/utils/webauthn_ceremony.py` | 唯一匯入 py_webauthn 的模組（測試釘住）：選項、登記與驗證的核對；補套件不做的 `crossOrigin`、`credential_id` 長度、RSA 長度檢查；任何例外都轉成失敗 |

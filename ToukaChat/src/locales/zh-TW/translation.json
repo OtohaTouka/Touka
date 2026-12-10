@@ -2967,7 +2967,10 @@
       "job_gone": "這件工作已經不存在。",
       "result_too_large": "小幫手回傳的結果太大。",
       "not_paired": "還沒有配對小幫手。",
-      "not_paired_human": "只有產生配對碼的人可以請小幫手開放資料夾。"
+      "not_paired_human": "只有產生配對碼的人可以請小幫手開放資料夾。",
+      "needs_new_pairing": "小幫手的配對是舊版的，沒有鑰匙：請在這裡重新產生配對碼，貼到小幫手。",
+      "bad_request": "小幫手送來的請求格式不對。",
+      "pairing_changed": "小幫手的配對已經換過，請把新的配對碼貼到小幫手。"
     },
     "project": {
       "folder_taken": "這個資料夾已經登記成另一個專案；一個資料夾只能是一個專案。",

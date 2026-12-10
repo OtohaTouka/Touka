@@ -17,6 +17,8 @@ from typing import TYPE_CHECKING, Final
 from touka_local.protocol import DECIDED_BY_MODES, DECIDED_BY_OPEN_REQUEST
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from touka_local.protocol import Decision
 
 SIGNATURE_VERSION: Final = 2
@@ -24,6 +26,13 @@ DECISION_KEY_BYTES: Final = 32
 ACT_PROPOSE: Final = "propose"
 ACT_REQUEST_OPEN: Final = "request_open"
 ACT_REVOKE: Final = "revoke"
+# 協議第 5 版：先確認對方是 Touka、poll 回覆原文的章。用推導出的通道鑰匙蓋，
+# 打招呼誰都能叫 Touka 蓋任意隨機數，蓋出來的不能當上面三種章。標籤永久不改。
+ACT_HELLO: Final = "hello"
+ACT_POLL: Final = "poll"
+CHANNEL_KEY_LABEL: Final = "touka-local/v5/channel"
+KEY_ID_LABEL: Final = "touka-local/key-id"
+KEY_ID_CHARS: Final = 16
 
 _NONCE: Final = re.compile(r"[A-Za-z0-9_-]{22}")
 _HEX64: Final = re.compile(r"[0-9a-f]{64}")
@@ -157,6 +166,53 @@ def revoke_signature_ok(
         key, job_id=job_id, nonce=decision.nonce, name=name, path=path, change=change
     )
     return hmac.compare_digest(expected, decision.signature)
+
+
+def _channel_key(key: bytes) -> bytes:
+    return hmac.new(key, CHANNEL_KEY_LABEL.encode("ascii"), hashlib.sha256).digest()
+
+
+def key_id(key: bytes) -> str:
+    """鑰匙編號：打招呼時帶上，Touka 才分得出「配對換了」。由鑰匙單向算出，看不出鑰匙。"""
+    return hmac.new(key, KEY_ID_LABEL.encode("ascii"), hashlib.sha256).hexdigest()[:KEY_ID_CHARS]
+
+
+def sign_hello(key: bytes, *, nonce: str, protocol: int) -> str:
+    """打招呼的章，和 Touka 相同的算法。版號用 Touka 回報的那個。"""
+    return _sign(_channel_key(key), {"act": ACT_HELLO, "hn": nonce, "protocol": protocol})
+
+
+def sign_poll(key: bytes, *, nonce: str, body: bytes) -> str:
+    """Poll 回覆原文的章，和 Touka 相同的算法。綁這次 poll 的隨機數，舊回覆不能重播。"""
+    return _sign(
+        _channel_key(key),
+        {"act": ACT_POLL, "body": hashlib.sha256(body).hexdigest(), "hn": nonce},
+    )
+
+
+def _channel_stamp_ok(
+    key: bytes | None, nonce: str, stamp: str, expected: Callable[[bytes], str]
+) -> bool:
+    if (
+        key is None
+        or len(key) != DECISION_KEY_BYTES
+        or _NONCE.fullmatch(nonce) is None
+        or _HEX64.fullmatch(stamp) is None
+    ):
+        return False
+    return hmac.compare_digest(expected(key), stamp)
+
+
+def hello_proof_ok(key: bytes | None, nonce: str, protocol: int, proof: str) -> bool:
+    """對方是不是拿著同一把配對鑰匙的 Touka。格式不對、沒有鑰匙都算不是。"""
+    return _channel_stamp_ok(
+        key, nonce, proof, lambda k: sign_hello(k, nonce=nonce, protocol=protocol)
+    )
+
+
+def poll_signature_ok(key: bytes | None, nonce: str, body: bytes, signature: str) -> bool:
+    """Poll 回覆的原文是不是 Touka 為這次 poll 蓋的章。不對就整份不用。"""
+    return _channel_stamp_ok(key, nonce, signature, lambda k: sign_poll(k, nonce=nonce, body=body))
 
 
 def split_pairing_code(code: str) -> tuple[str, bytes | None]:

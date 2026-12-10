@@ -9,7 +9,15 @@ from __future__ import annotations
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Final
 
-from touka_local.service import STATE_EXPOSED, STATE_UNPAIRED, STATE_UPGRADE_NEEDED
+from touka_local.service import (
+    STATE_EXPOSED,
+    STATE_NEEDS_NEW_PAIRING,
+    STATE_NOT_TOUKA,
+    STATE_PAIRING_CHANGED,
+    STATE_TOUKA_OLDER,
+    STATE_UNPAIRED,
+    STATE_UPGRADE_NEEDED,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
@@ -37,7 +45,17 @@ MINIMIZE: Final = "minimize"
 # 需要人處理的狀況：服務狀態之外的兩種
 REASON_OPEN_PAUSED: Final = "open_paused"
 REASON_RECORDS_UNREADABLE: Final = "records_unreadable"
-_ATTENTION_STATES: Final = frozenset({STATE_UNPAIRED, STATE_UPGRADE_NEEDED, STATE_EXPOSED})
+_ATTENTION_STATES: Final = frozenset(
+    {
+        STATE_UNPAIRED,
+        STATE_NEEDS_NEW_PAIRING,
+        STATE_PAIRING_CHANGED,
+        STATE_NOT_TOUKA,
+        STATE_TOUKA_OLDER,
+        STATE_UPGRADE_NEEDED,
+        STATE_EXPOSED,
+    }
+)
 
 
 def wants_background(argv: Iterable[str]) -> bool:

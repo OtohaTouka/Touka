@@ -12,7 +12,7 @@
 2. 開一般的 Windows PowerShell（不要用系統管理員，也不要用 PowerShell ISE），貼上這一行，按 Enter：
 
    ```powershell
-   $d=Join-Path $env:TEMP ("touka-helper-"+[guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null; $f=Join-Path $d 'install.ps1'; [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor 3072; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/OtohaTouka/Touka/113b21237dfa9baf20b6087ed932e2ba5ba9199e/ToukaLocal/install.ps1' -OutFile $f; if ((Get-FileHash $f -Algorithm SHA256).Hash -eq '4F321826589F90B0CFA421437AD94849563950928387A704DECDE4D4BDEFBBD8') { powershell -NoProfile -ExecutionPolicy Bypass -File $f -Commit '113b21237dfa9baf20b6087ed932e2ba5ba9199e' -WorkDir $d } else { Remove-Item -Recurse $d; Write-Error 'install.ps1 does not match' }
+   $d=Join-Path $env:TEMP ("touka-helper-"+[guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null; $f=Join-Path $d 'install.ps1'; [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor 3072; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/OtohaTouka/Touka/57013642022aea323ea6c130b32d7d6ac9139238/ToukaLocal/install.ps1' -OutFile $f; if ((Get-FileHash $f -Algorithm SHA256).Hash -eq '5EDAC5C0C0B3A8B997EB2DDA6DA633FFE873596EE532C173FAB9990A2C153668') { powershell -NoProfile -ExecutionPolicy Bypass -File $f -Commit '57013642022aea323ea6c130b32d7d6ac9139238' -WorkDir $d } else { Remove-Item -Recurse $d; Write-Error 'install.ps1 does not match' }
    ```
 
 3. 它會問 Touka 資料夾在哪（完整路徑，例如 `D:\Touka`；重裝時按 Enter 沿用上次的），以及要不要開機自動啟動。小幫手會記下 Touka 資料夾，不讓你把它開放出去。
@@ -22,7 +22,9 @@
 
 **怎麼確認這一行是官方的**：在瀏覽器打開 `https://github.com/OtohaTouka/Touka/commit/` 加上指令裡那串 40 字的 commit，頁面要顯示它在 main（或 dev）上，不能有「This commit does not belong to any branch on this repository」的警告。這只能確認版本，看不出這一行其他地方有沒有被改，所以一定要從官方頁面複製。
 
-**版本不符時**（Touka 或小幫手顯示「版本不符」「不相容」）：先把 Touka 更新到 main 最新，再照 GitHub 上 main 的這個頁面重新安裝。配對和開放的資料夾會保留。
+**版本不符時**（Touka 或小幫手顯示「版本不符」「不相容」「Touka 比較舊」）：先把 Touka 更新到 main 最新，再照 GitHub 上 main 的這個頁面重新安裝。配對和開放的資料夾會保留。
+
+小幫手 0.8.0 用協議第 5 版（[ADR-0353](../docs/architecture/adr/0353-local-helper-runs-programs.md)），Touka 與小幫手要一起更新：舊的小幫手連新的 Touka、新的小幫手連舊的 Touka 都會顯示版本不符。退回舊版 Touka 時，小幫手也要裝回同一個時期的版本。
 
 ### 疑難排解
 
@@ -46,9 +48,11 @@
 
 ## 配對
 
-Touka 網頁：設定 → 本機小幫手 → 產生配對碼，貼到小幫手視窗按儲存。配對碼只顯示一次。如果 Touka 不是跑在 8000 埠，連接埠也要一起改。
+Touka 網頁：設定 → 本機小幫手 → 產生配對碼，貼到小幫手視窗按儲存。配對碼只顯示一次。如果 Touka 不是跑在 8000 埠，連接埠也要一起改。之後 Touka 換埠時，小幫手的連接埠也要跟著改：配對碼裡沒有埠，小幫手連著舊埠時，佔住舊埠的程式可以把通訊轉給 Touka、拿到權杖，畫面照樣顯示已連線；改之前顯示過已連線，就再重新產生一次配對碼。
 
 配對碼裡有一把鑰匙，Touka 用它證明「照模式核准」的決定真的是它給的。2026-11-16 以前產生的配對碼沒有鑰匙，小幫手主視窗會提示；要照 Touka 的模式核准，請重新產生配對碼貼上，再勾主視窗的「照 Touka 的模式核准」（預設不勾，安裝也不會幫你勾）。
+
+0.8.0 起，小幫手每次把配對權杖送出去之前，都先用這把鑰匙確認連到的是 Touka，Touka 交下來的工作也要帶對的章才照做；沒有鑰匙的配對碼連不上，主視窗也不收，請在設定頁重新產生。小幫手說尚未配對、要重新配對，或 Touka 那邊換過配對時，先確認 Touka 真的在跑：用 Docker 的話看 Docker Desktop 裡 Touka 的容器，不要只看網頁（Touka 沒開時，別的程式可以假冒設定頁）；確認之後才到設定頁產生配對碼，不要貼聊天裡或別人給的。小幫手說確認不了對方是 Touka 時，重新配對沒有用：Touka 在跑還是這樣，就是小幫手的連接埠和 Touka 不同，或被別的程式佔住了。
 
 鑰匙存在 Touka 資料夾裡。這台電腦還有別人的 Windows 帳號、或有同步工具讀得到 Touka 資料夾時，對方可以在 Touka 沒開時冒充它，所以這種情況請不要勾，或把 Touka 資料夾的權限限縮到自己的帳號。
 

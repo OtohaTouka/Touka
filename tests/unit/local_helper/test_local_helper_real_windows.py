@@ -39,6 +39,7 @@ from touka_local.view import (
     QUIT_LABEL,
     TRAY_TITLE,
     close_hint_text,
+    connection_text,
     tray_notice,
     tray_tooltip,
 )
@@ -622,6 +623,27 @@ def _press_close(window, monkeypatch: pytest.MonkeyPatch) -> None:
     assert asked == []
 
 
+@pytest.mark.parametrize(
+    "state", ["not_touka", "touka_older", "unpaired", "needs_new_pairing", "pairing_changed"]
+)
+def test_long_connection_texts_wrap_inside_the_window(shown_window, state: str) -> None:
+    """冒充者造成的狀態說明很長，又是唯一的對策（ADR-0353）：狀態列要換行，不能被切掉。"""
+    window, _requests = shown_window
+    window._service.state = state
+    window._refresh()
+    window._root.update()
+    assert window._status.cget("text").endswith(connection_text(state))
+    assert window._status.winfo_reqwidth() <= window._display.px(app_module._MAIN_WRAP)
+    # 狀態列換成好幾行之後，最後放的訊息列（存配對碼的結果寫在這裡）不能被擠出視窗
+    window._notice.configure(text="已儲存。")
+    window._root.update()
+    notice = window._notice
+    assert notice.winfo_ismapped()
+    assert notice.winfo_height() >= notice.winfo_reqheight()
+    bottom = notice.winfo_rooty() + notice.winfo_height()
+    assert bottom <= window._root.winfo_rooty() + window._root.winfo_height()
+
+
 def test_the_close_button_only_hides_the_window(shown_window, monkeypatch) -> None:
     window, _requests = shown_window
     _press_close(window, monkeypatch)
@@ -759,7 +781,8 @@ def test_a_switch_that_cannot_be_saved_shows_as_off(main_window, monkeypatch) ->
     assert switches.following() is False
 
 
-def test_a_new_pairing_code_stores_the_key_and_an_old_one_removes_it(main_window) -> None:
+def test_a_new_pairing_code_stores_the_key_and_a_keyless_one_is_refused(main_window) -> None:
+    """協議第 5 版：沒有鑰匙就確認不了對方是不是 Touka，舊的配對碼不收，原本的配對不動。"""
     window, switches, helper = main_window
     key = bytes(range(32))
     token = "t" * 43
@@ -770,11 +793,10 @@ def test_a_new_pairing_code_stores_the_key_and_an_old_one_removes_it(main_window
     assert "重新產生配對碼" not in window._notice.cget("text")
     window._code.set("u" * 43)
     window._save_pairing()
-    assert switches.decision_key() is None
-    assert settings_module.load_decision_key(helper / settings_module.DECISION_KEY_FILE) is None
+    assert switches.decision_key() == key
+    assert settings_module.load_decision_key(helper / settings_module.DECISION_KEY_FILE) == key
+    assert load_settings(helper / "settings.json").token == token
     assert "重新產生配對碼" in window._notice.cget("text")
-    window._refresh_mode_hint()
-    assert "重新產生配對碼" in window._mode_hint.cget("text")
 
 
 def test_changing_only_the_port_keeps_the_key(main_window) -> None:

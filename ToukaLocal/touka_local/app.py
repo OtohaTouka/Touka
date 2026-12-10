@@ -135,9 +135,7 @@ _RESET_TEXT: Final = (
     "最近一小時照 Touka 的模式做掉的清單，之後不再算進上限。"
     "7 天內搬走、刪掉的位置照樣會擋。確定要重新計算嗎？"
 )
-_KEY_NOT_SAVED: Final = (
-    "配對碼存好了，但鑰匙存不進去：照 Touka 的模式核准先不生效，每份清單都在這裡按。"
-)
+_KEY_NOT_SAVED: Final = "鑰匙存不進去，這次沒有變更。"
 _BATCH_REFRESH_SECONDS: Final = 5.0
 # 提示要解析全部紀錄（照模式的批留 30 天），不用像批次表那麼常更新
 _MODE_HINT_REFRESH_SECONDS: Final = 30.0
@@ -477,7 +475,13 @@ class MainWindow:
     # --- 版面 ---
 
     def _build_status(self, frame: ttk.Frame) -> None:
-        self._status = ttk.Label(frame, text="", font=self._display.font(11, "bold"))
+        # 冒充者造成的狀態說明很長，又是唯一的對策（ADR-0353）：要換行，不能被切掉
+        self._status = ttk.Label(
+            frame,
+            text="",
+            font=self._display.font(11, "bold"),
+            wraplength=self._display.px(_MAIN_WRAP),
+        )
         self._status.pack(anchor="w")
         pairing = ttk.Frame(frame)
         pairing.pack(fill="x", pady=(6, 10))
@@ -565,12 +569,14 @@ class MainWindow:
             self._batch_table.column(
                 column, width=self._display.px(width), stretch=column == "reason"
             )
-        self._batch_table.pack(fill="both", expand=True)
-        buttons = ttk.Frame(frame)
-        buttons.pack(fill="x", pady=(4, 4))
-        ttk.Button(buttons, text="復原這批的搬移", command=self._undo).pack(side="left")
+        # 訊息列與按鈕先從底部放、表格最後放：狀態列變成好幾行時，被擠小的是表格，
+        # 不是存配對碼的結果（pack 空間不夠時先擠最後放的；ADR-0353）
         self._notice = ttk.Label(frame, text="", wraplength=self._display.px(_MAIN_WRAP))
-        self._notice.pack(anchor="w")
+        self._notice.pack(side="bottom", anchor="w")
+        buttons = ttk.Frame(frame)
+        buttons.pack(side="bottom", fill="x", pady=(4, 4))
+        ttk.Button(buttons, text="復原這批的搬移", command=self._undo).pack(side="left")
+        self._batch_table.pack(fill="both", expand=True)
 
     # --- 動作 ---
 
@@ -580,37 +586,52 @@ class MainWindow:
     def _save_pairing(self) -> None:
         code = self._code.get().strip()
         # 配對碼是「權杖.鑰匙」；只改連接埠時權杖和鑰匙都不動
-        token, key = split_pairing_code(code) if code else (self._settings.token, None)
+        if code:
+            token, key = split_pairing_code(code)
+            if key is None:
+                # 沒有鑰匙就確認不了對方是不是 Touka（協議第 5 版），不收
+                self._say(refusal_text("needs_new_pairing"))
+                return
+        else:
+            token, key = self._settings.token, self._switches.decision_key()
         try:
             port = check_port(int(self._port.get()) if self._port.get().isdecimal() else 0)
-            client = (
-                ToukaClient(port=port, token=token, helper_version=__version__)
-                if token is not None
-                else None
-            )
+            client = _client_for(port, token, key)
         except Refused as exc:
             self._say(refusal_text(exc.code))
+            return
+        old_key = self._switches.decision_key()
+        if code and not self._replace_key(key):
             return
         settings = Settings(port=port, token=token, touka_folder=self._settings.touka_folder)
         try:
             save_settings(self._settings_file, settings)
         except OSError:
+            if code:
+                self._restore_key(old_key)
             self._say("設定存不進去，這次沒有變更。")
             return
         self._settings = settings
-        message = self._save_key(key) if code else "已儲存。"
-        self._service.replace_client(client)
+        self._service.replace_client(client, needs_new_pairing=token is not None and key is None)
         self._code.set("")
-        self._say(message)
+        self._say(pairing_saved_text(has_key=True) if code else "已儲存。")
         self._refresh_mode_hint()
 
-    def _save_key(self, key: bytes | None) -> str:
-        """換了配對碼就換鑰匙；舊的配對碼沒有鑰匙，舊鑰匙要刪掉。"""
+    def _replace_key(self, key: bytes | None) -> bool:
+        """先存鑰匙：存不進去就不換權杖，不會變成新權杖配舊鑰匙。"""
         try:
             self._switches.set_key(key)
         except OSError:
-            return _KEY_NOT_SAVED
-        return pairing_saved_text(has_key=key is not None)
+            self._say(_KEY_NOT_SAVED)
+            return False
+        return True
+
+    def _restore_key(self, key: bytes | None) -> None:
+        """權杖存不進去時把鑰匙換回原本的；再失敗就只能等人重新貼配對碼。"""
+        try:
+            self._switches.set_key(key)
+        except OSError:
+            logger.warning("restoring the previous pairing key failed")
 
     def _toggle_following(self) -> None:
         enabled = self._following.get()
@@ -962,11 +983,16 @@ def _log_window_error(*details: Any) -> None:
     logger.error("a window callback failed", exc_info=details)
 
 
-def _make_client(settings: Settings) -> ToukaClient | None:
-    if settings.token is None:
+def _client_for(port: int, token: str | None, key: bytes | None) -> ToukaClient | None:
+    """有權杖也有鑰匙才建立連線；沒有鑰匙確認不了對方是不是 Touka。"""
+    if token is None or key is None:
         return None
+    return ToukaClient(port=port, token=token, key=key, helper_version=__version__)
+
+
+def _make_client(settings: Settings, key: bytes | None) -> ToukaClient | None:
     try:
-        return ToukaClient(port=settings.port, token=settings.token, helper_version=__version__)
+        return _client_for(settings.port, settings.token, key)
     except Refused:
         return None
 
@@ -1022,7 +1048,7 @@ def main() -> int:
     )
     gate = ApprovalGate(clock=time.monotonic)
     switches = ModeSwitches(helper_dir)
-    client = _make_client(settings)
+    client = _make_client(settings, switches.decision_key())
     service = HelperService(
         client=client,
         operations=operations,
@@ -1034,6 +1060,8 @@ def main() -> int:
         following=switches.following,
         mode_reset=switches.reset_at,
     )
+    if client is None and settings.token is not None:
+        service.replace_client(None, needs_new_pairing=True)
     stop = threading.Event()
     threading.Thread(target=service.run, args=(stop,), daemon=True).start()
     # 要在建立任何視窗之前宣告，否則 Windows 會把整個視窗當圖片放大

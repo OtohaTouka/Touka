@@ -98,6 +98,9 @@ ADMIN_REQUIRED: list[dict[str, str]] = [
     {"method": "get", "path": "/local-bridge/folders"},
     # 配對的人在設定頁拿掉或改成只能讀（ADR-0330 2b）
     {"method": "post", "path": "/local-bridge/folders/revoke"},
+    # 配對的人看小幫手回報的租約、要求結束（協議第 5 版；收回租約不驗本人驗證）
+    {"method": "get", "path": "/local-bridge/lease"},
+    {"method": "post", "path": "/local-bridge/lease/end"},
 
     # ── 舊的終端核准與事件串流（terminal.py，人類 admin，ADR-0033 修訂 2026-11-24）
     {"method": "get", "path": "/terminal/stream"},

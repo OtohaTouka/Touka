@@ -13,7 +13,14 @@ import threading
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
-from touka_local.connection import AuthLost, ConnectionLost, ProtocolMismatch
+from touka_local.connection import (
+    AuthLost,
+    ConnectionLost,
+    HelloRefused,
+    NotTouka,
+    ProtocolMismatch,
+    ToukaOlder,
+)
 from touka_local.errors import Refused
 from touka_local.floors import plan_entries, window_reason
 from touka_local.folder_report import FolderReporter
@@ -71,6 +78,11 @@ STATE_OFFLINE: Final = "offline"
 STATE_UNPAIRED: Final = "unpaired"
 STATE_UPGRADE_NEEDED: Final = "upgrade_needed"
 STATE_EXPOSED: Final = "exposed"
+# 協議第 5 版：打招呼確認不了對方、Touka 太舊、配對要重新產生。都沒驗證過，只改顯示
+STATE_NOT_TOUKA: Final = "not_touka"
+STATE_TOUKA_OLDER: Final = "touka_older"
+STATE_NEEDS_NEW_PAIRING: Final = "needs_new_pairing"
+STATE_PAIRING_CHANGED: Final = "pairing_changed"
 
 NOTICE_NOT_CONFIRMED: Final = "not_confirmed"
 NOTICE_NOT_DELIVERED: Final = "result_not_delivered"
@@ -145,8 +157,8 @@ _MODEL_MESSAGES: Final = {
 class Client(Protocol):
     """Touka 的連線。"""
 
-    def poll(self) -> PollResponse:
-        """拿下一件工作。"""
+    def poll(self, *, lease: tuple[str, int] | None) -> PollResponse:
+        """先確認對方是 Touka，再拿下一件工作；順便回報租約（編號、剩下秒數）。"""
 
     def confirm(self, job_id: str) -> bool:
         """確認工作還在。"""
@@ -255,6 +267,7 @@ class HelperService:
         self._open_nonces: list[str] = []
         self._open_pause = OpenPause()
         self.state = STATE_STARTING if client is not None else STATE_UNPAIRED
+        self._end_lease_asked = False
         # 開放名單的回報（ADR-0330）：每次啟動一個新的編號，Touka 靠它知道修改次數從頭算
         self._instance = secrets.token_urlsafe(16)
         self._reporter = FolderReporter(clock=clock)
@@ -286,13 +299,19 @@ class HelperService:
         with self._lock:
             return self._running is not None
 
-    def replace_client(self, client: Client | None) -> None:
-        """配對換了。舊配對時發出的預覽號碼一起作廢。"""
+    def replace_client(self, client: Client | None, *, needs_new_pairing: bool = False) -> None:
+        """配對換了。舊配對時發出的預覽號碼一起作廢。
+
+        ``needs_new_pairing``：有權杖卻沒有鑰匙（舊配對碼），確認不了對方，要重新配對。
+        """
         with self._lock:
             self._previews.clear()
         self._client = client
         self._reporter.connection_lost()
-        self.state = STATE_STARTING if client is not None else STATE_UNPAIRED
+        if client is not None:
+            self.state = STATE_STARTING
+        else:
+            self.state = STATE_NEEDS_NEW_PAIRING if needs_new_pairing else STATE_UNPAIRED
 
     # --- 輪詢 ---
 
@@ -308,10 +327,26 @@ class HelperService:
         if client is None:
             return False
         try:
-            self._handle(client.poll())
+            # 租約要到下一版才有，這一版永遠回報沒有
+            self._handle(client.poll(lease=None))
         except AuthLost:
+            # 打招呼核對過之後才送權杖；但 401 本身沒有章，打招呼之後才佔到埠的程式也回得出來，
+            # 最壞讓小幫手放棄手上的工作、顯示「尚未配對」（只會少做；ADR-0353 後果）
             self.state = STATE_UNPAIRED
             self._abandon_work()
+            self._reporter.connection_lost()
+            return False
+        except HelloRefused as exc:
+            # 沒驗證過：冒充者也說得出來，只改顯示，不關視窗、不中斷進行中的批次
+            self.state = exc.state
+            self._reporter.connection_lost()
+            return False
+        except NotTouka:
+            self.state = STATE_NOT_TOUKA
+            self._reporter.connection_lost()
+            return False
+        except ToukaOlder:
+            self.state = STATE_TOUKA_OLDER
             self._reporter.connection_lost()
             return False
         except (ProtocolMismatch, ProtocolError):
@@ -329,6 +364,12 @@ class HelperService:
             return False
         self._report_folders(client)
         return True
+
+    def _note_end_lease(self, asked: bool) -> None:
+        """Touka 要結束租約。這一版還沒有租約，只在開始要求時記一筆。"""
+        if asked and not self._end_lease_asked:
+            logger.info("Touka asked to end the lease; this helper version holds no lease")
+        self._end_lease_asked = asked
 
     def _report_folders(self, client: Client) -> None:
         """輪詢成功之後，該送的時候把開放名單送給 Touka（ADR-0330）。
@@ -354,6 +395,7 @@ class HelperService:
         self._reporter.record(revision, exposed=exposed, ok=ok)
 
     def _handle(self, response: PollResponse) -> None:
+        self._note_end_lease(response.end_lease is not None)
         self._grants.set_mount_roots(response.host_mount_roots)
         exposed = self._grants.helper_is_exposed()
         self.state = STATE_EXPOSED if exposed else STATE_ONLINE

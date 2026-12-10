@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import re
 import secrets
 from collections import deque
@@ -27,9 +28,11 @@ from src.models.local_bridge import (
     PROTOCOL_VERSION,
     UNSAFE_TEXT_PATTERN,
     LocalDecision,
+    LocalEndLease,
     LocalFolderList,
     LocalJob,
     LocalJobResult,
+    LocalLeaseStatus,
     LocalOpenResult,
     LocalPollResponse,
     LocalRevokeResult,
@@ -45,7 +48,12 @@ from src.utils.time_utils import get_monotonic_ms
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from src.models.local_bridge import LocalFolderEntry, LocalFolderReport, LocalRevokeRequest
+    from src.models.local_bridge import (
+        LocalFolderEntry,
+        LocalFolderReport,
+        LocalLeaseReport,
+        LocalRevokeRequest,
+    )
 
 MAX_PENDING_JOBS: Final = 8
 MAX_CANCELLED_IDS: Final = 32
@@ -222,6 +230,10 @@ class LocalBridge:
         # 開放名單與版本不符（ADR-0330），都只在記憶體；換配對時清掉
         self._report: _FolderReport | None = None
         self._mismatch: tuple[float, int] | None = None
+        # 小幫手回報的租約（編號, 用 Touka 時鐘算的到期時間）與「要結束哪個」，只在記憶體。
+        # 只供參考：真正決定能不能跑的是小幫手；有權杖的人也能假造回報。
+        self._lease: tuple[str, float] | None = None
+        self._end_lease_id: str | None = None
 
     @property
     def online(self) -> bool:
@@ -250,6 +262,45 @@ class LocalBridge:
         """權杖對、版本不同的輪詢。呼叫端要先驗過權杖，別人留不下紀錄。"""
         if protocol != PROTOCOL_VERSION and _MIN_NOTED_PROTOCOL <= protocol <= _MAX_NOTED_PROTOCOL:
             self._mismatch = (self._clock(), protocol)
+
+    def lease_active(self) -> bool:
+        """小幫手在線、回報有租約、還沒到期。
+
+        只反映小幫手的回報（本人驗證不 OK 時路由不記租約）；PR 6 的閘門用它之外，
+        派工當下還要另外嚴格查本人驗證（ADR-0353）。
+        """
+        lease = self._lease
+        return self.online and lease is not None and self._clock() < lease[1]
+
+    def lease_status(self) -> LocalLeaseStatus:
+        """設定頁看的租約狀態（只給配對的人）。"""
+        lease = self._lease
+        if lease is None or not self.lease_active():
+            return LocalLeaseStatus(state="none")
+        remaining = math.ceil(lease[1] - self._clock())
+        return LocalLeaseStatus(state="active", lease_id=lease[0], remaining_seconds=remaining)
+
+    def request_end_lease(self, lease_id: str) -> bool:
+        """配對的人要小幫手結束這個租約。不是目前有效的那個就不記，回 False。"""
+        lease = self._lease
+        if lease is None or lease[0] != lease_id or not self.lease_active():
+            return False
+        self._end_lease_id = lease_id
+        self._notify()
+        return True
+
+    def _note_lease(self, lease: LocalLeaseReport | None) -> None:
+        """記下這次 poll 回報的租約。小幫手放掉或換了租約，「要結束」就清掉。"""
+        if lease is None:
+            self._lease = None
+        else:
+            self._lease = (lease.id, self._clock() + lease.remaining_seconds)
+        if lease is None or lease.id != self._end_lease_id:
+            self._end_lease_id = None
+
+    def _end_lease_reply(self) -> LocalEndLease | None:
+        lease_id = self._end_lease_id
+        return None if lease_id is None else LocalEndLease(lease_id=lease_id)
 
     def accept_report(self, generation: int, report: LocalFolderReport) -> None:
         """收下小幫手回報的開放名單。別的配對的、同一次啟動裡較舊的都不收。"""
@@ -323,8 +374,9 @@ class LocalBridge:
         if request.change == "remove":
             folders = tuple(e for e, hit in zip(report.folders, same, strict=True) if not hit)
         else:
+            # 改成只能讀時一併不可執行（可以跑程式的資料夾一定可寫）
             folders = tuple(
-                e.model_copy(update={"writable": False}) if hit else e
+                e.model_copy(update={"writable": False, "executable": False}) if hit else e
                 for e, hit in zip(report.folders, same, strict=True)
             )
         self._report = replace(report, folders=folders, revision=revision)
@@ -340,6 +392,8 @@ class LocalBridge:
         self._helper_version = None
         self._report = None
         self._mismatch = None
+        self._lease = None
+        self._end_lease_id = None
         for job in self._jobs.values():
             job.result = _failure(CODE_RESULT_UNKNOWN if job.may_have_run else CODE_PAIRING_CHANGED)
         self._jobs.clear()
@@ -372,11 +426,21 @@ class LocalBridge:
         )
 
     async def poll(
-        self, generation: int, helper_version: str, *, hold: float = POLL_HOLD_SECONDS
+        self,
+        generation: int,
+        helper_version: str,
+        *,
+        hold: float = POLL_HOLD_SECONDS,
+        lease: LocalLeaseReport | None = None,
     ) -> LocalPollResponse | None:
-        """等下一件工作。回 None 表示這個權杖世代已經作廢。"""
+        """等下一件工作。回 None 表示這個權杖世代已經作廢。
+
+        要結束租約時馬上回，不等；小幫手放掉租約後下一次 poll 就不再帶。
+        """
         if self._generation is None:
             self._generation = generation
+        if generation == self._generation:
+            self._note_lease(lease)
         self._poll_seq += 1
         mine = self._poll_seq
         self._notify()
@@ -391,9 +455,12 @@ class LocalBridge:
             self._helper_version = helper_version
             job = self._next_job()
             cancelled = self._drain_cancelled()
-            if job is not None or cancelled:
+            end_lease = self._end_lease_reply()
+            if job is not None or cancelled or end_lease is not None:
                 return LocalPollResponse(
-                    job=self._describe(job) if job is not None else None, cancelled=cancelled
+                    job=self._describe(job) if job is not None else None,
+                    cancelled=cancelled,
+                    end_lease=end_lease,
                 )
             # 假時鐘不會自己走，實際經過時間也算，測試和實際都不會卡住
             elapsed = _monotonic_seconds() - started

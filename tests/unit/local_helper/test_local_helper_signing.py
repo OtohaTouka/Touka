@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
+
 import pytest
 from touka_local.protocol import Decision
 from touka_local.signing import (
     decision_signature_ok,
+    hello_proof_ok,
+    key_id,
     open_request_signature_ok,
+    poll_signature_ok,
     revoke_signature_ok,
     sign_decision,
+    sign_hello,
     sign_open_request,
+    sign_poll,
     sign_revoke,
     split_pairing_code,
     text_fingerprint,
@@ -237,3 +246,112 @@ def test_revoke_and_open_stamps_cannot_stand_in_for_each_other() -> None:
         "read_only",
         _revoke_decision(shown=text_fingerprint(REVOKE_PATH), signature=as_open),
     )
+
+
+# ── 協議第 5 版：先確認對方是 Touka（打招呼），poll 的回覆原文蓋章 ──────────────────
+# 用配對鑰匙推導出的通道鑰匙蓋，和決定、開放、拿掉的章不能互用。固定測資和 Touka 那份相同。
+KEY_ID = "5249803156ce5cac"
+HELLO_NONCE = "H" * 22
+HELLO_PROOF = "0773313f7cf72ff59138563bfe9b7999ee5b93094dd58aaadc3f6e46b4535464"
+POLL_NONCE = "P" * 22
+# 原文含非 ASCII 與浮點數：核對的是位元組，不是重新序列化的物件
+POLL_BODY = (
+    '{"cancelled":[],"end_lease":null,"host_mount_roots":[],'
+    '"job":{"args":{"path":"E2E/相片"},"decide_within":120.0}}'
+).encode()
+POLL_SIGNATURE = "294ba69e53af98dd4354eaa2d4875db5b155738a04370e8821470da6f34c7216"
+
+
+def _raw_key_stamp(fields: dict[str, object]) -> str:
+    """直接用配對鑰匙（沒推導）蓋的章：不能被接受。"""
+    message = json.dumps(
+        {**fields, "v": 2}, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+    ).encode("ascii")
+    return hmac.new(KEY, message, hashlib.sha256).hexdigest()
+
+
+def test_channel_stamps_match_the_shared_vectors() -> None:
+    assert key_id(KEY) == KEY_ID
+    assert sign_hello(KEY, nonce=HELLO_NONCE, protocol=5) == HELLO_PROOF
+    assert sign_poll(KEY, nonce=POLL_NONCE, body=POLL_BODY) == POLL_SIGNATURE
+
+
+def test_a_good_hello_and_poll_are_accepted() -> None:
+    assert hello_proof_ok(KEY, HELLO_NONCE, 5, HELLO_PROOF)
+    assert poll_signature_ok(KEY, POLL_NONCE, POLL_BODY, POLL_SIGNATURE)
+
+
+def test_the_proof_follows_the_protocol_touka_reports() -> None:
+    """以後的 Touka 回別的版號時，小幫手用回應裡的版號核對（打招呼格式永久不變）。"""
+    proof_6 = sign_hello(KEY, nonce=HELLO_NONCE, protocol=6)
+    assert hello_proof_ok(KEY, HELLO_NONCE, 6, proof_6)
+    assert not hello_proof_ok(KEY, HELLO_NONCE, 5, proof_6)
+
+
+@pytest.mark.parametrize(
+    ("key", "nonce", "protocol", "proof"),
+    [
+        (KEY, "G" * 22, 5, HELLO_PROOF),  # 別次打招呼的隨機數
+        (bytes(32), HELLO_NONCE, 5, HELLO_PROOF),  # 別把鑰匙
+        (None, HELLO_NONCE, 5, HELLO_PROOF),  # 沒有鑰匙
+        (KEY, HELLO_NONCE, 5, HELLO_PROOF.upper()),  # 格式不對
+        (KEY, HELLO_NONCE, 5, HELLO_PROOF[:-1]),
+        (KEY, "short", 5, HELLO_PROOF),
+        (KEY, HELLO_NONCE, 5, POLL_SIGNATURE),  # poll 的章
+        (KEY, HELLO_NONCE, 5, _raw_key_stamp({"act": "hello", "hn": HELLO_NONCE, "protocol": 5})),
+    ],
+)
+def test_anything_wrong_means_not_touka(
+    key: bytes | None, nonce: str, protocol: int, proof: str
+) -> None:
+    assert not hello_proof_ok(key, nonce, protocol, proof)
+
+
+@pytest.mark.parametrize(
+    ("key", "nonce", "body", "signature"),
+    [
+        (KEY, "Q" * 22, POLL_BODY, POLL_SIGNATURE),  # 前一次 poll 的回覆（重播）
+        (KEY, POLL_NONCE, POLL_BODY.replace(b"120.0", b"120.1"), POLL_SIGNATURE),  # 改一個位元組
+        (KEY, POLL_NONCE, POLL_BODY + b" ", POLL_SIGNATURE),
+        (bytes(32), POLL_NONCE, POLL_BODY, POLL_SIGNATURE),
+        (None, POLL_NONCE, POLL_BODY, POLL_SIGNATURE),
+        (KEY, POLL_NONCE, POLL_BODY, ""),
+        (KEY, POLL_NONCE, POLL_BODY, sign_hello(KEY, nonce=POLL_NONCE, protocol=5)),
+        (
+            KEY,
+            POLL_NONCE,
+            POLL_BODY,
+            _raw_key_stamp(
+                {"act": "poll", "body": hashlib.sha256(POLL_BODY).hexdigest(), "hn": POLL_NONCE}
+            ),
+        ),
+    ],
+)
+def test_anything_wrong_means_the_poll_reply_is_not_used(
+    key: bytes | None, nonce: str, body: bytes, signature: str
+) -> None:
+    assert not poll_signature_ok(key, nonce, body, signature)
+
+
+def test_hello_stamps_cannot_stand_in_for_decisions() -> None:
+    """打招呼誰都能叫 Touka 蓋任意隨機數；蓋出來的不能當開放或決定的章。"""
+    proof = sign_hello(KEY, nonce=OPEN_NONCE, protocol=5)
+    assert not open_request_signature_ok(
+        KEY,
+        "job-1",
+        OPEN_PATH,
+        Decision(
+            nonce=OPEN_NONCE,
+            digest=text_fingerprint(OPEN_PATH),
+            shown=text_fingerprint(OPEN_PATH),
+            decided_by="owner_request",
+            signature=proof,
+        ),
+    )
+    assert not decision_signature_ok(KEY, "job-1", _decision(nonce=OPEN_NONCE, signature=proof))
+
+
+def test_the_key_id_does_not_reveal_the_key() -> None:
+    assert len(key_id(KEY)) == 16
+    assert key_id(KEY) != key_id(bytes(32))
+    assert KEY.hex()[:16] != key_id(KEY)

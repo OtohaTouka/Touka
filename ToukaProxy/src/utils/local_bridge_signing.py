@@ -21,6 +21,14 @@ PAIRING_CODE_SEPARATOR: Final = "."
 ACT_PROPOSE: Final = "propose"
 ACT_REQUEST_OPEN: Final = "request_open"
 ACT_REVOKE: Final = "revoke"
+# 協議第 5 版：小幫手先確認對方是 Touka（打招呼），poll 回覆的原文蓋章。
+# 用配對鑰匙推導出的通道鑰匙蓋：打招呼沒驗證身分、誰都能叫 Touka 蓋任意隨機數，
+# 蓋出來的章不能當上面三種章用。標籤永久不改（打招呼的格式之後的版本也不變）。
+ACT_HELLO: Final = "hello"
+ACT_POLL: Final = "poll"
+CHANNEL_KEY_LABEL: Final = "touka-local/v5/channel"
+KEY_ID_LABEL: Final = "touka-local/key-id"
+KEY_ID_CHARS: Final = 16
 
 DECIDED_BY_CARD: Final = "user_card"
 DECIDED_BY_REVIEWER: Final = "auto_review"
@@ -120,6 +128,28 @@ def sign_revoke(key: bytes, *, job_id: str, nonce: str, name: str, path: str, ch
             "nonce": nonce,
             "shown": text_fingerprint(name),
         },
+    )
+
+
+def _channel_key(key: bytes) -> bytes:
+    return hmac.new(key, CHANNEL_KEY_LABEL.encode("ascii"), hashlib.sha256).digest()
+
+
+def key_id(key: bytes) -> str:
+    """鑰匙編號：小幫手打招呼時帶上，對不上就是配對換了。由鑰匙單向算出，看不出鑰匙。"""
+    return hmac.new(key, KEY_ID_LABEL.encode("ascii"), hashlib.sha256).hexdigest()[:KEY_ID_CHARS]
+
+
+def sign_hello(key: bytes, *, nonce: str, protocol: int) -> str:
+    """打招呼的章：證明 Touka 拿著同一把配對鑰匙。綁小幫手的隨機數與 Touka 的版號。"""
+    return _sign(_channel_key(key), {"act": ACT_HELLO, "hn": nonce, "protocol": protocol})
+
+
+def sign_poll(key: bytes, *, nonce: str, body: bytes) -> str:
+    """Poll 回覆原文的章。綁這次 poll 的隨機數，錄下來的舊回覆核對不過。"""
+    return _sign(
+        _channel_key(key),
+        {"act": ACT_POLL, "body": hashlib.sha256(body).hexdigest(), "hn": nonce},
     )
 
 

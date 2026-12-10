@@ -872,6 +872,24 @@ export const ERRORS = {
     msg: "只有產生配對碼的人可以請小幫手開放資料夾",
     i18n: "error.local_helper.not_paired_human"
   },
+  LOCAL_HELPER_NEEDS_NEW_PAIRING: {
+    id: 7007,
+    status: 409,
+    msg: "小幫手的配對是舊版的，沒有鑰匙：請到設定頁重新產生配對碼",
+    i18n: "error.local_helper.needs_new_pairing"
+  },
+  LOCAL_HELPER_BAD_REQUEST: {
+    id: 7008,
+    status: 400,
+    msg: "小幫手送來的請求格式不對",
+    i18n: "error.local_helper.bad_request"
+  },
+  LOCAL_HELPER_PAIRING_CHANGED: {
+    id: 7009,
+    status: 409,
+    msg: "小幫手的配對已經換過，請貼新的配對碼",
+    i18n: "error.local_helper.pairing_changed"
+  },
   DEV_CHANNEL_INVALID_TOKEN: {
     id: 8001,
     status: 401,
