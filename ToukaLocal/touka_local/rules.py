@@ -212,3 +212,124 @@ def is_secret_name(name: str) -> bool:
 def is_unusual_file(name: str) -> bool:
     """可執行或腳本類的副檔名，核准時要特別標出來。"""
     return _extension(name) in _UNUSUAL_EXTENSIONS
+
+
+# --- 會被你的身分自動執行或載入的項目（ADR-0353 PR 3b）：開放成可以跑程式之前列給你看 ---
+
+# 這些資料夾本身與裡面的檔（編輯器與 AI 工具打開資料夾時會讀、會跑）
+_AUTO_RUN_FOLDERS: Final = frozenset(
+    {
+        ".vscode",
+        ".idea",
+        ".claude",
+        ".codex",
+        ".agents",
+        ".cursor",
+        ".gemini",
+        ".windsurf",
+        ".devcontainer",
+        ".continue",
+        ".zed",
+    }
+)
+# AI 工具打開資料夾時會讀的指示與會啟動的 MCP 伺服器、MSBuild 自動匯入的檔
+_AUTO_RUN_FILES: Final = frozenset(
+    {
+        ".gitmodules",
+        "desktop.ini",
+        "autorun.inf",
+        ".mcp.json",
+        "claude.md",
+        "agents.md",
+        "gemini.md",
+        "directory.build.props",
+        "directory.build.targets",
+    }
+)
+_AUTO_RUN_EXTENSIONS: Final = frozenset(
+    {
+        ".lnk",
+        ".url",
+        ".website",
+        ".scf",
+        ".library-ms",
+        ".searchconnector-ms",
+        ".theme",
+        ".themepack",
+    }
+)
+# cmd 會先跑目前資料夾裡和常用指令同名的程式
+COMMON_COMMANDS: Final = frozenset(
+    {
+        "git",
+        "python",
+        "python3",
+        "py",
+        "pip",
+        "pip3",
+        "node",
+        "npm",
+        "npx",
+        "cmd",
+        "powershell",
+        "pwsh",
+        "where",
+        "curl",
+        "uv",
+        "conda",
+    }
+)
+_COMMAND_EXTENSIONS: Final = frozenset(
+    {".com", ".exe", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msc"}
+)
+_GIT_HOOKS: Final = "hooks"
+_GIT_CONFIG: Final = "config"
+_SAMPLE_SUFFIX: Final = ".sample"
+
+
+def _inside_git(folded: Sequence[str]) -> bool:
+    """``.git`` 底下會被 git 用你的身分執行或讀的：任何深度的 hooks 與 config*（含子模組）。"""
+    index = folded.index(GIT_FOLDER)
+    rest = folded[index + 1 :]
+    return not rest or _GIT_HOOKS in rest or rest[-1].startswith(_GIT_CONFIG)
+
+
+def is_auto_run_entry(parts: Sequence[str], *, is_dir: bool, pathext: Sequence[str]) -> bool:
+    """這一項（資料夾裡的相對路徑）會不會被你的身分自動執行或載入。
+
+    ``pathext`` 是這台電腦的 PATHEXT，和固定清單合併：和常用指令同名的程式不論副檔名大小寫都算。
+    """
+    folded = [part.casefold() for part in parts]
+    name = folded[-1]
+    if GIT_FOLDER in folded:
+        return _inside_git(folded)
+    if any(part in _AUTO_RUN_FOLDERS for part in folded[:-1]):
+        return True
+    if is_dir:
+        return name in _AUTO_RUN_FOLDERS
+    if name in _AUTO_RUN_FILES or _extension(name) in _AUTO_RUN_EXTENSIONS:
+        return True
+    stem, dot, _suffix = name.rpartition(".")
+    extensions = _COMMAND_EXTENSIONS | {ext.casefold() for ext in pathext}
+    return bool(dot) and stem in COMMON_COMMANDS and _extension(name) in extensions
+
+
+def auto_run_sort_key(rel: str) -> tuple[bool, int, str]:
+    """顯示順序：最上層 repo 的 hooks 與 config 最前，接著任何一層 repo 真的 hook 與 config.
+
+    最上層 repo 自己的 ``.git`` 也排最前；git 範例排最後。其他 git 的與和常用指令同名的
+    再其次。一類只列前幾百筆：幾十個 clone 的 ``.git`` 資料夾與 venv 裡的程式也擠不掉
+    真的 hook。
+    """
+    folded = rel.casefold()
+    parts = folded.split("\\")
+    if GIT_FOLDER in parts:
+        rest = parts[parts.index(GIT_FOLDER) + 1 :]
+        top = parts[0] == GIT_FOLDER and (not rest or rest[0] in (_GIT_HOOKS, _GIT_CONFIG))
+        real = bool(rest) and (rest[-1].startswith(_GIT_CONFIG) or _GIT_HOOKS in rest[:-1])
+        tier = 0 if top else 1 if real else 2
+    elif parts[-1].rpartition(".")[0] in COMMON_COMMANDS:
+        tier = 2
+    else:
+        tier = 3
+    return (folded.endswith(_SAMPLE_SUFFIX), tier, folded)

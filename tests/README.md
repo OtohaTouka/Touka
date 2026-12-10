@@ -295,6 +295,11 @@ tests/
 | `unit/local_helper/test_local_helper_revoke.py` | ADR-0330 2b：設定頁縮小開放名單：驗章、名稱與路徑都要對上、只會縮小、一次性號碼、主視窗說明 |
 | `unit/local_helper/test_local_helper_bootstrap.py` | ADR-0329：一行指令安裝的雜湊清單、README 那一行與 commit 核對、install.ps1 的安全檢查與冷卻期 |
 | `unit/local_helper/test_local_helper_real_windows.py` | ADR-0312：只在真 Windows 跑：不覆蓋、連結、隱藏屬性、完整搬移與復原；單一實例鎖與叫出主視窗的命名事件（測試用自己的名稱）、開機收起主視窗、× 收起或最小化、叫出、最小化浮出、結束小幫手；ADR-0338：主視窗和系統匣的接線（左鍵、選單只有兩項、從選單結束先叫出再問、對話框開著只問一次、提示與通知、建不起來時的說明、核准視窗不受影響），真的 `tk systray`（Tk 8.6 安靜地建不起來、Tk 9.0 建得起來）、tkinter 真的取的按鈕名稱過得了核對 |
+| `unit/local_helper/test_local_helper_exec_grants.py` | ADR-0353 PR 3b：可以跑程式的資料夾在名單裡：檔案格式、只能從主視窗開、收回整筆拿掉並記住、曾經可以跑程式的位置要先走訪、基準就是看過的清單、新建空資料夾、檔案工具看不到 |
+| `unit/local_helper/test_local_helper_exec_locations.py` | ADR-0353 PR 3b：可以跑程式的位置規則：使用者與已知資料夾、PATH、工具會自動讀的位置和它們的上層，比實際位置，讀不到就拒絕 |
+| `unit/local_helper/test_local_helper_auto_run.py` | ADR-0353 PR 3b：哪些項目算會被你的身分自動執行或載入（git、編輯器與 AI 工具設定、捷徑、和常用指令同名的程式） |
+| `unit/local_helper/test_local_helper_executable_scan.py` | ADR-0353 PR 3b：開放前的唯讀走訪：遇到連結、硬連結、讀不到就拒絕，上限、取消、進度、雜湊與背景走訪 |
+| `unit/local_helper/test_local_helper_exec_view.py` | ADR-0353 PR 3b：走訪清單、拒絕原因與使用守則的文字 |
 | `unit/local_helper/test_local_helper_display.py` | ADR-0312：小幫手視窗跟著螢幕縮放的倍數、字型選擇、宣告縮放失敗不影響服務 |
 | `unit/test_local_protocol_parity.py` | ADR-0312：小幫手和 Touka 兩份協議相同 |
 | `unit/test_local_bridge_folders.py` | ADR-0330：Touka 收下的開放名單：離線、等待、過期、新舊與重開、換配對清掉；版本不符說是哪一邊舊 |
@@ -310,6 +315,7 @@ tests/
 | `unit/test_tool_previews.py` | ADR-0317：核准前的預覽：誰會被預覽、預覽失敗不跳卡、卡片放得下才有確認值、核准之後誰算決定的人 |
 | `unit/test_local_files_mode_approval.py` | ADR-0317：走真的工具執行器：卡片帶清單、三種模式各是誰決定、預覽失敗擋在卡片前、模型寫不進誰決定的、章驗得過 |
 | `lint/test_touka_local_boundary.py` | ADR-0312：小幫手能用的模組是允許清單，沒有執行程式與開網路入口的管道；ADR-0338：只有 `tray.py` 能叫 `tk systray`／`tk sysnotify` 的窄口、核對函式只准定義一次、禁止改函式名稱與 Tcl 變數、Tk 會轉給 Tcl 的方法、主視窗的原生對話框都有標記且只准直接寫法 |
+| `lint/test_touka_local_win32_allowlist.py` | ADR-0353 PR 3b：小幫手 `winapi.py` 只能叫白名單上的 Win32 函式與 DLL，也不能用名稱取函式 |
 | `integration/test_dev_channel_router.py` | ADR-0335 PR 1b：開發者通道的入口：管理員入口只給人類管理員（代打、靈魂、一般使用者都不行）、CSRF、只有開啟者能產生憑證、換開啟者或作廢後舊憑證 401、開關關著 404、憑證不是身分、回報分頁與狀態只往前、公告的拒收條件（含看不見的字元）、存檔拒收對錯誤碼、查工作在事件迴圈上跑、只有開發者閘讀憑證標頭；PR 2：歷史入口只給人類管理員、不快取、不建檔、開關關著也看得到、壞檔標示與改名後的份數 |
 | `integration/test_local_bridge_router.py` | ADR-0312：配對只給人類管理員、權杖不等於身分、工作經端點來回 |
 | `integration/test_local_bridge_channel_security.py` | 協議第 5 版：先打招呼確認是 Touka、poll 回覆原文蓋章、配對換了或沒鑰匙、租約只能看與要求結束 |

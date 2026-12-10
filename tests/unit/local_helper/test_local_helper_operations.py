@@ -1248,7 +1248,9 @@ def test_write_that_fails_with_no_old_file_leaves_nothing_to_read(tmp_path, monk
 def test_cloud_placeholders_count_as_links(
     monkeypatch, attributes: int, placeholder: bool, mode: int
 ) -> None:
-    result = SimpleNamespace(st_mode=mode, st_size=1, st_mtime_ns=1, st_file_attributes=attributes)
+    result = SimpleNamespace(
+        st_mode=mode, st_size=1, st_mtime_ns=1, st_file_attributes=attributes, st_nlink=1
+    )
     monkeypatch.setattr(fsops.os, "lstat", lambda _path: result)
     info = fsops.RealFs().lstat("x")
     assert info is not None

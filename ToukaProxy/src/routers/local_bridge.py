@@ -169,7 +169,7 @@ async def revoke_folder(
     )
     revoked, stamp = revoke_result_from(result)
     if stamp is not None:
-        bridge.apply_revoke(record.generation, body, stamp)
+        bridge.apply_revoke(record.generation, body, stamp, removed=revoked.removed is True)
     return revoked
 
 
