@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
 from touka_local.errors import Refused
@@ -24,7 +24,7 @@ from touka_local.rules import auto_run_sort_key, is_auto_run_entry, is_secret_na
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    from touka_local.fsops import Fs
+    from touka_local.fsops import EntryInfo, Fs
 
 logger = logging.getLogger(__name__)
 
@@ -88,10 +88,7 @@ def scan_folder(
         raise Refused("not_found")
     if root.is_reparse:
         raise Refused("link")
-    auto_run: list[AutoRunItem] = []
-    secrets: list[str] = []
-    special: list[str] = []
-    odd: list[str] = []
+    found = _Found(fs=fs, pathext=pathext, special_acl=special_acl)
     seen = 0
     stack: list[tuple[str, tuple[str, ...]]] = [(path, ())]
     while stack:
@@ -103,36 +100,13 @@ def scan_folder(
         for name in names:
             if cancelled():
                 raise Refused("cancelled")
-            full = join(folder, name)
-            here = (*parts, name)
-            rel = "\\".join(here)
-            # 結尾的點或空白、裝置名、短檔名：一般路徑會被 Windows 改寫成別的項目，連結檢查會看錯
-            try:
-                check_segment_syntax(name, allow_hidden=True)
-            except Refused as exc:
-                raise Refused(exc.code, rel) from exc
-            info = fs.lstat(full)
-            if info is None:
-                raise Refused("scan_changed", rel)
-            if info.is_reparse:
-                raise Refused("link", rel)
-            if not info.is_dir and info.links != 1:
-                raise Refused("hard_link", rel)
+            full, here, info = _checked_entry(fs, folder, parts, name)
             seen += 1
             if seen > MAX_EXEC_SCAN_ENTRIES:
                 raise Refused("too_many")
             if progress is not None and seen % PROGRESS_EVERY == 0:
                 progress(seen)
-            listed = is_auto_run_entry(here, is_dir=info.is_dir, pathext=pathext)
-            if listed:
-                item = _auto_run_item(fs, full, rel, info.is_dir, info.size, info.mtime_ns)
-                auto_run.append(item)
-            if not info.is_dir and is_secret_name(name):
-                secrets.append(rel)
-            if _odd(name):
-                odd.append(rel)
-            if (info.is_dir or listed) and _special(special_acl, full):
-                special.append(rel)
+            found.note(full, here, info)
             if info.is_dir:
                 stack.append((full, here))
     if progress is not None:
@@ -141,11 +115,64 @@ def scan_folder(
         path=path,
         finished_at=clock(),
         entries_seen=seen,
-        auto_run=tuple(sorted(auto_run, key=lambda item: auto_run_sort_key(item.rel))),
-        secrets=tuple(sorted(secrets, key=str.casefold)),
-        special_acl=tuple(sorted(special, key=str.casefold)),
-        odd_names=tuple(sorted(odd, key=str.casefold)),
+        auto_run=tuple(sorted(found.auto_run, key=lambda item: auto_run_sort_key(item.rel))),
+        secrets=tuple(sorted(found.secrets, key=str.casefold)),
+        special_acl=tuple(sorted(found.special, key=str.casefold)),
+        odd_names=tuple(sorted(found.odd, key=str.casefold)),
     )
+
+
+def _checked_entry(
+    fs: Fs, folder: str, parts: tuple[str, ...], name: str
+) -> tuple[str, tuple[str, ...], EntryInfo]:
+    """一個子項的位置與資訊。
+
+    會被 Windows 改寫的名稱、連結、硬連結都拒絕（``detail`` 是相對路徑）。
+    """
+    full = join(folder, name)
+    here = (*parts, name)
+    rel = "\\".join(here)
+    # 結尾的點或空白、裝置名、短檔名：一般路徑會被 Windows 改寫成別的項目，連結檢查會看錯
+    try:
+        check_segment_syntax(name, allow_hidden=True)
+    except Refused as exc:
+        raise Refused(exc.code, rel) from exc
+    info = fs.lstat(full)
+    if info is None:
+        raise Refused("scan_changed", rel)
+    if info.is_reparse:
+        raise Refused("link", rel)
+    if not info.is_dir and info.links != 1:
+        raise Refused("hard_link", rel)
+    return full, here, info
+
+
+@dataclass
+class _Found:
+    """走訪時列出的四類項目。"""
+
+    fs: Fs
+    pathext: Sequence[str]
+    special_acl: Callable[[str], bool]
+    auto_run: list[AutoRunItem] = field(default_factory=list)
+    secrets: list[str] = field(default_factory=list)
+    special: list[str] = field(default_factory=list)
+    odd: list[str] = field(default_factory=list)
+
+    def note(self, full: str, here: tuple[str, ...], info: EntryInfo) -> None:
+        """把一個已經檢查過的子項分到該列的類別。"""
+        name = here[-1]
+        rel = "\\".join(here)
+        listed = is_auto_run_entry(here, is_dir=info.is_dir, pathext=self.pathext)
+        if listed:
+            item = _auto_run_item(self.fs, full, rel, info.is_dir, info.size, info.mtime_ns)
+            self.auto_run.append(item)
+        if not info.is_dir and is_secret_name(name):
+            self.secrets.append(rel)
+        if _odd(name):
+            self.odd.append(rel)
+        if (info.is_dir or listed) and _special(self.special_acl, full):
+            self.special.append(rel)
 
 
 def _special(special_acl: Callable[[str], bool], full: str) -> bool:
