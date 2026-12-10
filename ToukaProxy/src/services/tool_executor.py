@@ -78,6 +78,7 @@ from src.tools.contracts import (
 )
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER, build_execution_context_kwargs
 from src.tools.execution_policy import ToolExecutionClass, classify_registered_tool
+from src.utils.auth_mode import AUTO_MODES, normalize_auth_mode
 from src.utils.command_safety import effective_shell
 from src.utils.hard_floor import floor_tool_action
 from src.utils.mcp_request_identity import mcp_request_context as build_mcp_request_context
@@ -387,7 +388,8 @@ async def _own_task_list(
 
     對不上對話（會寫到不屬於任何對話的那張）或查詢出錯都不算，照舊跳卡。
     """
-    if ctx.get("auth_level", "Manual") != "Manual" or not attended_turn(ctx):
+    # 只是省查詢：要不要放行由政策決定（看 environment 的 auth_level）
+    if normalize_auth_mode(ctx.get("auth_level")) in AUTO_MODES or not attended_turn(ctx):
         return False
     if not own_task_list_bookkeeping(name, action, args, identity.agent_id):
         return False
