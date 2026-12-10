@@ -469,15 +469,18 @@ async def test_a_stop_during_pre_tool_hooks_counts_even_after_the_flag_is_cleare
     assert len(recorder.calls) == 1
 
 
-async def test_a_stop_flag_does_not_touch_tools_no_hook_matches(monkeypatch, hooks):
+async def test_a_stop_flag_does_not_send_tools_no_hook_matches_to_the_hook(monkeypatch, hooks):
+    """沒有 hook 對到的工具不送 hook；按了停止時，輪到審查就直接回已停止（ADR-0354），
+    不問審查員、不跳卡、不執行。"""
     hooks.configure({"PreToolUse": [_group(matcher="read")]})
     _stopped(monkeypatch, "s-hook")
-    _reviewer(monkeypatch)
+    completer = _reviewer(monkeypatch)
     recorder = _Recorder()
     executor = _executor(monkeypatch, {"execute_command": recorder})
-    await _run(executor, "execute_command", dict(_COMMAND))
-    assert len(recorder.calls) == 1
+    result, events = await _run(executor, "execute_command", dict(_COMMAND))
     assert hooks.http.calls == []
+    assert json.loads(result)["reason"] == "stopped_by_user"
+    assert (recorder.calls, completer.calls, _cards(events)) == ([], 0, [])
 
 
 async def test_tools_the_policy_denies_never_reach_the_hook(monkeypatch, hooks):

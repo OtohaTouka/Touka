@@ -221,6 +221,8 @@ _UNWIRED = _escalate("unwired", "The Auto reviewer is not available.")
 CODE_BREAKER = "p7_breaker"  # 連續被擋 3 次（人核准審查員造成的卡就解除）
 CODE_BREAKER_TOTAL = "p7_breaker_total"  # 這一輪累計被擋 20 次（核准也不解除）
 CODE_NO_PARENT_TURN = "p7_no_parent_turn"  # 子代理找不到派它的那一輪
+# 輪到審查時已按停止或這一輪已結束：不問模型、不計數；執行器不跳卡、直接回已停止
+CODE_STOPPED = "stopped"
 _BREAKERS = {
     CODE_BREAKER: _escalate(
         CODE_BREAKER, "The Auto reviewer blocked this conversation too often; a human must decide."
@@ -233,7 +235,7 @@ _BREAKERS = {
 _NO_PARENT_TURN = _escalate(
     CODE_NO_PARENT_TURN, "This sub-agent's dispatching turn is unknown; a human must decide."
 )
-_STOPPED = _escalate("stopped", "The turn was stopped before the Auto reviewer could decide.")
+_STOPPED = _escalate(CODE_STOPPED, "The turn was stopped before the Auto reviewer could decide.")
 _BUSY = _escalate("busy", "The Auto reviewer is busy with earlier actions; a human must decide.")
 _TOO_LARGE = _escalate(
     "action_too_large", "The action is too large for the Auto reviewer to see in full."

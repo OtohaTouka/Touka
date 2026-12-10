@@ -33,6 +33,7 @@ from src.protocols.mcp.mrtr import McpMrtrAuthorizationError
 from src.services import approval_flow, mcp_vault_jail, tool_errors, tool_previews
 from src.services.auto_reviewer import (
     CODE_HEADLESS_TERMINAL,
+    CODE_STOPPED,
     NO_REVIEW_USAGE,
     REVIEW_USAGE_CTX,
     ReviewRequest,
@@ -485,6 +486,7 @@ async def _emit_held(call: _ApprovalCall, denied_text: str, log_reason: str | No
         ).to_result_sse()
     )
     denied_reason = tool_errors.extract_field(denied_text, "reason")
+    notice: dict[str, Any] | None
     if denied_reason == HOOK_DENIED_REASON:
         notice = turn_notice_event(
             NOTICE_HOOK_DENIED, f"🚫 hook 拒絕: {name}", tool=name, call_id=call.call_id
@@ -493,12 +495,15 @@ async def _emit_held(call: _ApprovalCall, denied_text: str, log_reason: str | No
         notice = turn_notice_event(
             NOTICE_REVIEW_DENIED, f"🚫 審查員不准: {name}", tool=name, call_id=call.call_id
         )
+    elif denied_reason == STOPPED_REASON:
+        notice = None  # 使用者按了停止：不是攔截，不另外提示
     else:
         notice = turn_notice_event(
             NOTICE_APPROVAL_BLOCKED, f"🖐️ 待審批攔截（fail-closed）: {name}", tool=name,
             call_id=call.call_id,
         )
-    await call.queue.put(notice)
+    if notice is not None:
+        await call.queue.put(notice)
     await call.queue.put(None)
     notify_permission_denied(call.ctx, call.hook_call, denied_reason)
     return denied_text
@@ -686,6 +691,9 @@ class ToolExecutor:
                 denied_text = approval_flow.auto_review_denied_error(
                     call.name, review.reason, suggestion=_review_denied_suggestion(call.ctx)
                 )
+            elif review.code == CODE_STOPPED:
+                # 已按停止或這一輪已結束（ADR-0354）：不跳一張馬上又被收掉的卡
+                denied_text = approval_flow.review_stopped_error(call.name)
             else:
                 needs_human = True
                 escalated_reason = review.reason

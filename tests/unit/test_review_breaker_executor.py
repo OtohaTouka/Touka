@@ -202,23 +202,36 @@ async def test_approving_a_floor_card_does_not_clear_the_count(monkeypatch):
 # ── 停止與這一輪結束 ──────────────────────────────────────────────────────────
 
 
+def _assert_stopped(result: str, events: list[dict[str, Any]], recorder: _Recorder) -> None:
+    """停止或這一輪已結束：直接回已停止，不跳卡、不執行、不另外提示攔截."""
+    payload = json.loads(result)
+    assert payload["reason"] == "stopped_by_user"
+    assert recorder.calls == []
+    assert [e for e in events if e.get("type") == "tool_approval_request"] == []
+    assert [e for e in events if e.get("type") == "turn_notice"] == []
+
+
 async def test_a_review_after_the_turn_stream_is_gone_skips_the_model(monkeypatch):
     completer = _reviewer(monkeypatch)
-    executor = _executor(monkeypatch, {"execute_command": _Recorder()})
+    recorder = _Recorder()
+    executor = _executor(monkeypatch, {"execute_command": recorder})
     ctx = await _turn()
     stream_buffer_service._streams.pop(_SESSION, None)  # 串流被取代、清掉或超過上限
-    await _run(executor, ctx, approve=False)
+    result, events = await _run(executor, ctx)
     cell = ctx[TURN_BREAKER_SCOPE].main
     assert (completer.calls, cell.total) == (0, 0)
+    _assert_stopped(result, events, recorder)
 
 
 async def test_a_review_after_stop_skips_the_model(monkeypatch):
     completer = _reviewer(monkeypatch)
-    executor = _executor(monkeypatch, {"execute_command": _Recorder()})
+    recorder = _Recorder()
+    executor = _executor(monkeypatch, {"execute_command": recorder})
     ctx = await _turn()
     monkeypatch.setattr(parent_turn, "request_stopped", lambda _ctx: True)
-    await _run(executor, ctx, approve=False)
+    result, events = await _run(executor, ctx)
     assert (completer.calls, ctx[TURN_BREAKER_SCOPE].main.total) == (0, 0)
+    _assert_stopped(result, events, recorder)
 
 
 async def test_review_should_stop_cases(monkeypatch):
