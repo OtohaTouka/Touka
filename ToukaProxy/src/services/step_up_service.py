@@ -40,7 +40,7 @@ from src.utils.ui_origin import UI_ORIGIN_POLICY
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterable
 
-    from src.models.step_up import PendingPurpose, StepUpVerifyResult
+    from src.models.step_up import FreshTicket, PendingPurpose, StepUpVerifyResult
     from src.models.user import User
     from src.services.step_up_core import Result
 
@@ -215,11 +215,31 @@ async def require_fresh_now(
         context_headers=request.context_headers,
     )
     ticket = request.ticket
-    if ticket:
+    # 先用這個請求已讀到的那份比對：對不上就不進寫入（亂填的票不會每次都重寫 users.json）
+    if ticket and fresh_ticket_matches(users, user.id, sid, ticket=ticket, digest=digest):
         epoch = StepUpService().consume_fresh_ticket(user.id, sid, ticket=ticket, digest=digest)
         if epoch is not None:
             return FreshVerification(consumed=True, epoch=epoch)
     raise _fresh_required(digest)
+
+
+def _ticket_valid(stored: FreshTicket | None, ticket: str, digest: str, at: int) -> bool:
+    return (
+        stored is not None
+        and policy.token_matches(ticket, stored.ticket_hash)
+        and hmac.compare_digest(stored.digest, digest)
+        and policy.within_ttl(stored.issued_at, at, policy.FRESH_TICKET_TTL_SEC)
+    )
+
+
+def fresh_ticket_matches(
+    users: list[User], user_id: str, sid: str, *, ticket: str, digest: str
+) -> bool:
+    """不寫檔的預查：這處的票在已讀到的那份裡對得上（作廢仍在鎖裡重驗）."""
+    found = core.find(users, user_id, sid)
+    if found is None:
+        return False
+    return _ticket_valid(found[1].fresh_ticket, ticket, digest, core.current_time())
 
 
 def _new_pending(user: User, sid: str, purpose: PendingPurpose, at: int) -> TotpEnrollmentStart:
@@ -447,13 +467,8 @@ class StepUpService:
             if found is None:
                 return
             _, session = found
-            stored, at = session.fresh_ticket, core.current_time()
-            if (
-                stored is not None
-                and policy.token_matches(ticket, stored.ticket_hash)
-                and hmac.compare_digest(stored.digest, digest)
-                and policy.within_ttl(stored.issued_at, at, policy.FRESH_TICKET_TTL_SEC)
-            ):
+            stored = session.fresh_ticket
+            if stored is not None and _ticket_valid(stored, ticket, digest, core.current_time()):
                 session.fresh_ticket = None
                 result.epoch = stored.epoch
 

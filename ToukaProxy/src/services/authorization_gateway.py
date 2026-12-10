@@ -276,7 +276,8 @@ async def require_fresh_verification(
     判斷在 ``step_up_service.require_fresh_now``；這裡只從請求取出要看的欄位。不通過回 403
     ``AUTH_STEP_UP_REQUIRED``，附伺服器算好的摘要，前端拿去 ``/auth/step-up/verify`` 換票再重送。
     只用在 ``/auth/step-up/*``（等級 ``SELF``、只影響自己的帳號），所以不套 D6：不然有管理員打開
-    之後，其他帳號永遠打不開（PR 2a DEV-B）。
+    之後，其他帳號永遠打不開（PR 2a DEV-B）。這個前提要守住：那個 router 不得加會動到別人帳號的
+    入口（管理員重設不給 HTTP 入口，ADR-0352 第 24 點）。
     """
     principal = access_token_principal(credentials.credentials if credentials else None)
     return await step_up_service.require_fresh_now(
@@ -311,7 +312,7 @@ async def step_up_gate(conn: HTTPConnection) -> None:
     - WebSocket：只查來源，不對回 1008。
     - ``PUBLIC``、``SELF``、``NONE``：不檢查。
     - 沒卡、不是 Bearer、壞卡（``classify_bearer`` 判無效）：放行，讓端點照原本的認證回 401。
-    - 首裝卡：有人打開了本人驗證就拒絕。代理卡：``FRESH`` 在有人打開時拒絕，其他通過。
+    - 首裝卡：有人打開了本人驗證就拒絕。代理卡：``FRESH`` 在有管理員打開時拒絕，其他通過。
     - 人類：沒打開的照 D6（有管理員登記時可能回 1126）；打開的照等級檢查時間窗或當下驗證，
       還原中回 409。讀 users.json 出錯往外丟（拒絕）；同一個請求只讀一次。
     """
