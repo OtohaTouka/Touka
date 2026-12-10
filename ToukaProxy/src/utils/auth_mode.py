@@ -32,6 +32,18 @@ def normalize_auth_mode(value: object) -> AuthMode:
     return AUTH_MODE_READ_MAP.get(value, "Manual")
 
 
+_MODE_RANK: Final[dict[AuthMode, int]] = {"Manual": 0, "Auto": 1, "YOLO": 2}
+
+
+def raises_auth_mode(before: object, after: object) -> bool:
+    """存檔讓模式往上升（Manual < Auto < YOLO）：要當下驗證（ADR-0352 PR 2a D7-1）.
+
+    往上升一定是升到 Auto 或 YOLO；YOLO 降成 Auto、降回 Manual 都不算。
+    舊值經 ``normalize_auth_mode``。
+    """
+    return _MODE_RANK[normalize_auth_mode(after)] > _MODE_RANK[normalize_auth_mode(before)]
+
+
 def enforce_incognito_manual(mode: str | None, *, incognito: bool) -> str | None:
     """無痕對話無法追溯，一律 ``Manual``（ADR-0246）；非無痕原樣不動。"""
     return "Manual" if incognito else mode

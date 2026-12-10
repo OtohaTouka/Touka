@@ -221,6 +221,15 @@ def has_usable(user: User, at: int) -> bool:
     return usable_totp(user, at) is not None or bool(usable_keys(user, at))
 
 
+def can_enable(user: User) -> bool:
+    """能不能從關閉打開本人驗證（ADR-0352 PR 2a D3-7）.
+
+    PR 2c 合併前一律不行（``STEP_UP_ENROLLMENT_OPEN``，呼叫時才讀）；執行者不能是暫時密碼。
+    系統還沒認領時只有暫時密碼的帳號，所以這一條也擋住了「還沒認領」。
+    """
+    return policy.STEP_UP_ENROLLMENT_OPEN and not user.is_temp_password
+
+
 def fresh_holds(fresh: FreshVerification, user: User) -> bool:
     """用掉了票，而且那張票發出後方式組合沒變."""
     return fresh.consumed and fresh.epoch == user.step_up.methods_epoch

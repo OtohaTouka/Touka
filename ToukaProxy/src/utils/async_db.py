@@ -717,6 +717,17 @@ class SessionService:
         )
 
     @staticmethod
+    async def downgrade_ui_session(session_id: str, requester: AgentIdentity) -> SaveResult:
+        """把對話切回 Manual（ADR-0352 PR 2a D7-2）：和 UI 存檔同一條路（同一把鎖、``ui=True``）.
+
+        不收前端的版本（同一處的竊賊不能一直改版本讓人切不回 Manual）；權限在交易內重驗，
+        不通過時直接丟出（403）。回傳的版本用請求者本人的身分算。
+        """
+        return await SessionService._save_session(
+            session_id, SessionChanges(auth_level="Manual"), requester, ui=True
+        )
+
+    @staticmethod
     async def _save_session(
         session_id: str,
         changes: SessionChanges,

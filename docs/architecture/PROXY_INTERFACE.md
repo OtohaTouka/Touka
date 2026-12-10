@@ -8,6 +8,19 @@
 - 主迴圈：一輪停在輸出上限又有工具呼叫時，最後一個呼叫不執行，模型收到 `{"error_class": "validation_error", …, "reason": "output_truncated"}`，畫面收到那個呼叫的 `tool_result`（`status: "error"`、`error_class: "validation_error"`，沒有開始事件）。
 - 子代理最後一輪停在輸出上限，或一個字都沒寫，`status` 是 `FAILED`（以前是 `DONE`）：`result_summary` 寫「輸出被截斷：…」加已做到的部分，或寫沒有文字的原因；同步派工寫「已結束：失敗」。
 
+## 本人驗證套到每個端點（2026-12-10，ADR-0352 PR 2a）
+
+- `/auth/step-up/*` 掛上（`CORE_ROUTERS`，`/v1` 對等、進 OpenAPI）。PR 2c 合併前登記一律回 `AUTH_STEP_UP_UNAVAILABLE`（`STEP_UP_ENROLLMENT_OPEN = False`）；系統還沒認領、自己是暫時密碼也不能打開。
+- 全 app 的驗證閘 `step_up_gate`（`FastAPI(dependencies=...)`）依 `utils/step_up_routes.py` 的等級：打開了的人類，`view`（GET 預設）24 小時、`action` 1 小時內要驗證過，`fresh` 每次帶票；不夠時 403 `AUTH_STEP_UP_REQUIRED`，`detail.step_up = {level: "view"|"action"|"fresh", digest?}`（只有 `fresh` 帶 `digest`）。沒卡、壞卡、不是 Bearer 的請求閘道放行，由端點照原本回 401。還原中 `view` 以上回 409 `AUTH_STEP_UP_UNAVAILABLE`。
+- 有**管理員**打開之後，沒打開的管理員只能做 `view`、`none`，沒打開的一般使用者不能做 `fresh`（看 Bearer 的使用者，不看 `X-Agent-ID`）：403 `AUTH_STEP_UP_ENROLL_FIRST`（1126）。改自己的密碼、匯出或清除自己的資料、改個人資料與頭像不擋。帳號之間的規則（`POST /admin/users` 等原本的七處）也改看管理員、改回 1126（原本 `AUTH_PERMISSION_DENIED`）。
+- 摘要多綁 `X-Touka-Soul-ID`、`X-Touka-Session-ID`、`X-ToukaChat-Session-ID`。
+- 端點裡升級成 `fresh`（表裡是 `action`）：`POST /ui/sessions/{id}` 把模式往上切（Manual < Auto < YOLO）、`POST /system/settings/import` 不是 `dry_run`、`POST /ui/projects/save` 新建或改 `root_path`、`POST /mcp/{name}/restart` 帶 `isolation_ack`。
+- 新端點 `POST /ui/sessions/{id}/manual`（不用驗證）：把對話切回 Manual，回 `SessionSaveResponse`（`persistence.revision` 是新版本；本來就是 Manual 不寫、回目前版本）；對話不存在 404 `SESSION_NOT_FOUND`，沒權限 403。
+- `GET /auth/step-up/status` 多 `temp_password_pending`（主機重設帶了暫時密碼、還沒改）。
+- `/ws/events` 帶 Origin 而且不是 Touka 自己的網頁就以 1008 關閉。
+- 有人打開本人驗證時，首裝流程（沒帶 Authorization 的本機請求）不發卡；帶首裝卡的請求一律 401。
+- 新錯誤碼 1126 `AUTH_STEP_UP_ENROLL_FIRST`（403）；1122～1126 有前端翻譯（`error.auth.step_up_*`）。
+
 ## 本人驗證（2026-12-09，ADR-0352 PR 1a、1b）
 
 - 新路由 `routers/step_up.py`（前綴 `/auth/step-up`）：**PR 1a 不掛進 `CORE_ROUTERS`，正式 app 還打不到**；PR 2（前端）掛上時才有 `/v1` 對等與 OpenAPI。端點：`GET /status` 回 `StepUpStatus` `{enrolled, totp, recovery_codes_left, verified_at_age_sec, retry_after_sec}`；`POST /totp/begin` body `{current_password?}` 回 `TotpEnrollmentStart` `{secret_base32, otpauth_uri, pending_token, expires_in}`；`POST /totp/confirm` body `{pending_token, code}` 回 `{enrolled, verified_at, recovery_codes?}`；`POST /verify` body `{method: "totp", code, digest?}` 回 `{verified_at, ticket?}`；`POST /recovery` body `{current_password, code}` 回 `TotpEnrollmentStart`；`POST /recovery-codes` 回 `{recovery_codes}`；`DELETE /totp` 回 `StepUpStatus`。

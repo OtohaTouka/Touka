@@ -29,20 +29,39 @@
 ``shares_human_owner``（ADR-0303）：兩個代理人是不是有同一位人類擁有者（非人類編輯靈魂用）。
 
 ``require_fresh_verification``（ADR-0352）：本人驗證的「每次都要當下驗證」；打開了本人驗證的人類，
-這個請求要帶一張綁這處、綁請求摘要的單次票。沒打開的照舊通過。
+這個請求要帶一張綁這處、綁請求摘要的單次票。沒打開的照舊通過（有管理員登記時照 D6 受限）。
+
+``step_up_gate``（ADR-0352 PR 2a）：全 app 的驗證閘，掛在 ``FastAPI(dependencies=...)``，
+排在每個路由的依賴前面。依 ``utils/step_up_routes.py`` 的等級檢查「多久內驗證過」或
+「當下驗證」；壞卡與匿名放行，
+讓端點照原本的認證回 401。WebSocket 只查來源。``require_fresh_now`` 是端點裡依內容再升級用的。
 """
 
-from fastapi import Depends, Request
+import logging
+from typing import cast
+
+from fastapi import Depends, Request, WebSocketException
 from fastapi.security import HTTPAuthorizationCredentials
+from fastapi.security.utils import get_authorization_scheme_param
+from starlette import status
+from starlette.requests import HTTPConnection
 
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.models.user import User
+from src.services import step_up_service
 from src.services.auth_service import AuthService, access_token_principal
 from src.services.identity_router import auth_scheme, get_verified_identity
+from src.services.identity_service import BearerKind, classify_bearer, decode_bearer
 from src.services.resource_manager import resource_manager
-from src.services.step_up_service import FreshRequest, FreshVerification, check_fresh_request
-from src.utils.step_up_policy import STEP_UP_TICKET_HEADER
+from src.services.step_up_core import is_step_up_enrolled
+from src.services.step_up_service import FreshRequest, FreshVerification
+from src.utils import step_up_routes
+from src.utils.csrf_guard import verify_origin
+from src.utils.step_up_policy import DIGEST_CONTEXT_HEADERS, STEP_UP_TICKET_HEADER
+from src.utils.step_up_routes import StepUpLevel
+
+logger = logging.getLogger(__name__)
 
 
 def require_privileged(
@@ -225,6 +244,28 @@ async def acting_user_id(request: Request, identity: AgentIdentity) -> str | Non
     return identity.agent_id if identity.is_human else None
 
 
+def _bearer_token(conn: HTTPConnection) -> str | None:
+    """Authorization 標頭的 Bearer 卡；和 ``HTTPBearer`` 一樣不分大小寫（PR 2a D1）."""
+    scheme, param = get_authorization_scheme_param(conn.headers.get("Authorization"))
+    return param if scheme.lower() == "bearer" and param else None
+
+
+def fresh_request_from(
+    conn: HTTPConnection, principal: tuple[str, str | None] | None
+) -> FreshRequest:
+    """從請求取出當下驗證要看的欄位（唯一一份；驗證閘、依賴與端點裡的升級共用，PR 2a D5）."""
+    return FreshRequest(
+        principal=principal,
+        method=conn.scope["method"],
+        path=conn.url.path,
+        query=conn.url.query,
+        agent_header=conn.headers.get("X-Agent-ID"),
+        content_type=conn.headers.get("content-type"),
+        ticket=conn.headers.get(STEP_UP_TICKET_HEADER),
+        context_headers=tuple(conn.headers.get(name) for name in DIGEST_CONTEXT_HEADERS),
+    )
+
+
 async def require_fresh_verification(
     request: Request,
     _identity: AgentIdentity = Depends(get_verified_identity),  # noqa: B008
@@ -232,16 +273,84 @@ async def require_fresh_verification(
 ) -> FreshVerification:
     """當下驗證（ADR-0352）：打開了本人驗證的人類，要帶綁這處與這個請求的單次票.
 
-    判斷在 ``step_up_service.check_fresh_request``；這裡只從請求取出要看的欄位。不通過回 403
+    判斷在 ``step_up_service.require_fresh_now``；這裡只從請求取出要看的欄位。不通過回 403
     ``AUTH_STEP_UP_REQUIRED``，附伺服器算好的摘要，前端拿去 ``/auth/step-up/verify`` 換票再重送。
     """
-    fresh_request = FreshRequest(
-        principal=access_token_principal(credentials.credentials if credentials else None),
-        method=request.method,
-        path=request.url.path,
-        query=request.url.query,
-        agent_header=request.headers.get("X-Agent-ID"),
-        content_type=request.headers.get("content-type"),
-        ticket=request.headers.get(STEP_UP_TICKET_HEADER),
+    principal = access_token_principal(credentials.credentials if credentials else None)
+    return await step_up_service.require_fresh_now(
+        fresh_request_from(request, principal), request.body
     )
-    return await check_fresh_request(fresh_request, request.body)
+
+
+async def require_fresh_now(request: Request) -> FreshVerification:
+    """端點裡依內容升級成當下驗證（PR 2a D7）：先查來源、再套 D6、最後才作廢票（和驗證閘同一套）."""
+    verify_origin(request)
+    principal = access_token_principal(_bearer_token(request))
+    return await step_up_service.require_fresh_now(
+        fresh_request_from(request, principal), request.body
+    )
+
+
+def _route_level(request: Request) -> tuple[str, StepUpLevel] | None:
+    endpoint = getattr(request.scope.get("route"), "endpoint", None)
+    if endpoint is None:
+        return None
+    key = step_up_routes.route_key(endpoint)
+    level = step_up_routes.level_for(request.scope["method"], key)
+    if level is None:
+        logger.warning("Step-up: unlisted mutating route %s; treating it as ACTION.", key)
+        level = StepUpLevel.ACTION
+    return key, level
+
+
+async def step_up_gate(conn: HTTPConnection) -> None:
+    """全 app 的驗證閘（ADR-0352 PR 2a D1～D6、D10、D14）.
+
+    - WebSocket：只查來源，不對回 1008。
+    - ``PUBLIC``、``SELF``、``NONE``：不檢查。
+    - 沒卡、不是 Bearer、壞卡（``classify_bearer`` 判無效）：放行，讓端點照原本的認證回 401。
+    - 首裝卡：有人打開了本人驗證就拒絕。代理卡：``FRESH`` 在有人打開時拒絕，其他通過。
+    - 人類：沒打開的照 D6（有管理員登記時可能回 1126）；打開的照等級檢查時間窗或當下驗證，
+      還原中回 409。讀 users.json 出錯往外丟（拒絕）；同一個請求只讀一次。
+    """
+    if conn.scope["type"] == "websocket":
+        try:
+            verify_origin(conn)
+        except ToukaException:
+            raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION) from None
+        return
+    request = cast("Request", conn)
+    found_level = _route_level(request)
+    if found_level is None:
+        return
+    key, level = found_level
+    if level in (StepUpLevel.PUBLIC, StepUpLevel.SELF, StepUpLevel.NONE):
+        return
+    token = _bearer_token(request)
+    payload = decode_bearer(token) if token else None
+    if payload is None:
+        return
+    users = AuthService().get_all_users()
+    bearer = classify_bearer(payload, users)
+    if bearer.kind is BearerKind.INVALID:
+        return
+    if bearer.kind is BearerKind.LDH:
+        step_up_service.refuse_first_install_card(users)
+        return
+    self_only = key in step_up_routes.SELF_ONLY_ROUTES
+    user = bearer.user if bearer.kind is BearerKind.HUMAN else None
+    if level is StepUpLevel.FRESH:
+        verify_origin(request)
+        principal = (user.id, bearer.sid) if user is not None else None
+        await step_up_service.require_fresh_now(
+            fresh_request_from(request, principal), request.body,
+            users=users, self_only=self_only,
+        )
+        return
+    if user is None:
+        return
+    if not is_step_up_enrolled(user):
+        if step_up_service.enrollment_blocks(level, user, users, self_only=self_only):
+            raise step_up_service.enroll_first()
+        return
+    step_up_service.require_recent(user, bearer.sid, level)

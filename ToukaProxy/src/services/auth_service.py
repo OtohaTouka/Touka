@@ -126,14 +126,12 @@ def access_token_principal(token: str | None) -> tuple[str, str | None] | None:
 
     本人驗證用它找「請求背後的人類與那一處」：admin 用 X-Agent-ID 代打時，身分變成靈魂，
     但 Bearer 仍是那位 admin 自己的卡。只讀卡，不查使用者；呼叫端自己讀 users.json。
+    解卡的選項和 ``get_current_user`` 一致（PR 2a D3-1：``iat`` 在未來的卡也拒絕）。
     """
     if not token:
         return None
     try:
-        payload = jwt.decode(
-            token, AuthSecretManager.get_secret(), algorithms=["HS256"],
-            options={"verify_iat": False},
-        )
+        payload = jwt.decode(token, AuthSecretManager.get_secret(), algorithms=["HS256"])
     except jwt.InvalidTokenError:
         return None
     sub, sid = payload.get("sub"), payload.get("sid")

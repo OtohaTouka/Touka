@@ -2003,7 +2003,7 @@
           "mcp"
         ],
         "summary": "Restart Mcp Server",
-        "description": "重啟單一 MCP 伺服器（關閉舊連線並重生）。Owner/Debugger/admin＋CSRF。\n\n不寫設定、只重生已設定的伺服器（破壞性低）；但**會中斷該伺服器進行中的工具呼叫**。\n回傳重啟後的最新狀態供前端即時更新。body 帶 ``isolation_ack`` 時是手動啟動等隔離的\n自建 MCP：要人類請求者，``generation``、``bound`` 與降級去處都要和現在的一樣。",
+        "description": "重啟單一 MCP 伺服器（關閉舊連線並重生）。Owner/Debugger/admin＋CSRF。\n\n不寫設定、只重生已設定的伺服器（破壞性低）；但**會中斷該伺服器進行中的工具呼叫**。\n回傳重啟後的最新狀態供前端即時更新。body 帶 ``isolation_ack`` 時是手動啟動等隔離的\n自建 MCP：要人類請求者，``generation``、``bound`` 與降級去處都要和現在的一樣；同意降低隔離\n（去處可以是不隔離直接跑）要當下驗證（ADR-0352 PR 2a D7-7）。",
         "operationId": "restart_mcp_server_v1_mcp__server_name__restart_post",
         "security": [
           {
@@ -2684,7 +2684,7 @@
           "mcp"
         ],
         "summary": "Restart Mcp Server",
-        "description": "重啟單一 MCP 伺服器（關閉舊連線並重生）。Owner/Debugger/admin＋CSRF。\n\n不寫設定、只重生已設定的伺服器（破壞性低）；但**會中斷該伺服器進行中的工具呼叫**。\n回傳重啟後的最新狀態供前端即時更新。body 帶 ``isolation_ack`` 時是手動啟動等隔離的\n自建 MCP：要人類請求者，``generation``、``bound`` 與降級去處都要和現在的一樣。",
+        "description": "重啟單一 MCP 伺服器（關閉舊連線並重生）。Owner/Debugger/admin＋CSRF。\n\n不寫設定、只重生已設定的伺服器（破壞性低）；但**會中斷該伺服器進行中的工具呼叫**。\n回傳重啟後的最新狀態供前端即時更新。body 帶 ``isolation_ack`` 時是手動啟動等隔離的\n自建 MCP：要人類請求者，``generation``、``bound`` 與降級去處都要和現在的一樣；同意降低隔離\n（去處可以是不隔離直接跑）要當下驗證（ADR-0352 PR 2a D7-7）。",
         "operationId": "restart_mcp_server_mcp__server_name__restart_post",
         "security": [
           {
@@ -12130,7 +12130,7 @@
           "system"
         ],
         "summary": "Import Settings",
-        "description": "匯入設定快照（admin）。破壞性 → 套用時採密碼重輸（DA25）＋匯入前自動備份。\n\n``dry_run=true``：只驗證與預覽（免密碼，唯讀、不寫入），供前端確認前預覽。\n實際套用：admin＋CSRF＋密碼重輸；先建還原點（自動備份），再合併／覆蓋寫入並熱載入。\n無自動回滾——不滿意時以回傳的 ``pre_import_backup`` 經 /system/restore/run 手動還原。",
+        "description": "匯入設定快照（admin）。破壞性 → 套用時採密碼重輸（DA25）＋匯入前自動備份。\n\n``dry_run=true``：只驗證與預覽（免密碼，唯讀、不寫入），供前端確認前預覽。\n實際套用：admin＋CSRF＋當下驗證（ADR-0352 PR 2a D7-3）＋密碼重輸；先建還原點（自動備份），\n再合併／覆蓋寫入並熱載入。\n無自動回滾——不滿意時以回傳的 ``pre_import_backup`` 經 /system/restore/run 手動還原。",
         "operationId": "import_settings_v1_system_settings_import_post",
         "requestBody": {
           "content": {
@@ -12643,7 +12643,7 @@
           "system"
         ],
         "summary": "Import Settings",
-        "description": "匯入設定快照（admin）。破壞性 → 套用時採密碼重輸（DA25）＋匯入前自動備份。\n\n``dry_run=true``：只驗證與預覽（免密碼，唯讀、不寫入），供前端確認前預覽。\n實際套用：admin＋CSRF＋密碼重輸；先建還原點（自動備份），再合併／覆蓋寫入並熱載入。\n無自動回滾——不滿意時以回傳的 ``pre_import_backup`` 經 /system/restore/run 手動還原。",
+        "description": "匯入設定快照（admin）。破壞性 → 套用時採密碼重輸（DA25）＋匯入前自動備份。\n\n``dry_run=true``：只驗證與預覽（免密碼，唯讀、不寫入），供前端確認前預覽。\n實際套用：admin＋CSRF＋當下驗證（ADR-0352 PR 2a D7-3）＋密碼重輸；先建還原點（自動備份），\n再合併／覆蓋寫入並熱載入。\n無自動回滾——不滿意時以回傳的 ``pre_import_backup`` 經 /system/restore/run 手動還原。",
         "operationId": "import_settings_system_settings_import_post",
         "requestBody": {
           "content": {
@@ -12930,7 +12930,7 @@
           "UI Sessions"
         ],
         "summary": "Save Session",
-        "description": "Create or update a specific chat session.",
+        "description": "Create or update a specific chat session.\n\n模式往上切到 Auto／YOLO（對話還不存在時當作從 Manual）要當下驗證（ADR-0352 PR 2a D7-1）；\n切回 Manual 不用驗，可以用 ``POST /ui/sessions/{id}/manual``。",
         "operationId": "save_session_v1_ui_sessions__session_id__post",
         "security": [
           {
@@ -13062,6 +13062,54 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SessionStreamStateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ui/sessions/{session_id}/manual": {
+      "post": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Downgrade Session To Manual",
+        "description": "把對話切回 Manual（ADR-0352 PR 2a D7-2）：沒驗證也能做（等級 ``NONE``），只會往下降.\n\n權限同存檔（能寫這段對話；交易內重驗，不通過回 403）。不收前端帶的版本；本來就是 Manual\n時不寫、回目前的版本；對話不存在（含無痕）回 ``SESSION_NOT_FOUND``。回應的版本可以直接拿來\n做下一次整份存檔。不影響正在跑的那一輪（模式在每輪開頭讀），要立刻停下來用停止。",
+        "operationId": "downgrade_session_to_manual_v1_ui_sessions__session_id__manual_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionSaveResponse"
                 }
               }
             }
@@ -13391,7 +13439,7 @@
           "UI Sessions"
         ],
         "summary": "Save Project",
-        "description": "儲存或更新專案。",
+        "description": "儲存或更新專案。\n\n新建專案或 ``root_path`` 改變時要當下驗證（ADR-0352 PR 2a D7-5；``root_path`` 決定靈魂碰得到\n哪個資料夾）；判斷在鎖裡對照當下那一列。只改名稱、說明照路由等級（1 小時）。",
         "operationId": "save_project_v1_ui_projects_save_post",
         "requestBody": {
           "content": {
@@ -13922,7 +13970,7 @@
           "UI Sessions"
         ],
         "summary": "Save Session",
-        "description": "Create or update a specific chat session.",
+        "description": "Create or update a specific chat session.\n\n模式往上切到 Auto／YOLO（對話還不存在時當作從 Manual）要當下驗證（ADR-0352 PR 2a D7-1）；\n切回 Manual 不用驗，可以用 ``POST /ui/sessions/{id}/manual``。",
         "operationId": "save_session_ui_sessions__session_id__post",
         "security": [
           {
@@ -14054,6 +14102,54 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SessionStreamStateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/manual": {
+      "post": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Downgrade Session To Manual",
+        "description": "把對話切回 Manual（ADR-0352 PR 2a D7-2）：沒驗證也能做（等級 ``NONE``），只會往下降.\n\n權限同存檔（能寫這段對話；交易內重驗，不通過回 403）。不收前端帶的版本；本來就是 Manual\n時不寫、回目前的版本；對話不存在（含無痕）回 ``SESSION_NOT_FOUND``。回應的版本可以直接拿來\n做下一次整份存檔。不影響正在跑的那一輪（模式在每輪開頭讀），要立刻停下來用停止。",
+        "operationId": "downgrade_session_to_manual_ui_sessions__session_id__manual_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionSaveResponse"
                 }
               }
             }
@@ -14383,7 +14479,7 @@
           "UI Sessions"
         ],
         "summary": "Save Project",
-        "description": "儲存或更新專案。",
+        "description": "儲存或更新專案。\n\n新建專案或 ``root_path`` 改變時要當下驗證（ADR-0352 PR 2a D7-5；``root_path`` 決定靈魂碰得到\n哪個資料夾）；判斷在鎖裡對照當下那一列。只改名稱、說明照路由等級（1 小時）。",
         "operationId": "save_project_ui_projects_save_post",
         "requestBody": {
           "content": {
@@ -19438,6 +19534,1354 @@
             }
           }
         }
+      }
+    },
+    "/v1/auth/step-up/status": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Status",
+        "description": "這個帳號有沒有打開本人驗證、有哪些方式、這處多久前驗證過；不含任何秘密。",
+        "operationId": "step_up_status_v1_auth_step_up_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepUpStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/step-up/totp/begin": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Totp Begin",
+        "description": "開始登記驗證碼 App：關閉時要密碼；已打開（換手機、加一種）要當下驗證的票。",
+        "operationId": "step_up_totp_begin_v1_auth_step_up_totp_begin_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpBeginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpEnrollmentStart"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/step-up/totp/confirm": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Totp Confirm",
+        "description": "用登記憑證＋App 上的碼確認；從關閉打開或用恢復碼換掉時附上新的恢復碼。依 sid 限速。",
+        "operationId": "step_up_totp_confirm_v1_auth_step_up_totp_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpConfirmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpConfirmResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/step-up/webauthn/register/begin": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Webauthn Begin",
+        "description": "開始登記通行密鑰：關閉時要密碼；已打開要當下驗證的票，最多 10 把。",
+        "operationId": "step_up_webauthn_begin_v1_auth_step_up_webauthn_register_begin_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebAuthnBeginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebAuthnRegistrationStart"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/step-up/webauthn/register/confirm": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Webauthn Confirm",
+        "description": "用登記憑證＋瀏覽器的回應確認；從關閉打開或用恢復碼重新開始時附上新的恢復碼。依 sid 限速。",
+        "operationId": "step_up_webauthn_confirm_v1_auth_step_up_webauthn_register_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebAuthnConfirmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpConfirmResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/step-up/webauthn/options": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Webauthn Options",
+        "description": "驗證用的選項（列這個帳號能用的每一把）；依 sid 限速。",
+        "operationId": "step_up_webauthn_options_v1_auth_step_up_webauthn_options_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebAuthnAssertionOptions"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/step-up/verify": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Verify",
+        "description": "驗證這處（TOTP 碼或通行密鑰）；帶 ``digest``（403 回應給的摘要）時另發一張單次票.\n\n依 sid 限速。",
+        "operationId": "step_up_verify_v1_auth_step_up_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepUpVerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepUpVerifyResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/step-up/recovery": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Recovery",
+        "description": "密碼＋一組恢復碼：重新登記驗證碼 App（不受暫停影響，只受這處的嘗試上限）。",
+        "operationId": "step_up_recovery_v1_auth_step_up_recovery_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepUpRecoveryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpEnrollmentStart"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/step-up/recovery/webauthn": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Recovery Webauthn",
+        "description": "密碼＋一組恢復碼：改用通行密鑰重新開始。",
+        "operationId": "step_up_recovery_webauthn_v1_auth_step_up_recovery_webauthn_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepUpRecoveryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebAuthnRegistrationStart"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/step-up/recovery/webauthn/retry": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Recovery Webauthn Retry",
+        "description": "通行密鑰的恢復登記失敗後重拿選項，不必再用一組恢復碼。依 sid 限速。",
+        "operationId": "step_up_recovery_webauthn_retry_v1_auth_step_up_recovery_webauthn_retry_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PendingTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebAuthnRegistrationStart"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/step-up/recovery-codes": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Regenerate Codes",
+        "description": "重發 10 組恢復碼（舊的作廢）；要當下驗證。",
+        "operationId": "step_up_regenerate_codes_v1_auth_step_up_recovery_codes_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodesResult"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/step-up/reconfirm/begin": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Reconfirm Begin",
+        "description": "重新確認還原帶回來的方式，第一步：當下驗證的票＋密碼＋指定哪一個。",
+        "operationId": "step_up_reconfirm_begin_v1_auth_step_up_reconfirm_begin_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReconfirmBeginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconfirmStart"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/step-up/reconfirm/confirm": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Reconfirm Confirm",
+        "description": "第二步：那個方式本身的證明；成功後它就能用了。依 sid 限速。",
+        "operationId": "step_up_reconfirm_confirm_v1_auth_step_up_reconfirm_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReconfirmConfirmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepUpStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/step-up/totp": {
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Totp Remove",
+        "description": "移除驗證碼 App；之後沒有能用的方式就是關閉本人驗證。要當下驗證。",
+        "operationId": "step_up_totp_remove_v1_auth_step_up_totp_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepUpStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/step-up/webauthn/{credential_id}": {
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Webauthn Remove",
+        "description": "移除一把通行密鑰；之後沒有能用的方式就是關閉本人驗證。要當下驗證。",
+        "operationId": "step_up_webauthn_remove_v1_auth_step_up_webauthn__credential_id__delete",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "credential_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Credential Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepUpStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/step-up": {
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Turn Off",
+        "description": "關閉本人驗證：清掉所有方式與恢復碼、每處的驗證狀態。要當下驗證。",
+        "operationId": "step_up_turn_off_v1_auth_step_up_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepUpStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/auth/step-up/status": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Status",
+        "description": "這個帳號有沒有打開本人驗證、有哪些方式、這處多久前驗證過；不含任何秘密。",
+        "operationId": "step_up_status_auth_step_up_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepUpStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/auth/step-up/totp/begin": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Totp Begin",
+        "description": "開始登記驗證碼 App：關閉時要密碼；已打開（換手機、加一種）要當下驗證的票。",
+        "operationId": "step_up_totp_begin_auth_step_up_totp_begin_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpBeginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpEnrollmentStart"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/auth/step-up/totp/confirm": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Totp Confirm",
+        "description": "用登記憑證＋App 上的碼確認；從關閉打開或用恢復碼換掉時附上新的恢復碼。依 sid 限速。",
+        "operationId": "step_up_totp_confirm_auth_step_up_totp_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpConfirmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpConfirmResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/auth/step-up/webauthn/register/begin": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Webauthn Begin",
+        "description": "開始登記通行密鑰：關閉時要密碼；已打開要當下驗證的票，最多 10 把。",
+        "operationId": "step_up_webauthn_begin_auth_step_up_webauthn_register_begin_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebAuthnBeginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebAuthnRegistrationStart"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/auth/step-up/webauthn/register/confirm": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Webauthn Confirm",
+        "description": "用登記憑證＋瀏覽器的回應確認；從關閉打開或用恢復碼重新開始時附上新的恢復碼。依 sid 限速。",
+        "operationId": "step_up_webauthn_confirm_auth_step_up_webauthn_register_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebAuthnConfirmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpConfirmResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/auth/step-up/webauthn/options": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Webauthn Options",
+        "description": "驗證用的選項（列這個帳號能用的每一把）；依 sid 限速。",
+        "operationId": "step_up_webauthn_options_auth_step_up_webauthn_options_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebAuthnAssertionOptions"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/auth/step-up/verify": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Verify",
+        "description": "驗證這處（TOTP 碼或通行密鑰）；帶 ``digest``（403 回應給的摘要）時另發一張單次票.\n\n依 sid 限速。",
+        "operationId": "step_up_verify_auth_step_up_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepUpVerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepUpVerifyResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/auth/step-up/recovery": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Recovery",
+        "description": "密碼＋一組恢復碼：重新登記驗證碼 App（不受暫停影響，只受這處的嘗試上限）。",
+        "operationId": "step_up_recovery_auth_step_up_recovery_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepUpRecoveryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpEnrollmentStart"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/auth/step-up/recovery/webauthn": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Recovery Webauthn",
+        "description": "密碼＋一組恢復碼：改用通行密鑰重新開始。",
+        "operationId": "step_up_recovery_webauthn_auth_step_up_recovery_webauthn_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepUpRecoveryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebAuthnRegistrationStart"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/auth/step-up/recovery/webauthn/retry": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Recovery Webauthn Retry",
+        "description": "通行密鑰的恢復登記失敗後重拿選項，不必再用一組恢復碼。依 sid 限速。",
+        "operationId": "step_up_recovery_webauthn_retry_auth_step_up_recovery_webauthn_retry_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PendingTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebAuthnRegistrationStart"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/auth/step-up/recovery-codes": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Regenerate Codes",
+        "description": "重發 10 組恢復碼（舊的作廢）；要當下驗證。",
+        "operationId": "step_up_regenerate_codes_auth_step_up_recovery_codes_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodesResult"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/auth/step-up/reconfirm/begin": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Reconfirm Begin",
+        "description": "重新確認還原帶回來的方式，第一步：當下驗證的票＋密碼＋指定哪一個。",
+        "operationId": "step_up_reconfirm_begin_auth_step_up_reconfirm_begin_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReconfirmBeginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconfirmStart"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/auth/step-up/reconfirm/confirm": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Reconfirm Confirm",
+        "description": "第二步：那個方式本身的證明；成功後它就能用了。依 sid 限速。",
+        "operationId": "step_up_reconfirm_confirm_auth_step_up_reconfirm_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReconfirmConfirmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepUpStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/auth/step-up/totp": {
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Totp Remove",
+        "description": "移除驗證碼 App；之後沒有能用的方式就是關閉本人驗證。要當下驗證。",
+        "operationId": "step_up_totp_remove_auth_step_up_totp_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepUpStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/auth/step-up/webauthn/{credential_id}": {
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Webauthn Remove",
+        "description": "移除一把通行密鑰；之後沒有能用的方式就是關閉本人驗證。要當下驗證。",
+        "operationId": "step_up_webauthn_remove_auth_step_up_webauthn__credential_id__delete",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "credential_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Credential Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepUpStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/step-up": {
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Step Up Turn Off",
+        "description": "關閉本人驗證：清掉所有方式與恢復碼、每處的驗證狀態。要當下驗證。",
+        "operationId": "step_up_turn_off_auth_step_up_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepUpStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/editor/files": {
@@ -28487,6 +29931,23 @@
         "title": "OpenAIMessage",
         "description": "OpenAI 相容的訊息資料結構。"
       },
+      "PendingTokenRequest": {
+        "properties": {
+          "pending_token": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Pending Token"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pending_token"
+        ],
+        "title": "PendingTokenRequest",
+        "description": "只帶一次性登記憑證（通行密鑰恢復登記失敗後重拿選項）。"
+      },
       "PermissionsConfig": {
         "properties": {
           "version": {
@@ -28725,6 +30186,143 @@
         "type": "object",
         "title": "ReactLoopConfig",
         "description": "ReAct 工具迴圈保險絲（ADR-0146）。\n\nmax_tool_rounds：單次 run 的工具輪上限（一輪＝一次含工具調用的模型回合）。\n0＝不限——僅對「有人在場」的互動 run 生效；無人 run（heartbeat 及其鏈路）\n一律有限：排程明示值＞本保險絲＞程式保底 HEADLESS_FALLBACK_ROUNDS(50)。\n舊制 nudge 續圈（default_max_slots/stop_keywords/nudge_prompt）已移除，\n載入層自動遷移。"
+      },
+      "ReconfirmBeginRequest": {
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Current Password"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "totp",
+              "webauthn"
+            ],
+            "title": "Method"
+          },
+          "credential_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2048
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "current_password",
+          "method"
+        ],
+        "title": "ReconfirmBeginRequest",
+        "description": "重新確認還原帶回來的方式，第一步：密碼＋指定哪一個（另外要當下驗證的票）。"
+      },
+      "ReconfirmConfirmRequest": {
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "totp",
+              "webauthn"
+            ],
+            "title": "Method",
+            "default": "totp"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 16,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "credential": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential"
+          },
+          "reconfirm_token": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Reconfirm Token"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reconfirm_token"
+        ],
+        "title": "ReconfirmConfirmRequest",
+        "description": "重新確認第二步：一次性憑證＋那個方式本身的證明（不再要票）。"
+      },
+      "ReconfirmStart": {
+        "properties": {
+          "reconfirm_token": {
+            "type": "string",
+            "title": "Reconfirm Token"
+          },
+          "expires_in": {
+            "type": "integer",
+            "title": "Expires In"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reconfirm_token",
+          "expires_in"
+        ],
+        "title": "ReconfirmStart",
+        "description": "第二步要用的一次性憑證；通行密鑰附只列那一把的選項。"
+      },
+      "RecoveryCodesResult": {
+        "properties": {
+          "recovery_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Recovery Codes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "recovery_codes"
+        ],
+        "title": "RecoveryCodesResult",
+        "description": "新的 10 組恢復碼（只給這一次）。"
       },
       "ResetRetained": {
         "properties": {
@@ -30485,6 +32083,266 @@
         "title": "SoulUpdateRequest",
         "description": "更新靈魂核心的請求模型"
       },
+      "StepUpMethod": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "totp",
+              "webauthn"
+            ],
+            "title": "Type"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "created_at": {
+            "type": "integer",
+            "title": "Created At"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "backed_up": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backed Up"
+          },
+          "needs_reconfirm": {
+            "type": "boolean",
+            "title": "Needs Reconfirm"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type",
+          "created_at",
+          "needs_reconfirm"
+        ],
+        "title": "StepUpMethod",
+        "description": "登記的一個方式（給設定頁）；不含公鑰、challenge 與計數。"
+      },
+      "StepUpRecoveryRequest": {
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Current Password"
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "current_password",
+          "code"
+        ],
+        "title": "StepUpRecoveryRequest",
+        "description": "用恢復碼重新登記：密碼＋一組恢復碼。"
+      },
+      "StepUpStatus": {
+        "properties": {
+          "enrolled": {
+            "type": "boolean",
+            "title": "Enrolled"
+          },
+          "totp": {
+            "type": "boolean",
+            "title": "Totp"
+          },
+          "recovery_codes_left": {
+            "type": "integer",
+            "title": "Recovery Codes Left"
+          },
+          "verified_at_age_sec": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified At Age Sec"
+          },
+          "retry_after_sec": {
+            "type": "integer",
+            "title": "Retry After Sec",
+            "default": 0
+          },
+          "methods": {
+            "items": {
+              "$ref": "#/components/schemas/StepUpMethod"
+            },
+            "type": "array",
+            "title": "Methods"
+          },
+          "usable": {
+            "type": "boolean",
+            "title": "Usable",
+            "default": false
+          },
+          "recovery_in_progress_until": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery In Progress Until"
+          },
+          "recovery_codes_issued_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Codes Issued At"
+          },
+          "webauthn_origins": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Webauthn Origins"
+          },
+          "temp_password_pending": {
+            "type": "boolean",
+            "title": "Temp Password Pending",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "enrolled",
+          "totp",
+          "recovery_codes_left"
+        ],
+        "title": "StepUpStatus",
+        "description": "這個帳號與這處的本人驗證狀態；不含任何秘密。\n\n``usable``：有沒有能用的方式（待確認的、恢復進行中都不算）。``webauthn_origins``：通行密鑰\n接受的網頁來源，前端用自己的 ``location.origin`` 比對，不在裡面就提示改用 localhost 開。"
+      },
+      "StepUpVerifyRequest": {
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "totp",
+              "webauthn"
+            ],
+            "title": "Method",
+            "default": "totp"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 16,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "credential": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential"
+          },
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digest"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "StepUpVerifyRequest",
+        "description": "驗證這處；帶 ``digest``（403 回應給的摘要）時另發一張單次票。"
+      },
+      "StepUpVerifyResult": {
+        "properties": {
+          "verified_at": {
+            "type": "integer",
+            "title": "Verified At"
+          },
+          "ticket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticket"
+          }
+        },
+        "type": "object",
+        "required": [
+          "verified_at"
+        ],
+        "title": "StepUpVerifyResult",
+        "description": "驗證成功的時間；有帶摘要時附上單次票（只給這一次）。"
+      },
       "StreamStartedEvent": {
         "additionalProperties": false,
         "description": "附於原內容 frame 前的回合對齊 metadata。",
@@ -31042,6 +32900,111 @@
         "title": "ToolReq",
         "description": "scaffold 工具宣告。"
       },
+      "TotpBeginRequest": {
+        "properties": {
+          "current_password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "TotpBeginRequest",
+        "description": "開始登記：帳號是關閉的才要密碼；換手機（已登記）要當下驗證的票。"
+      },
+      "TotpConfirmRequest": {
+        "properties": {
+          "pending_token": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Pending Token"
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 16,
+            "minLength": 1,
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pending_token",
+          "code"
+        ],
+        "title": "TotpConfirmRequest",
+        "description": "確認登記：開始登記時拿到的一次性憑證＋驗證碼 App 上的碼。"
+      },
+      "TotpConfirmResult": {
+        "properties": {
+          "enrolled": {
+            "type": "boolean",
+            "title": "Enrolled"
+          },
+          "verified_at": {
+            "type": "integer",
+            "title": "Verified At"
+          },
+          "recovery_codes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Codes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "enrolled",
+          "verified_at"
+        ],
+        "title": "TotpConfirmResult",
+        "description": "確認成功；從關閉打開或用恢復碼換掉時，附上新的恢復碼（只給這一次）。"
+      },
+      "TotpEnrollmentStart": {
+        "properties": {
+          "secret_base32": {
+            "type": "string",
+            "title": "Secret Base32"
+          },
+          "otpauth_uri": {
+            "type": "string",
+            "title": "Otpauth Uri"
+          },
+          "pending_token": {
+            "type": "string",
+            "title": "Pending Token"
+          },
+          "expires_in": {
+            "type": "integer",
+            "title": "Expires In"
+          }
+        },
+        "type": "object",
+        "required": [
+          "secret_base32",
+          "otpauth_uri",
+          "pending_token",
+          "expires_in"
+        ],
+        "title": "TotpEnrollmentStart",
+        "description": "登記用的秘密與一次性登記憑證，只在這個回應裡出現一次。"
+      },
       "UiPersistence": {
         "oneOf": [
           {
@@ -31327,6 +33290,101 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WebAuthnAssertionOptions": {
+        "properties": {
+          "options": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Options"
+          },
+          "expires_in": {
+            "type": "integer",
+            "title": "Expires In"
+          }
+        },
+        "type": "object",
+        "required": [
+          "options",
+          "expires_in"
+        ],
+        "title": "WebAuthnAssertionOptions",
+        "description": "給 ``navigator.credentials.get()`` 的選項。"
+      },
+      "WebAuthnBeginRequest": {
+        "properties": {
+          "current_password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1024
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "WebAuthnBeginRequest",
+        "description": "開始登記通行密鑰：帳號是關閉的才要密碼；已登記的要當下驗證的票。"
+      },
+      "WebAuthnConfirmRequest": {
+        "properties": {
+          "pending_token": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Pending Token"
+          },
+          "credential": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Credential"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pending_token",
+          "credential",
+          "name"
+        ],
+        "title": "WebAuthnConfirmRequest",
+        "description": "確認登記：一次性憑證、瀏覽器的回應、這把的名字。"
+      },
+      "WebAuthnRegistrationStart": {
+        "properties": {
+          "options": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Options"
+          },
+          "pending_token": {
+            "type": "string",
+            "title": "Pending Token"
+          },
+          "expires_in": {
+            "type": "integer",
+            "title": "Expires In"
+          }
+        },
+        "type": "object",
+        "required": [
+          "options",
+          "pending_token",
+          "expires_in"
+        ],
+        "title": "WebAuthnRegistrationStart",
+        "description": "給 ``navigator.credentials.create()`` 的選項與一次性登記憑證（只出現一次）。"
       },
       "WorkloadCredentialSetRequest": {
         "properties": {

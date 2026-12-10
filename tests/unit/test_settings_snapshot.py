@@ -30,6 +30,8 @@ from src.services.providers import registry as provider_registry
 from src.utils import config_utils
 from src.utils.secrets import MASK
 
+from tests.helpers.bare_request import bare_request
+
 
 @pytest.fixture
 def cfg(tmp_path, monkeypatch):
@@ -252,7 +254,7 @@ async def test_import_requires_admin(cfg, monkeypatch):
     non_admin = SimpleNamespace(role="normal", hashed_password="h", id="u2")
     req = SettingsImportRequest(snapshot=snap, dry_run=True)
     with pytest.raises(ToukaException):
-        await sysrouter.import_settings(req, None, non_admin, Mock())
+        await sysrouter.import_settings(req, bare_request(), non_admin, Mock())
 
 
 async def test_import_apply_requires_password(cfg, monkeypatch):
@@ -263,7 +265,7 @@ async def test_import_apply_requires_password(cfg, monkeypatch):
     auth.verify_password.return_value = False
     req = SettingsImportRequest(snapshot=snap, dry_run=False, current_password="wrong")
     with pytest.raises(ToukaException) as exc:
-        await sysrouter.import_settings(req, None, _admin(), auth)
+        await sysrouter.import_settings(req, bare_request(), _admin(), auth)
     assert (exc.value.code, exc.value.status_code) == (ErrorCode.AUTH_REAUTH_FAILED, 403)
 
 
@@ -275,7 +277,7 @@ async def test_import_dry_run_skips_password_and_backup(cfg, monkeypatch):
     snap = svc.build_snapshot()
     auth = Mock()
     req = SettingsImportRequest(snapshot=snap, dry_run=True)
-    result = await sysrouter.import_settings(req, None, _admin(), auth)
+    result = await sysrouter.import_settings(req, bare_request(), _admin(), auth)
     assert result["dry_run"] is True
     auth.verify_password.assert_not_called()
     assert called["backup"] is False
@@ -317,7 +319,7 @@ async def test_import_apply_success_backs_up_before_apply_under_locks(cfg, monke
     auth = Mock()
     auth.verify_password.return_value = True
     req = SettingsImportRequest(snapshot=snap, dry_run=False, current_password="correct")
-    result = await sysrouter.import_settings(req, None, _admin(), auth)
+    result = await sysrouter.import_settings(req, bare_request(), _admin(), auth)
 
     auth.verify_password.assert_called_once_with("correct", "h")  # 密碼重輸真的走過
     assert order == ["backup", "apply"]  # 還原點先於破壞性套用
