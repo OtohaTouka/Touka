@@ -1,7 +1,7 @@
 """本人驗證不 OK 時要小幫手結束租約（ADR-0353 決定 8）.
 
 寬鬆查詢：只用來發「結束租約」的訊號。讀不到、正在還原、沒有能用的方式（沒登記、只有待確認的、
-恢復進行中）、找不到人，以及查的時候出任何錯，都回 False，也就是「要結束」，方向是收緊
+恢復進行中）、找不到人、停權，以及查的時候出任何錯，都回 False，也就是「要結束」，方向是收緊
 （出錯變成 500 的話，結束訊號就漏送了）。
 任何閘門與帳號之間的規則都不准用它（ADR-0352：閘門讀不到要擋，不能當成「沒登記」）；
 ``tests/unit/test_local_lease_signal.py`` 釘住它只被
@@ -32,9 +32,9 @@ class UserSource(Protocol):
 
 
 def local_exec_step_up_ok(human_id: str, users: UserSource | None = None) -> bool:
-    """配對的人現在有能用的本人驗證方式、讀得到、沒有正在還原。只供結束租約的訊號用。"""
+    """配對的人沒停權、現在有能用的本人驗證方式、讀得到、沒有正在還原。只供結束租約的訊號用。"""
     try:
-        return _enrolled(human_id, users)
+        return _usable(human_id, users)
     except (ToukaException, OSError, ValueError):
         logger.warning("Step-up state unreadable; asking the local helper to end its lease")
         return False
@@ -44,11 +44,14 @@ def local_exec_step_up_ok(human_id: str, users: UserSource | None = None) -> boo
         return False
 
 
-def _enrolled(human_id: str, users: UserSource | None) -> bool:
+def _usable(human_id: str, users: UserSource | None) -> bool:
     if restore_running():
         # 還原中使用者檔可能已經被蓋回，不讀
         return False
     everyone = (users or AuthService()).get_all_users()
     person = next((u for u in everyone if u.id == human_id), None)
+    if person is None or not person.is_active:
+        # 停權的人做不了本人驗證（嚴格的路徑會拒絕），方式還在也一樣
+        return False
     # 只有待確認的方式（還原後）、恢復進行中、沒登記，都沒有能用的方式
-    return person is not None and has_usable_method(person)
+    return has_usable_method(person)

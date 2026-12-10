@@ -1,6 +1,6 @@
 """本人驗證不 OK 就要小幫手結束租約的寬鬆查詢（ADR-0353 決定 8）.
 
-讀不到、正在還原、沒有能用的方式（沒登記、只有待確認的、恢復進行中）、找不到人都回 False
+讀不到、正在還原、沒有能用的方式（沒登記、只有待確認的、恢復進行中）、找不到人、停權都回 False
 （要結束，往收緊的方向）。
 這個查詢只准 poll 用來發結束訊號：任何閘門與帳號之間的規則都不能用它（ADR-0352：閘門讀不到要擋）。
 """
@@ -14,7 +14,13 @@ from typing import Any
 
 import pytest
 from src.core.exceptions import ErrorCode, ToukaException
-from src.models.step_up import PendingTotp, StepUpState, TotpCredential, WebAuthnCredential
+from src.models.step_up import (
+    PendingTotp,
+    PendingWebAuthn,
+    StepUpState,
+    TotpCredential,
+    WebAuthnCredential,
+)
 from src.services import local_lease_signal as module
 from src.services.local_lease_signal import local_exec_step_up_ok
 from src.utils.step_up_policy import RECOVERY_PENDING_TTL_SEC
@@ -72,15 +78,31 @@ def _key(*, needs_reconfirm: bool = False) -> WebAuthnCredential:
 
 
 def _recovering(issued_at: int) -> PendingTotp:
+    return _pending_totp("recovery", issued_at)
+
+
+def _pending_totp(purpose: str, issued_at: int = T0) -> PendingTotp:
     return PendingTotp.model_construct(
-        secret_sealed="sealed", sid="s", purpose="recovery", issued_at=issued_at, token_hash="0"
+        secret_sealed="sealed", sid="s", purpose=purpose, issued_at=issued_at, token_hash="0"
     )
 
 
-def _user(user_id: str, *, enrolled: bool = False, **step_up: Any) -> Any:
+def _pending_key(purpose: str, issued_at: int = T0) -> PendingWebAuthn:
+    return PendingWebAuthn.model_construct(
+        challenge="c",
+        challenge_issued_at=issued_at,
+        sid="s",
+        purpose=purpose,
+        issued_at=issued_at,
+        token_hash="0",
+    )
+
+
+def _user(user_id: str, *, enrolled: bool = False, active: bool = True, **step_up: Any) -> Any:
     if enrolled:
         step_up.setdefault("totp", _totp())
-    return SimpleNamespace(id=user_id, step_up=StepUpState.model_construct(**step_up))
+    state = StepUpState.model_construct(**step_up)
+    return SimpleNamespace(id=user_id, is_active=active, step_up=state)
 
 
 @pytest.fixture(autouse=True)
@@ -125,6 +147,31 @@ def test_recovery_in_progress_is_not_ok_until_it_runs_out(monkeypatch: pytest.Mo
     assert local_exec_step_up_ok("owner", _Users([person])) is False
     clock.tick(1)
     assert local_exec_step_up_ok("owner", _Users([person])) is True
+
+
+def test_a_passkey_recovery_also_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """用通行密鑰走恢復時，舊的 TOTP 也不算能用（恢復可以從兩種方式開始）。"""
+    install_clock(monkeypatch)
+    person = _user("owner", totp=_totp(), pending_webauthn=_pending_key("recovery"))
+    assert local_exec_step_up_ok("owner", _Users([person])) is False
+
+
+@pytest.mark.parametrize("purpose", ["enable", "add", "replace"])
+@pytest.mark.parametrize("kind", ["pending_totp", "pending_webauthn"])
+def test_adding_a_method_does_not_end_the_lease(
+    monkeypatch: pytest.MonkeyPatch, kind: str, purpose: str
+) -> None:
+    """登記中的方式不是恢復：原本能用的方式照樣能用，不結束租約。"""
+    install_clock(monkeypatch)
+    pending = _pending_totp(purpose) if kind == "pending_totp" else _pending_key(purpose)
+    person = _user("owner", webauthn=[_key()], **{kind: pending})
+    assert local_exec_step_up_ok("owner", _Users([person])) is True
+
+
+def test_a_suspended_person_is_not_ok() -> None:
+    """停權的人做不了本人驗證（嚴格的路徑會拒絕），方式還在也要結束租約。"""
+    suspended = _user("owner", enrolled=True, active=False)
+    assert local_exec_step_up_ok("owner", _Users([suspended])) is False
 
 
 def test_a_restore_in_progress_is_not_ok(monkeypatch: pytest.MonkeyPatch) -> None:

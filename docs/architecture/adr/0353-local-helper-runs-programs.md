@@ -23,6 +23,7 @@
     - `src/routers/local_bridge.py`
     - `src/services/local_bridge.py`
     - `src/services/local_lease_signal.py`
+    - `src/services/step_up_service.py`（`has_usable_method`）
     - `src/utils/local_bridge_signing.py`
     - `src/utils/local_bridge_host.py`
     - `config/errors.json.example`
@@ -116,7 +117,7 @@
 
 8. **本人驗證不 OK 就要小幫手結束租約**。
    - 只在小幫手回報有租約時查。
-   - 用寬鬆查詢 `local_exec_step_up_ok(human_id)`：配對的人現在沒有能用的本人驗證方式（沒登記、只有還原後待確認的、恢復進行中；看 ADR-0352 的 `step_up_service.has_usable_method`）、讀不到、或正在還原，都算不 OK；查的時候出任何沒預料到的錯也算不 OK（變成 500 的話結束訊號就漏送了）。恢復到期後照原本的方式回到 OK。
+   - 用寬鬆查詢 `local_exec_step_up_ok(human_id)`：配對的人現在沒有能用的本人驗證方式（沒登記、只有還原後待確認的、恢復進行中；「能用的」照 ADR-0352 決定 13，程式是 `step_up_service.has_usable_method`）、被停權（嚴格的路徑會拒絕，做不了本人驗證）、找不到、讀不到、或正在還原，都算不 OK；查的時候出任何沒預料到的錯也算不 OK（變成 500 的話結束訊號就漏送了）。恢復到期後照原本的方式回到 OK。
    - 不 OK 就帶 `end_lease: {lease_id: null}`（不綁編號，任何租約都結束）。
    - 讀使用者檔是阻塞的，查詢放到執行緒（`asyncio.to_thread`）。
    - 這個函式只用來發結束訊號，任何閘門與跨帳號規則都不准用（ADR-0352：閘門讀不到要擋）；靜態測試釘住它只被 poll 呼叫。
