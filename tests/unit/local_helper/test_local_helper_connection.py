@@ -280,9 +280,10 @@ class _Touka:
     def open(self, request: urllib.request.Request, timeout: float) -> object:
         self.calls.append((request, timeout))
         path = request.full_url.rsplit("/v1/local-bridge", 1)[1]
-        outcome = {"/hello": self.hello, "/poll": self.poll}.get(path, self.other)
-        if callable(outcome) and not isinstance(outcome, _Response):
-            outcome = outcome(request)
+        planned = {"/hello": self.hello, "/poll": self.poll}.get(path, self.other)
+        # 不寫成 outcome = outcome(request)：tests/lint 的名稱分析遇到自己呼叫自己會停不下來
+        decide = callable(planned) and not isinstance(planned, _Response)
+        outcome = planned(request) if decide else planned
         if isinstance(outcome, Exception):
             raise outcome
         return outcome
