@@ -814,7 +814,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/utils/totp.py` | RFC 6238 的產生、核對（回傳對上的時間步）與 `otpauth://` 網址 |
 | `ToukaProxy/src/utils/step_up_routes.py` | 路由驗證等級表（ADR-0352 PR 2a）：`StepUpLevel`、`ROUTE_LEVELS`（鍵是端點函式的模組加名稱）、端點裡再升級的 `UPGRADES_IN_ENDPOINT`、「只影響自己」的 `SELF_ONLY_ROUTES`。只在這裡定義；守衛 `tests/unit/test_step_up_route_levels.py` 列舉正式 app 的路由核對 |
 | `ToukaProxy/src/services/authorization_gateway.py` 的 `step_up_gate`、`fresh_request_from`、`require_fresh_now` | 全 app 的驗證閘（掛在 `FastAPI(dependencies=...)`）；從請求取當下驗證要看的欄位的唯一一份；端點裡依內容升級成當下驗證 |
-| `ToukaProxy/src/services/identity_service.py` 的 `classify_bearer`、`decode_bearer` | Bearer 卡的分類（人類、代理、首裝卡、無效）與解卡選項的唯一一份；`verify_token` 與驗證閘共用 |
+| `ToukaProxy/src/services/identity_service.py` 的 `classify_bearer`、`decode_bearer` | Bearer 卡的分類（人類、代理、首裝卡、無效）的唯一一份，`verify_token` 與驗證閘共用；`decode_bearer` 是驗證閘解卡用的（選項和 `verify_token`、`get_current_user` 一致）。「系統已認領」是 `auth_service.users_claimed` |
 | `ToukaProxy/src/models/step_up.py`、`models/user.py` | users.json 的本人驗證欄位：每處的 `verified_at`、失敗與暫停、恢復嘗試、`fresh_ticket`；帳號層 `User.step_up`。`UserOut` 不帶出 |
 | `ToukaProxy/src/services/step_up_service.py` | TOTP 的登記、確認、驗證、恢復，重發恢復碼、移除 TOTP、關閉、單次票、狀態（經 `_atomic_users_write`）；當下驗證的判斷 `require_fresh_now`（驗證閘、依賴與端點升級共用；讀 users.json 出錯一律拒絕）、時間窗 `require_recent`、有管理員登記後沒打開的帳號受限 `enrollment_blocks`（2a D6）；帳號之間的規則 `check_global_change`（2a 起看管理員、回 1126；管理員對使用者的寫入、還原、下載備份、寫 `.env`）、還原中的旗標；現在有沒有能用的方式 `has_usable_method`（給本機小幫手結束租約的寬鬆查詢，ADR-0353） |
 | `ToukaProxy/src/services/step_up_core.py` | 本人驗證服務共用的唯一一份：`FreshVerification`（帶票的方式版本）、已登記 `is_step_up_enrolled`、能用的 `usable_totp`／`usable_keys`／`has_usable`、恢復進行中 `recovery_until`、失效規則 `methods_changed`／`turn_off`／`remove_or_turn_off`（ADR-0352 第 15 點的表）、失敗與暫停、恢復的前半段 |

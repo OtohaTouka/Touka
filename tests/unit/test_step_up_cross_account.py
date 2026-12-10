@@ -19,6 +19,7 @@ from src.routers.admin import require_admin
 from src.routers.config import _require_config_role
 from src.services import embedding_service
 from src.services.auth_service import AuthService
+from src.services.authorization_gateway import step_up_gate
 from src.services.step_up_service import check_global_change
 from src.services.user_service import UserService
 from src.utils import step_up_policy as policy
@@ -80,8 +81,14 @@ def _code(exc_info) -> str:
     return exc_info.value.code.value
 
 
-@pytest.fixture
-def client():
+@pytest.fixture(params=["gate", "endpoint_only"])
+def client(request):
+    """兩道都要擋：驗證閘（第一道）拿掉時，端點裡的 ``check_global_change``（第二道）照樣擋.
+
+    PR 2a DEV-B：閘道先回 1126，原本端點的那一道就沒有測試走得到。
+    """
+    if request.param == "endpoint_only":
+        app.dependency_overrides[step_up_gate] = lambda: None
     with TestClient(app, raise_server_exceptions=False) as c:
         yield c
 

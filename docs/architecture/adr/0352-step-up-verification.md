@@ -81,13 +81,13 @@ Owner 12/10 回「201 甲」（PR 2 拆 2a 後端、2b 前端）、「203 甲」
 
 22. **驗證閘**：`authorization_gateway.step_up_gate` 掛在 `FastAPI(dependencies=...)`，排在每個路由（含 WebSocket）的依賴前面，一定要在 `include_router` 之前設（守衛 `tests/unit/test_step_up_route_levels.py` 檢查每個 API 路由的第一個依賴是它）。閘道只有一個參數 `conn: HTTPConnection`，Bearer 用 `get_authorization_scheme_param` 解析、不分大小寫（和 `HTTPBearer` 一致）。
 23. **路由驗證等級表**（`utils/step_up_routes.py`，唯一來源）：鍵是端點函式的 `__module__` 加 `__qualname__`；等級 `PUBLIC`（不收人類的登入卡）、`NONE`（沒驗證也能做）、`VIEW`（24 小時內驗證過，GET 的預設）、`ACTION`（1 小時）、`FRESH`（每次當下驗證）、`SELF`（`/auth/step-up/*` 自己處理）。會改東西的方法一定要列，守衛擋沒列的；執行時碰到沒列的當 `ACTION` 並記警告。`FRESH` 的路由不能收表單（算不出摘要），`PUBLIC` 的路由不能掛人類的登入依賴。時間窗常數 `VIEW_WINDOW_SEC`、`ACTION_WINDOW_SEC` 在 `step_up_policy`。
-24. **誰要檢查**：認卡抽成 `identity_service.classify_bearer(payload, users)`，`verify_token` 與閘道共用（人類、代理卡、首裝卡、無效四種，照 `verify_token` 原本的順序）；解卡選項只有一份（`decode_bearer`，和 `get_current_user` 一樣驗 `iat`；`access_token_principal` 原本關掉 `verify_iat`，一起對齊，`iat` 在未來的卡也拒絕）。
+24. **誰要檢查**：認卡抽成 `identity_service.classify_bearer(payload, users)`，`verify_token` 與閘道共用（人類、代理卡、首裝卡、無效四種，照 `verify_token` 原本的順序）；閘道用 `decode_bearer` 解卡，選項和 `verify_token`、`get_current_user` 一致（都驗 `iat`；三處目前各自呼叫 `jwt.decode`）。`access_token_principal` 原本關掉 `verify_iat`，一起對齊，`iat` 在未來的卡也拒絕。「系統已認領」的判斷抽成 `auth_service.users_claimed`，`any_claimed_user` 與 `classify_bearer` 共用。
    - 沒卡、不是 Bearer、無效：閘道放行，讓端點照原本的認證回 401（過期的卡先拿到 401 去續期；匿名請求看不出有人登記）。
-   - 代理卡（含被刪帳號留下的 access 卡）：`VIEW`、`ACTION` 通過；`FRESH` 在有人打開時拒絕。首裝卡：有人打開時一律拒絕。
+   - 代理卡（含被刪帳號留下的 access 卡）：`VIEW`、`ACTION` 通過；`FRESH` 在有**管理員**打開時拒絕（和第 27 點同一個觸發條件；公開註冊的一般帳號打開，不能讓所有代理卡，例如 IDE，打不了 `FRESH`）。首裝卡：有人打開時一律拒絕（系統還沒認領時沒有人能打開，實際上不會遇到）。
    - 人類：閘道只讀一次 users.json，讀不到就往外丟（拒絕）。打開了的人照等級檢查；沒打開的照第 27 點。
 25. **24 小時在閘道擋，續期不擋**：續期照常換卡、不登出；`VIEW` 以上超過 24 小時回 403 `AUTH_STEP_UP_REQUIRED`（`step_up.level` 是 `view`），前端開驗證視窗（PR 2b）。新登入一律是「沒驗證」，打開了的帳號每次新登入後第一個畫面就要驗證。
 26. **摘要多綁三個標頭**：`X-Touka-Soul-ID`、`X-Touka-Session-ID`、`X-ToukaChat-Session-ID`（`DIGEST_CONTEXT_HEADERS`）。從請求取欄位只有一份（`authorization_gateway.fresh_request_from`）。
-27. **有管理員打開之後，沒打開的帳號受限**（修訂決定 1，Owner 第 203 項甲）：觸發條件是有啟用中、角色 admin、打開了本人驗證的帳號（只有一般使用者登記時不觸發：任何人都能經公開註冊建一般帳號）。這時沒打開的管理員只能做 `VIEW`、`NONE`（看畫面與保護動作）；沒打開的一般使用者不能做 `FRESH`。執行者看 Bearer 那位使用者，不看 `X-Agent-ID` 換出的身分（一般使用者代打自己的靈魂時身分是 Owner，打得到全域設定）。「只影響自己」的路由（`SELF_ONLY_ROUTES`：改自己的密碼、匯出與清除自己的資料、改個人資料與頭像）不擋，懷疑被盜的人要能先換密碼。拒絕用 1126 `AUTH_STEP_UP_ENROLL_FIRST`。帳號之間的規則（`check_global_change`，使用者管理、還原、下載備份、換嵌入模型、寫 `.env` 原本的呼叫處）也改看管理員、改用 1126；閘道是第一道，原本的那道留著。
+27. **有管理員打開之後，沒打開的帳號受限**（修訂決定 1，Owner 第 203 項甲）：觸發條件是有啟用中、角色 admin、打開了本人驗證的帳號（只有一般使用者登記時不觸發：任何人都能經公開註冊建一般帳號）。這時沒打開的管理員只能做 `VIEW`、`NONE`（看畫面與保護動作）；沒打開的一般使用者不能做 `FRESH`。執行者看 Bearer 那位使用者，不看 `X-Agent-ID` 換出的身分（一般使用者代打自己的靈魂時身分是 Owner，打得到全域設定）。「只影響自己」的路由（`SELF_ONLY_ROUTES`：改自己的密碼、匯出與清除自己的資料、改個人資料與頭像）不擋，懷疑被盜的人要能先換密碼。`/auth/step-up/*`（等級 `SELF`）也不擋，包括端點自己掛的 `require_fresh_verification`：不然第一位管理員打開後，其他帳號永遠打不開（DEV-B 兩位都找到的 HIGH）。拒絕用 1126 `AUTH_STEP_UP_ENROLL_FIRST`。帳號之間的規則（`check_global_change`，使用者管理、還原、下載備份、換嵌入模型、寫 `.env` 原本的呼叫處）也改看管理員、改用 1126；閘道是第一道，原本的那道留著。
 28. **要看內容才知道的四個端點**（`UPGRADES_IN_ENDPOINT`；表裡 `ACTION`，端點裡用 `authorization_gateway.require_fresh_now` 升級：先查來源、再套第 27 點、最後才作廢票）：
    - 存檔把對話的模式往上切（Manual < Auto < YOLO；對話還不存在時當作 Manual）。
    - 設定快照真的套用（`dry_run` 只預覽，照 `ACTION`）。
@@ -98,7 +98,7 @@ Owner 12/10 回「201 甲」（PR 2 拆 2a 後端、2b 前端）、「203 甲」
    - 首裝流程在有人打開本人驗證時不發卡（讀不到使用者清單也不發）。
    - 不能從關閉打開的情況：系統還沒認領、執行者自己是暫時密碼，以及 **PR 2c 合併前一律不行**（`STEP_UP_ENROLLMENT_OPEN = False`，2c 打開）。2a 合併到 2c 合併之間不更新 Owner 的 Docker。
    - 還原中，打開了的人 `VIEW` 以上回 409；`GET /system/restore/status` 是 `NONE`，前端看得到進度。
-   - TOTP 的 `/totp/confirm`、`/verify` 和通行密鑰共用每處的記憶體限速（`STEP_UP_ATTEMPTS_PER_WINDOW`，300 秒 20 次）。
+   - TOTP 的 `/totp/confirm`、`/verify` 和通行密鑰共用每處的記憶體限速（`STEP_UP_ATTEMPTS_PER_WINDOW`，300 秒 20 次）；每次要跑 bcrypt、整份寫 users.json 的 `/totp/begin`、`/webauthn/register/begin`、`/recovery`、`/recovery/webauthn` 也計次，放在 bcrypt 之前。
    - 主機重設帶暫時密碼時記 `temp_password_set_at`，本人或管理員改密碼時清掉；狀態多回 `temp_password_pending`（前端提示「請改密碼」，PR 2b）。
    - `/ws/events` 只查來源：帶 Origin 而且不是 Touka 自己的網頁就以 1008 關閉。
    - 上位計畫以外多出來的 `NONE`：六個撤銷類（開發者憑證、小幫手配對、小幫手資料夾、MCP OAuth、workload 憑證、OAuth 委派）、收回小幫手租約、`GET /auth/me`、`GET /system/restore/status`。撤銷只會縮小權限，被偷的登入狀態拿來用只能拒絕服務；兩個 GET 是前端開機與還原時必要的讀取。
@@ -128,6 +128,8 @@ Owner 12/10 回「201 甲」（PR 2 拆 2a 後端、2b 前端）、「203 甲」
 - **同一處的竊賊能用掉這處的限速次數**，讓本人在這處暫時驗證不了（換一處或登出所有地方）。
 - **第一位管理員打開前就有的東西照常有效**：開發者通道憑證、小幫手配對、command hook、MCP 設定、管理員指定在受保護位置的專案根；PR 2a 只擋新的動作（受保護位置的專案根之後由 PR 2c 管）。
 - **會寫東西的 GET 靠盤點**：守衛擋得住「會改東西的方法沒列」，擋不住「GET 但會寫」；目前盤點到的兩個（匯出上下文快照、心跳連線測試）列 `ACTION`。
+- **重新觸發中斷的對話會用 Auto 跑**：`POST /heartbeat/retrigger` 是 `ACTION`，會以 Auto 跑自己的對話 1～5 次，不經存檔的升級檢查。2a 只擋「存檔把模式往上切」，隔離外的執行由 PR 2c 在執行點擋；說明與 2b 都不要假設存檔是唯一進 Auto 的路。
+- **users.json 不存在時讀成空清單**：閘道會把這段期間的人類卡當代理卡、`FRESH` 當沒人打開。還原與寫入都用原子取代，沒找到能讓檔案短暫消失的路，所以不另外處理。
 - **一處同時一張票**：兩個當下驗證的請求同時在等，第二次驗證會蓋掉第一張票；票也可能在後面的檢查（內容格式、端點自己的角色）失敗前就被作廢。只影響使用體驗，PR 2b 的前端一次只開一個視窗、排隊重新驗證。
 - **還原只認名稱**：Windows 的 8.3 短檔名（例如 `USERS~1.JSO`）寫的也是 users.json，特製的備份能用它蓋回沒清過的內容。還原只收 `backups/` 清單上的檔案、要登記了的管理員才能做，這裡不另外擋。
 - **換認證金鑰**：所有 TOTP 解不開，要用恢復碼重新登記（所以換金鑰列入帳號之間的規則）。

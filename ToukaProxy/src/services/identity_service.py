@@ -79,7 +79,7 @@ def classify_bearer(payload: dict[str, Any] | None, users: list[User]) -> Bearer
             BearerKind.HUMAN, user=user, sid=sid if isinstance(sid, str) and sid else None
         )
     if payload.get("src") == LDH_CARD_SOURCE:
-        claimed = any(not u.is_temp_password for u in users)
+        claimed = auth_service_module.users_claimed(users)
         return BearerClass(BearerKind.INVALID if claimed else BearerKind.LDH)
     return BearerClass(BearerKind.AGENT)
 

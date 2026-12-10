@@ -88,6 +88,7 @@ async def step_up_totp_begin(
 ) -> TotpEnrollmentStart:
     """開始登記驗證碼 App：關閉時要密碼；已打開（換手機、加一種）要當下驗證的票。"""
     _no_store(response)
+    _count_attempt(session.sid)  # 每次要跑 bcrypt、整份寫 users.json（DEV-B 資安 L2）
     return StepUpService().begin_totp(
         session.user.id, session.sid, current_password=body.current_password, fresh=fresh
     )
@@ -119,6 +120,7 @@ async def step_up_webauthn_begin(
 ) -> WebAuthnRegistrationStart:
     """開始登記通行密鑰：關閉時要密碼；已打開要當下驗證的票，最多 10 把。"""
     _no_store(response)
+    _count_attempt(session.sid)
     return StepUpWebAuthnService().begin(
         session.user.id, session.sid, current_password=body.current_password, fresh=fresh
     )
@@ -183,6 +185,7 @@ async def step_up_recovery(
 ) -> TotpEnrollmentStart:
     """密碼＋一組恢復碼：重新登記驗證碼 App（不受暫停影響，只受這處的嘗試上限）。"""
     _no_store(response)
+    _count_attempt(session.sid)
     return StepUpService().recover(
         session.user.id, session.sid, current_password=body.current_password, code=body.code
     )
@@ -198,6 +201,7 @@ async def step_up_recovery_webauthn(
 ) -> WebAuthnRegistrationStart:
     """密碼＋一組恢復碼：改用通行密鑰重新開始。"""
     _no_store(response)
+    _count_attempt(session.sid)
     return StepUpWebAuthnService().recover(
         session.user.id, session.sid, current_password=body.current_password, code=body.code
     )

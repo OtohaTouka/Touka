@@ -6,7 +6,7 @@
 
 ## 現況
 
-- **本人驗證（2026-12-10，ADR-0352 PR 1a、1b 在 `dev`、2a 在分支 `wt/stepup-2a`）**：TOTP、通行密鑰、恢復碼、兩層暫停、關閉、當下驗證的單次票、還原比對、管理員重設（1a、1b）；2a 掛上 `/auth/step-up/*`（`/v1` 對等）並加全 app 的驗證閘 `authorization_gateway.step_up_gate`，等級表在 `utils/step_up_routes.py`（唯一來源；會改東西的路由一定要列，守衛 `tests/unit/test_step_up_route_levels.py`）。細節見 ADR-0352 第 22～29 點。
+- **本人驗證（2026-12-10，ADR-0352 PR 1a、1b 在 `dev`、2a 在分支 `wt/stepup-2a`）**：TOTP、通行密鑰、恢復碼、兩層暫停、關閉、當下驗證的單次票、還原比對、管理員重設（1a、1b）；2a 掛上 `/auth/step-up/*`（`/v1` 對等）並加全 app 的驗證閘 `authorization_gateway.step_up_gate`，等級表在 `utils/step_up_routes.py`（唯一來源；會改東西的路由一定要列，守衛 `tests/unit/test_step_up_route_levels.py`）。閘道每個請求讀一次 users.json：沙盒 6 個帳號量 100 次，中位數 1.27 ms、p95 1.49 ms、最慢 4.25 ms（12/10）。`/auth/step-up/*` 不套「有管理員打開後受限」，不然別人永遠打不開。細節見 ADR-0352 第 22～29 點。
   - **PR 2c 合併前不能從關閉打開**（`step_up_policy.STEP_UP_ENROLLMENT_OPEN = False`；測試的 `isolated_users` 把它打開）。2c 做「隔離外的執行要當下驗證」（計畫 `D:\Touka\.toukadev\tmp\stepup\pr2c-plan.md`）並把開關打開；**2a 合併到 2c 合併之間不更新 Owner 的 Docker**。順序 2a → 2c → 2b。
   - 2b（前端）要接：403 `AUTH_STEP_UP_REQUIRED` 的 `detail.step_up.level` 是 `view`／`action`／`fresh`（`fresh` 帶 `digest`），開驗證視窗、驗證後重送一次，同時等的請求排隊、一次只開一個視窗；1126 `AUTH_STEP_UP_ENROLL_FIRST` 說明「先打開本人驗證」並帶到設定頁；切回 Manual 改打 `POST /ui/sessions/{id}/manual`（回 `SessionSaveResponse`，拿新版本接著整份存檔）；狀態的 `temp_password_pending` 顯示「請改密碼」；已登記的帳號打 `/totp/begin`、`/webauthn/register/begin` 不要附密碼；卡片時限（180、120 秒）要夠完成當下驗證；驗證視窗畫在框外、優先通行密鑰；Proxy 重開後摘要對不上要重新驗證一次。
   - 新的 `.env` 寫入點一律經 `utils/env_line.py`、套 `check_global_change`（2a 起看管理員、回 1126），而且用暫存檔加 `replace` 寫（`set_key` 本身就是），不要 `open("w")` 直接寫；盤點用 `git grep -n "set_key\|_merge_env_text"`。

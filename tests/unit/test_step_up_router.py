@@ -342,8 +342,8 @@ def test_verify_needs_exactly_the_matching_proof(client, clock, body):
 
 def test_passkey_attempts_are_limited_per_session(client, clock):
     headers = _login()
-    _enroll_key(client, headers)  # 登記的確認也算一次
-    for _ in range(policy.STEP_UP_ATTEMPTS_PER_WINDOW - 1):
+    _enroll_key(client, headers)  # 登記的開始與確認各算一次（PR 2a：開始也要跑 bcrypt）
+    for _ in range(policy.STEP_UP_ATTEMPTS_PER_WINDOW - 2):
         assert client.post("/auth/step-up/webauthn/options", headers=headers).status_code == 200
     limited = client.post("/auth/step-up/webauthn/options", headers=headers)
     assert limited.status_code == 429

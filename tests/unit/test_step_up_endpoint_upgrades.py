@@ -19,6 +19,7 @@ import jwt
 import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
+from src.core.exceptions import ErrorCode, ToukaException
 from src.core.security import AuthSecretManager
 from src.main import app, protocol_manager
 from src.routers import ui_sessions as ui_sessions_module
@@ -26,6 +27,7 @@ from src.routers.step_up import _step_up_attempts
 from src.services.auth_service import AuthService, access_token_principal
 from src.services.identity_router import get_optional_identity
 from src.services.step_up_service import StepUpService
+from src.utils import async_db
 from src.utils import step_up_policy as policy
 from src.utils.async_db import get_async_db
 from src.utils.time_utils import get_current_epoch
@@ -104,6 +106,13 @@ def _with_ticket(client, token, user_id, sid_login, path, payload):
     return client.post(path, json=payload, headers=_bearer(token, **{HEADER: TICKET}))
 
 
+async def _force_mode(session_id: str, mode: str) -> None:
+    """直接改資料庫裡的模式（測試準備用，不經存檔的升級檢查）."""
+    async with get_async_db() as db:
+        await db.execute("UPDATE user_sessions SET auth_level = ? WHERE id = ?", (mode, session_id))
+        await db.commit()
+
+
 async def _stored_mode(session_id: str) -> str | None:
     async with get_async_db() as db, db.execute(
         "SELECT auth_level FROM user_sessions WHERE id = ?", (session_id,)
@@ -166,6 +175,24 @@ async def test_manual_endpoint_lowers_without_verification_and_hands_back_a_revi
     saved = client.post(f"/v1/ui/sessions/{session_id}", json=whole, headers=_bearer(token))
     assert saved.json()["persistence"]["status"] == "saved"
     assert await _stored_mode(session_id) == "Manual"
+
+
+@pytest.mark.asyncio
+async def test_manual_endpoint_on_a_read_only_old_home_reports_the_reason(client, monkeypatch):
+    """交接開始後的舊家唯讀：回 SESSION_OLD_HOME_READ_ONLY，不是 500（PR 2a D7-2）。"""
+    _, _, token = _enrolled_admin()
+    session_id = "stepup-manual-old-home"
+    assert _save(client, token, session_id, auth_level="Manual")[0].status_code == 200
+    monkeypatch.setattr(
+        async_db.home_transitions, "handover_started", AsyncMock(return_value=True)
+    )
+    await _force_mode(session_id, "Auto")
+    resp = client.post(f"/v1/ui/sessions/{session_id}/manual", headers=_bearer(token))
+    assert resp.status_code == 200, resp.text
+    persistence = resp.json()["persistence"]
+    assert persistence["status"] == "failed"
+    read_only = ToukaException(ErrorCode.SESSION_OLD_HOME_READ_ONLY).error_id
+    assert persistence["error_code"] == read_only
 
 
 def test_manual_endpoint_for_a_missing_session_is_not_found(client):
@@ -356,6 +383,25 @@ def test_access_token_principal_refuses_a_card_issued_in_the_future():
     assert access_token_principal(future) is None
 
 
+@pytest.mark.parametrize("role", ["admin", "normal"])
+@pytest.mark.parametrize(
+    "path", ["/v1/auth/step-up/totp/begin", "/v1/auth/step-up/webauthn/register/begin"]
+)
+def test_others_can_still_turn_on_after_an_admin_enrolled(client, monkeypatch, role, path):
+    """D6 不套在 /auth/step-up 上：不然第一位管理員打開後，別人永遠打不開（DEV-B H1）。"""
+    monkeypatch.setattr(AuthSecretManager, "is_persistent", classmethod(lambda cls: True))
+    _enrolled_admin()
+    _, _, token = real_login("second@test.com", role=role)
+    body = {"current_password": PW}
+    opened = client.post(path, json=body, headers=_bearer(token))
+    assert opened.status_code == 200, opened.text
+    monkeypatch.setattr(policy, "STEP_UP_ENROLLMENT_OPEN", False)
+    _, _, other = real_login("third@test.com", role=role)
+    closed = client.post(path, json=body, headers=_bearer(other))
+    assert closed.status_code == 409, closed.text
+    assert _code(closed) == "AUTH_STEP_UP_UNAVAILABLE"
+
+
 # ── D5：摘要多綁三個標頭 ─────────────────────────────────────────────
 
 
@@ -382,6 +428,25 @@ def test_totp_verify_counts_against_the_shared_limit(client):
         "/v1/auth/step-up/verify", json={"method": "totp", "code": "000000"}, headers=_bearer(token)
     )
     assert resp.status_code == 429
+    assert _code(resp) == "AUTH_STEP_UP_LOCKED"
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/v1/auth/step-up/totp/begin", {"current_password": PW}),
+        ("/v1/auth/step-up/webauthn/register/begin", {"current_password": PW}),
+        ("/v1/auth/step-up/recovery", {"current_password": PW, "code": "x"}),
+        ("/v1/auth/step-up/recovery/webauthn", {"current_password": PW, "code": "x"}),
+    ],
+)
+def test_password_checking_entries_share_the_limit(client, path, body):
+    """每次都跑 bcrypt、整份寫 users.json 的入口也計次（DEV-B 資安 L2）。"""
+    _, sid, token = real_login("on@test.com")
+    for _ in range(policy.STEP_UP_ATTEMPTS_PER_WINDOW):
+        _step_up_attempts.record(sid, int(get_current_epoch()))
+    resp = client.post(path, json=body, headers=_bearer(token))
+    assert resp.status_code == 429, resp.text
     assert _code(resp) == "AUTH_STEP_UP_LOCKED"
 
 

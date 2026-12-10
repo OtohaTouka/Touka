@@ -175,7 +175,8 @@ async def require_fresh_now(
     """當下驗證的判斷（ADR-0352）；驗證閘、``require_fresh_verification`` 與端點裡的升級共用.
 
     人看 Bearer 的 ``sub``（admin 用 X-Agent-ID 代打時仍是 admin 自己那處）。沒有人類（代理卡）
-    時，有任何人打開了就拒絕。沒打開的人照 D6 判斷（有管理員登記時可能回 1126）。沒有 ``sid`` 的
+    時，有管理員打開了就拒絕（和 D6 同一個觸發條件：公開註冊的一般帳號打開不影響別人）。
+    沒打開的人照 D6 判斷（有管理員登記時可能回 1126；``self_only`` 不擋）。沒有 ``sid`` 的
     舊卡回 401 讓前端續期換新卡。表單請求拒絕（FastAPI 已先讀走內容，算不出摘要）。不通過回 403
     ``AUTH_STEP_UP_REQUIRED``，附伺服器算好的摘要。讀 users.json 出錯一律往外丟（拒絕）；
     驗證閘把它已讀到的 ``users`` 傳進來，同一個請求只讀一次。
@@ -187,7 +188,7 @@ async def require_fresh_now(
     principal = request.principal
     user = _actor(users, principal[0] if principal is not None else None)
     if user is None:
-        if anyone_enrolled:
+        if any_admin_enrolled(users):
             raise _fresh_required(None)
         return FreshVerification(consumed=False)
     if not is_step_up_enrolled(user):

@@ -275,10 +275,12 @@ async def require_fresh_verification(
 
     判斷在 ``step_up_service.require_fresh_now``；這裡只從請求取出要看的欄位。不通過回 403
     ``AUTH_STEP_UP_REQUIRED``，附伺服器算好的摘要，前端拿去 ``/auth/step-up/verify`` 換票再重送。
+    只用在 ``/auth/step-up/*``（等級 ``SELF``、只影響自己的帳號），所以不套 D6：不然有管理員打開
+    之後，其他帳號永遠打不開（PR 2a DEV-B）。
     """
     principal = access_token_principal(credentials.credentials if credentials else None)
     return await step_up_service.require_fresh_now(
-        fresh_request_from(request, principal), request.body
+        fresh_request_from(request, principal), request.body, self_only=True
     )
 
 

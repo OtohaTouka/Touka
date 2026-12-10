@@ -259,6 +259,25 @@ def test_fresh_digest_works_without_a_body_parameter(client, path):
         assert ok.json()["payload"] == {"y": 2}
 
 
+@pytest.mark.parametrize(
+    "header", ["X-Touka-Soul-ID", "X-Touka-Session-ID", "X-ToukaChat-Session-ID"]
+)
+def test_fresh_ticket_is_bound_to_each_context_header(client, header):
+    """閘道真的把三個標頭接進摘要（PR 2a D5）：換一個值，票就對不上。"""
+    user_id, sid, token = _login("on@test.com")
+    _enroll(user_id)
+    first = client.post("/fresh", json={"x": 1}, headers=_bearer(token, **{header: "soul-a"}))
+    _seed_ticket(user_id, sid, _step_up(first)["digest"])
+    other = client.post(
+        "/fresh", json={"x": 1}, headers=_bearer(token, **{header: "soul-b", HEADER: TICKET})
+    )
+    assert other.status_code == 403
+    same = client.post(
+        "/fresh", json={"x": 1}, headers=_bearer(token, **{header: "soul-a", HEADER: TICKET})
+    )
+    assert same.status_code == 200
+
+
 def test_fresh_from_a_foreign_origin_is_refused_and_keeps_the_ticket(client):
     user_id, sid, token = _login("on@test.com")
     _enroll(user_id)
@@ -331,10 +350,13 @@ def test_enrolled_card_without_sid_is_sent_back_to_refresh(client):
     assert _code(resp) == "AUTH_INVALID_TOKEN"
 
 
-def test_agent_card_passes_view_and_action_but_not_fresh_once_anyone_enrolled(client):
+def test_agent_card_passes_view_and_action_but_not_fresh_once_an_admin_enrolled(client):
     card = _agent_card()
     assert client.delete("/fresh-nobody", headers=_bearer(card)).status_code == 200
-    user_id, _, _ = _login("on@test.com")
+    plain_id, _, _ = _login("plain@test.com")
+    _enroll(plain_id)  # 只有一般使用者打開：和 D6 一樣不觸發（公開註冊的帳號影響不了別人）
+    assert client.delete("/fresh-nobody", headers=_bearer(card)).status_code == 200
+    user_id, _, _ = _login("on@test.com", role="admin")
     _enroll(user_id)
     assert client.get("/view", headers=_bearer(card)).status_code == 200
     assert client.post("/action", headers=_bearer(card)).status_code == 200
@@ -343,7 +365,7 @@ def test_agent_card_passes_view_and_action_but_not_fresh_once_anyone_enrolled(cl
 
 def test_deleted_users_access_card_is_an_agent_card(client):
     gone_id, _, gone_token = _login("gone@test.com")
-    other_id, _, _ = _login("on@test.com")
+    other_id, _, _ = _login("on@test.com", role="admin")
     _enroll(other_id)
     AuthService()._atomic_users_write(
         lambda users: users.__setitem__(slice(None), [u for u in users if u.id != gone_id])

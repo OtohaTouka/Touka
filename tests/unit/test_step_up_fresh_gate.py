@@ -203,12 +203,15 @@ def test_digest_includes_the_x_agent_id(client):
     assert resp.status_code == 403
 
 
-def test_agent_card_passes_only_while_nobody_is_enrolled(client):
+def test_agent_card_passes_only_while_no_admin_is_enrolled(client):
     app.dependency_overrides[get_verified_identity] = lambda: AgentIdentity(
         agent_id="DebugAgent", is_human=False
     )
     assert client.post("/act", json={"x": 1}).status_code == 200
-    user_id, _, _ = _login("on@test.com")
+    plain_id, _, _ = _login("plain@test.com")
+    _enroll(plain_id)  # 只有一般使用者打開不觸發（PR 2a，和 D6 同一個條件）
+    assert client.post("/act", json={"x": 1}).status_code == 200
+    user_id, _, _ = _login("on@test.com", role="admin")
     _enroll(user_id)
     resp = client.post("/act", json={"x": 1})
     assert resp.status_code == 403
