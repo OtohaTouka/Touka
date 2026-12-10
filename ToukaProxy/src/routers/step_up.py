@@ -243,8 +243,12 @@ async def step_up_reconfirm_begin(
     session: UserSession = Depends(get_current_user_session),  # noqa: B008
     fresh: FreshVerification = Depends(require_fresh_verification),  # noqa: B008
 ) -> ReconfirmStart:
-    """重新確認還原帶回來的方式，第一步：當下驗證的票＋密碼＋指定哪一個。"""
+    """重新確認還原帶回來的方式，第一步：當下驗證的票＋密碼＋指定哪一個.
+
+    依 sid 限速，在比對密碼之前。
+    """
     _no_store(response)
+    _count_attempt(session.sid)
     return StepUpReconfirmService().begin(
         session.user.id, session.sid, current_password=body.current_password,
         method=body.method, credential_id=body.credential_id, fresh=fresh,

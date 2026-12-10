@@ -84,7 +84,7 @@ Owner 12/10 回「201 甲」（PR 2 拆 2a 後端、2b 前端）、「203 甲」
 24. **誰要檢查**：認卡抽成 `identity_service.classify_bearer(payload, users)`，`verify_token` 與閘道共用（人類、代理卡、首裝卡、無效四種，照 `verify_token` 原本的順序）；閘道用 `decode_bearer` 解卡，選項和 `verify_token`、`get_current_user` 一致（都驗 `iat`；三處目前各自呼叫 `jwt.decode`）。`access_token_principal` 原本關掉 `verify_iat`，一起對齊，`iat` 在未來的卡也拒絕。「系統已認領」的判斷抽成 `auth_service.users_claimed`，`any_claimed_user` 與 `classify_bearer` 共用。
    - 沒卡、不是 Bearer、無效：閘道放行，讓端點照原本的認證回 401（過期的卡先拿到 401 去續期；匿名請求看不出有人登記）。
    - 代理卡（含被刪帳號留下的 access 卡）：`VIEW`、`ACTION` 通過；`FRESH` 在有**管理員**打開時拒絕（和第 27 點同一個觸發條件；公開註冊的一般帳號打開，不能讓所有代理卡，例如 IDE，打不了 `FRESH`）。還原進行中一律回 409 仍看「任何人打開」（刻意比較嚴：只在還原那幾分鐘）。首裝卡：有人打開時一律拒絕（系統還沒認領時沒有人能打開，實際上不會遇到）。
-   - 人類：閘道只讀一次 users.json，讀不到就往外丟（拒絕）。打開了的人照等級檢查；沒打開的照第 27 點。帶來的當下驗證票先用這份比對，對得上才進鎖裡作廢（重驗一次），對不上不寫檔：亂填的票不能讓每個請求都重寫 users.json（第 2 輪資安 LOW-1）。
+   - 人類：閘道只讀一次 users.json，讀不到就往外丟（拒絕）。打開了的人照等級檢查；沒打開的照第 27 點。帶來的當下驗證票先用這份比對，對得上才進鎖裡作廢（重驗一次），對不上不寫檔：亂填的票不能讓每個請求都重寫 users.json（第 2 輪資安 LOW-1）。本人驗證的寫入（`step_up_core.write`）一律「沒改動就不寫」（`AuthService._atomic_users_write(skip_unchanged=True)`），被拒的請求（沒打開、找不到那一處）都不寫檔；`/reconfirm/begin` 在比對密碼之前算進同一處的限速（第 3 輪資安 LOW-1）。
    - `/auth/step-up/*` 自己的當下驗證（`require_fresh_verification`）不套第 27 點（`self_only`），前提是那個 router 每個入口都只動 Bearer 那位使用者自己的帳號；不得在那裡加會動到別人帳號的入口。
 25. **24 小時在閘道擋，續期不擋**：續期照常換卡、不登出；`VIEW` 以上超過 24 小時回 403 `AUTH_STEP_UP_REQUIRED`（`step_up.level` 是 `view`），前端開驗證視窗（PR 2b）。新登入一律是「沒驗證」，打開了的帳號每次新登入後第一個畫面就要驗證。
 26. **摘要多綁三個標頭**：`X-Touka-Soul-ID`、`X-Touka-Session-ID`、`X-ToukaChat-Session-ID`（`DIGEST_CONTEXT_HEADERS`）。從請求取欄位只有一份（`authorization_gateway.fresh_request_from`）。

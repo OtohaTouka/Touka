@@ -87,9 +87,14 @@ def value_or_error(result: Result) -> Any:
 
 
 def write(auth: AuthService, mutate: Callable[[list[User], Result], None]) -> Result:
-    """在 users.json 的鎖裡跑 ``mutate``（判斷不過時也照樣寫回失敗次數與清掉的一次性東西）."""
+    """在 users.json 的鎖裡跑 ``mutate``（判斷不過時也照樣寫回失敗次數與清掉的一次性東西）.
+
+    什麼都沒改就不寫：被拒的請求（沒打開、票不對、找不到那一處）不會每次都重寫 users.json。
+    """
     result = Result()
-    auth._atomic_users_write(lambda users: mutate(users, result))  # noqa: SLF001
+    auth._atomic_users_write(  # noqa: SLF001
+        lambda users: mutate(users, result), skip_unchanged=True
+    )
     return result
 
 

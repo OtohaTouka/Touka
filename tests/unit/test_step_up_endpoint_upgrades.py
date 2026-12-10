@@ -438,6 +438,7 @@ def test_totp_verify_counts_against_the_shared_limit(client):
         ("/v1/auth/step-up/webauthn/register/begin", {"current_password": PW}),
         ("/v1/auth/step-up/recovery", {"current_password": PW, "code": "x"}),
         ("/v1/auth/step-up/recovery/webauthn", {"current_password": PW, "code": "x"}),
+        ("/v1/auth/step-up/reconfirm/begin", {"current_password": PW, "method": "totp"}),
     ],
 )
 def test_password_checking_entries_share_the_limit(client, path, body):
@@ -448,6 +449,34 @@ def test_password_checking_entries_share_the_limit(client, path, body):
     resp = client.post(path, json=body, headers=_bearer(token))
     assert resp.status_code == 429, resp.text
     assert _code(resp) == "AUTH_STEP_UP_LOCKED"
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("DELETE", "/v1/auth/step-up/totp", None),
+        ("DELETE", "/v1/auth/step-up", None),
+        ("DELETE", "/v1/auth/step-up/webauthn/key-1", None),
+        ("POST", "/v1/auth/step-up/recovery-codes", None),
+        ("POST", "/v1/auth/step-up/reconfirm/begin", {"current_password": PW, "method": "totp"}),
+    ],
+)
+def test_refused_step_up_requests_do_not_rewrite_the_users_file(
+    client, monkeypatch, method, path, body
+):
+    """沒打開的帳號打這些入口會被拒，而且不寫 users.json（第 3 輪資安 LOW-1：寫檔放大）."""
+    _, _, token = real_login("off@test.com")
+    writes: list[int] = []
+    original = AuthService._write_users
+
+    def _counting(self, users):
+        writes.append(1)
+        return original(self, users)
+
+    monkeypatch.setattr(AuthService, "_write_users", _counting)
+    resp = client.request(method, path, json=body, headers=_bearer(token))
+    assert resp.status_code in (403, 409), resp.text
+    assert writes == []
 
 
 # ── D13：請改密碼 ────────────────────────────────────────────────────

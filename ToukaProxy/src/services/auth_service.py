@@ -371,6 +371,11 @@ def access_token_is_stale(payload: dict[str, Any], user: User) -> bool:
     return iat < watermark
 
 
+def _users_snapshot(users: list[User]) -> list[dict[str, Any]]:
+    """比對有沒有改動用（和寫檔同一份欄位）."""
+    return [u.model_dump(mode="json") for u in users]
+
+
 class AuthService:
     """Authentication and User Management Service.
     
@@ -461,7 +466,7 @@ class AuthService:
                     resource_manager.remove_file(tmp_file)
                 except OSError:
                     pass
-    def _atomic_users_write(self, mutate_fn: Any) -> Any:
+    def _atomic_users_write(self, mutate_fn: Any, *, skip_unchanged: bool = False) -> Any:
         """Atomically read-modify-write users.json under _users_file_lock.
 
         N4 fix (SOLID-SRP): Encapsulates the locking + read + mutate + write
@@ -473,13 +478,19 @@ class AuthService:
                 extra value the caller needs.  The list passed in must be the
                 same object that ends up written back.
 
+            skip_unchanged: when True, nothing is written if the list is the
+                same as read (ADR-0352: a refused step-up request must not
+                rewrite users.json every time).
+
         Returns:
             Whatever mutate_fn returns.
         """
         with _users_file_lock:
             users = self._read_users()
+            before = _users_snapshot(users) if skip_unchanged else None
             result = mutate_fn(users)
-            self._write_users(users)
+            if before is None or _users_snapshot(users) != before:
+                self._write_users(users)
             return result
 
     def hash_password(self, password: str) -> str:
