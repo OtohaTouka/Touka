@@ -20,7 +20,9 @@ import pytest
 
 WINAPI = Path(__file__).resolve().parents[2] / "ToukaLocal" / "touka_local" / "winapi.py"
 
-ALLOWED_DLLS = frozenset({"kernel32", "shell32", "user32", "shcore", "ole32", "advapi32"})
+ALLOWED_DLLS = frozenset(
+    {"kernel32", "shell32", "user32", "shcore", "ole32", "advapi32", "crypt32"}
+)
 ALLOWED_FUNCTIONS = frozenset(
     {
         # ADR-0312 起
@@ -48,6 +50,9 @@ ALLOWED_FUNCTIONS = frozenset(
         "ConvertStringSidToSidW",
         "EqualSid",
         "LocalFree",
+        # ADR-0353 PR 3c-1：DPAPI 加密小幫手驗證碼 App 的秘密
+        "CryptProtectData",
+        "CryptUnprotectData",
     }
 )
 BANNED_CTYPES_ATTRIBUTES = frozenset(

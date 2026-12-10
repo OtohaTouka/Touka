@@ -34,11 +34,13 @@ from touka_local.exec_locations import ExecLocations
 from touka_local.executable_scan import scan_folder
 from touka_local.fsops import RealFs
 from touka_local.grants import Environment, GrantBook
+from touka_local.helper_stepup import STEP_UP_FILE, DpapiProtector, HelperStepUp
 from touka_local.open_request import STATE_NOT_OPENABLE, STATE_OPENABLE, checking
 from touka_local.operations import ApplyLimits, Operations, Plan, PlanItem
 from touka_local.presence import AttentionTracker
 from touka_local.service import CLOSE_BLOCKED, CLOSE_WAIT, STATE_UNPAIRED, HelperService
 from touka_local.settings import ModeSwitches, Settings, load_settings
+from touka_local.totp import code_at, time_step
 from touka_local.tray import ICON_ALERT, MENU, Tray, icon_kind
 from touka_local.view import (
     QUIT_LABEL,
@@ -56,9 +58,11 @@ from touka_local.winapi import (
     drive_type,
     expand_environment,
     known_folder_path,
+    protect_data,
     real_location,
     registry_environment,
     signal_show_event,
+    unprotect_data,
 )
 
 if TYPE_CHECKING:
@@ -1040,6 +1044,34 @@ def test_path_is_read_from_the_registry_without_expanding() -> None:
     assert "system32" in machine.casefold()
     assert isinstance(user, str)
     assert registry_environment("TOUKA_NO_SUCH_VALUE") == ["", ""]
+
+
+def test_dpapi_round_trips_only_with_the_same_entropy() -> None:
+    secret = bytes(range(20))
+    blob = protect_data(secret, b"ToukaLocal test entropy")
+    assert secret not in blob
+    assert unprotect_data(blob, b"ToukaLocal test entropy") == secret
+    with pytest.raises(OSError):
+        unprotect_data(blob, b"another entropy")
+    with pytest.raises(OSError):
+        unprotect_data(b"not a dpapi blob", b"ToukaLocal test entropy")
+
+
+def test_the_real_protector_keeps_the_step_up_file_readable(tmp_path: Path) -> None:
+    clock = [1_800_000_000.0]
+    helper = HelperStepUp(
+        tmp_path / STEP_UP_FILE, DpapiProtector(), wall=lambda: clock[0], mono=lambda: clock[0]
+    )
+    helper.load()
+    pending = helper.begin_totp()
+    helper.register_totp(pending, code_at(pending.secret, time_step(clock[0])))
+    again = HelperStepUp(
+        tmp_path / STEP_UP_FILE, DpapiProtector(), wall=lambda: clock[0], mono=lambda: clock[0]
+    )
+    again.load()
+    assert again.status().registered is True
+    clock[0] += 30
+    assert again.verify_for_lease(code_at(pending.secret, time_step(clock[0])))
 
 
 def test_variables_are_expanded_and_missing_ones_are_left_as_is() -> None:
