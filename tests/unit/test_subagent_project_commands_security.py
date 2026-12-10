@@ -529,6 +529,17 @@ async def test_a_refusal_goes_back_to_the_dispatching_agent(monkeypatch, stream)
     assert "agent that dispatched you" in result
 
 
+async def test_a_stop_at_review_time_goes_back_to_the_dispatching_agent(monkeypatch, stream):
+    """過了政策、輪到審查時那一輪已停止：不問模型、不跑，建議和政策那條路一樣交回主代理（ADR-0354）."""
+    executor, recorder, completer = _flow(monkeypatch)
+    stream_id = await stream("s-parent")
+    monkeypatch.setattr(executor_module, "review_should_stop", lambda _ctx: True)
+    payload = json.loads(await _run(executor, _sub(stream_id)))
+    assert (recorder.calls, completer.calls) == ([], 0)
+    assert payload["reason"] == "stopped_by_user"
+    assert "agent that dispatched you" in payload["suggestion"]
+
+
 async def test_blocks_are_counted_with_the_dispatching_conversation(monkeypatch, stream):
     executor, recorder, completer = _flow(monkeypatch, REVIEW_DENY)
     stream_id = await stream("s-parent")
