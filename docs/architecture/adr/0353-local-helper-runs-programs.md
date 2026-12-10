@@ -1,13 +1,14 @@
 # ADR-0353：本機執行：靈魂在使用者電腦的籠子裡跑程式
 
 - 狀態：🟡 進行中。
-  - PR 3a（協議第 5 版）已實作。
-  - PR 3b（可以跑程式的資料夾）、PR 3c（租約）、PR 4～7 依序補上，各自在本檔加一節。
+  - PR 3a（協議第 5 版）、PR 3b（可以跑程式的資料夾，小幫手 0.8.1）已實作。
+  - PR 3c（租約）、PR 4～7 依序補上，各自在本檔加一節。
   - 到 PR 6 合併之前，靈魂都還不能在電腦上跑任何程式。
 - 日期：2026-12-09
 - 決策者：維護者。
   - 12/09 08:39 核准一頁計畫（第 191 項），經計畫審查與對抗式審查。
   - 12/09 17:07 第 197 項選甲：PR 3 拆成 3a、3b、3c，小幫手重裝時機照甲。
+  - 12/09 20:19 第 198 項選甲：3b 超過停止線 1,625 行（問的時候估約 1,800），照原範圍做完。
 - 相關：
   - [ADR-0312](0312-local-helper-for-host-files.md)：本 ADR 修訂它的決定 1。
   - [ADR-0317](0317-local-helper-follows-touka-approval-mode.md)
@@ -33,6 +34,12 @@
     - `ToukaLocal/touka_local/`：`protocol.py`、`signing.py`、`connection.py`、`service.py`、`app.py`、`view.py`、`presence.py`
     - `ToukaLocal/install.py`
   - 測試：`ToukaChat/e2e-real/local-helper.spec.ts`
+- 影響範圍（PR 3b）：
+  - 小幫手：
+    - `ToukaLocal/touka_local/`：新增 `exec_locations.py`、`exec_records.py`、`executable_scan.py`；修改 `app.py`、`view.py`、`grants.py`、`service.py`、`open_request.py`、`revoke.py`、`protocol.py`、`rules.py`、`paths.py`、`fsops.py`、`winapi.py`
+    - `ToukaLocal/install.py`
+  - Touka：`src/routers/local_bridge.py`、`src/services/local_bridge.py`（收回照小幫手回報的 `removed`）
+  - 檢查：`scripts/lint_ssot.py`、`tests/lint/test_touka_local_boundary.py`、`tests/lint/test_touka_local_win32_allowlist.py`
 
 ## 背景
 
@@ -162,9 +169,46 @@
 - **舊小幫手要重裝**：3a 之後不論為了什麼用 dev 更新 Docker，0.7.0 的小幫手都會顯示版本不符。退回 3a 以前的映像時，0.8.0 的小幫手會停在「Touka 比較舊」，要一起退回。
 - **沒有鑰匙的舊配對（2026-11-16 以前）連不上**：要重新產生配對碼。
 
+## PR 3b：可以跑程式的資料夾（小幫手 0.8.1）
+
+這一版只能設定，還不能真的跑程式（PR 4 起）。
+
+### 決定
+
+1. **只能在小幫手主視窗設**：「開放成可以跑程式」「改成可以跑程式」「新建空資料夾並開放成可以跑程式」。Touka 的開放請求、設定頁與模型都設不到，只能收回。
+2. **開放前唯讀走訪整個資料夾**（`executable_scan.py`）。
+   - 不跟隨連結。根本身是連結、遇到連結或雲端佔位檔、硬連結（連結數不是 1，讀不到也算）、讀不到的資料夾，整個拒絕，寫出第一個遇到的相對路徑。上限 200,000 項，可以取消。
+   - 名稱結尾是點或空白、裝置名、短檔名這類 Windows 會改寫成別的項目的名稱也拒絕（一般路徑會看到別的項目，連結檢查會看錯）；看不見的字元不拒絕，列出來。
+   - 走訪之前先跑一次全部規則（位置、紀錄、掛載），不行的不白等；確認時再跑一次。
+   - 列出四類：會被你的身分自動執行或載入的（`.git` 底下任何深度的 hooks 與 config、編輯器與 AI 工具的資料夾與裡面的檔、AI 工具會讀的指示檔與 `.mcp.json`、MSBuild 自動匯入的 `Directory.Build.*`、捷徑類副檔名、和常用指令同名的程式；排序是最上層 repo 自己的 hooks 與 config、任何一層 repo 真的 hook 檔與 config 檔、其他 git 的與同名指令、其他，一類只列 200 筆，幾十個 clone 的 `.git` 資料夾也擠不掉真的 hook）、像金鑰的檔、權限特殊的子項（只看資料夾與自動執行檔：權限不沿用上層，或明確開放給 Everyone、Users、Authenticated Users、兩種 APPLICATION PACKAGES）、名稱有看不見字元的項目。
+   - 自動執行檔在走訪時算 sha256（太大的只記大小與時間）。走訪結果就是基準：確認時只重跑位置規則與路徑檢查，不重新走訪；結果放超過 10 分鐘要重走。看完清單之後才放進去的檔，不會無聲進入基準。
+3. **位置規則**（`exec_locations.py`）：不能是使用者資料夾的上層、系統已知資料夾、一般開放已經擋的位置（系統資料夾、AppData、小幫手與它用的 Python、Touka 資料夾、掛載來源）、工具會自動讀的環境變數（PATH、PSModulePath、PYTHONPATH、NODE_PATH 這些清單，HOME、XDG_CONFIG_HOME、GIT_EXEC_PATH、GIT_TEMPLATE_DIR、PYTHONHOME、PYTHONUSERBASE、TEMP、TMP 這些資料夾，GIT_CONFIG_GLOBAL、GIT_CONFIG_SYSTEM、PYTHONSTARTUP 這些檔；這個程式的、HKCU、HKLM 都讀，名稱不分大小寫，先展開再切）、PowerShell 設定檔與 git 設定檔實際所在的資料夾，以及它們裡面、上層。
+   - 每一個都用原寫法（去掉長路徑前綴、解開 `..`）和實際位置（解開 junction、短檔名、subst）比；還不存在的，解析最近存在的上層再接回去，之後才建的檔也擋得到。
+   - 讀不到任何一項，或路上有懸空的連結，就整個拒絕。每次判斷能不能用都重跑。
+   - 要開放的資料夾本身也必須就是它的實際位置（subst 磁碟代號這類別名不收）。
+   - 小幫手收到 Touka 回報的掛載位置之前，不能開放成可以跑程式。
+4. **資料夾本身可以是 git clone**；上層有 `.git` 照舊拒絕。
+5. **收回一律整筆拿掉，並記住位置**。
+   - 開放確認時、寫名單之前就記（`exec_revoked.json`，最多 64 筆）。
+   - 之後和紀錄相關（相同、裡面、上層）的一般開放也要先走訪、人看過清單；確認後只拿掉等於或在新開放資料夾裡面的紀錄。Touka 的開放請求碰到，照樣跳視窗但不能開放。
+   - 紀錄讀不懂包括不是 UTF-8、巢狀很深；收回（主視窗拿掉、Touka 縮小）不論紀錄壞成什麼樣子都做得到。收回時紀錄滿了照樣補記，讀的時候容許到 4 倍上限，不會因此變成讀不懂。紀錄與基準用 ASCII 寫（NTFS 名稱可以有孤立代理字元）。
+   - 紀錄滿了拒絕新的可以跑程式資料夾；名單上可以一筆一筆忘掉（現在還可以跑程式的不能忘）。紀錄讀不懂時，所有開放都要先走訪，可以跑程式的開放全部拒絕，Touka 的請求說紀錄讀不懂，直到人按「重設紀錄」（用名單上現在可以跑程式的資料夾重建）；讀得懂時不能重設。
+6. **檔案工具看不到**可以跑程式的資料夾，回既有的錯誤碼。
+7. **Touka 照小幫手回報的 `removed` 更新設定頁的清單**，不再只看請求的改法。
+8. **Win32 函式與 DLL 是白名單**（`tests/lint/test_touka_local_win32_allowlist.py`）；DLL 上只能取名單上的函式，下標、`getattr`、`__getattr__`、`ctypes._*`、函式原型都擋。`ctypes.WinDLL` 只能直接呼叫，DLL 變數換個名字（`k2 = kernel32`）照樣認得；`ctypes` 不能取別名、不能星號匯入（能力邊界 lint）。這是擋不小心的寫法，刻意繞過（例如把 DLL 存進物件屬性）仍要靠審查。帶走訪結果開放（`add(..., scan=...)`）也只准主視窗。群組的 SID 用字串轉換取得。只有小幫手主視窗（`app.py`）能開、建、重設、忘掉可以跑程式的資料夾，靜態測試釘住。
+9. **基準檔** `exec_baseline\<路徑的 sha256>.json`（`v`、`path`、`taken_at`、`acl_applied: false`、`entries`）。3b 只寫不讀，收回時刪掉；PR 4 再接。
+
+### 後果
+
+- 擋不到的：設定檔「內容」裡的路徑（git 的 `include.path`、`core.hooksPath`、`core.sshCommand` 等，PowerShell profile 載入的檔）；名單外的環境變數（`NODE_OPTIONS`、`GIT_SSH_COMMAND`、`EDITOR` 等）、cmd 的 AutoRun、App Paths 與檔案關聯；指到資料夾裡程式的開機啟動與排程工作；人自己去執行裡面的檔案；權限特殊的一般檔案（權限檢查也只看一般的允許項目）。確認框請人先拿掉這台電腦上任何指到這裡的東西。
+- PR 4 要接的：設權限時不保留明確授權，或設完再走訪檢查每個檔；開放時的再走訪比對基準（「改成可以跑程式」走訪到確認之間，原本那筆一般開放還能被寫入）；再走訪時籠子若還能寫，路徑式走訪可能在 lstat 與列目錄之間被換成 junction，要先停籠子，或改用把手逐項開啟、不跟隨連結；基準沒涵蓋 git 會轉去讀的檔（`.git\worktrees\*\commondir`、`include.path` 指到資料夾內的目標）；評估要不要讀 git 與 PowerShell 設定檔的內容。外部審查（pi，2026-12-10）另列三項：資料夾裡內嵌的 bare repo（同時有 `HEAD`、`objects`、`refs` 的資料夾，git 在裡面執行時會讀它的 config 與 hooks）與 `.git` 檔 `gitdir:` 指到資料夾內的目錄，清單與基準都沒列；資料夾的身分只比路徑字串，換一顆同代號同路徑的磁碟、或走訪到確認之間換掉資料夾看不出來（要記磁碟區序號與 FileId，並確認是 NTFS，FAT／exFAT 沒有權限可設）；超過 64 MB 的自動執行檔只記大小與時間（籠子能寫同大小的檔再改回時間），要改成串流算雜湊。
+- 位置規則只在開放與每次判斷能不能用時檢查，兩次之間的改變要等下一次判斷；登錄裡的值用小幫手啟動時的環境變數展開；少見的路徑寫法（`\tools`、`D:tools`、Volume GUID、`\\localhost\D$`）略過；讀不到時拒絕並說是哪一項。被攻破的 Touka 能回報空的掛載清單，真的掛進容器的資料夾就可能被開成可以跑程式。一般開放只比字串：經 subst 仍可能和可以跑程式的資料夾重疊，也能跳過「曾經可以跑程式」的重新檢查（要人自己設 subst 並核准）。
+- 裝回 0.8.0 以前的小幫手前要先拿掉可以跑程式的資料夾：舊版把整份名單當成讀不懂、全部不開放（往安全的方向，紀錄檔還在）。
+- 有硬連結的 venv 不能開放；請新建空資料夾，讓靈魂在籠子裡自己裝。
+- 不改協議版號，0.8.0 的小幫手照常能用。
+
 ## 之後的 PR
 
-- **3b**：可以跑程式的資料夾。只能在小幫手視窗設定；開放前唯讀走訪、列出會自動執行的檔案；拒絕使用者資料夾、PATH 與它們的上層。
 - **3c**：租約。從系統匣開；在小幫手視窗用驗證碼 App 或通行密鑰驗證；「全部停止並收回租約」。收到 `end_lease` 後要等一下再 poll：本人驗證不 OK 時 poll 馬上回，不等的話會連續快速 poll。小幫手的每個請求加整體截止時間：`urllib` 的逾時只管每一次讀取，佔住埠的程式每隔幾秒送一個位元組就能讓請求卡住好幾個小時（不會交出權杖，但狀態列停在舊狀態，看不到「確認不了是 Touka」）。
 - **PR 4**：籠子與執行；開工前先收緊 `D:\Touka` 權限。同一個回覆裡先處理 `end_lease` 再接工作；實測籠子裡的程式綁不了 Touka 的埠（8000、3001），否則它能在 Touka 沒開時冒充 Touka。
 - **PR 5**：Windows 版底線、審查員。
