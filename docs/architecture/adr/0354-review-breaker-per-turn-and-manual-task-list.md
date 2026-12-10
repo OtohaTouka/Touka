@@ -27,14 +27,14 @@
 1. **一格、一份、一張表**：
    - `BreakerCell`：連續被擋、累計被擋，和這一格的鎖。`tripped_code()` 回 `p7_breaker_total`（累計 20 次）、`p7_breaker`（連續 3 次）或 None，兩個都到時回累計（累計按核准不會解除，卡上不能寫成「核准就恢復」）；`record(blocked)`；`human_approved()` 只把連續歸零。
    - `BreakerScope`：`main`（主對話）與 `subagents`（它派的子代理合算）兩格。`copy`、`deepcopy` 回傳自己，所以 ctx 被複製時（群聊成員、子代理）共用同一份。
-   - `ReviewBreaker`：只給沒人在場的執行用，鍵是 `session:{對話}`，值是 `BreakerScope`，上限 `MAX_TRACKED_UNATTENDED`（4,096），超過淘汰最舊的；在用的人手上握著物件照用，被淘汰等於那段對話下次是新的（和以前一樣）。
+   - `ReviewBreaker`：只給沒人在場的執行用，全行程只有一份（模組層級的 `auto_reviewer.unattended_breakers`；`AutoReviewer` 本身不持有計數，換掉審查員物件也碰不到），鍵是 `session:{對話}`，值是 `BreakerScope`，上限 `MAX_TRACKED_UNATTENDED`（4,096），超過淘汰最舊的；在用的人手上握著物件照用，被淘汰等於那段對話下次是新的（和以前一樣）。
 2. **這一次算在哪一格**（`utils/presence.breaker_kind`，純函式；`auto_reviewer.breaker_cell_for` 取格）：
    - **有人在場的聊天那一輪**（`attended_turn`：有人在場、有這一輪的回覆串流、有人類主體）：聊天端點建請求 ctx 時就放一份（`routers/proxy._apply_chat_request_context`，`TURN_BREAKER_SCOPE`），用 `main`。每個請求的 ctx 是新的一份，所以每一輪各算各的。
    - **子代理**：派出時（`subagent_tools._mark_subagent_run`）把派它那一方的 scope 寫進子代理 ctx（`PARENT_BREAKER_SCOPE`；父 ctx 還沒有就先建在父 ctx 上），子代理一律用 `subagents`。拿不到就轉人、不送審（`p7_no_parent_turn`）。先判子代理，從父 ctx 複製來的串流與人類主體欄位不會讓它算成有人在場。
    - **沒人在場的執行**（心跳、重新觸發、SNS、派工、debug、計分卡）：第一次送審時取一次、存進這次執行自己的 ctx（`RUN_BREAKER_SCOPE`）：有對話的從表裡取，所以同一段對話的多個脈衝、多次喚醒共用一份、重開才歸零；沒有對話的每次執行一份新的（不跨次累積）。子代理的臨時身分不進表。共用的 `app.state.context` 不寫入（它不會交給執行器）。
    - 聊天請求沒有串流或沒有人類主體（例如靈魂 token 的請求）算沒人在場，走表。
 3. **一次一個**：`_decide` 裡沒人在場、沒設定、沒接線這些提早返回在鎖外、不計數；之後整段握著那一格的鎖，順序是：
-   1. 已經按了停止，或這一輪已經結束（`parent_turn.review_should_stop`：有人在場那一格看自己的串流還在不在；窄開關的子代理看派它的那一輪）→ 回 `stopped`、不計數、不問模型。這是鎖裡當下才呼叫的函式，排隊中才按的停止也看得到。執行器收到 `stopped` 不跳卡（跳了也會馬上被停止收掉），直接回已停止（`approval_flow.review_stopped_error`，原因碼 `stopped_by_user`，和 hook 等待中被停止相同；不算被拒、不發 PermissionDenied、不另外提示攔截）。以前 Auto 審查的路不看停止旗標，對話已按停止時審查員放行的工具照樣執行；現在和跳卡的路一致。
+   1. 已經按了停止，或這一輪已經結束（`parent_turn.review_should_stop`：有人在場那一格看自己的串流還在不在；窄開關的子代理看派它的那一輪）→ 回 `stopped`、不計數、不問模型。這是鎖裡當下才呼叫的函式，排隊中才按的停止也看得到。執行器收到 `stopped` 不跳卡（跳了也會馬上被停止收掉），直接回已停止（`approval_flow.review_stopped_error`，原因碼 `stopped_by_user`，和 hook 等待中被停止相同；不算被拒、不發 PermissionDenied、不另外提示攔截）。以前 Auto 審查的路不看停止旗標，對話已按停止時審查員放行的工具照樣執行；現在和跳卡的路一致。互審驗證指令那條路一樣：`policy_command_gate` 收到 `stopped` 回 `STOPPED_BEFORE_REVIEW`、不問人，review loop 回給代理人的原因也是 `stopped_by_user`。子代理收到的建議照政策那條路（交回派它的主代理）。這一輪只是結束（串流不在、派子代理的那一輪結束）、使用者沒按停止時，也用同一個原因碼、不發 PermissionDenied；稽核記成 `REVIEW_ESCALATE`、碼 `stopped`，但其實沒有轉人，PR-2 的統計要看碼、不看判決。`_emit_held` 遇到 `stopped_by_user` 一律不發攔截提示，所以 PermissionRequest hook 等待中被停止也不再出現「待審批攔截」。
    2. 門檻到了 → 轉人（不問模型）。
    3. 參數太大 → 照舊轉人、不計數。
    4. 問模型、做專案規則檢查，整段有總時限 2×(`timeout_s`＋5) 秒；逾時與取消以外的任何例外都記成被擋（`failed:timeout`、`failed:reviewer_error`）；真正的取消不記帳。

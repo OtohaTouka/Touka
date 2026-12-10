@@ -199,6 +199,74 @@ async def test_approving_a_floor_card_does_not_clear_the_count(monkeypatch):
     assert ctx[TURN_BREAKER_SCOPE].main.tripped_code() == "p7_breaker"
 
 
+def _present_but_not_a_turn() -> dict[str, Any]:
+    """有人在場、有人類主體，但不是聊天那一輪（沒有這一輪的串流）：計數走沒人在場那張表."""
+    return {
+        "identity": _SOUL,
+        "auth_level": "Auto",
+        "session_id": _SESSION,
+        "resumable_stream": True,
+        "human_principal_id": "owner-1",
+        "user_intent": chat_intent([{"role": "user", "content": "跑一下測試"}]),
+    }
+
+
+async def test_approving_a_card_does_not_clear_the_unattended_table(monkeypatch):
+    """人核准只清有人在場那一輪的格；同一段對話在表裡那一項（心跳也用它）不能人工清掉."""
+    completer = _reviewer(monkeypatch)
+    executor = _executor(monkeypatch, {"execute_command": _Recorder()})
+    ctx = _present_but_not_a_turn()
+    await _trip(executor, ctx)
+    entry = reviewer_module.unattended_breakers.scope(_SESSION).main
+    assert (completer.calls, entry.consecutive) == (3, 3)
+    await _run(executor, ctx, approve=True)
+    assert (entry.consecutive, entry.tripped_code()) == (3, "p7_breaker")
+    await _run(executor, ctx, approve=False)
+    assert completer.calls == 3  # 還是熔斷：不問模型
+
+
+# ── 互審驗證指令（_CommandReviewer）和這一輪的工具算同一格 ───────────────────────
+
+
+def _command_reviewer(monkeypatch: pytest.MonkeyPatch, ctx: dict[str, Any]) -> Any:
+    _reviewer(monkeypatch)
+    return executor_module.auto_reviewer.command_reviewer(
+        _SOUL, user_intent=None, human_present=True, session_id=_SESSION, ctx=ctx
+    )
+
+
+async def test_verification_commands_count_in_the_turn_cell_and_approval_clears_it(monkeypatch):
+    ctx = await _turn()
+    review = _command_reviewer(monkeypatch, ctx)
+    outcome = await review("pytest -q")
+    cell = ctx[TURN_BREAKER_SCOPE].main
+    assert (outcome.verdict, cell.consecutive) == ("escalate", 1)
+    review.human_approved()
+    assert (cell.consecutive, cell.total) == (0, 1)
+
+
+async def test_verification_approval_does_not_clear_the_unattended_table(monkeypatch):
+    ctx = _present_but_not_a_turn()
+    review = _command_reviewer(monkeypatch, ctx)
+    await review("pytest -q")
+    entry = reviewer_module.unattended_breakers.scope(_SESSION).main
+    review.human_approved()
+    assert entry.consecutive == 1
+
+
+async def test_a_verification_review_after_stop_skips_the_model(monkeypatch):
+    ctx = await _turn()
+    completer = _reviewer(monkeypatch)
+    review = executor_module.auto_reviewer.command_reviewer(
+        _SOUL, user_intent=None, human_present=True, session_id=_SESSION, ctx=ctx
+    )
+    monkeypatch.setattr(parent_turn, "request_stopped", lambda _ctx: True)
+    outcome = await review("pytest -q")
+    assert (outcome.code, completer.calls, ctx[TURN_BREAKER_SCOPE].main.total) == (
+        "stopped", 0, 0
+    )
+
+
 # ── 停止與這一輪結束 ──────────────────────────────────────────────────────────
 
 

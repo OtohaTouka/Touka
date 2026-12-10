@@ -36,11 +36,11 @@ from src.protocols.registry import ProtocolRegistry, ProtocolServerConfig
 from src.services import auto_reviewer as reviewer_module
 from src.services import tool_executor as executor_module
 from src.services.approval_service import approval_service
-from src.services.auto_reviewer import AutoReviewer, ReviewOutcome
+from src.services.auto_reviewer import CODE_STOPPED, AutoReviewer, ReviewOutcome
 from src.services.completion import CompletionResult, complete_once
 from src.services.permission_service import permission_service
 from src.services.review.budget import _reset_review_ledger
-from src.services.review.evidence import policy_command_gate
+from src.services.review.evidence import STOPPED_BEFORE_REVIEW, policy_command_gate
 from src.services.tool_executor import ToolExecutor
 from src.tools import mission_tools as mt
 from src.tools import terminal as terminal_tool
@@ -545,14 +545,15 @@ def _verdicts(verdict: str) -> tuple[list[str], Any]:
 class _FakeCommandReviewer:
     """假的審查員：回判決＋理由（H4）；記下人核准後的通知（ADR-0354）。"""
 
-    def __init__(self, verdict: str) -> None:
+    def __init__(self, verdict: str, code: str = "fixture") -> None:
         self.verdict = verdict
+        self.code = code
         self.seen: list[str] = []
         self.approvals = 0
 
     async def __call__(self, cmd: str) -> ReviewOutcome:
         self.seen.append(cmd)
-        return ReviewOutcome(self.verdict, "fixture reason", "fixture")
+        return ReviewOutcome(self.verdict, "fixture reason", self.code)
 
     def human_approved(self) -> None:
         self.approvals += 1
@@ -597,6 +598,15 @@ async def test_review_gate_floor_card_approval_does_not_clear_blocks():
     gate = policy_command_gate(_SOUL, auth_level="Auto", approver=approver, reviewer=reviewer)
     assert await gate("cat .env") is None  # 底線的卡（HUMAN_ONLY）不送審
     assert reviewer.approvals == 0
+
+
+async def test_review_gate_stopped_turn_does_not_ask_the_human():
+    """輪到審查時這一輪已按停止或已結束：和執行器一樣不跳卡、不跑（ADR-0354）."""
+    reviewer = _FakeCommandReviewer("escalate", code=CODE_STOPPED)
+    asked, approver = _verdicts("approved")
+    gate = policy_command_gate(_SOUL, auth_level="Auto", approver=approver, reviewer=reviewer)
+    assert await gate("pytest -q") == STOPPED_BEFORE_REVIEW
+    assert (asked, reviewer.approvals) == ([], 0)
 
 
 async def test_review_gate_escalation_without_human_waits_for_one():

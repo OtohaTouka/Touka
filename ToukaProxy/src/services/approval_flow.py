@@ -583,13 +583,16 @@ def human_only_unavailable_error(name: str, reason: str | None, *, suggestion: s
 AUTO_REVIEW_DENIED_REASON = "auto_review_denied"
 
 
-def review_stopped_error(name: str) -> str:
-    """輪到 Auto 審查時已按停止或這一輪已結束（ADR-0354）：不跳卡、不執行；停止不算被拒."""
+def review_stopped_error(name: str, *, suggestion: str | None = None) -> str:
+    """輪到 Auto 審查時已按停止或這一輪已結束（ADR-0354）：不跳卡、不執行；停止不算被拒.
+
+    ``suggestion`` 由執行器依情境給（子代理交回派它的主代理）；沒給用預設說法。
+    """
     return tool_errors.build_tool_error(
         tool_errors.PERMISSION_DENIED,
         f"This turn was stopped or has ended before the Auto reviewer decided on '{name}'; "
         "it was not run.",
-        suggestion="Do not retry; wait for the user's next message.",
+        suggestion=suggestion or "Do not retry; wait for the user's next message.",
         denied_tool=name,
         reason=STOPPED_REASON,
     )

@@ -693,7 +693,9 @@ class ToolExecutor:
                 )
             elif review.code == CODE_STOPPED:
                 # 已按停止或這一輪已結束（ADR-0354）：不跳一張馬上又被收掉的卡
-                denied_text = approval_flow.review_stopped_error(call.name)
+                denied_text = approval_flow.review_stopped_error(
+                    call.name, suggestion=_review_denied_suggestion(call.ctx)
+                )
             else:
                 needs_human = True
                 escalated_reason = review.reason

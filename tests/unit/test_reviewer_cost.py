@@ -15,7 +15,7 @@ import json
 import sys
 from dataclasses import replace
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -280,6 +280,21 @@ async def test_no_review_call_sends_nothing(monkeypatch):
     events = await _execute(executor, _turn_ctx(present=False))  # 無人在場的終端不送審
     assert _review_usage(events) == []
     assert not [e for e in events if e.get("kind") == "token_usage"]
+
+
+async def test_usage_is_added_without_yielding_between_read_and_write():
+    """同一個 ctx 同時記兩次：讀、加、存回之間沒有 await，結果是兩次的加總.
+
+    同一格的審查一次一個之後，執行器上很難再撞到；這裡直接對記帳函式釘住這個不變式。
+    """
+    ctx: dict[str, Any] = {}
+    call: Any = SimpleNamespace(ctx=ctx, queue=asyncio.Queue())
+    usage = ReviewUsage(10, _COST)
+    await asyncio.gather(
+        executor_module._report_review_usage(call, usage),
+        executor_module._report_review_usage(call, usage),
+    )
+    assert ctx[REVIEW_USAGE_CTX] == ReviewUsage(20, pytest.approx(2 * _COST))
 
 
 async def test_two_tools_reviewed_at_once_in_one_round_add_up(monkeypatch):
