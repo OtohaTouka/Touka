@@ -146,5 +146,5 @@ async def ui_save(sid="chat", caller=HUMAN, **changes):
     values.update(changes)
     # PR 2a：端點多收請求（模式往上切要當下驗證）；沒人打開本人驗證時空請求就夠
     return await ui_sessions.save_session(
-        sid, ui_sessions.SessionModel(**values), bare_request("PUT"), caller
+        sid, ui_sessions.SessionModel(**values), bare_request(), caller
     )

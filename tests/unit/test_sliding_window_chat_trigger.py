@@ -214,7 +214,7 @@ async def _ui_save(home_trim: dict[str, Any], **messages_changes: Any) -> Any:
     model = ui_sessions.SessionModel(
         id=sid, title="home", messages=tree, updatedAt=2000, revision=snapshot.revision
     )
-    return await ui_sessions.save_session(sid, model, bare_request("PUT"), human)
+    return await ui_sessions.save_session(sid, model, bare_request(), human)
 
 
 def _rich_reply() -> dict[str, Any]:
