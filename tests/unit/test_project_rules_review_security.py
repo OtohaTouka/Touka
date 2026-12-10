@@ -25,6 +25,7 @@ from src.services.auto_reviewer import (
     RULES_SYSTEM_PROMPT,
     SYSTEM_PROMPT,
     AutoReviewer,
+    BreakerCell,
     ReviewRequest,
 )
 from src.services.completion import CompletionError, CompletionResult
@@ -139,7 +140,13 @@ def _project(project_id: str | None = "proj-1"):
     return _lookup
 
 
-def _request(*, project: Any = None, key: str = "s-rules", command: str = "git status"):
+def _request(
+    *,
+    project: Any = None,
+    key: str = "s-rules",
+    command: str = "git status",
+    cell: BreakerCell | None = None,
+):
     return ReviewRequest(
         tool_name="execute_command",
         arguments={"command": command, "env": "powershell"},
@@ -148,7 +155,7 @@ def _request(*, project: Any = None, key: str = "s-rules", command: str = "git s
         human_present=True,
         user_intent=chat_intent([{"role": "user", "content": "幫我看 git 狀態"}]),
         session_id=key,
-        conversation_key=key,
+        breaker=cell or BreakerCell(),
         project_lookup=project,
     )
 
@@ -311,9 +318,11 @@ async def test_a_rules_escalation_counts_as_blocked_for_the_breaker():
     answers = [_ok(_ALLOW), _ok(_VIOLATES)] * MAX_CONSECUTIVE_BLOCKS
     completer = _FakeCompleter(*answers)
     reviewer = _reviewer(completer, _Rules())
+    cell = BreakerCell()  # 同一輪：同一格
     for _ in range(MAX_CONSECUTIVE_BLOCKS):
-        assert (await _review(reviewer, _request(project=_project()))).code == "project_rules"
-    outcome = await _review(reviewer, _request(project=_project()))
+        request = _request(project=_project(), cell=cell)
+        assert (await _review(reviewer, request)).code == "project_rules"
+    outcome = await _review(reviewer, _request(project=_project(), cell=cell))
     assert outcome.code == "p7_breaker"  # 轉人記成被擋，不會把連續次數歸零
     assert len(completer.calls) == 2 * MAX_CONSECUTIVE_BLOCKS
 
@@ -439,7 +448,7 @@ async def test_the_command_reviewer_applies_the_project_rules():
         user_intent=None,
         human_present=True,
         session_id="s-cmd",
-        conversation_key="s-cmd",
+        ctx={"session_id": "s-cmd"},
         project_lookup=_project("proj-cmd"),
     )
     async with asyncio.timeout(5):

@@ -6,12 +6,14 @@
 ==============  ===========  ========  ===========  ===========
 mode            read_only    safe      dangerous    終端
 ==============  ===========  ========  ===========  ===========
-Manual          ALLOW        CONFIRM   CONFIRM      CONFIRM
+Manual          ALLOW        CONFIRM¹  CONFIRM      CONFIRM
 Auto            ALLOW        ALLOW     REVIEW       REVIEW
 YOLO            ALLOW        ALLOW     ALLOW        ALLOW
 ==============  ===========  ========  ===========  ===========
 
 REVIEW＝交給 Auto 審查員（U2c-3，``services/auto_reviewer.py``，由 ToolExecutor 呼叫）。
+¹ 例外（ADR-0354）：有人在場的聊天那一輪、改這段對話自己的任務清單的四個記帳動作
+（``MANUAL_NO_CARD_ACTIONS``）直接 ALLOW；名單是程式常數，設定檔加不進別的工具。
 
 硬地板（``utils/hard_floor.py`` 程式常數）在最前面判斷，設定檔關不掉：F1–F4、F7、F8（推送與
 改 git 紀錄，ADR-0341）三種模式、F5、F6 在 Auto 下都改成 HUMAN_ONLY（只有人能核准），但不把
@@ -71,6 +73,13 @@ MIN_TOOL_RISK: dict[tuple[str, str], RiskClass] = {
 }
 # 子代理一律不能用的工具（程式常數，不只靠 permissions.json；ADR-0341）：列出與執行都拒絕
 SUBAGENT_DENIED_TOOLS: frozenset[str] = frozenset({GIT_WRITE_TOOL})
+# Manual 下不跳卡的內部記帳（ADR-0354，程式常數）：有人在場、只改這段對話自己的任務清單時
+TASK_LIST_TOOL = "mission_tools"
+MANUAL_NO_CARD_ACTIONS: frozenset[tuple[str, str]] = frozenset(
+    (TASK_LIST_TOOL, action)
+    for action in ("update_status", "add_tasks", "edit_task", "remove_task")
+)
+MANUAL_OWN_TASK_LIST_REASON = "manual_own_task_list"
 _raised_once: set[tuple[str, str]] = set()
 
 
@@ -202,6 +211,24 @@ SUBAGENT_COMMANDS_NOT_ALLOWED = "not_allowed"  # 派出時不符合（心跳、�
 SUBAGENT_COMMANDS_NEED_EXECUTOR = "needs_executor"  # 這次不在執行器裡跑
 # 窄開關管的工具：終端，加上取結果、停指令（沒有開關的子代理不列）
 SUBAGENT_COMMAND_TOOLS = TERMINAL_TOOLS | frozenset({"get_command_result", "stop_command"})
+
+
+def _manual_own_task_list(context: PolicyContext, risk: RiskClass) -> bool:
+    """Manual 下不跳卡的內部記帳（ADR-0354）：下面全部成立才算.
+
+    原生工具呼叫（不是 MCP）、在名單裡、算出來是 safe（設定檔調成 dangerous 就照設定）、執行器
+    算好的「有人在場的聊天那一輪」與「只改這段對話自己的清單」都是 True。黑名單、子代理在這之前
+    就擋；底線在 ``evaluate`` 裡之後才套。
+    """
+    environment = context.environment
+    return (
+        context.action == "tool_call"
+        and not environment.get("mcp_server")
+        and (context.resource, environment.get("tool_action")) in MANUAL_NO_CARD_ACTIONS
+        and risk == "safe"
+        and environment.get("attended_turn") is True
+        and environment.get("own_task_list") is True
+    )
 
 
 def _subagent_command_denial(context: PolicyContext, terminal: bool) -> PolicyDecision | None:
@@ -390,6 +417,8 @@ class AuthPoliciesConfig(BasePolicyModel):
 
         # --- 第二防禦線：三模式 × {safe, dangerous} 決策表 ---
         if level == "Manual":
+            if _manual_own_task_list(context, risk):
+                return PolicyDecision(effect="ALLOW", reason=MANUAL_OWN_TASK_LIST_REASON)
             # Manual 模式下，所有 safe/dangerous 動作都需人類確認（read_only 已豁免）
             return PolicyDecision(
                 effect="CONFIRM", reason="Manual mode requires HITL for all actions"

@@ -393,7 +393,7 @@ async def _request_review(call: MissionCall, kwargs: dict[str, Any]) -> ActionOu
         user_intent=run_ctx.get("user_intent"),
         human_present=approver is not None,
         session_id=session_id,
-        conversation_key=session_id or str(kwargs.get("request_id") or task_id),
+        ctx=run_ctx,  # 擋下次數和這一輪的工具呼叫同一格（ADR-0354）
         # E3：驗證指令在這一輪的專案根跑，也照專案規則檢查（讀不到就轉人）
         project_lookup=lambda: session_project_id_strict(run_ctx, session_id),
     )

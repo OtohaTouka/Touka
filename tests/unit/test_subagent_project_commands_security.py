@@ -33,7 +33,7 @@ from src.models.safety import (
 from src.services import auto_reviewer as reviewer_module
 from src.services import parent_turn
 from src.services import tool_executor as executor_module
-from src.services.auto_reviewer import AutoReviewer, ReviewRequest
+from src.services.auto_reviewer import AutoReviewer, BreakerCell, BreakerScope, ReviewRequest
 from src.services.isolation import policy as policy_module
 from src.services.isolation.agent_command import CommandScope
 from src.services.isolation.consent import ExecutionGrant
@@ -46,6 +46,7 @@ from src.tools import subagent_tools, terminal
 from src.tools.builtin import tool_registry
 from src.tools.terminal import APPROVED_BY_AUTO_REVIEWER
 from src.utils.presence import (
+    PARENT_BREAKER_SCOPE,
     PARENT_IDENTITY,
     PARENT_SESSION_ID,
     PARENT_STREAM_ID,
@@ -181,8 +182,20 @@ def test_missing_ids_are_never_active(session_id, stream_id):
     assert not stream_buffer_service.is_stream_active(session_id, stream_id)
 
 
+# 派它的那一輪的擋下次數（ADR-0354；正式流程由 _mark_subagent_run 寫）：同一輪共用一份
+_PARENT_SCOPES: dict[str | None, BreakerScope] = {}
+
+
+@pytest.fixture(autouse=True)
+def _fresh_parent_scopes():
+    _PARENT_SCOPES.clear()
+    yield
+    _PARENT_SCOPES.clear()
+
+
 def _sub_ctx(stream_id: str | None, **extra: Any) -> dict[str, Any]:
     return {
+        PARENT_BREAKER_SCOPE: _PARENT_SCOPES.setdefault(stream_id, BreakerScope()),
         "identity": SUB,
         "subagent_run": True,
         "dispatch_run": True,
@@ -410,7 +423,7 @@ def _request(*, is_command: bool = True, subagent_command: bool = True) -> Revie
         human_present=False,
         user_intent=None,
         session_id=None,
-        conversation_key="k",
+        breaker=BreakerCell(),
         isolation="executor",
         subagent_command=subagent_command,
     )
@@ -516,6 +529,17 @@ async def test_a_refusal_goes_back_to_the_dispatching_agent(monkeypatch, stream)
     assert "agent that dispatched you" in result
 
 
+async def test_a_stop_at_review_time_goes_back_to_the_dispatching_agent(monkeypatch, stream):
+    """過了政策、輪到審查時那一輪已停止：不問模型、不跑，建議和政策那條路一樣交回主代理（ADR-0354）."""
+    executor, recorder, completer = _flow(monkeypatch)
+    stream_id = await stream("s-parent")
+    monkeypatch.setattr(executor_module, "review_should_stop", lambda _ctx: True)
+    payload = json.loads(await _run(executor, _sub(stream_id)))
+    assert (recorder.calls, completer.calls) == ([], 0)
+    assert payload["reason"] == "stopped_by_user"
+    assert "agent that dispatched you" in payload["suggestion"]
+
+
 async def test_blocks_are_counted_with_the_dispatching_conversation(monkeypatch, stream):
     executor, recorder, completer = _flow(monkeypatch, REVIEW_DENY)
     stream_id = await stream("s-parent")
@@ -525,7 +549,10 @@ async def test_blocks_are_counted_with_the_dispatching_conversation(monkeypatch,
     await _run(executor, _sub(stream_id, request_id="req-d"))
     assert completer.calls == 3  # 第四次不再送審
     assert reviewer_module.MAX_CONSECUTIVE_BLOCKS == 3
-    assert executor_module.auto_reviewer.breaker.tripped("s-parent")
+    # 同一輪的子代理合算在派它那一輪的子代理那一格，不拖累主對話（ADR-0354）
+    scope = _PARENT_SCOPES[stream_id]
+    assert scope.subagents.tripped_code() == "p7_breaker"
+    assert (scope.main.consecutive, scope.main.total) == (0, 0)
 
 
 class _Sequenced(_Seen):

@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 from memory_server.utils.no_follow import LinkRefusedError
 
 from src.services.completion import complete_once
+from src.services.hooks.tool_hooks import STOPPED_REASON
 from src.services.review.budget import (
     cost_ceiling_exceeded,
     depth_allows_spawn,
@@ -39,6 +40,7 @@ from src.services.review.evidence import (
     NO_HUMAN_DECISION,
     NO_ISOLATED_ENVIRONMENT,
     REJECTED_BY_HUMAN,
+    STOPPED_BEFORE_REVIEW,
     bundle_digest,
     collect_evidence,
     policy_command_gate,
@@ -55,7 +57,8 @@ if TYPE_CHECKING:
     from memory_server.utils.zone_paths import ZonePath
 
     from src.models.identity import AgentIdentity
-    from src.services.review.evidence import CommandApprover, CommandReviewer
+    from src.services.auto_reviewer import CommandReviewer
+    from src.services.review.evidence import CommandApprover
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +74,7 @@ _HUMAN_GATE = {
     NO_ISOLATED_ENVIRONMENT: "isolation_unavailable",
     AGENT_BUSY: "agent_busy",
     CARD_UNSHOWABLE_COMMAND: "approval_card_unshowable",  # ADR-0346
+    STOPPED_BEFORE_REVIEW: STOPPED_REASON,  # ADR-0354：停止不算被拒
 }
 # 個人空間或證據檔的路上有連結（ADR-0293）：這一輪不送審、不計次數，固定原因轉人
 EVIDENCE_REFUSED = "蒐證被拒：個人空間或證據檔的路上有連結，不跟隨；需人工確認"

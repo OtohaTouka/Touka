@@ -14,11 +14,13 @@ from src.models.session_persistence import FailedResult
 from src.routers.models import list_all_models
 from src.routers.ui_sessions import _can_access_project, _can_access_session
 from src.services.authorization_gateway import require_authenticated
+from src.services.auto_reviewer import BreakerScope
 from src.services.completion import PURPOSE_INLINE_COMPLETION, thinking_profile_for
 from src.services.model_manager import model_manager
 from src.services.proxy_service import process_proxy_request
 from src.utils.async_db import PLACEHOLDER_PROJECT_ID, SessionPersistenceError, session_service
 from src.utils.auth_mode import request_is_incognito
+from src.utils.presence import TURN_BREAKER_SCOPE
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="", tags=["proxy"])
@@ -74,6 +76,8 @@ def _apply_chat_request_context(
     ctx[THINKING_PROFILE_KEY] = _client_thinking_profile(ctx["headers"])  # 只有 ClaudeAdapter 讀
     # ADR-0081：UI 對話端點顯式啟用可恢復串流（heartbeat／內部呼叫不設此旗標）
     ctx["resumable_stream"] = True
+    # ADR-0354：這一輪的審查員擋下次數，建請求時就放；群聊成員與子代理複製 ctx 時共用同一份
+    ctx[TURN_BREAKER_SCOPE] = BreakerScope()
     # ADR-0086：無痕模式旗標（由 request body 帶入，貫穿管線觸發零殘留閘門）；兩欄任一即無痕
     ctx["incognito"] = request_is_incognito(request)
     # ADR-0087：深入研究旗標（由 request body 帶入，SkillLayer 據此注入研究協調 Skill）

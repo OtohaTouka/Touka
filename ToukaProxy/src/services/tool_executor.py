@@ -33,11 +33,15 @@ from src.protocols.mcp.mrtr import McpMrtrAuthorizationError
 from src.services import approval_flow, mcp_vault_jail, tool_errors, tool_previews
 from src.services.auto_reviewer import (
     CODE_HEADLESS_TERMINAL,
+    CODE_STOPPED,
     NO_REVIEW_USAGE,
     REVIEW_USAGE_CTX,
     ReviewRequest,
     ReviewUsage,
+    attended_cell,
     auto_reviewer,
+    breaker_cell_for,
+    unattended_breakers,
 )
 from src.services.autonomy import autonomy_service
 from src.services.hooks.events import attach_to_tool_result, legacy_aliases
@@ -63,7 +67,8 @@ from src.services.isolation.policy import (
     session_project_id_strict,
 )
 from src.services.local_bridge import ACTION_NEEDING_CONFIRM
-from src.services.parent_turn import parent_turn_active
+from src.services.mission_conversation import board_conversation
+from src.services.parent_turn import parent_turn_active, review_should_stop
 from src.services.permission_service import permission_service
 from src.services.soul_service import soul_service
 from src.tools.builtin import BUILTIN_EXECUTION_BINDINGS, LEGACY_ADVERTISED_SUCCESSORS
@@ -75,13 +80,14 @@ from src.tools.contracts import (
 )
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER, build_execution_context_kwargs
 from src.tools.execution_policy import ToolExecutionClass, classify_registered_tool
+from src.utils.auth_mode import AUTO_MODES, normalize_auth_mode
 from src.utils.command_safety import effective_shell
 from src.utils.hard_floor import floor_tool_action
 from src.utils.mcp_request_identity import mcp_request_context as build_mcp_request_context
 from src.utils.mcp_request_identity import user_scoped_mcp_allowed
 from src.utils.presence import (
-    PARENT_SESSION_ID,
     SUBAGENT_PROJECT_COMMANDS,
+    attended_turn,
     blocked_call_suggestion,
     is_human_present,
     is_project_subagent,
@@ -90,6 +96,7 @@ from src.utils.presence import (
 from src.utils.progress_events import repair_event, review_usage_event
 from src.utils.schema_fields import declared_fields
 from src.utils.secret_text import sanitize_error_text
+from src.utils.task_list_bookkeeping import own_task_list_bookkeeping
 from src.utils.time_utils import (
     get_current_epoch,
     get_monotonic_ms,
@@ -376,12 +383,38 @@ def _review_denied_suggestion(ctx: dict[str, Any]) -> str | None:
     return blocked_call_suggestion(ctx) if ctx.get("subagent_run") is True else None
 
 
-def _review_conversation_key(call: _ApprovalCall) -> str:
-    """P7 擋下次數的對話鍵：窄開關的子代理用派它的對話（合併計算），其他照舊。"""
-    parent_session = call.ctx.get(PARENT_SESSION_ID)
-    if _subagent_commands(call.ctx) and isinstance(parent_session, str) and parent_session:
-        return parent_session
-    return call.session_id or call.request_id
+async def _own_task_list(
+    name: str, action: Any, args: dict[str, Any], identity: AgentIdentity, ctx: dict[str, Any]
+) -> bool:
+    """Manual、有人在場、四個記帳動作之一而且參數是自己的清單時，才查這段對話的清單（ADR-0354）.
+
+    對不上對話（會寫到不屬於任何對話的那張）或查詢出錯都不算，照舊跳卡。
+    """
+    # 只是省查詢：要不要放行由政策決定（看 environment 的 auth_level）
+    if normalize_auth_mode(ctx.get("auth_level")) in AUTO_MODES or not attended_turn(ctx):
+        return False
+    if not own_task_list_bookkeeping(name, action, args, identity.agent_id):
+        return False
+    try:
+        return await board_conversation(ctx, identity) is not None
+    except Exception:
+        logger.warning("Task list conversation lookup failed; the card stays", exc_info=True)
+        return False
+
+
+def _clear_consecutive_blocks(
+    ctx: dict[str, Any], review: ReviewOutcome | None, *, human_only: bool
+) -> None:
+    """人核准了審查員轉人（或熔斷）造成的卡：這一輪的連續被擋歸零（ADR-0354）.
+
+    底線、hook 要求的、Manual 的卡核准不動計數（那些卡沒有審查結果）；只清有人在場那一輪的
+    ``main``，累計不動。核准已經過隔離確認（``approval_flow``）。
+    """
+    if review is None or human_only:
+        return
+    cell = attended_cell(ctx, unattended_breakers)
+    if cell is not None:
+        cell.human_approved()
 
 
 def _unattended_denial(
@@ -453,6 +486,7 @@ async def _emit_held(call: _ApprovalCall, denied_text: str, log_reason: str | No
         ).to_result_sse()
     )
     denied_reason = tool_errors.extract_field(denied_text, "reason")
+    notice: dict[str, Any] | None
     if denied_reason == HOOK_DENIED_REASON:
         notice = turn_notice_event(
             NOTICE_HOOK_DENIED, f"🚫 hook 拒絕: {name}", tool=name, call_id=call.call_id
@@ -461,12 +495,15 @@ async def _emit_held(call: _ApprovalCall, denied_text: str, log_reason: str | No
         notice = turn_notice_event(
             NOTICE_REVIEW_DENIED, f"🚫 審查員不准: {name}", tool=name, call_id=call.call_id
         )
+    elif denied_reason == STOPPED_REASON:
+        notice = None  # 使用者按了停止：不是攔截，不另外提示
     else:
         notice = turn_notice_event(
             NOTICE_APPROVAL_BLOCKED, f"🖐️ 待審批攔截（fail-closed）: {name}", tool=name,
             call_id=call.call_id,
         )
-    await call.queue.put(notice)
+    if notice is not None:
+        await call.queue.put(notice)
     await call.queue.put(None)
     notify_permission_denied(call.ctx, call.hook_call, denied_reason)
     return denied_text
@@ -654,6 +691,11 @@ class ToolExecutor:
                 denied_text = approval_flow.auto_review_denied_error(
                     call.name, review.reason, suggestion=_review_denied_suggestion(call.ctx)
                 )
+            elif review.code == CODE_STOPPED:
+                # 已按停止或這一輪已結束（ADR-0354）：不跳一張馬上又被收掉的卡
+                denied_text = approval_flow.review_stopped_error(
+                    call.name, suggestion=_review_denied_suggestion(call.ctx)
+                )
             else:
                 needs_human = True
                 escalated_reason = review.reason
@@ -681,9 +723,13 @@ class ToolExecutor:
         """REVIEW 送 Auto 審查員；``interactive`` 由呼叫端在送審前算好（只算一次）。
 
         窄開關打開的子代理（ADR-0333）：指令照樣送審（不看全域 ``headless_terminal``），費用記在
-        派它的靈魂身上，擋下次數和派它的對話合併計算。
+        派它的靈魂身上。擋下次數算在哪一格見 ``auto_reviewer.breaker_cell_for``（ADR-0354：
+        子代理算在派它那一輪的另一格）；同一格前面還有審查在問時，先送一個等待審查的狀態。
         """
         args, session_id = call.args, call.session_id
+        cell = breaker_cell_for(call.ctx, unattended_breakers)
+        if cell is not None and cell.lock.locked():
+            await call.queue.put({"type": "touka_status", "status": f"waiting_review: {call.name}"})
         return await auto_reviewer.review(
             _review_identity(call),
             ReviewRequest(
@@ -695,7 +741,8 @@ class ToolExecutor:
                 human_present=interactive,
                 user_intent=call.ctx.get("user_intent"),
                 session_id=session_id,
-                conversation_key=_review_conversation_key(call),
+                breaker=cell,
+                stopped=lambda: review_should_stop(call.ctx),
                 isolation=reviewer_level(call.name, call.isolation, builtin=call.builtin),
                 subagent_command=call.is_terminal and _subagent_commands(call.ctx),
                 # E3：這一輪的專案（ctx 優先，子代理的 session_id 是 None；不看模型參數）；
@@ -738,6 +785,7 @@ class ToolExecutor:
         )
         resolution = resolutions[-1] if resolutions else None
         if verdict == "approved":
+            _clear_consecutive_blocks(ctx, review, human_only=human_only)
             return _Clearance(
                 hitl_preapproved=True,
                 card_complete=bool(card_truncated) and not card_truncated[-1],
@@ -998,6 +1046,9 @@ class ToolExecutor:
                 "subagent_run": ctx.get("subagent_run") is True,
                 "subagent_project_commands": ctx.get(SUBAGENT_PROJECT_COMMANDS) is True,
                 "parent_turn_active": parent_turn_active(ctx),
+                # Manual 下不跳卡的內部記帳（ADR-0354）：有人在場的聊天那一輪、只改自己的清單
+                "attended_turn": attended_turn(ctx),
+                "own_task_list": await _own_task_list(name, policy_action, args, identity, ctx),
             },
         )
 
