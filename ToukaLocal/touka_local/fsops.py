@@ -27,6 +27,8 @@ class EntryInfo:
     mtime_ns: int
     is_reparse: bool
     is_hidden: bool
+    # 硬連結數（ADR-0353 PR 3b）：檔案不是 1 就可能是別處檔案的另一個入口；讀不到時 CPython 給 0
+    links: int = 1
 
 
 class Fs(Protocol):
@@ -77,6 +79,7 @@ class RealFs:
             )
             or stat.S_ISLNK(result.st_mode),
             is_hidden=bool(attributes & (stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM)),
+            links=result.st_nlink,
         )
 
     def children(self, path: str) -> list[str]:

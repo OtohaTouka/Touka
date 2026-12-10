@@ -19,6 +19,7 @@ class _Node:
     mtime_ns: int = 1
     reparse: bool = False
     hidden: bool = False
+    links: int = 1
 
 
 def _key(path: str) -> str:
@@ -53,12 +54,13 @@ class FakeFs:
         reparse: bool = False,
         hidden: bool = False,
         mtime_ns: int = 1,
+        links: int = 1,
     ) -> None:
         parent = str(PureWindowsPath(path).parent)
         if _key(parent) not in self.nodes:
             self.add_dir(parent)
         self.nodes[_key(path)] = _Node(
-            is_dir=False, data=data, reparse=reparse, hidden=hidden, mtime_ns=mtime_ns
+            is_dir=False, data=data, reparse=reparse, hidden=hidden, mtime_ns=mtime_ns, links=links
         )
         self.names[_key(path)] = str(PureWindowsPath(path))
 
@@ -82,6 +84,7 @@ class FakeFs:
             mtime_ns=node.mtime_ns,
             is_reparse=node.reparse,
             is_hidden=node.hidden,
+            links=node.links,
         )
 
     def children(self, path: str) -> list[str]:

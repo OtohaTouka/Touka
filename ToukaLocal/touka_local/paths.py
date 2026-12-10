@@ -89,14 +89,19 @@ def is_too_long(path: str) -> bool:
     return units + _GIT_PROBE_CHARS > MAX_PATH_CHARS
 
 
-def check_segment_syntax(name: str) -> None:
-    """一段名稱在 Windows 上要有唯一的意思，有歧義就拒絕。"""
+def check_segment_syntax(name: str, *, allow_hidden: bool = False) -> None:
+    """一段名稱在 Windows 上要有唯一的意思，有歧義就拒絕。
+
+    ``allow_hidden``：看不見的字元不算歧義（開放前的走訪把它們列出來給人看，不拒絕）。
+    """
     if (
         not name
         or len(name) > MAX_SEGMENT_CHARS
         or name[0] == " "
         or name[-1] in " ."
-        or any(c in _FORBIDDEN_CHARS or _blocks_existing_name(c) for c in name)
+        or any(
+            c in _FORBIDDEN_CHARS or (not allow_hidden and _blocks_existing_name(c)) for c in name
+        )
         or name.split(".", 1)[0].rstrip(" ").casefold() in _RESERVED_NAMES
         or _SHORT_NAME.search(name) is not None
         or _SHELL_FOLDER_SUFFIX.search(name) is not None

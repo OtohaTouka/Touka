@@ -288,12 +288,12 @@ def folder_report(
     instance: str,
     revision: int,
     exposed: bool,
-    folders: Iterable[tuple[str, str, bool, bool]],
+    folders: Iterable[tuple[str, str, bool, bool, bool]],
 ) -> dict[str, Any]:
     """開放名單的回報。Touka 不收的與超過上限的不送，只算個數，整份才不會被拒。"""
     entries: list[dict[str, Any]] = []
     omitted = 0
-    for name, path, writable, usable in folders:
+    for name, path, writable, usable, executable in folders:
         if (
             len(entries) >= MAX_REPORTED_FOLDERS
             or not is_reportable_text(name, MAX_REPORTED_NAME_CHARS)
@@ -307,8 +307,7 @@ def folder_report(
                 "path": path,
                 "writable": writable,
                 "usable": usable,
-                # 可以跑程式的資料夾還沒做，這一版一律不是
-                "executable": False,
+                "executable": executable,
             }
         )
     return {

@@ -926,6 +926,27 @@ def test_the_deepest_open_folder_wins_when_a_hand_edited_list_overlaps() -> None
     assert already_open("D:\\Elsewhere", grants) is None
 
 
+def test_a_folder_that_can_run_programs_is_never_already_open() -> None:
+    """可以跑程式的資料夾裡的位置不回「已開放」，照樣跳「不能開放」的視窗（ADR-0353 PR 3b）。"""
+    grants = [Grant("ComfyUI", "D:\\AI\\ComfyUI", writable=True, executable=True)]
+    assert already_open("D:\\AI\\ComfyUI\\output", grants) is None
+    assert already_open("D:\\AI\\ComfyUI", grants) is None
+
+
+def test_a_location_that_once_ran_programs_gets_a_window_that_cannot_open(
+    service, client, gate, book, monkeypatch
+) -> None:
+    def once_executable(_path: str) -> str:
+        raise Refused("once_executable")
+
+    monkeypatch.setattr(book, "check_can_request", once_executable)
+    _poll(service, client, _open_job(WANTED))
+    request = _pending_request(gate)
+    assert request.state == STATE_NOT_OPENABLE
+    assert request.reason == "once_executable"
+    assert "小幫手主視窗" in open_reason_text(request.reason, request.contains)
+
+
 def _open_work_folders(fs, book, names: tuple[str, ...]) -> None:
     for name in names:
         fs.add_dir(f"D:\\Work\\{name}")

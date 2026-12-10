@@ -233,6 +233,35 @@ def test_remove_takes_the_folder_off_the_list(service, client, book, tmp_path):
     assert open_outcome_text(*service.open_outcome) == "Touka 設定頁拿掉了「Open」。"
 
 
+def test_read_only_on_an_executable_folder_reports_removed(
+    fs, trash, clock, gate, tmp_path: Path, client: _Client, key: _Key
+):
+    """可以跑程式的資料夾不論 Touka 要哪種改法都整筆拿掉，回報要說 removed（ADR-0353 PR 3b）。"""
+    fs.add_dir("D:\\Run")
+    file = tmp_path / "run.json"
+    entry = {"name": "Run", "path": "D:\\Run", "writable": True, "executable": True}
+    file.write_text(json.dumps({"grants": [entry]}), encoding="utf-8")
+    grants = GrantBook(file, fs=fs, env=ENV, drive_type=lambda _a: "fixed")
+    assert [g.executable for g in grants.grants()] == [True]
+    operations = Operations(
+        fs=fs, grants=grants, trash=trash, clock=clock, journal_dir=tmp_path / "j"
+    )
+    service = HelperService(
+        client=client,
+        operations=operations,
+        gate=gate,
+        grants=grants,
+        clock=clock,
+        spawn=lambda work: work(),
+        decision_key=lambda: key.value,
+    )
+    payload = _poll(service, client, _job("Run", "D:\\Run"))
+    assert payload["status"] == "ok"
+    assert payload["data"]["removed"] is True
+    assert "writable" not in payload["data"]
+    assert grants.grants() == []
+
+
 def test_read_only_on_a_read_only_folder_succeeds_without_saving(service, client, book):
     before = book.revision
     payload = _poll(service, client, _job("View", "D:\\View"))

@@ -191,7 +191,7 @@
   - **poll**：body 多兩個選填欄位 `helper_nonce`、`lease`（`{id, remaining_seconds}`，1～86400 秒），回覆多 `end_lease`（`null` 或 `{lease_id}`；`lease_id` 是 `null` 時不論哪個租約都結束）。先檢查版號（不同 409、記下版本不符；只帶 `{protocol, helper_version}` 的舊格式一定收得下），再要求 `helper_nonce`（沒帶 400 `LOCAL_HELPER_BAD_REQUEST`）與配對鑰匙（沒有 409 `LOCAL_HELPER_NEEDS_NEW_PAIRING`，絕不回沒蓋章的 200）。回覆原文在最後一步序列化，章放在標頭 `X-Touka-Local-Signature`：通道鑰匙蓋在 `{act: "poll", body: sha256(原文), hn}` 上。
   - **租約**：小幫手在 poll 回報的租約只放記憶體、只供參考（有權杖的人能假造），用 Touka 的時鐘算到期；小幫手 20 秒沒 poll 就當沒有，換配對清掉。`GET /v1/local-bridge/lease` 只給產生配對碼的人類管理員本人（別人 403 `LOCAL_HELPER_NOT_PAIRED_HUMAN`、沒配對 409），回 `{state: "none"|"active", lease_id, remaining_seconds}`，帶 `Cache-Control: no-store`。`POST /v1/local-bridge/lease/end`，body `{lease_id}`：同樣只給本人、一定要帶信任的 Origin，不要求本人驗證；編號是目前有效的租約時回 `{status: "ending"}`，之後每次 poll 都帶 `end_lease`，直到小幫手不再回報它或換配對；不是時回 `{status: "changed"}`、不記。
   - **本人驗證不 OK 就結束**（ADR-0353 決定 8）：小幫手回報有租約時，poll 先查配對的人現在有沒有能用的本人驗證方式（`services/local_lease_signal.py` 的寬鬆查詢，用 `step_up_service.has_usable_method`：沒登記、只有還原後待確認的、恢復進行中、找不到人、停權、使用者檔讀不到、正在還原都算不 OK）；不 OK 就馬上回、帶 `end_lease: {lease_id: null}`，蓋過先前要結束的那一個。這個查詢只准 poll 用，閘門不能用（ADR-0352）。
-  - 開放名單每筆多 `executable`（可以跑程式；一定可寫，否則 422），預設 `false`；設定頁「改成只能讀」時一併改成 `false`。
+  - 開放名單每筆多 `executable`（可以跑程式；一定可寫，否則 422），預設 `false`；設定頁「改成只能讀」時一併改成 `false`。小幫手 0.8.1 起（PR 3b）可能回報 `true`；收回時 Touka 照小幫手回報的 `removed` 更新清單（可以跑程式的資料夾不論請求哪種改法都整筆拿掉）。
   - 錯誤碼多 `LOCAL_HELPER_NEEDS_NEW_PAIRING`（409）、`LOCAL_HELPER_BAD_REQUEST`（400）、`LOCAL_HELPER_PAIRING_CHANGED`（409）。
 
 ## 開發者通道的入口（暫時功能，2026-11-30，ADR-0335 PR 1b）

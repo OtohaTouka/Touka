@@ -1,0 +1,234 @@
+"""小幫手能叫的 Win32 函式與 DLL 是一份白名單（ADR-0353 PR 3b）.
+
+``winapi.py`` 是小幫手唯一能用 ctypes 的檔案（ADR-0312）。3b 起它多了讀權限、登錄與已知資料夾的
+呼叫，PR 4 還會更多：新的系統呼叫一定要改這份名單，審查看得到。
+
+- DLL 只能用 ``ctypes.WinDLL("<名單上的名字>")`` 取得；``CDLL``、``windll``、``oledll``、
+  ``LibraryLoader``、``ctypes.util`` 都不行。
+- 函式只能寫成屬性存取；下標（``dll["X"]``、``dll[100]``）、``getattr``、``ctypes._*``、
+  函式原型（``WINFUNCTYPE``）都不行。這是擋不小心的寫法，不是擋刻意繞過，審查照樣要看。
+- 放 DLL 的變數上只能取名單上的函式（和 ``argtypes``、``restype``、``errcheck``）；
+  其他大寫開頭的屬性要嘛是名單上的函式，要嘛是這個檔案自己宣告的結構欄位。
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import pytest
+
+WINAPI = Path(__file__).resolve().parents[2] / "ToukaLocal" / "touka_local" / "winapi.py"
+
+ALLOWED_DLLS = frozenset({"kernel32", "shell32", "user32", "shcore", "ole32", "advapi32"})
+ALLOWED_FUNCTIONS = frozenset(
+    {
+        # ADR-0312 起
+        "GetDriveTypeW",
+        "SHFileOperationW",
+        "SetProcessDpiAwareness",
+        "SetProcessDPIAware",
+        "CreateMutexW",
+        "CreateEventW",
+        "OpenEventW",
+        "SetEvent",
+        "WaitForSingleObject",
+        "CloseHandle",
+        "AllowSetForegroundWindow",
+        # ADR-0353 PR 3b：只讀
+        "SHGetKnownFolderPath",
+        "CoTaskMemFree",
+        "RegGetValueW",
+        "ExpandEnvironmentStringsW",
+        "GetLongPathNameW",
+        "GetNamedSecurityInfoW",
+        "GetSecurityDescriptorControl",
+        "GetAclInformation",
+        "GetAce",
+        "ConvertStringSidToSidW",
+        "EqualSid",
+        "LocalFree",
+    }
+)
+BANNED_CTYPES_ATTRIBUTES = frozenset(
+    {
+        "CDLL",
+        "cdll",
+        "windll",
+        "oledll",
+        "OleDLL",
+        "pydll",
+        "PyDLL",
+        "LibraryLoader",
+        "util",
+        "WINFUNCTYPE",
+        "CFUNCTYPE",
+        "PYFUNCTYPE",
+    }
+)
+_TYPE_MODULES = frozenset({"ctypes", "wintypes"})
+# DLL 物件上能用的屬性：名單上的函式，加上設定函式原型的這幾個
+_PROTOTYPE_ATTRIBUTES = frozenset({"argtypes", "restype", "errcheck"})
+# 用名稱取函式的後門
+_BANNED_DUNDERS = frozenset({"__getattr__", "__getattribute__", "__getitem__", "__dict__"})
+
+
+def _makes_dll(value: ast.expr | None) -> bool:
+    return isinstance(value, ast.Call) and _is_windll(value.func)
+
+
+def _dll_names(tree: ast.AST) -> set[str]:
+    """拿來放 DLL 的變數：指派、加型別的指派、``:=`` 拿到 ``ctypes.WinDLL(...)`` 的，
+    用 DLL 名稱命名的變數，以及從這些變數換個名字（``k2 = kernel32``）的。
+    這是擋不小心的寫法，不是擋刻意繞過。"""
+    names = set(ALLOWED_DLLS)
+    while True:
+        before = len(names)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and _is_dll(node.value, names):
+                names |= {t.id for t in node.targets if isinstance(t, ast.Name)}
+            elif (
+                isinstance(node, (ast.AnnAssign, ast.NamedExpr))
+                and node.value is not None
+                and _is_dll(node.value, names)
+                and isinstance(node.target, ast.Name)
+            ):
+                names.add(node.target.id)
+        if len(names) == before:
+            return names
+
+
+def _is_dll(node: ast.expr, dlls: set[str]) -> bool:
+    """這個式子是一個 DLL：放 DLL 的變數、``ctypes.WinDLL(...)``、``(k := ctypes.WinDLL(...))``。"""
+    if isinstance(node, ast.Name):
+        return node.id in dlls
+    if isinstance(node, ast.NamedExpr):
+        return _makes_dll(node.value)
+    return _makes_dll(node)
+
+
+def _declared_fields(tree: ast.AST) -> set[str]:
+    """``_fields_ = (("名稱", 型別), ...)`` 裡宣告的結構欄位。"""
+    fields: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign) or not any(
+            isinstance(t, ast.Name) and t.id == "_fields_" for t in node.targets
+        ):
+            continue
+        if isinstance(node.value, (ast.Tuple, ast.List)):
+            for item in node.value.elts:
+                if isinstance(item, (ast.Tuple, ast.List)) and item.elts:
+                    first = item.elts[0]
+                    if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                        fields.add(first.value)
+    return fields
+
+
+def problems_in(source: str) -> list[str]:
+    """這段原始碼違反白名單的地方（行號：原因）。"""
+    tree = ast.parse(source)
+    fields = _declared_fields(tree)
+    dlls = _dll_names(tree)
+    called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
+    problems: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and _is_windll(node) and id(node) not in called:
+            # ``load = ctypes.WinDLL`` 之後 ``load("msvcrt")`` 就看不出載入了哪個 DLL
+            problems.append(f"{node.lineno}: ctypes.WinDLL 只能直接呼叫")
+        elif isinstance(node, ast.Attribute):
+            owner = node.value
+            owner_name = owner.id if isinstance(owner, ast.Name) else None
+            if node.attr in _BANNED_DUNDERS:
+                problems.append(f"{node.lineno}: {node.attr}")
+            elif (
+                _is_dll(owner, dlls) and node.attr not in ALLOWED_FUNCTIONS | _PROTOTYPE_ATTRIBUTES
+            ):
+                problems.append(f"{node.lineno}: DLL.{node.attr}")
+            elif owner_name == "ctypes" and (
+                node.attr in BANNED_CTYPES_ATTRIBUTES or node.attr.startswith("_")
+            ):
+                problems.append(f"{node.lineno}: ctypes.{node.attr}")
+            elif node.attr in {"WINFUNCTYPE", "CFUNCTYPE", "PYFUNCTYPE"} or (
+                node.attr[:1].isupper()
+                and owner_name not in _TYPE_MODULES
+                and node.attr not in ALLOWED_FUNCTIONS
+                and node.attr not in fields
+            ):
+                problems.append(f"{node.lineno}: {node.attr}")
+        elif isinstance(node, ast.Name) and node.id in BANNED_CTYPES_ATTRIBUTES | {"getattr"}:
+            problems.append(f"{node.lineno}: {node.id}")
+        elif isinstance(node, ast.Subscript) and (
+            _is_dll(node.value, dlls)
+            or (isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str))
+        ):
+            problems.append(f"{node.lineno}: subscript")
+        elif isinstance(node, ast.Call) and _is_windll(node.func):
+            name = node.args[0] if node.args else None
+            if not (isinstance(name, ast.Constant) and name.value in ALLOWED_DLLS):
+                problems.append(f"{node.lineno}: WinDLL({ast.unparse(name) if name else ''})")
+        elif isinstance(node, ast.ImportFrom) and node.module == "ctypes":
+            for alias in node.names:
+                if alias.name in BANNED_CTYPES_ATTRIBUTES or alias.name == "WinDLL":
+                    problems.append(f"{node.lineno}: from ctypes import {alias.name}")
+    return problems
+
+
+def _is_windll(func: ast.expr) -> bool:
+    return (
+        isinstance(func, ast.Attribute)
+        and func.attr == "WinDLL"
+        and isinstance(func.value, ast.Name)
+        and func.value.id == "ctypes"
+    )
+
+
+def test_winapi_only_uses_listed_functions_and_dlls() -> None:
+    assert problems_in(WINAPI.read_text(encoding="utf-8")) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "k = ctypes.WinDLL('kernel32')\nk.CreateProcessW(None)",
+        "k = ctypes.WinDLL('ntdll')",
+        "k = ctypes.WinDLL(name)",
+        "k = ctypes.CDLL('kernel32')",
+        "k = ctypes.windll.kernel32",
+        "k = ctypes.WinDLL('kernel32')\nf = k['CreateProcessW']",
+        "proto = ctypes.WINFUNCTYPE(ctypes.c_int)\nf = proto(('CreateProcessW', k))",
+        "from ctypes import CDLL",
+        "from ctypes import WinDLL",
+        "loader = ctypes.LibraryLoader(ctypes.WinDLL)",
+        "import ctypes.util\nctypes.util.find_library('c')",
+        "k = ctypes.WinDLL('kernel32')\nf = getattr(k, 'CreateProcessW')",
+        "k = ctypes.WinDLL('kernel32')\nf = k._lcreat",
+        "k = ctypes.WinDLL('kernel32')\nf = k.lstrcpyW",
+        "k = ctypes.WinDLL('kernel32')\nf = k.__getattr__('CreateProcessW')",
+        "advapi32, kernel32 = _libraries()\nf = kernel32.lstrcpyW",
+        "k = ctypes.WinDLL('kernel32')\nf = k[100]",
+        "k = ctypes.WinDLL('kernel32')\nf = k[name]",
+        "f = ctypes.WinDLL('kernel32')._lcreat",
+        "k: Any = ctypes.WinDLL('kernel32')\nf = k.lstrcpyW",
+        "f = (k := ctypes.WinDLL('kernel32')).lstrcpyW",
+        "f = ctypes._CFuncPtr(('CreateProcessW', kernel32))",
+        # 把載入器或 DLL 換個名字再用（pi 審 3b L1）
+        "load = ctypes.WinDLL\nk = load('msvcrt')\nk.system(b'x')",
+        "k2 = kernel32\nf = k2.lstrcpyW",
+        "k = ctypes.WinDLL('kernel32')\nk2 = k\nf = k2._lcreat",
+    ],
+)
+def test_the_allowlist_catches_other_spellings(source: str) -> None:
+    assert problems_in(source) != []
+
+
+def test_structure_fields_and_type_names_are_fine() -> None:
+    source = (
+        "class _S(ctypes.Structure):\n"
+        "    _fields_ = (('AceCount', wintypes.DWORD),)\n"
+        "info = _S()\n"
+        "n = info.AceCount\n"
+        "t = wintypes.LPCWSTR\n"
+        "k = ctypes.WinDLL('kernel32')\n"
+        "k.GetDriveTypeW.restype = wintypes.UINT\n"
+    )
+    assert problems_in(source) == []

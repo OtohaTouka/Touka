@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from touka_local import floors
 from touka_local.open_request import REASON_CONTAINS, STATE_CHECKING, OpenRequest
 from touka_local.paths import is_hidden_character, is_misleading_character
+
+if TYPE_CHECKING:
+    from touka_local.executable_scan import ScanResult
 
 _VISIBLE_MARK: Final = "⍰"
 _REASON_LIMIT: Final = 300
@@ -102,6 +105,31 @@ _REFUSALS: Final = {
     "unreadable": "讀不到這個位置（可能沒有權限）",
     "internal": "檢查這個位置時出了問題，細節在紀錄檔",
     "io_error": "開放名單存不進去，沒有開放",
+    # 可以跑程式的資料夾（ADR-0353 PR 3b）
+    "once_executable": "這個位置曾經可以跑程式，要再開放請在小幫手主視窗開放（會先檢查裡面的東西）",
+    "needs_scan": "這個位置曾經可以跑程式，要先檢查裡面的東西、你看過清單才能開放",
+    "exec_remove_only": "可以跑程式的資料夾只能拿掉，不能直接改成一般開放",
+    "exec_location": (
+        "這個位置不能開放成可以跑程式（使用者資料夾、文件桌面等、PATH、"
+        "你的工具會自動讀的位置，以及它們的上層）"
+    ),
+    "locations_unreadable": "讀不到這台電腦的資料夾設定，為了安全這次不開放",
+    "mounts_unknown": "小幫手還沒連上 Touka，不知道哪些位置 Touka 碰得到，請連上後再開放",
+    "records_full": "曾經可以跑程式的位置記滿了，請先在主視窗忘掉不用的位置",
+    "records_unreadable": "曾經可以跑程式的紀錄讀不懂，請在主視窗按「重設紀錄」",
+    "scan_stale": "檢查結果放太久了，請重新檢查",
+    "exec_unavailable": "這台電腦現在不能開放可以跑程式的資料夾",
+    "exec_still_open": "這個位置現在還可以跑程式，要先拿掉",
+    "hard_link": "裡面有硬連結（或讀不到連結數），為了安全不能開放",
+    "too_many": "裡面的項目太多，請新建一個資料夾",
+    "cancelled": "已取消檢查",
+    "scan_changed": "檢查的時候裡面的東西變了，請再檢查一次",
+    "records_readable": (
+        "曾經可以跑程式的紀錄讀得懂，不用重設；要忘掉某個位置，請在名單上選它按「拿掉」"
+    ),
+    "not_real_place": "這個路徑不是資料夾實際所在的位置（例如 subst 的磁碟代號），請改選實際位置",
+    "exists": "已經有同名的檔案或資料夾",
+    "mkdir_failed": "建不了這個資料夾（可能沒有權限）",
     "open_failed": "小幫手現在開不了新的工作，沒有開放，細節在紀錄檔",
 }
 _REFUSAL_FALLBACK: Final = "這個動作沒有完成"
@@ -194,6 +222,75 @@ def _mark_hidden(text: str) -> str:
 def display_safe(text: str) -> str:
     """路徑：看不見或會改變顯示方向的字元，以及形似分隔線或空白的字元，都換成記號，字數不變。"""
     return "".join(_VISIBLE_MARK if is_misleading_character(c) else c for c in _mark_hidden(text))
+
+
+# --- 開放成可以跑程式（ADR-0353 PR 3b）---
+
+EXEC_SCAN_TITLE: Final = "開放成可以跑程式之前，先看看裡面有什麼"
+# 曾經可以跑程式的位置要一般開放時（或紀錄讀不懂時）
+EXEC_SCAN_TITLE_PLAIN: Final = "開放之前，先看看裡面有什麼"
+EXEC_CONFIRM_LABEL: Final = "確認開放成可以跑程式"
+EXEC_NAME_TITLE: Final = "新建空資料夾"
+EXEC_NAME_LABEL: Final = "新資料夾的名稱："
+# 每一類最多列出這麼多筆，其他寫「另有 N 筆」
+MAX_SHOWN_PER_KIND: Final = 200
+_EXEC_KINDS: Final = (
+    (
+        "auto_run",
+        "會用你的身分自動執行或載入的"
+        "（git 的 hooks 與設定、編輯器與 AI 工具的設定、AI 工具會讀的指示檔、"
+        "捷徑、和常用指令同名的程式）",
+    ),
+    ("secrets", "看起來像金鑰或私人檔的（只看檔名；建議先搬走）"),
+    ("special_acl", "權限特殊的（不沿用上層，或明確開放給所有人）"),
+    ("odd_names", "名稱有看不見或容易看錯的字元的（顯示成 ⍰）"),
+)
+EXEC_CONFIRM_RULES: Final = (
+    "開放之後請照這幾點做，籠子擋得住籠子裡的程式，擋不住你自己去執行它寫的檔案：\n"
+    "・裡面的東西（.bat、腳本、Python、git 指令）不要用你自己的身分執行；"
+    "你原本自己在用的程式（例如自己裝的 ComfyUI）要改成交給靈魂跑。\n"
+    "・不要用 VS Code 的信任模式打開這個資料夾；"
+    "TortoiseGit 這類外掛光是瀏覽就會跑 git，不要對它開。\n"
+    "・重要的檔案不要放進去。\n"
+    "・先拿掉這台電腦上任何指到這個資料夾的開機啟動、排程工作、捷徑、程式的設定與環境變數，"
+    "不然你登入或用那些程式時，就會用你的身分跑裡面的東西。"
+)
+
+
+def _listed(values: list[str]) -> list[str]:
+    if not values:
+        return ["  沒有"]
+    shown = [f"  {display_safe(value)}" for value in values[:MAX_SHOWN_PER_KIND]]
+    if len(values) > MAX_SHOWN_PER_KIND:
+        shown.append(f"  …另有 {len(values) - MAX_SHOWN_PER_KIND} 筆")
+    return shown
+
+
+def exec_scan_text(scan: ScanResult) -> str:
+    """走訪結果：資料夾、看過幾項，四類各自列出（每類最多 ``MAX_SHOWN_PER_KIND`` 筆）。"""
+    groups = {
+        "auto_run": [item.rel for item in scan.auto_run],
+        "secrets": list(scan.secrets),
+        "special_acl": list(scan.special_acl),
+        "odd_names": list(scan.odd_names),
+    }
+    lines = [f"資料夾：{display_safe(scan.path)}", f"已看過 {scan.entries_seen:,} 項。", ""]
+    for key, heading in _EXEC_KINDS:
+        lines.append(f"{heading}：")
+        lines.extend(_listed(groups[key]))
+        lines.append("")
+    return "\n".join(lines).rstrip("\n")
+
+
+def scan_refused_text(code: str, detail: str) -> str:
+    """走訪或開放被拒絕：原因，加上第一個遇到的相對路徑。"""
+    where = f"（第一個遇到的是 {display_safe(detail)}）" if detail else ""
+    return f"沒有開放：{refusal_text(code)}{where}"
+
+
+def exec_progress_text(seen: int) -> str:
+    """走訪進度。"""
+    return f"正在檢查裡面的東西：已看過 {seen:,} 項"
 
 
 def clean_reason(text: str) -> str:
