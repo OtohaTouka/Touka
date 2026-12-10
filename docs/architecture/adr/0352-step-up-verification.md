@@ -1,10 +1,10 @@
 # ADR-0352：本人驗證（step-up）
 
-- 狀態：🚧 實作中（PR 1a 後端核心；1b 通行密鑰、PR 2 前端與套用）
+- 狀態：🚧 實作中（PR 1a 後端核心、1b 通行密鑰與還原比對與管理員重設；PR 2 前端與套用）
 - 日期：2026-12-09
 - 決策者：維護者（總覽板第 191 項回「191 1到7照建議 8丙③④，③④要拿掉…」，第 1 題用 08:09 改過的版本「兩種都做，但是多一個兩個都關掉的選項，讓使用者自己決定要不要開這個功能」，2026-12-09 08:39）
 - 相關：[ADR-0334](0334-refresh-session-per-device.md)（每處一張續期卡）、[ADR-0336](0336-logout-here-or-everywhere.md)（只登出這一處、登出所有地方）、[ADR-0337](0337-trust-only-touka-web-pages.md)（`verify_origin`）、[ADR-0239](0239-authorization-gateway-and-execution-broker.md)（授權閘道）、[ADR-0312](0312-local-helper-for-host-files.md)（本機小幫手，之後的本機執行要用本人驗證）
-- 影響範圍：ToukaProxy 新 `utils/totp.py`、`utils/step_up_policy.py`、`models/step_up.py`、`services/step_up_service.py`、`routers/step_up.py`（PR 2 才掛）；`models/user.py`（`RefreshSession`、`User.step_up`）、`core/security.py`（`is_persistent`）、`config.py`（`env_file_exists`）、`utils/env_line.py`、`services/setup_service.py`、`services/embedding_service.py`（`apply_switch`）、`services/auth_service.py`（`access_token_principal`、`hash_recovery_code`）、`services/authorization_gateway.py`（`require_fresh_verification`、`acting_user_id`）、`services/user_service.py`、`routers/auth.py`（`get_current_user_session`）、`routers/admin.py`、`routers/system.py`、`routers/setup.py`、`routers/config.py`、`scripts/manage_backup.py`（還原時清除）、`errors.json.example`、`ToukaProxy/pyproject.toml`（明列 `cryptography`）
+- 影響範圍：ToukaProxy 新 `utils/totp.py`、`utils/step_up_policy.py`、`models/step_up.py`、`services/step_up_service.py`、`routers/step_up.py`（PR 2 才掛）；`models/user.py`（`RefreshSession`、`User.step_up`）、`core/security.py`（`is_persistent`）、`config.py`（`env_file_exists`）、`utils/env_line.py`、`services/setup_service.py`、`services/embedding_service.py`（`apply_switch`）、`services/auth_service.py`（`access_token_principal`、`hash_recovery_code`）、`services/authorization_gateway.py`（`require_fresh_verification`、`acting_user_id`）、`services/user_service.py`、`routers/auth.py`（`get_current_user_session`）、`routers/admin.py`、`routers/system.py`、`routers/setup.py`、`routers/config.py`、`scripts/manage_backup.py`（還原時清除與比對）、`errors.json.example`、`ToukaProxy/pyproject.toml`（明列 `cryptography`；1b 加 `webauthn~=3.0.1`）；1b 新 `utils/webauthn_ceremony.py`、`services/step_up_core.py`、`services/step_up_webauthn_service.py`、`services/step_up_reconfirm_service.py`、`services/step_up_reset_service.py`、`scripts/step_up_reset.py`，改 `main.py`（lifespan 套用重設請求）
 
 ## 背景
 
@@ -14,7 +14,7 @@ Owner 要讓靈魂在自己的電腦上跑指令（host-exec 計畫，第 191 �
 
 1. **兩種方式，也可以都關**：驗證碼 App（TOTP，RFC 6238，SHA-1、30 秒、6 位數）與通行密鑰（WebAuthn，PR 1b）。每個帳號可以登記一種或兩種，也可以都不登記（關閉，預設）。關閉的帳號照現在的方式用；之後的本機執行要求帳號打開。
 2. **驗證時間存在每處的登入狀態**：`RefreshSession.verified_at`。續期只換 `jti`、不換 session，所以驗證時間保留（不然看畫面也會變成每小時驗證）。重用偵測、登出所有地方、改密碼、停權、被擠掉都會移除 session，驗證時間跟著消失，活不過設定它的那一串續期卡。新登入（包含密碼登入）一律是沒驗證。
-3. **當下驗證**（`require_fresh_verification`）：打開了本人驗證的人類，請求要帶 `X-Touka-Step-Up` 單次票。票綁這處（`sid`）與請求摘要：SHA-256（JSON 陣列 `[方法, 路徑, 查詢字串, X-Agent-ID, 內容的 SHA-256]`）。沒有票時回 403 `AUTH_STEP_UP_REQUIRED`，附 `step_up: {level: "fresh", digest}`，摘要由伺服器算好，前端拿去 `/auth/step-up/verify` 換票（120 秒、只能用一次、只存雜湊），再帶票重送。票在端點跑之前就作廢。
+3. **當下驗證**（`require_fresh_verification`）：打開了本人驗證的人類，請求要帶 `X-Touka-Step-Up` 單次票。票綁這處（`sid`）與請求摘要：JSON 陣列 `[使用者 id, sid, 方法, 路徑, 查詢字串, X-Agent-ID, 內容的 SHA-256]` 的 HMAC-SHA256，金鑰每個行程啟動時隨機產生、只在記憶體，所以 Proxy 必須是單一行程（同 ADR-0207，compose 禁止 `--workers`）；使用者與那一處算在內，別的帳號送同樣的請求拿到的摘要不同，不能拿 403 的摘要和檔案裡留著的比對（1b 第 2 輪審查；第 1 輪審查：摘要會隨票存進 users.json 與備份，帶密碼的請求若用沒有金鑰的雜湊，拿到檔案的人能離線猜密碼；Proxy 重開後舊摘要對不上，重新驗證就好）。沒有票時回 403 `AUTH_STEP_UP_REQUIRED`，附 `step_up: {level: "fresh", digest}`，摘要由伺服器算好，前端拿去 `/auth/step-up/verify` 換票（120 秒、只能用一次、只存雜湊），再帶票重送。票在端點跑之前就作廢。
    - 找人看 Bearer 的 `sub`：admin 用 `X-Agent-ID` 代打時看的仍是 admin 自己那處。
    - 沒有人類（代理卡）：有任何人打開了就拒絕，沒有人打開就通過（首裝精靈照常）。
    - 打開了的帳號拿沒有 `sid` 的舊卡：回 401，前端續期就會換到帶 `sid` 的卡。
@@ -49,9 +49,31 @@ Owner 要讓靈魂在自己的電腦上跑指令（host-exec 計畫，第 191 �
 10. **還原**：還原整份蓋回 users.json，已登出或被撤銷的那處會連同驗證時間一起回來。
     - 還原腳本解出 users.json 時，先在記憶體裡清掉每處的 `verified_at`、`fresh_ticket` 與每個帳號的 `pending_totp`，再原子寫入；磁碟上不會出現沒清過的版本（經 Touka 還原、Owner 在主機上自己還原、中途被中斷都一樣）。名稱大小寫不同、結尾多了句點或空白的也一樣清（大小寫不分、會去掉結尾句點與空白的檔案系統上，寫的就是 users.json）。讀不懂就原樣寫入，欄位型別不對的那一筆略過，都不中斷還原（那時 `.env` 已經蓋回去了；Proxy 讀到壞檔會拒絕）。已有的 users.json 保留原本的權限。腳本不載入 Proxy，欄位名稱由測試核對和 models 一致。
     - 經 Touka 還原時，子程序跑的期間本人驗證一律不能用（記憶體旗標；失敗時清掉，成功會重啟）：當下驗證、驗證與恢復都回 409 `AUTH_STEP_UP_UNAVAILABLE`。
-    - 恢復碼與驗證方式被帶回來（例如你已經移除的手機）的重新確認在 PR 1b。
+    - 帶回來的驗證方式與恢復碼怎麼處理見第 17 點（PR 1b）。
 11. **端點**（`/auth/step-up/*`，PR 1a 只有測試掛，PR 2 才加進 `CORE_ROUTERS`）：`GET /status`、`POST /totp/begin`、`POST /totp/confirm`、`POST /verify`、`POST /recovery`、`POST /recovery-codes`、`DELETE /totp`。都要 Bearer 的 access token 而且帶 `sid`；會改東西的先查來源（掛在路由裝飾器的 `dependencies`，排在當下驗證之前：來源不對的請求不會把票作廢）；回傳秘密、憑證、恢復碼或票的回應 `Cache-Control: no-store`；登記、確認、恢復、重發、關閉、驗證失敗都記 `AUDIT` 日誌（不記秘密與碼）。狀態回傳還要等幾秒（`retry_after_sec`），不回計畫寫的絕對時間 `locked_until`（前端不用和伺服器對時鐘）。
 12. **錯誤碼**：`AUTH_STEP_UP_REQUIRED`（403）、`AUTH_STEP_UP_FAILED`（403，不用 401，免得前端當成登入過期去續期）、`AUTH_STEP_UP_LOCKED`（429，附 `retry_after`）、`AUTH_STEP_UP_UNAVAILABLE`（409：沒登記、還原中、金鑰不能用來登記或解不開秘密）。
+
+## 決定（PR 1b）
+
+13. **名詞**：**已登記**＝有 TOTP 或至少一把通行密鑰，不論要不要重新確認；帳號之間的規則與當下驗證的閘道看這個（只剩待確認的方式仍算已登記，不會因為還原而放行）。**能用的**＝不用重新確認，而且帳號不在**恢復進行中**（有 `recovery` 用途、還沒過期的登記）。只有能用的方式能驗證、發票。
+14. **通行密鑰**（`utils/webauthn_ceremony.py` 是唯一匯入 py_webauthn 3.0.1 的模組，測試釘住）：
+    - RP ID 寫死 `localhost`、不從請求推導；接受的來源是網頁埠的 `http://localhost:埠`，加上明列來源裡主機是 localhost 的（80／443 省略），私網 IP 與 `127.0.0.1` 不收。`clientDataJSON.crossOrigin` 為真一律拒絕（套件不看）；`credential_id` 最多 1023 bytes、RSA 公鑰至少 2048 bits（套件不檢查）。一律要求使用者驗證（UV），`none` attestation，`residentKey: discouraged`（一律帶 `allowCredentials`）。套件或解析丟出的任何例外都轉成「失敗」，一次性的 challenge 與登記照樣清得掉。
+    - 登記：`POST /webauthn/register/begin`（沒登記要密碼，已登記要當下驗證、最多 10 把）→ `POST /webauthn/register/confirm`。登記 180 秒、綁那一處與當時的方式版本；憑證、期限、那一處不對不算失敗；核對過憑證就清掉登記（不論成敗）。同一個 `credential_id` 已登記在任何帳號就拒絕。從關閉打開時發恢復碼。
+    - 驗證：`POST /webauthn/options` 把 challenge 存在這處（一處一個）→ `POST /verify` 帶 `{method: "webauthn", credential}`，只在這個帳號自己能用的那幾把裡找，challenge 不論成敗都清掉；計數倒退失敗（兩邊都是 0 的驗證器照樣通過）。**核對失敗不算兩層失敗、也不受暫停影響**（簽章猜不到，暫停只防猜碼；有人故意打錯 TOTP 把你鎖住時，有通行密鑰還能驗證），改成每處 300 秒 20 次的記憶體限速（options、verify、登記的確認、恢復的重試、重新確認的第二步合計，超過回 429；後三個每次都整份讀寫 users.json）。
+    - TOTP 加到只有通行密鑰的帳號是 `add` 用途，要當下驗證、不重發恢復碼。
+15. **方式組合改變時的失效**（`methods_epoch`，`services/step_up_core.py`）：確認登記、開始恢復、移除一種或一把、關閉、重新確認成功、套用管理員重設、還原，都在同一次寫入裡把版本加一、清掉兩種登記，以及其他處（開始恢復、關閉、重設、還原時連這處）的驗證時間、票、驗證用的 challenge 與重新確認的登記。登記記下當時的版本，確認 `enable`／`add`／`replace` 時要相同；票（`FreshTicket.epoch`）記發票時的版本，開始登記、移除、關閉、重發恢復碼、重新確認的第一步都要求票的版本等於現在的（票作廢和端點的寫入是兩次寫入，中間可能插入方式改變）。移除後沒有能用的方式就等於關閉（連待確認的一起清掉）。
+16. **恢復一律重新開始**：`POST /recovery`（TOTP）或 `POST /recovery/webauthn`（通行密鑰），規則同第 5 點；確認成功時移除所有舊方式（含待確認的），只留新登記的那一個。
+    - **恢復進行中**（TOTP 600 秒、通行密鑰 600 秒，challenge 仍是 180 秒）：舊方式一律不能用（409、不計次），不能開始其他登記，拿不到票所以也不能移除或關閉；只有另一次恢復、管理員重設、還原能取代它。拿著舊裝置的人因此蓋不掉、清不掉你的恢復。放棄的恢復要等期限過了，舊方式才恢復能用。
+    - **恢復確認不綁那一處**：同一個帳號的任何一處加上恢復回應裡的登記憑證即可（有密碼的人能登入 10 次把那一處擠掉；憑證只在恢復的回應裡出現）。通行密鑰的恢復儀式失敗時保留登記到期限、只清掉用過的 challenge，用 `POST /recovery/webauthn/retry` 重拿選項，不必再用一組恢復碼。恢復的 `excludeCredentials` 給空的、唯一性檢查不算本帳號要被移除的，同一個驗證器可以重新登記。
+17. **還原帶回來的方式**（`scripts/manage_backup.py`，和寫入前目的地的 users.json 比對；不存在或讀不到算沒有）：
+    - 同一個帳號、還原前已登記：TOTP 封存字串完全相同就留著（待確認取任一為真、最後用過的時間步取大）；通行密鑰 `credential_id` 與公鑰都相同就留著（計數取大），公鑰不同用還原前的公鑰與計數並待確認；只有備份有的待確認；恢復碼只留兩邊都有的。
+    - 還原前確定沒登記（沒有 `step_up`、是 null、或兩種都空）：移除帶回來的方式與恢復碼，`disabled_at` 用還原前的。還原前的 `step_up` 看不懂：帶回來的全部待確認、恢復碼清空（不當成沒登記）。
+    - 備份裡沒有任何帳號還在（重灌後還原）：全部待確認、保留備份的恢復碼（用恢復碼就能重新開始）；只有個別帳號在備份後被刪：待確認、恢復碼清空。備份的 `step_up` 看不懂：看得懂的部分待確認、恢復碼清空、其他形狀原樣讓 Proxy 讀取時拒絕。方式版本取兩邊較大的加一；還原前確定沒登記時恢復碼的發出時間也清掉；已套用過的重設請求（`last_reset_request_id`）是這台安裝的歷史，用還原前的值（不然刪不掉的請求檔會在還原後再套用一次）；中斷後重跑不會變寬鬆。
+    - 不合併「還原前有、備份沒有」的方式：還原就是回到備份當時，從被入侵的狀態還原也不該留下別人新加的方式。
+18. **重新確認**待確認的方式，兩步（不然為了換票做的驗證會蓋掉重新確認的 challenge，兩把都是通行密鑰時走不通）：`POST /reconfirm/begin` 要票（只有能用的方式發得出）、密碼（錯了算這處的失敗）與指定的待確認方式，存一次性憑證在這處（通行密鑰另發只給那一把的 challenge）；`POST /reconfirm/confirm` 只要那個方式本身的證明，伺服器核對回應的 `rawId` 就是綁定的那把，核對過憑證就清掉（每猜一次 TOTP 都要重新拿票與密碼）。沒有能用的方式時要用恢復碼或管理員重設。
+19. **關閉與移除**：`DELETE /totp`、`DELETE /webauthn/{credential_id}`、`DELETE ""`（關閉）都要當下驗證。做移除的這處保留驗證時間；被偷的若是這處的登入狀態本身，竊賊在這處還有最多 1 小時，解法是「登出所有地方」（PR 2 在移除畫面提示）。
+20. **管理員重設**（帳號被鎖、裝置全丟、恢復碼也沒了）：users.json 的鎖只在 Proxy 行程裡，所以主機上的指令 `python -m scripts.step_up_reset --user <email> [--yes] [--keep-sessions] [--temp-password]`（Docker 用 `docker compose exec proxy` 加同一個指令）只讀 users.json、寫一份重設請求到 users.json 旁的 `step_up_reset_requests/`（備份不收），Proxy 下次啟動時在 lifespan 裡套用並刪掉請求檔。請求帶隨機 `request_id` 與使用者 id（不靠檔名、不靠方式版本），套用時記進 `last_reset_request_id`，同一份只套用一次；超過 24 小時丟掉；讀檔經模型驗證、不跟隨連結；任何錯誤（不只檔案錯誤，連結迴圈、代理人區的連結也一樣）只記警告、不中斷啟動，lifespan 的呼叫處另外再包一層。套用＝關閉加上清掉每處的失敗與恢復嘗試次數，**預設登出所有地方**（`--keep-sessions` 才保留：被鎖可能是有人拿著你的登入狀態故意打錯）；`--temp-password` 另外產生一組只印在終端機的暫時密碼，請求檔只放雜湊，套用時換密碼、記下改密碼的時間（之前發的登入卡失效），一律登出所有地方（不能和 `--keep-sessions` 一起用）；**不設 `is_temp_password`**：那個旗標同時決定系統有沒有人認領（ADR-0144），單人安裝設了就會重新打開免登入的本機發卡（禁令 60），所以改密碼靠指令印出的提醒（1b 審查）。不動角色、不給 HTTP 入口。代理人不得對實際安裝跑這個指令（DATA_PROTECTION）。
+21. **狀態**加 `methods`（每個方式的類型、id、名字、建立與最後使用時間、是否同步備份、是否待確認；不回公鑰、challenge 與計數）、`usable`、`recovery_in_progress_until`、`recovery_codes_issued_at`、`webauthn_origins`（前端用自己的 `location.origin` 比對，不在裡面就提示改用 `http://localhost:埠` 開）。
 
 ## 為什麼這樣選
 
@@ -60,6 +82,8 @@ Owner 要讓靈魂在自己的電腦上跑指令（host-exec 計畫，第 191 �
 - **摘要由伺服器算給前端**：前端不用自己雜湊內容，不會算錯；票同時綁那處與那個請求，跨處、跨端點、換內容、換 `X-Agent-ID` 代打的靈魂都重放不了（其他標頭見第 3 點）。
 - **帳號之間看「有沒有人登記」、不看目標**：判斷目標的版本擋不住「先做出一個自己登記的管理員」（第 9 點）；Touka 是本機部署，管理員通常只有 Owner 一人，有人登記以後其他管理員先登記不算負擔。
 - **不用 Google 驗證**：Google 證明不了「剛剛是你本人」（不支援要求重新驗證，自己建的 app 拿不到上次驗證時間）。
+- **每道一致性檢查都問「能不能被故意觸發來讓正當操作失敗」**（1b）：方式版本只用在「開始登記到確認」與「票到端點寫入」這兩段，管理員重設改用 `request_id`（不然拿著能用方式的人在你寫請求到重開之間改一次方式組合，重設就套不上）；恢復不綁那一處（有密碼的人能擠掉那一處）；通行密鑰不受暫停、只受每處的記憶體限速（別處的請求不會讓你這處被限速）。
+- **通行密鑰不驗 attestation**：要求 `none`，排除不了軟體驗證器謊報使用者驗證；但只有帳號本人（密碼或票）能登記，換來的是任何驗證器都能用。
 
 ## 已知限制
 
@@ -71,6 +95,11 @@ Owner 要讓靈魂在自己的電腦上跑指令（host-exec 計畫，第 191 �
 - **換認證金鑰**：所有 TOTP 解不開，要用恢復碼重新登記（所以換金鑰列入帳號之間的規則）。
 - **帳號層暫停可被拿來鎖人**：偷到一處的人可以讓帳號層一直暫停（每次最長 1 小時）。解法：「登出所有地方」踢掉他（不會清掉帳號層的計數），等暫停結束；或用恢復碼。同一處的竊賊也能用掉這處的恢復嘗試次數；在同一個瀏覽器重新登入會換掉原本那處。
 - **時鐘往回跳**：最後用過的時間步會讓 TOTP 一段時間對不上，要等時鐘追上或用恢復碼。
-- **連續兩個當下驗證**：同一組碼不能重用，第二個要等下一組碼（最多 30 秒）；通行密鑰（1b）沒有這個問題。
+- **連續兩個當下驗證**：同一組碼不能重用，第二個要等下一組碼（最多 30 秒）；通行密鑰沒有這個問題。
 - **代理卡**：既有行為裡「type=access、但使用者已被刪」的卡最多 1 小時會被當成代理身分（`identity_service.verify_token`），本人驗證照代理卡的規則處理；這個既有問題不在這裡修。
-- **退回舊映像**：舊程式讀到新欄位會忽略，下次寫入就丟掉，等於本人驗證被關掉、恢復碼作廢，要重新登記。
+- **通行密鑰只能從 `localhost` 開**：用 IP 或其他網址開 Touka 時只能用 TOTP（從手機遠端用另寫計畫）。小幫手自己的通行密鑰（RP ID 不同）在 PR 4。
+- **還原的後果**：備份之後才登記的手機或通行密鑰會消失、舊的變成待確認；換手機**而且**重發恢復碼之後再還原更早的備份，沒有能用的方式、恢復碼也沒了，要跑管理員重設；備份之後被刪的帳號還原回來也只能管理員重設。
+- **拿著你裝置的人在你移除它之前能重發恢復碼**（重發只要當下驗證，業界常見做法）；PR 2 在移除畫面提示「重發恢復碼、登出所有地方」。
+- **放棄的恢復讓舊方式最多停 10 分鐘**：有密碼＋恢復碼的人做得到，但他本來就能直接完成恢復換掉你的方式。
+- **經 Touka 還原與 Proxy 同時寫 users.json**：還原子程序沒有和 Proxy 共用跨行程的鎖，可能互相蓋掉（1a 之前就有），另外處理。
+- **退回舊映像**：比 1a 更早的映像讀到新欄位會忽略，下次寫入就丟掉，等於本人驗證被關掉、恢復碼作廢，要重新登記。退回 1a 的映像不認得 `needs_reconfirm`，**待確認的 TOTP 會直接變成能用的**，也看不到通行密鑰（只有通行密鑰的帳號在 1a 會被當成沒登記）；從 1b 退回前先重新確認或移除待確認的方式。

@@ -13,7 +13,7 @@ from src.core.exceptions import ToukaException
 from src.core.security import AuthSecretManager
 from src.main import app
 from src.models.identity import AgentIdentity
-from src.models.step_up import TotpCredential
+from src.models.step_up import TotpCredential, WebAuthnCredential
 from src.routers.admin import require_admin
 from src.routers.config import _require_config_role
 from src.services import embedding_service
@@ -88,6 +88,32 @@ def test_global_change_needs_an_enrolled_actor_once_anyone_is_enrolled():
         with pytest.raises(ToukaException) as exc:
             check_global_change(users, actor)
         assert _code(exc) == DENIED
+
+
+def _give_only_a_key(user_id: str, *, waiting: bool) -> None:
+    def _mutate(users):
+        target = next(u for u in users if u.id == user_id)
+        target.step_up.webauthn = [
+            WebAuthnCredential(
+                credential_id="AAAA", public_key="BBBB", sign_count=0, created_at=1,
+                name="key", needs_reconfirm=waiting,
+            )
+        ]
+
+    AuthService()._atomic_users_write(_mutate)
+
+
+@pytest.mark.parametrize("waiting", [False, True])
+def test_a_passkey_only_or_waiting_only_account_counts_as_enrolled(waiting):
+    """只有通行密鑰、或只剩還原後待確認的方式，仍算已登記（不會因為還原而放行，PR 1b）。"""
+    plain, _ = _user("p@test.com")
+    keyed, _ = _user("k@test.com")
+    _give_only_a_key(keyed.id, waiting=waiting)
+    users = AuthService().get_all_users()
+    check_global_change(users, keyed.id)
+    with pytest.raises(ToukaException) as exc:
+        check_global_change(users, plain.id)
+    assert _code(exc) == DENIED
 
 
 # ── 服務層（同一次原子寫入裡判斷） ───────────────────────────────────

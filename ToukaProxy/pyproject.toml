@@ -41,6 +41,8 @@ dependencies = [
     "pyzipper~=0.4.0",
     # ADR-0352：本人驗證的 TOTP 秘密封存（HKDF＋AES-GCM）直接匯入；原本只靠 pyjwt[crypto] 間接帶入。
     "cryptography~=50.0.0",
+    # ADR-0352：本人驗證的通行密鑰（WebAuthn）核對；只經 utils/webauthn_ceremony.py 匯入。
+    "webauthn~=3.0.1",
     # torch：經 root [tool.uv.sources] 綁 pytorch-cpu index 納入鎖檔
     #（ADR-0117 Phase 0 實測 2.12.1+cpu、零 nvidia-*；取代 ADR-0071「鎖檔外單獨裝」特例）。
     "torch==2.13.0",

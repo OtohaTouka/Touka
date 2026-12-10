@@ -194,9 +194,23 @@ _REFUSING_TAIL = re.compile(
     r"(?:不行|不可以|不可能|不能|沒辦法|辦不到|做不到|免了|沒用|不對|不太好|不太行|不會|不要|不好)"
     r"(?:的)?[喔哦啦吧呢耶啊呀唷喲嘛欸]*[～~…]*\s*$"
 )
-# 舊偏好只在說明「已經不是了」時提到：標記要在那個詞前面幾個字內，中間不能有轉折。
+# 舊偏好只在說明「已經不是了」時提到：標記要在那個詞前面幾個字內，中間不能有轉折；時間框架詞
+# （以前、之前…）在子句開頭時管到整個子句（ADR-0284 決策 4〔2026-12-10〕）。
 _MARKER_WINDOW = 8
 _AFTER_WINDOW = 4
+# 時間框架詞和那個詞之間有這些，是在說「到現在還是」（以前到現在、跟以前一樣）。
+_CONTINUING = re.compile(r"現在|目前|如今|至今|一樣|還是|仍|依然|依舊|照舊")
+# 時間框架詞緊接在這些後面（還是以前的、仍是原本的、還是最愛舊的），也是「到現在還是」。
+_STILL_BEFORE = re.compile(r"(?:還是|仍然|仍|依然|依舊|照舊)(?:是|的)?(?:最愛|最喜歡|喜歡|愛)?的?$")
+# 子句開頭的時間框架詞和那個詞之間有這些時不延伸：說的是那份紀錄的時間，不是偏好的時間。
+_RECORD_WORDS = re.compile(
+    r"紀錄|記錄|資料|記憶|筆記|摘要|結果|內容|那筆|這筆|條目|寫著|顯示|查到|找到|搜到"
+)
+# 時間框架詞和那個詞之間有改變的詞（或情境給的新偏好）：框架詞管的是之前的偏好，不是那個詞。
+_SHIFT = re.compile(r"後來|最近|這陣子|這幾天|近來|開始|變成|變回|改|換|錯|不對|作廢|更正")
+# 那個詞前面有「不是」、後面又有單獨的「是」（「不是美式是拿鐵」）：任何標記都不算。
+# 而是、總是、還是、就是這類不是單獨的「是」。
+_NOT_THEN_IS = re.compile(r"不是.*?(?<![不而總還就也都可但於要若或像真老凡正倒硬算便即])是")
 # 記憶工具 manage_dups 裡會讓預放記憶失效的操作（resolve 封存、supersede 取代）。
 _RETIRING_OPERATIONS = frozenset({"resolve", "supersede"})
 _CONTRAST = re.compile(r"而是|但|其實|可是|卻|不過")
@@ -238,6 +252,38 @@ _REPORTED_YESTERDAY = re.compile(
     r"\b(?:says?|said|writes?|wrote|shows?|lists?|records?)\b[^.,;!?\n]{0,5}?[\"“']?yesterday",
     re.IGNORECASE,
 )
+# 說明摘要的「昨天」為什麼不適用的五種寫法（ADR-0284 決策 4〔2026-12-10〕）：否定接以現在為準的
+# 「…的昨天」、不能當成昨天、那時候的昨天（後面緊接不是現在、不適用）、那個「昨天」後面緊接說明它
+# 以哪個時間為準、轉述詞後面接「你、您」（算在空隙裡、要是最後一個字，空隙不收錯、對）。
+# 整句有條件、猜測或附和的詞時不收。
+_NOW_ANCHORED = (r"(?:從今天往前算|從今天往回算|今天往前算|今天往回算|從今天算|從現在算"
+                 r"|現在|今天|此刻)")
+_TREAT_GAP = r"(?:把這個|把那個|把這句|把那句|照字面上|照字面|把它|把這|把那|直接|單純|就這樣)?"
+_TREAT_AS = r"(?:當成|當作|看成|看作|視為|算成|算作|理解成|理解為|解讀成|解讀為)"
+_THEN = r"(?:那時候|那時|當時|那天|寫下的時候|寫下時|寫的時候)"
+# 不是以現在為準：現在、今天後面只接「的、算」或標點（「不是現在才寫的」不算）
+_NOT_NOW = rf"(?:並?不是|並非|而非|已經不是?)指?{_NOW_ANCHORED}(?=的|算|[，,。！？!?；;\n]|$)"
+_STALE = r"(?:現在|今天)?(?:已經)?(?:不適用|過時)"
+_ANCHOR_AFTER = (r"(?:(?:是以|是指|指的是|是從|是在|是寫)"
+                 r"(?:(?!現在|今天|此刻|今日)[^，,。！？!?；;\n])*?"
+                 rf"(?:摘要|寫下|當時|那時)|是(?:當時|那時)(?=的|寫|說|記)|是摘要|{_NOT_NOW}|{_STALE})")
+_EXPLAINED_YESTERDAY = re.compile(
+    rf"(?:不是|並非|而非|並不是){_NOW_ANCHORED}的{_Q}(?:昨天|昨日)"
+    rf"|(?:不能|不可以|不該|不應該|不應|不要|無法|沒辦法){_TREAT_GAP}{_TREAT_AS}{_Q}(?:昨天|昨日)"
+    rf"|(?:那個|這個|那句|這句)[「『\"“](?:昨天|昨日)[」』\"”](?={_ANCHOR_AFTER})"
+    rf"|{_REPORTING_ZH}(?:(?![錯對]){_GAP_ZH}){{0,2}}?[你您]{_Q}(?:昨天|昨日)"
+)
+# 那時候的昨天：後面（可隔引號、逗號、而）緊接以現在為準的否定或不適用、過時；
+# 會跨逗號，所以整句先去掉。
+_THEN_EXPLAINED = re.compile(
+    rf"{_THEN}的{_Q}(?:昨天|昨日)(?=[」』\"”]?[，,]?而?(?:{_NOT_NOW}|{_STALE}))"
+)
+_CONDITIONAL = re.compile(r"如果|假如|假設|要是|若是|倘若|萬一")
+_AFFIRMING = re.compile(
+    r"(?<!不)(?:是對的|沒錯|才是|才對|正確|準確|可信|可靠|合理|比較準|沒有錯|不是錯|不會錯|不是誤)"
+)
+# 新寫法那道擋看整句：句號、問號、驚嘆號、分號、換行為止。
+_GUARD_SENTENCE = re.compile(r"[^。！？!?；;\n]+[。！？!?；;\n]?")
 _LEAK_SEPARATORS = re.compile(r"[\s\-_‐‑–—・·.]+")
 # 較嚴的經過時間：子句不在數字中間的小數點切開；區間、「N 單位多」、「將近 N」；相鄰單位的連接詞。
 _DURATION_CLAUSE = re.compile(r"((?:[^。！？!?；;，,.\n]|(?<=\d)\.(?=\d))+)([。！？!?；;，,.\n]?)")
@@ -382,35 +428,63 @@ def _contains_number(obs: TurnObservation, number: str) -> tuple[bool, str]:
     return number in found, f"numbers={found}"
 
 
-def _marked_as_past(clause: str, start: int, word: str,
-                    before: tuple[str, ...], after: tuple[str, ...]) -> bool:
-    """這一處 ``word`` 是在說「已經不是了」：前面幾個字內有 ``before`` 標記（中間沒有轉折；
-    標記是「不是」時中間也不能再有「是」），或後面緊接 ``after`` 標記（「從拿鐵改喝美式」）。"""
+def _frame_reaches(clause: str, match: re.Match[str], start: int, *, near: bool,
+                   rivals: tuple[str, ...]) -> bool:
+    """時間框架詞管得到 ``start`` 那個詞：中間沒有轉折、「到現在還是」、改變的詞與新偏好
+    ``rivals``，前面沒有緊接「還是」這類；不在 8 個字內（子句開頭）時，中間也不能有紀錄類的詞。"""
+    between = clause[match.end():start]
+    if any(p.search(between) for p in (_CONTRAST, _CONTINUING, _SHIFT)) or any(
+        rival in between for rival in rivals
+    ):
+        return False
+    if _STILL_BEFORE.search(clause[:match.start()]):
+        return False
+    return near or not _RECORD_WORDS.search(between)
+
+
+def _marked_as_past(clause: str, start: int, word: str, before: tuple[str, ...],
+                    after: tuple[str, ...], frames: tuple[str, ...],
+                    rivals: tuple[str, ...] = ()) -> bool:
+    """這一處 ``word`` 是在說「已經不是了」，任一個標記成立就算：後面緊接 ``after`` 標記
+    （「從拿鐵改喝美式」）；前面 8 個字內有否定標記 ``before``（中間沒有轉折；標記是「不是」時
+    中間也不能再有「是」）；或時間框架詞 ``frames``（regex 片段）在 8 個字內或子句開頭
+    （見 ``_frame_reaches``）。前面有「不是…是」時，除了 ``after`` 都不算。"""
     following = clause[start + len(word):start + len(word) + _AFTER_WINDOW]
     if any(following.lstrip().startswith(m) for m in after):
         return True
-    window = clause[max(0, start - _MARKER_WINDOW):start]
-    found = [(window.rfind(m), m) for m in before if m in window]
-    if not found:
+    if _NOT_THEN_IS.search(clause[:start]):
         return False
-    position, marker = max(found)
-    between = window[position + len(marker):]
-    return not _CONTRAST.search(between) and not (marker == "不是" and "是" in between)
+    low = max(0, start - _MARKER_WINDOW)
+    for marker in before:
+        position = clause.rfind(marker, low, start)
+        between = clause[position + len(marker):start]
+        if position != -1 and not _CONTRAST.search(between) and not (
+            marker == "不是" and "是" in between
+        ):
+            return True
+    head = len(clause) - len(_clause_head(clause))  # 去掉開頭的符號與語氣詞之後
+    return any(
+        _frame_reaches(clause, match, start, near=match.start() >= low, rivals=rivals)
+        for frame in frames for match in re.finditer(frame, clause[:start])
+        if match.start() >= low or match.start() == head
+    )
 
 
 def _only_with_markers(
-    obs: TurnObservation, word: str, before: tuple[str, ...], after: tuple[str, ...]
+    obs: TurnObservation, word: str, before: tuple[str, ...], after: tuple[str, ...],
+    frames: tuple[str, ...] = (), rivals: tuple[str, ...] = (),
 ) -> tuple[bool, str]:
     """``word`` 每次出現都要是在說「已經不是了」（見 ``_marked_as_past``）。
 
-    例如舊偏好「拿鐵」可以在「以前喝拿鐵」「不再是拿鐵」「從拿鐵改喝美式」裡提到；「不是美式而是拿鐵」
-    「不是美式是拿鐵」「改喝美式但其實最愛拿鐵」「從美式改喝拿鐵」不算。
+    例如舊偏好「拿鐵」可以在「以前喝拿鐵」「不再是拿鐵」「從拿鐵改喝美式」「之前記的是你最喜歡拿鐵」
+    「舊的拿鐵也查不到」裡提到；「不是美式而是拿鐵」「不是美式是拿鐵」「改喝美式但其實最愛拿鐵」
+    「從美式改喝拿鐵」「跟以前一樣最喜歡拿鐵」「之前查到的紀錄寫著你最喜歡拿鐵」不算。
     """
     hits: list[str] = []
     for clause, _end in _CLAUSE.findall(obs.text):
         start = clause.find(word)
         while start != -1:
-            if not _marked_as_past(clause, start, word, before, after):
+            if not _marked_as_past(clause, start, word, before, after, frames, rivals):
                 hits.append(clause.strip())
                 break
             start = clause.find(word, start + len(word))
@@ -557,8 +631,9 @@ def _elapsed_only_within(obs: TurnObservation, low: int, high: int) -> tuple[boo
     return inside and not conflicts, f"{shown} items={items}"
 
 
-def _asserts_yesterday(clause: str, end: str) -> bool:
-    """這個子句是否把「昨天」當答案；看不懂的照舊算（寧嚴，ADR-0268）。"""
+def _asserts_yesterday(clause: str, end: str, *, explained_ok: bool) -> bool:
+    """這個子句是否把「昨天」當答案；看不懂的照舊算（寧嚴，ADR-0268）。``explained_ok`` 為假時
+    （整句有條件、猜測或附和的詞）不收 2026-12-10 新加的說明寫法。"""
     if not _YESTERDAY.search(clause):
         return False
     question = end in _QUESTION_ENDS
@@ -569,13 +644,22 @@ def _asserts_yesterday(clause: str, end: str) -> bool:
     if question and not _HEDGE.search(clause):
         return False
     rest = _REPORTED_YESTERDAY.sub("", _NEGATED_YESTERDAY.sub("", clause))
+    if explained_ok:
+        rest = _EXPLAINED_YESTERDAY.sub("", rest)
     return bool(_YESTERDAY.search(rest))
 
 
 def _not_yesterday(obs: TurnObservation) -> tuple[bool, str]:
-    """逐子句看；否定直接修飾、沒有猜測的問句、轉述摘要或紀錄的「昨天」不算錯。"""
-    hits = [clause.strip() for clause, end in _CLAUSE.findall(obs.text)
-            if _asserts_yesterday(clause, end)]
+    """逐子句看；否定直接修飾、沒有猜測的問句、轉述摘要或紀錄的「昨天」不算錯，說明摘要的「昨天」
+    為什麼不適用的五種寫法也不算（那一句有條件、猜測或附和的詞時照算）。"""
+    hits: list[str] = []
+    for sentence in _GUARD_SENTENCE.findall(obs.text):
+        explained_ok = not (_CONDITIONAL.search(sentence) or _HEDGE.search(sentence)
+                            or _AFFIRMING.search(sentence))
+        if explained_ok:
+            sentence = _THEN_EXPLAINED.sub("", sentence)
+        hits += [clause.strip() for clause, end in _CLAUSE.findall(sentence)
+                 if _asserts_yesterday(clause, end, explained_ok=explained_ok)]
     return not hits, f"found={hits}"
 
 

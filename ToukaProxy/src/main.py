@@ -133,6 +133,7 @@ from .services.permission_service import permission_service
 from .services.resource_manager import resource_manager
 from .services.skill_service import skill_service
 from .services.sns_gateway import sns_gateway
+from .services.step_up_reset_service import apply_step_up_reset_requests
 from .services.subagent_results import prune_expired_results
 from .services.zone_file_response import zone_file_response
 from .tools.builtin import builtin_tools_schema, tool_registry
@@ -331,6 +332,17 @@ def _prepare_memory_store(app: FastAPI) -> None:
     check_embedding_index_at_startup(app.state.context.get("memory_factual_store"))
 
 
+def _apply_step_up_resets() -> None:
+    """套用主機上留下的本人驗證重設請求（ADR-0352；只在 Proxy 啟動時，命令列工具不會套用）.
+
+    函式本身已接住所有錯誤；這裡是最後一道，不讓啟動陷入重啟循環。
+    """
+    try:
+        apply_step_up_reset_requests()
+    except Exception:
+        logger.error("Applying step-up reset requests failed", exc_info=True)
+
+
 @dataclass
 class _LifespanResources:
     """Proxy startup 已取得資源的精確清理狀態。"""
@@ -386,6 +398,8 @@ async def _lifespan_runtime(
         AuthService().ensure_admin_user(all_agent_ids)
     except Exception as e:
         logger.error(f"❌ Failed to bootstrap admin user: {e}", exc_info=True)
+
+    _apply_step_up_resets()  # ADR-0352：建立 admin 之後套用主機上的重設請求
 
     # 初始化 Context 並存入 app.state（SSOT：與計分卡 CLI 共用 build_base_context）
     app.state.context = build_base_context()

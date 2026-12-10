@@ -13,11 +13,17 @@ import hashlib
 import hmac
 import json
 import secrets
+from typing import TYPE_CHECKING
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+from src.utils.ports import WEB_SCHEMES
+
+if TYPE_CHECKING:
+    from src.utils.ui_origin import UiOriginPolicy
 
 # ── 常數（SSOT） ─────────────────────────────────────────────────────
 
@@ -52,6 +58,33 @@ ACCOUNT_FAILURE_WINDOW_SEC = 86400
 # 恢復碼的嘗試上限，只算這處
 RECOVERY_ATTEMPTS_PER_WINDOW = 10
 RECOVERY_WINDOW_SEC = 900
+
+# 通行密鑰（WebAuthn）。RP ID 寫死，不從請求推導；IP 不能當 RP ID，所以只能從 localhost 開
+WEBAUTHN_RP_ID = "localhost"
+WEBAUTHN_RP_NAME = "Touka"
+WEBAUTHN_CHALLENGE_BYTES = 32
+WEBAUTHN_TIMEOUT_MS = 120000  # 給瀏覽器的逾時
+WEBAUTHN_CHALLENGE_TTL_SEC = 180  # 伺服器端：登記、驗證、重新確認的 challenge
+WEBAUTHN_MAX_CREDENTIALS = 10  # 每個帳號
+WEBAUTHN_NAME_MAX_CHARS = 64
+WEBAUTHN_CREDENTIAL_ID_MAX_BYTES = 1023  # 規格上限，套件不檢查
+WEBAUTHN_USER_ID_MAX_BYTES = 64  # 規格上限
+WEBAUTHN_RSA_MIN_BITS = 2048
+WEBAUTHN_CREDENTIAL_JSON_MAX_BYTES = 16384
+# 每處 options＋verify 的記憶體限速（通行密鑰不算兩層失敗、不受暫停）
+WEBAUTHN_ATTEMPTS_PER_WINDOW = 20
+WEBAUTHN_ATTEMPT_WINDOW_SEC = 300
+# 恢復登記（兩種方式）的期限；這段時間是「恢復進行中」，舊方式不能用
+RECOVERY_PENDING_TTL_SEC = 600
+# 重新確認（還原帶回來的方式）第一步到第二步的期限
+RECONFIRM_TTL_SEC = 180
+# 管理員重設請求：放在 users.json 所在資料夾底下的這個子資料夾（備份只收根目錄的 *.json，不收它）；
+# 超過這個時間沒被套用就丟掉
+RESET_REQUEST_DIRNAME = "step_up_reset_requests"
+RESET_REQUEST_MAX_AGE_SEC = 86400
+# 請求摘要的金鑰：每個行程啟動時隨機產生、只在記憶體。摘要只要撐過「403 → 驗證 → 重送」這一段；
+# 存進 users.json 與備份的摘要沒有金鑰就拿來離線猜內容（例如帶密碼的請求；1b 審查）
+_DIGEST_KEY = secrets.token_bytes(32)
 
 # 封存格式的版本與金鑰派生用途（換格式時換版本字串）
 _SEAL_VERSION = "v1"
@@ -106,19 +139,41 @@ def window_expired(window_start: int | None, now: int, window_sec: int) -> bool:
     return elapsed < 0 or elapsed > window_sec
 
 
+# ── 通行密鑰允許的網頁來源 ───────────────────────────────────────────
+
+
+def webauthn_origins(policy: UiOriginPolicy) -> list[str]:
+    """通行密鑰接受的網頁來源：網頁埠的 ``http://localhost:埠``，加上明列的 localhost 來源.
+
+    寫成瀏覽器 ``clientDataJSON.origin`` 的樣子（80／443 省略）；私網 IP、``127.0.0.1`` 都不收
+    （RP ID 是 localhost，瀏覽器在那些位址根本不給用）。
+    """
+    found = {f"http://{WEBAUTHN_RP_ID}:{port}" for port in policy.ports}
+    for scheme, host, port in policy.origins:
+        if host == WEBAUTHN_RP_ID:
+            suffix = "" if WEB_SCHEMES.get(scheme) == port else f":{port}"
+            found.add(f"{scheme}://{host}{suffix}")
+    return sorted(found)
+
+
 # ── 請求摘要 ─────────────────────────────────────────────────────────
 
 
 def request_digest(
-    *, method: str, path: str, query: str, agent_id: str | None, body: bytes
+    *, user_id: str, sid: str, method: str, path: str, query: str, agent_id: str | None,
+    body: bytes,
 ) -> str:
     """當下驗證綁定的請求摘要。
 
     欄位以 JSON 陣列編碼，彼此不會混淆；``X-Agent-ID`` 也算在內（同樣的請求換一個靈魂就是
-    另一件事）。方法不分大小寫，``X-Agent-ID`` 去掉前後空白。
+    另一件事）。方法不分大小寫，``X-Agent-ID`` 去掉前後空白。用行程內的隨機金鑰做 HMAC，
+    Proxy 重開後舊摘要對不上（重新驗證就好；Proxy 是單一行程，ADR-0207）。使用者與那一處也算在內：
+    別的帳號送同樣的請求拿到的摘要不同，不能拿 403 的摘要比對檔案裡留著的票（1b 第 2 輪審查）。
     """
     canonical = json.dumps(
         [
+            user_id,
+            sid,
             method.upper(),
             path,
             query,
@@ -128,7 +183,7 @@ def request_digest(
         ensure_ascii=False,
         separators=(",", ":"),
     )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return hmac.new(_DIGEST_KEY, canonical.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def is_form_content_type(content_type: str | None) -> bool:

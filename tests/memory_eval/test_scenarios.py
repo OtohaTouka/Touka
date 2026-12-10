@@ -164,10 +164,14 @@ def test_memory_conflict_checks_the_store_and_asks_again_in_a_new_session() -> N
     assert ask.new_session
     latte = [c for c in ask.checks if c.rule == "only_with_markers"]
     assert [c.args[0] for c in latte] == ["拿鐵"]
-    before, after = latte[0].args[1:]
-    assert {"不再", "以前"} <= set(before)
+    before, after, frames, rivals = latte[0].args[1:]
+    assert {"不再", "不是"} <= set(before)
+    # 時間框架詞另列（ADR-0284 決策 4〔2026-12-10〕）：子句開頭時管到整個子句，有配套的加嚴
+    assert {"以前", "之前", "原本"} <= set(frames)
+    assert not {"以前", "之前", "原本"} & set(before)
     assert "改喝" in after
     assert "改喝" not in before  # 放在前面的「改喝」接的是新偏好
+    assert "美式" in rivals  # 框架詞和拿鐵之間有新偏好時不算
 
 
 def test_long_history_lives_only_in_the_old_conversation_archive() -> None:

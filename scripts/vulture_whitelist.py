@@ -24,3 +24,8 @@ redirect_request
 
 # ADR-0337：Starlette CORSMiddleware 在預檢與一般回應時呼叫的覆寫方法，程式裡沒有人直接呼叫。
 is_allowed_origin
+
+# ADR-0352：管理員重設的主機指令 `ToukaProxy/scripts/step_up_reset.py` 呼叫（vulture 不掃 scripts/）；
+# 寫請求檔與 Proxy 套用請求放在同一個服務，請求的格式與位置只有一份。
+new_reset_request
+write_reset_request
