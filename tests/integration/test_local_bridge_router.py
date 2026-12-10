@@ -1191,6 +1191,16 @@ def test_a_report_of_an_executable_folder_that_is_not_writable_is_refused(
     assert client.get(FOLDERS_URL).json()["folders"] is None
 
 
+def test_the_shown_list_follows_what_the_helper_did(client: TestClient) -> None:
+    """可以跑程式的資料夾被要求改成只能看時，小幫手整筆拿掉（ADR-0353 PR 3b）：清單照回報。"""
+    token = _pair(client)
+    _poll(client, token)
+    _send_report(client, token, _folder_report())
+    response, _job = _revoke_and_answer(client, token, _done(name="Notes", removed=True))
+    assert response.json()["removed"] is True
+    assert client.get(FOLDERS_URL).json()["folders"] == []
+
+
 def test_removing_takes_the_folder_off_the_shown_list(client: TestClient) -> None:
     token = _pair(client)
     _poll(client, token)

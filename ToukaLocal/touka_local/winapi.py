@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import ntpath
 import re
 import sys
 from ctypes import wintypes
@@ -81,6 +82,289 @@ def interpret_delete(code: int, aborted: int) -> str:
 def drive_kind_name(code: int) -> str:
     """``GetDriveTypeW`` 的回傳值換成名稱。"""
     return _DRIVE_KINDS.get(code, "unknown")
+
+
+# --- 可以跑程式的位置規則要讀的東西（ADR-0353 PR 3b）：只讀，不改任何系統設定 ---
+
+# KnownFolders.h 的 FOLDERID（名稱和 exec_locations.KNOWN_FOLDERS 相同，測試核對）
+KNOWN_FOLDER_IDS: Final = {
+    "Desktop": "B4BFCC3A-DB2C-424C-B029-7FE99A87C641",
+    "Documents": "FDD39AD0-238F-46AF-ADB4-6C85480369C7",
+    "Downloads": "374DE290-123F-4565-9164-39C4925E467B",
+    "Pictures": "33E28130-4E1E-4676-835A-98395C3BC3BB",
+    "Music": "4BD8D571-6D19-48D3-BE97-422220080E43",
+    "Videos": "18989B1D-99B5-455B-841C-AB7C74E4DDFC",
+    "OneDrive": "A52BBA46-E9E1-435F-B3D9-28DAA648C0F6",
+    "Startup": "B97D20BB-F46A-4C97-BA10-5E3608430854",
+    "CommonStartup": "82A5EA35-D9CD-47C5-9629-E15D2F714E6E",
+    "Public": "DFDF76A2-C82A-4D63-906A-5644AC457385",
+    "PublicDesktop": "C4AA340D-F20F-4863-AFEF-F87EF2E6BA25",
+}
+# 登記路徑，資料夾不在也回（例如被刪掉的文件資料夾，位置照樣要擋）
+KF_FLAG_DONT_VERIFY: Final = 0x4000
+# 這台電腦沒有這個已知資料夾（2026-12-09 本機實測不存在的 FOLDERID 回 0x80070002）
+_KNOWN_FOLDER_ABSENT: Final = frozenset({0x80070002, 0x80070003})
+_HRESULT_MASK: Final = 0xFFFFFFFF
+# 預先定義的登錄機碼在 64 位元是符號延伸的值
+HKEY_CURRENT_USER: Final = -2147483647
+HKEY_LOCAL_MACHINE: Final = -2147483646
+_USER_ENVIRONMENT: Final = "Environment"
+_MACHINE_ENVIRONMENT: Final = "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment"
+RRF_RT_REG_SZ: Final = 0x00000002
+RRF_RT_REG_EXPAND_SZ: Final = 0x00000004
+RRF_NOEXPAND: Final = 0x10000000
+_ERROR_SUCCESS: Final = 0
+_ERROR_FILE_NOT_FOUND: Final = 2
+_ERROR_MORE_DATA: Final = 234
+_MAX_TEXT_CHARS: Final = 32_767
+
+
+class _GUID(ctypes.Structure):
+    _fields_ = (
+        ("Data1", wintypes.DWORD),
+        ("Data2", wintypes.WORD),
+        ("Data3", wintypes.WORD),
+        ("Data4", ctypes.c_ubyte * 8),
+    )
+
+
+def _guid(text: str) -> _GUID:
+    first, second, third, fourth, fifth = text.split("-")
+    tail = bytes.fromhex(fourth + fifth)
+    return _GUID(int(first, 16), int(second, 16), int(third, 16), (ctypes.c_ubyte * 8)(*tail))
+
+
+def known_folder_path(name: str) -> str | None:
+    """已知資料夾登記的路徑；這台電腦沒有回 None，其他錯誤丟 ``OSError``。"""
+    shell32 = ctypes.WinDLL("shell32")
+    ole32 = ctypes.WinDLL("ole32")
+    shell32.SHGetKnownFolderPath.argtypes = (
+        ctypes.POINTER(_GUID),
+        wintypes.DWORD,
+        wintypes.HANDLE,
+        ctypes.POINTER(ctypes.c_wchar_p),
+    )
+    shell32.SHGetKnownFolderPath.restype = ctypes.c_long
+    ole32.CoTaskMemFree.argtypes = (ctypes.c_void_p,)
+    ole32.CoTaskMemFree.restype = None
+    folder = _guid(KNOWN_FOLDER_IDS[name])
+    out = ctypes.c_wchar_p()
+    result = shell32.SHGetKnownFolderPath(
+        ctypes.byref(folder), KF_FLAG_DONT_VERIFY, None, ctypes.byref(out)
+    )
+    try:
+        value = out.value
+    finally:
+        ole32.CoTaskMemFree(out)
+    code = result & _HRESULT_MASK
+    if code in _KNOWN_FOLDER_ABSENT:
+        return None
+    if code != 0 or not value:
+        raise OSError(code, name)
+    return value
+
+
+def _registry_text(root: int, key: str, value: str) -> str:
+    """登錄裡的文字值（不展開 %VAR%）；值不存在回空字串，其他錯誤丟 ``OSError``。"""
+    advapi32 = ctypes.WinDLL("advapi32")
+    advapi32.RegGetValueW.argtypes = (
+        wintypes.HKEY,
+        wintypes.LPCWSTR,
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.c_void_p,
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    advapi32.RegGetValueW.restype = wintypes.LONG
+    flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND
+    size = wintypes.DWORD(0)
+    code = advapi32.RegGetValueW(root, key, value, flags, None, None, ctypes.byref(size))
+    if code == _ERROR_FILE_NOT_FOUND:
+        return ""
+    if code not in (_ERROR_SUCCESS, _ERROR_MORE_DATA):
+        raise OSError(code, value)
+    buffer = ctypes.create_unicode_buffer(size.value // ctypes.sizeof(ctypes.c_wchar) + 1)
+    size = wintypes.DWORD(ctypes.sizeof(buffer))
+    code = advapi32.RegGetValueW(root, key, value, flags, None, buffer, ctypes.byref(size))
+    if code != _ERROR_SUCCESS:
+        raise OSError(code, value)
+    return buffer.value
+
+
+def registry_environment(value: str) -> list[str]:
+    """使用者與整台電腦的環境變數原文（例如 ``Path``、``PSModulePath``），還沒展開。"""
+    return [
+        _registry_text(HKEY_CURRENT_USER, _USER_ENVIRONMENT, value),
+        _registry_text(HKEY_LOCAL_MACHINE, _MACHINE_ENVIRONMENT, value),
+    ]
+
+
+def expand_environment(text: str) -> str:
+    """展開 ``%VAR%``；變數不存在時 Windows 原樣留下。出錯丟 ``OSError``。"""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.ExpandEnvironmentStringsW.argtypes = (
+        wintypes.LPCWSTR,
+        wintypes.LPWSTR,
+        wintypes.DWORD,
+    )
+    kernel32.ExpandEnvironmentStringsW.restype = wintypes.DWORD
+    buffer = ctypes.create_unicode_buffer(_MAX_TEXT_CHARS)
+    needed = kernel32.ExpandEnvironmentStringsW(text, buffer, _MAX_TEXT_CHARS)
+    if needed == 0 or needed > _MAX_TEXT_CHARS:
+        raise OSError(ctypes.get_last_error(), text)
+    return buffer.value
+
+
+def long_path(path: str) -> str:
+    """把 8.3 短檔名換成完整名稱。出錯丟 ``OSError``。"""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetLongPathNameW.argtypes = (wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD)
+    kernel32.GetLongPathNameW.restype = wintypes.DWORD
+    buffer = ctypes.create_unicode_buffer(_MAX_TEXT_CHARS)
+    length = kernel32.GetLongPathNameW(path, buffer, _MAX_TEXT_CHARS)
+    if length == 0 or length > _MAX_TEXT_CHARS:
+        raise OSError(ctypes.get_last_error(), path)
+    return buffer.value
+
+
+def real_location(path: str) -> str | None:
+    """實際位置：解開 junction、符號連結與短檔名。不存在回 None，其他錯誤丟 ``OSError``。
+
+    一定要 ``strict=True``：不加時遇到拒絕存取會悄悄回一半解析的路徑。
+    """
+    try:
+        resolved = ntpath.realpath(path, strict=True)
+    except FileNotFoundError:
+        return None
+    return long_path(resolved)
+
+
+# 權限特殊的子項（ADR-0353 PR 3b）：不沿用上層，或自己明確開放給大群組
+SE_FILE_OBJECT: Final = 1
+DACL_SECURITY_INFORMATION: Final = 0x00000004
+SE_DACL_PROTECTED: Final = 0x1000
+INHERITED_ACE: Final = 0x10
+ACCESS_ALLOWED_ACE_TYPE: Final = 0
+_ACL_SIZE_INFORMATION_CLASS: Final = 2
+_ACE_SID_OFFSET: Final = 8
+# Everyone、Users、Authenticated Users、
+# ALL APPLICATION PACKAGES、ALL RESTRICTED APPLICATION PACKAGES
+BROAD_GROUP_SIDS: Final = ("S-1-1-0", "S-1-5-32-545", "S-1-5-11", "S-1-15-2-1", "S-1-15-2-2")
+
+
+class _AclSizeInformation(ctypes.Structure):
+    _fields_ = (
+        ("AceCount", wintypes.DWORD),
+        ("AclBytesInUse", wintypes.DWORD),
+        ("AclBytesFree", wintypes.DWORD),
+    )
+
+
+class _AceHeader(ctypes.Structure):
+    _fields_ = (
+        ("AceType", ctypes.c_ubyte),
+        ("AceFlags", ctypes.c_ubyte),
+        ("AceSize", wintypes.WORD),
+    )
+
+
+def _security_libraries() -> tuple[Any, Any]:
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32.GetNamedSecurityInfoW.argtypes = (
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_void_p),
+    )
+    advapi32.GetNamedSecurityInfoW.restype = wintypes.DWORD
+    advapi32.GetSecurityDescriptorControl.argtypes = (
+        ctypes.c_void_p,
+        ctypes.POINTER(wintypes.WORD),
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    advapi32.GetSecurityDescriptorControl.restype = wintypes.BOOL
+    advapi32.GetAclInformation.argtypes = (
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        wintypes.DWORD,
+    )
+    advapi32.GetAclInformation.restype = wintypes.BOOL
+    advapi32.GetAce.argtypes = (ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p))
+    advapi32.GetAce.restype = wintypes.BOOL
+    advapi32.ConvertStringSidToSidW.argtypes = (
+        wintypes.LPCWSTR,
+        ctypes.POINTER(ctypes.c_void_p),
+    )
+    advapi32.ConvertStringSidToSidW.restype = wintypes.BOOL
+    advapi32.EqualSid.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
+    advapi32.EqualSid.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = (ctypes.c_void_p,)
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    return advapi32, kernel32
+
+
+def acl_is_special(path: str) -> bool:
+    """權限受保護（不沿用上層），或自己明確開放給大群組。讀不到丟 ``OSError``。
+
+    沒有 DACL（任何人都能做任何事）也算特殊。只讀，不改任何權限。
+    """
+    advapi32, kernel32 = _security_libraries()
+    dacl = ctypes.c_void_p()
+    descriptor = ctypes.c_void_p()
+    code = advapi32.GetNamedSecurityInfoW(
+        path,
+        SE_FILE_OBJECT,
+        DACL_SECURITY_INFORMATION,
+        None,
+        None,
+        ctypes.byref(dacl),
+        None,
+        ctypes.byref(descriptor),
+    )
+    if code != 0:
+        raise OSError(code, path)
+    broad: list[ctypes.c_void_p] = []
+    try:
+        control = wintypes.WORD()
+        revision = wintypes.DWORD()
+        if not advapi32.GetSecurityDescriptorControl(
+            descriptor, ctypes.byref(control), ctypes.byref(revision)
+        ):
+            raise OSError(ctypes.get_last_error(), path)
+        if control.value & SE_DACL_PROTECTED or not dacl.value:
+            return True
+        info = _AclSizeInformation()
+        if not advapi32.GetAclInformation(
+            dacl, ctypes.byref(info), ctypes.sizeof(info), _ACL_SIZE_INFORMATION_CLASS
+        ):
+            raise OSError(ctypes.get_last_error(), path)
+        for text in BROAD_GROUP_SIDS:
+            sid = ctypes.c_void_p()
+            if not advapi32.ConvertStringSidToSidW(text, ctypes.byref(sid)):
+                raise OSError(ctypes.get_last_error(), text)
+            broad.append(sid)
+        for index in range(info.AceCount):
+            ace = ctypes.c_void_p()
+            if not advapi32.GetAce(dacl, index, ctypes.byref(ace)) or not ace.value:
+                raise OSError(ctypes.get_last_error(), path)
+            header = ctypes.cast(ace, ctypes.POINTER(_AceHeader)).contents
+            if header.AceType != ACCESS_ALLOWED_ACE_TYPE or header.AceFlags & INHERITED_ACE:
+                continue
+            sid = ctypes.c_void_p(ace.value + _ACE_SID_OFFSET)
+            if any(advapi32.EqualSid(sid, group) for group in broad):
+                return True
+        return False
+    finally:
+        for sid in broad:
+            kernel32.LocalFree(sid)
+        kernel32.LocalFree(descriptor)
 
 
 def drive_type(anchor: str) -> str:

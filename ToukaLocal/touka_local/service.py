@@ -47,7 +47,7 @@ from touka_local.protocol import (
     folder_report,
     result_payload,
 )
-from touka_local.revoke import CHANGE_REMOVE, revoke_data, verify_revoke
+from touka_local.revoke import revoke_data, verify_revoke
 from touka_local.signing import decision_signature_ok, text_fingerprint
 from touka_local.view import preview_text
 
@@ -386,7 +386,9 @@ class HelperService:
                 instance=self._instance,
                 revision=revision,
                 exposed=exposed,
-                folders=[(g.name, g.path, g.writable, usable) for g, usable in entries],
+                folders=[
+                    (g.name, g.path, g.writable, usable, g.executable) for g, usable in entries
+                ],
             )
             ok = client.report_folders(payload)
         except Exception:
@@ -543,15 +545,14 @@ class HelperService:
         """
         name, path, change = verify_revoke(job, self._decision_key())
         self._use_nonce(job)
-        grant, revision = self._grants.shrink(name, path, change)
-        removed = change == CHANGE_REMOVE
+        grant, revision, removed = self._grants.shrink(name, path, change)
         logger.info(
             "Touka settings %s the open folder %s",
             "removed" if removed else "made read only",
             grant.name,
         )
         self.open_outcome = ("touka_removed" if removed else "touka_read_only", grant.name)
-        return revoke_data(grant, change, instance=self._instance, revision=revision)
+        return revoke_data(grant, removed=removed, instance=self._instance, revision=revision)
 
     def _fill_open(self, job_id: str, path: str) -> None:
         """路徑檢查在自己的執行緒做：工作名額馬上放掉，Touka 量不出檢查花多久（ADR-0320）。"""
@@ -561,7 +562,7 @@ class HelperService:
         """路徑檢查。任何失敗都變成「不能開放」的視窗，原因只顯示在小幫手這邊。"""
         base = checking(path)
         try:
-            folder = self._grants.check_can_add(path)
+            folder = self._grants.check_can_request(path)
         except Refused as exc:
             return replace(base, state=STATE_NOT_OPENABLE, reason=exc.code)
         except OSError:

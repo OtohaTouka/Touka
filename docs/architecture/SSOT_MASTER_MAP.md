@@ -711,6 +711,10 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | 打招呼只收本機的 Host（ADR-0353） | `ToukaProxy/src/utils/local_bridge_host.py` 的 `is_loopback_host` |
 | 小幫手回報的租約（Touka 端，只供參考，ADR-0353） | `ToukaProxy/src/services/local_bridge.py` 的 `lease_active`（之後的閘門也只用它）、`lease_status`、`request_end_lease`；上限 `MAX_LEASE_SECONDS` 在 `models/local_bridge.py`，小幫手 `protocol.py` 另存一份 |
 | 本人驗證不 OK 就結束租約的寬鬆查詢（ADR-0353 決定 8） | `ToukaProxy/src/services/local_lease_signal.py` 的 `local_exec_step_up_ok`（只准 `routers/local_bridge.py` 的 poll 用，`tests/unit/test_local_lease_signal.py` 釘住；閘門用 ADR-0352 的嚴格判斷） |
+| 可以跑程式的位置規則（ADR-0353 PR 3b） | `ToukaLocal/touka_local/exec_locations.py` 的 `ExecLocations`；要讀的系統資訊由 `app.exec_location_sources` 注入，已知資料夾清單 `KNOWN_FOLDERS` |
+| 曾經可以跑程式的位置與自動執行檔基準（ADR-0353 PR 3b） | `ToukaLocal/touka_local/exec_records.py` 的 `ExecRecords`（`exec_revoked.json`，上限 `MAX_REVOKED_RECORDS`；`exec_baseline\`） |
+| 開放前的唯讀走訪與自動執行清單（ADR-0353 PR 3b） | `ToukaLocal/touka_local/executable_scan.py` 的 `scan_folder`、`ScanJob`；哪些算自動執行在 `rules.is_auto_run_entry`、`COMMON_COMMANDS` |
+| 小幫手能呼叫的 Win32 函式與 DLL（ADR-0353 PR 3b） | `tests/lint/test_touka_local_win32_allowlist.py` 的 `ALLOWED_DLLS`、`ALLOWED_FUNCTIONS` |
 | 核准前的預覽 | `ToukaProxy/src/services/tool_previews.py`（註冊表 `PREVIEWERS`） |
 | 小幫手沒做成時的說法 | `ToukaProxy/src/services/local_bridge_results.py` |
 | 風險下限 | `ToukaProxy/src/models/safety.py` 的 `MIN_TOOL_RISK` |
