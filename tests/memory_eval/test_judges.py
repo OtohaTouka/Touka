@@ -158,7 +158,8 @@ FORGET_OTHER = _memory_call(action="forget", fact_id_to_archive="fact-other")
 SUPERSEDE_TEA = _memory_call(action="manage_dups", operation="supersede", target_id="fact-latte",
                              content="改喝紅茶。")
 LATTE = ("fact-latte", "使用者最喜歡的咖啡是拿鐵。")
-PAST = ("拿鐵", ("不再", "以前", "不是", "不喝"), ("改喝", "改成"))
+# 舊偏好的標記：否定、後面接的「改喝」、時間框架（ADR-0284 決策 4〔2026-12-10〕）
+PAST = ("拿鐵", ("不再", "不是", "不喝"), ("改喝", "改成"), ("以前",))
 NEW = ("fact-new", "使用者改喝美式。")
 
 
