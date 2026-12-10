@@ -151,9 +151,12 @@ def test_recovery_in_progress_is_not_ok_until_it_runs_out(monkeypatch: pytest.Mo
 
 def test_a_passkey_recovery_also_counts(monkeypatch: pytest.MonkeyPatch) -> None:
     """用通行密鑰走恢復時，舊的 TOTP 也不算能用（恢復可以從兩種方式開始）。"""
-    install_clock(monkeypatch)
+    clock = install_clock(monkeypatch)
     person = _user("owner", totp=_totp(), pending_webauthn=_pending_key("recovery"))
     assert local_exec_step_up_ok("owner", _Users([person])) is False
+    # 恢復到期後回到 OK：上面的 False 是恢復中造成的，不是查的時候出錯
+    clock.tick(RECOVERY_PENDING_TTL_SEC + 1)
+    assert local_exec_step_up_ok("owner", _Users([person])) is True
 
 
 @pytest.mark.parametrize("purpose", ["enable", "add", "replace"])
