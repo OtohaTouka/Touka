@@ -1153,7 +1153,12 @@ def test_a_revoke_is_stamped_and_updates_the_shown_list(client: TestClient) -> N
 
 
 def test_read_only_also_makes_the_folder_not_executable(client: TestClient) -> None:
-    """設定頁「改成只能看」一併取消可以跑程式（可以跑程式的資料夾一定可寫，ADR-0353 決定 9）。"""
+    """設定頁「改成只能看」一併取消可以跑程式（可以跑程式的資料夾一定可寫，ADR-0353 決定 9）。
+
+    防禦路徑：0.8.1 起真的小幫手會整筆拿掉、回 ``removed``
+    （見 ``test_the_shown_list_follows_what_the_helper_did``）；
+    回報只改成只能看時，Touka 仍不能留下可以跑程式。
+    """
     token = _pair(client)
     _poll(client, token)
     runnable = [
