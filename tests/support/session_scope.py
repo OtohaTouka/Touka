@@ -17,6 +17,8 @@ from src.services.identity_service import identity_service
 from src.services.resource_manager import resource_manager
 from src.utils import async_db
 
+from tests.helpers.bare_request import bare_request
+
 A = AgentIdentity.for_role("ScopeA", "Owner")
 B = AgentIdentity.for_role("ScopeB", "Owner")
 C = AgentIdentity.for_role("ScopeC", "Owner")
@@ -142,4 +144,7 @@ async def ui_save(sid="chat", caller=HUMAN, **changes):
         "updatedAt": 2000,
     }
     values.update(changes)
-    return await ui_sessions.save_session(sid, ui_sessions.SessionModel(**values), caller)
+    # PR 2a：端點多收請求（模式往上切要當下驗證）；沒人打開本人驗證時空請求就夠
+    return await ui_sessions.save_session(
+        sid, ui_sessions.SessionModel(**values), bare_request("PUT"), caller
+    )

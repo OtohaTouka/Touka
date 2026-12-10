@@ -31,6 +31,8 @@ from src.services.stream_buffer_service import stream_buffer_service
 from src.utils.async_db import SessionPersistenceError, init_db_async, session_service
 from src.utils.soul_prelude_db import list_live_segments
 
+from tests.helpers.bare_request import bare_request
+
 _SOUL = "Hanatou"
 _SS = "src.services.dispatcher.session_service"
 _SW = "src.services.dispatcher.sliding_window_service"
@@ -212,7 +214,7 @@ async def _ui_save(home_trim: dict[str, Any], **messages_changes: Any) -> Any:
     model = ui_sessions.SessionModel(
         id=sid, title="home", messages=tree, updatedAt=2000, revision=snapshot.revision
     )
-    return await ui_sessions.save_session(sid, model, human)
+    return await ui_sessions.save_session(sid, model, bare_request("PUT"), human)
 
 
 def _rich_reply() -> dict[str, Any]:
