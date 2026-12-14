@@ -50,6 +50,7 @@ from touka_local.view import (
     TRAY_TITLE,
     close_hint_text,
     connection_text,
+    lease_close_warning,
     tray_notice,
     tray_tooltip,
 )
@@ -1057,6 +1058,36 @@ def test_surfacing_never_opens_the_code_field(main_window) -> None:
     window._root.update()
     assert window._root.state() == "iconic"
     assert window._lease_panel.mode is None
+
+
+def test_a_maximized_window_keeps_the_code_field(main_window) -> None:
+    """最大化（zoomed）不算收起來（對抗式 DEV-B LOW-3）；最小化才收。"""
+    window, _switches, _helper = main_window
+    window._tray_menu.invoke(_menu_index(STEP_LEASE))
+    window._root.state("zoomed")
+    window._root.update()
+    window._refresh_lease()
+    assert window._lease_panel.mode == "lease"
+    window._root.iconify()
+    window._root.update()
+    window._refresh_lease()
+    assert window._lease_panel.mode is None
+
+
+def test_quitting_with_an_unwritten_lease_end_warns_first(main_window, monkeypatch) -> None:
+    """結束紀錄寫不進、正式檔也刪不掉時，結束小幫手的確認框先提醒（對抗式 DEV-B MEDIUM-2）。"""
+    window, _switches, _helper = main_window
+    monkeypatch.setattr(window._lease, "write_problem", lambda: "C:\\x\\lease.json")
+    asked: list[str] = []
+
+    def answer(_title, text, **_kwargs) -> bool:
+        asked.append(text)
+        return False
+
+    monkeypatch.setattr(app_module.messagebox, "askokcancel", answer)
+    window._close()
+    assert len(asked) == 1
+    assert asked[0].endswith(lease_close_warning("C:\\x\\lease.json"))
 
 
 def test_stopping_everything_ends_the_lease_and_the_batch(main_window, monkeypatch) -> None:

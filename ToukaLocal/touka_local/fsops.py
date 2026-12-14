@@ -163,6 +163,15 @@ def read_official_text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def remove_official(path: Path) -> None:
+    """刪掉正式檔與殘留：寫不進結束紀錄、或讀不到時人按了收回（租約，ADR-0353 PR 3c-1）。
+
+    正式檔不在就是沒有；殘留的暫存檔一起刪，下一次寫檔才不會把它改名回來。
+    """
+    path.unlink(missing_ok=True)
+    discard_leftovers(path)
+
+
 def discard_leftovers(path: Path) -> None:
     """刪掉 ``durable_write_text`` 留下的暫存檔與舊檔。
 

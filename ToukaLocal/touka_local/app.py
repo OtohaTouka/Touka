@@ -103,6 +103,7 @@ from touka_local.view import (
     display_safe,
     exec_progress_text,
     exec_scan_text,
+    lease_close_warning,
     lease_event_text,
     mode_status_text,
     open_outcome_text,
@@ -1148,11 +1149,15 @@ class MainWindow:
         if self._service.close_blocked():
             self._say("有一份清單在等你決定，請先核准或拒絕。")
             return
+        # 租約的結束紀錄還沒寫進去時先提醒：這時結束，重開可能讓租約回來
+        self._lease.tick()
+        problem = self._lease.write_problem()
+        text = _CLOSE_CONFIRM_TEXT
+        if problem is not None:
+            text = f"{text}\n\n{lease_close_warning(problem)}"
         # 先問再 request_close：它會順手停掉執行中的批，按取消就不該停
         with self._dialogs.showing():
-            confirmed = messagebox.askokcancel(
-                _CLOSE_CONFIRM_TITLE, _CLOSE_CONFIRM_TEXT, parent=self._root
-            )
+            confirmed = messagebox.askokcancel(_CLOSE_CONFIRM_TITLE, text, parent=self._root)
         if not confirmed:
             return
         decision = self._service.request_close()
@@ -1215,7 +1220,8 @@ class MainWindow:
             if text is not None:
                 self._say(text)
                 self._notify(text)
-        self._lease_panel.tick(hidden=self._root.state() != "normal")
+        # 最大化（zoomed）不算收起來
+        self._lease_panel.tick(hidden=self._root.state() in ("withdrawn", "iconic"))
 
     def _refresh_mode_hint(self) -> None:
         """配對碼是舊的、或有紀錄檔讀不懂時，常駐在主視窗。"""

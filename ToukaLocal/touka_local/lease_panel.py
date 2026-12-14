@@ -1,11 +1,14 @@
 """主視窗的租約區（ADR-0353 PR 3c-1）：租約列、開租約的驗證欄位、登記與重設驗證碼 App.
 
 - 開租約的驗證欄位平常收起來，只有系統匣的「開始今天的租約」會展開（``expand_for_lease``）；
-  狀態造成的浮出不會展開。2 分鐘沒動作、或主視窗收起，就收起並清空輸入。
-- 開租約、登記、移除都要在這裡輸入驗證碼；「收回租約」不用驗證，確認框開著時也能按。
+  狀態造成的浮出不會展開。2 分鐘沒動作（登記時 10 分鐘，要在手機輸入金鑰）、或主視窗收起或
+  最小化，就收起並清空輸入。
+- 開租約、登記、移除都要在這裡輸入驗證碼；「收回租約」不用驗證。原生確認框開著時主視窗按不到，
+  系統匣的「全部停止並收回租約」照樣能按。
 - 「重設小幫手的驗證」不用驗證（手機掉了的出口），會跳確認框、留下時間、發通知。
 
-開租約、登記、移除與重設只准在這個檔和 ``app.py`` 呼叫（``tests/lint`` 釘住）。
+開租約、登記、移除與重設只准在這個檔呼叫，``expand_for_lease`` 只准 ``app.py`` 的系統匣處理呼叫
+（``tests/lint`` 釘住）。
 """
 
 from __future__ import annotations
@@ -36,6 +39,8 @@ if TYPE_CHECKING:
 
 # 驗證欄位展開後多久沒動作就收起來
 IDLE_COLLAPSE_SECONDS: Final = 120.0
+# 登記時要在手機手動輸入 32 字的金鑰，閒置上限放寬
+REGISTER_IDLE_SECONDS: Final = 600.0
 MODE_LEASE: Final = "lease"
 MODE_REGISTER: Final = "register"
 MODE_REMOVE: Final = "remove"
@@ -126,6 +131,7 @@ class LeasePanel:
         self._entry = ttk.Entry(entry_row, textvariable=self._code, width=10)
         self._entry.pack(side="left")
         self._entry.bind("<Return>", lambda _event: self._confirm())
+        self._entry.bind("<Key>", lambda _event: self._touch(), add="+")
         ttk.Button(entry_row, text="確定", command=self._confirm).pack(side="left", padx=4)
         ttk.Button(entry_row, text="取消", command=self.collapse).pack(side="left")
 
@@ -153,9 +159,8 @@ class LeasePanel:
 
     def tick(self, *, hidden: bool) -> None:
         """主視窗每一輪呼叫：更新顯示；收起來或閒置太久就收起驗證欄位。"""
-        if self._mode is not None and (
-            hidden or self._mono() - self._opened_at >= IDLE_COLLAPSE_SECONDS
-        ):
+        idle = REGISTER_IDLE_SECONDS if self._mode == MODE_REGISTER else IDLE_COLLAPSE_SECONDS
+        if self._mode is not None and (hidden or self._mono() - self._opened_at >= idle):
             self.collapse()
         status = self._lease.status()
         text = lease_status_text(status)
@@ -163,7 +168,9 @@ class LeasePanel:
         if problem is not None:
             text = f"{text}\n{_LEASE_NOT_WRITTEN.format(path=problem)}"
         self._lease_label.configure(text=text)
-        self._revoke.configure(state="normal" if status is not None else "disabled")
+        # 讀不到租約檔時也能收回（刪掉正式檔）
+        revocable = status is not None or problem is not None
+        self._revoke.configure(state="normal" if revocable else "disabled")
         step = self._stepup.status()
         ago = None if step.reset_at is None else max(0, int(self._wall()) - step.reset_at)
         self._step_label.configure(text=step_up_status_text(step, ago))
@@ -183,13 +190,18 @@ class LeasePanel:
         self._code_area.pack(fill="x", pady=(4, 0))
         self._entry.focus_set()
 
+    def _touch(self) -> None:
+        self._opened_at = self._mono()
+
     def _begin_register(self) -> None:
+        # 先收起上一次（會忘掉上一份秘密），再產生這次的：反過來會把新的也忘掉
+        self._open(MODE_REGISTER, _REGISTER_INTRO.format(name=STEP_UP_ACCOUNT_NAME))
         try:
             pending = self._stepup.begin_totp()
         except Refused as exc:
+            self.collapse()
             self._say(refusal_text(exc.code))
             return
-        self._open(MODE_REGISTER, _REGISTER_INTRO.format(name=STEP_UP_ACCOUNT_NAME))
         self._pending = pending
         self._secret_text.set(pending.shown)
         self._secret.pack(anchor="w", pady=(2, 0), before=self._entry.master)
@@ -214,6 +226,9 @@ class LeasePanel:
 
     def _apply(self, code: str) -> str:
         if self._mode == MODE_LEASE:
+            # 先問開不開得了：核對驗證碼會用掉這一組碼
+            if not self._lease.can_start():
+                raise Refused("lease_unavailable")
             proof = self._stepup.verify_for_lease(code)
             self._lease.start_lease(proof)
             return _LEASE_STARTED
@@ -226,7 +241,7 @@ class LeasePanel:
         return _REMOVED
 
     def _revoke_lease(self) -> None:
-        """不用驗證；確認框開著時也能按。"""
+        """不用驗證。租約檔讀不到時刪掉正式檔。"""
         self._lease.end_now(REASON_STOPPED)
         self._say(_REVOKED)
 

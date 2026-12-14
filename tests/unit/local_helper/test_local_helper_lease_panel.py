@@ -26,6 +26,7 @@ if sys.platform == "win32":
         MODE_LEASE,
         MODE_REGISTER,
         MODE_REMOVE,
+        REGISTER_IDLE_SECONDS,
         LeasePanel,
     )
 
@@ -63,6 +64,7 @@ class Panel:
         self.said: list[str] = []
         self.notified: list[str] = []
         self.dialogs = NativeDialogs()
+        self.allowed = True
         self.stepup = HelperStepUp(
             tmp_path / STEP_UP_FILE,
             FakeProtector(),
@@ -75,7 +77,7 @@ class Panel:
             LeaseSources(
                 pairing=lambda: "fp",
                 enrollment_of=self.stepup.enrollment,
-                allowed=lambda: True,
+                allowed=lambda: self.allowed,
                 consume=self.stepup.consume_proof,
             ),
             wall=lambda: self.clock.wall,
@@ -182,9 +184,52 @@ def test_an_idle_field_collapses_and_forgets_the_secret(setup) -> None:
     assert pending is not None
     setup.clock.mono += IDLE_COLLAPSE_SECONDS
     setup.panel.tick(hidden=False)
+    assert setup.panel.mode == "register", "登記時要在手機打金鑰，2 分鐘不收"
+    setup.clock.mono += REGISTER_IDLE_SECONDS - IDLE_COLLAPSE_SECONDS
+    setup.panel.tick(hidden=False)
     assert setup.panel.mode is None
     with pytest.raises(Exception, match="stepup_pending"):
         setup.stepup.register_totp(pending, code_at(pending.secret, time_step(setup.clock.wall)))
+
+
+def test_the_lease_field_collapses_after_two_idle_minutes_but_typing_counts(setup) -> None:
+    setup.panel.expand_for_lease()
+    setup.clock.mono += IDLE_COLLAPSE_SECONDS - 1
+    setup.root.deiconify()
+    setup.panel._entry.focus_force()
+    setup.root.update()
+    setup.panel._entry.event_generate("<Key>", keysym="1", when="now")
+    setup.clock.mono += 2
+    setup.panel.tick(hidden=False)
+    assert setup.panel.mode == "lease"
+    setup.clock.mono += IDLE_COLLAPSE_SECONDS
+    setup.panel.tick(hidden=False)
+    assert setup.panel.mode is None
+
+
+def test_registering_twice_still_registers(setup) -> None:
+    """再按一次「登記」：畫面上的金鑰就是要登記的那一把（對抗式 DEV-B LOW-4）。"""
+    setup.panel._begin_register()
+    setup.panel._begin_register()
+    pending = setup.panel._pending
+    assert pending is not None
+    assert setup.panel._secret_text.get() == pending.shown
+    setup.type_code(code_at(pending.secret, time_step(setup.clock.wall)))
+    assert setup.stepup.status().registered
+
+
+def test_a_lease_that_cannot_start_does_not_use_up_the_code(setup) -> None:
+    """開不了（例如被看見）時先擋下，這組碼還能用（對抗式 DEV-B LOW-5）。"""
+    setup.register()
+    setup.allowed = False
+    setup.panel.expand_for_lease()
+    code = setup.code()
+    setup.type_code(code)
+    assert setup.said[-1] == refusal_text("lease_unavailable")
+    setup.allowed = True
+    setup.panel.expand_for_lease()
+    setup.type_code(code)
+    assert setup.lease.status() is not None
 
 
 def test_hiding_the_window_collapses_the_field(setup) -> None:

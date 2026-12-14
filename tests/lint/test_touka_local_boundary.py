@@ -1469,6 +1469,44 @@ def test_only_the_lease_panel_starts_leases_and_changes_step_up() -> None:
     assert {use.split(" ")[1] for use in uses[LEASE_PANEL_FILE]} == _LEASE_PANEL_ONLY
 
 
+_EXPAND_FOR_LEASE = "expand_for_lease"
+_TRAY_STEP_HANDLER = ("app.py", "_run_tray_steps")
+
+
+def _expand_uses(tree: ast.AST) -> list[str]:
+    """``expand_for_lease`` 出現在哪個函式（定義本身不算）。"""
+    found = []
+    for function in ast.walk(tree):
+        if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        for node in ast.walk(function):
+            name = node.attr if isinstance(node, ast.Attribute) else getattr(node, "id", None)
+            if name == _EXPAND_FOR_LEASE:
+                found.append(function.name)
+    top = [
+        node
+        for node in ast.walk(tree)
+        if (isinstance(node, ast.Attribute) and node.attr == _EXPAND_FOR_LEASE)
+        or (isinstance(node, ast.Name) and node.id == _EXPAND_FOR_LEASE)
+    ]
+    # 函式外面（模組層、類別層）的用法也要抓到；巢狀函式會重複算，只看有沒有多出來
+    return found if len(top) <= len(found) else [*found, "<module>"]
+
+
+def test_only_the_tray_step_handler_expands_the_code_field() -> None:
+    """驗證欄位只有系統匣的「開始今天的租約」會展開，Touka 造成的狀態叫不到（ADR-0353 3c-1）。"""
+    uses = {
+        path.name: _expand_uses(ast.parse(path.read_text(encoding="utf-8"))) for path in _sources()
+    }
+    places = sorted({(name, where) for name, found in uses.items() for where in found})
+    assert places == [_TRAY_STEP_HANDLER]
+
+
+def test_the_expand_check_sees_module_level_uses() -> None:
+    assert _expand_uses(ast.parse("go = panel.expand_for_lease")) == ["<module>"]
+    assert _expand_uses(ast.parse("def f():\n    p.expand_for_lease()")) == ["f"]
+
+
 def test_only_the_step_up_module_makes_lease_proofs() -> None:
     made = {
         path.name: _proofs_made(ast.parse(path.read_text(encoding="utf-8"))) for path in _sources()

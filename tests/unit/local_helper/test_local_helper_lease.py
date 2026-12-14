@@ -18,6 +18,7 @@ from touka_local.helper_stepup import (
     StepUpStatus,
 )
 from touka_local.lease import (
+    CLOCK_TOLERANCE_SECONDS,
     EVENT_ENDING_SOON,
     LEASE_FILE,
     REASON_CLOCK,
@@ -217,9 +218,16 @@ def test_remaining_is_the_earlier_of_the_two_clocks(tmp_path, clock, context) ->
 
 def test_moving_the_clock_before_the_start_ends_it(tmp_path, clock, context) -> None:
     book = _started(tmp_path, clock, context)
-    clock.wall -= 1
+    clock.wall -= CLOCK_TOLERANCE_SECONDS + 1
     assert book.report() is None
     assert _stored(tmp_path)["reason"] == REASON_CLOCK
+
+
+def test_a_time_sync_right_after_the_start_is_fine(tmp_path, clock, context) -> None:
+    """剛開租約就被時間同步往回校正幾秒，不算撥時鐘。"""
+    book = _started(tmp_path, clock, context)
+    clock.wall -= 2
+    assert book.report() is not None
 
 
 def test_moving_the_clock_back_a_lot_ends_it(tmp_path, clock, context) -> None:
@@ -361,17 +369,42 @@ def test_stopping_ends_it(tmp_path, clock, context) -> None:
     assert _stored(tmp_path)["reason"] == REASON_STOPPED
 
 
-def test_a_failed_end_write_is_retried(tmp_path, clock, context, monkeypatch) -> None:
-    book = _started(tmp_path, clock, context)
+def _failing_writes(monkeypatch) -> list[bool]:
     real = lease_module.durable_write_text
     failing = [True]
 
     def flaky(path, text):
         if failing[0]:
-            raise OSError("locked")
+            raise OSError
         real(path, text)
 
     monkeypatch.setattr(lease_module, "durable_write_text", flaky)
+    return failing
+
+
+@pytest.mark.parametrize("reason", [REASON_STOPPED, REASON_TOUKA, REASON_CLOCK])
+def test_an_end_that_cannot_be_written_removes_the_file(
+    tmp_path, clock, context, monkeypatch, reason
+) -> None:
+    """寫不進結束紀錄時刪掉正式檔：之後重開也不會復活（對抗式 DEV-B MEDIUM-2）。"""
+    book = _started(tmp_path, clock, context)
+    _failing_writes(monkeypatch)
+    book.end_now(reason)
+    assert book.write_problem() is None
+    assert not (tmp_path / LEASE_FILE).exists()
+    assert _book(tmp_path, clock, context).report() is None
+
+
+def test_a_failed_end_write_is_retried(tmp_path, clock, context, monkeypatch) -> None:
+    """寫不進去、正式檔也刪不掉（被鎖住）：常駐顯示路徑、每個 tick 重試。"""
+    book = _started(tmp_path, clock, context)
+    failing = _failing_writes(monkeypatch)
+
+    def locked(path):
+        if failing[0]:
+            raise PermissionError("locked")
+
+    monkeypatch.setattr(lease_module, "remove_official", locked)
     book.end_now(REASON_STOPPED)
     assert book.report() is None, "記憶體先標成結束"
     assert book.write_problem() == str(tmp_path / LEASE_FILE)
@@ -380,6 +413,76 @@ def test_a_failed_end_write_is_retried(tmp_path, clock, context, monkeypatch) ->
     book.tick()
     assert book.write_problem() is None
     assert _stored(tmp_path)["reason"] == REASON_STOPPED
+
+
+def _unreadable(monkeypatch) -> list[bool]:
+    real = lease_module.read_official_text
+    blocked = [True]
+
+    def read(path):
+        if blocked[0]:
+            raise PermissionError
+        return real(path)
+
+    monkeypatch.setattr(lease_module, "read_official_text", read)
+    return blocked
+
+
+def test_an_unreadable_file_is_unknown_and_retried(tmp_path, clock, context, monkeypatch) -> None:
+    """讀不到（不是不存在）：不回報、不准開、顯示路徑；讀得到後照檔案內容（對抗式 MEDIUM-1）。"""
+    _started(tmp_path, clock, context)
+    blocked = _unreadable(monkeypatch)
+    book = _book(tmp_path, clock, context)
+    assert book.report() is None
+    assert book.write_problem() == str(tmp_path / LEASE_FILE)
+    assert not book.can_start()
+    with pytest.raises(Refused, match="lease_unavailable"):
+        book.start_lease(PROOF)
+    blocked[0] = False
+    book.tick()
+    assert book.report() is not None
+    assert book.write_problem() is None
+
+
+def test_revoking_an_unreadable_lease_removes_the_file(
+    tmp_path, clock, context, monkeypatch
+) -> None:
+    _started(tmp_path, clock, context)
+    blocked = _unreadable(monkeypatch)
+    book = _book(tmp_path, clock, context)
+    book.end_now(REASON_STOPPED)
+    assert not (tmp_path / LEASE_FILE).exists()
+    assert book.write_problem() is None
+    blocked[0] = False
+    assert _book(tmp_path, clock, context).report() is None
+
+
+@pytest.mark.parametrize("field", ["start", "end", "seen"])
+def test_absurd_times_are_not_a_lease(tmp_path, clock, context, field) -> None:
+    _started(tmp_path, clock, context)
+    stored = _stored(tmp_path)
+    stored[field] = 10**400
+    (tmp_path / LEASE_FILE).write_text(json.dumps(stored), encoding="utf-8")
+    assert _book(tmp_path, clock, context).report() is None
+
+
+def test_a_start_whose_write_was_rolled_back_elsewhere_fails(
+    tmp_path, clock, context, monkeypatch
+) -> None:
+    """別的執行緒替這筆寫檔失敗、退回了：start_lease 不能說開始了（對抗式 DEV-B LOW-5）。"""
+    book = _book(tmp_path, clock, context)
+    real_flush = book._flush
+
+    def other_thread_rolled_back() -> bool:
+        with book._state_lock:
+            memory = book._memory
+        book._write_failed_for(memory)
+        return real_flush()
+
+    monkeypatch.setattr(book, "_flush", other_thread_rolled_back)
+    with pytest.raises(Refused, match="lease_write"):
+        book.start_lease(PROOF)
+    assert book.report() is None
 
 
 def test_a_stale_open_write_cannot_overwrite_the_end(tmp_path, clock, context, monkeypatch) -> None:

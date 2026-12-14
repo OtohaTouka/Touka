@@ -659,6 +659,17 @@ _HOUR: Final = 60 * _MINUTE
 _DAY: Final = 24 * _HOUR
 
 
+_LEASE_CLOSE_WARNING: Final = (
+    "租約的結束紀錄還沒存進去。現在結束小幫手，下次開啟時租約可能又出現；"
+    "建議先刪掉這個檔再結束：{path}"
+)
+
+
+def lease_close_warning(path: str) -> str:
+    """結束小幫手的確認框裡，租約檔有問題時多加的一段。"""
+    return _LEASE_CLOSE_WARNING.format(path=path)
+
+
 def lease_event_text(kind: str) -> str | None:
     """要通知人的租約事件；人自己按的收回不通知（主視窗另外顯示）。"""
     return _LEASE_EVENTS.get(kind)
