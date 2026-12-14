@@ -1270,9 +1270,17 @@ def _window_classes(source: str) -> list[ast.ClassDef]:
     return [node for node in ast.parse(source).body if isinstance(node, ast.ClassDef)]
 
 
+_WINDOW_FILES = ("app.py", "lease_panel.py")
+
+
 def test_every_dialog_in_the_windows_is_marked() -> None:
     seen, unmarked = 0, []
-    for window in _window_classes((ROOT / "touka_local" / "app.py").read_text(encoding="utf-8")):
+    windows = [
+        window
+        for name in _WINDOW_FILES
+        for window in _window_classes((ROOT / "touka_local" / name).read_text(encoding="utf-8"))
+    ]
+    for window in windows:
         more_seen, more_unmarked = _dialogs_in(window)
         seen += more_seen
         unmarked += more_unmarked
@@ -1405,3 +1413,85 @@ def test_only_the_main_window_opens_folders_that_run_programs() -> None:
     outside = [call for name, found in calls.items() if name != "app.py" for call in found]
     assert outside == []
     assert {call.split(" ")[1] for call in calls["app.py"]} == _MAIN_WINDOW_ONLY
+
+
+# --- 開租約與小幫手驗證只在主視窗的租約區（ADR-0353 PR 3c-1）---
+
+LEASE_PANEL_FILE = "lease_panel.py"
+_LEASE_PANEL_ONLY = frozenset(
+    {
+        "start_lease",
+        "verify_for_lease",
+        "begin_totp",
+        "register_totp",
+        "remove_totp",
+        "reset_helper_stepup",
+    }
+)
+_PROOF_MAKER = "helper_stepup.py"
+
+
+def _lease_panel_only_uses(tree: ast.AST) -> list[str]:
+    """呼叫、當回呼傳出去、匯入（含改名）都算。"""
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in _LEASE_PANEL_ONLY:
+            found.append(f"{node.lineno} {node.attr}")
+        elif isinstance(node, ast.Name) and node.id in _LEASE_PANEL_ONLY:
+            found.append(f"{node.lineno} {node.id}")
+        elif isinstance(node, ast.ImportFrom):
+            found += [f"{node.lineno} {a.name}" for a in node.names if a.name in _LEASE_PANEL_ONLY]
+    return found
+
+
+def _proofs_made(tree: ast.AST) -> list[int]:
+    return [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and (
+            (isinstance(node.func, ast.Name) and node.func.id == "LeaseProof")
+            or (isinstance(node.func, ast.Attribute) and node.func.attr == "LeaseProof")
+        )
+    ]
+
+
+def test_only_the_lease_panel_starts_leases_and_changes_step_up() -> None:
+    """Touka 的工作、開放請求、系統匣都叫不到；只有主視窗租約區的按鈕可以。"""
+    uses = {
+        path.name: _lease_panel_only_uses(ast.parse(path.read_text(encoding="utf-8")))
+        for path in _sources()
+    }
+    outside = [
+        f"{name}:{use}" for name, found in uses.items() if name != LEASE_PANEL_FILE for use in found
+    ]
+    assert outside == []
+    assert {use.split(" ")[1] for use in uses[LEASE_PANEL_FILE]} == _LEASE_PANEL_ONLY
+
+
+def test_only_the_step_up_module_makes_lease_proofs() -> None:
+    made = {
+        path.name: _proofs_made(ast.parse(path.read_text(encoding="utf-8"))) for path in _sources()
+    }
+    assert [name for name, lines in made.items() if lines and name != _PROOF_MAKER] == []
+    assert made[_PROOF_MAKER], "helper_stepup.py 驗證對了才發證明"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "x.verify_for_lease('1')",
+        "callback = stepup.reset_helper_stepup",
+        "from touka_local.helper_stepup import register_totp as r",
+        "start_lease(proof)",
+    ],
+)
+def test_the_lease_panel_check_sees_each_way_in(source: str) -> None:
+    assert _lease_panel_only_uses(ast.parse(source))
+
+
+def test_the_proof_check_sees_both_spellings() -> None:
+    assert _proofs_made(ast.parse("LeaseProof('n', 1.0, 'e')\nm.LeaseProof('n', 1.0, 'e')")) == [
+        1,
+        2,
+    ]

@@ -6,11 +6,23 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from touka_local import floors
+from touka_local.helper_stepup import STEP_UP_BROKEN, STEP_UP_NEWER, STEP_UP_UNAVAILABLE
+from touka_local.lease import (
+    EVENT_ENDING_SOON,
+    REASON_CLOCK,
+    REASON_EXPIRED,
+    REASON_PAIRING,
+    REASON_STEP_UP,
+    REASON_TOUKA,
+    REASON_TOUKA_STEP_UP,
+)
 from touka_local.open_request import REASON_CONTAINS, STATE_CHECKING, OpenRequest
 from touka_local.paths import is_hidden_character, is_misleading_character
 
 if TYPE_CHECKING:
     from touka_local.executable_scan import ScanResult
+    from touka_local.helper_stepup import StepUpStatus
+    from touka_local.lease import LeaseStatus
 
 _VISIBLE_MARK: Final = "⍰"
 _REASON_LIMIT: Final = 300
@@ -131,6 +143,20 @@ _REFUSALS: Final = {
     "exists": "已經有同名的檔案或資料夾",
     "mkdir_failed": "建不了這個資料夾（可能沒有權限）",
     "open_failed": "小幫手現在開不了新的工作，沒有開放，細節在紀錄檔",
+    # 租約與小幫手自己的驗證（ADR-0353 PR 3c-1）
+    "lease_unavailable": "現在不能開租約：小幫手還沒連上 Touka，或處在「被看見」的狀態",
+    "lease_proof": "驗證已經過期，請再輸入一次驗證碼",
+    "lease_write": "租約存不進去，沒有開始",
+    "stepup_missing": "還沒登記驗證碼 App，請先在下面登記",
+    "stepup_wrong": "驗證碼不對，或這組碼用過了，請等手機上換下一組",
+    "stepup_locked": "打錯太多次，請過幾分鐘再試",
+    "stepup_write": "小幫手的驗證檔存不進去，這次不算數",
+    "stepup_registered": "已經登記過了；要換手機請先按「重設小幫手的驗證」",
+    "stepup_pending": "登記的畫面過期了，請重新按「登記驗證碼 App」",
+    "stepup_newer": "小幫手的驗證檔是新版小幫手寫的，請更新小幫手",
+    "stepup_broken": "小幫手的驗證檔讀不懂，請按「重設小幫手的驗證」重新登記",
+    "stepup_unavailable": "小幫手的驗證檔暫時讀不到，請稍後再試",
+    "stepup_protect": "Windows 沒辦法加密驗證碼 App 的秘密，沒有登記",
 }
 _REFUSAL_FALLBACK: Final = "這個動作沒有完成"
 
@@ -516,6 +542,8 @@ def close_hint_text(*, show_ready: bool, tray_ready: bool) -> str:
 
 TRAY_TITLE: Final = "Touka 本機小幫手"
 TRAY_OPEN_LABEL: Final = "打開小幫手"
+TRAY_LEASE_LABEL: Final = "開始今天的租約"
+TRAY_STOP_ALL_LABEL: Final = "全部停止並收回租約"
 QUIT_LABEL: Final = "結束小幫手"
 TRAY_TOOLTIP_LIMIT: Final = 127
 TRAY_TITLE_LIMIT: Final = 63
@@ -591,3 +619,80 @@ def approval_window_kind(plan: Any) -> str | None:
     if isinstance(plan, OpenRequest):
         return None if plan.state == STATE_CHECKING else WINDOW_OPEN
     return WINDOW_PLAN
+
+
+# --- 租約與小幫手自己的驗證（ADR-0353 PR 3c-1） ---
+
+LEASE_VERIFY_INTRO: Final = (
+    "開了租約，之後的版本會讓 Touka 在你開放成「可以跑程式」的資料夾裡跑程式，"
+    "24 小時後自動結束，隨時可以收回。請輸入手機驗證碼 App 上「Touka 小幫手」的 6 位數。"
+)
+LEASE_STOPPED_TEXT: Final = "已全部停止：租約收回了，正在做的這批也停下了。"
+STEP_UP_RESET_TEXT: Final = "小幫手的驗證方式全部重設了，要開租約請重新登記驗證碼 App。"
+STEP_UP_ACCOUNT_NAME: Final = "Touka 小幫手"
+_LEASE_EVENTS: Final = {
+    EVENT_ENDING_SOON: "租約再 10 分鐘到期。要繼續，請從系統匣選「開始今天的租約」。",
+    REASON_EXPIRED: "租約到期了。",
+    REASON_CLOCK: "電腦的時間被往回調過，為了安全租約已經結束。",
+    REASON_TOUKA: "Touka 結束了租約。",
+    REASON_TOUKA_STEP_UP: "Touka 結束了租約：Touka 那邊的本人驗證沒打開或不能用。",
+    REASON_PAIRING: "配對換了，租約已經結束。",
+    REASON_STEP_UP: "小幫手的驗證方式換了，租約已經結束。",
+}
+_LEASE_NONE: Final = "租約：沒有。"
+_LEASE_OPEN: Final = "租約：還剩 {hours} 小時 {minutes} 分"
+_LEASE_PAUSED: Final = "。小幫手沒連上 Touka 或處在「被看見」的狀態，先不讓 Touka 用"
+_STEP_UP_STATES: Final = {
+    STEP_UP_NEWER: "小幫手的驗證檔是新版小幫手寫的，請更新小幫手。",
+    STEP_UP_BROKEN: "小幫手的驗證檔讀不懂，只能按「重設小幫手的驗證」重新登記。",
+    STEP_UP_UNAVAILABLE: "小幫手的驗證檔暫時讀不到，稍後會再試。",
+}
+_STEP_UP_REGISTERED: Final = "已登記驗證碼 App。"
+_STEP_UP_MISSING: Final = "還沒登記驗證碼 App，登記後才能開租約。"
+_STEP_UP_LOCKED: Final = "打錯太多次，{minutes} 分鐘後才能再試。"
+_STEP_UP_CLOCK: Final = (
+    "電腦時間可能被往回調過；驗證碼一直不對的話，請按「重設小幫手的驗證」重新登記。"
+)
+_STEP_UP_RESET_AT: Final = "驗證方式在 {ago}前被重設過。"
+_MINUTE: Final = 60
+_HOUR: Final = 60 * _MINUTE
+_DAY: Final = 24 * _HOUR
+
+
+def lease_event_text(kind: str) -> str | None:
+    """要通知人的租約事件；人自己按的收回不通知（主視窗另外顯示）。"""
+    return _LEASE_EVENTS.get(kind)
+
+
+def lease_status_text(status: LeaseStatus | None) -> str:
+    """主視窗的租約列。只用剩下的時間，不換算成當地時鐘（小幫手載入不到時間的 SSOT）。"""
+    if status is None:
+        return _LEASE_NONE
+    minutes = max(1, -(-status.remaining // 60))
+    text = _LEASE_OPEN.format(hours=minutes // 60, minutes=minutes % 60)
+    return text + _LEASE_PAUSED if status.paused else text
+
+
+def ago_text(seconds: int) -> str:
+    """多久以前：不到 1 分鐘、N 分鐘、N 小時、N 天。"""
+    if seconds < _MINUTE:
+        return "不到 1 分鐘"
+    if seconds < _HOUR:
+        return f"{seconds // _MINUTE} 分鐘"
+    if seconds < _DAY:
+        return f"{seconds // _HOUR} 小時"
+    return f"{seconds // _DAY} 天"
+
+
+def step_up_status_text(status: StepUpStatus, reset_ago: int | None) -> str:
+    """主視窗的驗證狀態；``reset_ago`` 是幾秒前重設過。"""
+    lines = [_STEP_UP_STATES.get(status.state)]
+    if lines[0] is None:
+        lines[0] = _STEP_UP_REGISTERED if status.registered else _STEP_UP_MISSING
+    if status.locked_seconds > 0:
+        lines.append(_STEP_UP_LOCKED.format(minutes=max(1, -(-status.locked_seconds // 60))))
+    if status.clock_suspect:
+        lines.append(_STEP_UP_CLOCK)
+    if reset_ago is not None:
+        lines.append(_STEP_UP_RESET_AT.format(ago=ago_text(reset_ago)))
+    return "\n".join(line for line in lines if line)

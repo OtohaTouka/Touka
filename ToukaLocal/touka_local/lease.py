@@ -79,6 +79,32 @@ class LeaseContext(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class LeaseSources:
+    """主視窗把租約要看的外部狀態接起來（``app.py``）。"""
+
+    pairing: Callable[[], str | None]
+    enrollment_of: Callable[[], str | None]
+    allowed: Callable[[], bool]
+    consume: Callable[[object], str | None]
+
+    def pairing_fingerprint(self) -> str | None:
+        """現在配對的指紋。"""
+        return self.pairing()
+
+    def enrollment(self) -> str | None:
+        """小幫手驗證的登記編號。"""
+        return self.enrollment_of()
+
+    def may_lease(self) -> bool:
+        """不是「被看見」，而且收到過掛載來源。"""
+        return self.allowed()
+
+    def consume_proof(self, proof: object) -> str | None:
+        """核銷證明。"""
+        return self.consume(proof)
+
+
 class LeaseSignal(Protocol):
     """service（poll 執行緒）拿得到的窄介面：只能回報與結束，開不了租約。"""
 

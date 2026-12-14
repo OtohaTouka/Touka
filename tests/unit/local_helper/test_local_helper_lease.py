@@ -4,12 +4,19 @@ from __future__ import annotations
 
 import json
 import threading
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
 from touka_local import lease as lease_module
 from touka_local.errors import Refused
 from touka_local.fsops import durable_write_text, temporary_path
+from touka_local.helper_stepup import (
+    STEP_UP_BROKEN,
+    STEP_UP_NEWER,
+    STEP_UP_OK,
+    StepUpStatus,
+)
 from touka_local.lease import (
     EVENT_ENDING_SOON,
     LEASE_FILE,
@@ -23,8 +30,15 @@ from touka_local.lease import (
     SEEN_EVERY_SECONDS,
     EnrollmentUnknown,
     LeaseBook,
+    LeaseStatus,
 )
 from touka_local.protocol import MAX_LEASE_SECONDS, NONCE
+from touka_local.view import (
+    TRAY_NOTICE_LIMIT,
+    lease_event_text,
+    lease_status_text,
+    step_up_status_text,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -459,3 +473,57 @@ def test_status_for_the_window(tmp_path, clock, context) -> None:
     assert (status.end, status.remaining) == (T0 + MAX_LEASE_SECONDS, MAX_LEASE_SECONDS)
     book.end_now(REASON_STOPPED)
     assert book.status() is None
+
+
+# --- 給人看的字（view.py） ---
+
+ALL_EVENTS = (
+    EVENT_ENDING_SOON,
+    REASON_EXPIRED,
+    REASON_CLOCK,
+    REASON_TOUKA,
+    REASON_TOUKA_STEP_UP,
+    REASON_PAIRING,
+    REASON_STEP_UP,
+)
+
+
+@pytest.mark.parametrize("kind", ALL_EVENTS)
+def test_every_lease_event_has_a_short_notice(kind: str) -> None:
+    text = lease_event_text(kind)
+    assert text
+    assert len(text) <= TRAY_NOTICE_LIMIT
+
+
+def test_the_two_touka_endings_say_different_things() -> None:
+    assert lease_event_text(REASON_TOUKA) != lease_event_text(REASON_TOUKA_STEP_UP)
+
+
+def test_a_stop_the_person_pressed_is_not_notified() -> None:
+    assert lease_event_text(REASON_STOPPED) is None
+
+
+def test_the_lease_line_shows_the_end_and_what_is_left() -> None:
+    assert lease_status_text(None) == "租約：沒有。"
+    status = LeaseStatus(end=T0 + 3600, remaining=2 * 3600 + 5 * 60 + 1, paused=False)
+    assert lease_status_text(status) == "租約：還剩 2 小時 6 分"
+    paused = LeaseStatus(end=T0, remaining=30, paused=True)
+    text = lease_status_text(paused)
+    assert text.startswith("租約：還剩 0 小時 1 分")
+    assert "先不讓 Touka 用" in text
+
+
+def test_the_step_up_line_explains_each_state() -> None:
+    plain = StepUpStatus(
+        state=STEP_UP_OK, registered=False, reset_at=None, locked_seconds=0, clock_suspect=False
+    )
+    assert "還沒登記" in step_up_status_text(plain, None)
+    registered = replace(plain, registered=True)
+    assert step_up_status_text(registered, None) == "已登記驗證碼 App。"
+    busy = replace(registered, locked_seconds=61, clock_suspect=True)
+    text = step_up_status_text(busy, 3 * 3600 + 5)
+    assert "2 分鐘後" in text
+    assert "往回調過" in text
+    assert "3 小時前被重設過" in text
+    assert "新版小幫手" in step_up_status_text(replace(plain, state=STEP_UP_NEWER), None)
+    assert "讀不懂" in step_up_status_text(replace(plain, state=STEP_UP_BROKEN), None)
