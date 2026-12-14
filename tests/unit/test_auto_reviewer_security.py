@@ -24,6 +24,7 @@ from src.models.safety import AuthPoliciesConfig
 from src.services import auto_reviewer as reviewer_module
 from src.services.auto_reviewer import (
     AutoReviewer,
+    BreakerCell,
     ReviewBreaker,
     ReviewRequest,
     parse_verdict,
@@ -36,6 +37,15 @@ _EXAMPLE = (
     Path(__file__).resolve().parents[2] / "ToukaProxy" / "config" / "auth_policies.json.example"
 )
 _CONFIG = {"model": "claude-haiku-5-5", "max_tokens": 300, "timeout_s": 7.0}
+# 每個測試自己的格（ADR-0354：計數跟著一輪走；這裡用鍵代表「同一輪」）
+_CELLS: dict[str, BreakerCell] = {}
+
+
+@pytest.fixture(autouse=True)
+def _fresh_cells():
+    _CELLS.clear()
+    yield
+    _CELLS.clear()
 
 
 def _ok(text: str) -> CompletionResult:
@@ -115,7 +125,7 @@ def _request(
             {"role": "user", "content": "幫我看 git 狀態"}
         ]),
         session_id=key,
-        conversation_key=key,
+        breaker=_CELLS.setdefault(key, BreakerCell()),
     )
 
 
@@ -395,20 +405,24 @@ async def test_allow_resets_consecutive_but_twenty_total_blocks_trip():
     outcomes = [await _review(reviewer) for _ in range(31)]
     assert all(o.code != "p7_breaker" for o in outcomes[:29])
     assert len(completer.calls) == 29  # 第 29 次是第 20 次被擋
-    assert outcomes[29].code == "p7_breaker"
-    assert outcomes[30].code == "p7_breaker"
+    assert outcomes[29].code == "p7_breaker_total"  # 累計熔斷和連續熔斷分開（ADR-0354）
+    assert outcomes[30].code == "p7_breaker_total"
 
 
-def test_breaker_counts_only_in_memory_and_evicts_oldest(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(reviewer_module, "MAX_TRACKED_CONVERSATIONS", 2)
+def test_unattended_table_counts_only_in_memory_and_evicts_oldest(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(reviewer_module, "MAX_TRACKED_UNATTENDED", 2)
     breaker = ReviewBreaker()
+    held = breaker.scope("a")
     for _ in range(3):
-        breaker.record("a", blocked=True)
-    assert breaker.tripped("a") is True
-    breaker.record("b", blocked=True)
-    breaker.record("c", blocked=True)
-    assert breaker.tripped("a") is False  # 被淘汰＝行程記憶體的生命週期上限
-    assert set(vars(breaker)) == {"_counts"}
+        held.main.record(blocked=True)
+    assert breaker.scope("a").main.tripped_code() == "p7_breaker"
+    breaker.scope("b")
+    breaker.scope("c")
+    assert breaker.scope("a").main.tripped_code() is None  # 被淘汰＝行程記憶體的生命週期上限
+    assert held.main.tripped_code() == "p7_breaker"  # 手上握著的照用
+    assert set(vars(breaker)) == {"_scopes"}
 
 
 # ── 稽核與無痕 ──────────────────────────────────────────────────────────────────
@@ -447,7 +461,9 @@ async def test_incognito_intent_is_sent_but_never_written(audits, monkeypatch, c
     assert private_text in completer.calls[0]["user"]  # ADR-0246 ④：無痕也送審
     assert all(private_text not in r.getMessage() for r in caplog.records)
     assert all(private_text not in repr(c) + repr(d) for c, d in audits)
-    assert private_text not in repr(reviewer.breaker._counts)
+    assert private_text not in repr(vars(reviewer_module.unattended_breakers)) + repr(
+        [vars(cell) for cell in _CELLS.values()]
+    )
     db.assert_not_called()
 
 

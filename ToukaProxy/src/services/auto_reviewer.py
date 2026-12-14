@@ -15,8 +15,11 @@
 - 無人在場時不送審、直接 escalate：高風險工具一律如此（沿用無人在場沒有審批通道＝不執行）；終端
   指令預設如此（ADR-0246 決定 8），``auto_review.headless_terminal`` 開了才送審。例外只有窄開關
   打開的子代理的指令（``ReviewRequest.subagent_command``，ADR-0333），照樣送審。
-- P7：同一對話被擋（escalate 或 deny）連續 3 次或累計 20 次，之後一律 escalate、不再送審。計數
-  只在行程記憶體（``ReviewBreaker``）：重啟歸零、超過上限淘汰最舊的對話、從不落地（無痕亦然）。
+- P7（ADR-0354 取代 ADR-0246 的「同一對話、重開才歸零」）：同一格被擋（escalate 或 deny）連續
+  3 次或累計 20 次，之後一律 escalate、不再送審。格跟著「這一輪」走（``BreakerScope``）：有人在場的
+  聊天那一輪一份、它派的子代理合算另一格；沒人在場的執行用 ``ReviewBreaker`` 表（以對話為鍵，重開
+  才清、超過上限淘汰最舊的）。人核准審查員造成的卡只把那一格的連續次數歸零，累計不歸零。同一格
+  一次只問一個（從看門檻到記結果都握著那一格的鎖）。只在行程記憶體、從不落地（無痕亦然）。
 - 費用由 ``complete_once`` 記在被審的靈魂身上，provider 標籤 ``auto_reviewer``；只記用量、不記內容。
   稽核只記判決與固定原因碼，不記使用者訊息，也不記模型寫的理由。
 - 審查員的 allow 只滿足 REVIEW；HUMAN_ONLY 只認人類審批卡（``_hitl_preapproved``）。
@@ -32,8 +35,8 @@ import asyncio
 import json
 import logging
 from collections import OrderedDict
-from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, Literal, cast
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
 from pydantic import ValidationError
 
@@ -42,6 +45,15 @@ from src.models.policy import PolicyContext, PolicyDecision
 from src.services.audit_service import audit_service
 from src.services.autonomy import autonomy_service
 from src.services.isolation.status import isolation_monitor
+from src.services.parent_turn import review_should_stop
+from src.utils.presence import (
+    PARENT_BREAKER_SCOPE,
+    RUN_BREAKER_SCOPE,
+    SUBAGENT_ID_PREFIX,
+    TURN_BREAKER_SCOPE,
+    BreakerKind,
+    breaker_kind,
+)
 from src.utils.project_rules_db import read_reviewer_rules
 from src.utils.user_intent import UserIntent
 
@@ -54,9 +66,6 @@ if TYPE_CHECKING:
     # 這一輪的專案（伺服器情境，不看模型參數）；規則來源：專案 → 規則（沒設回 None 或空字串）
     ProjectLookup = Callable[[], Awaitable[str | None]]
     RulesLoader = Callable[[str], Awaitable[str | None]]
-
-    # 互審驗證指令的審查接縫：回判決＋理由（轉人時理由上審批卡）
-    CommandReviewer = Callable[[str], Awaitable["ReviewOutcome"]]
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +84,9 @@ VERDICT_SCHEMA: dict[str, Any] = {
 }
 MAX_CONSECUTIVE_BLOCKS = 3  # P7
 MAX_TOTAL_BLOCKS = 20  # P7
-MAX_TRACKED_CONVERSATIONS = 4096  # P7 計數表上限；超過淘汰最舊的對話
+MAX_TRACKED_UNATTENDED = 4096  # 沒人在場那張計數表的上限；超過淘汰最舊的
+# 等同一格前面的審查等太久就轉人、不計數（ADR-0354）：一次審查最多握鎖約 2×(timeout_s＋5) 秒
+MAX_BREAKER_WAIT_SECONDS = 300.0
 ACTION_MAX_CHARS = 16 * 1024  # 看不到完整參數就不審（轉人）
 REASON_MAX_CHARS = 300
 TIMEOUT_GRACE_S = 5.0  # complete_once 自己有總時限；這層只防注入的 completer 卡住
@@ -143,7 +154,7 @@ _JSON_ESCAPES = (("<", "\\u003c"), (">", "\\u003e"), ("&", "\\u0026"))
 
 @dataclass(frozen=True)
 class ReviewRequest:
-    """要審的動作；``conversation_key``＝P7 計數的對話鍵（session，沒有就用 request）。"""
+    """要審的動作；``breaker``＝P7 計數算在哪一格，``stopped`` 在鎖裡第一步呼叫。"""
 
     tool_name: str
     arguments: dict[str, Any]
@@ -152,7 +163,10 @@ class ReviewRequest:
     human_present: bool
     user_intent: Any
     session_id: str | None
-    conversation_key: str
+    # P7 這一次算在哪一格（ADR-0354）；None＝子代理找不到派它的那一輪（轉人、不送審）
+    breaker: BreakerCell | None
+    # 鎖裡當下才問：已經按了停止或這一輪已經結束（轉人、不計數、不問模型）
+    stopped: Callable[[], bool] = field(default=lambda: False)
     isolation: str = "none"  # 政策當下的隔離層級；只供審查員參考，規則不變
     # 窄開關打開的子代理的指令（ADR-0333）：沒人在場也送審，不看全域 headless_terminal
     subagent_command: bool = False
@@ -204,9 +218,25 @@ _HEADLESS_TOOL = _escalate(
 )
 _UNCONFIGURED = _escalate("unconfigured", "The Auto reviewer is not configured.")
 _UNWIRED = _escalate("unwired", "The Auto reviewer is not available.")
-_BREAKER = _escalate(
-    "p7_breaker", "The Auto reviewer blocked this conversation too often; a human must decide."
+CODE_BREAKER = "p7_breaker"  # 連續被擋 3 次（人核准審查員造成的卡就解除）
+CODE_BREAKER_TOTAL = "p7_breaker_total"  # 這一輪累計被擋 20 次（核准也不解除）
+CODE_NO_PARENT_TURN = "p7_no_parent_turn"  # 子代理找不到派它的那一輪
+# 輪到審查時已按停止或這一輪已結束：不問模型、不計數；執行器不跳卡、直接回已停止
+CODE_STOPPED = "stopped"
+_BREAKERS = {
+    CODE_BREAKER: _escalate(
+        CODE_BREAKER, "The Auto reviewer blocked this conversation too often; a human must decide."
+    ),
+    CODE_BREAKER_TOTAL: _escalate(
+        CODE_BREAKER_TOTAL,
+        "The Auto reviewer blocked this conversation too often; a human must decide.",
+    ),
+}
+_NO_PARENT_TURN = _escalate(
+    CODE_NO_PARENT_TURN, "This sub-agent's dispatching turn is unknown; a human must decide."
 )
+_STOPPED = _escalate(CODE_STOPPED, "The turn was stopped before the Auto reviewer could decide.")
+_BUSY = _escalate("busy", "The Auto reviewer is busy with earlier actions; a human must decide.")
 _TOO_LARGE = _escalate(
     "action_too_large", "The action is too large for the Auto reviewer to see in full."
 )
@@ -228,24 +258,135 @@ def _rules_failed(code: str) -> ReviewOutcome:
     )
 
 
-class ReviewBreaker:
-    """P7 計數（行程記憶體）：對話鍵 → (連續被擋, 累計被擋)。從不落地，重啟歸零。"""
+class BreakerCell:
+    """一格 P7 計數（ADR-0354）：連續被擋、累計被擋，和這一格一次只問一個的鎖。"""
 
     def __init__(self) -> None:
-        """建立空的計數表。"""
-        self._counts: OrderedDict[str, tuple[int, int]] = OrderedDict()
+        """從零開始；鎖第一次用到時才建（綁那時的事件迴圈）。"""
+        self.consecutive = 0
+        self.total = 0
+        self._lock: asyncio.Lock | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
 
-    def tripped(self, key: str) -> bool:
-        """這個對話是否已達 P7 門檻（之後一律轉人、不再送審）。"""
-        consecutive, total = self._counts.get(key, (0, 0))
-        return consecutive >= MAX_CONSECUTIVE_BLOCKS or total >= MAX_TOTAL_BLOCKS
+    @property
+    def lock(self) -> asyncio.Lock:
+        """這一格的鎖；事件迴圈換了（測試）就重建。"""
+        loop = asyncio.get_running_loop()
+        if self._lock is None or self._loop is not loop:
+            self._lock, self._loop = asyncio.Lock(), loop
+        return self._lock
 
-    def record(self, key: str, *, blocked: bool) -> None:
-        """記一次審查結果：被擋兩個數都加一；放行只把連續歸零。"""
-        consecutive, total = self._counts.pop(key, (0, 0))
-        self._counts[key] = (consecutive + 1, total + 1) if blocked else (0, total)
-        while len(self._counts) > MAX_TRACKED_CONVERSATIONS:
-            self._counts.popitem(last=False)
+    def tripped_code(self) -> str | None:
+        """到門檻回原因碼（累計優先：累計不能靠人核准解除，卡上不能寫成「核准就恢復」）."""
+        if self.total >= MAX_TOTAL_BLOCKS:
+            return CODE_BREAKER_TOTAL
+        if self.consecutive >= MAX_CONSECUTIVE_BLOCKS:
+            return CODE_BREAKER
+        return None
+
+    def record(self, *, blocked: bool) -> None:
+        """記一次最後的判決：被擋兩個數都加一；放行只把連續歸零。"""
+        if blocked:
+            self.consecutive += 1
+            self.total += 1
+        else:
+            self.consecutive = 0
+
+    def human_approved(self) -> None:
+        """人核准了審查員造成的卡：只把連續歸零（累計不動，累計熔斷按核准也不解除）。"""
+        self.consecutive = 0
+
+
+class BreakerScope:
+    """一輪（或一次沒人在場的執行）的兩格：主對話 ``main``、它派的子代理合算 ``subagents``。
+
+    ctx 被複製時（群聊成員、子代理）仍共用同一份：複製就是自己。
+    """
+
+    def __init__(self) -> None:
+        """兩格都從零開始。"""
+        self.main = BreakerCell()
+        self.subagents = BreakerCell()
+
+    def __copy__(self) -> BreakerScope:
+        """共用同一份計數。"""
+        return self
+
+    def __deepcopy__(self, _memo: dict[int, Any]) -> BreakerScope:
+        """同 ``__copy__``：連帶 ctx 一起 deepcopy 時也共用。"""
+        return self
+
+
+class ReviewBreaker:
+    """沒人在場的執行用的計數表（行程記憶體）：鍵 ``session:{id}`` → ``BreakerScope``。
+
+    重開才清；超過上限淘汰最舊的（在用的人手上握著物件照用，那個鍵下次是新的）。從不落地。
+    """
+
+    def __init__(self) -> None:
+        """建立空表。"""
+        self._scopes: OrderedDict[str, BreakerScope] = OrderedDict()
+
+    def scope(self, session_id: str) -> BreakerScope:
+        """取這段對話的一份（沒有就建）；最近用過的排到最後。"""
+        key = f"session:{session_id}"
+        found = self._scopes.pop(key, None) or BreakerScope()
+        self._scopes[key] = found
+        while len(self._scopes) > MAX_TRACKED_UNATTENDED:
+            self._scopes.popitem(last=False)
+        return found
+
+    def reset_for_test(self) -> None:
+        """清空（測試 fixture 用）。"""
+        self._scopes.clear()
+
+
+# 沒人在場的執行用的那一張表（行程記憶體，模組層級；測試由 conftest 每次清空）
+unattended_breakers = ReviewBreaker()
+
+
+def breaker_scope_for(ctx: Any, table: ReviewBreaker) -> BreakerScope | None:
+    """這次執行的 ``BreakerScope``（ADR-0354）；子代理找不到派它的那一方回 None。
+
+    有人在場的聊天那一輪用請求 ctx 裡的那份（聊天端點建請求時放；沒有就當場建）；沒人在場的
+    執行第一次送審時取一次存進這次執行的 ctx：有對話的從表裡取，沒有對話的每次一份新的。
+    取和放之間沒有 await。
+    """
+    kind = breaker_kind(ctx)
+    if kind is BreakerKind.SUBAGENT:
+        parent = ctx.get(PARENT_BREAKER_SCOPE)
+        return parent if isinstance(parent, BreakerScope) else None
+    key = TURN_BREAKER_SCOPE if kind is BreakerKind.ATTENDED else RUN_BREAKER_SCOPE
+    found = ctx.get(key)
+    if isinstance(found, BreakerScope):
+        return found
+    session_id = ctx.get("session_id")
+    if (
+        kind is BreakerKind.UNATTENDED
+        and isinstance(session_id, str)
+        and session_id
+        and not session_id.startswith(SUBAGENT_ID_PREFIX)  # 子代理的臨時身分不進表
+    ):
+        found = table.scope(session_id)
+    else:
+        found = BreakerScope()
+    ctx[key] = found
+    return found
+
+
+def breaker_cell_for(ctx: Any, table: ReviewBreaker) -> BreakerCell | None:
+    """這次送審用哪一格：子代理用派它那一方的 ``subagents``，其他用 ``main``。"""
+    scope = breaker_scope_for(ctx, table)
+    if scope is None:
+        return None
+    return scope.subagents if breaker_kind(ctx) is BreakerKind.SUBAGENT else scope.main
+
+
+def attended_cell(ctx: Any, table: ReviewBreaker) -> BreakerCell | None:
+    """人核准時能歸零的那一格：只有有人在場那一輪的 ``main``（心跳、共用表項不能人工清）。"""
+    if breaker_kind(ctx) is not BreakerKind.ATTENDED:
+        return None
+    return breaker_cell_for(ctx, table)
 
 
 def _block(tag: str, payload: Any) -> str:
@@ -386,16 +527,15 @@ class AutoReviewer:
         completer: Completer | None = None,
         *,
         config_loader: Callable[[], Any] | None = None,
-        breaker: ReviewBreaker | None = None,
         rules_loader: RulesLoader | None = None,
     ) -> None:
-        """注入 completer、設定來源（預設 autonomy.json）、P7 計數與專案規則來源.
+        """注入 completer、設定來源（預設 autonomy.json）與專案規則來源.
 
-        專案規則來源預設讀專案資料表（``project_rules_db``）。
+        專案規則來源預設讀專案資料表（``project_rules_db``）。P7 的格由呼叫端放進
+        ``ReviewRequest.breaker``（ADR-0354），審查員本身不持有計數。
         """
         self._completer = completer
         self._config_loader = config_loader or _live_config
-        self.breaker = breaker or ReviewBreaker()
         self._rules_loader = rules_loader or read_reviewer_rules
 
     def set_completer(self, completer: Completer) -> None:
@@ -435,11 +575,60 @@ class AutoReviewer:
         completer = self._completer
         if completer is None:
             return _UNWIRED
-        if self.breaker.tripped(request.conversation_key):
-            return _BREAKER
+        cell = request.breaker
+        if cell is None:
+            return _NO_PARENT_TURN
+        lock = cell.lock
+        try:
+            async with asyncio.timeout(MAX_BREAKER_WAIT_SECONDS):
+                await lock.acquire()
+        except TimeoutError:
+            return _BUSY  # 前面的審查卡住：轉人、不計數（子代理那邊等於拒絕）
+        try:
+            return await self._decide_locked(completer, identity, config, request, cell)
+        finally:
+            lock.release()
+
+    async def _decide_locked(
+        self,
+        completer: Completer,
+        identity: AgentIdentity,
+        config: AutoReviewConfig,
+        request: ReviewRequest,
+        cell: BreakerCell,
+    ) -> ReviewOutcome:
+        """握著那一格的鎖：停止 → 門檻 → 太大 → 問模型與專案規則 → 立刻記帳（中間沒有 await）."""
+        if request.stopped():
+            return _STOPPED
+        tripped = cell.tripped_code()
+        if tripped is not None:
+            return _BREAKERS[tripped]
         action = _block("action", {"tool": request.tool_name, "arguments": request.arguments})
         if len(action) > ACTION_MAX_CHARS:
             return _TOO_LARGE
+        try:
+            async with asyncio.timeout(2 * (config.timeout_s + TIMEOUT_GRACE_S)):
+                outcome = await self._ask_with_rules(completer, identity, config, request, action)
+        except TimeoutError:
+            outcome = _failed("timeout")
+        except asyncio.CancelledError:
+            raise  # 沒有判決、不記帳
+        except Exception:
+            logger.exception("Auto review failed")
+            outcome = _failed("reviewer_error")
+        # 記最後的判決：規則檢查轉人算被擋，不會把連續次數歸零
+        cell.record(blocked=outcome.verdict != "allow")
+        return outcome
+
+    async def _ask_with_rules(
+        self,
+        completer: Completer,
+        identity: AgentIdentity,
+        config: AutoReviewConfig,
+        request: ReviewRequest,
+        action: str,
+    ) -> ReviewOutcome:
+        """問模型；原本判 allow 而且這一輪有專案時，再做專案規則檢查."""
         intent = _block("user_intent", _intent_payload(request.user_intent))
         user = "\n".join(
             (
@@ -460,8 +649,6 @@ class AutoReviewer:
             outcome = await self._apply_project_rules(
                 completer, identity, config, request.project_lookup, intent, action, outcome
             )
-        # 記最後的判決：規則檢查轉人算被擋，不會把連續次數歸零
-        self.breaker.record(request.conversation_key, blocked=outcome.verdict != "allow")
         return outcome
 
     async def _apply_project_rules(
@@ -493,33 +680,85 @@ class AutoReviewer:
         user_intent: Any,
         human_present: bool,
         session_id: str | None,
-        conversation_key: str,
+        ctx: Any,
         project_lookup: ProjectLookup | None = None,
     ) -> CommandReviewer:
         """互審 ``verification_cmd`` 的審查接縫（Auto 下由審查員決定，U2b-1 approver 旁）。
 
         回判決＋理由：轉人時理由要放上審批卡（和 executor 的終端卡一致）。驗證指令在專案根跑，
-        ``project_lookup`` 給了就一樣做專案規則檢查（ADR-0340 E3）。
+        ``project_lookup`` 給了就一樣做專案規則檢查（ADR-0340 E3）。擋下次數和同一輪的工具呼叫
+        算在同一格（ADR-0354）；人在卡上核准後呼叫 ``human_approved``。
         """
+        return _CommandReviewer(
+            self,
+            identity,
+            user_intent=user_intent,
+            human_present=human_present,
+            session_id=session_id,
+            ctx=ctx,
+            project_lookup=project_lookup,
+        )
 
-        async def _review(cmd: str) -> ReviewOutcome:
-            # 隔離層級只供參考：取代理人層級（不看專案）
-            agent_level = await isolation_monitor.level_for(identity, None)
-            request = ReviewRequest(
-                tool_name=VERIFICATION_TOOL,
-                arguments={"command": cmd},
-                is_command=True,
-                shell_kind=VERIFICATION_SHELL,
-                human_present=human_present,
-                user_intent=user_intent,
-                session_id=session_id,
-                conversation_key=conversation_key,
-                isolation=agent_level.level,
-                project_lookup=project_lookup,
-            )
-            return await self.review(identity, request)
 
-        return _review
+class CommandReviewer(Protocol):
+    """互審驗證指令的審查接縫（DIP）：審一條指令，人核准審查員轉人的卡後通知。"""
+
+    async def __call__(self, cmd: str) -> ReviewOutcome:
+        """審一條指令。"""
+        ...
+
+    def human_approved(self) -> None:
+        """人核准了審查員轉人的卡：有人在場那一輪的連續次數歸零。"""
+        ...
+
+
+class _CommandReviewer:
+    """``AutoReviewer.command_reviewer`` 的實作。"""
+
+    def __init__(
+        self,
+        reviewer: AutoReviewer,
+        identity: AgentIdentity,
+        *,
+        user_intent: Any,
+        human_present: bool,
+        session_id: str | None,
+        ctx: Any,
+        project_lookup: ProjectLookup | None,
+    ) -> None:
+        """記下這一輪的情境；格在每次審查時才取（和工具呼叫同一套）。"""
+        self._reviewer = reviewer
+        self._identity = identity
+        self._user_intent = user_intent
+        self._human_present = human_present
+        self._session_id = session_id
+        self._ctx = ctx
+        self._project_lookup = project_lookup
+
+    async def __call__(self, cmd: str) -> ReviewOutcome:
+        """審一條驗證指令。"""
+        # 隔離層級只供參考：取代理人層級（不看專案）
+        agent_level = await isolation_monitor.level_for(self._identity, None)
+        request = ReviewRequest(
+            tool_name=VERIFICATION_TOOL,
+            arguments={"command": cmd},
+            is_command=True,
+            shell_kind=VERIFICATION_SHELL,
+            human_present=self._human_present,
+            user_intent=self._user_intent,
+            session_id=self._session_id,
+            breaker=breaker_cell_for(self._ctx, unattended_breakers),
+            stopped=lambda: review_should_stop(self._ctx),
+            isolation=agent_level.level,
+            project_lookup=self._project_lookup,
+        )
+        return await self._reviewer.review(self._identity, request)
+
+    def human_approved(self) -> None:
+        """只清有人在場那一輪的 ``main``。"""
+        cell = attended_cell(self._ctx, unattended_breakers)
+        if cell is not None:
+            cell.human_approved()
 
 
 auto_reviewer = AutoReviewer()

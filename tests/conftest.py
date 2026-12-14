@@ -138,6 +138,7 @@ from src.main import app, protocol_manager  # noqa: E402
 from src.models.identity import AgentIdentity  # noqa: E402
 from src.services import destructive_ops, home_handover  # noqa: E402
 from src.services.audit_service import PolicyAuditService  # noqa: E402
+from src.services.auto_reviewer import unattended_breakers  # noqa: E402
 from src.services.autonomy import autonomy_service  # noqa: E402
 from src.services.identity_router import get_verified_identity  # noqa: E402
 from src.services.identity_service import identity_service  # noqa: E402
@@ -651,6 +652,7 @@ def setup_test_environment(global_test_sandbox):
     skill_service.reset_for_test()
     model_manager.reset_for_test()
     subagent_registry.reset_for_test()
+    unattended_breakers.reset_for_test()  # 審查員沒人在場那張表（ADR-0354）
     rhythm_service.reload_all()
     autonomy_service.reload_all()
     destructive_ops.reload_all()

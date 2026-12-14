@@ -86,7 +86,7 @@ def _install_reviewer(monkeypatch: pytest.MonkeyPatch, text: str) -> _FakeComple
 
 def _command_reviewer() -> Any:
     return mt.auto_reviewer.command_reviewer(
-        _SOUL, user_intent=None, human_present=True, session_id="s-h4", conversation_key="s-h4"
+        _SOUL, user_intent=None, human_present=True, session_id="s-h4", ctx={"session_id": "s-h4"}
     )
 
 

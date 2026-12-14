@@ -12,12 +12,14 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.services.hooks.stopping import request_stopped
 from src.services.stream_buffer_service import stream_buffer_service
 from src.utils.presence import (
     PARENT_SESSION_ID,
     PARENT_STREAM_ID,
     SUBAGENT_PROJECT_COMMANDS,
     TURN_STREAM_ID,
+    attended_turn,
 )
 
 
@@ -46,3 +48,16 @@ def parent_turn_active(ctx: Any) -> bool:
 def subagent_turn_over(ctx: Any) -> bool:
     """窄開關打開的子代理，派它的那一輪已經結束（其他代理人一律 False）."""
     return ctx.get(SUBAGENT_PROJECT_COMMANDS) is True and not parent_turn_active(ctx)
+
+
+def review_should_stop(ctx: Any) -> bool:
+    """排隊等到審查時才問（ADR-0354）：已經按了停止，或這一輪已經結束（轉人、不計數、不問模型）.
+
+    有人在場的聊天那一輪看自己的串流還在不在（被取代、超時清掉、輸出超過上限之後都不在）；
+    窄開關的子代理看派它的那一輪。
+    """
+    if request_stopped(ctx) or subagent_turn_over(ctx):
+        return True
+    if attended_turn(ctx):
+        return not turn_active(ctx.get("session_id"), ctx.get(TURN_STREAM_ID))
+    return False
