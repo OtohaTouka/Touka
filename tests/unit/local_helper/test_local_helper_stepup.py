@@ -233,6 +233,16 @@ def test_a_proof_from_before_a_reset_is_refused(tmp_path, clock, protector) -> N
     assert helper.consume_proof(proof) is None
 
 
+def test_a_proof_for_an_enrollment_replaced_on_disk_is_refused(tmp_path, clock, protector) -> None:
+    """登記在檔案裡被換掉、重新載入後，之前的證明不能用（核銷自己也比登記編號，不只靠清空）。"""
+    helper, secret = _registered(tmp_path, clock, protector)
+    proof = helper.verify_for_lease(_code(secret, clock))
+    other = _stepup(tmp_path, clock, protector)
+    other.reset_helper_stepup()
+    helper.load()
+    assert helper.consume_proof(proof) is None
+
+
 def test_a_failed_save_gives_no_proof(tmp_path, clock, protector, monkeypatch) -> None:
     helper, secret = _registered(tmp_path, clock, protector)
 
