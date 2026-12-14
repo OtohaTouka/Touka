@@ -14,7 +14,12 @@ from touka_local.helper_stepup import STEP_UP_FILE, HelperStepUp
 from touka_local.lease import LEASE_FILE, LeaseBook, LeaseSources
 from touka_local.presence import NativeDialogs
 from touka_local.totp import TOTP_PERIOD_SECONDS, code_at, time_step
-from touka_local.view import LEASE_VERIFY_INTRO, STEP_UP_RESET_TEXT, refusal_text
+from touka_local.view import (
+    LEASE_VERIFY_INTRO,
+    STEP_UP_RESET_TEXT,
+    lease_revoke_pending_text,
+    refusal_text,
+)
 
 if sys.platform == "win32":
     import tkinter
@@ -247,6 +252,19 @@ def test_revoking_needs_no_code_even_with_a_dialog_open(setup) -> None:
     with setup.dialogs.showing():
         setup.panel._revoke.invoke()
     assert setup.lease.status() is None
+
+
+def test_an_unreadable_lease_file_is_named_and_can_be_revoked(setup, monkeypatch) -> None:
+    """讀不到租約檔：說「讀不到」不是「存不進去」；收回可以按，刪不掉就照實說（DEV-B 第 2 輪）。"""
+    monkeypatch.setattr(setup.lease, "unreadable", lambda: True)
+    monkeypatch.setattr(setup.lease, "write_problem", lambda: "C:\\x\\lease.json")
+    setup.panel.tick(hidden=False)
+    text = setup.panel._lease_label.cget("text")
+    assert "讀不到租約檔" in text
+    assert "C:\\x\\lease.json" in text
+    assert str(setup.panel._revoke.cget("state")) == "normal"
+    setup.panel._revoke.invoke()
+    assert setup.said[-1] == lease_revoke_pending_text("C:\\x\\lease.json")
 
 
 def test_removing_needs_a_code_and_ends_the_lease(setup) -> None:

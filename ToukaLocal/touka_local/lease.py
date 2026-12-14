@@ -204,6 +204,8 @@ class LeaseBook:
         self._write_failed = False
         # 這一輪看過的最晚牆上時間：開著時往回調超過容許量就結束（不必等 seen 落盤）
         self._latest_wall = 0.0
+        # 讀不到時人按了收回、正式檔又刪不掉：記住，等讀得到時把開著的那筆結束（不讓收回被丟掉）
+        self._revoked_while_unknown: str | None = None
 
     # --- 讀檔 ---
 
@@ -223,15 +225,22 @@ class LeaseBook:
             with contextlib.suppress(OSError):
                 discard_leftovers(self._file)
             self._set_loaded(None)
+            self._revoked_while_unknown = None
             return
         except UnicodeDecodeError:
             self._set_loaded(None)
+            self._revoked_while_unknown = None
             return
         except OSError:
             with self._state_lock:
                 self._memory = _Memory(self._memory.version + 1, _UNKNOWN)
             return
-        self._set_loaded(_parse_open(text))
+        record = _parse_open(text)
+        self._set_loaded(record)
+        revoked, self._revoked_while_unknown = self._revoked_while_unknown, None
+        if record is not None and revoked is not None:
+            with self._state_lock:
+                self._end_locked(revoked)
 
     def _set_loaded(self, record: LeaseRecord | None) -> None:
         with self._state_lock:
@@ -313,10 +322,14 @@ class LeaseBook:
             with self._state_lock:
                 unknown = self._memory.state == _UNKNOWN
             if unknown:
-                with contextlib.suppress(OSError):
+                try:
                     remove_official(self._file)
-                    with self._state_lock:
-                        self._memory = _Memory(self._memory.version + 1, _NONE)
+                except OSError:
+                    self._revoked_while_unknown = reason
+                    return
+                with self._state_lock:
+                    self._memory = _Memory(self._memory.version + 1, _NONE)
+                self._revoked_while_unknown = None
                 return
         with self._state_lock:
             self._end_locked(reason)
@@ -349,6 +362,9 @@ class LeaseBook:
         with self._write_lock:
             with self._state_lock:
                 unknown = self._memory.state == _UNKNOWN
+            if unknown and self._revoked_while_unknown is not None:
+                with contextlib.suppress(OSError):
+                    remove_official(self._file)
             if unknown:
                 self._load_locked()
         self._look()
@@ -376,6 +392,11 @@ class LeaseBook:
             events = list(self._events)
             self._events.clear()
         return events
+
+    def unreadable(self) -> bool:
+        """租約檔讀不到（不是不存在）：給主視窗挑說法。"""
+        with self._state_lock:
+            return self._memory.state == _UNKNOWN
 
     def write_problem(self) -> str | None:
         """結束紀錄寫不進去、或租約檔讀不到時，給人手動刪的檔案路徑。"""

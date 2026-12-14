@@ -45,12 +45,14 @@ from touka_local.settings import ModeSwitches, Settings, load_settings
 from touka_local.totp import code_at, time_step
 from touka_local.tray import ICON_ALERT, MENU, STEP_LEASE, STEP_STOP_ALL, Tray, icon_kind
 from touka_local.view import (
+    LEASE_REVOKE_PENDING_NOTICE,
     LEASE_STOPPED_TEXT,
     QUIT_LABEL,
     TRAY_TITLE,
     close_hint_text,
     connection_text,
     lease_close_warning,
+    lease_revoke_pending_text,
     tray_notice,
     tray_tooltip,
 )
@@ -1101,6 +1103,16 @@ def test_stopping_everything_ends_the_lease_and_the_batch(main_window, monkeypat
     assert stops == [True]
     assert window._notice.cget("text") == LEASE_STOPPED_TEXT
     assert (TRAY_TITLE, LEASE_STOPPED_TEXT) in window._tray.notices
+
+
+def test_stopping_everything_with_a_locked_lease_file_says_so(main_window, monkeypatch) -> None:
+    """收回還沒做完（租約檔刪不掉）：主視窗寫路徑，通知只說去看主視窗（通知有長度上限）。"""
+    window, _switches, _helper = main_window
+    monkeypatch.setattr(window._service, "stop_running", lambda: None)
+    monkeypatch.setattr(window._lease, "write_problem", lambda: "C:\\x\\lease.json")
+    window._tray_menu.invoke(_menu_index(STEP_STOP_ALL))
+    assert window._notice.cget("text") == lease_revoke_pending_text("C:\\x\\lease.json")
+    assert (TRAY_TITLE, LEASE_REVOKE_PENDING_NOTICE) in window._tray.notices
 
 
 def test_a_lease_event_is_said_and_notified_once(main_window) -> None:

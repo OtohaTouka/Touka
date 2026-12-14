@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 from touka_local import lease as lease_module
 from touka_local.errors import Refused
-from touka_local.fsops import durable_write_text, temporary_path
+from touka_local.fsops import durable_write_text, remove_official, temporary_path
 from touka_local.helper_stepup import (
     STEP_UP_BROKEN,
     STEP_UP_NEWER,
@@ -35,6 +35,7 @@ from touka_local.lease import (
 )
 from touka_local.protocol import MAX_LEASE_SECONDS, NONCE
 from touka_local.view import (
+    LEASE_REVOKE_PENDING_NOTICE,
     TRAY_NOTICE_LIMIT,
     lease_event_text,
     lease_status_text,
@@ -480,6 +481,72 @@ def test_revoking_an_unreadable_lease_removes_the_file(
     assert _book(tmp_path, clock, context).report() is None
 
 
+def _never_removable(monkeypatch) -> list[bool]:
+    tries: list[bool] = []
+
+    def locked(_path) -> None:
+        tries.append(True)
+        raise PermissionError
+
+    monkeypatch.setattr(lease_module, "remove_official", locked)
+    return tries
+
+
+def test_a_revoke_while_the_file_is_locked_is_kept(tmp_path, clock, context, monkeypatch) -> None:
+    """讀不到也刪不掉時按收回：記住，讀得到時把開著的那筆結束（對抗式第 2 輪 MEDIUM）。"""
+    _started(tmp_path, clock, context)
+    blocked = _unreadable(monkeypatch)
+    tries = _never_removable(monkeypatch)
+    book = _book(tmp_path, clock, context)
+    book.end_now(REASON_STOPPED)
+    assert book.unreadable()
+    assert book.write_problem() == str(tmp_path / LEASE_FILE)
+    book.tick()
+    assert len(tries) == 2, "讀不到的期間每個 tick 再試著刪"
+    blocked[0] = False
+    book.tick()
+    assert book.report() is None
+    assert book.status() is None
+    assert _stored(tmp_path)["reason"] == REASON_STOPPED
+    assert [event.kind for event in book.take_events()] == [REASON_STOPPED]
+    assert _book(tmp_path, clock, context).report() is None
+
+
+def test_a_revoke_is_done_once_the_file_can_be_removed(
+    tmp_path, clock, context, monkeypatch
+) -> None:
+    _started(tmp_path, clock, context)
+    blocked = _unreadable(monkeypatch)
+    tries = _never_removable(monkeypatch)
+    book = _book(tmp_path, clock, context)
+    book.end_now(REASON_STOPPED)
+    monkeypatch.setattr(lease_module, "remove_official", remove_official)
+    book.tick()
+    assert not (tmp_path / LEASE_FILE).exists()
+    blocked[0] = False
+    book.tick()
+    assert tries == [True]
+    assert not (tmp_path / LEASE_FILE).exists()
+    assert not book.unreadable()
+    assert _book(tmp_path, clock, context).report() is None
+
+
+def test_a_locked_file_that_turns_out_ended_needs_nothing_more(
+    tmp_path, clock, context, monkeypatch
+) -> None:
+    book = _started(tmp_path, clock, context)
+    book.end_now(REASON_STOPPED)
+    blocked = _unreadable(monkeypatch)
+    _never_removable(monkeypatch)
+    reopened = _book(tmp_path, clock, context)
+    reopened.end_now(REASON_STOPPED)
+    blocked[0] = False
+    reopened.tick()
+    assert not reopened.unreadable()
+    assert reopened.report() is None
+    assert reopened.take_events() == []
+
+
 @pytest.mark.parametrize("field", ["start", "end", "seen"])
 def test_absurd_times_are_not_a_lease(tmp_path, clock, context, field) -> None:
     _started(tmp_path, clock, context)
@@ -672,6 +739,10 @@ def test_every_lease_event_has_a_short_notice(kind: str) -> None:
     text = lease_event_text(kind)
     assert text
     assert len(text) <= TRAY_NOTICE_LIMIT
+
+
+def test_the_pending_revoke_notice_is_short() -> None:
+    assert len(LEASE_REVOKE_PENDING_NOTICE) <= TRAY_NOTICE_LIMIT
 
 
 def test_the_two_touka_endings_say_different_things() -> None:

@@ -78,6 +78,7 @@ from touka_local.view import (
     EXEC_NAME_TITLE,
     EXEC_SCAN_TITLE,
     EXEC_SCAN_TITLE_PLAIN,
+    LEASE_REVOKE_PENDING_NOTICE,
     LEASE_STOPPED_TEXT,
     OPEN_ACKNOWLEDGE,
     OPEN_DEFAULT_WRITABLE,
@@ -105,6 +106,7 @@ from touka_local.view import (
     exec_scan_text,
     lease_close_warning,
     lease_event_text,
+    lease_revoke_pending_text,
     mode_status_text,
     open_outcome_text,
     open_paused_text,
@@ -1126,8 +1128,13 @@ class MainWindow:
         """系統匣「全部停止並收回租約」：不用驗證，收回租約並停下正在做的這批。"""
         self._lease.end_now(REASON_STOPPED)
         self._service.stop_running()
-        self._say(LEASE_STOPPED_TEXT)
-        self._notify(LEASE_STOPPED_TEXT)
+        problem = self._lease.write_problem()
+        if problem is None:
+            self._say(LEASE_STOPPED_TEXT)
+            self._notify(LEASE_STOPPED_TEXT)
+        else:
+            self._say(lease_revoke_pending_text(problem))
+            self._notify(LEASE_REVOKE_PENDING_NOTICE)
 
     def _show_window(self) -> None:
         self._root.deiconify()

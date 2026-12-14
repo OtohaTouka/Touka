@@ -660,9 +660,24 @@ _DAY: Final = 24 * _HOUR
 
 
 _LEASE_CLOSE_WARNING: Final = (
-    "租約的結束紀錄還沒存進去。現在結束小幫手，下次開啟時租約可能又出現；"
+    "租約檔有問題（讀不到，或結束紀錄存不進去）。現在結束小幫手，下次開啟時租約可能又出現；"
     "建議先刪掉這個檔再結束：{path}"
 )
+
+
+_LEASE_REVOKE_PENDING: Final = (
+    "租約收回了，但租約檔現在讀不到也刪不掉：小幫手開著時，讀得到就會把它結束。"
+    "結束小幫手之前，請先手動刪掉：{path}"
+)
+
+
+# 通知有長度上限、路徑可能很長：通知只說去看主視窗
+LEASE_REVOKE_PENDING_NOTICE: Final = "租約檔刪不掉，收回還沒做完。打開小幫手看說明。"
+
+
+def lease_revoke_pending_text(path: str) -> str:
+    """收回時租約檔讀不到也刪不掉：說實話，請人在結束小幫手前手動刪。"""
+    return _LEASE_REVOKE_PENDING.format(path=path)
 
 
 def lease_close_warning(path: str) -> str:

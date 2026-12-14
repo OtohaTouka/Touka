@@ -1470,27 +1470,26 @@ def test_only_the_lease_panel_starts_leases_and_changes_step_up() -> None:
 
 
 _EXPAND_FOR_LEASE = "expand_for_lease"
-_TRAY_STEP_HANDLER = ("app.py", "_run_tray_steps")
+_TRAY_STEP_HANDLER = ("app.py", "MainWindow._run_tray_steps")
 
 
 def _expand_uses(tree: ast.AST) -> list[str]:
-    """``expand_for_lease`` 出現在哪個函式（定義本身不算）。"""
-    found = []
-    for function in ast.walk(tree):
-        if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
-            continue
-        for node in ast.walk(function):
-            name = node.attr if isinstance(node, ast.Attribute) else getattr(node, "id", None)
-            if name == _EXPAND_FOR_LEASE:
-                found.append(function.name)
-    top = [
-        node
-        for node in ast.walk(tree)
-        if (isinstance(node, ast.Attribute) and node.attr == _EXPAND_FOR_LEASE)
-        or (isinstance(node, ast.Name) and node.id == _EXPAND_FOR_LEASE)
-    ]
-    # 函式外面（模組層、類別層）的用法也要抓到；巢狀函式會重複算，只看有沒有多出來
-    return found if len(top) <= len(found) else [*found, "<module>"]
+    """``expand_for_lease`` 每出現一次，記它所在的位置（類別.函式；模組層是 ``<module>``）。"""
+    found: list[str] = []
+
+    def visit(node: ast.AST, owner: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
+                visit(child, child.name if owner == "<module>" else f"{owner}.{child.name}")
+                continue
+            if (isinstance(child, ast.Attribute) and child.attr == _EXPAND_FOR_LEASE) or (
+                isinstance(child, ast.Name) and child.id == _EXPAND_FOR_LEASE
+            ):
+                found.append(owner)
+            visit(child, owner)
+
+    visit(tree, "<module>")
+    return found
 
 
 def test_only_the_tray_step_handler_expands_the_code_field() -> None:
@@ -1502,9 +1501,21 @@ def test_only_the_tray_step_handler_expands_the_code_field() -> None:
     assert places == [_TRAY_STEP_HANDLER]
 
 
-def test_the_expand_check_sees_module_level_uses() -> None:
-    assert _expand_uses(ast.parse("go = panel.expand_for_lease")) == ["<module>"]
-    assert _expand_uses(ast.parse("def f():\n    p.expand_for_lease()")) == ["f"]
+@pytest.mark.parametrize(
+    ("source", "where"),
+    [
+        ("go = panel.expand_for_lease", ["<module>"]),
+        ("def f():\n    p.expand_for_lease()", ["f"]),
+        (
+            "class Other:\n    def _run_tray_steps(self):\n        p.expand_for_lease()",
+            ["Other._run_tray_steps"],
+        ),
+        ("class C:\n    go = expand_for_lease", ["C"]),
+        ("def f():\n    def g():\n        p.expand_for_lease()", ["f.g"]),
+    ],
+)
+def test_the_expand_check_names_each_place(source: str, where: list[str]) -> None:
+    assert _expand_uses(ast.parse(source)) == where
 
 
 def test_only_the_step_up_module_makes_lease_proofs() -> None:

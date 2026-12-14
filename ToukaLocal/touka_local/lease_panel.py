@@ -24,6 +24,7 @@ from touka_local.view import (
     LEASE_VERIFY_INTRO,
     STEP_UP_ACCOUNT_NAME,
     STEP_UP_RESET_TEXT,
+    lease_revoke_pending_text,
     lease_status_text,
     refusal_text,
     step_up_status_text,
@@ -64,6 +65,7 @@ _REGISTERED: Final = "已登記驗證碼 App。"
 _REMOVED: Final = "已移除驗證碼 App；租約也結束了。"
 _REVOKED: Final = "租約收回了。"
 _LEASE_NOT_WRITTEN: Final = "租約的結束紀錄存不進去，小幫手會一直重試；也可以手動刪掉 {path}"
+_LEASE_UNREADABLE: Final = "讀不到租約檔，暫時不讓 Touka 用。可以按「收回租約」，或手動刪掉 {path}"
 
 
 class LeasePanel:
@@ -166,7 +168,8 @@ class LeasePanel:
         text = lease_status_text(status)
         problem = self._lease.write_problem()
         if problem is not None:
-            text = f"{text}\n{_LEASE_NOT_WRITTEN.format(path=problem)}"
+            note = _LEASE_UNREADABLE if self._lease.unreadable() else _LEASE_NOT_WRITTEN
+            text = f"{text}\n{note.format(path=problem)}"
         self._lease_label.configure(text=text)
         # 讀不到租約檔時也能收回（刪掉正式檔）
         revocable = status is not None or problem is not None
@@ -241,9 +244,10 @@ class LeasePanel:
         return _REMOVED
 
     def _revoke_lease(self) -> None:
-        """不用驗證。租約檔讀不到時刪掉正式檔。"""
+        """不用驗證。租約檔讀不到時刪掉正式檔；刪不掉就照實說。"""
         self._lease.end_now(REASON_STOPPED)
-        self._say(_REVOKED)
+        problem = self._lease.write_problem()
+        self._say(_REVOKED if problem is None else lease_revoke_pending_text(problem))
 
     def _reset(self) -> None:
         with self._dialogs.showing():
