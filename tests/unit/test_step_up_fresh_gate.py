@@ -153,6 +153,30 @@ def test_ticket_for_another_body_query_or_path_is_refused(client):
         assert resp.status_code == 403
 
 
+def test_a_wrong_ticket_does_not_write_the_users_file(client, monkeypatch):
+    """票對不上（亂填、已用過、別的請求的）就不進寫入：不能每次請求都重寫 users.json（D9）."""
+    user_id, sid, token = _login("on@test.com")
+    _enroll(user_id)
+    digest = _required_digest(client.post("/act", json={"x": 1}, headers=_bearer(token)))
+    _seed_ticket(user_id, sid, digest)
+    writes: list[int] = []
+    original = AuthService._write_users
+
+    def _counting(self, users):
+        writes.append(1)
+        return original(self, users)
+
+    monkeypatch.setattr(AuthService, "_write_users", _counting)
+    for headers in (
+        _bearer(token, **{HEADER: "bogus"}),
+        _bearer(token, **{HEADER: TICKET}),  # 下面的內容不同：摘要對不上
+    ):
+        assert client.post("/act", json={"x": 2}, headers=headers).status_code == 403
+    assert writes == []
+    ok = client.post("/act", json={"x": 1}, headers=_bearer(token, **{HEADER: TICKET}))
+    assert ok.status_code == 200 and writes == [1]  # 對得上才作廢（寫一次）
+
+
 def test_expired_or_future_ticket_is_refused(client):
     user_id, sid, token = _login("on@test.com")
     _enroll(user_id)
@@ -203,12 +227,15 @@ def test_digest_includes_the_x_agent_id(client):
     assert resp.status_code == 403
 
 
-def test_agent_card_passes_only_while_nobody_is_enrolled(client):
+def test_agent_card_passes_only_while_no_admin_is_enrolled(client):
     app.dependency_overrides[get_verified_identity] = lambda: AgentIdentity(
         agent_id="DebugAgent", is_human=False
     )
     assert client.post("/act", json={"x": 1}).status_code == 200
-    user_id, _, _ = _login("on@test.com")
+    plain_id, _, _ = _login("plain@test.com")
+    _enroll(plain_id)  # 只有一般使用者打開不觸發（PR 2a，和 D6 同一個條件）
+    assert client.post("/act", json={"x": 1}).status_code == 200
+    user_id, _, _ = _login("on@test.com", role="admin")
     _enroll(user_id)
     resp = client.post("/act", json={"x": 1})
     assert resp.status_code == 403

@@ -102,6 +102,7 @@ from .routers.setup import router as setup_router
 from .routers.skills import router as skills_router  # Add this
 from .routers.souls import router as souls_router
 from .routers.stats import router as stats_router
+from .routers.step_up import router as step_up_router
 from .routers.system import router as system_router
 from .routers.terminal import router as terminal_router
 from .routers.tools_approval import router as tools_approval_router
@@ -109,6 +110,7 @@ from .routers.ui_interjections import router as ui_interjections_router
 from .routers.ui_sessions import router as ui_sessions_router
 from .services import audit_service, avatar_service
 from .services.auth_service import AuthService
+from .services.authorization_gateway import step_up_gate
 from .services.auto_reviewer import auto_reviewer
 from .services.autonomy import autonomy_service
 from .services.backup_scheduler_service import backup_scheduler
@@ -664,7 +666,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await _cleanup_proxy_runtime(app, resources)
 
 
-app = FastAPI(title="Touka Proxy", version="0.4.1", lifespan=lifespan)
+# ADR-0352 PR 2a：本人驗證的驗證閘掛在全 app，排在每個路由（含 WebSocket）的依賴前面；
+# 一定要在 include_router 之前設，路由才會帶到它（守衛：tests/unit/test_step_up_route_levels.py）
+app = FastAPI(
+    title="Touka Proxy", version="0.4.1", lifespan=lifespan,
+    dependencies=[Depends(step_up_gate)],
+)
 
 
 # --- Sovereign Output Router (SSOT: 依照 Agent ID 隔離輸出服務) ---
@@ -788,6 +795,7 @@ CORE_ROUTERS = [
     local_bridge_router,
     dev_channel_router,  # ADR-0335：開發者通道（暫時功能）
     tools_approval_router,
+    step_up_router,  # ADR-0352 PR 2a：/auth/step-up/*
 ]
 
 # 定義僅使用原路徑的業務路由器

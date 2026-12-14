@@ -1,14 +1,14 @@
 """本人驗證端點 ``/auth/step-up/*``（ADR-0352）。
 
-正式 app 的 ``CORE_ROUTERS`` 到 PR 2（前端）才加，目前只有測試掛這個 router：
-``/auth/register`` 是公開的，先掛上的話，任何人都能自己註冊、直接打 API 登記，沒登記的
-管理員就不能停權或刪除那個帳號。
+PR 2a 起掛在正式 app 的 ``CORE_ROUTERS``（``/v1`` 對等）。驗證閘不檢查這些端點（等級 ``SELF``），
+要票的已掛 ``require_fresh_verification``。PR 2c 合併前不能從關閉打開
+（``STEP_UP_ENROLLMENT_OPEN``）。
 
 每個端點都要 Bearer 的 access token 而且要帶 ``sid``（``get_current_user_session``）。
 會改東西的端點先查來源（``verify_origin``，掛成路由的依賴、排在當下驗證之前：來源不對的請求
 不會把票作廢）；回傳秘密、登記憑證、恢復碼、票或 challenge 的回應不給快取。通行密鑰的
-options 與 verify 依 sid 限速（核對失敗不算兩層失敗；限速讓同一處不能拿大量請求反覆重寫
-users.json）。
+options、verify 與 TOTP 的 confirm、verify 依 sid 共用一份限速（PR 2a D9；限速讓同一處不能拿
+大量請求反覆重寫 users.json）。
 """
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -35,18 +35,18 @@ from src.models.step_up import (
 )
 from src.routers.auth import UserSession, get_current_user_session
 from src.services.authorization_gateway import require_fresh_verification
-from src.services.step_up_core import current_time
 from src.services.step_up_reconfirm_service import StepUpReconfirmService
 from src.services.step_up_service import FreshVerification, StepUpService
 from src.services.step_up_webauthn_service import StepUpWebAuthnService
 from src.utils import step_up_policy as policy
 from src.utils.csrf_guard import verify_origin
 from src.utils.rate_limiter import RateLimiter
+from src.utils.time_utils import get_current_epoch
 
 router = APIRouter(prefix="/auth/step-up", tags=["auth"])
 
-_passkey_attempts = RateLimiter(
-    max_attempts=policy.WEBAUTHN_ATTEMPTS_PER_WINDOW, window_sec=policy.WEBAUTHN_ATTEMPT_WINDOW_SEC
+_step_up_attempts = RateLimiter(
+    max_attempts=policy.STEP_UP_ATTEMPTS_PER_WINDOW, window_sec=policy.STEP_UP_ATTEMPT_WINDOW_SEC
 )
 
 
@@ -58,13 +58,13 @@ def _check_origin(request: Request) -> None:
     verify_origin(request)
 
 
-def _count_passkey_attempt(sid: str) -> None:
-    at = current_time()
-    if not _passkey_attempts.is_allowed(sid, at):
+def _count_attempt(sid: str) -> None:
+    at = int(get_current_epoch())
+    if not _step_up_attempts.is_allowed(sid, at):
         raise ToukaException(
-            ErrorCode.AUTH_STEP_UP_LOCKED, retry_after=policy.WEBAUTHN_ATTEMPT_WINDOW_SEC
+            ErrorCode.AUTH_STEP_UP_LOCKED, retry_after=policy.STEP_UP_ATTEMPT_WINDOW_SEC
         )
-    _passkey_attempts.record(sid, at)
+    _step_up_attempts.record(sid, at)
 
 
 # 路由裝飾器的依賴先於參數裡的依賴解算
@@ -88,6 +88,7 @@ async def step_up_totp_begin(
 ) -> TotpEnrollmentStart:
     """開始登記驗證碼 App：關閉時要密碼；已打開（換手機、加一種）要當下驗證的票。"""
     _no_store(response)
+    _count_attempt(session.sid)  # 每次要跑 bcrypt、整份寫 users.json（DEV-B 資安 L2）
     return StepUpService().begin_totp(
         session.user.id, session.sid, current_password=body.current_password, fresh=fresh
     )
@@ -99,8 +100,9 @@ async def step_up_totp_confirm(
     response: Response,
     session: UserSession = Depends(get_current_user_session),  # noqa: B008
 ) -> TotpConfirmResult:
-    """用登記憑證＋App 上的碼確認；從關閉打開或用恢復碼換掉時附上新的恢復碼。"""
+    """用登記憑證＋App 上的碼確認；從關閉打開或用恢復碼換掉時附上新的恢復碼。依 sid 限速。"""
     _no_store(response)
+    _count_attempt(session.sid)
     return StepUpService().confirm_totp(
         session.user.id, session.sid, pending_token=body.pending_token, code=body.code
     )
@@ -118,6 +120,7 @@ async def step_up_webauthn_begin(
 ) -> WebAuthnRegistrationStart:
     """開始登記通行密鑰：關閉時要密碼；已打開要當下驗證的票，最多 10 把。"""
     _no_store(response)
+    _count_attempt(session.sid)
     return StepUpWebAuthnService().begin(
         session.user.id, session.sid, current_password=body.current_password, fresh=fresh
     )
@@ -133,7 +136,7 @@ async def step_up_webauthn_confirm(
 ) -> TotpConfirmResult:
     """用登記憑證＋瀏覽器的回應確認；從關閉打開或用恢復碼重新開始時附上新的恢復碼。依 sid 限速。"""
     _no_store(response)
-    _count_passkey_attempt(session.sid)
+    _count_attempt(session.sid)
     return StepUpWebAuthnService().confirm(
         session.user.id, session.sid, pending_token=body.pending_token,
         credential=body.credential, name=body.name,
@@ -149,7 +152,7 @@ async def step_up_webauthn_options(
 ) -> WebAuthnAssertionOptions:
     """驗證用的選項（列這個帳號能用的每一把）；依 sid 限速。"""
     _no_store(response)
-    _count_passkey_attempt(session.sid)
+    _count_attempt(session.sid)
     return StepUpWebAuthnService().options(session.user.id, session.sid)
 
 
@@ -159,10 +162,13 @@ async def step_up_verify(
     response: Response,
     session: UserSession = Depends(get_current_user_session),  # noqa: B008
 ) -> StepUpVerifyResult:
-    """驗證這處（TOTP 碼或通行密鑰）；帶 ``digest``（403 回應給的摘要）時另發一張單次票。"""
+    """驗證這處（TOTP 碼或通行密鑰）；帶 ``digest``（403 回應給的摘要）時另發一張單次票.
+
+    依 sid 限速。
+    """
     _no_store(response)
+    _count_attempt(session.sid)
     if body.method == "webauthn" and body.credential is not None:
-        _count_passkey_attempt(session.sid)
         return StepUpWebAuthnService().verify(
             session.user.id, session.sid, credential=body.credential, digest=body.digest
         )
@@ -179,6 +185,7 @@ async def step_up_recovery(
 ) -> TotpEnrollmentStart:
     """密碼＋一組恢復碼：重新登記驗證碼 App（不受暫停影響，只受這處的嘗試上限）。"""
     _no_store(response)
+    _count_attempt(session.sid)
     return StepUpService().recover(
         session.user.id, session.sid, current_password=body.current_password, code=body.code
     )
@@ -194,6 +201,7 @@ async def step_up_recovery_webauthn(
 ) -> WebAuthnRegistrationStart:
     """密碼＋一組恢復碼：改用通行密鑰重新開始。"""
     _no_store(response)
+    _count_attempt(session.sid)
     return StepUpWebAuthnService().recover(
         session.user.id, session.sid, current_password=body.current_password, code=body.code
     )
@@ -210,7 +218,7 @@ async def step_up_recovery_webauthn_retry(
 ) -> WebAuthnRegistrationStart:
     """通行密鑰的恢復登記失敗後重拿選項，不必再用一組恢復碼。依 sid 限速。"""
     _no_store(response)
-    _count_passkey_attempt(session.sid)
+    _count_attempt(session.sid)
     return StepUpWebAuthnService().retry_recovery(
         session.user.id, session.sid, pending_token=body.pending_token
     )
@@ -235,8 +243,12 @@ async def step_up_reconfirm_begin(
     session: UserSession = Depends(get_current_user_session),  # noqa: B008
     fresh: FreshVerification = Depends(require_fresh_verification),  # noqa: B008
 ) -> ReconfirmStart:
-    """重新確認還原帶回來的方式，第一步：當下驗證的票＋密碼＋指定哪一個。"""
+    """重新確認還原帶回來的方式，第一步：當下驗證的票＋密碼＋指定哪一個.
+
+    依 sid 限速，在比對密碼之前。
+    """
     _no_store(response)
+    _count_attempt(session.sid)
     return StepUpReconfirmService().begin(
         session.user.id, session.sid, current_password=body.current_password,
         method=body.method, credential_id=body.credential_id, fresh=fresh,
@@ -249,7 +261,7 @@ async def step_up_reconfirm_confirm(
     session: UserSession = Depends(get_current_user_session),  # noqa: B008
 ) -> StepUpStatus:
     """第二步：那個方式本身的證明；成功後它就能用了。依 sid 限速。"""
-    _count_passkey_attempt(session.sid)
+    _count_attempt(session.sid)
     StepUpReconfirmService().confirm(
         session.user.id, session.sid, reconfirm_token=body.reconfirm_token,
         code=body.code, credential=body.credential,

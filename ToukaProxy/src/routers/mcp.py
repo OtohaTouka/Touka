@@ -56,7 +56,11 @@ from src.protocols.mcp.mrtr import (
     McpMrtrError,
 )
 from src.protocols.mcp.sdk_adapter import UNKNOWN_PROTOCOL_VERSION
-from src.services.authorization_gateway import require_human_requester, require_privileged
+from src.services.authorization_gateway import (
+    require_fresh_now,
+    require_human_requester,
+    require_privileged,
+)
 from src.services.hooks.lifecycle import notify_config_change
 from src.services.identity_router import get_verified_identity
 from src.services.isolation.consent import Consent
@@ -344,7 +348,8 @@ async def restart_mcp_server(
 
     不寫設定、只重生已設定的伺服器（破壞性低）；但**會中斷該伺服器進行中的工具呼叫**。
     回傳重啟後的最新狀態供前端即時更新。body 帶 ``isolation_ack`` 時是手動啟動等隔離的
-    自建 MCP：要人類請求者，``generation``、``bound`` 與降級去處都要和現在的一樣。
+    自建 MCP：要人類請求者，``generation``、``bound`` 與降級去處都要和現在的一樣；同意降低隔離
+    （去處可以是不隔離直接跑）要當下驗證（ADR-0352 PR 2a D7-7）。
     """
     verify_origin(http_request)
     # protocol_manager 為 main 模組單例；router 於頂層 import main 會循環，故同 list 端點於
@@ -359,6 +364,8 @@ async def restart_mcp_server(
             ErrorCode.VALIDATION_ERROR,
             detail_override=f"找不到 MCP 伺服器：{server_name}",
         )
+    if body is not None and body.isolation_ack is not None:
+        await require_fresh_now(http_request)
     try:
         if body is not None and body.isolation_ack is not None:
             ok = await _manual_start(server_name, body, identity, protocol_manager, http_request)

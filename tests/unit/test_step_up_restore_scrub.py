@@ -59,6 +59,22 @@ def test_scrub_clears_verification_but_keeps_enrolment():
     assert cleaned["users"][1] == {"id": "u2", "email": "b@test.com"}
 
 
+@pytest.mark.parametrize("current_value", [None, 999])
+def test_restore_keeps_the_backups_temp_password_flag(current_value):
+    """「請改密碼」跟著備份裡的密碼雜湊走：還原後等於備份裡的值（PR 2a D13）。"""
+    mod = _load()
+    backup = _users_doc()
+    backup["users"][0]["step_up"]["temp_password_set_at"] = 1700000000
+    current = _users_doc()
+    current["users"][0]["step_up"]["temp_password_set_at"] = current_value
+    cleaned = json.loads(
+        mod.scrub_step_up_verification(
+            json.dumps(backup).encode(), json.dumps(current).encode()
+        )
+    )
+    assert cleaned["users"][0]["step_up"]["temp_password_set_at"] == 1700000000
+
+
 def test_scrub_returns_unreadable_input_untouched():
     mod = _load()
     for raw in (b"{not json", b"[]", b'{"users": "x"}', "雜".encode()):

@@ -161,6 +161,9 @@ class StepUpState(BaseModel):
     disabled_at: int | None = None
     # 最後套用過的管理員重設請求（同一份請求只套用一次）
     last_reset_request_id: str | None = None
+    # 主機重設用暫時密碼的時間（PR 2a D13）；本人或管理員改密碼時清掉。不用 is_temp_password：
+    # 那個旗標同時決定系統有沒有人認領（ADR-0144）
+    temp_password_set_at: int | None = None
 
     @field_validator("recovery_code_hashes")
     @classmethod
@@ -364,3 +367,5 @@ class StepUpStatus(BaseModel):
     recovery_in_progress_until: int | None = None
     recovery_codes_issued_at: int | None = None
     webauthn_origins: list[str] = Field(default_factory=list)
+    # 主機重設帶了暫時密碼、還沒改（PR 2a D13；前端據此提示「請改密碼」）
+    temp_password_pending: bool = False

@@ -199,6 +199,8 @@ def test_temp_password_replaces_the_password_and_keeps_the_install_claimed(auth,
     # 不設 is_temp_password：單人安裝設了就回到沒人認領，免登入的本機發卡重新打開（禁令 60）
     assert not user.is_temp_password and auth.any_claimed_user()
     assert user.password_changed_at == clock.now and user.refresh_sessions == []
+    # PR 2a D13：記下暫時密碼的時間，狀態據此提示「請改密碼」
+    assert user.step_up.temp_password_set_at == clock.now
 
 
 def test_temp_password_logs_out_everywhere_even_if_the_request_keeps_sessions(auth, clock):

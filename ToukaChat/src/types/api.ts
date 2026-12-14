@@ -924,7 +924,8 @@ export interface paths {
          *
          *     不寫設定、只重生已設定的伺服器（破壞性低）；但**會中斷該伺服器進行中的工具呼叫**。
          *     回傳重啟後的最新狀態供前端即時更新。body 帶 ``isolation_ack`` 時是手動啟動等隔離的
-         *     自建 MCP：要人類請求者，``generation``、``bound`` 與降級去處都要和現在的一樣。
+         *     自建 MCP：要人類請求者，``generation``、``bound`` 與降級去處都要和現在的一樣；同意降低隔離
+         *     （去處可以是不隔離直接跑）要當下驗證（ADR-0352 PR 2a D7-7）。
          */
         post: operations["restart_mcp_server_v1_mcp__server_name__restart_post"];
         delete?: never;
@@ -1213,7 +1214,8 @@ export interface paths {
          *
          *     不寫設定、只重生已設定的伺服器（破壞性低）；但**會中斷該伺服器進行中的工具呼叫**。
          *     回傳重啟後的最新狀態供前端即時更新。body 帶 ``isolation_ack`` 時是手動啟動等隔離的
-         *     自建 MCP：要人類請求者，``generation``、``bound`` 與降級去處都要和現在的一樣。
+         *     自建 MCP：要人類請求者，``generation``、``bound`` 與降級去處都要和現在的一樣；同意降低隔離
+         *     （去處可以是不隔離直接跑）要當下驗證（ADR-0352 PR 2a D7-7）。
          */
         post: operations["restart_mcp_server_mcp__server_name__restart_post"];
         delete?: never;
@@ -5203,7 +5205,8 @@ export interface paths {
          * @description 匯入設定快照（admin）。破壞性 → 套用時採密碼重輸（DA25）＋匯入前自動備份。
          *
          *     ``dry_run=true``：只驗證與預覽（免密碼，唯讀、不寫入），供前端確認前預覽。
-         *     實際套用：admin＋CSRF＋密碼重輸；先建還原點（自動備份），再合併／覆蓋寫入並熱載入。
+         *     實際套用：admin＋CSRF＋當下驗證（ADR-0352 PR 2a D7-3）＋密碼重輸；先建還原點（自動備份），
+         *     再合併／覆蓋寫入並熱載入。
          *     無自動回滾——不滿意時以回傳的 ``pre_import_backup`` 經 /system/restore/run 手動還原。
          */
         post: operations["import_settings_v1_system_settings_import_post"];
@@ -5445,7 +5448,8 @@ export interface paths {
          * @description 匯入設定快照（admin）。破壞性 → 套用時採密碼重輸（DA25）＋匯入前自動備份。
          *
          *     ``dry_run=true``：只驗證與預覽（免密碼，唯讀、不寫入），供前端確認前預覽。
-         *     實際套用：admin＋CSRF＋密碼重輸；先建還原點（自動備份），再合併／覆蓋寫入並熱載入。
+         *     實際套用：admin＋CSRF＋當下驗證（ADR-0352 PR 2a D7-3）＋密碼重輸；先建還原點（自動備份），
+         *     再合併／覆蓋寫入並熱載入。
          *     無自動回滾——不滿意時以回傳的 ``pre_import_backup`` 經 /system/restore/run 手動還原。
          */
         post: operations["import_settings_system_settings_import_post"];
@@ -5515,6 +5519,9 @@ export interface paths {
         /**
          * Save Session
          * @description Create or update a specific chat session.
+         *
+         *     模式往上切到 Auto／YOLO（對話還不存在時當作從 Manual）要當下驗證（ADR-0352 PR 2a D7-1）；
+         *     切回 Manual 不用驗，可以用 ``POST /ui/sessions/{id}/manual``。
          */
         post: operations["save_session_v1_ui_sessions__session_id__post"];
         /**
@@ -5561,6 +5568,30 @@ export interface paths {
         get: operations["get_session_stream_state_v1_ui_sessions__session_id__stream_state_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/sessions/{session_id}/manual": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Downgrade Session To Manual
+         * @description 把對話切回 Manual（ADR-0352 PR 2a D7-2）：沒驗證也能做（等級 ``NONE``），只會往下降.
+         *
+         *     權限同存檔（能寫這段對話；交易內重驗，不通過回 403）。不收前端帶的版本；本來就是 Manual
+         *     時不寫、回目前的版本；對話不存在（含無痕）回 ``SESSION_NOT_FOUND``。回應的版本可以直接拿來
+         *     做下一次整份存檔。不影響正在跑的那一輪（模式在每輪開頭讀），要立刻停下來用停止。
+         */
+        post: operations["downgrade_session_to_manual_v1_ui_sessions__session_id__manual_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5709,6 +5740,9 @@ export interface paths {
         /**
          * Save Project
          * @description 儲存或更新專案。
+         *
+         *     新建專案或 ``root_path`` 改變時要當下驗證（ADR-0352 PR 2a D7-5；``root_path`` 決定靈魂碰得到
+         *     哪個資料夾）；判斷在鎖裡對照當下那一列。只改名稱、說明照路由等級（1 小時）。
          */
         post: operations["save_project_v1_ui_projects_save_post"];
         delete?: never;
@@ -5884,6 +5918,9 @@ export interface paths {
         /**
          * Save Session
          * @description Create or update a specific chat session.
+         *
+         *     模式往上切到 Auto／YOLO（對話還不存在時當作從 Manual）要當下驗證（ADR-0352 PR 2a D7-1）；
+         *     切回 Manual 不用驗，可以用 ``POST /ui/sessions/{id}/manual``。
          */
         post: operations["save_session_ui_sessions__session_id__post"];
         /**
@@ -5930,6 +5967,30 @@ export interface paths {
         get: operations["get_session_stream_state_ui_sessions__session_id__stream_state_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/manual": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Downgrade Session To Manual
+         * @description 把對話切回 Manual（ADR-0352 PR 2a D7-2）：沒驗證也能做（等級 ``NONE``），只會往下降.
+         *
+         *     權限同存檔（能寫這段對話；交易內重驗，不通過回 403）。不收前端帶的版本；本來就是 Manual
+         *     時不寫、回目前的版本；對話不存在（含無痕）回 ``SESSION_NOT_FOUND``。回應的版本可以直接拿來
+         *     做下一次整份存檔。不影響正在跑的那一輪（模式在每輪開頭讀），要立刻停下來用停止。
+         */
+        post: operations["downgrade_session_to_manual_ui_sessions__session_id__manual_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6078,6 +6139,9 @@ export interface paths {
         /**
          * Save Project
          * @description 儲存或更新專案。
+         *
+         *     新建專案或 ``root_path`` 改變時要當下驗證（ADR-0352 PR 2a D7-5；``root_path`` 決定靈魂碰得到
+         *     哪個資料夾）；判斷在鎖裡對照當下那一列。只改名稱、說明照路由等級（1 小時）。
          */
         post: operations["save_project_ui_projects_save_post"];
         delete?: never;
@@ -8000,6 +8064,654 @@ export interface paths {
          */
         post: operations["cancel_tool_interaction_tools_cancel__exec_id__post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Step Up Status
+         * @description 這個帳號有沒有打開本人驗證、有哪些方式、這處多久前驗證過；不含任何秘密。
+         */
+        get: operations["step_up_status_v1_auth_step_up_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/totp/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Totp Begin
+         * @description 開始登記驗證碼 App：關閉時要密碼；已打開（換手機、加一種）要當下驗證的票。
+         */
+        post: operations["step_up_totp_begin_v1_auth_step_up_totp_begin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/totp/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Totp Confirm
+         * @description 用登記憑證＋App 上的碼確認；從關閉打開或用恢復碼換掉時附上新的恢復碼。依 sid 限速。
+         */
+        post: operations["step_up_totp_confirm_v1_auth_step_up_totp_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/webauthn/register/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Webauthn Begin
+         * @description 開始登記通行密鑰：關閉時要密碼；已打開要當下驗證的票，最多 10 把。
+         */
+        post: operations["step_up_webauthn_begin_v1_auth_step_up_webauthn_register_begin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/webauthn/register/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Webauthn Confirm
+         * @description 用登記憑證＋瀏覽器的回應確認；從關閉打開或用恢復碼重新開始時附上新的恢復碼。依 sid 限速。
+         */
+        post: operations["step_up_webauthn_confirm_v1_auth_step_up_webauthn_register_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/webauthn/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Webauthn Options
+         * @description 驗證用的選項（列這個帳號能用的每一把）；依 sid 限速。
+         */
+        post: operations["step_up_webauthn_options_v1_auth_step_up_webauthn_options_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Verify
+         * @description 驗證這處（TOTP 碼或通行密鑰）；帶 ``digest``（403 回應給的摘要）時另發一張單次票.
+         *
+         *     依 sid 限速。
+         */
+        post: operations["step_up_verify_v1_auth_step_up_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/recovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Recovery
+         * @description 密碼＋一組恢復碼：重新登記驗證碼 App（不受暫停影響，只受這處的嘗試上限）。
+         */
+        post: operations["step_up_recovery_v1_auth_step_up_recovery_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/recovery/webauthn": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Recovery Webauthn
+         * @description 密碼＋一組恢復碼：改用通行密鑰重新開始。
+         */
+        post: operations["step_up_recovery_webauthn_v1_auth_step_up_recovery_webauthn_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/recovery/webauthn/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Recovery Webauthn Retry
+         * @description 通行密鑰的恢復登記失敗後重拿選項，不必再用一組恢復碼。依 sid 限速。
+         */
+        post: operations["step_up_recovery_webauthn_retry_v1_auth_step_up_recovery_webauthn_retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/recovery-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Regenerate Codes
+         * @description 重發 10 組恢復碼（舊的作廢）；要當下驗證。
+         */
+        post: operations["step_up_regenerate_codes_v1_auth_step_up_recovery_codes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/reconfirm/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Reconfirm Begin
+         * @description 重新確認還原帶回來的方式，第一步：當下驗證的票＋密碼＋指定哪一個.
+         *
+         *     依 sid 限速，在比對密碼之前。
+         */
+        post: operations["step_up_reconfirm_begin_v1_auth_step_up_reconfirm_begin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/reconfirm/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Reconfirm Confirm
+         * @description 第二步：那個方式本身的證明；成功後它就能用了。依 sid 限速。
+         */
+        post: operations["step_up_reconfirm_confirm_v1_auth_step_up_reconfirm_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/totp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Step Up Totp Remove
+         * @description 移除驗證碼 App；之後沒有能用的方式就是關閉本人驗證。要當下驗證。
+         */
+        delete: operations["step_up_totp_remove_v1_auth_step_up_totp_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/webauthn/{credential_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Step Up Webauthn Remove
+         * @description 移除一把通行密鑰；之後沒有能用的方式就是關閉本人驗證。要當下驗證。
+         */
+        delete: operations["step_up_webauthn_remove_v1_auth_step_up_webauthn__credential_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Step Up Turn Off
+         * @description 關閉本人驗證：清掉所有方式與恢復碼、每處的驗證狀態。要當下驗證。
+         */
+        delete: operations["step_up_turn_off_v1_auth_step_up_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Step Up Status
+         * @description 這個帳號有沒有打開本人驗證、有哪些方式、這處多久前驗證過；不含任何秘密。
+         */
+        get: operations["step_up_status_auth_step_up_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/totp/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Totp Begin
+         * @description 開始登記驗證碼 App：關閉時要密碼；已打開（換手機、加一種）要當下驗證的票。
+         */
+        post: operations["step_up_totp_begin_auth_step_up_totp_begin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/totp/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Totp Confirm
+         * @description 用登記憑證＋App 上的碼確認；從關閉打開或用恢復碼換掉時附上新的恢復碼。依 sid 限速。
+         */
+        post: operations["step_up_totp_confirm_auth_step_up_totp_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/webauthn/register/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Webauthn Begin
+         * @description 開始登記通行密鑰：關閉時要密碼；已打開要當下驗證的票，最多 10 把。
+         */
+        post: operations["step_up_webauthn_begin_auth_step_up_webauthn_register_begin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/webauthn/register/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Webauthn Confirm
+         * @description 用登記憑證＋瀏覽器的回應確認；從關閉打開或用恢復碼重新開始時附上新的恢復碼。依 sid 限速。
+         */
+        post: operations["step_up_webauthn_confirm_auth_step_up_webauthn_register_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/webauthn/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Webauthn Options
+         * @description 驗證用的選項（列這個帳號能用的每一把）；依 sid 限速。
+         */
+        post: operations["step_up_webauthn_options_auth_step_up_webauthn_options_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Verify
+         * @description 驗證這處（TOTP 碼或通行密鑰）；帶 ``digest``（403 回應給的摘要）時另發一張單次票.
+         *
+         *     依 sid 限速。
+         */
+        post: operations["step_up_verify_auth_step_up_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/recovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Recovery
+         * @description 密碼＋一組恢復碼：重新登記驗證碼 App（不受暫停影響，只受這處的嘗試上限）。
+         */
+        post: operations["step_up_recovery_auth_step_up_recovery_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/recovery/webauthn": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Recovery Webauthn
+         * @description 密碼＋一組恢復碼：改用通行密鑰重新開始。
+         */
+        post: operations["step_up_recovery_webauthn_auth_step_up_recovery_webauthn_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/recovery/webauthn/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Recovery Webauthn Retry
+         * @description 通行密鑰的恢復登記失敗後重拿選項，不必再用一組恢復碼。依 sid 限速。
+         */
+        post: operations["step_up_recovery_webauthn_retry_auth_step_up_recovery_webauthn_retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/recovery-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Regenerate Codes
+         * @description 重發 10 組恢復碼（舊的作廢）；要當下驗證。
+         */
+        post: operations["step_up_regenerate_codes_auth_step_up_recovery_codes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/reconfirm/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Reconfirm Begin
+         * @description 重新確認還原帶回來的方式，第一步：當下驗證的票＋密碼＋指定哪一個.
+         *
+         *     依 sid 限速，在比對密碼之前。
+         */
+        post: operations["step_up_reconfirm_begin_auth_step_up_reconfirm_begin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/reconfirm/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Reconfirm Confirm
+         * @description 第二步：那個方式本身的證明；成功後它就能用了。依 sid 限速。
+         */
+        post: operations["step_up_reconfirm_confirm_auth_step_up_reconfirm_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/totp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Step Up Totp Remove
+         * @description 移除驗證碼 App；之後沒有能用的方式就是關閉本人驗證。要當下驗證。
+         */
+        delete: operations["step_up_totp_remove_auth_step_up_totp_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/webauthn/{credential_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Step Up Webauthn Remove
+         * @description 移除一把通行密鑰；之後沒有能用的方式就是關閉本人驗證。要當下驗證。
+         */
+        delete: operations["step_up_webauthn_remove_auth_step_up_webauthn__credential_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Step Up Turn Off
+         * @description 關閉本人驗證：清掉所有方式與恢復碼、每處的驗證狀態。要當下驗證。
+         */
+        delete: operations["step_up_turn_off_auth_step_up_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -12005,6 +12717,14 @@ export interface components {
             tool_call_id?: string | null;
         };
         /**
+         * PendingTokenRequest
+         * @description 只帶一次性登記憑證（通行密鑰恢復登記失敗後重拿選項）。
+         */
+        PendingTokenRequest: {
+            /** Pending Token */
+            pending_token: string;
+        };
+        /**
          * PermissionsConfig
          * @description 完整權限配置 (SSOT)
          */
@@ -12133,6 +12853,63 @@ export interface components {
              * @default 0
              */
             max_tool_rounds: number;
+        };
+        /**
+         * ReconfirmBeginRequest
+         * @description 重新確認還原帶回來的方式，第一步：密碼＋指定哪一個（另外要當下驗證的票）。
+         */
+        ReconfirmBeginRequest: {
+            /** Current Password */
+            current_password: string;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "totp" | "webauthn";
+            /** Credential Id */
+            credential_id?: string | null;
+        };
+        /**
+         * ReconfirmConfirmRequest
+         * @description 重新確認第二步：一次性憑證＋那個方式本身的證明（不再要票）。
+         */
+        ReconfirmConfirmRequest: {
+            /**
+             * Method
+             * @default totp
+             * @enum {string}
+             */
+            method: "totp" | "webauthn";
+            /** Code */
+            code?: string | null;
+            /** Credential */
+            credential?: {
+                [key: string]: unknown;
+            } | null;
+            /** Reconfirm Token */
+            reconfirm_token: string;
+        };
+        /**
+         * ReconfirmStart
+         * @description 第二步要用的一次性憑證；通行密鑰附只列那一把的選項。
+         */
+        ReconfirmStart: {
+            /** Reconfirm Token */
+            reconfirm_token: string;
+            /** Expires In */
+            expires_in: number;
+            /** Options */
+            options?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /**
+         * RecoveryCodesResult
+         * @description 新的 10 組恢復碼（只給這一次）。
+         */
+        RecoveryCodesResult: {
+            /** Recovery Codes */
+            recovery_codes: string[];
         };
         /**
          * ResetRetained
@@ -12984,6 +13761,109 @@ export interface components {
             admin_password?: string | null;
         };
         /**
+         * StepUpMethod
+         * @description 登記的一個方式（給設定頁）；不含公鑰、challenge 與計數。
+         */
+        StepUpMethod: {
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "totp" | "webauthn";
+            /** Id */
+            id?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Created At */
+            created_at: number;
+            /** Last Used At */
+            last_used_at?: number | null;
+            /** Backed Up */
+            backed_up?: boolean | null;
+            /** Needs Reconfirm */
+            needs_reconfirm: boolean;
+        };
+        /**
+         * StepUpRecoveryRequest
+         * @description 用恢復碼重新登記：密碼＋一組恢復碼。
+         */
+        StepUpRecoveryRequest: {
+            /** Current Password */
+            current_password: string;
+            /** Code */
+            code: string;
+        };
+        /**
+         * StepUpStatus
+         * @description 這個帳號與這處的本人驗證狀態；不含任何秘密。
+         *
+         *     ``usable``：有沒有能用的方式（待確認的、恢復進行中都不算）。``webauthn_origins``：通行密鑰
+         *     接受的網頁來源，前端用自己的 ``location.origin`` 比對，不在裡面就提示改用 localhost 開。
+         */
+        StepUpStatus: {
+            /** Enrolled */
+            enrolled: boolean;
+            /** Totp */
+            totp: boolean;
+            /** Recovery Codes Left */
+            recovery_codes_left: number;
+            /** Verified At Age Sec */
+            verified_at_age_sec?: number | null;
+            /**
+             * Retry After Sec
+             * @default 0
+             */
+            retry_after_sec: number;
+            /** Methods */
+            methods?: components["schemas"]["StepUpMethod"][];
+            /**
+             * Usable
+             * @default false
+             */
+            usable: boolean;
+            /** Recovery In Progress Until */
+            recovery_in_progress_until?: number | null;
+            /** Recovery Codes Issued At */
+            recovery_codes_issued_at?: number | null;
+            /** Webauthn Origins */
+            webauthn_origins?: string[];
+            /**
+             * Temp Password Pending
+             * @default false
+             */
+            temp_password_pending: boolean;
+        };
+        /**
+         * StepUpVerifyRequest
+         * @description 驗證這處；帶 ``digest``（403 回應給的摘要）時另發一張單次票。
+         */
+        StepUpVerifyRequest: {
+            /**
+             * Method
+             * @default totp
+             * @enum {string}
+             */
+            method: "totp" | "webauthn";
+            /** Code */
+            code?: string | null;
+            /** Credential */
+            credential?: {
+                [key: string]: unknown;
+            } | null;
+            /** Digest */
+            digest?: string | null;
+        };
+        /**
+         * StepUpVerifyResult
+         * @description 驗證成功的時間；有帶摘要時附上單次票（只給這一次）。
+         */
+        StepUpVerifyResult: {
+            /** Verified At */
+            verified_at: number;
+            /** Ticket */
+            ticket?: string | null;
+        };
+        /**
          * StreamStartedEvent
          * @description 附於原內容 frame 前的回合對齊 metadata。
          */
@@ -13220,6 +14100,50 @@ export interface components {
             /** Params */
             params?: components["schemas"]["ToolParamReq"][];
         };
+        /**
+         * TotpBeginRequest
+         * @description 開始登記：帳號是關閉的才要密碼；換手機（已登記）要當下驗證的票。
+         */
+        TotpBeginRequest: {
+            /** Current Password */
+            current_password?: string | null;
+        };
+        /**
+         * TotpConfirmRequest
+         * @description 確認登記：開始登記時拿到的一次性憑證＋驗證碼 App 上的碼。
+         */
+        TotpConfirmRequest: {
+            /** Pending Token */
+            pending_token: string;
+            /** Code */
+            code: string;
+        };
+        /**
+         * TotpConfirmResult
+         * @description 確認成功；從關閉打開或用恢復碼換掉時，附上新的恢復碼（只給這一次）。
+         */
+        TotpConfirmResult: {
+            /** Enrolled */
+            enrolled: boolean;
+            /** Verified At */
+            verified_at: number;
+            /** Recovery Codes */
+            recovery_codes?: string[] | null;
+        };
+        /**
+         * TotpEnrollmentStart
+         * @description 登記用的秘密與一次性登記憑證，只在這個回應裡出現一次。
+         */
+        TotpEnrollmentStart: {
+            /** Secret Base32 */
+            secret_base32: string;
+            /** Otpauth Uri */
+            otpauth_uri: string;
+            /** Pending Token */
+            pending_token: string;
+            /** Expires In */
+            expires_in: number;
+        };
         UiPersistence: components["schemas"]["PersistedStreamAdmission"] | components["schemas"]["IncognitoStreamAdmission"];
         /**
          * UnknownResult
@@ -13328,6 +14252,54 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /**
+         * WebAuthnAssertionOptions
+         * @description 給 ``navigator.credentials.get()`` 的選項。
+         */
+        WebAuthnAssertionOptions: {
+            /** Options */
+            options: {
+                [key: string]: unknown;
+            };
+            /** Expires In */
+            expires_in: number;
+        };
+        /**
+         * WebAuthnBeginRequest
+         * @description 開始登記通行密鑰：帳號是關閉的才要密碼；已登記的要當下驗證的票。
+         */
+        WebAuthnBeginRequest: {
+            /** Current Password */
+            current_password?: string | null;
+        };
+        /**
+         * WebAuthnConfirmRequest
+         * @description 確認登記：一次性憑證、瀏覽器的回應、這把的名字。
+         */
+        WebAuthnConfirmRequest: {
+            /** Pending Token */
+            pending_token: string;
+            /** Credential */
+            credential: {
+                [key: string]: unknown;
+            };
+            /** Name */
+            name: string;
+        };
+        /**
+         * WebAuthnRegistrationStart
+         * @description 給 ``navigator.credentials.create()`` 的選項與一次性登記憑證（只出現一次）。
+         */
+        WebAuthnRegistrationStart: {
+            /** Options */
+            options: {
+                [key: string]: unknown;
+            };
+            /** Pending Token */
+            pending_token: string;
+            /** Expires In */
+            expires_in: number;
         };
         /**
          * WorkloadCredentialSetRequest
@@ -22616,6 +23588,37 @@ export interface operations {
             };
         };
     };
+    downgrade_session_to_manual_v1_ui_sessions__session_id__manual_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSaveResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     stop_session_tasks_v1_ui_sessions__session_id__stop_post: {
         parameters: {
             query?: {
@@ -23228,6 +24231,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionStreamStateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    downgrade_session_to_manual_ui_sessions__session_id__manual_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSaveResponse"];
                 };
             };
             /** @description Validation Error */
@@ -26625,6 +27659,928 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_status_v1_auth_step_up_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpStatus"];
+                };
+            };
+        };
+    };
+    step_up_totp_begin_v1_auth_step_up_totp_begin_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpBeginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpEnrollmentStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_totp_confirm_v1_auth_step_up_totp_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpConfirmResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_webauthn_begin_v1_auth_step_up_webauthn_register_begin_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebAuthnBeginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebAuthnRegistrationStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_webauthn_confirm_v1_auth_step_up_webauthn_register_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebAuthnConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpConfirmResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_webauthn_options_v1_auth_step_up_webauthn_options_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebAuthnAssertionOptions"];
+                };
+            };
+        };
+    };
+    step_up_verify_v1_auth_step_up_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepUpVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpVerifyResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_recovery_v1_auth_step_up_recovery_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepUpRecoveryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpEnrollmentStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_recovery_webauthn_v1_auth_step_up_recovery_webauthn_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepUpRecoveryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebAuthnRegistrationStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_recovery_webauthn_retry_v1_auth_step_up_recovery_webauthn_retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PendingTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebAuthnRegistrationStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_regenerate_codes_v1_auth_step_up_recovery_codes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryCodesResult"];
+                };
+            };
+        };
+    };
+    step_up_reconfirm_begin_v1_auth_step_up_reconfirm_begin_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReconfirmBeginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReconfirmStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_reconfirm_confirm_v1_auth_step_up_reconfirm_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReconfirmConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_totp_remove_v1_auth_step_up_totp_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpStatus"];
+                };
+            };
+        };
+    };
+    step_up_webauthn_remove_v1_auth_step_up_webauthn__credential_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                credential_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_turn_off_v1_auth_step_up_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpStatus"];
+                };
+            };
+        };
+    };
+    step_up_status_auth_step_up_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpStatus"];
+                };
+            };
+        };
+    };
+    step_up_totp_begin_auth_step_up_totp_begin_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpBeginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpEnrollmentStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_totp_confirm_auth_step_up_totp_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpConfirmResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_webauthn_begin_auth_step_up_webauthn_register_begin_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebAuthnBeginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebAuthnRegistrationStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_webauthn_confirm_auth_step_up_webauthn_register_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebAuthnConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpConfirmResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_webauthn_options_auth_step_up_webauthn_options_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebAuthnAssertionOptions"];
+                };
+            };
+        };
+    };
+    step_up_verify_auth_step_up_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepUpVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpVerifyResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_recovery_auth_step_up_recovery_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepUpRecoveryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpEnrollmentStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_recovery_webauthn_auth_step_up_recovery_webauthn_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepUpRecoveryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebAuthnRegistrationStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_recovery_webauthn_retry_auth_step_up_recovery_webauthn_retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PendingTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebAuthnRegistrationStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_regenerate_codes_auth_step_up_recovery_codes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryCodesResult"];
+                };
+            };
+        };
+    };
+    step_up_reconfirm_begin_auth_step_up_reconfirm_begin_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReconfirmBeginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReconfirmStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_reconfirm_confirm_auth_step_up_reconfirm_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReconfirmConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_totp_remove_auth_step_up_totp_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpStatus"];
+                };
+            };
+        };
+    };
+    step_up_webauthn_remove_auth_step_up_webauthn__credential_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                credential_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_turn_off_auth_step_up_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpStatus"];
                 };
             };
         };
