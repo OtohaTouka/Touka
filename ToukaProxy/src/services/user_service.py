@@ -139,6 +139,7 @@ class UserService:
             if target is not None:
                 target.hashed_password = new_hashed_password
                 target.is_temp_password = False
+                target.step_up.temp_password_set_at = None  # ADR-0352 PR 2a D13
                 target.refresh_token_exp = None  # revoke existing refresh tokens
                 target.refresh_sessions = []  # 每個裝置的續期卡也一起作廢
                 # 修復 1：連既有 access token 一併撤銷（iat < 此戳記＝拒絕）。時間戳
@@ -237,6 +238,7 @@ class UserService:
             if new_hashed_password is not None:
                 user.hashed_password = new_hashed_password
                 user.is_temp_password = False
+                user.step_up.temp_password_set_at = None  # ADR-0352 PR 2a D13
                 user.refresh_token_exp = None  # Force logout on password change
                 user.refresh_sessions = []
                 # 修復 1：同步撤銷既有 access token（見 change_own_password 說明）。

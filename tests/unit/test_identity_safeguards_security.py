@@ -212,10 +212,11 @@ async def test_ldh_issues_no_card_for_a_user_id():
 async def test_ldh_card_is_refused_when_the_user_list_cannot_be_read(monkeypatch):
     card = await _ldh_card()
 
-    def _broken(_self: AuthService) -> bool:
+    def _broken(_self: AuthService) -> list:
         raise OSError(MARKER)
 
-    monkeypatch.setattr(AuthService, "any_claimed_user", _broken)
+    # PR 2a 起 verify_token 讀一次使用者清單（classify_bearer），讀不到就拒絕
+    monkeypatch.setattr(AuthService, "get_all_users", _broken)
     assert identity_service.verify_token(card) is None
 
 

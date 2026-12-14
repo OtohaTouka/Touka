@@ -125,6 +125,9 @@ class StepUpWebAuthnService:
                     return
                 purpose: PendingPurpose = "add"
             else:
+                if not core.can_enable(user):
+                    result.outcome = Outcome.UNAVAILABLE
+                    return
                 if not core.check_password(
                     session, user, password_ok=password_ok,
                     pw_snapshot=snapshot.hashed_password, result=result,

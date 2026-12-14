@@ -2819,7 +2819,12 @@
       "rate_limited": "Too many authentication attempts. Please try again later.",
       "logout_failed": "Logout failed",
       "reauth_failed": "Password re-authentication failed for this action",
-      "session_expired": "Your session has expired or the password was changed. Please log in again."
+      "session_expired": "Your session has expired or the password was changed. Please log in again.",
+      "step_up_required": "Verify it's you to continue",
+      "step_up_failed": "Verification failed",
+      "step_up_locked": "Too many verification attempts. Please try again later.",
+      "step_up_unavailable": "Verification is not available right now",
+      "step_up_enroll_first": "Turn on your own step-up verification first"
     },
     "mcp_oauth": {
       "disabled": "Interactive MCP OAuth is disabled",

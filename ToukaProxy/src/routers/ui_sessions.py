@@ -45,6 +45,7 @@ from src.models.session_persistence import (
     BufferedStreamState,
     FailedResult,
     PresentSessionSnapshot,
+    SavedResult,
     SessionChanges,
     SessionDocument,
     SessionSaveResponse,
@@ -60,6 +61,7 @@ from src.services.authorization_gateway import (
     can_access_session,
     require_admin_authority,
     require_authenticated,
+    require_fresh_now,
 )
 from src.services.chat_trim_wait import closing_saves
 from src.services.hooks.lifecycle import notify_config_change
@@ -81,7 +83,12 @@ from src.utils.async_db import (
     session_service,
     set_system_setting,
 )
-from src.utils.auth_mode import AuthMode, authorize_auth_mode  # noqa: TC001
+from src.utils.auth_mode import (  # noqa: TC001
+    AuthMode,
+    authorize_auth_mode,
+    normalize_auth_mode,
+    raises_auth_mode,
+)
 from src.utils.history_manager import count_rounds_from_linear, get_linear_messages_from_tree
 from src.utils.mcp_request_identity import is_group_model
 from src.utils.task_list_events import task_list_view
@@ -467,9 +474,14 @@ async def set_home_session(
 async def save_session(
     session_id: str,
     session: SessionModel,
+    request: Request,
     identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
 ) -> SessionSaveResponse:
-    """Create or update a specific chat session."""
+    """Create or update a specific chat session.
+
+    模式往上切到 Auto／YOLO（對話還不存在時當作從 Manual）要當下驗證（ADR-0352 PR 2a D7-1）；
+    切回 Manual 不用驗，可以用 ``POST /ui/sessions/{id}/manual``。
+    """
     if session_id != session.id:
         raise ToukaException(ErrorCode.SESSION_ID_MISMATCH)
 
@@ -522,6 +534,10 @@ async def save_session(
 
     changes = _authorized_changes(session, existing, identity)
     fields = changes.model_fields_set
+    before_mode = existing["auth_level"] if existing else "Manual"
+    after_mode = changes.auth_level if changes.auth_level is not None else before_mode
+    if raises_auth_mode(before_mode, after_mode):
+        await require_fresh_now(request)
     target_id = (
         (changes.agent_id.agent_id if changes.agent_id else None)
         if "agent_id" in fields
@@ -621,6 +637,43 @@ async def get_session_stream_state(
     return SessionStreamStateResponse(
         state=BufferedStreamState.model_validate(state) if state is not None else None
     )
+
+
+@router.post("/sessions/{session_id}/manual", response_model=SessionSaveResponse)
+async def downgrade_session_to_manual(
+    session_id: str,
+    identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
+) -> SessionSaveResponse:
+    """把對話切回 Manual（ADR-0352 PR 2a D7-2）：沒驗證也能做（等級 ``NONE``），只會往下降.
+
+    權限同存檔（能寫這段對話；交易內重驗，不通過回 403）。不收前端帶的版本；本來就是 Manual
+    時不寫、回目前的版本；對話不存在（含無痕）回 ``SESSION_NOT_FOUND``。回應的版本可以直接拿來
+    做下一次整份存檔。不影響正在跑的那一輪（模式在每輪開頭讀），要立刻停下來用停止。
+    """
+    try:
+        current = await session_service.read_persistence_snapshot(session_id, identity)
+    except SessionPersistenceError:
+        return SessionSaveResponse(
+            session_id=session_id,
+            persistence=UnknownResult(
+                status="unknown",
+                error_code=ToukaException(ErrorCode.SESSION_SAVE_FAILED).error_id,
+            ),
+        )
+    existing = current.session
+    if existing is None:
+        raise ToukaException(ErrorCode.SESSION_NOT_FOUND)
+    if not _can_access_session(identity, existing.get("agent_id"), existing.get("owner_user_id")):
+        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    if normalize_auth_mode(existing.get("auth_level")) == "Manual":
+        return SessionSaveResponse(
+            session_id=session_id,
+            persistence=SavedResult(
+                status="saved", representation="full", revision=current.revision
+            ),
+        )
+    result = await session_service.downgrade_ui_session(session_id, identity)
+    return SessionSaveResponse(session_id=session_id, persistence=result)
 
 
 @router.post("/sessions/{session_id}/stop")
@@ -881,9 +934,14 @@ async def list_projects(
 @router.post("/projects/save")
 async def save_project(
     project: ProjectModel,
+    request: Request,
     identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
 ) -> dict[str, Any]:
-    """儲存或更新專案。"""
+    """儲存或更新專案。
+
+    新建專案或 ``root_path`` 改變時要當下驗證（ADR-0352 PR 2a D7-5；``root_path`` 決定靈魂碰得到
+    哪個資料夾）；判斷在鎖裡對照當下那一列。只改名稱、說明照路由等級（1 小時）。
+    """
     # 佔位編號不是專案：誰都不能建立（ADR-0304 2026-11-16 補記）
     if project.id == PLACEHOLDER_PROJECT_ID or not await _can_modify_project(
         identity, project.id
@@ -896,6 +954,9 @@ async def save_project(
         # 等鎖時（別人清 HOME 最長 60 秒）同一個編號可能已被別人建好：鎖裡再查一次權限
         if not await _can_modify_project(identity, project.id):
             raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+        # 讀不到當下那一列時 get_project_root_path 回 None，當作新建（往要驗證的方向錯）
+        if await get_project_root_path(project.id) != project.root_path:
+            await require_fresh_now(request)
         try:
             await project_binding.prepare_binding(project.id, project.root_path)
         except project_binding.BindingRefusedError as exc:

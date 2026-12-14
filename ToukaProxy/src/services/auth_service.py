@@ -10,6 +10,7 @@ import logging
 import secrets
 import threading
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -126,14 +127,12 @@ def access_token_principal(token: str | None) -> tuple[str, str | None] | None:
 
     本人驗證用它找「請求背後的人類與那一處」：admin 用 X-Agent-ID 代打時，身分變成靈魂，
     但 Bearer 仍是那位 admin 自己的卡。只讀卡，不查使用者；呼叫端自己讀 users.json。
+    解卡的選項和 ``get_current_user`` 一致（PR 2a D3-1：``iat`` 在未來的卡也拒絕）。
     """
     if not token:
         return None
     try:
-        payload = jwt.decode(
-            token, AuthSecretManager.get_secret(), algorithms=["HS256"],
-            options={"verify_iat": False},
-        )
+        payload = jwt.decode(token, AuthSecretManager.get_secret(), algorithms=["HS256"])
     except jwt.InvalidTokenError:
         return None
     sub, sid = payload.get("sub"), payload.get("sid")
@@ -340,6 +339,11 @@ def validate_new_password(password: str) -> None:
         )
 
 
+def users_claimed(users: Iterable[User]) -> bool:
+    """系統已被人類認領：有任一使用者完成真密碼設定（非暫時密碼；修復 3、ADR-0144 的判準 SSOT）."""
+    return any(not u.is_temp_password for u in users)
+
+
 def access_token_is_stale(payload: dict[str, Any], user: User) -> bool:
     """修復 1：判定 access token 是否簽發於該使用者最近一次密碼變更之前（須拒絕）.
 
@@ -365,6 +369,11 @@ def access_token_is_stale(payload: dict[str, Any], user: User) -> bool:
     if not isinstance(iat, int | float):
         return True
     return iat < watermark
+
+
+def _users_snapshot(users: list[User]) -> list[dict[str, Any]]:
+    """比對有沒有改動用（和寫檔同一份欄位）."""
+    return [u.model_dump(mode="json") for u in users]
 
 
 class AuthService:
@@ -457,7 +466,7 @@ class AuthService:
                     resource_manager.remove_file(tmp_file)
                 except OSError:
                     pass
-    def _atomic_users_write(self, mutate_fn: Any) -> Any:
+    def _atomic_users_write(self, mutate_fn: Any, *, skip_unchanged: bool = False) -> Any:
         """Atomically read-modify-write users.json under _users_file_lock.
 
         N4 fix (SOLID-SRP): Encapsulates the locking + read + mutate + write
@@ -469,13 +478,19 @@ class AuthService:
                 extra value the caller needs.  The list passed in must be the
                 same object that ends up written back.
 
+            skip_unchanged: when True, nothing is written if the list is the
+                same as read (ADR-0352: a refused step-up request must not
+                rewrite users.json every time).
+
         Returns:
             Whatever mutate_fn returns.
         """
         with _users_file_lock:
             users = self._read_users()
+            before = _users_snapshot(users) if skip_unchanged else None
             result = mutate_fn(users)
-            self._write_users(users)
+            if before is None or _users_snapshot(users) != before:
+                self._write_users(users)
             return result
 
     def hash_password(self, password: str) -> str:
@@ -512,7 +527,7 @@ class AuthService:
         認領（首裝精靈仍可在本機無卡環境運作）；任何 create_user 註冊或改完密碼
         的帳號都算。一旦認領，identity_router 的 LDH 永久關閉（fail-loud 401）。
         """
-        return any(not u.is_temp_password for u in self._read_users())
+        return users_claimed(self._read_users())
 
     def get_user_by_email(self, email: str) -> User | None:
         """Fetch user by their email address."""

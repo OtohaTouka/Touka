@@ -38,6 +38,8 @@ from src.services.resource_manager import resource_manager
 from src.utils.async_db import get_async_db, get_project_root_path, init_db_async
 from src.utils.touka_dirs import PROTECTED_LOCATION, SCAN_LIMIT
 
+from tests.helpers.bare_request import bare_request
+
 USER = AgentIdentity.for_role(agent_id="bindUser", role="Base", is_human=True, capabilities=[])
 OTHER = AgentIdentity.for_role(agent_id="bindOther", role="Base", is_human=True, capabilities=[])
 ADMIN = AgentIdentity.for_role(agent_id="bindAdmin", role="admin", is_human=True, capabilities=[])
@@ -97,7 +99,7 @@ async def space(tmp_path, monkeypatch) -> _Space:
 
 async def _save(project_id: str, root: str, identity: AgentIdentity = USER) -> dict:
     model = ProjectModel(id=project_id, name=project_id, root_path=root, description="")
-    return await ui_sessions.save_project(model, identity=identity)
+    return await ui_sessions.save_project(model, bare_request(), identity=identity)
 
 
 async def _refused(project_id: str, root: str, identity: AgentIdentity = USER) -> ToukaException:
