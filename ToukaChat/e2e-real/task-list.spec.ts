@@ -85,6 +85,38 @@ test.beforeEach(async () => {
   await resetRecorders();
 });
 
+/** 等到假模型扣住下一次呼叫；中間跳出審批卡就停下來回 "card"（不按）。 */
+async function heldWithoutCard(page: Page): Promise<void> {
+  await expect
+    .poll(async () => {
+      if (await approveButton(page).isVisible()) return "card";
+      return (await modelHeldCount()) === 1 ? "held" : "waiting";
+    }, { timeout: 30_000 })
+    .toBe("held");
+}
+
+test("Manual：建清單照舊要按卡，這段對話自己清單的進度更新不跳卡（ADR-0354）", async ({ page }, info) => {
+  await openSeededChat(page, "task-manual", "TaskManualSoul", ["清單免卡"]);
+
+  await sendMessage(page, taskRunRequest(true));
+  await expect(approveButton(page)).toBeVisible({ timeout: 30_000 }); // initialize 照舊跳卡
+  await shot(page, info, "initialize-card");
+  await approveButton(page).click();
+  await heldWithoutCard(page); // 清單建好了
+
+  await releaseModel();
+  await heldWithoutCard(page); // R1 進行中：沒有卡
+  await expect(dock(page)).toContainText(`正在：${TASK_RUN_STEPS.R1}`);
+
+  await releaseModel();
+  await heldWithoutCard(page); // R1 做完：沒有卡
+  await expect(dock(page)).toContainText("任務清單 1／2");
+  await shot(page, info, "progress-without-card");
+
+  await releaseModel();
+  await expect(stopButton(page)).toHaveCount(0, { timeout: 30_000 });
+});
+
 test("同一輪連續改清單：停靠列在最新訊息下面跟著變，回覆結束前看到打勾，右欄按了才打開", async ({ page }, info) => {
   await openSeededChat(page, "task-run", "TaskRunSoul", ["清單一輪"]);
 

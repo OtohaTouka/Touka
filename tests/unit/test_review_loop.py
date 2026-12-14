@@ -20,8 +20,11 @@ from memory_server.services.mission_manager import MissionManager
 from src.models.identity import AgentIdentity
 from src.services.autonomy import autonomy_service
 from src.services.completion import CompletionError, CompletionResult
+from src.services.hooks.tool_hooks import STOPPED_REASON
 from src.services.resource_manager import resource_manager
+from src.services.review import review_loop as review_loop_module
 from src.services.review.budget import _reset_review_ledger
+from src.services.review.evidence import STOPPED_BEFORE_REVIEW
 from src.services.review.review_loop import (
     ReviewOutcome,
     build_critic_completer,
@@ -217,6 +220,42 @@ async def test_soft_task_without_evidence_blocks_for_human(zone_drive):
     outcome = await _run(manager, identity, zone_drive, completer=completer)
     assert outcome.review_status == "BLOCKED_FOR_HUMAN"
     assert calls == []  # 軟任務不開審（human-ack 路徑）
+
+
+async def test_stopped_verification_command_is_not_an_attempt(zone_drive, monkeypatch):
+    """驗證指令輪到 Auto 審查時這一輪已停止：和卡在人這一關一樣不送審、不計次數、不上鎖.
+
+    ADR-0354：``STOPPED_BEFORE_REVIEW`` 對應 ``stopped_by_user``。
+    """
+    identity = AgentIdentity.for_role(agent_id="LoopStopped", role="Owner")
+    manager = MissionManager()
+    await manager.initialize_mission(
+        identity=identity,
+        goal="跑驗證",
+        initial_tasks=[
+            {
+                "id": "t1",
+                "description": "跑",
+                "review_required": True,
+                "verification_cmd": "pytest -q",
+            }
+        ],
+    )
+    await manager.update_task(identity=identity, task_id="t1", status=TaskStatus.DOING)
+
+    def _stopped_gate(*_args: object, **_kwargs: object):
+        async def _gate(_cmd: str) -> str | None:
+            return STOPPED_BEFORE_REVIEW
+
+        return _gate
+
+    monkeypatch.setattr(review_loop_module, "policy_command_gate", _stopped_gate)
+    completer, calls = _completer_returning(_approve_json())
+    outcome = await _run(manager, identity, zone_drive, completer=completer)
+    task = (await manager.get_current_mission(identity)).tasks[0]
+    assert (outcome.review_status, outcome.human_gate) == ("BLOCKED_FOR_HUMAN", STOPPED_REASON)
+    assert calls == []
+    assert (task.review_attempts_total, task.review_locked) == (0, False)
 
 
 async def test_reject_goes_revising_then_stagnation_blocks(zone_drive):

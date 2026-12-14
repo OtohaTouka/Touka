@@ -34,7 +34,12 @@ from src.sandbox_kernel import landlock
 from src.services import approval_flow
 from src.services import auto_reviewer as reviewer_module
 from src.services import tool_executor as executor_module
-from src.services.auto_reviewer import AutoReviewer, ReviewOutcome, ReviewRequest
+from src.services.auto_reviewer import (
+    AutoReviewer,
+    BreakerCell,
+    ReviewOutcome,
+    ReviewRequest,
+)
 from src.services.completion import CompletionResult
 from src.services.isolation import agent_command
 from src.services.isolation import consent as consent_module
@@ -203,7 +208,7 @@ async def test_reviewer_sees_the_isolation_level_as_reference_only():
         human_present=True,
         user_intent=None,
         session_id="s1",
-        conversation_key="s1",
+        breaker=BreakerCell(),
         isolation="landlock",
     )
     await _reviewer(completer).review(_ACTOR, request)
@@ -220,7 +225,9 @@ async def test_reviewer_sees_the_isolation_level_as_reference_only():
 @pytest.mark.usefixtures("_quiet_audit")
 async def test_review_request_without_a_level_reads_none():
     completer = _Completer()
-    request = ReviewRequest("bash", {"command": "ls"}, True, "bash", True, None, None, "k")
+    # 位置參數：第 8 個是這次算在哪一格（ADR-0354）
+    cell = BreakerCell()
+    request = ReviewRequest("bash", {"command": "ls"}, True, "bash", True, None, None, cell)
     await _reviewer(completer).review(_ACTOR, request)
     assert _environment_block(completer.calls[0][1])["isolation"] == "none"
 
@@ -237,7 +244,11 @@ async def test_command_reviewer_takes_the_agent_level(monkeypatch):
     monkeypatch.setattr(isolation_monitor, "level_for", _level_for)
     completer = _Completer()
     review = _reviewer(completer).command_reviewer(
-        _ACTOR, user_intent=None, human_present=True, session_id="s1", conversation_key="s1"
+        _ACTOR,
+        user_intent=None,
+        human_present=True,
+        session_id="s1",
+        ctx={"session_id": "s1"},
     )
     await review("pytest -q")
     assert _environment_block(completer.calls[0][1])["isolation"] == "executor"

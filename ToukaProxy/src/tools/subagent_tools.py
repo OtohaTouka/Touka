@@ -50,7 +50,12 @@ from src.models.subagent_origin import (
     SubagentOrigin,
 )
 from src.services import tool_errors
-from src.services.auto_reviewer import NO_REVIEW_USAGE, REVIEW_USAGE_CTX
+from src.services.auto_reviewer import (
+    NO_REVIEW_USAGE,
+    REVIEW_USAGE_CTX,
+    breaker_scope_for,
+    unattended_breakers,
+)
 from src.services.dispatch_callback_store import get_callback_store
 from src.services.dispatchers.factory import get_stream_generator
 from src.services.hooks.lifecycle import notify_subagent_stop, run_subagent_start_hooks
@@ -81,12 +86,15 @@ from src.utils.auth_mode import enforce_incognito_manual
 from src.utils.brain_persistence import get_active_brain
 from src.utils.model_text import single_line
 from src.utils.presence import (
+    PARENT_BREAKER_SCOPE,
     PARENT_IDENTITY,
     PARENT_SESSION_ID,
     PARENT_STREAM_ID,
+    RUN_BREAKER_SCOPE,
     SUBAGENT_ID_PREFIX,
     SUBAGENT_PROJECT_COMMANDS,
     SUBAGENT_ROLE,
+    TURN_BREAKER_SCOPE,
     is_human_present,
     subagent_project_commands,
     subagent_writes_held,
@@ -357,6 +365,11 @@ def _mark_subagent_run(
     ctx[PARENT_SESSION_ID] = base_ctx.get("session_id")
     ctx[PARENT_STREAM_ID] = scope.parent_stream_id
     ctx[PARENT_IDENTITY] = parent_identity if isinstance(parent_identity, AgentIdentity) else None
+    # 審查員擋下次數（ADR-0354）：算在派它那一輪（或那次沒人在場的執行）的子代理那一格，同一輪的
+    # 子代理合算；父 ctx 還沒有就先建在父 ctx 上。自己的兩個鍵清掉，不從父 ctx 繼承
+    ctx[PARENT_BREAKER_SCOPE] = breaker_scope_for(base_ctx, unattended_breakers)
+    ctx[TURN_BREAKER_SCOPE] = None
+    ctx[RUN_BREAKER_SCOPE] = None
     # 子代理不是網頁對話，失敗記號也從零開始：三種主代理派的子代理走同一條失敗路徑（ADR-0318）
     ctx["ui_authorized"] = False
     ctx["model_failed"] = False
