@@ -1133,7 +1133,7 @@ class MainWindow:
             self._say(LEASE_STOPPED_TEXT)
             self._notify(LEASE_STOPPED_TEXT)
         else:
-            self._say(lease_revoke_pending_text(problem))
+            self._say(lease_revoke_pending_text(problem, unreadable=self._lease.unreadable()))
             self._notify(LEASE_REVOKE_PENDING_NOTICE)
 
     def _show_window(self) -> None:

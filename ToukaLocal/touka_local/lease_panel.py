@@ -247,7 +247,10 @@ class LeasePanel:
         """不用驗證。租約檔讀不到時刪掉正式檔；刪不掉就照實說。"""
         self._lease.end_now(REASON_STOPPED)
         problem = self._lease.write_problem()
-        self._say(_REVOKED if problem is None else lease_revoke_pending_text(problem))
+        if problem is None:
+            self._say(_REVOKED)
+        else:
+            self._say(lease_revoke_pending_text(problem, unreadable=self._lease.unreadable()))
 
     def _reset(self) -> None:
         with self._dialogs.showing():

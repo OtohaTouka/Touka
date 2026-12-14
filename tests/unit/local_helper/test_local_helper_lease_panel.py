@@ -257,14 +257,14 @@ def test_revoking_needs_no_code_even_with_a_dialog_open(setup) -> None:
 def test_an_unreadable_lease_file_is_named_and_can_be_revoked(setup, monkeypatch) -> None:
     """讀不到租約檔：說「讀不到」不是「存不進去」；收回可以按，刪不掉就照實說（DEV-B 第 2 輪）。"""
     monkeypatch.setattr(setup.lease, "unreadable", lambda: True)
-    monkeypatch.setattr(setup.lease, "write_problem", lambda: "C:\\x\\lease.json")
+    monkeypatch.setattr(setup.lease, "write_problem", lambda: "where-the-lease-file-is")
     setup.panel.tick(hidden=False)
     text = setup.panel._lease_label.cget("text")
     assert "讀不到租約檔" in text
-    assert "C:\\x\\lease.json" in text
+    assert "where-the-lease-file-is" in text
     assert str(setup.panel._revoke.cget("state")) == "normal"
     setup.panel._revoke.invoke()
-    assert setup.said[-1] == lease_revoke_pending_text("C:\\x\\lease.json")
+    assert setup.said[-1] == lease_revoke_pending_text("where-the-lease-file-is", unreadable=True)
 
 
 def test_removing_needs_a_code_and_ends_the_lease(setup) -> None:

@@ -109,10 +109,10 @@ class HelloRefused(Exception):
 class _HttpFailure(Exception):
     """Touka 回了錯誤的狀態碼；錯誤的本體已經在截止時間內讀完。"""
 
-    def __init__(self, code: int, name: str | None) -> None:
+    def __init__(self, code: int, body_error: str | None) -> None:
         super().__init__(code)
         self.code = code
-        self.name = name
+        self.body_error = body_error
 
 
 @dataclass(frozen=True)
@@ -343,7 +343,7 @@ class ToukaClient:
             if exc.code == _HTTP_NOT_FOUND:
                 raise ToukaOlder from exc
             if exc.code == _HTTP_CONFLICT:
-                state = _HELLO_REFUSALS.get(exc.name or "")
+                state = _HELLO_REFUSALS.get(exc.body_error or "")
                 if state is not None:
                     raise HelloRefused(state) from exc
             raise ConnectionLost from exc
@@ -402,8 +402,8 @@ class ToukaClient:
                 raise AuthLost from exc
             # 「版本不符」不在這裡認：打招呼剛核對過版號相同，這個 409 沒有章，
             # 冒充者可以拿它叫人重裝；真的是 Touka 中途升級，下一次打招呼會說（ADR-0353）
-            if exc.code == _HTTP_CONFLICT and exc.name == ERROR_NEEDS_NEW_PAIRING:
-                raise HelloRefused(_HELLO_REFUSALS[exc.name]) from exc
+            if exc.code == _HTTP_CONFLICT and exc.body_error == ERROR_NEEDS_NEW_PAIRING:
+                raise HelloRefused(_HELLO_REFUSALS[exc.body_error]) from exc
             raise ConnectionLost from exc
         except _CONNECTION_FAILURES as exc:
             raise ConnectionLost from exc

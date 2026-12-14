@@ -1079,7 +1079,7 @@ def test_a_maximized_window_keeps_the_code_field(main_window) -> None:
 def test_quitting_with_an_unwritten_lease_end_warns_first(main_window, monkeypatch) -> None:
     """結束紀錄寫不進、正式檔也刪不掉時，結束小幫手的確認框先提醒（對抗式 DEV-B MEDIUM-2）。"""
     window, _switches, _helper = main_window
-    monkeypatch.setattr(window._lease, "write_problem", lambda: "C:\\x\\lease.json")
+    monkeypatch.setattr(window._lease, "write_problem", lambda: "where-the-lease-file-is")
     asked: list[str] = []
 
     def answer(_title, text, **_kwargs) -> bool:
@@ -1089,7 +1089,7 @@ def test_quitting_with_an_unwritten_lease_end_warns_first(main_window, monkeypat
     monkeypatch.setattr(app_module.messagebox, "askokcancel", answer)
     window._close()
     assert len(asked) == 1
-    assert asked[0].endswith(lease_close_warning("C:\\x\\lease.json"))
+    assert asked[0].endswith(lease_close_warning("where-the-lease-file-is"))
 
 
 def test_stopping_everything_ends_the_lease_and_the_batch(main_window, monkeypatch) -> None:
@@ -1109,9 +1109,11 @@ def test_stopping_everything_with_a_locked_lease_file_says_so(main_window, monke
     """收回還沒做完（租約檔刪不掉）：主視窗寫路徑，通知只說去看主視窗（通知有長度上限）。"""
     window, _switches, _helper = main_window
     monkeypatch.setattr(window._service, "stop_running", lambda: None)
-    monkeypatch.setattr(window._lease, "write_problem", lambda: "C:\\x\\lease.json")
+    monkeypatch.setattr(window._lease, "write_problem", lambda: "where-the-lease-file-is")
     window._tray_menu.invoke(_menu_index(STEP_STOP_ALL))
-    assert window._notice.cget("text") == lease_revoke_pending_text("C:\\x\\lease.json")
+    assert window._notice.cget("text") == lease_revoke_pending_text(
+        "where-the-lease-file-is", unreadable=False
+    )
     assert (TRAY_TITLE, LEASE_REVOKE_PENDING_NOTICE) in window._tray.notices
 
 

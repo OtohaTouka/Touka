@@ -38,6 +38,7 @@ from touka_local.view import (
     LEASE_REVOKE_PENDING_NOTICE,
     TRAY_NOTICE_LIMIT,
     lease_event_text,
+    lease_revoke_pending_text,
     lease_status_text,
     step_up_status_text,
 )
@@ -743,6 +744,35 @@ def test_every_lease_event_has_a_short_notice(kind: str) -> None:
 
 def test_the_pending_revoke_notice_is_short() -> None:
     assert len(LEASE_REVOKE_PENDING_NOTICE) <= TRAY_NOTICE_LIMIT
+
+
+def test_the_pending_revoke_text_names_the_actual_problem() -> None:
+    """讀不到與存不進去是兩件事，說法分開（DEV-B 第 3 輪）。"""
+    unreadable = lease_revoke_pending_text("p", unreadable=True)
+    not_saved = lease_revoke_pending_text("p", unreadable=False)
+    assert "讀不到" in unreadable
+    assert "讀不到" not in not_saved
+    assert "存不進去" in not_saved
+
+
+def test_a_kept_revoke_is_never_reported(tmp_path, clock, context, monkeypatch) -> None:
+    """讀得到時開著的那筆在同一段鎖裡結束：load 之後的狀態從來不是開著（DEV-B 第 3 輪）。"""
+    _started(tmp_path, clock, context)
+    blocked = _unreadable(monkeypatch)
+    _never_removable(monkeypatch)
+    book = _book(tmp_path, clock, context)
+    book.end_now(REASON_STOPPED)
+    seen: list[str] = []
+    real_set = book._set_loaded
+
+    def watched(record, *, revoked=None):
+        real_set(record, revoked=revoked)
+        seen.append(book._memory.state)
+
+    monkeypatch.setattr(book, "_set_loaded", watched)
+    blocked[0] = False
+    book.tick()
+    assert seen == ["ended"]
 
 
 def test_the_two_touka_endings_say_different_things() -> None:

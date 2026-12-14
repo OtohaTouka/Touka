@@ -235,14 +235,11 @@ class LeaseBook:
             with self._state_lock:
                 self._memory = _Memory(self._memory.version + 1, _UNKNOWN)
             return
-        record = _parse_open(text)
-        self._set_loaded(record)
         revoked, self._revoked_while_unknown = self._revoked_while_unknown, None
-        if record is not None and revoked is not None:
-            with self._state_lock:
-                self._end_locked(revoked)
+        self._set_loaded(_parse_open(text), revoked=revoked)
 
-    def _set_loaded(self, record: LeaseRecord | None) -> None:
+    def _set_loaded(self, record: LeaseRecord | None, *, revoked: str | None = None) -> None:
+        """``revoked``：讀不到時人按過收回，開著的那筆在同一段鎖裡直接結束，一刻也不回報。"""
         with self._state_lock:
             version = self._memory.version + 1
             if record is None:
@@ -251,6 +248,8 @@ class LeaseBook:
             mono_end = self._mono() + (record.end - self._wall())
             self._memory = _Memory(version, _OPEN, record, mono_end=mono_end)
             self._latest_wall = 0.0
+            if revoked is not None:
+                self._end_locked(revoked)
 
     def can_start(self) -> bool:
         """現在開得了租約嗎（給主視窗在核對驗證碼之前先問，免得白白用掉一組碼）。"""
