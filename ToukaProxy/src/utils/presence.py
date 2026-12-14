@@ -4,6 +4,7 @@
 （``subagent_project_commands``），結果由伺服器寫進子代理的 ctx，模型改不到。
 """
 
+from enum import Enum
 from typing import Any, Final
 
 from src.models.identity import AgentIdentity
@@ -31,12 +32,48 @@ TURN_STREAM_ID = "turn_stream_id"
 # 派它的那一輪結束、指令被收掉或不開時給模型看的原因碼（政策與終端共用）
 PARENT_TURN_ENDED = "parent_turn_ended"
 
+# P7 擋下次數放在哪（ADR-0354）：值都是 ``auto_reviewer.BreakerScope``，只由伺服器寫
+TURN_BREAKER_SCOPE = "turn_breaker_scope"  # 有人在場的聊天那一輪（聊天端點建請求時放）
+RUN_BREAKER_SCOPE = "run_breaker_scope"  # 沒人在場的這次執行（第一次送審時取一次）
+PARENT_BREAKER_SCOPE = "parent_breaker_scope"  # 子代理：派它的那一輪或那次執行
+
+
+class BreakerKind(Enum):
+    """這次送審的擋下次數算在哪一種（ADR-0354）。"""
+
+    ATTENDED = "attended"  # 有人在場的聊天那一輪
+    SUBAGENT = "subagent"  # 子代理：派它那一方的另一格
+    UNATTENDED = "unattended"  # 心跳、派工、SNS 這些沒人在場的執行
+
 
 def is_human_present(ctx: Any) -> bool:
     """有人在場＝互動 UI 對話（``resumable_stream``），而且不是上面任何一種無人 run。"""
     if not ctx.get("resumable_stream"):
         return False
     return not any(ctx.get(flag) for flag in HEADLESS_RUN_FLAGS)
+
+
+def attended_turn(ctx: Any) -> bool:
+    """有人在場的聊天那一輪：有人在場、有這一輪的回覆串流、有人類主體（ADR-0354）。
+
+    先看 ``is_human_present``：子代理、派工、心跳都標了沒人在場，從父 ctx 複製來的串流與人類
+    主體欄位不會讓它算成有人在場。
+    """
+    if not is_human_present(ctx) or not ctx.get(TURN_STREAM_ID):
+        return False
+    if ctx.get("human_principal_id"):
+        return True
+    requester = ctx.get("ui_requester")
+    return isinstance(requester, AgentIdentity) and requester.is_human
+
+
+def breaker_kind(ctx: Any) -> BreakerKind:
+    """這次送審用哪一種計數：子代理優先，其次有人在場的聊天那一輪，其他都是沒人在場。"""
+    if ctx.get("subagent_run") is True:
+        return BreakerKind.SUBAGENT
+    if attended_turn(ctx):
+        return BreakerKind.ATTENDED
+    return BreakerKind.UNATTENDED
 
 
 def subagent_project_commands(

@@ -38,6 +38,7 @@ from memory_server.utils.zone_paths import HandoffKind, ZoneSegmentError
 
 from src.services import destructive_ops
 from src.services.approval_flow import CARD_UNSHOWABLE
+from src.services.auto_reviewer import CODE_STOPPED
 from src.services.evolution_security import EvolutionPathGuard
 from src.services.execution_broker import spawn_exec
 from src.services.isolation.agent_command import (
@@ -62,13 +63,11 @@ if TYPE_CHECKING:
     from memory_server.utils.zone_paths import ZonePath
 
     from src.models.identity import AgentIdentity
-    from src.services.auto_reviewer import ReviewOutcome as ReviewerOutcome
+    from src.services.auto_reviewer import CommandReviewer
     from src.services.isolation.consent import ExecutionGrant
 
     # 回傳拒絕理由；None＝放行。
     CommandGate = Callable[[str], Awaitable[str | None]]
-    # Auto 審查員（U2c-3）；回判決（"allow"／"escalate"／"deny"）＋理由。
-    CommandReviewer = Callable[[str], Awaitable[ReviewerOutcome]]
     # 取回這條指令經卡片核准的 grant（只能一次）；None＝沒有同意。
     ConsentTaker = Callable[[str], ExecutionGrant | None]
 
@@ -98,6 +97,8 @@ AWAITING_HUMAN_APPROVAL = "requires human approval, but no human is present to a
 NO_HUMAN_DECISION = "requires human approval, but no human decision arrived"  # 逾時、佇列滿
 REJECTED_BY_HUMAN = "rejected by the human"
 DENIED_BY_REVIEWER = "denied by the Auto reviewer"
+# 輪到 Auto 審查時這一輪已按停止或已結束（ADR-0354）：不問人、不跑
+STOPPED_BEFORE_REVIEW = "not run: this turn was stopped or has ended before the review"
 NO_ISOLATED_ENVIRONMENT = "requires an isolated execution environment, but none is available"
 AGENT_BUSY = "not run: this agent is being reset or deleted"  # ADR-0293 R11
 CARD_UNSHOWABLE_COMMAND = (  # ADR-0346：人在場，但卡片畫不出 shell 的讀法，沒有問人
@@ -169,6 +170,8 @@ def policy_command_gate(
                 return None
             if outcome.verdict == "deny":
                 return DENIED_BY_REVIEWER
+            if outcome.code == CODE_STOPPED:
+                return STOPPED_BEFORE_REVIEW  # 和執行器一樣不跳卡（跳了也會被停止收掉）
             review_reason = outcome.reason
         # HUMAN_ONLY（硬地板，ADR-0246）同樣逐條問人；approver 只能是人類審批卡，
         # 審查員核准（U2c-3）不得滿足 HUMAN_ONLY（HUMAN_ONLY 根本不送審）。
@@ -179,6 +182,8 @@ def policy_command_gate(
                 cmd, review_reason=review_reason, human_only=strategy == "HUMAN_ONLY"
             )
             if verdict == "approved":
+                if review_reason is not None and reviewer is not None:
+                    reviewer.human_approved()  # 審查員轉人的卡被人核准：連續次數歸零（ADR-0354）
                 return None
             return _VERDICT_REASONS.get(verdict, NO_HUMAN_DECISION)
         return f"denied by command policy ({strategy or 'unknown'})"
