@@ -239,6 +239,29 @@ def test_moving_the_clock_back_a_lot_ends_it(tmp_path, clock, context) -> None:
     assert _stored(tmp_path)["reason"] == REASON_CLOCK
 
 
+def test_moving_the_clock_back_between_seen_writes_ends_it(tmp_path, clock, context) -> None:
+    """seen 每 10 分鐘才記一次；行程內看過的最晚時間也算（一般 DEV-B LOW-3）。"""
+    book = _started(tmp_path, clock, context)
+    clock.tick(5 * 60)
+    assert book.report() is not None
+    clock.wall -= 3 * 60
+    assert book.report() is None
+    assert _stored(tmp_path)["reason"] == REASON_CLOCK
+
+
+def test_a_new_lease_after_a_clock_end_starts_fresh(tmp_path, clock, context) -> None:
+    """時鐘被撥回結束之後，從現在開的新租約不會因為之前看過的時間馬上結束。"""
+    book = _started(tmp_path, clock, context)
+    clock.tick(3600)
+    assert book.report() is not None
+    clock.wall -= 1800
+    assert book.report() is None
+    second = object()
+    context.proofs.add(second)
+    book.start_lease(second)
+    assert book.report() is not None
+
+
 def test_a_small_clock_correction_is_fine(tmp_path, clock, context) -> None:
     book = _started(tmp_path, clock, context)
     clock.tick(3600)
@@ -483,6 +506,59 @@ def test_a_start_whose_write_was_rolled_back_elsewhere_fails(
     with pytest.raises(Refused, match="lease_write"):
         book.start_lease(PROOF)
     assert book.report() is None
+
+
+def test_a_failed_restart_keeps_the_lease_that_was_open(
+    tmp_path, clock, context, monkeypatch
+) -> None:
+    """已經開著 A 時重新開始，寫不進去就退回 A，不是退成沒有（一般 DEV-B MEDIUM-3）。"""
+    book = _started(tmp_path, clock, context)
+    first = book.report()
+    assert first is not None
+    second = object()
+    context.proofs.add(second)
+    _failing_writes(monkeypatch)
+    with pytest.raises(Refused, match="lease_write"):
+        book.start_lease(second)
+    again = book.report()
+    assert again is not None
+    assert again[0] == first[0]
+    assert _stored(tmp_path)["id"] == first[0]
+
+
+def test_touka_cannot_end_a_restart_by_the_old_number(
+    tmp_path, clock, context, monkeypatch
+) -> None:
+    """重新開始寫到一半時，poll 執行緒照舊編號要求結束，不能收掉新的租約（一般 DEV-B MEDIUM-3）。"""
+    book = _started(tmp_path, clock, context)
+    old = book.report()
+    assert old is not None
+    real = lease_module.durable_write_text
+    writing = threading.Event()
+    release = threading.Event()
+
+    def slow(path, text):
+        writing.set()
+        assert release.wait(5)
+        real(path, text)
+
+    monkeypatch.setattr(lease_module, "durable_write_text", slow)
+    second = object()
+    context.proofs.add(second)
+    starter = threading.Thread(target=book.start_lease, args=(second,))
+    starter.start()
+    assert writing.wait(5)
+    # 寫檔鎖在 starter 手上（PENDING 中）：這時比對編號；之後的寫檔交給 starter 那一次
+    book._flush = lambda: True  # type: ignore[method-assign]
+    answers = [book.end_if(old[0], REASON_TOUKA)]
+    del book._flush
+    release.set()
+    starter.join(5)
+    assert answers == [False]
+    now = book.report()
+    assert now is not None
+    assert now[0] != old[0]
+    assert _stored(tmp_path)["id"] == now[0]
 
 
 def test_a_stale_open_write_cannot_overwrite_the_end(tmp_path, clock, context, monkeypatch) -> None:

@@ -202,6 +202,8 @@ class LeaseBook:
         self._events: collections.deque[LeaseEvent] = collections.deque(maxlen=MAX_EVENTS)
         self._said_soon: str | None = None
         self._write_failed = False
+        # 這一輪看過的最晚牆上時間：開著時往回調超過容許量就結束（不必等 seen 落盤）
+        self._latest_wall = 0.0
 
     # --- 讀檔 ---
 
@@ -239,6 +241,7 @@ class LeaseBook:
                 return
             mono_end = self._mono() + (record.end - self._wall())
             self._memory = _Memory(version, _OPEN, record, mono_end=mono_end)
+            self._latest_wall = 0.0
 
     def can_start(self) -> bool:
         """現在開得了租約嗎（給主視窗在核對驗證碼之前先問，免得白白用掉一組碼）。"""
@@ -272,6 +275,8 @@ class LeaseBook:
             previous = self._memory
             if previous.state == _UNKNOWN:
                 raise Refused("lease_unavailable")
+            # 新的租約從現在算：之前被撥回結束時看過的較晚時間不算進來
+            self._latest_wall = 0.0
             self._memory = _Memory(
                 previous.version + 1,
                 _PENDING,
@@ -401,8 +406,10 @@ class LeaseBook:
     def _check(self, memory: _Memory, record: LeaseRecord) -> tuple[str | None, bool, int]:
         """（結束的原因、要不要暫停、剩下秒數）。"""
         wall, mono = self._wall(), self._mono()
-        if wall < max(record.start, record.seen) - CLOCK_TOLERANCE_SECONDS:
+        latest = max(record.start, record.seen, self._latest_wall)
+        if wall < latest - CLOCK_TOLERANCE_SECONDS:
             return REASON_CLOCK, False, 0
+        self._latest_wall = max(self._latest_wall, wall)
         remaining = min(record.end - wall, memory.mono_end - mono)
         if remaining <= 0:
             return REASON_EXPIRED, False, 0
