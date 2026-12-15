@@ -51,11 +51,15 @@ describe('ApprovalStats', () => {
     expect(screen.getByTestId('approval-stats-not-counted')).toHaveTextContent('MCP 表單、本機小幫手');
   });
 
-  it('切 30 天重讀', () => {
+  it('切 30 天重讀；新數字回來前整塊還在、說明還是舊的數字', () => {
     hook.state = { status: 'ready', data: DATA as never };
     show();
+    expect(screen.queryByTestId('approval-stats-loading')).toBeNull();
     fireEvent.click(screen.getByText('最近 30 天'));
     expect(hook.days.at(-1)).toBe(30);
+    expect(screen.getByText('核准卡統計')).toBeInTheDocument();
+    expect(screen.getByTestId('approval-stats-loading')).toBeInTheDocument();
+    expect(screen.getByTestId('approval-stats-totals')).toBeInTheDocument();
   });
 
   it('非管理員：整塊（含標題）不顯示', () => {

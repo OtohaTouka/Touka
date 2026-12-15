@@ -205,6 +205,10 @@ export function ApprovalStats({ isActive, isOpen, toggle }: ApprovalStatsProps) 
         {state.status === "error" && (
           <p className="text-xs text-status-error">{state.code ? errorMsg(state.code) : t(`${KEY}.unavailable`)}</p>
         )}
+        {/* 換天數時舊數字留到新結果回來：按鈕已換、數字還沒換，要說一聲 */}
+        {state.status === "ready" && state.data.days !== days && (
+          <p className="text-xs italic text-muted-foreground" data-testid="approval-stats-loading">{t(`${KEY}.loading`)}</p>
+        )}
         {state.status === "ready" && <StatsBody data={state.data} />}
       </div>
     </SectionWrapper>

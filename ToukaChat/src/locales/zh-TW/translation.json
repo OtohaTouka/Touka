@@ -1718,7 +1718,8 @@
           "failed_unknown": "內部錯誤",
           "other": "其他"
         },
-        "list_separator": "、"
+        "list_separator": "、",
+        "loading": "讀取中…下面還是上一次的數字。"
       }
     },
     "token_usage": {
@@ -2045,7 +2046,8 @@
           "failed_unknown": "審查員那邊出了內部錯誤，看不出這次有沒有送出。",
           "other": "原因不在已知的分類裡。"
         },
-        "no_reason": "（審查員沒有寫理由。）"
+        "no_reason": "（審查員沒有寫理由。）",
+        "quote_label": "原本的說明（可能是模型寫的）："
       }
     },
     "mcp_interaction": {

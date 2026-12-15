@@ -1726,7 +1726,8 @@
           "failed_unknown": "Internal error",
           "other": "Other"
         },
-        "list_separator": ", "
+        "list_separator": ", ",
+        "loading": "Loading… the numbers below are from the previous range."
       }
     },
     "token_usage": {
@@ -2053,7 +2054,8 @@
           "failed_unknown": "The reviewer hit an internal error; it is unclear whether this was sent.",
           "other": "The reason is not in a known category."
         },
-        "no_reason": "(The reviewer gave no reason.)"
+        "no_reason": "(The reviewer gave no reason.)",
+        "quote_label": "Original note (may have been written by a model):"
       }
     },
     "mcp_interaction": {

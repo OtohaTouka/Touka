@@ -479,6 +479,7 @@ describe('ToolApprovalCard × 審查員分類碼（ADR-0355）', () => {
     render(withCode('other', 'x'));
     expect(firstLine()).toBe('審查員沒有放行這個動作，請看清內容再決定。');
     expect(screen.getByText('原因不在已知的分類裡。')).toBeInTheDocument();
+    expect(screen.getByText('原本的說明（可能是模型寫的）：')).toBeInTheDocument();
   });
 
   it('審查員出錯：固定一句再說原因', () => {

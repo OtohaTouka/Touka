@@ -54,6 +54,18 @@ describe('useApprovalStats', () => {
     await waitFor(() => expect(second.result.current.status).toBe('error'));
   });
 
+  it('換天數時舊資料留到新結果回來，不回到讀取中（不然整塊會閃掉）', async () => {
+    fetchMock.mockResolvedValueOnce(reply(200, { days: 7, cards_total: 2 }));
+    const { result, rerender } = renderHook(({ days }: { days: 7 | 30 }) => useApprovalStats(true, days), {
+      initialProps: { days: 7 as 7 | 30 },
+    });
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    fetchMock.mockReturnValueOnce(new Promise<Response>(() => undefined)); // 先不回來
+    rerender({ days: 30 });
+    expect(fetchMock).toHaveBeenLastCalledWith('http://proxy.test', '/v1/stats/approvals?days=30');
+    expect(result.current).toMatchObject({ status: 'ready', data: { days: 7 } });
+  });
+
   it('統計頁沒開著不讀', () => {
     renderHook(() => useApprovalStats(false, 7));
     expect(fetchMock).not.toHaveBeenCalled();

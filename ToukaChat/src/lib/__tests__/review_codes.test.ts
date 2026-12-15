@@ -15,8 +15,9 @@ function lookup(catalog: unknown, key: string): unknown {
 }
 
 const cardKeys = [
-  ...Object.values(REVIEW_CODE_TEXT).flatMap((v) => [v.lead, ...(v.detail ? [v.detail] : [])]),
+  ...Object.values(REVIEW_CODE_TEXT).flatMap((v) => [v.lead, ...(v.detail ? [v.detail] : []), ...(v.quoteLabel ? [v.quoteLabel] : [])]),
   UNKNOWN_REVIEW_TEXT.lead,
+  UNKNOWN_REVIEW_TEXT.quoteLabel!,
 ];
 const statsKeys = APPROVAL_STATS_LABEL_MAPS.flatMap((map) => Object.values(map));
 

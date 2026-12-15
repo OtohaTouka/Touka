@@ -13,8 +13,11 @@ interface ReviewCodeText {
   detail?: string;
   /** 是否附審查員（模型）寫的原文 */
   quote: boolean;
+  /** 原文前面的說明（第一句沒有說是誰寫的時候才需要） */
+  quoteLabel?: string;
 }
 
+const QUOTE_LABEL = 'chat.tool_approval_card.review_code.quote_label';
 const NOT_SEEN = 'chat.tool_approval_card.review_code.lead_not_seen';
 const NO_VERDICT = 'chat.tool_approval_card.review_code.lead_no_verdict';
 const detail = (code: ReviewCode) => `chat.tool_approval_card.review_code.detail.${code}`;
@@ -42,13 +45,14 @@ export const REVIEW_CODE_TEXT: Record<ReviewCode, ReviewCodeText> = {
   failed_not_sent: notSeen('failed_not_sent'),
   failed_unknown: noVerdict('failed_unknown'), // 分不出有沒有送出：不能說「沒看過」
   // 「其他」連有沒有送審都不知道：用中性的第一句，不說「沒看過」
-  other: { lead: 'chat.tool_approval_card.review_code.lead_unknown', detail: detail('other'), quote: true },
+  other: { lead: 'chat.tool_approval_card.review_code.lead_unknown', detail: detail('other'), quote: true, quoteLabel: QUOTE_LABEL },
 };
 
 /** 不認得的碼、或只有理由沒有碼（例如舊串流重播）：中性的第一句，再附原文 */
 export const UNKNOWN_REVIEW_TEXT: ReviewCodeText = {
   lead: 'chat.tool_approval_card.review_code.lead_unknown',
   quote: true,
+  quoteLabel: QUOTE_LABEL,
 };
 
 /** 只收後端封閉集合裡的碼；其他一律當沒有碼 */
