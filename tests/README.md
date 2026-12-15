@@ -69,6 +69,19 @@ tests/
 
 ## 一、單元測試 (`tests/unit/`)
 
+### Auto 審查員的新標準：人在場、在專用空間的專案裡預設放行（ADR-0356）
+
+| 檔案 | 說明 |
+|---|---|
+| `unit/test_user_intent_attended_security.py` | 範圍較大的原意：第一則與這一輪這則必含、20 則與 8,000 字上限、放不下就停並算出略掉幾則；這一輪那則只用存下的原文（@ 檔案內容不算）；讀不到或太長會標出來；舊過濾照舊、舊的 `chat_intent` 不變 |
+| `unit/test_attended_intent_wiring_security.py` | 聊天端點從存下的 user 節點記原文與是不是點擊送出、無痕不記；MonitorLayer 兩個鍵都寫、舊鍵逐字不變；同名的偽造值不認；子代理拿不到 |
+| `unit/test_mid_turn_human_input_security.py` | 這一輪人又開口的計數：插話在 hook 之前就記、被擋下也算、列出與收回不算；回答提問、別的分頁送新訊息；串流結束或換代回 None，晚到的不加到新的一輪 |
+| `unit/test_attended_review_selection_security.py` | 什麼時候能用新標準：每個條件各缺一個都照舊；`refused` 的專案、查詢出錯、指定別的模型（含群組任一個）、形狀不對的參數都照舊；模型的參數改不了 |
+| `unit/test_attended_reviewer_security.py` | 新提示與輸入逐字釘住、規則順序與清單；暫存位置的名稱和沙盒一致；排隊時插話改送舊輸入、審查期間插話轉人、停止不放行，都不記進熔斷；舊標準與互審不受影響 |
+| `unit/test_attended_review_execution_security.py` | 從執行器走到審查員（真的串流、假模型）：看不到助理文字、工具結果與 @ 檔案內容；審查期間插話跳卡、那一輪結束不執行 |
+| `ToukaChat/src/lib/__tests__/stream_tree.origin.test.ts` | 點擊送出在 user 節點寫 `touch`，打字送出的沒有這個欄位 |
+| `ToukaChat/e2e-real/auto-review-notice.spec.ts` | 實際驗證：設定頁寫明審查員會收到哪些內容 |
+
 ### 核准卡統計與卡上的固定第一句（ADR-0355）
 
 | 檔案 | 說明 |

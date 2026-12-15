@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { newSoulAccount, PASSWORD, row, seedChats } from "./lib/activity";
-import { adminLogin, setChatHome } from "./lib/api";
+import { adminLogin, savedMessages, setChatHome } from "./lib/api";
 import { holdModelCall, modelCalls, modelHolding, releaseModel } from "./lib/control";
 import { CHAT_TOUCH_BOUNCED, CHAT_TOUCH_HAND, CHAT_TOUCH_HEAD, CHAT_TOUCH_REQUEST, WEB_ORIGIN } from "./lib/constants";
 import { composer, loginInBrowser, sendMessage, shot } from "./lib/ui";
@@ -119,6 +119,10 @@ test("點擊成品送回一句固定的話：開關、真人判斷、冷卻、�
     const [turn] = await touchTurns();
     expect(turn).toContain(sentence);
     expect(turn).not.toContain("<artifact_checks>"); // 上一則回覆的成品有預覽結果，點擊送出不附
+    // 存下的那則標成點擊送出，打字送出的沒有（ADR-0356：那一輪的審查不放寬）
+    const sentOrigins = (await savedMessages(token, "chat-touch"))
+      .filter((message) => message.role === "user").map((message) => message.origin);
+    expect(sentOrigins).toEqual([undefined, "touch"]);
     await shot(page, info, "touch-sent");
 
     // 4. 回完補點：框在回到待機時自己點，剛回完與冷卻期都擋下
