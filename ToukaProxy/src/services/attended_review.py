@@ -1,0 +1,140 @@
+"""Auto 審查員的新標準什麼時候能用（禁令 64 ③ 的例外）.
+
+人在場、從網頁自己開始的那一輪，在專用空間的專案裡做事時，審查員改成「預設放行、有風險才轉人」，
+也看得到更多人說過的話。能不能用只在這裡判斷一次，結果是 ``AttendedContext``；審查員只看有沒有它，
+不看工具名稱。每個條件都看伺服器的情境，不看模型的參數；任何一個不成立、或查的時候出錯，就回 None，
+送給審查員的內容和原本一字不差。互審的驗證指令、子代理、群聊、心跳都不經過這裡或過不了條件。
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Final
+
+from src.models.identity import AgentIdentity
+from src.services.isolation.policy import session_project_root
+from src.services.isolation.profiles import configured_projects_root
+from src.services.isolation.project_space import structural_scope
+from src.services.stream_buffer_service import stream_buffer_service
+from src.utils.isolation_policy import GIT_WRITE_TOOL
+from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG
+from src.utils.presence import TURN_STREAM_ID, attended_turn
+from src.utils.user_intent import AdmittedMessage, AttendedIntent
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from src.services.isolation.project_space import ProjectScope
+
+logger = logging.getLogger(__name__)
+
+SUBAGENT_TOOL: Final = "dispatch_subagent"
+SUBAGENT_GROUP_TOOL: Final = "dispatch_subagent_group"
+
+
+@dataclass(frozen=True)
+class ActionFacts:
+    """要審的動作裡，判斷能不能用新標準要看的部分（模型給的原始參數，還沒驗證）."""
+
+    tool: str
+    arguments: dict[str, Any]
+    builtin: bool
+    terminal: bool
+
+
+@dataclass(frozen=True)
+class AttendedContext:
+    """這次審查用新標準：多給審查員看的東西，和「人有沒有又開口」的查詢."""
+
+    intent: AttendedIntent
+    project_root: str
+    # 這一輪進行中人又說了幾次話；None＝那一輪已經結束。審查前後各問一次，不能只記當時的值
+    human_inputs: Callable[[], int | None]
+
+
+def _own_web_turn(ctx: Any) -> bool:
+    """你本人從網頁開始、有人在場的那一輪；群聊、無痕、點擊送出的都不算."""
+    requester = ctx.get("ui_requester")
+    admitted = ctx.get("admitted_message")
+    return (
+        attended_turn(ctx)
+        and ctx.get("ui_authorized") is True
+        and isinstance(requester, AgentIdentity)
+        and requester.is_human
+        and bool(ctx.get("source_message_id"))
+        and not ctx.get("incognito")
+        and not ctx.get(GROUP_MEMBER_FLAG)
+        and isinstance(admitted, AdmittedMessage)
+        and not admitted.touch
+    )
+
+
+def _full_intent(ctx: Any) -> AttendedIntent | None:
+    """這一輪那則看得到全文的原意；沒有那則、或太長被截斷就不用新標準."""
+    intent = ctx.get("user_intent_attended")
+    if not isinstance(intent, AttendedIntent) or intent.latest_missing or intent.latest_truncated:
+        return None
+    return intent
+
+
+def _default_model(spec: Any, model: str) -> bool:
+    """這個子任務用的是主代理現在的模型（省略、空白或同名）；形狀不對一律不算."""
+    if not isinstance(spec, dict):
+        return False
+    chosen = spec.get("sub_model")
+    if chosen is None:
+        return True
+    return isinstance(chosen, str) and chosen.strip() in {"", model}
+
+
+def _covered_action(facts: ActionFacts, model: object) -> bool:
+    """終端指令、git 工具，或每一個都用預設模型的子代理."""
+    if not facts.builtin:
+        return False
+    if facts.terminal or facts.tool == GIT_WRITE_TOOL:
+        return True
+    name = model.strip() if isinstance(model, str) else ""
+    if not name:
+        return False
+    if facts.tool == SUBAGENT_TOOL:
+        return _default_model(facts.arguments, name)
+    if facts.tool == SUBAGENT_GROUP_TOOL:
+        subtasks = facts.arguments.get("subtasks")
+        return (
+            isinstance(subtasks, list)
+            and bool(subtasks)
+            and all(_default_model(spec, name) for spec in subtasks)
+        )
+    return False
+
+
+async def _turn_project(ctx: Any, session_id: str | None) -> ProjectScope:
+    """這一輪的專案在不在專用空間（和執行指令時同一套判斷）."""
+    root = await session_project_root(ctx, session_id)
+    return structural_scope(root, configured_projects_root())
+
+
+async def attended_context_for(
+    ctx: Any, facts: ActionFacts, session_id: str | None
+) -> AttendedContext | None:
+    """條件全部成立才回 ``AttendedContext``；其他情況回 None，照原本的標準審."""
+    intent = _full_intent(ctx)
+    if intent is None or not _own_web_turn(ctx) or not _covered_action(facts, ctx.get("model")):
+        return None
+    try:
+        scope = await _turn_project(ctx, session_id)
+    except Exception:
+        logger.warning("Project lookup for the attended review failed", exc_info=True)
+        return None
+    # refused 也算 dedicated，所以只認 ok
+    if scope.kind != "ok" or scope.path is None:
+        return None
+    stream_id = ctx.get(TURN_STREAM_ID)
+
+    def human_inputs() -> int | None:
+        return stream_buffer_service.human_inputs(session_id, stream_id)
+
+    if human_inputs() != 0:
+        return None
+    return AttendedContext(intent, str(scope.path), human_inputs)

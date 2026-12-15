@@ -45,6 +45,11 @@ describe('review_codes（ADR-0355）', () => {
     expect(reviewCardText('failed_timeout', 'x')).toMatchObject({
       lead: 'chat.tool_approval_card.review_code.lead_no_verdict', quote: false,
     });
+    // 審查途中人又說了話：固定一句，不附也不提審查員原本怎麼判
+    expect(reviewCardText('interjected', 'x')).toEqual({
+      lead: 'chat.tool_approval_card.review_code.lead_interjected', quote: false,
+    });
+    expect(lookup(zh, 'chat.tool_approval_card.review_code.lead_interjected')).not.toMatch(/放行|允許/);
     // 內部錯誤分不出有沒有送出：不能說「沒看過」
     expect(reviewCardText('failed_unknown', 'x')?.lead).toBe('chat.tool_approval_card.review_code.lead_no_verdict');
   });

@@ -92,7 +92,7 @@ describe('AutoReviewerSettings', () => {
 
   it('shows the data, cost and unset notices', async () => {
     renderSettings();
-    expect(screen.getByText('Auto 會把你最近 3 則訊息和要做的動作送到所選模型的廠商審查。')).toBeInTheDocument();
+    expect(screen.getByText('Auto 會把你最近 3 則訊息和要做的動作送到所選模型的廠商審查。在專用空間的專案裡工作時，改送這段對話裡你說過的話，最多 20 則、合計 8,000 字，加上專案資料夾的位置。')).toBeInTheDocument();
     expect(screen.getByText('審查費用算在被審的靈魂身上，用量統計裡另外標成審查員。')).toBeInTheDocument();
     expect(screen.getByText('沒設模型時，Auto 遇到要審的動作一律轉給你；你不在場就拒絕。')).toBeInTheDocument();
     await waitFor(() => expect(optionTexts()).toHaveLength(3));
@@ -204,9 +204,9 @@ describe('Auto reviewer data notice wording (ADR-0246 ④)', () => {
   const VENDORS = /anthropic|claude|openai|gpt|gemini|google|grok|xai|deepseek|haiku/i;
 
   it('zh-TW and en say the data goes to the selected model provider, naming no vendor', () => {
-    expect(zhTW.settings.auto_reviewer.data_notice).toBe('Auto 會把你最近 3 則訊息和要做的動作送到所選模型的廠商審查。');
+    expect(zhTW.settings.auto_reviewer.data_notice).toBe('Auto 會把你最近 3 則訊息和要做的動作送到所選模型的廠商審查。在專用空間的專案裡工作時，改送這段對話裡你說過的話，最多 20 則、合計 8,000 字，加上專案資料夾的位置。');
     expect(en.settings.auto_reviewer.data_notice).toBe(
-      'Auto sends your last 3 messages and the pending action to the provider of the selected model for review.',
+      'Auto sends your last 3 messages and the pending action to the provider of the selected model for review. When you work in a project in the dedicated project space, it sends your own messages from this conversation instead (up to 20 messages, 8,000 characters in total) and the location of the project folder.',
     );
     expect(zhTW.settings.auto_reviewer.data_notice).not.toMatch(VENDORS);
     expect(en.settings.auto_reviewer.data_notice).not.toMatch(VENDORS);

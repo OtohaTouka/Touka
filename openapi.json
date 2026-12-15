@@ -30795,6 +30795,7 @@
               "p7_breaker",
               "p7_breaker_total",
               "p7_no_parent_turn",
+              "interjected",
               "failed_timeout",
               "failed_unparseable",
               "failed_other",

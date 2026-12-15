@@ -13114,7 +13114,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "model" | "project_rules" | "project_rules_unreadable" | "project_rules_failed" | "headless_terminal" | "headless_tool" | "unconfigured" | "unwired" | "busy" | "stopped" | "action_too_large" | "p7_breaker" | "p7_breaker_total" | "p7_no_parent_turn" | "failed_timeout" | "failed_unparseable" | "failed_other" | "failed_not_sent" | "failed_unknown" | "other";
+            code: "model" | "project_rules" | "project_rules_unreadable" | "project_rules_failed" | "headless_terminal" | "headless_tool" | "unconfigured" | "unwired" | "busy" | "stopped" | "action_too_large" | "p7_breaker" | "p7_breaker_total" | "p7_no_parent_turn" | "interjected" | "failed_timeout" | "failed_unparseable" | "failed_other" | "failed_not_sent" | "failed_unknown" | "other";
         };
         /**
          * ReviewVerdictCount
