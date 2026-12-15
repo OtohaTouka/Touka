@@ -838,12 +838,22 @@ def test_an_error_read_past_the_deadline_is_not_believed(
     這裡讓讀錯誤這一步拖過截止時間。
     """
     real = connection_module._error_of
+    deadlines: list[Any] = []
+
+    class Recorded(connection_module._Deadline):
+        def __init__(self, seconds: float) -> None:
+            super().__init__(seconds)
+            deadlines.append(self)
 
     def late(exc: urllib.error.HTTPError) -> str | None:
         name = real(exc)
-        time.sleep(SHORT.hello + 0.3)
+        # 等這個請求的截止時間真的到了（忙的機器上計時器可能晚觸發），最多等 3 秒
+        give_up = time.monotonic() + 3.0
+        while not deadlines[-1].expired and time.monotonic() < give_up:
+            time.sleep(0.02)
         return name
 
+    monkeypatch.setattr(connection_module, "_Deadline", Recorded)
     monkeypatch.setattr(connection_module, "_error_of", late)
     refused = _http("409 Conflict", _error_body("LOCAL_HELPER_NOT_PAIRED"))
     with _SlowTouka(lambda _path, _body: (refused, b"")) as server:

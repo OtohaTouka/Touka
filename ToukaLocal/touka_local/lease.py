@@ -245,8 +245,10 @@ class LeaseBook:
             if record is None:
                 self._memory = _Memory(version, _NONE)
                 return
-            # 時間剛被往回校正（容許範圍內）時，end - wall 會比一天還長：最多算一天
-            mono_end = self._mono() + min(MAX_LEASE_SECONDS, record.end - self._wall())
+            # 時間被往回校正（容許範圍內）時，現在至少是檔案記下的最晚時間：從那裡算剩下的
+            # （不會超過一天：讀檔時已確認 end - start 不超過一天）
+            latest = max(self._wall(), record.start, record.seen)
+            mono_end = self._mono() + (record.end - latest)
             self._memory = _Memory(version, _OPEN, record, mono_end=mono_end)
             self._latest_wall = 0.0
             if revoked is not None:

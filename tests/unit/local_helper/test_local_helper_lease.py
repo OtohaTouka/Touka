@@ -247,6 +247,21 @@ def test_a_time_sync_and_a_restart_still_leave_at_most_a_day(tmp_path, clock, co
     assert status.remaining == MAX_LEASE_SECONDS - 10
 
 
+def test_a_restart_after_a_small_correction_counts_from_the_time_seen(
+    tmp_path, clock, context
+) -> None:
+    """記下 seen 之後往回校正一百秒再重開：剩下的從 seen 算，不多給（Gemini 修正的小審查）。"""
+    book = _started(tmp_path, clock, context)
+    clock.tick(3 * 3600)
+    book.tick()
+    assert _stored(tmp_path)["seen"] == T0 + 3 * 3600
+    clock.wall -= 100
+    clock.mono = 50.0
+    reported = _book(tmp_path, clock, context).report()
+    assert reported is not None
+    assert reported[1] == MAX_LEASE_SECONDS - 3 * 3600
+
+
 def test_moving_the_clock_back_a_lot_ends_it(tmp_path, clock, context) -> None:
     book = _started(tmp_path, clock, context)
     clock.tick(3 * 3600)
