@@ -1720,6 +1720,7 @@
           "p7_breaker_total": "Hold limit reached",
           "p7_no_parent_turn": "Starting turn not found",
           "interjected": "You wrote or declined a card during the review",
+          "scope_changed": "The project changed during the review",
           "failed_timeout": "Reviewer timed out",
           "failed_unparseable": "Reply unreadable",
           "failed_other": "Other reviewer error",
@@ -2036,6 +2037,7 @@
         "lead_model": "The reviewer looked at this but did not allow it, so it is your call. What follows was written by the reviewer (a model) and may quote the agent:",
         "lead_project_rules": "The project rules send this to you. What follows was written by the rules check (a model) and may quote the agent:",
         "lead_interjected": "You sent another message or declined another action while this one was being reviewed, so it is your call. Check it before you decide.",
+        "lead_scope_changed": "The project of this conversation, or its folder, changed while this action was being reviewed, so it is your call. Check it before you decide.",
         "lead_rules_unavailable": "The project rules could not be read or checked, so this one is your call.",
         "lead_unknown": "The reviewer did not allow this action. Check it before you decide.",
         "detail": {

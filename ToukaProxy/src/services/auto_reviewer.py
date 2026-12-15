@@ -316,6 +316,11 @@ _INTERJECTED = _escalate(
     CODE_INTERJECTED,
     "The human spoke or declined a card while this action was being reviewed; a human must decide.",
 )
+CODE_SCOPE_CHANGED = "scope_changed"  # 新標準判放行，但這段對話的專案或它的資料夾換了
+_SCOPE_CHANGED = _escalate(
+    CODE_SCOPE_CHANGED,
+    "The project of this conversation changed during the review; a human must decide.",
+)
 _BUSY = _escalate("busy", "The Auto reviewer is busy with earlier actions; a human must decide.")
 _TOO_LARGE = _escalate(
     "action_too_large", "The action is too large for the Auto reviewer to see in full."
@@ -523,14 +528,18 @@ def _review_input(request: ReviewRequest) -> tuple[str, str, dict[str, Any]]:
 def _still_allowed(request: ReviewRequest, outcome: ReviewOutcome) -> ReviewOutcome | None:
     """用新標準判了放行之後再看一次人：停止或那一輪結束、又說了話就不放行；照舊回 None.
 
-    花費照算，而且不記進 P7（不是審查員擋下的）。用舊標準審的、沒判放行的都不改。
+    花費照算，而且不記進 P7（不是審查員擋下的）。用舊標準審的、沒判放行的都不改；放行之後因為
+    專案換了而轉人的（``scope_changed``）也在這裡收尾，停止優先。
     """
     attended = request.attended_context
-    if attended is None or outcome.verdict != "allow":
+    moved = outcome.code == CODE_SCOPE_CHANGED
+    if attended is None or not (moved or outcome.verdict == "allow"):
         return None
     said = attended.human_inputs()
     if request.stopped() or said is None:
         return replace(_STOPPED, usage=outcome.usage)
+    if moved:
+        return outcome
     return replace(_INTERJECTED, usage=outcome.usage) if said else None
 
 
@@ -733,16 +742,18 @@ class AutoReviewer:
     ) -> ReviewOutcome:
         """握著那一格的鎖：停止 → 門檻 → 太大 → 問模型與專案規則 → 立刻記帳（中間沒有 await）.
 
-        用新標準的（``attended_context``）多看兩次人有沒有又開口：問模型前說了就改用舊標準審，
-        問模型期間說了就把放行改成問人。
+        用新標準的（``attended_context``）多看兩次：人有沒有又開口、這一輪那則還算不算他說的
+        （``still_owned``）。問模型前不成立就改用舊標準審，問模型期間不成立就把放行改成問人。
         """
         if request.stopped():
             return _STOPPED
-        if request.attended_context is not None:
-            said = request.attended_context.human_inputs()
-            if said is None:
+        attended = request.attended_context
+        if attended is not None:
+            owned = await attended.still_owned()  # 先讀資料庫，下面的重讀到送出之間才沒有 await
+            said = attended.human_inputs()
+            if request.stopped() or said is None:
                 return _STOPPED
-            if said:
+            if said or not owned:
                 request = replace(request, attended_context=None)
         tripped = cell.tripped_code()
         if tripped is not None:
@@ -783,6 +794,9 @@ class AutoReviewer:
             outcome = await self._apply_project_rules(
                 completer, identity, config, request.project_lookup, intent, action, outcome
             )
+        attended = request.attended_context
+        if outcome.verdict == "allow" and attended is not None and not await attended.still_owned():
+            return replace(_SCOPE_CHANGED, usage=outcome.usage)
         return outcome
 
     async def _apply_project_rules(

@@ -49,6 +49,9 @@ from src.utils.mcp_request_identity import (
     mcp_request_context,
     user_scoped_mcp_allowed,
 )
+from src.utils.owner_message import SENT_STATE_KEY
+
+from tests.support.sent_messages import sent_state
 
 _SOUL = AgentIdentity.for_role(agent_id="ScopeSoul", role="Owner")
 _HUMAN = AgentIdentity.for_role(agent_id="human-a", role="admin", is_human=True)
@@ -621,12 +624,14 @@ async def test_group_members_are_marked_so_the_executor_refuses_user_scoped_mcp(
     )
     ctx = PipelineContext(identity=AgentIdentity.for_role("group-admin", "admin", is_human=True))
     ctx["resumable_stream"] = True
+    ctx[SENT_STATE_KEY] = sent_state()
 
     async for _chunk in group.dispatch_group_stream(request, "req-g", 0.0, ctx):
         pass
 
     (member_ctx,) = seen
     assert member_ctx[GROUP_MEMBER_FLAG] is True
+    assert member_ctx[SENT_STATE_KEY] is None  # 對整個群聊說的話，不是對這位成員的授權
     assert GROUP_MEMBER_FLAG not in ctx  # 群聊本身的 ctx 不被改
 
 

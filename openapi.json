@@ -30421,6 +30421,23 @@
             "type": "string",
             "minLength": 1,
             "title": "Assistant Node Id"
+          },
+          "typed": {
+            "type": "boolean",
+            "title": "Typed",
+            "default": false
+          },
+          "edited_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edited From"
           }
         },
         "additionalProperties": false,
@@ -30432,7 +30449,7 @@
           "assistant_node_id"
         ],
         "title": "PersistedStreamAdmission",
-        "description": "UI 已確認的 user 全樹版本；不是模型供應商參數或授權憑證。"
+        "description": "UI 已確認的 user 全樹版本；不是模型供應商參數或授權憑證。\n\n``typed``：這則是剛從輸入框送出的；``edited_from``：這則是編輯哪一則之後重送的。伺服器據此寫\n送出紀錄（``utils/sent_messages_db.py``），兩個都沒帶（預設）就不寫；同時帶也不寫。"
       },
       "PresentSessionSnapshot": {
         "additionalProperties": false,
@@ -30796,6 +30813,7 @@
               "p7_breaker_total",
               "p7_no_parent_turn",
               "interjected",
+              "scope_changed",
               "failed_timeout",
               "failed_unparseable",
               "failed_other",

@@ -95,6 +95,21 @@ export function buildUserTurnTree(
   return { tree: { ...baseTree, messages, currentId: userMsgId }, userMsgId };
 }
 
+/** 重新產生（ADR-0357）：沿用原本那則 user 訊息當這一輪的基底，不建新節點。`text` 是要送給模型的文字，和那則不同就不送。 */
+export function continueFromUserNode(tree: TreeHistory, userId: string, text: string): TreeHistory {
+  const node = tree.messages[userId];
+  if (node?.role !== 'user' || node.content !== text) throw new Error('Stream parent is no longer present');
+  return { ...tree, currentId: userId };
+}
+
+/** 就地改一則的文字（ADR-0357：改 AI 的回覆）。工具步驟記的位置是照舊文字算的，拿掉、照舊版面排在文字之後。 */
+export function editNodeContent(tree: TreeHistory, id: string, content: string): TreeHistory {
+  const node = tree.messages[id];
+  if (!node) return tree;
+  const steps = node.steps?.map(step => ({ ...step, textAt: undefined }));
+  return { ...tree, messages: { ...tree.messages, [id]: { ...node, content, ...(steps && { steps }) } } };
+}
+
 /**
  * ADR-0081：在 currentId 下接出待填的空 assistant 節點（resume 重建與發送共用）。
  */
@@ -149,6 +164,19 @@ export function dropBlockedTurn(tree: TreeHistory, assistantMsgId: string): Tree
   if (parentId && parent) messages[parentId] = { ...parent, childrenIds: parent.childrenIds.filter(id => id !== userId) };
   const currentId = parentId ? (parent ? parentId : null) : latestRootLeaf(messages);
   return { ...tree, messages, currentId };
+}
+
+/** 重新產生的那一輪被擋下：只拿掉新的空回覆，目前位置放回原處；原本那則和它其他的回覆都留著。 */
+export function dropBlockedReply(tree: TreeHistory, assistantMsgId: string, previousId: string | null): TreeHistory {
+  const assistant = tree.messages[assistantMsgId];
+  if (!assistant || assistant.childrenIds.length > 0) return tree;
+  const messages = { ...tree.messages };
+  delete messages[assistantMsgId];
+  const userId = assistant.parentId;
+  if (userId && messages[userId]) {
+    messages[userId] = { ...messages[userId], childrenIds: messages[userId].childrenIds.filter(id => id !== assistantMsgId) };
+  }
+  return { ...tree, messages, currentId: previousId && messages[previousId] ? previousId : userId };
 }
 
 /** 最新的第一則（和切換分支列出的順序一樣）沿第一個子節點走到底；沒有第一則回 null。 */

@@ -47,7 +47,9 @@ interface MessageItemProps {
   editValue: string;
   setEditValue: (val: string) => void;
   handleCopy: (text: string) => void;
-  handleEditMessage: (id: string, text: string) => void;
+  handleEditMessage: (id: string, text: string, openedWith: string) => void;
+  /** 打開編輯框時看到的原文（ADR-0357）；放在清單上，捲出畫面再回來也還在。 */
+  openedWith: React.RefObject<string>;
   handleDeleteMessage: (id: string) => void;
   handleRegenerate: (id: string) => void;
   handleSwitchMessage: (id: string) => void;
@@ -71,7 +73,7 @@ interface MessageItemProps {
 export const MessageItem = React.memo(({
   msg, history, isSending, isIDE,
   editingMessageId, setEditingMessageId, editValue, setEditValue,
-  handleCopy, handleEditMessage, handleDeleteMessage,
+  handleCopy, handleEditMessage, openedWith, handleDeleteMessage,
   handleRegenerate, handleSwitchMessage, handleApplyCode,
   feedback, onFeedback, onRequestDislike, readOnly = false, groupChat = false, showRunningSubagents = false,
   streamingReply = false
@@ -204,7 +206,10 @@ export const MessageItem = React.memo(({
               />
               <div className="flex justify-end gap-3">
                 <Button variant="ghost" size="sm" onClick={() => setEditingMessageId(null)} className="font-bold">{t('chat.message_item.cancel')}</Button>
-                <Button size="sm" onClick={() => handleEditMessage(msg.id, editValue)} className="bg-card text-primary hover:bg-accent font-bold px-6">
+                <Button size="sm" disabled={isSending || !editValue.trim()} onClick={() => {
+                  handleEditMessage(msg.id, editValue, openedWith.current);
+                  if (msg.role !== 'user') setEditingMessageId(null); // 就地改，這一則還在畫面上
+                }} className="bg-card text-primary hover:bg-accent font-bold px-6">
                   {msg.role === 'user' ? t('chat.message_item.save_and_resend') : t('chat.message_item.save_edit')}
                 </Button>
               </div>
@@ -299,7 +304,7 @@ export const MessageItem = React.memo(({
               <button onClick={() => handleCopy(msg.content)} className="p-1.5 text-muted-foreground hover:text-primary rounded-md" title={t('chat.message_item.copy')}>
                 <Copy size={12} />
               </button>
-              {!readOnly && <button onClick={() => { setEditingMessageId(msg.id); setEditValue(msg.content); }} className="p-1.5 text-muted-foreground hover:text-primary rounded-md" title={t('chat.message_item.edit')}>
+              {!readOnly && <button onClick={() => { openedWith.current = msg.content; setEditingMessageId(msg.id); setEditValue(msg.content); }} className="p-1.5 text-muted-foreground hover:text-primary rounded-md" title={t('chat.message_item.edit')}>
                 <Edit size={12} />
               </button>}
               {!readOnly && msg.role === 'assistant' && (

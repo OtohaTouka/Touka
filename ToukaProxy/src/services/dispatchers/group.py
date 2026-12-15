@@ -40,6 +40,7 @@ from src.utils.group_member_view import (
     neutralize_system_markers,
 )
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG
+from src.utils.owner_message import SENT_STATE_KEY
 from src.utils.progress_events import group_event
 from src.utils.sns_reach import sns_may_reach
 from src.utils.time_utils import get_current_epoch
@@ -260,6 +261,7 @@ async def dispatch_group_stream(
         nested_ctx["is_toukasoul"] = True
         # 成員的 ctx 看起來和直接跟靈魂聊天一樣：標成群聊，執行器才不讓它用使用者各自授權的 MCP
         nested_ctx[GROUP_MEMBER_FLAG] = True
+        nested_ctx[SENT_STATE_KEY] = None  # 人的話是對整個群聊說的，成員不拿來當授權依據
         # 失敗句不混進成員的話：由這裡補給外面，下一位只看到「這一輪出錯」（ADR-0322）
         nested_ctx["caller_sends_failure_text"] = True
 

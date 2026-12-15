@@ -58,7 +58,7 @@ describe('ChatProvider 點擊送出口（ADR-0348 修訂 B2）', () => {
     expect(result.current.inputValue).toBe('草稿');
   });
 
-  it('重新產生、編輯重送照抄那則的來源；打字送出的不帶（第二批 PR-A）', async () => {
+  it('編輯重送照抄那則的來源，重新產生沿用原本那則（來源記在那則上）；打字送出的不帶（第二批 PR-A、ADR-0357）', async () => {
     const node = (id: string, parentId: string | null, role: 'user' | 'assistant', extra = {}) =>
       ({ id, parentId, childrenIds: [], role, content: id, ...extra });
     sessions[0].messages = {
@@ -72,11 +72,12 @@ describe('ChatProvider 點擊送出口（ADR-0348 修訂 B2）', () => {
     act(() => { result.current.setActiveSessionId('s1'); });
     const origins = () => h.sendStream.mock.calls.map((call) => call[5]?.origin);
     await act(async () => { result.current.handleRegenerate('a1'); });
-    await act(async () => { result.current.handleEditMessage('u1', '改過的字'); });
-    expect(origins()).toEqual(['touch', 'touch']);
+    expect(h.sendStream.mock.calls[0][5]).toEqual({ reuseUserId: 'u1' });
+    await act(async () => { result.current.handleEditMessage('u1', '改過的字', 'u1'); });
+    expect(h.sendStream.mock.calls[1][5]).toEqual({ origin: 'touch', editedFrom: { id: 'u1', text: 'u1' } });
     h.sendStream.mockClear();
     await act(async () => { result.current.handleRegenerate('a2'); });
-    await act(async () => { result.current.handleEditMessage('u2', '改過的字'); });
+    await act(async () => { result.current.handleEditMessage('u2', '改過的字', 'u2'); });
     await act(async () => { await result.current.handleSend('hi'); });
     expect(origins()).toEqual([undefined, undefined, undefined]);
   });

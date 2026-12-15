@@ -91,6 +91,7 @@ from src.utils.auth_mode import (  # noqa: TC001
 )
 from src.utils.history_manager import count_rounds_from_linear, get_linear_messages_from_tree
 from src.utils.mcp_request_identity import is_group_model
+from src.utils.sent_messages_db import PROJECT_INTERNAL_COLUMNS, scope_for_write
 from src.utils.task_list_events import task_list_view
 from src.utils.temp_file_response import TempFileResponse
 from src.utils.time_utils import get_current_epoch, get_current_epoch_ms
@@ -979,15 +980,21 @@ async def _write_project(project: ProjectModel, identity: AgentIdentity) -> None
             # ADR-0107: attribute new projects to the creating human (JWT sub == agent_id
             # for humans). On update, owner_user_id is preserved (not in the UPDATE set).
             owner_user_id = identity.agent_id if identity.is_human else None
+            # 換了資料夾就換專案世代，同一個交易裡讀和寫：先前對這個專案說的話不再算
+            await db.execute("BEGIN IMMEDIATE")
+            scope_token, scope_root = await scope_for_write(db, project.id, project.root_path)
             await db.execute(
                 """
-                INSERT INTO projects (id, name, root_path, description, owner_user_id, updatedAt)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO projects (id, name, root_path, description, owner_user_id, updatedAt,
+                    scope_token, scope_root)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     name=excluded.name,
                     root_path=excluded.root_path,
                     description=excluded.description,
-                    updatedAt=excluded.updatedAt
+                    updatedAt=excluded.updatedAt,
+                    scope_token=excluded.scope_token,
+                    scope_root=excluded.scope_root
             """,
                 (
                     project.id,
@@ -996,6 +1003,8 @@ async def _write_project(project: ProjectModel, identity: AgentIdentity) -> None
                     project.description,
                     owner_user_id,
                     updated_at,
+                    scope_token,
+                    scope_root,
                 ),
             )
             await db.commit()
@@ -1101,9 +1110,10 @@ async def get_project_overview(
 
             agents = list({s["agent_id"] for s in sessions if s["agent_id"]})
 
-            project_public = {k: v for k, v in dict(project).items() if k != "owner_user_id"}
+            internal = {"owner_user_id", *PROJECT_INTERNAL_COLUMNS}
+            project_public = {k: v for k, v in dict(project).items() if k not in internal}
             return {
-                "project": project_public,  # internal authz field owner_user_id stripped
+                "project": project_public,  # 授權用與專案世代的欄位不給用戶端
                 "recent_audits": [dict(a) for a in audits],
                 "sessions": [dict(s) for s in sessions],
                 "agents": agents,

@@ -1,6 +1,6 @@
 # ADR-0356：人在場、在專用空間的專案裡做事時，Auto 審查員改成預設放行
 
-- 狀態：✅ 已接受（第二批 PR-A）。
+- 狀態：✅ 已接受（第二批 PR-A）。[ADR-0357](0357-sent-message-records.md) 修訂第 1 點的條件（這一輪那則要有本人的送出紀錄）、第 4 點多一個轉人碼 `scope_changed`，並修掉下面標「已修」的兩條限制。
 - 日期：2026-12-15
 - 決策者：維護者。
   - 12/10「我希望auto是有審查的YOLO，不是減少人工審查的manual」。
@@ -10,7 +10,7 @@
   - [ADR-0354](0354-review-breaker-per-turn-and-manual-task-list.md)：格鎖裡多一個轉人碼 `interjected`，不計入熔斷。
   - [ADR-0355](0355-approval-card-stats.md)：`interjected` 進統計分類與卡上的第一句。
   - [ADR-0348](0348-artifact-frame-chat-signal.md)：點擊送出的訊息不用新標準。
-  - [ADR-0332](0332-project-space.md)：專用空間。
+  - [ADR-0332](0332-dedicated-project-space.md)：專用空間。
 - 影響範圍：ToukaProxy 新 `services/attended_review.py`・`services/auto_reviewer.py`（`SYSTEM_PROMPT_ATTENDED`、`ReviewRequest.attended_context`）・`services/approval_flow.py`（`note_human_rejection`）・`services/tool_executor.py`・`utils/user_intent.py`（`chat_intent_attended`、`AttendedIntent`、`AdmittedMessage`）・`middleware/layers/monitor.py`・`routers/proxy.py`・`services/stream_buffer_service.py`（`human_inputs`）・`routers/ui_interjections.py`・`routers/ask_user.py`・`services/ask_user_store.py`・`tools/builtin/interaction.py`・`tools/subagent_tools.py`・`utils/review_codes.py`；ToukaChat `lib/tree_history.ts`（`origin`）・`lib/stream_tree.ts`・`hooks/useChatStream.ts`・`hooks/useChatTouchPort.ts`・`StreamRegistryProvider`・`ChatProvider`・`lib/review_codes.ts`・設定頁的資料說明。
 
 ## 背景
@@ -42,16 +42,16 @@
 - 跑任何程式等於執行代理人寫的程式。第 2 點的清單靠審查員看指令判斷；包在腳本、`make`、`npm run` 裡的刪除、推送、外送看不到，底線也只認直接寫在指令裡的。
 - 隔離環境限制寫到哪裡，但網路只擋 Touka 自己的埠（ADR-0272），專案內容有機會被送出去；程式名經 PATH 找；依專案分的 HOME 由同專案的對話與靈魂共用。
 - 「網頁格式的請求」是用戶端說的：帶你的憑證、照網頁格式送的程式也算。能存整段對話的人也能拿掉 `origin`。
-- 代操作期間（ADR-0349）轉述的話算人的話；別人在你的對話裡存的訊息與先前點擊送出的訊息也在「其餘幾則」裡（只當背景，清單的例外只看這一輪這則）。你在別人那則的回覆上按「重新產生」時，那則會由你重新送出、變成這一輪這則（PR-B0 修）。
-- 心跳第一次跑時自動建的家沒有擁有者，所以在家裡綁專案工作一直是原本的標準，畫面上不會說明。只會偏嚴；要不要把「這個靈魂唯一的擁有者」也算本人，留給 PR-B0。
+- 代操作期間（ADR-0349）轉述的話算人的話；別人在你的對話裡存的訊息與先前點擊送出的訊息也在「其餘幾則」裡（只當背景，清單的例外只看這一輪這則）。你在別人那則的回覆上按「重新產生」時，那則會由你重新送出、變成這一輪這則（已修，ADR-0357：沿用原本那則，沒有你的送出紀錄就用原本的標準）。
+- 心跳第一次跑時自動建的家沒有擁有者，所以在家裡綁專案工作一直是原本的標準，畫面上不會說明。只會偏嚴；ADR-0357 沒有放寬這一條。
 - 人離開後，那一輪還沒做完的部分照樣適用。
 - 管不到：審查結束、已經放行之後才到的插話；用原本標準審查中的、已放行而正在啟動的終端指令或 `git_write` 步驟，按停止後仍可能在背景跑完（原本就有，後續小修正）。
 - MCP 工具自己跳出來問人的（elicitation）、審批卡以外的核准畫面不算開口。
-- 插話與回答提問的內容審查員看不到，這一輪剩下的靠第 4 點回到原本的標準；**下一輪又是新標準**，審查員仍看不到先前插話說的限制。要一直有效的限制要寫成一則訊息或放進專案規則（PR-B0 再看能不能補）。
+- 插話與回答提問的內容審查員看不到，這一輪剩下的靠第 4 點回到原本的標準；**下一輪又是新標準**，審查員仍看不到先前插話說的限制。要一直有效的限制要寫成一則訊息或放進專案規則（ADR-0357 沒有補這一條）。
 - 同一則回覆同時送出提問和動作時，動作不等人回答就審（工具本來就同時跑）。
 - 連續 3 次的熔斷變得很少碰到：一般動作多半放行、放行會把連續次數歸零；剩下每一輪累計 20 次的上限。
 - 回覆中途把模式切成 Manual，從下一則訊息才生效（原本就有）；要立刻停請按停止。
-- 編輯 AI 的回覆時，前端會把改過的文字當成你的訊息送出，它會變成這一輪那則（原本就有，PR-B0 修）。
+- 編輯 AI 的回覆時，前端會把改過的文字當成你的訊息送出，它會變成這一輪那則（已修，ADR-0357：就地修改、不送出）。
 - 送給審查員廠商的內容變多，審查員的花費估計變成 2～4 倍。統計裡，問完模型才因停止作廢的那次記在 `stopped`，分類上算「沒問」，花費照記。
 - 審查員實際判得好不好沒有實測（禁令 61）；上線後看 ADR-0355 的統計，要做付費評估另外逐批問維護者。
 

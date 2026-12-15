@@ -29,6 +29,8 @@ export const REVIEW_CODE_TEXT: Record<ReviewCode, ReviewCodeText> = {
   project_rules: { lead: 'chat.tool_approval_card.review_code.lead_project_rules', quote: true },
   // 審查途中人又說了話：不提審查員原本怎麼判，免得看起來像替這個動作背書
   interjected: { lead: 'chat.tool_approval_card.review_code.lead_interjected', quote: false },
+  // 審查途中這段對話的專案或它的資料夾換了：同樣不提原本怎麼判
+  scope_changed: { lead: 'chat.tool_approval_card.review_code.lead_scope_changed', quote: false },
   project_rules_unreadable: { lead: 'chat.tool_approval_card.review_code.lead_rules_unavailable', quote: false },
   project_rules_failed: { lead: 'chat.tool_approval_card.review_code.lead_rules_unavailable', quote: false },
   failed_timeout: noVerdict('failed_timeout'),

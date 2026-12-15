@@ -183,6 +183,12 @@ export const getLinearMessages = (hist: TreeHistory): MessageNode[] => {
   return linear;
 };
 
+/**
+ * 畫面上的最後一則：下一則接在它後面。`currentId` 不一定是它——刪掉重新產生的回覆、切到中間的分支後，
+ * `currentId` 停在有子節點的那一則，畫面卻照預設路徑顯示到底；照它接會讓看得到的回覆從對話裡消失。
+ */
+export const lastVisibleId = (hist: TreeHistory): string | null => getLinearMessages(hist).at(-1)?.id ?? null;
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const migrateFlatToTree = (flatOrTree: any): TreeHistory => {
   if (!flatOrTree) return { messages: {}, currentId: null };
@@ -202,7 +208,7 @@ export const migrateFlatToTree = (flatOrTree: any): TreeHistory => {
         const msg: any = rawMessages[id];
         history[id] = {
           ...msg,
-          id: msg.id || id,
+          id, // 一律用編號本身：節點自己寫的 id 可能指到別則（ADR-0357）
           parentId: msg.parentId || null,
           childrenIds: msg.childrenIds || []
         };

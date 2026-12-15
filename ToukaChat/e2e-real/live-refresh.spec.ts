@@ -171,5 +171,9 @@ test("心跳寫進開著的對話：不用點，內容自己更新、提示不�
   await sendMessage(page, followUp);
   await expect.poll(async () => (await savedMessages(token, "live-pulse-a"))
     .some((message) => message.role === "user" && message.content === followUp)).toBe(true);
+  // 接在心跳那則回覆後面，不是接在打開對話時的位置（ADR-0357）
+  const saved = await savedMessages(token, "live-pulse-a");
+  const mine = saved.find((message) => message.content === followUp);
+  expect(saved.find((message) => message.id === mine?.parentId)).toMatchObject({ role: "assistant", content: FAKE_TEXT_REPLY });
   await expect(savedHints(page)).toHaveCount(0);
 });

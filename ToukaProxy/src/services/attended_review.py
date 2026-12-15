@@ -17,13 +17,15 @@ from src.services.isolation.policy import session_project_root
 from src.services.isolation.profiles import configured_projects_root
 from src.services.isolation.project_space import structural_scope
 from src.services.stream_buffer_service import stream_buffer_service
+from src.utils.async_db import session_service
 from src.utils.isolation_policy import GIT_WRITE_TOOL
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG
+from src.utils.owner_message import SENT_STATE_KEY, latest_usable
 from src.utils.presence import TURN_STREAM_ID, attended_turn
 from src.utils.user_intent import AdmittedMessage, AttendedIntent
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
 
     from src.services.isolation.project_space import ProjectScope
 
@@ -52,6 +54,8 @@ class AttendedContext:
     default_model: str | None  # 主代理現在的模型；派子代理寫同名的就是用預設
     # 這一輪進行中人又說了幾次話；None＝那一輪已經結束。審查前後各問一次，不能只記當時的值
     human_inputs: Callable[[], int | None]
+    # 這一輪那則現在還算不算他親口說的（專案換了、換了資料夾、正在還原都不算）；讀不到當成不算
+    still_owned: Callable[[], Awaitable[bool]]
 
 
 def _own_web_turn(ctx: Any) -> bool:
@@ -132,6 +136,19 @@ async def attended_context_for(
     # refused 也算 dedicated，所以只認 ok
     if scope.kind != "ok" or scope.path is None:
         return None
+    sent, requester_id = ctx.get(SENT_STATE_KEY), ctx["ui_requester"].agent_id
+
+    async def still_owned() -> bool:
+        try:
+            return latest_usable(
+                sent, requester_id, await session_service.project_scope_now(session_id)
+            )
+        except Exception:
+            logger.warning("Sent-message scope could not be read", exc_info=True)
+            return False
+
+    if not await still_owned():
+        return None
     stream_id = ctx.get(TURN_STREAM_ID)
 
     def human_inputs() -> int | None:
@@ -139,4 +156,4 @@ async def attended_context_for(
 
     if human_inputs() != 0:
         return None
-    return AttendedContext(intent, str(scope.path), model, human_inputs)
+    return AttendedContext(intent, str(scope.path), model, human_inputs, still_owned)

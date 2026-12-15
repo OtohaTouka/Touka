@@ -73,6 +73,18 @@ class _Human:
         return self.said
 
 
+class _Owned:
+    """這一輪那則還算不算他說的；例外代表讀的時候出錯（真的實作會吞掉，這裡測審查員這一側）."""
+
+    def __init__(self, *, owned: bool | Exception = True) -> None:
+        self.owned = owned
+
+    async def __call__(self) -> bool:
+        if isinstance(self.owned, Exception):
+            raise self.owned
+        return self.owned
+
+
 class _Completer:
     """記下送出的內容；``during`` 在第 N 次呼叫當中執行（模擬問模型期間發生的事）."""
 
@@ -110,8 +122,10 @@ def _no_audit(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(reviewer_module.audit_service, "log_decision", lambda *_a: None)
 
 
-def _attended(intent: AttendedIntent, root: str, human: _Human) -> AttendedContext:
-    return AttendedContext(intent, root, "claude-opus-5-5", human)
+def _attended(
+    intent: AttendedIntent, root: str, human: _Human, owned: _Owned | None = None
+) -> AttendedContext:
+    return AttendedContext(intent, root, "claude-opus-5-5", human, owned or _Owned())
 
 
 def _request(
@@ -120,6 +134,7 @@ def _request(
     *,
     stopped: Callable[[], bool] = lambda: False,
     project: str | None = None,
+    owned: _Owned | None = None,
 ) -> ReviewRequest:
     async def lookup() -> str | None:
         return project
@@ -136,7 +151,7 @@ def _request(
         stopped=stopped,
         isolation="full",
         project_lookup=lookup if project else None,
-        attended_context=_attended(_INTENT, "/projects/game", human) if human else None,
+        attended_context=_attended(_INTENT, "/projects/game", human, owned) if human else None,
     )
 
 
@@ -330,6 +345,79 @@ async def test_stop_pressed_during_the_review_is_stopped() -> None:
     outcome = await _review(_Completer(during={1: stop}), request)
     assert outcome.code == "stopped"
     assert (cell.consecutive, cell.total) == (0, 0)
+
+
+# --- 這一輪那則不再算他說的（專案換了、換了資料夾、正在還原） ---------------------------
+
+
+def _lose(owned: _Owned) -> Callable[[], None]:
+    return lambda: setattr(owned, "owned", False)
+
+
+async def test_no_longer_his_words_before_asking_uses_the_old_input() -> None:
+    completer = _Completer()
+    outcome = await _review(
+        completer, _request(_Human(), BreakerCell(), owned=_Owned(owned=False))
+    )
+    assert (outcome.verdict, outcome.code) == ("allow", "model")
+    assert completer.sent == [await _old_input()]
+
+
+async def test_the_project_changing_while_waiting_goes_back_to_the_old_input() -> None:
+    """拿到鎖之後才重讀：等鎖期間換了專案，第二個呼叫改用舊標準."""
+    owned, cell = _Owned(), BreakerCell()
+    first, second = _Completer(during={1: _lose(owned)}), _Completer()
+    outcomes = await asyncio.gather(
+        _review(first, _request(_Human(), cell, owned=owned)),
+        _review(second, _request(_Human(), cell, owned=owned)),
+    )
+    assert [outcome.code for outcome in outcomes] == ["scope_changed", "model"]
+    assert second.sent == [await _old_input()]
+
+
+@pytest.mark.parametrize(("project", "asked"), [(None, 1), ("p1", 2)])
+async def test_the_project_changing_during_the_review_asks_the_human(
+    project: str | None, asked: int
+) -> None:
+    """問模型或檢查專案規則期間換的都算；花費照算、不計入熔斷."""
+    owned, cell = _Owned(), BreakerCell()
+    cell.record(blocked=True)
+    completer = _Completer(_ALLOW, _COMPLIES, during={asked: _lose(owned)})
+    request = _request(_Human(), cell, project=project, owned=owned)
+    outcome = await _review(completer, request, "No git push.")
+    assert (outcome.verdict, outcome.code) == ("escalate", "scope_changed")
+    assert outcome.usage.tokens == 10 * asked
+    assert (cell.consecutive, cell.total) == (1, 1)
+
+
+async def test_stop_wins_over_a_changed_project() -> None:
+    flag: list[bool] = []
+    owned, cell = _Owned(), BreakerCell()
+
+    def both() -> None:
+        flag.append(True)
+        owned.owned = False
+
+    request = _request(_Human(), cell, stopped=lambda: bool(flag), owned=owned)
+    outcome = await _review(_Completer(during={1: both}), request)
+    assert outcome.code == "stopped"
+    assert outcome.usage.tokens == 10
+
+
+async def test_a_blocked_verdict_is_not_rechecked() -> None:
+    owned, cell = _Owned(), BreakerCell()
+    completer = _Completer(_ESCALATE, during={1: _lose(owned)})
+    outcome = await _review(completer, _request(_Human(), cell, owned=owned))
+    assert outcome.code == "model"
+    assert (cell.consecutive, cell.total) == (1, 1)
+
+
+async def test_an_error_in_the_last_check_never_allows() -> None:
+    owned = _Owned()
+    during = {1: lambda: setattr(owned, "owned", RuntimeError("locked"))}
+    request = _request(_Human(), BreakerCell(), owned=owned)
+    outcome = await _review(_Completer(during=during), request)
+    assert outcome.verdict == "escalate"
 
 
 @pytest.mark.parametrize("text", [_ESCALATE, _DENY])

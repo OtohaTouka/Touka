@@ -37,6 +37,7 @@ from src.services.models.routes import CustomRouteDisposition
 from src.services.stream_buffer_service import PendingRequest, StreamBufferService
 from src.utils.async_db import SessionSnapshot, get_async_db, init_db_async, session_service
 from src.utils.history_manager import TreeMessageManager
+from src.utils.owner_message import SENT_STATE_KEY, SentState
 from src.utils.presence import TURN_STREAM_ID
 
 UI_OWNER = AgentIdentity.for_role(agent_id="synthetic-owner", role="normal", is_human=True)
@@ -92,6 +93,8 @@ async def test_shared_ui_contract_real_producer_and_owned_sqlite(
     monkeypatch.setattr(dispatcher_mod, "record_working_brain", Mock())
     trim = AsyncMock()
     monkeypatch.setattr(dispatcher_mod, "_maybe_trim_after_chat", trim)
+    admit = AsyncMock(wraps=session_service.admit_ui_stream)
+    monkeypatch.setattr(session_service, "admit_ui_stream", admit)
 
     async def generate():
         for frame in contract["generator_frames"]:
@@ -118,6 +121,7 @@ async def test_shared_ui_contract_real_producer_and_owned_sqlite(
         read.assert_not_awaited()
         save.assert_not_awaited()
         trim.assert_not_awaited()
+        admit.assert_not_awaited()  # 送出紀錄只在這裡寫：無痕不留（ADR-0357）
         return
     persisted = await session_service.read_persistence_snapshot(contract["session_id"], UI_OWNER)
     assert persisted.session["owner_user_id"] == contract["owner_user_id"]
@@ -682,6 +686,41 @@ async def test_ui_admission_rejects_stale_or_wrong_base_before_model(
     await _response_events(response)
     calls.assert_not_called()
     assert response.status_code == 409 and fresh_buffer.get_state("ui") is None
+
+
+@pytest.mark.parametrize("typed", [False, True])
+@pytest.mark.asyncio
+async def test_the_turn_context_gets_the_sent_record_from_the_server(
+    sandbox_db, fresh_buffer, monkeypatch, typed
+):
+    """第二批 PR-B0：這一輪那則的送出紀錄由開始一輪的交易算出、寫進 ctx；請求塞同名的值沒有用。"""
+    tree = {"messages": {}, "currentId": None}
+    assert await session_service.upsert_session("ui", "UI", tree, owner_user_id=UI_OWNER.agent_id)
+    empty = await session_service.read_persistence_snapshot("ui", UI_OWNER)
+    saved = await session_service.save_ui_session(
+        "ui", empty.revision, SessionChanges(messages=copy.deepcopy(UI_TREE)), UI_OWNER, None
+    )
+    request = await _ui_request("ui", revision=saved.revision, typed=typed)
+    request = request.model_copy(update={SENT_STATE_KEY: "forged"})
+    seen: list = []
+
+    async def generate():
+        yield _sse("ok")
+
+    async def spy(*args, **_kwargs):
+        seen.append(args[5])
+        return generate()
+
+    monkeypatch.setattr(dispatcher_mod, "get_stream_generator", spy)
+    monkeypatch.setattr(dispatcher_mod, "record_working_brain", Mock())
+    monkeypatch.setattr(dispatcher_mod, "_maybe_trim_after_chat", AsyncMock())
+    await _response_events(await _ui_dispatch(request))
+    state = seen[0][SENT_STATE_KEY]
+    if typed:
+        assert isinstance(state, SentState)
+        assert state.author_user_id == UI_OWNER.agent_id and state.written_now
+    else:
+        assert state is None
 
 
 @pytest.mark.parametrize("incognito", [False, True])
