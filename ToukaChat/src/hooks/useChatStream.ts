@@ -4,13 +4,13 @@ import { getSystemEpoch } from '../lib/time_utils';
 import { toast } from 'sonner';
 import { getActiveConnection, getActiveProxyUrl, captureRequestScope, isRequestScopeCurrent } from '../lib/connections';
 import { resolveMentions } from '../lib/mentions';
-import type { MessageNode, TreeHistory } from '../lib/tree_history';
+import type { TreeHistory } from '../lib/tree_history';
 import type { ChatAttachment } from '../lib/chat/attachment';
 import { Session, BackendProtocol, SkillInstallRequest, AskUserRequest } from '../lib/types';
 import { useModels } from '../lib/providers/ModelProvider';
 import { useSessionList } from '../lib/providers/SessionListProvider';
 import { useDebug } from '../lib/providers/DebugProvider';
-import { useStreamRegistry } from '../lib/providers/StreamRegistryProvider';
+import { useStreamRegistry, type TurnSource } from '../lib/providers/StreamRegistryProvider';
 import { isSaved } from '../lib/session_persistence';
 import { errorMsg } from '../lib/error_handler';
 
@@ -56,8 +56,8 @@ export function useChatStream({
     parentIdOverride?: string | null,
     onSuccessResetInput?: () => void,
     onHookBlocked?: (sessionId: string) => void,
-    // 成品框的點擊送出（ADR-0348 修訂 B2）；重新產生、編輯重送點擊那則時只帶 origin
-    options?: { skipArtifactChecks?: boolean; origin?: MessageNode['origin'] },
+    // 這一輪那則怎麼來的：打字、改了哪一則、重新產生沿用哪一則（ADR-0357）、點成品框（ADR-0348 修訂 B2）
+    source: TurnSource = {},
   ) => {
     const scope = captureRequestScope();
     let sessionId = activeSessionId;
@@ -129,7 +129,7 @@ export function useChatStream({
     const started = await startStream({
       sessionId, baseTree, userText: textToSend, resolvedInput, attachment, parentId: finalParentId,
       model: selectedModel, protocol, proxyUrl, projectId: projectId ?? undefined, authLevel, activeSkills,
-      onBeforeSend, incognito, deepResearch, mcpDispatcher, skipArtifactChecks: options?.skipArtifactChecks, origin: options?.origin,
+      onBeforeSend, incognito, deepResearch, mcpDispatcher, ...source,
       onSkillInstallRequest: request => enqueueInstall(sentSessionId, request),
       onAskUser: request => enqueueAsk(sentSessionId, request),
       onHookBlocked: onHookBlocked ? () => onHookBlocked(sentSessionId) : undefined,

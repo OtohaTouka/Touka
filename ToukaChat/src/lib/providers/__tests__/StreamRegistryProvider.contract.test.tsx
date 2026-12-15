@@ -106,7 +106,7 @@ describe('shared Python producer / real TS decoder, registry and writer contract
         modelCalls++;
         const request = JSON.parse(String(options?.body));
         expect(request.ui_persistence).toEqual({ mode: incognito ? 'incognito' : 'persistent',
-          user_parent_id: 'user', assistant_node_id: 'assistant', ...(incognito ? {} : { revision: 'user-revision' }) });
+          user_parent_id: 'user', assistant_node_id: 'assistant', ...(incognito ? {} : { revision: 'user-revision', typed: false }) });
         if (!incognito) expect(posts[0].messages).toEqual(contract.user_tree);
         const terminal = incognito ? contract.incognito_terminal : contract.terminal;
         const wire = `data: ${JSON.stringify(contract.started)}\n\n${contract.generator_frames.join('')}data: ${JSON.stringify(terminal)}`;

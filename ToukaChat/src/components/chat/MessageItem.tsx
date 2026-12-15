@@ -204,7 +204,10 @@ export const MessageItem = React.memo(({
               />
               <div className="flex justify-end gap-3">
                 <Button variant="ghost" size="sm" onClick={() => setEditingMessageId(null)} className="font-bold">{t('chat.message_item.cancel')}</Button>
-                <Button size="sm" onClick={() => handleEditMessage(msg.id, editValue)} className="bg-card text-primary hover:bg-accent font-bold px-6">
+                <Button size="sm" disabled={isSending || !editValue.trim()} onClick={() => {
+                  handleEditMessage(msg.id, editValue);
+                  if (msg.role !== 'user') setEditingMessageId(null); // 就地改，這一則還在畫面上
+                }} className="bg-card text-primary hover:bg-accent font-bold px-6">
                   {msg.role === 'user' ? t('chat.message_item.save_and_resend') : t('chat.message_item.save_edit')}
                 </Button>
               </div>

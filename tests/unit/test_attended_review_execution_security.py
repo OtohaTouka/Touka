@@ -33,8 +33,11 @@ from src.services.isolation.project_space import ProjectScope
 from src.services.permission_service import permission_service
 from src.services.stream_buffer_service import stream_buffer_service
 from src.services.tool_executor import ToolExecutor
+from src.utils.owner_message import SENT_STATE_KEY
 from src.utils.presence import TURN_STREAM_ID
 from src.utils.user_intent import AdmittedMessage, chat_intent, chat_intent_attended
+
+from tests.support.sent_messages import ScopeNow, sent_state
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
@@ -95,7 +98,17 @@ class _Tool:
 
 
 @pytest.fixture
-async def turn(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[PipelineContext]:
+def generation(monkeypatch: pytest.MonkeyPatch) -> ScopeNow:
+    """這段對話現在的專案世代."""
+    now = ScopeNow()
+    monkeypatch.setattr(attended_mod.session_service, "project_scope_now", now)
+    return now
+
+
+@pytest.fixture
+async def turn(
+    monkeypatch: pytest.MonkeyPatch, generation: ScopeNow
+) -> AsyncIterator[PipelineContext]:
     """一段真的在回覆的串流，和網頁那一輪的 ctx."""
     approval_service.reset_for_test()
     monkeypatch.setattr(reviewer_module.audit_service, "log_decision", lambda *_a: None)
@@ -129,6 +142,7 @@ async def turn(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[PipelineContext
         model="claude-opus-5-5",
     )
     ctx[TURN_STREAM_ID] = entry.stream_id
+    ctx[SENT_STATE_KEY] = sent_state()
     yield ctx
     await stream_buffer_service.finish(_SID, stream_id=entry.stream_id)
     approval_service.reset_for_test()
@@ -215,6 +229,16 @@ async def test_speaking_during_the_review_shows_a_card(
     completer.during = lambda: stream_buffer_service.note_human_input(_SID, turn[TURN_STREAM_ID])
     (card,) = _cards(await _run(executor, turn, approve=False))
     assert card["review_code"] == "interjected"
+    assert tool.runs == 0
+
+
+async def test_the_project_changing_during_the_review_shows_a_card(
+    monkeypatch: pytest.MonkeyPatch, turn: PipelineContext, generation: ScopeNow
+) -> None:
+    executor, completer, tool = _wire(monkeypatch)
+    completer.during = lambda: setattr(generation, "value", None)
+    (card,) = _cards(await _run(executor, turn, approve=False))
+    assert card["review_code"] == "scope_changed"
     assert tool.runs == 0
 
 

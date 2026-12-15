@@ -46,6 +46,7 @@ from src.utils.async_db import SessionPersistenceError, SessionSnapshot, session
 from src.utils.brain_persistence import record_working_brain
 from src.utils.history_manager import TreeMessageManager
 from src.utils.mcp_request_identity import is_group_model
+from src.utils.owner_message import SENT_STATE_KEY
 from src.utils.presence import TURN_STREAM_ID
 from src.utils.session_scope import is_ui_turn_base
 from src.utils.sse import sse_line
@@ -705,6 +706,8 @@ async def dispatch_request(
                     status_code=409, content={"persistence": snapshot.model_dump()}
                 )
             admission = admission.model_copy(update={"revision": snapshot.revision})
+            # 這一輪那則是不是他親口說的：只有這裡寫，請求本文進不了 ctx
+            context[SENT_STATE_KEY] = snapshot.sent
         else:
             execution = None
         # 回合卡片的專案在建立串流之前解析：出錯時還沒有收不了尾的串流（ADR-0341 PR 3）

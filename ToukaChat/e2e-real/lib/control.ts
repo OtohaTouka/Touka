@@ -1,6 +1,7 @@
 import { expect } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { ENV_SANDBOX_ROOT, FAKE_MODEL_ORIGIN, HOOK_SINK_ORIGIN } from "./constants";
 import type { ModelCall } from "./fake_model";
 import type { ReceivedHook } from "./hook_sink";
@@ -31,6 +32,29 @@ export function removeSandboxConfig(fileName: string): void {
   const root = process.env[ENV_SANDBOX_ROOT];
   if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
   fs.rmSync(path.join(root, "config", fileName), { force: true });
+}
+
+export interface SentRecord {
+  node_id: string;
+  kind: string;
+  edit_root_node_id: string;
+}
+
+/** 這段對話的送出紀錄（ADR-0357）：沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
+export function sentRecords(sessionId: string): SentRecord[] {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  const found = fs.readdirSync(root, { recursive: true, encoding: "utf8" }).filter((entry) => path.basename(entry) === "ui_sessions.db");
+  if (found.length !== 1) throw new Error(`expected one ui_sessions.db, found ${found.length}`);
+  const db = new DatabaseSync(path.join(root, found[0]), { readOnly: true });
+  try {
+    return db
+      .prepare("SELECT node_id, kind, edit_root_node_id FROM human_sent_messages WHERE session_id = ? ORDER BY seq")
+      .all(sessionId)
+      .map((row) => ({ node_id: String(row.node_id), kind: String(row.kind), edit_root_node_id: String(row.edit_root_node_id) }));
+  } finally {
+    db.close();
+  }
 }
 
 export async function resetRecorders(): Promise<void> {

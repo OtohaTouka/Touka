@@ -1712,6 +1712,7 @@
           "p7_breaker_total": "累計被擋到上限",
           "p7_no_parent_turn": "找不到發起的那一輪",
           "interjected": "審查途中你又開口或按了拒絕",
+          "scope_changed": "審查途中專案換了",
           "failed_timeout": "審查員逾時",
           "failed_unparseable": "回覆看不懂",
           "failed_other": "審查員其他錯誤",
@@ -2028,6 +2029,7 @@
         "lead_model": "審查員看過但沒有放行，要你決定。以下是審查員（模型）寫的話，可能引用代理人的說法：",
         "lead_project_rules": "專案規則要求轉給你。以下是規則檢查（模型）寫的話，可能引用代理人的說法：",
         "lead_interjected": "審查這個動作的時候你又傳了訊息，或拒絕了別的動作，所以改成問你。請看清內容再決定。",
+        "lead_scope_changed": "審查這個動作的時候，這段對話的專案或它的資料夾換了，所以改成問你。請看清內容再決定。",
         "lead_rules_unavailable": "專案規則讀不到或檢查出錯，這次要你決定。",
         "lead_unknown": "審查員沒有放行這個動作，請看清內容再決定。",
         "detail": {

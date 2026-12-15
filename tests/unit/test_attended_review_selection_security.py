@@ -17,8 +17,11 @@ from src.services import attended_review as attended_mod
 from src.services.attended_review import ActionFacts, attended_context_for
 from src.services.isolation.project_space import ProjectScope
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG
+from src.utils.owner_message import SENT_STATE_KEY, ProjectScopeNow
 from src.utils.presence import TURN_STREAM_ID
 from src.utils.user_intent import AdmittedMessage, AttendedIntent
+
+from tests.support.sent_messages import ScopeNow, sent_state
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -52,6 +55,14 @@ def streams(monkeypatch: pytest.MonkeyPatch) -> _Streams:
 
 
 @pytest.fixture(autouse=True)
+def generation(monkeypatch: pytest.MonkeyPatch) -> ScopeNow:
+    """這段對話現在的專案世代."""
+    now = ScopeNow()
+    monkeypatch.setattr(attended_mod.session_service, "project_scope_now", now)
+    return now
+
+
+@pytest.fixture(autouse=True)
 def scope(monkeypatch: pytest.MonkeyPatch) -> Callable[[ProjectScope | Exception], None]:
     def use(value: ProjectScope | Exception) -> None:
         async def fake(_ctx: Any, _session_id: Any) -> ProjectScope:
@@ -76,6 +87,7 @@ def _ctx(**changes: Any) -> PipelineContext:
         "source_message_id": "u1",
         "admitted_message": AdmittedMessage("跑測試", touch=False),
         "user_intent_attended": _INTENT,
+        SENT_STATE_KEY: sent_state(),
         "model": "claude-opus-5-5",
         **changes,
     }
@@ -113,6 +125,14 @@ async def test_every_condition_holds(streams: _Streams) -> None:
         {"admitted_message": None},
         {"admitted_message": AdmittedMessage("按了鈕", touch=True)},
         {"admitted_message": {"text": "跑測試", "touch": False}},
+        {SENT_STATE_KEY: None},
+        {SENT_STATE_KEY: {"author_user_id": "human", "content_matches": True}},
+        {SENT_STATE_KEY: sent_state("other-human")},
+        {SENT_STATE_KEY: sent_state(content_matches=False)},
+        {SENT_STATE_KEY: sent_state(written_now=False, is_latest=False)},
+        {SENT_STATE_KEY: sent_state(scope_token="token-0")},
+        {SENT_STATE_KEY: sent_state(scope_token=None)},
+        {SENT_STATE_KEY: sent_state(project_id="other")},
         {"user_intent_attended": None},
         {"user_intent_attended": "跑測試"},
         {"user_intent_attended": AttendedIntent(first="做遊戲", others=(), latest=None)},
@@ -126,6 +146,42 @@ async def test_every_condition_holds(streams: _Streams) -> None:
 )
 async def test_any_missing_turn_condition_means_the_old_rules(changes: dict[str, Any]) -> None:
     assert await attended_context_for(_ctx(**changes), _TERMINAL, "s1") is None
+
+
+async def test_regenerating_the_newest_own_message_counts() -> None:
+    """沒寫新紀錄，但那則是他在這段對話最新的一筆."""
+    ctx = _ctx(**{SENT_STATE_KEY: sent_state(written_now=False)})
+    assert await attended_context_for(ctx, _TERMINAL, "s1") is not None
+
+
+@pytest.mark.parametrize(
+    "now",
+    [
+        None,
+        ProjectScopeNow("game", "token-2", folder_matches=True),
+        ProjectScopeNow("game", None, folder_matches=True),
+        ProjectScopeNow("game", "token-1", folder_matches=False),
+        ProjectScopeNow("other", "token-1", folder_matches=True),
+        RuntimeError("database is locked"),
+    ],
+    ids=["none_or_restoring", "new_token", "null_token", "folder_moved", "other", "unreadable"],
+)
+async def test_the_project_generation_is_read_every_time(
+    generation: ScopeNow, now: ProjectScopeNow | Exception | None
+) -> None:
+    """送審時就不符：用舊標準。送審之後才換：``still_owned`` 重讀會發現."""
+    found = await attended_context_for(_ctx(), _TERMINAL, "s1")
+    assert found is not None
+    assert await found.still_owned() is True
+    generation.value = now
+    assert await found.still_owned() is False
+    assert await attended_context_for(_ctx(), _TERMINAL, "s1") is None
+
+
+async def test_a_null_generation_never_matches_itself(generation: ScopeNow) -> None:
+    generation.value = ProjectScopeNow("game", None, folder_matches=True)
+    ctx = _ctx(**{SENT_STATE_KEY: sent_state(scope_token=None)})
+    assert await attended_context_for(ctx, _TERMINAL, "s1") is None
 
 
 @pytest.mark.parametrize("said", [None, 1, 3])

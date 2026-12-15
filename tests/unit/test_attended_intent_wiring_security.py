@@ -21,7 +21,10 @@ from src.models.session_persistence import IncognitoStreamAdmission, PersistedSt
 from src.routers import proxy as proxy_router
 from src.tools import subagent_tools
 from src.utils.async_db import init_db_async, session_service
+from src.utils.owner_message import SENT_STATE_KEY
 from src.utils.user_intent import AdmittedMessage, AttendedIntent, admitted_message, chat_intent
+
+from tests.support.sent_messages import sent_state
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -171,10 +174,12 @@ def test_subagents_never_get_the_wider_intent() -> None:
         user_intent=parent_intent,
         user_intent_attended=AttendedIntent(first="做遊戲", others=(), latest="做遊戲"),
         admitted_message=AdmittedMessage("做遊戲", touch=False),
+        sent_message_state=sent_state(),
     )
     child = subagent_tools._derive_context(parent)
     subagent_tools._mark_subagent_run(child, parent, "goal", subagent_tools._NO_SCOPE)
     assert child["user_intent_attended"] is None
     assert child["admitted_message"] is None
+    assert child[SENT_STATE_KEY] is None
     assert child["user_intent"].parent == parent_intent
     assert parent["user_intent_attended"] is not None  # 父 ctx 不受影響

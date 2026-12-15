@@ -9,7 +9,8 @@
 - **審查員的熔斷跟著「這一輪」走、Manual 記帳不跳卡（2026-12-10，ADR-0354 PR-1）**：P7 的格放在請求 ctx（有人在場的聊天那一輪 `TURN_BREAKER_SCOPE`；子代理用派它那一輪的 `subagents`；沒人在場的執行用 `ReviewBreaker` 表、以對話為鍵）。同一格一次只問一個，等太久（300 秒）轉人。人核准審查員造成的卡只清連續次數。Manual 下有人在場、改這段對話自己清單的四個記帳動作不跳卡。
 - **Auto 審查員的新標準（2026-12-15，ADR-0356，第二批 PR-A）**：人在場、從網頁自己開始的那一輪在專用空間的專案裡跑指令、用 git 工具或派子代理時預設放行、有風險才轉人；條件只在 `services/attended_review.py` 判斷，缺一個就和原本逐字相同。改 `SYSTEM_PROMPT_ATTENDED` 要連測試的雜湊一起改、重新審查。上線後先看統計頁比較改之前後的卡數（看「資料從 X 開始」）。
   - 後續小修正：按停止後，已放行而正在啟動的終端指令與 `git_write` 步驟仍可能在背景跑完（在 `process_registry.register` 之後與每個 `_git` 步驟前再查停止；新舊標準都有）。
-  - PR-B0 要接：只有這一輪那則有本人的送出紀錄時才用新標準；順便修「編輯 AI 的回覆會變成你的訊息」。
+- **送出紀錄（2026-12-15，ADR-0357，第二批 PR-B0）**：「誰說的」只看 `human_sent_messages`（`admit_ui_stream` 寫），判斷在 `utils/owner_message.py`；不要從對話樹推論作者。接著做 B1（授權清單）、B2（引用某一則）時：先後比 `review_seq`，範圍比專案世代，每次用到都重讀 `project_scope_now`；在對話資料庫建新的觸發器要登記 `KNOWN_TRIGGERS`。
+  - 升級後第一次重新產生升級前的訊息，會用平常的標準（那些訊息沒有紀錄）。
 - **核准卡統計（2026-12-15，ADR-0355 PR-2）**：審查員每次判決、每張卡的結局記進全域 `stats/approval_cards.csv`（只有分類碼與工具名），`GET /v1/stats/approvals` 只給人類管理員。新的核准畫面要記統計時，`await_human_approval` 的 `stats` 必填；沒有走它的審批面（MCP 表單、背景終端、技能安裝、MCP 建立、IDE、本機小幫手）列在回應模型的 `NotCountedSurface`（`approval_stats.NOT_COUNTED` 由它產生），要算進來時改它並補記錄點。統計檔沒有防竄改，只看趨勢。
 - **本人驗證（2026-12-10，ADR-0352 PR 1a、1b 在 `dev`、2a 在分支 `wt/stepup-2a`）**：TOTP、通行密鑰、恢復碼、兩層暫停、關閉、當下驗證的單次票、還原比對、管理員重設（1a、1b）；2a 掛上 `/auth/step-up/*`（`/v1` 對等）並加全 app 的驗證閘 `authorization_gateway.step_up_gate`，等級表在 `utils/step_up_routes.py`（唯一來源；會改東西的路由一定要列，守衛 `tests/unit/test_step_up_route_levels.py`）。閘道每個請求讀一次 users.json：沙盒 6 個帳號量 100 次，中位數 1.27 ms、p95 1.49 ms、最慢 4.25 ms（12/10）。`/auth/step-up/*` 不套「有管理員打開後受限」，不然別人永遠打不開。細節見 ADR-0352 第 22～29 點。
   - **PR 2c 合併前不能從關閉打開**（`step_up_policy.STEP_UP_ENROLLMENT_OPEN = False`；測試的 `isolated_users` 把它打開）。2c 做「隔離外的執行要當下驗證」（計畫 `D:\Touka\.toukadev\tmp\stepup\pr2c-plan.md`）並把開關打開；**2a 合併到 2c 合併之間不更新 Owner 的 Docker**。順序 2a → 2c → 2b。
@@ -197,7 +198,6 @@
 - `/v1/memory` 沒有正式的 Pydantic 回應模型，前端的記憶提示型別只能自己宣告，後端改欄位時 openapi 與型別檢查都抓不到（ADR-0253）。
 - `ErrorCode.SCHEDULE_NOT_FOUND`（1205）在 Proxy 排程 CRUD 刪掉後沒有後端使用者；刪除要動 `errors.json` 與兩端產生檔，和其他改動共用，要排序（ADR-0254）。
 - 還原失敗的錯誤碼目前沿用 `SYSTEM_BACKUP_FAILED`（「系統備份失敗」），語意不精確；畫面用專用文字所以看不出來。改用專用的 `SYSTEM_RESTORE_FAILED` 要動 `errors.json` 與兩端產生檔（ADR-0254）。
-- `ToukaProxy/scripts/manage_backup.py` 還原時找不到 zip 會印錯誤但 exit 0，會被當成還原成功（端點接受前已檢查 zip 存在，只剩中間的時間差）（ADR-0254）。
 - `DELETE /v1/models/{id}`（`ModelManager.delete_model`）刪自訂模型資料夾時不清擁有清單，會留下殘留。同一個 ID 再被建立（新建自訂模型、改名、建立靈魂）時會清掉，不會讓人拿到新的模型或靈魂，只是清單不乾淨（ADR-0254 2026-10-25 補記）。
 - `ToukaProxy/src/utils/custom_io.py` 的 `write_custom_file` 直接 `write_text`，不是原子置換（ADR-0078）：寫到一半失敗時 config.json 會被截斷，改名的回滾會把截斷的檔搬回舊 ID（ADR-0254 2026-10-25 補記）。
 - 新建自訂模型時存檔成功、認領擁有權卻丟例外：回 500，但模型資料夾留著、沒有主人（admin 看得到，非人類的 Owner 身分會當成公用模型）；`save_model` 先寫 system_prompt.md 再寫 config.json，既有模型 config 寫不進去時 prompt 已經改了。兩件都是原本就有（ADR-0254 2026-10-25 補記）。

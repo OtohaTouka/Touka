@@ -79,6 +79,13 @@ tests/
 | `unit/test_attended_review_selection_security.py` | 什麼時候能用新標準：每個條件各缺一個都照舊；`refused` 的專案、查詢出錯、指定別的模型（含群組任一個）、形狀不對的參數都照舊；模型的參數改不了 |
 | `unit/test_attended_reviewer_security.py` | 新提示與輸入逐字釘住、規則順序與清單；暫存位置的名稱和沙盒一致；排隊時插話改送舊輸入、審查期間插話轉人、停止不放行，都不記進熔斷；舊標準與互審不受影響 |
 | `unit/test_attended_review_execution_security.py` | 從執行器走到審查員（真的串流、假模型）：看不到助理文字、工具結果與 @ 檔案內容；審查期間插話跳卡、那一輪結束不執行；拒絕或關掉核准卡之後改用原本的標準（逾時與停止不算） |
+| `unit/test_owner_message_security.py` | 「算不算你說的」的純判斷（ADR-0357）：每個條件各缺一個都不算、空的世代記號永遠不相符；守衛：紀錄表只有自己的模組碰、狀態與紀錄只從開始一輪進來、沒有改寫紀錄的 SQL |
+| `unit/test_sent_messages_security.py` | 送出紀錄與專案世代（真的沙盒資料庫）：網頁沒標、別人存的、重啟過、一次新增太多則都不寫；改過的字、把舊話搬到最後、刪掉較新那則都不算；編輯要是你自己沒被動過的那則；換資料夾、刪掉重建、搬到別的專案；四種刪除一起刪紀錄；還原失效（舊備份、假的同名觸發器、認不得的觸發器、記號沒換到） |
+| `unit/test_restore_marker_security.py` | 命令列還原的標記：放在還原之後的資料根、放不進去就什麼都不寫、每寫完一個資料庫與失敗時都還在、下次啟動補做失效；檔名和 Proxy 一致 |
+| `ToukaChat/src/lib/__tests__/stream_tree.regenerate.test.ts` | 重新產生沿用原本那則、被擋下只拿掉空回覆、就地改文字並拿掉工具步驟的位置 |
+| `ToukaChat/src/lib/providers/__tests__/ChatProvider.editRegenerate.test.tsx` | 這一輪那則怎麼來的由誰標：打字、編輯、重新產生、改 AI 的回覆（不送出） |
+| `ToukaChat/src/lib/providers/__tests__/StreamRegistryProvider.regenerate.test.tsx` | 送給後端的 `typed`、`edited_from`；重新產生不建新節點、被 hook 擋下還原；無痕不帶 |
+| `ToukaChat/e2e-real/regenerate-edit.spec.ts` | 實際驗證：送出、重新產生、改 AI 的回覆、改自己的話，並核對沙盒資料庫裡的送出紀錄 |
 | `ToukaChat/src/lib/__tests__/stream_tree.origin.test.ts` | 點擊送出在 user 節點寫 `touch`，打字送出的沒有這個欄位 |
 | `ToukaChat/e2e-real/auto-review-notice.spec.ts` | 實際驗證：設定頁寫明審查員會收到哪些內容 |
 
