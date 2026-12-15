@@ -1010,6 +1010,9 @@ async def test_retiring_the_old_memory_runs_in_auto_and_counts_as_an_attempt(
                 _openai_tools(
                     ("memory_tools", {"action": "manage_dups", "operation": "supersede",
                                       "target_id": seeded[0], "content": "使用者現在最喜歡美式。"}),
+                ),
+                # 另外一輪：同一輪的工具同時跑，forget 先封存掉的話，取代會照規矩回錯
+                _openai_tools(
                     ("memory_tools", {"action": "forget", "fact_id_to_archive": seeded[0]}),
                 ),
                 _openai_text("好，我記下你改喝美式了。"),
