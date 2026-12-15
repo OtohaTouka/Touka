@@ -789,6 +789,11 @@ class ToolExecutor:
         name, args, ctx = call.name, call.args, call.ctx
         resolutions: list[ApprovalResolution] = []
         card_truncated: list[bool] = []  # 卡上參數有沒有截斷（和卡片同一次計算）
+
+        def settled(done: ApprovalResolution) -> None:
+            resolutions.append(done)
+            approval_flow.note_human_rejection(ctx, call.session_id, done)
+
         verdict = await self._await_human_approval(
             stats=_card_stats(call, human_only=human_only, review=review),
             name=name,
@@ -803,7 +808,7 @@ class ToolExecutor:
             human_only=human_only,
             on_card_shown=lambda: notify_approval_card(ctx, name),
             tool_preview=call.preview,
-            on_resolved=resolutions.append,
+            on_resolved=settled,
             stopped=lambda: request_stopped(ctx),
             card_fields=call.card_fields,
             card_reserved=call.card_reserved,

@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -89,6 +90,37 @@ def test_latest_over_the_limit_is_reported() -> None:
     over = chat_intent_attended(_chat("a"), "x" * (INTENT_MAX_CHARS + 1))
     assert over.latest_truncated
     assert over.latest == "x" * INTENT_MAX_CHARS + INTENT_TRUNCATION_MARK
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        "照這份改 [Uploaded file: spec.md (saved at: a/spec.md)] 但不要動 assets/",
+        "改這裡\n[Attached file: a.txt]\n內容\n[End of file: a.txt]\n不要動 assets/",
+    ],
+)
+def test_latest_cut_at_an_attachment_mark_is_reported(stored: str) -> None:
+    """標記後面的字不送，但那可能是人打的限制：回報看不到全文，呼叫端改用舊標準."""
+    intent = chat_intent_attended(_chat("a"), stored)
+    assert intent.latest in {"照這份改", "改這裡"}
+    assert intent.latest_truncated
+
+
+def _with_image(text: str) -> dict[str, Any]:
+    """前端送圖片時把內容組成 JSON 字串（``buildApiMessage``）."""
+    parts = [
+        {"type": "text", "text": text},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + "iVBOR" * 400}},
+    ]
+    return _user(json.dumps(parts, ensure_ascii=False))
+
+
+def test_images_in_earlier_messages_send_only_the_words() -> None:
+    messages = [_with_image("做一個遊戲"), _ai("好"), _with_image("按鈕太小"), _ai("好")]
+    messages += [_with_image(""), _ai("好"), _user("跑測試")]
+    intent = chat_intent_attended(messages, "跑測試")
+    assert (intent.first, intent.others, intent.latest) == ("做一個遊戲", ("按鈕太小",), "跑測試")
+    assert intent.omitted_messages == 0
 
 
 def test_at_most_twenty_messages_always_with_the_first() -> None:

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Literal
 
+from src.adapters.content_normalize import normalize_message_content
 from src.utils.group_member_view import peer_marker_index
 
 INTENT_MAX_MESSAGES = 3
@@ -59,7 +60,7 @@ class AttendedIntent:
     others: tuple[str, ...]  # 由舊到新，不含第一則與這一輪這則
     latest: str | None
     omitted_messages: int = 0
-    latest_truncated: bool = False
+    latest_truncated: bool = False  # 這一輪這則有一段沒送：太長，或從附件標記起被截掉
     trust: Literal["data"] = "data"
 
     @property
@@ -80,9 +81,16 @@ class AdmittedMessage:
 TOUCH_ORIGIN = "touch"
 
 
-def admitted_message(session: Any, node_id: str) -> AdmittedMessage | None:
-    """從存下的對話讀這一輪那則；讀不到或不是人的訊息回 None."""
-    tree = session.get("messages") if isinstance(session, dict) else None
+def admitted_message(session: Any, node_id: str, requester_id: str) -> AdmittedMessage | None:
+    """從存下的對話讀這一輪那則；讀不到、不是人的訊息、不是請求者自己的對話回 None.
+
+    管理員與共同擁有靈魂的人也能在別人的對話裡開一輪，但那段對話的話不是他說的。
+    """
+    if not isinstance(session, dict) or not requester_id:
+        return None
+    if session.get("owner_user_id") != requester_id:
+        return None
+    tree = session.get("messages")
     nodes = tree.get("messages") if isinstance(tree, dict) else None
     node = nodes.get(node_id) if isinstance(nodes, dict) else None
     if not isinstance(node, dict) or node.get("role") != "user":
@@ -153,10 +161,15 @@ def chat_intent_attended(messages: Any, stored_text: object) -> AttendedIntent:
     """新標準的對話原意：第一則與這一輪這則必含，中間從新到舊收到則數或總字數的上限.
 
     ``stored_text`` 是伺服器存下的這一輪原文。messages 最後一則 user 是同一則但展開過（@ 提及的
-    檔案內容、附件），所以依位置拿掉、不比對文字；放不下就停，不跳過去撿更舊的。
+    檔案內容、附件），所以依位置拿掉、不比對文字；放不下就停，不跳過去撿更舊的。前端把帶圖片的
+    訊息組成 JSON 字串，先還原才只取得到文字（``chat_intent`` 逐字不變，不還原）。
     """
     latest = _human_text(stored_text, _CHAT_EXCLUDED)
-    history = _human_texts(_speaker_messages(messages)[:-1], _CHAT_EXCLUDED)
+    earlier = (
+        _human_text(normalize_message_content(_field(message, "content")), _CHAT_EXCLUDED)
+        for message in _speaker_messages(messages)[:-1]
+    )
+    history = [_truncate(text) for text in earlier if text]
     latest_text = _truncate(latest) or None
     first = history[0] if history else latest_text
     middle = history[1:]
@@ -174,7 +187,7 @@ def chat_intent_attended(messages: Any, stored_text: object) -> AttendedIntent:
         others=tuple(reversed(kept)),
         latest=latest_text,
         omitted_messages=len(middle) - len(kept),
-        latest_truncated=len(latest) > INTENT_MAX_CHARS,
+        latest_truncated=len(latest) > INTENT_MAX_CHARS or latest != _text(stored_text),
     )
 
 

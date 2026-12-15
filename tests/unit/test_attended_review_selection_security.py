@@ -28,6 +28,8 @@ _SOUL = AgentIdentity.for_role(agent_id="Alice", role="Owner", is_human=False)
 _ROOT = Path(__file__).parent / "touka-projects" / "game"
 _TERMINAL = ActionFacts("execute_command", {"command": "npm test"}, builtin=True, terminal=True)
 _INTENT = AttendedIntent(first="做遊戲", others=(), latest="跑測試")
+# 下面的 ``scope`` 會換掉它；量專用空間的那幾條要用真的
+_REAL_TURN_PROJECT = attended_mod._turn_project
 
 
 class _Streams:
@@ -85,6 +87,7 @@ async def test_every_condition_holds(streams: _Streams) -> None:
     assert found is not None
     assert found.intent == _INTENT
     assert found.project_root == str(_ROOT)
+    assert found.default_model == "claude-opus-5-5"
     assert found.human_inputs() == 0
     streams.said = 2
     assert found.human_inputs() == 2  # 每次都重新問，不是當時的值
@@ -148,6 +151,41 @@ async def test_only_a_project_in_the_dedicated_space(
 ) -> None:
     scope(value)
     assert await attended_context_for(_ctx(), _TERMINAL, "s1") is None
+
+
+@pytest.mark.parametrize(
+    ("folder", "held"),
+    [
+        (("projects", "game"), True),
+        (("projects", "game", "src"), False),  # 不是第一層
+        (("projects",), False),  # 專用空間本身
+        (("elsewhere", "game"), False),
+        (None, False),  # 這一輪沒有專案
+    ],
+    ids=["project", "nested", "the_space_itself", "outside", "no_project"],
+)
+async def test_the_real_project_check(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, folder: tuple[str, ...] | None, held: bool
+) -> None:
+    """不換掉 ``_turn_project``：真的用專用空間的判斷，專案根與錨點照伺服器的來源."""
+    anchor = tmp_path.resolve() / "projects"
+    (anchor / "game" / "src").mkdir(parents=True)
+    root = None if folder is None else tmp_path.resolve().joinpath(*folder)
+    asked: list[tuple[Any, Any]] = []
+
+    async def project_root(ctx: Any, session_id: Any) -> Path | None:
+        asked.append((ctx, session_id))
+        return root
+
+    monkeypatch.setattr(attended_mod, "_turn_project", _REAL_TURN_PROJECT)
+    monkeypatch.setattr(attended_mod, "session_project_root", project_root)
+    monkeypatch.setattr(attended_mod, "configured_projects_root", lambda: anchor)
+    ctx = _ctx()
+    found = await attended_context_for(ctx, _TERMINAL, "s1")
+    assert asked == [(ctx, "s1")]
+    assert (found is not None) is held
+    if found is not None:
+        assert found.project_root == str(anchor / "game")
 
 
 def _facts(

@@ -40,15 +40,26 @@ async def _sandbox_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _session(**node: Any) -> dict[str, Any]:
-    return {"messages": {"messages": {"u1": {"id": "u1", "role": "user", **node}}}}
+    return {
+        "owner_user_id": "me",
+        "messages": {"messages": {"u1": {"id": "u1", "role": "user", **node}}},
+    }
 
 
 def test_admitted_message_reads_the_stored_node() -> None:
-    assert admitted_message(_session(content="做這個 @a.md"), "u1") == AdmittedMessage(
+    assert admitted_message(_session(content="做這個 @a.md"), "u1", "me") == AdmittedMessage(
         "做這個 @a.md", touch=False
     )
-    assert admitted_message(_session(content="按了鈕", origin="touch"), "u1").touch is True
-    assert admitted_message(_session(content="x", origin="TOUCH"), "u1").touch is False
+    assert admitted_message(_session(content="按了鈕", origin="touch"), "u1", "me").touch is True
+    assert admitted_message(_session(content="x", origin="TOUCH"), "u1", "me").touch is False
+
+
+@pytest.mark.parametrize("owner", ["別人", "", None])
+def test_only_your_own_conversation_counts(owner: str | None) -> None:
+    """管理員或共同擁有靈魂的人在你的對話裡開一輪：不是你本人，不用新標準."""
+    session = {**_session(content="全部重做"), "owner_user_id": owner}
+    assert admitted_message(session, "u1", "me") is None
+    assert admitted_message(session, "u1", "") is None
 
 
 @pytest.mark.parametrize(
@@ -56,21 +67,23 @@ def test_admitted_message_reads_the_stored_node() -> None:
     [
         (None, "u1"),
         ({}, "u1"),
-        ({"messages": []}, "u1"),
-        ({"messages": {"messages": None}}, "u1"),
+        ({"owner_user_id": "me", "messages": []}, "u1"),
+        ({"owner_user_id": "me", "messages": {"messages": None}}, "u1"),
         (_session(content="x"), "別則"),
         (_session(content="x", role="assistant"), "u1"),
-        ({"messages": {"messages": {"u1": "壞掉"}}}, "u1"),
+        ({"owner_user_id": "me", "messages": {"messages": {"u1": "壞掉"}}}, "u1"),
     ],
 )
 def test_admitted_message_unreadable_is_none(session: Any, node_id: str) -> None:
     """讀不到、或那則不是人的訊息：沒有這一則，不用新標準."""
-    assert admitted_message(session, node_id) is None
+    assert admitted_message(session, node_id, "me") is None
 
 
-async def _authorize(tree: dict[str, Any], mode: str) -> PipelineContext:
+async def _authorize(
+    tree: dict[str, Any], mode: str, sender: AgentIdentity = UI_OWNER
+) -> PipelineContext:
     await session_service.upsert_session("ui-a", "UI", tree, owner_user_id=UI_OWNER.agent_id)
-    snapshot = await session_service.read_persistence_snapshot("ui-a", UI_OWNER)
+    snapshot = await session_service.read_persistence_snapshot("ui-a", sender)
     admission = (
         PersistedStreamAdmission(
             mode="persistent",
@@ -85,7 +98,7 @@ async def _authorize(tree: dict[str, Any], mode: str) -> PipelineContext:
     )
     ctx = PipelineContext()
     await proxy_router._authorize_ui_persistence(
-        SimpleNamespace(ui_persistence=admission, session_id="ui-a"), ctx, UI_OWNER
+        SimpleNamespace(ui_persistence=admission, session_id="ui-a"), ctx, sender
     )
     return ctx
 
@@ -96,6 +109,14 @@ async def test_the_chat_endpoint_keeps_the_stored_text() -> None:
     stored = tree["messages"]["user"]["content"]
     ctx = await _authorize(tree, "persistent")
     assert ctx.get("admitted_message") == AdmittedMessage(stored, touch=False)
+
+
+@pytest.mark.usefixtures("_sandbox_db")
+async def test_an_admin_in_someone_elses_conversation_records_nothing() -> None:
+    admin = AgentIdentity.for_role(agent_id="synthetic-admin", role="admin", is_human=True)
+    ctx = await _authorize(copy.deepcopy(UI_TREE), "persistent", admin)
+    assert ctx.get("ui_authorized") is True  # 照樣能聊，只是不用新標準
+    assert ctx.get("admitted_message") is None
 
 
 @pytest.mark.usefixtures("_sandbox_db")

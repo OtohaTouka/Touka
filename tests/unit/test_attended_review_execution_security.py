@@ -21,7 +21,12 @@ from src.models.session_persistence import IncognitoStreamAdmission
 from src.services import attended_review as attended_mod
 from src.services import auto_reviewer as reviewer_module
 from src.services import tool_executor as executor_module
-from src.services.approval_service import approval_service
+from src.services.approval_flow import (
+    STOPPED_RESOLVER,
+    CommandApprover,
+    note_human_rejection,
+)
+from src.services.approval_service import ApprovalResolution, approval_service
 from src.services.auto_reviewer import SYSTEM_PROMPT, SYSTEM_PROMPT_ATTENDED, AutoReviewer
 from src.services.completion import CompletionResult
 from src.services.isolation.project_space import ProjectScope
@@ -54,6 +59,7 @@ class _Completer:
     def __init__(self) -> None:
         self.sent: list[tuple[str, str]] = []
         self.during: Callable[[], Any] | None = None
+        self.verdict = "allow"
 
     async def __call__(
         self,
@@ -71,7 +77,7 @@ class _Completer:
             if asyncio.iscoroutine(result):
                 await result
         return CompletionResult(
-            text='{"verdict": "allow", "reason": "ordinary work"}',
+            text=json.dumps({"verdict": self.verdict, "reason": "ordinary work"}),
             usage={},
             cost_usd=0.0,
             stop_reason="end",
@@ -210,6 +216,68 @@ async def test_speaking_during_the_review_shows_a_card(
     (card,) = _cards(await _run(executor, turn, approve=False))
     assert card["review_code"] == "interjected"
     assert tool.runs == 0
+
+
+async def test_after_a_rejected_card_the_old_prompt_is_used(
+    monkeypatch: pytest.MonkeyPatch, turn: PipelineContext
+) -> None:
+    """人按了拒絕：代理人換個寫法再試時，不能再用預設放行的標準."""
+    executor, completer, tool = _wire(monkeypatch)
+    completer.verdict = "escalate"
+    assert len(_cards(await _run(executor, turn, approve=False))) == 1
+    completer.verdict = "allow"
+    await _run(executor, turn)
+    assert [system for system, _user in completer.sent] == [SYSTEM_PROMPT_ATTENDED, SYSTEM_PROMPT]
+    assert tool.runs == 1
+
+
+async def test_an_approved_card_keeps_the_new_prompt(
+    monkeypatch: pytest.MonkeyPatch, turn: PipelineContext
+) -> None:
+    executor, completer, _tool = _wire(monkeypatch)
+    completer.verdict = "escalate"
+    await _run(executor, turn, approve=True)
+    await _run(executor, turn, approve=True)
+    assert {system for system, _user in completer.sent} == {SYSTEM_PROMPT_ATTENDED}
+
+
+@pytest.mark.parametrize(
+    ("resolution", "counted"),
+    [
+        (ApprovalResolution("declined", resolver_id="human"), 1),
+        (ApprovalResolution("cancelled", resolver_id="human"), 1),  # 人把卡關掉
+        (ApprovalResolution("cancelled", resolver_id=STOPPED_RESOLVER), 0),
+        (ApprovalResolution("timeout"), 0),
+        (ApprovalResolution("accepted", resolver_id="human"), 0),
+    ],
+    ids=["declined", "closed", "stopped", "timeout", "accepted"],
+)
+def test_only_a_human_no_counts(
+    turn: PipelineContext, resolution: ApprovalResolution, counted: int
+) -> None:
+    note_human_rejection(turn, _SID, resolution)
+    assert stream_buffer_service.human_inputs(_SID, turn[TURN_STREAM_ID]) == counted
+
+
+async def test_rejecting_a_verification_command_counts(turn: PipelineContext) -> None:
+    """互審的驗證指令走自己的卡，拒絕也算."""
+    sent: list[dict[str, Any]] = []
+
+    async def emit(event: dict[str, Any]) -> None:
+        sent.append(event)
+
+    approver = CommandApprover(
+        emit=emit, parent_call_id="r1", agent_id="ReviewProbe", session_id=_SID, ctx=turn
+    )
+    async with asyncio.timeout(5):
+        task = asyncio.create_task(approver("pytest"))
+        while not approval_service._pending:
+            await asyncio.sleep(0.005)
+        await approval_service.resolve(
+            next(iter(approval_service._pending)), approved=False, resolver="human"
+        )
+        assert await task == "rejected"
+    assert stream_buffer_service.human_inputs(_SID, turn[TURN_STREAM_ID]) == 1
 
 
 async def test_the_turn_ending_during_the_review_runs_nothing(

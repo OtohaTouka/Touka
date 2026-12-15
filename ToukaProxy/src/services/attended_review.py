@@ -49,12 +49,13 @@ class AttendedContext:
 
     intent: AttendedIntent
     project_root: str
+    default_model: str | None  # 主代理現在的模型；派子代理寫同名的就是用預設
     # 這一輪進行中人又說了幾次話；None＝那一輪已經結束。審查前後各問一次，不能只記當時的值
     human_inputs: Callable[[], int | None]
 
 
 def _own_web_turn(ctx: Any) -> bool:
-    """你本人從網頁開始、有人在場的那一輪；群聊、無痕、點擊送出的都不算."""
+    """你本人在自己的對話裡從網頁開始、有人在場的那一輪；群聊、無痕、點擊送出的都不算."""
     requester = ctx.get("ui_requester")
     admitted = ctx.get("admitted_message")
     return (
@@ -71,7 +72,7 @@ def _own_web_turn(ctx: Any) -> bool:
 
 
 def _full_intent(ctx: Any) -> AttendedIntent | None:
-    """這一輪那則看得到全文的原意；沒有那則、或太長被截斷就不用新標準."""
+    """這一輪那則看得到全文的原意；沒有那則、太長或中間有附件標記就不用新標準."""
     intent = ctx.get("user_intent_attended")
     if not isinstance(intent, AttendedIntent) or intent.latest_missing or intent.latest_truncated:
         return None
@@ -88,23 +89,22 @@ def _default_model(spec: Any, model: str) -> bool:
     return isinstance(chosen, str) and chosen.strip() in {"", model}
 
 
-def _covered_action(facts: ActionFacts, model: object) -> bool:
+def _covered_action(facts: ActionFacts, model: str | None) -> bool:
     """終端指令、git 工具，或每一個都用預設模型的子代理."""
     if not facts.builtin:
         return False
     if facts.terminal or facts.tool == GIT_WRITE_TOOL:
         return True
-    name = model.strip() if isinstance(model, str) else ""
-    if not name:
+    if model is None:
         return False
     if facts.tool == SUBAGENT_TOOL:
-        return _default_model(facts.arguments, name)
+        return _default_model(facts.arguments, model)
     if facts.tool == SUBAGENT_GROUP_TOOL:
         subtasks = facts.arguments.get("subtasks")
         return (
             isinstance(subtasks, list)
             and bool(subtasks)
-            and all(_default_model(spec, name) for spec in subtasks)
+            and all(_default_model(spec, model) for spec in subtasks)
         )
     return False
 
@@ -120,7 +120,9 @@ async def attended_context_for(
 ) -> AttendedContext | None:
     """條件全部成立才回 ``AttendedContext``；其他情況回 None，照原本的標準審."""
     intent = _full_intent(ctx)
-    if intent is None or not _own_web_turn(ctx) or not _covered_action(facts, ctx.get("model")):
+    named = ctx.get("model")
+    model = (named.strip() or None) if isinstance(named, str) else None
+    if intent is None or not _own_web_turn(ctx) or not _covered_action(facts, model):
         return None
     try:
         scope = await _turn_project(ctx, session_id)
@@ -137,4 +139,4 @@ async def attended_context_for(
 
     if human_inputs() != 0:
         return None
-    return AttendedContext(intent, str(scope.path), human_inputs)
+    return AttendedContext(intent, str(scope.path), model, human_inputs)
