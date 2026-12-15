@@ -72,8 +72,13 @@ _SCOPE_OF_SESSION = (
 )
 
 
+NO_SEQUENCE: Final = "no_sequence"
+FOREIGN_SCHEMA: Final = "foreign_schema"
+SCOPE_NOT_RENEWED: Final = "scope_not_renewed"
+
+
 class SentRecordError(RuntimeError):
-    """寫不進或算不出送出紀錄；訊息不帶內容."""
+    """寫不進、算不出、或還原後清不掉；訊息只有下面的固定原因，不帶內容."""
 
 
 @dataclass(frozen=True)
@@ -174,7 +179,7 @@ async def next_seq(db: aiosqlite.Connection) -> int:
     row = await cursor.fetchone()
     await cursor.close()
     if row is None:
-        raise SentRecordError
+        raise SentRecordError(NO_SEQUENCE)
     return int(row[0])
 
 
@@ -318,7 +323,7 @@ async def drop_foreign_schema(db: aiosqlite.Connection) -> None:
         await db.execute(drop)
     cursor = await db.execute("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL")
     if not all(_PLAIN_OBJECT.match(row[0]) for row in await cursor.fetchall()):
-        raise SentRecordError
+        raise SentRecordError(FOREIGN_SCHEMA)
 
 
 async def forget_all(db: aiosqlite.Connection) -> None:
@@ -350,7 +355,7 @@ async def _renew_every_scope(db: aiosqlite.Connection) -> None:
         )
     fresh = await _tokens_by_row(db)
     if any(not fresh.get(row_id) or fresh[row_id] == token for row_id, token in old.items()):
-        raise SentRecordError
+        raise SentRecordError(SCOPE_NOT_RENEWED)
 
 
 async def _tokens_by_row(db: aiosqlite.Connection) -> dict[int, str | None]:

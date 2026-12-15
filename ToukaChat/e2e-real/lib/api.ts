@@ -232,6 +232,8 @@ export async function stopChat(token: string, sessionId: string): Promise<void> 
 }
 
 export interface SavedMessage {
+  id: string;
+  parentId?: string | null;
   role: string;
   content?: string;
   steps?: unknown[];

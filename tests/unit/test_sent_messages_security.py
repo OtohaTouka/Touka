@@ -755,7 +755,9 @@ async def test_a_planted_trigger_with_our_name_is_replaced_before_any_write() ->
 
 
 @pytest.mark.usefixtures("chat")
-async def test_an_unknown_trigger_keeps_everything_unusable() -> None:
+async def test_an_unknown_trigger_keeps_everything_unusable(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     state = await _say("甲", "m1")
     before = await _scope_row()
     await _sql(_UNKNOWN)
@@ -766,6 +768,7 @@ async def test_an_unknown_trigger_keeps_everything_unusable() -> None:
     assert await _scope_row() == before
     assert await _sql("SELECT name FROM projects") == [{"name": "game"}]
     assert not await _usable(state)
+    assert "SESSION_RESTORE_INVALIDATION_FAILED (foreign_schema)" in caplog.text
 
 
 @pytest.mark.usefixtures("chat")

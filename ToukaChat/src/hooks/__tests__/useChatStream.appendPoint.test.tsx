@@ -28,8 +28,8 @@ const tree = (currentId: string | null): TreeHistory => ({
   messages: { u1: node('u1', null, 'user', ['a1']), a1: node('a1', 'u1', 'assistant', []) }, currentId,
 });
 
-async function parentOfNext(staticHistory: TreeHistory, override?: string | null) {
-  h.sessions = [{ id: 's1', title: 's1', messages: staticHistory, updatedAt: 1, agent_id: 'Soul' }];
+async function parentOfNext(saved: TreeHistory, override?: string | null, staticHistory = saved) {
+  h.sessions = [{ id: 's1', title: 's1', messages: saved, updatedAt: 1, agent_id: 'Soul' }];
   const { result } = renderHook(() => useChatStream({
     staticHistory, activeSessionId: 's1', setActiveSessionId: vi.fn(), enqueueInstall: vi.fn(), enqueueAsk: vi.fn(),
   }));
@@ -40,8 +40,18 @@ async function parentOfNext(staticHistory: TreeHistory, override?: string | null
 describe('下一則接在哪裡', () => {
   beforeEach(() => { h.startStream.mockReset().mockResolvedValue(true); });
 
-  it.each([['a1', 'a1'], ['u1', 'a1'], [null, null]])('currentId 在 %s：接在 %s', async (currentId, expected) => {
+  it.each([['a1', 'a1'], ['u1', 'a1']])('currentId 在 %s：接在 %s', async (currentId, expected) => {
     expect(await parentOfNext(tree(currentId))).toBe(expected);
+  });
+
+  it('心跳或別的視窗寫進清單的訊息：接在它後面，不是接在換對話時記下的舊樹', async () => {
+    const opened = tree('a1');
+    const saved = { messages: { ...opened.messages, a1: node('a1', 'u1', 'assistant', ['hb']), hb: node('hb', 'a1', 'assistant', []) }, currentId: 'hb' };
+    expect(await parentOfNext(saved, undefined, opened)).toBe('hb');
+  });
+
+  it('還沒有訊息的對話：沒有上一則', async () => {
+    expect(await parentOfNext({ messages: {}, currentId: null })).toBeNull();
   });
 
   it('有指定接在哪裡就照指定的', async () => {

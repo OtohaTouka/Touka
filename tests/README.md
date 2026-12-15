@@ -85,7 +85,7 @@ tests/
 | `ToukaChat/src/lib/__tests__/stream_tree.regenerate.test.ts` | 重新產生沿用原本那則、被擋下只拿掉空回覆、就地改文字並拿掉工具步驟的位置 |
 | `ToukaChat/src/lib/providers/__tests__/ChatProvider.editRegenerate.test.tsx` | 這一輪那則怎麼來的由誰標：打字、編輯、重新產生、改 AI 的回覆（不送出） |
 | `ToukaChat/src/lib/providers/__tests__/StreamRegistryProvider.regenerate.test.tsx` | 送給後端的 `typed`、`edited_from`；重新產生不建新節點、被 hook 擋下還原；無痕不帶 |
-| `ToukaChat/src/hooks/__tests__/useChatStream.appendPoint.test.tsx` | 下一則接在畫面上的最後一則（刪掉重新產生的回覆之後） |
+| `ToukaChat/src/hooks/__tests__/useChatStream.appendPoint.test.tsx` | 下一則接在畫面上的最後一則：刪掉重新產生的回覆之後、心跳或別的視窗寫進來之後 |
 | `ToukaChat/e2e-real/regenerate-edit.spec.ts` | 實際驗證：送出、重新產生、刪掉新回覆再接著說、改 AI 的回覆、改自己的話，並核對沙盒資料庫裡的送出紀錄 |
 | `ToukaChat/src/lib/__tests__/stream_tree.origin.test.ts` | 點擊送出在 user 節點寫 `touch`，打字送出的沒有這個欄位 |
 | `ToukaChat/e2e-real/auto-review-notice.spec.ts` | 實際驗證：設定頁寫明審查員會收到哪些內容 |

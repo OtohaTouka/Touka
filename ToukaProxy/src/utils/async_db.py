@@ -1347,7 +1347,7 @@ class SessionService:
                 async with get_async_db() as db:
                     await db.execute("BEGIN IMMEDIATE")
                     await sent_messages_db.drop_foreign_schema(db)  # 在任何寫入之前
-                    cursor = await db.execute("PRAGMA table_info(user_sessions)")
+                    cursor = await db.execute("PRAGMA table_xinfo(user_sessions)")
                     columns = {row["name"] for row in await cursor.fetchall()}
                     # 缺表或欄位留給正常啟動 migration，新增標記預設即為 0。
                     if "session_scope_version" in columns:
@@ -1359,7 +1359,11 @@ class SessionService:
                     await sent_messages_db.forget_all(db)
                     await db.commit()
             resource_manager.remove_file(get_restore_pending_path())
-        except Exception:
+        except Exception as exc:
+            # 失敗後搜尋會一直被擋：日誌要看得出是哪一種；只記固定的原因或例外類別，不記內容
+            known = isinstance(exc, sent_messages_db.SentRecordError)
+            reason = str(exc) if known else type(exc).__name__
+            logger.warning("SESSION_RESTORE_INVALIDATION_FAILED (%s)", reason)
             raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
 
     @staticmethod

@@ -4,7 +4,7 @@ import { getSystemEpoch } from '../lib/time_utils';
 import { toast } from 'sonner';
 import { getActiveConnection, getActiveProxyUrl, captureRequestScope, isRequestScopeCurrent } from '../lib/connections';
 import { resolveMentions } from '../lib/mentions';
-import { lastVisibleId, type TreeHistory } from '../lib/tree_history';
+import { lastVisibleId, migrateFlatToTree, type TreeHistory } from '../lib/tree_history';
 import type { ChatAttachment } from '../lib/chat/attachment';
 import { Session, BackendProtocol, SkillInstallRequest, AskUserRequest } from '../lib/types';
 import { useModels } from '../lib/providers/ModelProvider';
@@ -61,7 +61,10 @@ export function useChatStream({
   ) => {
     const scope = captureRequestScope();
     let sessionId = activeSessionId;
-    const baseTree: TreeHistory = sessionId ? staticHistory : { messages: {}, currentId: null };
+    // 已存的對話以清單裡最新的那份為準（startStream 也用它）：心跳或別的視窗寫進來的訊息只更新清單
+    const stored = sessionId ? getSession(sessionId) : undefined;
+    const baseTree: TreeHistory = stored ? migrateFlatToTree(stored.messages)
+      : sessionId ? staticHistory : { messages: {}, currentId: null };
     const finalParentId = parentIdOverride !== undefined ? parentIdOverride : lastVisibleId(baseTree);
 
     // 還不知道要用哪個模型就不送（不管有沒有開著對話）：剛載入時清單還沒回來、剛開的新對話也還沒綁模型。

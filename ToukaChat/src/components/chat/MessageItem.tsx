@@ -48,6 +48,8 @@ interface MessageItemProps {
   setEditValue: (val: string) => void;
   handleCopy: (text: string) => void;
   handleEditMessage: (id: string, text: string, openedWith: string) => void;
+  /** 打開編輯框時看到的原文（ADR-0357）；放在清單上，捲出畫面再回來也還在。 */
+  openedWith: React.RefObject<string>;
   handleDeleteMessage: (id: string) => void;
   handleRegenerate: (id: string) => void;
   handleSwitchMessage: (id: string) => void;
@@ -71,13 +73,12 @@ interface MessageItemProps {
 export const MessageItem = React.memo(({
   msg, history, isSending, isIDE,
   editingMessageId, setEditingMessageId, editValue, setEditValue,
-  handleCopy, handleEditMessage, handleDeleteMessage,
+  handleCopy, handleEditMessage, openedWith, handleDeleteMessage,
   handleRegenerate, handleSwitchMessage, handleApplyCode,
   feedback, onFeedback, onRequestDislike, readOnly = false, groupChat = false, showRunningSubagents = false,
   streamingReply = false
 }: MessageItemProps) => {
   const { t } = useTranslation();
-  const openedWith = React.useRef(''); // 打開編輯框時看到的原文（ADR-0357）
   // 外觀打磨包：密度（聊天間距）與泡泡樣式（圓角/方角）。IDE 模式維持自身緊湊樣式不受密度影響。
   const { density, bubbleStyle } = useTheme();
   const compact = !isIDE && density === 'compact';

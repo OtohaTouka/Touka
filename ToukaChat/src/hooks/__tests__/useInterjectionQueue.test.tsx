@@ -7,7 +7,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { fetchTouka } from '@/lib/connections';
+import { fetchTouka, isRequestScopeCurrent } from '@/lib/connections';
 import { useStreamRegistry } from '@/lib/providers/StreamRegistryProvider';
 import { toast } from 'sonner';
 import { useInterjectionStore } from '@/lib/chat/interjectionStore';
@@ -60,6 +60,19 @@ describe('useInterjectionQueue', () => {
     await act(async () => { await result.current.enqueue('第 11 則', false); });
     expect(toastError).toHaveBeenCalledWith('這一則回覆的補充太多了');
     expect(result.current.items.map(i => [i.text, i.local])).toEqual([['第 11 則', true]]);
+  });
+
+  it.each([
+    ['伺服器收下了', () => Promise.resolve(json(serverItem('i1', '補充'), 201))],
+    ['請求因為換帳號失敗', () => Promise.reject(new Error('scope changed'))],
+  ])('送到一半換了帳號（%s）：不放回佇列，不留給下一個人（ADR-0357）', async (_name, answer) => {
+    const { result } = renderHook(() => useInterjectionQueue(target));
+    mockFetch.mockImplementation(() => { vi.mocked(isRequestScopeCurrent).mockReturnValue(false); return answer(); });
+    let item: unknown;
+    await act(async () => { item = await result.current.enqueue('前一個人的話', false); });
+    vi.mocked(isRequestScopeCurrent).mockReturnValue(true);
+    expect(item).not.toBeNull(); // null 會被放回輸入框，那時已經是下一個人的
+    expect(useInterjectionStore.getState().bySession['sess/1'] ?? []).toEqual([]);
   });
 
   it('hook 擋下（ADR-0292）：顯示 hook 的理由，不留在佇列（免得回合結束後被自動送出）', async () => {

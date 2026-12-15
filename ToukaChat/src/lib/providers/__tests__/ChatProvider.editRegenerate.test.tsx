@@ -115,6 +115,13 @@ describe('這一輪那則怎麼來的（ADR-0357）', () => {
     } finally { sessions[0].messages = tree; }
   });
 
+  it('切到後面還有訊息的分支：停在畫面上的最後一則', async () => {
+    const chat = openChat();
+    await act(async () => { chat.current.handleSwitchMessage('a1'); });
+    const [, change] = h.update.mock.calls[0] as [string, (current: unknown) => { messages: TreeHistory }];
+    expect(change(sessions[0]).messages.currentId).toBe('a2');
+  });
+
   it('別人放的那則寫上你那則的 id：重新產生與編輯都指到它自己，不指到你那則', async () => {
     const borrowed = { messages: { ...tree.messages, k: node('u2', 'b1', 'user', ['x'], { content: '別人的字' }), x: node('x', 'k', 'assistant', []) }, currentId: 'x' };
     sessions[0].messages = borrowed;

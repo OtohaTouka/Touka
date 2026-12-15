@@ -437,7 +437,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   }, [activeSessionId, updateSession, getAllDescendantIds, setHistory]);
 
   const handleSwitchMessage = useCallback((id: string) => {
-    const changeTree = (previous: TreeHistory) => previous.messages[id] ? { ...previous, currentId: id } : previous;
+    const changeTree = (previous: TreeHistory) => previous.messages[id]
+      ? { ...previous, currentId: lastVisibleId({ ...previous, currentId: id }) } : previous;
     const updatedAt = getSystemEpoch();
     setHistory(changeTree);
     if (activeSessionId) void updateSession(activeSessionId, current => ({ ...current,
