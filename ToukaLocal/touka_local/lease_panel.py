@@ -18,7 +18,7 @@ from tkinter import messagebox, ttk
 from typing import TYPE_CHECKING, Final
 
 from touka_local.errors import Refused
-from touka_local.helper_stepup import STEP_UP_OK
+from touka_local.helper_stepup import STEP_UP_NEWER, STEP_UP_OK
 from touka_local.lease import REASON_STOPPED
 from touka_local.view import (
     LEASE_VERIFY_INTRO,
@@ -116,7 +116,8 @@ class LeasePanel:
         self._register_button.pack(side="left")
         self._remove_button = ttk.Button(buttons, text=_REMOVE_LABEL, command=self._begin_remove)
         self._remove_button.pack(side="left", padx=4)
-        ttk.Button(buttons, text=_RESET_LABEL, command=self._reset).pack(side="left", padx=4)
+        self._reset_button = ttk.Button(buttons, text=_RESET_LABEL, command=self._reset)
+        self._reset_button.pack(side="left", padx=4)
         # 驗證欄位：平常不放進版面
         self._code_area = ttk.Frame(frame)
         self._intro = ttk.Label(
@@ -182,6 +183,8 @@ class LeasePanel:
             state="normal" if usable and not step.registered else "disabled"
         )
         self._remove_button.configure(state="normal" if step.registered else "disabled")
+        # 新版小幫手寫的驗證檔不碰：請人更新，不能在這裡重設掉
+        self._reset_button.configure(state="disabled" if step.state == STEP_UP_NEWER else "normal")
 
     # --- 動作 ---
 

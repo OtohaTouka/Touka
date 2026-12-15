@@ -383,6 +383,21 @@ def test_a_newer_file_asks_for_an_update(tmp_path, clock, protector) -> None:
         helper.begin_totp()
 
 
+def test_a_newer_file_is_not_reset(tmp_path, clock, protector) -> None:
+    """新版小幫手寫的檔不碰，重設也不行：請人更新（Gemini 審查）。"""
+    data = _good(protector)
+    data["v"] = 2
+    data["passkeys"] = []
+    _write(tmp_path, data)
+    before = (tmp_path / STEP_UP_FILE).read_bytes()
+    helper = _stepup(tmp_path, clock, protector)
+    with pytest.raises(Refused) as caught:
+        helper.reset_helper_stepup()
+    assert caught.value.code == "stepup_newer"
+    assert (tmp_path / STEP_UP_FILE).read_bytes() == before
+    assert helper.status().state == STEP_UP_NEWER
+
+
 @pytest.mark.parametrize(
     "change",
     [

@@ -264,8 +264,13 @@ class HelperStepUp:
             self._proofs.clear()
 
     def reset_helper_stepup(self) -> None:
-        """手機掉了：清掉全部方式，不用驗證；記下時間。讀不懂的檔也只能這樣清。"""
+        """手機掉了：清掉全部方式，不用驗證；記下時間。讀不懂的檔也只能這樣清。
+
+        新版小幫手寫的檔不碰（請人更新），重設也不行。
+        """
         with self._lock:
+            if self._state == STEP_UP_NEWER:
+                raise Refused(_STATE_CODES[STEP_UP_NEWER])
             reset_at = int(self._wall())
             self._save_locked(_Stored(enrollment=_new_enrollment(), reset_at=reset_at))
             self._wrong = 0

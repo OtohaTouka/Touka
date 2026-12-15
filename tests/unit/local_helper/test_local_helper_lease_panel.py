@@ -5,12 +5,13 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from typing import TYPE_CHECKING
 
 import pytest
 from touka_local.display import DisplayScale
-from touka_local.helper_stepup import STEP_UP_FILE, HelperStepUp
+from touka_local.helper_stepup import STEP_UP_FILE, STEP_UP_NEWER, HelperStepUp
 from touka_local.lease import LEASE_FILE, LeaseBook, LeaseSources
 from touka_local.presence import NativeDialogs
 from touka_local.totp import TOTP_PERIOD_SECONDS, code_at, time_step
@@ -307,6 +308,21 @@ def test_resetting_asks_first_and_leaves_a_trace(setup, monkeypatch) -> None:
     assert setup.notified == [STEP_UP_RESET_TEXT]
     setup.panel.tick(hidden=False)
     assert "被重設過" in setup.panel._step_label.cget("text")
+
+
+def test_a_newer_step_up_file_cannot_be_reset_here(tmp_path) -> None:
+    """新版小幫手寫的驗證檔：重設按鈕停用，請人更新（Gemini 審查）。"""
+    (tmp_path / STEP_UP_FILE).write_text(
+        json.dumps({"v": 2, "enrollment": "e" * 22, "totp": None, "reset_at": None}),
+        encoding="utf-8",
+    )
+    newer = Panel(tmp_path)
+    try:
+        assert newer.stepup.status().state == STEP_UP_NEWER
+        newer.panel.tick(hidden=False)
+        assert str(newer.panel._reset_button.cget("state")) == "disabled"
+    finally:
+        newer.root.destroy()
 
 
 def test_cancelling_the_reset_changes_nothing(setup, monkeypatch) -> None:

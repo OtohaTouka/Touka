@@ -232,6 +232,21 @@ def test_a_time_sync_right_after_the_start_is_fine(tmp_path, clock, context) -> 
     assert book.report() is not None
 
 
+def test_a_time_sync_and_a_restart_still_leave_at_most_a_day(tmp_path, clock, context) -> None:
+    """剛開租約就往回校正幾秒、小幫手又重開：剩下的最多一天，之後照單調時鐘走（Gemini 審查）。"""
+    _started(tmp_path, clock, context)
+    clock.wall -= 5
+    clock.mono = 50.0
+    book = _book(tmp_path, clock, context)
+    reported = book.report()
+    assert reported is not None
+    assert reported[1] == MAX_LEASE_SECONDS
+    clock.tick(10)
+    status = book.status()
+    assert status is not None
+    assert status.remaining == MAX_LEASE_SECONDS - 10
+
+
 def test_moving_the_clock_back_a_lot_ends_it(tmp_path, clock, context) -> None:
     book = _started(tmp_path, clock, context)
     clock.tick(3 * 3600)
@@ -249,6 +264,22 @@ def test_moving_the_clock_back_between_seen_writes_ends_it(tmp_path, clock, cont
     clock.wall -= 3 * 60
     assert book.report() is None
     assert _stored(tmp_path)["reason"] == REASON_CLOCK
+
+
+def test_a_failed_restart_keeps_the_latest_time_seen(tmp_path, clock, context, monkeypatch) -> None:
+    """重新開始寫不進去、退回舊租約：舊租約看過的最晚時間照舊算（Gemini 審查）。"""
+    book = _started(tmp_path, clock, context)
+    clock.tick(5 * 60)
+    assert book.report() is not None
+    book.take_events()
+    second = object()
+    context.proofs.add(second)
+    _failing_writes(monkeypatch)
+    with pytest.raises(Refused):
+        book.start_lease(second)
+    clock.wall -= 3 * 60
+    assert book.report() is None
+    assert _reasons(book) == [REASON_CLOCK]
 
 
 def test_a_new_lease_after_a_clock_end_starts_fresh(tmp_path, clock, context) -> None:

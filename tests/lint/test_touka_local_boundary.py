@@ -1445,15 +1445,19 @@ def _lease_panel_only_uses(tree: ast.AST) -> list[str]:
 
 
 def _proofs_made(tree: ast.AST) -> list[int]:
-    return [
-        node.lineno
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and (
-            (isinstance(node.func, ast.Name) and node.func.id == "LeaseProof")
-            or (isinstance(node.func, ast.Attribute) and node.func.attr == "LeaseProof")
-        )
-    ]
+    """``LeaseProof`` 出現的每一行：呼叫、別名匯入、當成值傳都算（別名會躲過只看呼叫的檢查）。"""
+    return sorted(
+        {
+            node.lineno
+            for node in ast.walk(tree)
+            if (isinstance(node, ast.Name) and node.id == "LeaseProof")
+            or (isinstance(node, ast.Attribute) and node.attr == "LeaseProof")
+            or (
+                isinstance(node, ast.ImportFrom)
+                and any(alias.name == "LeaseProof" for alias in node.names)
+            )
+        }
+    )
 
 
 def test_only_the_lease_panel_starts_leases_and_changes_step_up() -> None:
@@ -1544,3 +1548,16 @@ def test_the_proof_check_sees_both_spellings() -> None:
         1,
         2,
     ]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from touka_local.helper_stepup import LeaseProof as P\nP('n', 1.0, 'e')",
+        "import touka_local.helper_stepup as s\nmake = s.LeaseProof",
+        "kind = LeaseProof",
+    ],
+)
+def test_the_proof_check_sees_aliases(source: str) -> None:
+    """別名匯入或先拿出來再呼叫也算（Gemini 審查）。"""
+    assert _proofs_made(ast.parse(source))

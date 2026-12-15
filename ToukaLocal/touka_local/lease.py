@@ -245,7 +245,8 @@ class LeaseBook:
             if record is None:
                 self._memory = _Memory(version, _NONE)
                 return
-            mono_end = self._mono() + (record.end - self._wall())
+            # 時間剛被往回校正（容許範圍內）時，end - wall 會比一天還長：最多算一天
+            mono_end = self._mono() + min(MAX_LEASE_SECONDS, record.end - self._wall())
             self._memory = _Memory(version, _OPEN, record, mono_end=mono_end)
             self._latest_wall = 0.0
             if revoked is not None:
@@ -283,8 +284,6 @@ class LeaseBook:
             previous = self._memory
             if previous.state == _UNKNOWN:
                 raise Refused("lease_unavailable")
-            # 新的租約從現在算：之前被撥回結束時看過的較晚時間不算進來
-            self._latest_wall = 0.0
             self._memory = _Memory(
                 previous.version + 1,
                 _PENDING,
@@ -473,6 +472,10 @@ class LeaseBook:
                     return self._write_failed_for(memory)
                 with self._state_lock:
                     if self._memory.version == memory.version:
+                        if memory.state == _PENDING:
+                            # 新的租約寫進去了才從現在算：之前看過的較晚時間不算進來。
+                            # 寫失敗退回舊租約時，舊租約看過的時間照舊留著
+                            self._latest_wall = 0.0
                         self._memory = _written(memory)
                         self._write_failed = False
                         return True

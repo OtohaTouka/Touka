@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from touka_local import connection as connection_module
 from touka_local.connection import (
     POLL_TIMEOUT_SECONDS,
     REQUEST_TIMEOUT_SECONDS,
@@ -771,8 +772,10 @@ def _slowly(where: str, good: bytes) -> tuple[bytes, bytes]:
 
 
 def _slow_error(_body: bytes) -> tuple[bytes, bytes]:
+    """錯誤內容馬上送完整，只有後面的空白慢慢送：截止時間到時讀得出錯誤名稱，
+    這樣「截止後讀到的錯誤不採信」才真的被測到（Gemini 審查）。"""
     head = b"HTTP/1.1 409 Conflict\r\nContent-Length: 5000\r\nConnection: close\r\n\r\n"
-    return head, _error_body("LOCAL_HELPER_NOT_PAIRED") + b" " * 4000
+    return head + _error_body("LOCAL_HELPER_NOT_PAIRED"), b" " * 4000
 
 
 def _client_for(server: _SlowTouka) -> ToukaClient:
@@ -824,6 +827,29 @@ def test_a_slow_poll_is_cut_off_after_a_good_hello(where: str) -> None:
         client = _client_for(server)
         with pytest.raises(ConnectionLost):
             _quickly(lambda: client.poll(lease=None))
+
+
+def test_an_error_read_past_the_deadline_is_not_believed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """錯誤內容讀完時已經過了截止時間：不能當成「Touka 說沒配對」（Gemini 審查）。
+
+    Windows 上截止時間一到 socket 就讀不出東西，慢慢送的測試分不出來；
+    這裡讓讀錯誤這一步拖過截止時間。
+    """
+    real = connection_module._error_of
+
+    def late(exc: urllib.error.HTTPError) -> str | None:
+        name = real(exc)
+        time.sleep(SHORT.hello + 0.3)
+        return name
+
+    monkeypatch.setattr(connection_module, "_error_of", late)
+    refused = _http("409 Conflict", _error_body("LOCAL_HELPER_NOT_PAIRED"))
+    with _SlowTouka(lambda _path, _body: (refused, b"")) as server:
+        client = _client_for(server)
+        with pytest.raises(ConnectionLost):
+            _quickly(client.hello)
 
 
 def test_a_slow_poll_error_body_is_cut_off() -> None:
