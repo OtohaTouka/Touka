@@ -1,0 +1,77 @@
+/**
+ * ADR-0355：統計頁的核准卡區塊——數字、翻譯、7／30 天、資料起日、不算在內的那一行；非管理員整塊不顯示。
+ */
+import { fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ApprovalStatsState } from '@/hooks/useApprovalStats';
+const hook = vi.hoisted(() => ({ state: { status: 'loading' } as ApprovalStatsState, days: [] as number[] }));
+vi.mock('@/hooks/useApprovalStats', () => ({
+  useApprovalStats: (_active: boolean, days: number) => {
+    hook.days.push(days);
+    return hook.state;
+  },
+}));
+import { ApprovalStats } from '../ApprovalStats';
+
+const DATA = {
+  days: 7,
+  oldest_epoch: 1_765_000_000,
+  cards_total: 5,
+  by_outcome: [{ code: 'rejected', count: 3 }, { code: 'approved', count: 2 }],
+  by_reason: [{ code: 'auto_review', count: 4 }, { code: 'human_only', count: 1 }],
+  by_surface: [{ code: 'tool', count: 5 }],
+  by_review_code: [{ code: 'p7_breaker', count: 1 }, { code: 'model', count: 3 }],
+  top_tools: [{ tool: 'execute_command', count: 4 }],
+  reviews_total: 9,
+  reviews_asked_model: 7,
+  reviews_by_code: [{ code: 'model', count: 7 }, { code: 'p7_breaker', count: 2 }],
+  reviews_by_verdict: [{ code: 'allow', count: 4 }, { code: 'escalate', count: 5 }],
+  per_day: [{ date: '2026-12-15', count: 5 }],
+  skipped_rows: 0,
+  not_counted: ['mcp_forms', 'local_helper'],
+} as const;
+
+const show = () => render(<ApprovalStats isActive isOpen toggle={() => undefined} />);
+
+beforeEach(() => {
+  hook.days = [];
+});
+
+describe('ApprovalStats', () => {
+  it('顯示總數、分類翻譯、資料起日與不算在內的審批畫面', () => {
+    hook.state = { status: 'ready', data: DATA as never };
+    show();
+    expect(screen.getByTestId('approval-stats-totals')).toHaveTextContent('核准卡 5 張');
+    expect(screen.getByTestId('approval-stats-totals')).toHaveTextContent('審查 9 次，其中問了模型 7 次');
+    expect(screen.getByTestId('approval-stats-review-code')).toHaveTextContent('連續被擋暫停');
+    expect(screen.getByTestId('approval-stats-reason')).toHaveTextContent('審查員轉人');
+    expect(screen.getByTestId('approval-stats-tools')).toHaveTextContent('execute_command');
+    expect(screen.getByTestId('approval-stats-oldest')).toHaveTextContent('資料從 2025/12/6 開始');
+    expect(screen.getByTestId('approval-stats-not-counted')).toHaveTextContent('MCP 表單、本機小幫手');
+  });
+
+  it('切 30 天重讀', () => {
+    hook.state = { status: 'ready', data: DATA as never };
+    show();
+    fireEvent.click(screen.getByText('最近 30 天'));
+    expect(hook.days.at(-1)).toBe(30);
+  });
+
+  it('非管理員：整塊（含標題）不顯示', () => {
+    hook.state = { status: 'hidden' };
+    show();
+    expect(screen.queryByText('核准卡統計')).toBeNull();
+  });
+
+  it('讀不到：顯示稍後再試', () => {
+    hook.state = { status: 'error' };
+    show();
+    expect(screen.getByText('統計現在讀不到，請稍後再試。')).toBeInTheDocument();
+  });
+
+  it('沒有資料時說還沒有資料', () => {
+    hook.state = { status: 'ready', data: { ...DATA, cards_total: 0, reviews_total: 0 } as never };
+    show();
+    expect(screen.getByText('還沒有資料。')).toBeInTheDocument();
+  });
+});

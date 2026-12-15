@@ -15,6 +15,7 @@ import { InterruptedRunsNotice } from "./monitoring/InterruptedRunsNotice";
 import { FailedHandoversNotice } from "./monitoring/FailedHandoversNotice";
 import { ServerHealth } from "./monitoring/ServerHealth";
 import { FeedbackLog } from "./monitoring/FeedbackLog";
+import { ApprovalStats } from "./monitoring/ApprovalStats";
 
 interface SystemMonitoringViewProps {
   isActive: boolean;
@@ -111,6 +112,13 @@ export function SystemMonitoringView({ isActive }: SystemMonitoringViewProps) {
       >
         <FeedbackLog />
       </SectionWrapper>
+
+      {/* ADR-0355：核准卡統計，只給人類管理員（非管理員整塊不顯示） */}
+      <ApprovalStats
+        isActive={isActive}
+        isOpen={activeSections.includes("approvals")}
+        toggle={() => toggleSection("approvals")}
+      />
     </div>
   );
 }

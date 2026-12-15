@@ -1640,7 +1640,85 @@
       "separator": "、"
     },
     "system_monitoring_view": {
-      "feedback_log_title": "回饋紀錄"
+      "feedback_log_title": "回饋紀錄",
+      "approval_stats": {
+        "title": "核准卡統計",
+        "days_7": "最近 7 天",
+        "days_30": "最近 30 天",
+        "cards_total": "核准卡 {{count}} 張",
+        "reviews_total": "審查 {{count}} 次，其中問了模型 {{asked}} 次",
+        "oldest": "資料從 {{date}} 開始",
+        "no_data": "還沒有資料。",
+        "skipped_rows": "有 {{count}} 列讀不懂，沒算進來。",
+        "not_counted": "這些審批畫面不算在內：{{list}}",
+        "unavailable": "統計現在讀不到，請稍後再試。",
+        "by_outcome": "結局",
+        "by_reason": "為什麼跳卡",
+        "by_surface": "哪一種卡",
+        "by_review_code": "審查員轉人的原因",
+        "reviews_by_verdict": "審查員判決",
+        "reviews_by_code": "審查分類",
+        "top_tools": "最常跳卡的工具",
+        "per_day": "每天的卡數",
+        "outcome": {
+          "approved": "核准",
+          "rejected": "拒絕",
+          "timeout": "逾時",
+          "closed": "關掉沒決定",
+          "stopped": "停止時收掉",
+          "queue_full": "排隊滿了",
+          "card_unshowable": "畫不出來",
+          "isolation_unacknowledged": "沒確認隔離",
+          "isolation_incomplete": "隔離不完整",
+          "abandoned": "中途放棄",
+          "other": "其他"
+        },
+        "reason": {
+          "auto_review": "審查員轉人",
+          "policy": "政策要問",
+          "human_only": "只有人能核准",
+          "hook": "hook 要確認"
+        },
+        "surface": {
+          "tool": "工具卡",
+          "verification_cmd": "互審驗證指令"
+        },
+        "verdict": {
+          "allow": "放行",
+          "escalate": "轉人",
+          "deny": "拒絕"
+        },
+        "not_counted_surface": {
+          "mcp_forms": "MCP 表單",
+          "async_terminal": "背景終端",
+          "skill_install": "技能安裝",
+          "mcp_creation": "MCP 建立",
+          "ide": "IDE",
+          "local_helper": "本機小幫手"
+        },
+        "review_code": {
+          "model": "審查員（模型）轉人",
+          "project_rules": "專案規則轉人",
+          "project_rules_unreadable": "專案規則讀不到",
+          "project_rules_failed": "專案規則檢查出錯",
+          "headless_terminal": "沒人在場的終端指令",
+          "headless_tool": "沒人在場的動作",
+          "unconfigured": "沒設審查員",
+          "unwired": "沒接上審查員",
+          "busy": "審查員忙碌",
+          "stopped": "已停止",
+          "action_too_large": "動作太大",
+          "p7_breaker": "連續被擋暫停",
+          "p7_breaker_total": "累計被擋到上限",
+          "p7_no_parent_turn": "找不到發起的那一輪",
+          "failed_timeout": "審查員逾時",
+          "failed_unparseable": "回覆看不懂",
+          "failed_other": "審查員其他錯誤",
+          "failed_not_sent": "沒有送出（額度或設定）",
+          "failed_unknown": "內部錯誤",
+          "other": "其他"
+        }
+      }
     },
     "token_usage": {
       "subagent": "子代理・派它的：{{parent}}・{{what}}",
@@ -1852,7 +1930,6 @@
       "approve": "批准",
       "reject": "拒絕",
       "countdown": "{{seconds}} 秒後自動拒絕",
-      "review_reason": "審查員轉給你的理由：{{reason}}",
       "hook_ask": "管理員設定的 hook 要你確認這個動作。",
       "hook_reason": "管理員設定的 hook 要你確認：{{reason}}",
       "human_only": "只有你能核准",
@@ -1940,6 +2017,32 @@
         "net_services": {
           "proxy": "touka-proxy",
           "executor": "touka-proxy 與 touka-executor"
+        }
+      },
+      "review_code": {
+        "lead_not_seen": "這次審查員沒有看過這個動作，請看清內容再決定。",
+        "lead_no_verdict": "審查員這次沒有給出判決，請看清內容再決定。",
+        "lead_model": "審查員看過但沒有放行，要你決定。以下是審查員（模型）寫的話，可能引用代理人的說法：",
+        "lead_project_rules": "專案規則要求轉給你。以下是規則檢查（模型）寫的話：",
+        "lead_rules_unavailable": "專案規則讀不到或檢查出錯，這次要你決定。",
+        "lead_unknown": "審查員沒有放行這個動作，請看清內容再決定。以下是原本的說明：",
+        "detail": {
+          "headless_terminal": "沒有人在場時，終端指令不送審查員。",
+          "headless_tool": "沒有人在場時，這類動作不送審查員。",
+          "unconfigured": "還沒有設定審查員模型。",
+          "unwired": "這個動作還沒接上審查員。",
+          "busy": "審查員正在忙，這次沒有排上。",
+          "stopped": "這一輪已經停止。",
+          "action_too_large": "這個動作太大，放不進審查員能看的範圍。",
+          "p7_breaker": "這一輪連續被擋太多次，暫停自動審查；核准這張會讓這一輪恢復自動審查。",
+          "p7_breaker_total": "這一輪被擋的累計次數已到上限，核准也不會恢復；下一則訊息才重新算。",
+          "p7_no_parent_turn": "找不到發起這個動作的那一輪對話，沒辦法判斷是不是你要的。",
+          "failed_timeout": "原因：審查員逾時。",
+          "failed_unparseable": "原因：審查員的回覆看不懂。",
+          "failed_other": "原因：審查員出了其他錯誤。",
+          "failed_not_sent": "這次沒有送給審查員（額度或設定）。",
+          "failed_unknown": "審查員那邊出了內部錯誤，這次沒有送出。",
+          "other": "原因不在已知的分類裡。"
         }
       }
     },

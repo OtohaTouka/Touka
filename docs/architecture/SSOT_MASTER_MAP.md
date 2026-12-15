@@ -503,6 +503,7 @@
 | 子程序啟動與新行程群組 | `execution_broker.spawn_exec`／`run_sync`（ADR-0239） | 全部子程序（例外見 `tests/lint/test_security_kernel_ratchet.py`） |
 | 連坐殺行程樹 | `process_registry.terminate_process_tree` | terminal、互審蒐證、dispatch supervisor |
 | 政策稽核帳本的 resource 欄（終端指令只記程式名稱和長度，其他列只記工具名稱） | `src/utils/audit_resource.py`（`audit_resource_for`；金鑰樣式仍以 `utils/secrets.py` 為準，ADR-0283） | `PolicyAuditService._sync_log_write`（`stats/decisions.csv`） |
+| 審查員分類碼、卡的分類（為什麼跳卡、哪一種卡）與結局（ADR-0355） | `src/utils/review_codes.py`（前端對照表 `ToukaChat/src/lib/review_codes.ts` 與 `monitoring/ApprovalStats.tsx` 用產生的型別窮舉） | `approval_stats`（`stats/approval_cards.csv`）、`GET /v1/stats/approvals`、卡片事件 `review_code` |
 
 見 SECURITY.md SP1–SP8、[ADR-0239](adr/0239-authorization-gateway-and-execution-broker.md)、[ADR-0283](adr/0283-policy-ledger-command-summary.md) 與 [ADR-0137 補記](adr/0137-adversarial-review-subsystem.md)。
 

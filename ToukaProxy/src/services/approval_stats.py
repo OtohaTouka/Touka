@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
@@ -68,11 +67,20 @@ class CardStatsTag:
     review_code: ReviewCode | None = None
 
 
-def skip_for(ctx: Mapping[str, Any] | None) -> bool:
-    """無痕、或不知道是不是無痕（缺這個鍵）都不記（ADR-0086 零殘留）."""
-    if not isinstance(ctx, Mapping):
+def skip_for(ctx: object) -> bool:
+    """無痕、或不知道是不是無痕都不記（ADR-0086 零殘留）.
+
+    ctx 可能是 dict，也可能是聊天路徑的 ``PipelineContext``（Pydantic，有 ``get`` 但不是 Mapping），
+    所以只看有沒有 ``get``。dict 缺這個鍵、讀不了都算不知道；``PipelineContext`` 的欄位預設 False
+    （兩個聊天端點一律設定它）。
+    """
+    getter = getattr(ctx, "get", None)
+    if not callable(getter):
         return True
-    return ctx.get("incognito") is not False
+    try:
+        return getter("incognito") is not False
+    except Exception:
+        return True
 
 
 class ApprovalStatsService:

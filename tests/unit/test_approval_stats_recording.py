@@ -19,6 +19,7 @@ from src.services.approval_stats import ApprovalStatsService, CardStatsTag
 from src.services.auto_reviewer import ReviewOutcome
 from src.services.review.evidence import policy_command_gate
 from src.services.tool_executor import _card_stats
+from src.utils.auth_mode import enforce_incognito_manual
 from src.utils.tool_step_collector import ToolStepCollector
 
 from tests.support.hook_wiring import (
@@ -391,3 +392,40 @@ async def _resolve_pending(*, approved: bool) -> None:
 
 def test_module_singleton_is_used() -> None:
     assert isinstance(stats_module.approval_stats, ApprovalStatsService)
+
+
+@pytest.mark.parametrize("asked", ["Auto", "YOLO"])
+async def test_incognito_turn_never_reaches_the_reviewer_or_the_stats(
+    monkeypatch, spy, asked
+) -> None:
+    """不變式：無痕的權限一律 Manual（ToolLayer 照 enforce_incognito_manual 給，兩個聊天端點都經它，
+    見 test_incognito_manual_only_security），所以審查員不會被呼叫；卡照跳但不寫統計."""
+    completer = use_reviewer(monkeypatch, REVIEW_ESCALATE)
+    executor = executor_with(monkeypatch, {"execute_command": Recorder()})
+    mode = enforce_incognito_manual(asked, incognito=True)
+    assert mode == "Manual"
+    await run_tool(
+        executor,
+        "execute_command",
+        {"command": "pytest -q"},
+        mode=mode,
+        approve=False,
+        extra={"incognito": True},
+    )
+    assert completer.calls == 0
+    assert spy.reviews == []
+    assert spy.cards[0][0].skip is True
+
+
+async def test_stats_tag_is_required() -> None:
+    """沒帶統計分類就報錯，不會默默記成 policy（ADR-0355）。"""
+    with pytest.raises(TypeError):
+        await approval_flow.await_human_approval(  # type: ignore[call-arg]
+            name="execute_command",
+            args={"command": "echo ok"},
+            call_id="c1",
+            agent_id="Alice",
+            session_id="s1",
+            risk="dangerous",
+            emit=_ignore,
+        )

@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { McpServerStatus, SessionActivity } from "@/lib/types";
+import type { ApprovalStatsResponse, McpServerStatus, SessionActivity } from "@/lib/types";
 import {
   API_ORIGIN,
   ENV_EMAIL,
@@ -171,6 +171,16 @@ export async function awakenSoulOf(agentId: string, options: { pulseCount?: numb
     init_prompt: options.initPrompt ?? "實際驗證：心跳",
     ...(options.sessionId ? { session_id: options.sessionId } : {}),
   });
+}
+
+/** 核准卡統計（ADR-0355，只給人類管理員）。 */
+export function approvalStats(token: string): Promise<ApprovalStatsResponse> {
+  return call("GET", "/v1/stats/approvals?days=7", token);
+}
+
+/** 某個分類碼的次數；沒有這一列算 0。 */
+export function countOf(rows: { code: string; count: number }[], code: string): number {
+  return rows.find((row) => row.code === code)?.count ?? 0;
 }
 
 export function sessionActivity(token: string, since?: number): Promise<SessionActivity> {

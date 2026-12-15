@@ -8,7 +8,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 from src.core.exceptions import ToukaException
+from src.models.context import PipelineContext
 from src.services import approval_stats as stats_module
+from src.services.agent_reset.primitives import RETAINED_STORES
 from src.services.approval_stats import (
     ROTATED_FILE,
     STATS_FILE,
@@ -178,3 +180,32 @@ async def test_unreadable_file_returns_503(
     with pytest.raises(ToukaException) as caught:
         await service.summary(7)
     assert caught.value.status_code == 503
+
+
+def test_reset_keeps_the_global_stats_file() -> None:
+    """統計不分靈魂，重置靈魂時刻意保留；報告裡列出來，不被讀成「全部清光」。"""
+    assert STATS_FILE in {name for name, _reason in RETAINED_STORES}
+
+
+@pytest.mark.parametrize(
+    ("ctx", "expected"),
+    [
+        # 正式聊天路徑的 ctx 是 PipelineContext（Pydantic，不是 Mapping）：e2e 抓到它被一律略過
+        (PipelineContext(incognito=False), False),
+        (PipelineContext(incognito=True), True),
+        # 欄位預設 False：路由一律設定這個欄位，所以預設等於「不是無痕」
+        (PipelineContext(), False),
+    ],
+)
+def test_skip_for_reads_the_pipeline_context(ctx: PipelineContext, expected: bool) -> None:
+    assert skip_for(ctx) is expected
+
+
+class _BrokenGet:
+    def get(self, _key: str, _default: object = None) -> object:
+        raise RuntimeError
+
+
+@pytest.mark.parametrize("ctx", [object(), _BrokenGet(), 3, "incognito"])
+def test_skip_for_unreadable_ctx_is_skipped(ctx: object) -> None:
+    assert skip_for(ctx) is True

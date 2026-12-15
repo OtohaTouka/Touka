@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { HelperPreview } from "./HelperPreview";
 import { IsolationNotice } from "./IsolationNotice";
+import { reviewCardText } from "@/lib/review_codes";
 
 const RISK_STYLES: Record<string, string> = {
   read_only: "bg-muted text-muted-foreground",
@@ -114,6 +115,7 @@ export function ToolApprovalCard({ step }: { step: ToolStep }) {
 
   const risk = step.approval?.risk || "dangerous";
   const isolation = step.approval?.isolation;
+  const reviewText = reviewCardText(step.approval?.reviewCode, step.approval?.reviewReason);
   const isolationUnreadable = isolation?.level === "none" && isolation.fallback === null;
   // C2-3：未隔離卡沒有完整顯示要執行的內容（後端同樣不算核准）
   const isolationIncomplete = isolation?.complete === false;
@@ -148,10 +150,15 @@ export function ToolApprovalCard({ step }: { step: ToolStep }) {
 
       {isolation && <IsolationNotice isolation={isolation} />}
 
-      {step.approval?.reviewReason && (
-        <p className="text-xs whitespace-pre-wrap break-words opacity-80">
-          {t("chat.tool_approval_card.review_reason", { reason: step.approval.reviewReason })}
-        </p>
+      {reviewText && (
+        <div className="text-xs opacity-80 flex flex-col gap-0.5" data-testid="review-code-text">
+          {/* ADR-0355：第一句一律是固定文字；審查員（模型）的原文只附在後面 */}
+          <p className="font-bold">{t(reviewText.lead)}</p>
+          {reviewText.detail && <p>{t(reviewText.detail)}</p>}
+          {reviewText.quote && step.approval?.reviewReason && (
+            <p className="whitespace-pre-wrap break-words">{step.approval.reviewReason}</p>
+          )}
+        </div>
       )}
 
       {step.approval?.hookReason !== undefined && (

@@ -69,6 +69,22 @@ tests/
 
 ## 一、單元測試 (`tests/unit/`)
 
+### 核准卡統計與卡上的固定第一句（ADR-0355）
+
+| 檔案 | 說明 |
+|---|---|
+| `unit/test_review_codes.py` | 分類碼的單一來源：字面 Literal 與 `REVIEW_CODES` 一致、`ASKED_MODEL`／`NOT_ASKED` 剛好分完；AST 掃描 `auto_reviewer.py` 的每個碼都不落 `other`；`completion` 的失敗原因都有對應碼；開放碼正規化；卡的結局（停止與關掉分開、隔離兩種照原名、未知落 `other`）；為什麼跳卡的優先順序；工具名樣式 |
+| `unit/test_approval_stats_rows.py` | 統計列的純函式：欄位與順序、分鐘取整、`stopped` 判決是空；解析壞列、超長列、NUL、BOM、表頭、從中間讀丟第一列、最後一列沒換行丟掉、未來時間略過並計數；彙總的分類、前 20 個工具、台北日期分天、`oldest_epoch` 不被壞列拉到 1970 |
+| `unit/test_approval_stats_service.py` | 統計服務：`record_*` 遇到怪輸入與 submit 失敗不往外丟、背景寫入失敗只警告、滿 2 MiB 輪替、輪替中途讀不重複計、只讀尾端、讀取逾時與讀不到回 503、無痕或缺鍵不寫、靈魂重置時保留這個檔 |
+| `unit/test_resource_manager_tail.py` | ResourceManager 新的 `file_size`、`read_file_tail`：只讀尾端（大檔不整檔讀）、不存在、受保護路徑與自癒裝飾器 |
+| `unit/test_approval_stats_recording.py` | 記錄點：執行器的工具卡（Manual 是 policy、審查員轉人帶碼、無痕或缺鍵略過）與四種原因的優先順序；`await_human_approval` 每種結局（核准、拒絕、關掉、停止、排隊滿、畫不出來、推卡後取消記 `abandoned`、推卡前取消不記）；統計壞掉不改結果也不擋取消；互審驗證指令卡依策略分類並帶碼；審查員每次判決都記；`review_code` 不進模型看得到的紀錄；無痕一律 Manual、審查員不被呼叫、不寫統計；沒帶統計分類就報錯 |
+| `unit/test_approval_stats_endpoint_security.py` ⭐ | `GET /stats/approvals`：只有人類管理員（代打、靈魂、一般使用者、沒登入都擋，`/v1` 與根路徑）；`days` 邊界與 422；回應只有分類數字、不含對話與使用者；壞列略過並計數；讀不到回 503 |
+| `ToukaChat/src/lib/__tests__/review_codes.test.ts` | 前端對照表：卡與統計的每個翻譯鍵兩種語言都有；只收已知碼（未知碼、非字串、物件內建名都不收）；各類碼的第一句與是否附原文 |
+| `ToukaChat/src/hooks/__tests__/useApprovalStats.test.ts` | 統計資料層：成功、401／403 藏起來、503 與網路錯誤、統計頁沒開著不讀 |
+| `ToukaChat/src/components/sidebar/monitoring/__tests__/ApprovalStats.test.tsx` | 統計頁區塊：總數、分類翻譯、資料起日、不算在內的審批面、切 30 天、非管理員整塊不顯示、讀不到、沒有資料 |
+
+既有測試照 ADR-0355 調整：直接呼叫 `await_human_approval` 的測試帶略過統計的分類；`policy_command_gate` 的假 approver 收 `review_code`；`ToolApprovalCard.test.tsx` 的審查員理由改成中性第一句再附原文，並加各類碼的第一句；`stream_tree.approval.test.ts` 加收碼；`SystemMonitoringView.test.tsx` 加只有管理員才有這塊；`test_step_up_route_levels.py` 加這個端點的等級。
+
 ### git 看得到、靈魂會用（ADR-0341）
 
 | 檔案 | 說明 |
@@ -1496,6 +1512,7 @@ python scripts/guard_all.py
 | `e2e-real/session-activity.spec.ts` ⭐ | ADR-0300 實際驗證：呼吸動畫與週期、心跳進度、新對話自動出現、查詢之間跑完、分頁藏起來、不重抓清單、下載失敗與晚到、舊查詢、換帳號、收起來也亮、查詢失敗與恢復、刪掉重建、列被搬動時的焦點與改名。 |
 | `e2e-real/session-attention.spec.ts` ⭐ | ADR-0300 實際驗證：核准與提問與外掛工具亮等您處理、同時提問排隊、重新整理、有新內容的小點、減少動態、無痕、可見範圍、手機、有新內容提示與存檔失敗。 |
 | `e2e-real/approval-card-fields.spec.ts` ⭐ | ADR-0345 實際驗證：假模型叫 write 時多塞數字鍵「0」～「5」與塞滿換行的 `_ctx`，審批卡照 write 的定義列 `scope`、`path`、`content`，其他收成最後一列「(other fields)」（沒有「0」那一列、沒有換行）；重新整理後照樣；按拒絕卡片收掉 |
+| `e2e-real/approval-stats.spec.ts` ⭐ | ADR-0355 實際驗證：Auto 同一輪連派 4 次子代理、假審查員每次轉人；前 3 張卡第一句是「審查員看過但沒有放行」、按拒絕，第 4 張是熔斷卡、第一句是「這次審查員沒有看過這個動作」並說核准會恢復；統計端點的熔斷次數加 1、卡數與問了模型的審查至少各加 4 與 3（統計檔各規格共用，只比差值）；統計頁看得到「連續被擋暫停」與不算在內的審批面 |
 | `e2e-real/approval-windows-hidden-chars.spec.ts` ⭐ | ADR-0347 實際驗證：Auto 審查員轉人（假審查員回 escalate）的理由夾著零寬空格與右到左覆寫，卡上是記號、整頁沒有原本的字，重新整理後照樣；技能安裝視窗（沙盒放 `skill_market.json`、靈魂多給 `request_skill_install`）的名稱與參數畫成記號、參數裡的空白也畫出來，用 API 拒絕收掉、絕不按核准；參數夾著換頁字元時不跳視窗，模型收到 `approval_card_unshowable` |
 | `e2e-real/approval-card-hidden-chars.spec.ts` ⭐ | ADR-0346 實際驗證：假模型叫 write、路徑夾著不換行空格、零寬空格、右到左覆寫，按任何按鈕之前卡上是三個 `⟨U+XXXX⟩` 記號、整頁文字裡沒有原本的字，重新整理後照樣，按拒絕收掉；路徑夾著換頁字元時不跳卡、沒寫檔，模型收到 `approval_card_unshowable`，展開步驟看得到說明 |
 | `src/lib/__tests__/trim_graft.test.ts`、`src/lib/providers/__tests__/SessionListProvider.trimGraft.test.tsx` ⭐ | ADR-0302：讀後端驗過的共用範例判斷「是不是剪裁造成的」（多寫一則、內容或標題改過、沒剪任何一則都不算）；接上去時被剪的節點、主幹外的分支與舊摘要不寫回，逾時那條換成本機富版，接在被剪範圍或丟掉的分支上、改過被剪的那則都照舊提示；Provider 的一般保存、回覆收尾、「僅重試保存」都接一次、不跳提示，不是剪裁照舊提示、只送一次 |
