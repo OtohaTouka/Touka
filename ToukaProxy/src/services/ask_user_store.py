@@ -19,12 +19,17 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
+# 提問的那一輪：（對話編號, 回覆串流編號）；不在網頁對話裡問的沒有
+AskingTurn = tuple[str | None, str | None]
+
+
 @dataclass
 class _PendingQuestion:
     """等待中的提問憑證，含 asyncio.Event 與答案容器。"""
 
     event: asyncio.Event = field(default_factory=asyncio.Event)
     result: dict[str, Any] = field(default_factory=dict)
+    turn: AskingTurn = (None, None)
 
 
 class AskUserStore:
@@ -37,14 +42,19 @@ class AskUserStore:
         """生成加密強度的隨機 token（URL-safe Base64, 32 bytes entropy）。"""
         return secrets.token_urlsafe(32)
 
-    def register(self, token: str) -> None:
-        """註冊 token，建立對應的 asyncio.Event 等待槽。"""
-        self._pending[token] = _PendingQuestion()
+    def register(self, token: str, turn: AskingTurn = (None, None)) -> None:
+        """註冊 token，建立對應的 asyncio.Event 等待槽；``turn`` 是提問的那一輪。"""
+        self._pending[token] = _PendingQuestion(turn=turn)
         logger.debug("ask_user token registered: %s…", token[:8])
 
     def is_registered(self, token: str) -> bool:
         """回傳 token 是否在 pending 中。"""
         return token in self._pending
+
+    def turn_of(self, token: str) -> AskingTurn:
+        """提問的那一輪；token 不在等待中時是空的。"""
+        pending = self._pending.get(token)
+        return pending.turn if pending is not None else (None, None)
 
     def deliver_answer(self, token: str, answers: list[Any]) -> bool:
         """交付答案並觸發 asyncio.Event，解除對應的 wait_for_answer。

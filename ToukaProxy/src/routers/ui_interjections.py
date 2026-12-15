@@ -63,6 +63,9 @@ async def add_interjection(
     identity: AgentIdentity = Depends(_require_human_requester),  # noqa: B008
 ) -> Interjection:
     """把一則補充排進目前串流。"""
+    # 人開口了就先記下，在任何會讓出執行權的步驟之前：之後被 hook 擋下、太長或佇列滿也算
+    if stream_buffer_service.is_owned_by(session_id, identity):
+        stream_buffer_service.note_human_input(session_id, stream_id)
     await _ensure_current_stream(session_id, stream_id, identity, active=True)
     incognito = stream_buffer_service.persistence_mode(session_id, stream_id) == "incognito"
     # 無痕不碰資料庫（只讀也不碰）、插話也不存：不查舊家；在舊家開新的一輪由共同入口擋

@@ -69,6 +69,8 @@ class StreamEntry:
     hook_fields: Mapping[str, Any] = field(default_factory=dict)
     started: StreamStartedEvent | None = None
     terminal: StreamTerminalEvent | None = None
+    # 這一輪進行中人又說了幾次話（插話、回答提問、送新訊息）：審查員的新標準只在 0 時用
+    human_inputs: int = 0
 
 
 @dataclass(eq=False)
@@ -264,8 +266,12 @@ class StreamBufferService:
     def pending_request(
         self, session_id: str, requester: AgentIdentity
     ) -> Iterator[PendingRequest]:
-        """登記一則還沒開始串流的 UI 請求，離開時移除（只移除自己這一筆）。"""
+        """登記一則還沒開始串流的 UI 請求，離開時移除（只移除自己這一筆）。
+
+        人在這個對話送了新訊息：進行中的那一輪算人又說了一次話。
+        """
         request = PendingRequest(requester)
+        self.note_human_input(session_id, self.active_stream_id(session_id))
         self._pending.setdefault(session_id, set()).add(request)
         try:
             yield request
@@ -315,6 +321,17 @@ class StreamBufferService:
         新的一輪會換新的串流編號，所以結果只會從真變假，不會再變回真。
         """
         return bool(stream_id) and self.active_stream_id(session_id) == stream_id
+
+    def note_human_input(self, session_id: str | None, stream_id: str | None) -> None:
+        """人在指定的那一輪進行中又說了話；那一輪已結束或被取代就不記（不會加到新的一輪）."""
+        if session_id and self.is_stream_active(session_id, stream_id):
+            self._streams[session_id].human_inputs += 1
+
+    def human_inputs(self, session_id: str | None, stream_id: str | None) -> int | None:
+        """指定的那一輪進行中人又說了幾次話；不在進行中回 None，呼叫端要當成「不是 0」."""
+        if not session_id or not self.is_stream_active(session_id, stream_id):
+            return None
+        return self._streams[session_id].human_inputs
 
     def stop_pending_requests(self, session_id: str, identity: AgentIdentity) -> bool:
         """把 ``identity`` 在這個對話還在等的請求標成已停止；條件同 ``has_pending_request``。"""
