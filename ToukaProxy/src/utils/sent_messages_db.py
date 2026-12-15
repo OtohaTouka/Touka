@@ -78,7 +78,7 @@ SCOPE_NOT_RENEWED: Final = "scope_not_renewed"
 
 
 class SentRecordError(RuntimeError):
-    """寫不進、算不出、或還原後清不掉；訊息只有下面的固定原因，不帶內容."""
+    """寫不進、算不出、或還原後清不掉；訊息只有上面的固定原因，不帶內容."""
 
 
 @dataclass(frozen=True)

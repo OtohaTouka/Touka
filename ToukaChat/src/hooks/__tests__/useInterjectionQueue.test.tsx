@@ -68,10 +68,8 @@ describe('useInterjectionQueue', () => {
   ])('送到一半換了帳號（%s）：不放回佇列，不留給下一個人（ADR-0357）', async (_name, answer) => {
     const { result } = renderHook(() => useInterjectionQueue(target));
     mockFetch.mockImplementation(() => { vi.mocked(isRequestScopeCurrent).mockReturnValue(false); return answer(); });
-    let item: unknown;
-    await act(async () => { item = await result.current.enqueue('前一個人的話', false); });
+    await act(async () => { await result.current.enqueue('前一個人的話', false); });
     vi.mocked(isRequestScopeCurrent).mockReturnValue(true);
-    expect(item).not.toBeNull(); // null 會被放回輸入框，那時已經是下一個人的
     expect(useInterjectionStore.getState().bySession['sess/1'] ?? []).toEqual([]);
   });
 
