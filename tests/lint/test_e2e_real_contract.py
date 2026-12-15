@@ -363,8 +363,9 @@ def _node_keep_alive_ms(source: str, constants: str) -> float | None:
     return float(token.replace("_", ""))
 
 
-def test_fake_mcp_server_outlives_the_client_idle_timeout() -> None:
-    seconds = _uvicorn_keep_alive_s(FAKE_MCP.read_text(encoding="utf-8"))
+@pytest.mark.parametrize("server", [FAKE_MCP, BACKEND], ids=lambda path: path.stem)
+def test_uvicorn_servers_outlive_the_client_idle_timeout(server: Path) -> None:
+    seconds = _uvicorn_keep_alive_s(server.read_text(encoding="utf-8"))
     assert seconds is not None and seconds >= MIN_KEEP_ALIVE_S
 
 

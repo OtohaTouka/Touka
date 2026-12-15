@@ -147,6 +147,7 @@ from src.services.permission_service import permission_service  # noqa: E402
 from src.services.resource_manager import resource_manager  # noqa: E402
 from src.services.rhythm_service import rhythm_service  # noqa: E402
 from src.services.skill_service import skill_service  # noqa: E402
+from src.services.step_up_service import clear_restore_running  # noqa: E402
 from src.services.subagent_registry import subagent_registry  # noqa: E402
 from src.utils.async_db import session_service  # noqa: E402
 
@@ -652,6 +653,8 @@ def setup_test_environment(global_test_sandbox):
     model_manager.reset_for_test()
     subagent_registry.reset_for_test()
     unattended_breakers.reset_for_test()  # 審查員沒人在場那張表（ADR-0354）
+    # 還原成功靠重啟行程清掉「還原中」；測試不重啟，留著會讓之後的本人驗證全回 409（ADR-0352）
+    clear_restore_running()
     rhythm_service.reload_all()
     autonomy_service.reload_all()
     destructive_ops.reload_all()
