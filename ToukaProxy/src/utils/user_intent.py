@@ -68,6 +68,28 @@ class AttendedIntent:
         return self.latest is None
 
 
+@dataclass(frozen=True)
+class AdmittedMessage:
+    """這一輪已存檔的那則人類訊息：只由聊天端點從存下的對話建立，ctx 裡只認這個型別."""
+
+    text: object  # 存下的原文，還沒過濾
+    touch: bool  # 點對話裡的東西送出的（文字不是人打的）
+
+
+# 前端點擊送出時寫在 user 節點 ``origin`` 的值
+TOUCH_ORIGIN = "touch"
+
+
+def admitted_message(session: Any, node_id: str) -> AdmittedMessage | None:
+    """從存下的對話讀這一輪那則；讀不到或不是人的訊息回 None."""
+    tree = session.get("messages") if isinstance(session, dict) else None
+    nodes = tree.get("messages") if isinstance(tree, dict) else None
+    node = nodes.get(node_id) if isinstance(nodes, dict) else None
+    if not isinstance(node, dict) or node.get("role") != "user":
+        return None
+    return AdmittedMessage(node.get("content"), touch=node.get("origin") == TOUCH_ORIGIN)
+
+
 def _truncate(text: str) -> str:
     text = text.strip()
     if len(text) > INTENT_MAX_CHARS:

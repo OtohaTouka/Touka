@@ -12,7 +12,7 @@ from src.services.authorization_gateway import require_soul_access
 from src.services.hooks.stopping import stop_baseline
 from src.services.rhythm_service import rhythm_service
 from src.utils.time_utils import get_current_epoch
-from src.utils.user_intent import chat_intent
+from src.utils.user_intent import AdmittedMessage, chat_intent, chat_intent_attended
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +88,15 @@ class MonitorLayer(ProxyLayer):
         # 使用者原意（U2c-2）：給審查員的資料、只留在記憶體；子代理的原意在派工時設好。
         if not ctx.get("subagent_run"):
             messages = request.get("messages") if isinstance(request, dict) else None
-            ctx["user_intent"] = chat_intent(messages or getattr(request, "messages", None))
+            messages = messages or getattr(request, "messages", None)
+            ctx["user_intent"] = chat_intent(messages)
+            # 新標準看的範圍另放一個鍵：其他讀者照舊讀 user_intent。沒有伺服器記下的那則就沒有
+            admitted = ctx.get("admitted_message")
+            ctx["user_intent_attended"] = (
+                chat_intent_attended(messages, admitted.text)
+                if isinstance(admitted, AdmittedMessage)
+                else None
+            )
 
         if session_id and not target_agent_id:
             try:
