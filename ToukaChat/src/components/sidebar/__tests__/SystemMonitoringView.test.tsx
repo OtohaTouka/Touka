@@ -10,8 +10,14 @@ vi.mock('@/hooks/useSystemMonitoring', () => ({
     dailyQuota: null, backgroundActivity: {}, interruptedRuns: [], failedHandovers: [], memStats: null,
   }),
 }));
-const approvals = vi.hoisted(() => ({ status: 'hidden' as 'hidden' | 'error' }));
-vi.mock('@/hooks/useApprovalStats', () => ({ useApprovalStats: () => ({ status: approvals.status }) }));
+const approvals = vi.hoisted(() => ({ status: 'hidden' as 'hidden' | 'error', role: 'admin', calls: 0 }));
+vi.mock('@/hooks/useApprovalStats', () => ({
+  useApprovalStats: () => {
+    approvals.calls += 1;
+    return { status: approvals.status };
+  },
+}));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { role: approvals.role } }) }));
 import { SystemMonitoringView } from '../SystemMonitoringView';
 
 describe('SystemMonitoringView（ADR-0311）', () => {
@@ -23,13 +29,23 @@ describe('SystemMonitoringView（ADR-0311）', () => {
 });
 
 describe('SystemMonitoringView × 核准卡統計（ADR-0355）', () => {
-  it('人類管理員才有這塊', () => {
-    approvals.status = 'hidden';
-    const { unmount } = render(<SystemMonitoringView isActive />);
-    expect(screen.queryByText('核准卡統計')).toBeNull();
-    unmount();
+  it('不是管理員：不掛這塊，也不抓資料', () => {
+    approvals.role = 'normal';
     approvals.status = 'error';
+    approvals.calls = 0;
     render(<SystemMonitoringView isActive />);
+    expect(screen.queryByText('核准卡統計')).toBeNull();
+    expect(approvals.calls).toBe(0);
+  });
+
+  it('管理員：有這塊；代打收到 403 時藏起來', () => {
+    approvals.role = 'admin';
+    approvals.status = 'error';
+    const { unmount } = render(<SystemMonitoringView isActive />);
     expect(screen.getByText('核准卡統計')).toBeInTheDocument();
+    unmount();
+    approvals.status = 'hidden';
+    render(<SystemMonitoringView isActive />);
+    expect(screen.queryByText('核准卡統計')).toBeNull();
   });
 });

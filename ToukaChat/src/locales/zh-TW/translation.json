@@ -2030,7 +2030,7 @@
           "headless_terminal": "沒有人在場時，終端指令不送審查員。",
           "headless_tool": "沒有人在場時，這類動作不送審查員。",
           "unconfigured": "還沒有設定審查員模型。",
-          "unwired": "這個動作還沒接上審查員。",
+          "unwired": "審查員目前沒有接上。",
           "busy": "審查員正在忙，這次沒有排上。",
           "stopped": "這一輪已經停止。",
           "action_too_large": "這個動作太大，放不進審查員能看的範圍。",
@@ -2041,7 +2041,7 @@
           "failed_unparseable": "原因：審查員的回覆看不懂。",
           "failed_other": "原因：審查員出了其他錯誤。",
           "failed_not_sent": "這次沒有送給審查員（額度或設定）。",
-          "failed_unknown": "審查員那邊出了內部錯誤，這次沒有送出。",
+          "failed_unknown": "審查員那邊出了內部錯誤，看不出這次有沒有送出。",
           "other": "原因不在已知的分類裡。"
         }
       }

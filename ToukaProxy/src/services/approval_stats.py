@@ -11,9 +11,10 @@ import asyncio
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, get_args
 
 from src.core.exceptions import ErrorCode, ToukaException
+from src.models.approval_stats import NotCountedSurface
 from src.services.audit_service import audit_service
 from src.services.resource_manager import resource_manager
 from src.utils.approval_stats_rows import (
@@ -47,14 +48,7 @@ APPROVAL_STATS_READ_TIMEOUT_S: Final = 10.0
 STATS_FILE: Final = "approval_cards.csv"
 ROTATED_FILE: Final = "approval_cards.1.csv"
 # 不經共用核准函式、所以不算進統計的審批面（畫面依碼寫「不含…」）
-NOT_COUNTED: Final = (
-    "mcp_forms",
-    "async_terminal",
-    "skill_install",
-    "mcp_creation",
-    "ide",
-    "local_helper",
-)
+NOT_COUNTED: Final = get_args(NotCountedSurface)  # 單一來源是回應模型的 Literal
 
 
 @dataclass(frozen=True)

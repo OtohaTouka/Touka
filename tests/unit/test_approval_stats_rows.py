@@ -236,13 +236,18 @@ def test_oldest_epoch_is_the_first_row_not_the_minimum() -> None:
 
 
 def test_per_day_uses_taipei_dates() -> None:
-    # 2027-01-14 23:30 UTC = 2027-01-15 07:30 台北
-    epoch = 1_800_000_000 - (1_800_000_000 % DAY) - 1_800
-    rows = [_row(minute_epoch=minute_of(epoch))]
-    summary = summarize(rows, days=7, now=epoch + 60, skipped_rows=0)
-    day = summary["per_day"][0]["date"]
-    assert len(day) == 10
-    assert day.count("-") == 2
+    """台北的一天從 UTC 16:00 開始：分天照台北日期，不照 UTC."""
+    midnight_utc = 1_800_000_000 - (1_800_000_000 % DAY)  # 2027-01-15 00:00 UTC
+    rows = [
+        _row(minute_epoch=midnight_utc - 8 * 3600 - 60),  # 01-14 15:59 UTC＝01-14 23:59 台北
+        _row(minute_epoch=midnight_utc - 8 * 3600),  # 01-14 16:00 UTC＝01-15 00:00 台北
+        _row(minute_epoch=midnight_utc - 1_800),  # 01-14 23:30 UTC＝01-15 07:30 台北
+    ]
+    summary = summarize(rows, days=7, now=midnight_utc, skipped_rows=0)
+    assert summary["per_day"] == [
+        {"date": "2027-01-14", "count": 1},
+        {"date": "2027-01-15", "count": 2},
+    ]
 
 
 def test_oldest_epoch_is_none_without_rows() -> None:

@@ -2038,7 +2038,7 @@
           "headless_terminal": "Terminal commands are not sent to the reviewer when nobody is here.",
           "headless_tool": "This kind of action is not sent to the reviewer when nobody is here.",
           "unconfigured": "No reviewer model is set up yet.",
-          "unwired": "This action is not connected to the reviewer yet.",
+          "unwired": "The reviewer is not connected right now.",
           "busy": "The reviewer was busy and this one did not get a turn.",
           "stopped": "This turn has already stopped.",
           "action_too_large": "This action is too large for the reviewer to read.",
@@ -2049,7 +2049,7 @@
           "failed_unparseable": "Reason: the reviewer's reply could not be read.",
           "failed_other": "Reason: the reviewer hit another error.",
           "failed_not_sent": "This was not sent to the reviewer (budget or settings).",
-          "failed_unknown": "The reviewer hit an internal error and this was not sent.",
+          "failed_unknown": "The reviewer hit an internal error; it is unclear whether this was sent.",
           "other": "The reason is not in a known category."
         }
       }

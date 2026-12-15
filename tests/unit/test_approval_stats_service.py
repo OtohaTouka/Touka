@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import logging
 import threading
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, get_args
 
 import pytest
 from src.core.exceptions import ToukaException
+from src.models.approval_stats import NotCountedSurface
 from src.models.context import PipelineContext
 from src.services import approval_stats as stats_module
 from src.services.agent_reset.primitives import RETAINED_STORES
 from src.services.approval_stats import (
+    NOT_COUNTED,
     ROTATED_FILE,
     STATS_FILE,
     ApprovalStatsService,
@@ -123,15 +125,25 @@ def test_rotates_when_full(
 
 
 async def test_reads_rotated_then_current_without_double_count(
-    service: ApprovalStatsService, monkeypatch: pytest.MonkeyPatch
+    service: ApprovalStatsService, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(stats_module, "MAX_APPROVAL_STATS_BYTES", 400)
-    for _ in range(12):
+    """.1 有 5 列、現在的檔 1 列；上限設成 2.5 列：.1 從尾端讀、丟掉不完整的那列剩 2 列，
+    現在的檔從檔頭讀 1 列，合計剛好 3（兩個檔任一個被讀兩次都會變多）."""
+    for _ in range(5):
         service.record_card(TAG, "execute_command", "approved")
     _drain()
+    (tmp_path / STATS_FILE).rename(tmp_path / ROTATED_FILE)
+    service.record_card(TAG, "execute_command", "approved")
+    _drain()
+    rotated = (tmp_path / ROTATED_FILE).stat().st_size
+    current = (tmp_path / STATS_FILE).stat().st_size
+    row = (rotated - current) // 4
+    header = current - row
+    limit = 2 * row + row // 2
+    assert header + row <= limit  # 現在的檔整個讀得到
+    monkeypatch.setattr(stats_module, "MAX_APPROVAL_STATS_BYTES", limit)
     summary = await service.summary(7)
-    # 讀尾端會丟掉 .1 第一個不完整的列，但不會把同一列算兩次
-    assert 0 < summary["cards_total"] <= 12
+    assert summary["cards_total"] == 3
 
 
 async def test_large_file_is_read_from_the_tail(
@@ -209,3 +221,8 @@ class _BrokenGet:
 @pytest.mark.parametrize("ctx", [object(), _BrokenGet(), 3, "incognito"])
 def test_skip_for_unreadable_ctx_is_skipped(ctx: object) -> None:
     assert skip_for(ctx) is True
+
+
+def test_not_counted_comes_from_the_response_model() -> None:
+    """不算在內的審批面只有一份來源：回應模型的 Literal."""
+    assert get_args(NotCountedSurface) == NOT_COUNTED

@@ -16,6 +16,7 @@ import { FailedHandoversNotice } from "./monitoring/FailedHandoversNotice";
 import { ServerHealth } from "./monitoring/ServerHealth";
 import { FeedbackLog } from "./monitoring/FeedbackLog";
 import { ApprovalStats } from "./monitoring/ApprovalStats";
+import { useAuth } from "@/contexts/AuthContext";
 
 interface SystemMonitoringViewProps {
   isActive: boolean;
@@ -24,6 +25,8 @@ interface SystemMonitoringViewProps {
 export function SystemMonitoringView({ isActive }: SystemMonitoringViewProps) {
   const { t } = useTranslation();
   const stats = useSystemMonitoring(isActive);
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
   const [activeSections, setActiveSections] = useState<string[]>([
     "connection",
     "models",
@@ -113,12 +116,14 @@ export function SystemMonitoringView({ isActive }: SystemMonitoringViewProps) {
         <FeedbackLog />
       </SectionWrapper>
 
-      {/* ADR-0355：核准卡統計，只給人類管理員（非管理員整塊不顯示） */}
-      <ApprovalStats
-        isActive={isActive}
-        isOpen={activeSections.includes("approvals")}
-        toggle={() => toggleSection("approvals")}
-      />
+      {/* ADR-0355：核准卡統計，只給人類管理員：不是管理員就不掛（不抓資料）；管理員代打收到 403 再藏起來 */}
+      {isAdmin && (
+        <ApprovalStats
+          isActive={isActive}
+          isOpen={activeSections.includes("approvals")}
+          toggle={() => toggleSection("approvals")}
+        />
+      )}
     </div>
   );
 }
