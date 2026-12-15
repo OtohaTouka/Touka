@@ -141,10 +141,27 @@ async def test_a_new_version_while_connected_is_logged(
 
 @pytest.mark.parametrize("version", ["0.8.2\nERROR forged", "0.8.2\n", "０.８.２", "0.8 2", "‮1"])
 async def test_an_odd_version_is_not_written(
-    bridge: LocalBridge, lines: Lines, version: str
+    bridge: LocalBridge, clock: Clock, lines: Lines, version: str
 ) -> None:
+    """三種會寫版本的行都要擋：第一次連上、重新連上、在線中換版本。"""
     await _poll(bridge, version)
     assert lines() == ["Local helper connected (version (odd version))"]
+    clock.now += 60
+    await _poll(bridge, version)
+    assert lines() == [
+        "Local helper connected again (version (odd version)) after 60 s without contact"
+    ]
+    await _poll(bridge, "0.8.2")
+    assert lines() == ["Local helper changed version while connected: (odd version) -> 0.8.2"]
+    await _poll(bridge, version)
+    assert lines() == ["Local helper changed version while connected: 0.8.2 -> (odd version)"]
+
+
+async def test_two_odd_versions_are_not_a_change(bridge: LocalBridge, lines: Lines) -> None:
+    await _poll(bridge, "0.8 2")
+    lines()
+    await _poll(bridge, "0.8 3")
+    assert lines() == []
 
 
 async def test_a_poll_from_an_old_pairing_is_not_a_connection(
