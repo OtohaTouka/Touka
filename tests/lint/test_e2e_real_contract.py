@@ -363,10 +363,16 @@ def _node_keep_alive_ms(source: str, constants: str) -> float | None:
     return float(token.replace("_", ""))
 
 
-@pytest.mark.parametrize("server", [FAKE_MCP, BACKEND], ids=lambda path: path.stem)
-def test_uvicorn_servers_outlive_the_client_idle_timeout(server: Path) -> None:
-    seconds = _uvicorn_keep_alive_s(server.read_text(encoding="utf-8"))
+def test_fake_mcp_server_outlives_the_client_idle_timeout() -> None:
+    seconds = _uvicorn_keep_alive_s(FAKE_MCP.read_text(encoding="utf-8"))
     assert seconds is not None and seconds >= MIN_KEEP_ALIVE_S
+
+
+def test_backend_keeps_idle_connections_for_the_whole_run() -> None:
+    # Playwright 的請求連線整趟共用、自己不會先丟，所以要撐過整個 job，不是只比 5 秒久
+    job_minutes = _workflow()["jobs"]["e2e-real"]["timeout-minutes"]
+    seconds = _uvicorn_keep_alive_s(BACKEND.read_text(encoding="utf-8"))
+    assert seconds is not None and seconds >= job_minutes * 60
 
 
 @pytest.mark.parametrize("name", NODE_SERVERS)

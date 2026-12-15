@@ -98,7 +98,7 @@ for resolved in (Path(get_app_data_dir()), get_config_dir()):
 
 
 # uvicorn 預設閒置 5 秒就關連線；測試兩次請求剛好隔 5 秒時，會拿正在關的連線送出
-# （socket hang up）。比單條測試的上限長，測試中就不會到期（ADR-0295 決定 15）。
+# （socket hang up）。Playwright 的連線整趟共用，所以要比整趟執行長（ADR-0295 決定 15）。
 KEEP_ALIVE_S = 3600
 
 
