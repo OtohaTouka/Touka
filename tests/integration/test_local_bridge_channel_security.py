@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
@@ -18,8 +19,10 @@ from src.main import app
 from src.models.identity import AgentIdentity
 from src.models.local_bridge import PROTOCOL_VERSION, LocalPairingRecord
 from src.routers import local_bridge as router_module
+from src.services import local_bridge_log
 from src.services.identity_router import get_verified_identity
 from src.services.local_bridge import LocalBridge
+from src.services.local_bridge_log import Refusal
 from src.services.local_bridge_pairing import LocalPairingStore
 from src.services.local_lease_signal import local_exec_step_up_ok
 from src.utils.local_bridge_signing import key_id, sign_hello, sign_poll
@@ -27,7 +30,7 @@ from src.utils.local_bridge_token import hash_token
 from touka_local.protocol import SIGNATURE_HEADER, error_name
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
 ADMIN = AgentIdentity.for_role("Owner", "admin", is_human=True)
@@ -439,3 +442,167 @@ def test_an_unknown_person_ends_the_lease_with_the_real_lookup(
     token, _key = _pair(client)
     monkeypatch.setattr(router_module, "local_exec_step_up_ok", local_exec_step_up_ok)
     assert _poll(client, token, lease=LEASE).json()["end_lease"] == {"lease_id": None}
+
+
+# --- 連線紀錄：只寫日誌，不改回應與設定頁 ---
+
+# 特別的名字：在整份日誌裡找得到就一定是這裡寫進去的
+PAIRER = AgentIdentity.for_role("Zephyrine-Qx", "admin", is_human=True)
+
+
+@pytest.fixture
+def logged(caplog: pytest.LogCaptureFixture) -> Callable[[], list[str]]:
+    """讀走到目前為止的連線紀錄。"""
+    caplog.set_level(logging.DEBUG)
+
+    def read() -> list[str]:
+        name = local_bridge_log.logger.name
+        found = [r.getMessage() for r in caplog.records if r.name == name]
+        caplog.clear()
+        return found
+
+    return read
+
+
+def _refused(reason: Refusal) -> str:
+    return f"Local helper refused: {reason.value}"
+
+
+def test_pairing_and_unpairing_are_logged(
+    client: TestClient, logged: Callable[[], list[str]]
+) -> None:
+    _pair(client)
+    _pair(client)
+    assert logged() == [
+        "Local helper pairing 1 created; any earlier pairing stopped working",
+        "Local helper pairing 2 created; any earlier pairing stopped working",
+    ]
+    assert client.delete("/v1/local-bridge/pairing").status_code == 200
+    assert logged() == ["Local helper pairing removed"]
+
+
+def test_a_connecting_helper_is_logged(client: TestClient, logged: Callable[[], list[str]]) -> None:
+    token, _key = _pair(client)
+    logged()
+    _poll(client, token)
+    _poll(client, token)
+    assert logged() == ["Local helper connected (version 0.8.0)"]
+
+
+def test_bad_tokens_are_logged_once(client: TestClient, logged: Callable[[], list[str]]) -> None:
+    _pair(client)
+    logged()
+    for token in ("", "wrong", "wrong again"):
+        assert _poll(client, token).status_code == 401
+    assert client.post("/v1/local-bridge/jobs/x/confirm").status_code == 401
+    assert logged() == [_refused(Refusal.UNAUTHENTICATED)]
+
+
+def test_the_token_is_read_off_the_event_loop_and_logged_on_it(
+    client: TestClient, wired: LocalPairingStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """讀配對檔會阻塞，放到執行緒；通道與日誌沒有鎖，只能在事件迴圈用。"""
+    where: dict[str, str] = {}
+
+    def _note(step: str) -> None:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            where[step] = "thread"
+        else:
+            where[step] = "event loop"
+
+    monkeypatch.setattr(wired, "authenticate", lambda _token: _note("read"))
+    log = router_module.get_local_bridge().log
+    monkeypatch.setattr(log, "refused", lambda _reason: _note("log"))
+    assert _poll(client, "wrong").status_code == 401
+    assert where == {"read": "thread", "log": "event loop"}
+
+
+def test_refused_greetings_say_why(
+    client: TestClient, logged: Callable[[], list[str]], tmp_path: Path
+) -> None:
+    assert _hello(client, bytes(32)).status_code == 409
+    assert logged() == [_refused(Refusal.NOT_PAIRED)]
+    _token, old_key = _pair(client)
+    _pair(client)
+    logged()
+    assert _hello(client, old_key).status_code == 409
+    assert logged() == [_refused(Refusal.OLD_PAIRING)]
+    _write_keyless_pairing(tmp_path, "t" * 43)
+    assert _hello(client, bytes(32)).status_code == 409
+    assert logged() == [_refused(Refusal.NO_KEY)]
+
+
+@pytest.mark.parametrize("newer", [PROTOCOL_VERSION + 1, 10**20])
+def test_a_helper_newer_than_touka_is_logged_at_the_greeting(
+    client: TestClient, logged: Callable[[], list[str]], newer: int
+) -> None:
+    """Touka 比較舊時，小幫手打完招呼就停、不送 poll：這裡不記，日誌就一行都沒有。"""
+    _token, key = _pair(client)
+    logged()
+    for protocol in (PROTOCOL_VERSION, PROTOCOL_VERSION - 1):
+        assert _hello(client, key, protocol=protocol).status_code == 200
+    assert logged() == []
+    assert _hello(client, key, protocol=newer).status_code == 200
+    assert logged() == [_refused(Refusal.TOUKA_OLDER)]
+    assert client.get("/v1/local-bridge/status").json()["version_problem"] is None
+
+
+def test_a_lease_ended_for_step_up_is_logged_once(
+    client: TestClient, logged: Callable[[], list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token, _key = _pair(client)
+    _poll(client, token, lease=LEASE)
+    logged()
+    _asking(monkeypatch, False)
+    for lease in (LEASE, LEASE, None):
+        _poll(client, token, lease=lease)
+    found = logged()
+    assert len(found) == 1
+    assert found[0].startswith("Local helper was asked to end lease LLLLLL: ")
+
+
+def test_a_poll_whose_pairing_changed_is_logged(
+    client: TestClient, logged: Callable[[], list[str]]
+) -> None:
+    token, _key = _pair(client)
+    router_module.get_local_bridge().invalidate(99)
+    logged()
+    assert _poll(client, token, lease=LEASE).status_code == 401
+    assert logged() == [_refused(Refusal.PAIRING_CHANGED)]
+
+
+def test_looking_at_the_status_before_any_helper_came(
+    client: TestClient, logged: Callable[[], list[str]]
+) -> None:
+    _pair(client)
+    logged()
+    assert client.get("/v1/local-bridge/status").status_code == 200
+    assert logged() == []
+
+
+def test_the_connection_log_has_no_secrets_or_names(
+    client: TestClient, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """走過每一種紀錄，整份日誌（不只連線紀錄）都找不到秘密、完整租約編號、配對的人。"""
+    app.dependency_overrides[get_verified_identity] = lambda: PAIRER
+    caplog.set_level(logging.DEBUG)
+    _hello(client, bytes(32))
+    old_token, old_key = _pair(client)
+    token, key = _pair(client)
+    _hello(client, old_key)
+    _hello(client, key, protocol=PROTOCOL_VERSION + 1)
+    _poll(client, old_token)
+    _poll(client, token, lease=LEASE)
+    client.post(END_URL, json={"lease_id": LEASE_ID}, headers=ORIGIN)
+    _asking(monkeypatch, False)
+    _poll(client, token, lease=LEASE)
+    client.delete("/v1/local-bridge/pairing")
+    text = caplog.text
+    assert text.count("Local helper ") >= 9
+    secrets: list[str] = [LEASE_ID, PAIRER.agent_id]
+    for one_token, one_key in ((old_token, old_key), (token, key)):
+        key_text = base64.urlsafe_b64encode(one_key).decode().rstrip("=")
+        secrets += [one_token, key_text, one_key.hex(), key_id(one_key), hash_token(one_token)]
+    assert [secret for secret in secrets if secret in text] == []

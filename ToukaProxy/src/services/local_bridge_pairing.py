@@ -46,6 +46,8 @@ class LocalPairingStore:
 
     def __init__(self, path: Path | None = None) -> None:
         self._path = path
+        # 壞掉的檔案只記一次，讀得懂之後才會再記。幾個執行緒同時讀時頂多多記一行，不用鎖
+        self._unusable_noted = False
 
     def _file(self) -> Path:
         if self._path is not None:
@@ -57,10 +59,14 @@ class LocalPairingStore:
         try:
             if not resource_manager.exists(path):
                 return None
-            return LocalPairingRecord.model_validate_json(resource_manager.read_file_text(path))
+            record = LocalPairingRecord.model_validate_json(resource_manager.read_file_text(path))
         except (OSError, ValueError, ValidationError):
-            logger.warning("Local helper pairing file is unusable; treating it as not paired.")
+            if not self._unusable_noted:
+                self._unusable_noted = True
+                logger.warning("Local helper pairing file is unusable; treating it as not paired.")
             return None
+        self._unusable_noted = False
+        return record
 
     def generation(self) -> int:
         """目前的世代號，沒有檔案或檔案壞掉時是 0。"""

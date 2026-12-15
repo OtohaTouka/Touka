@@ -34,17 +34,20 @@ test("連續轉人到熔斷：熔斷卡第一句固定，統計頁看得到增�
   try {
     await sendMessage(page, reviewBreakerRequest());
     const leads = page.getByTestId("review-code-text");
+    const rejected = page.getByText("已拒絕", { exact: true });
     for (let card = 1; card <= 3; card++) {
       await expect(approveButton(page)).toBeVisible({ timeout: 30_000 });
       await expect(leads.last().locator("p").first()).toHaveText(MODEL_LEAD);
       await page.getByRole("button", { name: "拒絕", exact: true }).click();
-      await expect(approveButton(page)).toHaveCount(0);
+      // 等這一張變成「已拒絕」，不等「批准」消失：下一張卡可能馬上就出來，中間的空檔看不到
+      await expect(rejected).toHaveCount(card);
     }
     await expect(approveButton(page)).toBeVisible({ timeout: 30_000 });
     await expect(leads.last().locator("p").first()).toHaveText(NOT_SEEN);
     await expect(leads.last()).toContainText("核准這張會讓這一輪恢復自動審查");
     await shot(page, info, "breaker-card", leads.last());
     await page.getByRole("button", { name: "拒絕", exact: true }).click();
+    await expect(rejected).toHaveCount(4);
     await expect(approveButton(page)).toHaveCount(0);
   } finally {
     await Promise.allSettled([stopChat(adminToken, sessionId)]);

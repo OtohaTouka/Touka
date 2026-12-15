@@ -164,3 +164,34 @@ def test_a_new_pairing_does_not_print_its_secrets() -> None:
     assert "t" * 43 not in shown
     assert bytes(range(32)).hex() not in shown
     assert str(bytes(range(32))) not in shown
+
+
+@pytest.mark.asyncio
+async def test_an_unusable_file_is_logged_once_until_it_is_readable(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """打招呼不用登入就會讀這個檔：壞掉時不能每讀一次就多一行。"""
+    store = _store(tmp_path)
+    file = tmp_path / "local_bridge" / "pairing.json"
+
+    def warnings() -> int:
+        found = sum("pairing file is unusable" in r.getMessage() for r in caplog.records)
+        caplog.clear()
+        return found
+
+    await store.create("Owner")
+    good = file.read_text(encoding="utf-8")
+    file.write_text("{", encoding="utf-8")
+    for _ in range(5):
+        assert store.current() is None
+    assert warnings() == 1
+    file.unlink()
+    assert store.current() is None
+    file.write_text("{", encoding="utf-8")
+    assert store.current() is None
+    assert warnings() == 0
+    file.write_text(good, encoding="utf-8")
+    assert store.current() is not None
+    file.write_text("{", encoding="utf-8")
+    assert store.current() is None
+    assert warnings() == 1
