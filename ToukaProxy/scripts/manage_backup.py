@@ -605,9 +605,9 @@ def aliases_users_file(arcname: str, config_dir: str) -> bool:
     """
     if "~" in arcname or ":" in arcname:
         return True
-    name = arcname.rstrip(". ").casefold()
+    name = arcname.rstrip("/. ").casefold()  # 資料夾項目結尾有 /
     while name.endswith(EXAMPLE_SUFFIX):  # users.json 不在時 bootstrap 會把 .example 抄成它
-        name = name.removesuffix(EXAMPLE_SUFFIX).rstrip(". ")
+        name = name.removesuffix(EXAMPLE_SUFFIX).rstrip("/. ")
     if name == USERS_FILENAME:
         return True
     target, users = Path(config_dir) / arcname, Path(config_dir) / USERS_FILENAME
@@ -1073,10 +1073,11 @@ def build_report_lines(
     accounts, problem = _final_users(final_raw)
     if problem is not None:
         return [*lines, problem]
-    before, unreadable, _skipped = _snapshot_users(snapshot.raw)
+    before, unreadable, skipped = _snapshot_users(snapshot.raw)
     unreadable = unreadable or snapshot.unreadable
     final_ids = {uid for u in accounts if (uid := _user_id(u)) is not None}
-    compare = not unreadable and any(uid in before for uid in final_ids)
+    # 還原前有略過的項目時和還原那邊一樣不當成重灌（分不出備份後被刪的帳號，不附指令）
+    compare = not unreadable and (skipped > 0 or any(uid in before for uid in final_ids))
     if unreadable:
         lines += [
             "# prior methods were not carried, every method from the backup waits for",

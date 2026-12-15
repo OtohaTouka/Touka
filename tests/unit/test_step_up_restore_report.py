@@ -232,6 +232,12 @@ def test_a_bad_entry_is_skipped_alone_unlike_the_proxy(bad):
     assert not unreadable and skipped == 1 and list(users) == ["u1"]
 
 
+def test_unknown_entries_before_the_restore_are_not_a_reinstall_in_the_report():
+    lines = _lines(_doc({"no": "id"}), _doc(_user("u1", totp=_totp(True))))
+    assert "appeared" in _row(lines, "u1")
+    assert not any(COMMAND.fullmatch(line) for line in lines)
+
+
 def test_a_duplicated_id_in_the_snapshot_takes_the_first_like_the_proxy():
     users, _unreadable, _skipped = mod._snapshot_users(_doc(_user("u1", role="admin"), _user("u1")))
     assert users["u1"]["role"] == "admin"
@@ -413,7 +419,11 @@ def test_names_that_may_be_users_json_on_disk_are_skipped(zone_data_root, tmp_pa
 
 
 @pytest.mark.parametrize(
-    "name", ["users.json.example", "Users.JSON.example.", "users.json.example.example"]
+    "name",
+    [
+        "users.json.example", "Users.JSON.example.", "users.json.example.example",
+        "users.json.example/",
+    ],
 )
 def test_an_example_that_bootstrap_turns_into_users_json_is_skipped(
     zone_data_root, tmp_path, capsys, name
@@ -423,6 +433,7 @@ def test_an_example_that_bootstrap_turns_into_users_json_is_skipped(
     archive = _archive(tmp_path, {f"config/proxy/{name}": raw})
     mod.RestoreEngine(resolver).run_restore(str(archive))
     assert not any(b"verified_at" in f.read_bytes() for f in config.iterdir() if f.is_file())
+    assert not (config / name.rstrip("/. ")).exists()
     assert mod.skipped_line(f"config/proxy/{name}") in capsys.readouterr().out.splitlines()
 
 
