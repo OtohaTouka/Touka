@@ -116,4 +116,6 @@ ADMIN_REQUIRED: list[dict[str, str]] = [
     {"method": "post", "path": "/dev-channel/admin/credential"},
     {"method": "delete", "path": "/dev-channel/admin/credential"},
     {"method": "get", "path": "/dev-channel/admin/history"},
+    # ── 核准卡統計（stats.py，人類 admin，ADR-0355）
+    {"method": "get", "path": "/stats/approvals"},
 ]

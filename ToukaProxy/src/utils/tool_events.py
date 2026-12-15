@@ -73,6 +73,7 @@ def tool_approval_request_event(
     human_only: bool = False,
     isolation: dict[str, Any] | None = None,
     preview: dict[str, Any] | None = None,
+    review_code: str | None = None,
 ) -> dict[str, Any]:
     """人面投影：審批請求（H2）。
 
@@ -82,7 +83,9 @@ def tool_approval_request_event(
     （hook 沒給理由時是空字串，ADR-0292）；兩個理由都畫成卡上的字（看不見的字變記號，ADR-0347）；
     ``human_only``＝只有人能核准（硬地板）；
     ``isolation``＝隔離標示 ``{level, fallback?, features, reason, reason_detail}``；
-    ``preview``＝小幫手掃描到的清單 ``{text, complete, helper_window, ack?}``（ADR-0317）。
+    ``preview``＝小幫手掃描到的清單 ``{text, complete, helper_window, ack?}``（ADR-0317）；
+    ``review_code``＝審查員的固定分類碼（``review_codes.ReviewCode``），前端依碼寫卡上第一句
+    （ADR-0355）。這些欄位只進前端，不進模型看得到的工具紀錄。
     """
     event: dict[str, Any] = {
         "type": TOOL_APPROVAL_REQUEST,
@@ -101,6 +104,8 @@ def tool_approval_request_event(
         event["hook_reason"] = approval_window.shown(hook_reason, multiline=True)
     if human_only:
         event["human_only"] = True
+    if review_code is not None:
+        event["review_code"] = review_code
     if isolation is not None:
         event["isolation"] = isolation
     if preview is not None:

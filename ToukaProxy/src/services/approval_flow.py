@@ -34,6 +34,7 @@ from src.services.approval_service import (
     DEFAULT_TIMEOUT_S,
     approval_service,
 )
+from src.services.approval_stats import CardStatsTag, approval_stats, skip_for
 from src.services.hooks.events import neutralize_hook_text
 from src.services.hooks.notifications import notify_approval_card
 from src.services.hooks.tool_hooks import STOPPED_REASON
@@ -50,6 +51,7 @@ from src.utils.isolation_policy import (
     VERIFY_ACTION,
 )
 from src.utils.model_text import single_line
+from src.utils.review_codes import card_outcome, card_reason, normalize_review_code
 from src.utils.tool_events import (
     ToolCallEvent,
     tool_approval_request_event,
@@ -651,8 +653,17 @@ def _refuse_unshowable(name: str, card: CardArguments) -> bool:
     return True
 
 
+@dataclass
+class _CardTrace:
+    """一張卡走到哪裡：推出去了沒、誰解算的（統計用，ADR-0355）。"""
+
+    shown: bool = False
+    resolver_id: str | None = None
+
+
 async def await_human_approval(
     *,
+    stats: CardStatsTag,
     name: str,
     args: dict[str, Any],
     call_id: str,
@@ -683,7 +694,69 @@ async def await_human_approval(
 
     卡上的參數照 ``card_fields``（這個工具宣告的欄位）與 ``card_reserved`` 排（ADR-0345）；
     預設上限下有沒有截斷交給 ``on_card_truncated``（執行器據此決定 MCP 的 ``human_approved``）。
+
+    每張卡的結局記進核准卡統計（``stats`` 必填：為什麼跳卡、哪一種卡、無痕略過；ADR-0355）。
+    推卡之後被取消記 ``abandoned``；推卡之前被取消不記。統計本身從不往外丟。
     """
+    trace = _CardTrace()
+    try:
+        verdict = await _card_round_trip(
+            name=name,
+            args=args,
+            call_id=call_id,
+            agent_id=agent_id,
+            session_id=session_id,
+            risk=risk,
+            emit=emit,
+            review_reason=review_reason,
+            hook_reason=hook_reason,
+            human_only=human_only,
+            on_card_shown=on_card_shown,
+            tool_preview=tool_preview,
+            on_resolved=on_resolved,
+            stopped=stopped,
+            card_fields=card_fields,
+            card_reserved=card_reserved,
+            on_card_truncated=on_card_truncated,
+            review_code=stats.review_code,
+            trace=trace,
+        )
+    except BaseException as exc:
+        if trace.shown:
+            ended = "abandoned" if isinstance(exc, asyncio.CancelledError) else "other"
+            approval_stats.record_card(stats, name, ended)
+        raise
+    approval_stats.record_card(
+        stats,
+        name,
+        card_outcome(verdict, trace.resolver_id, stopped_resolver=STOPPED_RESOLVER),
+    )
+    return verdict
+
+
+async def _card_round_trip(
+    *,
+    name: str,
+    args: dict[str, Any],
+    call_id: str,
+    agent_id: str,
+    session_id: str | None,
+    risk: str,
+    emit: EventSink,
+    review_reason: str | None,
+    hook_reason: str | None,
+    human_only: bool,
+    on_card_shown: Callable[[], None] | None,
+    tool_preview: ToolPreview | None,
+    on_resolved: Callable[[ApprovalResolution], None] | None,
+    stopped: Callable[[], bool] | None,
+    card_fields: tuple[str, ...] | None,
+    card_reserved: frozenset[str],
+    on_card_truncated: Callable[[bool], None] | None,
+    review_code: str | None,
+    trace: _CardTrace,
+) -> str:
+    """登記、推卡、等人決定（``await_human_approval`` 的本體）。"""
     default = card_arguments(args, tool=name, fields=card_fields, reserved=card_reserved)
     if _refuse_unshowable(name, default):
         return CARD_UNSHOWABLE
@@ -728,13 +801,16 @@ async def await_human_approval(
             human_only=human_only,
             isolation=isolation.event_field() if isolation else None,
             preview=tool_preview.card_field() if tool_preview is not None else None,
+            review_code=review_code,
         )
     )
+    trace.shown = True
     if on_card_shown is not None:
         on_card_shown()
     await emit({"type": "touka_status", "status": f"awaiting_approval: {name}"})
 
     resolution = await _resolution_unless_stopped(exec_id, stopped)
+    trace.resolver_id = resolution.resolver_id
     if on_resolved is not None:
         on_resolved(resolution)
     verdict = APPROVAL_VERDICTS[resolution.decision]
@@ -810,11 +886,18 @@ class CommandApprover:
         ).to_result_sse()
 
     async def __call__(
-        self, cmd: str, *, review_reason: str | None = None, human_only: bool = False
+        self,
+        cmd: str,
+        *,
+        review_reason: str | None = None,
+        human_only: bool = False,
+        review_code: str | None = None,
     ) -> str:
         """為這一條指令跳卡並等人類決定；回審批結果（"approved"|"rejected"|"timeout"|…）。
 
         卡上帶 Auto 審查員轉人的理由與底線的「只有人能核准」（和 executor 的終端卡一致）。
+        ``review_code`` 是審查員轉人時的原因碼（沒送審是 None）：統計和工具卡用同一套分類
+        （ADR-0355）；ctx 缺無痕旗標時不記。
         """
         self._asked += 1
         call_id = f"{self._parent_call_id}:verify:{self._asked}"
@@ -830,7 +913,14 @@ class CommandApprover:
                 args=args,
             )
             self._consent_keys[cmd] = ConsentKey.of(self._identity, self._session_id, call_id)
+        reviewed = review_code is not None
         verdict = await await_human_approval(
+            stats=CardStatsTag(
+                reason=card_reason(human_only=human_only, hook=False, reviewed=reviewed),
+                surface="verification_cmd",
+                skip=skip_for(self._ctx),
+                review_code=normalize_review_code(review_code) if reviewed else None,
+            ),
             name=self.tool_name,
             args=args,
             call_id=call_id,

@@ -367,6 +367,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/stats/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Approval Stats
+         * @description 核准卡統計（最近 ``days`` 天，只給人類管理員；ADR-0355）.
+         *
+         *     只有固定分類與工具名，不帶對話、使用者或任何文字；讀不到或逾時回 503。
+         */
+        get: operations["get_approval_stats_v1_stats_approvals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/stats": {
         parameters: {
             query?: never;
@@ -424,6 +446,28 @@ export interface paths {
          * @description 手動觸發舊對話同步 (JSON -> DB) (Identity SSOT: URL agent_id 為唯一事實來源).
          */
         post: operations["trigger_legacy_sync_v1_stats_legacy__agent_id__sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stats/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Approval Stats
+         * @description 核准卡統計（最近 ``days`` 天，只給人類管理員；ADR-0355）.
+         *
+         *     只有固定分類與工具名，不帶對話、使用者或任何文字；讀不到或逾時回 503。
+         */
+        get: operations["get_approval_stats_stats_approvals_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -9291,6 +9335,45 @@ export interface components {
             budget_tokens: number;
         };
         /**
+         * ApprovalStatsResponse
+         * @description ``GET /stats/approvals``：最近 N 天的核准卡與審查判決統計。
+         */
+        ApprovalStatsResponse: {
+            /** Days */
+            days: number;
+            /**
+             * Oldest Epoch
+             * @description 最舊那個檔第一列有效資料的時間；輪替可能讓 30 天不完整
+             */
+            oldest_epoch: number | null;
+            /** Cards Total */
+            cards_total: number;
+            /** By Outcome */
+            by_outcome: components["schemas"]["CardOutcomeCount"][];
+            /** By Reason */
+            by_reason: components["schemas"]["CardReasonCount"][];
+            /** By Surface */
+            by_surface: components["schemas"]["CardSurfaceCount"][];
+            /** By Review Code */
+            by_review_code: components["schemas"]["ReviewCodeCount"][];
+            /** Top Tools */
+            top_tools: components["schemas"]["ToolCount"][];
+            /** Reviews Total */
+            reviews_total: number;
+            /** Reviews Asked Model */
+            reviews_asked_model: number;
+            /** Reviews By Code */
+            reviews_by_code: components["schemas"]["ReviewCodeCount"][];
+            /** Reviews By Verdict */
+            reviews_by_verdict: components["schemas"]["ReviewVerdictCount"][];
+            /** Per Day */
+            per_day: components["schemas"]["DayCount"][];
+            /** Skipped Rows */
+            skipped_rows: number;
+            /** Not Counted */
+            not_counted: ("mcp_forms" | "async_terminal" | "skill_install" | "mcp_creation" | "ide" | "local_helper")[];
+        };
+        /**
          * AskUserAnswerRequest
          * @description 依問題順序的答案陣列；每題為其選定/填寫的字串清單。
          */
@@ -9688,6 +9771,45 @@ export interface components {
             max_total_cost_usd?: number | null;
         };
         /**
+         * CardOutcomeCount
+         * @description 卡的結局次數。
+         */
+        CardOutcomeCount: {
+            /** Count */
+            count: number;
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "approved" | "rejected" | "stopped" | "closed" | "timeout" | "queue_full" | "card_unshowable" | "isolation_unacknowledged" | "isolation_incomplete" | "abandoned" | "other";
+        };
+        /**
+         * CardReasonCount
+         * @description 為什麼跳卡的次數。
+         */
+        CardReasonCount: {
+            /** Count */
+            count: number;
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "auto_review" | "policy" | "human_only" | "hook";
+        };
+        /**
+         * CardSurfaceCount
+         * @description 哪一種卡的次數。
+         */
+        CardSurfaceCount: {
+            /** Count */
+            count: number;
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "tool" | "verification_cmd";
+        };
+        /**
          * ChangePasswordRequest
          * @description Self-service password change payload (DA25).
          */
@@ -9823,6 +9945,16 @@ export interface components {
             config?: {
                 [key: string]: unknown;
             };
+        };
+        /**
+         * DayCount
+         * @description 台北日期（YYYY-MM-DD）的卡數。
+         */
+        DayCount: {
+            /** Count */
+            count: number;
+            /** Date */
+            date: string;
         };
         /**
          * DebugResetRequest
@@ -12972,6 +13104,32 @@ export interface components {
             error_code?: string | null;
         };
         /**
+         * ReviewCodeCount
+         * @description 審查員分類碼的次數。
+         */
+        ReviewCodeCount: {
+            /** Count */
+            count: number;
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "model" | "project_rules" | "project_rules_unreadable" | "project_rules_failed" | "headless_terminal" | "headless_tool" | "unconfigured" | "unwired" | "busy" | "stopped" | "action_too_large" | "p7_breaker" | "p7_breaker_total" | "p7_no_parent_turn" | "failed_timeout" | "failed_unparseable" | "failed_other" | "failed_not_sent" | "failed_unknown" | "other";
+        };
+        /**
+         * ReviewVerdictCount
+         * @description 審查員判決的次數（``stopped`` 不算轉人，不在這裡）。
+         */
+        ReviewVerdictCount: {
+            /** Count */
+            count: number;
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "allow" | "escalate" | "deny";
+        };
+        /**
          * ReviewerModelOption
          * @description 審查員選單的一個選項（ADR-0246）。
          */
@@ -14053,6 +14211,16 @@ export interface components {
             payload?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /**
+         * ToolCount
+         * @description 某個工具跳卡的次數（工具名已過固定樣式）。
+         */
+        ToolCount: {
+            /** Count */
+            count: number;
+            /** Tool */
+            tool: string;
         };
         /**
          * ToolExecuteRequest
@@ -15193,6 +15361,37 @@ export interface operations {
             };
         };
     };
+    get_approval_stats_v1_stats_approvals_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalStatsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_touka_stats_v1_stats_get: {
         parameters: {
             query?: never;
@@ -15268,6 +15467,37 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_approval_stats_stats_approvals_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalStatsResponse"];
                 };
             };
             /** @description Validation Error */

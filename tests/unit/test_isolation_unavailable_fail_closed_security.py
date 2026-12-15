@@ -30,6 +30,7 @@ from src.models.identity import AgentIdentity
 from src.services import approval_flow
 from src.services.approval_flow import CommandApprover
 from src.services.approval_service import approval_service
+from src.services.approval_stats import CardStatsTag
 from src.services.identity_router import get_verified_identity
 from src.services.isolation import agent_command
 from src.services.isolation import policy as isolation_policy
@@ -43,6 +44,9 @@ from src.utils.isolation_policy import landlock_features
 
 from tests.support.isolation import fake_kernel_layout, install_real_broker, pinned_snapshot
 from tests.support.zone_roots import point_zone_roots
+
+# 直接呼叫核准函式的測試：統計標成略過，不寫檔（ADR-0355）
+TEST_CARD_STATS = CardStatsTag(reason="policy", surface="tool", skip=True)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -281,6 +285,7 @@ async def _open_card(
 
     task = asyncio.create_task(
         approval_flow.await_human_approval(
+            stats=TEST_CARD_STATS,
             name=name, args=args, call_id="c1", agent_id="Alice",
             session_id="s1", risk="dangerous", emit=_emit,
         )

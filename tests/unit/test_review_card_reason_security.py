@@ -58,11 +58,18 @@ class _Approver:
     def __init__(self, verdict: str) -> None:
         self.verdict = verdict
         self.calls: list[tuple[str, str | None, bool]] = []
+        self.codes: list[str | None] = []  # 審查員轉人時的原因碼（ADR-0355 統計用）
 
     async def __call__(
-        self, cmd: str, *, review_reason: str | None = None, human_only: bool = False
+        self,
+        cmd: str,
+        *,
+        review_reason: str | None = None,
+        human_only: bool = False,
+        review_code: str | None = None,
     ) -> str:
         self.calls.append((cmd, review_reason, human_only))
+        self.codes.append(review_code)
         return self.verdict
 
 

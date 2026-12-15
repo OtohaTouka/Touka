@@ -224,6 +224,12 @@ export const ERRORS = {
     msg: "This embedding model change would stop semantic search on existing memories; use the setup wizard (it asks first), or edit the settings file and restart",
     i18n: "error.config.embedding_switch_needs_confirmation"
   },
+  APPROVAL_STATS_UNAVAILABLE: {
+    id: 1312,
+    status: 503,
+    msg: "Approval card statistics cannot be read right now; try again later",
+    i18n: "error.system.approval_stats_unavailable"
+  },
   RESOURCE_NOT_FOUND: {
     id: 1201,
     status: 404,

@@ -35,6 +35,8 @@ SINGLE: dict[str, Callable[[Path], Any]] = {
     "read_file_text": lambda p: rm.read_file_text(p),
     "read_file_binary": lambda p: rm.read_file_binary(p),
     "read_file_prefix": lambda p: rm.read_file_prefix(p, 4),
+    "file_size": lambda p: rm.file_size(p),  # ADR-0355
+    "read_file_tail": lambda p: rm.read_file_tail(p, 4),  # ADR-0355
     "read_json": lambda p: rm.read_json(p),
     "exists": lambda p: rm.exists(p),
     "ensure_no_links": lambda p: rm.ensure_no_links(p),

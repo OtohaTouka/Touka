@@ -850,6 +850,57 @@
         }
       }
     },
+    "/v1/stats/approvals": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "summary": "Get Approval Stats",
+        "description": "核准卡統計（最近 ``days`` 天，只給人類管理員；ADR-0355）.\n\n只有固定分類與工具名，不帶對話、使用者或任何文字；讀不到或逾時回 503。",
+        "operationId": "get_approval_stats_v1_stats_approvals_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 30,
+              "minimum": 1,
+              "default": 7,
+              "title": "Days"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalStatsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/stats": {
       "get": {
         "tags": [
@@ -962,6 +1013,57 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Trigger Legacy Sync V1 Stats Legacy  Agent Id  Sync Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/stats/approvals": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "summary": "Get Approval Stats",
+        "description": "核准卡統計（最近 ``days`` 天，只給人類管理員；ADR-0355）.\n\n只有固定分類與工具名，不帶對話、使用者或任何文字；讀不到或逾時回 503。",
+        "operationId": "get_approval_stats_stats_approvals_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 30,
+              "minimum": 1,
+              "default": 7,
+              "title": "Days"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalStatsResponse"
                 }
               }
             }
@@ -22228,6 +22330,141 @@
         "title": "AnthropicThinking",
         "description": "Anthropic 思考預算設定模型。"
       },
+      "ApprovalStatsResponse": {
+        "properties": {
+          "days": {
+            "type": "integer",
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Days"
+          },
+          "oldest_epoch": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Epoch",
+            "description": "最舊那個檔第一列有效資料的時間；輪替可能讓 30 天不完整"
+          },
+          "cards_total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Cards Total"
+          },
+          "by_outcome": {
+            "items": {
+              "$ref": "#/components/schemas/CardOutcomeCount"
+            },
+            "type": "array",
+            "title": "By Outcome"
+          },
+          "by_reason": {
+            "items": {
+              "$ref": "#/components/schemas/CardReasonCount"
+            },
+            "type": "array",
+            "title": "By Reason"
+          },
+          "by_surface": {
+            "items": {
+              "$ref": "#/components/schemas/CardSurfaceCount"
+            },
+            "type": "array",
+            "title": "By Surface"
+          },
+          "by_review_code": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewCodeCount"
+            },
+            "type": "array",
+            "title": "By Review Code"
+          },
+          "top_tools": {
+            "items": {
+              "$ref": "#/components/schemas/ToolCount"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Top Tools"
+          },
+          "reviews_total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Reviews Total"
+          },
+          "reviews_asked_model": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Reviews Asked Model"
+          },
+          "reviews_by_code": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewCodeCount"
+            },
+            "type": "array",
+            "title": "Reviews By Code"
+          },
+          "reviews_by_verdict": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewVerdictCount"
+            },
+            "type": "array",
+            "title": "Reviews By Verdict"
+          },
+          "per_day": {
+            "items": {
+              "$ref": "#/components/schemas/DayCount"
+            },
+            "type": "array",
+            "title": "Per Day"
+          },
+          "skipped_rows": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Skipped Rows"
+          },
+          "not_counted": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "mcp_forms",
+                "async_terminal",
+                "skill_install",
+                "mcp_creation",
+                "ide",
+                "local_helper"
+              ]
+            },
+            "type": "array",
+            "title": "Not Counted"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "days",
+          "oldest_epoch",
+          "cards_total",
+          "by_outcome",
+          "by_reason",
+          "by_surface",
+          "by_review_code",
+          "top_tools",
+          "reviews_total",
+          "reviews_asked_model",
+          "reviews_by_code",
+          "reviews_by_verdict",
+          "per_day",
+          "skipped_rows",
+          "not_counted"
+        ],
+        "title": "ApprovalStatsResponse",
+        "description": "``GET /stats/approvals``：最近 N 天的核准卡與審查判決統計。"
+      },
       "AskUserAnswerRequest": {
         "properties": {
           "answers": {
@@ -22963,6 +23200,92 @@
         "title": "CapConfig",
         "description": "累計成本上限閘（opt-in）：啟用後，代理人累計成本達上限即停止自主續跑。\n\nenabled 預設 False（不改變現有行為）；要啟用請設 enabled=True 並給定\nmax_total_cost_usd（USD）。max_total_cost_usd 為 None 時即使 enabled 也不擋\n（視為未設上限）。"
       },
+      "CardOutcomeCount": {
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Count"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "approved",
+              "rejected",
+              "stopped",
+              "closed",
+              "timeout",
+              "queue_full",
+              "card_unshowable",
+              "isolation_unacknowledged",
+              "isolation_incomplete",
+              "abandoned",
+              "other"
+            ],
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "count",
+          "code"
+        ],
+        "title": "CardOutcomeCount",
+        "description": "卡的結局次數。"
+      },
+      "CardReasonCount": {
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Count"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "auto_review",
+              "policy",
+              "human_only",
+              "hook"
+            ],
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "count",
+          "code"
+        ],
+        "title": "CardReasonCount",
+        "description": "為什麼跳卡的次數。"
+      },
+      "CardSurfaceCount": {
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Count"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "tool",
+              "verification_cmd"
+            ],
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "count",
+          "code"
+        ],
+        "title": "CardSurfaceCount",
+        "description": "哪一種卡的次數。"
+      },
       "ChangePasswordRequest": {
         "properties": {
           "current_password": {
@@ -23215,6 +23538,28 @@
         ],
         "title": "CustomModelUpdateRequest",
         "description": "更新或建立自定義模型的請求模型"
+      },
+      "DayCount": {
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Count"
+          },
+          "date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "title": "Date"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "count",
+          "date"
+        ],
+        "title": "DayCount",
+        "description": "台北日期（YYYY-MM-DD）的卡數。"
       },
       "DebugResetRequest": {
         "properties": {
@@ -30426,6 +30771,75 @@
         "title": "RestoreStatus",
         "description": "最後一次還原背景工作的結果，只存在記憶體。\n\n成功時伺服器會結束進程重啟，紀錄跟著消失（新進程回 ``idle``）；失敗時進程還活著、\n紀錄留著。刻意只有狀態與錯誤碼，不放路徑或例外原文（禁令 23）。"
       },
+      "ReviewCodeCount": {
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Count"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "model",
+              "project_rules",
+              "project_rules_unreadable",
+              "project_rules_failed",
+              "headless_terminal",
+              "headless_tool",
+              "unconfigured",
+              "unwired",
+              "busy",
+              "stopped",
+              "action_too_large",
+              "p7_breaker",
+              "p7_breaker_total",
+              "p7_no_parent_turn",
+              "failed_timeout",
+              "failed_unparseable",
+              "failed_other",
+              "failed_not_sent",
+              "failed_unknown",
+              "other"
+            ],
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "count",
+          "code"
+        ],
+        "title": "ReviewCodeCount",
+        "description": "審查員分類碼的次數。"
+      },
+      "ReviewVerdictCount": {
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Count"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "escalate",
+              "deny"
+            ],
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "count",
+          "code"
+        ],
+        "title": "ReviewVerdictCount",
+        "description": "審查員判決的次數（``stopped`` 不算轉人，不在這裡）。"
+      },
       "ReviewerModelOption": {
         "properties": {
           "id": {
@@ -32802,6 +33216,28 @@
         "type": "object",
         "title": "TerminalApprovalRequest",
         "description": "終端危險指令審核的請求模型"
+      },
+      "ToolCount": {
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Count"
+          },
+          "tool": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+            "title": "Tool"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "count",
+          "tool"
+        ],
+        "title": "ToolCount",
+        "description": "某個工具跳卡的次數（工具名已過固定樣式）。"
       },
       "ToolExecuteRequest": {
         "properties": {

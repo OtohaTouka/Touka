@@ -31,6 +31,7 @@ from src.protocols.mcp.interaction import (
 )
 from src.protocols.mcp.mrtr import McpMrtrAuthorizationError
 from src.services import approval_flow, mcp_vault_jail, tool_errors, tool_previews
+from src.services.approval_stats import CardStatsTag, skip_for
 from src.services.auto_reviewer import (
     CODE_HEADLESS_TERMINAL,
     CODE_STOPPED,
@@ -94,6 +95,7 @@ from src.utils.presence import (
     project_subagent_parent,
 )
 from src.utils.progress_events import repair_event, review_usage_event
+from src.utils.review_codes import card_reason, normalize_review_code
 from src.utils.schema_fields import declared_fields
 from src.utils.secret_text import sanitize_error_text
 from src.utils.task_list_bookkeeping import own_task_list_bookkeeping
@@ -499,7 +501,9 @@ async def _emit_held(call: _ApprovalCall, denied_text: str, log_reason: str | No
         notice = None  # 使用者按了停止：不是攔截，不另外提示
     else:
         notice = turn_notice_event(
-            NOTICE_APPROVAL_BLOCKED, f"🖐️ 待審批攔截（fail-closed）: {name}", tool=name,
+            NOTICE_APPROVAL_BLOCKED,
+            f"🖐️ 待審批攔截（fail-closed）: {name}",
+            tool=name,
             call_id=call.call_id,
         )
     if notice is not None:
@@ -507,6 +511,20 @@ async def _emit_held(call: _ApprovalCall, denied_text: str, log_reason: str | No
     await call.queue.put(None)
     notify_permission_denied(call.ctx, call.hook_call, denied_reason)
     return denied_text
+
+
+def _card_stats(
+    call: _ApprovalCall, *, human_only: bool, review: ReviewOutcome | None
+) -> CardStatsTag:
+    """這張工具卡的統計分類（ADR-0355）：底線 ＞ hook ＞ 審查員轉人 ＞ 其他；無痕不記."""
+    return CardStatsTag(
+        reason=card_reason(
+            human_only=human_only, hook=call.pre_hooks.ask, reviewed=review is not None
+        ),
+        surface="tool",
+        skip=skip_for(call.ctx),
+        review_code=normalize_review_code(review.code) if review is not None else None,
+    )
 
 
 class ToolExecutor:
@@ -602,6 +620,7 @@ class ToolExecutor:
     async def _await_human_approval(
         self,
         *,
+        stats: CardStatsTag,
         name: str,
         args: dict[str, Any],
         call_id: str,
@@ -624,12 +643,13 @@ class ToolExecutor:
 
         回 "approved"|"rejected"|"cancelled"|"timeout"|"queue_full"|"card_unshowable"。
         風險章在此依本模組的政策 SSOT 求出。卡上的參數照 ``card_fields``／``card_reserved`` 排
-        （ADR-0345）。
+        （ADR-0345）。``stats`` 是這張卡的統計分類（ADR-0355），原樣交下去。
         """
         risk = "dangerous"
         if permission_service.policies:
             risk = permission_service.policies.tool_risk.class_for(name, tool_action)
         return await approval_flow.await_human_approval(
+            stats=stats,
             name=name,
             args=args,
             call_id=call_id,
@@ -765,6 +785,7 @@ class ToolExecutor:
         resolutions: list[ApprovalResolution] = []
         card_truncated: list[bool] = []  # 卡上參數有沒有截斷（和卡片同一次計算）
         verdict = await self._await_human_approval(
+            stats=_card_stats(call, human_only=human_only, review=review),
             name=name,
             args=args,
             call_id=call.call_id,
@@ -1516,8 +1537,11 @@ class ToolExecutor:
             finished_at = f"{time_str} ({weekday})"
             await queue.put(
                 turn_notice_event(
-                    NOTICE_TOOL_FINISHED, f"✅ 時間記錄：{finished_at}", tool=name,
-                    time=finished_at, call_id=call_id,
+                    NOTICE_TOOL_FINISHED,
+                    f"✅ 時間記錄：{finished_at}",
+                    tool=name,
+                    time=finished_at,
+                    call_id=call_id,
                 )
                 if is_success
                 else turn_notice_event(
