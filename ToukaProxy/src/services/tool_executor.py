@@ -32,6 +32,7 @@ from src.protocols.mcp.interaction import (
 from src.protocols.mcp.mrtr import McpMrtrAuthorizationError
 from src.services import approval_flow, mcp_vault_jail, tool_errors, tool_previews
 from src.services.approval_stats import CardStatsTag, skip_for
+from src.services.attended_review import ActionFacts, attended_context_for
 from src.services.auto_reviewer import (
     CODE_HEADLESS_TERMINAL,
     CODE_STOPPED,
@@ -745,8 +746,11 @@ class ToolExecutor:
         窄開關打開的子代理（ADR-0333）：指令照樣送審（不看全域 ``headless_terminal``），費用記在
         派它的靈魂身上。擋下次數算在哪一格見 ``auto_reviewer.breaker_cell_for``（ADR-0354：
         子代理算在派它那一輪的另一格）；同一格前面還有審查在問時，先送一個等待審查的狀態。
+        能不能用新標準（預設放行、有風險才轉人）只在這裡問一次 ``attended_review``。
         """
         args, session_id = call.args, call.session_id
+        facts = ActionFacts(call.name, args, builtin=call.builtin, terminal=call.is_terminal)
+        attended = await attended_context_for(call.ctx, facts, session_id)
         cell = breaker_cell_for(call.ctx, unattended_breakers)
         if cell is not None and cell.lock.locked():
             await call.queue.put({"type": "touka_status", "status": f"waiting_review: {call.name}"})
@@ -768,6 +772,7 @@ class ToolExecutor:
                 # E3：這一輪的專案（ctx 優先，子代理的 session_id 是 None；不看模型參數）；
                 # 讀不到時丟例外、由審查員轉人，不當成沒有專案
                 project_lookup=lambda: session_project_id_strict(call.ctx, session_id),
+                attended_context=attended,
             ),
         )
 
@@ -784,6 +789,11 @@ class ToolExecutor:
         name, args, ctx = call.name, call.args, call.ctx
         resolutions: list[ApprovalResolution] = []
         card_truncated: list[bool] = []  # 卡上參數有沒有截斷（和卡片同一次計算）
+
+        def settled(done: ApprovalResolution) -> None:
+            resolutions.append(done)
+            approval_flow.note_human_rejection(ctx, call.session_id, done)
+
         verdict = await self._await_human_approval(
             stats=_card_stats(call, human_only=human_only, review=review),
             name=name,
@@ -798,7 +808,7 @@ class ToolExecutor:
             human_only=human_only,
             on_card_shown=lambda: notify_approval_card(ctx, name),
             tool_preview=call.preview,
-            on_resolved=resolutions.append,
+            on_resolved=settled,
             stopped=lambda: request_stopped(ctx),
             card_fields=call.card_fields,
             card_reserved=call.card_reserved,

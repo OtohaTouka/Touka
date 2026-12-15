@@ -34,7 +34,7 @@ interface ChatContextType {
   setInputValue: (val: string) => void;
   attachment: Attachment | null;
   setAttachment: (val: Attachment | null) => void;
-  handleSend: (customText?: string, parentIdOverride?: string | null) => Promise<void>;
+  handleSend: (customText?: string, parentIdOverride?: string | null, origin?: MessageNode['origin']) => Promise<void>;
   handleStopGeneration: () => void;
   handleNewSession: (projectId?: string, incognito?: boolean) => void;
   handleSwitchSession: (id: string) => void;
@@ -200,7 +200,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const activeIdRef = useRef(activeSessionId);
   useEffect(() => { activeIdRef.current = activeSessionId; }, [activeSessionId]);
 
-  const sendTyped = useCallback(async (customText?: string, parentIdOverride?: string | null) => {
+  const sendTyped = useCallback(async (customText?: string, parentIdOverride?: string | null, origin?: MessageNode['origin']) => {
     const textToSend = customText ?? inputValueRef.current;
     if ((!textToSend.trim() && !attachment) || isSending) return;
     
@@ -221,11 +221,11 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     }, sessionId => {
         // hook 擋下（ADR-0292）：文字放回還在這個對話、而且還空著的輸入框
         if (!customText && activeIdRef.current === sessionId && !inputValueRef.current) setInputValue(textToSend);
-    });
+    }, { origin });
   }, [isSending, attachment, sessions, activeSessionId, selectedModel, isIncognito, updateSession,
       refreshSessions, setAuthLevel, handleSendStream, setInputValue]);
-  const handleSend = useCallback((customText?: string, parentIdOverride?: string | null) =>
-    trackSend(() => sendTyped(customText, parentIdOverride)), [trackSend, sendTyped]);
+  const handleSend = useCallback((customText?: string, parentIdOverride?: string | null, origin?: MessageNode['origin']) =>
+    trackSend(() => sendTyped(customText, parentIdOverride, origin)), [trackSend, sendTyped]);
 
   // 後端只讓 admin 或靈魂擁有者存成 Auto／YOLO，其他人會被存成 Manual（ADR-0246）。
   // 存檔後重讀清單，顯示後端實際存下的模式，不等重新載入。
@@ -445,14 +445,15 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     if (!msg || !msg.parentId) return;
     const parentMsg = history.messages[msg.parentId];
     if (!parentMsg) return;
-    handleSend(parentMsg.content, msg.parentId);
+    // 照抄那則的來源：點成品框送出的，重送後仍然不算你打的字
+    handleSend(parentMsg.content, msg.parentId, parentMsg.origin);
   }, [history, handleSend]);
 
   const handleEditMessage = useCallback((id: string, newContent: string) => {
     const msg = history.messages[id];
     if (!msg) return;
     if (msg.content === newContent) return;
-    handleSend(newContent, msg.parentId);
+    handleSend(newContent, msg.parentId, msg.origin);
   }, [history, handleSend]);
 
   const value = React.useMemo(() => ({

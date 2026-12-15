@@ -26,7 +26,7 @@ import { rememberFailureDetail } from "../chat/failureDetailStore";
 import { applyTaskListEvent } from "../chat/taskListStore";
 import { TASK_LIST_EVENT } from "../chat/taskListEvent";
 import { INTERJECTION_EVENT_TYPES } from "../chat/interjections";
-import { getLinearMessages, migrateFlatToTree, TreeHistory } from "../tree_history";
+import { getLinearMessages, migrateFlatToTree, MessageNode, TreeHistory } from "../tree_history";
 import { getSystemEpoch } from "../time_utils";
 import { BackendProtocol, SkillInstallRequest, AskUserRequest, SaveResult, StreamTerminalEvent, StreamStartedEvent, TaskListEvent } from "../types";
 import { useAgentBrainNotice } from "@/hooks/useAgentBrainNotice";
@@ -88,6 +88,8 @@ export interface StartStreamParams {
   mcpDispatcher?: boolean;
   /** 成品框的點擊送出（ADR-0348 修訂 B2）：不附預覽結果，框寫得到的錯誤文字不能借點擊送進模型。 */
   skipArtifactChecks?: boolean;
+  /** 不是打字送出的（點成品框）：寫在這一輪的 user 節點上。 */
+  origin?: MessageNode['origin'];
 }
 
 interface StreamRegistryContextType {
@@ -310,7 +312,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     const { sessionId, baseTree, userText, resolvedInput, attachment, parentId,
       model, protocol, proxyUrl, projectId, authLevel, activeSkills,
       onBeforeSend, onSkillInstallRequest, onAskUser, onHookBlocked, incognito, deepResearch, mcpDispatcher,
-      skipArtifactChecks } = params;
+      skipArtifactChecks, origin } = params;
 
     const existing = streamsRef.current;
     // 同 session 已在進行中 → 不重入；達並發上限且為新 session → 拒絕
@@ -330,7 +332,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     const initial = getSession(sessionId);
     const initialTree = initial ? migrateFlatToTree(initial.messages) : baseTree;
     let userTree: TreeHistory;
-    try { userTree = buildUserTurnTree(initialTree, { userText, attachment, parentId, userMsgId, timestamp: sentAt }).tree; }
+    try { userTree = buildUserTurnTree(initialTree, { userText, attachment, parentId, userMsgId, timestamp: sentAt, origin }).tree; }
     catch { toast.error(errorMsg('SESSION_SAVE_FAILED')); return false; }
     let tree = appendAssistantNode(userTree, assistantMsgId).tree;
     const controller = new AbortController();
@@ -348,7 +350,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     let saved: SaveResult;
     try {
       saved = await updateSession(sessionId, current => ({ ...current, messages:
-        buildUserTurnTree(migrateFlatToTree(current.messages), { userText, attachment, parentId, userMsgId, timestamp: sentAt }).tree, updatedAt }));
+        buildUserTurnTree(migrateFlatToTree(current.messages), { userText, attachment, parentId, userMsgId, timestamp: sentAt, origin }).tree, updatedAt }));
     } catch { return fail(unknownSave()); }
     if (!ownsStream()) return false;
     if (isOldHomeRefused(saved)) { // 舊家（ADR-0307）：提示由保存那邊出，文字放回輸入框，這一輪不留下來

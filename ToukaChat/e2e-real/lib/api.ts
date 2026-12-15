@@ -236,6 +236,7 @@ export interface SavedMessage {
   content?: string;
   steps?: unknown[];
   generationFailed?: boolean;
+  origin?: string;
 }
 
 /** 存檔裡這段對話的訊息節點（不是畫面上的）。 */

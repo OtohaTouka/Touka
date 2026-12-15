@@ -47,6 +47,8 @@ export interface BuildStreamNodesParams {
   userMsgId?: string;
   /** 送出時間（毫秒）；同一次送出重算樹時沿用同一個值。預設現在。 */
   timestamp?: number;
+  /** 不是打字送出的（點成品框）：寫在 user 節點上。 */
+  origin?: MessageNode['origin'];
 }
 
 export interface BuildStreamNodesResult {
@@ -63,7 +65,7 @@ export interface BuildStreamNodesResult {
  */
 export function buildUserTurnTree(
   baseTree: TreeHistory,
-  { userText, attachment, parentId, userMsgId = crypto.randomUUID(), timestamp = getSystemEpoch() }: BuildStreamNodesParams,
+  { userText, attachment, parentId, userMsgId = crypto.randomUUID(), timestamp = getSystemEpoch(), origin }: BuildStreamNodesParams,
 ): { tree: TreeHistory; userMsgId: string } {
   if (parentId && !baseTree.messages[parentId]) throw new Error('Stream parent is no longer present');
   if (baseTree.messages[userMsgId]) throw new Error('Stream node already exists');
@@ -76,6 +78,7 @@ export function buildUserTurnTree(
     // 保留全部欄位（name/text/size…）——text 附件需在送出時 fork 內嵌（不可只留 type/url）。
     attachment: attachment ? { ...attachment } : undefined,
     timestamp,
+    ...(origin && { origin }),
   };
 
   const messages: Record<string, MessageNode> = {

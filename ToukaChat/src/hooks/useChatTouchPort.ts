@@ -105,7 +105,7 @@ export function useChatTouchPortSync(input: ChatTouchPortInput): <T>(run: () => 
       if (!touchAllowedFor({ session: now.session, selectedModel: now.selectedModel, authLevel: now.authLevel, incognito: now.incognito })) {
         return false;
       }
-      void track(() => now.sendStream(text, null, undefined, undefined, undefined, { skipArtifactChecks: true }));
+      void track(() => now.sendStream(text, null, undefined, undefined, undefined, { skipArtifactChecks: true, origin: 'touch' }));
       return true;
     };
     useChatTouchPort.setState({ sendFixed });

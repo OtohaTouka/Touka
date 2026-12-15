@@ -42,6 +42,7 @@ from src.services.isolation.consent import ConsentKey, consent_ledger, consent_s
 from src.services.isolation.policy import policy_level
 from src.services.isolation.profiles import authorize_derived_path, current_layout
 from src.services.isolation.status import isolation_monitor
+from src.services.stream_buffer_service import stream_buffer_service
 from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
 from src.utils import card_text
 from src.utils.isolation_policy import (
@@ -51,6 +52,7 @@ from src.utils.isolation_policy import (
     VERIFY_ACTION,
 )
 from src.utils.model_text import single_line
+from src.utils.presence import TURN_STREAM_ID
 from src.utils.review_codes import card_outcome, card_reason, normalize_review_code
 from src.utils.tool_events import (
     ToolCallEvent,
@@ -822,6 +824,18 @@ async def _card_round_trip(
     return verdict
 
 
+def note_human_rejection(
+    ctx: Mapping[str, Any], session_id: str | None, resolution: ApprovalResolution
+) -> None:
+    """人按了拒絕或把卡關掉：這一輪算人又說了一次話（ADR-0356）；逾時與停止收掉的不算.
+
+    不記的話，代理人被拒後換個寫法再試，審查員看不到剛才那個「不」，會照預設放行。
+    """
+    said_no = resolution.decision in ("declined", "cancelled")
+    if said_no and resolution.resolver_id != STOPPED_RESOLVER:
+        stream_buffer_service.note_human_input(session_id, ctx.get(TURN_STREAM_ID))
+
+
 async def _resolution_unless_stopped(
     exec_id: str, stopped: Callable[[], bool] | None
 ) -> ApprovalResolution:
@@ -931,6 +945,7 @@ class CommandApprover:
             review_reason=review_reason,
             human_only=human_only,
             on_card_shown=lambda: notify_approval_card(self._ctx, self.tool_name),
+            on_resolved=lambda done: note_human_rejection(self._ctx, self._session_id, done),
         )
         if verdict == "approved":
             self._open.append((call_id, cmd))
