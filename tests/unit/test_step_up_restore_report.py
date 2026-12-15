@@ -14,6 +14,12 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from src.core.exceptions import ToukaException
+from src.models.user import User
+from src.services import step_up_core
+from src.services.auth_service import AuthService
+
+from tests.helpers.step_up_users import isolated_users
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "ToukaProxy" / "scripts" / "manage_backup.py"
 H1, H2 = "1" * 64, "2" * 64
@@ -159,11 +165,20 @@ def test_odd_fields_are_escaped_and_the_command_uses_the_fingerprint():
     assert sum(line.endswith(f"--user-sha={fp}") for line in lines) == 2
 
 
-def test_a_bad_row_does_not_hide_the_others():
-    after = json.dumps({"users": [{"id": ["x"], "step_up": 5}, _user("u1", totp=_totp(True))]})
-    lines = _lines(_doc(_user("u1", totp=_totp())), after.encode())
+def test_a_bad_row_does_not_hide_the_others(monkeypatch):
+    real = mod._row_lines
+
+    def _row_lines(user, uid, *args, **kwargs):
+        if uid == "x9":
+            raise ValueError(MARK)
+        return real(user, uid, *args, **kwargs)
+
+    monkeypatch.setattr(mod, "_row_lines", _row_lines)
+    after = _doc(_user("x9"), _user("u1", totp=_totp(True)))
+    lines = _lines(_doc(_user("u1", totp=_totp())), after)
     assert "# this row could not be shown" in lines
     assert "needs_reset" in _row(lines, "u1")
+    assert MARK not in "\n".join(lines)
 
 
 def test_a_restored_users_json_the_proxy_refuses_is_named():
@@ -172,6 +187,81 @@ def test_a_restored_users_json_the_proxy_refuses_is_named():
     lines = _lines(_doc(_user("u1")), b"{}")
     assert any("has no accounts" in line for line in lines)
     _check_safe(lines)
+
+
+def _key(cid: str, waiting: bool = False) -> dict:
+    return {
+        "credential_id": cid, "public_key": "PK", "sign_count": 0, "created_at": 1, "name": cid,
+        "needs_reconfirm": waiting,
+    }
+
+
+@pytest.mark.parametrize("step_up", [
+    {}, {"totp": _totp()}, {"totp": _totp(True)}, {"webauthn": [_key("K1")]},
+    {"webauthn": [_key("K1", True)]}, {"totp": _totp(True), "webauthn": [_key("K1", True)]},
+    {"totp": _totp(True), "webauthn": [_key("K1")]}, {"recovery_code_hashes": [H1]},
+])
+def test_the_report_checks_match_step_up_core(step_up):
+    user = User.model_validate({**_user("u1"), "step_up": step_up})
+    dumped = user.model_dump(mode="json")["step_up"]
+    assert mod._enrolled(dumped) == step_up_core.is_step_up_enrolled(user)
+    assert mod._usable(dumped) == step_up_core.has_usable(user, 1_800_000_000)
+
+
+@pytest.mark.parametrize("raw", [
+    b"[]", b'{"users": "x"}', b'{"users": null}', b"{}", b'{"other": 1}', b'{"users": {}}',
+    b'{"users": ""}', b'{"users": [1]}', b'{"users": [{"no": "id"}]}', b'{"users": [{"id": 5}]}',
+    b'{"users": {"a": 1}}', b"{bad",
+])
+def test_the_snapshot_reads_the_top_level_like_the_proxy(raw):
+    with isolated_users():
+        AuthService().users_file_path.write_bytes(raw)
+        try:
+            count = len(AuthService()._read_users())
+        except ToukaException:
+            count = None
+    users, unreadable = mod._snapshot_users(raw)
+    assert unreadable == (count is None)
+    assert count is None or len(users) == count
+
+
+def test_a_valid_account_reads_the_same_as_the_proxy():
+    raw = _doc(_user("u1", totp=_totp()), _user("u2"))
+    with isolated_users():
+        AuthService().users_file_path.write_bytes(raw)
+        ids = [u.id for u in AuthService()._read_users()]
+    users, unreadable = mod._snapshot_users(raw)
+    assert not unreadable and list(users) == ids
+
+
+@pytest.mark.parametrize("raw", [
+    b"[" * 100_000 + b"]" * 100_000,
+    b'{"users": [{"id": "u1", "n": ' + b"9" * 5_000 + b"}]}",
+], ids=["deep", "long_int"])
+def test_very_deep_or_very_long_json_is_unreadable_and_kept_as_is(raw):
+    assert mod._snapshot_users(raw) == ({}, True)
+    assert mod.scrub_step_up_verification(raw, None) == raw
+
+
+def test_a_backup_with_no_accounts_or_bad_entries_is_named():
+    lines = _lines(_doc(_user("u1")), b'{"users": {}}')
+    assert any("has no accounts" in line for line in lines)
+    lines = _lines(_doc(_user("u1")), json.dumps({"users": [{"id": ["x"]}]}).encode())
+    assert any("the Proxy will refuse it" in line for line in lines)
+
+
+def test_a_duplicated_id_gets_no_command():
+    after = _doc(_user("u1", totp=_totp(True)), _user("u1", totp=_totp(True)), _user("u2"))
+    lines = _lines(_doc(_user("u2")), after)
+    _check_safe(lines)
+    assert sum("appears more than once" in line for line in lines) == 2
+    assert not any(COMMAND.fullmatch(line) for line in lines)
+
+
+def test_a_reinstall_still_lists_enrolled_accounts_that_are_gone():
+    lines = _lines(_doc(_user("u9", totp=_totp())), _doc(_user("u1")))
+    assert "lost" in _row(lines, "u9")
+    assert "appeared" not in "\n".join(lines)
 
 
 def test_the_text_escaping():
@@ -295,6 +385,52 @@ def test_a_failure_after_users_json_still_prints_the_report(
     assert mod.account_fingerprint("u1") in out
     assert MARK not in out + err and "Traceback" not in err
     _check_safe(out.splitlines())
+
+
+@pytest.mark.parametrize("name", ["USERS~1.JSO", "users.json::$DATA", "sub~1/x.json"])
+def test_names_that_may_be_users_json_on_disk_are_skipped(zone_data_root, tmp_path, capsys, name):
+    resolver, config, _env = _setup(zone_data_root, tmp_path, _doc(_user("u1", totp=_totp())))
+    raw = _doc({**_user("u1", totp=_totp()), "refresh_sessions": [{"verified_at": 5}]})
+    archive = _archive(tmp_path, {
+        "config/proxy/users.json": _doc(_user("u1", totp=_totp())),
+        f"config/proxy/{name}": raw,
+    })
+    mod.RestoreEngine(resolver).run_restore(str(archive))
+    assert b"verified_at" not in (config / "users.json").read_bytes()
+    assert mod.skipped_line(f"config/proxy/{name}") in capsys.readouterr().out.splitlines()
+
+
+def test_a_hard_link_to_users_json_is_skipped(zone_data_root, tmp_path, capsys):
+    resolver, config, _env = _setup(zone_data_root, tmp_path, _doc(_user("u1", totp=_totp())))
+    (config / "alias.json").hardlink_to(config / "users.json")
+    raw = _doc({**_user("u1", totp=_totp()), "refresh_sessions": [{"verified_at": 5}]})
+    archive = _archive(tmp_path, {"config/proxy/alias.json": raw})
+    mod.RestoreEngine(resolver).run_restore(str(archive))
+    assert b"verified_at" not in (config / "users.json").read_bytes()
+    assert mod.skipped_line("config/proxy/alias.json") in capsys.readouterr().out.splitlines()
+
+
+def test_an_unreadable_restored_file_prints_report_unavailable(
+    zone_data_root, tmp_path, monkeypatch, capsys
+):
+    resolver, config, _env = _setup(zone_data_root, tmp_path, _doc(_user("u1", totp=_totp())))
+    archive = _archive(tmp_path, {"config/proxy/users.json": _doc(_user("u1", totp=_totp()))})
+    real = Path.read_bytes
+    calls = {"users": 0}
+
+    def _read(path):
+        if path.name == "users.json":
+            calls["users"] += 1
+            if calls["users"] > 1:
+                raise PermissionError(MARK)
+        return real(path)
+
+    monkeypatch.setattr(Path, "read_bytes", _read)
+    mod.RestoreEngine(resolver).run_restore(str(archive))
+    lines = capsys.readouterr().out.splitlines()
+    start = lines.index(mod.REPORT_UNAVAILABLE_LINES[0])
+    assert lines[start:start + 2] == list(mod.REPORT_UNAVAILABLE_LINES)
+    assert MARK not in "\n".join(lines) and not any("refuse" in line for line in lines)
 
 
 def test_aliases_compare_with_one_snapshot(zone_data_root, tmp_path, capsys):

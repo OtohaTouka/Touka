@@ -161,18 +161,6 @@ def _user_id(user: object) -> str | None:
     return uid if isinstance(uid, str) else None
 
 
-def _users_by_id(raw: bytes | None) -> dict[str, dict] | None:
-    """還原前 users.json 的使用者（以 id 對照）；不存在或讀不懂回 None."""
-    try:
-        doc = json.loads(raw.decode("utf-8")) if raw is not None else None
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return None
-    users = doc.get("users") if isinstance(doc, dict) else None
-    if not isinstance(users, list):
-        return None
-    return {uid: u for u in users if (uid := _user_id(u)) is not None}
-
-
 def _larger(*values: object) -> int | None:
     found = [v for v in values if isinstance(v, int) and not isinstance(v, bool)]
     return max(found) if found else None
@@ -203,6 +191,7 @@ def _wait_all(step_up: dict, *, keep_codes: bool = False) -> None:
             key["needs_reconfirm"] = True
     if not keep_codes:
         step_up["recovery_code_hashes"] = []
+        step_up["recovery_codes_issued_at"] = None
 
 
 def _merge_totp(totp: dict, before: object) -> None:
@@ -235,7 +224,9 @@ def _merge_key(key: dict, before_keys: dict[str, dict]) -> None:
         key["needs_reconfirm"] = bool(key.get("needs_reconfirm") or match.get("needs_reconfirm"))
         key["sign_count"] = _larger(key.get("sign_count"), match.get("sign_count")) or 0
     else:
-        key["public_key"], key["sign_count"] = match.get("public_key"), match.get("sign_count")
+        carried = _clean_key(match)
+        if carried is not None:
+            key["public_key"], key["sign_count"] = carried["public_key"], carried["sign_count"]
         key["needs_reconfirm"] = True
 
 
@@ -245,6 +236,10 @@ def _is_int(value: object) -> bool:
 
 def _int_or_none(value: object) -> bool:
     return value is None or _is_int(value)
+
+
+def _valid_int(value: object) -> int | None:
+    return value if _is_int(value) else None
 
 
 def _proper_text(value: object) -> bool:
@@ -314,7 +309,8 @@ def _carry_methods(step_up: dict, prior: dict, taken: set[str]) -> None:
     elif totp is None and (carried := _clean_totp(prior.get("totp"))) is not None:
         step_up["totp"] = {**carried, "needs_reconfirm": True}
     before_keys = _keys_by_id(prior.get("webauthn"))
-    keys = step_up["webauthn"]
+    keys = step_up.setdefault("webauthn", [])
+    step_up.setdefault("recovery_code_hashes", [])
     for key in keys:
         _merge_key(key, before_keys)
     for cid, raw in before_keys.items():
@@ -330,12 +326,23 @@ def _carry_methods(step_up: dict, prior: dict, taken: set[str]) -> None:
         step_up["recovery_codes_issued_at"] = None
 
 
-def _lock_end(state: dict) -> int | None:
+def lock_active(locked_at: int | None, lock_sec: int, now: int) -> bool:
+    """照抄 ``step_up_policy.lock_active``（測試核對一致）：``−lock_sec ≤ 現在−開始 < lock_sec``."""
+    if locked_at is None or lock_sec <= 0:
+        return False
+    elapsed = now - locked_at
+    return -lock_sec <= elapsed < lock_sec
+
+
+def _active_lock_end(state: dict, now: int) -> int | None:
+    """現在還在暫停中的那組什麼時候結束；不在暫停中（含開始在未來、秒數不是正數）回 None."""
     locked_at, lock_sec = state.get("locked_at"), state.get("lock_sec")
-    return locked_at + lock_sec if _is_int(locked_at) and _is_int(lock_sec) else None
+    if _is_int(locked_at) and _is_int(lock_sec) and lock_active(locked_at, lock_sec, now):
+        return locked_at + lock_sec
+    return None
 
 
-def _merge_fields(step_up: dict, prior: dict) -> None:
+def _merge_fields(step_up: dict, prior: dict, now: int) -> None:
     """開關時間、失敗次數與暫停：照 ADR-0352 決定 17 的規則各取一組，格式不對給模型預設."""
     if not _is_int(step_up.get("enabled_at")):
         enabled = prior.get("enabled_at")
@@ -345,7 +352,9 @@ def _merge_fields(step_up: dict, prior: dict) -> None:
     failures, window = prior.get("failures"), prior.get("failure_window_start")
     step_up["failures"] = failures if _is_int(failures) else 0
     step_up["failure_window_start"] = window if _int_or_none(window) else None
-    ends = [(end, side) for side in (step_up, prior) if (end := _lock_end(side)) is not None]
+    ends = [
+        (end, side) for side in (step_up, prior) if (end := _active_lock_end(side, now)) is not None
+    ]
     if ends:
         side = max(ends, key=lambda pair: pair[0])[1]
         step_up["locked_at"], step_up["lock_sec"] = side["locked_at"], side["lock_sec"]
@@ -391,21 +400,20 @@ def _merge_step_up(
         step_up.update(
             totp=None, webauthn=[], recovery_code_hashes=[], enabled_at=None,
             recovery_codes_issued_at=None,
-            disabled_at=prior.get("disabled_at") if isinstance(prior, dict) else None,
+            disabled_at=_valid_int(prior.get("disabled_at")) if isinstance(prior, dict) else None,
         )
     else:
-        step_up.setdefault("webauthn", [])
-        step_up.setdefault("recovery_code_hashes", [])
         _carry_methods(step_up, prior, taken)
-        _merge_fields(step_up, prior)
+        _merge_fields(step_up, prior, at)
         _turn_off_if_empty(step_up, at)
 
 
 def _snapshot_users(raw: bytes | None) -> tuple[dict[str, dict], bool]:
     """還原前的 users.json：(以 id 對照的使用者, 整份看不懂嗎).
 
-    只看最外層：沒有檔、物件裡沒有 ``users`` 是零個帳號；解析不了、最外層不是物件、``users``
-    不是清單是整份看不懂（Proxy 會整份拒收）。
+    照 ``AuthService._read_users`` 的最外層（由測試核對一致）：沒有檔、沒有 ``users``、``users``
+    是空的（``[]``、``{}``、``""``）是零個帳號；解析不了、最外層不是物件、``users`` 是其他非清單、
+    清單裡有不是物件或沒有字串 id 的項目，是整份看不懂（Proxy 會整份拒收）。
     """
     if raw is None:
         return {}, False
@@ -415,12 +423,18 @@ def _snapshot_users(raw: bytes | None) -> tuple[dict[str, dict], bool]:
         return {}, True
     if not isinstance(doc, dict):
         return {}, True
-    if "users" not in doc:
+    users = doc.get("users", [])
+    if isinstance(users, list | dict | str) and not users:
         return {}, False
-    users = doc["users"]
     if not isinstance(users, list):
         return {}, True
-    return {uid: u for u in users if (uid := _user_id(u)) is not None}, False
+    found: dict[str, dict] = {}
+    for user in users:
+        uid = _user_id(user)
+        if uid is None:
+            return {}, True
+        found[uid] = user
+    return found, False
 
 
 def _backup_key_ids(users: list) -> set[str]:
@@ -562,6 +576,7 @@ def restore_proxy_config_member(
 
     磁碟上永遠不會出現沒清過的 users.json（中途被中斷也一樣）。大小寫不同、結尾多了句點或空白的
     名稱也一樣清：大小寫不分、會去掉結尾句點與空白的檔案系統上，它們寫的就是 users.json。
+    其他可能指到 users.json 的名稱由呼叫端先用 ``aliases_users_file`` 略過。
     """
     if arcname.rstrip(". ").casefold() == USERS_FILENAME:
         _write_atomically(Path(config_dir) / arcname, prepared[member])
@@ -572,6 +587,22 @@ def restore_proxy_config_member(
     dst = Path(config_dir) / arcname
     if Path(src).exists():
         shutil.move(src, dst)
+
+
+def aliases_users_file(arcname: str, config_dir: str) -> bool:
+    """這個 ``config/proxy/`` 成員在磁碟上可能就是 users.json：略過，不寫沒清過的內容.
+
+    Windows 短檔名（``USERS~1.JSO``）與替代資料流（``users.json::$DATA``）的名稱含 ``~`` 或 ``:``；
+    其他寫法（硬連結等）用 ``Path.samefile`` 比。users.json 本身與大小寫、結尾的別名走
+    ``prepared``，不經過這裡。
+    """
+    if "~" in arcname or ":" in arcname:
+        return True
+    target, users = Path(config_dir) / arcname, Path(config_dir) / USERS_FILENAME
+    try:
+        return target.exists() and users.exists() and target.samefile(users)
+    except OSError:
+        return True
 
 
 def _is_oauth_secret_or_rotation_key(key: str) -> bool:
@@ -663,19 +694,19 @@ class DockerController:
 
     def stop_containers(self):
         """停止 Touka 容器以確保備份資料一致性。"""
-        print("Stopping Touka containers to ensure data integrity...")
+        print("# Stopping Touka containers to ensure data integrity...")
         try:
             subprocess.run(["docker-compose", "down"], cwd=self.project_root, check=True)
         except Exception as e:
-            print(f"Warning: Failed to stop containers: {e}")
+            print(f"# Warning: Failed to stop containers: {safe_text(str(e))}")
 
     def start_containers(self):
         """重新啟動 Touka 容器。"""
-        print("Starting Touka containers...")
+        print("# Starting Touka containers...")
         try:
             subprocess.run(["docker-compose", "up", "-d"], cwd=self.project_root, check=True)
         except Exception as e:
-            print(f"Error: Failed to start containers: {e}")
+            print(f"# Error: Failed to start containers: {safe_text(str(e))}")
 
 
 class BackupEngine:
@@ -886,7 +917,9 @@ ABORT_LINES = (
     "# so the system-wide step-up rule loosens until someone enrolls again",
     "# afterwards check every account with step_up_reset --list --all",
     "# and reset the ones that need it with --temp-password",
+    "# if the backup file itself is damaged, that option fails too, restore another backup",
 )
+REPORT_UNAVAILABLE_LINES = ("# step-up report unavailable", "# see step_up_reset --list")
 FAILED_AFTER_USERS_LINE = "# restore stopped after users.json was written, see step_up_reset --list"
 _HINTS = {
     "reconfirm_self": (
@@ -1041,10 +1074,17 @@ def build_report_lines(
         ]
     rows: list[tuple[bool, list[str]]] = []
     entries = [(u, _user_id(u)) for u in accounts]
-    entries += [(None, uid) for uid in before if compare and uid not in final_ids]
+    entries += [(None, uid) for uid in before if not unreadable and uid not in final_ids]
+    seen = [uid for _user, uid in entries]
     for user, uid in entries:
         try:
-            prior_user = before.get(uid) if compare else None
+            if seen.count(uid) > 1:
+                rows.append((True, [
+                    f"# account {account_fingerprint(uid)} id {safe_text(uid)} appears more than"
+                    " once, check it with step_up_reset --list --all",
+                ]))
+                continue
+            prior_user = before.get(uid) if compare or user is None else None
             kind = _kind(uid, user.get("step_up") if user is not None else None, before,
                          compare=compare) if user is not None else "lost"
             shown = user if user is not None else prior_user
@@ -1087,14 +1127,14 @@ class StepUpRestoreReport:
         except FileNotFoundError:
             final = None
         except OSError:
-            final = b"{unreadable"
+            final = b""
         try:
-            lines = build_report_lines(
+            lines = REPORT_UNAVAILABLE_LINES if final == b"" else build_report_lines(
                 self.snapshot, final, backup_name=self.backup_name,
                 when=datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
             )
         except Exception:
-            lines = ["# step-up report unavailable", "# see step_up_reset --list"]
+            lines = REPORT_UNAVAILABLE_LINES
         for line in lines:
             print(line)
         if exc_type is None:
@@ -1273,12 +1313,13 @@ class RestoreEngine:
                 if member.startswith("config/proxy/"):
                     arcname = member.replace("config/proxy/", "")
                     # 和 data 一樣：不是一般相對路徑的會搬到設定資料夾以外，略過（ADR-0293）
-                    if not _plain_relative(arcname):
+                    config_dir = self.resolver.get_proxy_config_dir()
+                    if not _plain_relative(arcname) or (
+                        member not in prepared and aliases_users_file(arcname, config_dir)
+                    ):
                         report.bad_names.append(member)
                         continue
-                    restore_proxy_config_member(
-                        zipf, member, arcname, self.resolver.get_proxy_config_dir(), prepared
-                    )
+                    restore_proxy_config_member(zipf, member, arcname, config_dir, prepared)
                     step_up_report.users_written |= member in prepared
                 elif member == "config/heartbeat/config.json":
                     hb_parent = Path(self.resolver.get_heartbeat_config_path()).parent

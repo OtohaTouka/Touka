@@ -11,6 +11,7 @@ import json
 import os
 import random
 import subprocess
+import time
 import zipfile
 from pathlib import Path
 
@@ -211,6 +212,7 @@ def test_restore_marks_step_up_unavailable_while_it_runs(monkeypatch, tmp_path):
 
 
 H1, H2, H3 = "1" * 64, "2" * 64, "3" * 64
+NOW = 1_800_000_000
 
 
 def _key(cid: str, public: str = "PK", count: int = 0, waiting: bool = False) -> dict:
@@ -537,14 +539,55 @@ def test_carried_entries_keep_only_the_model_fields():
     assert set(merged["webauthn"][0]) <= set(WebAuthnCredential.model_fields)
 
 
-def test_the_counters_and_the_lock_come_from_one_side_each():
-    backup = _on(failures=1, failure_window_start=10, locked_at=100, lock_sec=50)
-    before = _on(failures=4, failure_window_start=20, locked_at=120, lock_sec=10)
+def test_the_counters_and_the_lock_come_from_one_side_each(monkeypatch):
+    monkeypatch.setattr(time, "time", lambda: float(NOW))
+    backup = _on(failures=1, failure_window_start=10, locked_at=NOW - 100, lock_sec=200)
+    before = _on(failures=4, failure_window_start=20, locked_at=NOW - 10, lock_sec=60)
     merged = _merged(backup, before)
     assert (merged["failures"], merged["failure_window_start"]) == (4, 20)
-    assert (merged["locked_at"], merged["lock_sec"]) == (100, 50)  # 150 比 130 晚
+    # 兩組都在暫停中，取晚結束的
+    assert (merged["locked_at"], merged["lock_sec"]) == (NOW - 100, 200)
+    merged = _merged(_on(locked_at=100, lock_sec=50), _on(locked_at=120, lock_sec=10))
+    assert (merged["locked_at"], merged["lock_sec"]) == (None, 0)  # 都早就結束了
     merged = _merged(_on(failures="x", lock_sec="y"), _on(failures=None, lock_sec=None))
     assert merged["failures"] == 0 and merged["lock_sec"] == 0
+
+
+@pytest.mark.parametrize("fake", [(NOW + 10**7, 1), (10**12, -1), (NOW + 5_000, 4_000), (NOW, 0)])
+def test_a_lock_that_is_not_running_cannot_lift_a_running_one(monkeypatch, fake):
+    monkeypatch.setattr(time, "time", lambda: float(NOW))
+    before = _on(locked_at=NOW - 10, lock_sec=3600)
+    merged = _merged(_on(locked_at=fake[0], lock_sec=fake[1]), before)
+    assert (merged["locked_at"], merged["lock_sec"]) == (NOW - 10, 3600)
+    assert policy.lock_active(merged["locked_at"], merged["lock_sec"], NOW)
+
+
+def test_the_lock_check_matches_the_policy():
+    mod = _load()
+    for locked_at in (None, 0, 50, 100, 150, 10**12):
+        for lock_sec in (-1, 0, 1, 50, 100):
+            for now in (0, 99, 100, 149, 150, 200):
+                expected = policy.lock_active(locked_at, lock_sec, now)
+                assert mod.lock_active(locked_at, lock_sec, now) == expected
+
+
+def test_a_backup_missing_lists_still_carries_from_an_unreadable_before():
+    merged = _merged({"totp": None}, {"webauthn": ["x"], "totp": _totp()})
+    assert merged["totp"]["secret_sealed"] == SEALED_PRIOR and merged["totp"]["needs_reconfirm"]
+    assert merged["webauthn"] == [] and merged["recovery_code_hashes"] == []
+    assert merged["recovery_codes_issued_at"] is None
+
+
+def test_a_bad_key_or_time_from_before_is_not_copied():
+    mod = _load()
+    before = {"totp": None, "webauthn": [{"credential_id": "K1"}], "recovery_code_hashes": [H1]}
+    out = json.loads(mod.scrub_step_up_verification(_doc(_on()), _doc(before)))
+    key = next(k for k in out["users"][0]["step_up"]["webauthn"] if k["credential_id"] == "K1")
+    assert key["public_key"] == "PK" and key["needs_reconfirm"] is True
+    out = json.loads(mod.scrub_step_up_verification(
+        _doc(_on()), _doc({"totp": None, "webauthn": [], "disabled_at": "junk"})
+    ))
+    assert out["users"][0]["step_up"]["disabled_at"] is None
 
 
 def test_enabled_and_disabled_times():
@@ -635,14 +678,15 @@ def _valid_user(uid: str, step_up: dict | None) -> dict:
 
 
 def _random_shape(rng, depth: int = 0):
-    pick = rng.randrange(9 if depth < 3 else 6)
-    simple = [None, True, rng.randrange(-3, 10**30), "v1:AA", "\ud800", 1.5]
-    if pick < 6:
+    pick = rng.randrange(10 if depth < 3 else 7)
+    simple = [None, True, rng.randrange(-3, 10**30), "v1:AA", "\ud800", 1.5, f"K{rng.randrange(4)}"]
+    if pick < 7:
         return simple[pick]
-    if pick == 6:
+    if pick == 7:
         return [_random_shape(rng, depth + 1) for _ in range(rng.randrange(3))]
     keys = ["totp", "webauthn", "recovery_code_hashes", "secret_sealed", "credential_id",
-            "name", "sign_count", "created_at", "failures", "lock_sec", "locked_at"]
+            "public_key", "name", "sign_count", "created_at", "failures", "lock_sec", "locked_at",
+            "disabled_at", "enabled_at", "needs_reconfirm"]
     return {rng.choice(keys): _random_shape(rng, depth + 1) for _ in range(rng.randrange(4))}
 
 
@@ -665,6 +709,19 @@ def test_odd_shapes_never_stop_the_merge_and_a_valid_backup_stays_valid():
                                            json.dumps(before).encode())
         )
         User.model_validate(out["users"][0])
+
+
+def test_odd_shapes_on_both_sides_never_stop_the_merge():
+    mod = _load()
+    rng = random.Random(1216)
+    for _ in range(300):
+        backup = {"users": [_valid_user("u1", _random_shape(rng))]}
+        before = {"users": [{"id": "u1", "step_up": _random_shape(rng)}]}
+        out = json.loads(
+            mod.scrub_step_up_verification(json.dumps(backup).encode(),
+                                           json.dumps(before).encode())
+        )
+        assert out["users"][0]["id"] == "u1"
 
 
 def _usable(step_up: dict) -> set:
