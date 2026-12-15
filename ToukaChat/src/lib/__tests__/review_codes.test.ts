@@ -44,6 +44,8 @@ describe('review_codes（ADR-0355）', () => {
     expect(reviewCardText('failed_timeout', 'x')).toMatchObject({
       lead: 'chat.tool_approval_card.review_code.lead_no_verdict', quote: false,
     });
+    // 內部錯誤分不出有沒有送出：不能說「沒看過」
+    expect(reviewCardText('failed_unknown', 'x')?.lead).toBe('chat.tool_approval_card.review_code.lead_no_verdict');
   });
 
   it('只有理由沒有碼：中性的第一句再附原文；兩個都沒有就不是審查員的卡', () => {

@@ -2031,7 +2031,7 @@
         "lead_not_seen": "The reviewer did not look at this action this time. Check it before you decide.",
         "lead_no_verdict": "The reviewer gave no verdict this time. Check it before you decide.",
         "lead_model": "The reviewer looked at this but did not allow it, so it is your call. What follows was written by the reviewer (a model) and may quote the agent:",
-        "lead_project_rules": "The project rules send this to you. What follows was written by the rules check (a model):",
+        "lead_project_rules": "The project rules send this to you. What follows was written by the rules check (a model) and may quote the agent:",
         "lead_rules_unavailable": "The project rules could not be read or checked, so this one is your call.",
         "lead_unknown": "The reviewer did not allow this action. Check it before you decide. The original note:",
         "detail": {

@@ -11,8 +11,12 @@ import { fetchTouka } from '@/lib/connections';
 import { useApprovalStats } from '../useApprovalStats';
 
 const fetchMock = vi.mocked(fetchTouka);
-const reply = (status: number, body: unknown = {}) =>
-  ({ ok: status >= 200 && status < 300, status, json: async () => body }) as Response;
+const reply = (status: number, body: unknown = {}): Response => {
+  const make = (): Response =>
+    ({ ok: status >= 200 && status < 300, status, json: async () => body, clone: make }) as unknown as Response;
+  return make();
+};
+const denied = (code: string) => reply(403, { detail: { code } });
 
 beforeEach(() => fetchMock.mockReset());
 
@@ -24,10 +28,21 @@ describe('useApprovalStats', () => {
     expect(fetchMock).toHaveBeenCalledWith('http://proxy.test', '/v1/stats/approvals?days=30');
   });
 
-  it.each([401, 403])('%s 時整塊藏起來', async (status) => {
-    fetchMock.mockResolvedValue(reply(status));
+  it.each([
+    ['401', () => reply(401)],
+    ['403 不是管理員', () => denied('AUTH_ADMIN_REQUIRED')],
+    ['403 沒有權限', () => denied('AUTH_PERMISSION_DENIED')],
+    ['403 讀不出原因', () => reply(403)],
+  ])('%s 時整塊藏起來', async (_name, make) => {
+    fetchMock.mockResolvedValue(make());
     const { result } = renderHook(() => useApprovalStats(true, 7));
     await waitFor(() => expect(result.current.status).toBe('hidden'));
+  });
+
+  it.each(['AUTH_STEP_UP_REQUIRED', 'AUTH_STEP_UP_ENROLL_FIRST'])('%s 不藏起來，帶著原因顯示錯誤', async (code) => {
+    fetchMock.mockResolvedValue(denied(code));
+    const { result } = renderHook(() => useApprovalStats(true, 7));
+    await waitFor(() => expect(result.current).toEqual({ status: 'error', code }));
   });
 
   it('503 或網路錯誤顯示錯誤', async () => {

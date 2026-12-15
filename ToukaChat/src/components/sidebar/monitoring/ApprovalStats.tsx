@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useApprovalStats, type ApprovalStatsDays } from "@/hooks/useApprovalStats";
+import { errorMsg } from "@/lib/error_handler";
 import { formatToTaipeiDate } from "@/lib/time_utils";
 import type {
   ApprovalStatsResponse,
@@ -191,7 +192,9 @@ export function ApprovalStats({ isActive, isOpen, toggle }: ApprovalStatsProps) 
             </Button>
           ))}
         </div>
-        {state.status === "error" && <p className="text-xs text-status-error">{t(`${KEY}.unavailable`)}</p>}
+        {state.status === "error" && (
+          <p className="text-xs text-status-error">{state.code ? errorMsg(state.code) : t(`${KEY}.unavailable`)}</p>
+        )}
         {state.status === "ready" && <StatsBody data={state.data} />}
       </div>
     </SectionWrapper>

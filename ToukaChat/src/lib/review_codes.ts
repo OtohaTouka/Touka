@@ -40,7 +40,7 @@ export const REVIEW_CODE_TEXT: Record<ReviewCode, ReviewCodeText> = {
   p7_breaker_total: notSeen('p7_breaker_total'),
   p7_no_parent_turn: notSeen('p7_no_parent_turn'),
   failed_not_sent: notSeen('failed_not_sent'),
-  failed_unknown: notSeen('failed_unknown'),
+  failed_unknown: noVerdict('failed_unknown'), // 分不出有沒有送出：不能說「沒看過」
   other: notSeen('other'),
 };
 

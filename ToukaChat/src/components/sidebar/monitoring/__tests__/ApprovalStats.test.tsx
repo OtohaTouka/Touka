@@ -12,6 +12,7 @@ vi.mock('@/hooks/useApprovalStats', () => ({
   },
 }));
 import { ApprovalStats } from '../ApprovalStats';
+import { errorMsg } from '@/lib/error_handler';
 
 const DATA = {
   days: 7,
@@ -67,6 +68,13 @@ describe('ApprovalStats', () => {
     hook.state = { status: 'error' };
     show();
     expect(screen.getByText('統計現在讀不到，請稍後再試。')).toBeInTheDocument();
+  });
+
+  it('要先完成本人驗證：顯示那個錯誤，不悄悄消失', () => {
+    hook.state = { status: 'error', code: 'AUTH_STEP_UP_REQUIRED' };
+    show();
+    expect(screen.getByText('核准卡統計')).toBeInTheDocument();
+    expect(screen.getByText(errorMsg('AUTH_STEP_UP_REQUIRED'))).toBeInTheDocument();
   });
 
   it('沒有資料時說還沒有資料', () => {

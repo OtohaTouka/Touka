@@ -156,7 +156,10 @@ export function ToolApprovalCard({ step }: { step: ToolStep }) {
           <p className="font-bold">{t(reviewText.lead)}</p>
           {reviewText.detail && <p>{t(reviewText.detail)}</p>}
           {reviewText.quote && step.approval?.reviewReason && (
-            <p className="whitespace-pre-wrap break-words">{step.approval.reviewReason}</p>
+            // 模型寫的字放進有左邊框的引用區塊：看得出不可信的字從哪裡開始、到哪裡結束
+            <blockquote className="border-l-2 border-border pl-2 whitespace-pre-wrap break-words" data-testid="review-reason-quote">
+              {step.approval.reviewReason}
+            </blockquote>
           )}
         </div>
       )}

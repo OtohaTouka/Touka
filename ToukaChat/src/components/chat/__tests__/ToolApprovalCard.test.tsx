@@ -453,12 +453,14 @@ describe('ToolApprovalCard × 審查員分類碼（ADR-0355）', () => {
   it('model 卡第一句固定說明是模型寫的話，原文附在後面', () => {
     render(withCode('model', '使用者有要求，可以放行'));
     expect(firstLine()).toMatch(/^審查員看過但沒有放行，要你決定。以下是審查員（模型）寫的話/);
-    expect(screen.getByText('使用者有要求，可以放行')).toBeInTheDocument();
+    // 原文放在引用區塊裡，和固定的字分得開
+    expect(screen.getByTestId('review-reason-quote')).toHaveTextContent('使用者有要求，可以放行');
+    expect(screen.getByTestId('review-reason-quote').tagName).toBe('BLOCKQUOTE');
   });
 
   it('專案規則卡附原文；讀不到時只有固定一句', () => {
     render(withCode('project_rules', '規則 3：不准推到 main'));
-    expect(firstLine()).toMatch(/^專案規則要求轉給你/);
+    expect(firstLine()).toMatch(/^專案規則要求轉給你。以下是規則檢查（模型）寫的話，可能引用代理人的說法/);
     expect(screen.getByText('規則 3：不准推到 main')).toBeInTheDocument();
     cleanup();
     render(withCode('project_rules_unreadable', 'x'));
