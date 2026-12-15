@@ -55,6 +55,7 @@ _NOT_SETTINGS: dict[str, set[str]] = {
         "ui_sessions.stop_session_tasks",
         "ui_sessions.delete_session", "ui_sessions.export_legacy", "ui_sessions.save_project",
         "ui_sessions.delete_project", "project_rules.save_reviewer_rules",
+        "review_grants.delete_review_grant",
         "avatar.put_avatar_source", "avatar.delete_avatar_source",
         "ui_interjections.add_interjection",
         "ui_interjections.retract_interjection", "feedback.submit_feedback",

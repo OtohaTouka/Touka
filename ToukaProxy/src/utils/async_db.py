@@ -33,7 +33,7 @@ from src.services.authorization_gateway import can_access_session, can_drive_sou
 from src.services.resource_manager import resource_manager
 from src.services.ui_conversation_reader import conversation_page, project_conversation
 
-from . import home_transitions, sent_messages_db
+from . import home_transitions, review_grants_db, sent_messages_db
 from .agent_spellings import legacy_spellings
 from .auth_mode import normalize_auth_mode
 from .history_manager import (
@@ -1096,6 +1096,7 @@ class SessionService:
                 # 刪除專案設定列（不觸碰 root_path 實體資料夾）
                 await db.execute("DELETE FROM projects WHERE id = ?", (pid,))
                 await forget_project_avatar_sources(db, pid)
+                await review_grants_db.revoke_project(db, pid, review_grants_db.PROJECT_DELETED)
             if await _has_table(db, "avatar_sources"):  # ADR-0351：這位人類設的形象來源
                 await db.execute(_FORGET_PERSON_AVATAR_SQL, (user_id,))
             await db.commit()
@@ -1357,6 +1358,7 @@ class SessionService:
                         if await _has_table(db, table):
                             await db.execute(_INVALIDATE_ALL_SQL[table])
                     await sent_messages_db.forget_all(db)
+                    await review_grants_db.forget_all(db)  # 存了序號，要跟序號一起重來
                     await db.commit()
             resource_manager.remove_file(get_restore_pending_path())
         except Exception as exc:
@@ -1863,6 +1865,7 @@ async def init_db_async() -> None:
         if "reviewer_rules" not in proj_columns:
             await db.execute("ALTER TABLE projects ADD COLUMN reviewer_rules TEXT")
         await sent_messages_db.prepare_tables(db)  # 送出紀錄與專案世代（ADR-0357）
+        await review_grants_db.create_tables(db)
 
         await db.commit()
     logger.info("📁 Async Database initialized at %s", get_db_path())
