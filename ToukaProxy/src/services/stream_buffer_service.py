@@ -69,7 +69,7 @@ class StreamEntry:
     hook_fields: Mapping[str, Any] = field(default_factory=dict)
     started: StreamStartedEvent | None = None
     terminal: StreamTerminalEvent | None = None
-    # 這一輪進行中人又說了幾次話（插話、回答提問、送新訊息）：審查員的新標準只在 0 時用
+    # 這一輪進行中人又說了幾次話（插話、回答提問、送新訊息、拒絕核准卡）：新標準只在 0 時用
     human_inputs: int = 0
 
 
