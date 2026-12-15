@@ -234,8 +234,10 @@ def test_a_bad_entry_is_skipped_alone_unlike_the_proxy(bad):
 
 def test_unknown_entries_before_the_restore_are_not_a_reinstall_in_the_report():
     lines = _lines(_doc({"no": "id"}), _doc(_user("u1", totp=_totp(True))))
-    assert "appeared" in _row(lines, "u1")
+    row = _row(lines, "u1")
+    assert "appeared" in row and "may be one of them" in row and "delete it again" not in row
     assert not any(COMMAND.fullmatch(line) for line in lines)
+    _check_safe(lines)
 
 
 def test_a_duplicated_id_in_the_snapshot_takes_the_first_like_the_proxy():

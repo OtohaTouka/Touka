@@ -943,6 +943,10 @@ _HINTS = {
         " add --temp-password if you suspect a break-in, then restart the Proxy"
     ),
     "lost": "#   hint: was enrolled before the restore, now it is gone or not enrolled",
+    "appeared_unsure": (
+        "#   hint: no account had this id before the restore, but the old users.json had entries"
+        " without a readable id, this may be one of them, check it before deleting anything"
+    ),
     "appeared": (
         "#   hint: did not exist before the restore, likely deleted after the backup,"
         " delete it again if that was on purpose, to keep it change its password and sign it out"
@@ -1009,8 +1013,8 @@ def _kind(uid: str, final: object, before: dict[str, dict], *, compare: bool) ->
     return "not_enrolled"
 
 
-def _row_lines(user: dict | None, uid: str, prior_user: dict | None, kind: str, *, unreadable: bool
-               ) -> list[str]:
+def _row_lines(user: dict | None, uid: str, prior_user: dict | None, kind: str, *, unreadable: bool,
+               unsure: bool = False) -> list[str]:
     shown = user if user is not None else prior_user or {}
     fp = account_fingerprint(uid)
     final = user.get("step_up") if user is not None else None
@@ -1024,8 +1028,9 @@ def _row_lines(user: dict | None, uid: str, prior_user: dict | None, kind: str, 
         lines.append(f"#   methods not carried {_not_carried(prior, final)}")
     before_codes = len(_methods(prior)[2]) if prior_user is not None else 0
     lines.append(f"#   recovery codes before {before_codes} now {len(_methods(final)[2])}")
-    if kind in _HINTS:
-        lines.append(_HINTS[kind].format(fp=fp))
+    hint = "appeared_unsure" if kind == "appeared" and unsure else kind
+    if hint in _HINTS:
+        lines.append(_HINTS[hint].format(fp=fp))
     if kind == "needs_reset" and unreadable:
         lines.append(
             "#   warning: cannot tell if this account was deleted after the backup,"
@@ -1104,7 +1109,8 @@ def build_report_lines(
             if kind == "lost" and user is None and not _enrolled(prior_user.get("step_up")):
                 continue
             rows.append((shown.get("role") != "admin",
-                         _row_lines(user, uid, prior_user, kind, unreadable=unreadable)))
+                         _row_lines(user, uid, prior_user, kind, unreadable=unreadable,
+                                    unsure=skipped > 0)))
         except Exception:
             rows.append((True, ["# this row could not be shown"]))
     for _later, row in sorted(rows, key=lambda pair: pair[0]):
