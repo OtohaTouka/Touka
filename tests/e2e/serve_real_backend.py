@@ -97,6 +97,11 @@ for resolved in (Path(get_app_data_dir()), get_config_dir()):
         sys.exit(f"Refusing to serve: {resolved} is outside the sandbox {sandbox_root}")
 
 
+# uvicorn 預設閒置 5 秒就關連線；測試兩次請求剛好隔 5 秒時，會拿正在關的連線送出
+# （socket hang up）。Playwright 的連線整趟共用，所以要比整趟執行長（ADR-0295 決定 15）。
+KEEP_ALIVE_S = 3600
+
+
 def _stop_when_stdin_closes(server: uvicorn.Server) -> None:
     sys.stdin.buffer.read()
     server.should_exit = True
@@ -111,7 +116,13 @@ log_to_stderr.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)
 logging.getLogger().addHandler(log_to_stderr)
 
 uvicorn_server = uvicorn.Server(
-    uvicorn.Config(app, host=HOST, port=args.api_port, access_log=False)
+    uvicorn.Config(
+        app,
+        host=HOST,
+        port=args.api_port,
+        access_log=False,
+        timeout_keep_alive=KEEP_ALIVE_S,
+    )
 )
 threading.Thread(target=_stop_when_stdin_closes, args=(uvicorn_server,), daemon=True).start()
 uvicorn_server.run()

@@ -368,6 +368,13 @@ def test_fake_mcp_server_outlives_the_client_idle_timeout() -> None:
     assert seconds is not None and seconds >= MIN_KEEP_ALIVE_S
 
 
+def test_backend_keeps_idle_connections_for_the_whole_run() -> None:
+    # Playwright 的請求連線整趟共用、自己不會先丟，所以要撐過整個 job，不是只比 5 秒久
+    job_minutes = _workflow()["jobs"]["e2e-real"]["timeout-minutes"]
+    seconds = _uvicorn_keep_alive_s(BACKEND.read_text(encoding="utf-8"))
+    assert seconds is not None and seconds >= job_minutes * 60
+
+
 @pytest.mark.parametrize("name", NODE_SERVERS)
 def test_node_fake_servers_outlive_the_client_idle_timeout(name: str) -> None:
     constants = (E2E_LIB / "constants.ts").read_text(encoding="utf-8")
