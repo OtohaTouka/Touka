@@ -7,6 +7,10 @@
 ## 現況
 
 - 第一版試行中，只有 Windows。協議改版時，小幫手要重新安裝（`ToukaLocal/README.md`）。
+- **小幫手連不上時看 Touka 的日誌**（2026-12-15）：在 Touka 資料夾執行 `docker compose logs touka-proxy | Select-String "Local helper"`（Windows 的 `findstr` 要寫 `findstr /C:"Local helper"`）。看得到連上（版本）、斷線、換版本、被拒的原因（權杖不對、用的是之前的配對、哪一邊的協議舊）、產生與解除配對、租約出現與結束。
+  - 一行都沒有，表示請求沒有到 Touka：埠不對，或小幫手沒有開著。
+  - 斷線要等有人開設定頁、靈魂用到小幫手或小幫手重新連上時才寫（Touka 沒有計時器）。
+  - 同一種被拒 10 分鐘最多一行，中間沒寫的次數併在下一行；換版本與租約變化 10 分鐘最多 5 行。
 - `ToukaLocal/` 不走 Touka 的 SSOT，各條禁令怎麼適用見 ADR-0312 第 11 點。
 - 連結和真檔案只有在 Windows 上才測得到，CI 只有 Linux：改 `ToukaLocal/` 時要在本機跑 `tests/unit/local_helper/`。
 - 自動測試沒有真的把檔案丟進回收桶，只在 2026-11-10 人工試過兩次，第二次比對了帶與不帶 `FOF_NO_CONNECTED_ELEMENTS`：帶了只丟清單上的 `a.html`，`a_files` 留著。改 `winapi.RecycleBin` 時要用可拋棄的檔案再試。

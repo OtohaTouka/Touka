@@ -16,6 +16,7 @@ import hmac
 from typing import Annotated, Final
 
 from fastapi import APIRouter, Depends, Header, Request, Response
+from starlette.concurrency import run_in_threadpool
 
 from src.config import settings
 from src.core.exceptions import ErrorCode, ToukaException
@@ -57,6 +58,7 @@ from src.services.local_bridge import (
     revoke_result_from,
     revoke_signer,
 )
+from src.services.local_bridge_log import Refusal
 from src.services.local_bridge_pairing import get_local_pairing_store
 from src.services.local_lease_signal import local_exec_step_up_ok
 from src.utils.csrf_guard import require_trusted_origin, verify_origin
@@ -83,12 +85,14 @@ def _pairing_of(admin: AgentIdentity) -> LocalPairingRecord:
     return record
 
 
-def _require_local_helper_token(
+async def _require_local_helper_token(
     x_touka_local_token: Annotated[str, Header()] = "",
 ) -> LocalPairingRecord:
-    """小幫手的權杖閘。"""
-    pairing = get_local_pairing_store().authenticate(x_touka_local_token)
+    """小幫手的權杖閘。讀檔放到執行緒，日誌留在事件迴圈（通道與日誌都沒有鎖）。"""
+    store = get_local_pairing_store()
+    pairing = await run_in_threadpool(store.authenticate, x_touka_local_token)
     if pairing is None:
+        get_local_bridge().log.refused(Refusal.UNAUTHENTICATED)
         raise ToukaException(ErrorCode.LOCAL_HELPER_INVALID_TOKEN)
     return pairing
 
@@ -102,7 +106,9 @@ async def create_pairing(
     verify_origin(request)
     store = get_local_pairing_store()
     created = await store.create(admin.agent_id)
-    get_local_bridge().invalidate(store.generation())
+    bridge, generation = get_local_bridge(), store.generation()
+    bridge.invalidate(generation)
+    bridge.log.write("pairing %d created; any earlier pairing stopped working", generation)
     return LocalPairingCreated(code=created.code)
 
 
@@ -116,7 +122,9 @@ async def delete_pairing(
     store = get_local_pairing_store()
     await store.revoke()
     # 等鎖時可能有別的請求改過，這裡讀當下最新的世代號，兩步之間沒有 await
-    get_local_bridge().invalidate(store.generation())
+    bridge = get_local_bridge()
+    bridge.invalidate(store.generation())
+    bridge.log.write("pairing removed")
     return LocalJobAck()
 
 
@@ -204,14 +212,22 @@ async def hello(body: LocalHelloRequest, request: Request) -> LocalHelloResponse
     """
     if not is_loopback_host(request.headers.get("host")):
         raise ToukaException(ErrorCode.LOCAL_HELPER_BAD_REQUEST)
+    # 拒絕的原因只寫日誌（有限次），設定頁不受影響
+    log = get_local_bridge().log
     record = get_local_pairing_store().current()
     if record is None:
+        log.refused(Refusal.NOT_PAIRED)
         raise ToukaException(ErrorCode.LOCAL_HELPER_NOT_PAIRED)
     key = decision_key_from_hex(record.decision_key)
     if key is None:
+        log.refused(Refusal.NO_KEY)
         raise ToukaException(ErrorCode.LOCAL_HELPER_NEEDS_NEW_PAIRING)
     if not hmac.compare_digest(key_id(key), body.key_id):
+        log.refused(Refusal.OLD_PAIRING)
         raise ToukaException(ErrorCode.LOCAL_HELPER_PAIRING_CHANGED)
+    if body.protocol > PROTOCOL_VERSION:
+        # 小幫手看到 Touka 較舊就停，不會送 poll：不在這裡記，日誌會一行都沒有
+        log.refused(Refusal.TOUKA_OLDER)
     proof = sign_hello(key, nonce=body.helper_nonce, protocol=PROTOCOL_VERSION)
     return LocalHelloResponse(protocol=PROTOCOL_VERSION, proof=proof)
 
@@ -254,8 +270,10 @@ async def poll(
         hold=POLL_HOLD_SECONDS if keep_lease else 0,
         # 要求結束的租約不記成有效：之後的閘門與設定頁都不會把它當成還在
         lease=req.lease if keep_lease else None,
+        refused_lease=None if keep_lease else req.lease,
     )
     if response is None:
+        get_local_bridge().log.refused(Refusal.PAIRING_CHANGED)
         raise ToukaException(ErrorCode.LOCAL_HELPER_INVALID_TOKEN)
     mounts = host_mount_roots(
         settings.HOST_WORKSPACE_ROOT,
