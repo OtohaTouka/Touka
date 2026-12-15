@@ -1117,6 +1117,21 @@ def test_stopping_everything_with_a_locked_lease_file_says_so(main_window, monke
     assert (TRAY_TITLE, LEASE_REVOKE_PENDING_NOTICE) in window._tray.notices
 
 
+def test_stopping_everything_with_an_unreadable_lease_file_says_so(
+    main_window, monkeypatch
+) -> None:
+    """租約檔讀不到也刪不掉：主視窗說「讀不到」不是「存不進去」（DEV-B 第 3 輪）。"""
+    window, _switches, _helper = main_window
+    monkeypatch.setattr(window._service, "stop_running", lambda: None)
+    monkeypatch.setattr(window._lease, "unreadable", lambda: True)
+    monkeypatch.setattr(window._lease, "write_problem", lambda: "where-the-lease-file-is")
+    window._tray_menu.invoke(_menu_index(STEP_STOP_ALL))
+    assert window._notice.cget("text") == lease_revoke_pending_text(
+        "where-the-lease-file-is", unreadable=True
+    )
+    assert (TRAY_TITLE, LEASE_REVOKE_PENDING_NOTICE) in window._tray.notices
+
+
 def test_a_lease_event_is_said_and_notified_once(main_window) -> None:
     window, _switches, _helper = main_window
     window._lease.start_lease(object())

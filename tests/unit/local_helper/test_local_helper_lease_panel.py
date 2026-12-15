@@ -267,6 +267,17 @@ def test_an_unreadable_lease_file_is_named_and_can_be_revoked(setup, monkeypatch
     assert setup.said[-1] == lease_revoke_pending_text("where-the-lease-file-is", unreadable=True)
 
 
+def test_a_revoke_whose_end_record_is_not_saved_says_so(setup, monkeypatch) -> None:
+    """讀得到租約檔、但結束紀錄存不進去也刪不掉：說「存不進去」不是「讀不到」（DEV-B 第 3 輪）。"""
+    setup.register()
+    setup.panel.expand_for_lease()
+    setup.type_code(setup.code())
+    monkeypatch.setattr(setup.lease, "unreadable", lambda: False)
+    monkeypatch.setattr(setup.lease, "write_problem", lambda: "where-the-lease-file-is")
+    setup.panel._revoke.invoke()
+    assert setup.said[-1] == lease_revoke_pending_text("where-the-lease-file-is", unreadable=False)
+
+
 def test_removing_needs_a_code_and_ends_the_lease(setup) -> None:
     setup.register()
     setup.panel.expand_for_lease()
