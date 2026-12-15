@@ -93,6 +93,8 @@ async def test_shared_ui_contract_real_producer_and_owned_sqlite(
     monkeypatch.setattr(dispatcher_mod, "record_working_brain", Mock())
     trim = AsyncMock()
     monkeypatch.setattr(dispatcher_mod, "_maybe_trim_after_chat", trim)
+    admit = AsyncMock(wraps=session_service.admit_ui_stream)
+    monkeypatch.setattr(session_service, "admit_ui_stream", admit)
 
     async def generate():
         for frame in contract["generator_frames"]:
@@ -119,6 +121,7 @@ async def test_shared_ui_contract_real_producer_and_owned_sqlite(
         read.assert_not_awaited()
         save.assert_not_awaited()
         trim.assert_not_awaited()
+        admit.assert_not_awaited()  # 送出紀錄只在這裡寫：無痕不留（ADR-0357）
         return
     persisted = await session_service.read_persistence_snapshot(contract["session_id"], UI_OWNER)
     assert persisted.session["owner_user_id"] == contract["owner_user_id"]

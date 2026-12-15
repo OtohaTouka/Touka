@@ -109,8 +109,14 @@ describe('這則怎麼來的送給後端（ADR-0357）', () => {
   });
 
   it('改了哪一則：edited_from，不標 typed', async () => {
-    const { persistence } = await start({ editedFrom: 'u1', userText: '改過', parentId: null });
+    const { persistence } = await start({ editedFrom: { id: 'u1', text: 'u1' }, userText: '改過', parentId: null });
     expect(persistence).toMatchObject({ typed: false, edited_from: 'u1' });
+  });
+
+  it('打開編輯框時看到的不是現在那則的字：不說改了哪一則', async () => {
+    const { persistence } = await start({ editedFrom: { id: 'u1', text: '別人換過的字' }, userText: '改過', parentId: null });
+    expect(persistence.typed).toBe(false);
+    expect(persistence).not.toHaveProperty('edited_from');
   });
 
   it('什麼都沒說（點成品框、複製成新的一則）：不標 typed', async () => {

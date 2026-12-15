@@ -34,6 +34,11 @@ export const useInterjectionStore = create<InterjectionStoreState>((set, get) =>
   },
 }));
 
+/** 換帳號或換後端時清掉：沒送達的插話會自動送出，留著就變成下一個人說的話（ADR-0357）。 */
+export function clearInterjections(): void {
+  useInterjectionStore.setState({ bySession: {} });
+}
+
 /**
  * 套用一筆插話 SSE 事件。delivered：移出佇列，回傳要寫進助理節點的紀錄；
  * undelivered：標成未送達。其他事件不動、回傳 null。

@@ -4,7 +4,7 @@ import { getSystemEpoch } from '../lib/time_utils';
 import { toast } from 'sonner';
 import { getActiveConnection, getActiveProxyUrl, captureRequestScope, isRequestScopeCurrent } from '../lib/connections';
 import { resolveMentions } from '../lib/mentions';
-import type { TreeHistory } from '../lib/tree_history';
+import { lastVisibleId, type TreeHistory } from '../lib/tree_history';
 import type { ChatAttachment } from '../lib/chat/attachment';
 import { Session, BackendProtocol, SkillInstallRequest, AskUserRequest } from '../lib/types';
 import { useModels } from '../lib/providers/ModelProvider';
@@ -62,7 +62,7 @@ export function useChatStream({
     const scope = captureRequestScope();
     let sessionId = activeSessionId;
     const baseTree: TreeHistory = sessionId ? staticHistory : { messages: {}, currentId: null };
-    const finalParentId = parentIdOverride !== undefined ? parentIdOverride : baseTree.currentId;
+    const finalParentId = parentIdOverride !== undefined ? parentIdOverride : lastVisibleId(baseTree);
 
     // 還不知道要用哪個模型就不送（不管有沒有開著對話）：剛載入時清單還沒回來、剛開的新對話也還沒綁模型。
     // 不建對話、不寫回空白模型、不清輸入框；提示照清單狀態說清楚是哪一種。

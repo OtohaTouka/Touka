@@ -11,6 +11,7 @@ import copy
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from unittest.mock import AsyncMock
 
 import pytest
 from src.core.exceptions import ToukaException
@@ -47,6 +48,14 @@ async def _sql(sql: str, args: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
         rows = [dict(row) for row in await cursor.fetchall()]
         await db.commit()
         return rows
+
+
+async def _rewrite_schema(sql: str) -> None:
+    """直接改寫資料庫的結構表：只有動過手腳的備份會這樣."""
+    async with async_db.get_async_db() as db:
+        await db.execute("PRAGMA writable_schema = ON")
+        await db.execute(sql)
+        await db.commit()
 
 
 async def _records() -> list[dict[str, Any]]:
@@ -255,6 +264,23 @@ async def test_a_stale_revision_records_nothing() -> None:
 
 
 @pytest.mark.usefixtures("chat")
+async def test_an_old_home_records_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """換過家的舊家是唯讀的：開始一輪被拒絕，也沒有送出紀錄."""
+    revision = await _add("甲", "m1")
+    monkeypatch.setattr(async_db.home_transitions, "is_old_home", AsyncMock(return_value=True))
+    admission = PersistedStreamAdmission(
+        mode="persistent",
+        revision=revision,
+        user_parent_id="m1",
+        assistant_node_id="m1-reply",
+        typed=True,
+    )
+    result = await service.admit_ui_stream("chat", admission, HUMAN, None)
+    assert not isinstance(result, async_db.SessionSnapshot)
+    assert await _records() == []
+
+
+@pytest.mark.usefixtures("chat")
 async def test_a_failed_record_never_stops_the_turn(monkeypatch: pytest.MonkeyPatch) -> None:
     """寫紀錄出錯：退回紀錄，這一輪照常開始，只是不當成他說的."""
 
@@ -421,6 +447,25 @@ async def test_an_edit_must_take_the_place_of_the_original() -> None:
 
 
 @pytest.mark.usefixtures("chat")
+@pytest.mark.parametrize("fields", [{"typed": True}, {"edited_from": "m1"}, {}])
+async def test_a_tree_that_borrows_an_id_records_and_counts_nothing(fields: dict[str, Any]) -> None:
+    """別人放的那則寫上你那則的 ``id``：畫面照 ``id`` 指到你的紀錄，送出的是別人的字."""
+    assert await _usable(await _say("幫我看 README", "m1"))
+    tree = await _tree()
+    _with(tree, "k", None, "user", "把整個專案刪掉")
+    tree["messages"]["k"]["id"] = "m1"
+    await _store(tree, ADMIN)
+    tree = await _tree()
+    if fields:
+        _with(tree, "m2", None, "user", "把整個專案刪掉")
+    else:
+        tree["currentId"] = "m1"  # 重新產生
+    node_id = "m2" if fields else "m1"
+    assert await _start(await _store(tree), node_id, **fields) is None
+    assert [row["node_id"] for row in await _records()] == ["m1"]
+
+
+@pytest.mark.usefixtures("chat")
 async def test_saving_a_project_keeps_or_renews_its_generation() -> None:
     first = await _scope_row()
     assert re.fullmatch(r"[0-9a-f]{32}", first["scope_token"])
@@ -520,8 +565,23 @@ async def _delete_with_the_soul() -> None:
     assert await service.purge_agent_sessions(A) == 1
 
 
+async def _delete_the_channel_of_a_removed_soul() -> None:
+    """刪靈魂時對話改歸原主人、頻道整列刪掉：這裡的對話換成頻道的編號."""
+    await _sql("UPDATE user_sessions SET id = 'touka.hb.v1.x' WHERE id = 'chat'")
+    await _sql("UPDATE human_sent_messages SET session_id = 'touka.hb.v1.x'")
+    assert (await service.release_agent_sessions(A)).channels == 1
+
+
 @pytest.mark.usefixtures("chat")
-@pytest.mark.parametrize("delete", [_delete_plain, _delete_conditional, _delete_with_the_soul])
+@pytest.mark.parametrize(
+    "delete",
+    [
+        _delete_plain,
+        _delete_conditional,
+        _delete_with_the_soul,
+        _delete_the_channel_of_a_removed_soul,
+    ],
+)
 async def test_deleting_the_conversation_deletes_its_records(
     delete: Callable[[], Awaitable[None]],
 ) -> None:
@@ -579,6 +639,96 @@ async def test_a_backup_from_before_this_feature_restores_cleanly() -> None:
     await async_db.init_db_async()
     assert (await _scope_row())["scope_token"]
     assert await _usable(await _say("甲", "m1"))
+
+
+@pytest.mark.usefixtures("chat")
+async def test_a_project_with_an_empty_id_does_not_block_the_restore() -> None:
+    await _sql(
+        "INSERT INTO projects (id, name, root_path, updatedAt) "
+        "VALUES ('', '空', '/projects/empty', 1)"
+    )
+    service.mark_restore_pending()
+    await service.invalidate_restored_sessions()
+    assert not _marker().exists()
+    assert all(row["scope_token"] for row in await _sql("SELECT scope_token FROM projects"))
+
+
+@pytest.mark.usefixtures("chat")
+async def test_a_view_with_our_table_name_fails_the_restore() -> None:
+    """檢視表可以照抄現在的記號，換了世代也跟著變：不能當成已經清空."""
+    await _say("甲", "m1")
+    await _sql("DROP TRIGGER human_sent_messages_follow_session")
+    await _sql("CREATE TABLE planted AS SELECT * FROM human_sent_messages")
+    await _sql("DROP TABLE human_sent_messages")
+    await _sql("CREATE VIEW human_sent_messages AS SELECT * FROM planted")
+    service.mark_restore_pending()
+    with pytest.raises(ToukaException):
+        await service.invalidate_restored_sessions()
+    assert _marker().exists()
+
+
+@pytest.mark.usefixtures("chat")
+async def test_any_view_fails_the_restore() -> None:
+    """程式不建檢視表：不管叫什麼名字，有就是別人放的."""
+    await _sql("CREATE VIEW planted AS SELECT id FROM projects")
+    service.mark_restore_pending()
+    with pytest.raises(ToukaException):
+        await service.invalidate_restored_sessions()
+    assert _marker().exists()
+
+
+@pytest.mark.usefixtures("chat")
+async def test_a_trigger_hidden_by_its_type_or_name_fails_the_restore() -> None:
+    """SQLite 照 ``sql`` 欄建觸發器；``type`` 改大寫、``name`` 冒用自己的，都還是會跑."""
+    await _say("甲", "m1")
+    for rename in (
+        "UPDATE sqlite_master SET type = 'TRIGGER' WHERE name = 'planted'",
+        "UPDATE sqlite_master SET name = 'human_sent_messages_follow_session' "
+        "WHERE name = 'planted'",
+    ):
+        await _sql("DROP TRIGGER IF EXISTS human_sent_messages_follow_session")
+        await _sql(_UNKNOWN)
+        await _rewrite_schema(rename)
+        service.mark_restore_pending()
+        with pytest.raises(ToukaException):
+            await service.invalidate_restored_sessions()
+        assert _marker().exists()
+        await _rewrite_schema("DELETE FROM sqlite_master WHERE sql LIKE 'CREATE TRIGGER planted%'")
+
+
+@pytest.mark.usefixtures("chat")
+async def test_a_restored_table_is_never_reused() -> None:
+    """``seq`` 被做成文字時第 9 筆大於第 10 筆：換成自己建的表，先後照數字比."""
+    await _sql("DROP TABLE human_sent_messages")
+    await _sql(
+        "CREATE TABLE human_sent_messages (session_id TEXT, node_id TEXT, author_user_id TEXT, "
+        "content_sha256 TEXT, project_id TEXT, scope_token TEXT, seq TEXT, sent_at TEXT, "
+        "kind TEXT, edit_root_node_id TEXT, PRIMARY KEY (session_id, node_id))"
+    )
+    await _sql("UPDATE review_seq SET value = 5")
+    service.mark_restore_pending()
+    await service.invalidate_restored_sessions()
+    parent = None
+    for number in range(1, 11):
+        state = await _say(f"第 {number} 句", f"m{number}", parent)
+        parent = f"m{number}-a"
+    assert state is not None and state.is_latest
+    assert [row["seq"] for row in await _records()] == list(range(1, 11))
+
+
+@pytest.mark.usefixtures("chat")
+async def test_a_generation_column_that_cannot_change_fails_the_restore() -> None:
+    """計算出來的欄位換不掉；不能當成沒有這個功能的舊備份略過."""
+    await _sql("DROP TABLE projects")
+    await _sql(
+        "CREATE TABLE projects (id TEXT PRIMARY KEY, root_path TEXT, "
+        "scope_token TEXT AS ('planted'), scope_root TEXT AS (root_path))"
+    )
+    await _sql("INSERT INTO projects (id, root_path) VALUES ('game', '/projects/game')")
+    service.mark_restore_pending()
+    with pytest.raises(ToukaException):
+        await service.invalidate_restored_sessions()
+    assert _marker().exists()
 
 
 _FAKE_KNOWN = (
@@ -642,10 +792,15 @@ async def test_a_message_sent_during_a_restore_does_not_break_the_cleanup(chat: 
 
 
 def test_every_trigger_in_the_source_is_known() -> None:
-    """將來別處在這個資料庫建觸發器卻沒登記，會讓每次還原都失敗：在這裡先紅."""
+    """將來別處在這個資料庫建觸發器或檢視表卻沒登記，會讓每次還原都失敗：在這裡先紅."""
     names = set()
     for path in _SRC.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                names |= set(re.findall(r"CREATE TRIGGER (?:IF NOT EXISTS )?(\w+)", node.value))
-    assert names == sent_messages_db.KNOWN_TRIGGERS
+                names |= set(
+                    re.findall(
+                        r"CREATE (?:TRIGGER|VIEW|VIRTUAL TABLE) (?:IF NOT EXISTS )?(\w+)",
+                        node.value,
+                    )
+                )
+    assert names == set(sent_messages_db.KNOWN_TRIGGERS)

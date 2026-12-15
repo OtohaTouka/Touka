@@ -95,9 +95,10 @@ export function buildUserTurnTree(
   return { tree: { ...baseTree, messages, currentId: userMsgId }, userMsgId };
 }
 
-/** 重新產生（ADR-0357）：沿用原本那則 user 訊息當這一輪的基底，不建新節點。 */
-export function continueFromUserNode(tree: TreeHistory, userId: string): TreeHistory {
-  if (tree.messages[userId]?.role !== 'user') throw new Error('Stream parent is no longer present');
+/** 重新產生（ADR-0357）：沿用原本那則 user 訊息當這一輪的基底，不建新節點。`text` 是要送給模型的文字，和那則不同就不送。 */
+export function continueFromUserNode(tree: TreeHistory, userId: string, text: string): TreeHistory {
+  const node = tree.messages[userId];
+  if (node?.role !== 'user' || node.content !== text) throw new Error('Stream parent is no longer present');
   return { ...tree, currentId: userId };
 }
 

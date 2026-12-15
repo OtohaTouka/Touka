@@ -172,6 +172,53 @@ def test_the_marker_is_back_after_every_database(
     assert marker.exists()  # 最後一個不是資料庫：靠結束時那一次
 
 
+def test_the_marker_is_there_when_a_database_lands(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """換上資料庫之後馬上被強制結束：標記要在換上之前就寫回去."""
+    site.write_zip({"data/ui_sessions.db": b"2"})
+    marker = site.marker(site.backup_root)
+    real_extract, real_move = zipfile.ZipFile.extract, site.mod.shutil.move
+    seen: list[bool] = []
+
+    def extract(archive: zipfile.ZipFile, member: str, path: Any) -> str:
+        marker.unlink(missing_ok=True)  # Proxy 這時做完失效
+        return real_extract(archive, member, path)
+
+    def move(src: Path, dst: Path) -> Any:
+        seen.append(marker.exists())
+        return real_move(src, dst)
+
+    monkeypatch.setattr(zipfile.ZipFile, "extract", extract)
+    monkeypatch.setattr(site.mod.shutil, "move", move)
+    site.restore()
+    assert seen == [True]
+
+
+def test_a_briefly_locked_marker_does_not_stop_the_restore(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows 上防毒剛好占用標記檔：隔一下再試，不要讓還原停在一半."""
+    site.write_zip({"data/ui_sessions.db": b"2"})
+    marker = site.marker(site.backup_root)
+    real_replace = Path.replace
+    calls: list[Path] = []
+
+    def replace(path: Path, target: Path) -> Path:
+        if Path(target) == marker:
+            calls.append(path)
+            if len(calls) == 2:
+                raise PermissionError(13, "locked")
+        return real_replace(path, target)
+
+    monkeypatch.setattr(site.mod, "PUBLISH_RETRY_DELAY_S", 0)
+    monkeypatch.setattr(Path, "replace", replace)
+    site.restore()
+    assert len(calls) == 5  # 放好、換上資料庫之前（鎖住一次再試）與之後、結束時
+    assert (site.backup_root / "ui_sessions.db").read_bytes() == b"2"
+    assert marker.exists()
+
+
 def test_a_restore_that_fails_halfway_leaves_the_marker(
     site: Site, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -241,5 +288,5 @@ async def test_the_next_start_forgets_the_restored_words(
         row = await cursor.fetchone()
         assert row is not None and row[0] == 0
         cursor = await db.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'")
-        assert {item[0] for item in await cursor.fetchall()} == sent_messages_db.KNOWN_TRIGGERS
+        assert {item[0] for item in await cursor.fetchall()} == set(sent_messages_db.KNOWN_TRIGGERS)
     assert (await raw_row())["session_scope_version"] == 0

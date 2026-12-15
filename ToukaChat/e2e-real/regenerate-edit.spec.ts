@@ -49,6 +49,13 @@ test("送出、重新產生、改自己的話、改 AI 的回覆", async ({ page
   expect(sentRecords(id)).toHaveLength(1);
   await shot(page, info, "regenerated");
 
+  // 刪掉新回覆：回到舊回覆；後面的下一則接在它後面（最後核對送給模型的內容）
+  await message(page, FAKE_TEXT_REPLY).hover();
+  await page.getByTitle("刪除此訊息及其後續").click();
+  await expect(page.getByText("2/2", { exact: true })).toHaveCount(0);
+  await settled(page, 1);
+  expect(await savedMessages(token, id)).toHaveLength(2);
+
   // 改 AI 的回覆：不送出、編輯框關掉、重新整理後還在
   const before = (await modelCalls()).length;
   await message(page, FAKE_TEXT_REPLY).hover();

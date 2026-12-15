@@ -94,8 +94,8 @@ export interface StartStreamParams {
   origin?: MessageNode['origin'];
   /** 這則剛從輸入框送出（含沒送達、回合結束後自動送出的插話）：伺服器據此記下是你說的（ADR-0357）。 */
   typed?: boolean;
-  /** 這則是改了哪一則之後重送的。 */
-  editedFrom?: string;
+  /** 這則是改了哪一則之後重送的；`text` 是打開編輯框時看到的原文，和現在那則不同就不告訴伺服器。 */
+  editedFrom?: { id: string; text: string };
   /** 重新產生：沿用這則 user 訊息，不建新的；`userText`、`attachment` 照那則給。 */
   reuseUserId?: string;
 }
@@ -344,7 +344,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     const sentAt = getSystemEpoch();
     const initial = getSession(sessionId);
     const initialTree = initial ? migrateFlatToTree(initial.messages) : baseTree;
-    const withUserTurn = (base: TreeHistory) => reuseUserId ? continueFromUserNode(base, reuseUserId)
+    const withUserTurn = (base: TreeHistory) => reuseUserId ? continueFromUserNode(base, reuseUserId, userText)
       : buildUserTurnTree(base, { userText, attachment, parentId, userMsgId, timestamp: sentAt, origin }).tree;
     let userTree: TreeHistory;
     try { userTree = withUserTurn(initialTree); }
@@ -407,7 +407,8 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
         ui_persistence: incognito ? { mode: 'incognito', user_parent_id: userMsgId, assistant_node_id: assistantMsgId } :
           { mode: 'persistent', revision: saved.status === 'saved' ? saved.revision : '',
             user_parent_id: userMsgId, assistant_node_id: assistantMsgId,
-            typed: typed === true, ...(editedFrom && { edited_from: editedFrom }) } },
+            typed: typed === true, ...(editedFrom && initialTree.messages[editedFrom.id]?.content === editedFrom.text
+              && { edited_from: editedFrom.id }) } },
       onChunk, onDone, onError, onEvent, controller.signal, onBeforeSend, onThinking,
     );
 

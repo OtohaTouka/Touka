@@ -1346,7 +1346,7 @@ class SessionService:
             if resource_manager.exists(get_db_path()):
                 async with get_async_db() as db:
                     await db.execute("BEGIN IMMEDIATE")
-                    await sent_messages_db.reset_triggers(db)  # 在任何寫入之前
+                    await sent_messages_db.drop_foreign_schema(db)  # 在任何寫入之前
                     cursor = await db.execute("PRAGMA table_info(user_sessions)")
                     columns = {row["name"] for row in await cursor.fetchall()}
                     # 缺表或欄位留給正常啟動 migration，新增標記預設即為 0。

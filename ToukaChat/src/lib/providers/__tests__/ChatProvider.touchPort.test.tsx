@@ -73,11 +73,11 @@ describe('ChatProvider 點擊送出口（ADR-0348 修訂 B2）', () => {
     const origins = () => h.sendStream.mock.calls.map((call) => call[5]?.origin);
     await act(async () => { result.current.handleRegenerate('a1'); });
     expect(h.sendStream.mock.calls[0][5]).toEqual({ reuseUserId: 'u1' });
-    await act(async () => { result.current.handleEditMessage('u1', '改過的字'); });
-    expect(h.sendStream.mock.calls[1][5]).toEqual({ origin: 'touch', editedFrom: 'u1' });
+    await act(async () => { result.current.handleEditMessage('u1', '改過的字', 'u1'); });
+    expect(h.sendStream.mock.calls[1][5]).toEqual({ origin: 'touch', editedFrom: { id: 'u1', text: 'u1' } });
     h.sendStream.mockClear();
     await act(async () => { result.current.handleRegenerate('a2'); });
-    await act(async () => { result.current.handleEditMessage('u2', '改過的字'); });
+    await act(async () => { result.current.handleEditMessage('u2', '改過的字', 'u2'); });
     await act(async () => { await result.current.handleSend('hi'); });
     expect(origins()).toEqual([undefined, undefined, undefined]);
   });

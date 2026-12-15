@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useState, useCallback, useRef, useEffect } from "react";
-import { TreeHistory, MessageNode, migrateFlatToTree } from "../tree_history";
+import { TreeHistory, MessageNode, lastVisibleId, migrateFlatToTree } from "../tree_history";
 import { editNodeContent } from "../stream_tree";
 import { getActiveProxyUrl, fetchTouka, captureRequestScope, isRequestScopeCurrent } from "../connections";
 import { useArtifacts } from "@/hooks/useArtifacts";
@@ -45,7 +45,8 @@ interface ChatContextType {
   handleDeleteMessage: (id: string) => void;
   handleSwitchMessage: (id: string) => void;
   handleRegenerate: (id: string) => void;
-  handleEditMessage: (id: string, newContent: string) => void;
+  /** `openedWith`：打開編輯框時看到的原文。 */
+  handleEditMessage: (id: string, newContent: string, openedWith: string) => void;
   handleUpdateSessionMessages: (id: string, newMessages: MessageNode[], expectedBase?: Session) => Promise<SaveResult>;
   handleSetProject: (sessionId: string, projectId: string | null) => Promise<void>;
   authLevel: string;
@@ -426,7 +427,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         };
       }
 
-      return { messages: newMessages, currentId: newCurrentId };
+      // 刪掉重新產生的回覆後，停在畫面上看到的舊回覆，不停在中間那則（後端寫進對話時也接在這裡）
+      return { messages: newMessages, currentId: lastVisibleId({ messages: newMessages, currentId: newCurrentId }) };
     };
     const updatedAt = getSystemEpoch();
     setHistory(changeTree);
@@ -444,26 +446,27 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
 
   const handleRegenerate = useCallback((id: string) => {
     const msg = history.messages[id];
-    if (!msg || !msg.parentId) return;
-    const parentMsg = history.messages[msg.parentId];
+    const parentId = msg?.parentId;
+    if (!parentId) return;
+    const parentMsg = history.messages[parentId];
     if (!parentMsg || isSending) return;
-    if (parentMsg.role === 'user') { // 沿用原本那則（ADR-0357）：附件照那則的，不動輸入框
+    if (parentMsg.role === 'user') { // 沿用原本那則（ADR-0357）：文字、附件照那則的，不動輸入框
       useArtifacts.getState().setManuallyClosed(false);
       void trackSend(() => handleSendStream(parentMsg.content, parentMsg.attachment ?? null, parentMsg.parentId,
-        resetTouchStreak, undefined, { reuseUserId: parentMsg.id }));
+        resetTouchStreak, undefined, { reuseUserId: parentId }));
       return;
     }
     // 上一則不是你的訊息（例如靈魂連續說了兩則）：照舊複製成新的一則，不算你打的字
     void trackSend(() => sendTurn({ origin: parentMsg.origin }, parentMsg.content, msg.parentId));
   }, [history, isSending, trackSend, handleSendStream, sendTurn]);
 
-  const handleEditMessage = useCallback((id: string, newContent: string) => {
+  const handleEditMessage = useCallback((id: string, newContent: string, openedWith: string) => {
     const msg = history.messages[id];
     if (!msg) return;
     if (msg.content === newContent) return;
     if (msg.role === 'user') {
       // 點成品框送出的，改過重送後仍然不算你打的字
-      void trackSend(() => sendTurn({ origin: msg.origin, editedFrom: msg.id }, newContent, msg.parentId));
+      void trackSend(() => sendTurn({ origin: msg.origin, editedFrom: { id: msg.id, text: openedWith } }, newContent, msg.parentId));
       return;
     }
     if (isSending || !newContent.trim()) return;

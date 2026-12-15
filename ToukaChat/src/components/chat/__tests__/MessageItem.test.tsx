@@ -66,14 +66,24 @@ describe('MessageItem', () => {
 
     it('改 AI 的回覆是就地改：存完關掉編輯框', () => {
       const { handleEditMessage, setEditingMessageId } = edit('2');
-      expect(handleEditMessage).toHaveBeenCalledWith('2', '改過');
+      expect(handleEditMessage).toHaveBeenCalledWith('2', '改過', '');
       expect(setEditingMessageId).toHaveBeenCalledWith(null);
     });
 
     it('改自己的話是送出新的一則：編輯框照舊', () => {
       const { handleEditMessage, setEditingMessageId } = edit('1');
-      expect(handleEditMessage).toHaveBeenCalledWith('1', '改過');
+      expect(handleEditMessage).toHaveBeenCalledWith('1', '改過', '');
       expect(setEditingMessageId).not.toHaveBeenCalled();
+    });
+
+    it('一起交出打開編輯框時看到的原文，不是後來被換掉的', () => {
+      const calls = { handleEditMessage: vi.fn(), setEditingMessageId: vi.fn() };
+      const msg = mockHistory.messages['1'] as any;
+      const { rerender } = render(<MessageItem {...defaultProps} {...calls} msg={msg} />);
+      fireEvent.click(screen.getByTitle('編輯'));
+      rerender(<MessageItem {...defaultProps} {...calls} msg={{ ...msg, content: '別人換的字' }} editingMessageId="1" editValue="改過" />);
+      fireEvent.click(screen.getByRole('button', { name: '儲存並重送' }));
+      expect(calls.handleEditMessage).toHaveBeenCalledWith('1', '改過', msg.content);
     });
 
     it.each([{ isSending: true }, { editValue: '  ' }])('%o：不能存，改到一半的字還在', (props) => {

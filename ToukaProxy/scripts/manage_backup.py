@@ -24,7 +24,7 @@ import sys
 import tempfile
 import time
 import zipfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -524,7 +524,7 @@ def _write_atomically(dst: Path, data: bytes) -> None:
             os.fsync(handle.fileno())
         with contextlib.suppress(FileNotFoundError):
             shutil.copymode(dst, tmp)
-        tmp.replace(dst)
+        _replace_with_retry(tmp, dst)
     finally:
         with contextlib.suppress(FileNotFoundError):
             tmp.unlink()
@@ -1296,7 +1296,7 @@ class RestoreMarker:
     """資料根的還原標記：寫任何東西之前放好，離開時（成功或失敗）再放一次.
 
     停不掉容器或用了 ``--no-docker`` 時，Proxy 可能在途中重啟、先做了失效並刪掉標記，之後腳本才把
-    資料庫蓋回去。所以每寫完一個資料庫、離開時都重寫，下次啟動會再失效一次。
+    資料庫蓋回去。所以換上每個資料庫的前後、離開時都重寫，下次啟動會再失效一次。
     """
 
     def __init__(self) -> None:
@@ -1320,6 +1320,16 @@ class RestoreMarker:
         """再寫一次；還沒放過就不做."""
         if self._path is not None:
             _write_atomically(self._path, RESTORE_PENDING_CONTENT)
+
+    @contextlib.contextmanager
+    def around(self, arcname: str) -> Iterator[None]:
+        """換上資料庫的前後各重寫一次：換上之後馬上被強制結束，旁邊也有標記；其他檔案不做."""
+        is_database = os.path.normcase(arcname).endswith(_ROOT_DB_SUFFIX)
+        if is_database:
+            self.renew()
+        yield
+        if is_database:
+            self.renew()
 
     def __enter__(self) -> "RestoreMarker":
         return self
@@ -1442,15 +1452,14 @@ class RestoreEngine:
                     dst = Path(target_data_path) / arcname
                     # Ensure parent dir exists
                     Path(Path(dst).parent).mkdir(parents=True, exist_ok=True)
-                    if Path(src).exists():
-                        if Path(src).is_dir():
-                            if Path(dst).exists():
-                                shutil.rmtree(dst)
-                            shutil.move(src, dst)
-                        else:
-                            shutil.move(src, dst)
-                    if os.path.normcase(arcname).endswith(_ROOT_DB_SUFFIX):
-                        marker.renew()
+                    with marker.around(arcname):
+                        if Path(src).exists():
+                            if Path(src).is_dir():
+                                if Path(dst).exists():
+                                    shutil.rmtree(dst)
+                                shutil.move(src, dst)
+                            else:
+                                shutil.move(src, dst)
 
             # Cleanup empty extracted structure
             config_tmp = Path(self.resolver.get_proxy_config_dir()) / "config"

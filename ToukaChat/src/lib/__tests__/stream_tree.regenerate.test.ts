@@ -21,7 +21,7 @@ const texts = (value: TreeHistory) => getLinearMessages(value).map(message => me
 
 describe('continueFromUserNode', () => {
   it('停在原本那則、不加新的訊息；接上的新回覆和舊回覆並列', () => {
-    const base = continueFromUserNode(tree(), 'u2');
+    const base = continueFromUserNode(tree(), 'u2', 'u2');
     expect(base.currentId).toBe('u2');
     expect(Object.keys(base.messages)).toHaveLength(4);
     const next = appendAssistantNode(base, 'a3').tree;
@@ -30,18 +30,22 @@ describe('continueFromUserNode', () => {
   });
 
   it.each(['a1', 'gone'])('%s 不是一則 user 訊息就丟例外', (id) => {
-    expect(() => continueFromUserNode(tree(), id)).toThrow();
+    expect(() => continueFromUserNode(tree(), id, id)).toThrow();
+  });
+
+  it('那則的文字和要送的不同（中途被別人換掉）就丟例外', () => {
+    expect(() => continueFromUserNode(tree(), 'u2', '別的字')).toThrow();
   });
 });
 
 describe('dropBlockedReply', () => {
   it('只拿掉新的空回覆，位置放回原處；原本那則和舊回覆都在', () => {
-    const started = appendAssistantNode(continueFromUserNode(tree(), 'u2'), 'a3').tree;
+    const started = appendAssistantNode(continueFromUserNode(tree(), 'u2', 'u2'), 'a3').tree;
     expect(dropBlockedReply(started, 'a3', 'a2')).toEqual(tree());
   });
 
   it('原處已經不在：停在那則 user 訊息', () => {
-    const started = appendAssistantNode(continueFromUserNode(tree(), 'u2'), 'a3').tree;
+    const started = appendAssistantNode(continueFromUserNode(tree(), 'u2', 'u2'), 'a3').tree;
     expect(dropBlockedReply(started, 'a3', 'gone').currentId).toBe('u2');
     expect(dropBlockedReply(started, 'a3', null).currentId).toBe('u2');
   });

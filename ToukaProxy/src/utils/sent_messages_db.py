@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import secrets
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
@@ -44,14 +45,18 @@ _SEED_SEQ = "INSERT OR IGNORE INTO review_seq (id, value) VALUES (1, 0)"
 _NEXT_SEQ = "UPDATE review_seq SET value = value + 1 WHERE id = 1 RETURNING value"
 
 # 刪對話時一起刪紀錄，涵蓋所有刪除的路徑與將來新加的。還原失效時會刪掉再用同一個常數重建
-SESSION_DELETE_TRIGGER: Final = "human_sent_messages_follow_session"
-KNOWN_TRIGGERS: Final = frozenset({SESSION_DELETE_TRIGGER})
 _CREATE_TRIGGER = (
     "CREATE TRIGGER IF NOT EXISTS human_sent_messages_follow_session "
     "AFTER DELETE ON user_sessions BEGIN "
     "DELETE FROM human_sent_messages WHERE session_id = OLD.id; END"
 )
-_DROP_TRIGGER = "DROP TRIGGER IF EXISTS human_sent_messages_follow_session"
+# 這個資料庫裡自己建的觸發器與刪掉它的句子；新增觸發器要登記、並在 forget_all 重建
+KNOWN_TRIGGERS: Final = {
+    "human_sent_messages_follow_session": (
+        "DROP TRIGGER IF EXISTS human_sent_messages_follow_session"
+    ),
+}
+_PLAIN_OBJECT = re.compile(r"CREATE (?:TABLE|(?:UNIQUE )?INDEX)\s")
 
 _READ_RECORD = "SELECT * FROM human_sent_messages WHERE session_id = ? AND node_id = ?"
 _INSERT_RECORD = (
@@ -99,6 +104,17 @@ def _nodes(session: dict[str, Any] | None) -> dict[str, Any]:
     return nodes if isinstance(nodes, dict) else {}
 
 
+def _ids_agree(nodes: dict[str, Any]) -> bool:
+    """每一則自己寫的 ``id`` 和它在樹裡的編號相同（沒寫也可以）.
+
+    不同的樹不認任何送出紀錄：畫面可能拿 ``id`` 指你那則，顯示與送出的卻是別人放的這一則。
+    """
+    return all(
+        isinstance(node, dict) and (not node.get("id") or node["id"] == key)
+        for key, node in nodes.items()
+    )
+
+
 async def prepare_tables(db: aiosqlite.Connection) -> None:
     """每次啟動：建表、序號、刪除觸發器與專案世代的欄位；``user_sessions``、``projects`` 要先在."""
     cursor = await db.execute("PRAGMA table_info(projects)")
@@ -108,10 +124,16 @@ async def prepare_tables(db: aiosqlite.Connection) -> None:
     if "scope_root" not in columns:
         await db.execute("ALTER TABLE projects ADD COLUMN scope_root TEXT")
     await _fill_missing_scopes(db)
+    await _create_tables(db)
+
+
+async def _create_tables(db: aiosqlite.Connection) -> None:
     await db.execute(_CREATE_MESSAGES)
     await db.execute(_CREATE_SEQ)
     await db.execute(_SEED_SEQ)
-    await db.execute(_CREATE_TRIGGER)
+    cursor = await db.execute("PRAGMA table_info(user_sessions)")
+    if await cursor.fetchone() is not None:  # 舊備份可能缺這張表：留給正常啟動建
+        await db.execute(_CREATE_TRIGGER)
 
 
 def new_scope_token() -> str:
@@ -196,7 +218,10 @@ async def _record_turn(
     fresh: FreshSave | None,
 ) -> SentState | None:
     session_id, node_id = session["id"], admission.user_parent_id
-    now = content_fingerprint(_nodes(session)[node_id].get("content"))
+    nodes = _nodes(session)
+    if not _ids_agree(nodes):
+        return None
+    now = content_fingerprint(nodes[node_id].get("content"))
     written = False
     if now is not None and _just_saved(fresh, admission, requester_id):
         project_id = session.get("project_id")
@@ -282,50 +307,52 @@ async def _token_of(db: aiosqlite.Connection, project_id: str | None) -> str | N
     return row[0] if row is not None else None
 
 
-async def _has_object(db: aiosqlite.Connection, kind: str, name: str) -> bool:
-    cursor = await db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?", (kind, name)
-    )
-    return await cursor.fetchone() is not None
+async def drop_foreign_schema(db: aiosqlite.Connection) -> None:
+    """還原失效的第一步：在任何寫入之前，只留一般的資料表與索引；有別的就失敗、留下標記.
 
-
-async def reset_triggers(db: aiosqlite.Connection) -> None:
-    """還原失效的第一步：還原進來的資料庫可能自帶觸發器，在任何寫入之前先處理.
-
-    名單裡的刪掉、用自己的常數重建（同名的可能是假的）；名單外的不動態刪（禁令 24），直接失敗。
+    還原進來的資料庫可能自帶觸發器或檢視表。自己的觸發器先刪掉（同名的可能是假的），最後由
+    ``forget_all`` 用自己的常數重建；刪完還有的不動態刪（禁令 24）。SQLite 照 ``sql`` 欄建物件，
+    ``type``、``name`` 兩欄可以被改寫，所以只看 ``sql``。
     """
-    cursor = await db.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'")
-    names = {row[0] for row in await cursor.fetchall()}
-    if names - KNOWN_TRIGGERS:
+    for drop in KNOWN_TRIGGERS.values():
+        await db.execute(drop)
+    cursor = await db.execute("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL")
+    if not all(_PLAIN_OBJECT.match(row[0]) for row in await cursor.fetchall()):
         raise SentRecordError
-    await db.execute(_DROP_TRIGGER)
-    # 舊備份可能缺其中一張表：留給正常啟動建（``prepare_tables``）
-    if await _has_object(db, "table", "human_sent_messages") and await _has_object(
-        db, "table", "user_sessions"
-    ):
-        await db.execute(_CREATE_TRIGGER)
 
 
 async def forget_all(db: aiosqlite.Connection) -> None:
-    """還原失效：清空送出紀錄、換掉每個專案的記號，提交前核對真的做到；做不到就失敗.
+    """還原失效：換掉每個專案的記號，再把送出紀錄與序號換成自己建的空表.
 
-    功能上線前的舊備份沒有表或欄位：略過，下次啟動會補上新記號，效果相同。
+    不沿用還原進來的表：欄位可能被改過（``seq`` 變成文字，先後就比錯）。序號從頭算，所以存了
+    序號的表都要在這裡一起清空。
     """
-    if await _has_object(db, "table", "human_sent_messages"):
-        await db.execute("DELETE FROM human_sent_messages")
-        cursor = await db.execute("SELECT COUNT(*) FROM human_sent_messages")
-        left = await cursor.fetchone()
-        if left is None or left[0] != 0:
-            raise SentRecordError
-    cursor = await db.execute("PRAGMA table_info(projects)")
+    await _renew_every_scope(db)
+    await db.execute("DROP TABLE IF EXISTS human_sent_messages")
+    await db.execute("DROP TABLE IF EXISTS review_seq")
+    await _create_tables(db)
+
+
+async def _renew_every_scope(db: aiosqlite.Connection) -> None:
+    """換完再讀一次核對，有一個沒換到就失敗；功能上線前的備份沒有欄位，下次啟動會補新的.
+
+    用 rowid 對列：專案編號沒有限制格式，空的也要換得到（不然每次還原都失敗）。
+    """
+    # xinfo 含計算出來的欄位：那種換不掉，照樣往下做才會失敗
+    cursor = await db.execute("PRAGMA table_xinfo(projects)")
     if not {row[1] for row in await cursor.fetchall()} >= PROJECT_INTERNAL_COLUMNS:
         return
-    cursor = await db.execute("SELECT id, scope_token FROM projects")
-    for project_id, old in [(row[0], row[1]) for row in await cursor.fetchall()]:
+    old = await _tokens_by_row(db)
+    for row_id in old:
         await db.execute(
-            "UPDATE projects SET scope_token = ?, scope_root = root_path WHERE id = ?",
-            (new_scope_token(), project_id),
+            "UPDATE projects SET scope_token = ?, scope_root = root_path WHERE rowid = ?",
+            (new_scope_token(), row_id),
         )
-        fresh = await _token_of(db, project_id)
-        if not fresh or fresh == old:
-            raise SentRecordError
+    fresh = await _tokens_by_row(db)
+    if any(not fresh.get(row_id) or fresh[row_id] == token for row_id, token in old.items()):
+        raise SentRecordError
+
+
+async def _tokens_by_row(db: aiosqlite.Connection) -> dict[int, str | None]:
+    cursor = await db.execute("SELECT rowid, scope_token FROM projects")
+    return {row[0]: row[1] for row in await cursor.fetchall()}
