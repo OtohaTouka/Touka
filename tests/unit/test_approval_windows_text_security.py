@@ -19,6 +19,7 @@ from src.models.identity import AgentIdentity
 from src.routers import terminal as terminal_router
 from src.services import approval_flow, tool_errors
 from src.services.approval_service import approval_service
+from src.services.approval_stats import CardStatsTag
 from src.services.mcp_isolation_store import MCP_ISOLATION_FILENAME
 from src.services.resource_manager import resource_manager
 from src.tools import terminal
@@ -257,6 +258,8 @@ async def test_the_card_sent_to_the_chat_carries_the_drawn_reason():
 
     task = asyncio.create_task(
         approval_flow.await_human_approval(
+            # 統計標成略過，不寫檔（ADR-0355）
+            stats=CardStatsTag(reason="policy", surface="tool", skip=True),
             name="write",
             args={"path": "a.txt", "content": "x"},
             call_id="c-reason",

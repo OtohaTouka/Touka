@@ -1950,14 +1950,13 @@ class ResourceManager:
         取大小之後檔案又變長也只讀 ``max_bytes``。不存在回 ``(b"", True)``（ADR-0355）。
         """
         try:
-            handle = Path(_plain(path, "read_file_tail")).open("rb")
+            with Path(_plain(path, "read_file_tail")).open("rb") as handle:
+                size = os.fstat(handle.fileno()).st_size
+                start = max(0, size - max_bytes)
+                handle.seek(start)
+                return handle.read(max_bytes), start == 0
         except FileNotFoundError:
             return b"", True
-        with handle:
-            size = os.fstat(handle.fileno()).st_size
-            start = max(0, size - max_bytes)
-            handle.seek(start)
-            return handle.read(max_bytes), start == 0
 
     @permission_repair_exempt(
         category="swap_semantics", reason="刪不掉時先清唯讀位元，本身就在改權限"
