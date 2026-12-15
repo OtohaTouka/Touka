@@ -313,3 +313,20 @@ describe('hasPendingApproval（側欄的「等您處理」，ADR-0300）', () =>
     expect(hasPendingApproval(next, aid)).toBe(true);
   });
 });
+
+describe('stream_tree — 審查員分類碼（ADR-0355）', () => {
+  it.each([
+    ['p7_breaker', 'p7_breaker'],
+    ['model', 'model'],
+    ['failed:timeout', undefined],
+    ['made_up', undefined],
+    [7, undefined],
+    ['constructor', undefined],
+  ])('review_code %s → %s', (code, expected) => {
+    const { tree, aid } = baseTreeWithAssistant();
+    const next = applyEventToTree(tree, aid, { ...approvalEvent('ex1', 'c1'), review_code: code, review_reason: 'r' });
+    const approval = next.messages[aid].steps![0].approval!;
+    expect(approval.reviewCode).toBe(expected);
+    expect(approval.reviewReason).toBe('r');
+  });
+});

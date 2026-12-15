@@ -23,6 +23,7 @@ from src.models.identity import AgentIdentity
 from src.services import approval_flow
 from src.services.approval_flow import CommandApprover
 from src.services.approval_service import approval_service
+from src.services.approval_stats import CardStatsTag
 from src.services.isolation.consent import ConsentKey, consent_ledger, consent_subject
 from src.utils.async_db import session_service
 
@@ -32,6 +33,9 @@ from tests.support.isolation import (
     install_real_broker,
     pinned_snapshot,
 )
+
+# 直接呼叫核准函式的測試：統計標成略過，不寫檔（ADR-0355）
+TEST_CARD_STATS = CardStatsTag(reason="policy", surface="tool", skip=True)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -89,6 +93,7 @@ async def _card(
 
     task = asyncio.create_task(
         approval_flow.await_human_approval(
+            stats=TEST_CARD_STATS,
             name=tool, args=args, call_id="c1", agent_id="Alice", session_id="s1",
             risk="dangerous", emit=_emit,
         )

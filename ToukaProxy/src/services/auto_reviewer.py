@@ -42,6 +42,7 @@ from pydantic import ValidationError
 
 from src.models.autonomy import AutoReviewConfig
 from src.models.policy import PolicyContext, PolicyDecision
+from src.services.approval_stats import approval_stats
 from src.services.audit_service import audit_service
 from src.services.autonomy import autonomy_service
 from src.services.isolation.status import isolation_monitor
@@ -550,8 +551,12 @@ class AutoReviewer:
             return None
 
     async def review(self, identity: AgentIdentity, request: ReviewRequest) -> ReviewOutcome:
-        """審一個動作並稽核判決（只記原因碼）。"""
+        """審一個動作並稽核判決（只記原因碼）；也記一筆核准卡統計（ADR-0355，從不往外丟）.
+
+        無痕對話一律是 Manual，不會走到這裡。
+        """
         outcome = await self._decide(identity, request)
+        approval_stats.record_review(request.tool_name, outcome.code, outcome.verdict)
         audit_service.log_decision(
             PolicyContext(
                 actor=identity,

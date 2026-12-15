@@ -727,7 +727,13 @@ async def _rejecting_approver_calls(
 ) -> tuple[str | None, list[bool]]:
     calls: list[bool] = []
 
-    async def _approver(_cmd: str, *, review_reason: str | None = None, human_only: bool = False):
+    async def _approver(
+        _cmd: str,
+        *,
+        review_reason: str | None = None,
+        human_only: bool = False,
+        review_code: str | None = None,
+    ):
         calls.append(human_only)
         return "rejected"
 

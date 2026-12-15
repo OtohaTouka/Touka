@@ -136,7 +136,7 @@ from src import config as runtime_config  # noqa: E402
 from src.core.logging_config import close_sandbox_log_handlers  # noqa: E402
 from src.main import app, protocol_manager  # noqa: E402
 from src.models.identity import AgentIdentity  # noqa: E402
-from src.services import destructive_ops, home_handover  # noqa: E402
+from src.services import approval_stats, destructive_ops, home_handover  # noqa: E402
 from src.services.audit_service import PolicyAuditService  # noqa: E402
 from src.services.auto_reviewer import unattended_breakers  # noqa: E402
 from src.services.autonomy import autonomy_service  # noqa: E402
@@ -200,8 +200,9 @@ def _drain_executor(executor: Executor) -> None:
 
 
 def _drain_policy_audit_writes() -> None:
-    """等稽核背景寫入做完，免得它在刪除後把 stats/ 建回來。"""
+    """等稽核與核准卡統計的背景寫入做完，免得它們在刪除後把 stats/ 建回來（ADR-0355）。"""
     _drain_executor(PolicyAuditService._executor)
+    _drain_executor(approval_stats.ApprovalStatsService._executor)
 
 
 def _drain_memory_worker() -> None:
@@ -477,9 +478,7 @@ def _no_background_home_maintenance(request):
     """觸發點照跑、背景維護不開，免得它留到測試結束之後；要真跑的請求 real_home_maintenance。"""
     with pytest.MonkeyPatch.context() as maintenance_patch:
         if "real_home_maintenance" not in request.fixturenames:
-            maintenance_patch.setattr(
-                home_handover, "schedule", lambda _identity, **_kwargs: None
-            )
+            maintenance_patch.setattr(home_handover, "schedule", lambda _identity, **_kwargs: None)
         yield
 
 

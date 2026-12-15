@@ -380,10 +380,12 @@ ALL_STORES: tuple[StorePurger, ...] = PROXY_STORES + MEMORY_STORES
 #                註：legacy 亦由 sliding_window 在 home-session 觸發寫入，故並非「永不累積」。
 #   • project_audit — 專案操作審計表（async_db）：審計軌跡，刻意保留完整性（agent-scoped 可查）。
 #   • decisions.csv — 權限決策帳本（audit_service）：跨 agent 共用審計帳本，刻意保留。
+#   • approval_cards.csv — 核准卡統計（approval_stats）：全域、不記靈魂，重置無從分出某個靈魂的列。
 RETAINED_STORES: tuple[tuple[str, str], ...] = (
     ("legacy", "對話庫；受 is_protected_path 保護，不可由 reset 刪除"),
     ("project_audit", "專案操作審計表；刻意保留審計完整性"),
     ("decisions.csv", "權限決策審計帳本（跨 agent 共用）；刻意保留"),
+    ("approval_cards.csv", "核准卡統計（跨 agent 共用、不分靈魂，ADR-0355）；刻意保留"),
     ("outputs/uploads", "聊天上傳檔（使用者資產、非 agent 產出）；reset 保留（ADR-0175）"),
     (FACTS_BACKUP_DIR_NAME, "記憶庫升級備份（所有靈魂共用一個檔）；重置不清除"),
     ("sandbox_home", "隔離環境裡的家目錄與暫存（終端指令的 ~）；刪除靈魂時才清"),

@@ -1648,7 +1648,87 @@
       "separator": ", "
     },
     "system_monitoring_view": {
-      "feedback_log_title": "Feedback Log"
+      "feedback_log_title": "Feedback Log",
+      "approval_stats": {
+        "title": "Approval card stats",
+        "days_7": "Last 7 days",
+        "days_30": "Last 30 days",
+        "cards_total": "{{count}} approval cards",
+        "reviews_total": "{{count}} reviews, {{asked}} of them asked the model",
+        "oldest": "Data starts {{date}}",
+        "no_data": "No data yet.",
+        "skipped_rows": "{{count}} rows could not be read and were left out.",
+        "not_counted": "These approval screens are not counted: {{list}}",
+        "unavailable": "The stats cannot be read right now. Try again later.",
+        "by_outcome": "Outcome",
+        "by_reason": "Why the card appeared",
+        "by_surface": "Kind of card",
+        "by_review_code": "Why the reviewer escalated",
+        "reviews_by_verdict": "Reviewer verdicts",
+        "reviews_by_code": "Review categories",
+        "top_tools": "Tools with the most cards",
+        "per_day": "Cards per day",
+        "outcome": {
+          "approved": "Approved",
+          "rejected": "Rejected",
+          "timeout": "Timed out",
+          "closed": "Closed without a decision",
+          "stopped": "Cleared by Stop",
+          "queue_full": "Queue full",
+          "card_unshowable": "Could not be shown",
+          "isolation_unacknowledged": "Isolation not acknowledged",
+          "isolation_incomplete": "Isolation incomplete",
+          "abandoned": "Abandoned",
+          "other": "Other"
+        },
+        "reason": {
+          "auto_review": "Reviewer escalated",
+          "policy": "Policy asks",
+          "human_only": "Only a person can approve",
+          "hook": "Hook asks"
+        },
+        "surface": {
+          "tool": "Tool card",
+          "verification_cmd": "Review verification command"
+        },
+        "verdict": {
+          "allow": "Allowed",
+          "escalate": "Escalated",
+          "deny": "Denied"
+        },
+        "not_counted_surface": {
+          "mcp_forms": "MCP forms",
+          "async_terminal": "Background terminal",
+          "skill_install": "Skill install",
+          "mcp_creation": "MCP creation",
+          "ide": "IDE",
+          "local_helper": "Local helper"
+        },
+        "review_code": {
+          "model": "Reviewer (model) escalated",
+          "project_rules": "Project rules escalated",
+          "project_rules_unreadable": "Project rules unreadable",
+          "project_rules_failed": "Project rules check failed",
+          "headless_terminal": "Terminal with nobody here",
+          "headless_tool": "Action with nobody here",
+          "unconfigured": "No reviewer set",
+          "unwired": "Not connected to reviewer",
+          "busy": "Reviewer busy",
+          "stopped": "Stopped",
+          "action_too_large": "Action too large",
+          "p7_breaker": "Paused after repeated holds",
+          "p7_breaker_total": "Hold limit reached",
+          "p7_no_parent_turn": "Starting turn not found",
+          "failed_timeout": "Reviewer timed out",
+          "failed_unparseable": "Reply unreadable",
+          "failed_other": "Other reviewer error",
+          "failed_not_sent": "Not sent (budget or settings)",
+          "failed_unknown": "Internal error",
+          "other": "Other"
+        },
+        "list_separator": ", ",
+        "loading": "Loading… the numbers below are from the previous range."
+      }
     },
     "token_usage": {
       "subagent": "Subagent · sent by {{parent}} · {{what}}",
@@ -1860,7 +1940,6 @@
       "approve": "Approve",
       "reject": "Reject",
       "countdown": "Auto-rejects in {{seconds}}s",
-      "review_reason": "Why the reviewer sent this to you: {{reason}}",
       "hook_ask": "A hook set by the administrator asks you to confirm this action.",
       "hook_reason": "A hook set by the administrator asks you to confirm: {{reason}}",
       "human_only": "Only you can approve",
@@ -1949,6 +2028,34 @@
           "proxy": "touka-proxy",
           "executor": "touka-proxy and touka-executor"
         }
+      },
+      "review_code": {
+        "lead_not_seen": "The reviewer did not look at this action this time. Check it before you decide.",
+        "lead_no_verdict": "The reviewer gave no verdict this time. Check it before you decide.",
+        "lead_model": "The reviewer looked at this but did not allow it, so it is your call. What follows was written by the reviewer (a model) and may quote the agent:",
+        "lead_project_rules": "The project rules send this to you. What follows was written by the rules check (a model) and may quote the agent:",
+        "lead_rules_unavailable": "The project rules could not be read or checked, so this one is your call.",
+        "lead_unknown": "The reviewer did not allow this action. Check it before you decide.",
+        "detail": {
+          "headless_terminal": "Terminal commands are not sent to the reviewer when nobody is here.",
+          "headless_tool": "This kind of action is not sent to the reviewer when nobody is here.",
+          "unconfigured": "No reviewer model is set up yet.",
+          "unwired": "The reviewer is not connected right now.",
+          "busy": "The reviewer was busy and this one did not get a turn.",
+          "stopped": "This turn has already stopped.",
+          "action_too_large": "This action is too large for the reviewer to read.",
+          "p7_breaker": "Too many actions in a row were held back this turn, so automatic review is paused. Approving this card resumes it for this turn.",
+          "p7_breaker_total": "This turn reached its limit of held-back actions. Approving will not resume automatic review; it restarts with your next message.",
+          "p7_no_parent_turn": "The turn that started this action could not be found, so there is no way to tell whether you asked for it.",
+          "failed_timeout": "Reason: the reviewer timed out.",
+          "failed_unparseable": "Reason: the reviewer's reply could not be read.",
+          "failed_other": "Reason: the reviewer hit another error.",
+          "failed_not_sent": "This was not sent to the reviewer (budget or settings).",
+          "failed_unknown": "The reviewer hit an internal error; it is unclear whether this was sent.",
+          "other": "The reason is not in a known category."
+        },
+        "no_reason": "(The reviewer gave no reason.)",
+        "quote_label": "Original note (may have been written by a model):"
       }
     },
     "mcp_interaction": {
@@ -2801,7 +2908,8 @@
       "import_failed": "Failed to import settings or data",
       "export_failed": "Failed to export settings or data",
       "unknown": "An unknown error occurred",
-      "restore_in_progress": "A system restore is running; try again when it finishes"
+      "restore_in_progress": "A system restore is running; try again when it finishes",
+      "approval_stats_unavailable": "Approval card statistics cannot be read right now; try again later"
     },
     "auth": {
       "invalid_token": "Invalid or expired authentication token",

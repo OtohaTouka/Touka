@@ -184,6 +184,8 @@ const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   E2E_SEQ_TASK_ALL: [
     RUN_INIT, runStatus("R1", "DOING"), runStatus("R1", "DONE"), runStatus("R2", "DOING"), runStatus("R2", "DONE"),
   ],
+  // 連派 4 次子代理（Auto 會送審）：前 3 次審查員轉人、人按拒絕，第 4 次熔斷不送審（ADR-0355）
+  E2E_SEQ_REVIEW_BREAKER: Array.from({ length: 4 }, () => ({ tool: "dispatch_subagent", args: { goal: SUBAGENT_GOAL } })),
 };
 
 /** 這一輪要連續叫的工具；`:step` 時每個工具結果回來後先扣住那次呼叫，等 releaseModel。 */
@@ -312,6 +314,11 @@ export function expiringAskRequest(): string {
 
 export function subagentRequest(): string {
   return "E2E_CALL_SUBAGENT:go 請派子代理";
+}
+
+/** 同一輪連派 4 次子代理，審查員每次都轉人（ADR-0355 熔斷卡）。 */
+export function reviewBreakerRequest(): string {
+  return `E2E_SEQ_REVIEW_BREAKER:go 請連派四次子代理 ${REVIEW_ESCALATE_REQUEST}`;
 }
 
 /**

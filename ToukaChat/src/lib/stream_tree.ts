@@ -8,6 +8,7 @@
  * 既有 SSOT `reduceProgress`（useProgress.ts），不另實作。
  */
 import { TreeHistory, MessageNode, ToolStep, ToolStepApproval, ToolStepIsolation, ToolStepPreview } from './tree_history';
+import { isReviewCode } from './review_codes';
 import { reduceProgress } from '@/hooks/useProgress';
 import type { ChatAttachment } from '@/lib/chat/attachment';
 import type { Interjection } from '@/lib/types';
@@ -391,6 +392,8 @@ export function applyEventToTree(
         timeout: event.timeout as number | undefined,
         // ADR-0246：只在有值時帶；非預期型別一律不顯示
         ...(typeof event.review_reason === 'string' ? { reviewReason: event.review_reason } : {}),
+        // ADR-0355：只收已知的分類碼；其他一律當沒有碼（卡上寫中性的第一句）
+        ...(isReviewCode(event.review_code) ? { reviewCode: event.review_code } : {}),
         ...(typeof event.hook_reason === 'string' ? { hookReason: event.hook_reason } : {}),
         ...(event.human_only === true ? { humanOnly: true } : {}),
         ...(isolation ? { isolation } : {}),

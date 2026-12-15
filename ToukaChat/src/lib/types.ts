@@ -319,3 +319,12 @@ export interface CatalogSkill {
     author: string;
     license: string;
 }
+
+// ADR-0355：核准卡統計與卡上的審查員分類碼（後端 review_codes 的封閉集合）
+export type ApprovalStatsResponse = components['schemas']['ApprovalStatsResponse'];
+export type ReviewCode = components['schemas']['ReviewCodeCount']['code'];
+export type CardOutcome = components['schemas']['CardOutcomeCount']['code'];
+export type CardReason = components['schemas']['CardReasonCount']['code'];
+export type CardSurface = components['schemas']['CardSurfaceCount']['code'];
+export type ReviewVerdict = components['schemas']['ReviewVerdictCount']['code'];
+export type NotCountedSurface = ApprovalStatsResponse['not_counted'][number];
