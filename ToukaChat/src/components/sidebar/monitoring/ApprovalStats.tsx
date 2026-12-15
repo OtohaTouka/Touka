@@ -110,8 +110,19 @@ function CountList<C extends string>({ title, rows, labels, testId }: CountListP
 
 function StatsBody({ data }: { data: ApprovalStatsResponse }) {
   const { t } = useTranslation();
+  const skipped = data.skipped_rows > 0 && (
+    <p className="text-xs text-muted-foreground" data-testid="approval-stats-skipped">
+      {t(`${KEY}.skipped_rows`, { count: data.skipped_rows })}
+    </p>
+  );
   if (data.cards_total === 0 && data.reviews_total === 0) {
-    return <p className="text-xs italic text-muted-foreground">{t(`${KEY}.no_data`)}</p>;
+    // 整份都讀不懂時也要看得到「有幾列沒算進來」，不能只說還沒有資料
+    return (
+      <div className="space-y-1">
+        <p className="text-xs italic text-muted-foreground">{t(`${KEY}.no_data`)}</p>
+        {skipped}
+      </div>
+    );
   }
   return (
     <div className="space-y-2">
@@ -157,11 +168,9 @@ function StatsBody({ data }: { data: ApprovalStatsResponse }) {
           </ul>
         </div>
       )}
-      {data.skipped_rows > 0 && (
-        <p className="text-xs text-muted-foreground">{t(`${KEY}.skipped_rows`, { count: data.skipped_rows })}</p>
-      )}
+      {skipped}
       <p className="text-xs text-muted-foreground" data-testid="approval-stats-not-counted">
-        {t(`${KEY}.not_counted`, { list: data.not_counted.map((s) => t(NOT_COUNTED_KEYS[s])).join("、") })}
+        {t(`${KEY}.not_counted`, { list: data.not_counted.map((s) => t(NOT_COUNTED_KEYS[s])).join(t(`${KEY}.list_separator`)) })}
       </p>
     </div>
   );
@@ -180,7 +189,8 @@ export function ApprovalStats({ isActive, isOpen, toggle }: ApprovalStatsProps) 
   const { t } = useTranslation();
   const [days, setDays] = useState<ApprovalStatsDays>(7);
   const state = useApprovalStats(isActive, days);
-  if (state.status === "hidden") return null;
+  // 還沒確認能看之前（讀取中）也不畫：管理員代打會先閃一下標題才消失
+  if (state.status === "hidden" || state.status === "loading") return null;
 
   return (
     <SectionWrapper title={t(`${KEY}.title`)} isOpen={isOpen} toggle={toggle} icon={<ShieldCheck className="w-4 h-4" />}>

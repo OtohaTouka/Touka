@@ -77,9 +77,20 @@ describe('ApprovalStats', () => {
     expect(screen.getByText(errorMsg('AUTH_STEP_UP_REQUIRED'))).toBeInTheDocument();
   });
 
-  it('沒有資料時說還沒有資料', () => {
+  it('沒有資料時說還沒有資料；有讀不懂的列也要看得到', () => {
     hook.state = { status: 'ready', data: { ...DATA, cards_total: 0, reviews_total: 0 } as never };
-    show();
+    const { unmount } = show();
     expect(screen.getByText('還沒有資料。')).toBeInTheDocument();
+    expect(screen.queryByTestId('approval-stats-skipped')).toBeNull();
+    unmount();
+    hook.state = { status: 'ready', data: { ...DATA, cards_total: 0, reviews_total: 0, skipped_rows: 4 } as never };
+    show();
+    expect(screen.getByTestId('approval-stats-skipped')).toHaveTextContent('有 4 列讀不懂，沒算進來。');
+  });
+
+  it('還在讀取：先不畫，避免管理員代打看到標題閃一下', () => {
+    hook.state = { status: 'loading' };
+    show();
+    expect(screen.queryByText('核准卡統計')).toBeNull();
   });
 });

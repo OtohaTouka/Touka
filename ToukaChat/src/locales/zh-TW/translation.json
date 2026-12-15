@@ -1717,7 +1717,8 @@
           "failed_not_sent": "沒有送出（額度或設定）",
           "failed_unknown": "內部錯誤",
           "other": "其他"
-        }
+        },
+        "list_separator": "、"
       }
     },
     "token_usage": {
@@ -2025,7 +2026,7 @@
         "lead_model": "審查員看過但沒有放行，要你決定。以下是審查員（模型）寫的話，可能引用代理人的說法：",
         "lead_project_rules": "專案規則要求轉給你。以下是規則檢查（模型）寫的話，可能引用代理人的說法：",
         "lead_rules_unavailable": "專案規則讀不到或檢查出錯，這次要你決定。",
-        "lead_unknown": "審查員沒有放行這個動作，請看清內容再決定。以下是原本的說明：",
+        "lead_unknown": "審查員沒有放行這個動作，請看清內容再決定。",
         "detail": {
           "headless_terminal": "沒有人在場時，終端指令不送審查員。",
           "headless_tool": "沒有人在場時，這類動作不送審查員。",
@@ -2043,7 +2044,8 @@
           "failed_not_sent": "這次沒有送給審查員（額度或設定）。",
           "failed_unknown": "審查員那邊出了內部錯誤，看不出這次有沒有送出。",
           "other": "原因不在已知的分類裡。"
-        }
+        },
+        "no_reason": "（審查員沒有寫理由。）"
       }
     },
     "mcp_interaction": {

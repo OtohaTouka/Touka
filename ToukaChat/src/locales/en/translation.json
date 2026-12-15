@@ -1725,7 +1725,8 @@
           "failed_not_sent": "Not sent (budget or settings)",
           "failed_unknown": "Internal error",
           "other": "Other"
-        }
+        },
+        "list_separator": ", "
       }
     },
     "token_usage": {
@@ -2033,7 +2034,7 @@
         "lead_model": "The reviewer looked at this but did not allow it, so it is your call. What follows was written by the reviewer (a model) and may quote the agent:",
         "lead_project_rules": "The project rules send this to you. What follows was written by the rules check (a model) and may quote the agent:",
         "lead_rules_unavailable": "The project rules could not be read or checked, so this one is your call.",
-        "lead_unknown": "The reviewer did not allow this action. Check it before you decide. The original note:",
+        "lead_unknown": "The reviewer did not allow this action. Check it before you decide.",
         "detail": {
           "headless_terminal": "Terminal commands are not sent to the reviewer when nobody is here.",
           "headless_tool": "This kind of action is not sent to the reviewer when nobody is here.",
@@ -2051,7 +2052,8 @@
           "failed_not_sent": "This was not sent to the reviewer (budget or settings).",
           "failed_unknown": "The reviewer hit an internal error; it is unclear whether this was sent.",
           "other": "The reason is not in a known category."
-        }
+        },
+        "no_reason": "(The reviewer gave no reason.)"
       }
     },
     "mcp_interaction": {

@@ -79,9 +79,9 @@ tests/
 | `unit/test_resource_manager_tail.py` | ResourceManager 新的 `file_size`、`read_file_tail`：只讀尾端（大檔不整檔讀）、取大小之後檔案又變長仍只讀上限、不存在、剛好等於上限算從檔頭讀；碰到代理人資料夾就拒絕由 `test_resource_manager_string_zone.py` 的單一路徑清單負責，自癒裝飾器由 `tests/lint/test_resource_manager_permission_repair.py` 負責 |
 | `unit/test_approval_stats_recording.py` | 記錄點：執行器的工具卡（Manual 是 policy、審查員轉人帶碼、無痕或缺鍵略過）與四種原因的優先順序；`await_human_approval` 每種結局（核准、拒絕、關掉、停止、排隊滿、畫不出來、推卡後取消記 `abandoned`、推卡前取消不記）；統計壞掉不改結果也不擋取消；互審驗證指令卡依策略分類並帶碼；審查員每次判決都記；`review_code` 不進模型看得到的紀錄；無痕一律 Manual、審查員不被呼叫、不寫統計；沒帶統計分類就報錯 |
 | `unit/test_approval_stats_endpoint_security.py` ⭐ | `GET /stats/approvals`：只有人類管理員（代打、靈魂、一般使用者、沒登入都擋，`/v1` 與根路徑）；`days` 邊界與 422；回應只有分類數字、不含對話與使用者；壞列略過並計數；讀不到回 503 |
-| `ToukaChat/src/lib/__tests__/review_codes.test.ts` | 前端對照表：卡與統計的每個翻譯鍵兩種語言都有；只收已知碼（未知碼、非字串、物件內建名都不收）；各類碼的第一句與是否附原文 |
+| `ToukaChat/src/lib/__tests__/review_codes.test.ts` | 前端對照表：卡與統計的每個翻譯鍵兩種語言都有；只收已知碼（未知碼、非字串、物件內建名都不收）；各類碼的第一句與是否附原文（空理由不附、`other` 用中性第一句）；英文清單的分隔符是逗號 |
 | `ToukaChat/src/hooks/__tests__/useApprovalStats.test.ts` | 統計資料層：成功、401 與「不是管理員」的 403 藏起來、要先完成本人驗證的 403 帶著原因顯示錯誤、503 與網路錯誤、統計頁沒開著不讀 |
-| `ToukaChat/src/components/sidebar/monitoring/__tests__/ApprovalStats.test.tsx` | 統計頁區塊：總數、分類翻譯、資料起日、不算在內的審批面、切 30 天、非管理員整塊不顯示、讀不到、要先完成本人驗證時顯示那個錯誤、沒有資料 |
+| `ToukaChat/src/components/sidebar/monitoring/__tests__/ApprovalStats.test.tsx` | 統計頁區塊：總數、分類翻譯、資料起日、不算在內的審批面、切 30 天、非管理員整塊不顯示、讀不到、要先完成本人驗證時顯示那個錯誤、沒有資料（有讀不懂的列仍看得到）、讀取中先不畫 |
 
 既有測試照 ADR-0355 調整：直接呼叫 `await_human_approval` 的測試帶略過統計的分類；`policy_command_gate` 的假 approver 收 `review_code`；`ToolApprovalCard.test.tsx` 的審查員理由改成中性第一句再附原文，並加各類碼的第一句；`stream_tree.approval.test.ts` 加收碼；`SystemMonitoringView.test.tsx` 加只有管理員才有這塊（非管理員連資料都不抓）；`test_resource_manager_string_zone.py` 的單一路徑清單加兩個新方法；`test_step_up_route_levels.py` 加這個端點的等級。
 

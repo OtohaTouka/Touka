@@ -155,6 +155,9 @@ export function ToolApprovalCard({ step }: { step: ToolStep }) {
           {/* ADR-0355：第一句一律是固定文字；審查員（模型）的原文只附在後面 */}
           <p className="font-bold">{t(reviewText.lead)}</p>
           {reviewText.detail && <p>{t(reviewText.detail)}</p>}
+          {reviewText.quote && !step.approval?.reviewReason && (
+            <p className="text-muted-foreground">{t("chat.tool_approval_card.review_code.no_reason")}</p>
+          )}
           {reviewText.quote && step.approval?.reviewReason && (
             // 模型寫的字放進有左邊框的引用區塊：看得出不可信的字從哪裡開始、到哪裡結束
             <blockquote className="border-l-2 border-border pl-2 whitespace-pre-wrap break-words" data-testid="review-reason-quote">

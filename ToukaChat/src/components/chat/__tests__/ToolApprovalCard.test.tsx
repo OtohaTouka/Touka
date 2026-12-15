@@ -468,6 +468,19 @@ describe('ToolApprovalCard × 審查員分類碼（ADR-0355）', () => {
     expect(screen.queryByText('x')).toBeNull();
   });
 
+  it('審查員沒寫理由：說沒有寫，不留一句沒有下文的話', () => {
+    render(withCode('model', ''));
+    expect(firstLine()).toMatch(/^審查員看過但沒有放行/);
+    expect(screen.getByText('（審查員沒有寫理由。）')).toBeInTheDocument();
+    expect(screen.queryByTestId('review-reason-quote')).toBeNull();
+  });
+
+  it('「其他」：中性的第一句、說原因不在分類裡', () => {
+    render(withCode('other', 'x'));
+    expect(firstLine()).toBe('審查員沒有放行這個動作，請看清內容再決定。');
+    expect(screen.getByText('原因不在已知的分類裡。')).toBeInTheDocument();
+  });
+
   it('審查員出錯：固定一句再說原因', () => {
     render(withCode('failed_timeout'));
     expect(firstLine()).toBe('審查員這次沒有給出判決，請看清內容再決定。');

@@ -41,7 +41,8 @@ export const REVIEW_CODE_TEXT: Record<ReviewCode, ReviewCodeText> = {
   p7_no_parent_turn: notSeen('p7_no_parent_turn'),
   failed_not_sent: notSeen('failed_not_sent'),
   failed_unknown: noVerdict('failed_unknown'), // 分不出有沒有送出：不能說「沒看過」
-  other: notSeen('other'),
+  // 「其他」連有沒有送審都不知道：用中性的第一句，不說「沒看過」
+  other: { lead: 'chat.tool_approval_card.review_code.lead_unknown', detail: detail('other'), quote: true },
 };
 
 /** 不認得的碼、或只有理由沒有碼（例如舊串流重播）：中性的第一句，再附原文 */
@@ -55,8 +56,8 @@ export function isReviewCode(value: unknown): value is ReviewCode {
   return typeof value === 'string' && Object.hasOwn(REVIEW_CODE_TEXT, value);
 }
 
-/** 卡上該怎麼寫；沒有碼也沒有理由（不是審查員轉人的卡）回 null */
+/** 卡上該怎麼寫；沒有碼也沒有理由（不是審查員轉人的卡，或理由是空的）回 null */
 export function reviewCardText(code: ReviewCode | undefined, reason: string | undefined): ReviewCodeText | null {
   if (code !== undefined) return REVIEW_CODE_TEXT[code];
-  return reason !== undefined ? UNKNOWN_REVIEW_TEXT : null;
+  return reason ? UNKNOWN_REVIEW_TEXT : null;  // 空字串也算沒有：不留一句沒有下文的話
 }

@@ -50,7 +50,7 @@ FUTURE_SKEW_SECONDS: Final = 300  # 時間晚於「現在＋5 分鐘」的列不
 MAX_TOP_TOOLS: Final = 20
 _SECONDS_PER_DAY: Final = 86_400
 _REVIEW_VERDICTS: Final = ("allow", "escalate", "deny")
-_BOM: Final = "﻿"
+_BOM: Final = "\ufeff"  # 寫成跳脫字元：看不見的字面值容易被誤刪
 
 
 @dataclass(frozen=True)

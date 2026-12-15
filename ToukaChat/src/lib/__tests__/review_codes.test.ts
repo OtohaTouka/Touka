@@ -51,5 +51,15 @@ describe('review_codes（ADR-0355）', () => {
   it('只有理由沒有碼：中性的第一句再附原文；兩個都沒有就不是審查員的卡', () => {
     expect(reviewCardText(undefined, 'old stream')).toBe(UNKNOWN_REVIEW_TEXT);
     expect(reviewCardText(undefined, undefined)).toBeNull();
+    expect(reviewCardText(undefined, '')).toBeNull(); // 空理由不留一句沒有下文的話
+    // 「其他」連有沒有送審都不知道：中性第一句，不說「沒看過」
+    expect(reviewCardText('other', 'x')).toMatchObject({ lead: UNKNOWN_REVIEW_TEXT.lead, quote: true });
+  });
+});
+
+describe('核准卡統計的分隔符（ADR-0355）', () => {
+  it('英文用逗號，不混中文頓號', () => {
+    expect(lookup(zh, 'sidebar.system_monitoring_view.approval_stats.list_separator')).toBe('、');
+    expect(lookup(en, 'sidebar.system_monitoring_view.approval_stats.list_separator')).toBe(', ');
   });
 });

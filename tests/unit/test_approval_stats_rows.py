@@ -29,7 +29,7 @@ def _csv(*rows: list[str], header: bool = True, bom: bool = True) -> bytes:
     for row in rows:
         writer.writerow(row)
     text = buffer.getvalue()
-    return (("﻿" if bom else "") + text).encode("utf-8")
+    return (("\ufeff" if bom else "") + text).encode("utf-8")
 
 
 def _card(epoch: float = NOW - 60, **kw: str) -> list[str]:
