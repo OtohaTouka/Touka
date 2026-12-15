@@ -2791,7 +2791,8 @@
       "import_failed": "匯入設定或資料失敗",
       "export_failed": "匯出設定或資料失敗",
       "unknown": "發生未知錯誤",
-      "restore_in_progress": "系統正在還原，請等還原結束再試"
+      "restore_in_progress": "系統正在還原，請等還原結束再試",
+      "approval_stats_unavailable": "核准卡統計現在讀不到，請稍後再試"
     },
     "auth": {
       "invalid_token": "驗證權杖無效或已過期",

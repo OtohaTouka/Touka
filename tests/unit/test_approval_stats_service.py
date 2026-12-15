@@ -1,0 +1,180 @@
+"""核准卡統計的寫入與讀取（ADR-0355）：只 submit、絕不往外丟、輪替、讀尾端、逾時回 503."""
+
+from __future__ import annotations
+
+import logging
+import threading
+from typing import TYPE_CHECKING
+
+import pytest
+from src.core.exceptions import ToukaException
+from src.services import approval_stats as stats_module
+from src.services.approval_stats import (
+    ROTATED_FILE,
+    STATS_FILE,
+    ApprovalStatsService,
+    CardStatsTag,
+    skip_for,
+)
+from src.services.audit_service import audit_service
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+TAG = CardStatsTag(reason="auto_review", surface="tool", skip=False, review_code="p7_breaker")
+
+
+def _drain() -> None:
+    ApprovalStatsService._executor.submit(int).result(timeout=10)
+
+
+@pytest.fixture
+def service(tmp_path: Path) -> ApprovalStatsService:
+    return ApprovalStatsService(stats_dir=lambda: tmp_path)
+
+
+def test_default_folder_is_the_audit_stats_folder() -> None:
+    current, rotated = ApprovalStatsService()._paths()
+    assert current.parent == audit_service.stats_dir
+    assert (current.name, rotated.name) == (STATS_FILE, ROTATED_FILE)
+
+
+@pytest.mark.parametrize(
+    ("ctx", "expected"),
+    [
+        (None, True),
+        ({}, True),
+        ({"incognito": True}, True),
+        ({"incognito": "yes"}, True),
+        ({"incognito": False}, False),
+    ],
+)
+def test_skip_for(ctx: dict[str, object] | None, expected: bool) -> None:
+    assert skip_for(ctx) is expected
+
+
+async def test_records_review_and_card_and_reads_them_back(
+    service: ApprovalStatsService,
+) -> None:
+    service.record_review("execute_command", "model", "allow")
+    service.record_review("execute_command", "failed:over_budget", "escalate")
+    service.record_card(TAG, "execute_command", "rejected")
+    _drain()
+    summary = await service.summary(7)
+    assert summary["cards_total"] == 1
+    assert summary["reviews_total"] == 2
+    assert summary["reviews_asked_model"] == 1
+    assert summary["by_review_code"] == [{"code": "p7_breaker", "count": 1}]
+    assert "local_helper" in summary["not_counted"]
+    assert summary["skipped_rows"] == 0
+
+
+def test_skipped_card_writes_nothing(service: ApprovalStatsService, tmp_path: Path) -> None:
+    service.record_card(
+        CardStatsTag(reason="policy", surface="tool", skip=True), "execute_command", "approved"
+    )
+    _drain()
+    assert not (tmp_path / STATS_FILE).exists()
+
+
+def test_record_never_raises_when_submit_fails(
+    service: ApprovalStatsService, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def boom(*_a: object, **_k: object) -> None:
+        raise RuntimeError  # 關機後 submit 會丟 RuntimeError
+
+    monkeypatch.setattr(ApprovalStatsService._executor, "submit", boom)
+    with caplog.at_level(logging.WARNING):
+        service.record_review("execute_command", "model", "allow")
+        service.record_card(TAG, "execute_command", "approved")
+    assert "not recorded" in caplog.text
+
+
+def test_record_never_raises_on_odd_input(service: ApprovalStatsService) -> None:
+    service.record_review(object(), object(), object())
+    service.record_card(TAG, object(), "approved")
+    _drain()
+
+
+def test_background_write_failure_only_warns(
+    service: ApprovalStatsService, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(*_a: object, **_k: object) -> None:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(stats_module.resource_manager, "append_csv_row", broken)
+    with caplog.at_level(logging.WARNING):
+        service.record_review("execute_command", "model", "allow")
+        _drain()
+    assert "write failed" in caplog.text
+
+
+def test_rotates_when_full(
+    service: ApprovalStatsService, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(stats_module, "MAX_APPROVAL_STATS_BYTES", 200)
+    for _ in range(10):
+        service.record_card(TAG, "execute_command", "approved")
+    _drain()
+    assert (tmp_path / ROTATED_FILE).exists()
+    assert (tmp_path / STATS_FILE).stat().st_size < 200 + 100
+
+
+async def test_reads_rotated_then_current_without_double_count(
+    service: ApprovalStatsService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(stats_module, "MAX_APPROVAL_STATS_BYTES", 400)
+    for _ in range(12):
+        service.record_card(TAG, "execute_command", "approved")
+    _drain()
+    summary = await service.summary(7)
+    # 讀尾端會丟掉 .1 第一個不完整的列，但不會把同一列算兩次
+    assert 0 < summary["cards_total"] <= 12
+
+
+async def test_large_file_is_read_from_the_tail(
+    service: ApprovalStatsService, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    for _ in range(5):
+        service.record_card(TAG, "execute_command", "approved")
+    _drain()
+    monkeypatch.setattr(stats_module, "MAX_APPROVAL_STATS_BYTES", 120)
+    seen: list[int] = []
+    original = stats_module.resource_manager.read_file_tail
+
+    def spy(path: Path, max_bytes: int) -> tuple[bytes, bool]:
+        seen.append(max_bytes)
+        return original(path, max_bytes)
+
+    monkeypatch.setattr(stats_module.resource_manager, "read_file_tail", spy)
+    summary = await service.summary(7)
+    assert seen == [120, 120]
+    assert summary["cards_total"] < 5
+
+
+async def test_slow_read_returns_503(
+    service: ApprovalStatsService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(stats_module, "APPROVAL_STATS_READ_TIMEOUT_S", 0.01)
+
+    def slow(_days: int, _now: float) -> dict[str, object]:
+        threading.Event().wait(0.2)
+        return {}
+
+    monkeypatch.setattr(service, "_read_sync", slow)
+    with pytest.raises(ToukaException) as caught:
+        await service.summary(7)
+    assert caught.value.status_code == 503
+    _drain()
+
+
+async def test_unreadable_file_returns_503(
+    service: ApprovalStatsService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_a: object, **_k: object) -> tuple[bytes, bool]:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(stats_module.resource_manager, "read_file_tail", broken)
+    with pytest.raises(ToukaException) as caught:
+        await service.summary(7)
+    assert caught.value.status_code == 503

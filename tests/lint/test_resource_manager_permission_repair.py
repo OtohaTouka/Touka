@@ -87,6 +87,9 @@ EXPECTED_RETRY = {
     "remove_custom_model_dir": False,
     # ADR-0328：建立靈魂時把殘留的封存搬到 retired（改名不重試）
     "retire_legacy_dir": False,
+    # ADR-0355：核准卡統計檔輪替前看大小、端點只讀尾端
+    "file_size": True,
+    "read_file_tail": True,
 }
 # 方法 → (類別, 理由裡必須出現的摘要)
 EXPECTED_EXEMPT = {

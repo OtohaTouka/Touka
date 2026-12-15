@@ -179,6 +179,7 @@ def _key_for(method: str, path: str) -> str:
         ("POST", "/ui/sessions/{session_id}", StepUpLevel.ACTION),
         ("POST", "/heartbeat/schedules", StepUpLevel.FRESH),
         ("GET", "/ui/sessions", StepUpLevel.VIEW),
+        ("GET", "/v1/stats/approvals", StepUpLevel.VIEW),  # ADR-0355：只讀統計，預設等級
     ],
 )
 def test_real_app_paths_map_to_the_expected_level(method, path, level):

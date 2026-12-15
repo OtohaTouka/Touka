@@ -38,6 +38,7 @@ from src.services.approval_flow import (
     card_arguments,
 )
 from src.services.approval_service import approval_service
+from src.services.approval_stats import CardStatsTag
 from src.services.permission_service import permission_service
 from src.services.tool_executor import ToolExecutor
 from src.tools.builtin.schemas import builtin_tools_schema
@@ -45,6 +46,9 @@ from src.utils import card_text
 from src.utils.card_text import plainly_visible, problems, render
 from src.utils.hidden_text import IGNORABLE_RANGES, has_hidden_characters, is_hidden_character
 from src.utils.model_text import LINE_BREAK_MARK
+
+# 直接呼叫核准函式的測試：統計標成略過，不寫檔（ADR-0355）
+TEST_CARD_STATS = CardStatsTag(reason="policy", surface="tool", skip=True)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -686,6 +690,7 @@ async def test_unshowable_call_is_refused_before_any_card_is_registered():
         events.append(event)
 
     verdict = await approval_flow.await_human_approval(
+        stats=TEST_CARD_STATS,
         name="execute_command",
         args={"command": "echo ok" + chr(0x0C) + "# note; echo EXECUTED"},
         call_id="call-unshowable",

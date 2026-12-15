@@ -35,6 +35,7 @@ from src.protocols.mcp.interaction import (
 from src.protocols.mcp.sdk_adapter import UNKNOWN_PROTOCOL_VERSION
 from src.services import approval_flow, tool_errors
 from src.services.approval_service import ApprovalService, approval_service
+from src.services.approval_stats import CardStatsTag
 from src.services.hooks import background, notifications, stop_hooks, tool_hooks
 from src.services.hooks import stopping as stopping_module
 from src.services.permission_service import permission_service
@@ -63,6 +64,9 @@ from tests.support.hook_wiring import (
     until,
     use_reviewer,
 )
+
+# 直接呼叫核准函式的測試：統計標成略過，不寫檔（ADR-0355）
+TEST_CARD_STATS = CardStatsTag(reason="policy", surface="tool", skip=True)
 
 if TYPE_CHECKING:
     from tests.support.hook_wiring import HookSetup
@@ -770,6 +774,7 @@ async def test_the_card_callback_runs_after_the_card_is_sent():
 
     task = asyncio.create_task(
         approval_flow.await_human_approval(
+            stats=TEST_CARD_STATS,
             name="write",
             args=dict(_WRITE),
             call_id="c1",

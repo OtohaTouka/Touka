@@ -1935,6 +1935,30 @@ class ResourceManager:
         with Path(_plain(path, "read_file_prefix")).open("rb") as handle:
             return handle.read(size)
 
+    @permission_repair(retry=True)
+    def file_size(self, path: Path | str) -> int | None:
+        """檔案大小（位元組）；不存在回 None（統計檔輪替前看大小，ADR-0355）."""
+        try:
+            return Path(_plain(path, "file_size")).stat().st_size
+        except FileNotFoundError:
+            return None
+
+    @permission_repair(retry=True)
+    def read_file_tail(self, path: Path | str, max_bytes: int) -> tuple[bytes, bool]:
+        """只讀檔案最後 ``max_bytes`` 個位元組；回（內容, 是不是從檔頭讀起）.
+
+        取大小之後檔案又變長也只讀 ``max_bytes``。不存在回 ``(b"", True)``（ADR-0355）。
+        """
+        try:
+            handle = Path(_plain(path, "read_file_tail")).open("rb")
+        except FileNotFoundError:
+            return b"", True
+        with handle:
+            size = os.fstat(handle.fileno()).st_size
+            start = max(0, size - max_bytes)
+            handle.seek(start)
+            return handle.read(max_bytes), start == 0
+
     @permission_repair_exempt(
         category="swap_semantics", reason="刪不掉時先清唯讀位元，本身就在改權限"
     )

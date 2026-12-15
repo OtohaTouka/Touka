@@ -76,15 +76,22 @@ class CommandApprover(Protocol):
     """為這一條指令問人類；回審批結果（approval_service 的 "approved"／"rejected"／"timeout"…）.
 
     卡上帶 Auto 審查員轉人的理由（``review_reason``）與底線的「只有人能核准」（``human_only``）。
+    ``review_code`` 是審查員轉人時的原因碼（沒送審是 None），給核准卡統計分類（ADR-0355）。
     """
 
     def __call__(
-        self, cmd: str, *, review_reason: str | None = None, human_only: bool = False
+        self,
+        cmd: str,
+        *,
+        review_reason: str | None = None,
+        human_only: bool = False,
+        review_code: str | None = None,
     ) -> Awaitable[str]:
         """問人類並等決定。"""
 
     def take_consent(self, cmd: str) -> ExecutionGrant | None:
         """取回這條指令經卡片核准的 grant（只能一次）。"""
+
 
 logger = logging.getLogger(__name__)
 
@@ -164,6 +171,7 @@ def policy_command_gate(
         if strategy == "ALLOW":
             return None
         review_reason: str | None = None
+        review_code: str | None = None
         if strategy == "REVIEW" and reviewer is not None:
             outcome = await reviewer(cmd)
             if outcome.verdict == "allow":
@@ -173,13 +181,17 @@ def policy_command_gate(
             if outcome.code == CODE_STOPPED:
                 return STOPPED_BEFORE_REVIEW  # 和執行器一樣不跳卡（跳了也會被停止收掉）
             review_reason = outcome.reason
+            review_code = outcome.code
         # HUMAN_ONLY（硬地板，ADR-0246）同樣逐條問人；approver 只能是人類審批卡，
         # 審查員核准（U2c-3）不得滿足 HUMAN_ONLY（HUMAN_ONLY 根本不送審）。
         if strategy in ("CONFIRM", "HUMAN_ONLY", "REVIEW"):
             if approver is None:
                 return AWAITING_HUMAN_APPROVAL
             verdict = await approver(
-                cmd, review_reason=review_reason, human_only=strategy == "HUMAN_ONLY"
+                cmd,
+                review_reason=review_reason,
+                human_only=strategy == "HUMAN_ONLY",
+                review_code=review_code,
             )
             if verdict == "approved":
                 if review_reason is not None and reviewer is not None:
@@ -235,8 +247,10 @@ async def _run_cmd(
             grant = consent(cmd) if consent is not None else None
             # review_loop 只在有人能回卡時給 consent：有它＝這次有人在場（ADR-0332）
             attended = consent is not None
-            scope = None if identity is None else await command_scope(
-                identity, project_root, grant, attended=attended
+            scope = (
+                None
+                if identity is None
+                else await command_scope(identity, project_root, grant, attended=attended)
             )
             clean_env = EvolutionPathGuard.get_clean_env()
             prepared = await prepare_command(

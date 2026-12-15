@@ -2801,7 +2801,8 @@
       "import_failed": "Failed to import settings or data",
       "export_failed": "Failed to export settings or data",
       "unknown": "An unknown error occurred",
-      "restore_in_progress": "A system restore is running; try again when it finishes"
+      "restore_in_progress": "A system restore is running; try again when it finishes",
+      "approval_stats_unavailable": "Approval card statistics cannot be read right now; try again later"
     },
     "auth": {
       "invalid_token": "Invalid or expired authentication token",

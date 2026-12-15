@@ -12,16 +12,18 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
-from fastapi import APIRouter, Depends, Request  # noqa: TC002
+from fastapi import APIRouter, Depends, Query, Request  # noqa: TC002
 from memory_server.utils.memory_worker import run_memory_job
 from pydantic import ValidationError
 
 from src.core.exceptions import ErrorCode, ToukaException
+from src.models.approval_stats import ApprovalStatsResponse
 from src.models.identity import AgentIdentity  # noqa: TC001
 from src.models.subagent_origin import ORIGIN_FILE, SubagentOrigin
 from src.services.activity_registry import activity_registry
 from src.services.agent_service import agent_service
-from src.services.authorization_gateway import can_access_session
+from src.services.approval_stats import approval_stats
+from src.services.authorization_gateway import can_access_session, require_admin_human
 from src.services.autonomy import autonomy_service
 from src.services.identity_router import get_verified_identity
 from src.services.models.pricing_status import pricing_status
@@ -66,6 +68,18 @@ async def _pricing_status(identity: AgentIdentity) -> PricingStatus | None:
     except Exception:
         logger.warning("Pricing status unavailable", exc_info=True)
         return None
+
+
+@router.get("/approvals", response_model=ApprovalStatsResponse)
+async def get_approval_stats(
+    _admin: Annotated[AgentIdentity, Depends(require_admin_human)],
+    days: Annotated[int, Query(ge=1, le=30)] = 7,
+) -> ApprovalStatsResponse:
+    """核准卡統計（最近 ``days`` 天，只給人類管理員；ADR-0355）.
+
+    只有固定分類與工具名，不帶對話、使用者或任何文字；讀不到或逾時回 503。
+    """
+    return ApprovalStatsResponse.model_validate(await approval_stats.summary(days))
 
 
 @router.get("")
@@ -141,9 +155,7 @@ async def get_touka_stats(
 
     # P5c：上次未完成的背景任務（當機復原可見化），供 UI「⚠️ 上次有 N 個未完成」通知
     stats_data["interrupted_runs"] = [
-        run
-        for run in autonomy_service.get_interrupted_runs()
-        if _can_see(record_agent(run))
+        run for run in autonomy_service.get_interrupted_runs() if _can_see(record_agent(run))
     ]
 
     # 交接失敗的紀錄（ADR-0307）：舊家留在唯讀、會自動重試，要看得到
@@ -180,6 +192,7 @@ async def get_legacy_sync_stats(
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     try:
         from memory_server.services.manager import MemoryManager
+
         manager = MemoryManager()
 
         sync_service = manager.get_legacy_sync_service()
@@ -220,6 +233,7 @@ async def trigger_legacy_sync(
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     try:
         from memory_server.services.manager import MemoryManager
+
         manager = MemoryManager()
 
         sync_service = manager.get_legacy_sync_service()
