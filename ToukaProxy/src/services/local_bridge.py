@@ -37,6 +37,7 @@ from src.models.local_bridge import (
     LocalPollResponse,
     LocalRevokeResult,
 )
+from src.services.local_bridge_log import HelperConnectionLog
 from src.utils.local_bridge_signing import (
     DECIDED_BY_OPEN_REQUEST,
     sign_open_request,
@@ -234,13 +235,20 @@ class LocalBridge:
         # 只供參考：真正決定能不能跑的是小幫手；有權杖的人也能假造回報。
         self._lease: tuple[str, float] | None = None
         self._end_lease_id: str | None = None
+        self.log = HelperConnectionLog(clock)
 
-    @property
-    def online(self) -> bool:
-        """最近有沒有來輪詢。"""
+    def _seen_recently(self) -> bool:
         return (
             self._last_poll is not None and self._clock() - self._last_poll <= ONLINE_WINDOW_SECONDS
         )
+
+    @property
+    def online(self) -> bool:
+        """最近有沒有來輪詢。發現斷線時寫一行日誌（沒有計時器，有人看才知道）。"""
+        online = self._seen_recently()
+        if not online and self._last_poll is not None:
+            self.log.offline(self._last_poll)
+        return online
 
     @property
     def helper_version(self) -> str | None:
@@ -262,6 +270,7 @@ class LocalBridge:
         """權杖對、版本不同的輪詢。呼叫端要先驗過權杖，別人留不下紀錄。"""
         if protocol != PROTOCOL_VERSION and _MIN_NOTED_PROTOCOL <= protocol <= _MAX_NOTED_PROTOCOL:
             self._mismatch = (self._clock(), protocol)
+            self.log.mismatch(protocol)
 
     def lease_active(self) -> bool:
         """小幫手在線、回報有租約、還沒到期。
@@ -285,12 +294,15 @@ class LocalBridge:
         lease = self._lease
         if lease is None or lease[0] != lease_id or not self.lease_active():
             return False
+        if self._end_lease_id != lease_id:
+            self.log.write("was asked to end lease %.6s from the settings page", lease_id)
         self._end_lease_id = lease_id
         self._notify()
         return True
 
-    def _note_lease(self, lease: LocalLeaseReport | None) -> None:
+    def _note_lease(self, lease: LocalLeaseReport | None, refused: LocalLeaseReport | None) -> None:
         """記下這次 poll 回報的租約。小幫手放掉或換了租約，「要結束」就清掉。"""
+        self.log.lease(None if self._lease is None else self._lease[0], lease, refused)
         if lease is None:
             self._lease = None
         else:
@@ -402,6 +414,7 @@ class LocalBridge:
         self._mismatch = None
         self._lease = None
         self._end_lease_id = None
+        self.log.reset()
         for job in self._jobs.values():
             job.result = _failure(CODE_RESULT_UNKNOWN if job.may_have_run else CODE_PAIRING_CHANGED)
         self._jobs.clear()
@@ -440,15 +453,17 @@ class LocalBridge:
         *,
         hold: float = POLL_HOLD_SECONDS,
         lease: LocalLeaseReport | None = None,
+        refused_lease: LocalLeaseReport | None = None,
     ) -> LocalPollResponse | None:
         """等下一件工作。回 None 表示這個權杖世代已經作廢。
 
         要結束租約時馬上回，不等；小幫手放掉租約後下一次 poll 就不再帶。
+        ``refused_lease`` 是小幫手回報、Touka 不收的租約，只寫日誌。
         """
         if self._generation is None:
             self._generation = generation
         if generation == self._generation:
-            self._note_lease(lease)
+            self._note_lease(lease, refused_lease)
         self._poll_seq += 1
         mine = self._poll_seq
         self._notify()
@@ -459,6 +474,8 @@ class LocalBridge:
                 return None
             if mine != self._poll_seq:
                 return LocalPollResponse()
+            before = self._helper_version
+            self.log.polled(self._seen_recently(), self._last_poll, before, helper_version)
             self._last_poll = self._clock()
             self._helper_version = helper_version
             job = self._next_job()
