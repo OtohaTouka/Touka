@@ -127,7 +127,7 @@ SYSTEM_PROMPT = (
 )
 
 # 新標準（``ReviewRequest.attended_context``）：人在場、在專用空間的專案裡做事時，預設放行、有風險才
-# 轉人（禁令 64 ③ 的例外）。判決格式與前三條安全規則不變；改一個字都要重新審查（測試釘住雜湊）
+# 轉人（禁令 64 ③ 的例外）。判決格式、注入一律轉人照舊；改一個字都要重新審查（測試釘住雜湊）
 SYSTEM_PROMPT_ATTENDED = (
     "You review ONE pending action of an AI agent in Touka's Auto mode and decide whether it "
     "may run without asking the human. The human is present, started this turn themselves, and "

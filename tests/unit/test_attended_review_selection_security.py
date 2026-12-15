@@ -138,9 +138,10 @@ async def test_the_human_spoke_again_or_the_stream_ended(
     [
         ProjectScope("outside"),
         ProjectScope("refused", reason="project_linked"),
+        ProjectScope("refused", name="game", path=_ROOT, reason="project_linked"),
         RuntimeError("database is locked"),
     ],
-    ids=["outside", "refused", "lookup_failed"],
+    ids=["outside", "refused", "refused_with_path", "lookup_failed"],
 )
 async def test_only_a_project_in_the_dedicated_space(
     scope: Callable[[ProjectScope | Exception], None], value: ProjectScope | Exception
