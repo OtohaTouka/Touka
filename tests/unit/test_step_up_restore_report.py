@@ -210,8 +210,7 @@ def test_the_report_checks_match_step_up_core(step_up):
 
 @pytest.mark.parametrize("raw", [
     b"[]", b'{"users": "x"}', b'{"users": null}', b"{}", b'{"other": 1}', b'{"users": {}}',
-    b'{"users": ""}', b'{"users": [1]}', b'{"users": [{"no": "id"}]}', b'{"users": [{"id": 5}]}',
-    b'{"users": {"a": 1}}', b"{bad",
+    b'{"users": ""}', b'{"users": {"a": 1}}', b"{bad",
 ])
 def test_the_snapshot_reads_the_top_level_like_the_proxy(raw):
     with isolated_users():
@@ -220,9 +219,22 @@ def test_the_snapshot_reads_the_top_level_like_the_proxy(raw):
             count = len(AuthService()._read_users())
         except ToukaException:
             count = None
-    users, unreadable = mod._snapshot_users(raw)
+    users, unreadable, skipped = mod._snapshot_users(raw)
     assert unreadable == (count is None)
     assert count is None or len(users) == count
+    assert skipped == 0
+
+
+@pytest.mark.parametrize("bad", [1, {"no": "id"}, {"id": 5}])
+def test_a_bad_entry_is_skipped_alone_unlike_the_proxy(bad):
+    # 計畫第 4、7 點：Proxy 會整份拒收，還原時只略過那一筆，不拖累其他帳號
+    users, unreadable, skipped = mod._snapshot_users(_doc(bad, _user("u1")))
+    assert not unreadable and skipped == 1 and list(users) == ["u1"]
+
+
+def test_a_duplicated_id_in_the_snapshot_takes_the_first_like_the_proxy():
+    users, _unreadable, _skipped = mod._snapshot_users(_doc(_user("u1", role="admin"), _user("u1")))
+    assert users["u1"]["role"] == "admin"
 
 
 def test_a_valid_account_reads_the_same_as_the_proxy():
@@ -230,7 +242,7 @@ def test_a_valid_account_reads_the_same_as_the_proxy():
     with isolated_users():
         AuthService().users_file_path.write_bytes(raw)
         ids = [u.id for u in AuthService()._read_users()]
-    users, unreadable = mod._snapshot_users(raw)
+    users, unreadable, _skipped = mod._snapshot_users(raw)
     assert not unreadable and list(users) == ids
 
 
@@ -239,7 +251,7 @@ def test_a_valid_account_reads_the_same_as_the_proxy():
     b'{"users": [{"id": "u1", "n": ' + b"9" * 5_000 + b"}]}",
 ], ids=["deep", "long_int"])
 def test_very_deep_or_very_long_json_is_unreadable_and_kept_as_is(raw):
-    assert mod._snapshot_users(raw) == ({}, True)
+    assert mod._snapshot_users(raw) == ({}, True, 0)
     assert mod.scrub_step_up_verification(raw, None) == raw
 
 
@@ -398,6 +410,29 @@ def test_names_that_may_be_users_json_on_disk_are_skipped(zone_data_root, tmp_pa
     mod.RestoreEngine(resolver).run_restore(str(archive))
     assert b"verified_at" not in (config / "users.json").read_bytes()
     assert mod.skipped_line(f"config/proxy/{name}") in capsys.readouterr().out.splitlines()
+
+
+@pytest.mark.parametrize(
+    "name", ["users.json.example", "Users.JSON.example.", "users.json.example.example"]
+)
+def test_an_example_that_bootstrap_turns_into_users_json_is_skipped(
+    zone_data_root, tmp_path, capsys, name
+):
+    resolver, config, _env = _setup(zone_data_root, tmp_path, None)
+    raw = _doc({**_user("u1", totp=_totp()), "refresh_sessions": [{"verified_at": 5}]})
+    archive = _archive(tmp_path, {f"config/proxy/{name}": raw})
+    mod.RestoreEngine(resolver).run_restore(str(archive))
+    assert not any(b"verified_at" in f.read_bytes() for f in config.iterdir() if f.is_file())
+    assert mod.skipped_line(f"config/proxy/{name}") in capsys.readouterr().out.splitlines()
+
+
+def test_an_empty_restored_users_json_is_named_as_refused(zone_data_root, tmp_path, capsys):
+    resolver, _config, _env = _setup(zone_data_root, tmp_path, _doc(_user("u1", totp=_totp())))
+    archive = _archive(tmp_path, {"config/proxy/users.json": b""})
+    mod.RestoreEngine(resolver).run_restore(str(archive))
+    out = capsys.readouterr().out
+    assert "the Proxy will refuse it" in out
+    assert mod.REPORT_UNAVAILABLE_LINES[0] not in out.splitlines()
 
 
 def test_a_hard_link_to_users_json_is_skipped(zone_data_root, tmp_path, capsys):

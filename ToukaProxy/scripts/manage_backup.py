@@ -110,6 +110,7 @@ PUBLISH_RETRY_DELAY_S = 0.5
 _SUPPORTS_DIR_FSYNC = os.name != "nt"  # Windows 不支援對資料夾 fsync
 # 本人驗證（ADR-0352）：還原時清掉的欄位。腳本不載入 Proxy，名稱由測試核對和 models 一致。
 USERS_FILENAME = "users.json"
+EXAMPLE_SUFFIX = ".example"
 STEP_UP_SESSION_FIELDS = ("verified_at", "fresh_ticket", "webauthn_challenge", "pending_reconfirm")
 STEP_UP_USER_FIELDS = ("pending_totp", "pending_webauthn")
 # 還原比對（PR 1b）讀寫的欄位
@@ -356,8 +357,9 @@ def _merge_fields(step_up: dict, prior: dict, now: int) -> None:
         (end, side) for side in (step_up, prior) if (end := _active_lock_end(side, now)) is not None
     ]
     if ends:
-        side = max(ends, key=lambda pair: pair[0])[1]
-        step_up["locked_at"], step_up["lock_sec"] = side["locked_at"], side["lock_sec"]
+        end, side = max(ends, key=lambda pair: pair[0])
+        start = min(side["locked_at"], now)  # 開始在未來的改從現在算，結束時間不變
+        step_up["locked_at"], step_up["lock_sec"] = start, end - start
     else:
         step_up["locked_at"], step_up["lock_sec"] = None, 0
 
@@ -408,33 +410,36 @@ def _merge_step_up(
         _turn_off_if_empty(step_up, at)
 
 
-def _snapshot_users(raw: bytes | None) -> tuple[dict[str, dict], bool]:
-    """還原前的 users.json：(以 id 對照的使用者, 整份看不懂嗎).
+def _snapshot_users(raw: bytes | None) -> tuple[dict[str, dict], bool, int]:
+    """users.json：(以 id 對照的使用者, 整份看不懂嗎, 略過幾筆).
 
-    照 ``AuthService._read_users`` 的最外層（由測試核對一致）：沒有檔、沒有 ``users``、``users``
-    是空的（``[]``、``{}``、``""``）是零個帳號；解析不了、最外層不是物件、``users`` 是其他非清單、
-    清單裡有不是物件或沒有字串 id 的項目，是整份看不懂（Proxy 會整份拒收）。
+    最外層照 ``AuthService._read_users``（由測試核對一致）：沒有檔、沒有 ``users``、``users`` 是
+    空的（``[]``、``{}``、``""``）是零個帳號；解析不了、最外層不是物件、``users`` 是其他非清單，是
+    整份看不懂。清單裡不是物件或沒有字串 id 的項目只略過那一筆（計畫第 4、7 點：Proxy 會整份拒收，
+    但還原時不讓一筆壞資料拖累其他帳號）；同一個 id 出現兩次取第一筆（和 Proxy 照 id 找人一樣）。
     """
     if raw is None:
-        return {}, False
+        return {}, False, 0
     try:
         doc = json.loads(raw.decode("utf-8"))
     except (ValueError, RecursionError):
-        return {}, True
+        return {}, True, 0
     if not isinstance(doc, dict):
-        return {}, True
+        return {}, True, 0
     users = doc.get("users", [])
     if isinstance(users, list | dict | str) and not users:
-        return {}, False
+        return {}, False, 0
     if not isinstance(users, list):
-        return {}, True
+        return {}, True, 0
     found: dict[str, dict] = {}
+    skipped = 0
     for user in users:
         uid = _user_id(user)
         if uid is None:
-            return {}, True
-        found[uid] = user
-    return found, False
+            skipped += 1
+        else:
+            found.setdefault(uid, user)
+    return found, False, skipped
 
 
 def _backup_key_ids(users: list) -> set[str]:
@@ -466,9 +471,10 @@ def scrub_step_up_verification(
     users = doc.get("users") if isinstance(doc, dict) else None
     if not isinstance(users, list):
         return raw
-    before, unreadable = _snapshot_users(current)
+    before, unreadable, skipped = _snapshot_users(current)
     unreadable = unreadable or prior_unreadable
-    reinstall = not unreadable and not any(_user_id(u) in before for u in users)
+    # 還原前有看不出是誰的項目時不當成重灌（不留備份的恢復碼）
+    reinstall = not unreadable and not skipped and not any(_user_id(u) in before for u in users)
     taken = _backup_key_ids(users)
     at = int(time.time())
     for user in users:
@@ -593,10 +599,16 @@ def aliases_users_file(arcname: str, config_dir: str) -> bool:
     """這個 ``config/proxy/`` 成員在磁碟上可能就是 users.json：略過，不寫沒清過的內容.
 
     Windows 短檔名（``USERS~1.JSO``）與替代資料流（``users.json::$DATA``）的名稱含 ``~`` 或 ``:``；
+    ``users.json.example`` 在 users.json 不在時會被 bootstrap 抄成 users.json；
     其他寫法（硬連結等）用 ``Path.samefile`` 比。users.json 本身與大小寫、結尾的別名走
     ``prepared``，不經過這裡。
     """
     if "~" in arcname or ":" in arcname:
+        return True
+    name = arcname.rstrip(". ").casefold()
+    while name.endswith(EXAMPLE_SUFFIX):  # users.json 不在時 bootstrap 會把 .example 抄成它
+        name = name.removesuffix(EXAMPLE_SUFFIX).rstrip(". ")
+    if name == USERS_FILENAME:
         return True
     target, users = Path(config_dir) / arcname, Path(config_dir) / USERS_FILENAME
     try:
@@ -1032,8 +1044,8 @@ def _final_users(final_raw: bytes | None) -> tuple[list | None, str | None]:
         return None, (
             "# the restored users.json is not at the usual path, check with step_up_reset --list"
         )
-    users, unreadable = _snapshot_users(final_raw)
-    if unreadable:
+    users, unreadable, skipped = _snapshot_users(final_raw)
+    if unreadable or skipped:
         return None, (
             "# the restored users.json cannot be read, the Proxy will refuse it,"
             " restore another backup"
@@ -1061,7 +1073,7 @@ def build_report_lines(
     accounts, problem = _final_users(final_raw)
     if problem is not None:
         return [*lines, problem]
-    before, unreadable = _snapshot_users(snapshot.raw)
+    before, unreadable, _skipped = _snapshot_users(snapshot.raw)
     unreadable = unreadable or snapshot.unreadable
     final_ids = {uid for u in accounts if (uid := _user_id(u)) is not None}
     compare = not unreadable and any(uid in before for uid in final_ids)
@@ -1122,14 +1134,15 @@ class StepUpRestoreReport:
             raise SystemExit(EXIT_RESTORE_ABORTED)
         if not self.users_written:
             return False
+        read_failed = False
         try:
             final = (self.config_dir / USERS_FILENAME).read_bytes()
         except FileNotFoundError:
             final = None
         except OSError:
-            final = b""
+            final, read_failed = None, True
         try:
-            lines = REPORT_UNAVAILABLE_LINES if final == b"" else build_report_lines(
+            lines = REPORT_UNAVAILABLE_LINES if read_failed else build_report_lines(
                 self.snapshot, final, backup_name=self.backup_name,
                 when=datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
             )

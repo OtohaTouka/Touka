@@ -562,6 +562,24 @@ def test_a_lock_that_is_not_running_cannot_lift_a_running_one(monkeypatch, fake)
     assert policy.lock_active(merged["locked_at"], merged["lock_sec"], NOW)
 
 
+def test_a_lock_starting_in_the_future_starts_now_and_keeps_its_end(monkeypatch):
+    monkeypatch.setattr(time, "time", lambda: float(NOW))
+    before = _on(locked_at=NOW - 10, lock_sec=600)
+    merged = _merged(_on(locked_at=NOW + 2000, lock_sec=2000), before)
+    assert (merged["locked_at"], merged["lock_sec"]) == (NOW, 4000)
+    # Proxy 的時鐘慢幾秒也仍在暫停中
+    assert policy.lock_active(merged["locked_at"], merged["lock_sec"], NOW - 5)
+
+
+def test_unknown_entries_before_the_restore_are_not_a_reinstall():
+    mod = _load()
+    before = json.dumps({"users": [{"no": "id"}]}).encode()
+    out = json.loads(mod.scrub_step_up_verification(_doc(_on()), before))
+    step_up = out["users"][0]["step_up"]
+    assert step_up["recovery_code_hashes"] == []
+    assert step_up["totp"]["needs_reconfirm"] is True
+
+
 def test_the_lock_check_matches_the_policy():
     mod = _load()
     for locked_at in (None, 0, 50, 100, 150, 10**12):
