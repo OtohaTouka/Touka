@@ -510,3 +510,96 @@ def consume_show_event(handle: int | None) -> bool:
         return False
     kernel32 = _event_kernel32()
     return kernel32.WaitForSingleObject(handle, 0) == WAIT_OBJECT_0
+
+
+# dpapi.h：不准跳出任何畫面；不加 CRYPTPROTECT_LOCAL_MACHINE，只有同一個使用者解得開
+CRYPTPROTECT_UI_FORBIDDEN: Final = 0x1
+
+
+class _DataBlob(ctypes.Structure):
+    _fields_ = (("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char)))
+
+
+def _dpapi_libraries() -> tuple[Any, Any]:
+    crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    blob = ctypes.POINTER(_DataBlob)
+    crypt32.CryptProtectData.argtypes = (
+        blob,
+        wintypes.LPCWSTR,
+        blob,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        blob,
+    )
+    crypt32.CryptProtectData.restype = wintypes.BOOL
+    crypt32.CryptUnprotectData.argtypes = (
+        blob,
+        ctypes.c_void_p,
+        blob,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        blob,
+    )
+    crypt32.CryptUnprotectData.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = (ctypes.c_void_p,)
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    return crypt32, kernel32
+
+
+def _taken(blob: _DataBlob, kernel32: Any) -> bytes:
+    """複製系統配置的輸出，再用 ``LocalFree`` 還回去。"""
+    try:
+        return ctypes.string_at(blob.pbData, blob.cbData)
+    finally:
+        kernel32.LocalFree(blob.pbData)
+
+
+def protect_data(data: bytes, entropy: bytes) -> bytes:
+    """DPAPI 加密：只有目前登入的使用者在這台電腦解得開。失敗丟 ``OSError``。"""
+    if sys.platform != "win32":
+        raise OSError(0, "DPAPI")
+    crypt32, kernel32 = _dpapi_libraries()
+    source = ctypes.create_string_buffer(data, len(data))
+    extra = ctypes.create_string_buffer(entropy, len(entropy))
+    data_in = _DataBlob(len(data), ctypes.cast(source, ctypes.POINTER(ctypes.c_char)))
+    entropy_in = _DataBlob(len(entropy), ctypes.cast(extra, ctypes.POINTER(ctypes.c_char)))
+    data_out = _DataBlob()
+    ok = crypt32.CryptProtectData(
+        ctypes.byref(data_in),
+        None,
+        ctypes.byref(entropy_in),
+        None,
+        None,
+        CRYPTPROTECT_UI_FORBIDDEN,
+        ctypes.byref(data_out),
+    )
+    if not ok:
+        raise OSError(ctypes.get_last_error(), "CryptProtectData")
+    return _taken(data_out, kernel32)
+
+
+def unprotect_data(data: bytes, entropy: bytes) -> bytes:
+    """DPAPI 解密；entropy 不同、別的使用者加密的、壞掉的都丟 ``OSError``。"""
+    if sys.platform != "win32" or not data:
+        raise OSError(0, "DPAPI")
+    crypt32, kernel32 = _dpapi_libraries()
+    source = ctypes.create_string_buffer(data, len(data))
+    extra = ctypes.create_string_buffer(entropy, len(entropy))
+    data_in = _DataBlob(len(data), ctypes.cast(source, ctypes.POINTER(ctypes.c_char)))
+    entropy_in = _DataBlob(len(entropy), ctypes.cast(extra, ctypes.POINTER(ctypes.c_char)))
+    data_out = _DataBlob()
+    ok = crypt32.CryptUnprotectData(
+        ctypes.byref(data_in),
+        None,
+        ctypes.byref(entropy_in),
+        None,
+        None,
+        CRYPTPROTECT_UI_FORBIDDEN,
+        ctypes.byref(data_out),
+    )
+    if not ok:
+        raise OSError(ctypes.get_last_error(), "CryptUnprotectData")
+    return _taken(data_out, kernel32)

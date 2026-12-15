@@ -29,6 +29,9 @@ from touka_local.exec_records import ExecRecords, RecordsUnreadable
 from touka_local.executable_scan import JOB_RUNNING, ScanJob
 from touka_local.fsops import RealFs
 from touka_local.grants import GrantBook
+from touka_local.helper_stepup import STEP_UP_FILE, DpapiProtector, HelperStepUp
+from touka_local.lease import LEASE_FILE, REASON_STOPPED, LeaseBook, LeaseSources
+from touka_local.lease_panel import LeasePanel
 from touka_local.operations import Operations
 from touka_local.paths import same_path
 from touka_local.presence import (
@@ -65,7 +68,7 @@ from touka_local.settings import (
     save_settings,
 )
 from touka_local.signing import split_pairing_code
-from touka_local.tray import MENU, STEP_QUIT, STEP_SHOW, Tray, icon_kind
+from touka_local.tray import MENU, STEP_LEASE, STEP_QUIT, STEP_SHOW, STEP_STOP_ALL, Tray, icon_kind
 from touka_local.view import (
     APPROVAL_COLUMNS,
     APPROVAL_WINDOW_WIDTH,
@@ -75,6 +78,8 @@ from touka_local.view import (
     EXEC_NAME_TITLE,
     EXEC_SCAN_TITLE,
     EXEC_SCAN_TITLE_PLAIN,
+    LEASE_REVOKE_PENDING_NOTICE,
+    LEASE_STOPPED_TEXT,
     OPEN_ACKNOWLEDGE,
     OPEN_DEFAULT_WRITABLE,
     OPEN_INTRO,
@@ -99,6 +104,9 @@ from touka_local.view import (
     display_safe,
     exec_progress_text,
     exec_scan_text,
+    lease_close_warning,
+    lease_event_text,
+    lease_revoke_pending_text,
     mode_status_text,
     open_outcome_text,
     open_paused_text,
@@ -580,9 +588,13 @@ class MainWindow:
         show_ready: bool,
         tracker: AttentionTracker,
         make_tray: Callable[[tk.Tk, Callable[[], None], Callable[[], None]], TrayView],
+        lease: LeaseBook,
+        stepup: HelperStepUp,
         pathext: tuple[str, ...] = (),
     ) -> None:
         self._root = root
+        self._lease = lease
+        self._stepup = stepup
         self._pathext = pathext
         self._scan_window: ExecScanWindow | None = None
         # 曾經可以跑程式的紀錄讀不讀得懂；讀不懂只在變成讀不懂時說一次，不蓋掉別的訊息
@@ -624,6 +636,21 @@ class MainWindow:
         frame.pack(fill="both", expand=True)
         self._build_status(frame)
         self._build_mode(frame)
+        # 租約區（ADR-0353 PR 3c-1）：開租約的驗證欄位只有系統匣能展開
+        self._lease_panel = LeasePanel(
+            frame,
+            root=root,
+            display=display,
+            lease=lease,
+            stepup=stepup,
+            dialogs=self._dialogs,
+            say=self._say,
+            notify=self._notify,
+            wall=time.time,
+            mono=time.monotonic,
+            wrap=_MAIN_WRAP,
+        )
+        self._build_footer(frame)
         self._build_grants(frame)
         self._build_batches(frame)
         self._refresh_grants()
@@ -738,19 +765,24 @@ class MainWindow:
             self._batch_table.column(
                 column, width=self._display.px(width), stretch=column == "reason"
             )
-        # 訊息列與按鈕先從底部放、表格最後放：狀態列變成好幾行時，被擠小的是表格，
-        # 不是存配對碼的結果（pack 空間不夠時先擠最後放的；ADR-0353）
+        self._batch_table.pack(fill="both", expand=True)
+
+    def _build_footer(self, frame: ttk.Frame) -> None:
+        # 訊息列與按鈕在兩個表格之前從底部放：狀態列變成好幾行、租約區展開時，被擠小的是表格，
+        # 不是存配對碼或開租約的結果（pack 空間不夠時先擠最後放的；ADR-0353）
         self._notice = ttk.Label(frame, text="", wraplength=self._display.px(_MAIN_WRAP))
         self._notice.pack(side="bottom", anchor="w")
         buttons = ttk.Frame(frame)
         buttons.pack(side="bottom", fill="x", pady=(4, 4))
         ttk.Button(buttons, text="復原這批的搬移", command=self._undo).pack(side="left")
-        self._batch_table.pack(fill="both", expand=True)
 
     # --- 動作 ---
 
     def _say(self, text: str) -> None:
         self._notice.configure(text=text)
+
+    def _notify(self, text: str) -> None:
+        self._tray.notify(TRAY_TITLE, text)
 
     def _save_pairing(self) -> None:
         code = self._code.get().strip()
@@ -1084,9 +1116,25 @@ class MainWindow:
         for step in steps:
             if step == STEP_SHOW:
                 self._show_window()
+            elif step == STEP_LEASE:
+                self._lease_panel.expand_for_lease()
+            elif step == STEP_STOP_ALL:
+                self._stop_all()
             elif step == STEP_QUIT:
                 # 等主視窗先畫出來，確認框才不會藏在收起來的視窗後面
                 self._root.after_idle(self._close)
+
+    def _stop_all(self) -> None:
+        """系統匣「全部停止並收回租約」：不用驗證，收回租約並停下正在做的這批。"""
+        self._lease.end_now(REASON_STOPPED)
+        self._service.stop_running()
+        problem = self._lease.write_problem()
+        if problem is None:
+            self._say(LEASE_STOPPED_TEXT)
+            self._notify(LEASE_STOPPED_TEXT)
+        else:
+            self._say(lease_revoke_pending_text(problem, unreadable=self._lease.unreadable()))
+            self._notify(LEASE_REVOKE_PENDING_NOTICE)
 
     def _show_window(self) -> None:
         self._root.deiconify()
@@ -1108,11 +1156,15 @@ class MainWindow:
         if self._service.close_blocked():
             self._say("有一份清單在等你決定，請先核准或拒絕。")
             return
+        # 租約的結束紀錄還沒寫進去時先提醒：這時結束，重開可能讓租約回來
+        self._lease.tick()
+        problem = self._lease.write_problem()
+        text = _CLOSE_CONFIRM_TEXT
+        if problem is not None:
+            text = f"{text}\n\n{lease_close_warning(problem)}"
         # 先問再 request_close：它會順手停掉執行中的批，按取消就不該停
         with self._dialogs.showing():
-            confirmed = messagebox.askokcancel(
-                _CLOSE_CONFIRM_TITLE, _CLOSE_CONFIRM_TEXT, parent=self._root
-            )
+            confirmed = messagebox.askokcancel(_CLOSE_CONFIRM_TITLE, text, parent=self._root)
         if not confirmed:
             return
         decision = self._service.request_close()
@@ -1160,10 +1212,23 @@ class MainWindow:
         if now - self._last_hint >= _MODE_HINT_REFRESH_SECONDS:
             self._last_hint = now
             self._refresh_mode_hint()
+        self._refresh_lease()
         # 系統匣排最後：它出了什麼事都擋不到上面的叫出主視窗與核准視窗
         self._tray.update(
             tray_tooltip(self._service.state, self._attention), icon_kind(self._attention)
         )
+
+    def _refresh_lease(self) -> None:
+        """租約到期、時鐘、重試寫檔；租約事件各通知一次（ADR-0353 PR 3c-1）。"""
+        self._lease.tick()
+        self._stepup.retry_load()
+        for event in self._lease.take_events():
+            text = lease_event_text(event.kind)
+            if text is not None:
+                self._say(text)
+                self._notify(text)
+        # 最大化（zoomed）不算收起來
+        self._lease_panel.tick(hidden=self._root.state() in ("withdrawn", "iconic"))
 
     def _refresh_mode_hint(self) -> None:
         """配對碼是舊的、或有紀錄檔讀不懂時，常駐在主視窗。"""
@@ -1391,6 +1456,26 @@ def main() -> int:
     gate = ApprovalGate(clock=time.monotonic)
     switches = ModeSwitches(helper_dir)
     client = _make_client(settings, switches.decision_key())
+    # 小幫手自己的驗證與每天的租約（ADR-0353 PR 3c-1）
+    stepup = HelperStepUp(
+        helper_dir / STEP_UP_FILE, DpapiProtector(), wall=time.time, mono=time.monotonic
+    )
+    stepup.load()
+
+    def pairing() -> str | None:
+        return service.pairing_fingerprint()
+
+    lease = LeaseBook(
+        helper_dir / LEASE_FILE,
+        LeaseSources(
+            pairing=pairing,
+            enrollment_of=stepup.enrollment,
+            allowed=lambda: grants.mounts_known() and not grants.helper_is_exposed(),
+            consume=stepup.consume_proof,
+        ),
+        wall=time.time,
+        mono=time.monotonic,
+    )
     service = HelperService(
         client=client,
         operations=operations,
@@ -1401,7 +1486,9 @@ def main() -> int:
         decision_key=switches.decision_key,
         following=switches.following,
         mode_reset=switches.reset_at,
+        lease=lease,
     )
+    lease.load()
     if client is None and settings.token is not None:
         service.replace_client(None, needs_new_pairing=True)
     stop = threading.Event()
@@ -1428,6 +1515,8 @@ def main() -> int:
         show_ready=show_ready,
         tracker=AttentionTracker(clock=time.monotonic),
         make_tray=_make_tray,
+        lease=lease,
+        stepup=stepup,
         pathext=tuple(ext for ext in environ.get("PATHEXT", "").split(";") if ext),
     )
     root.mainloop()

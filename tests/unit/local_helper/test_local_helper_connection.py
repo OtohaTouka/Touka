@@ -4,17 +4,22 @@ from __future__ import annotations
 
 import io
 import json
+import socket
+import threading
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
+from touka_local import connection as connection_module
 from touka_local.connection import (
     POLL_TIMEOUT_SECONDS,
     REQUEST_TIMEOUT_SECONDS,
     AuthLost,
     ConnectionLost,
+    Deadlines,
     HelloRefused,
     NoRedirect,
     NotTouka,
@@ -43,6 +48,9 @@ from touka_local.protocol import (
     result_payload,
 )
 from touka_local.signing import key_id, sign_hello, sign_poll
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 TOKEN = "a" * 43
 
@@ -664,3 +672,232 @@ def test_long_requester_is_cut_to_the_protocol_limit() -> None:
 )
 def test_error_names_are_read_from_the_detail(body: bytes, name: str | None) -> None:
     assert error_name(body) == name
+
+
+# --- 每個請求的整體截止時間（ADR-0353 PR 3c-1）：真的伺服器，慢慢送 ---
+
+SHORT = Deadlines(hello=0.5, poll=0.5, other=0.5)
+DRIP_SECONDS = 0.05
+# 截止時間 0.5 秒；慢慢送要花好幾秒，給機器忙的時候留餘裕
+CUT_OFF_WITHIN = 4.0
+
+
+class _SlowTouka:
+    """在 127.0.0.1 上聽的假 Touka：``answer(路徑, 請求本體)`` 回（馬上送的、慢慢送的）。"""
+
+    def __init__(self, answer: Callable[[str, bytes], tuple[bytes, bytes]]) -> None:
+        self._answer = answer
+        self._listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self._listener.getsockname()[1]
+        self._stopped = threading.Event()
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def __enter__(self) -> _SlowTouka:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._stopped.set()
+        self._listener.close()
+
+    def _serve(self) -> None:
+        while not self._stopped.is_set():
+            try:
+                connection, _ = self._listener.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._reply, args=(connection,), daemon=True).start()
+
+    def _reply(self, connection: socket.socket) -> None:
+        with connection:
+            try:
+                path, body = _read_request(connection)
+                now, slowly = self._answer(path, body)
+                connection.sendall(now)
+                for index in range(len(slowly)):
+                    if self._stopped.wait(DRIP_SECONDS):
+                        return
+                    connection.sendall(slowly[index : index + 1])
+                self._stopped.wait(10)
+            except OSError:
+                return
+
+
+def _read_request(connection: socket.socket) -> tuple[str, bytes]:
+    data = b""
+    while b"\r\n\r\n" not in data:
+        chunk = connection.recv(4096)
+        if not chunk:
+            raise OSError("closed")
+        data += chunk
+    head, _, body = data.partition(b"\r\n\r\n")
+    lines = head.decode("latin-1").split("\r\n")
+    length = 0
+    for line in lines[1:]:
+        name, _, value = line.partition(":")
+        if name.strip().lower() == "content-length":
+            length = int(value.strip())
+    while len(body) < length:
+        body += connection.recv(4096)
+    path = lines[0].split(" ")[1].rsplit("/v1/local-bridge", 1)[1]
+    return path, body
+
+
+def _http(status: str, body: bytes, headers: dict[str, str] | None = None) -> bytes:
+    lines = [f"HTTP/1.1 {status}", f"Content-Length: {len(body)}", "Connection: close"]
+    lines += [f"{name}: {value}" for name, value in (headers or {}).items()]
+    return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + body
+
+
+def _good_hello(body: bytes) -> bytes:
+    nonce = json.loads(body)["helper_nonce"]
+    proof = sign_hello(KEY, nonce=nonce, protocol=PROTOCOL_VERSION)
+    return _http("200 OK", json.dumps({"protocol": PROTOCOL_VERSION, "proof": proof}).encode())
+
+
+def _good_poll(body: bytes) -> bytes:
+    reply = json.dumps(_EMPTY).encode()
+    nonce = json.loads(body)["helper_nonce"]
+    return _http("200 OK", reply, {SIGNATURE_HEADER: sign_poll(KEY, nonce=nonce, body=reply)})
+
+
+def _slowly(where: str, good: bytes) -> tuple[bytes, bytes]:
+    """把一個好的回應改成在 ``where`` 開始慢慢送。"""
+    if where == "status":
+        return b"", b" " * 400
+    head, _, body = good.partition(b"\r\n\r\n")
+    if where == "headers":
+        first, _, rest = head.partition(b"\r\n")
+        return first + b"\r\n", b"X-Pad: " + b"a" * 200 + b"\r\n" + rest + b"\r\n\r\n" + body
+    return head + b"\r\n\r\n", body + b" " * 200
+
+
+def _slow_error(_body: bytes) -> tuple[bytes, bytes]:
+    """錯誤內容馬上送完整，只有後面的空白慢慢送：截止時間到時讀得出錯誤名稱，
+    這樣「截止後讀到的錯誤不採信」才真的被測到（Gemini 審查）。"""
+    head = b"HTTP/1.1 409 Conflict\r\nContent-Length: 5000\r\nConnection: close\r\n\r\n"
+    return head + _error_body("LOCAL_HELPER_NOT_PAIRED"), b" " * 4000
+
+
+def _client_for(server: _SlowTouka) -> ToukaClient:
+    return ToukaClient(
+        port=server.port, token=TOKEN, key=KEY, helper_version="0.1.0", deadlines=SHORT
+    )
+
+
+def _quickly(action: Callable[[], object]) -> object:
+    started = time.monotonic()
+    try:
+        return action()
+    finally:
+        assert time.monotonic() - started < CUT_OFF_WITHIN
+
+
+def test_a_quick_touka_still_works_through_the_real_opener() -> None:
+    def answer(path: str, body: bytes) -> tuple[bytes, bytes]:
+        return (_good_hello(body) if path == "/hello" else _good_poll(body)), b""
+
+    with _SlowTouka(answer) as server:
+        parsed = _client_for(server).poll(lease=None)
+    assert parsed.job is None
+
+
+@pytest.mark.parametrize("where", ["status", "headers", "body"])
+def test_a_slow_hello_is_cut_off(where: str) -> None:
+    with _SlowTouka(lambda _path, body: _slowly(where, _good_hello(body))) as server:
+        client = _client_for(server)
+        with pytest.raises(ConnectionLost):
+            _quickly(client.hello)
+
+
+def test_a_slow_error_body_is_cut_off_and_not_believed() -> None:
+    with _SlowTouka(lambda _path, body: _slow_error(body)) as server:
+        client = _client_for(server)
+        with pytest.raises(ConnectionLost):
+            _quickly(client.hello)
+
+
+@pytest.mark.parametrize("where", ["status", "headers", "body"])
+def test_a_slow_poll_is_cut_off_after_a_good_hello(where: str) -> None:
+    def answer(path: str, body: bytes) -> tuple[bytes, bytes]:
+        if path == "/hello":
+            return _good_hello(body), b""
+        return _slowly(where, _good_poll(body))
+
+    with _SlowTouka(answer) as server:
+        client = _client_for(server)
+        with pytest.raises(ConnectionLost):
+            _quickly(lambda: client.poll(lease=None))
+
+
+def test_an_error_read_past_the_deadline_is_not_believed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """錯誤內容讀完時已經過了截止時間：不能當成「Touka 說沒配對」（Gemini 審查）。
+
+    Windows 上截止時間一到 socket 就讀不出東西，慢慢送的測試分不出來；
+    這裡讓讀錯誤這一步拖過截止時間。
+    """
+    real = connection_module._error_of
+    deadlines: list[Any] = []
+
+    class Recorded(connection_module._Deadline):
+        def __init__(self, seconds: float) -> None:
+            super().__init__(seconds)
+            deadlines.append(self)
+
+    def late(exc: urllib.error.HTTPError) -> str | None:
+        name = real(exc)
+        # 等這個請求的截止時間真的到了（忙的機器上計時器可能晚觸發），最多等 3 秒
+        give_up = time.monotonic() + 3.0
+        while not deadlines[-1].expired and time.monotonic() < give_up:
+            time.sleep(0.02)
+        return name
+
+    monkeypatch.setattr(connection_module, "_Deadline", Recorded)
+    monkeypatch.setattr(connection_module, "_error_of", late)
+    refused = _http("409 Conflict", _error_body("LOCAL_HELPER_NOT_PAIRED"))
+    with _SlowTouka(lambda _path, _body: (refused, b"")) as server:
+        client = _client_for(server)
+        with pytest.raises(ConnectionLost):
+            _quickly(client.hello)
+
+
+def test_a_slow_poll_error_body_is_cut_off() -> None:
+    def answer(path: str, body: bytes) -> tuple[bytes, bytes]:
+        return (_good_hello(body), b"") if path == "/hello" else _slow_error(body)
+
+    with _SlowTouka(answer) as server:
+        client = _client_for(server)
+        with pytest.raises(ConnectionLost):
+            _quickly(lambda: client.poll(lease=None))
+
+
+@pytest.mark.parametrize("where", ["status", "headers", "body"])
+def test_slow_confirm_result_and_report_give_up(where: str) -> None:
+    def answer(path: str, body: bytes) -> tuple[bytes, bytes]:
+        if path == "/hello":
+            return _good_hello(body), b""
+        # 本體要夠長，慢慢送才會超過截止時間
+        return _slowly(where, _http("200 OK", b"{}" + b" " * 200))
+
+    with _SlowTouka(answer) as server:
+        client = _client_for(server)
+        assert _quickly(lambda: client.confirm("abc123")) is False
+        assert _quickly(lambda: client.result("abc123", {"ok": True})) is False
+        assert _quickly(lambda: client.report_folders({})) is False
+
+
+def test_the_default_deadlines_are_per_request() -> None:
+    assert (Deadlines().hello, Deadlines().poll, Deadlines().other) == (15.0, 25.0, 15.0)
+
+
+def test_the_pairing_fingerprint_follows_the_token_and_the_key() -> None:
+    base = ToukaClient(port=8000, token=TOKEN, key=KEY, helper_version="0.1.0")
+    other_port = ToukaClient(port=9000, token=TOKEN, key=KEY, helper_version="0.1.0")
+    other_token = ToukaClient(port=8000, token="b" * 43, key=KEY, helper_version="0.1.0")
+    other_key = ToukaClient(port=8000, token=TOKEN, key=bytes(32), helper_version="0.1.0")
+    assert base.pairing_fingerprint() == other_port.pairing_fingerprint()
+    assert base.pairing_fingerprint() != other_token.pairing_fingerprint()
+    assert base.pairing_fingerprint() != other_key.pairing_fingerprint()
+    assert TOKEN not in base.pairing_fingerprint()
+    assert KEY.hex() not in base.pairing_fingerprint()

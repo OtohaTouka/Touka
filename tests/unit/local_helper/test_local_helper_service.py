@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -18,9 +19,16 @@ from touka_local.connection import (
 )
 from touka_local.errors import Refused
 from touka_local.grants import Environment, GrantBook
+from touka_local.lease import REASON_TOUKA, REASON_TOUKA_STEP_UP
 from touka_local.operations import Operations
 from touka_local.protocol import EndLease, Job, PollResponse, ProtocolError
-from touka_local.service import MAX_JOB_THREADS, REMEMBERED_CANCELS, HelperService
+from touka_local.service import (
+    MAX_JOB_THREADS,
+    MIN_POLL_INTERVAL_SECONDS,
+    REMEMBERED_CANCELS,
+    RETRY_SECONDS,
+    HelperService,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -35,6 +43,10 @@ class _Client:
     results: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     events: list[str] = field(default_factory=list)
     leases: list[tuple[str, int] | None] = field(default_factory=list)
+    fingerprint: str = "fp-1"
+
+    def pairing_fingerprint(self) -> str:
+        return self.fingerprint
 
     def poll(self, *, lease: tuple[str, int] | None) -> PollResponse:
         self.leases.append(lease)
@@ -402,13 +414,13 @@ def test_a_refused_token_stops_running_work(service, client, monkeypatch) -> Non
     assert stops == [True]
 
 
-def test_the_poll_reports_no_lease_yet(service, client) -> None:
+def test_without_a_lease_book_the_poll_reports_none(service, client) -> None:
     client.responses.append(_response())
     service.poll_once()
     assert client.leases == [None]
 
 
-def test_an_end_lease_request_is_logged_once(service, client, caplog) -> None:
+def test_an_ignored_end_lease_request_is_logged_once(service, client, caplog) -> None:
     caplog.set_level(logging.INFO, logger="touka_local.service")
     for _ in range(3):
         client.responses.append(replace(_response(), end_lease=EndLease(lease_id=None)))
@@ -420,6 +432,192 @@ def test_an_end_lease_request_is_logged_once(service, client, caplog) -> None:
     asked = [r for r in caplog.records if "end the lease" in r.getMessage()]
     assert len(asked) == 2
     assert service.state == "online"
+
+
+# --- 租約（ADR-0353 PR 3c-1） ---
+
+LEASE_ID = "L" * 22
+
+
+class _Lease:
+    """假的租約：記下 service 怎麼用它。"""
+
+    def __init__(self, order: list[str]) -> None:
+        self.current: tuple[str, int] | None = (LEASE_ID, 3600)
+        self.ended: list[tuple[str, str]] = []
+        self.pairing_changes = 0
+        self._order = order
+
+    def report(self) -> tuple[str, int] | None:
+        return self.current
+
+    def end_if(self, reported_id: str, reason: str) -> bool:
+        self._order.append("end")
+        self.ended.append((reported_id, reason))
+        matched = self.current is not None and self.current[0] == reported_id
+        if matched:
+            self.current = None
+        return matched
+
+    def end_for_pairing_change(self) -> None:
+        self.pairing_changes += 1
+        self.current = None
+
+
+@pytest.fixture
+def order() -> list[str]:
+    return []
+
+
+@pytest.fixture
+def lease(order: list[str]) -> _Lease:
+    return _Lease(order)
+
+
+@pytest.fixture
+def leased(
+    client: _Client, fs, book: GrantBook, trash, clock, gate: ApprovalGate, tmp_path: Path, lease
+) -> HelperService:
+    operations = Operations(
+        fs=fs, grants=book, trash=trash, clock=clock, journal_dir=tmp_path / "j"
+    )
+    return HelperService(
+        client=client,
+        operations=operations,
+        gate=gate,
+        grants=book,
+        clock=clock,
+        spawn=lambda work: work(),
+        lease=lease,
+    )
+
+
+def test_the_poll_reports_the_lease(leased, client) -> None:
+    _run(leased, client, _response())
+    assert client.leases == [(LEASE_ID, 3600)]
+
+
+def test_touka_ends_the_reported_lease(leased, client, lease) -> None:
+    _run(leased, client, replace(_response(), end_lease=EndLease(lease_id=LEASE_ID)))
+    assert lease.ended == [(LEASE_ID, REASON_TOUKA)]
+
+
+def test_a_null_end_ends_the_lease_reported_this_time(leased, client, lease) -> None:
+    _run(leased, client, replace(_response(), end_lease=EndLease(lease_id=None)))
+    assert lease.ended == [(LEASE_ID, REASON_TOUKA_STEP_UP)]
+
+
+def test_a_null_end_without_a_reported_lease_ends_nothing(leased, client, lease) -> None:
+    lease.current = None
+    _run(leased, client, replace(_response(), end_lease=EndLease(lease_id=None)))
+    assert lease.ended == []
+
+
+def test_another_lease_id_ends_nothing(leased, client, lease) -> None:
+    _run(leased, client, replace(_response(), end_lease=EndLease(lease_id="M" * 22)))
+    assert lease.ended == []
+    assert lease.current == (LEASE_ID, 3600)
+
+
+def test_the_lease_ends_before_a_job_starts(leased, client, order, monkeypatch) -> None:
+    monkeypatch.setattr(leased, "_start_job", lambda _job: order.append("job"))
+    response = replace(_response(_job("read", {"path": "Open/a.txt"})), end_lease=EndLease(None))
+    _run(leased, client, response)
+    assert order == ["end", "job"]
+
+
+def test_the_pairing_fingerprint_comes_from_the_client(leased, client) -> None:
+    assert leased.pairing_fingerprint() == client.fingerprint
+    leased.replace_client(None)
+    assert leased.pairing_fingerprint() is None
+
+
+def test_a_new_token_or_key_ends_the_lease(leased, lease) -> None:
+    leased.replace_client(_Client(fingerprint="fp-2"))
+    assert lease.pairing_changes == 1
+
+
+def test_unpairing_ends_the_lease(leased, lease) -> None:
+    leased.replace_client(None)
+    assert lease.pairing_changes == 1
+
+
+def test_only_changing_the_port_keeps_the_lease(leased, lease, client) -> None:
+    leased.replace_client(_Client(fingerprint=client.fingerprint))
+    assert lease.pairing_changes == 0
+
+
+def test_pairing_for_the_first_time_keeps_the_lease(leased, lease) -> None:
+    leased.replace_client(None)
+    lease.pairing_changes = 0
+    leased.replace_client(_Client())
+    assert lease.pairing_changes == 0
+
+
+# --- 沒有工作時，兩次 poll 之間至少隔 1 秒（ADR-0353 PR 3c-1） ---
+
+
+class _Stop(threading.Event):
+    """記下 run 等了多久；等夠次數就停。"""
+
+    def __init__(self, waits: int) -> None:
+        super().__init__()
+        self.waited: list[float] = []
+        self._waits = waits
+
+    def wait(self, timeout: float | None = None) -> bool:
+        self.waited.append(0.0 if timeout is None else timeout)
+        if len(self.waited) >= self._waits:
+            self.set()
+        return self.is_set()
+
+
+def test_an_empty_reply_waits_a_second(service, client) -> None:
+    client.responses.append(_response())
+    stop = _Stop(1)
+    service.run(stop)
+    assert stop.waited == [MIN_POLL_INTERVAL_SECONDS]
+
+
+def test_only_cancels_or_an_end_still_waits(service, client) -> None:
+    client.responses.append(_response(cancelled=("x1",)))
+    client.responses.append(replace(_response(), end_lease=EndLease(None)))
+    stop = _Stop(2)
+    service.run(stop)
+    assert stop.waited == [MIN_POLL_INTERVAL_SECONDS] * 2
+
+
+def test_a_reply_with_a_job_polls_again_right_away(service, client, monkeypatch) -> None:
+    monkeypatch.setattr(service, "_start_job", lambda _job: None)
+    client.responses.append(_response(_job("read", {"path": "Open/a.txt"})))
+    client.responses.append(_response())
+    stop = _Stop(1)
+    service.run(stop)
+    assert len(client.leases) == 2
+    assert stop.waited == [MIN_POLL_INTERVAL_SECONDS]
+
+
+def test_a_slow_poll_does_not_wait_again(service, client, clock) -> None:
+    stop = _Stop(1)
+
+    def slow(*, lease: tuple[str, int] | None) -> PollResponse:
+        clock.now += 2.0
+        client.leases.append(lease)
+        if len(client.leases) >= 3:
+            stop.set()
+        return _response()
+
+    client.poll = slow  # type: ignore[method-assign]
+    service.run(stop)
+    assert stop.waited == []
+    assert len(client.leases) == 3
+
+
+def test_a_failed_poll_waits_the_retry_time(service, client) -> None:
+    client.responses.append(ConnectionLost())
+    stop = _Stop(1)
+    service.run(stop)
+    assert stop.waited == [RETRY_SECONDS]
 
 
 def test_a_pairing_without_a_key_asks_for_a_new_one(service) -> None:

@@ -156,3 +156,26 @@ def read_durable_text(path: Path) -> str:
         return path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return temporary_path(path).read_text(encoding="utf-8")
+
+
+def read_official_text(path: Path) -> str:
+    """只讀正式檔，不改讀暫存檔：寫到一半的內容不能當成已經寫好（租約，ADR-0353 PR 3c-1）。"""
+    return path.read_text(encoding="utf-8")
+
+
+def remove_official(path: Path) -> None:
+    """刪掉正式檔與殘留：寫不進結束紀錄、或讀不到時人按了收回（租約，ADR-0353 PR 3c-1）。
+
+    正式檔不在就是沒有；殘留的暫存檔一起刪，下一次寫檔才不會把它改名回來。
+    """
+    path.unlink(missing_ok=True)
+    discard_leftovers(path)
+
+
+def discard_leftovers(path: Path) -> None:
+    """刪掉 ``durable_write_text`` 留下的暫存檔與舊檔。
+
+    正式檔不在時一定要先刪：下一次寫檔會先把殘留的暫存檔改名成正式檔。
+    """
+    for leftover in (temporary_path(path), previous_path(path)):
+        leftover.unlink(missing_ok=True)

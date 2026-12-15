@@ -24,6 +24,7 @@ from touka_local.connection import (
 from touka_local.errors import Refused
 from touka_local.floors import plan_entries, window_reason
 from touka_local.folder_report import FolderReporter
+from touka_local.lease import REASON_TOUKA, REASON_TOUKA_STEP_UP
 from touka_local.open_request import (
     OPEN_ALREADY_OPEN,
     OPEN_DECISION_SECONDS,
@@ -57,13 +58,16 @@ if TYPE_CHECKING:
     from touka_local.approval import ApprovalGate, PendingApproval
     from touka_local.fsops import Clock
     from touka_local.grants import GrantBook
+    from touka_local.lease import LeaseSignal
     from touka_local.operations import Operations
-    from touka_local.protocol import Job, PollResponse
+    from touka_local.protocol import EndLease, Job, PollResponse
 
 logger = logging.getLogger(__name__)
 
 HELPER_EXECUTION_LIMIT_SECONDS: Final = 300.0
 RETRY_SECONDS: Final = 3.0
+# 回覆沒有工作時，兩次 poll 之間至少隔這麼久；有工作的馬上再拿（ADR-0353 PR 3c-1）
+MIN_POLL_INTERVAL_SECONDS: Final = 1.0
 # 和 Touka 的佇列上限相同
 MAX_JOB_THREADS: Final = 8
 # 取消可能比工作先到；工作最多排 8 件，記 32 件夠了
@@ -157,6 +161,9 @@ _MODEL_MESSAGES: Final = {
 class Client(Protocol):
     """Touka 的連線。"""
 
+    def pairing_fingerprint(self) -> str:
+        """權杖加鑰匙的指紋；只換連接埠不變。"""
+
     def poll(self, *, lease: tuple[str, int] | None) -> PollResponse:
         """先確認對方是 Touka，再拿下一件工作；順便回報租約（編號、剩下秒數）。"""
 
@@ -247,8 +254,11 @@ class HelperService:
         decision_key: Callable[[], bytes | None] = lambda: None,
         following: Callable[[], bool] = lambda: False,
         mode_reset: Callable[[], float | None] = lambda: None,
+        lease: LeaseSignal | None = None,
     ) -> None:
         self._client = client
+        self._lease = lease
+        self._last_had_job = False
         self._operations = operations
         self._gate = gate
         self._grants = grants
@@ -303,7 +313,13 @@ class HelperService:
         """配對換了。舊配對時發出的預覽號碼一起作廢。
 
         ``needs_new_pairing``：有權杖卻沒有鑰匙（舊配對碼），確認不了對方，要重新配對。
+        權杖或鑰匙真的換了、或變成沒有配對，先結束租約再換；只換連接埠、第一次配對都不算。
         """
+        if self._lease is not None:
+            before = self.pairing_fingerprint()
+            after = client.pairing_fingerprint() if client is not None else None
+            if before is not None and before != after:
+                self._lease.end_for_pairing_change()
         with self._lock:
             self._previews.clear()
         self._client = client
@@ -313,22 +329,35 @@ class HelperService:
         else:
             self.state = STATE_NEEDS_NEW_PAIRING if needs_new_pairing else STATE_UNPAIRED
 
+    def pairing_fingerprint(self) -> str | None:
+        """現在配對的指紋；沒有配對是 None。租約綁著它。"""
+        client = self._client
+        return client.pairing_fingerprint() if client is not None else None
+
     # --- 輪詢 ---
 
     def run(self, stop: threading.Event) -> None:
         """一直拿工作，直到視窗關閉。"""
         while not stop.is_set():
+            started = self._clock()
             if not self.poll_once():
                 stop.wait(RETRY_SECONDS)
+                continue
+            if self._last_had_job:
+                continue
+            remaining = started + MIN_POLL_INTERVAL_SECONDS - self._clock()
+            if remaining > 0:
+                stop.wait(remaining)
 
     def poll_once(self) -> bool:
         """拿一次工作。回傳這次有沒有連上。"""
         client = self._client
         if client is None:
             return False
+        self._last_had_job = False
+        reported = self._lease.report() if self._lease is not None else None
         try:
-            # 租約要到下一版才有，這一版永遠回報沒有
-            self._handle(client.poll(lease=None))
+            self._handle(client.poll(lease=reported), reported)
         except AuthLost:
             # 打招呼核對過之後才送權杖；但 401 本身沒有章，打招呼之後才佔到埠的程式也回得出來，
             # 最壞讓小幫手放棄手上的工作、顯示「尚未配對」（只會少做；ADR-0353 後果）
@@ -365,10 +394,21 @@ class HelperService:
         self._report_folders(client)
         return True
 
-    def _note_end_lease(self, asked: bool) -> None:
-        """Touka 要結束租約。這一版還沒有租約，只在開始要求時記一筆。"""
+    def _end_lease_if_asked(self, end: EndLease | None, reported: tuple[str, int] | None) -> None:
+        """Touka 要結束租約：只結束這一次 poll 回報的那一個。
+
+        ``null`` 是 Touka 那邊本人驗證不 OK；這次沒回報租約時，``null`` 和別的編號都不理會，
+        只在開始要求時記一筆（Touka 每次 poll 都可能送，不能洗版）。
+        """
+        ended = False
+        if end is not None and reported is not None and self._lease is not None:
+            if end.lease_id is None:
+                ended = self._lease.end_if(reported[0], REASON_TOUKA_STEP_UP)
+            elif end.lease_id == reported[0]:
+                ended = self._lease.end_if(reported[0], REASON_TOUKA)
+        asked = end is not None and not ended
         if asked and not self._end_lease_asked:
-            logger.info("Touka asked to end the lease; this helper version holds no lease")
+            logger.info("Touka asked to end the lease; there is no such lease here")
         self._end_lease_asked = asked
 
     def _report_folders(self, client: Client) -> None:
@@ -396,8 +436,9 @@ class HelperService:
             ok = False
         self._reporter.record(revision, exposed=exposed, ok=ok)
 
-    def _handle(self, response: PollResponse) -> None:
-        self._note_end_lease(response.end_lease is not None)
+    def _handle(self, response: PollResponse, reported: tuple[str, int] | None = None) -> None:
+        # 先結束租約再處理工作：同一個回覆裡的工作不能用到 Touka 剛要求結束的租約
+        self._end_lease_if_asked(response.end_lease, reported)
         self._grants.set_mount_roots(response.host_mount_roots)
         exposed = self._grants.helper_is_exposed()
         self.state = STATE_EXPOSED if exposed else STATE_ONLINE
@@ -407,6 +448,7 @@ class HelperService:
             self._cancel(job_id)
         if response.job is None:
             return
+        self._last_had_job = True
         if exposed:
             self._send(response.job.id, _refused_payload(Refused("helper_exposed")))
         else:
