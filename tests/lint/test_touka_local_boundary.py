@@ -1270,9 +1270,17 @@ def _window_classes(source: str) -> list[ast.ClassDef]:
     return [node for node in ast.parse(source).body if isinstance(node, ast.ClassDef)]
 
 
+_WINDOW_FILES = ("app.py", "lease_panel.py")
+
+
 def test_every_dialog_in_the_windows_is_marked() -> None:
     seen, unmarked = 0, []
-    for window in _window_classes((ROOT / "touka_local" / "app.py").read_text(encoding="utf-8")):
+    windows = [
+        window
+        for name in _WINDOW_FILES
+        for window in _window_classes((ROOT / "touka_local" / name).read_text(encoding="utf-8"))
+    ]
+    for window in windows:
         more_seen, more_unmarked = _dialogs_in(window)
         seen += more_seen
         unmarked += more_unmarked
@@ -1405,3 +1413,151 @@ def test_only_the_main_window_opens_folders_that_run_programs() -> None:
     outside = [call for name, found in calls.items() if name != "app.py" for call in found]
     assert outside == []
     assert {call.split(" ")[1] for call in calls["app.py"]} == _MAIN_WINDOW_ONLY
+
+
+# --- 開租約與小幫手驗證只在主視窗的租約區（ADR-0353 PR 3c-1）---
+
+LEASE_PANEL_FILE = "lease_panel.py"
+_LEASE_PANEL_ONLY = frozenset(
+    {
+        "start_lease",
+        "verify_for_lease",
+        "begin_totp",
+        "register_totp",
+        "remove_totp",
+        "reset_helper_stepup",
+    }
+)
+_PROOF_MAKER = "helper_stepup.py"
+
+
+def _lease_panel_only_uses(tree: ast.AST) -> list[str]:
+    """呼叫、當回呼傳出去、匯入（含改名）都算。"""
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in _LEASE_PANEL_ONLY:
+            found.append(f"{node.lineno} {node.attr}")
+        elif isinstance(node, ast.Name) and node.id in _LEASE_PANEL_ONLY:
+            found.append(f"{node.lineno} {node.id}")
+        elif isinstance(node, ast.ImportFrom):
+            found += [f"{node.lineno} {a.name}" for a in node.names if a.name in _LEASE_PANEL_ONLY]
+    return found
+
+
+def _proofs_made(tree: ast.AST) -> list[int]:
+    """``LeaseProof`` 出現的每一行：呼叫、別名匯入、當成值傳都算（別名會躲過只看呼叫的檢查）。"""
+    return sorted(
+        {
+            node.lineno
+            for node in ast.walk(tree)
+            if (isinstance(node, ast.Name) and node.id == "LeaseProof")
+            or (isinstance(node, ast.Attribute) and node.attr == "LeaseProof")
+            or (
+                isinstance(node, ast.ImportFrom)
+                and any(alias.name == "LeaseProof" for alias in node.names)
+            )
+        }
+    )
+
+
+def test_only_the_lease_panel_starts_leases_and_changes_step_up() -> None:
+    """Touka 的工作、開放請求、系統匣都叫不到；只有主視窗租約區的按鈕可以。"""
+    uses = {
+        path.name: _lease_panel_only_uses(ast.parse(path.read_text(encoding="utf-8")))
+        for path in _sources()
+    }
+    outside = [
+        f"{name}:{use}" for name, found in uses.items() if name != LEASE_PANEL_FILE for use in found
+    ]
+    assert outside == []
+    assert {use.split(" ")[1] for use in uses[LEASE_PANEL_FILE]} == _LEASE_PANEL_ONLY
+
+
+_EXPAND_FOR_LEASE = "expand_for_lease"
+_TRAY_STEP_HANDLER = ("app.py", "MainWindow._run_tray_steps")
+
+
+def _expand_uses(tree: ast.AST) -> list[str]:
+    """``expand_for_lease`` 每出現一次，記它所在的位置（類別.函式；模組層是 ``<module>``）。"""
+    found: list[str] = []
+
+    def visit(node: ast.AST, owner: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
+                visit(child, child.name if owner == "<module>" else f"{owner}.{child.name}")
+                continue
+            if (isinstance(child, ast.Attribute) and child.attr == _EXPAND_FOR_LEASE) or (
+                isinstance(child, ast.Name) and child.id == _EXPAND_FOR_LEASE
+            ):
+                found.append(owner)
+            visit(child, owner)
+
+    visit(tree, "<module>")
+    return found
+
+
+def test_only_the_tray_step_handler_expands_the_code_field() -> None:
+    """驗證欄位只有系統匣的「開始今天的租約」會展開，Touka 造成的狀態叫不到（ADR-0353 3c-1）。"""
+    uses = {
+        path.name: _expand_uses(ast.parse(path.read_text(encoding="utf-8"))) for path in _sources()
+    }
+    places = sorted({(name, where) for name, found in uses.items() for where in found})
+    assert places == [_TRAY_STEP_HANDLER]
+
+
+@pytest.mark.parametrize(
+    ("source", "where"),
+    [
+        ("go = panel.expand_for_lease", ["<module>"]),
+        ("def f():\n    p.expand_for_lease()", ["f"]),
+        (
+            "class Other:\n    def _run_tray_steps(self):\n        p.expand_for_lease()",
+            ["Other._run_tray_steps"],
+        ),
+        ("class C:\n    go = expand_for_lease", ["C"]),
+        ("def f():\n    def g():\n        p.expand_for_lease()", ["f.g"]),
+    ],
+)
+def test_the_expand_check_names_each_place(source: str, where: list[str]) -> None:
+    assert _expand_uses(ast.parse(source)) == where
+
+
+def test_only_the_step_up_module_makes_lease_proofs() -> None:
+    made = {
+        path.name: _proofs_made(ast.parse(path.read_text(encoding="utf-8"))) for path in _sources()
+    }
+    assert [name for name, lines in made.items() if lines and name != _PROOF_MAKER] == []
+    assert made[_PROOF_MAKER], "helper_stepup.py 驗證對了才發證明"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "x.verify_for_lease('1')",
+        "callback = stepup.reset_helper_stepup",
+        "from touka_local.helper_stepup import register_totp as r",
+        "start_lease(proof)",
+    ],
+)
+def test_the_lease_panel_check_sees_each_way_in(source: str) -> None:
+    assert _lease_panel_only_uses(ast.parse(source))
+
+
+def test_the_proof_check_sees_both_spellings() -> None:
+    assert _proofs_made(ast.parse("LeaseProof('n', 1.0, 'e')\nm.LeaseProof('n', 1.0, 'e')")) == [
+        1,
+        2,
+    ]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from touka_local.helper_stepup import LeaseProof as P\nP('n', 1.0, 'e')",
+        "import touka_local.helper_stepup as s\nmake = s.LeaseProof",
+        "kind = LeaseProof",
+    ],
+)
+def test_the_proof_check_sees_aliases(source: str) -> None:
+    """別名匯入或先拿出來再呼叫也算（Gemini 審查）。"""
+    assert _proofs_made(ast.parse(source))

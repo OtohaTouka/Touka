@@ -19,6 +19,7 @@ if sys.platform == "win32":
 
 import base64
 import logging
+import time
 import uuid
 from dataclasses import replace
 from pathlib import PureWindowsPath
@@ -34,17 +35,24 @@ from touka_local.exec_locations import ExecLocations
 from touka_local.executable_scan import scan_folder
 from touka_local.fsops import RealFs
 from touka_local.grants import Environment, GrantBook
+from touka_local.helper_stepup import STEP_UP_FILE, DpapiProtector, HelperStepUp
+from touka_local.lease import LEASE_FILE, LeaseBook, LeaseSources
 from touka_local.open_request import STATE_NOT_OPENABLE, STATE_OPENABLE, checking
 from touka_local.operations import ApplyLimits, Operations, Plan, PlanItem
 from touka_local.presence import AttentionTracker
 from touka_local.service import CLOSE_BLOCKED, CLOSE_WAIT, STATE_UNPAIRED, HelperService
 from touka_local.settings import ModeSwitches, Settings, load_settings
-from touka_local.tray import ICON_ALERT, MENU, Tray, icon_kind
+from touka_local.totp import code_at, time_step
+from touka_local.tray import ICON_ALERT, MENU, STEP_LEASE, STEP_STOP_ALL, Tray, icon_kind
 from touka_local.view import (
+    LEASE_REVOKE_PENDING_NOTICE,
+    LEASE_STOPPED_TEXT,
     QUIT_LABEL,
     TRAY_TITLE,
     close_hint_text,
     connection_text,
+    lease_close_warning,
+    lease_revoke_pending_text,
     tray_notice,
     tray_tooltip,
 )
@@ -56,9 +64,11 @@ from touka_local.winapi import (
     drive_type,
     expand_environment,
     known_folder_path,
+    protect_data,
     real_location,
     registry_environment,
     signal_show_event,
+    unprotect_data,
 )
 
 if TYPE_CHECKING:
@@ -576,6 +586,23 @@ def _build_main_window(real, tmp_path: Path, *, show_ready: bool = True, make_tr
         following=switches.following,
         mode_reset=switches.reset_at,
     )
+    helper = tmp_path / "helper"
+    stepup = HelperStepUp(
+        helper / STEP_UP_FILE, DpapiProtector(), wall=lambda: 1.8e9, mono=lambda: 0.0
+    )
+    stepup.load()
+    # 主視窗的測試直接開租約：證明一律收下（核銷規則在 test_local_helper_stepup.py）
+    lease = LeaseBook(
+        helper / LEASE_FILE,
+        LeaseSources(
+            pairing=lambda: "fp",
+            enrollment_of=lambda: "e" * 22,
+            allowed=lambda: True,
+            consume=lambda _proof: "e" * 22,
+        ),
+        wall=lambda: 1.8e9,
+        mono=lambda: 0.0,
+    )
     root = tkinter.Tk()
     # 開機啟動的樣子：建好 root 馬上收起來，第一次 update 之前
     root.withdraw()
@@ -594,6 +621,8 @@ def _build_main_window(real, tmp_path: Path, *, show_ready: bool = True, make_tr
         show_ready=show_ready,
         tracker=AttentionTracker(clock=lambda: 0.0),
         make_tray=make_tray,
+        lease=lease,
+        stepup=stepup,
     )
     return window, switches, tmp_path / "helper", requests
 
@@ -1010,6 +1039,132 @@ def test_the_tray_buttons_and_menu_are_the_planned_ones(main_window) -> None:
     assert [menu.entrycget(i, "label") for i in range(len(MENU))] == [label for label, _ in MENU]
 
 
+def _menu_index(step: str) -> int:
+    return next(i for i, (_label, steps) in enumerate(MENU) if step in steps)
+
+
+def test_the_lease_item_shows_the_window_with_the_code_field(main_window) -> None:
+    window, _switches, _helper = main_window
+    window._tray_menu.invoke(_menu_index(STEP_LEASE))
+    window._root.update()
+    assert window._root.state() == "normal"
+    assert window._lease_panel.mode == "lease"
+    assert window._lease_panel._code_area.winfo_ismapped()
+
+
+def test_surfacing_never_opens_the_code_field(main_window) -> None:
+    """Touka 造成的狀態只會讓主視窗浮出，不會展開開租約的驗證欄位。"""
+    window, _switches, _helper = main_window
+    window._service.state = "not_touka"
+    window._refresh()
+    window._root.update()
+    assert window._root.state() == "iconic"
+    assert window._lease_panel.mode is None
+
+
+def test_a_maximized_window_keeps_the_code_field(main_window) -> None:
+    """最大化（zoomed）不算收起來（對抗式 DEV-B LOW-3）；最小化才收。"""
+    window, _switches, _helper = main_window
+    window._tray_menu.invoke(_menu_index(STEP_LEASE))
+    window._root.state("zoomed")
+    window._root.update()
+    window._refresh_lease()
+    assert window._lease_panel.mode == "lease"
+    window._root.iconify()
+    window._root.update()
+    window._refresh_lease()
+    assert window._lease_panel.mode is None
+
+
+def test_quitting_with_an_unwritten_lease_end_warns_first(main_window, monkeypatch) -> None:
+    """結束紀錄寫不進、正式檔也刪不掉時，結束小幫手的確認框先提醒（對抗式 DEV-B MEDIUM-2）。"""
+    window, _switches, _helper = main_window
+    monkeypatch.setattr(window._lease, "write_problem", lambda: "where-the-lease-file-is")
+    asked: list[str] = []
+
+    def answer(_title, text, **_kwargs) -> bool:
+        asked.append(text)
+        return False
+
+    monkeypatch.setattr(app_module.messagebox, "askokcancel", answer)
+    window._close()
+    assert len(asked) == 1
+    assert asked[0].endswith(lease_close_warning("where-the-lease-file-is"))
+
+
+def test_stopping_everything_ends_the_lease_and_the_batch(main_window, monkeypatch) -> None:
+    window, _switches, _helper = main_window
+    window._lease.start_lease(object())
+    assert window._lease.status() is not None
+    stops: list[bool] = []
+    monkeypatch.setattr(window._service, "stop_running", lambda: stops.append(True))
+    window._tray_menu.invoke(_menu_index(STEP_STOP_ALL))
+    assert window._lease.status() is None
+    assert stops == [True]
+    assert window._notice.cget("text") == LEASE_STOPPED_TEXT
+    assert (TRAY_TITLE, LEASE_STOPPED_TEXT) in window._tray.notices
+
+
+def test_stopping_everything_with_a_locked_lease_file_says_so(main_window, monkeypatch) -> None:
+    """收回還沒做完（租約檔刪不掉）：主視窗寫路徑，通知只說去看主視窗（通知有長度上限）。"""
+    window, _switches, _helper = main_window
+    monkeypatch.setattr(window._service, "stop_running", lambda: None)
+    monkeypatch.setattr(window._lease, "write_problem", lambda: "where-the-lease-file-is")
+    window._tray_menu.invoke(_menu_index(STEP_STOP_ALL))
+    assert window._notice.cget("text") == lease_revoke_pending_text(
+        "where-the-lease-file-is", unreadable=False
+    )
+    assert (TRAY_TITLE, LEASE_REVOKE_PENDING_NOTICE) in window._tray.notices
+
+
+def test_stopping_everything_with_an_unreadable_lease_file_says_so(
+    main_window, monkeypatch
+) -> None:
+    """租約檔讀不到也刪不掉：主視窗說「讀不到」不是「存不進去」（DEV-B 第 3 輪）。"""
+    window, _switches, _helper = main_window
+    monkeypatch.setattr(window._service, "stop_running", lambda: None)
+    monkeypatch.setattr(window._lease, "unreadable", lambda: True)
+    monkeypatch.setattr(window._lease, "write_problem", lambda: "where-the-lease-file-is")
+    window._tray_menu.invoke(_menu_index(STEP_STOP_ALL))
+    assert window._notice.cget("text") == lease_revoke_pending_text(
+        "where-the-lease-file-is", unreadable=True
+    )
+    assert (TRAY_TITLE, LEASE_REVOKE_PENDING_NOTICE) in window._tray.notices
+
+
+def test_a_lease_event_is_said_and_notified_once(main_window) -> None:
+    window, _switches, _helper = main_window
+    window._lease.start_lease(object())
+    reported = window._lease.report()
+    assert reported is not None
+    window._lease.end_if(reported[0], "touka")
+    window._refresh()
+    window._refresh()
+    touka = [message for _title, message in window._tray.notices if "Touka 結束了租約" in message]
+    assert len(touka) == 1
+
+
+def test_everything_still_fits_with_the_lease_rows(shown_window, monkeypatch) -> None:
+    """3b 留下的：最長的狀態說明＋停收列＋兩行模式提示＋租約區展開，訊息列仍在視窗裡。"""
+    window, _requests = shown_window
+    monkeypatch.setattr(
+        HelperService, "open_paused_until", property(lambda _self: time.monotonic() + 300)
+    )
+    window._service.state = "touka_older"
+    window._lease_panel.expand_for_lease()
+    window._refresh()
+    window._mode_hint.configure(text="第一行提示\n第二行提示")
+    window._notice.configure(text="已儲存。")
+    window._root.update()
+    notice = window._notice
+    assert window._pause_label.winfo_ismapped()
+    assert window._lease_panel._code_area.winfo_ismapped()
+    assert notice.winfo_ismapped()
+    assert notice.winfo_height() >= notice.winfo_reqheight()
+    bottom = notice.winfo_rooty() + notice.winfo_height()
+    assert bottom <= window._root.winfo_rooty() + window._root.winfo_height()
+
+
 def test_the_open_item_brings_the_window_back_without_asking(shown_window, monkeypatch) -> None:
     window, _requests = shown_window
     _press_close(window, monkeypatch)
@@ -1040,6 +1195,34 @@ def test_path_is_read_from_the_registry_without_expanding() -> None:
     assert "system32" in machine.casefold()
     assert isinstance(user, str)
     assert registry_environment("TOUKA_NO_SUCH_VALUE") == ["", ""]
+
+
+def test_dpapi_round_trips_only_with_the_same_entropy() -> None:
+    secret = bytes(range(20))
+    blob = protect_data(secret, b"ToukaLocal test entropy")
+    assert secret not in blob
+    assert unprotect_data(blob, b"ToukaLocal test entropy") == secret
+    with pytest.raises(OSError):
+        unprotect_data(blob, b"another entropy")
+    with pytest.raises(OSError):
+        unprotect_data(b"not a dpapi blob", b"ToukaLocal test entropy")
+
+
+def test_the_real_protector_keeps_the_step_up_file_readable(tmp_path: Path) -> None:
+    clock = [1_800_000_000.0]
+    helper = HelperStepUp(
+        tmp_path / STEP_UP_FILE, DpapiProtector(), wall=lambda: clock[0], mono=lambda: clock[0]
+    )
+    helper.load()
+    pending = helper.begin_totp()
+    helper.register_totp(pending, code_at(pending.secret, time_step(clock[0])))
+    again = HelperStepUp(
+        tmp_path / STEP_UP_FILE, DpapiProtector(), wall=lambda: clock[0], mono=lambda: clock[0]
+    )
+    again.load()
+    assert again.status().registered is True
+    clock[0] += 30
+    assert again.verify_for_lease(code_at(pending.secret, time_step(clock[0])))
 
 
 def test_variables_are_expanded_and_missing_ones_are_left_as_is() -> None:

@@ -6,12 +6,16 @@ poll 的回覆原文有 Touka 的章，核對過才解析、照著做。打招�
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import http.client
 import json
 import re
 import secrets
+import threading
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
 from touka_local.errors import Refused
@@ -43,8 +47,14 @@ if TYPE_CHECKING:
     )
 
 TOUKA_HOST: Final = "127.0.0.1"
+# 每次讀寫 socket 的上限
 POLL_TIMEOUT_SECONDS: Final = 15.0
 REQUEST_TIMEOUT_SECONDS: Final = 10.0
+# 每個請求從開始到讀完回應（含錯誤的本體）的上限：佔住埠的程式一次送一個位元組也卡不住
+# （ADR-0353 PR 3c-1）。是單一請求的，不是整次 poll；poll 時 Touka 最多等 5 秒才回
+HELLO_DEADLINE_SECONDS: Final = 15.0
+POLL_DEADLINE_SECONDS: Final = 25.0
+OTHER_DEADLINE_SECONDS: Final = 15.0
 MAX_RESPONSE_BYTES: Final = 4 * 1024 * 1024
 MAX_HELLO_BYTES: Final = 4 * 1024
 MAX_ERROR_BYTES: Final = 4 * 1024
@@ -57,6 +67,8 @@ _HTTP_OK: Final = 200
 _HTTP_UNAUTHORIZED: Final = 401
 _HTTP_NOT_FOUND: Final = 404
 _HTTP_CONFLICT: Final = 409
+# socket.SHUT_RDWR；能力邊界不准匯入 socket
+_SHUT_RDWR: Final = 2
 _CONNECTION_FAILURES: Final = (OSError, http.client.HTTPException)
 # 打招呼時 Touka 說配對有問題：沒驗證過，只決定要顯示什麼
 _HELLO_REFUSALS: Final = {
@@ -94,6 +106,106 @@ class HelloRefused(Exception):
         self.state = state
 
 
+class _HttpFailure(Exception):
+    """Touka 回了錯誤的狀態碼；錯誤的本體已經在截止時間內讀完。"""
+
+    def __init__(self, code: int, body_error: str | None) -> None:
+        super().__init__(code)
+        self.code = code
+        self.body_error = body_error
+
+
+@dataclass(frozen=True)
+class Deadlines:
+    """各種請求的整體截止時間（秒）。"""
+
+    hello: float = HELLO_DEADLINE_SECONDS
+    poll: float = POLL_DEADLINE_SECONDS
+    other: float = OTHER_DEADLINE_SECONDS
+
+
+class _Deadline:
+    """一個請求的整體截止時間：時間到就把連線 shutdown，卡在連線、標頭、本體哪一步都會醒來。
+
+    只屬於這一個請求，所以上一個請求晚觸發的計時器碰不到別的請求。連上之前就到期的，
+    連上的那一刻馬上 shutdown。
+    """
+
+    def __init__(self, seconds: float) -> None:
+        self._lock = threading.Lock()
+        self._sock: Any = None
+        self._finished = False
+        self.expired = False
+        self._timer = threading.Timer(seconds, self._fire)
+        self._timer.daemon = True
+
+    def start(self) -> None:
+        """開始計時。"""
+        self._timer.start()
+
+    def attach(self, sock: Any) -> None:
+        """連上了：記住這條連線的 socket。不靠 ``HTTPConnection.sock``，讀本體時它已經是 None。"""
+        with self._lock:
+            self._sock = sock
+            expired = self.expired
+        if expired:
+            _shut(sock)
+
+    def finish(self) -> None:
+        """讀完了：之後到期也不碰連線。"""
+        with self._lock:
+            self._finished = True
+        self._timer.cancel()
+
+    def _fire(self) -> None:
+        with self._lock:
+            if self._finished:
+                return
+            self.expired = True
+            sock = self._sock
+        if sock is not None:
+            _shut(sock)
+
+
+def _shut(sock: Any) -> None:
+    """只用 ``close`` 不夠：回應還在讀時 socket 不會真的關。"""
+    with contextlib.suppress(OSError):
+        sock.shutdown(_SHUT_RDWR)
+
+
+class _DeadlineRequest(urllib.request.Request):
+    """帶著自己的截止時間的請求。"""
+
+    def __init__(
+        self, url: str, *, data: bytes, headers: dict[str, str], deadline: _Deadline
+    ) -> None:
+        super().__init__(url, data=data, headers=headers, method="POST")
+        self.deadline = deadline
+
+
+class _DeadlineConnection(http.client.HTTPConnection):
+    """連上之後把 socket 交給截止時間。"""
+
+    def __init__(self, host: str, *, deadline: _Deadline | None = None, **kwargs: Any) -> None:
+        super().__init__(host, **kwargs)
+        self._deadline = deadline
+
+    def connect(self) -> None:
+        """連線，並讓截止時間管得到這條連線。"""
+        super().connect()
+        if self._deadline is not None:
+            self._deadline.attach(self.sock)
+
+
+class _DeadlineHandler(urllib.request.HTTPHandler):
+    """取代 urllib 預設的 HTTP 處理，連線改用 ``_DeadlineConnection``。"""
+
+    def http_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        """送出請求。"""
+        deadline = req.deadline if isinstance(req, _DeadlineRequest) else None
+        return self.do_open(_DeadlineConnection, req, deadline=deadline)
+
+
 class Opener(Protocol):
     """``urllib`` 的 opener，測試換成假的。"""
 
@@ -111,7 +223,9 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def make_opener() -> urllib.request.OpenerDirector:
     """建立不走系統代理、不跟隨轉址的 opener。"""
-    return urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), NoRedirect(), _DeadlineHandler()
+    )
 
 
 def check_port(port: object) -> int:
@@ -146,6 +260,7 @@ class ToukaClient:
         key: bytes,
         helper_version: str,
         opener: Opener | None = None,
+        deadlines: Deadlines | None = None,
     ) -> None:
         self._base = f"http://{TOUKA_HOST}:{check_port(port)}{_BASE_PATH}"
         if not isinstance(token, str) or _TOKEN.fullmatch(token) is None:
@@ -157,20 +272,58 @@ class ToukaClient:
         self._key_id = key_id(key)
         self._helper_version = helper_version
         self._opener = opener if opener is not None else make_opener()
+        self._deadlines = deadlines if deadlines is not None else Deadlines()
+
+    def pairing_fingerprint(self) -> str:
+        """權杖加鑰匙的指紋：租約綁著它，換了權杖或鑰匙租約就失效；只換連接埠不變。"""
+        return hashlib.sha256(self._key + b"\0" + self._token.encode("ascii")).hexdigest()
 
     def _post(
-        self, path: str, payload: dict[str, Any], timeout: float, *, with_token: bool, limit: int
+        self,
+        path: str,
+        payload: dict[str, Any],
+        timeout: float,
+        deadline_seconds: float,
+        *,
+        with_token: bool,
+        limit: int,
     ) -> tuple[int, str | None, bytes]:
+        """送一個請求，在截止時間內讀完回應。
+
+        錯誤狀態碼丟 ``_HttpFailure``（本體已經讀了）。截止時間到了一律丟 ``ConnectionLost``：
+        讀到一半的內容不能當成成功，也不能說成「不是 Touka」。
+        """
         headers = {"Content-Type": "application/json"}
         if with_token:
             headers[_AUTH_HEADER] = self._token
-        request = urllib.request.Request(
+        deadline = _Deadline(deadline_seconds)
+        request = _DeadlineRequest(
             f"{self._base}{path}",
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
             headers=headers,
-            method="POST",
+            deadline=deadline,
         )
-        with self._opener.open(request, timeout=timeout) as response:
+        deadline.start()
+        try:
+            reply = self._exchange(request, timeout, limit)
+        except (*_CONNECTION_FAILURES, _HttpFailure) as exc:
+            if deadline.expired:
+                raise ConnectionLost from exc
+            raise
+        finally:
+            deadline.finish()
+        if deadline.expired:
+            raise ConnectionLost
+        return reply
+
+    def _exchange(
+        self, request: urllib.request.Request, timeout: float, limit: int
+    ) -> tuple[int, str | None, bytes]:
+        try:
+            response = self._opener.open(request, timeout=timeout)
+        except urllib.error.HTTPError as exc:
+            raise _HttpFailure(exc.code, _error_of(exc)) from exc
+        with response:
             signature = response.headers.get(SIGNATURE_HEADER)
             return response.status, signature, response.read(limit + 1)
 
@@ -182,18 +335,17 @@ class ToukaClient:
                 "/hello",
                 hello_request(nonce, self._key_id),
                 REQUEST_TIMEOUT_SECONDS,
+                self._deadlines.hello,
                 with_token=False,
                 limit=MAX_HELLO_BYTES,
             )
-        except urllib.error.HTTPError as exc:
+        except _HttpFailure as exc:
             if exc.code == _HTTP_NOT_FOUND:
-                exc.close()
                 raise ToukaOlder from exc
             if exc.code == _HTTP_CONFLICT:
-                state = _HELLO_REFUSALS.get(_error_of(exc) or "")
+                state = _HELLO_REFUSALS.get(exc.body_error or "")
                 if state is not None:
                     raise HelloRefused(state) from exc
-            exc.close()
             raise ConnectionLost from exc
         except _CONNECTION_FAILURES as exc:
             raise ConnectionLost from exc
@@ -225,12 +377,11 @@ class ToukaClient:
                 "/poll",
                 mismatch_poll_request(self._helper_version),
                 REQUEST_TIMEOUT_SECONDS,
+                self._deadlines.other,
                 with_token=True,
                 limit=MAX_HELLO_BYTES,
             )
-        except urllib.error.HTTPError as exc:
-            exc.close()
-        except _CONNECTION_FAILURES:
+        except (*_CONNECTION_FAILURES, _HttpFailure, ConnectionLost):
             return
 
     def poll(self, *, lease: tuple[str, int] | None) -> PollResponse:
@@ -242,20 +393,17 @@ class ToukaClient:
                 "/poll",
                 poll_request(self._helper_version, nonce=nonce, lease=lease),
                 POLL_TIMEOUT_SECONDS,
+                self._deadlines.poll,
                 with_token=True,
                 limit=MAX_RESPONSE_BYTES,
             )
-        except urllib.error.HTTPError as exc:
+        except _HttpFailure as exc:
             if exc.code == _HTTP_UNAUTHORIZED:
-                exc.close()
                 raise AuthLost from exc
-            if exc.code == _HTTP_CONFLICT:
-                name = _error_of(exc)
-                # 「版本不符」不在這裡認：打招呼剛核對過版號相同，這個 409 沒有章，
-                # 冒充者可以拿它叫人重裝；真的是 Touka 中途升級，下一次打招呼會說（ADR-0353）
-                if name == ERROR_NEEDS_NEW_PAIRING:
-                    raise HelloRefused(_HELLO_REFUSALS[name]) from exc
-            exc.close()
+            # 「版本不符」不在這裡認：打招呼剛核對過版號相同，這個 409 沒有章，
+            # 冒充者可以拿它叫人重裝；真的是 Touka 中途升級，下一次打招呼會說（ADR-0353）
+            if exc.code == _HTTP_CONFLICT and exc.body_error == ERROR_NEEDS_NEW_PAIRING:
+                raise HelloRefused(_HELLO_REFUSALS[exc.body_error]) from exc
             raise ConnectionLost from exc
         except _CONNECTION_FAILURES as exc:
             raise ConnectionLost from exc
@@ -285,12 +433,14 @@ class ToukaClient:
             return False
         try:
             status, _signature, _body = self._post(
-                path, payload, REQUEST_TIMEOUT_SECONDS, with_token=True, limit=MAX_HELLO_BYTES
+                path,
+                payload,
+                REQUEST_TIMEOUT_SECONDS,
+                self._deadlines.other,
+                with_token=True,
+                limit=MAX_HELLO_BYTES,
             )
-        except urllib.error.HTTPError as exc:
-            exc.close()
-            return False
-        except _CONNECTION_FAILURES:
+        except (*_CONNECTION_FAILURES, _HttpFailure, ConnectionLost):
             return False
         return status == _HTTP_OK
 

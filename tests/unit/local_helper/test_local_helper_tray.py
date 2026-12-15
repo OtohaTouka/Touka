@@ -27,11 +27,23 @@ from touka_local.service import (
     STATE_UNPAIRED,
     STATE_UPGRADE_NEEDED,
 )
-from touka_local.tray import ICON_ALERT, ICON_NORMAL, MENU, STEP_QUIT, STEP_SHOW, Tray, icon_kind
+from touka_local.tray import (
+    ICON_ALERT,
+    ICON_NORMAL,
+    MENU,
+    STEP_LEASE,
+    STEP_QUIT,
+    STEP_SHOW,
+    STEP_STOP_ALL,
+    Tray,
+    icon_kind,
+)
 from touka_local.view import (
     QUIT_LABEL,
+    TRAY_LEASE_LABEL,
     TRAY_NOTICE_LIMIT,
     TRAY_OPEN_LABEL,
+    TRAY_STOP_ALL_LABEL,
     TRAY_TITLE,
     TRAY_TITLE_LIMIT,
     TRAY_TOOLTIP_LIMIT,
@@ -259,9 +271,16 @@ def test_the_icon_turns_to_alert_while_something_needs_a_person() -> None:
         assert icon_kind(frozenset({reason})) == ICON_ALERT
 
 
-def test_the_menu_only_opens_and_quits() -> None:
-    # 選單不放任何核准或放寬的動作；「結束」先叫出主視窗，確認框才看得到
-    assert MENU == ((TRAY_OPEN_LABEL, (STEP_SHOW,)), (QUIT_LABEL, (STEP_SHOW, STEP_QUIT)))
+def test_the_menu_approves_nothing() -> None:
+    # 選單不放任何核准或放寬的動作；「結束」先叫出主視窗，確認框才看得到。
+    # 開租約只叫出主視窗的驗證欄位，要在主視窗輸入驗證碼（ADR-0353 PR 3c-1）；
+    # 全部停止只會收回、停下，不用驗證
+    assert MENU == (
+        (TRAY_OPEN_LABEL, (STEP_SHOW,)),
+        (TRAY_LEASE_LABEL, (STEP_SHOW, STEP_LEASE)),
+        (TRAY_STOP_ALL_LABEL, (STEP_STOP_ALL,)),
+        (QUIT_LABEL, (STEP_SHOW, STEP_QUIT)),
+    )
 
 
 @pytest.mark.parametrize("state", STATES)

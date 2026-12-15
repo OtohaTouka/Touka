@@ -286,7 +286,7 @@ tests/
 | `unit/local_helper/test_local_helper_grants.py` | ADR-0312：哪些資料夾能開放、重疊與掛載根、每次使用重新核對 |
 | `unit/local_helper/test_local_helper_operations.py` | ADR-0312：固定動作、核准清單與快照、執行前重驗、紀錄與復原 |
 | `unit/local_helper/test_local_helper_connection.py` | ADR-0312：協議未知欄位拒絕、只連本機、不跟隨轉址 |
-| `unit/local_helper/test_local_helper_tray.py` | ADR-0338：系統匣送出的 Tcl 指令、沒變不重設、出錯不往外丟、提示與通知的字與長度、選單只有打開與結束、核對按鈕指令名稱的樣子 |
+| `unit/local_helper/test_local_helper_tray.py` | ADR-0338：系統匣送出的 Tcl 指令、沒變不重設、出錯不往外丟、提示與通知的字與長度、選單不核准任何事（ADR-0353 3c-1 起四項）、核對按鈕指令名稱的樣子 |
 | `unit/local_helper/test_local_helper_approval_view.py` | ADR-0312：一次一個核准視窗、冷卻、自動拒絕、畫面文字消毒 |
 | `unit/local_helper/test_local_helper_service.py` | ADR-0312：工作分派、按核准才確認、確認成功才動手、取消 |
 | `unit/local_helper/test_local_helper_install.py` | ADR-0312：Windows 呼叫的純函式、設定檔、安裝規則；ADR-0329：問 Touka 資料夾、開機自動啟動、app 整個換過去 |
@@ -300,6 +300,10 @@ tests/
 | `unit/local_helper/test_local_helper_auto_run.py` | ADR-0353 PR 3b：哪些項目算會被你的身分自動執行或載入（git、編輯器與 AI 工具設定、捷徑、和常用指令同名的程式） |
 | `unit/local_helper/test_local_helper_executable_scan.py` | ADR-0353 PR 3b：開放前的唯讀走訪：遇到連結、硬連結、讀不到就拒絕，上限、取消、進度、雜湊與背景走訪 |
 | `unit/local_helper/test_local_helper_exec_view.py` | ADR-0353 PR 3b：走訪清單、拒絕原因與使用守則的文字 |
+| `unit/local_helper/test_local_helper_lease.py` | ADR-0353 PR 3c-1：租約的開始、到期、時鐘撥回、暫停、結束紀錄落盤、寫檔競態與給人看的字 |
+| `unit/local_helper/test_local_helper_totp.py` | ADR-0353 PR 3c-1：驗證碼 App 的 RFC 6238 測資、前後一步、只收 ASCII 數字 |
+| `unit/local_helper/test_local_helper_stepup.py` | ADR-0353 PR 3c-1：小幫手驗證的登記、核對、一次性證明、打錯鎖定、移除、重設、讀不懂 |
+| `unit/local_helper/test_local_helper_lease_panel.py` | ADR-0353 PR 3c-1：主視窗租約區（真 Tk、只在 Windows）：驗證欄位怎麼展開與收起、開租約、登記、移除、重設 |
 | `unit/local_helper/test_local_helper_display.py` | ADR-0312：小幫手視窗跟著螢幕縮放的倍數、字型選擇、宣告縮放失敗不影響服務 |
 | `unit/test_local_protocol_parity.py` | ADR-0312：小幫手和 Touka 兩份協議相同 |
 | `unit/test_local_bridge_folders.py` | ADR-0330：Touka 收下的開放名單：離線、等待、過期、新舊與重開、換配對清掉；版本不符說是哪一邊舊 |

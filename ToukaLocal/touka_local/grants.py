@@ -470,6 +470,11 @@ class GrantBook:
             self._mounts = tuple(r for r in resolved if r is not None)
             self._mounts_known = True
 
+    def mounts_known(self) -> bool:
+        """收到過 Touka 回報的掛載來源了沒（小幫手一啟動是還沒）。"""
+        with self._lock:
+            return self._mounts_known
+
     def helper_is_exposed(self) -> bool:
         """小幫手啟動時會載入的東西在容器碰得到的地方：代理人改得到，下次啟動就是在這台電腦上跑它的程式。"""
         env = self._env
