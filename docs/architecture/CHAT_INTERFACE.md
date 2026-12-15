@@ -301,7 +301,7 @@ text／no_text／generation_failed 不是 full；completed no_text 與 error gen
 列表沒有 revision；首次 strict snapshot 必核對內容或綁定明確缺席，不能替舊樹配上最新 token。
 POST 送 confirmed revision；DELETE 送 If-Match，缺席仍等待明確 DELETE 200 才移除。
 `setSessions`／ref 共用 transition，外部 ingress 不視為保存證據；pending／failed／unknown／unconfirmed
-草稿在 state、refresh returned list 與 resume 都受到保護；`set_home` 成功後只有家欄位跟著存檔改（`applySavedHome`）。
+草稿在 state、refresh returned list 與 resume 都受到保護；`set_home` 成功後只有家欄位跟著存檔改（`applySavedHome`）；讀單筆存檔不帶回家欄位（`withSavedHome`，ADR-0301）。
 省略保留，取消 project 綁定送 explicit null。
 
 scope 綁 proxy origin、實際 credential principal／epoch；明確登入／clear 退休舊操作，同 principal
@@ -412,7 +412,7 @@ SNS 設定由單一 `useSnsBotSettings` 實例管理純記憶體表單。只有�
     - 持久化所有權：後端 conditional 保存 text → terminal revision → 前端 conditional 補存 full；trim使用自己的基底CAS，不覆蓋新富樹。前端未接回時僅有已確認的後端保存。
 *   **選定對話續接**：URL 選定 session 等清單載入後查一次 `/stream/state`，可接回 TTL 內已完成項目；不 fan-out／poll。
 *   **開著的對話跟上別處（2026-12-08，live-refresh，ADR-0081 修訂）**：`hooks/useLiveSessionRefresh.ts`，由 `SessionActivityProvider` 呼叫，不另開計時器，訊號都來自活動查詢（ADR-0300）：`remoteStreams` 出現開著的這段 → `checkSessionStream(id, { recheck: true })`（跳過只查一次的記號、只接 `active`，回傳有沒有接上）；開著的這段被標 stale → `pullStoredSession(id)`；切回前景（`visibilitychange`、`focus`）→ 兩件各一次，讀存檔在 `LIVE_PULL_THROTTLE_MS`（`lib/session_activity.ts`）內只一次。分頁藏著、對話畫面沒開、本頁有這段的串流時不做；同時只跑一個；換帳號或後端時作廢。`pullStoredSession`（`SessionListProvider`）讀單筆存檔，這段沒受保護（`writerBusy`：未確認、停住、正在寫、自己在跑、核對中）而且讀的期間本頁沒動它才換上，不設 `recoveryBusy`（不擋送出）；回 `replaced`／`current`／`skipped`，提示之後才發出的讀取是 `current` 時清提示。IDE 沒有活動查詢，只剩切回前景。
-*   **清單重抓與兩窗同一輪（2026-12-08，live-refresh）**：`refreshSessions` 送出後本頁自己改過或新建的那段，晚到的清單不蓋（另一次重抓換上的物件記在 `WeakSet`，重疊的重抓照常生效）。兩個視窗接著同一輪時，`completeProducer` 的富版存檔被版本衝突擋下（`failed`＋`SESSION_SAVE_FAILED`，存檔版本已不是送出的那個），存檔已有同一個回覆節點（同 id、同上一則 id 與內容、同文字）就換上存檔、當作已保存，還沒送出的本頁變更照 preview 重播；其他衝突照舊提示。
+*   **清單重抓與兩窗同一輪（2026-12-08，live-refresh）**：`refreshSessions` 送出後本頁自己改過或新建的那段，晚到的清單不蓋（另一次重抓換上的物件記在 `WeakSet`，重疊的重抓照常生效；2026-12-15 起比較晚送出的已經換上時，先送出的整份不用，ADR-0301）。兩個視窗接著同一輪時，`completeProducer` 的富版存檔被版本衝突擋下（`failed`＋`SESSION_SAVE_FAILED`，存檔版本已不是送出的那個），存檔已有同一個回覆節點（同 id、同上一則 id 與內容、同文字）就換上存檔、當作已保存，還沒送出的本頁變更照 preview 重播；其他衝突照舊提示。
 *   **已知限制**：server 重啟＝進行中生成與緩衝俱滅（in-memory）；完成後緩衝保留 10 分鐘，過期靠已持久化歷史（不重播）；直連供應商串流與 DebugAgent 模擬不在恢復範圍。
 *   **職責切分（SOLID-SRP）**：`stream_tree.ts`（樹變更純函式）→ `StreamRegistry`（生命週期+累積+寫回+resume 接回）→ `useChatStream`（發送前準備+委派）→ ChatProvider（顯示綁定 active）。
 

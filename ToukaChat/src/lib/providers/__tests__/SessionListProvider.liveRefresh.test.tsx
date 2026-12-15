@@ -215,6 +215,65 @@ describe('晚到的清單不蓋本頁剛改過的內容（live-refresh 3.5）', 
   });
 });
 
+describe('清單請求回來的順序和送出的不同（ADR-0301 修訂 2026-12-15）', () => {
+  type Ui = { current: ReturnType<typeof useSessionList> };
+  const chat = (id: string, extra: Partial<Session>) => session(turn('yo'), { id, title: id, agent_id: 'Alice', ...extra });
+  const homeIs = (home: 'a' | 'b') => ['a', 'b'].map(id => chat(id, id === home
+    ? { is_home: true, home_for_agent: 'Alice', is_old_home: false } : { is_home: false, home_for_agent: null, is_old_home: true }));
+  const marks = (ui: Ui) => Object.fromEntries(ui.current.sessions.map(item =>
+    [item.id, item.is_home ? 'home' : item.is_old_home ? 'old' : 'plain']));
+
+  /** 兩次重抓都還沒回來；`between` 在兩次之間做。 */
+  async function twoLists(initial: Session[], between: (ui: Ui) => void = () => {}) {
+    const { result } = await mount(initial);
+    const [first, second] = [deferred<Response>(), deferred<Response>()];
+    const lists = [first.promise, second.promise];
+    serve({ list: () => lists.shift()! });
+    let one!: Promise<Session[]>;
+    let two!: Promise<Session[]>;
+    act(() => { one = result.current.refreshSessions(); });
+    act(() => { between(result); two = result.current.refreshSessions(); });
+    const answer = async (which: typeof first, refresh: Promise<Session[]>, list: Session[]) => {
+      let returned!: Session[];
+      await act(async () => { which.resolve(json(list)); returned = await refresh; });
+      return returned;
+    };
+    return { result, older: (list: Session[]) => answer(first, one, list), newer: (list: Session[]) => answer(second, two, list) };
+  }
+
+  it('先送出的那份最後才回來：整份不用，回傳現在的清單', async () => {
+    const { result, older, newer } = await twoLists([session(turn(), { title: 'v0' })]);
+    await newer([session(turn('yo'), { title: 'v2' })]);
+    const returned = await older([session(turn(), { title: 'v1' })]);
+    expect(result.current.getSession('s1')?.title).toBe('v2');
+    expect(returned).toBe(result.current.sessions);
+  });
+
+  it('換家前送出的清單最後才回來：家不退回前一個', async () => {
+    const { result, older, newer } = await twoLists(homeIs('b'), ui => ui.current.applySavedHome('a', 'Alice', true));
+    await newer(homeIs('a'));
+    expect(marks(result)).toEqual({ a: 'home', b: 'old' });
+    await older(homeIs('b'));
+    expect(marks(result)).toEqual({ a: 'home', b: 'old' });
+  });
+
+  it('換家前送出的清單先回來：新家不會又標成舊家，換家後那份回來就全對', async () => {
+    const { result, older, newer } = await twoLists(homeIs('b'), ui => ui.current.applySavedHome('a', 'Alice', true));
+    await older(homeIs('b'));
+    const isNewHome = { is_home: true, home_for_agent: 'Alice', is_old_home: false };
+    expect(result.current.getSession('a')).toMatchObject(isNewHome);
+    // 確認過的那一份也要對：這時在新家聊完一輪，畫面換成它
+    serve({ post: () => saved('r9', 'a') });
+    const producer = result.current.beginProducer('a')!;
+    await act(async () => {
+      await result.current.completeProducer(producer, current => ({ ...current, title: 'final' }), { status: 'skipped', reason: 'no_text' });
+    });
+    expect(result.current.getSession('a')).toMatchObject({ title: 'final', ...isNewHome });
+    await newer(homeIs('a'));
+    expect(marks(result)).toEqual({ a: 'home', b: 'old' });
+  });
+});
+
 describe('兩個視窗接著同一輪（live-refresh 3.6）', () => {
   const textSaved = { status: 'saved', representation: 'text', revision: 'r2' } as const;
 
