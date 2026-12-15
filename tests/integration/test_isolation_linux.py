@@ -2369,8 +2369,17 @@ async def test_ipc_permissions_are_restored_within_five_seconds(executor):
     ipc = executor.dirs.ipc
     (ipc / FR.TOKEN_NAME).chmod(0)
     ipc.chmod(0)
+
+    def _all_restored() -> bool:
+        # 維護在別的執行緒先修資料夾、再修權杖，中間差幾毫秒；只等資料夾會剛好卡在中間
+        return (
+            server.repairs["repaired"] >= 2
+            and _mode(ipc) & 0o700 == 0o700
+            and _mode(ipc / FR.TOKEN_NAME) & 0o600 == 0o600
+        )
+
     deadline = time.monotonic() + 8
-    while time.monotonic() < deadline and stat.S_IMODE(os.lstat(ipc).st_mode) & 0o700 != 0o700:
+    while time.monotonic() < deadline and not _all_restored():
         await asyncio.sleep(0.2)
     assert stat.S_IMODE(os.lstat(ipc).st_mode) & 0o700 == 0o700
     assert stat.S_IMODE(os.lstat(ipc / FR.TOKEN_NAME).st_mode) & 0o600 == 0o600
