@@ -4,7 +4,7 @@ import { getSystemEpoch } from '../lib/time_utils';
 import { toast } from 'sonner';
 import { getActiveConnection, getActiveProxyUrl, captureRequestScope, isRequestScopeCurrent } from '../lib/connections';
 import { resolveMentions } from '../lib/mentions';
-import { TreeHistory } from '../lib/tree_history';
+import type { MessageNode, TreeHistory } from '../lib/tree_history';
 import type { ChatAttachment } from '../lib/chat/attachment';
 import { Session, BackendProtocol, SkillInstallRequest, AskUserRequest } from '../lib/types';
 import { useModels } from '../lib/providers/ModelProvider';
@@ -56,7 +56,8 @@ export function useChatStream({
     parentIdOverride?: string | null,
     onSuccessResetInput?: () => void,
     onHookBlocked?: (sessionId: string) => void,
-    options?: { skipArtifactChecks?: boolean }, // 成品框的點擊送出（ADR-0348 修訂 B2）
+    // 成品框的點擊送出（ADR-0348 修訂 B2）；重新產生、編輯重送點擊那則時只帶 origin
+    options?: { skipArtifactChecks?: boolean; origin?: MessageNode['origin'] },
   ) => {
     const scope = captureRequestScope();
     let sessionId = activeSessionId;
@@ -128,7 +129,7 @@ export function useChatStream({
     const started = await startStream({
       sessionId, baseTree, userText: textToSend, resolvedInput, attachment, parentId: finalParentId,
       model: selectedModel, protocol, proxyUrl, projectId: projectId ?? undefined, authLevel, activeSkills,
-      onBeforeSend, incognito, deepResearch, mcpDispatcher, skipArtifactChecks: options?.skipArtifactChecks,
+      onBeforeSend, incognito, deepResearch, mcpDispatcher, skipArtifactChecks: options?.skipArtifactChecks, origin: options?.origin,
       onSkillInstallRequest: request => enqueueInstall(sentSessionId, request),
       onAskUser: request => enqueueAsk(sentSessionId, request),
       onHookBlocked: onHookBlocked ? () => onHookBlocked(sentSessionId) : undefined,

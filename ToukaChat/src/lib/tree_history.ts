@@ -123,6 +123,9 @@ export interface MessageNode {
    *  隨樹進 session 持久化（後端 MessageNode extra:allow 原樣收存），
    *  MessageItem 以摺疊區塊顯示（預設收合）。 */
   thinking?: string;
+  /** 使用者訊息不是打字送出的：點成品框送出（'touch'）。後端原樣收存，那一輪的審查不放寬；
+   *  重新產生、編輯重送時照抄。打字送出的沒有這個欄位。 */
+  origin?: 'touch';
   /** ADR-0249：這一回合中已送達的插話（第 N 步）；不算回合，組歷史時加成標註。 */
   interjections?: Interjection[];
   /** ADR-0249 第 4b 段：這一回合被 Ctrl+Enter 打斷的那幾輪（第 N 步）。 */

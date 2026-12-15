@@ -92,6 +92,22 @@ describe('StreamRegistryProvider sends tool records (ADR-0319)', () => {
   });
 });
 
+describe('StreamRegistryProvider 把點擊送出的來源存進對話（第二批 PR-A）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.sessions = [{ id: 's1', title: 't', messages: baseTree, updatedAt: 1 }];
+    h.wire.mockResolvedValue(undefined);
+  });
+
+  it.each([['touch', 'touch'], [undefined, undefined]] as const)('origin %s', async (origin, saved) => {
+    await sentMessages('synthetic', { origin });
+    const tree = h.sessions[0].messages as StartStreamParams['baseTree'];
+    const sentNode = Object.values(tree.messages).find(node => node.role === 'user' && node.content === 'next');
+    expect(sentNode).toBeDefined();
+    expect(sentNode?.origin).toBe(saved);
+  });
+});
+
 describe('StreamRegistryProvider 點擊送出不附預覽結果（ADR-0348 修訂 B2）', () => {
   beforeEach(() => {
     vi.clearAllMocks();
