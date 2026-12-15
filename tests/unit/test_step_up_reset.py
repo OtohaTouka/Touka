@@ -363,3 +363,90 @@ def _mutate(auth, user_id, change):
                 change(user)
 
     auth._atomic_users_write(_apply)
+
+
+# ── 照指紋選帳號、唯讀清單（還原缺口）──────────────────────────────────
+
+
+def _fp(user_id: str) -> str:
+    return manage_backup.account_fingerprint(user_id)
+
+
+def test_the_fingerprint_selects_the_account(auth, clock, capsys):
+    user_id, _ = _enrolled(auth, clock)
+    assert reset_command.main([f"--user-sha={_fp(user_id)}", "--yes"]) == 0
+    (path,) = _requests(auth)
+    request = StepUpResetRequest.model_validate_json(path.read_text(encoding="utf-8"))
+    assert request.user_id == user_id
+    capsys.readouterr()
+
+
+@pytest.mark.parametrize("value", ["ABCDEF0123456789", "abc", "g" * 16, "0" * 17])
+def test_a_malformed_fingerprint_is_refused(auth, clock, value):
+    _enrolled(auth, clock)
+    assert reset_command.main([f"--user-sha={value}", "--yes"]) != 0
+    assert _requests(auth) == []
+
+
+def test_an_unknown_fingerprint_writes_nothing(auth, clock):
+    _enrolled(auth, clock)
+    assert reset_command.main(["--user-sha=" + "0" * 16, "--yes"]) == 1
+    assert _requests(auth) == []
+
+
+def test_two_accounts_with_the_same_id_are_refused(auth, clock, monkeypatch):
+    user_id, _ = _enrolled(auth, clock)
+    twin = user_of(auth, user_id).model_copy(update={"email": "twin@test.com"})
+    real = AuthService.get_all_users
+    monkeypatch.setattr(AuthService, "get_all_users", lambda self: [*real(self), twin])
+    assert reset_command.main([f"--user-sha={_fp(user_id)}", "--yes"]) == 1
+    assert _requests(auth) == []
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [],
+        ["--user", EMAIL, "--user-sha=" + "0" * 16],
+        ["--list", "--user", EMAIL],
+        ["--list", "--yes"],
+        ["--list", "--temp-password"],
+        ["--list", "--keep-sessions"],
+        ["--user", EMAIL, "--all"],
+    ],
+)
+def test_option_combinations_that_are_refused(auth, clock, argv):
+    _enrolled(auth, clock)
+    with pytest.raises(SystemExit) as stop:
+        reset_command.main(argv)
+    assert stop.value.code == 2
+    assert _requests(auth) == []
+
+
+def test_the_list_is_read_only_and_matches_the_restore_report(auth, clock, capsys):
+    user_id, _ = _enrolled(auth, clock)
+    auth.create_user("plain@test.com", PW)
+    plain = auth.get_user_by_email("plain@test.com")
+    users_before = auth.users_file_path.read_bytes()
+    assert reset_command.main(["--list"]) == 0
+    out = capsys.readouterr().out
+    assert _fp(user_id) in out and _fp(plain.id) not in out
+    assert all(line.startswith("# ") for line in out.splitlines())
+    assert reset_command.main(["--list", "--all"]) == 0
+    assert _fp(plain.id) in capsys.readouterr().out
+    assert auth.users_file_path.read_bytes() == users_before
+    assert _requests(auth) == []
+
+
+def test_the_preview_escapes_the_account(auth, clock, capsys):
+    user_id, _ = _enrolled(auth, clock)
+    assert reset_command.main([f"--user-sha={_fp(user_id)}"]) == 0
+    out = capsys.readouterr().out
+    assert "(" not in out and ")" not in out
+    assert manage_backup.safe_text(EMAIL) in out and _fp(user_id) in out
+
+
+@pytest.mark.parametrize("value", ["u1", "id with space", "\ud800", "a&b|c", "é"])
+def test_both_scripts_escape_and_fingerprint_alike(value):
+    assert reset_command.safe_text(value) == manage_backup.safe_text(value)
+    assert reset_command.account_fingerprint(value) == manage_backup.account_fingerprint(value)

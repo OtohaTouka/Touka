@@ -1165,8 +1165,8 @@
       "R8"
     ],
     "file": "ToukaProxy/scripts/manage_backup.py",
-    "old": "以外，略過（ADR-0293）\n                    if not _plain_relative(arcname):",
-    "new": "以外，略過（ADR-0293）\n                    if False:",
+    "old": "以外，略過（ADR-0293）\n                    config_dir = self.resolver.get_proxy_config_dir()\n                    if not _plain_relative(arcname) or (",
+    "new": "以外，略過（ADR-0293）\n                    config_dir = self.resolver.get_proxy_config_dir()\n                    if False or (",
     "tests": [
       "tests/unit/test_manage_backup_links_security.py::test_restore_skips_config_names_that_leave_the_config_folder"
     ],

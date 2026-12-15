@@ -830,8 +830,8 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/utils/env_line.py` 的 `breaks_env_line`、`safe_env_key`、`safe_env_value`、`safe_model_name` | 寫進 `.env` 的鍵與值：兩個讀者（python-dotenv、Docker compose）都讀成同一行、同一個設定（設定精靈的請求模型與 `SetupService.apply` 經 `setup_value_problem`、設定頁 `EnvUpdate`、換嵌入模型的請求模型與 `apply_switch` 都用它） |
 | `ToukaProxy/src/services/authorization_gateway.py` 的 `require_fresh_verification`、`acting_user_id` | 當下驗證的唯一依賴（只從請求取出欄位，交給 `check_fresh_request`）；帳號之間的規則找執行者（Bearer 的 `sub`） |
 | `ToukaProxy/src/core/security.py` 的 `AuthSecretManager.is_persistent` | 認證金鑰下次重啟還是不是同一把（不是就拒絕登記 TOTP；`.env` 存不存在看 `config.env_file_exists`） |
-| `ToukaProxy/scripts/manage_backup.py` 的 `scrub_step_up_verification`、`STEP_UP_SESSION_FIELDS`、`STEP_UP_USER_FIELDS`、`STEP_UP_MERGE_FIELDS` | 還原時清掉的欄位，以及帶回來的方式和還原前的 users.json 比對（腳本不載入 Proxy，名稱由測試核對和 models 一致） |
-| `ToukaProxy/scripts/step_up_reset.py` | 管理員重設的主機指令：只讀 users.json、寫請求檔，不寫 users.json |
+| `ToukaProxy/scripts/manage_backup.py` 的 `scrub_step_up_verification`、`STEP_UP_SESSION_FIELDS`、`STEP_UP_USER_FIELDS`、`STEP_UP_MERGE_FIELDS`、`TOTP_FIELDS`、`WEBAUTHN_FIELDS`、`WEBAUTHN_MAX_CREDENTIALS`、`WEBAUTHN_NAME_MAX_CHARS`、`_SEALED`、`_B64URL`、`lock_active`、`_enrolled`、`_usable`、`_snapshot_users`，以及 `safe_text`、`account_fingerprint` | 還原時清掉的欄位、帶回來的方式和還原前的 users.json 比對、帶過來時照模型格式重建，以及還原報告的轉碼與帳號指紋（腳本不載入 Proxy：欄位集合、上限、正規式由測試和 models 與 `step_up_policy` 核對；`lock_active` 照抄 `step_up_policy.lock_active`、`_enrolled`／`_usable` 照抄 `step_up_core.is_step_up_enrolled`／`has_usable`、`_snapshot_users` 的最外層照 `AuthService._read_users`，都由測試逐案比對；`safe_text`、`account_fingerprint` 和 `step_up_reset.py` 的同名函式由測試核對一致） |
+| `ToukaProxy/scripts/step_up_reset.py` | 管理員重設的主機指令：只讀 users.json、寫請求檔，不寫 users.json；`--user-sha` 照指紋選帳號、`--list [--all]` 只讀清單 |
 
 ### 3-K. 資訊安全守衛層：讀 git（ADR-0341）
 

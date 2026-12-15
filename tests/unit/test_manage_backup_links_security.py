@@ -158,7 +158,7 @@ def test_restore_skips_an_alias_of_an_agent_folder(zone_data_root, tmp_path, cap
     mod.RestoreEngine(resolver).run_restore(str(source), str(fresh))
     assert list(fake.iterdir()) == [], LINK_FOLLOWED
     assert (fresh / "soul" / "Alice" / "core.json").read_bytes() == b"{}"
-    assert "'data/stats/Alice/x.txt'" in capsys.readouterr().out
+    assert mod.skipped_line("data/stats/Alice/x.txt") in capsys.readouterr().out.splitlines()
 
 
 def test_restore_skips_names_that_leave_the_data_path(
@@ -204,7 +204,7 @@ def test_restore_skips_names_that_leave_the_data_path(
     assert not (inside / "outside.txt").exists()
     assert not (inside.parent / "outside.txt").exists()
     out = capsys.readouterr().out
-    assert all(f"'{name}'" in out for name in names), out
+    assert all(mod.skipped_line(name) in out.splitlines() for name in names), out
 
 
 def test_restore_skips_a_folder_entry_that_is_an_agent_anchor(zone_data_root, tmp_path, capsys):
@@ -224,7 +224,7 @@ def test_restore_skips_a_folder_entry_that_is_an_agent_anchor(zone_data_root, tm
     make_dir_link(fresh / "stats", fresh / "personal_drive")
     mod.RestoreEngine(resolver).run_restore(str(source), str(fresh))
     assert (fresh / "personal_drive" / "Alice" / "keep.txt").read_bytes() == b"keep"
-    assert "'data/stats/'" in capsys.readouterr().out
+    assert mod.skipped_line("data/stats/") in capsys.readouterr().out.splitlines()
 
 
 def test_restore_skips_config_names_that_leave_the_config_folder(
@@ -255,7 +255,7 @@ def test_restore_skips_config_names_that_leave_the_config_folder(
     assert (config / "kept.json").read_bytes() == b"kept"
     assert (config / "restored.json").read_bytes() == b"ok"
     out = capsys.readouterr().out
-    assert all(f"'{name}'" in out for name in names), out
+    assert all(mod.skipped_line(name) in out.splitlines() for name in names), out
 
 
 def test_restore_skips_member_names_that_are_not_a_segment(zone_data_root, tmp_path, capsys):
@@ -277,8 +277,8 @@ def test_restore_skips_member_names_that_are_not_a_segment(zone_data_root, tmp_p
     assert written == [" lead.txt", "ok.txt"]
     out = capsys.readouterr().out
     assert "Skipped 0 links, 2 bad names" in out
-    assert "'data/custom/M1/drive/./x.txt'" in out
-    assert "'data/personal_drive/Alice/../../soul/x.txt'" in out
+    assert mod.skipped_line("data/custom/M1/drive/./x.txt") in out.splitlines()
+    assert mod.skipped_line("data/personal_drive/Alice/../../soul/x.txt") in out.splitlines()
 
 
 def test_restore_skips_members_the_backup_never_writes(zone_data_root, tmp_path, capsys):
@@ -316,7 +316,7 @@ def test_restore_skips_members_the_backup_never_writes(zone_data_root, tmp_path,
     assert (fresh / "ui_sessions.db").read_bytes() == b"db"
     assert (fresh / "soul" / "Alice" / "core.json").read_bytes() == b"{}"
     out = capsys.readouterr().out
-    assert all(f"'{name}'" in out for name in names), out
+    assert all(mod.skipped_line(name) in out.splitlines() for name in names), out
 
 
 @pytest.mark.skipif(os.name == "nt", reason="大小寫不同的名稱只在大小寫有別的檔案系統才是另一個")
@@ -338,4 +338,4 @@ def test_restore_compares_folder_names_exactly(zone_data_root, tmp_path, capsys)
     assert not (fresh / "Personal_Drive").exists()
     assert not (fresh / "Soul").exists()
     out = capsys.readouterr().out
-    assert all(f"'{name}'" in out for name in names), out
+    assert all(mod.skipped_line(name) in out.splitlines() for name in names), out
