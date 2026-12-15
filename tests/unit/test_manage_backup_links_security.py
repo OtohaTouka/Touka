@@ -274,7 +274,7 @@ def test_restore_skips_member_names_that_are_not_a_segment(zone_data_root, tmp_p
     assert (fresh / "personal_drive" / "Alice" / "ok.txt").read_bytes() == b"ok"
     assert (fresh / "custom" / "M1" / "drive" / " lead.txt").read_bytes() == b"keep"
     written = sorted(p.name for p in fresh.rglob("*") if p.is_file())
-    assert written == [" lead.txt", "ok.txt"]
+    assert written == [" lead.txt", mod.RESTORE_PENDING_FILENAME, "ok.txt"]
     out = capsys.readouterr().out
     assert "Skipped 0 links, 2 bad names" in out
     assert mod.skipped_line("data/custom/M1/drive/./x.txt") in out.splitlines()

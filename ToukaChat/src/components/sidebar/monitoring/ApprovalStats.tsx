@@ -73,6 +73,7 @@ const REVIEW_CODE_LABEL_KEYS: Record<ReviewCode, string> = {
   p7_breaker_total: `${KEY}.review_code.p7_breaker_total`,
   p7_no_parent_turn: `${KEY}.review_code.p7_no_parent_turn`,
   interjected: `${KEY}.review_code.interjected`,
+  scope_changed: `${KEY}.review_code.scope_changed`,
   failed_timeout: `${KEY}.review_code.failed_timeout`,
   failed_unparseable: `${KEY}.review_code.failed_unparseable`,
   failed_other: `${KEY}.review_code.failed_other`,

@@ -13,6 +13,7 @@ env-aware 多-.env（ADR-0052）：選真正含 SANCTUARY_DATA_PATH 的那份 .e
 import argparse
 import contextlib
 import hashlib
+import io
 import json
 import os
 import re
@@ -23,6 +24,7 @@ import sys
 import tempfile
 import time
 import zipfile
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -138,6 +140,17 @@ SNAPSHOT_RETRY_DELAY_S = 0.5
 EXIT_BACKUP_NOT_FOUND = 2
 EXIT_RESTORE_ABORTED = 3
 EXIT_FAILED_AFTER_USERS = 4
+EXIT_MARKER_FAILED = 5  # 還原標記寫不進資料根：什麼都還沒寫就結束
+# 還原標記（資料根底下）：在的時候 Proxy 不認任何送出紀錄，下次啟動先讓還原進來的狀態失效。
+# 腳本不載入 Proxy，檔名由測試核對和 async_db.get_restore_pending_path 一致。
+RESTORE_PENDING_FILENAME = ".session-restore-pending"
+RESTORE_PENDING_CONTENT = b"pending\n"
+MARKER_FAILED_LINES = (
+    "# restore stopped before writing anything",
+    "# the restore marker could not be written to the data folder",
+    "# check that the folder exists and is writable, then run the restore again",
+)
+DATA_PATH_KEY = "SANCTUARY_DATA_PATH"
 # 印給人看、可能被整塊貼進終端機的欄位只留這些字元，其他逐字元轉成 \xNN（ADR-0352 決定 20）
 _SAFE_CHARS = frozenset(string.ascii_letters + string.digits + "@._+-")
 _SAFE_PATH_CHARS = _SAFE_CHARS | {"/", ":"}
@@ -511,7 +524,7 @@ def _write_atomically(dst: Path, data: bytes) -> None:
             os.fsync(handle.fileno())
         with contextlib.suppress(FileNotFoundError):
             shutil.copymode(dst, tmp)
-        tmp.replace(dst)
+        _replace_with_retry(tmp, dst)
     finally:
         with contextlib.suppress(FileNotFoundError):
             tmp.unlink()
@@ -642,6 +655,15 @@ def _env_has_oauth_key(env_path: Path) -> bool:
     return False
 
 
+def data_path_in_env(lines: Iterable[str]) -> str:
+    """從 .env 的內容讀 SANCTUARY_DATA_PATH；沒有就失敗."""
+    for line in lines:
+        if line.startswith(f"{DATA_PATH_KEY}="):
+            return line.split("=")[1].strip().strip('"').strip("'")
+    msg = f"CRITICAL: {DATA_PATH_KEY} not found in .env."
+    raise RuntimeError(msg)
+
+
 class PathResolver:
     """SSOT Path Resolver for Touka System."""
 
@@ -676,11 +698,19 @@ class PathResolver:
             raise RuntimeError(msg)
 
         with Path(env_path).open(encoding="utf-8") as f:
-            for line in f:
-                if line.startswith("SANCTUARY_DATA_PATH="):
-                    return line.split("=")[1].strip().strip('"').strip("'")
-        msg = "CRITICAL: SANCTUARY_DATA_PATH not found in .env."
-        raise RuntimeError(msg)
+            return data_path_in_env(f)
+
+    def get_restored_data_path(self, zipf: zipfile.ZipFile, new_data_path: str | None) -> str:
+        """還原之後的資料根，寫任何東西之前就算好：備份的 ``.env`` 會換掉現在這份.
+
+        Proxy 給了資料根就用它（不存在直接失敗，防沒掛上）；否則照還原後的 ``.env``。
+        """
+        if self._data_root is not None:
+            current = self.get_sanctuary_path()
+        else:
+            with io.TextIOWrapper(zipf.open(".env"), encoding="utf-8") as f:
+                current = data_path_in_env(f)
+        return new_data_path or current
 
     def get_proxy_config_dir(self) -> str:
         """回傳 Proxy 設定目錄（Proxy 有給就用，否則 ToukaProxy/config）。"""
@@ -1262,6 +1292,52 @@ def _fsync_dir(path: Path) -> None:
         print(f"WARNING: could not sync the backup folder {path}: {exc}", file=sys.stderr)
 
 
+class RestoreMarker:
+    """資料根的還原標記：寫任何東西之前放好，離開時（成功或失敗）再放一次.
+
+    停不掉容器或用了 ``--no-docker`` 時，Proxy 可能在途中重啟、先做了失效並刪掉標記，之後腳本才把
+    資料庫蓋回去。所以換上每個資料庫的前後、離開時都重寫，下次啟動會再失效一次。
+    """
+
+    def __init__(self) -> None:
+        self._path: Path | None = None
+
+    def place(self, data_root: Path) -> None:
+        """第一次放；放不進去就結束，這時什麼都還沒寫（``.env`` 也還沒換）.
+
+        命令列還原的資料根可以還不存在；Proxy 給的已經先確認在（``get_sanctuary_path``）。
+        """
+        try:
+            data_root.mkdir(parents=True, exist_ok=True)
+            _write_atomically(data_root / RESTORE_PENDING_FILENAME, RESTORE_PENDING_CONTENT)
+        except OSError:
+            for line in MARKER_FAILED_LINES:
+                print(line)
+            raise SystemExit(EXIT_MARKER_FAILED) from None
+        self._path = data_root / RESTORE_PENDING_FILENAME
+
+    def renew(self) -> None:
+        """再寫一次；還沒放過就不做."""
+        if self._path is not None:
+            _write_atomically(self._path, RESTORE_PENDING_CONTENT)
+
+    @contextlib.contextmanager
+    def around(self, arcname: str) -> Iterator[None]:
+        """換上資料庫的前後各重寫一次：換上之後馬上被強制結束，旁邊也有標記；其他檔案不做."""
+        is_database = os.path.normcase(arcname).endswith(_ROOT_DB_SUFFIX)
+        if is_database:
+            self.renew()
+        yield
+        if is_database:
+            self.renew()
+
+    def __enter__(self) -> "RestoreMarker":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.renew()
+
+
 class RestoreEngine:
     """Handles the restore process with path re-mapping."""
 
@@ -1300,18 +1376,17 @@ class RestoreEngine:
             raise OAuthRestoreConflictError("MCP_OAUTH_RESTORE_CONFLICT")
 
         step_up_report = StepUpRestoreReport(proxy_config, Path(zip_path).name)
-        with zipfile.ZipFile(zip_path, "r") as zipf, step_up_report:
+        with zipfile.ZipFile(zip_path, "r") as zipf, step_up_report, RestoreMarker() as marker:
             # 0. 寫任何東西之前，先用還原前的 users.json 把所有 users.json 成員算好
             step_up_report.snapshot, prepared = prepare_users_members(
                 zipf, str(proxy_config), treat_unreadable=treat_snapshot_unreadable
             )
+            target_data_path = self.resolver.get_restored_data_path(zipf, new_data_path)
+            marker.place(Path(target_data_path))
             # 1. Restore .env first（寫回 resolver 的 .env 位置；Proxy 呼叫時是參數給的那份）
             Path(self.resolver.get_env_path()).write_bytes(zipf.read(".env"))
 
             # 2. If new data path provided, update .env
-            current_data_path = self.resolver.get_sanctuary_path()
-            target_data_path = new_data_path or current_data_path
-
             if new_data_path:
                 shown = safe_text(Path(new_data_path).as_posix(), path=True)
                 print(f"# Updating SANCTUARY_DATA_PATH to: {shown}")
@@ -1377,13 +1452,14 @@ class RestoreEngine:
                     dst = Path(target_data_path) / arcname
                     # Ensure parent dir exists
                     Path(Path(dst).parent).mkdir(parents=True, exist_ok=True)
-                    if Path(src).exists():
-                        if Path(src).is_dir():
-                            if Path(dst).exists():
-                                shutil.rmtree(dst)
-                            shutil.move(src, dst)
-                        else:
-                            shutil.move(src, dst)
+                    with marker.around(arcname):
+                        if Path(src).exists():
+                            if Path(src).is_dir():
+                                if Path(dst).exists():
+                                    shutil.rmtree(dst)
+                                shutil.move(src, dst)
+                            else:
+                                shutil.move(src, dst)
 
             # Cleanup empty extracted structure
             config_tmp = Path(self.resolver.get_proxy_config_dir()) / "config"

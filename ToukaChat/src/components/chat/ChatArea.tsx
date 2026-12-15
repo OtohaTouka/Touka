@@ -120,6 +120,7 @@ export function ChatArea({
   const isMobile = useIsMobile();
   const navEnabled = !isIDE && !isMobile;
   const messageAreaRef = React.useRef<HTMLDivElement>(null);
+  const openedWith = React.useRef("");
   const messageNav = useMessageNavigation(linearMessages, navEnabled, messageAreaRef);
 
   const handleCopy = React.useCallback((text: string) => { navigator.clipboard.writeText(text); }, []);
@@ -382,6 +383,7 @@ export function ChatArea({
               setEditValue={setEditValue}
               handleCopy={handleCopy}
               handleEditMessage={handleEditMessage}
+              openedWith={openedWith}
               handleDeleteMessage={handleDeleteMessage}
               handleRegenerate={handleRegenerate}
               handleSwitchMessage={handleSwitchMessage}

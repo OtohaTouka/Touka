@@ -85,6 +85,7 @@ from src.tools.terminal import stop_agent_commands
 from src.utils.auth_mode import enforce_incognito_manual
 from src.utils.brain_persistence import get_active_brain
 from src.utils.model_text import single_line
+from src.utils.owner_message import SENT_STATE_KEY
 from src.utils.presence import (
     PARENT_BREAKER_SCOPE,
     PARENT_IDENTITY,
@@ -356,9 +357,10 @@ def _mark_subagent_run(
     ctx["dispatch_run"] = True
     ctx["subagent_goal"] = goal
     ctx["user_intent"] = subagent_intent(base_ctx.get("user_intent"))
-    # 審查員的新標準只給有人在場的那一輪：子代理的 ctx 從父 ctx 複製，這兩個鍵要清掉
+    # 審查員的新標準只給有人在場的那一輪：子代理的 ctx 從父 ctx 複製，這三個鍵要清掉
     ctx["user_intent_attended"] = None
     ctx["admitted_message"] = None
+    ctx[SENT_STATE_KEY] = None
     # 專案只來自對話的綁定，不收模型填的值；工具清單（組裝）與權限判定（執行）都讀這裡
     ctx["project_id"] = scope.project_id
     ctx["subagent_read_only"] = scope.read_only

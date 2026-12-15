@@ -12911,6 +12911,9 @@ export interface components {
         /**
          * PersistedStreamAdmission
          * @description UI 已確認的 user 全樹版本；不是模型供應商參數或授權憑證。
+         *
+         *     ``typed``：這則是剛從輸入框送出的；``edited_from``：這則是編輯哪一則之後重送的。伺服器據此寫
+         *     送出紀錄（``utils/sent_messages_db.py``），兩個都沒帶（預設）就不寫；同時帶也不寫。
          */
         PersistedStreamAdmission: {
             /**
@@ -12924,6 +12927,13 @@ export interface components {
             user_parent_id: string;
             /** Assistant Node Id */
             assistant_node_id: string;
+            /**
+             * Typed
+             * @default false
+             */
+            typed: boolean;
+            /** Edited From */
+            edited_from?: string | null;
         };
         /**
          * PresentSessionSnapshot
@@ -13114,7 +13124,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "model" | "project_rules" | "project_rules_unreadable" | "project_rules_failed" | "headless_terminal" | "headless_tool" | "unconfigured" | "unwired" | "busy" | "stopped" | "action_too_large" | "p7_breaker" | "p7_breaker_total" | "p7_no_parent_turn" | "interjected" | "failed_timeout" | "failed_unparseable" | "failed_other" | "failed_not_sent" | "failed_unknown" | "other";
+            code: "model" | "project_rules" | "project_rules_unreadable" | "project_rules_failed" | "headless_terminal" | "headless_tool" | "unconfigured" | "unwired" | "busy" | "stopped" | "action_too_large" | "p7_breaker" | "p7_breaker_total" | "p7_no_parent_turn" | "interjected" | "scope_changed" | "failed_timeout" | "failed_unparseable" | "failed_other" | "failed_not_sent" | "failed_unknown" | "other";
         };
         /**
          * ReviewVerdictCount

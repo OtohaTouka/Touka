@@ -33,7 +33,7 @@ from src.services.authorization_gateway import can_access_session, can_drive_sou
 from src.services.resource_manager import resource_manager
 from src.services.ui_conversation_reader import conversation_page, project_conversation
 
-from . import home_transitions
+from . import home_transitions, sent_messages_db
 from .agent_spellings import legacy_spellings
 from .auth_mode import normalize_auth_mode
 from .history_manager import (
@@ -60,6 +60,8 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
 
     from src.models.session_persistence import PersistedStreamAdmission, SaveResult
+
+    from .owner_message import ProjectScopeNow, SentState
 
     # 和對話列同一個交易裡的額外寫入（剪裁寫前情段落，ADR-0305）
     type AfterWrite = Callable[[aiosqlite.Connection], Awaitable[object]]
@@ -109,6 +111,8 @@ async def get_async_db() -> AsyncIterator[aiosqlite.Connection]:
 
 
 _session_locks: dict[str, asyncio.Lock] = {}
+# 每段對話最後一次網頁存檔（單一行程，ADR-0207）；開始一輪時核對「這則是他剛存的」
+_fresh_saves: dict[str, sent_messages_db.FreshSave] = {}
 _persistence_epoch = uuid.uuid4().hex
 _persistence_generations: dict[str, int] = {}
 
@@ -130,10 +134,14 @@ class ReleasedSessions:
 
 @dataclass(frozen=True)
 class SessionSnapshot:
-    """內部快照保留 owner 供既有授權判斷；公開路由須移除該欄。"""
+    """內部快照保留 owner 供既有授權判斷；公開路由須移除該欄。
+
+    ``sent``：只有開始一輪（``admit_ui_stream``）時有，這一輪那則的送出紀錄狀態。
+    """
 
     session: dict[str, Any] | None
     revision: str
+    sent: SentState | None = None
 
 
 @dataclass(frozen=True)
@@ -511,6 +519,19 @@ def _get_session_lock(session_id: str) -> asyncio.Lock:
     return _session_locks[session_id]
 
 
+def _remember_ui_save(
+    before: dict[str, Any] | None,
+    after: dict[str, Any],
+    saver: AgentIdentity | None,
+    revision: str,
+) -> None:
+    """在存檔的鎖裡記下最後一次網頁存檔（``saver`` 是 ``None``：不是網頁存的，不記）."""
+    if saver is not None and saver.is_human:
+        _fresh_saves[after["id"]] = sent_messages_db.fresh_save(
+            before, after, saver.agent_id, revision
+        )
+
+
 class SessionService:
     """統一管理對話 Session 的服務類別 (SSOT)。"""
 
@@ -652,7 +673,12 @@ class SessionService:
                     await _move_report_mark(db, updated, turn.get("parentId"))
                 else:
                     updated = row
-                result = SessionSnapshot(updated, _session_revision(session_id, updated, requester))
+                sent = await sent_messages_db.record_turn(
+                    db, updated, admission, requester.agent_id, _fresh_saves.get(session_id)
+                )
+                result = SessionSnapshot(
+                    updated, _session_revision(session_id, updated, requester), sent
+                )
                 await db.commit()
                 return result
         except ToukaException:
@@ -805,6 +831,7 @@ class SessionService:
                     revision=_session_revision(session_id, updated, identity),
                 )
                 await db.commit()
+                _remember_ui_save(row, updated, identity if ui else None, result.revision)
                 return result
         except ToukaException as exc:
             if expected_revision is None:
@@ -964,15 +991,28 @@ class SessionService:
             return None
 
     @staticmethod
+    async def project_scope_now(session_id: str | None) -> ProjectScopeNow | None:
+        """這段對話現在的專案世代（每次用到都重讀）；沒有專案、還原還沒收尾都回 ``None``.
+
+        先讀再看標記：讀到還原進來的內容時，標記一定已經在了。讀不到時丟例外，由呼叫端當成不能用。
+        """
+        if not session_id:
+            return None
+        async with get_async_db() as db:
+            scope = await sent_messages_db.scope_of_session(db, session_id)
+        return None if resource_manager.exists(get_restore_pending_path()) else scope
+
+    @staticmethod
     async def get_all_projects() -> list[dict[str, Any]]:
-        """獲取所有專案（依更新時間排序）。"""
+        """獲取所有專案（依更新時間排序）；專案世代的欄位只給伺服器用，不帶出去。"""
+        internal = sent_messages_db.PROJECT_INTERNAL_COLUMNS
         try:
             async with (
                 get_async_db() as db,
                 db.execute("SELECT * FROM projects ORDER BY updatedAt DESC") as cursor,
             ):
                 rows = await cursor.fetchall()
-            return [dict(row) for row in rows]
+            return [{k: v for k, v in dict(row).items() if k not in internal} for row in rows]
         except Exception:
             logger.exception("Error listing projects")
             return []
@@ -1301,12 +1341,13 @@ class SessionService:
 
     @staticmethod
     async def invalidate_restored_sessions() -> None:
-        """撤銷全部列的來源標記，成功後才解除持久搜尋封鎖。"""
+        """撤銷全部列的來源標記，成功後才解除持久搜尋封鎖；送出紀錄與專案世代一起失效。"""
         try:
             if resource_manager.exists(get_db_path()):
                 async with get_async_db() as db:
                     await db.execute("BEGIN IMMEDIATE")
-                    cursor = await db.execute("PRAGMA table_info(user_sessions)")
+                    await sent_messages_db.drop_foreign_schema(db)  # 在任何寫入之前
+                    cursor = await db.execute("PRAGMA table_xinfo(user_sessions)")
                     columns = {row["name"] for row in await cursor.fetchall()}
                     # 缺表或欄位留給正常啟動 migration，新增標記預設即為 0。
                     if "session_scope_version" in columns:
@@ -1315,9 +1356,14 @@ class SessionService:
                     for table in _SCOPED_SOUL_TABLES:
                         if await _has_table(db, table):
                             await db.execute(_INVALIDATE_ALL_SQL[table])
+                    await sent_messages_db.forget_all(db)
                     await db.commit()
             resource_manager.remove_file(get_restore_pending_path())
-        except Exception:
+        except Exception as exc:
+            # 失敗後搜尋會一直被擋：日誌要看得出是哪一種；只記固定的原因或例外類別，不記內容
+            known = isinstance(exc, sent_messages_db.SentRecordError)
+            reason = str(exc) if known else type(exc).__name__
+            logger.warning("SESSION_RESTORE_INVALIDATION_FAILED (%s)", reason)
             raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
 
     @staticmethod
@@ -1816,6 +1862,7 @@ async def init_db_async() -> None:
         # 第 22 項 E3（ADR-0340）：給 Auto 審查員的專案規則；只有專用端點寫，/projects/save 不碰
         if "reviewer_rules" not in proj_columns:
             await db.execute("ALTER TABLE projects ADD COLUMN reviewer_rules TEXT")
+        await sent_messages_db.prepare_tables(db)  # 送出紀錄與專案世代（ADR-0357）
 
         await db.commit()
     logger.info("📁 Async Database initialized at %s", get_db_path())

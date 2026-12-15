@@ -33,6 +33,7 @@ const base = {
   setEditValue: vi.fn(),
   handleCopy: vi.fn(),
   handleEditMessage: vi.fn(),
+  openedWith: { current: '' },
   handleDeleteMessage: vi.fn(),
   handleRegenerate: vi.fn(),
   handleSwitchMessage: vi.fn(),

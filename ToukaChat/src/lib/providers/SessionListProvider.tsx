@@ -16,6 +16,7 @@ import type { PersistenceState, SessionChange } from '../session_persistence';
 import { graftOntoTrim } from '../trim_graft';
 import { clearFailureDetails } from '../chat/failureDetailStore';
 import { clearTaskLists } from '../chat/taskListStore';
+import { clearInterjections } from '../chat/interjectionStore';
 
 /**
  * 下載一段清單上沒有的對話的結果：
@@ -141,6 +142,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       scopeRef.current = current;
       clearFailureDetails();
       clearTaskLists();
+      clearInterjections();
       setSessions([]);
       setScopeKey(scopeId(current));
     }
