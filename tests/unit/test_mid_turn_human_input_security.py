@@ -291,7 +291,7 @@ async def test_every_way_of_speaking_is_noted(
     assert await _interject(entry.stream_id) == 201
     assert await _interject(entry.stream_id, "x" * 5000) >= 400
     await _ask(buffer, monkeypatch, entry.stream_id, [["不要"]])
-    assert [call.args for call in noted.await_args_list] == [(_SID,)] * 3
+    assert [call.args for call in noted.await_args_list] == [(_SID, None)] * 3
     await _ask(buffer, monkeypatch, entry.stream_id, [[" "]])  # 空白的回答不算
     assert await _interject(entry.stream_id, identity=_STRANGER) >= 400
     assert noted.await_count == 3
@@ -312,7 +312,7 @@ async def test_counted_before_the_database_answers(
     entry = await _saved_stream(buffer)
     seen: list[int | None] = []
 
-    async def broken(_session_id: str) -> None:
+    async def broken(_session_id: str, _speaker_id: str | None) -> None:
         seen.append(buffer.human_inputs(_SID, entry.stream_id))
         raise TimeoutError
 

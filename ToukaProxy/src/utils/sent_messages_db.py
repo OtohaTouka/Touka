@@ -87,6 +87,7 @@ _NOTE_SPOKE = (
     "seq, sent_at, kind, edit_root_node_id) VALUES (?, '', '', '', ?, ?, 'typed', '') "
     "ON CONFLICT (session_id, node_id) DO UPDATE SET seq = excluded.seq, sent_at = excluded.sent_at"
 )
+_OWNS = "SELECT 1 FROM user_sessions WHERE id = ? AND owner_user_id = ?"
 _SCOPE_OF_PROJECT = "SELECT scope_token FROM projects WHERE id = ?"
 _SCOPE_OF_SESSION = (
     "SELECT p.id, p.scope_token, p.root_path, p.scope_root FROM user_sessions AS s "
@@ -341,6 +342,12 @@ async def _edit_chain(
 async def note_spoke(db: aiosqlite.Connection, session_id: str) -> None:
     """人開了口、對話裡卻沒有對得上的紀錄（進行中開口、沒有紀錄的訊息）：只記時候，不記說了什麼."""
     await db.execute(_NOTE_SPOKE, (session_id, await next_seq(db), get_current_epoch_ms()))
+
+
+async def owns(db: aiosqlite.Connection, session_id: str, user_id: str) -> bool:
+    """這個人是這段對話的主人."""
+    cursor = await db.execute(_OWNS, (session_id, user_id))
+    return await cursor.fetchone() is not None
 
 
 async def last_spoke(db: aiosqlite.Connection, session_id: str) -> int:

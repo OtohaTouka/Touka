@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
@@ -28,6 +29,7 @@ from src.models.session_persistence import PersistedStreamAdmission
 from src.routers import ui_sessions
 from src.services import attended_review as attended_mod
 from src.services import auto_reviewer as reviewer_module
+from src.services import proxy_service
 from src.services.attended_review import ActionFacts, attended_context_for
 from src.services.auto_reviewer import AutoReviewer, BreakerCell, ReviewRequest
 from src.services.completion import CompletionResult
@@ -739,6 +741,57 @@ async def test_words_spoken_during_a_turn_cut_off_the_earlier_ones(open_chat: Op
     await async_db.session_service.note_human_spoke("chat")  # 每次都往後記
     assert _refused(await chat.cite(newer), "not_found")
     assert (await chat.review())[1] == []  # 已經引用的也不再列給審查員
+
+
+def _outside_web(who: Any, **ctx: Any) -> Callable[[], Any]:
+    """編輯器擴充或直接呼叫端點開始的一輪：走真的共同入口，到組提示之前就停."""
+
+    async def speak() -> None:
+        request = SimpleNamespace(session_id="chat", ui_persistence=None, model="m")
+        with pytest.raises(_Reached):
+            await proxy_service._run_request(request, PipelineContext(identity=who, **ctx), False)
+
+    return speak
+
+
+class _Reached(Exception):
+    """這一輪通過了共同入口."""
+
+
+@pytest.fixture
+def _stops_at_the_pipeline(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(proxy_service.pipeline, "execute", AsyncMock(side_effect=_Reached))
+
+
+@pytest.mark.usefixtures("_stops_at_the_pipeline")
+async def test_words_said_outside_the_web_page_cut_off_the_earlier_ones(open_chat: Open) -> None:
+    """從編輯器擴充說的話不存進對話，那可能就是收回：這之前的話都不能再引用."""
+    chat = await open_chat(STANDING_TEXT, before=_outside_web(HUMAN))
+    assert _earlier(chat) == ["u1"]
+    assert _refused(await chat.cite(STANDING_TEXT), "not_found")
+
+
+@pytest.mark.usefixtures("_stops_at_the_pipeline")
+@pytest.mark.parametrize(
+    "speak",
+    [_outside_web(ADMIN), _outside_web(A), _outside_web(HUMAN, incognito=True)],
+    ids=["someone-else", "a-soul", "incognito"],
+)
+async def test_only_the_owners_words_leave_a_mark(
+    open_chat: Open, speak: Callable[[], Any]
+) -> None:
+    chat = await open_chat(STANDING_TEXT, before=speak)
+    assert (await chat.cite(STANDING_TEXT))["ok"] is True
+
+
+@pytest.mark.usefixtures("_stops_at_the_pipeline")
+async def test_a_mark_that_cannot_be_written_never_stops_the_words(
+    open_chat: Open, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = AsyncMock(side_effect=RuntimeError("database is locked"))
+    monkeypatch.setattr(async_db.session_service, "note_human_spoke", broken)
+    await open_chat(STANDING_TEXT, before=_outside_web(HUMAN))
+    broken.assert_awaited_once()
 
 
 async def test_the_mark_is_nobodys_message(open_chat: Open) -> None:

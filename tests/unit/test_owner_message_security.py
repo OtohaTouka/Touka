@@ -102,6 +102,15 @@ def test_only_the_turn_admission_creates_a_state_or_a_record() -> None:
     """守衛：狀態只在算紀錄的地方建立；寫紀錄只從開始一輪進來；清空只從還原失效進來."""
     assert len(fields(SentState)) == 11
     assert _calls("SentState") == {"utils/sent_messages_db.py"}
+    # 開始一輪的入口。多了新的要先決定：主人的話寫送出紀錄，還是經 human_voice 留記號（ADR-0357）
+    # SNS 是外人、計分卡與心跳不是人說話；網頁與其他路徑都走 proxy_service 的共同入口
+    assert _calls("process_proxy_request") == {
+        "routers/proxy.py", "services/scorecard/runner.py", "services/sns_gateway.py",
+    }  # fmt: skip
+    assert _calls("dispatch_request") == {"routers/heartbeat.py", "services/proxy_service.py"}
+    assert _calls("spoke_outside_web") == {"services/proxy_service.py"}
+    assert _calls("note_human_spoke") == {"services/human_voice.py"}
+    assert _calls("note_spoke") == {"utils/async_db.py", "utils/sent_messages_db.py"}
     # 審查員看到的話只有一個來源：開始那一輪時存下的對話
     assert _calls("chat_intent_attended") == {"utils/sent_messages_db.py"}
     assert _calls("record_turn") == {"utils/async_db.py"}
