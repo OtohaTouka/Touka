@@ -157,7 +157,7 @@ class StepUpState(BaseModel):
     locked_at: int | None = None
     lock_sec: int = 0
     enabled_at: int | None = None
-    # 從開改成關的時間：小幫手據此收回租約（PR 3）
+    # 從開改成關的時間
     disabled_at: int | None = None
     # 最後套用過的管理員重設請求（同一份請求只套用一次）
     last_reset_request_id: str | None = None

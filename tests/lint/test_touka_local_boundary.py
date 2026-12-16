@@ -1419,8 +1419,15 @@ def test_only_the_main_window_opens_folders_that_run_programs() -> None:
 
 # 名稱 → 唯一准出現的地方（檔案、類別.函式）；定義本身不算
 _LEASE_STEPS = {
-    "ask_to_start": ("app.py", "MainWindow._run_tray_steps"),
-    "start_lease": ("lease_panel.py", "LeasePanel.ask_to_start"),
+    "_run_tray_steps": {("app.py", "MainWindow._build_tray_menu")},
+    # 定義與選單（tray.py 的模組層）、處理的地方與它的匯入
+    "STEP_LEASE": {
+        ("tray.py", "<module>"),
+        ("app.py", "<module>"),
+        ("app.py", "MainWindow._run_tray_steps"),
+    },
+    "ask_to_start": {("app.py", "MainWindow._run_tray_steps")},
+    "start_lease": {("lease_panel.py", "LeasePanel.ask_to_start")},
 }
 
 
@@ -1460,7 +1467,62 @@ def test_each_step_to_a_lease_has_one_caller(name: str) -> None:
         for path in _sources()
         for where in _uses_of(ast.parse(path.read_text(encoding="utf-8")), name)
     }
-    assert places == {_LEASE_STEPS[name]}
+    assert places == _LEASE_STEPS[name]
+
+
+def _confirm_problems(source: str) -> list[str]:
+    """``ask_to_start`` 一定先問、預設停在取消、沒按確定就回去，才呼叫 ``start_lease``。
+
+    真的按確認框的測試只在 Windows 跑，CI 沒有；這裡看寫法，哪裡都跑得到。
+    """
+    asks = [
+        node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.FunctionDef) and node.name == "ask_to_start"
+    ]
+    if len(asks) != 1:
+        return ["ask_to_start"]
+    body = asks[0].body
+    text = [ast.unparse(node) for node in body]
+    asked = [i for i, part in enumerate(text) if "confirmed = messagebox.askokcancel(" in part]
+    back = [i for i, part in enumerate(text) if part == "if not confirmed:\n    return"]
+    starts = [i for i, part in enumerate(text) if "start_lease" in part]
+    problems = []
+    if not (len(asked) == len(back) == len(starts) == 1 and asked < back < starts):
+        problems.append("order")
+    if not any("default='cancel'" in text[i] for i in asked):
+        problems.append("default")
+    return problems
+
+
+def test_a_lease_starts_only_after_the_confirm() -> None:
+    panel = next(path for path in _sources() if path.name == "lease_panel.py")
+    assert _confirm_problems(panel.read_text(encoding="utf-8")) == []
+
+
+_ASK = """
+def ask_to_start(self):
+    with self._dialogs.showing():
+        confirmed = messagebox.askokcancel(TITLE, text, default="cancel")
+    if not confirmed:
+        return
+    self._lease.start_lease(ticket)
+"""
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "problems"),
+    [
+        ("", "", []),
+        ("    if not confirmed:\n        return\n", "", ["order"]),
+        ("if not confirmed", "if confirmed", ["order"]),
+        ('default="cancel"', 'default="ok"', ["default"]),
+        (', default="cancel"', "", ["default"]),
+        ("    if not", "    self._lease.start_lease(ticket)\n    if not", ["order"]),
+    ],
+)
+def test_the_confirm_check_notices(old: str, new: str, problems: list[str]) -> None:
+    assert _confirm_problems(_ASK.replace(old, new) if old else _ASK) == problems
 
 
 @pytest.mark.parametrize(

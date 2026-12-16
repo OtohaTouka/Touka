@@ -637,6 +637,7 @@ _LEASE_CONFIRM: Final = (
 )
 _LEASE_CONFIRM_REPLACES: Final = "\n\n現在開著的租約會換成新的，重新算 7 天。"
 _LEASE_CONFIRM_FOLDERS: Final = 5
+_LEASE_CONFIRM_PAUSED: Final = "（現在暫停）"
 _LEASE_CONFIRM_PATH_CHARS: Final = 80
 LEASE_STOPPED_TEXT: Final = "已全部停止：租約收回了，正在做的這批也停下了。"
 _LEASE_EVENTS: Final = {
@@ -694,9 +695,15 @@ def lease_event_text(kind: str) -> str | None:
     return _LEASE_EVENTS.get(kind)
 
 
-def lease_confirm_text(folders: list[str], *, replacing: bool) -> str:
-    """開租約的確認框：固定的字，加上現在可以跑程式的資料夾（最多 5 個，太長的截短）。"""
-    shown = [f"・{_shortened(path)}" for path in folders[:_LEASE_CONFIRM_FOLDERS]]
+def lease_confirm_text(folders: list[tuple[str, bool]], *, replacing: bool) -> str:
+    """開租約的確認框：固定的字，加上可以跑程式的資料夾（最多 5 個，太長的截短）。
+
+    ``folders`` 是（路徑、現在能不能用）。
+    """
+    shown = [
+        f"・{_shortened(path)}{'' if usable else _LEASE_CONFIRM_PAUSED}"
+        for path, usable in folders[:_LEASE_CONFIRM_FOLDERS]
+    ]
     if len(folders) > _LEASE_CONFIRM_FOLDERS:
         shown.append(f"・另外還有 {len(folders) - _LEASE_CONFIRM_FOLDERS} 個")
     text = _LEASE_CONFIRM.format(folders="\n".join(shown) or "（目前沒有）")

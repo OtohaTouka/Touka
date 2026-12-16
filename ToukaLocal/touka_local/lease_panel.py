@@ -54,7 +54,7 @@ class LeasePanel:
         lease: LeaseBook,
         dialogs: NativeDialogs,
         say: Callable[[str], None],
-        folders: Callable[[], list[str]],
+        folders: Callable[[], list[tuple[str, bool]]],
         wrap: int,
     ) -> None:
         self._root = root

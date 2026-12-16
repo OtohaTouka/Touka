@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import threading
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
@@ -22,8 +21,10 @@ from touka_local.errors import Refused
 from touka_local.grants import Environment, GrantBook
 from touka_local.lease import (
     LEASE_ACCOUNT_UNREAD,
+    LEASE_EXPOSED,
     LEASE_NO_CONTACT,
     LEASE_TOUKA_OLD,
+    REASON_ACCOUNT,
     REASON_TOUKA,
     AccountUnknown,
 )
@@ -36,10 +37,13 @@ from touka_local.service import (
     REMEMBERED_CANCELS,
     RETRY_SECONDS,
     HelperService,
+    connect_lease,
 )
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from touka_local.lease import LeaseBook
 
 
 @dataclass
@@ -428,17 +432,9 @@ def test_without_a_lease_book_the_poll_reports_none(service, client) -> None:
     assert client.leases == [None]
 
 
-def test_an_ignored_end_lease_request_is_logged_once(service, client, caplog) -> None:
-    caplog.set_level(logging.INFO, logger="touka_local.service")
-    for _ in range(3):
-        client.responses.append(replace(_response(), end_lease=EndLease(lease_id=None)))
-        service.poll_once()
-    client.responses.append(_response())
-    service.poll_once()
+def test_an_end_without_a_lease_book_changes_nothing(service, client) -> None:
     client.responses.append(replace(_response(), end_lease=EndLease(lease_id="L" * 22)))
     service.poll_once()
-    asked = [r for r in caplog.records if "end the lease" in r.getMessage()]
-    assert len(asked) == 2
     assert service.state == "online"
 
 
@@ -452,6 +448,8 @@ class _Lease:
 
     def __init__(self, order: list[str]) -> None:
         self.current: tuple[str, int] | None = (LEASE_ID, 3600)
+        # 開著的編號；暫停時照樣開著，只是不回報
+        self.open_id: str | None = LEASE_ID
         self.ended: list[tuple[str, str]] = []
         self.pairing_changes = 0
         self._order = order
@@ -464,10 +462,10 @@ class _Lease:
 
     def end_if(self, reported_id: str, reason: str) -> bool:
         self._order.append("end")
-        self.ended.append((reported_id, reason))
-        matched = self.current is not None and self.current[0] == reported_id
+        matched = self.open_id == reported_id
         if matched:
-            self.current = None
+            self.ended.append((reported_id, reason))
+            self.open_id = self.current = None
         return matched
 
     def end_for_pairing_change(self) -> None:
@@ -492,15 +490,16 @@ def leased(
     operations = Operations(
         fs=fs, grants=book, trash=trash, clock=clock, journal_dir=tmp_path / "j"
     )
-    return HelperService(
+    service = HelperService(
         client=client,
         operations=operations,
         gate=gate,
         grants=book,
         clock=clock,
         spawn=lambda work: work(),
-        lease=lease,
     )
+    service.use_lease(lease)
+    return service
 
 
 def test_the_poll_reports_the_lease(leased, client) -> None:
@@ -525,6 +524,13 @@ def test_a_null_end_without_a_reported_lease_ends_nothing(leased, client, lease)
     assert lease.ended == []
 
 
+def test_touka_ends_a_paused_lease_too(leased, client, lease) -> None:
+    """暫停中、剛重開的小幫手這次沒回報，按編號要結束的照樣結束（對抗式 DEV-B MEDIUM-2）。"""
+    lease.current = None
+    _run(leased, client, replace(_response(), end_lease=EndLease(lease_id=LEASE_ID)))
+    assert lease.ended == [(LEASE_ID, REASON_TOUKA)]
+
+
 def test_another_lease_id_ends_nothing(leased, client, lease) -> None:
     _run(leased, client, replace(_response(), end_lease=EndLease(lease_id="M" * 22)))
     assert lease.ended == []
@@ -541,6 +547,59 @@ def test_the_lease_ends_before_a_job_starts(leased, client, order, monkeypatch) 
 # --- 帳號標記（ADR-0353 PR 3c-2） ---
 
 MARK = "a" * 64
+
+
+def _marked(mark: str = MARK, **changes: Any) -> PollResponse:
+    return replace(_response(), account=mark, **changes)
+
+
+@pytest.fixture
+def opened(service, client, clock, tmp_path: Path) -> LeaseBook:
+    """真的租約接真的 service（主視窗也是經 ``connect_lease``），連上過一次，開好租約。"""
+    book = connect_lease(service, tmp_path / "lease.json", wall=lambda: 1.8e9, mono=clock)
+    with pytest.raises(Refused) as caught:
+        book.prepare()
+    assert caught.value.code == LEASE_NO_CONTACT
+    _run(service, client, _marked())
+    book.start_lease(book.prepare())
+    return book
+
+
+def test_the_next_poll_reports_the_real_lease(opened, service, client) -> None:
+    _run(service, client, _marked())
+    assert client.leases[-1] == opened.report()
+    assert client.leases[-1] is not None
+
+
+def test_a_changed_mark_ends_the_real_lease(opened, service, client) -> None:
+    _run(service, client, _marked("b" * 64))
+    assert opened.status() is None
+    assert [event.kind for event in opened.take_events()] == [REASON_ACCOUNT]
+
+
+def test_a_new_pairing_ends_the_real_lease(opened, service) -> None:
+    other = _Client()
+    other.fingerprint = "another"
+    service.replace_client(other)
+    assert opened.status() is None
+
+
+def test_an_exposed_helper_pauses_the_real_lease(opened, service, book, monkeypatch) -> None:
+    monkeypatch.setattr(book, "helper_is_exposed", lambda: True)
+    assert opened.status().paused == LEASE_EXPOSED
+    assert opened.report() is None
+
+
+def test_unknown_mounts_pause_the_real_lease(opened, book, monkeypatch) -> None:
+    monkeypatch.setattr(book, "mounts_known", lambda: False)
+    assert opened.status().paused == LEASE_NO_CONTACT
+
+
+def test_touka_ends_the_real_lease_while_it_is_paused(opened, service, client) -> None:
+    lease_id, _seconds = opened.report()
+    _run(service, client, _marked("unknown", end_lease=EndLease(lease_id=lease_id)))
+    assert opened.status() is None
+    assert [event.kind for event in opened.take_events()] == [REASON_TOUKA]
 
 
 def _account(service: HelperService) -> str | None:

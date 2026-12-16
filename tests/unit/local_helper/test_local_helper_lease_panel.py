@@ -64,7 +64,7 @@ class Panel:
         self.problem: str | None = None
         self.mark: str | None = "a" * 64
         self.unknown: str | None = None
-        self.folders: list[str] = []
+        self.folders: list[tuple[str, bool]] = []
         # 確認框：記下怎麼問的，開著的時候做一件事，再回答
         self.asked: list[tuple[str, str, dict[str, Any]]] = []
         self.meanwhile: Callable[[], object] = lambda: None
@@ -115,13 +115,13 @@ def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_confirming_starts_the_lease(setup) -> None:
-    setup.folders = ["Work/run"]
+    setup.folders = [("Work/run", True)]
     setup.panel.ask_to_start()
     assert setup.lease.status() is not None
     title, text, options = setup.asked[0]
     assert title == LEASE_CONFIRM_TITLE
     assert "7 天" in title
-    assert text == lease_confirm_text(["Work/run"], replacing=False)
+    assert text == lease_confirm_text([("Work/run", True)], replacing=False)
     assert options["parent"] is setup.root
     assert "7 天" in setup.said[-1]
     setup.panel.tick()

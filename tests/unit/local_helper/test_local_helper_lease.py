@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
+from touka_local import fsops
 from touka_local import lease as lease_module
 from touka_local.errors import Refused
-from touka_local.fsops import durable_write_text, remove_official, temporary_path
+from touka_local.fsops import (
+    discard_leftovers,
+    durable_write_text,
+    remove_official,
+    temporary_path,
+)
 from touka_local.lease import (
     CLOCK_TOLERANCE_SECONDS,
     ENDING_SOON_SECONDS,
@@ -43,9 +50,6 @@ from touka_local.view import (
     lease_status_text,
     refusal_text,
 )
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 T0 = 1_800_000_000
 DAY = 24 * 3600
@@ -299,7 +303,7 @@ def test_a_failed_start_write_leaves_no_lease(tmp_path, clock, context, monkeypa
 
     def broken(path, text):
         temporary_path(path).write_text(text, encoding="utf-8")
-        raise OSError("disk")
+        raise OSError
 
     monkeypatch.setattr(lease_module, "durable_write_text", broken)
     with pytest.raises(Refused) as caught:
@@ -307,6 +311,80 @@ def test_a_failed_start_write_leaves_no_lease(tmp_path, clock, context, monkeypa
     assert caught.value.code == "lease_write"
     assert book.report() is None
     assert not temporary_path(tmp_path / LEASE_FILE).exists()
+
+
+def _scanned_after_writing(monkeypatch, file: Path) -> list[bool]:
+    """防毒或索引程式剛寫完就開著暫存檔：改名和刪除都會失敗，直到清單裡的值改成 False。"""
+    temporary = temporary_path(file)
+    held = [False]
+    sync, rename, unlink = os.fsync, Path.rename, Path.unlink
+
+    def synced(handle: int) -> None:
+        sync(handle)
+        held[0] = True
+
+    def guarded(real):
+        def call(self: Path, *args: object, **options: object):
+            if held[0] and self == temporary:
+                raise PermissionError
+            return real(self, *args, **options)
+
+        return call
+
+    monkeypatch.setattr(fsops.os, "fsync", synced)
+    monkeypatch.setattr(Path, "rename", guarded(rename))
+    monkeypatch.setattr(Path, "unlink", guarded(unlink))
+    return held
+
+
+def test_a_lease_that_never_started_cannot_come_back(tmp_path, clock, context, monkeypatch) -> None:
+    """存不進去的那一筆留在暫存檔裡，下一次寫檔會把它改名成正式檔（對抗式 DEV-B MEDIUM-1）。"""
+    file = tmp_path / LEASE_FILE
+    book = _book(tmp_path, clock, context)
+    held = _scanned_after_writing(monkeypatch, file)
+    assert _refused_to_start(book, book.prepare()) == "lease_write"
+    assert book.unreadable(), "殘留刪不掉：不知道，不是沒有"
+    assert book.write_problem() == str(file)
+    held[0] = False
+    assert _refused_to_prepare(book) == LEASE_UNREADABLE
+    book.tick()
+    assert not book.unreadable()
+    assert not temporary_path(file).exists()
+    assert _refused_to_start(book, book.prepare()) == "lease_write"
+    held[0] = False
+    book.end_now(REASON_STOPPED)
+    assert book.write_problem() is None
+    assert not file.exists()
+    assert not temporary_path(file).exists()
+    assert _book(tmp_path, clock, context).report() is None
+
+
+def test_a_refused_start_does_not_leave_the_file_of_an_earlier_one(
+    tmp_path, clock, context, monkeypatch
+) -> None:
+    """正式檔裡已經有一筆沒開成的：重讀時直接結束，不會自己開起來。"""
+    file = tmp_path / LEASE_FILE
+    book = _book(tmp_path, clock, context)
+    with monkeypatch.context() as scanning:
+        _scanned_after_writing(scanning, file)
+        assert _refused_to_start(book, book.prepare()) == "lease_write"
+    temporary_path(file).rename(file)
+    blocked = _never_removable(monkeypatch)
+    book.tick()
+    assert blocked, "先試著刪"
+    assert book.report() is None
+    assert book.status() is None
+    assert _book(tmp_path, clock, context).report() is None
+
+
+def test_a_failed_restart_keeps_the_old_lease(tmp_path, clock, context, monkeypatch) -> None:
+    book = _started(tmp_path, clock, context)
+    first = book.report()
+    held = _scanned_after_writing(monkeypatch, tmp_path / LEASE_FILE)
+    assert _refused_to_start(book, book.prepare()) == "lease_write"
+    held[0] = False
+    assert book.report() == first
+    assert _book(tmp_path, clock, context).report() == first
 
 
 # --- 到期與時鐘 ---
@@ -586,6 +664,49 @@ def test_stopping_ends_it(tmp_path, clock, context) -> None:
     book.end_now(REASON_STOPPED)
     assert book.report() is None
     assert _stored(tmp_path)["reason"] == REASON_STOPPED
+
+
+def test_stopping_without_a_lease_still_clears_the_file(tmp_path, clock, context) -> None:
+    """記憶體說沒有，檔案裡卻有一筆：按了停止就不能在重開後出現。"""
+    book = _book(tmp_path, clock, context)
+    durable_write_text(tmp_path / LEASE_FILE, json.dumps(_record()))
+    book.end_now(REASON_STOPPED)
+    assert not (tmp_path / LEASE_FILE).exists()
+    assert _book(tmp_path, clock, context).report() is None
+
+
+def test_stopping_without_a_lease_says_when_the_file_is_stuck(
+    tmp_path, clock, context, monkeypatch
+) -> None:
+    book = _book(tmp_path, clock, context)
+    durable_write_text(tmp_path / LEASE_FILE, json.dumps(_record()))
+    _never_removable(monkeypatch)
+    book.end_now(REASON_STOPPED)
+    assert book.write_problem() == str(tmp_path / LEASE_FILE)
+    book.tick()
+    assert book.status() is None
+    assert _stored(tmp_path)["ended"] is True
+
+
+def test_a_leftover_that_cannot_be_removed_is_unknown(
+    tmp_path, clock, context, monkeypatch
+) -> None:
+    """只剩寫到一半的暫存檔又刪不掉：下一次寫檔會把它改名成正式檔，所以先不准開。"""
+    temporary_path(tmp_path / LEASE_FILE).write_text(json.dumps(_record()), encoding="utf-8")
+
+    def locked(_path) -> None:
+        raise PermissionError
+
+    monkeypatch.setattr(lease_module, "discard_leftovers", locked)
+    book = _book(tmp_path, clock, context)
+    assert book.unreadable()
+    assert _refused_to_prepare(book) == LEASE_UNREADABLE
+    monkeypatch.setattr(lease_module, "discard_leftovers", discard_leftovers)
+    book.tick()
+    assert not book.unreadable()
+    assert not temporary_path(tmp_path / LEASE_FILE).exists()
+    _start(book)
+    assert book.report() is not None
 
 
 def _failing_writes(monkeypatch) -> list[bool]:

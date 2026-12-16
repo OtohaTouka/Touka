@@ -29,14 +29,7 @@ from touka_local.exec_records import ExecRecords, RecordsUnreadable
 from touka_local.executable_scan import JOB_RUNNING, ScanJob
 from touka_local.fsops import RealFs
 from touka_local.grants import GrantBook
-from touka_local.lease import (
-    LEASE_EXPOSED,
-    LEASE_FILE,
-    LEASE_NO_CONTACT,
-    REASON_STOPPED,
-    LeaseBook,
-    LeaseSources,
-)
+from touka_local.lease import LEASE_FILE, REASON_STOPPED
 from touka_local.lease_panel import LeasePanel
 from touka_local.operations import Operations
 from touka_local.paths import same_path
@@ -64,6 +57,7 @@ from touka_local.service import (
     NOTICE_NOT_DELIVERED,
     NOTICE_PARTLY_DONE,
     HelperService,
+    connect_lease,
 )
 from touka_local.settings import (
     HELPER_FOLDER_NAME,
@@ -136,6 +130,7 @@ if TYPE_CHECKING:
     from touka_local.approval import PendingApproval
     from touka_local.executable_scan import ScanResult
     from touka_local.grants import Environment, Grant
+    from touka_local.lease import LeaseBook
     from touka_local.open_request import OpenRequest
     from touka_local.tray import TrayView
     from touka_local.view import ApprovalRow
@@ -1142,10 +1137,13 @@ class MainWindow:
             self._say(lease_revoke_pending_text(problem, unreadable=self._lease.unreadable()))
             self._notify(LEASE_REVOKE_PENDING_NOTICE)
 
-    def _folders_that_run_programs(self) -> list[str]:
-        """開租約的確認框要列的：可以跑程式、而且現在能用的資料夾。"""
+    def _folders_that_run_programs(self) -> list[tuple[str, bool]]:
+        """開租約的確認框要列的：每個可以跑程式的資料夾，與現在能不能用。
+
+        暫停的也要列：恢復之後租約照樣涵蓋它，而 Touka 回報的掛載位置就能讓它暫停。
+        """
         _revision, entries = self._grants.snapshot()
-        return [grant.path for grant, usable in entries if usable and grant.executable]
+        return [(grant.path, usable) for grant, usable in entries if grant.executable]
 
     def _show_window(self) -> None:
         self._root.deiconify()
@@ -1466,25 +1464,6 @@ def main() -> int:
     gate = ApprovalGate(clock=time.monotonic)
     switches = ModeSwitches(helper_dir)
     client = _make_client(settings, switches.decision_key())
-
-    # 租約（ADR-0353 PR 3c-1、3c-2）。service 在下面才建，所以用函式接
-    def pairing() -> str | None:
-        return service.pairing_fingerprint()
-
-    def account() -> str | None:
-        return service.account()
-
-    def lease_problem() -> str | None:
-        if grants.helper_is_exposed():
-            return LEASE_EXPOSED
-        return None if grants.mounts_known() else LEASE_NO_CONTACT
-
-    lease = LeaseBook(
-        helper_dir / LEASE_FILE,
-        LeaseSources(pairing=pairing, account_of=account, problem=lease_problem),
-        wall=time.time,
-        mono=time.monotonic,
-    )
     service = HelperService(
         client=client,
         operations=operations,
@@ -1495,9 +1474,8 @@ def main() -> int:
         decision_key=switches.decision_key,
         following=switches.following,
         mode_reset=switches.reset_at,
-        lease=lease,
     )
-    lease.load()
+    lease = connect_lease(service, helper_dir / LEASE_FILE, wall=time.time, mono=time.monotonic)
     if client is None and settings.token is not None:
         service.replace_client(None, needs_new_pairing=True)
     stop = threading.Event()

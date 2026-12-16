@@ -27,10 +27,13 @@ from touka_local.floors import plan_entries, window_reason
 from touka_local.folder_report import FolderReporter
 from touka_local.lease import (
     LEASE_ACCOUNT_UNREAD,
+    LEASE_EXPOSED,
     LEASE_NO_CONTACT,
     LEASE_TOUKA_OLD,
     REASON_TOUKA,
     AccountUnknown,
+    LeaseBook,
+    LeaseSources,
 )
 from touka_local.open_request import (
     OPEN_ALREADY_OPEN,
@@ -63,6 +66,7 @@ from touka_local.view import preview_text
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
     from touka_local.approval import ApprovalGate, PendingApproval
     from touka_local.fsops import Clock
@@ -275,10 +279,9 @@ class HelperService:
         decision_key: Callable[[], bytes | None] = lambda: None,
         following: Callable[[], bool] = lambda: False,
         mode_reset: Callable[[], float | None] = lambda: None,
-        lease: LeaseSignal | None = None,
     ) -> None:
         self._client = client
-        self._lease = lease
+        self._lease: LeaseSignal | None = None
         self._last_had_job = False
         self._operations = operations
         self._gate = gate
@@ -298,7 +301,6 @@ class HelperService:
         self._open_nonces: list[str] = []
         self._open_pause = OpenPause()
         self.state = STATE_STARTING if client is not None else STATE_UNPAIRED
-        self._end_lease_asked = False
         # 收到的帳號標記，或為什麼不知道（原因代碼）。一次換掉整個值，Tk 執行緒讀不到一半
         self._account: _SeenAccount | str = LEASE_NO_CONTACT
         # 開放名單的回報（ADR-0330）：每次啟動一個新的編號，Touka 靠它知道修改次數從頭算
@@ -371,6 +373,16 @@ class HelperService:
         ):
             raise AccountUnknown(LEASE_NO_CONTACT)
         return seen.mark
+
+    def lease_problem(self) -> str | None:
+        """小幫手自己現在能不能有租約：被看見、還沒收到掛載位置時回原因代碼。"""
+        if self._grants.helper_is_exposed():
+            return LEASE_EXPOSED
+        return None if self._grants.mounts_known() else LEASE_NO_CONTACT
+
+    def use_lease(self, lease: LeaseSignal) -> None:
+        """之後每次 poll 回報它的狀況。"""
+        self._lease = lease
 
     def _note_account(self, account: str | None, pairing: str) -> None:
         """記下這次回覆的帳號標記。沒有標記的回覆把舊的也忘掉，不會替舊的重新計時。"""
@@ -455,23 +467,16 @@ class HelperService:
         return True
 
     def _end_lease_if_asked(self, end: EndLease | None, reported: tuple[str, int] | None) -> None:
-        """Touka 要結束租約：只結束這一次 poll 回報的那一個。
+        """Touka 要結束租約：編號相同才結束。
 
-        ``null`` 只有 3b 那一版的 Touka 會送，算同一種結束。這次沒回報租約時，``null`` 和別的編號
-        都不理會，只在開始要求時記一筆（Touka 每次 poll 都可能送，不能洗版）。
+        暫停中、剛重開時不回報，照樣要結束，所以不看這次有沒有回報。``null`` 只有 3b 那一版的
+        Touka 會送，沒有編號，算要結束這一次回報的那一個。
         """
-        ended = False
-        if (
-            end is not None
-            and reported is not None
-            and self._lease is not None
-            and end.lease_id in (None, reported[0])
-        ):
-            ended = self._lease.end_if(reported[0], REASON_TOUKA)
-        asked = end is not None and not ended
-        if asked and not self._end_lease_asked:
-            logger.info("Touka asked to end the lease; there is no such lease here")
-        self._end_lease_asked = asked
+        if end is None or self._lease is None:
+            return
+        lease_id = end.lease_id or (reported[0] if reported is not None else None)
+        if lease_id is not None:
+            self._lease.end_if(lease_id, REASON_TOUKA)
 
     def _report_folders(self, client: Client) -> None:
         """輪詢成功之後，該送的時候把開放名單送給 Touka（ADR-0330）。
@@ -930,3 +935,22 @@ class HelperService:
         except Exception:
             logger.exception("the list could not be applied")
             return result_payload("error", code="internal", message="The helper hit a problem.")
+
+
+def connect_lease(
+    service: HelperService, file: Path, *, wall: Callable[[], float], mono: Callable[[], float]
+) -> LeaseBook:
+    """建租約、和 ``service`` 接起來、讀一次檔。主視窗只經這裡拿到租約，測試也接真的這一份。"""
+    lease = LeaseBook(
+        file,
+        LeaseSources(
+            pairing=service.pairing_fingerprint,
+            account_of=service.account,
+            problem=service.lease_problem,
+        ),
+        wall=wall,
+        mono=mono,
+    )
+    service.use_lease(lease)
+    lease.load()
+    return lease

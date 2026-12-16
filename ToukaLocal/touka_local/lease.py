@@ -251,8 +251,12 @@ class LeaseBook:
         try:
             text = read_official_text(self._file)
         except FileNotFoundError:
-            with contextlib.suppress(OSError):
+            try:
+                # 留著的話，下一次寫檔會把它改名成正式檔
                 discard_leftovers(self._file)
+            except OSError:
+                self._set_unknown()
+                return
             self._set_loaded(None)
             self._revoked_while_unknown = None
             return
@@ -371,24 +375,27 @@ class LeaseBook:
         return ended
 
     def end_now(self, reason: str) -> None:
-        """人按了收回、配對換了。租約檔讀不到時直接刪掉正式檔。"""
+        """人按了收回、配對換了。沒有開著的、或租約檔讀不到時，也把檔案刪掉：重開就不會出現。"""
         with self._write_lock:
             with self._state_lock:
                 self._stops += 1
-                unknown = self._memory.state == _UNKNOWN
-            if unknown:
-                try:
-                    remove_official(self._file)
-                except OSError:
-                    self._revoked_while_unknown = reason
-                    return
-                with self._state_lock:
-                    self._memory = _Memory(self._memory.version + 1, _NONE)
-                self._revoked_while_unknown = None
+                ended = self._end_locked(reason)
+            if not ended:
+                self._remove_locked(reason)
                 return
-        with self._state_lock:
-            self._end_locked(reason)
         self._flush()
+
+    def _remove_locked(self, reason: str) -> None:
+        """拿著寫檔鎖呼叫。刪掉正式檔與殘留；刪不掉就當成不知道、記住要結束，``tick`` 會重試。"""
+        try:
+            remove_official(self._file)
+        except OSError:
+            self._revoked_while_unknown = reason
+            self._set_unknown()
+            return
+        self._revoked_while_unknown = None
+        with self._state_lock:
+            self._memory = _Memory(self._memory.version + 1, _NONE)
 
     def end_for_pairing_change(self) -> None:
         """配對的權杖或鑰匙換了。"""
@@ -545,17 +552,21 @@ class LeaseBook:
 
     def _write_failed_for(self, memory: _Memory) -> bool:
         """拿著寫檔鎖呼叫。開始寫不進去就退回；結束寫不進去就改成刪掉正式檔。"""
-        reverted = False
+        reverted: _Memory | None = None
         with self._state_lock:
             current = self._memory
             if memory.state == _PENDING and current.version == memory.version:
-                previous = memory.previous or _Memory(0, _NONE)
-                self._memory = replace(previous, version=memory.version + 1)
-                reverted = True
+                reverted = memory.previous or _Memory(0, _NONE)
+                self._memory = replace(reverted, version=memory.version + 1)
             ending = current.state == _ENDED and current.version == memory.version
-        if reverted:
-            with contextlib.suppress(OSError):
-                discard_leftovers(self._file)
+        if reverted is not None:
+            if reverted.state == _OPEN:
+                # 正式檔還是舊的那一筆，殘留的暫存檔改名不過去
+                with contextlib.suppress(OSError):
+                    discard_leftovers(self._file)
+            else:
+                # 沒開成的那一筆不能留在檔案裡，重開會自己開起來
+                self._remove_locked(REASON_STOPPED)
             return False
         if not ending:
             return False

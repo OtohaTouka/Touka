@@ -297,6 +297,8 @@ def test_ending_the_lease_reaches_the_helper(client: TestClient) -> None:
     reply = _poll(client, token, lease={"id": LEASE_ID, "remaining_seconds": 3590})
     assert reply.json()["end_lease"] == {"lease_id": LEASE_ID}
     reply = _poll(client, token, lease=None)
+    assert reply.json()["end_lease"] == {"lease_id": LEASE_ID}, "沒回報不代表放掉了"
+    reply = _poll(client, token, lease={"id": "M" * 22, "remaining_seconds": 3600})
     assert reply.json()["end_lease"] is None
 
 
@@ -403,8 +405,13 @@ def _with_an_end(client: TestClient, token: str, version: str) -> Any:
     return _poll(client, token, lease=LEASE, version=version)
 
 
+def _with_a_cancel(client: TestClient, token: str, version: str) -> Any:
+    router_module.get_local_bridge()._cancelled.append("x1")
+    return _poll(client, token, version=version)
+
+
 @pytest.mark.parametrize("version", [OLD_HELPER, "0.8.2", "e2e"])
-@pytest.mark.parametrize("ask", [_poll, _with_a_job, _with_an_end])
+@pytest.mark.parametrize("ask", [_poll, _with_a_job, _with_a_cancel, _with_an_end])
 def test_an_older_helper_gets_exactly_the_old_fields(
     client: TestClient, ask: Callable[..., Any], version: str
 ) -> None:
@@ -416,7 +423,11 @@ def test_an_older_helper_gets_exactly_the_old_fields(
     _poll(client, token, version=version)
     reply = ask(client, token, version=version)
     assert reply.status_code == 200
-    assert set(reply.json()) == {"job", "cancelled", "host_mount_roots", "end_lease"}
+    body = reply.json()
+    assert set(body) == {"job", "cancelled", "host_mount_roots", "end_lease"}
+    assert (body["job"] is not None) == (ask is _with_a_job)
+    assert body["cancelled"] == (["x1"] if ask is _with_a_cancel else [])
+    assert body["end_lease"] == ({"lease_id": LEASE_ID} if ask is _with_an_end else None)
 
 
 def test_the_new_helper_gets_one_more_field(client: TestClient) -> None:
@@ -444,6 +455,21 @@ def test_a_lease_without_a_usable_account_is_not_active(
     _answering(monkeypatch, MARK)
     _poll(client, token, lease=LEASE)
     assert client.get(LEASE_URL).json()["state"] == "active"
+
+
+def test_an_end_survives_an_unreadable_account(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """按了結束、回了 ``ending``，下一次剛好讀不到帳號：要求還在（兩位 DEV-B 都重現過）。"""
+    token, _key = _pair(client)
+    _poll(client, token, lease=LEASE)
+    ended = client.post(END_URL, json={"lease_id": LEASE_ID}, headers=ORIGIN)
+    assert ended.json()["status"] == "ending"
+    _answering(monkeypatch, ACCOUNT_UNKNOWN)
+    assert _poll(client, token, lease=LEASE).json()["end_lease"] == {"lease_id": LEASE_ID}
+    assert _poll(client, token).json()["end_lease"] == {"lease_id": LEASE_ID}
+    _answering(monkeypatch, MARK)
+    assert _poll(client, token, lease=LEASE).json()["end_lease"] == {"lease_id": LEASE_ID}
 
 
 def test_a_lease_from_an_older_helper_is_never_active(client: TestClient) -> None:

@@ -1087,7 +1087,7 @@ def test_surfacing_never_asks_for_a_lease(main_window, monkeypatch) -> None:
 
 
 def test_the_confirm_lists_the_folders_that_run_programs(main_window, monkeypatch) -> None:
-    """只列可以跑程式、而且現在能用的。"""
+    """可以跑程式的都列，暫停的也標出來。"""
     window, _switches, _helper = main_window
     entries = [
         (SimpleNamespace(path="D:\\Run", executable=True), True),
@@ -1095,7 +1095,7 @@ def test_the_confirm_lists_the_folders_that_run_programs(main_window, monkeypatc
         (SimpleNamespace(path="D:\\Read", executable=False), True),
     ]
     monkeypatch.setattr(window._grants, "snapshot", lambda: (1, entries))
-    assert window._folders_that_run_programs() == ["D:\\Run"]
+    assert window._folders_that_run_programs() == [("D:\\Run", True), ("D:\\Gone", False)]
 
 
 def test_quitting_with_an_unwritten_lease_end_warns_first(main_window, monkeypatch) -> None:
