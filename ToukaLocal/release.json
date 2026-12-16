@@ -1,6 +1,6 @@
 {
-  "commit": "18d72204a196fa34506838ffb361490dbd1bab3a",
-  "manifest_sha256": "9da2782025ada28dcdfe422993c9750a9f6b4ae8335a2b1a845aa9aa5c920913",
+  "commit": "5427ee7e0450064748b92cc5fcd6eceb61cb0595",
+  "manifest_sha256": "9f75d00d11058718dec1c7e0bca89c05f14e2c234b47e968e5a8db9188047ee0",
   "version": "0.10.0",
   "summary": "主視窗可以檢查更新、按一下就換上新版；新版一打開就壞時，會先問要不要換回上一版"
 }
