@@ -521,6 +521,21 @@ def test_a_branch_without_a_release_is_asked_once_a_day(desk: Desk) -> None:
     assert _ticks_until_a_check(desk) == DAY_SECONDS
 
 
+def test_why_a_download_failed_stays_when_the_daily_check_is_due(desk: Desk) -> None:
+    """每天那一次剛好在下載時到了：失敗的原因不能馬上被「正在查」蓋掉。"""
+    desk.github.publish("0.10.1")
+    desk.check()
+    plan = desk.plan()
+    desk.later(DAY_SECONDS - 60)
+    desk.desk.agree(plan)
+    desk.later(60)
+    desk.github.broken["fetch"] = Unreachable()
+    desk.work()
+    desk.tick()
+    assert desk.desk.outcome == Outcome(update_desk.BEHIND, "0.10.1")
+    assert _ticks_until_a_check(desk) == RETRY_SECONDS
+
+
 def test_a_new_version_is_told_once(desk: Desk) -> None:
     desk.github.publish("0.10.1")
     _automatic(desk)

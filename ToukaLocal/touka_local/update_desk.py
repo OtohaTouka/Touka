@@ -255,6 +255,8 @@ class UpdateDesk:
             self.check(auto=True)
 
     def _brought(self, outcome: Outcome) -> None:
+        # 每天那一次剛好這時候到了也先等：不然沒換成的原因馬上被「正在查」蓋掉
+        self._next_auto = max(self._next_auto, self._clock() + RETRY_SECONDS)
         if outcome.kind == CHANGED:
             self.check()
         elif outcome.kind != PLACED or outcome.plan is None:

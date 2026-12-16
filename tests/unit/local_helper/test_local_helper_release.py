@@ -53,9 +53,13 @@ class Repo:
         return self.git("rev-parse", "HEAD^1") if base == head else base
 
 
+def _flags(init: str | None) -> list[str]:
+    return re.findall(r"^RELEASABLE\b.*$", init or "", re.M)
+
+
 def _flag_problems(read: Callable[[str], str | None], names: list[str], where: str) -> list[str]:
     """``RELEASABLE`` 只指定一次；還沒做完的能力出現時一定是 False。"""
-    flags = re.findall(r"^RELEASABLE\b.*$", read(INIT) or "", re.M)
+    flags = _flags(read(INIT))
     if flags not in (["RELEASABLE = True"], ["RELEASABLE = False"]):
         return [f"{where}: flag"]
     unfinished = any(UNFINISHED.search(read(name) or "") for name in names)
@@ -108,7 +112,7 @@ def release_problems(repo: Repo, branches: tuple[str, ...]) -> list[str]:
             problems.append(f"file {name}")
     # 發布的那個 commit 和現在的原始碼都要看：只看現在的，忘了關、紅了再補關，就會全綠卻發了沒關的那個
     problems += _flag_problems(lambda name: repo.at(commit, name), [*manifest.files], "released")
-    if "RELEASABLE = True" not in (repo.at(commit, INIT) or ""):
+    if _flags(repo.at(commit, INIT)) != ["RELEASABLE = True"]:
         problems.append("released: not releasable")
     names = [
         f"touka_local/{file.name}"
@@ -291,8 +295,9 @@ def test_a_forgotten_flag_is_noticed(fake: Fake) -> None:
     assert fake.problems() == ["released: unfinished"]
 
 
-def test_publishing_what_is_marked_unfinished_is_noticed(fake: Fake) -> None:
-    fake.publish("0.11.0", flag="RELEASABLE = False")
+@pytest.mark.parametrize("note", ["", "# 審查過才改回 RELEASABLE = True\n"])
+def test_publishing_what_is_marked_unfinished_is_noticed(fake: Fake, note: str) -> None:
+    fake.publish("0.11.0", flag=f"{note}RELEASABLE = False")
     assert fake.problems() == ["released: not releasable"]
 
 
