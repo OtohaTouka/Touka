@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
-from touka_local import floors
+from touka_local import floors, versions
 from touka_local.lease import (
     EVENT_ENDING_SOON,
     LEASE_ACCOUNT_BLOCKED,
@@ -27,6 +27,7 @@ from touka_local.paths import is_hidden_character, is_misleading_character
 if TYPE_CHECKING:
     from touka_local.executable_scan import ScanResult
     from touka_local.lease import LeaseStatus
+    from touka_local.rollback import Offer, VersionBook
 
 _VISIBLE_MARK: Final = "⍰"
 _REASON_LIMIT: Final = 300
@@ -158,6 +159,19 @@ _REFUSALS: Final = {
     "lease_changed": "確認框開著的時候情況變了。要開的話請重新按「開始租約」",
     "lease_late": "確認框開太久了。要開的話請重新按「開始租約」",
     "lease_write": "租約檔存不進去",
+    # 換回上一版（ADR-0358）
+    versions.SWITCH_STATE: (
+        "這兩版存紀錄的方式不同，不能直接換。想用比較新的那一版要重裝；"
+        f"比較舊的那一版讀不懂現在的紀錄，重裝也一樣。{versions.REINSTALL_HELP}"
+    ),
+    versions.SWITCH_PYTHON: (
+        "這兩版用的 Python 不同，要重裝才能換，官方頁面那一行裝的是最新版。"
+        + versions.REINSTALL_HELP
+    ),
+    "version_changed": (
+        "沒有換：小幫手的版本剛變過，或那一版的檔案不完整。結束小幫手再打開，會看到現在的情況"
+    ),
+    "version_write": "換版本的紀錄存不進去，沒有換成",
 }
 _REFUSAL_FALLBACK: Final = "這個動作沒有完成"
 
@@ -435,6 +449,54 @@ def report_text(report: dict[str, Any]) -> str:
 def connection_text(state: str) -> str:
     """連線狀態。"""
     return _CONNECTION.get(state, state)
+
+
+# --- 版本與換回上一版（ADR-0358）---
+
+SWITCH_CONFIRM_TITLE: Final = "換回上一版小幫手"
+
+
+# 鍵和 rollback 的三個常數相同（測試核對）
+_VERSION_TROUBLE: Final = {
+    "other_broken": (
+        "不能換成另一版（檔案不完整或安裝方式不同）；它比較新的話，這一版可能少了它的安全修補"
+    ),
+    "this_broken": (
+        "這一版的檔案或紀錄不完整。先結束小幫手再打開一次；還是一樣的話，" + versions.REINSTALL_HELP
+    ),
+    "replaced": "已經裝了別的版本，結束小幫手再打開才生效",
+}
+
+
+def switch_button_text(offer: Offer) -> str:
+    """按鈕。"""
+    return f"換回 {offer.other.version}"
+
+
+def version_text(version: str, offer: Offer | None, book: VersionBook) -> str:
+    """主視窗的版本列。只和指標記著的另一版比。"""
+    if book.switched is not None:
+        return f"已換成 {book.switched.version}，結束小幫手再打開才生效"
+    if book.trouble is not None:
+        return f"小幫手 {version}\n{_VERSION_TROUBLE[book.trouble]}"
+    if offer is not None and offer.other.security_level > offer.mine.security_level:
+        return f"小幫手 {version}（這一版少了 {offer.other.version} 的安全修補）"
+    return f"小幫手 {version}"
+
+
+def switch_confirm_text(offer: Offer) -> str:
+    """確認框：換成哪一版、什麼時候生效、會少掉什麼。"""
+    mine, other = offer.mine, offer.other
+    parts = [f"要換回小幫手 {other.version} 嗎？", "換好之後，結束小幫手再打開才生效。"]
+    if other.security_level < mine.security_level:
+        parts.append(
+            f"注意：{other.version} 沒有 {mine.version} 的安全修補，換回去會少掉那些保護。"
+        )
+    if other.security_level != mine.security_level:
+        parts.append("重開後租約會結束，要的話再按一次「開始租約」。想馬上停，請先按「收回租約」。")
+    if other.protocol != mine.protocol:
+        parts.append("兩版和 Touka 溝通的方式不同，換回後可能連不上 Touka。")
+    return "\n\n".join(parts)
 
 
 def refusal_text(code: str) -> str:

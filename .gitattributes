@@ -18,3 +18,4 @@
 /ToukaLocal/**/*.py text eol=lf
 /ToukaLocal/*.ps1 text eol=lf
 /ToukaLocal/*.md text eol=lf
+/ToukaLocal/*.json text eol=lf
