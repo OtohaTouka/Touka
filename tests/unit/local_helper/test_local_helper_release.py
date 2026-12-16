@@ -246,7 +246,7 @@ def test_a_list_with_other_fields_can_still_be_followed(fake: Fake) -> None:
 def test_a_release_whose_commit_is_gone_can_be_repaired(fake: Fake) -> None:
     """squash 合併又刪了分支，dev 指著找不到的 commit：重新發布的 PR 要過得了。"""
     fake.run("switch", "dev")
-    lost = {**json.loads(fake.repo.now("release.json") or ""), "commit": "f" * 40}
+    lost = {**json.loads(fake.repo.at("HEAD", "release.json") or ""), "commit": "f" * 40}
     fake.write("release.json", json.dumps(lost))
     fake.commit()
     assert "not in history" in fake.problems()
