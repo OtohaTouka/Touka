@@ -305,9 +305,14 @@ def test_another_layout_is_refused(maker: VersionMaker) -> None:
         versions.verify(maker.helper, digest)
 
 
-def test_a_huge_file_is_refused(maker: VersionMaker, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("over", [1, 6])
+def test_a_huge_file_is_refused(
+    maker: VersionMaker, monkeypatch: pytest.MonkeyPatch, over: int
+) -> None:
+    """剛好多一個位元組也算：那時讀得到整個檔，指紋是對的，後面再加什麼就看不到。"""
     digest = maker.add()
-    monkeypatch.setattr(versions, "MAX_FILE_BYTES", 5)
+    largest = max(len(data) for data in maker.contents("a").values())
+    monkeypatch.setattr(versions, "MAX_FILE_BYTES", largest - over)
     with pytest.raises(VersionUnusable):
         versions.verify(maker.helper, digest)
 
