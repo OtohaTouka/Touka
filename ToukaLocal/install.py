@@ -167,23 +167,13 @@ def _is_link(path: Path) -> bool:
     return path.is_symlink() or path.is_junction()
 
 
-def _drop_link(path: Path) -> None:
-    """只刪連結本身：指向資料夾的連結和 junction 要用 rmdir。"""
-    if path.is_junction() or path.is_dir():
-        path.rmdir()
-    else:
-        path.unlink()
-
-
 def remove_tree(folder: Path) -> None:
-    """刪資料夾，不跟著連結走；連結只刪本身，指向的內容不動。"""
+    """刪資料夾，不跟著連結走；unlink 只刪連結本身（junction 也是），指向的內容不動。"""
     if _is_link(folder):
-        _drop_link(folder)
+        folder.unlink()
         return
     for entry in folder.iterdir():
-        if _is_link(entry):
-            _drop_link(entry)
-        elif entry.is_dir():
+        if entry.is_dir() and not _is_link(entry):
             remove_tree(entry)
         else:
             entry.unlink()

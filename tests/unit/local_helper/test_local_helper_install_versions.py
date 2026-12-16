@@ -475,6 +475,18 @@ def test_cleaning_does_not_follow_links(machine: Machine, tmp_path: Path, inside
     assert (outside / "keep.txt").read_text(encoding="utf-8") == "keep"
 
 
+def test_cleaning_removes_a_link_whose_target_is_gone(machine: Machine, tmp_path: Path) -> None:
+    machine.install("a")
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    stale = machine.helper / f"app-{'0' * 64}"
+    stale.mkdir()
+    _link(stale / "linked", gone)
+    gone.rmdir()
+    assert installer.clean_up(machine.helper) == ""
+    assert not stale.exists()
+
+
 def test_a_folder_that_cannot_be_removed_is_reported(
     machine: Machine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
