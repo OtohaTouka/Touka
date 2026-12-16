@@ -314,7 +314,7 @@ async def test_counted_before_the_database_answers(
 
     async def broken(_session_id: str) -> None:
         seen.append(buffer.human_inputs(_SID, entry.stream_id))
-        raise RuntimeError("database is locked")
+        raise TimeoutError
 
     noted.side_effect = broken
     assert await _interject(entry.stream_id) == 201

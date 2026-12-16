@@ -24,7 +24,7 @@ from src.utils.owner_message import (
     content_fingerprint,
 )
 from src.utils.time_utils import get_current_epoch_ms
-from src.utils.user_intent import whole_human_text
+from src.utils.user_intent import shown_as_human_words, whole_human_text
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -326,28 +326,27 @@ async def note_spoke(db: aiosqlite.Connection, session_id: str) -> None:
     await db.execute(_NOTE_SPOKE, (session_id, await next_seq(db), get_current_epoch_ms()))
 
 
+async def last_spoke(db: aiosqlite.Connection, session_id: str) -> int:
+    """上面那個記號最近一次的序號；沒有是 0."""
+    mark = await _record(db, session_id, _IN_TURN)
+    return int(mark["seq"]) if mark is not None else 0
+
+
 async def own_messages(
     db: aiosqlite.Connection, session: dict[str, Any], node_id: str, author_id: str
 ) -> list[OwnMessage]:
     """``node_id`` 往上那條線上（不含它），這個人親口說的每一則，新的在前.
 
-    有他的送出紀錄、現在的文字和紀錄一字不差、看得到全文才算；之後他還說過這條線上看不到的話
-    （``_hidden_since``）也不算：那句話可能就是收回。
+    有他的送出紀錄、現在的文字和紀錄一字不差、看得到全文，而且從那則到現在，審查員看到的就是他
+    說過的全部、順序也對（``_unbroken_line``、``_hidden_since``）才算：看不到的、被搬動的可能就是收回。
     """
     nodes = _nodes(session)
     if not _ids_agree(nodes):
         return []
     cursor = await db.execute(_RECORDS_OF_AUTHOR, (session["id"], author_id))
     records = {row["node_id"]: row for row in await cursor.fetchall()}
-    intact = [
-        key
-        for key in _line_up(nodes, node_id)
-        if key in records
-        and nodes[key].get("role") == "user"
-        and records[key]["content_sha256"] == content_fingerprint(nodes[key].get("content"))
-    ]
-    in_turn = await _record(db, session["id"], _IN_TURN)
-    hidden = max(_hidden_since(records, intact), in_turn["seq"] if in_turn is not None else 0)
+    line = _unbroken_line(nodes, records, node_id)
+    hidden = _hidden_since(records, line)
     return [
         OwnMessage(
             node_id=key,
@@ -358,22 +357,45 @@ async def own_messages(
             text=text,
             has_attachment=bool(nodes[key].get("attachment")),
         )
-        for key in intact
+        for key in line
         if key != node_id
         and records[key]["seq"] > hidden
         and (text := whole_human_text(nodes[key]["content"])) is not None
     ]
 
 
-def _hidden_since(records: dict[str, Any], intact: list[str]) -> int:
-    """他說過、這條線上卻看不到（拿掉、改過字、在別的分支）的話裡，最新一則的序號；沒有是 0.
+def _unbroken_line(nodes: dict[str, Any], records: dict[str, Any], node_id: str) -> list[str]:
+    """從這一則（含）往上，人的話全是他親口說的、照先後排的那一段；碰到不對的就停.
 
-    改過再送、而且改的那則就在線上的不算看不到。
+    有權限的別人改得了對話樹。夾了不是他說的或改過字的話、順序倒過來、同一則的新舊版都在線上（正常
+    只會在兩個分支）：更早的都不算。回覆裡有插話的也停，那是審查員看不到的話。
     """
-    newest = {}
-    for key in intact:
-        root, seq = records[key]["edit_root_node_id"], records[key]["seq"]
-        newest[root] = max(seq, newest.get(root, 0))
+    line: list[str] = []
+    roots: set[str] = set()
+    for key in _line_up(nodes, node_id):
+        node, record = nodes[key], records.get(key)
+        if node.get("role") != "user":
+            if node.get("interjections"):
+                break
+            continue
+        if record is None or record["content_sha256"] != content_fingerprint(node.get("content")):
+            if shown_as_human_words(node.get("content")):
+                break
+            continue
+        moved = bool(line) and record["seq"] > records[line[-1]]["seq"]
+        if moved or record["edit_root_node_id"] in roots:
+            break
+        line.append(key)
+        roots.add(record["edit_root_node_id"])
+    return line
+
+
+def _hidden_since(records: dict[str, Any], line: list[str]) -> int:
+    """他說過、那一段裡卻看不到（拿掉、改過字、搬走、在別的分支）的話裡，最新一則的序號；沒有是 0.
+
+    改過再送、而且較新的那則就在那一段的不算看不到。
+    """
+    newest = {records[key]["edit_root_node_id"]: records[key]["seq"] for key in line}
     return max(
         (
             record["seq"]

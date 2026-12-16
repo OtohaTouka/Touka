@@ -399,13 +399,13 @@ async def test_an_approved_card_keeps_the_new_prompt(
 
 
 @pytest.mark.parametrize(
-    ("resolution", "counted"),
+    ("resolution", "counted", "marked"),
     [
-        (ApprovalResolution("declined", resolver_id="human"), 1),
-        (ApprovalResolution("cancelled", resolver_id="human"), 1),  # 人把卡關掉
-        (ApprovalResolution("cancelled", resolver_id=STOPPED_RESOLVER), 0),
-        (ApprovalResolution("timeout"), 0),
-        (ApprovalResolution("accepted", resolver_id="human"), 0),
+        (ApprovalResolution("declined", resolver_id="human"), 1, 1),
+        (ApprovalResolution("cancelled", resolver_id="human"), 1, 1),  # 人把卡關掉
+        (ApprovalResolution("cancelled", resolver_id=STOPPED_RESOLVER), 0, 1),  # 看著卡按停止
+        (ApprovalResolution("timeout"), 0, 0),
+        (ApprovalResolution("accepted", resolver_id="human"), 0, 0),
     ],
     ids=["declined", "closed", "stopped", "timeout", "accepted"],
 )
@@ -414,13 +414,14 @@ async def test_only_a_human_no_counts(
     turn: PipelineContext,
     resolution: ApprovalResolution,
     counted: int,
+    marked: int,
 ) -> None:
     """這一輪的計數與資料庫的記號（以後不能再請審查員看這之前的話）都要記."""
     noted = AsyncMock()
     monkeypatch.setattr(session_service, "note_human_spoke", noted)
     await note_human_rejection(turn, _SID, resolution)
     assert stream_buffer_service.human_inputs(_SID, turn[TURN_STREAM_ID]) == counted
-    assert noted.await_count == counted
+    assert noted.await_count == marked
 
 
 async def test_rejecting_a_verification_command_counts(turn: PipelineContext) -> None:

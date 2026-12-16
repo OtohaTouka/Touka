@@ -323,6 +323,16 @@ def test_the_payload_marks_messages_already_on_the_list() -> None:
     assert shown["latest"]["edited_version_of_grant"] == "grant_3"
 
 
+def test_words_from_before_he_spoke_in_a_turn_are_no_lasting_permission() -> None:
+    """例如插話收回之後按重新產生：那則照樣審，但不能記下；更早的不列."""
+    state = replace(_state(), last_spoke=LATEST.seq)
+    evidence = _known(state, cited=(EARLIER,))
+    assert evidence.sources["latest"].blocked == GRANT_REJECTED
+    assert set(evidence.sources) == {"latest"}
+    newer = _known(replace(state, last_spoke=EARLIER.seq - 1), cited=(EARLIER,))
+    assert [source.blocked for source in newer.sources.values()] == [None, None]
+
+
 def test_a_message_with_an_unseen_attachment_is_no_lasting_permission() -> None:
     """例外可能寫在附件裡：這一輪那則照樣審，但不能記下；引用的整則不列."""
     attached = replace(LATEST, has_attachment=True)

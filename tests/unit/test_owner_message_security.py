@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from src.utils import sent_messages_db
 from src.utils.owner_message import (
     ProjectScopeNow,
     SentState,
@@ -121,3 +122,7 @@ def test_the_table_is_only_touched_by_its_own_module() -> None:
     source = (_SRC / "utils" / "sent_messages_db.py").read_text(encoding="utf-8")
     assert "UPDATE human_sent_messages" not in source
     assert "REPLACE INTO human_sent_messages" not in source
+    # 唯一會更新的是「進行中開口」那一列：節點與作者是寫死的空字串，碰不到任何人的紀錄
+    assert source.count("DO UPDATE") == 1
+    assert "VALUES (?, '', '', '', ?, ?, 'typed', '')" in sent_messages_db._NOTE_SPOKE
+    assert "ON CONFLICT (session_id, node_id) DO UPDATE SET seq" in sent_messages_db._NOTE_SPOKE

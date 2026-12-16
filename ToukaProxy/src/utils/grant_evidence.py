@@ -64,6 +64,7 @@ class GrantState:
     # 同上，但不算因為這一輪那則話而撤銷的：那是同一句話要改的，不能反過來擋住它
     last_revoked_besides_latest: int
     records: Mapping[str, GrantRecord]  # 這段對話裡當過依據的（編輯鏈最早那一則）
+    last_spoke: int = 0  # 他最近一次在一輪進行中開口（審查員看不到說了什麼）的序號
 
 
 @dataclass(frozen=True)
@@ -117,7 +118,10 @@ def build_evidence(
                 grants,
                 session_id,
                 mine=mine,
-                floor=state.last_revoked_besides_latest if name == LATEST else state.last_revoked,
+                floor=max(
+                    state.last_spoke,
+                    state.last_revoked_besides_latest if name == LATEST else state.last_revoked,
+                ),
             )
             for name, message in named.items()
         },
@@ -132,12 +136,13 @@ def _owns_the_list(state: GrantState, requester_id: str) -> bool:
 def citable(message: OwnMessage, state: GrantState, requester_id: str) -> bool:
     """較早的一則現在還能不能當長期授權的依據（引用時與每次送審都問）.
 
-    比最近一次撤銷新才算，不管那次撤銷是不是它造成的：同一句話取消了舊的，就請他再說一次。
+    比最近一次撤銷新才算，不管那次撤銷是不是它造成的：同一句話取消了舊的，就請他再說一次。之後他
+    在一輪進行中開過口也不算：那可能就是收回，而審查員看不到。
     """
     return (
         _owns_the_list(state, requester_id)
         and in_current_scope(message, state.scope)
-        and message.seq > state.last_revoked
+        and message.seq > max(state.last_revoked, state.last_spoke)
         and message.root_node_id not in state.records
         and _speaks_for_itself(message)
     )

@@ -39,7 +39,8 @@ _REFUSALS: Final[dict[CiteResult, tuple[str, str, str]]] = {
         "Copy the user's words exactly. These do not count: this turn's message, code blocks, "
         "quoted lines, messages with attachments or over 1,000 characters, words that were "
         "already noted as a permission, and anything older than the last withdrawal or than the "
-        "last time the user spoke during a turn (a note, an answer, a rejected card).",
+        "last time the user spoke during a turn (a note, an answer, a rejected card), or than a "
+        "later message that was removed or edited. Then the user has to say it again.",
     ),
     CiteResult.AMBIGUOUS: (
         VALIDATION_ERROR,

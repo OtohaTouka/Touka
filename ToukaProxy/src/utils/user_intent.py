@@ -162,6 +162,11 @@ def whole_human_text(content: Any) -> str | None:
     return text if text == content.strip() and 0 < len(text) <= INTENT_MAX_CHARS else None
 
 
+def shown_as_human_words(content: Any) -> bool:
+    """審查員的原意裡會不會出現這一則（新標準）；系統寫的、外人的、只有附件的不會."""
+    return bool(_human_text(normalize_message_content(content), _CHAT_EXCLUDED))
+
+
 def _human_texts(messages: Any, excluded: tuple[str, ...]) -> list[str]:
     texts = (_human_text(_field(m, "content"), excluded) for m in _speaker_messages(messages))
     return [_truncate(text) for text in texts if text]

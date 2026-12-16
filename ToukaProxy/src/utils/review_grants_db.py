@@ -27,7 +27,13 @@ from src.utils.grant_evidence import (
     reviewer_mark,
 )
 from src.utils.owner_message import in_current_scope
-from src.utils.sent_messages_db import next_seq, own_messages, scope_of_session, still_sent
+from src.utils.sent_messages_db import (
+    last_spoke,
+    next_seq,
+    own_messages,
+    scope_of_session,
+    still_sent,
+)
 from src.utils.time_utils import get_current_epoch_ms
 
 if TYPE_CHECKING:
@@ -176,6 +182,7 @@ async def read_state(
             reviewer_mark(session_id, latest_node_id),
         ),
         records=await _records_of(db, session_id),
+        last_spoke=await last_spoke(db, session_id),
     )
 
 
