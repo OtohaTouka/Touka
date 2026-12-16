@@ -387,7 +387,7 @@ def test_the_words_follow_what_opens_next(
     machine: Machine, capsys: pytest.CaptureFixture[str]
 ) -> None:
     first, second = machine.package("a"), machine.package("b")
-    broken = "沒有裝好，小幫手現在打不開"
+    broken = "沒有裝好，小幫手現在可能打不開"
     # 第一次安裝就失敗
     assert _said(machine, first, capsys).startswith(broken)
     machine.old_layout()
@@ -525,6 +525,18 @@ def test_the_only_copy_is_never_removed(tmp_path: Path, monkeypatch: pytest.Monk
         fsops.durable_replace_text(file, "new")
     # 一直放不回去：暫存檔是完整的新內容，留著才讀得到
     assert fsops.read_durable_text(file) == "new"
+
+
+def test_a_copy_left_by_a_crash_is_never_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """上次當機只留下暫存檔，這次第一步就收不回來：那是唯一的一份。"""
+    file = tmp_path / "x.json"
+    fsops.temporary_path(file).write_text("old", encoding="utf-8")
+    _fail_renames(monkeypatch, lambda _path, _count: True)
+    with pytest.raises(OSError, match="scanner"):
+        fsops.durable_replace_text(file, "new")
+    assert fsops.read_durable_text(file) == "old"
 
 
 def test_a_failed_first_write_leaves_nothing(

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
-from touka_local import rollback, versions
+from touka_local import rollback, versions, view
 from touka_local.errors import Refused
 from touka_local.rollback import VERSION_CHANGED, VERSION_WRITE, VersionBook
 from touka_local.versions import Pointer
@@ -124,7 +124,33 @@ def test_a_version_that_cannot_be_checked_is_said(maker: VersionMaker, why: str)
     elif why == "folder":
         folder.rename(two.helper / "gone")
     assert two.book.offer() is None
+    assert two.book.trouble == rollback.OTHER_BROKEN
     assert "可能少了它的安全修補" in version_text("0.9.1", None, two.book)
+
+
+@pytest.mark.parametrize("why", ["file", "pointer"])
+def test_this_version_being_broken_is_not_blamed_on_the_other(
+    maker: VersionMaker, why: str
+) -> None:
+    two = Two(maker)
+    if why == "file":
+        (two.helper / versions.folder_name(two.new) / "touka_local" / "app.py").unlink()
+    else:
+        (two.helper / versions.POINTER_FILE).write_bytes(b"{")
+    assert two.book.offer() is None
+    assert "下次可能打不開" in version_text("0.9.1", None, two.book)
+
+
+def test_a_version_installed_meanwhile_is_said(maker: VersionMaker) -> None:
+    two = Two(maker)
+    maker.point(maker.add("newest", version="0.9.2"), two.new)
+    assert two.book.offer() is None
+    assert "已經裝了別的版本" in version_text("0.9.1", None, two.book)
+
+
+def test_every_trouble_has_words() -> None:
+    known = {rollback.OTHER_BROKEN, rollback.THIS_BROKEN, rollback.REPLACED}
+    assert set(view._VERSION_TROUBLE) == known
 
 
 def test_nothing_is_said_without_another_version(maker: VersionMaker) -> None:

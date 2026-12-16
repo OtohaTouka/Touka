@@ -1601,6 +1601,24 @@ def _confirm_problems(
         problems.append("order")
     if len(answers) != 1:
         problems.append("answer")
+    # 換的是人在確認框上看到的那一份：問完之後不能重新拿一次
+    used = {
+        word.id
+        for node in body
+        for call in ast.walk(node)
+        if isinstance(call, ast.Call) and ast.unparse(call.func).endswith(f".{act}")
+        for argument in call.args
+        for word in ast.walk(argument)
+        if isinstance(word, ast.Name)
+    }
+    late = [
+        word
+        for node in body[max(asked, default=0) + 1 :]
+        for word in ast.walk(node)
+        if isinstance(word, ast.Name) and word.id in used and not isinstance(word.ctx, ast.Load)
+    ]
+    if late:
+        problems.append("asked again")
     if not any(
         word.arg == "default" and ast.unparse(word.value) == "'cancel'"
         for _, box in boxes
@@ -1635,6 +1653,11 @@ def ask_to_start(self):
         ('default="cancel")', 'default="ok")\n        log(default="cancel")', ["default"]),
         ('default="cancel")', 'default="cancel") or fast', ["order", "default"]),
         ("    if not confirmed:", "    confirmed = True\n    if not confirmed:", ["answer"]),
+        (
+            "    self._lease.start",
+            "    ticket = self._lease.prepare()\n    self._lease.start",
+            ["asked again"],
+        ),
         (
             "    with self._dialogs.showing():\n        confirmed",
             "    confirmed = True\n    if warn:\n        confirmed",
@@ -1716,13 +1739,20 @@ def test_only_the_window_knows_the_switch() -> None:
         path.name
         for path in _sources()
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
-        if isinstance(node, ast.ImportFrom)
-        and any(
-            f"{node.module}.{alias.name}".startswith("touka_local.rollback") for alias in node.names
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for alias in node.names
+        if f"{getattr(node, 'module', '')}.{alias.name}".lstrip(".").startswith(
+            "touka_local.rollback"
         )
     }
     # view.py 只為了型別
     assert importers == {"app.py", "rollback_panel.py", "view.py"}
+
+
+def test_no_code_handles_every_record_at_once() -> None:
+    """「重設所有紀錄」寫成 ``glob("*.json")`` 的話，會把版本的指標一起刪掉，小幫手就打不開。"""
+    for path in _sources():
+        assert "*.json" not in path.read_text(encoding="utf-8"), path.name
 
 
 def test_a_switch_happens_only_after_the_confirm() -> None:

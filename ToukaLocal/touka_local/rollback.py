@@ -29,6 +29,10 @@ logger = logging.getLogger(__name__)
 
 VERSION_CHANGED: Final = "version_changed"
 VERSION_WRITE: Final = "version_write"
+# 版本列要說的事：另一版、這一版核對不過，或已經裝了別的版本
+OTHER_BROKEN: Final = "other_broken"
+THIS_BROKEN: Final = "this_broken"
+REPLACED: Final = "replaced"
 
 
 @dataclass(frozen=True)
@@ -47,23 +51,27 @@ class VersionBook:
         self._helper = helper_dir
         self._running = running
         self.switched: Manifest | None = None
-        # 指標記著另一版，但核對不過：看不出它是不是比較新，所以要說出來
-        self.unusable = False
+        self.trouble: str | None = None
 
     def offer(self) -> Offer | None:
-        """每次都重讀、重新核對。沒有上一版、核對不過、或指標已經不指著自己時是 None。"""
-        self.unusable = False
+        """每次都重讀、重新核對。沒有上一版，或 ``trouble`` 有事時是 None。"""
+        self.trouble = None
         if self._running is None:
             return None
+        failed = THIS_BROKEN
         try:
             pointer = versions.read_pointer(self._helper)
-            if pointer.current != self._running or pointer.previous is None:
+            if pointer.current != self._running:
+                self.trouble = REPLACED
                 return None
             mine = versions.verify(self._helper, self._running)
+            if pointer.previous is None:
+                return None
+            failed = OTHER_BROKEN
             return Offer(pointer.previous, mine, versions.verify(self._helper, pointer.previous))
         except VersionUnusable as exc:
-            logger.warning("the version before cannot be used: %s", exc)
-            self.unusable = True
+            logger.warning("%s: %s", failed, exc)
+            self.trouble = failed
             return None
 
     def switch_to(self, offer: Offer) -> None:

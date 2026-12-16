@@ -551,7 +551,7 @@ def _report_failure(reason: str, installing: tuple[Path, Path, Package] | None) 
         if new:
             prefix = "新版已經裝好，但後面的步驟沒有做完，請再安裝一次補上："
         elif new is None:
-            prefix = "沒有裝好，小幫手現在打不開，請再安裝一次："
+            prefix = "沒有裝好，小幫手現在可能打不開，請再安裝一次："
     sys.stderr.write(f"{prefix}{reason}\n")
     return 1
 

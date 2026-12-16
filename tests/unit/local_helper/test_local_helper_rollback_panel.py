@@ -113,6 +113,15 @@ def test_a_change_before_asking_is_said_without_asking(row: Row, maker: VersionM
     assert not row.shown()[2]
 
 
+def test_the_version_that_was_shown_is_the_one_that_opens(row: Row, maker: VersionMaker) -> None:
+    """確認框開著時，上一版被換成別的：不能照新的那份換。"""
+    other = maker.add("other", version="0.8.9")
+    row.meanwhile = lambda: maker.point(row.new, other)
+    row.panel.button.invoke()
+    assert row.pointer() == Pointer(row.new, other)
+    assert row.said == [refusal_text(VERSION_CHANGED)]
+
+
 def test_another_open_dialog_wins(row: Row) -> None:
     with row.dialogs.showing():
         row.panel.button.invoke()

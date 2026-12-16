@@ -17,6 +17,7 @@ if sys.platform != "win32":
 if not (sys.flags.isolated and sys.flags.no_site):
     raise SystemExit("請用安裝時建立的啟動檔開啟小幫手")
 
+import logging
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox
@@ -38,8 +39,9 @@ try:
     code = main()
 except Exception as exc:
     # 平常用 pythonw 開，沒有主控台：不跳訊息就是點了沒反應
+    logging.getLogger("touka_local").exception("the helper stopped")
     tk.Tk().withdraw()
-    text = f"小幫手打不開：{exc}\n\n先再開一次試試。還是一樣的話，{HELP}"
+    text = f"小幫手打不開：{exc}\n\n先關掉這個訊息，再開一次試試。還是一樣的話，{HELP}"
     messagebox.showerror("Touka 本機小幫手", text)
     raise SystemExit(1) from exc
 

@@ -1491,8 +1491,6 @@ def main() -> int:
     lease = connect_lease(service, helper_dir / LEASE_FILE, wall=time.time, mono=time.monotonic)
     if client is None and settings.token is not None:
         service.replace_client(None, needs_new_pairing=True)
-    stop = threading.Event()
-    threading.Thread(target=service.run, args=(stop,), daemon=True).start()
     # 要在建立任何視窗之前宣告，否則 Windows 會把整個視窗當圖片放大
     winapi.enable_dpi_awareness()
     root = tk.Tk()
@@ -1521,6 +1519,11 @@ def main() -> int:
         ),
         pathext=tuple(ext for ext in environ.get("PATHEXT", "").split(";") if ext),
     )
-    root.mainloop()
-    stop.set()
+    # 視窗建好才開始接工作，出錯離開也先停：啟動檔會跳訊息，那段時間沒有視窗能看、能按停止
+    stop = threading.Event()
+    threading.Thread(target=service.run, args=(stop,), daemon=True).start()
+    try:
+        root.mainloop()
+    finally:
+        stop.set()
     return 0

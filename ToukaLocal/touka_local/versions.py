@@ -170,7 +170,7 @@ def parse_pointer(data: bytes) -> Pointer:
 
 
 def _read(path: Path, limit: int) -> bytes:
-    """多讀一個位元組：超過上限的檔讀不完整，指紋或格式就對不上。"""
+    """多讀一個位元組：超過上限的檔由呼叫的人擋下。"""
     with path.open("rb") as handle:
         return handle.read(limit + 1)
 
@@ -212,7 +212,7 @@ def _names(folder: Path) -> set[str]:
 def _checked_file(path: Path, limit: int, sha256: str) -> bytes:
     if not _is_link(path) and path.is_file():
         data = _read(path, limit)
-        if digest_of(data) == sha256:
+        if len(data) <= limit and digest_of(data) == sha256:
             return data
     raise VersionUnusable(f"版本裡的檔案不對：{path.name}")
 

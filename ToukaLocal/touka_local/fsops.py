@@ -156,13 +156,17 @@ def durable_replace_text(path: Path, text: str) -> None:
     防毒同時開著兩個檔時，就位與放回去可能都失敗，舊內容只剩改了名的那份：再放一次。還是放不回去，
     暫存檔就是唯一讀得到的一份，不能刪。
     """
+    temporary = temporary_path(path)
+    if temporary.exists() and not path.exists():
+        # 上次當機留下的唯一一份：收不回來就停在這裡，下面才能放心刪暫存檔
+        temporary.rename(path)
     try:
         durable_write_text(path, text)
     except OSError:
         previous = previous_path(path)
         if not path.exists() and previous.exists():
             previous.rename(path)
-        temporary_path(path).unlink(missing_ok=True)
+        temporary.unlink(missing_ok=True)
         raise
 
 

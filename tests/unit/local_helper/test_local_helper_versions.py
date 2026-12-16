@@ -494,12 +494,16 @@ def test_a_broken_launcher_folder_stops_with_a_message(
     _says_how_to_reinstall(start)
 
 
-def test_an_error_inside_the_helper_is_said(start: Start, maker: VersionMaker) -> None:
+def test_an_error_inside_the_helper_is_said(
+    start: Start, maker: VersionMaker, caplog: pytest.LogCaptureFixture
+) -> None:
     """``pythonw`` 沒有主控台：不說的話，壞掉的新版就是點了沒反應。"""
     maker.point(_add_app(maker, b"def main():\n    raise RuntimeError('inside')\n"))
     assert start.run() == 1
     _says_how_to_reinstall(start)
     assert "inside" in start.tk.shown[0]
+    # 事後看 helper.log 查得到在哪裡壞的
+    assert "RuntimeError" in caplog.text
 
 
 @pytest.mark.parametrize("flags", [{"isolated": 0}, {"no_site": 0}])
@@ -538,8 +542,8 @@ def test_the_reinstall_help_names_the_official_page() -> None:
 # （加了就只能用一行指令重裝）。
 _LAYOUT = {
     "layout": 2,
-    "launcher": "fd474c5c0066c8bb30f2efa49c17678d8e479cbb33adc80d0f164b46d7bb5004",
-    "versions": "022cb6dd397a77373344c5b89c54113a530173ef38c8dca307c7798d1b156703",
+    "launcher": "67f55326f91c8192111f1dbe055fa6dde687c140e2a2dbe38840de9bf15633cd",
+    "versions": "6fb5d20d33befd3201f24520c089990304bee8de2b28263fb83c01437d2f79dc",
     # 已經有小幫手在跑時再開一次，可能是另一版：靠這兩個名字叫出原本的視窗
     "mutex": "Local\\ToukaLocalHelper",
     "show event": "Local\\ToukaLocalHelperShow",
@@ -565,6 +569,24 @@ def test_what_an_installed_launcher_relies_on() -> None:
     } == _LAYOUT
 
 
+def test_work_starts_after_the_window_and_stops_with_it() -> None:
+    """視窗建不起來時啟動檔會跳訊息；訊息開著的那段時間，不能有人看不到的工作在跑。
+
+    ``app.main`` 要真的 Tk 和單一實例鎖，所以看寫法，Linux 也跑得到。
+    """
+    main = next(n for n in _top_level("app.py") if getattr(n, "name", "") == "main")
+    assert isinstance(main, ast.FunctionDef)
+    text = [ast.unparse(node) for node in main.body]
+    window = next(i for i, part in enumerate(text) if part.startswith("MainWindow("))
+    work = [i for i, part in enumerate(text) if "service.run" in part]
+    assert len(work) == 1
+    assert work[0] > window
+    assert text[work[0] + 1 :] == [
+        "try:\n    root.mainloop()\nfinally:\n    stop.set()",
+        "return 0",
+    ]
+
+
 def _top_level(name: str) -> list[ast.stmt]:
     return ast.parse((LOCAL / "touka_local" / name).read_text(encoding="utf-8")).body
 
@@ -574,9 +596,10 @@ def test_every_version_has_the_entry_the_launcher_calls() -> None:
     assert [ast.unparse(node.args) for node in mains] == [""]
 
 
-def test_the_version_module_stands_alone() -> None:
-    """啟動檔旁邊的那份載入不到 ``touka_local``。"""
-    tree = ast.parse((LOCAL / "touka_local" / "versions.py").read_text(encoding="utf-8"))
+@pytest.mark.parametrize("name", ["versions.py", "fsops.py"])
+def test_the_shared_modules_stand_alone(name: str) -> None:
+    """啟動檔旁邊的 ``versions.py`` 載入不到 ``touka_local``；安裝程式只該載入這兩個檔。"""
+    tree = ast.parse((LOCAL / "touka_local" / name).read_text(encoding="utf-8"))
     imported = {
         (node.module or "") if isinstance(node, ast.ImportFrom) else alias.name
         for node in ast.walk(tree)

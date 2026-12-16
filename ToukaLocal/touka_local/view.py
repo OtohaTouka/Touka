@@ -456,6 +456,16 @@ def connection_text(state: str) -> str:
 SWITCH_CONFIRM_TITLE: Final = "換回上一版小幫手"
 
 
+# 鍵和 rollback 的三個常數相同（測試核對）
+_VERSION_TROUBLE: Final = {
+    "other_broken": (
+        "不能換成另一版（檔案不完整或安裝方式不同）；它比較新的話，這一版可能少了它的安全修補"
+    ),
+    "this_broken": "這一版的檔案或紀錄不完整，下次可能打不開。請從 GitHub 官方頁面重裝",
+    "replaced": "已經裝了別的版本，結束小幫手再打開才生效",
+}
+
+
 def switch_button_text(offer: Offer) -> str:
     """按鈕。"""
     return f"換回 {offer.other.version}"
@@ -465,11 +475,8 @@ def version_text(version: str, offer: Offer | None, book: VersionBook) -> str:
     """主視窗的版本列。只和指標記著的另一版比。"""
     if book.switched is not None:
         return f"已換成 {book.switched.version}，結束小幫手再打開才生效"
-    if book.unusable:
-        return (
-            f"小幫手 {version}（另一版的檔案不完整，或安裝方式不同，不能換過去；"
-            "如果那一版比較新，這一版可能少了它的安全修補）"
-        )
+    if book.trouble is not None:
+        return f"小幫手 {version}\n{_VERSION_TROUBLE[book.trouble]}"
     if offer is not None and offer.other.security_level > offer.mine.security_level:
         return f"小幫手 {version}（這一版少了 {offer.other.version} 的安全修補）"
     return f"小幫手 {version}"
