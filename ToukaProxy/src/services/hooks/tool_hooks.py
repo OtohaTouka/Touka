@@ -13,8 +13,8 @@
 - 補充說明（含 PreToolUse 的）都接在工具結果後面給模型。
 
 沒有設定 hook 時不組事件內容、不改任何結果。hook 服務自己出錯時記 log、當成沒有 hook 結果
-（不擋、不讓這次工具卡住或變成失敗）。等 PreToolUse 的期間使用者按了停止，hook 回來後不執行
-這個工具（停止端點只結束已經在跑的程式；沒有 hook 時由執行器在工具開始之前擋，ADR-0318）。
+（不擋、不讓這次工具卡住或變成失敗）。已經按了停止時不跑 PreToolUse，有沒有設 hook 都回「已停止」；
+等 PreToolUse 的期間按了停止，hook 回來後也不執行這個工具（ADR-0318）。
 """
 
 from __future__ import annotations

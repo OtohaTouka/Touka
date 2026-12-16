@@ -1182,7 +1182,7 @@ class ToolExecutor:
         # 核准（跳下面同一張人類卡，無人在場拒絕）；不能放行、不能改參數。
         pre_hooks = await run_pre_tool_hooks(ctx, hook_call)
         if pre_hooks.denied_text is not None:
-            logger.warning("🪝 PreToolUse hook blocked: %s -> %s", agent_id, name)
+            logger.warning("🪝 Not run (PreToolUse hook or stop): %s -> %s", agent_id, name)
             await queue.put(
                 ToolCallEvent(
                     call_id=call_id,
