@@ -27,8 +27,10 @@ from touka_local.errors import Refused
 from touka_local.fsops import (
     discard_leftovers,
     durable_write_text,
+    previous_path,
     read_official_text,
     remove_official,
+    temporary_path,
 )
 from touka_local.protocol import ACCOUNT_MARK, MAX_LEASE_SECONDS, NONCE
 
@@ -466,13 +468,16 @@ class LeaseBook:
             return self._memory.state == _UNKNOWN
 
     def write_problem(self) -> str | None:
-        """結束紀錄寫不進去、或租約檔讀不到時，給人手動刪的檔案路徑。"""
+        """結束紀錄寫不進去、或租約檔讀不到時，給人手動刪的檔案路徑：真的還在的那一個。"""
         with self._state_lock:
             memory = self._memory
             failing = memory.state == _UNKNOWN or (
                 self._write_failed and memory.state == _ENDED and memory.unwritten
             )
-        return str(self._file) if failing else None
+        if not failing:
+            return None
+        files = (self._file, temporary_path(self._file), previous_path(self._file))
+        return str(next((file for file in files if file.exists()), self._file))
 
     # --- 內部 ---
 

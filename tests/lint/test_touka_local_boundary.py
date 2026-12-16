@@ -1459,6 +1459,12 @@ def _uses_of(tree: ast.AST, name: str) -> list[str]:
     return found
 
 
+def test_the_code_never_presses_its_own_menu() -> None:
+    """``menu.invoke(1)`` 等於替人按了「開始租約」，上面的名單看不出來。"""
+    for path in _sources():
+        assert _uses_of(ast.parse(path.read_text(encoding="utf-8")), "invoke") == [], path.name
+
+
 @pytest.mark.parametrize("name", sorted(_LEASE_STEPS))
 def test_each_step_to_a_lease_has_one_caller(name: str) -> None:
     """Touka 的工作、開放請求、狀態造成的浮出、主視窗每一輪的更新都叫不到。"""

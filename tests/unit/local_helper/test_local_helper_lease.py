@@ -344,7 +344,7 @@ def test_a_lease_that_never_started_cannot_come_back(tmp_path, clock, context, m
     held = _scanned_after_writing(monkeypatch, file)
     assert _refused_to_start(book, book.prepare()) == "lease_write"
     assert book.unreadable(), "殘留刪不掉：不知道，不是沒有"
-    assert book.write_problem() == str(file)
+    assert book.write_problem() == str(temporary_path(file)), "請人刪的是真的卡住的那個檔"
     held[0] = False
     assert _refused_to_prepare(book) == LEASE_UNREADABLE
     book.tick()
