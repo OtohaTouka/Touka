@@ -387,6 +387,23 @@ def test_a_failed_restart_keeps_the_old_lease(tmp_path, clock, context, monkeypa
     assert _book(tmp_path, clock, context).report() == first
 
 
+def test_a_failed_restart_writes_the_old_lease_again(tmp_path, clock, context, monkeypatch) -> None:
+    """新的存不進去、舊的也放不回去：舊租約還開著，檔案下一輪補回來，重開不會無聲不見。"""
+    book = _started(tmp_path, clock, context)
+    first = book.report()
+
+    def lost(path: Path, _text: str) -> None:
+        path.unlink()
+        raise OSError
+
+    with monkeypatch.context() as breaking:
+        breaking.setattr(lease_module, "durable_write_text", lost)
+        assert _refused_to_start(book, book.prepare()) == "lease_write"
+    book.tick()
+    assert book.report() == first
+    assert _book(tmp_path, clock, context).report() == first
+
+
 # --- 到期與時鐘 ---
 
 

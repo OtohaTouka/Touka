@@ -562,11 +562,13 @@ class LeaseBook:
             current = self._memory
             if memory.state == _PENDING and current.version == memory.version:
                 reverted = memory.previous or _Memory(0, _NONE)
-                self._memory = replace(reverted, version=memory.version + 1)
+                # 舊的那一筆可能沒放回正式檔，下一輪再寫一次
+                again = reverted.unwritten or reverted.state == _OPEN
+                self._memory = replace(reverted, version=memory.version + 1, unwritten=again)
             ending = current.state == _ENDED and current.version == memory.version
         if reverted is not None:
             if reverted.state == _OPEN:
-                # 正式檔還是舊的那一筆，殘留的暫存檔改名不過去
+                # 殘留的是沒開成的那一筆；留著也沒關係，下一輪會寫回舊的
                 with contextlib.suppress(OSError):
                     discard_leftovers(self._file)
             else:
