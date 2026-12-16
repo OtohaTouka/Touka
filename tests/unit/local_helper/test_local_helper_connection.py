@@ -865,7 +865,7 @@ def test_an_error_read_past_the_deadline_is_not_believed(
     real = connection_module._error_of
     deadlines: list[Any] = []
 
-    class Recorded(connection_module._Deadline):
+    class Recorded(connection_module.Deadline):
         def __init__(self, seconds: float) -> None:
             super().__init__(seconds)
             deadlines.append(self)
@@ -878,7 +878,7 @@ def test_an_error_read_past_the_deadline_is_not_believed(
             time.sleep(0.02)
         return name
 
-    monkeypatch.setattr(connection_module, "_Deadline", Recorded)
+    monkeypatch.setattr(connection_module, "Deadline", Recorded)
     monkeypatch.setattr(connection_module, "_error_of", late)
     refused = _http("409 Conflict", _error_body("LOCAL_HELPER_NOT_PAIRED"))
     with _SlowTouka(lambda _path, _body: (refused, b"")) as server:

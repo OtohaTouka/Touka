@@ -175,7 +175,7 @@ def clock() -> FakeClock:
 class VersionMaker:
     """在假的小幫手資料夾裡放版本資料夾、寫指標（ADR-0358）。內容不同，名稱就不同。"""
 
-    FILES = ("__init__.py", "app.py", "versions.py")
+    FILES = ("__init__.py", "app.py", "fsops.py", "versions.py")
 
     def __init__(self, helper: Path) -> None:
         self.helper = helper

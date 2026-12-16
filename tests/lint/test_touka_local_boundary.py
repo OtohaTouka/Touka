@@ -46,7 +46,14 @@ RENAME_ATTRIBUTES = NAME_FIELDS | {"register", "_register", "_name"}
 PATTERN_NAME = "_OWN_COMMAND"
 GUARDED_NAMES = frozenset({COMMAND_CHECK, PATTERN_NAME, "re"})
 WINDOWS_ONLY_FILE = "winapi.py"
-WINDOWS_ONLY_MODULES = frozenset({"ctypes"})
+# 只有這幾個檔能匯入的模組；從別的模組身上拿（winapi.ctypes、connection.http）也不行。
+# 連出去的路只有兩條：connection.py 連本機的 Touka，updater.py 連 GitHub 官方頁面（ADR-0358）
+FILE_ONLY_MODULES = {
+    "ctypes": frozenset({WINDOWS_ONLY_FILE}),
+    "http": frozenset({"connection.py", "updater.py"}),
+    "ssl": frozenset({"updater.py"}),
+    "urllib": frozenset({"connection.py"}),
+}
 
 ALLOWED_MODULES = frozenset(
     {
@@ -68,6 +75,7 @@ ALLOWED_MODULES = frozenset(
         "pathlib",
         "re",
         "secrets",
+        "ssl",
         "stat",
         "sys",
         "threading",
@@ -96,7 +104,7 @@ ALLOWED_SUBMODULES = frozenset(
 )
 PACKAGES_WITH_SUBMODULES = frozenset(name.split(".", 1)[0] for name in ALLOWED_SUBMODULES)
 OWN_PACKAGE = "touka_local"
-NO_ALIAS_MODULES = frozenset({"os", "ctypes", "sys"})
+NO_ALIAS_MODULES = frozenset({"os", "ctypes", "http", "ssl", "sys", "urllib"})
 # 用允許清單：path、modules、meta_path、path_hooks 這些能換掉載入位置的都不在裡面
 ALLOWED_SYS_ATTRIBUTES = frozenset(
     {"argv", "base_prefix", "executable", "flags", "platform", "stderr", "stdin", "stdout"}
@@ -114,8 +122,8 @@ LOADER_STATEMENTS = {
         "sys.path.append(str(Path(__file__).resolve().parent))",
     ),
 }
-# 啟動檔旁邊的 versions.py 是 touka_local/versions.py 的同一份
-LAUNCHER_MODULES = frozenset({"versions"})
+# 啟動檔旁邊的這兩個檔，和 touka_local 裡的是同一份
+LAUNCHER_MODULES = frozenset({"fsops", "versions"})
 # 安裝程式只准匯入小幫手的這兩個
 INSTALLER_IMPORTS = {"touka_local": {"fsops", "versions"}}
 BANNED_OS_ATTRIBUTES = frozenset({"system", "popen", "startfile", "replace", "open"})
@@ -214,6 +222,17 @@ BANNED_ATTRIBUTES = frozenset(
         "theme_settings",
         "theme_create",
         "tk_setPalette",
+        # 加密連線的驗證照 Python 的預設，是更新唯一的來源證明（ADR-0358）
+        "check_hostname",
+        "hostname_checks_common_name",
+        "load_cert_chain",
+        "load_default_certs",
+        "load_verify_locations",
+        "verify_flags",
+        "verify_mode",
+        # 會走系統代理、跟隨轉址的連線
+        "HTTPSHandler",
+        "urlopen",
     }
 )
 # Tk 也會把這兩個交給 Tcl（record 轉給直譯器、send 把腳本送給直譯器），只准用在小幫手自己的物件上
@@ -288,8 +307,8 @@ def _check_module(path: Path, line: int, name: str) -> list[str]:
     problems: list[str] = []
     if name != top and top != OWN_PACKAGE and name not in ALLOWED_SUBMODULES:
         problems.append(f"{where} 不在允許清單：{name}")
-    if top in WINDOWS_ONLY_MODULES and path.name != WINDOWS_ONLY_FILE:
-        problems.append(f"{where} {top} 只能在 {WINDOWS_ONLY_FILE}")
+    if path.name not in FILE_ONLY_MODULES.get(top, {path.name}):
+        problems.append(f"{where} {top} 只能在 {sorted(FILE_ONLY_MODULES[top])}")
     return problems
 
 
@@ -308,7 +327,9 @@ def _alias_violations(path: Path, node: ast.Import | ast.ImportFrom) -> list[str
             problems.append(f"{where} 不能從 {module} 匯入 {alias.name}")
         if module == "os" and _is_banned_os_name(alias.name):
             problems.append(f"{where} 不能匯入 os.{alias.name}")
-        if module.split(".", 1)[0] == OWN_PACKAGE and alias.name in WINDOWS_ONLY_MODULES:
+        if alias.name in BANNED_ATTRIBUTES or module == "logging.handlers":
+            problems.append(f"{where} 不能匯入 {alias.name}")
+        if module.split(".", 1)[0] == OWN_PACKAGE and alias.name in FILE_ONLY_MODULES:
             problems.append(f"{where} 不能經由小幫手的模組拿到 {alias.name}")
     return problems
 
@@ -375,8 +396,11 @@ def _attribute_violations(path: Path, node: ast.Attribute, usage: _Usage) -> lis
         return [f"{where} 不能使用 .{attribute}"]
     if attribute in OWNED_ATTRIBUTES and ast.unparse(owner) != OWNED_ATTRIBUTES[attribute]:
         return [f"{where} .{attribute} 只能用在 {OWNED_ATTRIBUTES[attribute]}"]
-    if attribute == "ctypes" and path.name != WINDOWS_ONLY_FILE:
-        return [f"{where} ctypes 只能在 {WINDOWS_ONLY_FILE}"]
+    if path.name not in FILE_ONLY_MODULES.get(attribute, {path.name}):
+        return [f"{where} {attribute} 只能在 {sorted(FILE_ONLY_MODULES[attribute])}"]
+    # 這個模組還有把紀錄送到網路上的（HTTPHandler、SocketHandler、SMTPHandler）
+    if ast.unparse(owner) == "logging.handlers" and attribute != "RotatingFileHandler":
+        return [f"{where} 不能使用 logging.handlers.{attribute}"]
     if attribute in WRITE_ATTRIBUTES and path.name not in WRITE_FILES:
         return [f"{where} 只有 {sorted(WRITE_FILES)} 能寫檔"]
     if attribute == "replace" and id(node) not in usage.called:
@@ -878,6 +902,19 @@ def test_helper_does_not_import_touka_itself() -> None:
         "root.tk.eval('exec x')",
         "root.tk.call('exec', 'x')",
         "from . import x",
+        "import ssl",
+        "import http.client",
+        "from http.client import HTTPSConnection",
+        "import urllib.request",
+        "from urllib import request",
+        "from touka_local import connection\nconnection.http.client.HTTPConnection('x')",
+        "from touka_local import updater\nupdater.ssl.SSLContext()",
+        "from touka_local.connection import urllib",
+        "import logging.handlers\nlogging.handlers.HTTPHandler('x', '/')",
+        "from logging.handlers import SocketHandler",
+        "context.check_hostname = False",
+        "context.verify_mode = 0",
+        "context.load_verify_locations('x')",
     ],
 )
 def test_guard_catches(source: str, tmp_path: Path) -> None:
@@ -886,6 +923,28 @@ def test_guard_catches(source: str, tmp_path: Path) -> None:
 
 def test_guard_allows_ctypes_in_the_windows_file(tmp_path: Path) -> None:
     assert violations_in(tmp_path / WINDOWS_ONLY_FILE, "import ctypes") == []
+
+
+@pytest.mark.parametrize(
+    ("file_name", "source", "fine"),
+    [
+        ("connection.py", "import urllib.request", True),
+        ("connection.py", "import http.client", True),
+        ("updater.py", "import http.client\nimport ssl", True),
+        ("connection.py", "import ssl", False),
+        ("updater.py", "import urllib.request", False),
+        ("updater.py", "import ssl as s", False),
+        ("connection.py", "import urllib.request as r", False),
+        ("connection.py", "import urllib.request\nurllib.request.urlopen('x')", False),
+        ("connection.py", "from urllib.request import urlopen", False),
+        ("connection.py", "import urllib.request\nurllib.request.HTTPSHandler()", False),
+        ("updater.py", "import http.client\nf(http)", False),
+    ],
+)
+def test_guard_knows_who_may_connect(
+    file_name: str, source: str, fine: bool, tmp_path: Path
+) -> None:
+    assert (violations_in(tmp_path / file_name, source) == []) == fine
 
 
 def test_guard_allows_ordinary_code(tmp_path: Path) -> None:
@@ -901,7 +960,6 @@ def test_guard_allows_ordinary_code(tmp_path: Path) -> None:
         "import logging.handlers",
         "from collections.abc import Callable",
         "from dataclasses import replace\nx = replace(a, b=1)",
-        "import urllib.request",
         "w.bind('<Map>', handler)",
         "w.bind('<Map>', handler, '+')",
         "p.open(mode='r')",
@@ -1611,7 +1669,7 @@ def _confirm_problems(
     names = [
         values[0].id for values in given if len(values) == 1 and isinstance(values[0], ast.Name)
     ]
-    stored = [
+    stored = [argument.arg for argument in asks[0].args.args] + [
         node.id
         for node in ast.walk(asks[0])
         if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)
@@ -1696,7 +1754,7 @@ def test_the_caller_check_names_each_place(source: str, where: list[str]) -> Non
     assert _uses_of(ast.parse(source), "start_lease") == where
 
 
-# --- 換版本只有一條路：主視窗的按鈕 → 確認框 → 對調指標（ADR-0358）---
+# --- 換版本只有兩條路：主視窗的按鈕，和新版一開就壞時啟動檔問的那一次（ADR-0358）---
 
 _SWITCH_STEPS = {
     "ask_to_switch": {("rollback_panel.py", "RollbackPanel.__init__")},
@@ -1704,12 +1762,18 @@ _SWITCH_STEPS = {
     # 寫指標的函式與檔名：安裝程式、換回上一版、讀的那一處
     "durable_replace_text": {
         ("install.py", "install_version"),
+        ("__main__.py", "<module>"),
         ("rollback.py", "<module>"),
+        ("rollback.py", "VersionBook._point_to"),
+    },
+    "_point_to": {
         ("rollback.py", "VersionBook.switch_to"),
+        ("rollback.py", "VersionBook.adopt"),
     },
     "POINTER_FILE": {
+        ("__main__.py", "<module>"),
         ("install.py", "install_version"),
-        ("rollback.py", "VersionBook.switch_to"),
+        ("rollback.py", "VersionBook._point_to"),
         ("versions.py", "<module>"),
         ("versions.py", "read_pointer"),
     },
@@ -1717,16 +1781,32 @@ _SWITCH_STEPS = {
     # 主視窗真的放了版本列，也真的知道自己是哪一版（不然按鈕永遠不出現）
     "RollbackPanel": {("app.py", "<module>"), ("app.py", "MainWindow.__init__")},
     "running_digest": {("app.py", "main")},
-    # service、connection、protocol 這些收 Touka 訊息的檔碰不到
-    "VersionBook": {
-        ("app.py", "<module>"),
-        ("app.py", "MainWindow.__init__"),
-        ("app.py", "main"),
-        ("rollback_panel.py", "<module>"),
-        ("rollback_panel.py", "RollbackPanel.__init__"),
-        ("view.py", "<module>"),
-        ("view.py", "version_text"),
+    # 更新（ADR-0358 B）：按鈕 →（換不回來的先問）→ 背景下載並放好 → 視窗的執行緒換指標
+    "ask_to_update": {("update_panel.py", "UpdatePanel.__init__")},
+    "_ask_one_way": {("update_panel.py", "UpdatePanel.ask_to_update")},
+    "agree": {
+        ("update_panel.py", "UpdatePanel.ask_to_update"),
+        ("update_panel.py", "UpdatePanel._ask_one_way"),
     },
+    "bring": {("update_desk.py", "UpdateDesk.agree")},
+    "fetch": {("update_desk.py", "bring")},
+    "_brought": {("update_desk.py", "UpdateDesk.tick")},
+    "adopt": {("update_desk.py", "UpdateDesk._brought")},
+    # 版本資料夾只有安裝程式與更新放、只有換上新版之後刪
+    "place_files": {
+        ("install.py", "install_version"),
+        ("update_desk.py", "<module>"),
+        ("update_desk.py", "bring"),
+    },
+    "write_synced": {("fsops.py", "place_files")},
+    "remove_tree": {
+        ("fsops.py", "clear"),
+        ("fsops.py", "remove_tree"),
+        ("rollback.py", "<module>"),
+        ("rollback.py", "VersionBook.adopt"),
+    },
+    "UpdatePanel": {("app.py", "<module>"), ("app.py", "MainWindow.__init__")},
+    "_make_update_desk": {("app.py", "main")},
 }
 
 
@@ -1740,19 +1820,35 @@ def test_each_step_to_another_version_has_one_caller(name: str) -> None:
     assert places == _SWITCH_STEPS[name]
 
 
-def test_only_the_window_knows_the_switch() -> None:
-    importers = {
-        path.name
-        for path in _sources()
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
-        if isinstance(node, ast.Import | ast.ImportFrom)
-        for alias in node.names
-        if f"{getattr(node, 'module', '')}.{alias.name}".lstrip(".").startswith(
-            "touka_local.rollback"
-        )
-    }
-    # view.py 只為了型別
-    assert importers == {"app.py", "rollback_panel.py", "view.py"}
+@pytest.mark.parametrize(
+    ("module", "known_by"),
+    [
+        ("rollback", {"app.py", "rollback_panel.py", "update_desk.py", "view.py"}),
+        ("rollback_panel", {"app.py"}),
+        ("update_choices", {"app.py", "update_desk.py"}),
+        ("update_desk", {"app.py", "update_panel.py", "update_text.py"}),
+        ("update_panel", {"app.py"}),
+        ("update_text", {"update_panel.py"}),
+        (
+            "updater",
+            {"update_choices.py", "update_desk.py", "update_panel.py", "update_text.py"},
+        ),
+    ],
+)
+def test_only_the_window_knows_the_switch(module: str, known_by: set[str]) -> None:
+    """service、connection、protocol 這些收 Touka 訊息的檔碰不到換版與更新。只為了型別的也算。"""
+    importers = set()
+    for path in _sources():
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom):
+                names = {str(node.module), *(f"{node.module}.{a.name}" for a in node.names)}
+            elif isinstance(node, ast.Import):
+                names = {alias.name for alias in node.names}
+            else:
+                continue
+            if f"{OWN_PACKAGE}.{module}" in names:
+                importers.add(path.name)
+    assert importers == known_by
 
 
 def test_no_code_handles_every_record_at_once() -> None:
@@ -1765,6 +1861,152 @@ def test_a_switch_happens_only_after_the_confirm() -> None:
     panel = next(path for path in _sources() if path.name == "rollback_panel.py")
     source = panel.read_text(encoding="utf-8")
     assert _confirm_problems(source, "ask_to_switch", "switch_to") == []
+
+
+def _update_button_problems(source: str) -> list[str]:
+    """換不回來的更新一定走確認框那條路；``ask_to_update`` 直接同意的只有換得回來的。"""
+    button = next(
+        node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.FunctionDef) and node.name == "ask_to_update"
+    )
+    last = ast.unparse(button.body[-1])
+    wanted = "if plan.one_way:\n    self._ask_one_way(plan)\nelse:\n    self._desk.agree(plan)"
+    others = sum(ast.unparse(node).count("agree") for node in button.body[:-1])
+    return ["button"] * (last != wanted or others > 0) + _confirm_problems(
+        source, "_ask_one_way", "agree"
+    )
+
+
+def test_an_update_without_a_way_back_is_asked_first() -> None:
+    panel = next(path for path in _sources() if path.name == "update_panel.py")
+    source = panel.read_text(encoding="utf-8")
+    assert _update_button_problems(source) == []
+    for old, new, problem in (
+        ("if plan.one_way:", "if not plan.one_way:", "button"),
+        (
+            "        if plan.one_way:",
+            "        self._desk.agree(plan)\n        if plan.one_way:",
+            "button",
+        ),
+        ('default="cancel"', 'default="ok"', "default"),
+        ("        if not confirmed:\n            return\n", "", "order"),
+    ):
+        assert source.count(old) == 1, old
+        assert problem in _update_button_problems(source.replace(old, new)), old
+
+
+# --- 更新的連線：驗證照 Python 的預設，只連 GitHub 官方頁面（ADR-0358 B）---
+
+# 整個類別照這樣寫：少一句，或多給一個參數，驗證就可能不見
+_TLS_CLASS = """class _Connection(http.client.HTTPSConnection):
+
+    def __init__(self, deadline: Deadline) -> None:
+        self._tls = ssl.create_default_context()
+        super().__init__(HOST, _PORT, timeout=_CONNECT_SECONDS, context=self._tls)
+        self._deadline = deadline
+
+    def connect(self) -> None:
+        http.client.HTTPConnection.connect(self)
+        secure = self._tls.wrap_socket(self.sock, server_hostname=HOST, \
+do_handshake_on_connect=False)
+        self.sock = secure
+        secure.settimeout(_READ_SECONDS)
+        self._deadline.attach(secure)
+        if self._deadline.expired:
+            raise TimeoutError
+        secure.do_handshake()"""
+# 檔案 → 模組層的名字與它唯一的值
+_WHERE_TO = {
+    "updater.py": {
+        "HOST": "'raw.githubusercontent.com'",
+        "_PORT": "443",
+        "_ROOT": "'/OtohaTouka/Touka/'",
+        "_FOLDER": "'/ToukaLocal/'",
+        "_RELEASES": (
+            "{name: f'refs/heads/{name}{_FOLDER}release.json' for name in ('main', 'dev')}"
+        ),
+        "BRANCHES": "tuple(_RELEASES)",
+    },
+    "connection.py": {"TOUKA_HOST": "'127.0.0.1'"},
+}
+# 名字 → 唯一准出現的地方（匯入那一行不算）
+_WHO_CONNECTS = {
+    "ssl": [("updater.py", "_Connection.__init__")],
+    "HTTPSConnection": [("updater.py", "_Connection")],
+    "_tls": [("updater.py", "_Connection.__init__")] * 2 + [("updater.py", "_Connection.connect")],
+    "_Connection": [("updater.py", "Session.__init__")],
+    "build_opener": [("connection.py", "make_opener")],
+    "make_opener": [("connection.py", "ToukaClient.__init__")],
+    # 參數的型別也算
+    "Session": [
+        ("update_desk.py", "<module>"),
+        ("update_desk.py", "survey"),
+        ("update_desk.py", "bring"),
+        ("update_desk.py", "UpdateDesk.__init__"),
+        ("update_desk.py", "UpdateDesk.__init__"),
+        ("update_desk.py", "UpdateDesk._start"),
+    ],
+}
+
+
+def _source_of(name: str) -> str:
+    return (ROOT / "touka_local" / name).read_text(encoding="utf-8")
+
+
+def _tls_problems(source: str) -> list[str]:
+    tree = ast.parse(source)
+    classes = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "_Connection"]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef | ast.FunctionDef) and ast.get_docstring(node):
+            node.body = node.body[1:]
+    if [ast.unparse(node) for node in classes] != [_TLS_CLASS]:
+        return ["class"]
+    return []
+
+
+def test_the_update_checks_who_it_talks_to() -> None:
+    source = _source_of("updater.py")
+    assert _tls_problems(source) == []
+    for old, new in (
+        ("create_default_context()", "create_default_context(cadata=x)"),
+        ("ssl.create_default_context()", "ssl._create_unverified_context()"),
+        ("server_hostname=HOST, ", ""),
+        ("context=self._tls", "context=None"),
+        ("        secure.do_handshake()\n", ""),
+        ("        self.sock = secure\n", ""),
+    ):
+        assert old in source, old
+        assert _tls_problems(source.replace(old, new)) == ["class"], old
+
+
+@pytest.mark.parametrize("file_name", sorted(_WHERE_TO))
+def test_the_addresses_are_fixed(file_name: str) -> None:
+    source = _source_of(file_name)
+    found = {
+        node.target.id: ast.unparse(node.value)
+        for node in ast.parse(source).body
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value
+    }
+    wanted = _WHERE_TO[file_name]
+    assert {name: found[name] for name in wanted} == wanted
+    stored = [
+        node.id
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)
+    ]
+    assert all(stored.count(name) == 1 for name in wanted)
+
+
+@pytest.mark.parametrize("name", sorted(_WHO_CONNECTS))
+def test_each_connection_is_made_in_one_place(name: str) -> None:
+    places = [
+        (path.name, where)
+        for path in _sources()
+        if path.name != "winapi.py"
+        for where in _uses_of(ast.parse(path.read_text(encoding="utf-8")), name)
+    ]
+    assert sorted(places) == sorted(_WHO_CONNECTS[name])
 
 
 # --- 從哪裡載入程式（ADR-0358）---

@@ -8,7 +8,10 @@ import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, Protocol
+from typing import TYPE_CHECKING, Final, Protocol
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 Clock = Callable[[], float]
 
@@ -199,3 +202,68 @@ def discard_leftovers(path: Path) -> None:
     """
     for leftover in (temporary_path(path), previous_path(path)):
         leftover.unlink(missing_ok=True)
+
+
+# --- 版本資料夾與啟動檔：安裝程式和一鍵更新共用（ADR-0358）---
+
+
+def is_link(path: Path) -> bool:
+    """連結或 junction。"""
+    return path.is_symlink() or path.is_junction()
+
+
+def remove_tree(folder: Path) -> None:
+    """刪資料夾，不跟著連結走；unlink 只刪連結本身（junction 也是），指向的內容不動。"""
+    if is_link(folder):
+        folder.unlink()
+        return
+    for entry in folder.iterdir():
+        if not is_link(entry) and entry.is_dir():
+            remove_tree(entry)
+        else:
+            entry.unlink()
+    folder.rmdir()
+
+
+def clear(path: Path) -> None:
+    """檔案、資料夾、連結都刪掉；本來就沒有也可以。"""
+    if is_link(path) or path.is_dir():
+        remove_tree(path)
+    elif path.exists():
+        path.unlink()
+
+
+def write_synced(file: Path, data: bytes) -> None:
+    """寫完就落盤：斷電後不能是「指標換好了、檔案是空的」。"""
+    file.parent.mkdir(parents=True, exist_ok=True)
+    with file.open("wb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def _present(path: Path) -> bool:
+    return is_link(path) or path.exists()
+
+
+def _put_back(old: Path, folder: Path) -> None:
+    if _present(old) and not _present(folder):
+        old.rename(folder)
+
+
+def place_files(folder: Path, files: Mapping[str, bytes]) -> None:
+    """寫好整份才換上，舊的先改名留著（``clean_up`` 才刪）；還沒換上就中斷時，舊的改回來。"""
+    staged, old = temporary_path(folder), previous_path(folder)
+    # 上次斷在兩次改名之間的話，那是唯一的一份，不能刪
+    _put_back(old, folder)
+    clear(staged)
+    clear(old)
+    for name, data in files.items():
+        write_synced(staged / name, data)
+    try:
+        if _present(folder):
+            folder.rename(old)
+        staged.rename(folder)
+    except BaseException:
+        _put_back(old, folder)
+        raise

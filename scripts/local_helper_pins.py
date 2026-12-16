@@ -5,6 +5,7 @@ README 那一行指令。測試對不上時，照這裡的改。跑唯讀的 git
 
     python scripts/local_helper_pins.py --write      寫 manifest.json，再印 install.ps1 的雜湊清單
     python scripts/local_helper_pins.py --commit C   另外印指向 commit C 的那一行
+    …… --commit C --release "這版改了什麼"           再寫 release.json：一鍵更新會提供 C 這一版（ADR-0358）
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ ROOT: Final = Path(__file__).resolve().parents[1]
 LOCAL: Final = ROOT / "ToukaLocal"
 LAUNCHER: Final = "__main__.py"
 MANIFEST: Final = "manifest.json"
+RELEASE: Final = "release.json"
 PACKAGE: Final = "touka_local"
 BOOTSTRAP: Final = LOCAL / "install.ps1"
 BOOTSTRAP_IN_REPO: Final = "ToukaLocal/install.ps1"
@@ -122,10 +124,23 @@ def blob_at(commit: str, path: str) -> bytes:
     ).stdout
 
 
+def release_text(commit: str, summary: str) -> str:
+    """release.json 該有的內容：建議的版本是 ``commit`` 上的那一份。"""
+    manifest = blob_at(commit, f"ToukaLocal/{MANIFEST}")
+    payload = {
+        "commit": commit,
+        "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
+        "version": json.loads(manifest)["version"],
+        "summary": summary,
+    }
+    return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     """印出釘住值。"""
     parser = argparse.ArgumentParser()
     parser.add_argument("--commit", help="README 要指向的 40 字 commit")
+    parser.add_argument("--release", metavar="這版改了什麼", help="寫 release.json")
     parser.add_argument("--write", action="store_true", help="先寫 manifest.json")
     arguments = parser.parse_args(argv)
     if arguments.write:
@@ -135,6 +150,9 @@ def main(argv: list[str] | None = None) -> int:
         sha256 = hashlib.sha256(blob_at(arguments.commit, BOOTSTRAP_IN_REPO)).hexdigest().upper()
         print()
         print(one_line(arguments.commit, sha256))
+        if arguments.release:
+            text = release_text(arguments.commit, arguments.release)
+            (LOCAL / RELEASE).write_text(text, encoding="utf-8", newline="\n")
     return 0
 
 

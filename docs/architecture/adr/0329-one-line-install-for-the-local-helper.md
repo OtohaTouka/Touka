@@ -5,6 +5,7 @@
 - 決策者：維護者
 - 相關：[ADR-0312](0312-local-helper-for-host-files.md)（本機小幫手第一版；決定 10「不從 Touka 資料夾安裝」）、[ADR-0299](0299-dependency-cooldown-and-emergency-patches.md)（依賴冷卻期）
 - 修訂（2026-12-16，[ADR-0358](0358-local-helper-versions-and-rollback.md)）：決定 4 的「app 資料夾整個換過去」改成每版一個資料夾；要裝的檔改由 `manifest.json` 列（取代 `ALLOWED_FILES`）；`install.ps1` 在執行 `install.py` 前再查一次小幫手有沒有在跑；決定 6 多一步 `--write`。
+- 修訂（2026-12-17，ADR-0358 B）：README 那一行改成指「已發布」的 commit，和一鍵更新的 `release.json` 同一個；還沒做完的版本（`RELEASABLE = False`）進 dev 時，這兩處停在上一版。
 - 影響範圍：`ToukaLocal/install.ps1`（新）、`ToukaLocal/install.py`、`ToukaLocal/touka_local/settings.py`、`ToukaLocal/touka_local/view.py`、`ToukaLocal/README.md`、`scripts/local_helper_pins.py`（新）、`.github/workflows/native-tool-contracts.yml`（與 `isolation.yml` 同步）、`.gitattributes`、`ToukaProxy/config/errors.json.example`（`LOCAL_HELPER_PROTOCOL_MISMATCH` 訊息）與重產的 `ToukaChat/src/lib/error_codes.ts`、兩份翻譯
 
 ## 背景

@@ -1,10 +1,10 @@
-# ADR-0358：本機小幫手的版本資料夾、固定啟動檔與換回上一版
+# ADR-0358：本機小幫手的版本資料夾、換回上一版與一鍵更新
 
-- 狀態：🚧 進行中（一鍵更新分兩個 PR；這是 A：安裝版面與換回。B 才從 GitHub 下載新版）
-- 日期：2026-12-16
+- 狀態：✅ 已實作（兩個 PR：A 安裝版面與換回，B 從 GitHub 下載新版）
+- 日期：2026-12-16（A）、2026-12-17（B）
 - 決策者：維護者（2026-12-11，總覽板第 209 項「全部照建議」）
 - 相關：[ADR-0312](0312-local-helper-for-host-files.md)（小幫手的邊界）、[ADR-0329](0329-one-line-install-for-the-local-helper.md)（一行指令安裝）、[ADR-0353](0353-local-helper-runs-programs.md)（租約、之後要跑程式）
-- 影響範圍：`ToukaLocal/__main__.py`、`install.py`、`install.ps1`、`manifest.json`（新）、`touka_local/versions.py`（新）、`rollback.py`（新）、`rollback_panel.py`（新）、`lease.py`、`fsops.py`、`scripts/local_helper_pins.py`、`tests/lint/test_touka_local_boundary.py`
+- 影響範圍：`ToukaLocal/__main__.py`、`install.py`、`install.ps1`、`manifest.json`（新）、`release.json`（新）、`touka_local/versions.py`（新）、`rollback.py`（新）、`rollback_panel.py`（新）、`updater.py`・`update_choices.py`・`update_desk.py`・`update_panel.py`・`update_text.py`（新，B）、`lease.py`、`fsops.py`、`scripts/local_helper_pins.py`、`tests/lint/test_touka_local_boundary.py`
 
 ## 背景
 
@@ -16,7 +16,7 @@
 
 ```
 %LOCALAPPDATA%\ToukaLocal\
-  app\                       啟動檔（__main__.py、versions.py），只有 install.py 會換
+  app\                       啟動檔（__main__.py、versions.py、fsops.py），只有 install.py 會換
   app-<manifest 的 sha256>\  manifest.json 與 touka_local\
   current.json               目前與上一版的 sha256
 ```
@@ -65,13 +65,26 @@
 
 `sys` 改成只准用八個唯讀屬性，從任何物件拿 `importlib`、`__path__`、載入器也不准。例外只有啟動檔與安裝程式各兩句，逐句比對。
 
-## 給 B 的條件
+## 給 B 的條件（B 照這些做，見下一節）
 
 - 來源證明是官方 repo 的 `release.json` 記的 manifest 指紋，不是 `versions.verify`。
 - `layout`、Python 和裝好的不同，或 `security_level` 比目前小（換 main／dev 分支時可能發生），不提供一鍵。manifest 的 Python 只是宣稱，另外看 `sys.base_prefix`。
 - 已放好、還沒重開時要留三個資料夾：正在跑的、目前、上一版。暫存資料夾用 `.new`、`.old` 結尾，清理只認這兩種。
 - 檢查更新的執行緒也要在主視窗建好之後才開。之後若做「重設紀錄」，逐個寫檔名，不要掃資料夾：版本的指標也在裡面。
-- 發出去之前再決定兩件事，之後改就要大家重裝：新版一開就壞時，啟動檔要不要先問人、再換回上一版（現在只有訊息）；清單的欄位與檔名（只收 `touka_local/*.py`）夠不夠 PR 4～7 用。
+- 發出去之前再決定兩件事，之後改就要大家重裝：新版一開就壞時，啟動檔要不要先問人、再換回上一版（要，B 第 5 點）；清單的欄位與檔名（只收 `touka_local/*.py`）夠不夠 PR 4～7 用（夠）。
+
+## B：從 GitHub 更新（小幫手 0.10.0）
+
+維護者 2026-12-17（第 227 項甲）：含「一打開就壞時幫你換回」。
+
+1. **唯一的來源證明是加密連線**：`https://raw.githubusercontent.com/OtohaTouka/Touka/refs/heads/<main 或 dev>/ToukaLocal/release.json` 寫著建議的 commit 與它的 manifest 指紋，再照指紋下載清單與每個檔。憑證與主機名稱檢查照 Python 的預設，整段寫法由 `tests/lint` 逐字釘住。不走系統代理、不跟隨轉址，請求裡沒有版本或識別碼。**完全不看 Touka 說什麼**，收 Touka 訊息的檔匯入不到更新。
+2. **人按了才下載、才換**：自動檢查（啟動時與每 24 小時，可以關）只看有沒有新版。按「更新到 X」→ 重讀一次 `release.json`，內容變了就重查 → 一次把檔下載核對完才寫磁碟 → 放進自己的資料夾、再核對一次 → 視窗的執行緒重讀指標才換。重開才生效。更新後換不回來（`state_format` 變大）的另外問一次，預設取消。
+3. **只升不降**：版號用數字比；`security_level`、`state_format` 比較小的不給；`layout`、Python 不同，或小幫手不是用自己那份 Python 跑的，請人用一行指令重裝。剛換回的那一版不再叫人更新。
+4. **查不到要說**：連不上、內容不符、還沒發布、磁碟放不進去各說各的，30 分鐘後再試（還沒發布的 24 小時）。7 天都沒查成功時通知一次，之後每 7 天最多一次。
+5. **新版一開就壞**：啟動檔的訊息框先問要不要換回上一版，預設「否」。只在指標還指著剛打開的那一版、兩版都完整、上一版的安全版號沒有比較小時才問；按「是」之後情況變了就不換。上一版少了安全修補的不問，請人重裝或等下一版。
+6. **發布和合併分開**：`RELEASABLE`（`__init__.py`）是 False 時，`release.json` 與 README 停在上一個發布的版本，兩者一定指同一個 commit。測試同時看現在的原始碼和發布的那個 commit：`CreateProcess`、`CreateAppContainerProfile` 出現時兩邊都要是 False（PR 7 審查過才拿掉這條），內容變了版號就要比 `main` 與 `dev` 上的都高。
+
+擋不到的：拿得到 GitHub 這個 repo 推送權的人能發布任何內容（一行指令安裝也一樣）；能在這台電腦裝憑證的人能假冒 GitHub；連線被擋住時只知道「查不到」，看不出是故意的，所以有第 4 點的通知。
 
 ## 替代方案
 
@@ -80,6 +93,6 @@
 
 ## 後果
 
-- 裝過兩版之後，換回上一版是一個按鈕，不用 PowerShell。0.8.x 升上來的第一次沒有上一版可以換。
+- 更新和換回上一版都是一個按鈕，不用 PowerShell；只有版面、Python 變了才要重裝。0.8.x 升上來的第一次沒有上一版可以換。
 - 小幫手的檔改了要多跑一次 `local_helper_pins.py --write`。
 - 貼舊版（0.8.x）的指令會整個換掉 `app\`，版本資料夾與指標留著沒人讀；再裝新版時照常接上。

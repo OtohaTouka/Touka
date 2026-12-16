@@ -22,9 +22,17 @@
 
 **怎麼確認這一行是官方的**：在瀏覽器打開 `https://github.com/OtohaTouka/Touka/commit/` 加上指令裡那串 40 字的 commit，頁面要顯示它在 main（或 dev）上，不能有「This commit does not belong to any branch on this repository」的警告。這只能確認版本，看不出這一行其他地方有沒有被改，所以一定要從官方頁面複製。
 
-**版本不符時**（Touka 或小幫手顯示「版本不符」「不相容」「Touka 比較舊」）：先把 Touka 更新到 main 最新，再照 GitHub 上 main 的這個頁面重新安裝。配對和開放的資料夾會保留。
+**版本不符時**（Touka 或小幫手顯示「版本不符」「不相容」「Touka 比較舊」）：先更新 Touka，再到小幫手主視窗按「檢查更新」；0.9.0 以前沒有這個按鈕，照 GitHub 上的這個頁面重新安裝。配對和開放的資料夾會保留。
 
 小幫手 0.8.0 用協議第 5 版（[ADR-0353](../docs/architecture/adr/0353-local-helper-runs-programs.md)），Touka 與小幫手要一起更新：舊的小幫手連新的 Touka、新的小幫手連舊的 Touka 都會顯示版本不符。退回舊版 Touka 時，小幫手也要裝回同一個時期的版本。
+
+### 更新
+
+0.10.0 起，主視窗會寫有沒有新版、改了什麼（啟動時和每天各查一次，可以取消「自動檢查」）。按「更新到 X」就下載並核對，結束小幫手再打開才生效。只有你在主視窗按得到，Touka 和靈魂都碰不到；只連 GitHub 上的官方 repo。
+
+- 「跟哪個分支」要和你的 Touka 相同，一般是 main。照 dev 的頁面安裝的，裝好後改選 dev。
+- 有時會說這次要重裝：換了 Python 或安裝方式時，請照上面的一行指令。
+- 新版一打開就壞時，會先問要不要換回上一版，再打開就是舊的那一版。
 
 ### 換回上一版
 
@@ -48,12 +56,12 @@
 
 ### 進階：不用一行指令
 
-1. 把 GitHub 上的 repo clone 到 Touka 資料夾以外的地方，切到要安裝的版本，確認 commit 和 GitHub 上顯示的相同。
+1. 把 GitHub 上的 repo clone 到 Touka 資料夾以外的地方，切到上面那行指令裡的 commit（分支最新的程式可能有還沒做完的功能），確認和 GitHub 上顯示的相同。
 2. 先結束小幫手。用 Touka 資料夾以外的 Python 3.14（要有 tkinter，不要用 `.venv`）執行 `python -I -S ToukaLocal/install.py`，可以加 `--touka-folder "D:\Touka"`、`--autostart` 或 `--no-autostart`。不要從 Touka 資料夾安裝：那個資料夾有掛進容器，安裝程式會拒絕。`touka_local` 裡有 `__pycache__` 這類編譯過的檔時也會拒絕，刪掉再裝。
 
 ### 換版本（給維護的人）
 
-小幫手的檔改了要分兩個 commit：先跑 `python scripts/local_helper_pins.py --write`（會寫 `manifest.json`），把印出的雜湊清單貼進 `install.ps1`；提交後，再跑 `python scripts/local_helper_pins.py --commit <剛才的 commit>`，把印出的那一行換進上面的指令區塊。兩個 PR 都改了小幫手的檔時，後合併的那個要在合併後重做這兩步。Python 要重新釘的時機寫在 ADR-0329。
+小幫手的檔改了要分兩個 commit：先跑 `python scripts/local_helper_pins.py --write`（會寫 `manifest.json`），把印出的雜湊清單貼進 `install.ps1`；提交後，再跑 `python scripts/local_helper_pins.py --commit <剛才的 commit>`，加上 `--release "這版改了什麼"`（一行、120 字以內），把印出的那一行換進上面的指令區塊；它也會寫 `release.json`，一鍵更新從這裡知道有新版。每次發布 `touka_local/__init__.py` 的版號都要加大。還沒做完、不能給人用的，先把同一個檔的 `RELEASABLE` 設成 False，第二個 commit 就不做（ADR-0358）。兩個 PR 都改了小幫手的檔時，後合併的那個要在合併後重做這兩步。Python 要重新釘的時機寫在 ADR-0329。
 
 ## 配對
 

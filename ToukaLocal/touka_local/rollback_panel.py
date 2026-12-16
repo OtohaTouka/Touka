@@ -53,9 +53,10 @@ class RollbackPanel:
         self.label = ttk.Label(row, text="", wraplength=display.px(wrap - 140))
         self.label.pack(side="left")
         self.button = ttk.Button(row, text="", command=self.ask_to_switch)
-        self._show()
+        self.show()
 
-    def _show(self) -> None:
+    def show(self) -> None:
+        """重讀一次再顯示；一鍵更新換過版本之後也要叫。"""
         offer = self._book.offer()
         self.label.configure(text=version_text(__version__, offer, self._book))
         if offer is not None:
@@ -71,7 +72,7 @@ class RollbackPanel:
         offer = self._book.offer()
         if offer is None:
             self._say(refusal_text(VERSION_CHANGED))
-            self._show()
+            self.show()
             return
         problem = switch_problem(offer.mine, offer.other)
         if problem is not None:
@@ -92,4 +93,4 @@ class RollbackPanel:
         except Refused as exc:
             self._say(refusal_text(exc.code))
             return
-        self._show()
+        self.show()

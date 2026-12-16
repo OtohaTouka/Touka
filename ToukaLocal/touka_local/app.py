@@ -71,6 +71,9 @@ from touka_local.settings import (
 )
 from touka_local.signing import split_pairing_code
 from touka_local.tray import MENU, STEP_LEASE, STEP_QUIT, STEP_SHOW, STEP_STOP_ALL, Tray, icon_kind
+from touka_local.update_choices import UpdateChoices
+from touka_local.update_desk import UpdateDesk
+from touka_local.update_panel import UpdatePanel
 from touka_local.view import (
     APPROVAL_COLUMNS,
     APPROVAL_WINDOW_WIDTH,
@@ -593,6 +596,7 @@ class MainWindow:
         make_tray: Callable[[tk.Tk, Callable[[], None], Callable[[], None]], TrayView],
         lease: LeaseBook,
         version_book: VersionBook,
+        update_desk: UpdateDesk | None = None,
         pathext: tuple[str, ...] = (),
     ) -> None:
         self._root = root
@@ -649,8 +653,8 @@ class MainWindow:
             folders=self._folders_that_run_programs,
             wrap=_MAIN_WRAP,
         )
-        # 現在是哪一版、換回上一版（ADR-0358）
-        RollbackPanel(
+        # 現在是哪一版、換回上一版、更新（ADR-0358）
+        versions_row = RollbackPanel(
             frame,
             root=root,
             display=display,
@@ -659,6 +663,18 @@ class MainWindow:
             say=self._say,
             wrap=_MAIN_WRAP,
         )
+        if update_desk is not None:
+            UpdatePanel(
+                frame,
+                root=root,
+                display=display,
+                desk=update_desk,
+                dialogs=self._dialogs,
+                say=self._say,
+                notify=self._notify,
+                show_versions=versions_row.show,
+                wrap=_MAIN_WRAP,
+            )
         self._build_footer(frame)
         self._build_grants(frame)
         self._build_batches(frame)
@@ -1413,6 +1429,18 @@ def _prepare_main_window(root: tk.Tk, *, background: bool, paired: bool, show_re
         root.withdraw()
 
 
+def _make_update_desk(helper_dir: Path, book: VersionBook) -> UpdateDesk:
+    """一鍵更新（ADR-0358）；不是從版本資料夾跑起來的就不提供。"""
+    return UpdateDesk(
+        book=book,
+        choices=UpdateChoices(helper_dir, time.time),
+        helper_dir=helper_dir,
+        python_dir=Path(sys.base_prefix),
+        spawn=_spawn,
+        clock=time.monotonic,
+    )
+
+
 # 可以跑程式的資料夾的紀錄與基準（ADR-0353 PR 3b）
 EXEC_RECORDS_FOLDER: Final = "exec"
 
@@ -1499,6 +1527,8 @@ def main() -> int:
         root, background=background, paired=client is not None, show_ready=show_ready
     )
     root.report_callback_exception = _log_window_error
+    running = versions.running_digest(helper_dir, Path(versions.__file__))
+    version_book = VersionBook(helper_dir, running)
     MainWindow(
         root,
         service=service,
@@ -1514,9 +1544,8 @@ def main() -> int:
         tracker=AttentionTracker(clock=time.monotonic),
         make_tray=_make_tray,
         lease=lease,
-        version_book=VersionBook(
-            helper_dir, versions.running_digest(helper_dir, Path(versions.__file__))
-        ),
+        version_book=version_book,
+        update_desk=_make_update_desk(helper_dir, version_book) if running is not None else None,
         pathext=tuple(ext for ext in environ.get("PATHEXT", "").split(";") if ext),
     )
     # 視窗建好才開始接工作，出錯離開也先停：啟動檔會跳訊息，那段時間沒有視窗能看、能按停止

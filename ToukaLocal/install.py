@@ -68,8 +68,6 @@ _OLD_PAIRING_NOTE: Final = (
 _STARTUP_FOLDER: Final = ("Microsoft", "Windows", "Start Menu", "Programs", "Startup")
 # 和 presence.py 的 BACKGROUND_FLAG 相同（同上，測試釘住）
 _BACKGROUND_FLAG: Final = "--background"
-_STAGED_SUFFIX: Final = ".new"
-_OLD_SUFFIX: Final = ".old"
 _DRIVE: Final = re.compile(r"[A-Za-z]:")
 _UNQUOTABLE: Final = re.compile(r'["%&^!\r\n]')
 # 清理只認這幾種名稱
@@ -163,30 +161,6 @@ def finish_message(launcher: str, *, on_desktop: bool) -> str:
     return f"已安裝。啟動檔：{launcher}\n{note}"
 
 
-def _is_link(path: Path) -> bool:
-    return path.is_symlink() or path.is_junction()
-
-
-def remove_tree(folder: Path) -> None:
-    """刪資料夾，不跟著連結走；unlink 只刪連結本身（junction 也是），指向的內容不動。"""
-    if _is_link(folder):
-        folder.unlink()
-        return
-    for entry in folder.iterdir():
-        if not _is_link(entry) and entry.is_dir():
-            remove_tree(entry)
-        else:
-            entry.unlink()
-    folder.rmdir()
-
-
-def _clear(path: Path) -> None:
-    if _is_link(path) or path.is_dir():
-        remove_tree(path)
-    elif path.exists():
-        path.unlink()
-
-
 def _read_source(file: Path) -> bytes:
     """指紋照 GitHub 上的 LF 算；Windows 的 clone 可能是 CRLF。"""
     try:
@@ -212,47 +186,10 @@ def read_package(source: Path) -> Package:
             raise InstallRefused(msg)
     launcher = {
         versions.LAUNCHER_FILE: contents.pop(versions.LAUNCHER_FILE),
-        "versions.py": contents[f"{versions.PACKAGE}/versions.py"],
+        **{name: contents[f"{versions.PACKAGE}/{name}"] for name in ("versions.py", "fsops.py")},
     }
     files = {versions.MANIFEST_FILE: data, **contents}
     return Package(versions.digest_of(data), files, launcher)
-
-
-def write_synced(file: Path, data: bytes) -> None:
-    """寫完就落盤：斷電後不能是「指標換好了、檔案是空的」。"""
-    file.parent.mkdir(parents=True, exist_ok=True)
-    with file.open("wb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
-
-
-def _present(path: Path) -> bool:
-    return _is_link(path) or path.exists()
-
-
-def _put_back(old: Path, folder: Path) -> None:
-    if _present(old) and not _present(folder):
-        old.rename(folder)
-
-
-def place(folder: Path, files: Mapping[str, bytes]) -> None:
-    """寫好整份才換上，舊的先改名留著（``clean_up`` 才刪）；還沒換上就中斷時，舊的改回來。"""
-    staged = folder.with_name(folder.name + _STAGED_SUFFIX)
-    old = folder.with_name(folder.name + _OLD_SUFFIX)
-    # 上次斷在兩次改名之間的話，那是唯一的一份，不能刪
-    _put_back(old, folder)
-    _clear(staged)
-    _clear(old)
-    for name, data in files.items():
-        write_synced(staged / name, data)
-    try:
-        if _present(folder):
-            folder.rename(old)
-        staged.rename(folder)
-    except BaseException:
-        _put_back(old, folder)
-        raise
 
 
 def is_installed(helper: Path, app: Path, package: Package) -> bool:
@@ -303,12 +240,12 @@ def install_version(helper: Path, app: Path, package: Package) -> None:
         versions.verify(helper, package.digest)
     except versions.VersionUnusable:
         # 已經有的要核對過才留用：名稱就是內容的指紋，過了內容就一定相同
-        place(helper / versions.folder_name(package.digest), package.files)
+        fsops.place_files(helper / versions.folder_name(package.digest), package.files)
         versions.verify(helper, package.digest)
     try:
         pointer = _next_pointer(before or "", package.digest)
         fsops.durable_replace_text(file, versions.pointer_text(pointer))
-        place(app, package.launcher)
+        fsops.place_files(app, package.launcher)
     except BaseException:
         if not is_installed(helper, app, package):
             if before is None:
@@ -329,7 +266,7 @@ def clean_up(helper: Path) -> str:
     for entry in sorted(helper.iterdir()):
         if _LEFTOVER.fullmatch(entry.name) and entry.name not in keep:
             try:
-                _clear(entry)
+                fsops.clear(entry)
             except OSError:
                 note += f"舊的程式刪不掉，留在 {entry}。請自己刪掉，不然下次可能裝不了。\n"
     return note
@@ -408,7 +345,7 @@ def is_our_launcher(data: bytes, app_dir: str, encoding: str = "oem") -> bool:
 
 def has_our_launcher(path: Path, app_dir: str, encoding: str = "oem") -> bool:
     """開機啟動目前開著嗎：那裡有我們的啟動檔才算。"""
-    if _is_link(path) or not path.is_file():
+    if fsops.is_link(path) or not path.is_file():
         return False
     return is_our_launcher(path.read_bytes(), app_dir, encoding)
 
@@ -435,7 +372,7 @@ def apply_autostart(
 ) -> str:
     """寫入或移除開機啟動檔；別人的同名檔不蓋也不刪。回傳要告訴人的話。"""
     ours = has_our_launcher(path, app_dir, encoding)
-    taken = (_is_link(path) or path.exists()) and not ours
+    taken = (fsops.is_link(path) or path.exists()) and not ours
     if want:
         if taken:
             return f"開機啟動資料夾裡已經有別的 {_LAUNCHER_NAME}，沒有覆蓋，請自己確認：{path}\n"
