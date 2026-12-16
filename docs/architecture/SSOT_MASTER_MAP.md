@@ -734,7 +734,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | 小幫手的底線與總量 | `ToukaLocal/touka_local/floors.py`（數字只在這裡，協議改不到） |
 | 小幫手能用的模組與 Tcl 窄口（ADR-0312、ADR-0338） | `tests/lint/test_touka_local_boundary.py`（允許清單；只有 `touka_local/tray.py` 能叫 `tk systray`、`tk sysnotify`）；按鈕指令名稱的執行時核對在 `touka_local/tray.py` 的 `_checked` |
 | 系統匣的字（ADR-0338） | `ToukaLocal/touka_local/view.py` 的 `TRAY_*`、`_TRAY_SHORT`、`_TRAY_ORDER`、`tray_tooltip`、`tray_notice` |
-| 小幫手要安裝的檔案 | `ToukaLocal/install.py` 的 `ALLOWED_FILES`；`install.ps1` 的雜湊清單由 `scripts/local_helper_pins.py` 產生，測試核對（ADR-0329） |
+| 小幫手要安裝的檔案、版面與格式的號碼 | `ToukaLocal/manifest.json`（`local_helper_pins.py --write` 從原始碼產生）；`LAYOUT` 在 `touka_local/versions.py`，`STATE_FORMAT`、`SECURITY_LEVEL` 在 `touka_local/__init__.py`；怎麼讀與核對只有 `versions.py` 一份（ADR-0358）；`install.ps1` 的雜湊清單由 `scripts/local_helper_pins.py` 產生，測試核對（ADR-0329） |
 | 一行指令的樣板、釘住的 Python | 樣板在 `scripts/local_helper_pins.py` 的 `ONE_LINE_TEMPLATE`（README 只能有一份）；Python 版本、網址、sha256 在 `ToukaLocal/install.ps1` 頂端（ADR-0329） |
 | 開機啟動的位置 | `ToukaLocal/install.py` 的 `_STARTUP_FOLDER`，小幫手 `settings.py` 的 `STARTUP_FOLDER` 另存一份，測試核對（ADR-0329） |
 

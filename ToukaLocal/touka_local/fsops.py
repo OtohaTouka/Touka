@@ -150,6 +150,26 @@ def durable_write_text(path: Path, text: str) -> None:
         previous.unlink(missing_ok=True)
 
 
+def durable_replace_text(path: Path, text: str) -> None:
+    """``durable_write_text``，失敗時正式檔還是舊內容、也不留暫存檔（版本指標，ADR-0358）。
+
+    防毒同時開著兩個檔時，就位與放回去可能都失敗，舊內容只剩改了名的那份：再放一次。還是放不回去，
+    暫存檔就是唯一讀得到的一份，不能刪。
+    """
+    temporary = temporary_path(path)
+    if temporary.exists() and not path.exists():
+        # 上次當機留下的唯一一份：收不回來就停在這裡，下面才能放心刪暫存檔
+        temporary.rename(path)
+    try:
+        durable_write_text(path, text)
+    except OSError:
+        previous = previous_path(path)
+        if not path.exists() and previous.exists():
+            previous.rename(path)
+        temporary.unlink(missing_ok=True)
+        raise
+
+
 def read_durable_text(path: Path) -> str:
     """讀 ``durable_write_text`` 寫的檔；正式檔不在就讀暫存檔。"""
     try:

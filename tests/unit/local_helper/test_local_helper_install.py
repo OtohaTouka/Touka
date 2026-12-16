@@ -2,14 +2,9 @@
 
 from __future__ import annotations
 
-import runpy
 import sys
-import types
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING
-
-if sys.platform == "win32":
-    import _winapi
 
 import install as installer
 import pytest
@@ -27,8 +22,6 @@ from touka_local.winapi import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-_LOCAL = Path(__file__).resolve().parents[3] / "ToukaLocal"
 
 is_windows = sys.platform == "win32"
 
@@ -241,35 +234,6 @@ def test_install_refuses_paths_a_launcher_cannot_quote(appdata: str) -> None:
         )
 
 
-def test_allowed_files_are_exactly_the_helper_sources() -> None:
-    found = {
-        path.relative_to(_LOCAL).as_posix()
-        for path in _LOCAL.rglob("*.py")
-        if path.name != "install.py" and "__pycache__" not in path.parts
-    }
-    assert set(installer.ALLOWED_FILES) == found
-
-
-def test_install_copies_only_allowed_files(tmp_path: Path) -> None:
-    source = tmp_path / "src"
-    for relative in installer.ALLOWED_FILES:
-        target = source / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(f"# {relative}\n", encoding="utf-8")
-    (source / "evil.py").write_text("x", encoding="utf-8")
-    app = tmp_path / "app"
-    (app / "touka_local").mkdir(parents=True)
-    (app / "stale.py").write_text("old", encoding="utf-8")
-    installer.copy_allowed(source, app)
-    copied = {p.relative_to(app).as_posix() for p in app.rglob("*") if p.is_file()}
-    assert copied == set(installer.ALLOWED_FILES)
-
-
-def test_install_refuses_when_a_file_is_missing(tmp_path: Path) -> None:
-    with pytest.raises(installer.InstallRefused):
-        installer.copy_allowed(tmp_path / "empty", tmp_path / "app")
-
-
 @pytest.mark.parametrize(("isolated", "no_site"), [(0, 1), (1, 0), (0, 0)])
 def test_install_needs_isolated_python(isolated: int, no_site: int) -> None:
     with pytest.raises(installer.InstallRefused):
@@ -331,47 +295,12 @@ def test_finish_message_mentions_a_missing_desktop() -> None:
     assert "L.cmd" in message
 
 
-def test_helper_checks_isolation_before_loading_anything() -> None:
-    source = (Path(installer.__file__).parent / "__main__.py").read_text(encoding="utf-8")
-    assert source.index("sys.flags.isolated") < source.index("from touka_local")
-
-
 def test_update_settings_keeps_pairing_left_in_a_temporary_file(tmp_path: Path) -> None:
     file = tmp_path / "settings.json"
     save_settings(file, Settings(port=8123, token="t" * 43, touka_folder="D:\\Old"))
     file.rename(file.with_name("settings.json.new"))
     installer.update_settings(file, "D:\\Touka")
     assert load_settings(file) == Settings(port=8123, token="t" * 43, touka_folder="D:\\Touka")
-
-
-def _run_entry(monkeypatch, *, isolated: int) -> tuple[object, list[bool]]:
-    called: list[bool] = []
-    fake = types.ModuleType("touka_local.app")
-
-    def main() -> int:
-        called.append(True)
-        return 7
-
-    fake.main = main  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "touka_local.app", fake)
-    monkeypatch.setattr(sys, "platform", "win32")
-    # 只換 isolated：runpy 第一次 import 東西時還要讀其他旗標
-    flags = {name: getattr(sys.flags, name) for name in sys.flags.__match_args__}
-    monkeypatch.setattr(sys, "flags", types.SimpleNamespace(**{**flags, "isolated": isolated}))
-    entry = Path(installer.__file__).parent / "__main__.py"
-    with pytest.raises(SystemExit) as caught:
-        runpy.run_path(str(entry))
-    return caught.value.code, called
-
-
-def test_helper_starts_in_isolated_mode(monkeypatch) -> None:
-    assert _run_entry(monkeypatch, isolated=1) == (7, [True])
-
-
-def test_helper_refuses_to_start_without_isolated_mode(monkeypatch) -> None:
-    code, called = _run_entry(monkeypatch, isolated=0)
-    assert isinstance(code, str)
-    assert called == []
 
 
 def test_environment_knows_where_python_is(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -401,25 +330,6 @@ def test_install_never_turns_the_switch_on() -> None:
     source = Path(installer.__file__).read_text(encoding="utf-8")
     assert settings_module.MODE_FOLLOWING_FILE not in source
     assert not hasattr(installer, "ensure_mode_following")
-
-
-def test_reinstall_leaves_the_key_switch_and_reset_alone(tmp_path: Path) -> None:
-    helper = tmp_path / "ToukaLocal"
-    key_file = helper / settings_module.DECISION_KEY_FILE
-    switch_file = helper / settings_module.MODE_FOLLOWING_FILE
-    reset_file = helper / settings_module.MODE_RESET_FILE
-    settings_module.save_decision_key(key_file, bytes(range(32)))
-    settings_module.save_mode_following(switch_file, enabled=False)
-    settings_module.save_mode_reset(reset_file, 1234.5)
-    before = {file: file.read_bytes() for file in (key_file, switch_file, reset_file)}
-    source = tmp_path / "src"
-    for relative in installer.ALLOWED_FILES:
-        target = source / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(f"# {relative}\n", encoding="utf-8")
-    installer.copy_allowed(source, helper / "app")
-    installer.update_settings(helper / "settings.json", "D:\\Touka")
-    assert {file: file.read_bytes() for file in before} == before
 
 
 # --- 一行指令安裝：互動詢問、開機自動啟動、整個換掉 app（ADR-0329） ---
@@ -670,126 +580,6 @@ def test_autostart_is_on_only_when_our_launcher_is_there(tmp_path: Path) -> None
     assert installer.has_our_launcher(target, APP_DIR, "ascii")
 
 
-def _helper_sources(source: Path, marker: str) -> None:
-    for relative in installer.ALLOWED_FILES:
-        target = source / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(f"# {marker} {relative}\n", encoding="utf-8")
-
-
-def _files(folder: Path) -> dict[str, bytes]:
-    files = (p for p in folder.rglob("*") if p.is_file())
-    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in files}
-
-
-def test_failed_copy_keeps_the_old_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    app = tmp_path / "app"
-    _helper_sources(tmp_path / "old", "old")
-    installer.copy_allowed(tmp_path / "old", app)
-    before = _files(app)
-    _helper_sources(tmp_path / "new", "new")
-    written: list[Path] = []
-    real_write = Path.write_bytes
-
-    def flaky_write(self: Path, data: bytes) -> int:
-        if len(written) == 3:
-            msg = "disk full"
-            raise OSError(msg)
-        written.append(self)
-        return real_write(self, data)
-
-    monkeypatch.setattr(Path, "write_bytes", flaky_write)
-    with pytest.raises(OSError, match="disk full"):
-        installer.copy_allowed(tmp_path / "new", app)
-    monkeypatch.undo()
-    assert _files(app) == before
-
-
-def test_copy_cleans_up_leftovers_from_a_failed_run(tmp_path: Path) -> None:
-    app = tmp_path / "app"
-    (tmp_path / "app.new" / "junk").mkdir(parents=True)
-    (tmp_path / "app.old").mkdir()
-    (tmp_path / "app.old" / "x.py").write_text("x", encoding="utf-8")
-    _helper_sources(tmp_path / "src", "new")
-    installer.copy_allowed(tmp_path / "src", app)
-    assert not (tmp_path / "app.new").exists()
-    assert not (tmp_path / "app.old").exists()
-    assert set(_files(app)) == set(installer.ALLOWED_FILES)
-
-
-def test_replacing_the_app_does_not_follow_links(tmp_path: Path) -> None:
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "keep.txt").write_text("keep", encoding="utf-8")
-    app = tmp_path / "app"
-    app.mkdir()
-    try:
-        (app / "linked").symlink_to(outside, target_is_directory=True)
-    except OSError:
-        pytest.skip("這台電腦不能建符號連結")
-    _helper_sources(tmp_path / "src", "new")
-    installer.copy_allowed(tmp_path / "src", app)
-    assert (outside / "keep.txt").read_text(encoding="utf-8") == "keep"
-    assert not (app / "linked").exists()
-
-
-@pytest.mark.skipif(not is_windows, reason="只有 Windows 有 junction")
-def test_replacing_the_app_does_not_follow_junctions(tmp_path: Path) -> None:
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "keep.txt").write_text("keep", encoding="utf-8")
-    app = tmp_path / "app"
-    app.mkdir()
-    _winapi.CreateJunction(str(outside), str(app / "linked"))
-    _helper_sources(tmp_path / "src", "new")
-    installer.copy_allowed(tmp_path / "src", app)
-    assert (outside / "keep.txt").read_text(encoding="utf-8") == "keep"
-
-
-def test_failed_swap_puts_the_old_app_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    app = tmp_path / "app"
-    _helper_sources(tmp_path / "old", "old")
-    installer.copy_allowed(tmp_path / "old", app)
-    before = _files(app)
-    _helper_sources(tmp_path / "new", "new")
-    real_rename = Path.rename
-    calls: list[Path] = []
-
-    def flaky_rename(self: Path, target: Path) -> Path:
-        calls.append(self)
-        if self.name == "app.new":
-            msg = "locked"
-            raise OSError(msg)
-        return real_rename(self, target)
-
-    monkeypatch.setattr(Path, "rename", flaky_rename)
-    with pytest.raises(OSError, match="locked"):
-        installer.copy_allowed(tmp_path / "new", app)
-    monkeypatch.undo()
-    assert _files(app) == before
-
-
-def test_an_old_app_that_cannot_be_removed_is_reported(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    app = tmp_path / "app"
-    _helper_sources(tmp_path / "old", "old")
-    installer.copy_allowed(tmp_path / "old", app)
-    _helper_sources(tmp_path / "new", "new")
-    real_remove = installer.remove_tree
-
-    def stubborn(folder: Path) -> None:
-        if folder.name == "app.old":
-            msg = "in use"
-            raise OSError(msg)
-        real_remove(folder)
-
-    monkeypatch.setattr(installer, "remove_tree", stubborn)
-    note = installer.copy_allowed(tmp_path / "new", app)
-    assert "app.old" in note
-    assert b"# new" in (app / "__main__.py").read_bytes()
-
-
 # --- run() 的接線：先問完、檢查完才複製；開機啟動的預設來自現有的啟動檔 ---
 
 
@@ -830,9 +620,8 @@ def _wire_run(
         events.append(f"has:{PureWindowsPath(str(path)).name}:{app_dir == plan.app_dir}")
         return True
 
-    def copy(_source: Path, app: Path) -> str:
-        events.append(f"copy:{app.name}")
-        return ""
+    def install(_helper: Path, app: Path, _package: object) -> None:
+        events.append(f"install:{app.name}")
 
     def autostart(_path: Path, *, want: bool, data: bytes, app_dir: str) -> str:
         events.append(f"autostart:{want}")
@@ -841,7 +630,19 @@ def _wire_run(
     monkeypatch.setattr(installer, "_console_ask", lambda: ask)
     monkeypatch.setattr(installer, "_plan", fake_plan)
     monkeypatch.setattr(installer, "has_our_launcher", has_ours)
-    monkeypatch.setattr(installer, "copy_allowed", copy)
+
+    def read(_source: Path) -> installer.Package:
+        events.append("read")
+        return installer.Package("0" * 64, {}, {})
+
+    def clean(_helper: Path) -> str:
+        events.append("clean")
+        return "舊的刪不掉\n"
+
+    monkeypatch.setattr(installer, "read_package", read)
+    monkeypatch.setattr(installer, "clean_up", clean)
+    monkeypatch.setattr(installer, "install_version", install)
+    monkeypatch.setattr(installer, "opens_new", lambda *_args: "install:app" in events)
     monkeypatch.setattr(installer, "apply_autostart", autostart)
     monkeypatch.setattr(
         installer,
@@ -860,16 +661,18 @@ def test_run_refuses_before_copying_anything(
 
 
 def test_run_asks_everything_before_copying(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     events = _wire_run(tmp_path, monkeypatch)
     settings_file = tmp_path / "local" / "ToukaLocal" / "settings.json"
     save_settings(settings_file, Settings(port=8000, token=None, touka_folder="D:\\Touka"))
     assert installer.run([]) == 0
-    assert [e.split(":")[0] for e in events] == ["ask", "plan", "has", "ask", "copy", "autostart"]
+    steps = ["ask", "plan", "has", "ask", "read", "install", "autostart", "clean"]
+    assert "舊的刪不掉" in capsys.readouterr().out
+    assert [e.split(":")[0] for e in events] == steps
     assert events[2] == f"has:{installer._LAUNCHER_NAME}:True"
     # 開機啟動目前開著，按 Enter 維持原狀
-    assert events[-1] == "autostart:True"
+    assert "autostart:True" in events
 
 
 def test_run_finishes_when_the_desktop_launcher_cannot_be_written(
@@ -880,7 +683,7 @@ def test_run_finishes_when_the_desktop_launcher_cannot_be_written(
     (tmp_path / "profile" / "Desktop" / installer._LAUNCHER_NAME).mkdir(parents=True)
     assert installer.run(["--touka-folder", "D:\\Touka", "--no-autostart"]) == 0
     assert "桌面的啟動檔寫不進去" in capsys.readouterr().out
-    assert events[-1] == "autostart:False"
+    assert "autostart:False" in events
 
 
 def test_run_writes_the_background_flag_only_into_the_startup_launcher(
@@ -949,3 +752,35 @@ def test_a_kept_pairing_without_a_key_is_pointed_out(
     note = installer.old_pairing_note(helper)
     assert ("重新產生配對碼" in note) is warned
     assert note == "" or note.endswith("\n")
+
+
+@pytest.mark.parametrize("error", [OSError("read only"), KeyboardInterrupt()])
+def test_a_failure_after_the_swap_does_not_say_not_installed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error: BaseException,
+) -> None:
+    _wire_run(tmp_path, monkeypatch)
+
+    def broken(_file: Path, _folder: str) -> None:
+        raise error
+
+    monkeypatch.setattr(installer, "update_settings", broken)
+    assert installer.run(["--touka-folder", "D:\\Touka", "--no-autostart"]) == 1
+    shown = capsys.readouterr().err
+    assert "新版已經裝好" in shown
+    assert "沒有安裝" not in shown
+
+
+def test_a_failure_before_the_swap_says_not_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _wire_run(tmp_path, monkeypatch)
+
+    def broken(_source: Path) -> None:
+        raise installer.InstallRefused("檔案和清單不符")
+
+    monkeypatch.setattr(installer, "read_package", broken)
+    assert installer.run(["--touka-folder", "D:\\Touka", "--no-autostart"]) == 1
+    assert capsys.readouterr().err.startswith("沒有安裝：")

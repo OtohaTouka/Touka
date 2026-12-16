@@ -1,9 +1,9 @@
 """本機小幫手一行指令安裝的釘住值（ADR-0329）。
 
-印出 ``ToukaLocal/install.ps1`` 該有的雜湊清單，以及 README 那一行指令。測試對不上時，
-照這裡印出來的改。只讀檔、跑唯讀的 git；用 AST 讀 ``ALLOWED_FILES``，不匯入小幫手的程式。
+產生 ``ToukaLocal/manifest.json``（版本清單，ADR-0358），印出 ``install.ps1`` 該有的雜湊清單與
+README 那一行指令。測試對不上時，照這裡的改。跑唯讀的 git；用 AST 讀常數，不匯入小幫手的程式。
 
-    python scripts/local_helper_pins.py              印 install.ps1 的雜湊清單
+    python scripts/local_helper_pins.py --write      寫 manifest.json，再印 install.ps1 的雜湊清單
     python scripts/local_helper_pins.py --commit C   另外印指向 commit C 的那一行
 """
 
@@ -12,14 +12,18 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
+import json
+import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 ROOT: Final = Path(__file__).resolve().parents[1]
 LOCAL: Final = ROOT / "ToukaLocal"
-INSTALLER: Final = LOCAL / "install.py"
+LAUNCHER: Final = "__main__.py"
+MANIFEST: Final = "manifest.json"
+PACKAGE: Final = "touka_local"
 BOOTSTRAP: Final = LOCAL / "install.ps1"
 BOOTSTRAP_IN_REPO: Final = "ToukaLocal/install.ps1"
 RAW_BASE: Final = "https://raw.githubusercontent.com/OtohaTouka/Touka"
@@ -37,20 +41,52 @@ ONE_LINE_TEMPLATE: Final = (
 )
 
 
-def allowed_files() -> tuple[str, ...]:
-    """install.py 的 ALLOWED_FILES（用 AST 讀，不執行它）。"""
-    tree = ast.parse(INSTALLER.read_text(encoding="utf-8"))
-    for node in tree.body:
-        target = node.target if isinstance(node, ast.AnnAssign) else None
-        if isinstance(target, ast.Name) and target.id == "ALLOWED_FILES" and node.value:
-            return tuple(ast.literal_eval(node.value))
-    msg = "install.py 裡找不到 ALLOWED_FILES"
-    raise SystemExit(msg)
+def package_files() -> tuple[str, ...]:
+    """版本資料夾裡的程式檔。"""
+    return tuple(f"{PACKAGE}/{path.name}" for path in sorted((LOCAL / PACKAGE).glob("*.py")))
 
 
 def bootstrap_files() -> tuple[str, ...]:
-    """一行指令要下載的小幫手檔案：程式本身加上安裝程式。"""
-    return (*allowed_files(), "install.py")
+    """一行指令要下載的小幫手檔案：啟動檔、清單、程式、安裝程式。"""
+    return (LAUNCHER, MANIFEST, *package_files(), "install.py")
+
+
+def constant(relative: str, name: str) -> Any:
+    """小幫手某個檔裡的模組層常數（用 AST 讀，不執行它）。"""
+    for node in ast.parse((LOCAL / relative).read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
+            target = node.targets[0] if isinstance(node, ast.Assign) else node.target
+            if isinstance(target, ast.Name) and target.id == name:
+                return ast.literal_eval(node.value)
+    msg = f"{relative} 裡找不到 {name}"
+    raise SystemExit(msg)
+
+
+def bootstrap_constant(name: str) -> str:
+    """install.ps1 裡的 ``$名稱 = '值'``。"""
+    found = re.search(
+        rf"^\${name} = '([^']*)'\r?$", BOOTSTRAP.read_text(encoding="utf-8-sig"), re.M
+    )
+    if found is None:
+        msg = f"install.ps1 找不到 ${name}"
+        raise SystemExit(msg)
+    return found.group(1)
+
+
+def manifest_text() -> str:
+    """manifest.json 該有的內容。"""
+    payload = {
+        "layout": constant(f"{PACKAGE}/versions.py", "LAYOUT"),
+        "state_format": constant(f"{PACKAGE}/__init__.py", "STATE_FORMAT"),
+        "security_level": constant(f"{PACKAGE}/__init__.py", "SECURITY_LEVEL"),
+        "protocol": constant(f"{PACKAGE}/protocol.py", "PROTOCOL_VERSION"),
+        "version": constant(f"{PACKAGE}/__init__.py", "__version__"),
+        "python": bootstrap_constant("PythonVersion"),
+        "python_sha256": bootstrap_constant("PythonSha256").lower(),
+        "launcher_sha256": file_sha256(LAUNCHER).lower(),
+        "files": {name: file_sha256(name).lower() for name in package_files()},
+    }
+    return json.dumps(payload, indent=2) + "\n"
 
 
 def lf_sha256(data: bytes) -> str:
@@ -90,7 +126,10 @@ def main(argv: list[str] | None = None) -> int:
     """印出釘住值。"""
     parser = argparse.ArgumentParser()
     parser.add_argument("--commit", help="README 要指向的 40 字 commit")
+    parser.add_argument("--write", action="store_true", help="先寫 manifest.json")
     arguments = parser.parse_args(argv)
+    if arguments.write:
+        (LOCAL / MANIFEST).write_text(manifest_text(), encoding="utf-8", newline="\n")
     print(hash_block())
     if arguments.commit:
         sha256 = hashlib.sha256(blob_at(arguments.commit, BOOTSTRAP_IN_REPO)).hexdigest().upper()

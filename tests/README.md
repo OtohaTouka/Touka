@@ -336,6 +336,11 @@ tests/
 | `unit/local_helper/test_local_helper_approval_view.py` | ADR-0312：一次一個核准視窗、冷卻、自動拒絕、畫面文字消毒 |
 | `unit/local_helper/test_local_helper_service.py` | ADR-0312：工作分派、按核准才確認、確認成功才動手、取消 |
 | `unit/local_helper/test_local_helper_install.py` | ADR-0312：Windows 呼叫的純函式、設定檔、安裝規則；ADR-0329：問 Touka 資料夾、開機自動啟動、app 整個換過去 |
+| `unit/local_helper/test_local_helper_install_versions.py` | ADR-0358：安裝程式放版本資料夾、換指標與啟動檔；每一步中斷（含 Ctrl+C）之後剩下什麼；清理；真的跑一次 `install.py`（只在 Windows） |
+| `unit/local_helper/test_local_helper_versions.py` | ADR-0358：清單與指標的嚴格讀法、整個版本資料夾的核對、啟動檔打不開時的訊息、舊啟動檔依賴的東西 |
+| `unit/local_helper/test_local_helper_rollback.py` | ADR-0358：換回上一版：重讀指標、重新核對、不能換的情況、寫不進去時照實說、確認框的字 |
+| `unit/local_helper/test_local_helper_rollback_panel.py` | ADR-0358：主視窗的版本列與確認框（真 Tk、只在 Windows） |
+| `unit/local_helper/test_local_helper_state_format.py` | ADR-0358：小幫手寫在磁碟上的每一種紀錄，和 `STATE_FORMAT` 一起釘住（寫檔的函式、決定內容的函式、檔名與格式號） |
 | `unit/local_helper/test_local_helper_presence.py` | ADR-0312 補註（2026-11-24）：小幫手退到背景，什麼時候顯示、叫出或最小化浮出主視窗，按 × 收起或最小化；ADR-0338：原生對話框開著的標記 |
 | `unit/local_helper/test_local_helper_folder_report.py` | ADR-0330：小幫手回報開放名單：內容、壞資料只少那一筆、什麼時候送、修改次數、送失敗不影響輪詢、回報端點 |
 | `unit/local_helper/test_local_helper_revoke.py` | ADR-0330 2b：設定頁縮小開放名單：驗章、名稱與路徑都要對上、只會縮小、一次性號碼、主視窗說明 |
