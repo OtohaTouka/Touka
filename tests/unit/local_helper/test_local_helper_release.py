@@ -63,11 +63,9 @@ def _flag_problems(read: Callable[[str], str | None], names: list[str], where: s
 
 
 def _less_safe(repo: Repo, new: Any, old: Any) -> bool:
-    mine, theirs = (
-        versions.parse_manifest((repo.at(release.commit, "manifest.json") or "").encode())
-        for release in (new, old)
-    )
-    return mine.security_level < theirs.security_level or mine.state_format < theirs.state_format
+    """只讀這兩個號碼：以後清單多了欄位，上一版的照樣比得了。"""
+    mine, before = (json.loads(repo.at(r.commit, "manifest.json") or "{}") for r in (new, old))
+    return any(mine[name] < before[name] for name in ("security_level", "state_format"))
 
 
 def _version_problems(repo: Repo, release: Any, branches: tuple[str, ...]) -> list[str]:
@@ -234,6 +232,15 @@ def test_new_content_needs_a_higher_number(fake: Fake) -> None:
 def test_numbers_are_not_compared_as_text(fake: Fake) -> None:
     fake.publish("0.9.1")
     assert "version against dev" in fake.problems()
+
+
+def test_a_list_with_other_fields_can_still_be_followed(fake: Fake) -> None:
+    """清單的欄位改過之後，上一版的現在讀不懂，正常發布不能因此紅。"""
+    fake.run("switch", "dev")
+    fake.publish("0.10.1", retired="x")
+    fake.run("switch", "-c", "next")
+    fake.publish("0.10.2")
+    assert fake.problems() == []
 
 
 @pytest.mark.parametrize("field", ["security_level", "state_format"])

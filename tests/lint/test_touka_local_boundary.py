@@ -233,6 +233,7 @@ BANNED_ATTRIBUTES = frozenset(
         # 會走系統代理、跟隨轉址的連線
         "HTTPSHandler",
         "urlopen",
+        "urlretrieve",
     }
 )
 # Tk 也會把這兩個交給 Tcl（record 轉給直譯器、send 把腳本送給直譯器），只准用在小幫手自己的物件上
@@ -938,6 +939,7 @@ def test_guard_allows_ctypes_in_the_windows_file(tmp_path: Path) -> None:
         ("connection.py", "import urllib.request\nurllib.request.urlopen('x')", False),
         ("connection.py", "from urllib.request import urlopen", False),
         ("connection.py", "import urllib.request\nurllib.request.HTTPSHandler()", False),
+        ("connection.py", "import urllib.request\nurllib.request.urlretrieve('x', f)", False),
         ("updater.py", "import http.client\nf(http)", False),
     ],
 )
@@ -1945,6 +1947,11 @@ _EXACTLY = {
     "_opener": [
         ("connection.py", "ToukaClient.__init__"),
         ("connection.py", "ToukaClient._exchange"),
+    ],
+    "_exchange": [("connection.py", "ToukaClient._post")],
+    "_DeadlineRequest": [
+        ("connection.py", "ToukaClient._post"),
+        ("connection.py", "_DeadlineHandler.http_open"),
     ],
     "ssl": [("updater.py", "_Connection.__init__")],
     "HTTPSConnection": [("updater.py", "_Connection")],

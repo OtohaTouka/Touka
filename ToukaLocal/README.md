@@ -62,11 +62,11 @@
 
 ### 換版本（給維護的人）
 
-小幫手的檔改了要分兩個 commit：先跑 `python scripts/local_helper_pins.py --write`（會寫 `manifest.json`），把印出的雜湊清單貼進 `install.ps1`；提交後，再跑 `python scripts/local_helper_pins.py --commit <剛才的 commit>`，加上 `--release "這版改了什麼"`（一行、120 字以內），把印出的那一行換進上面的指令區塊；它也會寫 `release.json`，一鍵更新從這裡知道有新版。每次發布 `touka_local/__init__.py` 的版號都要加大。還沒做完、不能給人用的，先把同一個檔的 `RELEASABLE` 設成 False，第二個 commit 就不做（ADR-0358）。發布前看一次 `git diff <上次發布的 commit> <這次的> -- ToukaLocal`：PR 的差異看不到中間那幾個 commit 帶進來的東西。兩個 PR 都改了小幫手的檔時，後合併的那個要在合併後重做這兩步。Python 要重新釘的時機寫在 ADR-0329。
+小幫手的檔改了要分兩個 commit：先跑 `python scripts/local_helper_pins.py --write`（會寫 `manifest.json`），把印出的雜湊清單貼進 `install.ps1`；提交後，再跑 `python scripts/local_helper_pins.py --commit <剛才的 commit>`，加上 `--release "這版改了什麼"`（一行、120 字以內），把印出的那一行換進上面的指令區塊；它也會寫 `release.json`，一鍵更新從這裡知道有新版。每次發布 `touka_local/__init__.py` 的版號都要加大。還沒做完、不能給人用的，先把同一個檔的 `RELEASABLE` 設成 False，第二個 commit 就不做（ADR-0358）。發布前看一次 `git diff <上次發布的 commit> <這次的> -- ToukaLocal`（上次的看 dev 與 main 上的 `release.json`，不是自己分支上的）：PR 的差異看不到中間那幾個 commit 帶進來的東西。兩個 PR 都改了小幫手的檔時，後合併的那個要在合併後重做這兩步。Python 要重新釘的時機寫在 ADR-0329。
 
 - **撤回壞掉的版本**：發一個版號更高的，不要把 `release.json` 改回去；已經裝上的人只會往上換。
 - **PR 還沒做完、又要發安全修補**：從上次發布的 commit 開分支修、照上面兩步發布，再合進 dev。
-- **試還沒做完的版本**：開一條不合併的分支，`release.json` 與 README 指自己的 commit，試用的小幫手改成看那條分支。
+- **試還沒做完的版本**：開一條不合併的分支，把 `RELEASABLE` 改成 True（不然工具不寫），`release.json` 與 README 指自己的 commit，試用的小幫手改成看那條分支。
 
 ## 配對
 
