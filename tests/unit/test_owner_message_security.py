@@ -85,8 +85,8 @@ def test_an_empty_token_never_matches(empty: str | None) -> None:
     assert not in_current_scope(sent_state(scope_token=empty), scope)
 
 
-def _calls(name: str) -> set[str]:
-    """``ToukaProxy/src`` 裡呼叫或直接匯入 ``name`` 的檔案."""
+def _calls(name: str, *, imports: bool = True) -> set[str]:
+    """``ToukaProxy/src`` 裡呼叫 ``name`` 的檔案；匯入的也算（可能當參數交出去），型別除外."""
     found = set()
     for path in _SRC.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -94,7 +94,7 @@ def _calls(name: str) -> set[str]:
                 getattr(node.func, "id", None) == name or getattr(node.func, "attr", None) == name
             )
             imported = isinstance(node, ast.ImportFrom) and name in {a.name for a in node.names}
-            if called or imported:
+            if called or (imports and imported):
                 found.add(path.relative_to(_SRC).as_posix())
     return found
 
@@ -102,11 +102,7 @@ def _calls(name: str) -> set[str]:
 def test_only_the_turn_admission_creates_a_state_or_a_record() -> None:
     """守衛：狀態只在算紀錄的地方建立；寫紀錄只從開始一輪進來；清空只從還原失效進來."""
     assert len(fields(SentState)) == 11
-    created = _calls("SentState") - {
-        "services/attended_review.py",
-        "utils/async_db.py",
-    }  # 只匯入型別
-    assert created == {"utils/sent_messages_db.py"}
+    assert _calls("SentState", imports=False) == {"utils/sent_messages_db.py"}
     # 開始一輪的入口。多了新的要先決定：主人的話寫送出紀錄，還是經 human_voice 留記號（ADR-0357）
     # SNS 是外人、計分卡與心跳不是人說話；網頁與其他路徑都走 proxy_service 的共同入口
     assert _calls("process_proxy_request") == {
