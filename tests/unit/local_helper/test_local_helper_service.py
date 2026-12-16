@@ -25,6 +25,7 @@ from touka_local.lease import (
     LEASE_NO_CONTACT,
     LEASE_TOUKA_OLD,
     REASON_ACCOUNT,
+    REASON_PAIRING,
     REASON_TOUKA,
     AccountUnknown,
 )
@@ -582,6 +583,19 @@ def test_a_new_pairing_ends_the_real_lease(opened, service) -> None:
     other.fingerprint = "another"
     service.replace_client(other)
     assert opened.status() is None
+
+
+def test_the_real_lease_watches_the_pairing_itself(opened, client) -> None:
+    """不只靠換配對時的通知：指紋不同就結束。"""
+    client.fingerprint = "another"
+    assert opened.status() is None
+    assert [event.kind for event in opened.take_events()] == [REASON_PAIRING]
+
+
+def test_the_real_lease_comes_back_after_a_restart(opened, service, clock, tmp_path: Path) -> None:
+    again = connect_lease(service, tmp_path / "lease.json", wall=lambda: 1.8e9, mono=clock)
+    assert again.report() == opened.report()
+    assert again.report() is not None
 
 
 def test_an_exposed_helper_pauses_the_real_lease(opened, service, book, monkeypatch) -> None:
