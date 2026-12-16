@@ -2,12 +2,23 @@
  * ADR-0335 PR 2：開發者通道設定頁把看不見的字元換成看得見的跳脫碼（規則同命令列小工具）。
  */
 import { describe, it, expect } from 'vitest';
-import { ANNOUNCEMENT_KEEP, REPORT_KEEP, showHidden } from '../visible_text';
+import { ANNOUNCEMENT_KEEP, REPORT_KEEP, showHidden, showHiddenAndBlank } from '../visible_text';
 
 const BS = String.fromCharCode(92);
 const ch = (code: number) => String.fromCodePoint(code);
 const short = (hex: string) => `${BS}u${hex}`;
 const long = (hex: string) => `${BS}U${hex}`;
+
+describe('showHiddenAndBlank（ADR-0357）', () => {
+    it.each([0x3164, 0x2800, 0x115f, 0xffa0, 0x034f, 0x180b, 0x200b, 0x202e])('看起來是空白的 U+%i 也標出來', (code) => {
+        expect(showHiddenAndBlank(`a${ch(code)}b`, REPORT_KEEP)).toBe(`a${short(code.toString(16).padStart(4, '0'))}b`);
+    });
+
+    it('一般文字、空白、全形空白與 keep 裡的照留', () => {
+        const text = `以後 npm　不用問${BS}n\n${ch(0x1f600)} ❤${ch(0xfe0f)}`;
+        expect(showHiddenAndBlank(text, `\n${ch(0xfe0f)}`)).toBe(text);
+    });
+});
 
 describe('showHidden（ADR-0335 PR 2）', () => {
     it.each([

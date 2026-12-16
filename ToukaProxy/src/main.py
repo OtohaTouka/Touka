@@ -98,6 +98,7 @@ from .routers.permissions import router as permissions_router
 from .routers.project_git import router as project_git_router
 from .routers.project_rules import router as project_rules_router
 from .routers.proxy import router as proxy_router
+from .routers.review_grants import router as review_grants_router
 from .routers.setup import router as setup_router
 from .routers.skills import router as skills_router  # Add this
 from .routers.souls import router as souls_router
@@ -786,6 +787,7 @@ CORE_ROUTERS = [
     system_router,
     ui_sessions_router,
     project_rules_router,  # ADR-0340 E3：給審查員的專案規則
+    review_grants_router,  # ADR-0357：專案的授權清單（看與刪）
     project_git_router,  # ADR-0341 PR 2：專案的 git 畫面（只讀）
     avatar_router,  # ADR-0351：靈魂的形象來源
     ui_interjections_router,

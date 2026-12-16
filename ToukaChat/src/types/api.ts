@@ -6413,6 +6413,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/projects/{project_id}/review-grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Review Grants
+         * @description 這個專案現在有效的清單，新的在前.
+         */
+        get: operations["list_review_grants_v1_ui_projects__project_id__review_grants_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/projects/{project_id}/review-grants/{grant_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Review Grant
+         * @description 刪掉一筆：之後的審查看不到它，同一則原話也不能再當依據.
+         */
+        delete: operations["delete_review_grant_v1_ui_projects__project_id__review_grants__grant_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/projects/{project_id}/review-grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Review Grants
+         * @description 這個專案現在有效的清單，新的在前.
+         */
+        get: operations["list_review_grants_ui_projects__project_id__review_grants_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/projects/{project_id}/review-grants/{grant_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Review Grant
+         * @description 刪掉一筆：之後的審查看不到它，同一則原話也不能再當依據.
+         */
+        delete: operations["delete_review_grant_ui_projects__project_id__review_grants__grant_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ui/projects/{project_id}/git/head": {
         parameters: {
             query?: never;
@@ -13125,6 +13205,35 @@ export interface components {
              * @enum {string}
              */
             code: "model" | "project_rules" | "project_rules_unreadable" | "project_rules_failed" | "headless_terminal" | "headless_tool" | "unconfigured" | "unwired" | "busy" | "stopped" | "action_too_large" | "p7_breaker" | "p7_breaker_total" | "p7_no_parent_turn" | "interjected" | "scope_changed" | "failed_timeout" | "failed_unparseable" | "failed_other" | "failed_not_sent" | "failed_unknown" | "other";
+        };
+        /**
+         * ReviewGrantList
+         * @description 這個專案現在有效的清單，新的在前.
+         */
+        ReviewGrantList: {
+            /** Grants */
+            grants: components["schemas"]["ReviewGrantView"][];
+        };
+        /**
+         * ReviewGrantView
+         * @description 一筆有效的長期授權.
+         *
+         *     ``quote`` 是伺服器存的完整原話；``scope_text`` 是審查員的理解，不是人的話；
+         *     ``session_only``＝只在說這句話的那段對話有效。
+         */
+        ReviewGrantView: {
+            /** Id */
+            id: string;
+            /** Quote */
+            quote: string;
+            /** Scope Text */
+            scope_text: string;
+            /** Session Only */
+            session_only: boolean;
+            /** Source Session Id */
+            source_session_id: string;
+            /** Created At */
+            created_at: number;
         };
         /**
          * ReviewVerdictCount
@@ -25132,6 +25241,136 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewerRulesImport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_review_grants_v1_ui_projects__project_id__review_grants_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewGrantList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_review_grant_v1_ui_projects__project_id__review_grants__grant_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_review_grants_ui_projects__project_id__review_grants_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewGrantList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_review_grant_ui_projects__project_id__review_grants__grant_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
                 };
             };
             /** @description Validation Error */

@@ -34,6 +34,14 @@ export function removeSandboxConfig(fileName: string): void {
   fs.rmSync(path.join(root, "config", fileName), { force: true });
 }
 
+function sessionDatabase(): string {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  const found = fs.readdirSync(root, { recursive: true, encoding: "utf8" }).filter((entry) => path.basename(entry) === "ui_sessions.db");
+  if (found.length !== 1) throw new Error(`expected one ui_sessions.db, found ${found.length}`);
+  return path.join(root, found[0]);
+}
+
 export interface SentRecord {
   node_id: string;
   kind: string;
@@ -42,16 +50,29 @@ export interface SentRecord {
 
 /** 這段對話的送出紀錄（ADR-0357）：沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
 export function sentRecords(sessionId: string): SentRecord[] {
-  const root = process.env[ENV_SANDBOX_ROOT];
-  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
-  const found = fs.readdirSync(root, { recursive: true, encoding: "utf8" }).filter((entry) => path.basename(entry) === "ui_sessions.db");
-  if (found.length !== 1) throw new Error(`expected one ui_sessions.db, found ${found.length}`);
-  const db = new DatabaseSync(path.join(root, found[0]), { readOnly: true });
+  const db = new DatabaseSync(sessionDatabase(), { readOnly: true });
   try {
     return db
       .prepare("SELECT node_id, kind, edit_root_node_id FROM human_sent_messages WHERE session_id = ? ORDER BY seq")
       .all(sessionId)
       .map((row) => ({ node_id: String(row.node_id), kind: String(row.kind), edit_root_node_id: String(row.edit_root_node_id) }));
+  } finally {
+    db.close();
+  }
+}
+
+/** 放一筆授權（ADR-0357）：只有審查員能新增、沒有端點，所以直接寫沙盒的資料庫。 */
+export function addReviewGrant(grant: { id: string; projectId: string; sessionId: string; quote: string; scope: string }): void {
+  const db = new DatabaseSync(sessionDatabase(), { timeout: 5_000 });
+  try {
+    const added = db
+      .prepare(
+        "INSERT INTO project_review_grants (id, project_id, scope_token, seq, created_at, created_by, source_session_id, " +
+          "source_node_id, source_root_node_id, quote, scope_text, review_model, reason) " +
+          "SELECT ?, id, scope_token, 1, 1790000000000, owner_user_id, ?, ?, ?, ?, ?, 'fake', 'fake' FROM projects WHERE id = ?",
+      )
+      .run(grant.id, grant.sessionId, grant.id, grant.id, grant.quote, grant.scope, grant.projectId);
+    expect(added.changes).toBe(1);
   } finally {
     db.close();
   }
