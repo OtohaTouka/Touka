@@ -2,9 +2,10 @@ import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { logOut, newSoulAccount, PASSWORD } from "./lib/activity";
 import { adminLogin } from "./lib/api";
 import { API_ORIGIN, WEB_ORIGIN } from "./lib/constants";
-import { composer, loginInBrowser, shot, sideMenuButton } from "./lib/ui";
+import { composer, loginInBrowser, shot, sideMenuButton, submitLogin } from "./lib/ui";
 
 const REFRESH_COOKIE = "refresh_token";
+const PROJECT_LIST_URL = "**/v1/ui/projects/list";
 
 // 同一個帳號在兩個瀏覽器登入（login-refresh PR 2）。以前一個帳號只記一張續期卡：後登入的那處讓先登入那處的卡過期，
 // 先登入那處重新整理時被當成卡被偷，兩邊一起登出。現在每處一張卡，各自重新整理、輪流續期都還在登入狀態。
@@ -154,4 +155,38 @@ test("那一處重新登入之後，留下的舊卡不能再把別處登出", as
     await first.close();
     await second.close();
   }
+});
+
+// 登出後馬上在同一頁換帳號（ADR-0144 2026-12-17 修訂）：上一個帳號還沒回來的請求帶著已登出的卡，晚到的 401
+// 以前會讓前端替「現在的登入」續期；那時登出的回應剛好較晚到、把續期 cookie 清掉的話，剛登入的人就被踢回登入頁。
+test("登出後換帳號：上一個帳號晚到的 401 不會把新登入踢出去", async ({ page, context }, info) => {
+  const admin = await adminLogin();
+  const first = await newSoulAccount(admin, "late-401-first", ["LateFirstSoul"]);
+  const second = await newSoulAccount(admin, "late-401-second", ["LateSecondSoul"]);
+  await loginInBrowser(page, first.email, PASSWORD);
+
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let firstCard: string | undefined;
+  await page.route(PROJECT_LIST_URL, async (route) => {
+    const card = route.request().headers()["authorization"];
+    firstCard ??= card;
+    if (card && card === firstCard) await released;
+    await route.continue();
+  });
+  await reloadStillLoggedIn(page);
+  await expect.poll(() => firstCard).toBeTruthy();
+  await logOut(page);
+  await submitLogin(page, second.email, PASSWORD);
+
+  await context.clearCookies({ name: REFRESH_COOKIE }); // 登出的回應比登入晚到時的樣子
+  const late = page.waitForResponse((response) => response.url().endsWith("/v1/ui/projects/list") && response.status() === 401);
+  release();
+  await late;
+  await page.waitForLoadState("networkidle");
+  expect(new URL(page.url()).pathname).not.toContain("login");
+  await expect(composer(page)).toBeVisible();
+  await shot(page, info, "second-account-stays");
 });

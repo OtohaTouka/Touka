@@ -2,7 +2,7 @@
 
 ## 狀態
 
-✅ 已接受（07-11 認證事故修復清單 #1／#2／#3，同批落地）（watermark SSOT 擴充 by [ADR-0160](0160-auth-seam-hardening-p3.md)：access_token_is_stale 判準 `iat < password_changed_at`→`watermark = max(password_changed_at, tokens_revoked_at)`（§2 蓋登出撤銷）；本 ADR 認證縫三合一決策本身不變，watermark 為超集故改密碼路徑仍準）
+✅ 已接受（07-11 認證事故修復清單 #1／#2／#3，同批落地）（watermark SSOT 擴充 by [ADR-0160](0160-auth-seam-hardening-p3.md)：access_token_is_stale 判準 `iat < password_changed_at`→`watermark = max(password_changed_at, tokens_revoked_at)`（§2 蓋登出撤銷）；本 ADR 認證縫三合一決策本身不變，watermark 為超集故改密碼路徑仍準）（2026-12-17 修訂：換了登入之後，舊請求晚到的 401 不再動現在的登入，見文末）
 
 ## 日期
 
@@ -84,6 +84,13 @@ fail-open／靜默降級。本案三修全部向 fail-loud 收斂。
     （`test_ldh_first_run_gate.py` 為狀態矩陣 SSOT）。
 - **不做**（刻意）：access token 黑名單／jti 撤銷表（有狀態、複雜度不成比例）；
   自助改密碼後自動續 session（保留「請重新登入」既有契約）。
+
+## 修訂（2026-12-17）：晚到的 401 只算它自己那次登入
+
+- **問題**：帶卡的請求送出後，使用者登出、馬上用另一個帳號登入。舊請求晚到的 401 說的是已登出的那張卡，前端卻替「現在的登入」續期，續期成功還會用新帳號的卡重送上一個帳號的請求。登出的回應剛好比登入晚到、把續期 cookie 清掉時，續期回 401（ADR-0318 這次修訂起，沒帶 cookie 是 401，以前是 500），剛登入的人就被踢回登入頁。由 CI 的真瀏覽器測試抓到。
+- **決定**：`fetchTouka`、`fetchChatStream` 送出時記下憑證世代（`_tokenGeneration`，登入、登出、換帳號才會變，同一個人續期不變）；收到 401 時世代已經不同，就原樣回 401，不續期、不重送、不通知登入過期。畫面上的資料在登入狀態改變時本來就會重新讀（`touka_auth_changed`）。
+- **限制**：登出的回應比新登入晚到時，新登入的續期 cookie 還是會被清掉；人不會馬上被踢出去，但重新整理或 access token 到期（1 小時）後要再登入一次。
+- **驗證**：`ToukaChat/src/lib/__tests__/connections.session-expiry.test.ts`（一般請求、只登出、聊天串流）、`ToukaChat/e2e-real/refresh-sessions.spec.ts`（真前端、真後端）。
 
 ## 相關
 

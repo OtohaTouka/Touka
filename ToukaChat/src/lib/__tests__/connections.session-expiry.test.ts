@@ -178,6 +178,63 @@ describe('fetchTouka 帶卡 401 一次性續期重送（修復 2）', () => {
   });
 });
 
+describe('上一個登入送出的請求晚到 401，不動現在的登入（ADR-0144 2026-12-17 修訂）', () => {
+  // 登出後馬上換帳號：排隊中的舊請求帶著已登出的卡，401 說的是舊卡，不是現在這張
+  const heldRequest = () => {
+    const held = Promise.withResolvers<Response>();
+    fetchMock.mockReturnValueOnce(held.promise).mockResolvedValue(status(401));
+    setAccessToken(makeJwt(nowSec() + 3600));
+    return held;
+  };
+  const switchAccount = (): string => {
+    const second = makeJwt(nowSec() + 7200);
+    clearAccessToken();
+    setAccessToken(second);
+    return second;
+  };
+  const untouched = (card: string | null) => {
+    expect(fetchMock).toHaveBeenCalledTimes(1); // 不續期，也不拿新的卡重送舊請求
+    expect(onExpired).not.toHaveBeenCalled();
+    expect(getAccessToken()).toBe(card);
+  };
+
+  it('換了帳號：原樣回 401，新登入留著', async () => {
+    const held = heldRequest();
+    const late = fetchTouka('http://x', '/v1/ui/projects/list');
+    const second = switchAccount();
+    held.resolve(status(401));
+
+    expect((await late).status).toBe(401);
+    untouched(second);
+  });
+
+  it('只登出、還沒再登入：也不續期', async () => {
+    const held = heldRequest();
+    const late = fetchTouka('http://x', '/v1/ui/projects/list');
+    clearAccessToken();
+    held.resolve(status(401));
+
+    expect((await late).status).toBe(401);
+    untouched(null);
+  });
+
+  it('聊天串流同樣處理', async () => {
+    const held = heldRequest();
+    const onError = vi.fn();
+    const late = fetchChatStream(
+      [{ role: 'user', content: 'hi' }],
+      { provider: 'proxy', baseUrl: 'http://x', model: 'gemini-2.5-flash', protocol: 'openai' },
+      () => {}, () => {}, onError,
+    );
+    const second = switchAccount();
+    held.resolve(status(401));
+    await late;
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    untouched(second);
+  });
+});
+
 describe('領卡閘：曾登入的瀏覽器永不採納降級卡（修復 3）', () => {
   it('從未登入的瀏覽器 → 採納 X-New-Auth-Token（首裝精靈相容）', async () => {
     expect(hasEverLoggedIn()).toBe(false);

@@ -1494,7 +1494,7 @@ python scripts/guard_all.py
 | `src/lib/__tests__/session_tree.test.ts`、`src/hooks/__tests__/useSessionTreeState.test.ts`、`src/hooks/__tests__/useSessionTreeKeyboard.test.tsx`、`unit/SessionTree.test.tsx` | 對話清單：靈魂資料夾分組（不分大小寫、`toukasoul:`、舊前綴、別名、清單讀不到時只信前綴與家）、「設為家」規則與後端相同、先列 5 筆且開著的不收；收合狀態各帳號分開、只有無痕的資料夾不寫瀏覽器；鍵盤只算一個 Tab 站、方向鍵與左右收合、Shift+F10、輸入框與 portal 選單的按鍵不動清單、列消失時焦點交給同位置 |
 | `src/lib/providers/__tests__/ChatProvider.setHome.test.tsx` | 設家與取消家：後端只收正式靈魂 ID；舊家是前綴或正式 ID 都算同一個靈魂、別的靈魂的家不動；沒綁模型不送請求；後端拒絕時畫面不動 |
 | `src/lib/providers/__tests__/ChatProvider.touchPort.test.tsx` | ADR-0348 修訂 B2：ChatProvider 接上點擊的送出口——你自己送出成功才把連續點擊次數歸零、沒送出去不歸零，送出進行中涵蓋到 startStream 回來；開放的家對話裡 `sendFixed` 走 handleSendStream，不帶附件、不動輸入框、帶 `skipArtifactChecks` |
-| `e2e-real/refresh-sessions.spec.ts` ⭐ | ADR-0334 實際驗證：兩個瀏覽器環境登入同一帳號，各自重新整理、輪流續期都還在登入狀態；session-revoke：那一處重新登入後的舊卡打兩個登出端點都沒效果（專用帳號）、選單「登出」只登出這個瀏覽器、「登出所有地方」兩邊都登出且登入頁寫已登出所有地方、這處已失效時登入頁說沒辦法確認（ADR-0334 修訂、ADR-0336） |
+| `e2e-real/refresh-sessions.spec.ts` ⭐ | ADR-0334 實際驗證：兩個瀏覽器環境登入同一帳號，各自重新整理、輪流續期都還在登入狀態；session-revoke：那一處重新登入後的舊卡打兩個登出端點都沒效果（專用帳號）、選單「登出」只登出這個瀏覽器、「登出所有地方」兩邊都登出且登入頁寫已登出所有地方、這處已失效時登入頁說沒辦法確認（ADR-0334 修訂、ADR-0336）；ADR-0144 修訂：登出後馬上換帳號，上一個帳號晚到的 401 不會把新登入踢出去 |
 | `src/hooks/__tests__/useArtifacts.order.test.ts` | artifact-feedback PR 1：真的 store 加真的擷取——成品舊的在前、每個記著來源回覆、不同回覆一字不差各留一個；回覆結束停在這則回覆的成品、其他重新擷取保留使用者選的、同內容但別則回覆不算原本那個；ADR-0348 修訂 B1：成品記著自己的對話（對話不同不算同一個、萬用鍵、擷取與串流中都帶對話） |
 | `src/hooks/__tests__/useArtifacts.avatar.test.ts` | ADR-0351 PR 4：真的 store——家對話的形象另外放、不在清單裡；新出現或換對話時選它、重新擷取不洗掉、回覆結束指定的成品出現才改選、換版本選著就選著、清掉時改選最新的、一般清空留著、換帳號後端清掉。 |
 | `src/hooks/__tests__/useAvatarSource.test.ts` | ADR-0351 PR 4：設定或清掉形象來源——PUT 帶正式靈魂 ID 與專案、DELETE 帶 agent；成功提示並叫形象重讀；被拒照錯誤碼與原因代碼說、沒錯誤碼說系統錯誤；連不上記 log；沒登入不送。 |

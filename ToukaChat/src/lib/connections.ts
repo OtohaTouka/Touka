@@ -451,6 +451,7 @@ export async function fetchTouka(
     // 者除外）——僅這類請求適用修復 2 的 401 續期重送。
     const moduleToken = cardFor(proxyUrl);
     const usedModuleToken = !!moduleToken && !headers.has('Authorization');
+    const sentGeneration = _tokenGeneration;
     if (usedModuleToken) {
         headers.set('Authorization', `Bearer ${moduleToken}`);
     }
@@ -499,7 +500,9 @@ export async function fetchTouka(
         // 但已失效，送出前續期攔不到）→ single-flight 續期一次並以新卡重送一次。
         // 續期也被判死時 refreshAccessToken 已清卡＋通知導回登入，這裡原樣回傳 401。
         // auth 端點除外：登入失敗等 401 是正常業務回應，不得觸發續期。
-        if (resp.status === 401 && usedModuleToken && !_retried && !isAuthEndpoint(cleanPath)) {
+        // 送出之後登出或換了帳號：401 說的是舊卡，不拿來判斷現在的登入，也不用新的卡重送舊請求。
+        if (resp.status === 401 && usedModuleToken && sentGeneration === _tokenGeneration &&
+            !_retried && !isAuthEndpoint(cleanPath)) {
             const freshToken = await refreshAccessToken(proxyUrl);
             assertRequestScope(requestScope, proxyUrl, options);
             if (freshToken) {
@@ -727,6 +730,7 @@ export async function fetchChatStream(
                 signal
             });
         };
+        const sentGeneration = _tokenGeneration;
         let response = await sendStream();
 
         // --- [認證全鏈路整合：Streaming 模式領卡] ---
@@ -743,8 +747,8 @@ export async function fetchChatStream(
 
         // 修復 2（ADR-0144）：帶模組卡串流被判 401 → single-flight 續期一次重送
         //（改密碼撤銷等「未過期但已失效」情境）。續期死＝handler 已通知導回登入，
-        // 走下方 !response.ok 的既有錯誤路徑（onError）。
-        if (provider === 'proxy' && response.status === 401 && cardFor(baseUrl)) {
+        // 走下方 !response.ok 的既有錯誤路徑（onError）。送出之後換了登入就不續期（同 fetchTouka）。
+        if (provider === 'proxy' && response.status === 401 && sentGeneration === _tokenGeneration && cardFor(baseUrl)) {
             const freshToken = await refreshAccessToken(baseUrl);
             if (freshToken) {
                 response = await sendStream();
