@@ -23,14 +23,12 @@ from src.utils.grant_evidence import (
     GrantRecord,
     GrantState,
     StoredGrant,
-    citable,
     reviewer_mark,
 )
 from src.utils.owner_message import in_current_scope
 from src.utils.sent_messages_db import (
     last_spoke,
     next_seq,
-    own_messages,
     scope_of_session,
     still_sent,
 )
@@ -186,17 +184,6 @@ async def read_state(
     )
 
 
-async def quotable(
-    db: aiosqlite.Connection, session: dict[str, Any], node_id: str, author_id: str
-) -> list[OwnMessage]:
-    """這一輪那則（``node_id``）之前，他說過、現在還能當依據的話；呼叫端要先開讀交易."""
-    state = await read_state(db, session["id"], node_id)
-    if state is None:
-        return []
-    said = await own_messages(db, session, node_id, author_id)
-    return [message for message in said if citable(message, state, author_id)]
-
-
 @dataclass(frozen=True)
 class NewGrant:
     """審查員要記下的一筆；``from_latest``：依據是這一輪那則，不是引用."""
@@ -248,7 +235,7 @@ async def _add(
     state = await read_state(db, session_id, latest_node_id)
     if state is None:
         return None
-    floor = state.last_revoked_besides_latest if new.from_latest else state.last_revoked
+    floor = state.floor_for_latest if new.from_latest else state.floor
     if (
         not in_current_scope(source, state.scope)
         or state.owner_id != owner_id

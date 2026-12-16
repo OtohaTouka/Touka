@@ -32,11 +32,11 @@ from src.services.isolation.profiles import sandbox_env
 from src.services.review_grants import GrantChange
 from src.utils.attended_verdict import ATTENDED_VERDICT_SCHEMA
 from src.utils.grant_evidence import GrantState, StoredGrant, build_evidence
-from src.utils.owner_message import OwnMessage
+from src.utils.owner_message import SENT_STATE_KEY, OwnMessage
 from src.utils.user_intent import AttendedIntent, chat_intent
 
 from tests.support.review_grants import STANDING, verdict_text
-from tests.support.sent_messages import SCOPE_NOW
+from tests.support.sent_messages import SCOPE_NOW, sent_state
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -743,7 +743,7 @@ async def test_command_reviewer_never_uses_the_new_rules() -> None:
     completer = _Completer()
     reviewer = AutoReviewer(completer, config_loader=lambda: _CONFIG)
     intent = chat_intent([{"role": "user", "content": "跑測試"}])
-    ctx = {"user_intent_attended": _INTENT, "session_id": "s1"}
+    ctx = {SENT_STATE_KEY: sent_state(intent=_INTENT), "session_id": "s1"}
     check = reviewer.command_reviewer(
         _SOUL, user_intent=intent, human_present=True, session_id="s1", ctx=ctx
     )

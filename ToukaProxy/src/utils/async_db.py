@@ -63,7 +63,7 @@ if TYPE_CHECKING:
     from src.models.session_persistence import PersistedStreamAdmission, SaveResult
 
     from .grant_evidence import GrantState
-    from .owner_message import OwnMessage, ProjectScopeNow, SentState
+    from .owner_message import ProjectScopeNow, SentState
 
     # 和對話列同一個交易裡的額外寫入（剪裁寫前情段落，ADR-0305）
     type AfterWrite = Callable[[aiosqlite.Connection], Awaitable[object]]
@@ -1064,16 +1064,6 @@ class SessionService:
             await db.execute("BEGIN IMMEDIATE")
             await sent_messages_db.note_spoke(db, session_id)
             await db.commit()
-
-    @staticmethod
-    async def quotable_messages(session_id: str, node_id: str, author_id: str) -> list[OwnMessage]:
-        """這一輪那則之前，專案主人自己說過、還能當依據的話（ADR-0357），同一個讀交易."""
-        async with _grants_db() as db:
-            await db.execute("BEGIN")
-            row = await _strict_session_row(db, session_id)
-            if row is None:
-                return []
-            return await review_grants_db.quotable(db, row, node_id, author_id)
 
     @staticmethod
     async def settle_review_grants(

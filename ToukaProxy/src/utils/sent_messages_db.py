@@ -24,7 +24,7 @@ from src.utils.owner_message import (
     content_fingerprint,
 )
 from src.utils.time_utils import get_current_epoch_ms
-from src.utils.user_intent import shown_as_human_words, whole_human_text
+from src.utils.user_intent import TOUCH_ORIGIN, chat_intent_attended, said_in, said_whole
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -86,7 +86,6 @@ _NOTE_SPOKE = (
     "seq, sent_at, kind, edit_root_node_id) VALUES (?, '', '', '', ?, ?, 'typed', '') "
     "ON CONFLICT (session_id, node_id) DO UPDATE SET seq = excluded.seq, sent_at = excluded.sent_at"
 )
-_LATEST_SEQ = "SELECT MAX(seq) FROM human_sent_messages WHERE session_id = ? AND author_user_id = ?"
 _SCOPE_OF_PROJECT = "SELECT scope_token FROM projects WHERE id = ?"
 _SCOPE_OF_SESSION = (
     "SELECT p.id, p.scope_token, p.root_path, p.scope_root FROM user_sessions AS s "
@@ -267,17 +266,26 @@ async def _record_turn(
     record = await _record(db, session_id, node_id)
     if record is None:
         return None
-    cursor = await db.execute(_LATEST_SEQ, (session_id, record["author_user_id"]))
-    newest = await cursor.fetchone()
+    author_id = record["author_user_id"]
+    cursor = await db.execute(_RECORDS_OF_AUTHOR, (session_id, author_id))
+    records = {row["node_id"]: row for row in await cursor.fetchall()}
+    # 別人的對話、點對話裡的東西送出的：不用新標準，什麼都不給
+    own_words = (
+        session.get("owner_user_id") == author_id and nodes[node_id].get("origin") != TOUCH_ORIGIN
+    )
+    line = list(_line_up(nodes, node_id)) if own_words else []
     return SentState(
-        author_user_id=record["author_user_id"],
+        author_user_id=author_id,
         content_matches=now is not None and record["content_sha256"] == now,
         project_id=record["project_id"],
         scope_token=record["scope_token"],
         seq=record["seq"],
         edit_root_node_id=record["edit_root_node_id"],
         written_now=written,
-        is_latest=newest is not None and newest[0] == record["seq"],
+        is_latest=all(other["seq"] <= record["seq"] for other in records.values()),
+        has_attachment=bool(nodes[node_id].get("attachment")),
+        intent=chat_intent_attended([nodes[key] for key in reversed(line)]) if line else None,
+        earlier=tuple(_said_earlier(nodes, records, line)),
     )
 
 
@@ -332,75 +340,65 @@ async def last_spoke(db: aiosqlite.Connection, session_id: str) -> int:
     return int(mark["seq"]) if mark is not None else 0
 
 
-async def own_messages(
-    db: aiosqlite.Connection, session: dict[str, Any], node_id: str, author_id: str
-) -> list[OwnMessage]:
-    """``node_id`` 往上那條線上（不含它），這個人親口說的每一則，新的在前.
+def _said_earlier(
+    nodes: dict[str, Any], records: dict[str, Any], line: list[str]
+) -> Iterator[OwnMessage]:
+    """``line`` 第一則（這一輪那則）之前，他親口說的每一則，新的在前.
 
     有他的送出紀錄、現在的文字和紀錄一字不差、看得到全文，而且從那則到現在，審查員看到的就是他
     說過的全部、順序也對（``_unbroken_line``、``_hidden_since``）才算：看不到的、被搬動的可能就是收回。
     """
-    nodes = _nodes(session)
-    if not _ids_agree(nodes):
-        return []
-    cursor = await db.execute(_RECORDS_OF_AUTHOR, (session["id"], author_id))
-    records = {row["node_id"]: row for row in await cursor.fetchall()}
-    line = _unbroken_line(nodes, records, node_id)
-    hidden = _hidden_since(records, line)
-    return [
-        OwnMessage(
-            node_id=key,
-            root_node_id=records[key]["edit_root_node_id"],
-            seq=records[key]["seq"],
-            project_id=records[key]["project_id"],
-            scope_token=records[key]["scope_token"],
-            text=text,
-            has_attachment=bool(nodes[key].get("attachment")),
-        )
-        for key in line
-        if key != node_id
-        and records[key]["seq"] > hidden
-        and (text := whole_human_text(nodes[key]["content"])) is not None
-    ]
+    sound = _unbroken_line(nodes, records, line)
+    hidden = _hidden_since(records, sound)
+    for key in sound[1:]:
+        record, text = records[key], said_whole(nodes[key])
+        if text is not None and record["seq"] > hidden:
+            yield OwnMessage(
+                node_id=key,
+                root_node_id=record["edit_root_node_id"],
+                seq=record["seq"],
+                project_id=record["project_id"],
+                scope_token=record["scope_token"],
+                text=text,
+                has_attachment=bool(nodes[key].get("attachment")),
+            )
 
 
-def _unbroken_line(nodes: dict[str, Any], records: dict[str, Any], node_id: str) -> list[str]:
-    """從這一則（含）往上，人的話全是他親口說的、照先後排的那一段；碰到不對的就停.
+def _unbroken_line(nodes: dict[str, Any], records: dict[str, Any], line: list[str]) -> list[str]:
+    """從這一輪那則（含）往上，人的話全是他親口說的、照先後排的那一段；碰到不對的就停.
 
-    有權限的別人改得了對話樹。夾了不是他說的或改過字的話、順序倒過來、同一則的新舊版都在線上（正常
-    只會在兩個分支）：更早的都不算。回覆裡有插話的也停，那是審查員看不到的話。
+    有權限的別人改得了對話樹。夾了不是他說的或改過字的話、順序倒過來：更早的都不算。回覆裡有插話的
+    也停，那是審查員看不到的話。
     """
-    line: list[str] = []
-    roots: set[str] = set()
-    for key in _line_up(nodes, node_id):
+    sound: list[str] = []
+    for key in line:
         node, record = nodes[key], records.get(key)
         if node.get("role") != "user":
             if node.get("interjections"):
                 break
             continue
         if record is None or record["content_sha256"] != content_fingerprint(node.get("content")):
-            if shown_as_human_words(node.get("content")):
+            if said_in(node):
                 break
             continue
-        moved = bool(line) and record["seq"] > records[line[-1]]["seq"]
-        if moved or record["edit_root_node_id"] in roots:
+        if sound and record["seq"] > records[sound[-1]]["seq"]:
             break
-        line.append(key)
-        roots.add(record["edit_root_node_id"])
-    return line
+        sound.append(key)
+    return sound
 
 
-def _hidden_since(records: dict[str, Any], line: list[str]) -> int:
+def _hidden_since(records: dict[str, Any], sound: list[str]) -> int:
     """他說過、那一段裡卻看不到（拿掉、改過字、搬走、在別的分支）的話裡，最新一則的序號；沒有是 0.
 
-    改過再送、而且較新的那則就在那一段的不算看不到。
+    改過再送、而且較新的那則就在那一段的不算看不到。``sound`` 新的在前：同一則的新舊版都在線上時
+    （正常只會在兩個分支），記下的是舊版的序號，新版就當成看不到，之前的都不算。
     """
-    newest = {records[key]["edit_root_node_id"]: records[key]["seq"] for key in line}
+    shown = {records[key]["edit_root_node_id"]: records[key]["seq"] for key in sound}
     return max(
         (
             record["seq"]
             for record in records.values()
-            if record["seq"] > newest.get(record["edit_root_node_id"], 0)
+            if record["seq"] > shown.get(record["edit_root_node_id"], 0)
         ),
         default=0,
     )

@@ -54,6 +54,9 @@ test("說過以後不用問，之後靈魂引用那句、審查員記下", async
   expect(more).toEqual([]); // 引用本身不送審
   expect(review.allText).toContain(`{"id": "cited_1", "message": "${STANDING_WORDS}"`);
   expect(STANDING_WORDS).not.toBe(CITED_WORDS); // 靈魂只抄一段，審查員看到整則
+  // 原意也是伺服器存下的那份：第一則與這一輪這則都是原文
+  expect(review.allText).toContain(`"first": "${STANDING_WORDS}"`);
+  expect(review.allText).toContain('"latest": "E2E_SEQ_CITE:go 照剛剛說的做"');
 
   const notices = page.getByTestId("turn-notice-list");
   await expect(notices).toContainText(`審查員記下了以後不用再問的事：${REVIEWER_GRANT_SCOPE}`);

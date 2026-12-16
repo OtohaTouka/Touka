@@ -23,11 +23,10 @@ MAX_CITE_ATTEMPTS_PER_TURN: Final = 10
 
 @dataclass(eq=False)
 class TurnCitations:
-    """這一輪請審查員看的話；``candidates`` 是第一次引用時讀的，之後同一輪都用這份."""
+    """這一輪請審查員看的話."""
 
     attempts: int = 0
     cited: list[OwnMessage] = field(default_factory=list)
-    candidates: list[OwnMessage] | None = None
 
 
 def find_quote(quote: str, candidates: Sequence[OwnMessage]) -> list[OwnMessage]:

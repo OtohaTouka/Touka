@@ -43,7 +43,7 @@ from src.utils.attended_verdict import ATTENDED_VERDICT_SCHEMA
 from src.utils.grant_evidence import GrantState, StoredGrant
 from src.utils.owner_message import SENT_STATE_KEY
 from src.utils.presence import TURN_STREAM_ID
-from src.utils.user_intent import AdmittedMessage, chat_intent, chat_intent_attended
+from src.utils.user_intent import chat_intent, chat_intent_attended
 
 from tests.support.review_grants import STANDING, verdict_text
 from tests.support.sent_messages import ScopeNow, sent_state
@@ -148,7 +148,7 @@ async def turn(
             mode="persistent", revision="r", user_parent_id="u", assistant_node_id="a"
         ),
     )
-    stored = "HUMAN-LATEST 跑測試 @a.md"
+    stored = [*_MESSAGES[:-1], {"role": "user", "content": "HUMAN-LATEST 跑測試 @a.md"}]
     ctx = PipelineContext(
         identity=_SOUL,
         auth_level="Auto",
@@ -158,13 +158,11 @@ async def turn(
         ui_authorized=True,
         ui_requester=_HUMAN,
         source_message_id="u1",
-        admitted_message=AdmittedMessage(stored, touch=False),
         user_intent=chat_intent(_MESSAGES),
-        user_intent_attended=chat_intent_attended(_MESSAGES, stored),
         model="claude-opus-5-5",
     )
     ctx[TURN_STREAM_ID] = entry.stream_id
-    ctx[SENT_STATE_KEY] = sent_state()
+    ctx[SENT_STATE_KEY] = sent_state(intent=chat_intent_attended(stored))
     yield ctx
     await stream_buffer_service.finish(_SID, stream_id=entry.stream_id)
     approval_service.reset_for_test()

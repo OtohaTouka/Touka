@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
+
+if TYPE_CHECKING:
+    from src.utils.user_intent import AttendedIntent
 
 # dispatcher 在開始一輪之後寫進 ctx 的鍵；請求本文進不了 ctx，子代理與群聊成員沒有它
 SENT_STATE_KEY: Final = "sent_message_state"
@@ -28,6 +31,10 @@ class SentState:
     edit_root_node_id: str  # 編輯鏈最早那一則
     written_now: bool  # 紀錄是這一輪寫的（重新產生沿用原本那則時是 False）
     is_latest: bool  # 這段對話裡，同一個人的全部紀錄中最新的一筆
+    # 以下和上面同一個交易、同一棵樹算好：審查員看到的話和核對的話是同一份，之後不再讀對話
+    has_attachment: bool = False  # 那則另外夾了檔案或圖片（審查員看不到）
+    intent: AttendedIntent | None = None  # 不是他自己的對話、點對話裡的東西送出的就沒有
+    earlier: tuple[OwnMessage, ...] = ()  # 這之前他親口說的、請得了審查員看的，新的在前
 
 
 @dataclass(frozen=True)

@@ -100,8 +100,10 @@ def _calls(name: str) -> set[str]:
 
 def test_only_the_turn_admission_creates_a_state_or_a_record() -> None:
     """守衛：狀態只在算紀錄的地方建立；寫紀錄只從開始一輪進來；清空只從還原失效進來."""
-    assert len(fields(SentState)) == 8
+    assert len(fields(SentState)) == 11
     assert _calls("SentState") == {"utils/sent_messages_db.py"}
+    # 審查員看到的話只有一個來源：開始那一輪時存下的對話
+    assert _calls("chat_intent_attended") == {"utils/sent_messages_db.py"}
     assert _calls("record_turn") == {"utils/async_db.py"}
     assert _calls("forget_all") == {"utils/async_db.py"}
     source = (_SRC / "utils" / "async_db.py").read_text(encoding="utf-8")

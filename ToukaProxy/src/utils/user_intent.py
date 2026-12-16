@@ -8,10 +8,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from src.adapters.content_normalize import normalize_message_content
 from src.utils.group_member_view import peer_marker_index
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
 
 INTENT_MAX_MESSAGES = 3
 INTENT_MAX_CHARS = 1000
@@ -69,38 +72,8 @@ class AttendedIntent:
         return self.latest is None
 
 
-@dataclass(frozen=True)
-class AdmittedMessage:
-    """這一輪已存檔的那則人類訊息：只由聊天端點從存下的對話建立，ctx 裡只認這個型別."""
-
-    text: object  # 存下的原文，還沒過濾
-    touch: bool  # 點對話裡的東西送出的（文字不是人打的）
-    has_attachment: bool = False  # 另外夾了檔案或圖片（不在文字裡，審查員看不到）
-
-
 # 前端點擊送出時寫在 user 節點 ``origin`` 的值
 TOUCH_ORIGIN = "touch"
-
-
-def admitted_message(session: Any, node_id: str, requester_id: str) -> AdmittedMessage | None:
-    """從存下的對話讀這一輪那則；讀不到、不是人的訊息、不是請求者自己的對話回 None.
-
-    管理員與共同擁有靈魂的人也能在別人的對話裡開一輪，但那段對話的話不是他說的。
-    """
-    if not isinstance(session, dict) or not requester_id:
-        return None
-    if session.get("owner_user_id") != requester_id:
-        return None
-    tree = session.get("messages")
-    nodes = tree.get("messages") if isinstance(tree, dict) else None
-    node = nodes.get(node_id) if isinstance(nodes, dict) else None
-    if not isinstance(node, dict) or node.get("role") != "user":
-        return None
-    return AdmittedMessage(
-        node.get("content"),
-        touch=node.get("origin") == TOUCH_ORIGIN,
-        has_attachment=bool(node.get("attachment")),
-    )
 
 
 def _truncate(text: str) -> str:
@@ -151,20 +124,22 @@ def _speaker_messages(messages: Any) -> list[Any]:
     ]
 
 
-def whole_human_text(content: Any) -> str | None:
-    """一則存下的訊息，整則都是人打的字而且不超過上限才回全文；其他回 None.
+def said_in(node: Mapping[str, Any]) -> str:
+    """存下的一則裡審查員會看到的人話（還沒截短）；系統寫的、外人的、只有附件的是空的.
 
-    系統寫的、外人的、夾了附件或圖片的、太長的都不算：只看得到一部分，就不知道有沒有限制或例外。
+    「一則話寫成什麼字」只由這裡決定，只看 ``role`` 與 ``content``：送出紀錄的指紋只蓋得住文字，其他
+    欄位（``name``、``interjections``、``attachment``……）別人改了對不出來，不能影響看到的字。
     """
-    if not isinstance(content, str):
-        return None
-    text = _human_text(normalize_message_content(content), _CHAT_EXCLUDED)
-    return text if text == content.strip() and 0 < len(text) <= INTENT_MAX_CHARS else None
+    if node.get("role") != "user":
+        return ""
+    return _human_text(normalize_message_content(node.get("content")), _CHAT_EXCLUDED)
 
 
-def shown_as_human_words(content: Any) -> bool:
-    """審查員的原意裡會不會出現這一則（新標準）；系統寫的、外人的、只有附件的不會."""
-    return bool(_human_text(normalize_message_content(content), _CHAT_EXCLUDED))
+def said_whole(node: Mapping[str, Any]) -> str | None:
+    """整則都是人打的字而且不超過上限才回全文：只看得到一部分，就不知道有沒有限制或例外."""
+    text, content = said_in(node), node.get("content")
+    whole = isinstance(content, str) and text == content.strip()
+    return text if whole and 0 < len(text) <= INTENT_MAX_CHARS else None
 
 
 def _human_texts(messages: Any, excluded: tuple[str, ...]) -> list[str]:
@@ -178,20 +153,14 @@ def chat_intent(messages: Any) -> UserIntent:
     return UserIntent(IntentSource.CHAT, tuple(texts))
 
 
-def chat_intent_attended(messages: Any, stored_text: object) -> AttendedIntent:
+def chat_intent_attended(line: Sequence[Mapping[str, Any]]) -> AttendedIntent:
     """新標準的對話原意：第一則與這一輪這則必含，中間從新到舊收到則數或總字數的上限.
 
-    ``stored_text`` 是伺服器存下的這一輪原文。messages 最後一則 user 是同一則但展開過（@ 提及的
-    檔案內容、附件），所以依位置拿掉、不比對文字；放不下就停，不跳過去撿更舊的。前端把帶圖片的
-    訊息組成 JSON 字串，先還原才只取得到文字（``chat_intent`` 逐字不變，不還原）。
+    ``line`` 是開始這一輪時存下的對話裡，從頭到這一輪那則（最後一則）的節點；不看請求帶來的訊息，
+    那份是瀏覽器組的，和伺服器核對的可能對不上（ADR-0357）。放不下就停，不跳過去撿更舊的。
     """
-    latest = _human_text(stored_text, _CHAT_EXCLUDED)
-    earlier = (
-        _human_text(normalize_message_content(_field(message, "content")), _CHAT_EXCLUDED)
-        for message in _speaker_messages(messages)[:-1]
-    )
-    history = [_truncate(text) for text in earlier if text]
-    latest_text = _truncate(latest) or None
+    latest_text = _truncate(said_in(line[-1])) or None
+    history = [_truncate(text) for node in line[:-1] if (text := said_in(node))]
     first = history[0] if history else latest_text
     middle = history[1:]
     count = len({0, len(history)})  # 第一則就是這一輪這則時只算一次
@@ -208,7 +177,7 @@ def chat_intent_attended(messages: Any, stored_text: object) -> AttendedIntent:
         others=tuple(reversed(kept)),
         latest=latest_text,
         omitted_messages=len(middle) - len(kept),
-        latest_truncated=len(latest) > INTENT_MAX_CHARS or latest != _text(stored_text),
+        latest_truncated=latest_text is not None and said_whole(line[-1]) is None,
     )
 
 

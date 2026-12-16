@@ -294,7 +294,7 @@ async def test_a_failed_record_never_stops_the_turn(monkeypatch: pytest.MonkeyPa
 
 @pytest.mark.usefixtures("chat")
 async def test_a_failure_after_the_insert_leaves_no_record(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sent_messages_db, "_LATEST_SEQ", "SELECT broken FROM nowhere")
+    monkeypatch.setattr(sent_messages_db, "_RECORDS_OF_AUTHOR", "SELECT broken FROM nowhere")
     assert await _start(await _add("甲", "m1"), "m1", typed=True) is None
     assert await _records() == []
 

@@ -189,7 +189,7 @@ F6 核對：原生工具只有 `send_message` 與舊名 `sns_control` 以靈魂�
 
 決策：
 
-（**2026-12-15 修訂**（[ADR-0356](0356-auto-review-attended-project-turns.md)）：人在場、在專用空間的專案裡做事時，審查員改看另一份範圍較大的原意 `user_intent_attended`；下表與其他讀者不變。）
+（**2026-12-15 修訂**（[ADR-0356](0356-auto-review-attended-project-turns.md)）：人在場、在專用空間的專案裡做事時，審查員改看另一份範圍較大的原意（開始那一輪時從存下的對話算，`SentState.intent`）；下表與其他讀者不變。）
 
 1. **使用者原意**：`utils/user_intent.py`（純函式＋常數，禁令 18）產生 `ctx["user_intent"]`，是凍結的 `UserIntent(source, messages, parent, trust="data")`，只當審查員（U2c-3）的證據、不是指令。本單位只產生，不送出、不寫 log、不落地；無痕對話照樣產生（④），一樣只留在記憶體（無痕一律 Manual，實際不會送審）。每則截到 1,000 字（`INTENT_MAX_CHARS`，超過加 `…[truncated]`）。
 

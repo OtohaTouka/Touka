@@ -66,6 +66,16 @@ class GrantState:
     records: Mapping[str, GrantRecord]  # 這段對話裡當過依據的（編輯鏈最早那一則）
     last_spoke: int = 0  # 他最近一次在一輪進行中開口（審查員看不到說了什麼）的序號
 
+    @property
+    def floor(self) -> int:
+        """比這個舊的話不能當長期授權的依據."""
+        return max(self.last_revoked, self.last_spoke)
+
+    @property
+    def floor_for_latest(self) -> int:
+        """同上，給這一輪那則：它自己造成的撤銷不算."""
+        return max(self.last_revoked_besides_latest, self.last_spoke)
+
 
 @dataclass(frozen=True)
 class GrantSource:
@@ -118,10 +128,7 @@ def build_evidence(
                 grants,
                 session_id,
                 mine=mine,
-                floor=max(
-                    state.last_spoke,
-                    state.last_revoked_besides_latest if name == LATEST else state.last_revoked,
-                ),
+                floor=state.floor_for_latest if name == LATEST else state.floor,
             )
             for name, message in named.items()
         },
@@ -142,7 +149,7 @@ def citable(message: OwnMessage, state: GrantState, requester_id: str) -> bool:
     return (
         _owns_the_list(state, requester_id)
         and in_current_scope(message, state.scope)
-        and message.seq > max(state.last_revoked, state.last_spoke)
+        and message.seq > state.floor
         and message.root_node_id not in state.records
         and _speaks_for_itself(message)
     )

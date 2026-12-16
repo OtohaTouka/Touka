@@ -21,14 +21,14 @@ from src.services.stream_buffer_service import stream_buffer_service
 from src.utils.async_db import session_service
 from src.utils.isolation_policy import GIT_WRITE_TOOL
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG
-from src.utils.owner_message import SENT_STATE_KEY, OwnMessage, latest_usable
+from src.utils.owner_message import SENT_STATE_KEY, OwnMessage, SentState, latest_usable
 from src.utils.presence import TURN_STREAM_ID, attended_turn
-from src.utils.user_intent import AdmittedMessage, AttendedIntent
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from src.services.isolation.project_space import ProjectScope
+    from src.utils.user_intent import AttendedIntent
 
 logger = logging.getLogger(__name__)
 
@@ -62,9 +62,8 @@ class AttendedContext:
 
 
 def _own_web_turn(ctx: Any) -> bool:
-    """你本人在自己的對話裡從網頁開始、有人在場的那一輪；群聊、無痕、點擊送出的都不算."""
+    """你本人從網頁開始、有人在場的那一輪；群聊、無痕的不算（是不是你的對話見 ``_full_intent``）."""
     requester = ctx.get("ui_requester")
-    admitted = ctx.get("admitted_message")
     return (
         attended_turn(ctx)
         and ctx.get("ui_authorized") is True
@@ -73,15 +72,17 @@ def _own_web_turn(ctx: Any) -> bool:
         and bool(ctx.get("source_message_id"))
         and not ctx.get("incognito")
         and not ctx.get(GROUP_MEMBER_FLAG)
-        and isinstance(admitted, AdmittedMessage)
-        and not admitted.touch
     )
 
 
 def _full_intent(ctx: Any) -> AttendedIntent | None:
-    """這一輪那則看得到全文的原意；沒有那則、太長或中間有附件標記就不用新標準."""
-    intent = ctx.get("user_intent_attended")
-    if not isinstance(intent, AttendedIntent) or intent.latest_missing or intent.latest_truncated:
+    """開始這一輪時算好的原意，而且這一輪那則看得到全文；不是你的對話、點擊送出的沒有原意.
+
+    沒有那則、太長或中間有附件標記也不用新標準。
+    """
+    sent = ctx.get(SENT_STATE_KEY)
+    intent = sent.intent if isinstance(sent, SentState) else None
+    if intent is None or intent.latest_missing or intent.latest_truncated:
         return None
     return intent
 
@@ -169,7 +170,7 @@ async def attended_turn_context(ctx: Any, session_id: str | None) -> AttendedCon
         project_id=sent.project_id,
         scope_token=sent.scope_token,
         text=intent.latest,
-        has_attachment=ctx["admitted_message"].has_attachment,
+        has_attachment=sent.has_attachment,
     )
     stream_id = ctx.get(TURN_STREAM_ID)
 
