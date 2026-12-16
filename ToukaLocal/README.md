@@ -18,7 +18,7 @@
 3. 它會問 Touka 資料夾在哪（完整路徑，例如 `D:\Touka`；重裝時按 Enter 沿用上次的），以及要不要開機自動啟動。小幫手會記下 Touka 資料夾，不讓你把它開放出去。
 4. 用桌面上的 `ToukaLocal.cmd` 啟動（第一次會顯示主視窗，讓你貼配對碼）。
 
-**它做什麼**（[ADR-0329](../docs/architecture/adr/0329-one-line-install-for-the-local-helper.md)）：先下載安裝腳本，比對指令裡的指紋（sha256），對了才執行。腳本再下載 Python 3.14.10 的官方壓縮檔（約 33 MB）和小幫手的每個檔，逐一比對指紋，任何一個不對就停下，什麼都不裝。Python 放在 `%LOCALAPPDATA%\ToukaLocal\python-3.14.10\`，小幫手放在 `%LOCALAPPDATA%\ToukaLocal\app\`。不需要管理員權限、不改系統設定、不寫登錄檔，也不碰你電腦上原本的 Python。
+**它做什麼**（[ADR-0329](../docs/architecture/adr/0329-one-line-install-for-the-local-helper.md)）：先下載安裝腳本，比對指令裡的指紋（sha256），對了才執行。腳本再下載 Python 3.14.10 的官方壓縮檔（約 33 MB）和小幫手的每個檔，逐一比對指紋，任何一個不對就停下，什麼都不裝。Python 放在 `%LOCALAPPDATA%\ToukaLocal\python-3.14.10\`，小幫手每一版放在自己的 `app-…\` 資料夾，留目前與上一版，`app\` 只有啟動檔（[ADR-0358](../docs/architecture/adr/0358-local-helper-versions-and-rollback.md)）。不需要管理員權限、不改系統設定、不寫登錄檔，也不碰你電腦上原本的 Python。
 
 **怎麼確認這一行是官方的**：在瀏覽器打開 `https://github.com/OtohaTouka/Touka/commit/` 加上指令裡那串 40 字的 commit，頁面要顯示它在 main（或 dev）上，不能有「This commit does not belong to any branch on this repository」的警告。這只能確認版本，看不出這一行其他地方有沒有被改，所以一定要從官方頁面複製。
 
@@ -26,8 +26,17 @@
 
 小幫手 0.8.0 用協議第 5 版（[ADR-0353](../docs/architecture/adr/0353-local-helper-runs-programs.md)），Touka 與小幫手要一起更新：舊的小幫手連新的 Touka、新的小幫手連舊的 Touka 都會顯示版本不符。退回舊版 Touka 時，小幫手也要裝回同一個時期的版本。
 
+### 換回上一版
+
+0.9.0 起，裝過兩版之後，主視窗會寫現在是哪一版，旁邊有「換回」按鈕。按了先確認，結束小幫手再打開才生效；換回去之後，同一個按鈕可以再換回來。只有你在主視窗按得到，Touka 和靈魂都碰不到。
+
+- 兩版存紀錄的方式或用的 Python 不同時不能直接換，會說原因。
+- 少了安全修補的版本會先警告，換過去之後主視窗會一直寫著。這種時候重開後租約會結束，要重新開。
+- 從 0.8.3 以前升上來的第一次，沒有上一版可以換。
+
 ### 疑難排解
 
+- 打開時跳「小幫手打不開」：版本的檔案不完整或被改過，小幫手不會自己改開別的版本。從 GitHub 官方頁面複製上面那一行重裝就好，配對和開放的資料夾都在。
 - 顯示「指令碼執行已停用」或群組原則鎖定了執行原則：公司或學校的電腦可能不允許，請找電腦的管理員。
 - 顯示「受限語言模式」：這台電腦的 PowerShell 被限制，不能用這個方式安裝。
 - 顯示「小幫手正在執行」：在小幫手主視窗按「結束小幫手」（0.3.0 以前的版本直接按右上角 ×）再貼一次；0.7.0 起也可以在右下角的小幫手圖示按右鍵選「結束小幫手」。主視窗收起來時，從桌面（或 `%LOCALAPPDATA%\ToukaLocal`）開 `ToukaLocal.cmd` 叫出來。
@@ -40,11 +49,11 @@
 ### 進階：不用一行指令
 
 1. 把 GitHub 上的 repo clone 到 Touka 資料夾以外的地方，切到要安裝的版本，確認 commit 和 GitHub 上顯示的相同。
-2. 用 Touka 資料夾以外的 Python 3.14（要有 tkinter，不要用 `.venv`）執行 `python -I -S ToukaLocal/install.py`，可以加 `--touka-folder "D:\Touka"`、`--autostart` 或 `--no-autostart`。不要從 Touka 資料夾安裝：那個資料夾有掛進容器，安裝程式會拒絕。
+2. 先結束小幫手。用 Touka 資料夾以外的 Python 3.14（要有 tkinter，不要用 `.venv`）執行 `python -I -S ToukaLocal/install.py`，可以加 `--touka-folder "D:\Touka"`、`--autostart` 或 `--no-autostart`。不要從 Touka 資料夾安裝：那個資料夾有掛進容器，安裝程式會拒絕。`touka_local` 裡有 `__pycache__` 這類編譯過的檔時也會拒絕，刪掉再裝。
 
 ### 換版本（給維護的人）
 
-小幫手的檔改了要分兩個 commit：先跑 `python scripts/local_helper_pins.py`，把印出的雜湊清單貼進 `install.ps1`；提交後，再跑 `python scripts/local_helper_pins.py --commit <剛才的 commit>`，把印出的那一行換進上面的指令區塊。兩個 PR 都改了小幫手的檔時，後合併的那個要在合併後重做這兩步。Python 要重新釘的時機寫在 ADR-0329。
+小幫手的檔改了要分兩個 commit：先跑 `python scripts/local_helper_pins.py --write`（會寫 `manifest.json`），把印出的雜湊清單貼進 `install.ps1`；提交後，再跑 `python scripts/local_helper_pins.py --commit <剛才的 commit>`，把印出的那一行換進上面的指令區塊。兩個 PR 都改了小幫手的檔時，後合併的那個要在合併後重做這兩步。Python 要重新釘的時機寫在 ADR-0329。
 
 ## 配對
 

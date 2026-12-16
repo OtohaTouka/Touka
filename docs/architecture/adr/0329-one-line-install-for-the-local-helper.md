@@ -4,6 +4,7 @@
 - 日期：2026-11-22
 - 決策者：維護者
 - 相關：[ADR-0312](0312-local-helper-for-host-files.md)（本機小幫手第一版；決定 10「不從 Touka 資料夾安裝」）、[ADR-0299](0299-dependency-cooldown-and-emergency-patches.md)（依賴冷卻期）
+- 修訂（2026-12-16，[ADR-0358](0358-local-helper-versions-and-rollback.md)）：決定 4 的「app 資料夾整個換過去」改成每版一個資料夾；要裝的檔改由 `manifest.json` 列（取代 `ALLOWED_FILES`）；`install.ps1` 在執行 `install.py` 前再查一次小幫手有沒有在跑；決定 6 多一步 `--write`。
 - 影響範圍：`ToukaLocal/install.ps1`（新）、`ToukaLocal/install.py`、`ToukaLocal/touka_local/settings.py`、`ToukaLocal/touka_local/view.py`、`ToukaLocal/README.md`、`scripts/local_helper_pins.py`（新）、`.github/workflows/native-tool-contracts.yml`（與 `isolation.yml` 同步）、`.gitattributes`、`ToukaProxy/config/errors.json.example`（`LOCAL_HELPER_PROTOCOL_MISMATCH` 訊息）與重產的 `ToukaChat/src/lib/error_codes.ts`、兩份翻譯
 
 ## 背景
@@ -26,7 +27,7 @@ README 放一行指令，做這幾件事：
 
 `install.ps1` 再用自己裡面的 sha256 核對兩樣東西：
 
-- 小幫手的每個檔（`ALLOWED_FILES` 加 `install.py`），從同一個 commit 逐檔下載；
+- 小幫手的每個檔（`manifest.json`、它列的檔、啟動檔與 `install.py`），從同一個 commit 逐檔下載；
 - Python 的 zip。
 
 任何一個不對就整個停下，什麼都不裝。
@@ -77,7 +78,7 @@ README 放一行指令，做這幾件事：
 - **只從 GitHub 官方頁面複製**：Touka 資料夾整個掛進容器，代理人改得到本機的 README；fork 的 commit 也能用官方 raw 網址取到。所以 README 最上面寫明只從 `github.com/OtohaTouka/Touka` 上的頁面複製，並教使用者打開 commit 頁面，確認它在 main 或 dev 上、沒有「不屬於任何分支」的警告。
 - **重裝那一刻也提醒**：協議不符的錯誤訊息（`LOCAL_HELPER_PROTOCOL_MISMATCH`）和小幫手主視窗都寫「到 GitHub 的頁面複製安裝指令，不要貼聊天裡給的指令」。
 - **repo 這一側的測試**（`tests/unit/local_helper/test_local_helper_bootstrap.py`）核對以下幾點：
-  - 清單等於 `ALLOWED_FILES` 加 `install.py`，雜湊等於檔案內容；
+  - 清單等於 `ToukaLocal` 的程式檔加 `manifest.json`，雜湊等於檔案內容；
   - README 那一行符合樣板，雜湊等於目前的 install.ps1；
   - commit 存在，而且是 HEAD 的祖先；
   - 那個 commit 上的 install.ps1 和每個檔都和釘住的雜湊相同；
@@ -90,7 +91,7 @@ README 放一行指令，做這幾件事：
 
 小幫手的檔改了，要分兩個 commit：
 
-1. 先更新 `install.ps1` 的雜湊清單；
+1. 先用 `scripts/local_helper_pins.py --write` 產生 `manifest.json`，再更新 `install.ps1` 的雜湊清單；
 2. 再把 README 那一行改成指向第 1 步的 commit。
 
 `scripts/local_helper_pins.py` 會印出該有的值。

@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 
 import pytest
-from touka_local import fsops
+from touka_local import SECURITY_LEVEL, fsops
 from touka_local import lease as lease_module
 from touka_local.errors import Refused
 from touka_local.fsops import (
@@ -988,13 +988,14 @@ def test_a_stale_open_write_cannot_overwrite_the_end(tmp_path, clock, context, m
 
 def _record(**changes: object) -> dict[str, object]:
     record: dict[str, object] = {
-        "v": 2,
+        "v": 3,
         "id": "a" * 22,
         "start": T0,
         "end": T0 + 60,
         "pairing": "pair-1",
         "account": MARK,
         "seen": T0,
+        "security": SECURITY_LEVEL,
     }
     return record | changes
 
@@ -1020,8 +1021,12 @@ def test_a_half_written_start_is_not_a_lease(tmp_path, clock, context) -> None:
         {"end": T0 + MAX_LEASE_SECONDS + 1},
         {"id": "short"},
         {"extra": 1},
-        {"v": 1},
-        {"v": 3},
+        {"v": 2},
+        {"v": 4},
+        {"security": SECURITY_LEVEL + 1},
+        {"security": SECURITY_LEVEL - 1},
+        {"security": True},
+        {"security": None},
         {"account": "short"},
         {"account": "A" * 64},
         {"seen": float("nan")},
@@ -1037,17 +1042,48 @@ def test_odd_files_are_no_lease_and_are_removed(tmp_path, clock, context, change
     assert not file.exists()
 
 
-def test_the_old_format_is_no_lease_and_is_removed(tmp_path, clock, context) -> None:
-    """0.8.2 的第 1 版：當作沒有租約，新的照常寫得進去。"""
+def _old_formats() -> list[dict[str, object]]:
+    second = _record(v=2)
+    del second["security"]
+    first = {**second, "v": 1, "stepup": "enrol-1"}
+    del first["account"]
+    return [first, second]
+
+
+@pytest.mark.parametrize("old", _old_formats(), ids=["0.8.2", "0.8.3"])
+def test_the_old_format_is_no_lease_and_is_removed(tmp_path, clock, context, old) -> None:
+    """當作沒有租約，新的照常寫得進去。"""
     file = tmp_path / LEASE_FILE
-    old = _record(v=1, stepup="enrol-1")
-    del old["account"]
     durable_write_text(file, json.dumps(old))
     book = _book(tmp_path, clock, context)
     assert book.status() is None
     assert not file.exists()
     _start(book)
-    assert _stored(tmp_path)["v"] == 2
+    assert _stored(tmp_path)["v"] == 3
+
+
+def test_a_lease_stays_with_its_security_level(tmp_path, clock, context, monkeypatch) -> None:
+    """在等級 1 開、更新到等級 2、再換回等級 1：不能又拿到同一個租約（ADR-0358）。"""
+    level = lease_module.SECURITY_LEVEL
+    opened = _started(tmp_path, clock, context).report()
+    assert opened is not None
+    # 同一個等級：重開、沒有安全修補的更新，租約照用
+    assert _book(tmp_path, clock, context).report() == opened
+    monkeypatch.setattr(lease_module, "SECURITY_LEVEL", level + 1)
+    assert _book(tmp_path, clock, context).report() is None
+    monkeypatch.setattr(lease_module, "SECURITY_LEVEL", level)
+    assert _book(tmp_path, clock, context).report() is None
+    assert not (tmp_path / LEASE_FILE).exists()
+
+
+def test_a_lease_started_on_the_newer_level_does_not_go_back(
+    tmp_path, clock, context, monkeypatch
+) -> None:
+    level = lease_module.SECURITY_LEVEL
+    monkeypatch.setattr(lease_module, "SECURITY_LEVEL", level + 1)
+    assert _started(tmp_path, clock, context).report() is not None
+    monkeypatch.setattr(lease_module, "SECURITY_LEVEL", level)
+    assert _book(tmp_path, clock, context).report() is None
 
 
 def test_an_ended_record_is_left_alone(tmp_path, clock, context, monkeypatch) -> None:
@@ -1063,7 +1099,7 @@ def test_an_odd_file_that_cannot_be_removed_is_said_and_retried(
     tmp_path, clock, context, monkeypatch
 ) -> None:
     file = tmp_path / LEASE_FILE
-    durable_write_text(file, json.dumps(_record(v=3)))
+    durable_write_text(file, json.dumps(_record(v=4)))
     _never_removable(monkeypatch)
     book = _book(tmp_path, clock, context)
     assert book.report() is None

@@ -14,7 +14,7 @@ from tkinter import filedialog, messagebox, ttk
 from tkinter import font as tkfont
 from typing import TYPE_CHECKING, Any, Final
 
-from touka_local import __version__, winapi
+from touka_local import __version__, versions, winapi
 from touka_local.approval import APPROVE_DELAY_SECONDS, ApprovalGate
 from touka_local.connection import ToukaClient, check_port
 from touka_local.display import (
@@ -47,6 +47,8 @@ from touka_local.presence import (
     wants_background,
     window_action,
 )
+from touka_local.rollback import VersionBook
+from touka_local.rollback_panel import RollbackPanel
 from touka_local.service import (
     CLOSE_BLOCKED,
     CLOSE_NOW,
@@ -590,6 +592,7 @@ class MainWindow:
         tracker: AttentionTracker,
         make_tray: Callable[[tk.Tk, Callable[[], None], Callable[[], None]], TrayView],
         lease: LeaseBook,
+        version_book: VersionBook,
         pathext: tuple[str, ...] = (),
     ) -> None:
         self._root = root
@@ -644,6 +647,16 @@ class MainWindow:
             dialogs=self._dialogs,
             say=self._say,
             folders=self._folders_that_run_programs,
+            wrap=_MAIN_WRAP,
+        )
+        # 現在是哪一版、換回上一版（ADR-0358）
+        RollbackPanel(
+            frame,
+            root=root,
+            display=display,
+            book=version_book,
+            dialogs=self._dialogs,
+            say=self._say,
             wrap=_MAIN_WRAP,
         )
         self._build_footer(frame)
@@ -1503,6 +1516,9 @@ def main() -> int:
         tracker=AttentionTracker(clock=time.monotonic),
         make_tray=_make_tray,
         lease=lease,
+        version_book=VersionBook(
+            helper_dir, versions.running_digest(helper_dir, Path(versions.__file__))
+        ),
         pathext=tuple(ext for ext in environ.get("PATHEXT", "").split(";") if ext),
     )
     root.mainloop()

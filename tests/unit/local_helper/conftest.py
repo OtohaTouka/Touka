@@ -5,10 +5,13 @@ CI 只有 Linux，所以規則都用這個假的檔案系統測，真 Windows �
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
-from pathlib import PureWindowsPath
+from pathlib import Path, PureWindowsPath
 
 import pytest
+from touka_local import versions
 from touka_local.fsops import EntryInfo
 
 
@@ -167,3 +170,52 @@ def trash(fs: FakeFs) -> FakeTrash:
 @pytest.fixture
 def clock() -> FakeClock:
     return FakeClock()
+
+
+class VersionMaker:
+    """在假的小幫手資料夾裡放版本資料夾、寫指標（ADR-0358）。內容不同，名稱就不同。"""
+
+    FILES = ("__init__.py", "app.py", "versions.py")
+
+    def __init__(self, helper: Path) -> None:
+        self.helper = helper
+
+    def manifest(self, contents: dict[str, bytes], /, **fields: object) -> dict[str, object]:
+        return {
+            "layout": versions.LAYOUT,
+            "state_format": 1,
+            "security_level": 1,
+            "protocol": 5,
+            "version": "0.9.0",
+            "python": "3.14.10",
+            "python_sha256": "ab" * 32,
+            "launcher_sha256": "cd" * 32,
+            "files": {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()},
+            **fields,
+        }
+
+    def contents(self, marker: str) -> dict[str, bytes]:
+        return {f"touka_local/{name}": f"# {marker} {name}\n".encode() for name in self.FILES}
+
+    def add(self, marker: str = "a", **fields: object) -> str:
+        """放好一個完整的版本，回傳它的指紋。"""
+        files = self.contents(marker)
+        data = json.dumps(self.manifest(files, **fields)).encode()
+        digest = hashlib.sha256(data).hexdigest()
+        folder = self.helper / versions.folder_name(digest)
+        for name, content in {**files, versions.MANIFEST_FILE: data}.items():
+            target = folder / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+        return digest
+
+    def point(self, current: str, previous: str | None = None) -> None:
+        text = versions.pointer_text(versions.Pointer(current, previous))
+        (self.helper / versions.POINTER_FILE).write_text(text, encoding="utf-8")
+
+
+@pytest.fixture
+def maker(tmp_path: Path) -> VersionMaker:
+    helper = tmp_path / "helper"
+    helper.mkdir()
+    return VersionMaker(helper)

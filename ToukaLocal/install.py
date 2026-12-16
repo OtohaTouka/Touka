@@ -1,8 +1,10 @@
-"""把小幫手裝到使用者資料夾（ADR-0312）。
+"""把小幫手裝到使用者資料夾（ADR-0312、ADR-0358）。
 
 要從 Touka 資料夾以外的 clone 執行，用 repo 外的 Python 加 ``-I -S``。Touka 資料夾有掛進
-容器，代理人寫得到，所以這裡拒絕從那裡安裝。``-I`` 下這支腳本匯入不到同資料夾的模組，
-只用標準函式庫，也不匯入 ``touka_local``。
+容器，代理人寫得到，所以這裡拒絕從那裡安裝。
+
+版本清單和指標只有一份讀法（``touka_local.versions``），所以這支腳本會匯入同一個來源裡的兩個檔。
+匯入前先確認旁邊只有原始碼；標準函式庫永遠先找到。
 """
 
 from __future__ import annotations
@@ -19,37 +21,38 @@ from typing import TYPE_CHECKING, Final
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-ALLOWED_FILES: Final = (
-    "__main__.py",
-    "touka_local/__init__.py",
-    "touka_local/app.py",
-    "touka_local/approval.py",
-    "touka_local/connection.py",
-    "touka_local/display.py",
-    "touka_local/signing.py",
-    "touka_local/floors.py",
-    "touka_local/folder_report.py",
-    "touka_local/errors.py",
-    "touka_local/exec_locations.py",
-    "touka_local/exec_records.py",
-    "touka_local/executable_scan.py",
-    "touka_local/fsops.py",
-    "touka_local/grants.py",
-    "touka_local/lease.py",
-    "touka_local/lease_panel.py",
-    "touka_local/open_request.py",
-    "touka_local/operations.py",
-    "touka_local/paths.py",
-    "touka_local/presence.py",
-    "touka_local/protocol.py",
-    "touka_local/revoke.py",
-    "touka_local/rules.py",
-    "touka_local/service.py",
-    "touka_local/settings.py",
-    "touka_local/tray.py",
-    "touka_local/view.py",
-    "touka_local/winapi.py",
-)
+
+class InstallRefused(Exception):
+    """不符合安裝條件。"""
+
+
+def check_flags(*, isolated: int, no_site: int) -> None:
+    """要用 ``-I -S`` 執行，環境變數和 site 才影響不到安裝。"""
+    if not isolated or not no_site:
+        msg = "請用 python -I -S 執行"
+        raise InstallRefused(msg)
+
+
+def check_source(source: Path) -> None:
+    """``touka_local`` 裡只能有原始碼：編譯過的檔會先被匯入，``git status`` 又看不到。"""
+    package = source / "touka_local"
+    found = sorted(e.name for e in package.iterdir() if e.suffix != ".py" or not e.is_file())
+    if found:
+        msg = f"{package} 裡有不是原始碼的東西，請刪掉再安裝：{'、'.join(found)}"
+        raise InstallRefused(msg)
+
+
+if __name__ == "__main__":
+    try:
+        check_flags(isolated=sys.flags.isolated, no_site=sys.flags.no_site)
+        check_source(Path(__file__).resolve().parent)
+    except (InstallRefused, OSError) as exc:
+        sys.stderr.write(f"沒有安裝：{exc}\n")
+        raise SystemExit(1) from exc
+    sys.dont_write_bytecode = True
+    sys.path.append(str(Path(__file__).resolve().parent))
+
+from touka_local import fsops, versions
 
 _HELPER_FOLDER: Final = "ToukaLocal"
 _LAUNCHER_NAME: Final = "ToukaLocal.cmd"
@@ -69,10 +72,8 @@ _STAGED_SUFFIX: Final = ".new"
 _OLD_SUFFIX: Final = ".old"
 _DRIVE: Final = re.compile(r"[A-Za-z]:")
 _UNQUOTABLE: Final = re.compile(r'["%&^!\r\n]')
-
-
-class InstallRefused(Exception):
-    """不符合安裝條件。"""
+# 清理只認這幾種名稱
+_LEFTOVER: Final = re.compile(r"app-[0-9a-f]{64}(?:\.new|\.old)?|app\.new|app\.old")
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,16 @@ class InstallPlan:
     touka_folder: str
 
 
+@dataclass(frozen=True)
+class Package:
+    """核對過的一個版本：要放進版本資料夾與啟動檔資料夾的內容。"""
+
+    digest: str
+    manifest: versions.Manifest
+    files: Mapping[str, bytes]
+    launcher: Mapping[str, bytes]
+
+
 def _is_plain_absolute(path: str) -> bool:
     if not path or "\0" in path:
         return False
@@ -95,13 +106,6 @@ def _is_plain_absolute(path: str) -> bool:
 
 def _inside(path: str, folder: str) -> bool:
     return PureWindowsPath(path.casefold()).is_relative_to(PureWindowsPath(folder.casefold()))
-
-
-def check_flags(*, isolated: int, no_site: int) -> None:
-    """要用 ``-I -S`` 執行，環境變數和 site 才影響不到安裝。"""
-    if not isolated or not no_site:
-        msg = "請用 python -I -S 執行"
-        raise InstallRefused(msg)
 
 
 def plan_install(
@@ -194,41 +198,132 @@ def _clear(path: Path) -> None:
         path.unlink()
 
 
-def copy_allowed(source: Path, app: Path) -> str:
-    """只複製允許的檔案，寫好整份才換掉舊的；缺檔或中途失敗時舊的 app 還在。
+def _read_source(file: Path) -> bytes:
+    """指紋照 GitHub 上的 LF 算；Windows 的 clone 可能是 CRLF。"""
+    try:
+        return file.read_bytes().replace(b"\r\n", b"\n")
+    except FileNotFoundError as exc:
+        msg = f"缺少檔案：{file.name}"
+        raise InstallRefused(msg) from exc
 
-    換好之後舊的刪不掉（例如防毒軟體鎖住）不算失敗，回傳要告訴人的話。
-    """
+
+def read_package(source: Path) -> Package:
+    """讀來源並逐檔比對清單；缺檔或不符就不裝。"""
+    data = _read_source(source / versions.MANIFEST_FILE)
+    try:
+        manifest = versions.parse_manifest(data)
+    except versions.VersionUnusable as exc:
+        raise InstallRefused(str(exc)) from exc
     contents = {}
-    for relative in ALLOWED_FILES:
-        file = source / relative
-        if not file.is_file():
-            msg = f"缺少檔案：{relative}"
+    wanted = {versions.LAUNCHER_FILE: manifest.launcher_sha256, **manifest.files}
+    for name, sha256 in wanted.items():
+        contents[name] = _read_source(source / name)
+        if versions.digest_of(contents[name]) != sha256:
+            msg = f"檔案和清單不符：{name}"
             raise InstallRefused(msg)
-        contents[relative] = file.read_bytes()
-    staged = app.with_name(app.name + _STAGED_SUFFIX)
-    old = app.with_name(app.name + _OLD_SUFFIX)
+    launcher = {
+        versions.LAUNCHER_FILE: contents.pop(versions.LAUNCHER_FILE),
+        "versions.py": contents[f"{versions.PACKAGE}/versions.py"],
+    }
+    files = {versions.MANIFEST_FILE: data, **contents}
+    return Package(versions.digest_of(data), manifest, files, launcher)
+
+
+def write_synced(file: Path, data: bytes) -> None:
+    """寫完就落盤：斷電後不能是「指標換好了、檔案是空的」。"""
+    file.parent.mkdir(parents=True, exist_ok=True)
+    with file.open("wb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def _present(path: Path) -> bool:
+    return _is_link(path) or path.exists()
+
+
+def place(folder: Path, files: Mapping[str, bytes]) -> None:
+    """寫好整份才換上，舊的先改名留著（``clean_up`` 才刪）；還沒換上就中斷時，舊的改回來。"""
+    staged = folder.with_name(folder.name + _STAGED_SUFFIX)
+    old = folder.with_name(folder.name + _OLD_SUFFIX)
     _clear(staged)
     _clear(old)
-    for relative, data in contents.items():
-        target = staged / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
-    had_app = _is_link(app) or app.exists()
-    if had_app:
-        app.rename(old)
+    for name, data in files.items():
+        write_synced(staged / name, data)
     try:
-        staged.rename(app)
-    except OSError:
-        if had_app:
-            old.rename(app)
+        if _present(folder):
+            folder.rename(old)
+        staged.rename(folder)
+    except BaseException:
+        if _present(old) and not _present(folder):
+            old.rename(folder)
         raise
-    if had_app:
-        try:
-            _clear(old)
-        except OSError:
-            return f"舊的程式刪不掉，留在 {old}，可以之後自己刪。\n"
-    return ""
+
+
+def is_installed(helper: Path, app: Path, package: Package) -> bool:
+    """看磁碟上的樣子：指標指到這一版，啟動檔也是這一版帶的。"""
+    try:
+        return versions.read_pointer(helper).current == package.digest and all(
+            (app / name).read_bytes() == data for name, data in package.launcher.items()
+        )
+    except (versions.VersionUnusable, OSError):
+        return False
+
+
+def _next_pointer(helper: Path, digest: str) -> versions.Pointer:
+    """原本的目前版本變成上一版；重裝同一版時上一版不變。"""
+    try:
+        old = versions.read_pointer(helper)
+    except versions.VersionUnusable:
+        return versions.Pointer(digest, None)
+    return versions.Pointer(digest, old.previous if old.current == digest else old.current)
+
+
+def install_version(helper: Path, app: Path, package: Package) -> None:
+    """放好版本資料夾、寫指標、換上啟動檔。
+
+    新的啟動檔就位那一刻才算裝好。之前中斷（含 Ctrl+C）就還原；之後不還原，
+    因為新的啟動檔要有指標才打得開。
+    """
+    try:
+        versions.verify(helper, package.digest)
+    except versions.VersionUnusable:
+        # 已經有的要核對過才留用：名稱就是內容的指紋，過了內容就一定相同
+        place(helper / versions.folder_name(package.digest), package.files)
+        versions.verify(helper, package.digest)
+    file = helper / versions.POINTER_FILE
+    try:
+        before = fsops.read_durable_text(file)
+    except (OSError, ValueError):
+        before = None
+    try:
+        pointer = _next_pointer(helper, package.digest)
+        fsops.durable_replace_text(file, versions.pointer_text(pointer))
+        place(app, package.launcher)
+    except BaseException:
+        if not is_installed(helper, app, package):
+            if before is None:
+                fsops.remove_official(file)
+            else:
+                fsops.durable_write_text(file, before)
+        raise
+
+
+def clean_up(helper: Path) -> str:
+    """刪掉目前與上一版以外的版本；回傳要告訴人的話。指標讀不懂就不刪。"""
+    try:
+        pointer = versions.read_pointer(helper)
+    except versions.VersionUnusable:
+        return ""
+    keep = {versions.folder_name(d) for d in (pointer.current, pointer.previous) if d}
+    note = ""
+    for entry in sorted(helper.iterdir()):
+        if _LEFTOVER.fullmatch(entry.name) and entry.name not in keep:
+            try:
+                _clear(entry)
+            except OSError:
+                note += f"舊的程式刪不掉，留在 {entry}，可以之後自己刪。\n"
+    return note
 
 
 def _read_settings(file: Path) -> object:
@@ -385,7 +480,6 @@ def _source() -> Path:
 
 
 def _plan(touka_folder: str, environ: Mapping[str, str]) -> InstallPlan:
-    check_flags(isolated=sys.flags.isolated, no_site=sys.flags.no_site)
     plan = plan_install(
         source=str(_source()),
         local_app_data=environ["LOCALAPPDATA"],
@@ -405,6 +499,39 @@ def _console_ask() -> Callable[[str], str] | None:
     return input if sys.stdin is not None and sys.stdin.isatty() else None
 
 
+def _finish(plan: InstallPlan, environ: Mapping[str, str], startup: Path, *, want: bool) -> str:
+    """新版已經裝好之後的事：設定、啟動檔的捷徑、清掉舊版。回傳要告訴人的話。"""
+    helper = Path(plan.helper_dir)
+    update_settings(helper / _SETTINGS_NAME, plan.touka_folder)
+    note = old_pairing_note(helper)
+    data = launcher_bytes(plan)
+    Path(plan.launcher).write_bytes(data)
+    desktop = Path(environ["USERPROFILE"]) / "Desktop"
+    on_desktop = desktop.is_dir()
+    # 桌面與開機啟動檔寫不進去（例如受控資料夾存取）只說明，不算失敗
+    if on_desktop:
+        try:
+            (desktop / _LAUNCHER_NAME).write_bytes(data)
+        except OSError as exc:
+            note += f"桌面的啟動檔寫不進去（{exc}），請直接開啟上面的啟動檔。\n"
+    try:
+        startup_data = launcher_bytes(plan, background=True)
+        note += apply_autostart(startup, want=want, data=startup_data, app_dir=plan.app_dir)
+    except OSError as exc:
+        note += f"開機自動啟動沒有改成功：{exc}\n"
+    note += clean_up(helper)
+    return finish_message(plan.launcher, on_desktop=on_desktop) + note
+
+
+def _report_failure(reason: str, installing: tuple[Path, Path, Package] | None) -> int:
+    """新的啟動檔就位之後才失敗的，不能說「沒有安裝」。"""
+    prefix = "沒有安裝："
+    if installing is not None and is_installed(*installing):
+        prefix = "新版已經裝好，但後面的步驟沒有做完，請再安裝一次補上："
+    sys.stderr.write(f"{prefix}{reason}\n")
+    return 1
+
+
 def run(argv: list[str]) -> int:
     """安裝。"""
     parser = argparse.ArgumentParser()
@@ -418,6 +545,7 @@ def run(argv: list[str]) -> int:
         return 1
     environ = os.environ  # noqa: ENV_SSOT_VIOLATION
     ask = _console_ask()
+    installing: tuple[Path, Path, Package] | None = None
     try:
         settings_file = Path(environ["LOCALAPPDATA"]) / _HELPER_FOLDER / _SETTINGS_NAME
         startup = Path(startup_launcher(environ["APPDATA"]))
@@ -428,34 +556,16 @@ def run(argv: list[str]) -> int:
         want = decide_autostart(
             arguments.autostart, currently_on=has_our_launcher(startup, plan.app_dir), ask=ask
         )
-        note = copy_allowed(_source(), Path(plan.app_dir))
-        update_settings(Path(plan.helper_dir) / _SETTINGS_NAME, plan.touka_folder)
-        note += old_pairing_note(Path(plan.helper_dir))
-        data = launcher_bytes(plan)
-        startup_data = launcher_bytes(plan, background=True)
-        Path(plan.launcher).write_bytes(data)
-        desktop = Path(environ["USERPROFILE"]) / "Desktop"
-        on_desktop = desktop.is_dir()
-        # 新版已經換上；桌面與開機啟動檔寫不進去（例如受控資料夾存取）只說明，不算失敗
-        if on_desktop:
-            try:
-                (desktop / _LAUNCHER_NAME).write_bytes(data)
-            except OSError as exc:
-                note += f"桌面的啟動檔寫不進去（{exc}），請直接開啟上面的啟動檔。\n"
-        try:
-            note += apply_autostart(startup, want=want, data=startup_data, app_dir=plan.app_dir)
-        except OSError as exc:
-            note += f"開機自動啟動沒有改成功：{exc}\n"
-    except (InstallRefused, KeyError, OSError) as exc:
-        sys.stderr.write(f"沒有安裝：{exc}\n")
-        return 1
+        installing = (Path(plan.helper_dir), Path(plan.app_dir), read_package(_source()))
+        install_version(*installing)
+        message = _finish(plan, environ, startup, want=want)
+    except (InstallRefused, versions.VersionUnusable, KeyError, OSError) as exc:
+        return _report_failure(str(exc), installing)
     except EOFError:
-        sys.stderr.write("沒有安裝：沒有收到回答\n")
-        return 1
+        return _report_failure("沒有收到回答", installing)
     except KeyboardInterrupt:
-        sys.stderr.write("沒有安裝：已取消\n")
-        return 1
-    sys.stdout.write(finish_message(plan.launcher, on_desktop=on_desktop) + note)
+        return _report_failure("已取消", installing)
+    sys.stdout.write(message)
     return 0
 
 

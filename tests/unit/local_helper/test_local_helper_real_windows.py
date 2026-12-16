@@ -46,6 +46,7 @@ from touka_local.lease import (
 from touka_local.open_request import STATE_NOT_OPENABLE, STATE_OPENABLE, checking
 from touka_local.operations import ApplyLimits, Operations, Plan, PlanItem
 from touka_local.presence import AttentionTracker
+from touka_local.rollback import VersionBook
 from touka_local.service import CLOSE_BLOCKED, CLOSE_WAIT, STATE_UNPAIRED, HelperService
 from touka_local.settings import ModeSwitches, Settings, load_settings
 from touka_local.tray import ICON_ALERT, MENU, STEP_LEASE, STEP_STOP_ALL, Tray, icon_kind
@@ -616,6 +617,7 @@ def _build_main_window(real, tmp_path: Path, *, show_ready: bool = True, make_tr
         tracker=AttentionTracker(clock=lambda: 0.0),
         make_tray=make_tray,
         lease=lease,
+        version_book=VersionBook(helper, None),
     )
     return window, switches, tmp_path / "helper", requests
 

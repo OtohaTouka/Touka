@@ -7,6 +7,7 @@
 - 結束先改記憶體（從這一刻起不回報），再寫結束紀錄；寫不進去就改成刪掉正式檔，刪不掉每個 tick 重試。
 - 租約檔讀不到（不是不存在），或看不懂又刪不掉時當成「不知道」：不回報、不准開，每個 tick 重試；
   人按收回就刪掉正式檔。看不懂的檔不留著：換回看得懂的版本時，收回過的租約才不會復活。
+  在安全版號不同的小幫手開的租約也算看不懂（ADR-0358）。
 - 所有寫檔都經同一把寫檔鎖，每次寫的都是記憶體裡最新的那一份：舊的「開著」紀錄蓋不過結束紀錄。
   鎖的順序一律先寫檔鎖、再狀態鎖；拿著狀態鎖時不去拿寫檔鎖。
 
@@ -23,6 +24,7 @@ import threading
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Final, Protocol
 
+from touka_local import SECURITY_LEVEL
 from touka_local.errors import Refused
 from touka_local.fsops import (
     discard_leftovers,
@@ -39,7 +41,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 LEASE_FILE: Final = "lease.json"
-_FORMAT: Final = 2
+_FORMAT: Final = 3
 _ID_BYTES: Final = 16
 # 開著時每隔這麼久記一次看過的最晚牆上時間，小幫手重開時拿它檢查時鐘有沒有被撥回
 SEEN_EVERY_SECONDS: Final = 10 * 60
@@ -73,7 +75,9 @@ _LEASE_CHANGED: Final = "lease_changed"
 _LEASE_LATE: Final = "lease_late"
 _LEASE_WRITE: Final = "lease_write"
 
-_OPEN_FIELDS: Final = frozenset({"v", "id", "start", "end", "pairing", "account", "seen"})
+_OPEN_FIELDS: Final = frozenset(
+    {"v", "id", "start", "end", "pairing", "account", "seen", "security"}
+)
 _NONE: Final = "none"
 _PENDING: Final = "pending"
 _OPEN: Final = "open"
@@ -610,6 +614,7 @@ def _text_for(memory: _Memory) -> str | None:
             "pairing": record.pairing,
             "account": record.account,
             "seen": record.seen,
+            "security": SECURITY_LEVEL,
         }
     elif memory.state == _ENDED and memory.unwritten:
         payload = {
@@ -631,6 +636,9 @@ def _parse_open(text: str) -> LeaseRecord | None:
     except (ValueError, RecursionError):
         return None
     if not isinstance(data, dict) or set(data) != _OPEN_FIELDS or not _is_int(data["v"]):
+        return None
+    # 安全版號「不同」就不認，不是「比較大」：在舊版開、更新、再換回舊版時也要結束（ADR-0358）
+    if not _is_int(data["security"]) or data["security"] != SECURITY_LEVEL:
         return None
     numbers = (data["start"], data["end"], data["seen"])
     if data["v"] != _FORMAT or not all(_is_int(n) for n in numbers):

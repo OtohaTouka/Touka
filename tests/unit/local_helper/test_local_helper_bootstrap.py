@@ -2,7 +2,7 @@
 
 README 那一行由 install.ps1 的 sha256 鎖住；install.ps1 再用 sha256 鎖住小幫手檔案與 Python。
 這裡核對三者一致、README 只指向這個 repo 歷史裡的 commit，以及 install.ps1 的安全檢查沒被拿掉。
-對不上時跑 ``python scripts/local_helper_pins.py``（加 ``--commit <C>`` 會印出 README 那一行）。
+對不上時跑 ``python scripts/local_helper_pins.py --write``（加 ``--commit <C>`` 會印出 README 那一行）。
 """
 
 from __future__ import annotations
@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING
 
 import install as installer
 import pytest
+from touka_local import SECURITY_LEVEL, STATE_FORMAT, __version__, versions
+from touka_local.protocol import PROTOCOL_VERSION
 
 from tests.unit.test_uv_dependency_cooldown import COOLDOWN_DAYS
 
@@ -29,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[3]
 LOCAL = ROOT / "ToukaLocal"
 BOOTSTRAP = LOCAL / "install.ps1"
 README = LOCAL / "README.md"
-FIX_HINT = "跑 python scripts/local_helper_pins.py 取得該有的值"
+FIX_HINT = "跑 python scripts/local_helper_pins.py --write 取得該有的值"
 
 
 def _load_pins() -> ModuleType:
@@ -93,9 +95,32 @@ def _full_history() -> None:
 
 
 def test_bootstrap_downloads_exactly_the_installed_files() -> None:
-    expected = (*installer.ALLOWED_FILES, "install.py")
+    expected = pins.bootstrap_files()
     assert tuple(_helper_hashes()) == expected, FIX_HINT
-    assert pins.bootstrap_files() == expected
+    sources = {
+        path.relative_to(LOCAL).as_posix()
+        for path in LOCAL.rglob("*.py")
+        if "__pycache__" not in path.parts
+    }
+    assert set(expected) == {*sources, versions.MANIFEST_FILE}
+
+
+def test_the_manifest_is_up_to_date() -> None:
+    """版號、格式、指紋都從原始碼來；改了任何一個檔都要重產。"""
+    text = (LOCAL / versions.MANIFEST_FILE).read_text(encoding="utf-8")
+    assert text == pins.manifest_text(), FIX_HINT
+    manifest = versions.parse_manifest(text.encode())
+    assert (manifest.version, manifest.protocol) == (__version__, PROTOCOL_VERSION)
+    assert (manifest.state_format, manifest.security_level) == (STATE_FORMAT, SECURITY_LEVEL)
+    assert manifest.python_sha256.upper() == _constant("PythonSha256")
+
+
+def test_the_real_source_can_be_installed(tmp_path: Path) -> None:
+    """用 repo 裡真的檔案走一次：讀來源、放好、啟動檔核對得過。"""
+    package = installer.read_package(LOCAL)
+    helper = tmp_path / "helper"
+    installer.install_version(helper, helper / "app", package)
+    assert versions.open_current(helper).name == versions.folder_name(package.digest)
 
 
 def test_bootstrap_hashes_match_the_files() -> None:
@@ -276,6 +301,16 @@ def test_bootstrap_keeps_its_safety_checks(line: str) -> None:
 def test_bootstrap_always_cleans_up_at_the_end() -> None:
     # Ctrl+C 或例外時 finally 也會跑；Stop-Install 裡另有一行 Remove-Leftovers，所以整段比
     assert "} finally {\n    Remove-Leftovers\n}\nexit $code\n" in _bootstrap_text()
+
+
+def test_the_running_helper_is_checked_again_after_the_download() -> None:
+    """下載約 33 MB，這中間人可能打開小幫手。"""
+    text = _bootstrap_text()
+    checks = [m.start() for m in re.finditer(r"if \(Test-HelperRunning\) \{ Stop-Install ", text)]
+    assert len(checks) == 2
+    assert checks[0] < text.index("下載 Python") < text.index("Move-Item") < checks[1]
+    between = text[checks[1] : text.index("@arguments\n")]
+    assert "Get-Verified" not in between
 
 
 def test_mutex_name_matches_the_helper() -> None:

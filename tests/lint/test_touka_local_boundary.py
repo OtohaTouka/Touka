@@ -10,6 +10,11 @@ Tcl 直譯器（``.tk``）一律不准碰，只有一個窄例外（ADR-0338）�
 按鈕只能接 ``_checked(self._root.register(self._left|self._right))``：``Tray`` 類別裡沒有裝飾器、
 沒被換掉的那兩個方法，執行時再核對指令名稱；核對用的 ``_checked``、``_OWN_COMMAND`` 與 ``re``
 在 tray.py 模組層只准定義一次。用 tkinter 其他方法變相繞過，一樣靠審查擋。
+
+從哪裡載入程式也不准改（ADR-0358）：``sys`` 只准用 ``ALLOWED_SYS_ATTRIBUTES``，拿得到載入器的屬性一律
+不准。例外只有 ``LOADER_STATEMENTS`` 列的那幾句：安裝程式匯入同一個來源的兩個檔，啟動檔載入核對過的
+版本；啟動檔整份內容另外由 ``test_local_helper_versions.py`` 釘住。``typing.get_type_hints``、
+``match`` 的類別樣式也拿得到，那是刻意繞過，靠審查擋。
 """
 
 from __future__ import annotations
@@ -91,7 +96,28 @@ ALLOWED_SUBMODULES = frozenset(
 )
 PACKAGES_WITH_SUBMODULES = frozenset(name.split(".", 1)[0] for name in ALLOWED_SUBMODULES)
 OWN_PACKAGE = "touka_local"
-NO_ALIAS_MODULES = frozenset({"os", "ctypes"})
+NO_ALIAS_MODULES = frozenset({"os", "ctypes", "sys"})
+# 用允許清單：path、modules、meta_path、path_hooks 這些能換掉載入位置的都不在裡面
+ALLOWED_SYS_ATTRIBUTES = frozenset(
+    {"argv", "base_prefix", "executable", "flags", "platform", "stderr", "stdin", "stdout"}
+)
+# 標準函式庫的模組帶著這些（dataclasses.inspect.importlib），從哪裡拿到都一樣
+LOADER_MODULES = frozenset({"sys", "_sys", "builtins", "importlib", "inspect"})
+LOADER_FIELDS = frozenset({"__path__", "__loader__", "__spec__", "load_module", "exec_module"})
+LAUNCHER_FILE = ROOT / "__main__.py"
+INSTALLER_FILE = ROOT / "install.py"
+# 檔案 → 只准這幾句、各剛好一次、不在函式裡
+LOADER_STATEMENTS = {
+    LAUNCHER_FILE: ("sys.dont_write_bytecode = True", "sys.path[0] = str(folder)"),
+    INSTALLER_FILE: (
+        "sys.dont_write_bytecode = True",
+        "sys.path.append(str(Path(__file__).resolve().parent))",
+    ),
+}
+# 啟動檔旁邊的 versions.py 是 touka_local/versions.py 的同一份
+LAUNCHER_MODULES = frozenset({"versions"})
+# 安裝程式只准匯入小幫手的這兩個
+INSTALLER_IMPORTS = {"touka_local": {"fsops", "versions"}}
 BANNED_OS_ATTRIBUTES = frozenset({"system", "popen", "startfile", "replace", "open"})
 BANNED_OS_PREFIXES = ("exec", "spawn")
 BANNED_NAMES = frozenset(
@@ -116,6 +142,7 @@ BANNED_NAMES = frozenset(
         "ParamSpec",
         "TypeAliasType",
         "TypeVarTuple",
+        *LOADER_FIELDS,
     }
 )
 # 任何物件上都不行，換個變數名就看不出來了。.tk 能拿到 Tcl 直譯器
@@ -168,6 +195,8 @@ BANNED_ATTRIBUTES = frozenset(
         "createfilehandler",
         "interpaddr",
         "loadtk",
+        *LOADER_MODULES,
+        *LOADER_FIELDS,
         "settrace",
         "_tkinter",
         "Tcl",
@@ -252,6 +281,8 @@ def _imported_modules(node: ast.Import | ast.ImportFrom) -> list[str]:
 def _check_module(path: Path, line: int, name: str) -> list[str]:
     top = name.split(".", 1)[0]
     where = f"{path.name}:{line}"
+    if path == LAUNCHER_FILE and name in LAUNCHER_MODULES:
+        return []
     if top not in ALLOWED_MODULES:
         return [f"{where} 不在允許清單：{name}"]
     problems: list[str] = []
@@ -273,6 +304,8 @@ def _alias_violations(path: Path, node: ast.Import | ast.ImportFrom) -> list[str
                 problems.append(f"{where} 不能幫 {alias.name} 取別名")
             continue
         module = node.module or ""
+        if module == "sys" or alias.name in LOADER_MODULES:
+            problems.append(f"{where} 不能從 {module} 匯入 {alias.name}")
         if module == "os" and _is_banned_os_name(alias.name):
             problems.append(f"{where} 不能匯入 os.{alias.name}")
         if module.split(".", 1)[0] == OWN_PACKAGE and alias.name in WINDOWS_ONLY_MODULES:
@@ -330,6 +363,12 @@ def _attribute_violations(path: Path, node: ast.Attribute, usage: _Usage) -> lis
     owner = node.value
     if isinstance(owner, ast.Name) and owner.id == "os" and _is_banned_os_name(attribute):
         return [f"{where} 不能使用 os.{attribute}"]
+    if (
+        isinstance(owner, ast.Name)
+        and owner.id == "sys"
+        and attribute not in ALLOWED_SYS_ATTRIBUTES
+    ):
+        return [f"{where} 不能使用 sys.{attribute}"]
     if attribute in RENAME_ATTRIBUTES and isinstance(node.ctx, ast.Store | ast.Del):
         return [f"{where} 不能改 .{attribute}"]
     if attribute in BANNED_ATTRIBUTES or PROCESS_STARTERS.fullmatch(attribute):
@@ -680,12 +719,14 @@ def _root_of(node: ast.expr) -> ast.expr:
     return node
 
 
-def _patch_violations(path: Path, tree: ast.AST) -> list[str]:
+def _patch_violations(path: Path, tree: ast.AST, allowed: frozenset[int]) -> list[str]:
     """改匯入的模組或物件的屬性，例如換掉 ``re.compile``、``tray._checked``。"""
     imported = _imported_names(tree)
     problems: list[str] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Attribute) or not isinstance(node.ctx, ast.Store | ast.Del):
+            continue
+        if id(node) in allowed:
             continue
         root = _root_of(node.value)
         if isinstance(root, ast.Name) and root.id in imported:
@@ -693,17 +734,50 @@ def _patch_violations(path: Path, tree: ast.AST) -> list[str]:
     return problems
 
 
+def _outside_functions(tree: ast.AST) -> list[ast.AST]:
+    found: list[ast.AST] = []
+    for child in ast.iter_child_nodes(tree):
+        if not isinstance(
+            child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda
+        ):
+            found += [child, *_outside_functions(child)]
+    return found
+
+
+def _loader_statements(path: Path, tree: ast.AST) -> tuple[frozenset[int], list[str]]:
+    """``LOADER_STATEMENTS`` 准的那幾句裡的屬性節點；少一句或多一句都算違規。"""
+    allowed: set[int] = set()
+    problems: list[str] = []
+    outside = [node for node in _outside_functions(tree) if isinstance(node, ast.stmt)]
+    for text in LOADER_STATEMENTS.get(path, ()):
+        matches = [node for node in outside if ast.unparse(node) == text]
+        if len(matches) != 1:
+            problems.append(f"{path.name} 要剛好有一句 {text}")
+        for match in matches[:1]:
+            allowed |= {id(node) for node in ast.walk(match) if isinstance(node, ast.Attribute)}
+    if path == INSTALLER_FILE:
+        own = [
+            (node.module, {alias.name for alias in node.names})
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(OWN_PACKAGE)
+        ]
+        if own != list(INSTALLER_IMPORTS.items()):
+            problems.append(f"{path.name} 只能匯入小幫手的 {INSTALLER_IMPORTS}")
+    return frozenset(allowed), problems
+
+
 def violations_in(path: Path, source: str) -> list[str]:
     """掃一個檔案，回傳違規清單。"""
     tree = ast.parse(source)
     usage = _usage_of(tree)
     tcl_allowed, problems = _tray_tcl_calls(path, tree)
-    problems += _patch_violations(path, tree)
+    loader_allowed, loader_problems = _loader_statements(path, tree)
+    problems += loader_problems + _patch_violations(path, tree, loader_allowed)
     for node in ast.walk(tree):
         problems += _import_violations(path, node)
         if isinstance(node, ast.Name):
             problems += _name_violations(path, node, usage)
-        elif isinstance(node, ast.Attribute) and id(node) not in tcl_allowed:
+        elif isinstance(node, ast.Attribute) and id(node) not in tcl_allowed | loader_allowed:
             problems += _attribute_violations(path, node, usage)
         elif isinstance(node, ast.Call):
             problems += _call_violations(path, node)
@@ -1270,7 +1344,7 @@ def _window_classes(source: str) -> list[ast.ClassDef]:
     return [node for node in ast.parse(source).body if isinstance(node, ast.ClassDef)]
 
 
-_WINDOW_FILES = ("app.py", "lease_panel.py")
+_WINDOW_FILES = ("app.py", "lease_panel.py", "rollback_panel.py")
 
 
 def test_every_dialog_in_the_windows_is_marked() -> None:
@@ -1284,8 +1358,8 @@ def test_every_dialog_in_the_windows_is_marked() -> None:
         more_seen, more_unmarked = _dialogs_in(window)
         seen += more_seen
         unmarked += more_unmarked
-    # 結束確認、重新計算確認、選資料夾三個；少了表示這個檢查找不到它們
-    assert seen >= 3
+    # 結束確認、重新計算確認、選資料夾、開租約、換回上一版；少了表示這個檢查找不到它們
+    assert seen >= 5
     assert unmarked == []
 
 
@@ -1476,23 +1550,25 @@ def test_each_step_to_a_lease_has_one_caller(name: str) -> None:
     assert places == _LEASE_STEPS[name]
 
 
-def _confirm_problems(source: str) -> list[str]:
-    """``ask_to_start`` 一定先問、預設停在取消、沒按確定就回去，才呼叫 ``start_lease``。
+def _confirm_problems(
+    source: str, ask: str = "ask_to_start", act: str = "start_lease"
+) -> list[str]:
+    """``ask`` 一定先問、預設停在取消、沒按確定就回去，才呼叫 ``act``。
 
     真的按確認框的測試只在 Windows 跑，CI 沒有；這裡看寫法，哪裡都跑得到。
     """
     asks = [
         node
         for node in ast.walk(ast.parse(source))
-        if isinstance(node, ast.FunctionDef) and node.name == "ask_to_start"
+        if isinstance(node, ast.FunctionDef) and node.name == ask
     ]
     if len(asks) != 1:
-        return ["ask_to_start"]
+        return [ask]
     body = asks[0].body
     text = [ast.unparse(node) for node in body]
     asked = [i for i, part in enumerate(text) if "confirmed = messagebox.askokcancel(" in part]
     back = [i for i, part in enumerate(text) if part == "if not confirmed:\n    return"]
-    starts = [i for i, part in enumerate(text) if "start_lease" in part]
+    starts = [i for i, part in enumerate(text) if act in part]
     problems = []
     if not (len(asked) == len(back) == len(starts) == 1 and asked < back < starts):
         problems.append("order")
@@ -1548,3 +1624,143 @@ def test_the_confirm_check_notices(old: str, new: str, problems: list[str]) -> N
 )
 def test_the_caller_check_names_each_place(source: str, where: list[str]) -> None:
     assert _uses_of(ast.parse(source), "start_lease") == where
+
+
+# --- 換版本只有一條路：主視窗的按鈕 → 確認框 → 對調指標（ADR-0358）---
+
+_SWITCH_STEPS = {
+    "ask_to_switch": {("rollback_panel.py", "RollbackPanel.__init__")},
+    "switch_to": {("rollback_panel.py", "RollbackPanel.ask_to_switch")},
+    # 寫指標的函式與檔名：安裝程式、換回上一版、讀的那一處
+    "durable_replace_text": {
+        ("install.py", "install_version"),
+        ("rollback.py", "<module>"),
+        ("rollback.py", "VersionBook.switch_to"),
+    },
+    "POINTER_FILE": {
+        ("install.py", "install_version"),
+        ("rollback.py", "VersionBook.switch_to"),
+        ("versions.py", "<module>"),
+        ("versions.py", "read_pointer"),
+    },
+    "current.json": {("versions.py", "<module>")},
+    # service、connection、protocol 這些收 Touka 訊息的檔碰不到
+    "VersionBook": {
+        ("app.py", "<module>"),
+        ("app.py", "MainWindow.__init__"),
+        ("app.py", "main"),
+        ("rollback_panel.py", "<module>"),
+        ("rollback_panel.py", "RollbackPanel.__init__"),
+    },
+}
+
+
+@pytest.mark.parametrize("name", sorted(_SWITCH_STEPS))
+def test_each_step_to_another_version_has_one_caller(name: str) -> None:
+    places = {
+        (path.name, where)
+        for path in _sources()
+        for where in _uses_of(ast.parse(path.read_text(encoding="utf-8")), name)
+    }
+    assert places == _SWITCH_STEPS[name]
+
+
+def test_only_the_window_knows_the_switch() -> None:
+    importers = {
+        path.name
+        for path in _sources()
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.ImportFrom)
+        and (node.module or "").startswith("touka_local.rollback")
+    }
+    # view.py 只為了型別
+    assert importers == {"app.py", "rollback_panel.py", "view.py"}
+
+
+def test_a_switch_happens_only_after_the_confirm() -> None:
+    panel = next(path for path in _sources() if path.name == "rollback_panel.py")
+    source = panel.read_text(encoding="utf-8")
+    assert _confirm_problems(source, "ask_to_switch", "switch_to") == []
+
+
+# --- 從哪裡載入程式（ADR-0358）---
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import sys\nsys.path[0] = 'x'",
+        "import sys\nsys.path.append('x')",
+        "import sys\nsys.path[:] = []",
+        "import sys\nsys.meta_path.clear()",
+        "import sys\nsys.path_hooks",
+        "import sys\nsys.modules",
+        "import sys\nsys.dont_write_bytecode = True",
+        "import sys\nsys.pycache_prefix = 'x'",
+        "import sys as s\ns.path[0] = 'x'",
+        "import sys\nm = sys\nm.path[0] = 'x'",
+        "from sys import path",
+        "from sys import modules as m",
+        "from os import sys as s",
+        "from threading import _sys as s",
+        "from touka_local.settings import sys",
+        "from dataclasses import inspect",
+        "import os\nos.sys.path",
+        "import logging\nlogging.sys.argv",
+        "import threading\nthreading._sys.path",
+        "import dataclasses\ndataclasses.inspect.importlib.import_module('x')",
+        "import dataclasses\ndataclasses.inspect.builtins.print('x')",
+        "import touka_local\ntouka_local.__path__.append('x')",
+        "__path__.append('x')",
+        "import touka_local\ntouka_local.__loader__",
+        "import touka_local\ntouka_local.__spec__.loader",
+        "loader.load_module()",
+        "loader.exec_module(m)",
+        "import versions",
+        "from versions import open_current",
+    ],
+)
+def test_guard_catches_changes_to_where_code_comes_from(source: str, tmp_path: Path) -> None:
+    for path in (tmp_path / "other.py", ROOT / "touka_local" / "app.py", tmp_path / "__main__.py"):
+        assert violations_in(path, source) != []
+
+
+def test_guard_allows_the_sys_the_helper_reads(tmp_path: Path) -> None:
+    source = "import sys\n" + "\n".join(f"sys.{name}" for name in sorted(ALLOWED_SYS_ATTRIBUTES))
+    assert violations_in(tmp_path / "other.py", source) == []
+
+
+_EXCEPTION = "sys.dont_write_bytecode = True\n"
+
+
+@pytest.mark.parametrize("path", sorted(LOADER_STATEMENTS), ids=lambda path: path.name)
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (_EXCEPTION, ""),
+        (_EXCEPTION, _EXCEPTION * 2),
+        (_EXCEPTION, "def f():\n    sys.dont_write_bytecode = True\n"),
+        ("sys.path", "sys.path_hooks"),
+        (_EXCEPTION, _EXCEPTION + "sys.path.insert(0, 'x')\n"),
+        (_EXCEPTION, _EXCEPTION + "sys.path[0] = 'x'\n"),
+    ],
+)
+def test_the_two_exceptions_are_exact(path: Path, old: str, new: str) -> None:
+    source = ast.unparse(ast.parse(path.read_text(encoding="utf-8")))
+    # 縮排在 if 或 try 裡，換行後要對齊
+    line = next(part for part in source.splitlines() if part.strip() == _EXCEPTION.strip())
+    indent = line[: len(line) - len(line.lstrip())]
+    changed = source.replace(indent + old, "".join(indent + x for x in new.splitlines(True)), 1)
+    if changed == source:
+        changed = source.replace(old, new, 1)
+    assert changed != source
+    assert violations_in(path, source) == []
+    assert violations_in(path, changed) != []
+
+
+def test_the_installer_only_imports_two_helper_files() -> None:
+    source = INSTALLER_FILE.read_text(encoding="utf-8")
+    line = "from touka_local import fsops, versions\n"
+    assert violations_in(INSTALLER_FILE, source) == []
+    for other in ("from touka_local import fsops, versions, app\n", line + line, ""):
+        assert violations_in(INSTALLER_FILE, source.replace(line, other)) != []
