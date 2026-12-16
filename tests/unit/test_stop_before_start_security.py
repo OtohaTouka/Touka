@@ -202,8 +202,9 @@ async def test_a_yolo_call_does_not_start_after_stop(monkeypatch):
 
 
 def _reviewer(
-    monkeypatch: pytest.MonkeyPatch, verdict: str, *, thinking: Callable[[], None] | None = None
-) -> AsyncMock:
+    monkeypatch: pytest.MonkeyPatch, verdict: str, *,
+    thinking: Callable[[], None] | None = None, module: Any = executor_module,
+) -> AsyncMock:  # fmt: skip
     """Auto 審查員的假模型；``thinking`` 在它想的時候做一件事（按停止）."""
 
     async def answer(*_args: Any, **_kwargs: Any) -> CompletionResult:
@@ -215,7 +216,7 @@ def _reviewer(
     completer = AsyncMock(side_effect=answer)
     config = {"model": "claude-haiku-5-5", "max_tokens": 300, "timeout_s": 7.0}
     monkeypatch.setattr(
-        executor_module, "auto_reviewer", AutoReviewer(completer, config_loader=lambda: config)
+        module, "auto_reviewer", AutoReviewer(completer, config_loader=lambda: config)
     )
     return completer
 
@@ -271,6 +272,20 @@ async def test_a_pre_tool_hook_does_not_run_after_stop(monkeypatch, tmp_path, st
     assert hooks.http.events() == ([] if stopped else ["PreToolUse"])
     if stopped:
         _assert_not_started(result, events, recorder)
+
+
+async def test_no_card_when_the_turn_was_replaced_while_the_reviewer_was_thinking(monkeypatch):
+    _reviewer(
+        monkeypatch, "escalate",
+        thinking=lambda: stream_buffer_service._streams.pop(_SESSION, None),
+    )  # fmt: skip
+    denied = MagicMock()
+    monkeypatch.setattr(executor_module, "notify_permission_denied", denied)
+    recorder = _Recorder()
+    result, events = await _execute(_executor(monkeypatch, recorder), await _turn("Auto"))
+    assert recorder.calls == [] and json.loads(result)["reason"] == "approval_cancelled"
+    assert "tool_approval_request" not in [event.get("type") for event in events]
+    assert [call.args[2] for call in denied.call_args_list] == ["stopped_by_user"]
 
 
 async def test_a_card_closes_when_its_turn_was_replaced(monkeypatch):
@@ -684,6 +699,42 @@ async def test_stop_closes_a_verification_card_and_counts_as_speaking(
     assert decisions == ["cancelled"]
     spoken.assert_awaited_once_with(_SESSION, "turn-1")
     assert launch.procs == [] and approval_service.pending_count() == 0
+
+
+@pytest.mark.parametrize("over", ["stopped", "replaced", ""])
+async def test_no_verification_card_when_the_turn_ended_while_the_reviewer_was_thinking(
+    monkeypatch, drive, tmp_path, critic, over
+):
+    """審查員還在想驗證指令時按了停止或這一輪被取代、結論是轉人：不跳卡、不通知、不算開口."""
+    hooks = install_hooks(tmp_path, monkeypatch)
+    hooks.configure({"Notification": [group()]})
+    spoken = AsyncMock()
+    monkeypatch.setattr(approval_flow, "remember_spoken", spoken)
+    ending = {
+        "stopped": _press_stop,
+        "replaced": lambda: stream_buffer_service._streams.pop(_SESSION, None),
+    }
+    _reviewer(monkeypatch, "escalate", thinking=ending.get(over), module=mt)
+    manager = await _board()
+    launch = _Launch(monkeypatch, evidence, tmp_path, code="print('ok')")
+    cards: list[str] = []
+
+    async def emit(event: dict[str, Any]) -> None:
+        if event.get("type") == "tool_approval_request":
+            cards.append(event["id"])
+            await approval_service.resolve(event["id"], approved=True, resolver="tester")
+
+    result = await _review(
+        await _turn("Auto"), auth_level="Auto", _interactive=True, _emit_event=emit,
+        _call_id="call-r3",
+    )  # fmt: skip
+    if not over:  # 對照：照常跳卡，核准後跑完送審
+        assert len(cards) == len(launch.procs) == 1
+        critic.assert_awaited_once()
+        return
+    await _assert_review_stopped(manager, result, critic)
+    assert cards == launch.procs == hooks.http.events() == []
+    spoken.assert_not_awaited()
 
 
 async def test_a_verification_card_closes_when_its_turn_was_replaced(

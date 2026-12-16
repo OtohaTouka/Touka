@@ -856,10 +856,11 @@ class ToolExecutor:
             ).to_result_sse()
         )
         await call.queue.put(None)
-        # 使用者按停止不算被拒（ADR-0292）：停止收掉的卡不發 PermissionDenied；
-        # 看解算者，卡片被關（/v1/tools/cancel）照舊發
+        # 使用者按停止不算被拒（ADR-0292）：停止收掉的卡（和已停止而沒跳的卡）不發
+        # PermissionDenied；看解算者，卡片被關（/v1/tools/cancel）照舊發
         denied_reason = tool_errors.extract_field(result_text, "reason")
-        if resolution is not None and resolution.resolver_id == approval_flow.STOPPED_RESOLVER:
+        closer = resolution.resolver_id if resolution else approval_flow.STOPPED_RESOLVER
+        if verdict == "cancelled" and closer == approval_flow.STOPPED_RESOLVER:
             denied_reason = STOPPED_REASON
         notify_permission_denied(ctx, call.hook_call, denied_reason)
         return _Clearance(blocked=result_text)

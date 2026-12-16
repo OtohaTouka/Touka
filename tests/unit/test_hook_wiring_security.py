@@ -470,8 +470,8 @@ async def test_a_stop_during_pre_tool_hooks_counts_even_after_the_flag_is_cleare
 
 
 async def test_a_stop_flag_does_not_send_tools_no_hook_matches_to_the_hook(monkeypatch, hooks):
-    """沒有 hook 對到的工具不送 hook；按了停止時，輪到審查就直接回已停止（ADR-0354），
-    不問審查員、不跳卡、不執行。"""
+    """沒有 hook 對到的工具不送 hook；呼叫之前就按了停止時直接回已停止（ADR-0318），
+    不問審查員、不跳卡、不執行。審查員自己的停止檢查見 ``test_review_breaker_executor.py``。"""
     hooks.configure({"PreToolUse": [_group(matcher="read")]})
     _stopped(monkeypatch, "s-hook")
     completer = _reviewer(monkeypatch)

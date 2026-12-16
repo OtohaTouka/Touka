@@ -694,7 +694,8 @@ async def await_human_approval(
     卡上帶 Auto 審查員轉人的理由與「只有人能核准」標記（有值才帶，ADR-0246）；hook 要求人核准時
     另帶 hook 的理由（可為空字串，ADR-0292）。有預覽時卡上帶小幫手掃描到的清單，解算結果交給
     ``on_resolved``，由執行器判斷是不是配對的人看過整份清單才按的（ADR-0317）。``stopped``
-    說這一輪被停止了時，還在等的卡收成「已取消」（ADR-0318）。
+    說這一輪被停止了時，還在等的卡收成「已取消」（ADR-0318）；一開始就已經停止（例如審查員還在
+    想的時候按的）則不登記、不推卡、不通知，也沒有解算可記。
 
     卡上的參數照 ``card_fields``（這個工具宣告的欄位）與 ``card_reserved`` 排（ADR-0345）；
     預設上限下有沒有截斷交給 ``on_card_truncated``（執行器據此決定 MCP 的 ``human_approved``）。
@@ -702,6 +703,8 @@ async def await_human_approval(
     每張卡的結局記進核准卡統計（``stats`` 必填：為什麼跳卡、哪一種卡、無痕略過；ADR-0355）。
     推卡之後被取消記 ``abandoned``；推卡之前被取消不記。統計本身從不往外丟。
     """
+    if stopped is not None and stopped():
+        return "cancelled"
     trace = _CardTrace()
     try:
         verdict = await _card_round_trip(
