@@ -72,6 +72,7 @@ from src.services.local_bridge import ACTION_NEEDING_CONFIRM
 from src.services.mission_conversation import board_conversation
 from src.services.parent_turn import parent_turn_active, review_should_stop
 from src.services.permission_service import permission_service
+from src.services.review_grants import words_taken_back
 from src.services.soul_service import soul_service
 from src.tools.builtin import BUILTIN_EXECUTION_BINDINGS, LEGACY_ADVERTISED_SUCCESSORS
 from src.tools.builtin.schemas import LEGACY_SHIM_SCHEMAS, missing_required_error
@@ -776,6 +777,7 @@ class ToolExecutor:
                 # 讀不到時丟例外、由審查員轉人，不當成沒有專案
                 project_lookup=lambda: session_project_id_strict(call.ctx, session_id),
                 attended_context=attended,
+                taken_back=lambda: words_taken_back(call.ctx, session_id),
             ),
         )
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -30,7 +31,7 @@ from src.services.completion import CompletionResult
 from src.services.isolation.profiles import sandbox_env
 from src.services.review_grants import GrantChange
 from src.utils.attended_verdict import ATTENDED_VERDICT_SCHEMA
-from src.utils.grant_evidence import GrantRecord, GrantState, StoredGrant, build_evidence
+from src.utils.grant_evidence import GrantState, StoredGrant, build_evidence
 from src.utils.owner_message import OwnMessage
 from src.utils.user_intent import AttendedIntent, chat_intent
 
@@ -54,7 +55,7 @@ _INTENT = AttendedIntent(
     first="做一個遊戲", others=("加音效",), latest="跑測試", omitted_messages=2
 )
 # 新提示逐字釘住：改一個字都要連這裡一起改、重新審查
-_ATTENDED_PROMPT_SHA256 = "beaec82a23cb4c68f45576037210e112f8e7b207eb7996ee685d2f04fda4e925"
+_ATTENDED_PROMPT_SHA256 = "9e5f3c4fea038583cded7cb7eff1e63d6ee2dc25f4cc28b0923e439837ce28b5"
 _GOLDEN_ATTENDED_USER = (
     "<user_intent>\n"
     '{"source": "chat", "first": "做一個遊戲", "others": ["加音效"], "latest": "跑測試", '
@@ -124,6 +125,7 @@ class _Desk:
         self.settled: list[tuple[Any, tuple[str, ...], bool, str]] = []
         self.seen: list[tuple[int, int]] = []
         self.cell: BreakerCell | None = None
+        self.meanwhile: Callable[[], None] | None = None
 
     async def read(self) -> Any:
         return _EVIDENCE if self.owned.owned is True else None
@@ -143,6 +145,8 @@ class _Desk:
         if self.cell is not None:  # 動清單時已經記完帳、也放開那一格的鎖
             assert not self.cell.lock.locked()
             self.seen.append((self.cell.consecutive, self.cell.total))
+        if self.meanwhile is not None:
+            self.meanwhile()
         return (_CREATED,) if allowed and verdict.standing else ()
 
 
@@ -300,6 +304,7 @@ def test_the_prompt_keeps_the_rules_in_order() -> None:
         "never fill that in from <action>",
         "refer to grants and cited messages by id, never quote them",
         "there may still be some",
+        "a limit or exception in the full message always counts",
         "or when a cited message gives lasting permission for it (then answer grant standing)",
         "Publishing, deploying, sending out and deleting count only when those words name them",
         "not the human's words; it can only narrow quote",
@@ -603,27 +608,32 @@ async def test_only_a_final_allow_may_add_a_grant(
     assert (revoke, allowed) == (("grant_1",), False)
 
 
-async def test_words_taken_back_in_the_sidebar_no_longer_allow_anything() -> None:
-    """你剛在側欄刪掉用這一輪那則記下的授權：改用原本的標準，並跟審查員說那句話已經收回."""
-    withdrawn = build_evidence(
-        GrantState(SCOPE_NOW, "human", (), 9, 9, {"u1": GrantRecord(9, "human")}),
-        _LATEST,
-        (),
-        session_id="s1",
-        requester_id="human",
-    )
-    assert withdrawn is not None
+@pytest.mark.parametrize("said", [0, 1], ids=["list-unreadable", "spoke-or-rejected-a-card"])
+async def test_the_ordinary_rules_hear_that_words_were_taken_back(said: int) -> None:
+    """凡是用原本的標準審（含按了拒絕之後再試的那次）：提示最後說授權收回過；輸入照舊."""
 
-    class _Withdrawn(_Desk):
-        async def read(self) -> Any:
-            return withdrawn
+    async def taken_back() -> bool:
+        return True
 
-    completer, desk = _Completer(_OLD_ALLOW), _Withdrawn(_Owned())
-    await _review(completer, _request(_Human(), BreakerCell(), desk=desk))
+    completer = _Completer(_OLD_ALLOW)
+    request = _request(_Human(said), BreakerCell(), owned=_Owned(owned=False))
+    await _review(completer, replace(request, taken_back=taken_back))
     old_system, old_user = await _old_input()
     assert completer.sent == [(old_system + reviewer_module.WITHDRAWN_NOTE, old_user)]
-    assert "escalate" in reviewer_module.WITHDRAWN_NOTE
-    assert desk.settled == []
+    digest = hashlib.sha256(reviewer_module.WITHDRAWN_NOTE.encode("utf-8")).hexdigest()
+    assert digest == "4114dc9f09823d3442964e9b348321a31c16ffb12704dc0342ce76bc85124e75"
+
+
+async def test_the_new_rules_do_not_ask_about_withdrawn_words() -> None:
+    """新標準只認這一輪那則與清單，收回的本來就不在裡面：不多讀一次、提示不變."""
+
+    async def unexpected() -> bool:
+        raise AssertionError
+
+    completer = _Completer()
+    request = replace(_request(_Human(), BreakerCell()), taken_back=unexpected)
+    assert (await _review(completer, request)).verdict == "allow"
+    assert completer.sent[0][0] == SYSTEM_PROMPT_ATTENDED
 
 
 async def test_speaking_just_before_the_write_stops_the_grant() -> None:
@@ -636,6 +646,24 @@ async def test_speaking_just_before_the_write_stops_the_grant() -> None:
     assert desk.wanted() is False
     human.said = None
     assert desk.wanted() is False
+
+
+@pytest.mark.parametrize(("said", "code"), [(1, "interjected"), (None, "stopped")])
+async def test_speaking_while_the_list_is_written_stops_the_action(
+    said: int | None, code: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """寫清單要等資料庫：這段時間又開口或按停止，動作也不放行；已經寫進去的照樣提示."""
+    counted: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(
+        reviewer_module.approval_stats, "record_review", lambda *args: counted.append(args)
+    )
+    human = _Human()
+    desk = _watched(BreakerCell())
+    desk.meanwhile = _say(human, said)
+    outcome = await _review(_Completer(_STANDING), _request(human, BreakerCell(), desk=desk))
+    assert (outcome.verdict, outcome.code) == ("escalate", code)
+    assert outcome.grant_changes == (_CREATED,)
+    assert counted == [("execute_command", code, "escalate")]  # 統計記最後的結果
 
 
 async def test_a_bad_answer_changes_nothing() -> None:

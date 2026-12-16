@@ -58,10 +58,11 @@ export interface TurnNotice {
   params: Record<string, string | number>;
 }
 
-/** 有上限；滿了只有授權清單的變動還進得去，擠掉最舊的單一工具小提示（同後端 `add_notice`）。 */
+/** 有上限；滿了只有授權清單的變動還進得去，擠掉最舊的單一工具小提示、先擠計時（同後端 `add_notice`）。 */
 export function addNotice(notices: TurnNotice[], notice: TurnNotice): TurnNotice[] {
   if (notices.length < MAX_NOTICES_PER_NODE) return [...notices, notice];
-  const spare = notices.findIndex((kept) => (PER_TOOL_NOTICE_KINDS as readonly string[]).includes(kept.kind));
+  const timing = notices.findIndex((kept) => kept.kind === 'tool_finished');
+  const spare = timing >= 0 ? timing : notices.findIndex((kept) => (PER_TOOL_NOTICE_KINDS as readonly string[]).includes(kept.kind));
   if (!GRANT_NOTICE_KINDS.includes(notice.kind) || spare < 0) return notices;
   return [...notices.slice(0, spare), ...notices.slice(spare + 1), notice];
 }

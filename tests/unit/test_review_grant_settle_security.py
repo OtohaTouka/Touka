@@ -16,6 +16,7 @@ from src.services import review_grants as desk_module
 from src.services.review_grants import GrantChange, GrantDesk
 from src.utils import async_db, review_grants_db
 from src.utils.attended_verdict import AttendedVerdict, StandingWish
+from src.utils.presence import PARENT_SESSION_ID
 
 from tests.support.review_grants import PROJECT, add_grant, add_sent, grants, sql
 from tests.support.session_scope import EMPTY, HUMAN, seed
@@ -317,13 +318,38 @@ async def test_a_deletion_between_the_two_reviews_still_counts(latest: OwnMessag
     assert _codes(await _settle(_desk(latest), _verdict())) == ["grant_rejected"]
 
 
+@pytest.mark.parametrize("session", ["chat", "another"])
+async def test_what_other_words_withdrew_still_counts(latest: OwnMessage, session: str) -> None:
+    """只略過這一則自己造成的取消：別句話（同一段或別段對話）讓審查員取消的照樣擋."""
+    if session != "chat":
+        await seed(session, tree=EMPTY, project_id=PROJECT)
+    newer = GrantDesk(session, OWNER, await add_sent("u2", 300, session_id=session))
+    await add_grant("old")
+    assert _codes(await _settle(newer, _verdict("grant_1", standing=False))) == ["grant_revoked"]
+    assert _codes(await _settle(_desk(latest), _verdict())) == ["grant_rejected"]
+
+
+@pytest.mark.parametrize("session", ["chat", "another"])
+async def test_a_grant_withdrawn_by_other_words_ends_the_new_rules(
+    latest: OwnMessage, session: str
+) -> None:
+    """這一則記下的那筆被別句話取消：這一則不能再照新標準審，原本的標準也聽得到收回."""
+    await _settle(_desk(latest), _verdict())
+    if session != "chat":
+        await seed(session, tree=EMPTY, project_id=PROJECT)
+    newer = GrantDesk(session, OWNER, await add_sent("u2", 300, session_id=session))
+    await _settle(newer, _verdict("grant_1", standing=False))
+    assert await _desk(latest).read() is None
+    assert await desk_module.words_taken_back({}, "chat")
+
+
 async def test_a_blocked_source_keeps_the_revocation(latest: OwnMessage) -> None:
     """改過再送的那則不能再當依據，但它要收回的那筆照樣取消."""
     await _settle(_desk(latest), _verdict())
     edited = await add_sent("u2", 300, edit_root_node_id="u1", text="以後 npm test 要問我")
     changes = await _settle(_desk(edited), _verdict("grant_1"))
     assert sorted(_codes(changes)) == ["grant_exists", "grant_revoked"]
-    assert not (await _read(_desk(edited))).withdrawn  # 是這句話自己要收回的，其他動作照新標準審
+    await _read(_desk(edited))  # 是這句話自己要收回的：其他動作照新標準審
 
 
 async def test_a_deletion_in_the_sidebar_still_counts_when_replacing(latest: OwnMessage) -> None:
@@ -374,6 +400,45 @@ async def test_a_revocation_of_one_that_is_gone_says_nothing(latest: OwnMessage)
         still_wanted=lambda: True,
     )
     assert changes == ()
+
+
+async def test_deleting_one_the_reviewer_already_withdrew(latest: OwnMessage) -> None:
+    """側欄還沒更新，你刪的是審查員剛取消的那筆：留下你的刪除，之前說的話不能再當依據."""
+    await add_grant("old")
+    await _settle(_desk(latest), _verdict("grant_1", standing=False))
+    assert await async_db.session_service.revoke_review_grant(PROJECT, "old", OWNER)
+    assert (await grants())["old"]["revoked_by"] == OWNER
+    assert _codes(await _settle(_desk(latest), _verdict())) == ["grant_rejected"]
+    # 人刪過的不能再刪一次，也不會被審查員改寫
+    assert not await async_db.session_service.revoke_review_grant(PROJECT, "old", OWNER)
+    async with async_db.get_async_db() as db:
+        assert not await review_grants_db.revoke_one(db, PROJECT, "old", "reviewer:chat:u1")
+
+
+# --- 有沒有收回過（原本的標準） ------------------------------------------------------
+
+
+async def test_withdrawn_words_are_found_by_conversation(latest: OwnMessage) -> None:
+    ctx: dict[str, Any] = {}
+    assert not await desk_module.words_taken_back(ctx, "chat")
+    await add_grant("old")
+    assert not await desk_module.words_taken_back(ctx, "chat")
+    await _revoke_in_sidebar()
+    assert await desk_module.words_taken_back(ctx, "chat")
+    assert not await desk_module.words_taken_back(ctx, "another")
+    assert not await desk_module.words_taken_back(ctx, None)
+    # 子代理自己沒有對話：看派它的那段
+    assert await desk_module.words_taken_back({PARENT_SESSION_ID: "chat"}, None)
+
+
+async def test_not_knowing_counts_as_withdrawn(latest: OwnMessage) -> None:
+    async_db.session_service.mark_restore_pending()
+    assert await desk_module.words_taken_back({}, "chat")
+
+
+async def test_no_table_means_nothing_was_ever_noted(latest: OwnMessage) -> None:
+    await sql("DROP TABLE project_review_grants")
+    assert not await desk_module.words_taken_back({}, "chat")
 
 
 # --- 讀不到、寫不進、正在還原 --------------------------------------------------------

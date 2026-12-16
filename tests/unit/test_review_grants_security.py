@@ -367,8 +367,8 @@ async def test_a_restore_that_starts_halfway_is_noticed(
     await add_grant("g1")
     original = getattr(review_grants_db, step)
 
-    async def _swapped(*args: Any) -> Any:
-        result = await original(*args)
+    async def _swapped(*args: Any, **kwargs: Any) -> Any:
+        result = await original(*args, **kwargs)
         async_db.session_service.mark_restore_pending()
         return result
 

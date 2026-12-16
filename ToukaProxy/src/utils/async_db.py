@@ -1038,9 +1038,17 @@ class SessionService:
         """撤銷一筆；沒有這一筆回 False."""
         async with _grants_db() as db:
             await db.execute("BEGIN IMMEDIATE")
-            found = await review_grants_db.revoke_one(db, project_id, grant_id, revoked_by)
+            found = await review_grants_db.revoke_one(
+                db, project_id, grant_id, revoked_by, by_human=True
+            )
             await db.commit()
             return found
+
+    @staticmethod
+    async def any_review_grant_revoked(session_id: str) -> bool:
+        """這段對話的話記下的授權，有沒有被撤銷過的."""
+        async with _grants_db() as db:
+            return await review_grants_db.any_revoked(db, session_id)
 
     @staticmethod
     async def review_grant_state(session_id: str, latest_node_id: str) -> GrantState | None:

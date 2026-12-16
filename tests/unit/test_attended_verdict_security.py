@@ -207,24 +207,15 @@ def test_messages_that_cannot_back_a_grant(
 @pytest.mark.parametrize(
     "state",
     [
+        _state(records={"u9": _gone()}),  # 這一輪中途在側欄刪了拿這一則當依據的那筆
         _state(scope=replace(SCOPE_NOW, scope_token="token-2")),
         _state(scope=replace(SCOPE_NOW, project_id="other")),
         _state(scope=replace(SCOPE_NOW, folder_matches=False)),
     ],
-    ids=["new-scope", "other-project", "moved-folder"],
+    ids=["taken-back", "new-scope", "other-project", "moved-folder"],
 )
 def test_then_the_old_rules_apply(state: GrantState) -> None:
     assert _evidence(state) is None
-
-
-@pytest.mark.parametrize("token", ["token-1", "token-2"], ids=["same", "moved-too"])
-def test_the_latest_message_was_taken_back(token: str) -> None:
-    """這一輪中途在側欄刪了拿這一則當依據的那筆：什麼都不列，也不能再當依據."""
-    scope = replace(SCOPE_NOW, scope_token=token)
-    evidence = _known(_state(scope=scope, records={"u9": _gone()}, grants=(_grant("g1"),)))
-    assert evidence.withdrawn
-    assert (evidence.grants, evidence.sources) == ({}, {})
-    assert not _known().withdrawn
 
 
 @pytest.mark.parametrize(
@@ -235,7 +226,6 @@ def test_the_latest_message_was_taken_back(token: str) -> None:
 def test_an_edited_message_is_not_taken_back(record: GrantRecord) -> None:
     """改過再送的那則：舊的那筆先前就刪了、或是因為這次改的話才撤銷的，都照常用新標準."""
     evidence = _known(_state(records={"u9": record}))
-    assert not evidence.withdrawn
     assert evidence.sources["latest"].blocked == "grant_exists"  # 同一則話只能當一次依據
 
 

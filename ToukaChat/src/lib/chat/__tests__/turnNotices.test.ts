@@ -50,14 +50,30 @@ describe('applyEventToTree with notices', () => {
       next = applyEventToTree(next, 'reply', notice('tool_finished', { tool: 'read' }));
     }
     next = applyEventToTree(next, 'reply', notice('made_up'));
+    next = applyEventToTree(next, 'reply', notice('interrupted'));
     expect(next.messages.reply.content).toBe('回覆');
     expect(next.messages.reply.notices).toHaveLength(MAX_NOTICES_PER_NODE);
+    expect(new Set(next.messages.reply.notices?.map((n) => n.kind))).toEqual(new Set(['tool_finished']));
     expect(next.messages.reply.notices?.[0]).toEqual({ kind: 'tool_finished', params: { tool: 'read' } });
     expect(tree.messages.reply.notices).toBeUndefined();
   });
 });
 
 describe('a full list of notices', () => {
+  it('drops a tool timing before a tool failure', () => {
+    const start: TreeHistory = {
+      messages: { reply: { id: 'reply', role: 'assistant', content: '', parentId: null, childrenIds: [] } },
+      currentId: 'reply',
+    };
+    const fill = (rest: 'tool_finished' | 'tool_failed') => [notice('tool_failed', { tool: 'first' }),
+      ...Array.from({ length: MAX_NOTICES_PER_NODE - 1 }, () => notice(rest, { tool: 'read' })), notice('review_grant_created', { grant_id: 'g1' })]
+      .reduce((tree, event) => applyEventToTree(tree, 'reply', event), start).messages.reply.notices ?? [];
+    expect(fill('tool_finished')[0]).toEqual({ kind: 'tool_failed', params: { tool: 'first' } });
+    const failures = fill('tool_failed');
+    expect(failures[0]).toEqual({ kind: 'tool_failed', params: { tool: 'read' } });
+    expect(failures.at(-1)?.kind).toBe('review_grant_created');
+  });
+
   it('still takes a change to the permission list, in place of the oldest tool note', () => {
     const start: TreeHistory = {
       messages: { reply: { id: 'reply', role: 'assistant', content: '', parentId: null, childrenIds: [] } },

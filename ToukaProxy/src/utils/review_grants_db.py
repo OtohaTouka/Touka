@@ -79,13 +79,18 @@ _INSERT = (
     "created_at, created_by, source_session_id, source_node_id, source_root_node_id, quote, "
     "scope_text, review_model, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
-_FIND_ACTIVE = (
-    "SELECT 1 FROM project_review_grants WHERE project_id = ? AND id = ? AND revoked_seq IS NULL"
+_ANY_REVOKED = (
+    "SELECT 1 FROM project_review_grants WHERE source_session_id = ? AND revoked_seq IS NOT NULL"
+)
+# 人刪的是審查員剛取消的那筆（側欄還沒更新）：改記成人刪的，先後從現在算
+_FIND_REVOCABLE = (
+    "SELECT 1 FROM project_review_grants WHERE project_id = ? AND id = ? "
+    "AND (revoked_seq IS NULL OR (? AND revoked_by LIKE 'reviewer:%'))"
 )
 _REVOKE_ONE = (
     "UPDATE project_review_grants SET revoked_seq = ?, revoked_at = ?, revoked_by = ?, "
-    "quote = '', scope_text = '', reason = '' "
-    "WHERE project_id = ? AND id = ? AND revoked_seq IS NULL"
+    "quote = '', scope_text = '', reason = '' WHERE project_id = ? AND id = ? "
+    "AND (revoked_seq IS NULL OR (? AND revoked_by LIKE 'reviewer:%'))"
 )
 # ``scope_token IS NOT ?``：給 NULL 就是全部，給現在的記號就是先前世代的
 _FIND_OUTSIDE = (
@@ -243,17 +248,30 @@ async def _add(
     return grant_id
 
 
+async def any_revoked(db: aiosqlite.Connection, session_id: str) -> bool:
+    """這段對話的話記下的授權，有沒有被撤銷過的；表不在就是從來沒記過."""
+    if await _one(db, _HAS_TABLE) is None:
+        return False
+    return await _one(db, _ANY_REVOKED, session_id) is not None
+
+
 async def revoke_one(
-    db: aiosqlite.Connection, project_id: str, grant_id: str, revoked_by: str
+    db: aiosqlite.Connection,
+    project_id: str,
+    grant_id: str,
+    revoked_by: str,
+    *,
+    by_human: bool = False,
 ) -> bool:
-    """撤銷這個專案的一筆；沒有這一筆、或已經撤銷回 False。呼叫端要先 ``BEGIN IMMEDIATE``."""
-    cursor = await db.execute(_FIND_ACTIVE, (project_id, grant_id))
+    """撤銷這個專案的一筆；沒有這一筆、或已經撤銷回 False。呼叫端要先 ``BEGIN IMMEDIATE``.
+
+    ``by_human``：審查員取消過的也算（人的刪除要留下自己的紀錄，之前說的話才不能再當依據）。
+    """
+    which = (project_id, grant_id, by_human)
+    cursor = await db.execute(_FIND_REVOCABLE, which)
     if await cursor.fetchone() is None:
         return False
-    await db.execute(
-        _REVOKE_ONE,
-        (await next_seq(db), get_current_epoch_ms(), revoked_by, project_id, grant_id),
-    )
+    await db.execute(_REVOKE_ONE, (await next_seq(db), get_current_epoch_ms(), revoked_by, *which))
     return True
 
 

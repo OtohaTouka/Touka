@@ -84,8 +84,6 @@ class GrantEvidence:
     grants: Mapping[str, StoredGrant]
     omitted: int
     sources: Mapping[str, GrantSource]
-    # 這一輪那則當過依據、那筆已經刪了：不列清單，照原本的標準審，並說那句話收回了
-    withdrawn: bool = False
 
 
 def build_evidence(
@@ -96,12 +94,12 @@ def build_evidence(
     session_id: str,
     requester_id: str,
 ) -> GrantEvidence | None:
-    """None＝這次不能用新標準：讀不到、專案世代對不上."""
-    if state is None:
-        return None
-    if _taken_back(state.records.get(latest.root_node_id), latest, session_id):
-        return GrantEvidence(state.scope.project_id, {}, 0, {}, withdrawn=True)
-    if not in_current_scope(latest, state.scope):
+    """None＝這次不能用新標準：讀不到、專案世代對不上，或拿這一則當依據的那筆剛被刪了."""
+    if (
+        state is None
+        or not in_current_scope(latest, state.scope)
+        or _taken_back(state.records.get(latest.root_node_id), latest, session_id)
+    ):
         return None
     # 編號含 ``/`` 的專案，側欄的端點到不了：建了就刪不掉
     mine = state.owner_id == requester_id and "/" not in state.scope.project_id

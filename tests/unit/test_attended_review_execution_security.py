@@ -27,7 +27,12 @@ from src.services.approval_flow import (
     note_human_rejection,
 )
 from src.services.approval_service import ApprovalResolution, approval_service
-from src.services.auto_reviewer import SYSTEM_PROMPT, SYSTEM_PROMPT_ATTENDED, AutoReviewer
+from src.services.auto_reviewer import (
+    SYSTEM_PROMPT,
+    SYSTEM_PROMPT_ATTENDED,
+    WITHDRAWN_NOTE,
+    AutoReviewer,
+)
 from src.services.completion import CompletionResult
 from src.services.isolation.project_space import ProjectScope
 from src.services.permission_service import permission_service
@@ -339,6 +344,47 @@ async def test_after_a_rejected_card_the_old_prompt_is_used(
     await _run(executor, turn)
     assert [system for system, _user in completer.sent] == [SYSTEM_PROMPT_ATTENDED, SYSTEM_PROMPT]
     assert tool.runs == 1
+
+
+async def test_a_rejected_retry_still_hears_that_words_were_taken_back(
+    monkeypatch: pytest.MonkeyPatch, turn: PipelineContext
+) -> None:
+    """側欄刪了授權、又在卡上按拒絕，代理人再試：這次用原本的標準，也要說那句話收回了."""
+    asked: list[str] = []
+
+    async def revoked(session_id: str) -> bool:
+        asked.append(session_id)
+        return True
+
+    monkeypatch.setattr(attended_mod.session_service, "any_review_grant_revoked", revoked)
+    executor, completer, _tool = _wire(monkeypatch)
+    completer.verdict = "escalate"
+    await _run(executor, turn, approve=False)
+    await _run(executor, turn, approve=False)
+    assert [system for system, _user in completer.sent] == [
+        SYSTEM_PROMPT_ATTENDED,
+        SYSTEM_PROMPT + WITHDRAWN_NOTE,
+    ]
+    assert asked == [_SID]
+
+
+async def test_verification_commands_hear_it_too(
+    monkeypatch: pytest.MonkeyPatch, turn: PipelineContext
+) -> None:
+    async def revoked(_session_id: str) -> bool:
+        return True
+
+    monkeypatch.setattr(attended_mod.session_service, "any_review_grant_revoked", revoked)
+    completer = _Completer()
+    review = AutoReviewer(completer, config_loader=lambda: _CONFIG).command_reviewer(
+        _SOUL,
+        user_intent=turn["user_intent"],
+        human_present=True,
+        session_id=_SID,
+        ctx=turn,
+    )
+    assert (await review("pytest")).verdict == "allow"
+    assert completer.sent[0][0] == SYSTEM_PROMPT + WITHDRAWN_NOTE
 
 
 async def test_an_approved_card_keeps_the_new_prompt(

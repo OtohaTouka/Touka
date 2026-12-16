@@ -9,10 +9,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from src.utils.async_db import session_service
 from src.utils.grant_evidence import LATEST, build_evidence
+from src.utils.presence import PARENT_SESSION_ID
 from src.utils.review_codes import GRANT_CREATED, GRANT_REJECTED, GRANT_REVOKED
 from src.utils.review_grants_db import NewGrant
 
@@ -27,6 +28,23 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 READ_TIMEOUT_S: Final = 5.0  # 握著那一格的鎖在讀，不能無限等
+
+
+async def words_taken_back(ctx: Any, session_id: str | None) -> bool:
+    """審查員會看到的那幾則話裡，有沒有授權是後來收回的；讀不到當成有（只會更嚴）.
+
+    原本的標準只看最近幾則訊息，分不出哪一句收回了，所以看整段對話。子代理看派它的那段對話：它的
+    原意是從那裡帶來的。
+    """
+    said_in = ctx.get(PARENT_SESSION_ID) or session_id
+    if not said_in:
+        return False
+    try:
+        async with asyncio.timeout(READ_TIMEOUT_S):
+            return await session_service.any_review_grant_revoked(said_in)
+    except Exception:
+        logger.warning("Withdrawn review grants could not be read", exc_info=True)
+        return True
 
 
 @dataclass(frozen=True)

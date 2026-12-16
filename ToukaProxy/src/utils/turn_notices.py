@@ -163,14 +163,14 @@ def review_grant_notice(change: GrantChange) -> dict[str, Any] | None:
 
 
 def add_notice(notices: list[dict[str, Any]], notice: dict[str, Any]) -> None:
-    """收進一個節點的小提示，有上限；滿了只有授權清單的變動還進得去，擠掉最舊的單一工具小提示."""
+    """收進一個節點的小提示，有上限；滿了只有授權清單的變動還進得去，擠掉最舊的單一工具小提示（先擠計時）."""
     if len(notices) >= MAX_NOTICES_PER_NODE:
-        spare = next(
-            (i for i, kept in enumerate(notices) if kept["kind"] in PER_TOOL_NOTICE_KINDS), None
-        )
-        if notice["kind"] not in _GRANT_NOTICE_KINDS or spare is None:
+        kinds = [kept["kind"] for kept in notices]
+        spare = [i for i, kind in enumerate(kinds) if kind in PER_TOOL_NOTICE_KINDS]
+        if notice["kind"] not in _GRANT_NOTICE_KINDS or not spare:
             return
-        del notices[spare]
+        timing = kinds.index(NOTICE_TOOL_FINISHED) if NOTICE_TOOL_FINISHED in kinds else spare[0]
+        del notices[timing]
     notices.append(notice)
 
 

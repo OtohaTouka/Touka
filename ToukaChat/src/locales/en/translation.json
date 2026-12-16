@@ -1816,7 +1816,7 @@
       "review_grant_cut": "(continues)",
       "review_grant_open": "See the full quote or delete it",
       "review_grant_gone": "This permission was deleted or no longer applies.",
-      "review_grant_denied": "Only the project owner and admins can see the permission list.",
+      "review_grant_denied": "Only the project owner and admins can see the permission list. It is also gone once the project is deleted.",
       "review_grant_unreadable": "The permission list could not be read. Try again later."
     },
     "message_item": {
