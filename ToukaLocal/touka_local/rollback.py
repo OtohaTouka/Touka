@@ -47,10 +47,13 @@ class VersionBook:
         self._helper = helper_dir
         self._running = running
         self.switched: Manifest | None = None
+        # 指標記著另一版，但核對不過：看不出它是不是比較新，所以要說出來
+        self.unusable = False
 
     def offer(self) -> Offer | None:
-        """每次都重讀、重新核對。沒有上一版、上一版不完整、或指標已經不指著自己時是 None。"""
-        if self._running is None or self.switched is not None:
+        """每次都重讀、重新核對。沒有上一版、核對不過、或指標已經不指著自己時是 None。"""
+        self.unusable = False
+        if self._running is None:
             return None
         try:
             pointer = versions.read_pointer(self._helper)
@@ -60,6 +63,7 @@ class VersionBook:
             return Offer(pointer.previous, mine, versions.verify(self._helper, pointer.previous))
         except VersionUnusable as exc:
             logger.warning("the version before cannot be used: %s", exc)
+            self.unusable = True
             return None
 
     def switch_to(self, offer: Offer) -> None:

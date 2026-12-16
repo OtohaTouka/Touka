@@ -83,7 +83,8 @@ def machine(maker: VersionMaker, tmp_path: Path) -> Machine:
 
 def test_the_package_holds_the_version_and_the_launcher(machine: Machine) -> None:
     package = machine.package("a", version="0.9.4")
-    assert package.manifest.version == "0.9.4"
+    manifest = versions.parse_manifest(package.files[versions.MANIFEST_FILE])
+    assert manifest.version == "0.9.4"
     assert set(package.files) == {versions.MANIFEST_FILE, *machine.maker.contents("a")}
     assert package.launcher == {
         versions.LAUNCHER_FILE: LAUNCHER,
@@ -321,6 +322,90 @@ def test_a_full_disk_changes_nothing(machine: Machine, monkeypatch: pytest.Monke
     assert _states(machine) == states
 
 
+def test_the_only_copy_is_put_back_before_anything_is_removed(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """上次斷電在兩次改名之間：``app`` 只剩 ``app.old``，這次又裝失敗，它也還在。"""
+    machine.old_layout()
+    states = _states(machine)
+    machine.app.rename(machine.helper / "app.old")
+
+    def full(file: Path, _data: bytes) -> None:
+        raise OSError("disk full")
+
+    package = machine.package("a")
+    monkeypatch.setattr(installer, "write_synced", full)
+    with pytest.raises(OSError, match="disk full"):
+        installer.place(machine.app, package.launcher)
+    assert _states(machine) == states
+
+
+def test_a_pointer_that_cannot_be_read_stops_before_anything(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """當成沒有指標的話，上一版會被清掉，失敗時還會刪掉好的指標。"""
+    machine.install("a")
+    states = _states(machine)
+    package = machine.package("b")
+
+    def locked(_file: Path) -> str:
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(fsops, "read_durable_text", locked)
+    with pytest.raises(PermissionError):
+        installer.install_version(machine.helper, machine.app, package)
+    monkeypatch.undo()
+    assert _states(machine) == states
+
+
+def test_a_version_is_checked_again_after_it_is_placed(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """防毒可能一放好就拿走一個檔：還沒換指標就停。"""
+    digest, package = machine.install("a"), machine.package("b")
+    real = installer.place
+
+    def quarantine(folder: Path, files: Any) -> None:
+        real(folder, files)
+        (folder / "touka_local" / "app.py").unlink(missing_ok=True)
+
+    monkeypatch.setattr(installer, "place", quarantine)
+    with pytest.raises(VersionUnusable):
+        installer.install_version(machine.helper, machine.app, package)
+    assert machine.opens() == digest
+
+
+# --- 失敗時說的話：照下次打開會怎樣 ---
+
+
+def _said(machine: Machine, package: installer.Package, capsys: pytest.CaptureFixture[str]) -> str:
+    assert installer._report_failure("x", (machine.helper, machine.app, package)) == 1
+    return capsys.readouterr().err
+
+
+def test_the_words_follow_what_opens_next(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first, second = machine.package("a"), machine.package("b")
+    broken = "沒有裝好，小幫手現在打不開"
+    # 第一次安裝就失敗
+    assert _said(machine, first, capsys).startswith(broken)
+    machine.old_layout()
+    assert _said(machine, first, capsys).startswith("沒有安裝")
+    machine.install("a")
+    assert _said(machine, second, capsys).startswith("沒有安裝")
+    assert _said(machine, first, capsys).startswith("新版已經裝好")
+    # 目前這版壞了，重裝又失敗
+    (machine.helper / versions.folder_name(first.digest) / "touka_local" / "app.py").unlink()
+    assert _said(machine, first, capsys).startswith(broken)
+    # 指標放不回去：下次開的是新的那版
+    machine.install("b")
+    (machine.app / versions.LAUNCHER_FILE).write_bytes(b"# an older launcher\n")
+    assert _said(machine, second, capsys).startswith("新版已經裝好")
+    (machine.app / versions.LAUNCHER_FILE).unlink()
+    assert _said(machine, second, capsys).startswith(broken)
+
+
 def test_files_are_flushed_to_the_disk(
     machine: Machine, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -456,9 +541,7 @@ def test_a_failed_first_write_leaves_nothing(
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="安裝程式只支援 Windows")
-def test_the_real_installer_from_a_clone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_real_installer_from_a_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """照 README「進階」的命令列，所有位置都指到暫存資料夾。"""
     clone = tmp_path / "clone" / "ToukaLocal"
     local = Path(installer.__file__).parent

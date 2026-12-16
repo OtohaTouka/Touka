@@ -27,8 +27,7 @@ from touka_local.paths import is_hidden_character, is_misleading_character
 if TYPE_CHECKING:
     from touka_local.executable_scan import ScanResult
     from touka_local.lease import LeaseStatus
-    from touka_local.rollback import Offer
-    from touka_local.versions import Manifest
+    from touka_local.rollback import Offer, VersionBook
 
 _VISIBLE_MARK: Final = "⍰"
 _REASON_LIMIT: Final = 300
@@ -162,10 +161,16 @@ _REFUSALS: Final = {
     "lease_write": "租約檔存不進去",
     # 換回上一版（ADR-0358）
     versions.SWITCH_STATE: (
-        "這兩版存紀錄的方式不同，不能直接換回：舊版讀不懂現在的紀錄，重裝舊版也一樣讀不懂"
+        "這兩版存紀錄的方式不同，不能直接換。想用比較新的那一版要重裝；"
+        f"比較舊的那一版讀不懂現在的紀錄，重裝也一樣。{versions.REINSTALL_HELP}"
     ),
-    versions.SWITCH_PYTHON: f"這兩版用的 Python 不同，要重裝才能換。{versions.REINSTALL_HELP}",
-    "version_changed": "小幫手的版本剛變過，或上一版的檔案不完整。請先結束小幫手再打開，再試一次",
+    versions.SWITCH_PYTHON: (
+        "這兩版用的 Python 不同，要重裝才能換，官方頁面那一行裝的是最新版。"
+        + versions.REINSTALL_HELP
+    ),
+    "version_changed": (
+        "沒有換：小幫手的版本剛變過，或那一版的檔案不完整。結束小幫手再打開，會看到現在的情況"
+    ),
     "version_write": "換版本的紀錄存不進去，沒有換成",
 }
 _REFUSAL_FALLBACK: Final = "這個動作沒有完成"
@@ -456,10 +461,15 @@ def switch_button_text(offer: Offer) -> str:
     return f"換回 {offer.other.version}"
 
 
-def version_text(version: str, offer: Offer | None, switched: Manifest | None) -> str:
-    """主視窗的版本列。"""
-    if switched is not None:
-        return f"已換成 {switched.version}，結束小幫手再打開才生效"
+def version_text(version: str, offer: Offer | None, book: VersionBook) -> str:
+    """主視窗的版本列。只和指標記著的另一版比。"""
+    if book.switched is not None:
+        return f"已換成 {book.switched.version}，結束小幫手再打開才生效"
+    if book.unusable:
+        return (
+            f"小幫手 {version}（另一版的檔案不完整，或安裝方式不同，不能換過去；"
+            "如果那一版比較新，這一版可能少了它的安全修補）"
+        )
     if offer is not None and offer.other.security_level > offer.mine.security_level:
         return f"小幫手 {version}（這一版少了 {offer.other.version} 的安全修補）"
     return f"小幫手 {version}"

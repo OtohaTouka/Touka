@@ -57,7 +57,7 @@ class RollbackPanel:
 
     def _show(self) -> None:
         offer = self._book.offer()
-        self.label.configure(text=version_text(__version__, offer, self._book.switched))
+        self.label.configure(text=version_text(__version__, offer, self._book))
         if offer is not None:
             self.button.configure(text=switch_button_text(offer))
             self.button.pack(side="right")
@@ -71,6 +71,7 @@ class RollbackPanel:
         offer = self._book.offer()
         if offer is None:
             self._say(refusal_text(VERSION_CHANGED))
+            self._show()
             return
         problem = switch_problem(offer.mine, offer.other)
         if problem is not None:

@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import ast
 import hashlib
+from dataclasses import fields
 from pathlib import Path
 
 from touka_local import STATE_FORMAT, exec_records, lease, operations, settings
+from touka_local.executable_scan import AutoRunItem
 
 PACKAGE = Path(__file__).resolve().parents[3] / "ToukaLocal" / "touka_local"
 WRITERS = {"durable_write_text", "durable_replace_text"}
@@ -34,6 +36,10 @@ _SHAPES: dict[str, str] = {
     "grants.py:_entry": "2d3ab05f7f4ce1cd",
     "lease.py:_text_for": "7701d84c3438a170",
     "operations.py:Operations._new_journal": "cf7472e6680f3a33",
+    "operations.py:Operations.apply": "3819f3769037adce",
+    "operations.py:Operations._run_item": "a14a564a235591e4",
+    "operations.py:Operations.undo": "373e823961846f71",
+    "../install.py:update_settings": "a02c330943dbb25b",
 }
 _NAMES = {
     "state format": 1,
@@ -100,6 +106,17 @@ def _shape(where: str) -> str:
     file, name = where.split(":")
     source = (PACKAGE / file).read_text(encoding="utf-8")
     return _digest(source, dict(_functions(ast.parse(source)))[name])
+
+
+def test_what_the_baseline_rows_hold() -> None:
+    """``save_baseline`` 用 ``asdict``：多一個欄位，檔案就多一欄。"""
+    assert [field.name for field in fields(AutoRunItem)] == [
+        "rel",
+        "dir",
+        "size",
+        "mtime_ns",
+        "sha256",
+    ]
 
 
 def test_every_place_that_writes_a_record_is_known() -> None:

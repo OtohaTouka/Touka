@@ -92,7 +92,6 @@ class Package:
     """核對過的一個版本：要放進版本資料夾與啟動檔資料夾的內容。"""
 
     digest: str
-    manifest: versions.Manifest
     files: Mapping[str, bytes]
     launcher: Mapping[str, bytes]
 
@@ -226,7 +225,7 @@ def read_package(source: Path) -> Package:
         "versions.py": contents[f"{versions.PACKAGE}/versions.py"],
     }
     files = {versions.MANIFEST_FILE: data, **contents}
-    return Package(versions.digest_of(data), manifest, files, launcher)
+    return Package(versions.digest_of(data), files, launcher)
 
 
 def write_synced(file: Path, data: bytes) -> None:
@@ -242,10 +241,17 @@ def _present(path: Path) -> bool:
     return _is_link(path) or path.exists()
 
 
+def _put_back(old: Path, folder: Path) -> None:
+    if _present(old) and not _present(folder):
+        old.rename(folder)
+
+
 def place(folder: Path, files: Mapping[str, bytes]) -> None:
     """寫好整份才換上，舊的先改名留著（``clean_up`` 才刪）；還沒換上就中斷時，舊的改回來。"""
     staged = folder.with_name(folder.name + _STAGED_SUFFIX)
     old = folder.with_name(folder.name + _OLD_SUFFIX)
+    # 上次斷在兩次改名之間的話，那是唯一的一份，不能刪
+    _put_back(old, folder)
     _clear(staged)
     _clear(old)
     for name, data in files.items():
@@ -255,8 +261,7 @@ def place(folder: Path, files: Mapping[str, bytes]) -> None:
             folder.rename(old)
         staged.rename(folder)
     except BaseException:
-        if _present(old) and not _present(folder):
-            old.rename(folder)
+        _put_back(old, folder)
         raise
 
 
@@ -270,10 +275,23 @@ def is_installed(helper: Path, app: Path, package: Package) -> bool:
         return False
 
 
-def _next_pointer(helper: Path, digest: str) -> versions.Pointer:
+def opens_new(helper: Path, app: Path, digest: str) -> bool | None:
+    """下次打開會是這一版嗎；None 是打不開。"""
+    if not (app / versions.LAUNCHER_FILE).is_file():
+        return None
+    if not (app / "versions.py").is_file():
+        # 0.8.x 的版面：程式就在 app 裡
+        return False
+    try:
+        return versions.open_current(helper).name == versions.folder_name(digest)
+    except versions.VersionUnusable:
+        return None
+
+
+def _next_pointer(before: str, digest: str) -> versions.Pointer:
     """原本的目前版本變成上一版；重裝同一版時上一版不變。"""
     try:
-        old = versions.read_pointer(helper)
+        old = versions.parse_pointer(before.encode())
     except versions.VersionUnusable:
         return versions.Pointer(digest, None)
     return versions.Pointer(digest, old.previous if old.current == digest else old.current)
@@ -285,19 +303,20 @@ def install_version(helper: Path, app: Path, package: Package) -> None:
     新的啟動檔就位那一刻才算裝好。之前中斷（含 Ctrl+C）就還原；之後不還原，
     因為新的啟動檔要有指標才打得開。
     """
+    file = helper / versions.POINTER_FILE
+    try:
+        # 讀不到（被鎖住）就還不能動手：分不出上一版是誰，失敗時也還原不了
+        before = fsops.read_durable_text(file)
+    except (FileNotFoundError, UnicodeDecodeError):
+        before = None
     try:
         versions.verify(helper, package.digest)
     except versions.VersionUnusable:
         # 已經有的要核對過才留用：名稱就是內容的指紋，過了內容就一定相同
         place(helper / versions.folder_name(package.digest), package.files)
         versions.verify(helper, package.digest)
-    file = helper / versions.POINTER_FILE
     try:
-        before = fsops.read_durable_text(file)
-    except (OSError, ValueError):
-        before = None
-    try:
-        pointer = _next_pointer(helper, package.digest)
+        pointer = _next_pointer(before or "", package.digest)
         fsops.durable_replace_text(file, versions.pointer_text(pointer))
         place(app, package.launcher)
     except BaseException:
@@ -322,7 +341,7 @@ def clean_up(helper: Path) -> str:
             try:
                 _clear(entry)
             except OSError:
-                note += f"舊的程式刪不掉，留在 {entry}，可以之後自己刪。\n"
+                note += f"舊的程式刪不掉，留在 {entry}。請自己刪掉，不然下次可能裝不了。\n"
     return note
 
 
@@ -524,10 +543,15 @@ def _finish(plan: InstallPlan, environ: Mapping[str, str], startup: Path, *, wan
 
 
 def _report_failure(reason: str, installing: tuple[Path, Path, Package] | None) -> int:
-    """新的啟動檔就位之後才失敗的，不能說「沒有安裝」。"""
+    """照下次打開會怎樣說話，不照做到哪一步說。"""
     prefix = "沒有安裝："
-    if installing is not None and is_installed(*installing):
-        prefix = "新版已經裝好，但後面的步驟沒有做完，請再安裝一次補上："
+    if installing is not None:
+        helper, app, package = installing
+        new = opens_new(helper, app, package.digest)
+        if new:
+            prefix = "新版已經裝好，但後面的步驟沒有做完，請再安裝一次補上："
+        elif new is None:
+            prefix = "沒有裝好，小幫手現在打不開，請再安裝一次："
     sys.stderr.write(f"{prefix}{reason}\n")
     return 1
 

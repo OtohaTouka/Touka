@@ -630,9 +630,19 @@ def _wire_run(
     monkeypatch.setattr(installer, "_console_ask", lambda: ask)
     monkeypatch.setattr(installer, "_plan", fake_plan)
     monkeypatch.setattr(installer, "has_our_launcher", has_ours)
-    monkeypatch.setattr(installer, "read_package", lambda _source: events.append("read"))
+
+    def read(_source: Path) -> installer.Package:
+        events.append("read")
+        return installer.Package("0" * 64, {}, {})
+
+    def clean(_helper: Path) -> str:
+        events.append("clean")
+        return "舊的刪不掉\n"
+
+    monkeypatch.setattr(installer, "read_package", read)
+    monkeypatch.setattr(installer, "clean_up", clean)
     monkeypatch.setattr(installer, "install_version", install)
-    monkeypatch.setattr(installer, "is_installed", lambda *_args: "install:app" in events)
+    monkeypatch.setattr(installer, "opens_new", lambda *_args: "install:app" in events)
     monkeypatch.setattr(installer, "apply_autostart", autostart)
     monkeypatch.setattr(
         installer,
@@ -651,17 +661,18 @@ def test_run_refuses_before_copying_anything(
 
 
 def test_run_asks_everything_before_copying(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     events = _wire_run(tmp_path, monkeypatch)
     settings_file = tmp_path / "local" / "ToukaLocal" / "settings.json"
     save_settings(settings_file, Settings(port=8000, token=None, touka_folder="D:\\Touka"))
     assert installer.run([]) == 0
-    steps = ["ask", "plan", "has", "ask", "read", "install", "autostart"]
+    steps = ["ask", "plan", "has", "ask", "read", "install", "autostart", "clean"]
+    assert "舊的刪不掉" in capsys.readouterr().out
     assert [e.split(":")[0] for e in events] == steps
     assert events[2] == f"has:{installer._LAUNCHER_NAME}:True"
     # 開機啟動目前開著，按 Enter 維持原狀
-    assert events[-1] == "autostart:True"
+    assert "autostart:True" in events
 
 
 def test_run_finishes_when_the_desktop_launcher_cannot_be_written(
@@ -672,7 +683,7 @@ def test_run_finishes_when_the_desktop_launcher_cannot_be_written(
     (tmp_path / "profile" / "Desktop" / installer._LAUNCHER_NAME).mkdir(parents=True)
     assert installer.run(["--touka-folder", "D:\\Touka", "--no-autostart"]) == 0
     assert "桌面的啟動檔寫不進去" in capsys.readouterr().out
-    assert events[-1] == "autostart:False"
+    assert "autostart:False" in events
 
 
 def test_run_writes_the_background_flag_only_into_the_startup_launcher(

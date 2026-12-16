@@ -11,8 +11,8 @@ Tcl 直譯器（``.tk``）一律不准碰，只有一個窄例外（ADR-0338）�
 沒被換掉的那兩個方法，執行時再核對指令名稱；核對用的 ``_checked``、``_OWN_COMMAND`` 與 ``re``
 在 tray.py 模組層只准定義一次。用 tkinter 其他方法變相繞過，一樣靠審查擋。
 
-從哪裡載入程式也不准改（ADR-0358）：``sys`` 只准用 ``ALLOWED_SYS_ATTRIBUTES``，拿得到載入器的屬性一律
-不准。例外只有 ``LOADER_STATEMENTS`` 列的那幾句：安裝程式匯入同一個來源的兩個檔，啟動檔載入核對過的
+從哪裡載入程式也不准改（ADR-0358）：``sys`` 只准用 ``ALLOWED_SYS_ATTRIBUTES``，拿得到載入器的屬性
+一律不准。例外只有 ``LOADER_STATEMENTS`` 列的那幾句：安裝程式匯入同一個來源的兩個檔，啟動檔載入核對過的
 版本；啟動檔整份內容另外由 ``test_local_helper_versions.py`` 釘住。``typing.get_type_hints``、
 ``match`` 的類別樣式也拿得到，那是刻意繞過，靠審查擋。
 """
@@ -760,6 +760,13 @@ def _loader_statements(path: Path, tree: ast.AST) -> tuple[frozenset[int], list[
             (node.module, {alias.name for alias in node.names})
             for node in ast.walk(tree)
             if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(OWN_PACKAGE)
+        ]
+        own += [
+            (alias.name, set())
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Import)
+            for alias in node.names
+            if alias.name.startswith(OWN_PACKAGE)
         ]
         if own != list(INSTALLER_IMPORTS.items()):
             problems.append(f"{path.name} 只能匯入小幫手的 {INSTALLER_IMPORTS}")
@@ -1518,6 +1525,8 @@ def _uses_of(tree: ast.AST, name: str) -> list[str]:
             or (isinstance(node, ast.Name) and node.id == name)
             or (isinstance(node, ast.ImportFrom) and any(a.name == name for a in node.names))
             or (isinstance(node, ast.Constant) and node.value == name)
+            # 檔名常常夾在別的字裡（f-string、加了 .new）
+            or ("." in name and isinstance(node, ast.Constant) and name in str(node.value))
         )
 
     def visit(node: ast.AST, owner: str) -> None:
@@ -1566,13 +1575,37 @@ def _confirm_problems(
         return [ask]
     body = asks[0].body
     text = [ast.unparse(node) for node in body]
-    asked = [i for i, part in enumerate(text) if "confirmed = messagebox.askokcancel(" in part]
+    # 一定會走到：在最外層的 with 裡，不在 if 裡；答案只有這一個來源
+    boxes = [
+        (i, inner.value)
+        for i, node in enumerate(body)
+        if isinstance(node, ast.With)
+        for inner in node.body
+        if isinstance(inner, ast.Assign)
+        and ast.unparse(inner.targets[0]) == "confirmed"
+        and isinstance(inner.value, ast.Call)
+        and ast.unparse(inner.value.func) == "messagebox.askokcancel"
+    ]
+    asked = [i for i, _ in boxes]
+    answers = [
+        node
+        for node in ast.walk(asks[0])
+        if isinstance(node, ast.Name)
+        and node.id == "confirmed"
+        and not isinstance(node.ctx, ast.Load)
+    ]
     back = [i for i, part in enumerate(text) if part == "if not confirmed:\n    return"]
     starts = [i for i, part in enumerate(text) if act in part]
     problems = []
     if not (len(asked) == len(back) == len(starts) == 1 and asked < back < starts):
         problems.append("order")
-    if not any("default='cancel'" in text[i] for i in asked):
+    if len(answers) != 1:
+        problems.append("answer")
+    if not any(
+        word.arg == "default" and ast.unparse(word.value) == "'cancel'"
+        for _, box in boxes
+        for word in box.keywords
+    ):
         problems.append("default")
     return problems
 
@@ -1599,6 +1632,14 @@ def ask_to_start(self):
         ("    if not confirmed:\n        return\n", "", ["order"]),
         ("if not confirmed", "if confirmed", ["order"]),
         ('default="cancel"', 'default="ok"', ["default"]),
+        ('default="cancel")', 'default="ok")\n        log(default="cancel")', ["default"]),
+        ('default="cancel")', 'default="cancel") or fast', ["order", "default"]),
+        ("    if not confirmed:", "    confirmed = True\n    if not confirmed:", ["answer"]),
+        (
+            "    with self._dialogs.showing():\n        confirmed",
+            "    confirmed = True\n    if warn:\n        confirmed",
+            ["order", "answer", "default"],
+        ),
         (', default="cancel"', "", ["default"]),
         ("    if not", "    self._lease.start_lease(ticket)\n    if not", ["order"]),
     ],
@@ -1644,6 +1685,9 @@ _SWITCH_STEPS = {
         ("versions.py", "read_pointer"),
     },
     "current.json": {("versions.py", "<module>")},
+    # 主視窗真的放了版本列，也真的知道自己是哪一版（不然按鈕永遠不出現）
+    "RollbackPanel": {("app.py", "<module>"), ("app.py", "MainWindow.__init__")},
+    "running_digest": {("app.py", "main")},
     # service、connection、protocol 這些收 Touka 訊息的檔碰不到
     "VersionBook": {
         ("app.py", "<module>"),
@@ -1651,6 +1695,8 @@ _SWITCH_STEPS = {
         ("app.py", "main"),
         ("rollback_panel.py", "<module>"),
         ("rollback_panel.py", "RollbackPanel.__init__"),
+        ("view.py", "<module>"),
+        ("view.py", "version_text"),
     },
 }
 
@@ -1671,7 +1717,9 @@ def test_only_the_window_knows_the_switch() -> None:
         for path in _sources()
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
         if isinstance(node, ast.ImportFrom)
-        and (node.module or "").startswith("touka_local.rollback")
+        and any(
+            f"{node.module}.{alias.name}".startswith("touka_local.rollback") for alias in node.names
+        )
     }
     # view.py 只為了型別
     assert importers == {"app.py", "rollback_panel.py", "view.py"}
@@ -1762,5 +1810,11 @@ def test_the_installer_only_imports_two_helper_files() -> None:
     source = INSTALLER_FILE.read_text(encoding="utf-8")
     line = "from touka_local import fsops, versions\n"
     assert violations_in(INSTALLER_FILE, source) == []
-    for other in ("from touka_local import fsops, versions, app\n", line + line, ""):
+    for other in (
+        "from touka_local import fsops, versions, app\n",
+        line + "import touka_local.app\n",
+        line + "import touka_local.winapi as w\n",
+        line + line,
+        "",
+    ):
         assert violations_in(INSTALLER_FILE, source.replace(line, other)) != []

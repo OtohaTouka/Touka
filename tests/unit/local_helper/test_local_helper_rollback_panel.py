@@ -110,6 +110,7 @@ def test_a_change_before_asking_is_said_without_asking(row: Row, maker: VersionM
     row.panel.button.invoke()
     assert row.asked == []
     assert row.said == [refusal_text(VERSION_CHANGED)]
+    assert not row.shown()[2]
 
 
 def test_another_open_dialog_wins(row: Row) -> None:

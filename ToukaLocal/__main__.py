@@ -1,7 +1,8 @@
 """固定的啟動檔：``pythonw.exe -I -S <小幫手資料夾裡的 app>``（ADR-0312、ADR-0358）。
 
 只有安裝程式會換這個檔。它核對目前的版本，對了才從那個資料夾載入小幫手；不對就說明並停下，
-不自動改開別的版本。改這個檔要一起更新釘住它的測試，並想清楚要不要把 ``versions.LAYOUT`` 加一。
+不自動改開別的版本。小幫手自己出錯停下來時也說一聲。改這個檔要一起更新釘住它的測試，並想清楚
+要不要把 ``versions.LAYOUT`` 加一。
 """
 
 import sys
@@ -33,10 +34,13 @@ try:
     folder = open_current(Path(__file__).parent.parent)
     sys.path[0] = str(folder)
     from touka_local.app import main
+
+    code = main()
 except Exception as exc:
     # 平常用 pythonw 開，沒有主控台：不跳訊息就是點了沒反應
     tk.Tk().withdraw()
-    messagebox.showerror("Touka 本機小幫手", f"小幫手打不開：{exc}\n\n{HELP}")
+    text = f"小幫手打不開：{exc}\n\n先再開一次試試。還是一樣的話，{HELP}"
+    messagebox.showerror("Touka 本機小幫手", text)
     raise SystemExit(1) from exc
 
-raise SystemExit(main())
+raise SystemExit(code)

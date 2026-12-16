@@ -11,9 +11,11 @@ import types
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import install as installer
 import pytest
 from touka_local import versions, winapi
 from touka_local.fsops import durable_write_text, temporary_path
+from touka_local.presence import BACKGROUND_FLAG
 from touka_local.versions import Pointer, VersionUnusable
 
 if sys.platform == "win32":
@@ -170,7 +172,7 @@ def test_pointer_round_trip(pointer: Pointer) -> None:
         {"current": A, "previous": A},
         {"current": A.upper(), "previous": None},
         {"current": f"app-{A}", "previous": None},
-        {"current": f"{A}.partial", "previous": None},
+        {"current": f"{A}.new", "previous": None},
         {"current": f"{A}\n", "previous": None},
         {"current": A, "previous": ""},
         {"current": A, "previous": None, "x": 1},
@@ -210,6 +212,25 @@ def test_a_broken_pointer_never_falls_back(maker: VersionMaker) -> None:
     file = maker.helper / versions.POINTER_FILE
     file.write_bytes(b"{")
     temporary_path(file).write_text(versions.pointer_text(Pointer(A, None)), encoding="utf-8")
+    with pytest.raises(VersionUnusable):
+        versions.read_pointer(maker.helper)
+
+
+def test_a_locked_pointer_never_falls_back(
+    maker: VersionMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = maker.helper / versions.POINTER_FILE
+    maker.point(B)
+    temporary_path(file).write_text(versions.pointer_text(Pointer(A, None)), encoding="utf-8")
+    real = versions._read
+
+    def locked(path: Path, limit: int) -> bytes:
+        if path == file:
+            raise PermissionError("locked")
+        return real(path, limit)
+
+    monkeypatch.setattr(versions, "_read", locked)
+    monkeypatch.setattr(versions.time, "sleep", lambda _seconds: None)
     with pytest.raises(VersionUnusable):
         versions.read_pointer(maker.helper)
 
@@ -473,11 +494,12 @@ def test_a_broken_launcher_folder_stops_with_a_message(
     _says_how_to_reinstall(start)
 
 
-def test_errors_inside_the_helper_are_not_hidden(start: Start, maker: VersionMaker) -> None:
+def test_an_error_inside_the_helper_is_said(start: Start, maker: VersionMaker) -> None:
+    """``pythonw`` 沒有主控台：不說的話，壞掉的新版就是點了沒反應。"""
     maker.point(_add_app(maker, b"def main():\n    raise RuntimeError('inside')\n"))
-    with pytest.raises(RuntimeError, match="inside"):
-        runpy.run_path(str(start.app / "__main__.py"), run_name="__main__")
-    assert start.tk.shown == []
+    assert start.run() == 1
+    _says_how_to_reinstall(start)
+    assert "inside" in start.tk.shown[0]
 
 
 @pytest.mark.parametrize("flags", [{"isolated": 0}, {"no_site": 0}])
@@ -516,11 +538,13 @@ def test_the_reinstall_help_names_the_official_page() -> None:
 # （加了就只能用一行指令重裝）。
 _LAYOUT = {
     "layout": 2,
-    "launcher": "21ac4d5b4ba8ab034168645f62669714a8d419f464dd06dd4b3484a0c7676021",
+    "launcher": "fd474c5c0066c8bb30f2efa49c17678d8e479cbb33adc80d0f164b46d7bb5004",
     "versions": "6fb5d20d33befd3201f24520c089990304bee8de2b28263fb83c01437d2f79dc",
     # 已經有小幫手在跑時再開一次，可能是另一版：靠這兩個名字叫出原本的視窗
     "mutex": "Local\\ToukaLocalHelper",
     "show event": "Local\\ToukaLocalHelperShow",
+    # 捷徑也不會換：旗標改了名，已經裝好的開機啟動檔傳的還是舊的
+    "shortcut": '@echo off\r\nstart "" "P" -I -S "A" --background\r\n',
 }
 
 
@@ -529,12 +553,15 @@ def _lf_digest(file: Path) -> str:
 
 
 def test_what_an_installed_launcher_relies_on() -> None:
+    plan = installer.InstallPlan("H", "A", "P", "L", "T")
+    assert installer._BACKGROUND_FLAG == BACKGROUND_FLAG
     assert {
         "layout": versions.LAYOUT,
         "launcher": _lf_digest(LAUNCHER),
         "versions": _lf_digest(LOCAL / "touka_local" / "versions.py"),
         "mutex": winapi._MUTEX_NAME,
         "show event": winapi.SHOW_EVENT_NAME,
+        "shortcut": installer.launcher_text(plan, background=True),
     } == _LAYOUT
 
 

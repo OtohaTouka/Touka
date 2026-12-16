@@ -114,8 +114,24 @@ def test_versions_that_do_not_fit_are_refused(
     assert two.refused(_offer(two.book)) == problem
 
 
-def test_another_layout_is_never_offered(maker: VersionMaker) -> None:
-    assert Two(maker, layout=versions.LAYOUT + 1).book.offer() is None
+@pytest.mark.parametrize("why", ["layout", "file", "folder"])
+def test_a_version_that_cannot_be_checked_is_said(maker: VersionMaker, why: str) -> None:
+    """裝過更新的版本、修的是啟動檔（``LAYOUT`` 加一），或那一版壞了：警告不能跟著按鈕一起不見。"""
+    two = Two(maker, **({"layout": versions.LAYOUT + 1} if why == "layout" else {}))
+    folder = two.helper / versions.folder_name(two.old)
+    if why == "file":
+        (folder / "touka_local" / "app.py").unlink()
+    elif why == "folder":
+        folder.rename(two.helper / "gone")
+    assert two.book.offer() is None
+    assert "可能少了它的安全修補" in version_text("0.9.1", None, two.book)
+
+
+def test_nothing_is_said_without_another_version(maker: VersionMaker) -> None:
+    digest = maker.add()
+    maker.point(digest)
+    book = VersionBook(maker.helper, digest)
+    assert version_text("0.9.0", book.offer(), book) == "小幫手 0.9.0"
 
 
 def test_a_failed_write_is_said(maker: VersionMaker, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -164,19 +180,21 @@ def test_going_forward_ends_the_lease_without_a_warning(maker: VersionMaker) -> 
     assert "安全修補" not in text
 
 
-def test_the_row_keeps_saying_what_is_missing(maker: VersionMaker) -> None:
-    same = _offer(Two(maker).book)
-    assert version_text("0.9.1", same, None) == "小幫手 0.9.1"
-    assert switch_button_text(same) == "換回 0.9.0"
-    assert version_text("0.9.1", None, None) == "小幫手 0.9.1"
-    assert "再打開才生效" in version_text("0.9.1", None, same.other)
+@pytest.mark.parametrize("level", [1, 2])
+def test_the_row_of_the_newer_version(maker: VersionMaker, level: int) -> None:
+    two = Two(maker, security_level=level)
+    offer = _offer(two.book)
+    assert version_text("0.9.1", offer, two.book) == "小幫手 0.9.1"
+    assert switch_button_text(offer) == "換回 0.9.0"
+    two.book.switch_to(offer)
+    assert "已換成 0.9.0" in version_text("0.9.1", two.book.offer(), two.book)
 
 
 def test_the_row_of_the_older_version_names_the_newer(maker: VersionMaker) -> None:
     two = Two(maker)
     maker.point(two.old, two.new)
-    offer = _offer(VersionBook(two.helper, two.old))
-    text = version_text("0.9.0", offer, None)
+    book = VersionBook(two.helper, two.old)
+    text = version_text("0.9.0", _offer(book), book)
     assert "少了 0.9.1 的安全修補" in text
 
 
@@ -185,5 +203,6 @@ def test_every_refusal_has_words(code: str) -> None:
     assert refusal_text(code) != refusal_text("no such code")
 
 
-def test_a_python_change_says_where_to_reinstall() -> None:
-    assert versions.REINSTALL_HELP in refusal_text(versions.SWITCH_PYTHON)
+@pytest.mark.parametrize("code", [versions.SWITCH_PYTHON, versions.SWITCH_STATE])
+def test_what_needs_a_reinstall_says_where(code: str) -> None:
+    assert versions.REINSTALL_HELP in refusal_text(code)
