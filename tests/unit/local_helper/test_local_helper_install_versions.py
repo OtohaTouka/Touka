@@ -470,7 +470,7 @@ def test_cleaning_does_not_follow_links(machine: Machine, tmp_path: Path, inside
         _link(stale / "linked", outside)
     else:
         _link(stale, outside)
-    installer.clean_up(machine.helper)
+    assert installer.clean_up(machine.helper) == ""
     assert not stale.exists()
     assert (outside / "keep.txt").read_text(encoding="utf-8") == "keep"
 

@@ -173,7 +173,7 @@ def remove_tree(folder: Path) -> None:
         folder.unlink()
         return
     for entry in folder.iterdir():
-        if entry.is_dir() and not _is_link(entry):
+        if not _is_link(entry) and entry.is_dir():
             remove_tree(entry)
         else:
             entry.unlink()
