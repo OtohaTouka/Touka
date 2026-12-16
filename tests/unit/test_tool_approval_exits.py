@@ -105,7 +105,7 @@ class Setup:
     permission_request: str | None = None
     approve: bool | None = None  # 用真的審批服務解算
     verdict: str | None = None  # 直接替換執行器的審批等待
-    stopped: bool = False  # 替換的審批等待帶停止的解算者
+    stopped: bool = False  # 替換的審批等待：取消是按停止造成的（否則是人把卡關掉）
 
 
 def _pre_tool(decision: str, reason: str) -> str:
@@ -153,9 +153,11 @@ def _replace_wait(
     monkeypatch: pytest.MonkeyPatch, executor: ToolExecutor, verdict: str, *, stopped: bool
 ) -> None:
     async def _wait(**kwargs: Any) -> str:
-        if stopped:
-            await kwargs["on_resolved"](ApprovalResolution(
-                decision="cancelled", resolver_id=approval_flow.STOPPED_RESOLVER))
+        if verdict == "cancelled":  # 照真的流程：收掉的卡一定帶解算者
+            closer = approval_flow.STOPPED_RESOLVER if stopped else "tester"
+            await kwargs["on_resolved"](
+                ApprovalResolution(decision="cancelled", resolver_id=closer)
+            )
         return verdict
 
     monkeypatch.setattr(executor, "_await_human_approval", _wait)

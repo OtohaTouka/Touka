@@ -844,8 +844,9 @@ async def test_an_evolved_tool_is_not_deployed_after_stop(monkeypatch, drive, st
     monkeypatch.setattr(
         evolution, "request_approval", _approved_after_stop if stopped else _approved
     )
+    monkeypatch.setattr(evolution, "McpIsolationStore", MagicMock())
     save = MagicMock()
-    monkeypatch.setattr(evolution, "_save_deployment", save)
+    monkeypatch.setattr(evolution.config_utils, "save_config_json", save)
     result = await evolution.request_mcp_creation(
         _SKILL, identity=_SOUL, _interactive=True, _ctx=_command_ctx()
     )
