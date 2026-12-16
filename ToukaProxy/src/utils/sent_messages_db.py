@@ -330,7 +330,7 @@ async def forget_all(db: aiosqlite.Connection) -> None:
     """還原失效：換掉每個專案的記號，再把送出紀錄與序號換成自己建的空表.
 
     不沿用還原進來的表：欄位可能被改過（``seq`` 變成文字，先後就比錯）。序號從頭算，所以存了
-    序號的表都要在這裡一起清空。
+    序號的表（``review_grants_db``）要在同一個交易裡一起清空。
     """
     await _renew_every_scope(db)
     await db.execute("DROP TABLE IF EXISTS human_sent_messages")

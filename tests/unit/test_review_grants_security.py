@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.routing import APIRoute
@@ -187,11 +188,15 @@ async def test_a_human_admin_can_see_and_delete_any_projects_grants() -> None:
     assert (await grants())["g1"]["revoked_by"] == ADMIN.agent_id
 
 
-def test_both_endpoints_need_a_login() -> None:
-    client = TestClient(app, client=("203.0.113.9", 50000))  # 不是本機：沒有首次安裝的例外
+def test_both_endpoints_need_a_login(monkeypatch: pytest.MonkeyPatch) -> None:
+    reached = AsyncMock()
+    monkeypatch.setattr(review_grants, "_refuse_unless_manager", reached)
+    # 真正的外部位址：文件專用的網段會被當成本機私網，首裝時拿得到 DebugAgent（那條由上面的權限擋）
+    client = TestClient(app, client=("8.8.8.8", 50000))
     path = f"/ui/projects/{PROJECT}/review-grants"
     assert client.get(path).status_code == 401
     assert client.delete(f"{path}/g1").status_code == 401
+    reached.assert_not_awaited()
 
 
 def test_there_is_no_way_to_add_or_change_a_grant_over_http() -> None:
