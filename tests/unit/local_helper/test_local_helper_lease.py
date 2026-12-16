@@ -255,6 +255,26 @@ def test_a_stop_between_the_last_check_and_the_start_wins(
     assert book.status() is None
 
 
+@pytest.mark.parametrize("what", ["mark", "pairing"])
+def test_a_change_right_after_the_last_check_ends_the_new_lease(
+    tmp_path, clock, context, monkeypatch, what
+) -> None:
+    """寫進租約的是跳框前記下的，不是寫檔當下的：最後一刻改了密碼或換配對，新租約馬上結束。"""
+    book = _book(tmp_path, clock, context)
+    ticket = book.prepare()
+    real = book.prepare
+
+    def changed_right_after():
+        fresh = real()
+        setattr(context, what, "b" * 64)
+        return fresh
+
+    monkeypatch.setattr(book, "prepare", changed_right_after)
+    book.start_lease(ticket)
+    assert book.report() is None
+    assert book.status() is None
+
+
 def test_a_ticket_starts_only_one_lease(tmp_path, clock, context) -> None:
     book = _book(tmp_path, clock, context)
     ticket = book.prepare()
