@@ -331,8 +331,6 @@ async def run_react_loop(  # noqa: PLR0915
         logger.error("Model-loop ToolExecutor built without advertised-tool enforcement")
         raise ToukaException(ErrorCode.SYSTEM_ERROR)
 
-    session_id = context.get("session_id")
-
     # --- [SSOT: 初始化工具輪預算（ADR-0146）] ---
     # 每個 run 都初始化：互動預設不限（0）、無人（enable_autonomy＝heartbeat 鏈路）
     # 一律有限（排程 pulse_rounds＞全域保險絲＞保底 50）。每日配額改由 heartbeat

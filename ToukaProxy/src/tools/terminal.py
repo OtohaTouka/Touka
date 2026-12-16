@@ -707,8 +707,10 @@ async def _approve_then_execute(
             approval_window.shown(command, multiline=True),
             stopped=lambda: request_stopped(marks),
         )
-        if request_stopped(marks):
-            raise CommandStoppedError
+        if request_stopped(marks):  # 停止之後才按的核准不算
+            record["status"] = "error"
+            record["result"] = _not_run(command, CommandStoppedError())
+            return
         if not approved:
             record["status"] = "rejected"
             record["result"] = tool_errors.build_tool_error(

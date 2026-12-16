@@ -420,21 +420,43 @@ async def test_a_background_command_is_called_off_while_starting(
     launch.assert_cleaned(spawned=spawned)
 
 
+async def _approved_after_stop(*_args: Any, stopped: Callable[[], bool], **_kw: Any) -> Any:
+    """停止之後才按的核准；交進來的 ``stopped`` 要認得這次停止，申請才收得掉."""
+    assert not stopped()
+    _press_stop()
+    assert stopped()
+    return True, {}
+
+
+async def _approved(*_args: Any, **_kwargs: Any) -> tuple[bool, dict]:
+    return True, {}
+
+
 async def test_the_older_approval_window_does_not_start_a_command_after_stop(
     monkeypatch, drive, tmp_path
 ):
-    """舊核准視窗沒有收掉：停止之後才按的核准不算."""
-
-    async def approved_after_stop(*_args: Any, **_kwargs: Any) -> tuple[bool, dict]:
-        _press_stop()
-        return True, {}
-
+    """等核准時按停止：之後才按的核准不算，連準備都沒有."""
     monkeypatch.setattr(terminal, "_is_touka_ui_available", lambda: True)
-    monkeypatch.setattr("src.routers.terminal.request_approval", approved_after_stop)
+    monkeypatch.setattr("src.routers.terminal.request_approval", _approved_after_stop)
     launch = _Launch(monkeypatch, terminal, tmp_path)
     record = await _settled(await _command(_command_ctx(), _hitl_preapproved=False))
+    assert record["status"] == "error"
     assert json.loads(record["result"])["reason"] == "stopped_by_user"
-    assert launch.procs == [] and launch.prepared.plan.released == 0  # 連準備都沒有
+    assert launch.procs == [] and launch.prepared.plan.released == 0
+
+
+@pytest.mark.parametrize(("moment", "spawned"), [("prepare", False), ("spawn", True)])
+async def test_a_command_approved_in_the_older_window_is_called_off_while_starting(
+    monkeypatch, drive, tmp_path, moment, spawned
+):
+    """核准之後、還在啟動時按停止：和前景、背景一樣收掉."""
+    monkeypatch.setattr(terminal, "_is_touka_ui_available", lambda: True)
+    monkeypatch.setattr("src.routers.terminal.request_approval", _approved)
+    launch = _Launch(monkeypatch, terminal, tmp_path, stop_in=moment)
+    record = await _settled(await _command(_command_ctx(), _hitl_preapproved=False))
+    assert record["status"] == "error"
+    assert json.loads(record["result"])["reason"] == "stopped_by_user"
+    launch.assert_cleaned(spawned=spawned)
 
 
 async def test_stop_still_kills_a_command_that_is_running(monkeypatch, drive, tmp_path):
@@ -637,15 +659,6 @@ async def test_an_approval_window_still_waits_for_the_person(monkeypatch):
             "install_y", _SOUL, "Install Skill: y", emit=emit, stopped=lambda: False
         )
     assert approved is True
-
-
-async def _approved_after_stop(**_kwargs: Any) -> tuple[bool, dict]:
-    _press_stop()
-    return True, {}
-
-
-async def _approved(**_kwargs: Any) -> tuple[bool, dict]:
-    return True, {}
 
 
 @pytest.mark.parametrize("stopped", [True, False])
