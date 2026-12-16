@@ -283,6 +283,37 @@ describe('請求只屬於送出它的那次登入（ADR-0144 2026-12-17 修訂�
     expect(getAccessToken()).toBe(second);
   });
 
+  it('送出前等續期時換了帳號、接著又遇到 404：也不帶新帳號的卡改打 /v1', async () => {
+    const held = Promise.withResolvers<Response>();
+    fetchMock.mockReturnValueOnce(held.promise).mockResolvedValue(status(404));
+    setAccessToken(makeJwt(nowSec() - 10));
+    const late = fetchTouka('http://x', '/editor/files');
+    switchAccount();
+    held.resolve(status(401));
+
+    expect((await late).status).toBe(404);
+    expect(fetchMock).toHaveBeenCalledTimes(2); // 續期、原請求
+  });
+
+  it('聊天串流送出前等續期時換了帳號：不帶新帳號的卡送出', async () => {
+    const held = Promise.withResolvers<Response>();
+    fetchMock.mockReturnValueOnce(held.promise).mockResolvedValue(status(401));
+    setAccessToken(makeJwt(nowSec() - 10));
+    const late = fetchChatStream(
+      [{ role: 'user', content: 'hi' }],
+      { provider: 'proxy', baseUrl: 'http://x', model: 'gemini-2.5-flash', protocol: 'openai' },
+      () => {}, () => {}, vi.fn(),
+    );
+    const second = switchAccount();
+    held.resolve(status(401));
+    await late;
+
+    expect(fetchMock).toHaveBeenCalledTimes(2); // 續期、原請求
+    const sent = new Headers((fetchMock.mock.calls[1][1] as RequestInit).headers);
+    expect(sent.has('Authorization')).toBe(false);
+    expect(getAccessToken()).toBe(second);
+  });
+
   it('舊路徑 404：等回應時換了帳號就不改打 /v1', async () => {
     const held = heldRequest();
     const late = fetchTouka('http://x', '/editor/files');

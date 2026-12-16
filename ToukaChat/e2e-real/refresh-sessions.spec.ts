@@ -187,7 +187,8 @@ test("登出後換帳號：上一個帳號晚到的 401 不會把新登入踢出
   const late = page.waitForResponse((response) => response.url().endsWith("/v1/ui/projects/list") && response.status() === 401);
   release();
   await late;
-  // 新登入照樣能聊；這段時間夠舊請求的 401 發作
+  // 被踢出去的話幾秒內就會出現登入頁；沒有的話新登入照樣能聊
+  await expect(page.getByPlaceholder("Password").waitFor({ timeout: 3_000 })).rejects.toThrow();
   await selectSoul(page, "LateSecondSoul");
   await sendMessage(page, "換了帳號之後的一則");
   await expect(page.getByText(FAKE_TEXT_REPLY).first()).toBeVisible();

@@ -441,8 +441,8 @@ export async function fetchTouka(
     // refresh 再送。根因：本機 LDH 對「帶過期人類 token」的請求不回 401，而是靜默降級成
     // DebugAgent；讓 token 永不過期抵達後端，LDH 就永不觸發（比 401-retry 可靠、比定時
     // timer 不受睡眠影響）。refresh 失敗只保留舊卡（由下方領卡防挾持 ② 兜住）。
-    const expiringCard = cardFor(proxyUrl);
-    if (expiringCard && !isAuthEndpoint(cleanPath) && isTokenExpired(expiringCard)) {
+    const cardAtStart = cardFor(proxyUrl);
+    if (cardAtStart && !isAuthEndpoint(cleanPath) && isTokenExpired(cardAtStart)) {
         await refreshAccessToken(proxyUrl);
     }
     assertRequestScope(requestScope, proxyUrl, options);
@@ -512,7 +512,7 @@ export async function fetchTouka(
         }
 
         // 僅在路徑尚未包含 /v1 且發生 404 時嘗試自動回退
-        if (resp.status === 404 && !cleanPath.startsWith('/v1') && (!usedModuleToken || sameLogin())) {
+        if (resp.status === 404 && !cleanPath.startsWith('/v1') && (!cardAtStart || sameLogin())) {
             return await fetchTouka(proxyUrl, '/v1' + cleanPath, options, _retried);
         }
         return resp;
@@ -712,6 +712,7 @@ export async function fetchChatStream(
     try {
         // 批1 ①：proxy 串流送出前 token 續期（同 fetchTouka）——帶過期卡會被本機 LDH 靜默
         // 降級成 DebugAgent，使回合錯記在 DebugAgent 名下、側欄分組錯亂、模型顯示變 DebugAgent。
+        const generation = _tokenGeneration; // 這一則只屬於現在這次登入（同 fetchTouka）
         const expiringCard = cardFor(baseUrl);
         if (provider === 'proxy' && expiringCard && isTokenExpired(expiringCard)) {
             await refreshAccessToken(baseUrl);
@@ -720,7 +721,7 @@ export async function fetchChatStream(
         // 每次送出都重讀卡（修復 2 的 401 續期重送需以新卡重打）。
         const sendStream = async (): Promise<Response> => {
             if (provider === 'proxy') assertRequestScope(requestScope, baseUrl, { headers, signal });
-            const card = cardFor(baseUrl);
+            const card = generation === _tokenGeneration ? cardFor(baseUrl) : null;
             if (card) {
                 headers["Authorization"] = `Bearer ${card}`;
             }
@@ -731,7 +732,6 @@ export async function fetchChatStream(
                 signal
             });
         };
-        const generation = _tokenGeneration;
         let response = await sendStream();
 
         // --- [認證全鏈路整合：Streaming 模式領卡] ---
