@@ -310,10 +310,10 @@ test("重新整理後馬上把舊家設回家：設家前就送出的讀取晚�
   const soul = "TreeLate";
   const { email, token } = await newSoulAccount("late", [soul]);
   await seed(token, [
-    { id: "late-a", title: "晚到甲", agentId: soul, updatedAt: 30 },
-    { id: "late-b", title: "晚到乙", agentId: soul, updatedAt: 20 },
+    { id: "tree-late-a", title: "晚到甲", agentId: soul, updatedAt: 30 },
+    { id: "tree-late-b", title: "晚到乙", agentId: soul, updatedAt: 20 },
   ]);
-  await setChatHome(token, "late-a", soul);
+  await setChatHome(token, "tree-late-a", soul);
   await loginInBrowser(page, email, PASSWORD);
   await row(page, `${soul}，家對話：晚到甲`).getByText(soul).click();
   await sendMessage(page, "甲當家時說的話");
@@ -327,7 +327,7 @@ test("重新整理後馬上把舊家設回家：設家前就送出的讀取晚�
   let markFetched!: () => void;
   const fetched = new Promise<void>((resolve) => { markFetched = resolve; });
   let armed = true;
-  const snapshotUrl = /\/v1\/ui\/sessions\/late-a\?snapshot=true$/;
+  const snapshotUrl = /\/v1\/ui\/sessions\/tree-late-a\?snapshot=true$/;
   await page.route(snapshotUrl, async (route) => {
     if (!armed) return route.continue();
     armed = false;
