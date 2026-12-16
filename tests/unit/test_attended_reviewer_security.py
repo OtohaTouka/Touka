@@ -55,7 +55,7 @@ _INTENT = AttendedIntent(
     first="做一個遊戲", others=("加音效",), latest="跑測試", omitted_messages=2
 )
 # 新提示逐字釘住：改一個字都要連這裡一起改、重新審查
-_ATTENDED_PROMPT_SHA256 = "29a37161d990ee823ccd6b0aa7f379dac6e07f14059f3095d0bed8334443536b"
+_ATTENDED_PROMPT_SHA256 = "ced3fb3fbf672c366de09ae42da4e020b6c1d14a24fa4e8ffaed6941f0af289c"
 _GOLDEN_ATTENDED_USER = (
     "<user_intent>\n"
     '{"source": "chat", "first": "做一個遊戲", "others": ["加音效"], "latest": "跑測試", '

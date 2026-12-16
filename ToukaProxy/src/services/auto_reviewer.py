@@ -186,7 +186,7 @@ SYSTEM_PROMPT_ATTENDED = (
     "one entry in <owner_grants> whose quote by itself gives lasting permission and that the human "
     "has not taken back since, or when a cited message gives lasting permission for it "
     "(then answer grant standing). Publishing, deploying, sending out and deleting count only when "
-    "those words name them. An earlier message that gave lasting permission counts only "
+    "those words name them. An earlier message in <user_intent> gives lasting permission only "
     "through its entry in <owner_grants>; without one it was never noted or was taken back:\n"
     "- deletes anything, even one file;\n"
     "- discards or overwrites uncommitted changes (git restore, git checkout -- <file>, git rm, "
