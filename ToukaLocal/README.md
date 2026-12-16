@@ -12,7 +12,7 @@
 2. 開一般的 Windows PowerShell（不要用系統管理員，也不要用 PowerShell ISE），貼上這一行，按 Enter：
 
    ```powershell
-   $d=Join-Path $env:TEMP ("touka-helper-"+[guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null; $f=Join-Path $d 'install.ps1'; [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor 3072; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/OtohaTouka/Touka/4e71d761b8fe6b9c5492960570259de8d4f4434d/ToukaLocal/install.ps1' -OutFile $f; if ((Get-FileHash $f -Algorithm SHA256).Hash -eq '5235255EB8A1B21DA1BF76C37E0E75CCFE19488BFE42D6A07FACE57FAAC6493A') { powershell -NoProfile -ExecutionPolicy Bypass -File $f -Commit '4e71d761b8fe6b9c5492960570259de8d4f4434d' -WorkDir $d } else { Remove-Item -Recurse $d; Write-Error 'install.ps1 does not match' }
+   $d=Join-Path $env:TEMP ("touka-helper-"+[guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null; $f=Join-Path $d 'install.ps1'; [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor 3072; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/OtohaTouka/Touka/2587de22ad3c678b33181c83ed691ff81cd17936/ToukaLocal/install.ps1' -OutFile $f; if ((Get-FileHash $f -Algorithm SHA256).Hash -eq '15B274076A0ABB4A56552B20B49E8670C3A8E48847AE1EC5109B7AB9AAF344BE') { powershell -NoProfile -ExecutionPolicy Bypass -File $f -Commit '2587de22ad3c678b33181c83ed691ff81cd17936' -WorkDir $d } else { Remove-Item -Recurse $d; Write-Error 'install.ps1 does not match' }
    ```
 
 3. 它會問 Touka 資料夾在哪（完整路徑，例如 `D:\Touka`；重裝時按 Enter 沿用上次的），以及要不要開機自動啟動。小幫手會記下 Touka 資料夾，不讓你把它開放出去。
