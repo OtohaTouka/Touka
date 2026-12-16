@@ -173,6 +173,7 @@
 - PR 2：`dispatch_subagent` 的憑證等候逾時不作廢，再等就接著等，拿到結果才移除，超過子代理時限加 30 分鐘才清掉；`POST /v1/internal/dispatch/callback` 拒絕這種站內憑證（401 `AUTH_INVALID_TOKEN`，和沒登記的一樣）。外部派工的憑證照舊。
 - PR 2：`<continuity>` 在有子代理還在跑時多一行「這段對話派出、還在跑的子代理」（標籤經 `safe_ref`，最多 5 個）；沒有就不加。
 - PR 4（2026-11-17）：經過核准才執行的工具，結果多一行「誰核准」（人在核准卡按的，或 Auto 審查員放行）；JSON 結果改加 `approval` 鍵。審查員轉人的理由（單行、中和、最多 300 字）也交給模型。核准被拒時多 `reason=approval_cancelled`（卡片被關或這一輪被停止）；找不到待審算取消、不算拒絕；這一輪被停止時待審的卡收成已取消，`tool_approval_resolved` 的 `decision` 是 `cancelled`。
+- 修訂（2026-12-16）：按停止（`POST /v1/ui/sessions/{id}/stop`）之後，還沒開始的工具一律不開始，不管是誰放行的；工具結果是 `permission_denied`、`reason=stopped_by_user`，沒有 `tool_start`。正在啟動的 `execute_command`（含 `background`、舊核准視窗）不啟動或立刻收掉；`git_write` 停在下一步之前並還原暫存區；`request_review` 的驗證指令會被殺、卡會收掉，不送審、不計次數。安裝技能、部署能力的申請會收掉，之後按核准回 404 `TERMINAL_APPROVAL_NOT_FOUND`。已經開始的其他工具照舊做完。端點與 schema 不變。
 
 ## 系統說明保留、模式與核准說明（2026-11-16，ADR-0316）
 
@@ -802,7 +803,7 @@ edit_soul沿既有0-based/min50/protected delete；dispatch_subagent_group每批
     - **Cookie Secure 旗標 (H1/P15 fix)** ⭐：`SECURE_COOKIES` 預設值為 `True`（生產安全優先）；開發環境透過 `.env` 明確覆蓋 `SECURE_COOKIES=false`。
     - **登入速率限制 (H2 fix)** ⭐：`/auth/login` 採 IP 滑動視窗（預設 10 次/15 分），超限回 HTTP 429 `AUTH_RATE_LIMITED`；成功登入後計數歸零。
     - **註冊/刷新速率限制 (P6 fix)** ⭐：`/auth/register` 與 `/auth/refresh` 同樣採 IP 滑動視窗速率限制，防止暴力攻擊。
-    - **換發機制**: `/auth/refresh` 支援靜默刷新，前提是 `users.json` 中的 Refresh Token 尚未過期。
+    - **換發機制**: `/auth/refresh` 支援靜默刷新，前提是 `users.json` 中的 Refresh Token 尚未過期。沒有帶續期 cookie 回 401 `AUTH_INVALID_TOKEN`（2026-12-16 起；以前回 500 `SYSTEM_ERROR`）。
     - **Token Rotation (H6 fix)** ⭐：每次 `/auth/refresh` 同時簽發新 access token + **新 refresh token**，舊 token 立即失效（限制竊取後的曝險窗口）。例外：同一處上一次換卡後 30 秒內，回的是這處目前那張（同一個 jti）（ADR-0334）。
     - **jti Replay Detection (P13 fix)** ⭐：Refresh token 包含唯一 `jti` claim（UUID）與裝置的 `sid`；`users.json` 的 `refresh_sessions` 每個裝置各存一個合法 jti（最多 10 處，超過時最久沒用的那處要重新登入）；重用舊 token 觸發 `AUTH_REFRESH_TOKEN_REUSE`（HTTP 401）並撤銷全部裝置的 session。寬限內（30 秒，同一處多分頁）改發這處目前的卡。同一個瀏覽器重新登入（`/auth/login` 帶著原本的 refresh cookie）換掉它原本那筆。找不到 `sid`（被擠掉、已撤銷）只回 `AUTH_INVALID_TOKEN`。升級前沒有 `sid` 的卡第一次續期時轉換。回應格式不變：`refresh_token_exp` 是所有裝置裡最晚的（ADR-0334）。判定重用時另設水位，攻擊者手上的 access token 立刻失效（ADR-0334 修訂）。
     - **自助改密碼 (DA25)** ⭐：`POST /v1/auth/change-password`（`get_current_user`，僅能改自己）——驗當前密碼→設新密碼（`min_length=8`）→清 `is_temp_password`→撤銷 refresh token→刪 bootstrap 一次性密碼檔。補上臨時/一般密碼使用者原本缺失的自助改密通道。

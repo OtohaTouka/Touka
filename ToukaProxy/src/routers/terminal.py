@@ -41,6 +41,7 @@ terminal_history: list[dict[str, Any]] = []
 MAX_HISTORY = 200
 APPROVAL_TIMEOUT = 60  # 每次等待秒數
 APPROVAL_RETRIES = 3  # 最多等待次數
+STOP_CHECK_SECONDS = 0.5  # 等人核准時多久看一次使用者有沒有按停止
 # M2 fix: cap the number of concurrent pending approvals to prevent memory exhaustion
 MAX_PENDING_APPROVALS: int = 50
 # N5 fix: asyncio.Lock to prevent TOCTOU race between approve/reject/request_approval
@@ -60,6 +61,36 @@ def _push_event(event: dict[str, Any]) -> None:
             q.put_nowait(event)
 
 
+async def _answered(event: asyncio.Event, stopped: Callable[[], bool] | None) -> bool:
+    """等人回答：答了回 True、這一輪被停止回 False；等滿 ``APPROVAL_TIMEOUT`` 丟 TimeoutError。"""
+    if stopped is None:
+        await asyncio.wait_for(asyncio.shield(event.wait()), timeout=APPROVAL_TIMEOUT)
+        return True
+    async with asyncio.timeout(APPROVAL_TIMEOUT):
+        while not event.is_set():
+            if stopped():
+                return False
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(event.wait(), timeout=STOP_CHECK_SECONDS)
+    return True
+
+
+def _withdraw(exec_id: str, identity: AgentIdentity, command: str) -> None:
+    """沒人回答就收掉申請（等滿次數、這一輪被停止），並告訴訂閱者。"""
+    pending_approvals.pop(exec_id, None)
+    approval_results.pop(exec_id, None)
+    approval_payloads.pop(exec_id, None)
+    _push_event(
+        {
+            "type": "bash_approval_timeout",
+            "id": exec_id,
+            "agent_id": identity.agent_id,
+            "command": command,
+            "timestamp": get_current_taipei_iso(),
+        }
+    )
+
+
 async def request_approval(
     exec_id: str,
     identity: AgentIdentity,
@@ -67,6 +98,7 @@ async def request_approval(
     type: str = "bash_approval_request",
     extra_data: dict[str, Any] | None = None,
     emit: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+    stopped: Callable[[], bool] | None = None,
 ) -> tuple[bool, dict[str, Any]]:
     """廣播審核請求，等待使用者批准或拒絕。
 
@@ -77,6 +109,9 @@ async def request_approval(
     ``_emit_event`` kwarg）——審批請求**同時**推進對話串流，ToukaChat 的審批卡
     因此收得到（其從未訂閱 /terminal/stream）。無任何通道（無訂閱者且無 emit）
     時**快速拒絕**，不再空等 3×60s 逾時（headless fail-closed）。
+
+    ``stopped`` 說這一輪被停止了就收掉申請、回 False：之後才按核准的人拿到「申請已過期」
+    （``TERMINAL_APPROVAL_NOT_FOUND``），不會以為成功了（ADR-0318 2026-12-16 修訂）。
 
     回傳 (是否核准, 附帶數據)。
     """
@@ -121,7 +156,7 @@ async def request_approval(
                 logger.warning("[Terminal] chat-stream emit failed for %s", exec_id)
 
         try:
-            await asyncio.wait_for(asyncio.shield(event.wait()), timeout=APPROVAL_TIMEOUT)
+            answered = await _answered(event, stopped)
         except TimeoutError:
             if attempt < APPROVAL_RETRIES:
                 logger.warning(
@@ -134,20 +169,12 @@ async def request_approval(
             logger.warning(
                 "[Terminal] All approval attempts exhausted for %s, auto-rejecting.", exec_id
             )
-            pending_approvals.pop(exec_id, None)
-            approval_results.pop(exec_id, None)
-            approval_payloads.pop(exec_id, None)
-            _push_event(
-                {
-                    "type": "bash_approval_timeout",
-                    "id": exec_id,
-                    "agent_id": identity.agent_id,
-                    "command": command,
-                    "timestamp": get_current_taipei_iso(),
-                }
-            )
+            _withdraw(exec_id, identity, command)
             return False, {}
         else:
+            if not answered:
+                _withdraw(exec_id, identity, command)
+                return False, {}
             # 事件被設定，檢查結果
             result = approval_results.pop(exec_id, "rejected")
             payload = approval_payloads.pop(exec_id, {})

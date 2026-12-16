@@ -538,22 +538,23 @@ def _python(tmp_path: Path, code: str) -> _Plan:
 
 
 async def test_an_executor_step_keeps_64_kib_and_is_registered(monkeypatch, tmp_path):
-    """輸出最多留 64 KiB、結束碼照實；執行期間登記到執行中子程序（停止與重置停得到）."""
+    """輸出最多留 64 KiB、結束碼照實；執行期間登記到執行中子程序（重置與刪除停得到）."""
     registry = _Registry()
     monkeypatch.setattr(git_write_tool, "process_registry", registry)
     plan = _python(tmp_path, "import sys; sys.stdout.write('x' * 200000); sys.exit(3)")
-    step = await git_write_tool._spawn(plan, SOUL, "s1")
+    step = await git_write_tool._spawn(plan, SOUL)
     assert step == GitStep(3, "x" * git_write_tool.MAX_GIT_OUTPUT)
     assert plan.released == 1
-    assert registry.events == [("register", "s1", "Hana"), ("unregister", "s1", "Hana")]
+    # 不帶對話：按停止不從中間殺（會留下 index.lock），停在下一步之前；重置與刪除照樣停得到
+    assert registry.events == [("register", None, "Hana"), ("unregister", None, "Hana")]
 
 
 async def test_an_executor_step_times_out_or_stops_for_a_reset(monkeypatch, tmp_path):
     monkeypatch.setattr(git_write_tool, "GIT_STEP_SECONDS", 0.5)
     sleeper = "import time; time.sleep(30)"
-    assert await git_write_tool._spawn(_python(tmp_path, sleeper), SOUL, None) == GitStep(None, "")
+    assert await git_write_tool._spawn(_python(tmp_path, sleeper), SOUL) == GitStep(None, "")
     monkeypatch.setattr(git_write_tool.destructive_ops, "is_held", lambda _identity: True)
-    await _refused(git_write_tool._spawn(_python(tmp_path, sleeper), SOUL, None), "agent_busy")
+    await _refused(git_write_tool._spawn(_python(tmp_path, sleeper), SOUL), "agent_busy")
 
 
 # --- 真 git：commit 與建分支的流程 -----------------------------------------------------------
@@ -1082,6 +1083,82 @@ async def test_any_failure_after_update_index_puts_the_staging_area_back(repo):
     assert repo.run("ls-files", "-s") == staged
     assert repo.runner.calls[-1] == "update-index"
     assert "index_restored" not in json.loads(error.tool_error)
+
+
+# --- 按停止：停在下一步之前（ADR-0318 2026-12-16 修訂） ------------------------------------------
+
+_COMMIT_STEPS = ["hash-object", "update-index", "write-tree", "commit-tree", "update-ref"]
+
+
+def _stopped_during(repo: Repo, step: str) -> Callable[[], bool]:
+    """在 ``step`` 正在跑的時候按停止；那一步照樣做完."""
+    pressed: list[bool] = []
+    repo.runner.before[step] = lambda: pressed.append(True)
+    return lambda: bool(pressed)
+
+
+@pytest.mark.parametrize("step", _COMMIT_STEPS[:-1])
+async def test_stop_during_a_step_ends_before_the_next_one(repo, step):
+    """那一步做完就停：分支不動、暫存區放回原樣、沒有留下鎖檔，之後照樣 commit 得了."""
+    repo.write("a.txt", "changed\n")
+    repo.write("new.txt", "new\n")
+    staged, before = repo.run("ls-files", "-s"), repo.rev("feature")
+    call = service.commit(
+        str(repo.root), repo.runner, SOUL, branch="feature", message="m",
+        paths=["a.txt", "new.txt"], stopped=_stopped_during(repo, step),
+    )  # fmt: skip
+    error = await _refused(call, "stopped_by_user")
+    assert "index_restored" not in json.loads(error.tool_error)
+    assert repo.run("ls-files", "-s") == staged and repo.rev("feature") == before
+    assert not (repo.root / ".git" / "index.lock").exists()
+    done = _COMMIT_STEPS[: _COMMIT_STEPS.index(step) + 1]
+    restore = ["update-index"] if step != "hash-object" else []
+    assert repo.runner.calls == done + restore
+    assert await repo.commit(["a.txt", "new.txt"]) == repo.rev("feature")
+
+
+async def test_stop_during_the_last_step_reports_the_commit(repo):
+    """``update-ref`` 已經在跑：分支會動，就照實說 commit 成功."""
+    repo.write("a.txt", "changed\n")
+    new = await service.commit(
+        str(repo.root), repo.runner, SOUL, branch="feature", message="m", paths=["a.txt"],
+        stopped=_stopped_during(repo, "update-ref"),
+    )  # fmt: skip
+    assert repo.rev("feature") == new and repo.run("status", "--porcelain") == ""
+
+
+async def test_stop_while_putting_the_staging_area_back_does_not_stop_that(repo):
+    """另一個原因失敗、正在還原時按停止：照樣還原，原因不變."""
+    repo.write("a.txt", "mine\n")
+    repo.write("b.txt", "theirs\n")
+    original = repo.run("ls-files", "-s", "a.txt")
+    pressed: list[bool] = []
+
+    def someone_else_stages() -> None:
+        repo.run("add", "b.txt")
+        repo.runner.before["update-index"] = lambda: pressed.append(True)
+
+    repo.runner.before["write-tree"] = someone_else_stages
+    call = service.commit(
+        str(repo.root), repo.runner, SOUL, branch="feature", message="m", paths=["a.txt"],
+        stopped=lambda: bool(pressed),
+    )  # fmt: skip
+    error = await _refused(call, "index_changed")
+    assert pressed and "index_restored" not in json.loads(error.tool_error)
+    assert repo.run("ls-files", "-s", "a.txt") == original
+
+
+async def test_stop_and_a_new_branch(repo):
+    """還沒開始就不建；ref 已經在建就把它切過去，不留下一個沒切過去的空分支."""
+    call = service.new_branch(
+        str(repo.root), repo.runner, SOUL, branch="one", stopped=lambda: True
+    )
+    await _refused(call, "stopped_by_user")
+    assert repo.runner.calls == [] and repo.run("branch", "--list", "one") == ""
+    await service.new_branch(
+        str(repo.root), repo.runner, SOUL, branch="two", stopped=_stopped_during(repo, "update-ref")
+    )
+    assert repo.run("symbolic-ref", "HEAD") == "refs/heads/two"
 
 
 async def test_reading_the_new_tree_failing_is_not_called_index_changed(repo, monkeypatch):

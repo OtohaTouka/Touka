@@ -20,6 +20,7 @@ import contextlib
 import json
 import logging
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,8 @@ from src.services.command_output_store import (
 )
 from src.services.evolution_security import EvolutionPathGuard
 from src.services.execution_broker import spawn_exec
+from src.services.hooks.stopping import request_stopped, stop_marks
+from src.services.hooks.tool_hooks import STOPPED_REASON
 from src.services.isolation.agent_command import (
     CommandScope,
     command_scope,
@@ -100,6 +103,10 @@ def _classify_command_strategy(
 
 class AgentBusyError(Exception):
     """這個代理人正在重置或刪除：不開新指令（ADR-0293 R11）."""
+
+
+class CommandStoppedError(Exception):
+    """使用者按了停止：指令不啟動，或剛啟動就收掉（ADR-0318 2026-12-16 修訂）."""
 
 
 def _get_agent_drive_path(identity: AgentIdentity) -> ZonePath:
@@ -286,11 +293,14 @@ def _isolation_unavailable(command: str, reason: str) -> str:
 
 
 # 指令沒有執行的原因（spawn 前拋出；由呼叫端轉成結構化回覆）
-_NOT_RUN = (IsolationUnavailableError, LinkRefusedError, AgentBusyError, ZoneSegmentError)
+_NOT_RUN = (
+    IsolationUnavailableError, LinkRefusedError, AgentBusyError, ZoneSegmentError,
+    CommandStoppedError,
+)  # fmt: skip
 
 
 def _not_run(command: str, exc: Exception) -> str:
-    """指令沒有執行的結構化回覆：隔離不可用、個人空間路上有連結、代理人正在重置或刪除."""
+    """指令沒有執行的結構化回覆：隔離不可用、路上有連結、代理人正在重置或刪除、被停止."""
     if isinstance(exc, IsolationUnavailableError):
         return _isolation_unavailable(command, exc.reason)
     if isinstance(exc, AgentBusyError):
@@ -302,6 +312,13 @@ def _not_run(command: str, exc: Exception) -> str:
         )
     if isinstance(exc, ParentTurnEndedError):
         return _turn_ended(command)
+    if isinstance(exc, CommandStoppedError):
+        return tool_errors.build_tool_error(
+            tool_errors.PERMISSION_DENIED,
+            f"Command was stopped or not run: the user pressed stop: {command}",
+            suggestion="Do not retry it; wait for the user's next message.",
+            reason=STOPPED_REASON,
+        )
     if isinstance(exc, ZoneSegmentError):
         return tool_errors.build_tool_error(
             tool_errors.VALIDATION_ERROR,
@@ -487,6 +504,20 @@ def _attach_note(record: dict[str, Any], note: cof.SaveNote | None) -> None:
     record["result"] = cof.attach_save_note(str(record.get("result") or ""), note)
 
 
+async def _end_if_called_off(
+    proc: Any, identity: AgentIdentity | None, marks: Mapping[str, Any]
+) -> None:
+    """登記之後再看一次：檢查之後、登記之前開始的重置或停止沒看到這個行程，自己收掉."""
+    if identity is not None and destructive_ops.is_held(identity):
+        error: Exception = AgentBusyError()
+    elif request_stopped(marks):
+        error = CommandStoppedError()
+    else:
+        return
+    await reap_process_tree(proc, terminate_process_tree)
+    raise error
+
+
 async def _execute_core(
     command: str,
     env: str,
@@ -499,6 +530,7 @@ async def _execute_core(
     *,
     scope: CommandScope | None = None,
     parts: list[str] | None = None,
+    marks: Mapping[str, Any] | None = None,
 ) -> tuple[int, str, int]:
     """實體指令執行核心（非阻塞 async 子進程：可被 /stop 硬終止）。
 
@@ -513,6 +545,9 @@ async def _execute_core(
     ``AgentBusyError``（spawn 前查一次；登記後再查一次，被持有就停掉這個行程）。
 
     ``parts`` 給了就把收到的每一行放進這個 list：被取消時呼叫端還拿得到已收到的輸出（第 22 項 E2）。
+
+    ``marks``（``stopping.stop_marks``）是這次執行的停止起點：準備期間按了停止就拋
+    ``CommandStoppedError``（spawn 前看一次；登記後再看一次）。登記之後按的停止由停止端點殺。
     """
     t_start = get_current_epoch()
     # Secret-leakage fix: child shells must NOT inherit Touka credentials
@@ -573,6 +608,8 @@ async def _execute_core(
             # P5d：以新行程群組啟動，讓逾時／`/stop` 能連坐殺掉衍生的孫進程（避免殘留孤兒）。
             # 群組 kwargs 由 ExecutionBroker 單一入口提供（ADR-0239）。
             try:
+                if request_stopped(marks or {}):
+                    raise CommandStoppedError
                 proc = await spawn_exec(
                     *plan.argv,
                     new_process_group=True,
@@ -589,10 +626,7 @@ async def _execute_core(
             # 登記到「執行中子進程登記表」：/stop 依 session、重置與刪除依代理人硬終止
             process_registry.register(session_id, proc, agent_id=agent_id)
             try:
-                if identity is not None and destructive_ops.is_held(identity):
-                    # 檢查之後、登記之前開始的重置沒看到這個行程：自己停掉
-                    await reap_process_tree(proc, terminate_process_tree)
-                    raise AgentBusyError
+                await _end_if_called_off(proc, identity, marks or {})
                 # P2b：背景模式把 proc 存進 record，讓 stop_command 能硬終止「這一筆」執行
                 if record is not None:
                     record["_proc"] = proc
@@ -600,7 +634,7 @@ async def _execute_core(
             finally:
                 process_registry.unregister(session_id, proc, agent_id=agent_id)
             exit_code = proc.returncode if proc.returncode is not None else -1
-        except AgentBusyError:
+        except (AgentBusyError, CommandStoppedError):
             prepared.report()
             raise
         except asyncio.CancelledError:
@@ -654,8 +688,12 @@ async def _approve_then_execute(
     drive: ZonePath,
     session_id: str | None,
     scope: CommandScope,
+    marks: Mapping[str, Any],
 ) -> None:
-    """背景任務：等待審批（沿用既有 request_approval），核准才執行並存結果。"""
+    """背景任務：等待審批（沿用既有 request_approval），核准才執行並存結果。
+
+    ``marks`` 是派它的那次執行的停止起點：等待時按了停止，申請收掉、指令不跑。
+    """
     record = _ASYNC_RESULTS.get(exec_id)
     if record is None:  # 已被淘汰／重置
         return
@@ -664,8 +702,13 @@ async def _approve_then_execute(
         import src.routers.terminal as terminal_router
         # 送出畫好的指令（看不見的字變記號，ADR-0347）；核准後執行的仍是原字串
         approved, _payload = await terminal_router.request_approval(
-            exec_id, identity, approval_window.shown(command, multiline=True)
+            exec_id,
+            identity,
+            approval_window.shown(command, multiline=True),
+            stopped=lambda: request_stopped(marks),
         )
+        if request_stopped(marks):
+            raise CommandStoppedError
         if not approved:
             record["status"] = "rejected"
             record["result"] = tool_errors.build_tool_error(
@@ -684,7 +727,7 @@ async def _approve_then_execute(
         if record.get("_save_target") is not None:
             record["_save"] = _save_plan(record["_save_target"], exec_id, command)
         exit_code, output, duration_ms = await _execute_core(
-            command, env, drive, session_id, scope=scope, parts=parts
+            command, env, drive, session_id, scope=scope, parts=parts, marks=marks
         )
         _push_result_safely(exec_id, identity, command, exit_code, output, duration_ms)
         header = f"[EXIT_CODE: {exit_code}]\n"
@@ -723,6 +766,7 @@ async def _run_background(
     session_id: str | None,
     dangerous: bool = False,
     scope: CommandScope | None = None,
+    marks: Mapping[str, Any] | None = None,
 ) -> None:
     """背景任務：執行長指令、逐步更新 record（不阻塞；backstop 硬逾時 600s＝最後防線）。
 
@@ -742,6 +786,7 @@ async def _run_background(
             timeout=_BACKGROUND_TIMEOUT,
             record=record,
             scope=scope,
+            marks=marks,
         )
         if record.get("status") == "stopped":
             # 已被 stop_command 終止並定案 → 勿覆寫；要存的話照「已停止」存（第 22 項 E2）
@@ -858,6 +903,7 @@ async def execute_command(
     dangerous = strategy != "ALLOW"
     exec_id = str(uuid.uuid4())[:8]
     save_target = _requested_save_target(save_output, identity, ctx)
+    marks = stop_marks(ctx)  # 背景工作帶著走：之後按停止也認得
 
     # 1. 廣播 bash_start 事件 (UI 同步；事件名沿用、前端零改動)
     try:
@@ -902,7 +948,9 @@ async def execute_command(
         record["_task"] = _track_task(
             identity,
             asyncio.create_task(
-                _approve_then_execute(exec_id, command, env, identity, drive, session_id, scope)
+                _approve_then_execute(
+                    exec_id, command, env, identity, drive, session_id, scope, marks
+                )
             ),
         )
         return _pending_payload(
@@ -932,7 +980,7 @@ async def execute_command(
             identity,
             asyncio.create_task(
                 _run_background(
-                    exec_id, command, env, identity, drive, session_id, dangerous, scope
+                    exec_id, command, env, identity, drive, session_id, dangerous, scope, marks
                 )
             ),
         )
@@ -953,6 +1001,7 @@ async def execute_command(
             call_id=kwargs.get("_call_id"),
             scope=scope,
             parts=parts,
+            marks=marks,
         )
     except _NOT_RUN as exc:
         return _not_run(command, exc)

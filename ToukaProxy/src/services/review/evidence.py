@@ -106,6 +106,8 @@ REJECTED_BY_HUMAN = "rejected by the human"
 DENIED_BY_REVIEWER = "denied by the Auto reviewer"
 # 輪到 Auto 審查時這一輪已按停止或已結束（ADR-0354）：不問人、不跑
 STOPPED_BEFORE_REVIEW = "not run: this turn was stopped or has ended before the review"
+# 準備、等人核准、執行中或剛跑完時這一輪停止或結束了（ADR-0318 2026-12-16 修訂）：不送審
+STOPPED_BEFORE_FINISH = "this turn was stopped or has ended before the verification finished"
 NO_ISOLATED_ENVIRONMENT = "requires an isolated execution environment, but none is available"
 AGENT_BUSY = "not run: this agent is being reset or deleted"  # ADR-0293 R11
 CARD_UNSHOWABLE_COMMAND = (  # ADR-0346：人在場，但卡片畫不出 shell 的讀法，沒有問人
@@ -212,11 +214,14 @@ async def _run_cmd(
     identity: AgentIdentity | None = None,
     project_root: Path | None = None,
     consent: ConsentTaker | None = None,
+    session_id: str | None = None,
+    stopped: Callable[[], bool] = lambda: False,
 ) -> CmdResult:
     """執行一條 verification_cmd（與 terminal 同一套執行邊界，經 ExecutionBroker）.
 
     解析 → 政策閘（CONFIRM 可能逐條問人）→ shell=False → 淨化環境 → 新行程群組 →
     沙盒 cwd → 硬 timeout；逾時或被取消都連坐殺行程樹。蒐證對檔案唯讀。
+    ``stopped`` 成立就不啟動；登記帶 ``session_id``，之後按停止由停止端點殺掉。
     """
     noop = _noop_reason(cmd)
     if noop:
@@ -261,6 +266,9 @@ async def _run_cmd(
             return CmdResult(cmd=cmd, rejected_reason=NO_ISOLATED_ENVIRONMENT)
         plan = prepared.plan
         try:
+            if stopped():
+                prepared.report()
+                return CmdResult(cmd=cmd, rejected_reason=STOPPED_BEFORE_FINISH)
             proc = await spawn_exec(
                 *plan.argv,
                 new_process_group=True,
@@ -278,12 +286,14 @@ async def _run_cmd(
             plan.release()  # spawn 成功或失敗都關掉 runner 為這次開的 fd
 
     agent_id = identity.agent_id if identity is not None else None
-    process_registry.register(None, proc, agent_id=agent_id)
+    process_registry.register(session_id, proc, agent_id=agent_id)
     try:
-        # 登記之後再看一次：檢查之後才開始的重置或刪除，停指令時一定看得到這個行程
-        if identity is not None and destructive_ops.is_held(identity):
+        # 登記之後再看一次：檢查之後才開始的重置、刪除或停止，停指令時一定看得到這個行程
+        held = identity is not None and destructive_ops.is_held(identity)
+        if held or stopped():
             await reap_process_tree(proc, terminate_process_tree)
-            return CmdResult(cmd=cmd, rejected_reason=AGENT_BUSY)
+            reason = AGENT_BUSY if held else STOPPED_BEFORE_FINISH
+            return CmdResult(cmd=cmd, rejected_reason=reason)
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_seconds)
     except TimeoutError:
         await reap_process_tree(proc, terminate_process_tree)  # 執行緒裡殺＋有界回收
@@ -293,7 +303,7 @@ async def _run_cmd(
         raise
     finally:
         prepared.report()  # 跑完（含逾時、取消）讀狀態 fd：只認啟動器寫的代碼
-        process_registry.unregister(None, proc, agent_id=agent_id)
+        process_registry.unregister(session_id, proc, agent_id=agent_id)
 
     output = (stdout or b"").decode("utf-8", errors="replace").strip()
     snippet = output[:_OUTPUT_SNIPPET_LIMIT]
@@ -322,26 +332,32 @@ async def collect_evidence(
     identity: AgentIdentity | None = None,
     project_root: Path | None = None,
     consent: ConsentTaker | None = None,
+    session_id: str | None = None,
+    stopped: Callable[[], bool] = lambda: False,
 ) -> EvidenceBundle:
     """對一個 task 做全部客觀蒐證，回 EvidenceBundle（非阻塞、確定性）.
 
     ``command_gate`` 必填：呼叫端必須明示 verification_cmd 的執行政策。沒有 ``identity``
     時隔離層級當 none、沒有同意（真的 runner broker 一律拒絕執行）。個人空間或證據檔的路上
-    有連結時丟 ``LinkRefusedError``。
+    有連結時丟 ``LinkRefusedError``。``stopped`` 說這一輪停止或結束了時，驗證指令的結果（卡被收掉、
+    被殺、剛跑完）一律換成 ``STOPPED_BEFORE_FINISH``：不當成驗證失敗，也不再送審。
     """
     cmd_results: list[CmdResult] = []
     if verification_cmd and verification_cmd.strip():
-        cmd_results.append(
-            await _run_cmd(
-                verification_cmd,
-                artifact_root=artifact_root,
-                timeout_seconds=timeout_seconds,
-                command_gate=command_gate,
-                identity=identity,
-                project_root=project_root,
-                consent=consent,
-            )
+        result = await _run_cmd(
+            verification_cmd,
+            artifact_root=artifact_root,
+            timeout_seconds=timeout_seconds,
+            command_gate=command_gate,
+            identity=identity,
+            project_root=project_root,
+            consent=consent,
+            session_id=session_id,
+            stopped=stopped,
         )
+        if stopped():
+            result = CmdResult(cmd=verification_cmd, rejected_reason=STOPPED_BEFORE_FINISH)
+        cmd_results.append(result)
 
     artifacts_present = {ref: _artifact_present(artifact_root, ref) for ref in artifact_refs or []}
 

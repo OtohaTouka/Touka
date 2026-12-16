@@ -37,6 +37,7 @@ from src.services.approval_service import (
 from src.services.approval_stats import CardStatsTag, approval_stats, skip_for
 from src.services.hooks.events import neutralize_hook_text
 from src.services.hooks.notifications import notify_approval_card
+from src.services.hooks.stopping import request_stopped
 from src.services.hooks.tool_hooks import STOPPED_REASON
 from src.services.human_voice import human_spoke, remember_spoken
 from src.services.isolation.consent import ConsentKey, consent_ledger, consent_subject
@@ -587,15 +588,15 @@ def human_only_unavailable_error(name: str, reason: str | None, *, suggestion: s
 AUTO_REVIEW_DENIED_REASON = "auto_review_denied"
 
 
-def review_stopped_error(name: str, *, suggestion: str | None = None) -> str:
-    """輪到 Auto 審查時已按停止或這一輪已結束（ADR-0354）：不跳卡、不執行；停止不算被拒.
+def turn_stopped_error(name: str, *, suggestion: str | None = None) -> str:
+    """已按停止或這一輪已結束（ADR-0354、ADR-0318）：不跳卡、不開始下一步；停止不算被拒.
 
     ``suggestion`` 由執行器依情境給（子代理交回派它的主代理）；沒給用預設說法。
     """
     return tool_errors.build_tool_error(
         tool_errors.PERMISSION_DENIED,
-        f"This turn was stopped or has ended before the Auto reviewer decided on '{name}'; "
-        "it was not run.",
+        f"This turn was stopped or has ended; '{name}' was not run, or did not go on to its "
+        "next step.",
         suggestion=suggestion or "Do not retry; wait for the user's next message.",
         denied_tool=name,
         reason=STOPPED_REASON,
@@ -948,6 +949,7 @@ class CommandApprover:
             human_only=human_only,
             on_card_shown=lambda: notify_approval_card(self._ctx, self.tool_name),
             on_resolved=lambda done: note_human_rejection(self._ctx, self._session_id, done),
+            stopped=lambda: request_stopped(self._ctx),
         )
         if verdict == "approved":
             self._open.append((call_id, cmd))

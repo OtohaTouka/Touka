@@ -50,14 +50,20 @@ def subagent_turn_over(ctx: Any) -> bool:
     return ctx.get(SUBAGENT_PROJECT_COMMANDS) is True and not parent_turn_active(ctx)
 
 
+def own_turn_over(ctx: Any) -> bool:
+    """這一輪自己按了停止或已經結束：還沒開始的動作不要開始（ADR-0318 2026-12-16 修訂）.
+
+    有人在場的聊天那一輪看自己的串流還在不在（被取代、超時清掉、輸出超過上限之後都不在）。不看派
+    子代理的那一輪：它結束後子代理只有指令被收，其他工具照常，報告才寫得完（ADR-0333）。
+    """
+    if request_stopped(ctx):
+        return True
+    return attended_turn(ctx) and not turn_active(ctx.get("session_id"), ctx.get(TURN_STREAM_ID))
+
+
 def review_should_stop(ctx: Any) -> bool:
     """排隊等到審查時才問（ADR-0354）：已經按了停止，或這一輪已經結束（轉人、不計數、不問模型）.
 
-    有人在場的聊天那一輪看自己的串流還在不在（被取代、超時清掉、輸出超過上限之後都不在）；
-    窄開關的子代理看派它的那一輪。
+    窄開關的子代理另外看派它的那一輪。
     """
-    if request_stopped(ctx) or subagent_turn_over(ctx):
-        return True
-    if attended_turn(ctx):
-        return not turn_active(ctx.get("session_id"), ctx.get(TURN_STREAM_ID))
-    return False
+    return own_turn_over(ctx) or subagent_turn_over(ctx)

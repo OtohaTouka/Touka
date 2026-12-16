@@ -33,6 +33,7 @@ from src.services.dev_channel_failures import record_tool_outcomes
 from src.services.guard_service import guard_service
 from src.services.hooks.lifecycle import notify_stop_failure
 from src.services.hooks.stop_hooks import schedule_stop_hooks
+from src.services.hooks.stopping import request_stopped
 from src.services.interjection_queue import (
     interjection_queue,
     round_interrupted_by_user_event,
@@ -453,7 +454,8 @@ async def run_react_loop(  # noqa: PLR0915
     try:
         while True:
             # 硬中斷：使用者按停 → 在呼叫 LLM 前就停（**刻意不發遙測**，凍結語意）
-            if session_id and rhythm_service.is_interrupted(session_id):
+            # 不只看旗標：同一段對話的下一則訊息會清掉它，心跳照樣要認得自己被停止過
+            if request_stopped(context):
                 for _line in interjection_finish():
                     yield _line
                 if context.get("ui_authorized") is True:
@@ -504,7 +506,7 @@ async def run_react_loop(  # noqa: PLR0915
                         yield _beat
                 attempt += 1
                 # 等完先看使用者有沒有按停（R-3b ② L2）：按了就交給迴圈開頭的硬中斷處理
-                if session_id and rhythm_service.is_interrupted(session_id):
+                if request_stopped(context):
                     stopped = True
                     break
             if stopped:
@@ -560,7 +562,7 @@ async def run_react_loop(  # noqa: PLR0915
                 yield yield_delta(_text_part)
 
             # 中斷：使用者按停 → 不再執行工具、不再續呼下一輪（發遙測收尾）
-            if session_id and rhythm_service.is_interrupted(session_id):
+            if request_stopped(context):
                 for _line in interjection_finish():
                     yield _line
                 if context.get("ui_authorized") is True:

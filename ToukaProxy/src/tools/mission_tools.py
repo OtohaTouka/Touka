@@ -37,9 +37,11 @@ from src.services.auto_reviewer import auto_reviewer
 from src.services.autonomy import autonomy_service
 from src.services.dispatch_callback_store import get_callback_store
 from src.services.hooks.lifecycle import notify_task_completed, notify_tasks_created
+from src.services.hooks.tool_hooks import STOPPED_REASON
 from src.services.isolation.policy import session_project_id_strict, session_project_root
 from src.services.mission_conversation import ConversationLookupError, board_conversation
 from src.services.mission_status import PLAIN_PROGRESS_WORDS, board_text, task_status_parts
+from src.services.parent_turn import review_should_stop
 from src.services.resource_manager import resource_manager
 from src.services.subagent_registry import subagent_registry
 from src.services.tool_errors import (
@@ -314,6 +316,7 @@ def _review_approver(call: MissionCall, kwargs: dict[str, Any]) -> CommandApprov
 
 def _human_gate_reply(task_id: str, outcome: Any) -> str:
     """B1：卡在人類這一關——不叫代理人自己繞去跑指令；與永鎖（一般審查結果）區分."""
+    what = "was not run"
     if outcome.human_gate == "human_rejected_command":
         suggestion = (
             "Ask the human how this task should be verified (for example, a "
@@ -321,6 +324,9 @@ def _human_gate_reply(task_id: str, outcome: Any) -> str:
         )
     elif outcome.human_gate == "agent_busy":  # ADR-0293 R11
         suggestion = "Try request_review again after the reset or deletion ends."
+    elif outcome.human_gate == STOPPED_REASON:  # 可能已經跑到一半（ADR-0318 2026-12-16 修訂）
+        what = "did not finish"
+        suggestion = "Do not retry; wait for the user's next message."
     elif outcome.human_gate == "approval_card_unshowable":  # ADR-0346
         suggestion = (
             "Tell the user the verification command has characters the approval card cannot "
@@ -335,7 +341,7 @@ def _human_gate_reply(task_id: str, outcome: Any) -> str:
         )
     return build_tool_error(
         PERMISSION_DENIED,
-        f"The verification command of task '{task_id}' was not run: {outcome.note}.",
+        f"The verification command of task '{task_id}' {what}: {outcome.note}.",
         suggestion=suggestion,
         reason=outcome.human_gate,
         review_status=outcome.review_status,
@@ -425,6 +431,8 @@ async def _request_review(call: MissionCall, kwargs: dict[str, Any]) -> ActionOu
             # 讀和寫審查結論用同一組「目標＋對話」（ADR-0343）
             target_agent_id=call.target_agent_id,
             conversation=call.conversation,
+            session_id=session_id,
+            stopped=lambda: review_should_stop(run_ctx),
         )
     finally:
         # 核准後審查若中途拋例外，已開的 verify 步驟以 internal_error 收尾

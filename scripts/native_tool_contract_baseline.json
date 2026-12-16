@@ -2865,6 +2865,10 @@
         "kwargs": "kwargs",
         "reads": [
           [
+            "ctx",
+            "protocol_manager"
+          ],
+          [
             "kwargs",
             "_ctx"
           ],
@@ -3508,6 +3512,10 @@
         ],
         "kwargs": "kwargs",
         "reads": [
+          [
+            "ctx",
+            "protocol_manager"
+          ],
           [
             "kwargs",
             "_ctx"
@@ -5209,6 +5217,16 @@
         ],
         "dynamic": []
       },
+      "_end_if_called_off": {
+        "parameters": [
+          "proc",
+          "identity",
+          "marks"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "_execute_core": {
         "parameters": [
           "command",
@@ -5220,7 +5238,8 @@
           "timeout",
           "record",
           "scope",
-          "parts"
+          "parts",
+          "marks"
         ],
         "kwargs": null,
         "reads": [],
@@ -5247,7 +5266,8 @@
           "identity",
           "drive",
           "session_id",
-          "scope"
+          "scope",
+          "marks"
         ],
         "kwargs": null,
         "reads": [
@@ -5267,7 +5287,8 @@
           "drive",
           "session_id",
           "dangerous",
-          "scope"
+          "scope",
+          "marks"
         ],
         "kwargs": null,
         "reads": [
@@ -5759,8 +5780,7 @@
       "_spawn": {
         "parameters": [
           "plan",
-          "identity",
-          "session_id"
+          "identity"
         ],
         "kwargs": null,
         "reads": [],

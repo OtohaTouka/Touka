@@ -2,7 +2,7 @@
 
 - 狀態：✅ 已實作（PR 1：子代理的結果，2026-11-16；PR 2：子代理跟著停止、等結果的憑證，2026-11-17；PR 3：上一輪的標記，2026-11-17；PR 4：核准的說法，2026-11-17）。一頁計畫由維護者核准（2026-11-16）。
 - 日期：2026-11-16
-- 被修訂：2026-11-18 決定 6 多列背景派出、最近結束的子代理（by [ADR-0319](0319-tool-records-carried-into-next-turn.md) 第 12 點）；2026-11-18 出錯記號也用到心跳與 SNS（節點加 `generationFailed`，不再存失敗句），並新增 SNS「沒有送到」記號，排在停止／出錯之後（by [ADR-0322](0322-who-said-it-and-which-conversation.md) 決定 7、8）；2026-11-18 系統說明改成畫面上的小提示，子代理不再特別略過日誌行，心跳與 SNS 被停時節點標 `generationStopped`（by [ADR-0322](0322-who-said-it-and-which-conversation.md) 決定 9）；2026-11-19 決定 9 入口被擋多 `no_model`、`quota`、`budget`，模型、配額、花費改在寫初始提示之前檢查（by [ADR-0323](0323-group-heartbeat-home-tool-results.md) PR 2）；2026-11-19 決定 5 綁在這一輪的多了 `await_dispatch_result`，決定 7 背景子代理正常關機時一定交回已取消（by ADR-0323 PR 3）
+- 被修訂：2026-12-16 按停止之後，還沒開始的動作一律不開始（決定 5、11 補充，見文末「修訂（2026-12-16）」）；2026-11-18 決定 6 多列背景派出、最近結束的子代理（by [ADR-0319](0319-tool-records-carried-into-next-turn.md) 第 12 點）；2026-11-18 出錯記號也用到心跳與 SNS（節點加 `generationFailed`，不再存失敗句），並新增 SNS「沒有送到」記號，排在停止／出錯之後（by [ADR-0322](0322-who-said-it-and-which-conversation.md) 決定 7、8）；2026-11-18 系統說明改成畫面上的小提示，子代理不再特別略過日誌行，心跳與 SNS 被停時節點標 `generationStopped`（by [ADR-0322](0322-who-said-it-and-which-conversation.md) 決定 9）；2026-11-19 決定 9 入口被擋多 `no_model`、`quota`、`budget`，模型、配額、花費改在寫初始提示之前檢查（by [ADR-0323](0323-group-heartbeat-home-tool-results.md) PR 2）；2026-11-19 決定 5 綁在這一輪的多了 `await_dispatch_result`，決定 7 背景子代理正常關機時一定交回已取消（by ADR-0323 PR 3）
 - 決策者：維護者
 - 相關：[ADR-0134](0134-in-process-subagent-dispatch.md)（in-process 子代理）、[ADR-0135](0135-structured-report-finalize-and-board-bound-stop.md)（回報塊）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（第一批：派工情境、同步派工）、[ADR-0248](0248-model-layer-stage-3b.md)（主迴圈的失敗與重試）
 - 修訂：[ADR-0051](0051-dispatch-callback-channel.md)（站內憑證逾時不作廢）、[ADR-0134](0134-in-process-subagent-dispatch.md)（決定 4 的子代理時限、後果邊界①②）、[ADR-0309](0309-subagent-project-and-read-only.md)（停止後子代理還會跑）、[ADR-0312](0312-local-helper-for-host-files.md)（綁在這一輪的工具）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（決定 8 的同步派工與等候說法）、[ADR-0138](0138-parallel-fanout-and-resumable-delivery.md)（多個子代理的成功數）、[ADR-0292](0292-hooks.md)（SubagentStop 的 `last_assistant_message`；`generationFailed` 會送給模型）、[ADR-0231](0231-session-persistence-outcomes-and-revisions.md)（決定 6：空回覆加了記號不再合併）、[ADR-0267](0267-trusted-activity-timeline-and-continuity-v1.md)（心跳的 `crashed`、`heartbeat_skipped`）
@@ -100,7 +100,26 @@
 
 - `approval_denied_error` 多「被取消」：卡片被關掉或這一輪被停止，沒有人決定（`reason=approval_cancelled`）；以前掉到「Approval was not granted.」。
 - `wait_for_resolution` 找不到待審時回 `cancelled`，不再當成使用者拒絕；照樣不執行。
-- 這一輪被停止時，還在等人的核准卡每 0.5 秒（`APPROVAL_STOP_CHECK_SECONDS`）看一次停止，被停就收成「已取消」（解算者記 `touka:turn-stopped`），解算事件照常送出、卡片收斂；以前卡片沒有結果，工具空等 180 秒逾時。畫面的核准卡顯示「已取消，沒有人決定」。按停止收掉的卡（看解算者是不是 `touka:turn-stopped`）不發 PermissionDenied hook（ADR-0292：使用者按停止不算被拒）；卡片被關（`/v1/tools/cancel`）照舊發 `approval_cancelled`。互審驗證指令（`CommandApprover`）不在這次範圍，照舊。
+- 這一輪被停止時，還在等人的核准卡每 0.5 秒（`APPROVAL_STOP_CHECK_SECONDS`）看一次停止，被停就收成「已取消」（解算者記 `touka:turn-stopped`），解算事件照常送出、卡片收斂；以前卡片沒有結果，工具空等 180 秒逾時。畫面的核准卡顯示「已取消，沒有人決定」。按停止收掉的卡（看解算者是不是 `touka:turn-stopped`）不發 PermissionDenied hook（ADR-0292：使用者按停止不算被拒）；卡片被關（`/v1/tools/cancel`）照舊發 `approval_cancelled`。互審驗證指令（`CommandApprover`）不在這次範圍，照舊（2026-12-16 起也會收，見文末修訂）。
+
+## 修訂（2026-12-16）：按停止之後，還沒開始的動作不開始
+
+以前按停止只殺得到已經登記在這段對話的行程。剛放行、還在準備啟動的指令，互審的驗證指令，安裝技能與演化的後續階段，都會在背景跑完；`git_write` 則相反，會被從中間殺掉，可能留下 `index.lock`，之後每次 commit 都失敗。維護者 2026-12-16 同意修。
+
+12. **工具入口**：`ToolExecutor` 在核准段放行之後（審查員、人按的核准、YOLO 都一樣）再看一次 `parent_turn.own_turn_over`：這次執行開始之後這段對話被按過停止，或有人在場的那一輪回覆串流已經不在（被新的一輪取代、逾時收掉），就不交給工具，回 `reason=stopped_by_user`，沒有 `tool_start`、不另外提示、不發 PermissionDenied。不看「派子代理的那一輪」：它結束後子代理照 ADR-0333 只有指令被收，報告還寫得完。
+13. **終端指令**：`_execute_core` 在 spawn 之前看一次、登記之後再看一次（`_end_if_called_off`，和重置同一處）。登記和檢查之間沒有 await，停止端點也是先設旗標、緊接著取出登記的行程，所以「先停後登記」由這裡收、「先登記後停」由端點殺，沒有空窗。前景、背景、舊核准視窗三條路都一樣。背景指令只帶判斷要用的三個欄位（`stopping.stop_marks`），只看停止、不看串流：那一輪正常結束後它照跑。
+14. **`git_write`**（修訂 ADR-0341）：git 的行程登記不帶對話，按停止不再從中間殺；改成每一步之前看停止，正在跑的那一步讓它做完（上限 60 秒），再把暫存區放回原樣、分支不動。還原那一步不看停止。`new_branch` 建好 ref 之後一定切過去。最後的 `update-ref` 正在跑時按停止，commit 就成立、照實回報。重置與刪除照舊從代理人那張登記殺。
+15. **互審的驗證指令**：登記帶對話編號，停止端點殺得到；等人按的卡 0.5 秒內收成「已取消」，並和工具卡一樣記成「看著卡按停止」（ADR-0357）。不管停在準備、等核准、執行中還是剛跑完，理由一律是 `STOPPED_BEFORE_FINISH`：不送審查模型、不計次數、不上鎖，回 `stopped_by_user`。
+16. **自帶核准視窗的工具與演化**：`request_approval` 多選填 `stopped`，停止時收掉申請；之後才按核准的人拿到「申請已過期」（404），畫面不會說安裝成功。`request_skill_install`、`request_mcp_creation` 在動手之前再看一次；`evolution_implement_and_verify` 在驗證之前、部署之前各看一次。
+17. **ReAct 迴圈**：三處「被停止了嗎」改看 `request_stopped`（這次執行自己的起點），不只看對話旗標：心跳在跑時按停止、接著送新訊息，旗標會被清掉，以前心跳會繼續問模型。
+
+不改、也管不到的：
+
+- 已經開始的其他工具（寫檔、抓網頁、MCP 呼叫、演化正在跑的那一階段）照舊在背景做完；已送出的模型呼叫照舊收完；PostToolUse hook 照跑。
+- 已經跳出來的 MCP 表單，停止後再回答仍會繼續那一次呼叫。
+- 沒開指令權限的子代理照決定 5，最多晚 0.5 秒停。
+- `/debug/execute` 沒有停止起點：帶了某段按過停止的對話編號時會被擋，直到那段對話送出下一則（前端的除錯頁不帶對話編號）。
+- 重置、刪除靈魂仍會從中間殺 git，`index.lock` 可能留下。
 
 ## 不做
 
@@ -113,6 +132,8 @@
 - 子代理的模型失敗不再串出廠商原文；網頁上的人類看得到的失敗說明不變（那是主代理那一輪的事）。
 
 ## 驗證
+
+修訂（2026-12-16）：`tests/unit/test_stop_before_start_security.py`：YOLO、審查員放行、人剛按核准之後按停止都不執行；串流不在也不執行；上一輪、別段對話的停止不擋；真的走 `dispatch_request` 的那一輪工具照跑；心跳旗標被清掉照樣認得；前景、背景、舊核准視窗停在準備與啟動途中都收掉，fd 與登記清乾淨；登記之後由真的停止端點殺；背景指令在那一輪結束後照跑；互審停在每一個時點都不問審查模型、不計次數，卡收掉並記開口；核准視窗收掉後按核准是「申請已過期」；安裝、部署、演化的下一階段不做。`test_git_write_security.py`：每一步執行中按停止都停在下一步之前、暫存區還原、沒有鎖檔；最後一步照實回報；還原不被停止打斷；登記不帶對話。迴圈三處見 `test_main_loop_retry.py` 的 `test_a_stop_whose_flag_was_cleared_still_ends_the_loop`。
 
 PR 4：`tests/unit/test_approval_wording.py`：人按的、審查員放行的各寫一行，沒經過核准的不寫，解算的人不寫出來；JSON 結果加 `approval` 鍵、文字結果接最後一行；審查員轉人的理由核准與拒絕都交給模型、單行、中和、有上限；取消、拒絕、逾時說法不同；找不到待審算取消；這一輪被停止時待審的卡收成已取消、工具不執行、不發 PermissionDenied，卡片被關照舊發；工具核准後丟例外照樣附；上游已有 `approval` 鍵不覆蓋；propose 成功只補審查員理由、失敗照一般附；YOLO 不附；工具呼叫被取消不留待審卡；`ToolApprovalCard.test.tsx`：卡片顯示已取消；`test_local_files_mode_approval.py`：propose 不重複寫誰核准；`test_hook_wiring_security.py` 跟著改成看 `approval` 鍵。
 

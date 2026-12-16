@@ -1,6 +1,7 @@
 # ADR-0341：git 看得到、靈魂會用
 
 - 狀態：✅ 已實作（PR 5：底線 F8、停寫交班檔、本 ADR 建檔；PR 1a：讀 git 的底層；PR 1b：狀態、diff、log、快照；PR 4a：寫入工具 `git_write`；PR 2：畫面（頂列分支、側欄 git 區塊、diff 對話框）；PR 4b：靈魂看 git 的工具 `git`；PR 3：回合卡片）
+- 被修訂（amended by [ADR-0318](0318-stop-timeout-failure-made-clear.md)，2026-12-16）：按停止不再從中間殺 git，停在下一步之前並還原暫存區。
 - 修訂（2026-12-06，總覽板第 172 項甲）：綁專案、可寫的子代理一律等它做完，它改的檔才在派它的那一回合的卡片上（見文末「修訂（2026-12-06，第 172 項甲）」）。
 - 日期：2026-12-01
 - 決策者：維護者（總覽板第 137 項「全部照建議」：git-integration 一頁計畫第 3 版；第 1 題甲〔終端裡只有「看」與「整理暫存區」的 git 指令照原規則〕、第 2 題甲〔不再寫 `.touka_handover.md`〕、第 3 題甲〔附錄 B 實跑這次不跑〕、第 4 題乙）
@@ -223,7 +224,7 @@
 - 執行器能上網、靈魂寫得到 `.git`：前綴擋得住 hook、filter、fsmonitor、延遲抓取與簽章程式，但 proxy 檢查之後、git 執行之前若 `.git` 被別的指令改掉（例如換掉 config），只有 tree 比對、`hash-object` 編號比對與 `update-ref` 舊值比對把關；這些比對以外的設定改變不會被發現。
 - `update-index` 遇到時間太近的項目會重讀工作區的檔案、套 clean filter；`--no-filters` 只管 `hash-object`，擋這一步的是 `--attr-source=<空 tree>`、`core.attributesFile=/dev/null` 與 `info/attributes` 的檢查。之後 git 若多一種讀屬性的地方，這一步要重看。
 - 被拒時 `hash-object -w` 已經把檔案內容寫進物件庫（沒有 commit 引用，`git gc` 會清；名稱檢查與金鑰掃描都在這之前）。
-- 還原也是一次 git 呼叫；還原失敗時只能照實回報（`index_restored: false`），暫存區可能留著那次的項目。按停止（取消）或執行器中途不能用（`IsolationUnavailableError`）時不還原：分支不動，但暫存區可能留著已經 `update-index` 的項目。
+- 還原也是一次 git 呼叫；還原失敗時只能照實回報（`index_restored: false`），暫存區可能留著那次的項目。按停止（2026-12-16 修訂，ADR-0318 第 14 點）：正在跑的那一步做完就停，暫存區照樣還原、分支不動；git 的行程登記不再帶對話，停止不會從中間殺它。重置、刪除靈魂仍會從中間殺，可能留下 `index.lock` 與已經 `update-index` 的項目；執行器中途不能用（`IsolationUnavailableError`）時也不還原。
 - 金鑰掃描照 `find_secrets` 的已知限制（決定 8）；「HEAD 已經有同一種、同一段命中文字的不算」表示把舊金鑰搬到別的檔仍會報，但同一個檔裡重複或重新排列已經有的那一段不報。私鑰一律報：HEAD 已經有私鑰標記的檔（例如測試用的假金鑰），改了內容就不能用 `git_write` commit。
 - 不能 commit 的檔名只看最後一段：要看路徑才認得出的帳密檔（`.aws/credentials`、`.docker/config.json`、`.kube/config`）與備份名（`id_rsa.bak`、`.old`、結尾 `~`）不擋，只剩金鑰掃描看內容。
 - 金鑰掃描只在有 BOM 時照 UTF-32／16 解碼；沒有 BOM 的 UTF-16、base64 編碼的內容與壓縮檔裡的金鑰掃不到。
