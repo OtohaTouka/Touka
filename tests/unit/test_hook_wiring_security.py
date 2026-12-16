@@ -438,7 +438,7 @@ async def test_pre_tool_deny_blocks_before_review_card_and_handler(monkeypatch, 
 
 async def test_a_tool_waiting_on_pre_tool_hooks_does_not_run_after_a_stop(monkeypatch, hooks):
     hooks.configure({"PreToolUse": [_group(matcher="execute_command")]})
-    _stopped(monkeypatch, "s-hook")
+    hooks.http.during["PreToolUse"] = lambda: _stopped(monkeypatch, "s-hook")
     completer = _reviewer(monkeypatch)
     recorder = _Recorder()
     executor = _executor(monkeypatch, {"execute_command": recorder})
@@ -458,7 +458,7 @@ async def test_a_stop_during_pre_tool_hooks_counts_even_after_the_flag_is_cleare
     """工具在等 PreToolUse hook 時按了停止、接著同一個對話的下一則清掉旗標：停止次數比這次
     執行開始時多，工具不跑；開始之後沒有再停止的執行照常。"""
     hooks.configure({"PreToolUse": [_group(matcher="execute_command")]})
-    _stopped(monkeypatch, counts={"s-hook": 1})
+    hooks.http.during["PreToolUse"] = lambda: _stopped(monkeypatch, counts={"s-hook": 1})
     _reviewer(monkeypatch)
     recorder = _Recorder()
     executor = _executor(monkeypatch, {"execute_command": recorder})

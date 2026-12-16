@@ -366,6 +366,8 @@ async def write_mcp_implementation(
 
         # 安裝 Pip 依賴
         if deps:
+            if own_turn_over(_kwargs.get("_ctx") or {}):  # 建環境時按了停止：不下載、不安裝
+                return turn_stopped_error("write_mcp_implementation")
             launch = await acquire_evolution_launch(grant, skill_id)
             await launch.run(
                 skill_id,

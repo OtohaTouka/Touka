@@ -60,6 +60,7 @@ from src.utils.presence import (
 )
 from src.utils.user_intent import chat_intent
 
+from tests.support.hook_wiring import group, install_hooks
 from tests.support.session_db import empty_session_db as empty_session_db
 
 if TYPE_CHECKING:
@@ -200,17 +201,27 @@ async def test_a_yolo_call_does_not_start_after_stop(monkeypatch):
     assert [call.args[2] for call in denied.call_args_list] == ["stopped_by_user"]
 
 
-async def test_a_reviewer_approved_call_does_not_start_after_stop(monkeypatch):
-    allow = '{"verdict": "allow", "reason": "the user asked for it"}'
-    completer = AsyncMock(
-        return_value=CompletionResult(
-            text=allow, usage={}, cost_usd=0.0, stop_reason="end", error=None
-        )
-    )
+def _reviewer(
+    monkeypatch: pytest.MonkeyPatch, verdict: str, *, thinking: Callable[[], None] | None = None
+) -> AsyncMock:
+    """Auto 審查員的假模型；``thinking`` 在它想的時候做一件事（按停止）."""
+
+    async def answer(*_args: Any, **_kwargs: Any) -> CompletionResult:
+        if thinking is not None:
+            thinking()
+        text = json.dumps({"verdict": verdict, "reason": "because"})
+        return CompletionResult(text=text, usage={}, cost_usd=0.0, stop_reason="end", error=None)
+
+    completer = AsyncMock(side_effect=answer)
     config = {"model": "claude-haiku-5-5", "max_tokens": 300, "timeout_s": 7.0}
     monkeypatch.setattr(
         executor_module, "auto_reviewer", AutoReviewer(completer, config_loader=lambda: config)
     )
+    return completer
+
+
+async def test_a_reviewer_approved_call_does_not_start_after_stop(monkeypatch):
+    completer = _reviewer(monkeypatch, "allow")
     recorder = _Recorder()
     executor = _executor(monkeypatch, recorder)
     ctx = await _turn("Auto")
@@ -218,6 +229,65 @@ async def test_a_reviewer_approved_call_does_not_start_after_stop(monkeypatch):
     result, events = await _execute(executor, ctx)
     assert completer.await_count == 1
     _assert_not_started(result, events, recorder)
+
+
+@pytest.mark.parametrize("stopped", [True, False])
+async def test_no_card_or_hook_when_stop_came_while_the_reviewer_was_thinking(
+    monkeypatch, tmp_path, stopped
+):
+    """審查員還在想時按了停止、結論是轉人：不問 hook、不通知、不跳卡，也不算看著卡按停止."""
+    hooks = install_hooks(tmp_path, monkeypatch)
+    hooks.configure({"PermissionRequest": [group()], "Notification": [group()]})
+    spoken = AsyncMock()
+    monkeypatch.setattr(approval_flow, "remember_spoken", spoken)
+    completer = _reviewer(monkeypatch, "escalate", thinking=_press_stop if stopped else None)
+    recorder = _Recorder()
+    executor = _executor(monkeypatch, recorder)
+    ctx = await _turn("Auto")
+    if not stopped:  # 對照：沒按停止就照常問 hook、跳卡
+        await _execute(executor, ctx, on_card=lambda exec_id: approval_service.resolve(
+            exec_id, approved=True, resolver="tester"
+        ))  # fmt: skip
+        assert len(recorder.calls) == 1 and "PermissionRequest" in hooks.http.events()
+        return
+    result, events = await _execute(executor, ctx)
+    assert completer.await_count == 1
+    _assert_not_started(result, events, recorder)
+    assert "tool_approval_request" not in [event.get("type") for event in events]
+    assert hooks.http.events() == []
+    spoken.assert_not_awaited()
+
+
+@pytest.mark.parametrize("stopped", [True, False])
+async def test_a_pre_tool_hook_does_not_run_after_stop(monkeypatch, tmp_path, stopped):
+    hooks = install_hooks(tmp_path, monkeypatch)
+    hooks.configure({"PreToolUse": [group()]})
+    recorder = _Recorder()
+    executor = _executor(monkeypatch, recorder)
+    ctx = await _turn("YOLO")
+    if stopped:
+        _press_stop()
+    result, events = await _execute(executor, ctx)
+    assert hooks.http.events() == ([] if stopped else ["PreToolUse"])
+    if stopped:
+        _assert_not_started(result, events, recorder)
+
+
+async def test_a_card_closes_when_its_turn_was_replaced(monkeypatch):
+    """沒按停止、這一輪被新的一輪取代：卡收掉，不讓人按了核准以為做了；不算看著卡按停止."""
+    monkeypatch.setattr(approval_flow, "APPROVAL_STOP_CHECK_SECONDS", 0.01)
+    spoken = AsyncMock()
+    monkeypatch.setattr(approval_flow, "remember_spoken", spoken)
+    recorder = _Recorder()
+    executor = _executor(monkeypatch, recorder)
+    ctx = await _turn("Manual")
+    result, events = await _execute(
+        executor, ctx, on_card=lambda _exec_id: stream_buffer_service.create(_SESSION)
+    )
+    decisions = [e["decision"] for e in events if e.get("type") == "tool_approval_resolved"]
+    assert decisions == ["cancelled"] and approval_service.pending_count() == 0
+    assert recorder.calls == [] and json.loads(result)["reason"] == "approval_cancelled"
+    spoken.assert_not_awaited()
 
 
 async def test_a_call_the_person_just_approved_does_not_start_after_stop(monkeypatch):
@@ -616,6 +686,28 @@ async def test_stop_closes_a_verification_card_and_counts_as_speaking(
     assert launch.procs == [] and approval_service.pending_count() == 0
 
 
+async def test_a_verification_card_closes_when_its_turn_was_replaced(
+    monkeypatch, drive, tmp_path, critic
+):
+    monkeypatch.setattr(approval_flow, "APPROVAL_STOP_CHECK_SECONDS", 0.01)
+    spoken = AsyncMock()
+    monkeypatch.setattr(approval_flow, "remember_spoken", spoken)
+    manager = await _board()
+    launch = _Launch(monkeypatch, evidence, tmp_path)
+
+    async def emit(event: dict[str, Any]) -> None:
+        if event.get("type") == "tool_approval_request":
+            await stream_buffer_service.create(_SESSION)
+
+    result = await _review(
+        await _turn("Manual"), auth_level="Manual", _interactive=True, _emit_event=emit,
+        _call_id="call-r2",
+    )  # fmt: skip
+    await _assert_review_stopped(manager, result, critic)
+    assert launch.procs == [] and approval_service.pending_count() == 0
+    spoken.assert_not_awaited()
+
+
 # ── 自帶核准的工具與演化 ────────────────────────────────────────────────────────
 
 
@@ -743,4 +835,28 @@ async def test_evolution_stops_before_its_next_stage(monkeypatch, drive, stage):
     expected = {"build": ["build"], "verify": ["build", "verify"]}
     assert ran == expected.get(stage, ["build", "verify", "deploy"])
     if stage:
+        assert json.loads(result)["reason"] == "stopped_by_user"
+
+
+@pytest.mark.parametrize(("stopped", "ran"), [(True, ["venv"]), (False, ["venv", "pip"])])
+async def test_stop_while_the_environment_is_built_skips_the_download(
+    monkeypatch, drive, stopped, ran
+):
+    """建環境與裝套件是兩個程式：建環境時按了停止就不再下載、安裝."""
+    _seed_skill()
+    started: list[str] = []
+
+    async def run(_skill_id: str, argv: list[str], **_kwargs: Any) -> None:
+        started.append("pip" if "pip" in argv else "venv")
+        if stopped:
+            _press_stop()
+
+    monkeypatch.setattr(
+        evolution, "acquire_evolution_launch", AsyncMock(return_value=SimpleNamespace(run=run))
+    )
+    result = await evolution.write_mcp_implementation(
+        _SKILL, "pass", ["pkg==1"], identity=_SOUL, _ctx=_command_ctx()
+    )
+    assert started == ran
+    if stopped:
         assert json.loads(result)["reason"] == "stopped_by_user"

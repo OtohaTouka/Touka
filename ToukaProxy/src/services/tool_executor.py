@@ -49,7 +49,6 @@ from src.services.autonomy import autonomy_service
 from src.services.hooks.events import attach_to_tool_result, legacy_aliases
 from src.services.hooks.lifecycle import run_elicitation_hooks
 from src.services.hooks.notifications import notify_approval_card, notify_mcp_input
-from src.services.hooks.stopping import request_stopped
 from src.services.hooks.tool_hooks import (
     HOOK_DENIED_REASON,
     STOPPED_REASON,
@@ -827,7 +826,7 @@ class ToolExecutor:
             on_card_shown=lambda: notify_approval_card(ctx, name),
             tool_preview=call.preview,
             on_resolved=settled,
-            stopped=lambda: request_stopped(ctx),
+            stopped=lambda: own_turn_over(ctx),
             card_fields=call.card_fields,
             card_reserved=call.card_reserved,
             on_card_truncated=card_truncated.append,
