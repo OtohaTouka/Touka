@@ -385,9 +385,7 @@ def test_the_account_is_in_the_signed_reply(
 
 def _with_a_job(client: TestClient, token: str, version: str) -> Any:
     with ThreadPoolExecutor() as pool:
-        asking = pool.submit(
-            client.post, OPEN_URL, json={"path": "D:\\Photos"}, headers=ORIGIN
-        )
+        asking = pool.submit(client.post, OPEN_URL, json={"path": "相片/家 2026"}, headers=ORIGIN)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             reply = _poll(client, token, version=version)

@@ -156,9 +156,7 @@ def test_a_lease_is_seven_days(tmp_path, clock, context) -> None:
         ({"mark": None}, LEASE_ACCOUNT_BLOCKED),
     ],
 )
-def test_each_reason_not_to_start_has_its_own_words(
-    tmp_path, clock, context, change, code
-) -> None:
+def test_each_reason_not_to_start_has_its_own_words(tmp_path, clock, context, change, code) -> None:
     """跳框前就說得出原因；框開著時才變成這樣，按確定也開不了。"""
     book = _book(tmp_path, clock, context)
     ticket = book.prepare()

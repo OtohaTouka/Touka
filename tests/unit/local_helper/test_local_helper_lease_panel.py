@@ -115,13 +115,13 @@ def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_confirming_starts_the_lease(setup) -> None:
-    setup.folders = ["D:\\Work\\run"]
+    setup.folders = ["Work/run"]
     setup.panel.ask_to_start()
     assert setup.lease.status() is not None
     title, text, options = setup.asked[0]
     assert title == LEASE_CONFIRM_TITLE
     assert "7 天" in title
-    assert text == lease_confirm_text(["D:\\Work\\run"], replacing=False)
+    assert text == lease_confirm_text(["Work/run"], replacing=False)
     assert options["parent"] is setup.root
     assert "7 天" in setup.said[-1]
     setup.panel.tick()

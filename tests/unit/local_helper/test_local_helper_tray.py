@@ -356,8 +356,8 @@ def test_the_tooltip_shows_an_open_lease() -> None:
 
 def test_the_lease_confirm_names_the_folders() -> None:
     assert "（目前沒有）" in lease_confirm_text([], replacing=False)
-    text = lease_confirm_text([f"D:\\Run{i}" for i in range(7)], replacing=True)
-    assert "・D:\\Run4\n・另外還有 2 個\n" in text
+    text = lease_confirm_text([f"Work/Run{i}" for i in range(7)], replacing=True)
+    assert "・Work/Run4\n・另外還有 2 個\n" in text
     assert "Run5" not in text
     assert "會換成新的，重新算 7 天" in text
     assert "會換成新的" not in lease_confirm_text([], replacing=False)
@@ -365,7 +365,7 @@ def test_the_lease_confirm_names_the_folders() -> None:
 
 def test_the_lease_confirm_keeps_its_buttons_on_the_screen() -> None:
     """很長的路徑截短、看不見的字元換成記號，確認框才不會把按鈕推出畫面。"""
-    text = lease_confirm_text(["D:\\" + "x" * 5000 + "\\end\u202e"], replacing=False)
+    text = lease_confirm_text(["Work/" + "x" * 5000 + "/end\u202e"], replacing=False)
     assert max(len(line) for line in text.split("\n")) < 100
     assert "end⍰" in text
 

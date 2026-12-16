@@ -565,9 +565,7 @@ def test_the_mark_is_kept_and_checked_before_anything_else(
     """同一個回覆帶著變了的標記與一件工作：先讓租約重看一次，再處理工作。"""
     seen: list[str | None] = []
     monkeypatch.setattr(leased, "_start_job", lambda _job: seen.append(_account(leased)))
-    _run(
-        leased, client, replace(_response(_job("read", {"path": "Open/a.txt"})), account=MARK)
-    )
+    _run(leased, client, replace(_response(_job("read", {"path": "Open/a.txt"})), account=MARK))
     assert order == ["recheck"]
     assert seen == [MARK]
 
