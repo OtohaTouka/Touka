@@ -637,7 +637,8 @@ def test_bad_hot_reload_never_loosens(tmp_path: Path) -> None:
 
 
 def test_builtin_only_covers_this_tool() -> None:
-    assert set(BUILTIN_TOOL_RISK) == {"local_files", "dev_channel", "git_write", "git"}
+    expected = {"local_files", "dev_channel", "git_write", "git", "cite_owner_message"}
+    assert set(BUILTIN_TOOL_RISK) == expected
 
 
 def test_shipped_example_matches_builtin() -> None:

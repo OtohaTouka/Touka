@@ -28,6 +28,7 @@ from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
 from src.utils.git_command import MAX_COMMIT_MESSAGE_CHARS, MAX_COMMIT_PATHS
 from src.utils.git_diff import MAX_DIFF_LINES
 from src.utils.git_refs import MAX_REF_NAME
+from src.utils.owner_citation import MAX_QUOTE_CHARS, MIN_QUOTE_CHARS
 from src.utils.repo_paths import MAX_REPO_PATH_BYTES
 
 MAX_SUBAGENT_GROUP = 8
@@ -550,6 +551,16 @@ class GitLogInput(PublicToolInput):
     limit: int = Field(DEFAULT_LOG, ge=1, le=MAX_LOG, description="最近幾個 commit")
 
 
+class CiteOwnerMessageInput(PublicToolInput):
+    """Public input model for CiteOwnerMessage."""
+
+    quote: str = Field(
+        min_length=MIN_QUOTE_CHARS,
+        max_length=MAX_QUOTE_CHARS,
+        description="使用者較早那則訊息裡的一段原文，一字不差；要剛好只有一則含這段字",
+    )
+
+
 class GitBranchesInput(PublicToolInput):
     """Public input model for GitBranches."""
 
@@ -592,6 +603,7 @@ PUBLIC_TOOL_CONTRACTS = {
     "dev_channel": DEV_CHANNEL_ACTION_CONTRACTS,
     "git_write": GIT_WRITE_ACTION_CONTRACTS,
     "git": GIT_ACTION_CONTRACTS,
+    "cite_owner_message": CiteOwnerMessageInput,
 }
 
 # 不廣告的舊名工具也照後繼工具的共同欄位驗證（不算 typed、不產生 schema；ADR-0228 修訂）。

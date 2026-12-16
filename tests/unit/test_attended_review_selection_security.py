@@ -18,9 +18,10 @@ from src.services.attended_review import ActionFacts, attended_context_for
 from src.services.isolation.project_space import ProjectScope
 from src.services.review_grants import GrantDesk
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG
+from src.utils.owner_citation import TurnCitations
 from src.utils.owner_message import SENT_STATE_KEY, OwnMessage, ProjectScopeNow
 from src.utils.presence import TURN_STREAM_ID
-from src.utils.user_intent import AdmittedMessage, AttendedIntent
+from src.utils.user_intent import AttendedIntent
 
 from tests.support.sent_messages import ScopeNow, sent_state
 
@@ -42,10 +43,15 @@ class _Streams:
     def __init__(self, said: int | None = 0) -> None:
         self.said = said
         self.asked: list[tuple[Any, Any]] = []
+        self.turn: TurnCitations | None = TurnCitations()
 
     def human_inputs(self, session_id: Any, stream_id: Any) -> int | None:
         self.asked.append((session_id, stream_id))
         return self.said
+
+    def citations(self, session_id: Any, stream_id: Any) -> TurnCitations | None:
+        self.asked.append((session_id, stream_id))
+        return self.turn
 
 
 @pytest.fixture(autouse=True)
@@ -86,13 +92,18 @@ def _ctx(**changes: Any) -> PipelineContext:
         "ui_authorized": True,
         "ui_requester": _HUMAN,
         "source_message_id": "u1",
-        "admitted_message": AdmittedMessage("跑測試", touch=False),
-        "user_intent_attended": _INTENT,
-        SENT_STATE_KEY: sent_state(),
+        SENT_STATE_KEY: sent_state(intent=_INTENT),
         "model": "claude-opus-5-5",
         **changes,
     }
     return PipelineContext(**values)
+
+
+async def test_an_attachment_is_passed_on(streams: _Streams) -> None:
+    said = sent_state(intent=_INTENT, has_attachment=True)
+    found = await attended_context_for(_ctx(**{SENT_STATE_KEY: said}), _TERMINAL, "s1")
+    assert found is not None
+    assert found.desk.latest.has_attachment is True
 
 
 async def test_every_condition_holds(streams: _Streams) -> None:
@@ -105,6 +116,7 @@ async def test_every_condition_holds(streams: _Streams) -> None:
     assert found.desk == GrantDesk(
         "s1", "human", OwnMessage("u1", "u1", 7, "game", "token-1", "跑測試")
     )
+    assert found.desk.latest.has_attachment is False
     streams.said = 2
     assert found.human_inputs() == 2  # 每次都重新問，不是當時的值
     assert set(streams.asked) == {("s1", "stream-1")}
@@ -126,9 +138,6 @@ async def test_every_condition_holds(streams: _Streams) -> None:
         {"source_message_id": None},
         {"incognito": True},
         {GROUP_MEMBER_FLAG: True},
-        {"admitted_message": None},
-        {"admitted_message": AdmittedMessage("按了鈕", touch=True)},
-        {"admitted_message": {"text": "跑測試", "touch": False}},
         {SENT_STATE_KEY: None},
         {SENT_STATE_KEY: {"author_user_id": "human", "content_matches": True}},
         {SENT_STATE_KEY: sent_state("other-human")},
@@ -137,14 +146,9 @@ async def test_every_condition_holds(streams: _Streams) -> None:
         {SENT_STATE_KEY: sent_state(scope_token="token-0")},
         {SENT_STATE_KEY: sent_state(scope_token=None)},
         {SENT_STATE_KEY: sent_state(project_id="other")},
-        {"user_intent_attended": None},
-        {"user_intent_attended": "跑測試"},
-        {"user_intent_attended": AttendedIntent(first="做遊戲", others=(), latest=None)},
-        {
-            "user_intent_attended": AttendedIntent(
-                first="做遊戲", others=(), latest="x", latest_truncated=True
-            )
-        },
+        {SENT_STATE_KEY: sent_state(intent=None)},  # 不是自己的對話、點擊送出的
+        {SENT_STATE_KEY: sent_state(intent=AttendedIntent("做遊戲", (), None))},
+        {SENT_STATE_KEY: sent_state(intent=AttendedIntent("做遊戲", (), "x", 0, True))},
     ],
     ids=lambda changes: "-".join(f"{k}={str(v)[:24]}" for k, v in changes.items()),
 )

@@ -194,6 +194,11 @@ async def _new_owner() -> None:
     await sql("UPDATE projects SET owner_user_id = 'someone-else'")
 
 
+async def _speak() -> None:
+    """插話、回答提問、拒絕核准卡：之後的話才能當依據."""
+    await async_db.session_service.note_human_spoke("chat")
+
+
 async def _change_record() -> None:
     await sql("UPDATE human_sent_messages SET author_user_id = 'someone-else'")
 
@@ -207,6 +212,7 @@ async def _change_record() -> None:
         _move_chat,
         _drop_record,
         _new_owner,
+        _speak,
         _change_record,
     ],
 )

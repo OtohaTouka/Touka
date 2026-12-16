@@ -14,6 +14,8 @@ describe("buildUserTurnTree — attachment preservation (chat upload Phase 1)", 
     expect(a?.name).toBe("notes.md");
     expect(a?.text).toBe("hello"); // ← 之前的 {type,url} 複製會丟掉，這是回歸保護
     expect(a?.size).toBe(5);
+    // 文字裡沒有附件的記號：後端靠 attachment 欄位知道有附件（ADR-0357，test_owner_citation_security）
+    expect(tree.messages[userMsgId].content).toBe("see file");
   });
 
   it("still carries image attachment url", () => {

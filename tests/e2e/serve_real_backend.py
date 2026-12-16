@@ -38,6 +38,9 @@ parser.add_argument("--reviewer-model", required=True)
 args = parser.parse_args()
 
 sandbox_root = Path(enable_smoke_sandbox("e2e_real"))
+# 專用空間（ADR-0332）：放在這裡的專案才走得到審查員的新標準；沒有執行器，指令照樣跑不了
+projects_dir = sandbox_root.resolve() / "workspace" / "touka-projects"
+projects_dir.mkdir()
 os.environ.update(  # noqa: ENV_SSOT_VIOLATION - 沙盒建好之後、載入產品之前
     {
         # 沙盒預設關掉模型探索；假模型要靠它進選單，連線又只有本機假模型（ADR-0295）
@@ -49,6 +52,7 @@ os.environ.update(  # noqa: ENV_SSOT_VIOLATION - 沙盒建好之後、載入產�
         "AUTH_RATE_LIMIT_MAX": AUTH_RATE_LIMIT_MAX_FOR_E2E,
         # 排程服務沒有跑，測試自己帶這個權杖打喚醒端點
         "HEARTBEAT_TOKEN": args.heartbeat_token,
+        "TOUKA_PROJECTS_DIR": str(projects_dir),
     }
 )
 (sandbox_root / "config" / "connections.json").write_text(

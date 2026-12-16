@@ -19,9 +19,19 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from src.models.review_grants import ReviewGrantView
-from src.utils.grant_evidence import GrantRecord, GrantState, StoredGrant, reviewer_mark
+from src.utils.grant_evidence import (
+    GrantRecord,
+    GrantState,
+    StoredGrant,
+    reviewer_mark,
+)
 from src.utils.owner_message import in_current_scope
-from src.utils.sent_messages_db import next_seq, scope_of_session, still_sent
+from src.utils.sent_messages_db import (
+    last_spoke,
+    next_seq,
+    scope_of_session,
+    still_sent,
+)
 from src.utils.time_utils import get_current_epoch_ms
 
 if TYPE_CHECKING:
@@ -170,6 +180,7 @@ async def read_state(
             reviewer_mark(session_id, latest_node_id),
         ),
         records=await _records_of(db, session_id),
+        last_spoke=await last_spoke(db, session_id),
     )
 
 
@@ -224,7 +235,7 @@ async def _add(
     state = await read_state(db, session_id, latest_node_id)
     if state is None:
         return None
-    floor = state.last_revoked_besides_latest if new.from_latest else state.last_revoked
+    floor = state.floor_for_latest if new.from_latest else state.floor
     if (
         not in_current_scope(source, state.scope)
         or state.owner_id != owner_id

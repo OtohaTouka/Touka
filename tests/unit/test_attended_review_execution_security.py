@@ -17,7 +17,7 @@ import pytest
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.models.safety import AuthPoliciesConfig
-from src.models.session_persistence import IncognitoStreamAdmission
+from src.models.session_persistence import PersistedStreamAdmission
 from src.services import attended_review as attended_mod
 from src.services import auto_reviewer as reviewer_module
 from src.services import tool_executor as executor_module
@@ -38,11 +38,12 @@ from src.services.isolation.project_space import ProjectScope
 from src.services.permission_service import permission_service
 from src.services.stream_buffer_service import stream_buffer_service
 from src.services.tool_executor import ToolExecutor
+from src.utils.async_db import session_service
 from src.utils.attended_verdict import ATTENDED_VERDICT_SCHEMA
 from src.utils.grant_evidence import GrantState, StoredGrant
 from src.utils.owner_message import SENT_STATE_KEY
 from src.utils.presence import TURN_STREAM_ID
-from src.utils.user_intent import AdmittedMessage, chat_intent, chat_intent_attended
+from src.utils.user_intent import chat_intent, chat_intent_attended
 
 from tests.support.review_grants import STANDING, verdict_text
 from tests.support.sent_messages import ScopeNow, sent_state
@@ -143,11 +144,11 @@ async def turn(
     entry = await stream_buffer_service.create(
         _SID,
         identity=_HUMAN,
-        admission=IncognitoStreamAdmission(
-            mode="incognito", user_parent_id="u", assistant_node_id="a"
+        admission=PersistedStreamAdmission(
+            mode="persistent", revision="r", user_parent_id="u", assistant_node_id="a"
         ),
     )
-    stored = "HUMAN-LATEST 跑測試 @a.md"
+    stored = [*_MESSAGES[:-1], {"role": "user", "content": "HUMAN-LATEST 跑測試 @a.md"}]
     ctx = PipelineContext(
         identity=_SOUL,
         auth_level="Auto",
@@ -157,13 +158,11 @@ async def turn(
         ui_authorized=True,
         ui_requester=_HUMAN,
         source_message_id="u1",
-        admitted_message=AdmittedMessage(stored, touch=False),
         user_intent=chat_intent(_MESSAGES),
-        user_intent_attended=chat_intent_attended(_MESSAGES, stored),
         model="claude-opus-5-5",
     )
     ctx[TURN_STREAM_ID] = entry.stream_id
-    ctx[SENT_STATE_KEY] = sent_state()
+    ctx[SENT_STATE_KEY] = sent_state(intent=chat_intent_attended(stored))
     yield ctx
     await stream_buffer_service.finish(_SID, stream_id=entry.stream_id)
     approval_service.reset_for_test()
@@ -398,21 +397,29 @@ async def test_an_approved_card_keeps_the_new_prompt(
 
 
 @pytest.mark.parametrize(
-    ("resolution", "counted"),
+    ("resolution", "counted", "marked"),
     [
-        (ApprovalResolution("declined", resolver_id="human"), 1),
-        (ApprovalResolution("cancelled", resolver_id="human"), 1),  # 人把卡關掉
-        (ApprovalResolution("cancelled", resolver_id=STOPPED_RESOLVER), 0),
-        (ApprovalResolution("timeout"), 0),
-        (ApprovalResolution("accepted", resolver_id="human"), 0),
+        (ApprovalResolution("declined", resolver_id="human"), 1, 1),
+        (ApprovalResolution("cancelled", resolver_id="human"), 1, 1),  # 人把卡關掉
+        (ApprovalResolution("cancelled", resolver_id=STOPPED_RESOLVER), 0, 1),  # 看著卡按停止
+        (ApprovalResolution("timeout"), 0, 0),
+        (ApprovalResolution("accepted", resolver_id="human"), 0, 0),
     ],
     ids=["declined", "closed", "stopped", "timeout", "accepted"],
 )
-def test_only_a_human_no_counts(
-    turn: PipelineContext, resolution: ApprovalResolution, counted: int
+async def test_only_a_human_no_counts(
+    monkeypatch: pytest.MonkeyPatch,
+    turn: PipelineContext,
+    resolution: ApprovalResolution,
+    counted: int,
+    marked: int,
 ) -> None:
-    note_human_rejection(turn, _SID, resolution)
+    """這一輪的計數與資料庫的記號（以後不能再請審查員看這之前的話）都要記."""
+    noted = AsyncMock()
+    monkeypatch.setattr(session_service, "note_human_spoke", noted)
+    await note_human_rejection(turn, _SID, resolution)
     assert stream_buffer_service.human_inputs(_SID, turn[TURN_STREAM_ID]) == counted
+    assert noted.await_count == marked
 
 
 async def test_rejecting_a_verification_command_counts(turn: PipelineContext) -> None:

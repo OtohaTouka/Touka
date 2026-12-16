@@ -968,7 +968,7 @@
       "model_label": "Reviewer model",
       "unset_option": "Not set",
       "suggestion": "Suggested: Claude Haiku 5.5. Nothing is selected for you.",
-      "data_notice": "Auto sends your last 3 messages and the pending action to the provider of the selected model for review. When you work in a project in the dedicated project space, it sends your own messages from this conversation instead (up to 20 messages, 8,000 characters in total), the location of the project folder, and your permission list for this project (full quotes, up to 6,000 characters in total).",
+      "data_notice": "Auto sends your last 3 messages and the pending action to the provider of the selected model for review. When you work in a project in the dedicated project space, it sends your own messages from this conversation instead (up to 20 messages, 8,000 characters in total), the location of the project folder, your permission list for this project (full quotes, up to 6,000 characters in total), and earlier messages of yours that the soul asks the reviewer to look at (up to 3 per turn, 1,000 characters each).",
       "cost_notice": "Review costs are charged to the soul being reviewed and shown separately as the reviewer in usage stats.",
       "unset_notice": "With no model set, every action that needs review goes to you; if you are not present, it is refused.",
       "missing_key": "The current model {{model}} is not among the models with a configured key; reviews will fail and go to you.",

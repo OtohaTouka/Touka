@@ -12,7 +12,7 @@ from src.services.authorization_gateway import require_soul_access
 from src.services.hooks.stopping import stop_baseline
 from src.services.rhythm_service import rhythm_service
 from src.utils.time_utils import get_current_epoch
-from src.utils.user_intent import AdmittedMessage, chat_intent, chat_intent_attended
+from src.utils.user_intent import chat_intent
 
 logger = logging.getLogger(__name__)
 
@@ -89,14 +89,8 @@ class MonitorLayer(ProxyLayer):
         if not ctx.get("subagent_run"):
             messages = request.get("messages") if isinstance(request, dict) else None
             messages = messages or getattr(request, "messages", None)
+            # 審查員的新標準不看這一份，看開始這一輪時存下的對話（ADR-0357，``SentState.intent``）
             ctx["user_intent"] = chat_intent(messages)
-            # 新標準看的範圍另放一個鍵：其他讀者照舊讀 user_intent。沒有伺服器記下的那則就沒有
-            admitted = ctx.get("admitted_message")
-            ctx["user_intent_attended"] = (
-                chat_intent_attended(messages, admitted.text)
-                if isinstance(admitted, AdmittedMessage)
-                else None
-            )
 
         if session_id and not target_agent_id:
             try:

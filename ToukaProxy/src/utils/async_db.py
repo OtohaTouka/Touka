@@ -1058,6 +1058,18 @@ class SessionService:
             return await review_grants_db.read_state(db, session_id, latest_node_id)
 
     @staticmethod
+    async def note_human_spoke(session_id: str, speaker_id: str | None = None) -> None:
+        """人開了口、對話裡沒有紀錄：這之前的話不能再被引用（ADR-0357）.
+
+        呼叫端還不知道說話的是不是這段對話的主人時給 ``speaker_id``，不是就不記。
+        """
+        async with _grants_db() as db:
+            await db.execute("BEGIN IMMEDIATE")
+            if speaker_id is None or await sent_messages_db.owns(db, session_id, speaker_id):
+                await sent_messages_db.note_spoke(db, session_id)
+            await db.commit()
+
+    @staticmethod
     async def settle_review_grants(
         project_id: str,
         session_id: str,

@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from src.models.identity import AgentIdentity  # noqa: TC001
 from src.services.ask_user_store import get_ask_user_store
 from src.services.authorization_gateway import require_authenticated
-from src.services.stream_buffer_service import stream_buffer_service
+from src.services.human_voice import human_spoke
 from src.utils.ask_user_stop import is_blank_answer
 
 router = APIRouter(prefix="/ask_user", tags=["ask_user"])
@@ -42,7 +42,7 @@ async def submit_answer(
     store = get_ask_user_store()
     turn = store.turn_of(token)
     delivered = store.deliver_answer(token, req.answers)
-    # 回答也是人在這一輪進行中說的話；中間沒有 await，提問的工具醒來前就記好
+    # 回答也是人在這一輪進行中說的話；計數之前沒有 await，提問的工具醒來前就記好
     if delivered and not is_blank_answer(req.answers):
-        stream_buffer_service.note_human_input(*turn)
+        await human_spoke(*turn)
     return AskUserAnswerResponse(status="delivered" if delivered else "unknown_token")

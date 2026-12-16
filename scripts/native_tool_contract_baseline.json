@@ -24,6 +24,7 @@
         "agent_control": "Name(id='agent_control', ctx=Load())",
         "research": "Name(id='research', ctx=Load())",
         "ask_user": "Name(id='ask_user', ctx=Load())",
+        "cite_owner_message": "Name(id='cite_owner_message', ctx=Load())",
         "local_files": "Name(id='local_files', ctx=Load())",
         "dev_channel": "Name(id='dev_channel', ctx=Load())",
         "vault_tools": "Name(id='vault_tools', ctx=Load())",
@@ -61,6 +62,7 @@
         "ImportFrom(module='mission_tools', names=[alias(name='mission_tools')], level=2)",
         "ImportFrom(module='project_tools', names=[alias(name='project_tools')], level=2)",
         "ImportFrom(module='vault_tools', names=[alias(name='vault_tools')], level=2)",
+        "ImportFrom(module='cite_tool', names=[alias(name='cite_owner_message', asname='cite_owner_message')], level=1)",
         "ImportFrom(module='creation', names=[alias(name='create_mcp', asname='create_mcp')], level=1)",
         "ImportFrom(module='creation', names=[alias(name='create_skill', asname='create_skill')], level=1)",
         "ImportFrom(module='creation', names=[alias(name='scaffold_mcp', asname='scaffold_mcp')], level=1)",
@@ -114,6 +116,7 @@
     "agent_control": "existing_public",
     "ask_user": "existing_public",
     "bash": "legacy",
+    "cite_owner_message": "typed",
     "connect_mcp_server": "existing_public",
     "create_mcp": "existing_public",
     "create_skill": "typed",
@@ -901,6 +904,24 @@
         "GitDiffInput",
         "GitLogInput",
         "GitBranchesInput"
+      ],
+      "aliases": {},
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/builtin/cite_tool.py",
+      "function": "cite_owner_message",
+      "models": [
+        "CiteOwnerMessageInput"
       ],
       "aliases": {},
       "trusted": [
@@ -5691,6 +5712,24 @@
         ],
         "dynamic": []
       },
+      "_nobody_to_cite_for": {
+        "parameters": [
+          "ctx",
+          "request"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "auth_level"
+          ],
+          [
+            "ctx",
+            "project_authorized"
+          ]
+        ],
+        "dynamic": []
+      },
       "offered_builtin_schemas": {
         "parameters": [
           "ctx",
@@ -6046,6 +6085,25 @@
           [
             "kwargs",
             "identity"
+          ]
+        ],
+        "dynamic": []
+      }
+    },
+    "ToukaProxy/src/tools/builtin/cite_tool.py": {
+      "cite_owner_message": {
+        "parameters": [
+          "quote"
+        ],
+        "kwargs": "kwargs",
+        "reads": [
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "session_id"
           ]
         ],
         "dynamic": []

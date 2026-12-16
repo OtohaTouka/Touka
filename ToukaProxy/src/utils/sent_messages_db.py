@@ -2,6 +2,8 @@
 
 - ``human_sent_messages``：誰在哪段對話親手送出哪一則。新增只在 ``record_turn``（由
   ``admit_ui_stream`` 在開始一輪的同一個交易裡呼叫），沒有修改；刪除只在刪對話的觸發器與還原失效。
+  每段對話另有最多一列「開了口、對話裡卻沒有紀錄」的記號（``note_spoke``；節點與作者是空字串，不是
+  任何人的話）。
 - ``projects.scope_token``／``scope_root``：專案的世代。換資料夾、刪掉重建、還原都換新記號。
 - ``review_seq``：先後一律比這個序號，不用主機時間。
 
@@ -16,14 +18,21 @@ import secrets
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
-from src.utils.owner_message import ProjectScopeNow, SentState, content_fingerprint
+from src.utils.owner_message import (
+    OwnMessage,
+    ProjectScopeNow,
+    SentState,
+    content_fingerprint,
+)
 from src.utils.time_utils import get_current_epoch_ms
+from src.utils.user_intent import TOUCH_ORIGIN, chat_intent_attended, said_in, said_whole
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     import aiosqlite
 
     from src.models.session_persistence import PersistedStreamAdmission
-    from src.utils.owner_message import OwnMessage
 
 logger = logging.getLogger(__name__)
 
@@ -65,12 +74,20 @@ _INSERT_RECORD = (
     "content_sha256, project_id, scope_token, seq, sent_at, kind, edit_root_node_id) "
     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
+_RECORDS_OF_AUTHOR = "SELECT * FROM human_sent_messages WHERE session_id = ? AND author_user_id = ?"
 _STILL_SENT = (
     "SELECT 1 FROM human_sent_messages WHERE session_id = ? AND node_id = ? "
     "AND author_user_id = ? AND project_id = ? AND scope_token = ? AND seq = ? "
     "AND edit_root_node_id = ?"
 )
-_LATEST_SEQ = "SELECT MAX(seq) FROM human_sent_messages WHERE session_id = ? AND author_user_id = ?"
+# 沿用同一張表：刪對話、還原失效、退回舊版都不用另外處理
+_IN_TURN: Final = ""
+_NOTE_SPOKE = (
+    "INSERT INTO human_sent_messages (session_id, node_id, author_user_id, content_sha256, "
+    "seq, sent_at, kind, edit_root_node_id) VALUES (?, '', '', '', ?, ?, 'typed', '') "
+    "ON CONFLICT (session_id, node_id) DO UPDATE SET seq = excluded.seq, sent_at = excluded.sent_at"
+)
+_OWNS = "SELECT 1 FROM user_sessions WHERE id = ? AND owner_user_id = ?"
 _SCOPE_OF_PROJECT = "SELECT scope_token FROM projects WHERE id = ?"
 _SCOPE_OF_SESSION = (
     "SELECT p.id, p.scope_token, p.root_path, p.scope_root FROM user_sessions AS s "
@@ -209,6 +226,9 @@ async def record_turn(
 
     呼叫端在同一個交易裡已經驗過：請求者是人類、版本相符、這則是目前位置的 user 節點。
     出錯時退回這裡寫的、回 None：這一輪照常開始，只是不當成他說的話。
+
+    主人開了口卻沒有紀錄（不論原因），等於說了審查員看不到的話：之後那則被拿掉就看不出來，所以
+    照進行中開口那樣記一個序號，這之前的話都不能再當長期授權的依據。
     """
     await db.execute("SAVEPOINT sent_record")
     try:
@@ -218,6 +238,11 @@ async def record_turn(
         await db.execute("ROLLBACK TO sent_record")
         state = None
     await db.execute("RELEASE sent_record")
+    if state is None and session.get("owner_user_id") == requester_id:
+        try:
+            await note_spoke(db, session["id"])
+        except Exception:
+            logger.warning("A message without a record was not noted", exc_info=True)
     return state
 
 
@@ -251,17 +276,26 @@ async def _record_turn(
     record = await _record(db, session_id, node_id)
     if record is None:
         return None
-    cursor = await db.execute(_LATEST_SEQ, (session_id, record["author_user_id"]))
-    newest = await cursor.fetchone()
+    author_id = record["author_user_id"]
+    cursor = await db.execute(_RECORDS_OF_AUTHOR, (session_id, author_id))
+    records = {row["node_id"]: row for row in await cursor.fetchall()}
+    # 別人的對話、點對話裡的東西送出的：不用新標準，什麼都不給
+    own_words = (
+        session.get("owner_user_id") == author_id and nodes[node_id].get("origin") != TOUCH_ORIGIN
+    )
+    line = list(_line_up(nodes, node_id)) if own_words else []
     return SentState(
-        author_user_id=record["author_user_id"],
+        author_user_id=author_id,
         content_matches=now is not None and record["content_sha256"] == now,
         project_id=record["project_id"],
         scope_token=record["scope_token"],
         seq=record["seq"],
         edit_root_node_id=record["edit_root_node_id"],
         written_now=written,
-        is_latest=newest is not None and newest[0] == record["seq"],
+        is_latest=all(other["seq"] <= record["seq"] for other in records.values()),
+        has_attachment=bool(nodes[node_id].get("attachment")),
+        intent=chat_intent_attended([nodes[key] for key in reversed(line)]) if line else None,
+        earlier=tuple(_said_earlier(nodes, records, line)),
     )
 
 
@@ -303,6 +337,100 @@ async def _edit_chain(
     ):
         return None
     return "edited", record["edit_root_node_id"]
+
+
+async def note_spoke(db: aiosqlite.Connection, session_id: str) -> None:
+    """人開了口、對話裡卻沒有對得上的紀錄（進行中開口、沒有紀錄的訊息）：只記時候，不記說了什麼."""
+    await db.execute(_NOTE_SPOKE, (session_id, await next_seq(db), get_current_epoch_ms()))
+
+
+async def owns(db: aiosqlite.Connection, session_id: str, user_id: str) -> bool:
+    """這個人是這段對話的主人."""
+    cursor = await db.execute(_OWNS, (session_id, user_id))
+    return await cursor.fetchone() is not None
+
+
+async def last_spoke(db: aiosqlite.Connection, session_id: str) -> int:
+    """上面那個記號最近一次的序號；沒有是 0."""
+    mark = await _record(db, session_id, _IN_TURN)
+    return int(mark["seq"]) if mark is not None else 0
+
+
+def _said_earlier(
+    nodes: dict[str, Any], records: dict[str, Any], line: list[str]
+) -> Iterator[OwnMessage]:
+    """``line`` 第一則（這一輪那則）之前，他親口說的每一則，新的在前.
+
+    有他的送出紀錄、現在的文字和紀錄一字不差、看得到全文，而且從那則到現在，審查員看到的就是他
+    說過的全部、順序也對（``_unbroken_line``、``_hidden_since``）才算：看不到的、被搬動的可能就是收回。
+    """
+    sound = _unbroken_line(nodes, records, line)
+    hidden = _hidden_since(records, sound)
+    for key in sound[1:]:
+        record, text = records[key], said_whole(nodes[key])
+        if text is not None and record["seq"] > hidden:
+            yield OwnMessage(
+                node_id=key,
+                root_node_id=record["edit_root_node_id"],
+                seq=record["seq"],
+                project_id=record["project_id"],
+                scope_token=record["scope_token"],
+                text=text,
+                has_attachment=bool(nodes[key].get("attachment")),
+            )
+
+
+def _unbroken_line(nodes: dict[str, Any], records: dict[str, Any], line: list[str]) -> list[str]:
+    """從這一輪那則（含）往上，人的話全是他親口說的、照先後排的那一段；碰到不對的就停.
+
+    有權限的別人改得了對話樹。夾了不是他說的或改過字的話、順序倒過來：更早的都不算。審查員看不到的
+    話也停：回覆裡有插話、他那則沒有字，或開頭、中間有系統與附件的標記而被整則或從中截掉。太長而截短
+    的不停（看得到截斷記號）。
+    """
+    sound: list[str] = []
+    for key in line:
+        node, record = nodes[key], records.get(key)
+        if node.get("role") != "user":
+            if node.get("interjections"):
+                break
+            continue
+        if record is None or record["content_sha256"] != content_fingerprint(node.get("content")):
+            if said_in(node):
+                break
+            continue
+        if sound and record["seq"] > records[sound[-1]]["seq"]:
+            break
+        if not (shown := said_in(node)) or shown != node["content"].strip():
+            break
+        sound.append(key)
+    return sound
+
+
+def _hidden_since(records: dict[str, Any], sound: list[str]) -> int:
+    """他說過、那一段裡卻看不到（拿掉、改過字、搬走、在別的分支）的話裡，最新一則的序號；沒有是 0.
+
+    改過再送、而且較新的那則就在那一段的不算看不到。``sound`` 新的在前：同一則的新舊版都在線上時
+    （正常只會在兩個分支），記下的是舊版的序號，新版就當成看不到，之前的都不算。
+    """
+    shown = {records[key]["edit_root_node_id"]: records[key]["seq"] for key in sound}
+    return max(
+        (
+            record["seq"]
+            for record in records.values()
+            if record["seq"] > shown.get(record["edit_root_node_id"], 0)
+        ),
+        default=0,
+    )
+
+
+def _line_up(nodes: dict[str, Any], node_id: str) -> Iterator[str]:
+    """從這一則（含）沿樹裡的編號往上走（不看節點自己寫的 ``id``）；繞圈就停."""
+    seen: set[str] = set()
+    current: str | None = node_id
+    while current in nodes and current not in seen:
+        yield current
+        seen.add(current)
+        current = nodes[current].get("parentId")
 
 
 async def still_sent(
