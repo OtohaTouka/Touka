@@ -155,6 +155,15 @@ async def _fetch_avatar_sources(user_id: str) -> list[dict[str, Any]] | None:
         return None
 
 
+async def _fetch_review_grants(user_id: str) -> list[dict[str, Any]] | None:
+    """依這位人類說的話記下的授權（ADR-0357）；讀不到（含還原還沒收尾）回 None."""
+    try:
+        return await session_service.review_grants_said_by(user_id)
+    except Exception:
+        logger.warning("GDPR export: review grants unavailable for %s", user_id)
+        return None
+
+
 _DRIVE_LABEL = "files"
 
 
@@ -260,6 +269,7 @@ def _readme(user: User, taipei_time: str) -> str:
         "  - conversations.json  你名下 agent 的對話記錄\n"
         "  - projects.json       你擁有的專案設定\n"
         "  - avatar_sources.json  你給靈魂選的形象來源專案（含不是你擁有的靈魂）\n"
+        "  - review_grants.json  審查員從你說過的話記下的授權\n"
         "  - agents/<id>/facts.json   該 agent 的事實記憶\n"
         "  - agents/<id>/activity_timeline.json  該 agent 的活動時間軸（只有時間與識別碼）\n"
         "  - agents/<id>/soul_prelude.json  該 agent 的前情（對話的摘要與來源註記）\n"
@@ -326,6 +336,15 @@ async def _collect(
     else:
         text_entries["avatar_sources.json"] = json.dumps(
             avatar_sources, ensure_ascii=False, indent=2, default=str
+        )
+
+    # 4c) 授權清單（ADR-0357）：原話是這位人類說的
+    review_grants = await _fetch_review_grants(user.id)
+    if review_grants is None:
+        state["skipped"].append({"reason": "review_grants_unavailable"})
+    else:
+        text_entries["review_grants.json"] = json.dumps(
+            review_grants, ensure_ascii=False, indent=2, default=str
         )
 
     # 5) 每個自有 agent：事實記憶 + 個人硬碟檔案
@@ -398,6 +417,7 @@ async def _collect(
             "prelude_segments": prelude_count,
             "home_handover_records": home_count,
             "avatar_sources": len(avatar_sources or []),
+            "review_grants": len(review_grants or []),
         },
         "included": [
             "profile",
@@ -405,6 +425,7 @@ async def _collect(
             "conversations",
             "projects",
             "avatar_sources",
+            "review_grants",
             "agent_facts",
             "agent_activity_timeline",
             "agent_soul_prelude",

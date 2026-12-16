@@ -329,4 +329,5 @@ export type CardOutcome = components['schemas']['CardOutcomeCount']['code'];
 export type CardReason = components['schemas']['CardReasonCount']['code'];
 export type CardSurface = components['schemas']['CardSurfaceCount']['code'];
 export type ReviewVerdict = components['schemas']['ReviewVerdictCount']['code'];
+export type GrantCode = components['schemas']['GrantCodeCount']['code'];
 export type NotCountedSurface = ApprovalStatsResponse['not_counted'][number];

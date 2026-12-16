@@ -13,7 +13,7 @@ import { reduceProgress } from '@/hooks/useProgress';
 import type { ChatAttachment } from '@/lib/chat/attachment';
 import type { Interjection } from '@/lib/types';
 import { ROUND_INTERRUPTED_EVENT, parseRoundInterruptedEvent } from '@/lib/chat/interjections';
-import { MAX_NOTICES_PER_NODE, TURN_NOTICE_EVENT, parseTurnNoticeEvent } from '@/lib/chat/turnNotices';
+import { TURN_NOTICE_EVENT, addNotice, parseTurnNoticeEvent } from '@/lib/chat/turnNotices';
 import { CHANGED_FILES_FIELD, TURN_FILES_EVENT, parseTurnFiles } from '@/lib/chat/turnFiles';
 import { getSystemEpoch } from './time_utils';
 
@@ -360,9 +360,8 @@ export function applyEventToTree(
   // ADR-0322 PR 2b：小提示存在節點上（有上限），不進回覆文字
   if (event.type === TURN_NOTICE_EVENT) {
     const notice = parseTurnNoticeEvent(event);
-    const current = node.notices ?? [];
-    if (!notice || current.length >= MAX_NOTICES_PER_NODE) return tree;
-    return { ...tree, messages: { ...tree.messages, [assistantMsgId]: { ...node, notices: [...current, notice] } } };
+    if (!notice) return tree;
+    return { ...tree, messages: { ...tree.messages, [assistantMsgId]: { ...node, notices: addNotice(node.notices ?? [], notice) } } };
   }
 
   // ADR-0341 PR 3：回合卡片（這一回合改了哪些檔），整份換掉

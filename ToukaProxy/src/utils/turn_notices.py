@@ -15,9 +15,13 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from src.utils.review_codes import GRANT_CREATED, GRANT_REVOKED
 from src.utils.secret_text import sanitize_error_text
+
+if TYPE_CHECKING:
+    from src.services.review_grants import GrantChange
 
 TURN_NOTICE_EVENT = "turn_notice"
 NOTICES_FIELD = "notices"
@@ -41,6 +45,9 @@ NOTICE_TOOL_HALLUCINATION = "tool_hallucination"
 NOTICE_RECORD_IMITATION = "record_imitation"
 NOTICE_MEMORY_HALLUCINATION = "memory_hallucination"
 NOTICE_HONESTY = "honesty_warning"
+# 審查員改了授權清單（ADR-0357）；參數帶編號，畫面展開時去取完整原話
+NOTICE_GRANT_CREATED = "review_grant_created"
+NOTICE_GRANT_REVOKED = "review_grant_revoked"
 NOTICE_KINDS = (
     NOTICE_TOOL_FINISHED,
     NOTICE_TOOL_FAILED,
@@ -58,6 +65,8 @@ NOTICE_KINDS = (
     NOTICE_RECORD_IMITATION,
     NOTICE_MEMORY_HALLUCINATION,
     NOTICE_HONESTY,
+    NOTICE_GRANT_CREATED,
+    NOTICE_GRANT_REVOKED,
 )
 # 只講單一工具的小提示（帶 ``call_id``）：畫面上那個工具已經有一列時不重複列出；其他種類是整回合的
 # 警告，醒目顯示。和前端 ``turnNotices.ts`` 同名常數一字不差（測試比對）。
@@ -70,6 +79,9 @@ PER_TOOL_NOTICE_KINDS = (
     NOTICE_APPROVAL_BLOCKED,
     NOTICE_REVIEW_DENIED,
 )
+
+# 審查員改了授權清單：滿了也要放得進去，這是你發現記錯的唯一即時提示
+_GRANT_NOTICE_KINDS = (NOTICE_GRANT_CREATED, NOTICE_GRANT_REVOKED)
 
 # 舊對話裡的日誌行：(開頭, 結尾)。從開頭比對到它產生時自帶的結尾為止（不比到行尾，模型在同一行
 # 引用時後面自己寫的字才不會被吃掉），不要求在行首（模型先寫字再呼叫工具時，日誌行直接黏在後面）。
@@ -128,6 +140,38 @@ def tool_exception_notice(tool: str, detail: str, call_id: str = "") -> dict[str
     return turn_notice_event(
         NOTICE_TOOL_EXCEPTION, f"❌ 執行發生例外：{safe}", tool=tool, detail=safe, **ids
     )
+
+
+def review_grant_notice(change: GrantChange) -> dict[str, Any] | None:
+    """審查員記下或撤銷一筆授權的提示；沒動到清單的（已經有、條件不符）沒有提示."""
+    kinds = {
+        GRANT_CREATED: (NOTICE_GRANT_CREATED, "🔑 記下了以後不用再問的事"),
+        GRANT_REVOKED: (NOTICE_GRANT_REVOKED, "🔑 取消了一筆授權"),
+    }
+    if change.code not in kinds:
+        return None
+    kind, title = kinds[change.code]
+    return turn_notice_event(
+        kind,
+        f"{title}：{change.scope}",
+        project_id=change.project_id,
+        grant_id=change.grant_id,
+        scope=change.scope,
+        quote=change.quote,
+        quote_cut=int(len(change.quote) > MAX_NOTICE_CHARS),
+    )
+
+
+def add_notice(notices: list[dict[str, Any]], notice: dict[str, Any]) -> None:
+    """收進一個節點的小提示，有上限；滿了只有授權清單的變動還進得去，擠掉最舊的單一工具小提示（先擠計時）."""
+    if len(notices) >= MAX_NOTICES_PER_NODE:
+        kinds = [kept["kind"] for kept in notices]
+        spare = [i for i, kind in enumerate(kinds) if kind in PER_TOOL_NOTICE_KINDS]
+        if notice["kind"] not in _GRANT_NOTICE_KINDS or not spare:
+            return
+        timing = kinds.index(NOTICE_TOOL_FINISHED) if NOTICE_TOOL_FINISHED in kinds else spare[0]
+        del notices[timing]
+    notices.append(notice)
 
 
 def stored_notice(event: dict[str, Any]) -> dict[str, Any] | None:

@@ -11,14 +11,8 @@ import { useChat } from '@/lib/providers/ChatProvider';
 import { useSessionList } from '@/lib/providers/SessionListProvider';
 import { formatToTaipeiDate } from '@/lib/time_utils';
 import type { ReviewGrantView } from '@/lib/types';
-import { ANNOUNCEMENT_KEEP, showHiddenAndBlank } from '@/lib/visible_text';
+import { showWords } from '@/lib/visible_text';
 import { useProjectReviewGrants, type ReviewGrantRemoval } from '@/hooks/useProjectReviewGrants';
-
-const EMOJI_STYLE = '\ufe0f'; // 表情符號後面的樣式字元，標出來只會干擾
-const LONG_GAP = /\n(?:[^\S\n]*\n){2,}/g; // 連著好幾行空白（含全形、不換行空白）：後面的字會被推到要捲動才看得到
-
-/** 看不見或看起來是空白的字元標成跳脫碼，一長串空行縮成一行。 */
-const shown = (text: string) => showHiddenAndBlank(text, ANNOUNCEMENT_KEEP + EMOJI_STYLE).replace(LONG_GAP, '\n\n');
 
 /**
  * 專案的授權清單（ADR-0357）：審查員從專案主人說過的話記下「以後不用問」的事。
@@ -62,7 +56,8 @@ interface GrantItemProps {
     onRemoved: () => void;
 }
 
-function GrantItem({ grant, remove, onRemoved }: GrantItemProps) {
+/** 一筆授權；側欄的清單和聊天裡的提示（`ReviewGrantNotice`）共用。 */
+export function GrantItem({ grant, remove, onRemoved }: GrantItemProps) {
     const { t } = useTranslation();
     const { sessions } = useSessionList();
     const { handleSwitchSession } = useChat();
@@ -99,11 +94,11 @@ function GrantWords({ grant }: { grant: ReviewGrantView }) {
     return (
         <>
             <blockquote className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words border-l-2 border-primary/40 pl-2 text-foreground custom-scrollbar">
-                {shown(grant.quote)}
+                {showWords(grant.quote)}
             </blockquote>
             <p className="break-words text-muted-foreground">
                 <span className="font-bold">{t('projects.review_grants.understood_as')}</span>{' '}
-                {shown(grant.scope_text)}
+                {showWords(grant.scope_text)}
             </p>
             <p className="text-muted-foreground">
                 {t(grant.session_only ? 'projects.review_grants.this_session_only' : 'projects.review_grants.whole_project')}
@@ -138,7 +133,7 @@ function DeleteButton({ grant, remove, onRemoved }: GrantItemProps) {
                     variant="outline"
                     className="self-end"
                     aria-disabled={busy} // 不用 disabled：視窗關掉時焦點要還給這個按鈕
-                    aria-label={t('projects.review_grants.delete_named', { scope: shown(grant.scope_text) })}
+                    aria-label={t('projects.review_grants.delete_named', { scope: showWords(grant.scope_text) })}
                 >
                     <Trash2 className="w-3.5 h-3.5" />
                     {t('projects.review_grants.delete')}

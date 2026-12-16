@@ -22633,6 +22633,13 @@
             "type": "array",
             "title": "Reviews By Verdict"
           },
+          "grants_by_code": {
+            "items": {
+              "$ref": "#/components/schemas/GrantCodeCount"
+            },
+            "type": "array",
+            "title": "Grants By Code"
+          },
           "per_day": {
             "items": {
               "$ref": "#/components/schemas/DayCount"
@@ -22676,6 +22683,7 @@
           "reviews_asked_model",
           "reviews_by_code",
           "reviews_by_verdict",
+          "grants_by_code",
           "per_day",
           "skipped_rows",
           "not_counted"
@@ -24774,6 +24782,33 @@
         "type": "object",
         "title": "GlobalConfig",
         "description": "全域自主限制配置。"
+      },
+      "GrantCodeCount": {
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Count"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "grant_created",
+              "grant_revoked",
+              "grant_exists",
+              "grant_rejected"
+            ],
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "count",
+          "code"
+        ],
+        "title": "GrantCodeCount",
+        "description": "授權清單變動的次數（ADR-0357）。"
       },
       "GroupWhitelist": {
         "properties": {

@@ -1093,7 +1093,7 @@
       "model_label": "審查員模型",
       "unset_option": "未設定",
       "suggestion": "建議：Claude Haiku 5.5。不會自動幫你選。",
-      "data_notice": "Auto 會把你最近 3 則訊息和要做的動作送到所選模型的廠商審查。在專用空間的專案裡工作時，改送這段對話裡你說過的話，最多 20 則、合計 8,000 字，加上專案資料夾的位置。",
+      "data_notice": "Auto 會把你最近 3 則訊息和要做的動作送到所選模型的廠商審查。在專用空間的專案裡工作時，改送這段對話裡你說過的話，最多 20 則、合計 8,000 字，加上專案資料夾的位置，和你在這個專案的授權清單（完整原話，合計最多 6,000 字）。",
       "cost_notice": "審查費用算在被審的靈魂身上，用量統計裡另外標成審查員。",
       "unset_notice": "沒設模型時，Auto 遇到要審的動作一律轉給你；你不在場就拒絕。",
       "missing_key": "目前設定的 {{model}} 不在已設定金鑰的模型裡，審查會失敗並轉給你。",
@@ -1658,6 +1658,13 @@
         "by_review_code": "審查員轉人的原因",
         "reviews_by_verdict": "審查員判決",
         "reviews_by_code": "審查分類",
+        "grants_by_code": "授權清單的變動",
+        "grant": {
+          "grant_created": "記下一筆",
+          "grant_revoked": "取消一筆",
+          "grant_exists": "那句話已經記過",
+          "grant_rejected": "條件不符，沒有記下"
+        },
         "top_tools": "最常跳卡的工具",
         "per_day": "每天的卡數",
         "outcome": {
@@ -1794,7 +1801,15 @@
       "tool_hallucination": "工具幻覺警告：寫出了工具 {{tools}} 卻沒有正式呼叫。",
       "record_imitation": "工具幻覺警告：寫出了系統附加的工具紀錄格式，那不是這一輪用過的工具。",
       "memory_hallucination": "記憶幻覺警告：說要記下來，但這一輪沒有成功存下記憶。",
-      "honesty_warning": "誠實度警報：提到了過去或檔案內容，卻沒有實際查閱。"
+      "honesty_warning": "誠實度警報：提到了過去或檔案內容，卻沒有實際查閱。",
+      "review_grant_created": "審查員記下了以後不用再問的事：{{scope}}",
+      "review_grant_revoked": "審查員取消了一筆授權：{{scope}}",
+      "review_grant_quote": "依據的原話：「{{quote}}」",
+      "review_grant_cut": "（後面還有）",
+      "review_grant_open": "看完整原話或刪除",
+      "review_grant_gone": "這筆授權已經刪除，或不再有效。",
+      "review_grant_denied": "只有專案主人和管理員看得到授權清單；專案刪掉之後也看不到。",
+      "review_grant_unreadable": "讀不到授權清單，請稍後再試。"
     },
     "message_item": {
       "copy_code": "複製代碼",

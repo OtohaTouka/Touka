@@ -32,7 +32,9 @@ describe('useProjectReviewGrants', () => {
   it('讀這個專案的清單（專案編號經過編碼）', async () => {
     vi.mocked(fetchTouka).mockResolvedValueOnce(list('g1', 'g2'));
     const { result } = renderHook(() => useProjectReviewGrants('proj 1', 0));
+    expect(result.current.ready).toBe(false); // 還沒讀過：不能當成沒有
     await waitFor(() => expect(ids(result.current.grants)).toEqual(['g1', 'g2']));
+    expect(result.current.ready).toBe(true);
     expect(result.current.failed).toBe(false);
     expect(vi.mocked(fetchTouka).mock.calls[0][1]).toBe('/v1/ui/projects/proj%201/review-grants');
   });
@@ -49,7 +51,7 @@ describe('useProjectReviewGrants', () => {
     vi.mocked(fetchTouka).mockResolvedValueOnce(reply(403, { detail: { code: 'AUTH_PERMISSION_DENIED', id: 1102 } }));
     const { result } = renderHook(() => useProjectReviewGrants('p1', 0));
     await act(async () => {});
-    expect(result.current).toMatchObject({ grants: [], failed: false });
+    expect(result.current).toMatchObject({ grants: [], ready: true, failed: false, denied: true });
     expect(logSSOTError).not.toHaveBeenCalled();
   });
 

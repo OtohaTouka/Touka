@@ -12,6 +12,7 @@ import type {
   CardOutcome,
   CardReason,
   CardSurface,
+  GrantCode,
   NotCountedSurface,
   ReviewCode,
   ReviewVerdict,
@@ -49,6 +50,12 @@ const VERDICT_KEYS: Record<ReviewVerdict, string> = {
   escalate: `${KEY}.verdict.escalate`,
   deny: `${KEY}.verdict.deny`,
 };
+const GRANT_KEYS: Record<GrantCode, string> = {
+  grant_created: `${KEY}.grant.grant_created`,
+  grant_revoked: `${KEY}.grant.grant_revoked`,
+  grant_exists: `${KEY}.grant.grant_exists`,
+  grant_rejected: `${KEY}.grant.grant_rejected`,
+};
 const NOT_COUNTED_KEYS: Record<NotCountedSurface, string> = {
   mcp_forms: `${KEY}.not_counted_surface.mcp_forms`,
   async_terminal: `${KEY}.not_counted_surface.async_terminal`,
@@ -82,7 +89,7 @@ const REVIEW_CODE_LABEL_KEYS: Record<ReviewCode, string> = {
   other: `${KEY}.review_code.other`,
 };
 export const APPROVAL_STATS_LABEL_MAPS = [
-  OUTCOME_KEYS, REASON_KEYS, SURFACE_KEYS, VERDICT_KEYS, NOT_COUNTED_KEYS, REVIEW_CODE_LABEL_KEYS,
+  OUTCOME_KEYS, REASON_KEYS, SURFACE_KEYS, VERDICT_KEYS, GRANT_KEYS, NOT_COUNTED_KEYS, REVIEW_CODE_LABEL_KEYS,
 ] as const;
 
 interface CountListProps<C extends string> {
@@ -144,6 +151,7 @@ function StatsBody({ data }: { data: ApprovalStatsResponse }) {
       <CountList title={t(`${KEY}.by_surface`)} rows={data.by_surface} labels={SURFACE_KEYS} testId="approval-stats-surface" />
       <CountList title={t(`${KEY}.reviews_by_verdict`)} rows={data.reviews_by_verdict} labels={VERDICT_KEYS} testId="approval-stats-verdict" />
       <CountList title={t(`${KEY}.reviews_by_code`)} rows={data.reviews_by_code} labels={REVIEW_CODE_LABEL_KEYS} testId="approval-stats-reviews-code" />
+      <CountList title={t(`${KEY}.grants_by_code`)} rows={data.grants_by_code} labels={GRANT_KEYS} testId="approval-stats-grants" />
       {data.top_tools.length > 0 && (
         <div data-testid="approval-stats-tools">
           <p className="text-xs font-bold text-muted-foreground">{t(`${KEY}.top_tools`)}</p>

@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ChevronDown, ChevronRight, Info } from 'lucide-react';
+import { ReviewGrantNotice } from '@/components/chat/ReviewGrantNotice';
 import { splitNotices, type TurnNotice } from '@/lib/chat/turnNotices';
 
 interface TurnNoticeListProps {
@@ -26,9 +27,9 @@ export function TurnNoticeList({ notices, stepIds }: TurnNoticeListProps) {
   const { t } = useTranslation();
   // 串流中清單會變長：沒按過就照目前內容決定；按過就照使用者的
   const [chosen, setChosen] = useState<boolean | null>(null);
-  const { toolNotes, warnings } = splitNotices(notices, stepIds ?? NO_STEPS);
+  const { toolNotes, grants, warnings } = splitNotices(notices, stepIds ?? NO_STEPS);
   const open = chosen ?? toolNotes.some(n => n.kind !== 'tool_finished');
-  if (toolNotes.length === 0 && warnings.length === 0) return null;
+  if (toolNotes.length === 0 && grants.length === 0 && warnings.length === 0) return null;
   return (
     <div data-testid="turn-notice-list" className="my-2 flex flex-col gap-1.5 text-xs">
       {warnings.length > 0 && (
@@ -44,6 +45,7 @@ export function TurnNoticeList({ notices, stepIds }: TurnNoticeListProps) {
           ))}
         </ul>
       )}
+      {grants.map((notice, index) => <ReviewGrantNotice key={index} notice={notice} />)}
       {toolNotes.length > 0 && (
         <div className="text-muted-foreground">
           <button

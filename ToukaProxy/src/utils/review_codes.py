@@ -105,7 +105,13 @@ CardOutcome = Literal[
 CARD_REASONS: Final[tuple[str, ...]] = get_args(CardReason)
 CARD_SURFACES: Final[tuple[str, ...]] = get_args(CardSurface)
 CARD_OUTCOMES: Final[tuple[str, ...]] = get_args(CardOutcome)
-# ``grant`` 留給第二批的授權清單事件，這一批不寫
+# 授權清單的變動（ADR-0357）：記下、撤銷、來源已經在清單裡、條件不符沒記下
+GrantCode = Literal["grant_created", "grant_revoked", "grant_exists", "grant_rejected"]
+GRANT_CODES: Final[tuple[str, ...]] = get_args(GrantCode)
+GRANT_CREATED: Final = "grant_created"
+GRANT_REVOKED: Final = "grant_revoked"
+GRANT_EXISTS: Final = "grant_exists"
+GRANT_REJECTED: Final = "grant_rejected"
 StatsKind = Literal["review", "card", "grant"]
 STATS_KINDS: Final[tuple[str, ...]] = get_args(StatsKind)
 StatsVerdict = Literal["allow", "escalate", "deny", ""]

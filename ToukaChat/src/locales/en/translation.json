@@ -968,7 +968,7 @@
       "model_label": "Reviewer model",
       "unset_option": "Not set",
       "suggestion": "Suggested: Claude Haiku 5.5. Nothing is selected for you.",
-      "data_notice": "Auto sends your last 3 messages and the pending action to the provider of the selected model for review. When you work in a project in the dedicated project space, it sends your own messages from this conversation instead (up to 20 messages, 8,000 characters in total) and the location of the project folder.",
+      "data_notice": "Auto sends your last 3 messages and the pending action to the provider of the selected model for review. When you work in a project in the dedicated project space, it sends your own messages from this conversation instead (up to 20 messages, 8,000 characters in total), the location of the project folder, and your permission list for this project (full quotes, up to 6,000 characters in total).",
       "cost_notice": "Review costs are charged to the soul being reviewed and shown separately as the reviewer in usage stats.",
       "unset_notice": "With no model set, every action that needs review goes to you; if you are not present, it is refused.",
       "missing_key": "The current model {{model}} is not among the models with a configured key; reviews will fail and go to you.",
@@ -1666,6 +1666,13 @@
         "by_review_code": "Why the reviewer escalated",
         "reviews_by_verdict": "Reviewer verdicts",
         "reviews_by_code": "Review categories",
+        "grants_by_code": "Changes to permissions",
+        "grant": {
+          "grant_created": "Noted",
+          "grant_revoked": "Withdrawn",
+          "grant_exists": "Already noted from that message",
+          "grant_rejected": "Conditions not met, not noted"
+        },
         "top_tools": "Tools with the most cards",
         "per_day": "Cards per day",
         "outcome": {
@@ -1802,7 +1809,15 @@
       "tool_hallucination": "Tool hallucination warning: wrote out the tool {{tools}} without calling it.",
       "record_imitation": "Tool hallucination warning: wrote the system's tool record format; those are not tools used this turn.",
       "memory_hallucination": "Memory hallucination warning: promised to remember, but no memory was saved this turn.",
-      "honesty_warning": "Honesty alert: mentioned past or file content without actually checking."
+      "honesty_warning": "Honesty alert: mentioned past or file content without actually checking.",
+      "review_grant_created": "The reviewer noted something you no longer need to be asked about: {{scope}}",
+      "review_grant_revoked": "The reviewer withdrew a permission: {{scope}}",
+      "review_grant_quote": "Based on your words: \"{{quote}}\"",
+      "review_grant_cut": "(continues)",
+      "review_grant_open": "See the full quote or delete it",
+      "review_grant_gone": "This permission was deleted or no longer applies.",
+      "review_grant_denied": "Only the project owner and admins can see the permission list. It is also gone once the project is deleted.",
+      "review_grant_unreadable": "The permission list could not be read. Try again later."
     },
     "message_item": {
       "copy_code": "Copy Code",
