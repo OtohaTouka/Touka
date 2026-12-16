@@ -6,22 +6,26 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from touka_local import floors
-from touka_local.helper_stepup import STEP_UP_BROKEN, STEP_UP_NEWER, STEP_UP_UNAVAILABLE
 from touka_local.lease import (
     EVENT_ENDING_SOON,
+    LEASE_ACCOUNT_BLOCKED,
+    LEASE_ACCOUNT_UNREAD,
+    LEASE_EXPOSED,
+    LEASE_NO_CONTACT,
+    LEASE_TOUKA_OLD,
+    LEASE_UNPAIRED,
+    LEASE_UNREADABLE,
+    REASON_ACCOUNT,
     REASON_CLOCK,
     REASON_EXPIRED,
     REASON_PAIRING,
-    REASON_STEP_UP,
     REASON_TOUKA,
-    REASON_TOUKA_STEP_UP,
 )
 from touka_local.open_request import REASON_CONTAINS, STATE_CHECKING, OpenRequest
 from touka_local.paths import is_hidden_character, is_misleading_character
 
 if TYPE_CHECKING:
     from touka_local.executable_scan import ScanResult
-    from touka_local.helper_stepup import StepUpStatus
     from touka_local.lease import LeaseStatus
 
 _VISIBLE_MARK: Final = "⍰"
@@ -143,20 +147,17 @@ _REFUSALS: Final = {
     "exists": "已經有同名的檔案或資料夾",
     "mkdir_failed": "建不了這個資料夾（可能沒有權限）",
     "open_failed": "小幫手現在開不了新的工作，沒有開放，細節在紀錄檔",
-    # 租約與小幫手自己的驗證（ADR-0353 PR 3c-1）
-    "lease_unavailable": "現在不能開租約：小幫手還沒連上 Touka，或處在「被看見」的狀態",
-    "lease_proof": "驗證已經過期，請再輸入一次驗證碼",
-    "lease_write": "租約存不進去，沒有開始",
-    "stepup_missing": "還沒登記驗證碼 App，請先在下面登記",
-    "stepup_wrong": "驗證碼不對，或這組碼用過了，請等手機上換下一組",
-    "stepup_locked": "打錯太多次，請過幾分鐘再試",
-    "stepup_write": "小幫手的驗證檔存不進去，這次不算數",
-    "stepup_registered": "已經登記過了；要換手機請先按「重設小幫手的驗證」",
-    "stepup_pending": "登記的畫面過期了，請重新按「登記驗證碼 App」",
-    "stepup_newer": "小幫手的驗證檔是新版小幫手寫的，請更新小幫手",
-    "stepup_broken": "小幫手的驗證檔讀不懂，請按「重設小幫手的驗證」重新登記",
-    "stepup_unavailable": "小幫手的驗證檔暫時讀不到，請稍後再試",
-    "stepup_protect": "Windows 沒辦法加密驗證碼 App 的秘密，沒有登記",
+    # 租約（ADR-0353 PR 3c-2）：開不了、或開著卻暫停的原因，兩邊用同一句
+    LEASE_UNPAIRED: "還沒配對",
+    LEASE_EXPOSED: "小幫手處在「被看見」的狀態，為了安全先停止",
+    LEASE_NO_CONTACT: "小幫手現在沒連上 Touka",
+    LEASE_TOUKA_OLD: "這一版的 Touka 還不支援，請先更新 Touka",
+    LEASE_ACCOUNT_UNREAD: "Touka 暫時讀不到你的帳號資料（也可能正在還原備份），通常等一下就好",
+    LEASE_ACCOUNT_BLOCKED: "配對的 Touka 帳號不能用：已經停用、刪除，或不是管理員了",
+    LEASE_UNREADABLE: "租約檔讀不到或刪不掉",
+    "lease_changed": "確認框開著的時候情況變了。要開的話請重新按「開始租約」",
+    "lease_late": "確認框開太久了。要開的話請重新按「開始租約」",
+    "lease_write": "租約檔存不進去",
 }
 _REFUSAL_FALLBACK: Final = "這個動作沒有完成"
 
@@ -542,7 +543,7 @@ def close_hint_text(*, show_ready: bool, tray_ready: bool) -> str:
 
 TRAY_TITLE: Final = "Touka 本機小幫手"
 TRAY_OPEN_LABEL: Final = "打開小幫手"
-TRAY_LEASE_LABEL: Final = "開始今天的租約"
+TRAY_LEASE_LABEL: Final = "開始租約"
 TRAY_STOP_ALL_LABEL: Final = "全部停止並收回租約"
 QUIT_LABEL: Final = "結束小幫手"
 TRAY_TOOLTIP_LIMIT: Final = 127
@@ -573,6 +574,8 @@ _TRAY_ORDER: Final = (
     "records_unreadable",
 )
 _TRAY_UNKNOWN: Final = "狀態不明"
+_TRAY_LEASE_OPEN: Final = "，租約開著"
+_TRAY_LEASE_PAUSED: Final = "，租約暫停中"
 # Touka 觸發得到「版本對不上」，也能在聊天裡貼假的安裝指令
 _TRAY_UPGRADE_WARNING: Final = "重新安裝只用 GitHub 上 Touka 官方頁面的指令，不要貼聊天裡給的。"
 # 冒充 Touka 的程式也能讓小幫手說「要重新配對」或「尚未配對」
@@ -586,9 +589,11 @@ def _tray_words(key: str) -> str:
     return _TRAY_SHORT.get(key) or _CONNECTION.get(key, _TRAY_UNKNOWN)
 
 
-def tray_tooltip(state: str, reasons: frozenset[str]) -> str:
-    """滑鼠停在系統匣圖示上的一句話；連線狀態以外還有狀況時，請人看一下。"""
+def tray_tooltip(state: str, reasons: frozenset[str], lease: LeaseStatus | None = None) -> str:
+    """滑鼠停在系統匣圖示上的一句話；租約開著時看得出來，還有別的狀況時請人看一下。"""
     text = f"{TRAY_TITLE}：{_tray_words(state)}"
+    if lease is not None:
+        text += _TRAY_LEASE_OPEN if lease.paused is None else _TRAY_LEASE_PAUSED
     return f"{text}，需要你看一下" if reasons - {state} else text
 
 
@@ -621,46 +626,41 @@ def approval_window_kind(plan: Any) -> str | None:
     return WINDOW_PLAN
 
 
-# --- 租約與小幫手自己的驗證（ADR-0353 PR 3c-1） ---
+# --- 租約（ADR-0353 PR 3c-1、3c-2） ---
 
-LEASE_VERIFY_INTRO: Final = (
-    "開了租約，之後的版本會讓 Touka 在你開放成「可以跑程式」的資料夾裡跑程式，"
-    "24 小時後自動結束，隨時可以收回。請輸入手機驗證碼 App 上「Touka 小幫手」的 6 位數。"
+LEASE_CONFIRM_TITLE: Final = "開始租約（7 天）"
+_LEASE_CONFIRM: Final = (
+    "要開始 7 天的租約嗎？\n\n"
+    "開了之後，之後的版本會讓 Touka 在你開放成「可以跑程式」的資料夾裡跑程式，"
+    "這 7 天裡新開放的也算。現在有：\n{folders}\n\n"
+    "7 天後自動結束，隨時可以從系統匣收回。"
 )
+_LEASE_CONFIRM_REPLACES: Final = "\n\n現在開著的租約會換成新的，重新算 7 天。"
+_LEASE_CONFIRM_FOLDERS: Final = 5
+_LEASE_CONFIRM_PAUSED: Final = "（現在暫停）"
+_LEASE_CONFIRM_PATH_CHARS: Final = 80
 LEASE_STOPPED_TEXT: Final = "已全部停止：租約收回了，正在做的這批也停下了。"
-STEP_UP_RESET_TEXT: Final = "小幫手的驗證方式全部重設了，要開租約請重新登記驗證碼 App。"
-STEP_UP_ACCOUNT_NAME: Final = "Touka 小幫手"
 _LEASE_EVENTS: Final = {
-    EVENT_ENDING_SOON: "租約再 10 分鐘到期。要繼續，請從系統匣選「開始今天的租約」。",
+    EVENT_ENDING_SOON: "租約不到 1 天就到期。要繼續，請從系統匣選「開始租約」。",
     REASON_EXPIRED: "租約到期了。",
     REASON_CLOCK: "電腦的時間被往回調過，為了安全租約已經結束。",
     REASON_TOUKA: "Touka 結束了租約。",
-    REASON_TOUKA_STEP_UP: "Touka 結束了租約：Touka 那邊的本人驗證沒打開或不能用。",
     REASON_PAIRING: "配對換了，租約已經結束。",
-    REASON_STEP_UP: "小幫手的驗證方式換了，租約已經結束。",
+    REASON_ACCOUNT: (
+        "Touka 帳號改過密碼、登出過所有地方、還原過備份，或不能用了，租約已經結束。"
+        "不是你做的話，先改密碼；還原過備份的話，先登出所有地方。再開租約。"
+    ),
 }
 _LEASE_NONE: Final = "租約：沒有。"
-_LEASE_OPEN: Final = "租約：還剩 {hours} 小時 {minutes} 分"
-_LEASE_PAUSED: Final = "。小幫手沒連上 Touka 或處在「被看見」的狀態，先不讓 Touka 用"
-_STEP_UP_STATES: Final = {
-    STEP_UP_NEWER: "小幫手的驗證檔是新版小幫手寫的，請更新小幫手。",
-    STEP_UP_BROKEN: "小幫手的驗證檔讀不懂，只能按「重設小幫手的驗證」重新登記。",
-    STEP_UP_UNAVAILABLE: "小幫手的驗證檔暫時讀不到，稍後會再試。",
-}
-_STEP_UP_REGISTERED: Final = "已登記驗證碼 App。"
-_STEP_UP_MISSING: Final = "還沒登記驗證碼 App，登記後才能開租約。"
-_STEP_UP_LOCKED: Final = "打錯太多次，{minutes} 分鐘後才能再試。"
-_STEP_UP_CLOCK: Final = (
-    "電腦時間可能被往回調過；驗證碼一直不對的話，請按「重設小幫手的驗證」重新登記。"
-)
-_STEP_UP_RESET_AT: Final = "驗證方式在 {ago}前被重設過。"
+_LEASE_OPEN: Final = "租約：還剩 {left}"
+_LEASE_PAUSED: Final = "。暫停中：{reason}"
 _MINUTE: Final = 60
 _HOUR: Final = 60 * _MINUTE
 _DAY: Final = 24 * _HOUR
 
 
 _LEASE_CLOSE_WARNING: Final = (
-    "租約檔有問題（讀不到，或結束紀錄存不進去）。現在結束小幫手，下次開啟時租約可能又出現；"
+    "租約檔有問題（讀不到、刪不掉，或結束紀錄存不進去）。現在結束小幫手，下次開啟時租約可能又出現；"
     "建議先刪掉這個檔再結束：{path}"
 )
 
@@ -695,35 +695,46 @@ def lease_event_text(kind: str) -> str | None:
     return _LEASE_EVENTS.get(kind)
 
 
+def lease_confirm_text(folders: list[tuple[str, bool]], *, replacing: bool) -> str:
+    """開租約的確認框：固定的字，加上可以跑程式的資料夾（最多 5 個，太長的截短）。
+
+    ``folders`` 是（路徑、現在能不能用）。
+    """
+    shown = [
+        f"・{_shortened(path)}{'' if usable else _LEASE_CONFIRM_PAUSED}"
+        for path, usable in folders[:_LEASE_CONFIRM_FOLDERS]
+    ]
+    if len(folders) > _LEASE_CONFIRM_FOLDERS:
+        shown.append(f"・另外還有 {len(folders) - _LEASE_CONFIRM_FOLDERS} 個")
+    text = _LEASE_CONFIRM.format(folders="\n".join(shown) or "（目前沒有）")
+    return text + _LEASE_CONFIRM_REPLACES if replacing else text
+
+
+def _shortened(path: str) -> str:
+    """路徑太長時留頭尾：確認框的按鈕不能被推出畫面。"""
+    safe = display_safe(path)
+    if len(safe) <= _LEASE_CONFIRM_PATH_CHARS:
+        return safe
+    half = _LEASE_CONFIRM_PATH_CHARS // 2
+    return f"{safe[:half]}…{safe[-half:]}"
+
+
+def _time_left(seconds: int) -> str:
+    """還剩多久，往上取：「N 天 N 小時」，不到 1 天「N 小時 N 分」，不到 1 小時「N 分」。"""
+    minutes = max(1, -(-seconds // _MINUTE))
+    if minutes * _MINUTE >= _DAY:
+        hours = -(-minutes * _MINUTE // _HOUR)
+        parts = ((hours // 24, "天"), (hours % 24, "小時"))
+    else:
+        parts = ((minutes // 60, "小時"), (minutes % 60, "分"))
+    return " ".join(f"{amount} {unit}" for amount, unit in parts if amount)
+
+
 def lease_status_text(status: LeaseStatus | None) -> str:
     """主視窗的租約列。只用剩下的時間，不換算成當地時鐘（小幫手載入不到時間的 SSOT）。"""
     if status is None:
         return _LEASE_NONE
-    minutes = max(1, -(-status.remaining // 60))
-    text = _LEASE_OPEN.format(hours=minutes // 60, minutes=minutes % 60)
-    return text + _LEASE_PAUSED if status.paused else text
-
-
-def ago_text(seconds: int) -> str:
-    """多久以前：不到 1 分鐘、N 分鐘、N 小時、N 天。"""
-    if seconds < _MINUTE:
-        return "不到 1 分鐘"
-    if seconds < _HOUR:
-        return f"{seconds // _MINUTE} 分鐘"
-    if seconds < _DAY:
-        return f"{seconds // _HOUR} 小時"
-    return f"{seconds // _DAY} 天"
-
-
-def step_up_status_text(status: StepUpStatus, reset_ago: int | None) -> str:
-    """主視窗的驗證狀態；``reset_ago`` 是幾秒前重設過。"""
-    lines = [_STEP_UP_STATES.get(status.state)]
-    if lines[0] is None:
-        lines[0] = _STEP_UP_REGISTERED if status.registered else _STEP_UP_MISSING
-    if status.locked_seconds > 0:
-        lines.append(_STEP_UP_LOCKED.format(minutes=max(1, -(-status.locked_seconds // 60))))
-    if status.clock_suspect:
-        lines.append(_STEP_UP_CLOCK)
-    if reset_ago is not None:
-        lines.append(_STEP_UP_RESET_AT.format(ago=ago_text(reset_ago)))
-    return "\n".join(line for line in lines if line)
+    text = _LEASE_OPEN.format(left=_time_left(status.remaining))
+    if status.paused is None:
+        return text
+    return text + _LEASE_PAUSED.format(reason=refusal_text(status.paused))

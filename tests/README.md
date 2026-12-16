@@ -346,10 +346,8 @@ tests/
 | `unit/local_helper/test_local_helper_auto_run.py` | ADR-0353 PR 3b：哪些項目算會被你的身分自動執行或載入（git、編輯器與 AI 工具設定、捷徑、和常用指令同名的程式） |
 | `unit/local_helper/test_local_helper_executable_scan.py` | ADR-0353 PR 3b：開放前的唯讀走訪：遇到連結、硬連結、讀不到就拒絕，上限、取消、進度、雜湊與背景走訪 |
 | `unit/local_helper/test_local_helper_exec_view.py` | ADR-0353 PR 3b：走訪清單、拒絕原因與使用守則的文字 |
-| `unit/local_helper/test_local_helper_lease.py` | ADR-0353 PR 3c-1：租約的開始、到期、時鐘撥回、暫停、結束紀錄落盤、寫檔競態與給人看的字 |
-| `unit/local_helper/test_local_helper_totp.py` | ADR-0353 PR 3c-1：驗證碼 App 的 RFC 6238 測資、前後一步、只收 ASCII 數字 |
-| `unit/local_helper/test_local_helper_stepup.py` | ADR-0353 PR 3c-1：小幫手驗證的登記、核對、一次性證明、打錯鎖定、移除、重設、讀不懂 |
-| `unit/local_helper/test_local_helper_lease_panel.py` | ADR-0353 PR 3c-1：主視窗租約區（真 Tk、只在 Windows）：驗證欄位怎麼展開與收起、開租約、登記、移除、重設 |
+| `unit/local_helper/test_local_helper_lease.py` | ADR-0353 PR 3c-1、3c-2：租約的開始（比對跳框前的狀況）、到期、時鐘撥回、帳號標記、暫停、結束紀錄落盤、看不懂的檔、寫檔競態與給人看的字 |
+| `unit/local_helper/test_local_helper_lease_panel.py` | ADR-0353 PR 3c-2：主視窗租約區（真 Tk、只在 Windows）：開租約的確認框、框開著時情況變了、收回 |
 | `unit/local_helper/test_local_helper_display.py` | ADR-0312：小幫手視窗跟著螢幕縮放的倍數、字型選擇、宣告縮放失敗不影響服務 |
 | `unit/test_local_protocol_parity.py` | ADR-0312：小幫手和 Touka 兩份協議相同 |
 | `unit/test_local_bridge_folders.py` | ADR-0330：Touka 收下的開放名單：離線、等待、過期、新舊與重開、換配對清掉；版本不符說是哪一邊舊 |
@@ -361,7 +359,7 @@ tests/
 | `unit/test_local_bridge_signing.py` | ADR-0317：Touka 蓋章、配對碼、誰決定的判斷，固定測資和小幫手相同 |
 | `unit/test_local_bridge_log.py` | 小幫手連線的日誌：連上、斷線、換版本、被拒、租約各記一次；有限次、不寫對方給的怪字 |
 | `unit/test_local_bridge_lease.py` | 協議第 5 版：小幫手回報的租約只供參考、過時就當沒有、Touka 只能要求結束且綁編號 |
-| `unit/test_local_lease_signal.py` | 本人驗證不 OK 就要小幫手結束租約的寬鬆查詢：讀不到、正在還原、沒登記都算不 OK；只准 poll 用（ADR-0353 決定 8） |
+| `unit/test_local_lease_signal.py` | 送給小幫手的帳號標記（ADR-0353 PR 3c-2）：用真的 AuthService 看哪些動作會讓它改變；讀不到、正在還原只算不知道；只准 poll 用 |
 | `unit/test_local_bridge_host.py` | 協議第 5 版：打招呼只回應本機的 Host（擋網頁的 DNS 重新綁定） |
 | `unit/test_tool_previews.py` | ADR-0317：核准前的預覽：誰會被預覽、預覽失敗不跳卡、卡片放得下才有確認值、核准之後誰算決定的人 |
 | `unit/test_local_files_mode_approval.py` | ADR-0317：走真的工具執行器：卡片帶清單、三種模式各是誰決定、預覽失敗擋在卡片前、模型寫不進誰決定的、章驗得過 |

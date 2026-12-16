@@ -29,8 +29,7 @@ from touka_local.exec_records import ExecRecords, RecordsUnreadable
 from touka_local.executable_scan import JOB_RUNNING, ScanJob
 from touka_local.fsops import RealFs
 from touka_local.grants import GrantBook
-from touka_local.helper_stepup import STEP_UP_FILE, DpapiProtector, HelperStepUp
-from touka_local.lease import LEASE_FILE, REASON_STOPPED, LeaseBook, LeaseSources
+from touka_local.lease import LEASE_FILE, REASON_STOPPED
 from touka_local.lease_panel import LeasePanel
 from touka_local.operations import Operations
 from touka_local.paths import same_path
@@ -58,6 +57,7 @@ from touka_local.service import (
     NOTICE_NOT_DELIVERED,
     NOTICE_PARTLY_DONE,
     HelperService,
+    connect_lease,
 )
 from touka_local.settings import (
     HELPER_FOLDER_NAME,
@@ -130,6 +130,7 @@ if TYPE_CHECKING:
     from touka_local.approval import PendingApproval
     from touka_local.executable_scan import ScanResult
     from touka_local.grants import Environment, Grant
+    from touka_local.lease import LeaseBook
     from touka_local.open_request import OpenRequest
     from touka_local.tray import TrayView
     from touka_local.view import ApprovalRow
@@ -589,12 +590,10 @@ class MainWindow:
         tracker: AttentionTracker,
         make_tray: Callable[[tk.Tk, Callable[[], None], Callable[[], None]], TrayView],
         lease: LeaseBook,
-        stepup: HelperStepUp,
         pathext: tuple[str, ...] = (),
     ) -> None:
         self._root = root
         self._lease = lease
-        self._stepup = stepup
         self._pathext = pathext
         self._scan_window: ExecScanWindow | None = None
         # 曾經可以跑程式的紀錄讀不讀得懂；讀不懂只在變成讀不懂時說一次，不蓋掉別的訊息
@@ -636,18 +635,15 @@ class MainWindow:
         frame.pack(fill="both", expand=True)
         self._build_status(frame)
         self._build_mode(frame)
-        # 租約區（ADR-0353 PR 3c-1）：開租約的驗證欄位只有系統匣能展開
+        # 租約區（ADR-0353 PR 3c-2）：開租約的確認框只有系統匣叫得到
         self._lease_panel = LeasePanel(
             frame,
             root=root,
             display=display,
             lease=lease,
-            stepup=stepup,
             dialogs=self._dialogs,
             say=self._say,
-            notify=self._notify,
-            wall=time.time,
-            mono=time.monotonic,
+            folders=self._folders_that_run_programs,
             wrap=_MAIN_WRAP,
         )
         self._build_footer(frame)
@@ -1101,6 +1097,9 @@ class MainWindow:
     def _build_tray_menu(self, root: tk.Tk) -> tk.Menu:
         menu = tk.Menu(root, tearoff=False)
         for label, steps in MENU:
+            if not steps:
+                menu.add_separator()
+                continue
             # command 只接函式：給字串的話 Tk 會當腳本執行
             menu.add_command(label=label, command=lambda steps=steps: self._run_tray_steps(steps))
         return menu
@@ -1117,7 +1116,9 @@ class MainWindow:
             if step == STEP_SHOW:
                 self._show_window()
             elif step == STEP_LEASE:
-                self._lease_panel.expand_for_lease()
+                # 等著關閉時不問：視窗隨時會收掉
+                if not self._closing:
+                    self._root.after_idle(self._lease_panel.ask_to_start)
             elif step == STEP_STOP_ALL:
                 self._stop_all()
             elif step == STEP_QUIT:
@@ -1125,7 +1126,7 @@ class MainWindow:
                 self._root.after_idle(self._close)
 
     def _stop_all(self) -> None:
-        """系統匣「全部停止並收回租約」：不用驗證，收回租約並停下正在做的這批。"""
+        """系統匣「全部停止並收回租約」：收回租約並停下正在做的這批。"""
         self._lease.end_now(REASON_STOPPED)
         self._service.stop_running()
         problem = self._lease.write_problem()
@@ -1135,6 +1136,14 @@ class MainWindow:
         else:
             self._say(lease_revoke_pending_text(problem, unreadable=self._lease.unreadable()))
             self._notify(LEASE_REVOKE_PENDING_NOTICE)
+
+    def _folders_that_run_programs(self) -> list[tuple[str, bool]]:
+        """開租約的確認框要列的：每個可以跑程式的資料夾，與現在能不能用。
+
+        暫停的也要列：恢復之後租約照樣涵蓋它，而 Touka 回報的掛載位置就能讓它暫停。
+        """
+        _revision, entries = self._grants.snapshot()
+        return [(grant.path, usable) for grant, usable in entries if grant.executable]
 
     def _show_window(self) -> None:
         self._root.deiconify()
@@ -1215,20 +1224,19 @@ class MainWindow:
         self._refresh_lease()
         # 系統匣排最後：它出了什麼事都擋不到上面的叫出主視窗與核准視窗
         self._tray.update(
-            tray_tooltip(self._service.state, self._attention), icon_kind(self._attention)
+            tray_tooltip(self._service.state, self._attention, self._lease.status()),
+            icon_kind(self._attention),
         )
 
     def _refresh_lease(self) -> None:
         """租約到期、時鐘、重試寫檔；租約事件各通知一次（ADR-0353 PR 3c-1）。"""
         self._lease.tick()
-        self._stepup.retry_load()
         for event in self._lease.take_events():
             text = lease_event_text(event.kind)
             if text is not None:
                 self._say(text)
                 self._notify(text)
-        # 最大化（zoomed）不算收起來
-        self._lease_panel.tick(hidden=self._root.state() in ("withdrawn", "iconic"))
+        self._lease_panel.tick()
 
     def _refresh_mode_hint(self) -> None:
         """配對碼是舊的、或有紀錄檔讀不懂時，常駐在主視窗。"""
@@ -1456,26 +1464,6 @@ def main() -> int:
     gate = ApprovalGate(clock=time.monotonic)
     switches = ModeSwitches(helper_dir)
     client = _make_client(settings, switches.decision_key())
-    # 小幫手自己的驗證與每天的租約（ADR-0353 PR 3c-1）
-    stepup = HelperStepUp(
-        helper_dir / STEP_UP_FILE, DpapiProtector(), wall=time.time, mono=time.monotonic
-    )
-    stepup.load()
-
-    def pairing() -> str | None:
-        return service.pairing_fingerprint()
-
-    lease = LeaseBook(
-        helper_dir / LEASE_FILE,
-        LeaseSources(
-            pairing=pairing,
-            enrollment_of=stepup.enrollment,
-            allowed=lambda: grants.mounts_known() and not grants.helper_is_exposed(),
-            consume=stepup.consume_proof,
-        ),
-        wall=time.time,
-        mono=time.monotonic,
-    )
     service = HelperService(
         client=client,
         operations=operations,
@@ -1486,9 +1474,8 @@ def main() -> int:
         decision_key=switches.decision_key,
         following=switches.following,
         mode_reset=switches.reset_at,
-        lease=lease,
     )
-    lease.load()
+    lease = connect_lease(service, helper_dir / LEASE_FILE, wall=time.time, mono=time.monotonic)
     if client is None and settings.token is not None:
         service.replace_client(None, needs_new_pairing=True)
     stop = threading.Event()
@@ -1516,7 +1503,6 @@ def main() -> int:
         tracker=AttentionTracker(clock=time.monotonic),
         make_tray=_make_tray,
         lease=lease,
-        stepup=stepup,
         pathext=tuple(ext for ext in environ.get("PATHEXT", "").split(";") if ext),
     )
     root.mainloop()

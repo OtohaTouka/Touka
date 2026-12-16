@@ -14,6 +14,7 @@ from itertools import combinations
 
 import pytest
 from touka_local import tray, view
+from touka_local.lease import LEASE_NO_CONTACT, LeaseStatus
 from touka_local.presence import REASON_OPEN_PAUSED, REASON_RECORDS_UNREADABLE, attention_reasons
 from touka_local.service import (
     STATE_EXPOSED,
@@ -49,6 +50,7 @@ from touka_local.view import (
     TRAY_TOOLTIP_LIMIT,
     close_hint_text,
     connection_text,
+    lease_confirm_text,
     tray_notice,
     tray_tooltip,
 )
@@ -273,12 +275,14 @@ def test_the_icon_turns_to_alert_while_something_needs_a_person() -> None:
 
 def test_the_menu_approves_nothing() -> None:
     # 選單不放任何核准或放寬的動作；「結束」先叫出主視窗，確認框才看得到。
-    # 開租約只叫出主視窗的驗證欄位，要在主視窗輸入驗證碼（ADR-0353 PR 3c-1）；
-    # 全部停止只會收回、停下，不用驗證
+    # 開租約只叫出主視窗、跳確認框，要按確定才開（ADR-0353 PR 3c-2）；全部停止只會收回、停下。
+    # 兩個中間隔一條線，想緊急停止的人才不會點錯一格
     assert MENU == (
         (TRAY_OPEN_LABEL, (STEP_SHOW,)),
         (TRAY_LEASE_LABEL, (STEP_SHOW, STEP_LEASE)),
+        ("", ()),
         (TRAY_STOP_ALL_LABEL, (STEP_STOP_ALL,)),
+        ("", ()),
         (QUIT_LABEL, (STEP_SHOW, STEP_QUIT)),
     )
 
@@ -330,12 +334,46 @@ def _every_reason_set() -> list[frozenset[str]]:
     ]
 
 
+_OPEN_LEASE = LeaseStatus(end=0, remaining=7 * 24 * 3600, paused=None)
+_PAUSED_LEASE = LeaseStatus(end=0, remaining=7 * 24 * 3600, paused=LEASE_NO_CONTACT)
+
+
 def test_every_tooltip_fits_the_windows_limit() -> None:
     # Windows 的提示框最多 127 個字元，多的會被切掉
     assert TRAY_TOOLTIP_LIMIT == 127
     for state in STATES:
         for reasons in _every_reason_set():
-            assert len(tray_tooltip(state, reasons)) <= TRAY_TOOLTIP_LIMIT
+            for lease in (None, _OPEN_LEASE, _PAUSED_LEASE):
+                assert len(tray_tooltip(state, reasons, lease)) <= TRAY_TOOLTIP_LIMIT
+
+
+def test_the_tooltip_shows_an_open_lease() -> None:
+    """主視窗平常收著，7 天裡要看得出租約還開著（對抗式 DEV-A）。"""
+    plain = tray_tooltip(STATE_ONLINE, frozenset())
+    assert tray_tooltip(STATE_ONLINE, frozenset(), _OPEN_LEASE) == f"{plain}，租約開著"
+    assert tray_tooltip(STATE_ONLINE, frozenset(), _PAUSED_LEASE) == f"{plain}，租約暫停中"
+
+
+def test_the_lease_confirm_names_the_folders() -> None:
+    assert "（目前沒有）" in lease_confirm_text([], replacing=False)
+    text = lease_confirm_text([(f"Work/Run{i}", True) for i in range(7)], replacing=True)
+    assert "・Work/Run4\n・另外還有 2 個\n" in text
+    assert "Run5" not in text
+    assert "會換成新的，重新算 7 天" in text
+    assert "會換成新的" not in lease_confirm_text([], replacing=False)
+
+
+def test_the_lease_confirm_keeps_its_buttons_on_the_screen() -> None:
+    """很長的路徑截短、看不見的字元換成記號，確認框才不會把按鈕推出畫面。"""
+    text = lease_confirm_text([("Work/" + "x" * 5000 + "/end\u202e", False)], replacing=False)
+    assert max(len(line) for line in text.split("\n")) < 100
+    assert "end⍰（現在暫停）" in text
+
+
+def test_the_lease_confirm_names_paused_folders_too() -> None:
+    """暫停的之後會恢復，租約照樣涵蓋它；Touka 回報的掛載位置就能讓它暫停（對抗式 DEV-B）。"""
+    text = lease_confirm_text([("Work/a", False), ("Work/b", True)], replacing=False)
+    assert "・Work/a（現在暫停）\n・Work/b\n" in text
 
 
 def test_every_notice_fits_the_windows_limits() -> None:

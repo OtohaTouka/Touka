@@ -720,13 +720,13 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | 一定要帶信任 Origin 的端點 | `ToukaProxy/src/utils/csrf_guard.py` 的 `require_trusted_origin`（開放請求，以及舊的終端核准與拒絕，ADR-0033 修訂 2026-11-24；其他端點照舊 `verify_origin`；信任的來源是 ADR-0337 的 Touka 網頁名單） |
 | 先確認是 Touka、poll 回覆的章（ADR-0353） | 通道鑰匙、鑰匙編號、`sign_hello`、`sign_poll` 在 Touka `utils/local_bridge_signing.py` 與小幫手 `touka_local/signing.py`（小幫手另有 `hello_proof_ok`、`poll_signature_ok`；三方用同一組固定測資）；章的標頭 `SIGNATURE_HEADER` 在兩邊的 `protocol.py`／`models/local_bridge.py`，parity 測試核對；打招呼的格式永久不變 |
 | 打招呼只收本機的 Host（ADR-0353） | `ToukaProxy/src/utils/local_bridge_host.py` 的 `is_loopback_host` |
-| 小幫手回報的租約（Touka 端，只供參考，ADR-0353） | `ToukaProxy/src/services/local_bridge.py` 的 `lease_active`（之後的閘門也只用它）、`lease_status`、`request_end_lease`；上限 `MAX_LEASE_SECONDS` 在 `models/local_bridge.py`，小幫手 `protocol.py` 另存一份 |
-| 本人驗證不 OK 就結束租約的寬鬆查詢（ADR-0353 決定 8） | `ToukaProxy/src/services/local_lease_signal.py` 的 `local_exec_step_up_ok`（只准 `routers/local_bridge.py` 的 poll 用，`tests/unit/test_local_lease_signal.py` 釘住；閘門用 ADR-0352 的嚴格判斷） |
+| 小幫手回報的租約（Touka 端，只供參考，ADR-0353） | `ToukaProxy/src/services/local_bridge.py` 的 `lease_active`（之後的閘門用它之外，派工當下還要另外嚴格查帳號）、`lease_status`、`request_end_lease`；上限 `MAX_LEASE_SECONDS` 在 `models/local_bridge.py`，小幫手 `protocol.py` 另存一份 |
+| 帳號標記（ADR-0353 PR 3c-2：帳號有沒有變、要不要收回本機租約） | 算法：`ToukaProxy/src/models/user.py` 的 `User.account_mark`；送給小幫手：`services/local_lease_signal.py` 的 `read_paired_account`（只准 `routers/local_bridge.py` 的 poll 用，`tests/unit/test_local_lease_signal.py` 釘住；閘門用嚴格判斷）；哪一版小幫手看得懂：`models/local_bridge.py` 的 `helper_reads_account`；還原的隨機編號 `restore_id` 由 `scripts/manage_backup.py` 寫 |
 | 可以跑程式的位置規則（ADR-0353 PR 3b） | `ToukaLocal/touka_local/exec_locations.py` 的 `ExecLocations`；要讀的系統資訊由 `app.exec_location_sources` 注入，已知資料夾清單 `KNOWN_FOLDERS` |
 | 曾經可以跑程式的位置與自動執行檔基準（ADR-0353 PR 3b） | `ToukaLocal/touka_local/exec_records.py` 的 `ExecRecords`（`exec_revoked.json`，上限 `MAX_REVOKED_RECORDS`；`exec_baseline\`） |
 | 開放前的唯讀走訪與自動執行清單（ADR-0353 PR 3b） | `ToukaLocal/touka_local/executable_scan.py` 的 `scan_folder`、`ScanJob`；哪些算自動執行在 `rules.is_auto_run_entry`、`COMMON_COMMANDS` |
-| 小幫手的租約（真正決定能不能跑的那一份，ADR-0353 PR 3c-1） | `ToukaLocal/touka_local/lease.py` 的 `LeaseBook`（`lease.json`；最長沿用 `protocol.py` 的 `MAX_LEASE_SECONDS`）；service 只拿得到 `LeaseSignal` |
-| 小幫手自己的驗證與開租約的證明（ADR-0353 PR 3c-1） | `ToukaLocal/touka_local/helper_stepup.py` 的 `HelperStepUp`、`LeaseProof`（`helper_stepup.json`）；驗證碼的算法在 `totp.py`；能呼叫的只有 `lease_panel.py`（`tests/lint/test_touka_local_boundary.py`） |
+| 小幫手的租約（真正決定能不能跑的那一份，ADR-0353 PR 3c-1） | `ToukaLocal/touka_local/lease.py` 的 `LeaseBook`（`lease.json`；最長沿用 `protocol.py` 的 `MAX_LEASE_SECONDS`）；service 只拿得到 `LeaseSignal`；兩邊在 `service.py` 的 `connect_lease` 接起來 |
+| 開租約的唯一一條路（ADR-0353 PR 3c-2） | 系統匣 → `ToukaLocal/touka_local/lease_panel.py` 的 `LeasePanel.ask_to_start`（確認框）→ `lease.py` 的 `LeaseBook.start_lease`（`StartTicket`）；`tests/lint/test_touka_local_boundary.py` 釘住 |
 | 小幫手能呼叫的 Win32 函式與 DLL（ADR-0353 PR 3b） | `tests/lint/test_touka_local_win32_allowlist.py` 的 `ALLOWED_DLLS`、`ALLOWED_FUNCTIONS` |
 | 核准前的預覽 | `ToukaProxy/src/services/tool_previews.py`（註冊表 `PREVIEWERS`） |
 | 小幫手沒做成時的說法 | `ToukaProxy/src/services/local_bridge_results.py` |
@@ -833,7 +833,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/services/authorization_gateway.py` 的 `step_up_gate`、`fresh_request_from`、`require_fresh_now` | 全 app 的驗證閘（掛在 `FastAPI(dependencies=...)`）；從請求取當下驗證要看的欄位的唯一一份；端點裡依內容升級成當下驗證 |
 | `ToukaProxy/src/services/identity_service.py` 的 `classify_bearer`、`decode_bearer` | Bearer 卡的分類（人類、代理、首裝卡、無效）的唯一一份，`verify_token` 與驗證閘共用；`decode_bearer` 是驗證閘解卡用的（選項和 `verify_token`、`get_current_user` 一致）。「系統已認領」是 `auth_service.users_claimed` |
 | `ToukaProxy/src/models/step_up.py`、`models/user.py` | users.json 的本人驗證欄位：每處的 `verified_at`、失敗與暫停、恢復嘗試、`fresh_ticket`；帳號層 `User.step_up`。`UserOut` 不帶出 |
-| `ToukaProxy/src/services/step_up_service.py` | TOTP 的登記、確認、驗證、恢復，重發恢復碼、移除 TOTP、關閉、單次票、狀態（經 `_atomic_users_write`）；當下驗證的判斷 `require_fresh_now`（驗證閘、依賴與端點升級共用；讀 users.json 出錯一律拒絕）、時間窗 `require_recent`、有管理員登記後沒打開的帳號受限 `enrollment_blocks`（2a D6）；帳號之間的規則 `check_global_change`（2a 起看管理員、回 1126；管理員對使用者的寫入、還原、下載備份、寫 `.env`）、還原中的旗標；現在有沒有能用的方式 `has_usable_method`（給本機小幫手結束租約的寬鬆查詢，ADR-0353） |
+| `ToukaProxy/src/services/step_up_service.py` | TOTP 的登記、確認、驗證、恢復，重發恢復碼、移除 TOTP、關閉、單次票、狀態（經 `_atomic_users_write`）；當下驗證的判斷 `require_fresh_now`（驗證閘、依賴與端點升級共用；讀 users.json 出錯一律拒絕）、時間窗 `require_recent`、有管理員登記後沒打開的帳號受限 `enrollment_blocks`（2a D6）；帳號之間的規則 `check_global_change`（2a 起看管理員、回 1126；管理員對使用者的寫入、還原、下載備份、寫 `.env`）、還原中的旗標 |
 | `ToukaProxy/src/services/step_up_core.py` | 本人驗證服務共用的唯一一份：`FreshVerification`（帶票的方式版本）、已登記 `is_step_up_enrolled`、能用的 `usable_totp`／`usable_keys`／`has_usable`、恢復進行中 `recovery_until`、失效規則 `methods_changed`／`turn_off`／`remove_or_turn_off`（ADR-0352 第 15 點的表）、失敗與暫停、恢復的前半段 |
 | `ToukaProxy/src/services/step_up_webauthn_service.py`、`step_up_reconfirm_service.py`、`step_up_reset_service.py` | 通行密鑰的登記、驗證、恢復、重試、移除；重新確認還原帶回來的方式（兩步）；管理員重設請求的寫入與 Proxy 啟動時套用（`apply_step_up_reset_requests`，只在 `main.py` 的 lifespan 呼叫） |
 | `ToukaProxy/src/utils/webauthn_ceremony.py` | 唯一匯入 py_webauthn 的模組（測試釘住）：選項、登記與驗證的核對；補套件不做的 `crossOrigin`、`credential_id` 長度、RSA 長度檢查；任何例外都轉成失敗 |

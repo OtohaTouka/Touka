@@ -281,12 +281,12 @@ async def test_ending_from_the_settings_page_is_logged_once(
 async def test_a_refused_lease_is_logged_once_and_not_as_gone(
     bridge: LocalBridge, clock: Clock, lines: Lines
 ) -> None:
-    """租約本來有效，後來本人驗證不 OK：只說要求結束，不說「不見了」。"""
+    """租約本來有效，後來帳號不能用：只說不算數，不說「不見了」。"""
     await _poll(bridge, lease=_lease())
     lines()
     ending = (
-        "Local helper was asked to end lease LLLLLL: "
-        "the paired person's identity check is off or cannot be read"
+        "Local helper reports lease LLLLLL, which does not count: the paired account "
+        "cannot be used or read, or the helper is too old to be told about it"
     )
     await _poll(bridge, refused=_lease())
     assert lines() == [ending]
@@ -294,7 +294,7 @@ async def test_a_refused_lease_is_logged_once_and_not_as_gone(
     await _poll(bridge, refused=_lease())
     await _poll(bridge)
     assert lines() == []
-    # 本人驗證恢復，同一個租約又有效；再次不 OK 要再記
+    # 帳號讀得到了，同一個租約又有效；再次不算數要再記
     await _poll(bridge, lease=_lease())
     assert lines() == ["Local helper reports lease LLLLLL (3600 s left)"]
     await _poll(bridge, refused=_lease())
@@ -330,7 +330,7 @@ async def test_refused_leases_cannot_flood_the_log(bridge: LocalBridge, lines: L
     for _ in range(50):
         await _poll(bridge, refused=_lease())
         await _poll(bridge, refused=_lease(OTHER))
-    assert sum("asked to end lease" in line for line in lines()) == MOST
+    assert sum("does not count" in line for line in lines()) == MOST
 
 
 # --- 等級 ---

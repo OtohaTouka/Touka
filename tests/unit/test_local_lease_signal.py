@@ -1,35 +1,36 @@
-"""本人驗證不 OK 就要小幫手結束租約的寬鬆查詢（ADR-0353 決定 8）.
+"""送給小幫手的帳號標記（ADR-0353 PR 3c-2）.
 
-讀不到、正在還原、沒有能用的方式（沒登記、只有待確認的、恢復進行中）、找不到人、停權都回 False
-（要結束，往收緊的方向）。
-這個查詢只准 poll 用來發結束訊號：任何閘門與帳號之間的規則都不能用它（ADR-0352：閘門讀不到要擋）。
+小幫手開租約時記下標記，之後不同就結束、不知道就暫停。哪些動作會讓它改變，用真的 ``AuthService``
+做一遍；讀不到、正在還原只是「不知道」，不能因為一次讀取失敗就收掉 7 天的租約。
+這是訊號不是閘門，只准 poll 用：閘門讀不到要擋，派工時要另外嚴格查。
 """
 
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
+from unittest.mock import patch
 
 import pytest
 from src.core.exceptions import ErrorCode, ToukaException
-from src.models.step_up import (
-    PendingTotp,
-    PendingWebAuthn,
-    StepUpState,
-    TotpCredential,
-    WebAuthnCredential,
-)
+from src.models.local_bridge import ACCOUNT_BLOCKED, ACCOUNT_UNKNOWN
 from src.services import local_lease_signal as module
-from src.services.local_lease_signal import local_exec_step_up_ok
-from src.utils.step_up_policy import RECOVERY_PENDING_TTL_SEC
+from src.services.auth_service import AuthService
+from src.services.local_lease_signal import UNREADABLE_PAUSE_SECONDS, read_paired_account
+from src.services.user_service import UserService
 
-from tests.helpers.step_up_users import T0, install_clock
+from tests.helpers.step_up_users import T0
 from tests.lint.test_tests_readme_listing import git_ls_files
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from src.models.user import User
+
 REPO = Path(__file__).resolve().parents[2]
-NAME = "local_exec_step_up_ok"
+NAME = "read_paired_account"
 DEFINED_IN = "ToukaProxy/src/services/local_lease_signal.py"
 USED_IN = "ToukaProxy/src/routers/local_bridge.py"
 MODULE = "local_lease_signal"
@@ -46,141 +47,191 @@ _SOURCE_ROOTS = (
 )
 _PRUNED = {"node_modules", "__pycache__"}
 
+EMAIL = "owner@test.io"
+PASSWORD = "Password123!"  # noqa: S105
+MARK = re.compile(r"[0-9a-f]{64}")
+
 
 class _Users:
     def __init__(self, users: list[Any] | None = None, error: Exception | None = None) -> None:
         self._users = users or []
-        self._error = error
+        self.error = error
         self.reads = 0
 
     def get_all_users(self) -> list[Any]:
         self.reads += 1
-        if self._error is not None:
-            raise self._error
+        if self.error is not None:
+            raise self.error
         return self._users
 
 
-def _totp(*, needs_reconfirm: bool = False) -> TotpCredential:
-    return TotpCredential.model_construct(
-        secret_sealed="sealed", created_at=T0, needs_reconfirm=needs_reconfirm
-    )
+class _Clock:
+    def __init__(self) -> None:
+        self.now = float(T0)
+
+    def __call__(self) -> int:
+        return int(self.now)
 
 
-def _key(*, needs_reconfirm: bool = False) -> WebAuthnCredential:
-    return WebAuthnCredential.model_construct(
-        credential_id="cred",
-        public_key="key",
-        sign_count=0,
-        created_at=T0,
-        name="phone",
-        needs_reconfirm=needs_reconfirm,
-    )
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """業務時鐘：改密碼、登入、撤銷都看它。"""
+    made = _Clock()
+    with (
+        patch("src.services.auth_service.get_current_epoch", made),
+        patch("src.services.user_service.get_current_epoch", made),
+    ):
+        yield made
 
 
-def _recovering(issued_at: int) -> PendingTotp:
-    return _pending_totp("recovery", issued_at)
-
-
-def _pending_totp(purpose: str, issued_at: int = T0) -> PendingTotp:
-    return PendingTotp.model_construct(
-        secret_sealed="sealed", sid="s", purpose=purpose, issued_at=issued_at, token_hash="0"
-    )
-
-
-def _pending_key(purpose: str, issued_at: int = T0) -> PendingWebAuthn:
-    return PendingWebAuthn.model_construct(
-        challenge="c",
-        challenge_issued_at=issued_at,
-        sid="s",
-        purpose=purpose,
-        issued_at=issued_at,
-        token_hash="0",
-    )
-
-
-def _user(user_id: str, *, enrolled: bool = False, active: bool = True, **step_up: Any) -> Any:
-    if enrolled:
-        step_up.setdefault("totp", _totp())
-    state = StepUpState.model_construct(**step_up)
-    return SimpleNamespace(id=user_id, is_active=active, step_up=state)
+@pytest.fixture
+def mono(monkeypatch: pytest.MonkeyPatch) -> _Clock:
+    """讀不到之後隔多久再讀，看的是單調時鐘。"""
+    made = _Clock()
+    monkeypatch.setattr(module, "get_monotonic_ms", lambda: int(made.now * 1000))
+    return made
 
 
 @pytest.fixture(autouse=True)
-def _not_restoring(monkeypatch: pytest.MonkeyPatch) -> None:
+def _fresh(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(module, "restore_running", lambda: False)
+    monkeypatch.setattr(module, "_last_failure", module._LastFailure())
 
 
-def test_an_enrolled_person_is_ok() -> None:
-    users = _Users([_user("other", enrolled=False), _user("owner", enrolled=True)])
-    assert local_exec_step_up_ok("owner", users) is True
+@pytest.fixture
+def auth(tmp_path: Path, clock: _Clock) -> AuthService:
+    """兩個管理員：其中一個是配對的人，才降級得了、停權得了。"""
+    made = AuthService(users_file_path=str(tmp_path / "users.json"))
+    made.create_user(EMAIL, PASSWORD, role="admin")
+    made.create_user("second@test.io", PASSWORD, role="admin")
+    return made
 
 
-def test_a_person_without_step_up_is_not_ok() -> None:
-    assert local_exec_step_up_ok("owner", _Users([_user("owner", enrolled=False)])) is False
+def _owner(auth: AuthService) -> User:
+    user = auth.get_user_by_email(EMAIL)
+    assert user is not None
+    return user
 
 
-def test_someone_else_being_enrolled_does_not_count() -> None:
-    assert local_exec_step_up_ok("owner", _Users([_user("other", enrolled=True)])) is False
+def _login(auth: AuthService) -> str:
+    return auth.authenticate_user(EMAIL, PASSWORD)["refresh_token"]
 
 
-def test_only_methods_waiting_for_reconfirm_are_not_ok() -> None:
-    """還原帶回來、還沒重新確認的方式不能拿來驗證：只有這些就要結束租約。"""
-    keys = [_key(needs_reconfirm=True)]
-    waiting = _user("owner", totp=_totp(needs_reconfirm=True), webauthn=keys)
-    assert local_exec_step_up_ok("owner", _Users([waiting])) is False
+# --- 哪些動作會讓標記改變 ---
 
 
-def test_one_usable_method_is_enough() -> None:
-    """TOTP 能用、另一把通行密鑰還在等重新確認：有一個能用就算 OK。"""
-    person = _user("owner", totp=_totp(), webauthn=[_key(needs_reconfirm=True)])
-    assert local_exec_step_up_ok("owner", _Users([person])) is True
-    only_key = _user("owner", webauthn=[_key()])
-    assert local_exec_step_up_ok("owner", _Users([only_key])) is True
+def test_the_mark_is_a_stable_fingerprint(auth: AuthService) -> None:
+    human = _owner(auth).id
+    mark = read_paired_account(human, auth)
+    assert MARK.fullmatch(mark)
+    assert read_paired_account(human, auth) == mark
+    other = next(u.id for u in auth.get_all_users() if u.id != human)
+    assert read_paired_account(other, auth) != mark
 
 
-def test_recovery_in_progress_is_not_ok_until_it_runs_out(monkeypatch: pytest.MonkeyPatch) -> None:
-    """恢復進行中，TOTP 與通行密鑰都不算能用；恢復到期後照原本的方式回到 OK。"""
-    clock = install_clock(monkeypatch)
-    person = _user("owner", totp=_totp(), webauthn=[_key()], pending_totp=_recovering(T0))
-    assert local_exec_step_up_ok("owner", _Users([person])) is False
-    clock.tick(RECOVERY_PENDING_TTL_SEC)
-    assert local_exec_step_up_ok("owner", _Users([person])) is False
-    clock.tick(1)
-    assert local_exec_step_up_ok("owner", _Users([person])) is True
+def _change_own_password(auth: AuthService) -> None:
+    UserService(auth).change_own_password(_owner(auth).id, PASSWORD, "Another123!")
 
 
-def test_a_passkey_recovery_also_counts(monkeypatch: pytest.MonkeyPatch) -> None:
-    """用通行密鑰走恢復時，舊的 TOTP 也不算能用（恢復可以從兩種方式開始）。"""
-    clock = install_clock(monkeypatch)
-    person = _user("owner", totp=_totp(), pending_webauthn=_pending_key("recovery"))
-    assert local_exec_step_up_ok("owner", _Users([person])) is False
-    # 恢復到期後回到 OK：上面的 False 是恢復中造成的，不是查的時候出錯
-    clock.tick(RECOVERY_PENDING_TTL_SEC + 1)
-    assert local_exec_step_up_ok("owner", _Users([person])) is True
+def _admin_changes_password(auth: AuthService) -> None:
+    UserService(auth).admin_update_user(_owner(auth).id, {"password": "Another123!"})
 
 
-@pytest.mark.parametrize("purpose", ["enable", "add", "replace"])
-@pytest.mark.parametrize("kind", ["pending_totp", "pending_webauthn"])
-def test_adding_a_method_does_not_end_the_lease(
-    monkeypatch: pytest.MonkeyPatch, kind: str, purpose: str
+def _log_out_everywhere(auth: AuthService) -> None:
+    assert auth.logout_with_refresh_token(_login(auth), everywhere=True)
+
+
+def _suspend_and_back(auth: AuthService) -> None:
+    for status in ("suspended", "active"):
+        UserService(auth).admin_update_user(_owner(auth).id, {"status": status})
+
+
+def _restored(auth: AuthService) -> None:
+    def _mutate(users: list[User]) -> None:
+        for user in users:
+            user.restore_id = "0" * 32
+
+    auth._atomic_users_write(_mutate)
+
+
+@pytest.mark.parametrize(
+    "act",
+    [
+        _change_own_password,
+        _admin_changes_password,
+        _log_out_everywhere,
+        _suspend_and_back,
+        _restored,
+    ],
+)
+def test_the_mark_changes(
+    auth: AuthService, clock: _Clock, act: Callable[[AuthService], None]
 ) -> None:
-    """登記中的方式不是恢復：原本能用的方式照樣能用，不結束租約。"""
-    install_clock(monkeypatch)
-    pending = _pending_totp(purpose) if kind == "pending_totp" else _pending_key(purpose)
-    person = _user("owner", webauthn=[_key()], **{kind: pending})
-    assert local_exec_step_up_ok("owner", _Users([person])) is True
+    human = _owner(auth).id
+    before = read_paired_account(human, auth)
+    clock.now += 60
+    act(auth)
+    after = read_paired_account(human, auth)
+    assert MARK.fullmatch(after)
+    assert after != before
 
 
-def test_a_suspended_person_is_not_ok() -> None:
-    """停權的人做不了本人驗證（嚴格的路徑會拒絕），方式還在也要結束租約。"""
-    suspended = _user("owner", enrolled=True, active=False)
-    assert local_exec_step_up_ok("owner", _Users([suspended])) is False
+def test_reusing_a_stolen_card_changes_the_mark(auth: AuthService, clock: _Clock) -> None:
+    human = _owner(auth).id
+    first = _login(auth)
+    clock.now += 60
+    second = auth.refresh_access_token(first)["refresh_token"]
+    clock.now += 600
+    auth.refresh_access_token(second)
+    before = read_paired_account(human, auth)
+    with pytest.raises(ToukaException):
+        auth.refresh_access_token(first)
+    assert read_paired_account(human, auth) != before
 
 
-def test_a_restore_in_progress_is_not_ok(monkeypatch: pytest.MonkeyPatch) -> None:
-    users = _Users([_user("owner", enrolled=True)])
+def _log_out_here(auth: AuthService) -> None:
+    assert auth.logout_with_refresh_token(_login(auth), everywhere=False)
+
+
+def _edit_profile(auth: AuthService) -> None:
+    UserService(auth).admin_update_user(_owner(auth).id, {"bio": "hello"})
+
+
+@pytest.mark.parametrize("act", [_login, _log_out_here, _edit_profile])
+def test_everyday_actions_keep_the_mark(
+    auth: AuthService, clock: _Clock, act: Callable[[AuthService], object]
+) -> None:
+    """登入、只登出一處（ADR-0336）、改個人資料：租約照舊。"""
+    human = _owner(auth).id
+    before = read_paired_account(human, auth)
+    clock.now += 60
+    act(auth)
+    assert read_paired_account(human, auth) == before
+
+
+# --- 帳號不能用 ---
+
+
+@pytest.mark.parametrize("change", [{"status": "suspended"}, {"role": "normal"}])
+def test_a_suspended_or_demoted_account_is_blocked(auth: AuthService, change: dict) -> None:
+    """降級不會動水位，所以另外看：配對的端點要管理員（継初）。"""
+    human = _owner(auth).id
+    UserService(auth).admin_update_user(human, change)
+    assert read_paired_account(human, auth) == ACCOUNT_BLOCKED
+
+
+def test_a_missing_person_is_blocked(auth: AuthService) -> None:
+    assert read_paired_account("someone-else", auth) == ACCOUNT_BLOCKED
+    assert read_paired_account(None, auth) == ACCOUNT_BLOCKED
+
+
+# --- 暫時不知道 ---
+
+
+def test_a_restore_in_progress_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+    users = _Users()
     monkeypatch.setattr(module, "restore_running", lambda: True)
-    assert local_exec_step_up_ok("owner", users) is False
+    assert read_paired_account("owner", users) == ACCOUNT_UNKNOWN
     # 正在還原時不讀使用者檔：檔案可能已經被蓋回
     assert users.reads == 0
 
@@ -188,35 +239,46 @@ def test_a_restore_in_progress_is_not_ok(monkeypatch: pytest.MonkeyPatch) -> Non
 @pytest.mark.parametrize(
     "error",
     [
-        ToukaException(ErrorCode.LOCAL_HELPER_BAD_REQUEST),
+        ToukaException(ErrorCode.PERSISTENCE_ERROR),
         OSError("locked"),
         ValueError("bad json"),
+        TypeError("bad record"),
+        KeyError("id"),
     ],
 )
-def test_an_unreadable_user_file_is_not_ok(error: Exception) -> None:
-    assert local_exec_step_up_ok("owner", _Users(error=error)) is False
+def test_an_unreadable_user_file_is_unknown(error: Exception) -> None:
+    """查不了也不能變成 500：那樣小幫手就斷線了。"""
+    assert read_paired_account("owner", _Users(error=error)) == ACCOUNT_UNKNOWN
 
 
-@pytest.mark.parametrize("error", [TypeError("bad record"), KeyError("id"), AttributeError("x")])
-def test_an_unexpected_error_is_not_ok(error: Exception) -> None:
-    """查不了就要小幫手結束租約：沒預料到的錯誤也一樣，不能變成 500、漏送結束訊號。"""
-    assert local_exec_step_up_ok("owner", _Users(error=error)) is False
+def test_no_users_at_all_is_unknown(tmp_path: Path) -> None:
+    """使用者檔不在時讀成空清單：是檔案不見了，不是這個人被刪了（DEV-A）。"""
+    nobody = AuthService(users_file_path=str(tmp_path / "missing.json"))
+    assert read_paired_account("owner", nobody) == ACCOUNT_UNKNOWN
 
 
-def test_an_unexpected_error_while_checking_restore_is_not_ok(
+def test_an_unexpected_error_while_checking_restore_is_unknown(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def _broken() -> bool:
         raise LookupError
 
     monkeypatch.setattr(module, "restore_running", _broken)
-    assert local_exec_step_up_ok("owner", _Users([_user("owner", enrolled=True)])) is False
+    assert read_paired_account("owner", _Users()) == ACCOUNT_UNKNOWN
 
 
-def test_an_odd_user_record_is_not_ok() -> None:
-    """紀錄缺欄位（還原或升級到一半）：判斷時丟的錯也算不 OK。"""
-    odd = SimpleNamespace(id="owner")
-    assert local_exec_step_up_ok("owner", _Users([odd])) is False
+def test_a_broken_file_is_not_read_on_every_poll(auth: AuthService, mono: _Clock) -> None:
+    """讀不懂時每次讀都會寫整段錯誤：隔一陣子再讀，不洗版；讀到了就不再隔（DEV-A）。"""
+    human = _owner(auth).id
+    broken = _Users(error=OSError("locked"))
+    for _ in range(3):
+        assert read_paired_account(human, broken) == ACCOUNT_UNKNOWN
+    assert broken.reads == 1
+    mono.now += UNREADABLE_PAUSE_SECONDS - 1
+    assert read_paired_account(human, auth) == ACCOUNT_UNKNOWN
+    mono.now += 1
+    assert MARK.fullmatch(read_paired_account(human, auth))
+    assert MARK.fullmatch(read_paired_account(human, auth))
 
 
 def _python_files() -> list[str]:
@@ -249,7 +311,7 @@ def test_the_search_covers_every_python_folder() -> None:
 
 
 def test_only_the_poll_route_uses_it() -> None:
-    """寬鬆查詢只准 poll 用：定義它的模組與路由的 ``poll`` 以外都不能提到。"""
+    """這個查詢是訊號不是閘門，只准 poll 用：定義它的模組與路由的 ``poll`` 以外都不能提到。"""
     files = _python_files()
     assert DEFINED_IN in files
     sources = {p: (REPO / p).read_text(encoding="utf-8") for p in files}
@@ -277,5 +339,5 @@ def test_only_the_poll_route_uses_it() -> None:
         if (isinstance(n, ast.Name) and n.id == NAME)
         or (isinstance(n, ast.Attribute) and n.attr == NAME)
     ]
-    assert uses, "poll 要用寬鬆查詢發結束訊號"
+    assert uses, "poll 要把帳號標記送給小幫手"
     assert all(id(n) in inside_poll for n in uses)

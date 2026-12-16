@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 from src.models.step_up import StepUpState, TotpCredential, WebAuthnCredential
-from src.models.user import RefreshSession, User
+from src.models.user import RefreshSession, User, UserOut
 from src.routers import system as system_router
 from src.services import step_up_service
 from src.utils import step_up_policy as policy
@@ -94,6 +94,37 @@ def test_scrub_field_names_match_the_models():
         assert name in RefreshSession.model_fields
     for name in mod.STEP_UP_USER_FIELDS:
         assert name in StepUpState.model_fields
+    assert mod.RESTORE_ID_FIELD in User.model_fields
+
+
+def _restore_ids(mod, doc: dict) -> list[object]:
+    cleaned = json.loads(mod.scrub_step_up_verification(json.dumps(doc).encode(), None))
+    return [user.get(mod.RESTORE_ID_FIELD) for user in cleaned["users"]]
+
+
+def test_every_restore_marks_every_account_with_a_new_random_number():
+    """本機租約靠它收回（ADR-0353 PR 3c-2）：還原後帳號和開租約時一模一樣也要收回。
+
+    不用時間：同一秒還原兩次、時鐘往回跳都要不同。本人驗證形狀怪的帳號也要有。
+    """
+    mod = _load()
+    doc = _users_doc()
+    doc["users"].append({"id": "u3", "email": "c@test.com", "step_up": "odd"})
+    doc["users"][0][mod.RESTORE_ID_FIELD] = "from-the-backup"
+    first, second = _restore_ids(mod, doc), _restore_ids(mod, doc)
+    for found in (first, second):
+        assert len(found) == 3
+        assert len(set(found)) == 1
+        assert len(found[0]) == 32
+    assert first != second
+
+
+def test_the_restore_number_survives_the_next_write():
+    """寫回使用者檔時整份重寫：模型沒有的欄位第一次寫入就會不見。"""
+    mod = _load()
+    user = User(id="u1", email="a@test.com", hashed_password="x", restore_id="r" * 32)
+    assert User(**user.model_dump()).restore_id == "r" * 32
+    assert mod.RESTORE_ID_FIELD not in UserOut.model_validate(user, from_attributes=True).model_dump()
 
 
 def test_restoring_users_json_writes_the_scrubbed_copy(tmp_path):

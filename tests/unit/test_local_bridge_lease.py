@@ -95,19 +95,46 @@ async def test_a_new_pairing_forgets_the_lease(bridge: LocalBridge) -> None:
     assert response.end_lease is None
 
 
-async def test_ending_asks_in_every_reply_until_the_helper_lets_go(bridge: LocalBridge) -> None:
-    await _poll(bridge, _lease())
+@pytest.mark.parametrize("reports", [True, False])
+async def test_ending_stays_in_every_reply_until_another_lease_or_its_end(
+    bridge: LocalBridge, clock: Clock, *, reports: bool
+) -> None:
+    """沒回報不代表放掉了：暫停中、剛重開的小幫手也不回報（對抗式 DEV-B MEDIUM-2）。"""
+    await _poll(bridge, _lease(seconds=100))
     assert bridge.request_end_lease(LEASE_ID) is True
     for _ in range(3):
-        response = await _poll(bridge, _lease())
+        response = await _poll(bridge, _lease(seconds=100) if reports else None)
         assert response is not None
         assert response.end_lease == LocalEndLease(lease_id=LEASE_ID)
+    clock.now += 101
     response = await _poll(bridge, None)
     assert response is not None
     assert response.end_lease is None
-    response = await _poll(bridge, None)
+
+
+async def test_a_lease_that_does_not_count_is_still_ended(bridge: LocalBridge) -> None:
+    """按了結束，下一次 poll 剛好讀不到帳號：要求不能跟著不見。"""
+    await _poll(bridge, _lease())
+    assert bridge.request_end_lease(LEASE_ID) is True
+    for refused in (_lease(), None):
+        response = await bridge.poll(GENERATION, "1.0", hold=0, refused_lease=refused)
+        assert response is not None
+        assert response.end_lease == LocalEndLease(lease_id=LEASE_ID)
+    response = await bridge.poll(GENERATION, "1.0", hold=0, refused_lease=_lease(OTHER_ID))
     assert response is not None
     assert response.end_lease is None
+
+
+async def test_a_kept_end_does_not_hurry_the_polls(bridge: LocalBridge) -> None:
+    """小幫手已經不回報了：要求照樣帶著，但 poll 照平常等，不會變成每秒一次。"""
+    await _poll(bridge, _lease())
+    assert bridge.request_end_lease(LEASE_ID) is True
+    waiting = asyncio.create_task(bridge.poll(GENERATION, "1.0", hold=0.05, lease=None))
+    await asyncio.sleep(0.01)
+    assert not waiting.done()
+    response = await asyncio.wait_for(waiting, 1)
+    assert response is not None
+    assert response.end_lease == LocalEndLease(lease_id=LEASE_ID)
 
 
 async def test_ending_does_not_reach_a_later_lease(bridge: LocalBridge) -> None:
