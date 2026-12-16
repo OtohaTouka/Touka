@@ -57,7 +57,7 @@ class AttendedContext:
     human_inputs: Callable[[], int | None]
     # 這一輪那則現在還算不算他親口說的（專案換了、換了資料夾、正在還原都不算）；讀不到當成不算
     still_owned: Callable[[], Awaitable[bool]]
-    # 授權清單（ADR-0357）：問模型前讀、判決定案後寫
+    # 授權清單與這一輪引用的話（ADR-0357）：問模型前讀、判決定案後寫
     desk: GrantDesk
 
 
@@ -126,10 +126,20 @@ async def attended_context_for(
     ctx: Any, facts: ActionFacts, session_id: str | None
 ) -> AttendedContext | None:
     """條件全部成立才回 ``AttendedContext``；其他情況回 None，照原本的標準審."""
-    intent = _full_intent(ctx)
+    if not _covered_action(facts, _turn_model(ctx)):
+        return None
+    return await attended_turn_context(ctx, session_id)
+
+
+def _turn_model(ctx: Any) -> str | None:
     named = ctx.get("model")
-    model = (named.strip() or None) if isinstance(named, str) else None
-    if intent is None or not _own_web_turn(ctx) or not _covered_action(facts, model):
+    return (named.strip() or None) if isinstance(named, str) else None
+
+
+async def attended_turn_context(ctx: Any, session_id: str | None) -> AttendedContext | None:
+    """不看動作，只看這一輪能不能用新標準；請審查員看較早的話（``owner_citation``）也用這個."""
+    intent = _full_intent(ctx)
+    if intent is None or not _own_web_turn(ctx):
         return None
     try:
         scope = await _turn_project(ctx, session_id)
@@ -165,7 +175,11 @@ async def attended_context_for(
     def human_inputs() -> int | None:
         return stream_buffer_service.human_inputs(session_id, stream_id)
 
-    if human_inputs() != 0:
+    citations = stream_buffer_service.citations(session_id, stream_id)
+    if human_inputs() != 0 or citations is None:
         return None
-    desk = GrantDesk(session_id, requester_id, latest)
-    return AttendedContext(intent, str(scope.path), model, human_inputs, still_owned, desk)
+    # 引用複製一份：送審當下有幾則就是幾則，之後才引用的給下一個動作
+    desk = GrantDesk(session_id, requester_id, latest, tuple(citations.cited))
+    return AttendedContext(
+        intent, str(scope.path), _turn_model(ctx), human_inputs, still_owned, desk
+    )

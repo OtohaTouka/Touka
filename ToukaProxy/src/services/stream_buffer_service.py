@@ -36,6 +36,7 @@ from src.models.session_persistence import (
     UnknownResult,
 )
 from src.services.interjection_queue import InterjectionQueue, interjection_queue
+from src.utils.owner_citation import TurnCitations
 from src.utils.time_utils import get_current_epoch
 
 logger = logging.getLogger(__name__)
@@ -71,6 +72,8 @@ class StreamEntry:
     terminal: StreamTerminalEvent | None = None
     # 這一輪進行中人又說了幾次話（插話、回答提問、送新訊息、拒絕核准卡）：新標準只在 0 時用
     human_inputs: int = 0
+    # 這一輪請審查員看的話（ADR-0357）；結束就清掉
+    citations: TurnCitations = field(default_factory=TurnCitations)
 
 
 @dataclass(eq=False)
@@ -252,6 +255,7 @@ class StreamBufferService:
         entry.status = status
         entry.finished_at = float(get_current_epoch())
         self._interjections.clear(entry.session_id, entry.stream_id)
+        entry.citations = TurnCitations()
         entry.changed.set()
 
     def is_owned_by(self, session_id: str, identity: AgentIdentity) -> bool:
@@ -332,6 +336,12 @@ class StreamBufferService:
         if not session_id or not self.is_stream_active(session_id, stream_id):
             return None
         return self._streams[session_id].human_inputs
+
+    def citations(self, session_id: str | None, stream_id: str | None) -> TurnCitations | None:
+        """指定的那一輪請審查員看的話；不在進行中回 None."""
+        if not session_id or not self.is_stream_active(session_id, stream_id):
+            return None
+        return self._streams[session_id].citations
 
     def stop_pending_requests(self, session_id: str, identity: AgentIdentity) -> bool:
         """把 ``identity`` 在這個對話還在等的請求標成已停止；條件同 ``has_pending_request``。"""

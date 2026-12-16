@@ -16,14 +16,21 @@ import secrets
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
-from src.utils.owner_message import ProjectScopeNow, SentState, content_fingerprint
+from src.utils.owner_message import (
+    OwnMessage,
+    ProjectScopeNow,
+    SentState,
+    content_fingerprint,
+)
 from src.utils.time_utils import get_current_epoch_ms
+from src.utils.user_intent import whole_human_text
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     import aiosqlite
 
     from src.models.session_persistence import PersistedStreamAdmission
-    from src.utils.owner_message import OwnMessage
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +72,7 @@ _INSERT_RECORD = (
     "content_sha256, project_id, scope_token, seq, sent_at, kind, edit_root_node_id) "
     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
+_RECORDS_OF_AUTHOR = "SELECT * FROM human_sent_messages WHERE session_id = ? AND author_user_id = ?"
 _STILL_SENT = (
     "SELECT 1 FROM human_sent_messages WHERE session_id = ? AND node_id = ? "
     "AND author_user_id = ? AND project_id = ? AND scope_token = ? AND seq = ? "
@@ -303,6 +311,51 @@ async def _edit_chain(
     ):
         return None
     return "edited", record["edit_root_node_id"]
+
+
+async def own_messages(
+    db: aiosqlite.Connection, session: dict[str, Any], node_id: str, author_id: str
+) -> list[OwnMessage]:
+    """``node_id`` 往上那條線上（不含它），這個人親口說的每一則，新的在前.
+
+    有他的送出紀錄、現在的文字和紀錄一字不差、看得到全文才算。
+    """
+    nodes = _nodes(session)
+    if not _ids_agree(nodes):
+        return []
+    cursor = await db.execute(_RECORDS_OF_AUTHOR, (session["id"], author_id))
+    records = {row["node_id"]: row for row in await cursor.fetchall()}
+    found = []
+    for earlier_id in _ancestors(nodes, node_id):
+        record, node = records.get(earlier_id), nodes[earlier_id]
+        text = whole_human_text(node.get("content"))
+        if (
+            record is not None
+            and text is not None
+            and node.get("role") == "user"
+            and record["content_sha256"] == content_fingerprint(node["content"])
+        ):
+            found.append(
+                OwnMessage(
+                    node_id=earlier_id,
+                    root_node_id=record["edit_root_node_id"],
+                    seq=record["seq"],
+                    project_id=record["project_id"],
+                    scope_token=record["scope_token"],
+                    text=text,
+                )
+            )
+    return found
+
+
+def _ancestors(nodes: dict[str, Any], node_id: str) -> Iterator[str]:
+    """沿樹裡的編號往上走（不看節點自己寫的 ``id``）；繞圈就停."""
+    seen = {node_id}
+    current = nodes.get(node_id, {}).get("parentId")
+    while current in nodes and current not in seen:
+        yield current
+        seen.add(current)
+        current = nodes[current].get("parentId")
 
 
 async def still_sent(

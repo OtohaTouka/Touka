@@ -19,9 +19,15 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from src.models.review_grants import ReviewGrantView
-from src.utils.grant_evidence import GrantRecord, GrantState, StoredGrant, reviewer_mark
+from src.utils.grant_evidence import (
+    GrantRecord,
+    GrantState,
+    StoredGrant,
+    citable,
+    reviewer_mark,
+)
 from src.utils.owner_message import in_current_scope
-from src.utils.sent_messages_db import next_seq, scope_of_session, still_sent
+from src.utils.sent_messages_db import next_seq, own_messages, scope_of_session, still_sent
 from src.utils.time_utils import get_current_epoch_ms
 
 if TYPE_CHECKING:
@@ -171,6 +177,17 @@ async def read_state(
         ),
         records=await _records_of(db, session_id),
     )
+
+
+async def quotable(
+    db: aiosqlite.Connection, session: dict[str, Any], node_id: str, author_id: str
+) -> list[OwnMessage]:
+    """這一輪那則（``node_id``）之前，他說過、現在還能當依據的話；呼叫端要先開讀交易."""
+    state = await read_state(db, session["id"], node_id)
+    if state is None:
+        return []
+    said = await own_messages(db, session, node_id, author_id)
+    return [message for message in said if citable(message, state, author_id)]
 
 
 @dataclass(frozen=True)

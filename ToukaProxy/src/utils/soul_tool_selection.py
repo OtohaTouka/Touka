@@ -10,7 +10,8 @@
 - 其他（舊短名、空的一邊、兩個以上斜線）：不生效。短名不自動對應：同名可能在好幾台，
   也可能和內建工具或伺服器同名，自動對應會打開沒勾的工具。
 
-「執行指令」真的列出時才一起帶上「取結果」「停止指令」（``companions_of``）；它們照樣經過角色權限與政策。
+「執行指令」真的列出時才一起帶上「取結果」「停止指令」「請審查員看使用者說過的話」
+（``companions_of``）；它們照樣經過角色權限與政策，這一輪沒列出的（例如不是 Auto）也帶不上。
 純函式（禁令 18）。
 """
 
@@ -27,7 +28,9 @@ MCP_SEPARATOR = "/"
 LEGACY_MCP_SEPARATOR = "__"
 _WILDCARD = "*"
 # 舊名 bash 不列給模型（ADR-0269 舊名規則），不帶配套
-TOOL_COMPANIONS = MappingProxyType({"execute_command": ("get_command_result", "stop_command")})
+TOOL_COMPANIONS = MappingProxyType(
+    {"execute_command": ("get_command_result", "stop_command", "cite_owner_message")}
+)
 
 
 def companions_of(listed: Iterable[str]) -> frozenset[str]:

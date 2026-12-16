@@ -146,6 +146,17 @@ def _speaker_messages(messages: Any) -> list[Any]:
     ]
 
 
+def whole_human_text(content: Any) -> str | None:
+    """一則存下的訊息，整則都是人打的字而且不超過上限才回全文；其他回 None.
+
+    系統寫的、外人的、夾了附件或圖片的、太長的都不算：只看得到一部分，就不知道有沒有限制或例外。
+    """
+    if not isinstance(content, str):
+        return None
+    text = _human_text(normalize_message_content(content), _CHAT_EXCLUDED)
+    return text if text == content.strip() and 0 < len(text) <= INTENT_MAX_CHARS else None
+
+
 def _human_texts(messages: Any, excluded: tuple[str, ...]) -> list[str]:
     texts = (_human_text(_field(m, "content"), excluded) for m in _speaker_messages(messages))
     return [_truncate(text) for text in texts if text]

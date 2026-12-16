@@ -32,7 +32,10 @@ class SentState:
 
 @dataclass(frozen=True)
 class OwnMessage:
-    """一則有送出紀錄、文字沒變的話：伺服器存的原文，和說那句話時的專案世代."""
+    """一則有送出紀錄、文字沒變的話：伺服器存的完整原文，和說那句話時的專案世代.
+
+    太長、夾了附件或圖片的不會變成這個型別：看不到全文，就不知道有沒有限制或例外。
+    """
 
     node_id: str
     root_node_id: str  # 編輯鏈最早那一則
@@ -40,7 +43,6 @@ class OwnMessage:
     project_id: str | None
     scope_token: str | None
     text: str
-    truncated: bool = False  # 有一段沒給：太長、附件或圖片
 
 
 @dataclass(frozen=True)

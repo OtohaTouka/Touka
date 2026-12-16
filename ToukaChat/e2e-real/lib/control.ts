@@ -61,6 +61,24 @@ export function sentRecords(sessionId: string): SentRecord[] {
   }
 }
 
+/**
+ * 把沙盒裡的專案放進專用空間（`tests/e2e/serve_real_backend.py` 的 `TOUKA_PROJECTS_DIR`），審查員才用新標準。
+ * 登記端點要執行器先清資料夾，沙盒沒有執行器，所以直接寫沙盒的資料庫；指令照樣跑不了。
+ */
+export function moveToProjectSpace(projectId: string): void {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  const folder = path.join(root, "workspace", "touka-projects", projectId);
+  fs.mkdirSync(folder);
+  const db = new DatabaseSync(sessionDatabase(), { timeout: 5_000 });
+  try {
+    const moved = db.prepare("UPDATE projects SET root_path = ?, scope_root = ? WHERE id = ?").run(folder, folder, projectId);
+    expect(moved.changes).toBe(1);
+  } finally {
+    db.close();
+  }
+}
+
 /** 放一筆授權（ADR-0357）：只有審查員能新增、沒有端點，所以直接寫沙盒的資料庫。 */
 export function addReviewGrant(grant: { id: string; projectId: string; sessionId: string; quote: string; scope: string }): void {
   const db = new DatabaseSync(sessionDatabase(), { timeout: 5_000 });

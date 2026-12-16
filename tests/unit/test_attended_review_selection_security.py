@@ -18,6 +18,7 @@ from src.services.attended_review import ActionFacts, attended_context_for
 from src.services.isolation.project_space import ProjectScope
 from src.services.review_grants import GrantDesk
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG
+from src.utils.owner_citation import TurnCitations
 from src.utils.owner_message import SENT_STATE_KEY, OwnMessage, ProjectScopeNow
 from src.utils.presence import TURN_STREAM_ID
 from src.utils.user_intent import AdmittedMessage, AttendedIntent
@@ -42,10 +43,15 @@ class _Streams:
     def __init__(self, said: int | None = 0) -> None:
         self.said = said
         self.asked: list[tuple[Any, Any]] = []
+        self.turn: TurnCitations | None = TurnCitations()
 
     def human_inputs(self, session_id: Any, stream_id: Any) -> int | None:
         self.asked.append((session_id, stream_id))
         return self.said
+
+    def citations(self, session_id: Any, stream_id: Any) -> TurnCitations | None:
+        self.asked.append((session_id, stream_id))
+        return self.turn
 
 
 @pytest.fixture(autouse=True)

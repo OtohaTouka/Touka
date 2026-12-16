@@ -101,18 +101,10 @@ def build_evidence(
         or _taken_back(state.records.get(latest.root_node_id), latest, session_id)
     ):
         return None
-    # 編號含 ``/`` 的專案，側欄的端點到不了：建了就刪不掉
-    mine = state.owner_id == requester_id and "/" not in state.scope.project_id
+    mine = _owns_the_list(state, requester_id)
     usable = [g for g in state.grants if g.session_only_id in (None, session_id)] if mine else []
     grants = _fitting(usable)
-    kept = [
-        message
-        for message in cited
-        if mine
-        and in_current_scope(message, state.scope)
-        and message.seq > state.last_revoked
-        and state.records.get(message.root_node_id, GrantRecord()).revoked_seq is None
-    ]
+    kept = [message for message in cited if citable(message, state, requester_id)]
     named = {LATEST: latest} | {f"cited_{n}": message for n, message in enumerate(kept, 1)}
     return GrantEvidence(
         project_id=state.scope.project_id,
@@ -129,6 +121,32 @@ def build_evidence(
             )
             for name, message in named.items()
         },
+    )
+
+
+def _owns_the_list(state: GrantState, requester_id: str) -> bool:
+    """專案的人類主人本人；編號含 ``/`` 的專案，側欄的端點到不了：建了就刪不掉."""
+    return state.owner_id == requester_id and "/" not in state.scope.project_id
+
+
+def citable(message: OwnMessage, state: GrantState, requester_id: str) -> bool:
+    """較早的一則現在還能不能當長期授權的依據（引用時與每次送審都問）.
+
+    比最近一次撤銷新才算，不管那次撤銷是不是它造成的：同一句話取消了舊的，就請他再說一次。
+    """
+    return (
+        _owns_the_list(state, requester_id)
+        and in_current_scope(message, state.scope)
+        and message.seq > state.last_revoked
+        and message.root_node_id not in state.records
+        and _speaks_for_itself(message.text)
+    )
+
+
+def _speaks_for_itself(text: str) -> bool:
+    """拿掉程式碼區塊與引文還有自己的字，而且沒有看不見的字元."""
+    return bool(own_words(text)) and not has_hidden_characters(
+        text, allowed="\t\r\n", ignorable=True
     )
 
 
@@ -166,12 +184,7 @@ def _source(
     blocked: GrantCode | None = None
     if message.root_node_id in state.records:
         blocked = GRANT_EXISTS
-    elif (
-        not mine
-        or message.seq <= floor
-        or not own_words(message.text)
-        or has_hidden_characters(message.text, allowed="\t\r\n", ignorable=True)
-    ):
+    elif not mine or message.seq <= floor or not _speaks_for_itself(message.text):
         blocked = GRANT_REJECTED
     for label, grant in grants.items():
         if (grant.source_session_id, grant.source_root_node_id) == (
@@ -186,7 +199,7 @@ def _source(
 def _source_payload(source: GrantSource) -> dict[str, Any]:
     return {
         "without_code_and_quotes": own_words_if_changed(source.message.text),
-        "can_be_standing": source.blocked is None and not source.message.truncated,
+        "can_be_standing": source.blocked is None,
         "already_grant": source.same_as,
         "edited_version_of_grant": source.edited_from,
     }
@@ -195,12 +208,7 @@ def _source_payload(source: GrantSource) -> dict[str, Any]:
 def evidence_payloads(evidence: GrantEvidence) -> tuple[tuple[str, Any], ...]:
     """新標準多給的兩個區塊（標籤、內容）；跳脫由呼叫端做."""
     cited = [
-        {
-            "id": name,
-            "message": source.message.text,
-            "truncated": source.message.truncated,
-            **_source_payload(source),
-        }
+        {"id": name, "message": source.message.text, **_source_payload(source)}
         for name, source in evidence.sources.items()
         if name != LATEST
     ]

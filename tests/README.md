@@ -82,6 +82,7 @@ tests/
 | `unit/test_owner_message_security.py` | 「算不算你說的」的純判斷（ADR-0357）：每個條件各缺一個都不算、空的世代記號永遠不相符；守衛：紀錄表只有自己的模組碰、狀態與紀錄只從開始一輪進來、沒有改寫紀錄的 SQL |
 | `unit/test_sent_messages_security.py` | 送出紀錄與專案世代（真的沙盒資料庫）：網頁沒標、別人存的、重啟過、一次新增太多則都不寫；改過的字、把舊話搬到最後、刪掉較新那則都不算；編輯要是你自己沒被動過的那則；換資料夾、刪掉重建、搬到別的專案；四種刪除一起刪紀錄；樹裡的 `id` 借用別則時整棵不認；還原失效（舊備份、空的專案編號、動過手腳的表、欄位、檢視表與觸發器、記號沒換到） |
 | `unit/test_restore_marker_security.py` | 命令列還原的標記：放在還原之後的資料根、放不進去就什麼都不寫、換上資料庫的前後與失敗時都還在、剛好被占用會再試、下次啟動補做失效；檔名和 Proxy 一致 |
+| `unit/test_owner_citation_security.py` | 請審查員看使用者較早說過的那句（ADR-0357，真的沙盒資料庫與串流）：哪些話找得到、剛好一則、給審查員完整原文、記進清單的是伺服器存的字；誰不能用、上限、只讀一次；每次送審再核對；工具只在 Auto 有人在場的專案對話列出、子代理一律不給 |
 | `unit/test_attended_verdict_security.py` | 新標準的七欄判決與給審查員看的清單（ADR-0357，純函式）：欄位對不上、沒列給它的編號整份不算；哪些話不能當依據；清單放不下整筆略過、不節錄；程式碼與引文不算自己的字 |
 | `unit/test_review_grant_settle_security.py` | 審查員記下、取消授權（真的沙盒資料庫）：寫入當下每個條件再查一次、撤銷之後只認之後的話、改掉一筆、上限 50、記不成時取消照樣生效；還原中、讀不到、讀太久都用原本的標準 |
 | `unit/test_review_grant_notices.py` | 記下與取消授權的聊天提示：原話超過 300 字會截斷並標出；沒有變動就沒有提示 |
@@ -91,6 +92,7 @@ tests/
 | `ToukaChat/src/lib/providers/__tests__/StreamRegistryProvider.regenerate.test.tsx` | 送給後端的 `typed`、`edited_from`；重新產生不建新節點、被 hook 擋下還原；無痕不帶 |
 | `ToukaChat/src/hooks/__tests__/useChatStream.appendPoint.test.tsx` | 下一則接在畫面上的最後一則：刪掉重新產生的回覆之後、心跳或別的視窗寫進來之後 |
 | `ToukaChat/e2e-real/regenerate-edit.spec.ts` | 實際驗證：送出、重新產生、刪掉新回覆再接著說、改 AI 的回覆、改自己的話，並核對沙盒資料庫裡的送出紀錄 |
+| `ToukaChat/e2e-real/cite-owner-message.spec.ts` | 實際驗證：在輸入框說過「以後都不用問」，之後靈魂引用那句、審查員看到完整原文並記下，聊天有提示、側欄看得到；Manual 與子代理看不到這個工具 |
 | `ToukaChat/e2e-real/review-grants.spec.ts` | 實際驗證：專案側欄看授權的原話、打開出處、刪掉一筆後重讀也不回來 |
 | `ToukaChat/src/hooks/__tests__/useProjectReviewGrants.test.ts`、`src/components/projects/__tests__/ProjectReviewGrants.test.tsx` | 授權清單的讀與刪、403 不當錯誤、讀不到要說、晚到的舊回應不蓋過；完整原話、看不見的字元標出來、刪之前確認 |
 | `ToukaChat/src/lib/__tests__/stream_tree.origin.test.ts` | 點擊送出在 user 節點寫 `touch`，打字送出的沒有這個欄位 |
