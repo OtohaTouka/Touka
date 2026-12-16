@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { ExternalLink, KeyRound, Trash2 } from 'lucide-react';
@@ -15,9 +15,9 @@ import { ANNOUNCEMENT_KEEP, showHiddenAndBlank } from '@/lib/visible_text';
 import { useProjectReviewGrants, type ReviewGrantRemoval } from '@/hooks/useProjectReviewGrants';
 
 const EMOJI_STYLE = '\ufe0f'; // 表情符號後面的樣式字元，標出來只會干擾
-const LONG_GAP = /\n(?:[ \t]*\n){2,}/g; // 連著好幾行空白：後面的字會被推到要捲動才看得到
+const LONG_GAP = /\n(?:[^\S\n]*\n){2,}/g; // 連著好幾行空白（含全形、不換行空白）：後面的字會被推到要捲動才看得到
 
-/** 看不見或看起來是空白的字元標成跳脫碼，一長串空行縮成一行：貼上的文字藏不住東西。 */
+/** 看不見或看起來是空白的字元標成跳脫碼，一長串空行縮成一行。 */
 const shown = (text: string) => showHiddenAndBlank(text, ANNOUNCEMENT_KEEP + EMOJI_STYLE).replace(LONG_GAP, '\n\n');
 
 /**
@@ -27,6 +27,7 @@ const shown = (text: string) => showHiddenAndBlank(text, ANNOUNCEMENT_KEEP + EMO
 export default function ProjectReviewGrants({ projectId, refresh }: { projectId: string; refresh: number }) {
     const { t } = useTranslation();
     const { grants, failed, code, remove } = useProjectReviewGrants(projectId, refresh);
+    const heading = useRef<HTMLHeadingElement>(null);
 
     if (!failed && grants.length === 0) return null;
 
@@ -34,7 +35,7 @@ export default function ProjectReviewGrants({ projectId, refresh }: { projectId:
         <section className="flex flex-col gap-2" aria-labelledby="project-review-grants-title">
             <div className="flex items-center gap-2 mb-1">
                 <KeyRound className="w-4 h-4 text-primary" />
-                <h3 id="project-review-grants-title" className="text-xs font-black uppercase tracking-widest text-muted-foreground">
+                <h3 ref={heading} tabIndex={-1} id="project-review-grants-title" className="text-xs font-black uppercase tracking-widest text-muted-foreground">
                     {t('projects.review_grants.title')}
                 </h3>
             </div>
@@ -46,7 +47,9 @@ export default function ProjectReviewGrants({ projectId, refresh }: { projectId:
                 </p>
             )}
             <ul className="flex flex-col gap-2">
-                {grants.map((grant) => <GrantItem key={grant.id} grant={grant} remove={remove} />)}
+                {grants.map((grant) => (
+                    <GrantItem key={grant.id} grant={grant} remove={remove} onRemoved={() => heading.current?.focus()} />
+                ))}
             </ul>
         </section>
     );
@@ -55,9 +58,11 @@ export default function ProjectReviewGrants({ projectId, refresh }: { projectId:
 interface GrantItemProps {
     grant: ReviewGrantView;
     remove: (grantId: string) => Promise<ReviewGrantRemoval>;
+    /** 那一筆要消失了：焦點交給這一區的標題，不要掉到頁面最前面。 */
+    onRemoved: () => void;
 }
 
-function GrantItem({ grant, remove }: GrantItemProps) {
+function GrantItem({ grant, remove, onRemoved }: GrantItemProps) {
     const { t } = useTranslation();
     const { sessions } = useSessionList();
     const { handleSwitchSession } = useChat();
@@ -82,7 +87,7 @@ function GrantItem({ grant, remove }: GrantItemProps) {
                 ) : (
                     <span className="text-muted-foreground italic">{t('projects.review_grants.source_gone')}</span>
                 )}
-                <DeleteButton grant={grant} remove={remove} />
+                <DeleteButton grant={grant} remove={remove} onRemoved={onRemoved} />
             </div>
         </li>
     );
@@ -107,7 +112,7 @@ function GrantWords({ grant }: { grant: ReviewGrantView }) {
     );
 }
 
-function DeleteButton({ grant, remove }: GrantItemProps) {
+function DeleteButton({ grant, remove, onRemoved }: GrantItemProps) {
     const { t } = useTranslation();
     const [open, setOpen] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -117,18 +122,22 @@ function DeleteButton({ grant, remove }: GrantItemProps) {
         setBusy(true);
         const result = await remove(grant.id);
         setBusy(false);
-        if (result.ok) toast.success(t('projects.review_grants.deleted'));
-        else toast.error(result.code ? errorMsg(result.code) : t('projects.review_grants.delete_failed'));
+        if (result.ok) {
+            onRemoved();
+            toast.success(t('projects.review_grants.deleted'));
+        } else {
+            toast.error(result.code ? errorMsg(result.code) : t('projects.review_grants.delete_failed'));
+        }
     };
 
     return (
-        <Dialog open={open} onOpenChange={setOpen}>
+        <Dialog open={open} onOpenChange={(next) => setOpen(next && !busy)}>
             <DialogTrigger asChild>
                 <Button
                     size="sm"
                     variant="outline"
                     className="self-end"
-                    disabled={busy}
+                    aria-disabled={busy} // 不用 disabled：視窗關掉時焦點要還給這個按鈕
                     aria-label={t('projects.review_grants.delete_named', { scope: shown(grant.scope_text) })}
                 >
                     <Trash2 className="w-3.5 h-3.5" />

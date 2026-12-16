@@ -1012,8 +1012,9 @@ class SessionService:
     async def current_review_grants(project_id: str) -> list[ReviewGrantView]:
         """這個專案現在有效的授權清單（ADR-0357）；還原還沒收尾時丟例外，不當成沒有.
 
-        先讀再看標記，和 ``project_scope_now`` 同一個理由。
+        讀的前後都看標記：前面擋還原到一半，後面擋讀的途中資料庫被換掉。
         """
+        _refuse_during_restore()
         async with get_async_db() as db:
             current = await review_grants_db.list_current(db, project_id)
         _refuse_during_restore()
@@ -1021,7 +1022,8 @@ class SessionService:
 
     @staticmethod
     async def revoke_review_grant(project_id: str, grant_id: str, revoked_by: str) -> bool:
-        """撤銷一筆；沒有這一筆回 False。還原還沒收尾時丟例外：剛寫進去的可能被備份蓋掉."""
+        """撤銷一筆；沒有這一筆回 False。還原還沒收尾時丟例外：寫進去的可能被備份蓋掉."""
+        _refuse_during_restore()
         async with get_async_db() as db:
             await db.execute("BEGIN IMMEDIATE")
             found = await review_grants_db.revoke_one(db, project_id, grant_id, revoked_by)

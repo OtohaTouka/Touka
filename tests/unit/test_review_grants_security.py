@@ -340,22 +340,43 @@ async def test_grants_do_not_count_while_a_restore_is_unfinished() -> None:
     listing = review_grants.list_review_grants(PROJECT, HUMAN)
     assert await _refused(listing) is ErrorCode.SYSTEM_RESTORE_IN_PROGRESS
     assert await _refused(_delete("g1")) is ErrorCode.SYSTEM_RESTORE_IN_PROGRESS
+    assert (await grants())["g1"]["revoked_seq"] is None  # 說沒刪成就真的沒寫
     await sql("DROP VIEW planted")
     await async_db.session_service.recover_pending_restore()
     assert await _listed() == []
 
 
-async def test_the_marker_is_read_after_the_grants(monkeypatch: pytest.MonkeyPatch) -> None:
-    """先讀再看標記：讀的途中資料庫被換掉，標記一定看得到."""
+@pytest.mark.parametrize("step", ["list_current", "revoke_one"])
+async def test_a_restore_that_starts_halfway_is_noticed(
+    step: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """讀或刪的途中資料庫被換掉：做完再看一次標記."""
     await add_grant("g1")
-    read = review_grants_db.list_current
+    original = getattr(review_grants_db, step)
 
     async def _swapped(*args: Any) -> Any:
-        result = await read(*args)
+        result = await original(*args)
         async_db.session_service.mark_restore_pending()
         return result
 
-    monkeypatch.setattr(review_grants_db, "list_current", _swapped)
+    monkeypatch.setattr(review_grants_db, step, _swapped)
+    listing = step == "list_current"
+    call = review_grants.list_review_grants(PROJECT, HUMAN) if listing else _delete("g1")
+    assert await _refused(call) is ErrorCode.SYSTEM_RESTORE_IN_PROGRESS
+
+
+async def test_a_restore_that_finishes_halfway_is_noticed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """讀到備份裡的清單之後，收尾剛好做完、標記已經拿掉：開始前就看過標記才擋得到."""
+    await add_grant("g1")
+    async_db.session_service.mark_restore_pending()
+    read = review_grants_db.list_current
+
+    async def _finished(*args: Any) -> Any:
+        result = await read(*args)
+        await async_db.session_service.invalidate_restored_sessions()
+        return result
+
+    monkeypatch.setattr(review_grants_db, "list_current", _finished)
     listing = review_grants.list_review_grants(PROJECT, HUMAN)
     assert await _refused(listing) is ErrorCode.SYSTEM_RESTORE_IN_PROGRESS
 

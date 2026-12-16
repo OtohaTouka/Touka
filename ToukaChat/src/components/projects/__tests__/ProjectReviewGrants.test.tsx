@@ -77,17 +77,18 @@ describe('ProjectReviewGrants', () => {
   });
 
   it('看不見的字元標出來；表情符號用的照留', () => {
-    state.grants = [grant({ quote: '只有\u200btest ❤\ufe0f', scope_text: '範圍\u202e' })];
+    state.grants = [grant({ quote: '只有\u200btest\u3164 ❤\ufe0f', scope_text: '範圍\u202e' })];
     render(<ProjectReviewGrants projectId="p1" refresh={0} />);
     const item = screen.getByRole('listitem');
     expect(item.textContent).not.toMatch(/[\u200b\u202e]/);
     expect(item).toHaveTextContent('\\u200b');
+    expect(item).toHaveTextContent('\\u3164'); // 韓文填充字：看起來就是空白
     expect(item).toHaveTextContent('\\u202e');
     expect(item).toHaveTextContent('❤\ufe0f');
   });
 
-  it('貼上的一長串空行縮成一行，後面的字不會被推到看不見', () => {
-    state.grants = [grant({ quote: `看日誌${'\n \n'.repeat(30)}以後都不用問` })];
+  it.each([' ', '\t', '\u3000', '\u00a0'])('貼上的一長串空行（含 %j）縮成一行，後面的字不會被推到看不見', (blank) => {
+    state.grants = [grant({ quote: `看日誌${`\n${blank}\n`.repeat(30)}以後都不用問` })];
     render(<ProjectReviewGrants projectId="p1" refresh={0} />);
     expect(screen.getByRole('listitem').querySelector('blockquote')?.textContent).toBe('看日誌\n\n以後都不用問');
   });
@@ -117,7 +118,10 @@ describe('ProjectReviewGrants', () => {
     render(<ProjectReviewGrants projectId="p1" refresh={0} />);
     fireEvent.click(deleteButton());
     fireEvent.click(screen.getByRole('button', { name: text('confirm') }));
-    await waitFor(() => expect(deleteButton()).toBeDisabled());
+    await waitFor(() => expect(deleteButton()).toHaveAttribute('aria-disabled', 'true'));
+    fireEvent.click(deleteButton());
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(remove).toHaveBeenCalledTimes(1);
   });
 
   it('按刪除先問；取消就不刪', () => {
@@ -130,16 +134,21 @@ describe('ProjectReviewGrants', () => {
     expect(remove).not.toHaveBeenCalled();
   });
 
-  it('確認 → 刪那一筆、關掉視窗、說刪掉了', async () => {
-    remove.mockResolvedValueOnce({ ok: true });
+  it('確認 → 關掉視窗、刪那一筆、說刪掉了；焦點不掉到頁面最前面', async () => {
+    let finish: (result: { ok: boolean }) => void = () => {};
+    remove.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
     state.grants = [grant({ id: 'g0' }), grant()];
     render(<ProjectReviewGrants projectId="p1" refresh={0} />);
     fireEvent.click(deleteButton(1));
     fireEvent.click(screen.getByRole('button', { name: text('confirm') }));
+    await waitFor(() => expect(deleteButton(1)).toHaveFocus());
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(toast.success).not.toHaveBeenCalled();
+    finish({ ok: true });
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith(text('deleted')));
     expect(remove).toHaveBeenCalledTimes(1);
     expect(remove).toHaveBeenCalledWith('g1');
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: text('title') })).toHaveFocus();
   });
 
   it.each([
@@ -151,6 +160,7 @@ describe('ProjectReviewGrants', () => {
     fireEvent.click(deleteButton());
     fireEvent.click(screen.getByRole('button', { name: text('confirm') }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(message()));
+    expect(deleteButton()).toHaveFocus();
     expect(toast.success).not.toHaveBeenCalled();
   });
 });
