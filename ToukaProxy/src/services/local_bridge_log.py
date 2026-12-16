@@ -126,13 +126,13 @@ class HelperConnectionLog:
     def lease(
         self, before: str | None, now: LocalLeaseReport | None, refused: LocalLeaseReport | None
     ) -> None:
-        """Poll 回報的租約；``before`` 是手上的編號，``refused`` 是 Touka 不收、要求結束的。"""
+        """Poll 回報的租約；``before`` 是手上的編號，``refused`` 是不算數的。"""
         if refused is not None:
             if refused.id != self._ending_lease:
                 self._ending_lease = refused.id
                 self.write(
-                    "was asked to end lease %.6s: "
-                    "the paired person's identity check is off or cannot be read",
+                    "reports lease %.6s, which does not count: the paired account "
+                    "cannot be used or read, or the helper is too old to be told about it",
                     refused.id,
                     kind="lease_refused",
                 )

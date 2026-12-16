@@ -35,8 +35,15 @@ _NONCE_PATTERN: Final = r"^[A-Za-z0-9_-]{22}$"
 INSTANCE_PATTERN: Final = _NONCE_PATTERN
 # 協議第 5 版：打招呼時小幫手帶的鑰匙編號（配對鑰匙單向算出的 16 個十六進位字元）
 _KEY_ID_PATTERN: Final = r"^[0-9a-f]{16}$"
-# 小幫手回報的租約最長 24 小時（上層計畫：租約 end ≤ start + 24h）
-MAX_LEASE_SECONDS: Final = 24 * 60 * 60
+# 小幫手回報的租約最長 7 天（ADR-0353 PR 3c-2）
+MAX_LEASE_SECONDS: Final = 7 * 24 * 60 * 60
+# poll 回覆裡的帳號標記（ADR-0353 PR 3c-2）：64 個十六進位字元，或這兩個字
+ACCOUNT_BLOCKED: Final = "blocked"
+ACCOUNT_UNKNOWN: Final = "unknown"
+_ACCOUNT_PATTERN: Final = rf"^(?:[0-9a-f]{{64}}|{ACCOUNT_BLOCKED}|{ACCOUNT_UNKNOWN})$"
+# 看得懂帳號標記的第一版小幫手。協議版號不變，更舊的多收到一個欄位就會整個斷線
+_ACCOUNT_HELPER_VERSION: Final = (0, 8, 3)
+_HELPER_VERSION: Final = re.compile(r"([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})")
 # poll 回覆原文的章放在這個標頭（小幫手 protocol.py 也是這一份，parity 測試核對）
 SIGNATURE_HEADER: Final = "X-Touka-Local-Signature"
 _NO_CONTROL_CHARS: Final = r"^[^\x00-\x1f\x7f]+$"
@@ -51,6 +58,12 @@ RevokeChange = Literal["remove", "read_only"]
 DecidedByMode = Literal["user_card", "auto_review", "yolo"]
 # 開放請求的章（ADR-0320）：只證明是 Touka 送的，小幫手一定跳視窗
 DecidedByOpenRequest = Literal["owner_request"]
+
+
+def helper_reads_account(version: str) -> bool:
+    """這一版小幫手看不看得懂 ``account``。比數字，不比字串；看不懂的版本當成不支援。"""
+    found = _HELPER_VERSION.fullmatch(version)
+    return found is not None and tuple(map(int, found.groups())) >= _ACCOUNT_HELPER_VERSION
 
 
 class _Strict(BaseModel):
@@ -120,21 +133,24 @@ class LocalJob(_Strict):
 
 
 class LocalEndLease(_Strict):
-    """要小幫手結束租約。``lease_id`` 是 None 時不論哪個租約都結束（本人驗證不 OK 時）。"""
+    """配對的人在設定頁要小幫手結束這個租約。"""
 
-    lease_id: str | None = Field(default=None, pattern=_NONCE_PATTERN)
+    lease_id: str = Field(pattern=_NONCE_PATTERN)
 
 
 class LocalPollResponse(_Strict):
     """下一件工作、已經不用做的工作編號、主機上已經掛進容器的路徑、要不要結束租約。
 
     第 5 版起回覆原文由 Touka 蓋章（標頭 ``X-Touka-Local-Signature``），小幫手核對過才照做。
+    ``account`` 是配對的帳號現在的標記，小幫手拿來比和開租約時同不同（ADR-0353 PR 3c-2）；
+    只送給看得懂的小幫手，送給舊的回覆裡沒有這個欄位。
     """
 
     job: LocalJob | None = None
     cancelled: list[str] = Field(default_factory=list)
     host_mount_roots: list[str] = Field(default_factory=list)
     end_lease: LocalEndLease | None = None
+    account: str | None = Field(default=None, pattern=_ACCOUNT_PATTERN)
 
 
 class LocalLeaseStatus(_Strict):

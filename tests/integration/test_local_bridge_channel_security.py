@@ -17,14 +17,20 @@ import pytest
 from fastapi.testclient import TestClient
 from src.main import app
 from src.models.identity import AgentIdentity
-from src.models.local_bridge import PROTOCOL_VERSION, LocalPairingRecord
+from src.models.local_bridge import (
+    ACCOUNT_BLOCKED,
+    ACCOUNT_UNKNOWN,
+    MAX_LEASE_SECONDS,
+    PROTOCOL_VERSION,
+    LocalPairingRecord,
+)
 from src.routers import local_bridge as router_module
 from src.services import local_bridge_log
 from src.services.identity_router import get_verified_identity
 from src.services.local_bridge import LocalBridge
 from src.services.local_bridge_log import Refusal
 from src.services.local_bridge_pairing import LocalPairingStore
-from src.services.local_lease_signal import local_exec_step_up_ok
+from src.services.local_lease_signal import read_paired_account
 from src.utils.local_bridge_signing import key_id, sign_hello, sign_poll
 from src.utils.local_bridge_token import hash_token
 from touka_local.protocol import SIGNATURE_HEADER, error_name
@@ -44,6 +50,10 @@ OPEN_URL = "/v1/local-bridge/open-requests"
 ORIGIN = {"Origin": "http://localhost:3001"}
 NONCE = "N" * 22
 LEASE_ID = "L" * 22
+MARK = "a" * 64
+# 看得懂帳號標記的第一版小幫手，與 Owner 12/15 裝的那一版
+NEW_HELPER = "0.8.3"
+OLD_HELPER = "0.8.1"
 
 
 @pytest.fixture
@@ -53,8 +63,8 @@ def wired(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[LocalPairi
     monkeypatch.setattr(router_module, "get_local_bridge", lambda: bridge)
     monkeypatch.setattr(router_module, "get_local_pairing_store", lambda: store)
     monkeypatch.setattr(router_module, "POLL_HOLD_SECONDS", 0)
-    # 預設配對的人本人驗證 OK；要看結束訊號的測試再換掉
-    monkeypatch.setattr(router_module, "local_exec_step_up_ok", lambda _human: True)
+    # 預設配對的人帳號能用；要看別的情況的測試再換掉
+    monkeypatch.setattr(router_module, "read_paired_account", lambda _human: MARK)
     yield store
     app.dependency_overrides.clear()
 
@@ -81,11 +91,16 @@ def _hello(
 
 
 def _poll(
-    client: TestClient, token: str, *, nonce: str = NONCE, lease: dict[str, Any] | None = None
+    client: TestClient,
+    token: str,
+    *,
+    nonce: str = NONCE,
+    lease: dict[str, Any] | None = None,
+    version: str = NEW_HELPER,
 ) -> Any:
     body = {
         "protocol": PROTOCOL_VERSION,
-        "helper_version": "0.8.0",
+        "helper_version": version,
         "helper_nonce": nonce,
         "lease": lease,
     }
@@ -282,6 +297,8 @@ def test_ending_the_lease_reaches_the_helper(client: TestClient) -> None:
     reply = _poll(client, token, lease={"id": LEASE_ID, "remaining_seconds": 3590})
     assert reply.json()["end_lease"] == {"lease_id": LEASE_ID}
     reply = _poll(client, token, lease=None)
+    assert reply.json()["end_lease"] == {"lease_id": LEASE_ID}, "沒回報不代表放掉了"
+    reply = _poll(client, token, lease={"id": "M" * 22, "remaining_seconds": 3600})
     assert reply.json()["end_lease"] is None
 
 
@@ -322,7 +339,7 @@ def test_only_the_paired_human_sees_or_ends_the_lease(
     [
         {"id": "short", "remaining_seconds": 60},
         {"id": LEASE_ID, "remaining_seconds": 0},
-        {"id": LEASE_ID, "remaining_seconds": 86401},
+        {"id": LEASE_ID, "remaining_seconds": MAX_LEASE_SECONDS + 1},
         {"id": LEASE_ID},
     ],
 )
@@ -331,117 +348,173 @@ def test_a_malformed_lease_report_is_refused(client: TestClient, lease: dict[str
     assert _poll(client, token, lease=lease).status_code == 422
 
 
-# --- 本人驗證不 OK 就結束租約（ADR-0353 決定 8） ---
+def test_a_seven_day_lease_is_accepted(client: TestClient) -> None:
+    token, _key = _pair(client)
+    lease = {"id": LEASE_ID, "remaining_seconds": 7 * 24 * 3600}
+    assert _poll(client, token, lease=lease).status_code == 200
+    assert client.get(LEASE_URL).json()["remaining_seconds"] == 7 * 24 * 3600
+
+
+# --- 帳號標記（ADR-0353 PR 3c-2） ---
 
 LEASE = {"id": LEASE_ID, "remaining_seconds": 3600}
 
 
-def _asking(monkeypatch: pytest.MonkeyPatch, answer: bool) -> list[str]:
-    asked: list[str] = []
+def _answering(monkeypatch: pytest.MonkeyPatch, *answers: str) -> list[str | None]:
+    """帳號標記照順序回這幾個（最後一個一直用），並記下問了誰。"""
+    asked: list[str | None] = []
+    left = list(answers)
 
-    def _check(human_id: str) -> bool:
+    def _account(human_id: str | None) -> str:
         asked.append(human_id)
-        return answer
+        return left.pop(0) if len(left) > 1 else left[0]
 
-    monkeypatch.setattr(router_module, "local_exec_step_up_ok", _check)
+    monkeypatch.setattr(router_module, "read_paired_account", _account)
     return asked
 
 
-def test_a_lease_ends_when_step_up_is_not_ok(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("account", [MARK, ACCOUNT_BLOCKED, ACCOUNT_UNKNOWN])
+def test_the_account_is_in_the_signed_reply(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, account: str
 ) -> None:
     token, key = _pair(client)
-    asked = _asking(monkeypatch, False)
-    reply = _poll(client, token, lease=LEASE)
-    assert reply.status_code == 200
-    assert reply.json()["end_lease"] == {"lease_id": None}
-    # 結束訊號在蓋章的原文裡
+    asked = _answering(monkeypatch, account)
+    reply = _poll(client, token)
+    assert reply.json()["account"] == account
     assert reply.headers[SIGNATURE_HEADER] == sign_poll(key, nonce=NONCE, body=reply.content)
     assert asked == [ADMIN.agent_id]
 
 
-def test_a_lease_being_ended_for_step_up_is_not_shown_as_active(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """本人驗證不 OK 時 Touka 自己要求結束：不把那個租約記成有效（之後的閘門不會誤用）。"""
-    token, _key = _pair(client)
-    _asking(monkeypatch, False)
+def _with_a_job(client: TestClient, token: str, version: str) -> Any:
+    with ThreadPoolExecutor() as pool:
+        asking = pool.submit(client.post, OPEN_URL, json={"path": "相片/家 2026"}, headers=ORIGIN)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            reply = _poll(client, token, version=version)
+            if reply.json()["job"] is not None:
+                break
+        client.delete("/v1/local-bridge/pairing")
+        asking.result(10)
+    return reply
+
+
+def _with_an_end(client: TestClient, token: str, version: str) -> Any:
+    # 只有看得懂標記的小幫手，租約才算有效、設定頁才要求得了結束
     _poll(client, token, lease=LEASE)
+    client.post(END_URL, json={"lease_id": LEASE_ID}, headers=ORIGIN)
+    return _poll(client, token, lease=LEASE, version=version)
+
+
+def _with_a_cancel(client: TestClient, token: str, version: str) -> Any:
+    router_module.get_local_bridge()._cancelled.append("x1")
+    return _poll(client, token, version=version)
+
+
+@pytest.mark.parametrize("version", [OLD_HELPER, "0.8.2", "e2e"])
+@pytest.mark.parametrize("ask", [_poll, _with_a_job, _with_a_cancel, _with_an_end])
+def test_an_older_helper_gets_exactly_the_old_fields(
+    client: TestClient, ask: Callable[..., Any], version: str
+) -> None:
+    """協議版號沒有變，舊的小幫手看到多一個或少一個欄位就整個斷線（DEV-A 實跑）。
+
+    欄位寫死在這裡，不從模型或小幫手的常數推：那兩個會跟著一起改。
+    """
+    token, _key = _pair(client)
+    _poll(client, token, version=version)
+    reply = ask(client, token, version=version)
+    assert reply.status_code == 200
+    body = reply.json()
+    assert set(body) == {"job", "cancelled", "host_mount_roots", "end_lease"}
+    assert (body["job"] is not None) == (ask is _with_a_job)
+    assert body["cancelled"] == (["x1"] if ask is _with_a_cancel else [])
+    assert body["end_lease"] == ({"lease_id": LEASE_ID} if ask is _with_an_end else None)
+
+
+def test_the_new_helper_gets_one_more_field(client: TestClient) -> None:
+    token, _key = _pair(client)
+    assert set(_poll(client, token).json()) == {
+        "job",
+        "cancelled",
+        "host_mount_roots",
+        "end_lease",
+        "account",
+    }
+
+
+@pytest.mark.parametrize("account", [ACCOUNT_BLOCKED, ACCOUNT_UNKNOWN])
+def test_a_lease_without_a_usable_account_is_not_active(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, account: str
+) -> None:
+    """不記成有效：設定頁與之後的閘門都不會把它當成還在。結束是小幫手自己看標記做的。"""
+    token, _key = _pair(client)
+    asked = _answering(monkeypatch, account)
+    reply = _poll(client, token, lease=LEASE)
+    assert reply.json()["end_lease"] is None
     assert client.get(LEASE_URL).json()["state"] == "none"
-    _asking(monkeypatch, True)
+    assert asked == [ADMIN.agent_id] * 2
+    _answering(monkeypatch, MARK)
     _poll(client, token, lease=LEASE)
     assert client.get(LEASE_URL).json()["state"] == "active"
 
 
-def test_a_lease_stays_when_step_up_is_ok(
+def test_an_end_survives_an_unreadable_account(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """按了結束、回了 ``ending``，下一次剛好讀不到帳號：要求還在（兩位 DEV-B 都重現過）。"""
     token, _key = _pair(client)
-    asked = _asking(monkeypatch, True)
-    assert _poll(client, token, lease=LEASE).json()["end_lease"] is None
-    assert asked == [ADMIN.agent_id]
+    _poll(client, token, lease=LEASE)
+    ended = client.post(END_URL, json={"lease_id": LEASE_ID}, headers=ORIGIN)
+    assert ended.json()["status"] == "ending"
+    _answering(monkeypatch, ACCOUNT_UNKNOWN)
+    assert _poll(client, token, lease=LEASE).json()["end_lease"] == {"lease_id": LEASE_ID}
+    assert _poll(client, token).json()["end_lease"] == {"lease_id": LEASE_ID}
+    _answering(monkeypatch, MARK)
+    assert _poll(client, token, lease=LEASE).json()["end_lease"] == {"lease_id": LEASE_ID}
 
 
-def test_step_up_is_read_off_the_event_loop(
+def test_a_lease_from_an_older_helper_is_never_active(client: TestClient) -> None:
+    """舊的小幫手收不到標記，改了密碼也不會自己結束。"""
+    token, _key = _pair(client)
+    _poll(client, token, lease=LEASE, version="0.8.2")
+    assert client.get(LEASE_URL).json()["state"] == "none"
+
+
+def test_the_account_sent_is_read_after_the_wait(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """等工作的那幾秒可能剛好改密碼：送出的是回覆前一刻的。"""
+    token, _key = _pair(client)
+    asked = _answering(monkeypatch, MARK, ACCOUNT_BLOCKED)
+    assert _poll(client, token, lease=LEASE).json()["account"] == ACCOUNT_BLOCKED
+    assert len(asked) == 2
+
+
+def test_the_account_is_read_off_the_event_loop(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """讀使用者檔是阻塞的檔案讀取：放到執行緒，不卡住其他請求。"""
     where: list[str] = []
 
-    def _check(_human_id: str) -> bool:
+    def _account(_human_id: str | None) -> str:
         try:
             asyncio.get_running_loop()
         except RuntimeError:
             where.append("thread")
         else:
             where.append("event loop")
-        return True
+        return MARK
 
-    monkeypatch.setattr(router_module, "local_exec_step_up_ok", _check)
+    monkeypatch.setattr(router_module, "read_paired_account", _account)
     token, _key = _pair(client)
     _poll(client, token, lease=LEASE)
-    assert where == ["thread"]
+    assert where == ["thread", "thread"]
 
 
-def test_step_up_is_only_read_while_a_lease_is_reported(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_real_lookup_is_wired(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """沙盒的使用者檔裡沒有這個人：真的查詢不會給出標記。"""
     token, _key = _pair(client)
-    asked = _asking(monkeypatch, False)
-    assert _poll(client, token, lease=None).json()["end_lease"] is None
-    assert asked == []
-
-
-def test_step_up_ending_reaches_any_lease_even_after_an_ask_to_end(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """配對的人要結束 L 之後，本人驗證又不 OK：不綁編號的結束比較強。"""
-    token, _key = _pair(client)
-    _poll(client, token, lease=LEASE)
-    assert client.post(END_URL, json={"lease_id": LEASE_ID}, headers=ORIGIN).status_code == 200
-    _asking(monkeypatch, False)
-    assert _poll(client, token, lease=LEASE).json()["end_lease"] == {"lease_id": None}
-
-
-def test_the_end_signal_is_sent_without_waiting(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """要結束時不等滿一次 poll 的時間，馬上回。"""
-    token, _key = _pair(client)
-    monkeypatch.setattr(router_module, "POLL_HOLD_SECONDS", 30)
-    _asking(monkeypatch, False)
-    started = time.monotonic()
-    assert _poll(client, token, lease=LEASE).json()["end_lease"] == {"lease_id": None}
-    assert time.monotonic() - started < 10
-
-
-def test_an_unknown_person_ends_the_lease_with_the_real_lookup(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """沙盒的使用者檔裡沒有這個人：真的查詢回「不 OK」，往收緊的方向。"""
-    token, _key = _pair(client)
-    monkeypatch.setattr(router_module, "local_exec_step_up_ok", local_exec_step_up_ok)
-    assert _poll(client, token, lease=LEASE).json()["end_lease"] == {"lease_id": None}
+    monkeypatch.setattr(router_module, "read_paired_account", read_paired_account)
+    assert _poll(client, token).json()["account"] in (ACCOUNT_BLOCKED, ACCOUNT_UNKNOWN)
 
 
 # --- 連線紀錄：只寫日誌，不改回應與設定頁 ---
@@ -486,7 +559,7 @@ def test_a_connecting_helper_is_logged(client: TestClient, logged: Callable[[], 
     logged()
     _poll(client, token)
     _poll(client, token)
-    assert logged() == ["Local helper connected (version 0.8.0)"]
+    assert logged() == [f"Local helper connected (version {NEW_HELPER})"]
 
 
 def test_bad_tokens_are_logged_once(client: TestClient, logged: Callable[[], list[str]]) -> None:
@@ -549,18 +622,18 @@ def test_a_helper_newer_than_touka_is_logged_at_the_greeting(
     assert client.get("/v1/local-bridge/status").json()["version_problem"] is None
 
 
-def test_a_lease_ended_for_step_up_is_logged_once(
+def test_a_lease_that_does_not_count_is_logged_once(
     client: TestClient, logged: Callable[[], list[str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     token, _key = _pair(client)
     _poll(client, token, lease=LEASE)
     logged()
-    _asking(monkeypatch, False)
+    _answering(monkeypatch, ACCOUNT_BLOCKED)
     for lease in (LEASE, LEASE, None):
         _poll(client, token, lease=lease)
     found = logged()
     assert len(found) == 1
-    assert found[0].startswith("Local helper was asked to end lease LLLLLL: ")
+    assert found[0].startswith("Local helper reports lease LLLLLL, which does not count: ")
 
 
 def test_a_poll_whose_pairing_changed_is_logged(
@@ -596,12 +669,12 @@ def test_the_connection_log_has_no_secrets_or_names(
     _poll(client, old_token)
     _poll(client, token, lease=LEASE)
     client.post(END_URL, json={"lease_id": LEASE_ID}, headers=ORIGIN)
-    _asking(monkeypatch, False)
+    _answering(monkeypatch, ACCOUNT_BLOCKED)
     _poll(client, token, lease=LEASE)
     client.delete("/v1/local-bridge/pairing")
     text = caplog.text
     assert text.count("Local helper ") >= 9
-    secrets: list[str] = [LEASE_ID, PAIRER.agent_id]
+    secrets: list[str] = [LEASE_ID, MARK, PAIRER.agent_id]
     for one_token, one_key in ((old_token, old_key), (token, key)):
         key_text = base64.urlsafe_b64encode(one_key).decode().rstrip("=")
         secrets += [one_token, key_text, one_key.hex(), key_id(one_key), hash_token(one_token)]

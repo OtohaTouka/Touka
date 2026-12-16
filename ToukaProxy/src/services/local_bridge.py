@@ -234,7 +234,8 @@ class LocalBridge:
         # 小幫手回報的租約（編號, 用 Touka 時鐘算的到期時間）與「要結束哪個」，只在記憶體。
         # 只供參考：真正決定能不能跑的是小幫手；有權杖的人也能假造回報。
         self._lease: tuple[str, float] | None = None
-        self._end_lease_id: str | None = None
+        # 配對的人要結束的租約（編號、它自己到期的時間）
+        self._end_lease: tuple[str, float] | None = None
         self.log = HelperConnectionLog(clock)
 
     def _seen_recently(self) -> bool:
@@ -275,8 +276,8 @@ class LocalBridge:
     def lease_active(self) -> bool:
         """小幫手在線、回報有租約、還沒到期。
 
-        只反映小幫手的回報（本人驗證不 OK 時路由不記租約）；PR 6 的閘門用它之外，
-        派工當下還要另外嚴格查本人驗證（ADR-0353）。
+        只反映小幫手的回報（配對的帳號不能用時路由不記租約）。PR 6 的閘門用它之外，派工當下
+        還要另外嚴格查帳號，並把帳號標記與租約編號綁進工作的章（ADR-0353「之後的 PR」）。
         """
         lease = self._lease
         return self.online and lease is not None and self._clock() < lease[1]
@@ -294,25 +295,32 @@ class LocalBridge:
         lease = self._lease
         if lease is None or lease[0] != lease_id or not self.lease_active():
             return False
-        if self._end_lease_id != lease_id:
+        if self._end_lease is None:
             self.log.write("was asked to end lease %.6s from the settings page", lease_id)
-        self._end_lease_id = lease_id
+        self._end_lease = lease
         self._notify()
         return True
 
     def _note_lease(self, lease: LocalLeaseReport | None, refused: LocalLeaseReport | None) -> None:
-        """記下這次 poll 回報的租約。小幫手放掉或換了租約，「要結束」就清掉。"""
+        """記下這次 poll 回報的租約。
+
+        「要結束」留到小幫手回報別的編號、換配對，或那個租約到期。沒回報不代表放掉了：暫停中、
+        剛重開的小幫手也不回報。
+        """
         self.log.lease(None if self._lease is None else self._lease[0], lease, refused)
         if lease is None:
             self._lease = None
         else:
             self._lease = (lease.id, self._clock() + lease.remaining_seconds)
-        if lease is None or lease.id != self._end_lease_id:
-            self._end_lease_id = None
+        reported = lease or refused
+        if reported is not None and self._end_lease and reported.id != self._end_lease[0]:
+            self._end_lease = None
 
     def _end_lease_reply(self) -> LocalEndLease | None:
-        lease_id = self._end_lease_id
-        return None if lease_id is None else LocalEndLease(lease_id=lease_id)
+        end = self._end_lease
+        if end is None or self._clock() >= end[1]:
+            return None
+        return LocalEndLease(lease_id=end[0])
 
     def accept_report(self, generation: int, report: LocalFolderReport) -> None:
         """收下小幫手回報的開放名單。別的配對的、同一次啟動裡較舊的都不收。"""
@@ -413,7 +421,7 @@ class LocalBridge:
         self._report = None
         self._mismatch = None
         self._lease = None
-        self._end_lease_id = None
+        self._end_lease = None
         self.log.reset()
         for job in self._jobs.values():
             job.result = _failure(CODE_RESULT_UNKNOWN if job.may_have_run else CODE_PAIRING_CHANGED)
@@ -457,8 +465,8 @@ class LocalBridge:
     ) -> LocalPollResponse | None:
         """等下一件工作。回 None 表示這個權杖世代已經作廢。
 
-        要結束租約時馬上回，不等；小幫手放掉租約後下一次 poll 就不再帶。
-        ``refused_lease`` 是小幫手回報、Touka 不收的租約，只寫日誌。
+        小幫手回報了要結束的租約時馬上回，不等；沒回報時照樣帶著，但照平常等。
+        ``refused_lease`` 是小幫手回報、但不算數的租約，只寫日誌。
         """
         if self._generation is None:
             self._generation = generation
@@ -481,17 +489,17 @@ class LocalBridge:
             job = self._next_job()
             cancelled = self._drain_cancelled()
             end_lease = self._end_lease_reply()
-            if job is not None or cancelled or end_lease is not None:
+            # 回報了別的租約時要求已經清掉，所以還在就是同一個
+            ending = end_lease is not None and (lease or refused_lease) is not None
+            # 假時鐘不會自己走，實際經過時間也算，測試和實際都不會卡住
+            elapsed = _monotonic_seconds() - started
+            remaining = min(deadline - self._clock(), hold - elapsed)
+            if job is not None or cancelled or ending or remaining <= 0:
                 return LocalPollResponse(
                     job=self._describe(job) if job is not None else None,
                     cancelled=cancelled,
                     end_lease=end_lease,
                 )
-            # 假時鐘不會自己走，實際經過時間也算，測試和實際都不會卡住
-            elapsed = _monotonic_seconds() - started
-            remaining = min(deadline - self._clock(), hold - elapsed)
-            if remaining <= 0:
-                return LocalPollResponse()
             await self._wait(remaining)
 
     async def submit(

@@ -7,8 +7,11 @@ import re
 from pathlib import Path
 from typing import get_args
 
+import pytest
 from src.core.exceptions import ErrorCode
 from src.models.local_bridge import (
+    ACCOUNT_BLOCKED,
+    ACCOUNT_UNKNOWN,
     MAX_CONTAINED_NAMES,
     MAX_ERROR_MESSAGE_CHARS,
     MAX_JOB_RESULT_BYTES,
@@ -36,6 +39,7 @@ from src.models.local_bridge import (
     LocalPollResponse,
     LocalRevokeRequest,
     RevokeChange,
+    helper_reads_account,
 )
 from src.services.local_bridge import (
     CODE_ALREADY_OPEN,
@@ -54,7 +58,10 @@ from src.utils.local_bridge_signing import (
     DECIDED_BY_MODES,
     DECIDED_BY_OPEN_REQUEST,
 )
+from touka_local import __version__ as helper_version
+from touka_local.protocol import parse_poll_response
 
+_EMPTY_REPLY = {"job": None, "cancelled": [], "host_mount_roots": [], "end_lease": None}
 HELPER = Path(__file__).resolve().parents[2] / "ToukaLocal" / "touka_local"
 
 
@@ -98,7 +105,9 @@ def test_actions_match() -> None:
 def test_fields_match() -> None:
     helper = _constants("protocol.py")
     assert helper["POLL_REQUEST_FIELDS"] == frozenset(LocalPollRequest.model_fields)
-    assert helper["POLL_RESPONSE_FIELDS"] == frozenset(LocalPollResponse.model_fields)
+    always, optional = helper["POLL_RESPONSE_FIELDS"], helper["OPTIONAL_POLL_RESPONSE_FIELDS"]
+    assert always | optional == frozenset(LocalPollResponse.model_fields)
+    assert not always & optional
     assert helper["JOB_FIELDS"] == frozenset(LocalJob.model_fields)
     assert helper["RESULT_FIELDS"] == frozenset(LocalJobResult.model_fields)
 
@@ -180,10 +189,39 @@ def test_protocol_five_constants_match() -> None:
     assert helper["HELLO_RESPONSE_FIELDS"] == frozenset(LocalHelloResponse.model_fields)
     assert helper["LEASE_FIELDS"] == frozenset(LocalLeaseReport.model_fields)
     assert helper["END_LEASE_FIELDS"] == frozenset(LocalEndLease.model_fields)
-    assert helper["MAX_LEASE_SECONDS"] == MAX_LEASE_SECONDS
+    assert helper["MAX_LEASE_SECONDS"] == MAX_LEASE_SECONDS == 7 * 24 * 60 * 60
     assert helper["SIGNATURE_HEADER"] == SIGNATURE_HEADER
     for name in ("ACT_HELLO", "ACT_POLL", "CHANNEL_KEY_LABEL", "KEY_ID_LABEL", "KEY_ID_CHARS"):
         assert signing[name] == getattr(touka_signing, name)
+
+
+def test_the_account_mark_matches() -> None:
+    """帳號標記（ADR-0353 PR 3c-2）：協議版號不變，所以要分得出哪一版小幫手看得懂這個欄位."""
+    helper = _constants("protocol.py")
+    assert helper["OPTIONAL_POLL_RESPONSE_FIELDS"] == {"account"}
+    assert helper["ACCOUNT_BLOCKED"] == ACCOUNT_BLOCKED
+    assert helper["ACCOUNT_UNKNOWN"] == ACCOUNT_UNKNOWN
+    for value in ("a" * 64, ACCOUNT_BLOCKED, ACCOUNT_UNKNOWN):
+        assert LocalPollResponse(account=value).account == value
+        assert parse_poll_response({**_EMPTY_REPLY, "account": value}).account == value
+    assert helper_reads_account(helper_version), "現在這一版小幫手要收得到標記"
+
+
+@pytest.mark.parametrize("version", ["0.8.3", "0.8.10", "0.10.0", "1.0.0"])
+def test_newer_helpers_read_the_account_mark(version: str) -> None:
+    assert helper_reads_account(version)
+
+
+@pytest.mark.parametrize(
+    "version",
+    [
+        *("0.8.2", "0.8.1", "0.7.9", "0.8", "1.0", "e2e", ""),
+        *("v0.8.3", "0.8.3 ", "0.8.3-rc1", "０.８.３"),
+    ],
+)
+def test_older_or_odd_versions_do_not(version: str) -> None:
+    """看不懂的版本當成不支援：多送一個欄位，舊的小幫手會整個斷線。"""
+    assert not helper_reads_account(version)
 
 
 def test_the_mismatch_poll_stays_accepted() -> None:

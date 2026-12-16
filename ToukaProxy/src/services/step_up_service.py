@@ -71,11 +71,6 @@ def any_user_enrolled(users: Iterable[User]) -> bool:
     return any(is_step_up_enrolled(u) for u in users)
 
 
-def has_usable_method(user: User) -> bool:
-    """現在有能用的方式：待確認的不算，恢復進行中都不算，沒登記也是 False（ADR-0353 決定 8）。"""
-    return core.has_usable(user, core.current_time())
-
-
 def any_admin_enrolled(users: Iterable[User]) -> bool:
     """有啟用中的管理員打開了本人驗證（PR 2a D6 的觸發條件；只剩待確認方式的也算）."""
     return any(u.role == "admin" and u.is_active and is_step_up_enrolled(u) for u in users)

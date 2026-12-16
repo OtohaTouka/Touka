@@ -67,6 +67,7 @@ _HTTP_OK: Final = 200
 _HTTP_UNAUTHORIZED: Final = 401
 _HTTP_NOT_FOUND: Final = 404
 _HTTP_CONFLICT: Final = 409
+_HTTP_UNPROCESSABLE: Final = 422
 # socket.SHUT_RDWR；能力邊界不准匯入 socket
 _SHUT_RDWR: Final = 2
 _CONNECTION_FAILURES: Final = (OSError, http.client.HTTPException)
@@ -88,6 +89,10 @@ class ProtocolMismatch(Exception):
 
 class ConnectionLost(Exception):
     """連不上 Touka。"""
+
+
+class LeaseNotAccepted(ConnectionLost):
+    """帶著租約的 poll 被說格式不對：舊的 Touka 不收這麼長的租約。沒有章，只能拿來暫停租約。"""
 
 
 class NotTouka(Exception):
@@ -404,6 +409,8 @@ class ToukaClient:
             # 冒充者可以拿它叫人重裝；真的是 Touka 中途升級，下一次打招呼會說（ADR-0353）
             if exc.code == _HTTP_CONFLICT and exc.body_error == ERROR_NEEDS_NEW_PAIRING:
                 raise HelloRefused(_HELLO_REFUSALS[exc.body_error]) from exc
+            if exc.code == _HTTP_UNPROCESSABLE and lease is not None:
+                raise LeaseNotAccepted from exc
             raise ConnectionLost from exc
         except _CONNECTION_FAILURES as exc:
             raise ConnectionLost from exc

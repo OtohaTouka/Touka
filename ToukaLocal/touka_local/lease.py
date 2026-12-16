@@ -1,10 +1,12 @@
-"""每天的租約（ADR-0353 PR 3c-1）：之後的版本只有租約開著時，才讓靈魂在電腦上跑程式.
+"""租約（ADR-0353 PR 3c-1、3c-2）：之後的版本只有租約開著時，才讓靈魂在電腦上跑程式.
 
-- 只有人在電腦前、驗證過才開得了（``start_lease`` 要驗證碼換來的證明物件）。
-- 變成無效就是終點：到期、時鐘撥回、配對或驗證換了，都寫結束紀錄，之後時鐘校正回來也不會復活。
-- 「被看見」、還沒收到掛載位置、驗證檔暫時讀不到：只暫停回報，不結束。
+- 只有人在系統匣按「開始租約」、在確認框按確定才開得了，一次 7 天。跳框前先拿一張 ``StartTicket``
+  記下當時的狀況，按確定時有任何一樣不同、或框開太久，就不開。
+- 變成無效就是終點：到期、時鐘撥回、配對換了、Touka 帳號變了或不能用，都寫結束紀錄，之後不會復活。
+- 「被看見」、還沒收到掛載位置、暫時不知道帳號現在的狀況：只暫停回報，不結束。
 - 結束先改記憶體（從這一刻起不回報），再寫結束紀錄；寫不進去就改成刪掉正式檔，刪不掉每個 tick 重試。
-- 租約檔讀不到（不是不存在）時當成「不知道」：不回報、不准開，每個 tick 重讀；人按收回就刪掉正式檔。
+- 租約檔讀不到（不是不存在），或看不懂又刪不掉時當成「不知道」：不回報、不准開，每個 tick 重試；
+  人按收回就刪掉正式檔。看不懂的檔不留著：換回看得懂的版本時，收回過的租約才不會復活。
 - 所有寫檔都經同一把寫檔鎖，每次寫的都是記憶體裡最新的那一份：舊的「開著」紀錄蓋不過結束紀錄。
   鎖的順序一律先寫檔鎖、再狀態鎖；拿著狀態鎖時不去拿寫檔鎖。
 
@@ -25,23 +27,27 @@ from touka_local.errors import Refused
 from touka_local.fsops import (
     discard_leftovers,
     durable_write_text,
+    previous_path,
     read_official_text,
     remove_official,
+    temporary_path,
 )
-from touka_local.protocol import MAX_LEASE_SECONDS, NONCE
+from touka_local.protocol import ACCOUNT_MARK, MAX_LEASE_SECONDS, NONCE
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
 LEASE_FILE: Final = "lease.json"
-_FORMAT: Final = 1
+_FORMAT: Final = 2
 _ID_BYTES: Final = 16
 # 開著時每隔這麼久記一次看過的最晚牆上時間，小幫手重開時拿它檢查時鐘有沒有被撥回
 SEEN_EVERY_SECONDS: Final = 10 * 60
 # 時間同步的小幅校正不算撥回
 CLOCK_TOLERANCE_SECONDS: Final = 120
-ENDING_SOON_SECONDS: Final = 10 * 60
+ENDING_SOON_SECONDS: Final = 24 * 60 * 60
+# 確認框開著超過這麼久，按確定也不開
+START_TICKET_SECONDS: Final = 120
 MAX_EVENTS: Final = 16
 _MAX_TEXT: Final = 128
 # 讀得懂的時間上限（epoch 秒，約 5138 年）：再大的數字算讀不懂，避免算時間時溢位
@@ -49,24 +55,39 @@ _MAX_EPOCH: Final = 10**11
 
 REASON_STOPPED: Final = "stopped"
 REASON_TOUKA: Final = "touka"
-REASON_TOUKA_STEP_UP: Final = "touka_step_up"
 REASON_PAIRING: Final = "pairing"
 REASON_EXPIRED: Final = "expired"
 REASON_CLOCK: Final = "clock"
-REASON_STEP_UP: Final = "step_up"
+REASON_ACCOUNT: Final = "account"
 EVENT_ENDING_SOON: Final = "ending_soon"
 
-_OPEN_FIELDS: Final = frozenset({"v", "id", "start", "end", "pairing", "stepup", "seen"})
+# 為什麼現在開不了、或開著卻暫停（``view.py`` 的 refusal_text 有各自的說法）
+LEASE_UNPAIRED: Final = "lease_unpaired"
+LEASE_EXPOSED: Final = "lease_exposed"
+LEASE_NO_CONTACT: Final = "lease_no_contact"
+LEASE_TOUKA_OLD: Final = "lease_touka_old"
+LEASE_ACCOUNT_UNREAD: Final = "lease_account_unread"
+LEASE_ACCOUNT_BLOCKED: Final = "lease_account_blocked"
+LEASE_UNREADABLE: Final = "lease_unreadable"
+_LEASE_CHANGED: Final = "lease_changed"
+_LEASE_LATE: Final = "lease_late"
+_LEASE_WRITE: Final = "lease_write"
+
+_OPEN_FIELDS: Final = frozenset({"v", "id", "start", "end", "pairing", "account", "seen"})
 _NONE: Final = "none"
 _PENDING: Final = "pending"
 _OPEN: Final = "open"
 _ENDED: Final = "ended"
-# 租約檔讀不到：不知道有沒有開著的租約
+# 租約檔讀不到，或看不懂又刪不掉：不知道有沒有開著的租約
 _UNKNOWN: Final = "unknown"
 
 
-class EnrollmentUnknown(Exception):
-    """小幫手的驗證檔暫時讀不到：租約只暫停。"""
+class AccountUnknown(Exception):
+    """暫時不知道配對的 Touka 帳號現在怎麼樣：租約只暫停。``code`` 是原因。"""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
 
 
 class LeaseContext(Protocol):
@@ -76,16 +97,12 @@ class LeaseContext(Protocol):
         """現在配對的指紋（權杖加鑰匙）；沒有配對是 None。"""
         ...
 
-    def enrollment(self) -> str | None:
-        """小幫手驗證的登記編號；暫時讀不到丟 ``EnrollmentUnknown``。"""
+    def account(self) -> str | None:
+        """Touka 最近送來的帳號標記；帳號不能用是 None，暫時不知道丟 ``AccountUnknown``。"""
         ...
 
-    def may_lease(self) -> bool:
-        """不是「被看見」，而且已經收到 Touka 的掛載位置。"""
-        ...
-
-    def consume_proof(self, proof: object) -> str | None:
-        """核銷驗證碼換來的證明；對了回登記編號，否則 None。"""
+    def helper_problem(self) -> str | None:
+        """小幫手自己現在能不能有租約：被看見、還沒收到掛載位置時回原因代碼。"""
         ...
 
 
@@ -94,25 +111,31 @@ class LeaseSources:
     """主視窗把租約要看的外部狀態接起來（``app.py``）。"""
 
     pairing: Callable[[], str | None]
-    enrollment_of: Callable[[], str | None]
-    allowed: Callable[[], bool]
-    consume: Callable[[object], str | None]
+    account_of: Callable[[], str | None]
+    problem: Callable[[], str | None]
 
     def pairing_fingerprint(self) -> str | None:
         """現在配對的指紋。"""
         return self.pairing()
 
-    def enrollment(self) -> str | None:
-        """小幫手驗證的登記編號。"""
-        return self.enrollment_of()
+    def account(self) -> str | None:
+        """Touka 最近送來的帳號標記。"""
+        return self.account_of()
 
-    def may_lease(self) -> bool:
-        """不是「被看見」，而且收到過掛載來源。"""
-        return self.allowed()
+    def helper_problem(self) -> str | None:
+        """被看見、還沒收到掛載位置。"""
+        return self.problem()
 
-    def consume_proof(self, proof: object) -> str | None:
-        """核銷證明。"""
-        return self.consume(proof)
+
+@dataclass(frozen=True)
+class StartTicket:
+    """跳確認框之前的狀況。按確定時要和那時一模一樣才開，寫進租約的也是這裡記下的。"""
+
+    pairing: str
+    account: str
+    lease_id: str | None
+    stops: int
+    at: float
 
 
 class LeaseSignal(Protocol):
@@ -120,6 +143,10 @@ class LeaseSignal(Protocol):
 
     def report(self) -> tuple[str, int] | None:
         """（編號、剩下秒數）；沒有是 None。"""
+        ...
+
+    def recheck(self) -> None:
+        """剛收到新的帳號標記：不再有效就馬上結束。"""
         ...
 
     def end_if(self, reported_id: str, reason: str) -> bool:
@@ -139,7 +166,7 @@ class LeaseRecord:
     start: int
     end: int
     pairing: str
-    stepup: str
+    account: str
     seen: int
 
 
@@ -157,7 +184,8 @@ class LeaseStatus:
 
     end: int
     remaining: int
-    paused: bool
+    # 暫停的原因代碼；沒有暫停是 None
+    paused: str | None
 
 
 @dataclass(frozen=True)
@@ -177,7 +205,7 @@ class _Memory:
 class _Look:
     lease: LeaseRecord
     remaining: int
-    paused: bool
+    paused: str | None
 
 
 class LeaseBook:
@@ -206,13 +234,16 @@ class LeaseBook:
         self._latest_wall = 0.0
         # 讀不到時人按了收回、正式檔又刪不掉：記住，等讀得到時把開著的那筆結束（不讓收回被丟掉）
         self._revoked_while_unknown: str | None = None
+        # 收回過幾次（沒有租約時按的也算）：確認框開著時按過停止，再按確定也不開
+        self._stops = 0
 
     # --- 讀檔 ---
 
     def load(self) -> None:
         """啟動時讀一次。只認正式檔；只剩寫到一半的暫存檔就是沒有租約，並刪掉它。
 
-        讀不到（被鎖住、沒有權限）時記成「不知道」，``tick`` 會重讀。
+        結束紀錄留著就好；看不懂的（別的版本、壞檔）刪掉。讀不到或刪不掉時記成
+        「不知道」，``tick`` 會重試。
         """
         with self._write_lock:
             self._load_locked()
@@ -222,21 +253,33 @@ class LeaseBook:
         try:
             text = read_official_text(self._file)
         except FileNotFoundError:
-            with contextlib.suppress(OSError):
+            try:
+                # 留著的話，下一次寫檔會把它改名成正式檔
                 discard_leftovers(self._file)
+            except OSError:
+                self._set_unknown()
+                return
             self._set_loaded(None)
             self._revoked_while_unknown = None
             return
         except UnicodeDecodeError:
-            self._set_loaded(None)
-            self._revoked_while_unknown = None
-            return
+            text = ""
         except OSError:
-            with self._state_lock:
-                self._memory = _Memory(self._memory.version + 1, _UNKNOWN)
+            self._set_unknown()
             return
+        record = _parse_open(text)
+        if record is None and not _says_ended(text):
+            try:
+                remove_official(self._file)
+            except OSError:
+                self._set_unknown()
+                return
         revoked, self._revoked_while_unknown = self._revoked_while_unknown, None
-        self._set_loaded(_parse_open(text), revoked=revoked)
+        self._set_loaded(record, revoked=revoked)
+
+    def _set_unknown(self) -> None:
+        with self._state_lock:
+            self._memory = _Memory(self._memory.version + 1, _UNKNOWN)
 
     def _set_loaded(self, record: LeaseRecord | None, *, revoked: str | None = None) -> None:
         """``revoked``：讀不到時人按過收回，開著的那筆在同一段鎖裡直接結束，一刻也不回報。"""
@@ -246,7 +289,7 @@ class LeaseBook:
                 self._memory = _Memory(version, _NONE)
                 return
             # 時間被往回校正（容許範圍內）時，現在至少是檔案記下的最晚時間：從那裡算剩下的
-            # （不會超過一天：讀檔時已確認 end - start 不超過一天）
+            # （不會超過上限：讀檔時已確認 end - start 不超過 ``MAX_LEASE_SECONDS``）
             latest = max(self._wall(), record.start, record.seen)
             mono_end = self._mono() + (record.end - latest)
             self._memory = _Memory(version, _OPEN, record, mono_end=mono_end)
@@ -254,38 +297,50 @@ class LeaseBook:
             if revoked is not None:
                 self._end_locked(revoked)
 
-    def can_start(self) -> bool:
-        """現在開得了租約嗎（給主視窗在核對驗證碼之前先問，免得白白用掉一組碼）。"""
-        with self._state_lock:
-            if self._memory.state == _UNKNOWN:
-                return False
-        return self._context.pairing_fingerprint() is not None and self._context.may_lease()
-
     # --- 開始與結束 ---
 
-    def start_lease(self, proof: object) -> None:
-        """驗證過才開，已經開著就換一個新編號重新開始 24 小時。寫檔成功才算開始。"""
-        if not self.can_start():
-            raise Refused("lease_unavailable")
+    def prepare(self) -> StartTicket:
+        """跳確認框之前：現在開得了就記下狀況，開不了就丟 ``Refused`` 說原因。"""
+        self.recheck()
+        with self._state_lock:
+            if self._memory.state == _UNKNOWN:
+                raise Refused(LEASE_UNREADABLE)
+            stops, lease_id = self._stops, self._open_id()
         pairing = self._context.pairing_fingerprint()
         if pairing is None:
-            raise Refused("lease_unavailable")
-        enrollment = self._context.consume_proof(proof)
-        if enrollment is None:
-            raise Refused("lease_proof")
+            raise Refused(LEASE_UNPAIRED)
+        problem = self._context.helper_problem()
+        if problem is not None:
+            raise Refused(problem)
+        try:
+            account = self._context.account()
+        except AccountUnknown as exc:
+            raise Refused(exc.code) from exc
+        if account is None:
+            raise Refused(LEASE_ACCOUNT_BLOCKED)
+        return StartTicket(pairing, account, lease_id, stops, self._mono())
+
+    def start_lease(self, ticket: StartTicket) -> None:
+        """人按了確定。已經開著就換一個新編號，重新算 7 天。寫檔成功才算開始。"""
+        fresh = self.prepare()
+        if fresh.at - ticket.at > START_TICKET_SECONDS:
+            raise Refused(_LEASE_LATE)
+        if replace(fresh, at=ticket.at) != ticket:
+            raise Refused(_LEASE_CHANGED)
         now = int(self._wall())
         record = LeaseRecord(
             id=secrets.token_urlsafe(_ID_BYTES),
             start=now,
             end=now + MAX_LEASE_SECONDS,
-            pairing=pairing,
-            stepup=enrollment,
+            pairing=ticket.pairing,
+            account=ticket.account,
             seen=now,
         )
         with self._state_lock:
             previous = self._memory
-            if previous.state == _UNKNOWN:
-                raise Refused("lease_unavailable")
+            # 剛才檢查完到這裡之間，也可能按了停止、或 Touka 結束了租約
+            if (self._stops, self._open_id()) != (ticket.stops, ticket.lease_id):
+                raise Refused(_LEASE_CHANGED)
             self._memory = _Memory(
                 previous.version + 1,
                 _PENDING,
@@ -301,7 +356,12 @@ class LeaseBook:
                 memory.state == _OPEN and memory.lease is not None and memory.lease.id == record.id
             )
         if not started:
-            raise Refused("lease_write")
+            raise Refused(_LEASE_WRITE)
+
+    def _open_id(self) -> str | None:
+        """開著的租約的編號。拿著狀態鎖呼叫。"""
+        memory = self._memory
+        return memory.lease.id if memory.state == _OPEN and memory.lease is not None else None
 
     def end_if(self, reported_id: str, reason: str) -> bool:
         """Touka 要求結束：只結束編號相同的那一個。比對和標成結束在鎖裡一次做完。"""
@@ -317,23 +377,27 @@ class LeaseBook:
         return ended
 
     def end_now(self, reason: str) -> None:
-        """人按了收回、配對換了、驗證被移除或重設。租約檔讀不到時直接刪掉正式檔。"""
+        """人按了收回、配對換了。沒有開著的、或租約檔讀不到時，也把檔案刪掉：重開就不會出現。"""
         with self._write_lock:
             with self._state_lock:
-                unknown = self._memory.state == _UNKNOWN
-            if unknown:
-                try:
-                    remove_official(self._file)
-                except OSError:
-                    self._revoked_while_unknown = reason
-                    return
-                with self._state_lock:
-                    self._memory = _Memory(self._memory.version + 1, _NONE)
-                self._revoked_while_unknown = None
+                self._stops += 1
+                ended = self._end_locked(reason)
+            if not ended:
+                self._remove_locked(reason)
                 return
-        with self._state_lock:
-            self._end_locked(reason)
         self._flush()
+
+    def _remove_locked(self, reason: str) -> None:
+        """拿著寫檔鎖呼叫。刪掉正式檔與殘留；刪不掉就當成不知道、記住要結束，``tick`` 會重試。"""
+        try:
+            remove_official(self._file)
+        except OSError:
+            self._revoked_while_unknown = reason
+            self._set_unknown()
+            return
+        self._revoked_while_unknown = None
+        with self._state_lock:
+            self._memory = _Memory(self._memory.version + 1, _NONE)
 
     def end_for_pairing_change(self) -> None:
         """配對的權杖或鑰匙換了。"""
@@ -345,9 +409,14 @@ class LeaseBook:
         """給 poll：（編號、剩下秒數）；沒有、暫停或剛變成無效都是 None。"""
         look = self._look()
         self._flush()
-        if look is None or look.paused:
+        if look is None or look.paused is not None:
             return None
         return look.lease.id, look.remaining
+
+    def recheck(self) -> None:
+        """剛收到新的帳號標記：不再有效就馬上結束。"""
+        self._look()
+        self._flush()
 
     def status(self) -> LeaseStatus | None:
         """給主視窗。"""
@@ -394,18 +463,21 @@ class LeaseBook:
         return events
 
     def unreadable(self) -> bool:
-        """租約檔讀不到（不是不存在）：給主視窗挑說法。"""
+        """租約檔讀不到，或看不懂又刪不掉：給主視窗挑說法。"""
         with self._state_lock:
             return self._memory.state == _UNKNOWN
 
     def write_problem(self) -> str | None:
-        """結束紀錄寫不進去、或租約檔讀不到時，給人手動刪的檔案路徑。"""
+        """結束紀錄寫不進去、或租約檔讀不到時，給人手動刪的檔案路徑：真的還在的那一個。"""
         with self._state_lock:
             memory = self._memory
             failing = memory.state == _UNKNOWN or (
                 self._write_failed and memory.state == _ENDED and memory.unwritten
             )
-        return str(self._file) if failing else None
+        if not failing:
+            return None
+        files = (self._file, temporary_path(self._file), previous_path(self._file))
+        return str(next((file for file in files if file.exists()), self._file))
 
     # --- 內部 ---
 
@@ -424,24 +496,25 @@ class LeaseBook:
                 self._events.append(LeaseEvent(EVENT_ENDING_SOON, record.id))
             return _Look(record, remaining, paused)
 
-    def _check(self, memory: _Memory, record: LeaseRecord) -> tuple[str | None, bool, int]:
-        """（結束的原因、要不要暫停、剩下秒數）。"""
+    def _check(self, memory: _Memory, record: LeaseRecord) -> tuple[str | None, str | None, int]:
+        """（結束的原因、暫停的原因、剩下秒數）。"""
         wall, mono = self._wall(), self._mono()
         latest = max(record.start, record.seen, self._latest_wall)
         if wall < latest - CLOCK_TOLERANCE_SECONDS:
-            return REASON_CLOCK, False, 0
+            return REASON_CLOCK, None, 0
         self._latest_wall = max(self._latest_wall, wall)
         remaining = min(record.end - wall, memory.mono_end - mono)
         if remaining <= 0:
-            return REASON_EXPIRED, False, 0
+            return REASON_EXPIRED, None, 0
         if self._context.pairing_fingerprint() != record.pairing:
-            return REASON_PAIRING, False, 0
+            return REASON_PAIRING, None, 0
+        unknown = None
         try:
-            if self._context.enrollment() != record.stepup:
-                return REASON_STEP_UP, False, 0
-        except EnrollmentUnknown:
-            return None, True, max(1, int(remaining))
-        return None, not self._context.may_lease(), max(1, int(remaining))
+            if self._context.account() != record.account:
+                return REASON_ACCOUNT, None, 0
+        except AccountUnknown as exc:
+            unknown = exc.code
+        return None, self._context.helper_problem() or unknown, max(1, int(remaining))
 
     def _end_locked(self, reason: str) -> bool:
         memory = self._memory
@@ -484,17 +557,23 @@ class LeaseBook:
 
     def _write_failed_for(self, memory: _Memory) -> bool:
         """拿著寫檔鎖呼叫。開始寫不進去就退回；結束寫不進去就改成刪掉正式檔。"""
-        reverted = False
+        reverted: _Memory | None = None
         with self._state_lock:
             current = self._memory
             if memory.state == _PENDING and current.version == memory.version:
-                previous = memory.previous or _Memory(0, _NONE)
-                self._memory = replace(previous, version=memory.version + 1)
-                reverted = True
+                reverted = memory.previous or _Memory(0, _NONE)
+                # 舊的那一筆可能沒放回正式檔，下一輪再寫一次
+                again = reverted.unwritten or reverted.state == _OPEN
+                self._memory = replace(reverted, version=memory.version + 1, unwritten=again)
             ending = current.state == _ENDED and current.version == memory.version
-        if reverted:
-            with contextlib.suppress(OSError):
-                discard_leftovers(self._file)
+        if reverted is not None:
+            if reverted.state == _OPEN:
+                # 殘留的是沒開成的那一筆；留著也沒關係，下一輪會寫回舊的
+                with contextlib.suppress(OSError):
+                    discard_leftovers(self._file)
+            else:
+                # 沒開成的那一筆不能留在檔案裡，重開會自己開起來
+                self._remove_locked(REASON_STOPPED)
             return False
         if not ending:
             return False
@@ -529,7 +608,7 @@ def _text_for(memory: _Memory) -> str | None:
             "start": record.start,
             "end": record.end,
             "pairing": record.pairing,
-            "stepup": record.stepup,
+            "account": record.account,
             "seen": record.seen,
         }
     elif memory.state == _ENDED and memory.unwritten:
@@ -549,15 +628,14 @@ def _parse_open(text: str) -> LeaseRecord | None:
     """開著的紀錄；格式不對、結束紀錄、讀不懂都是 None。"""
     try:
         data = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(data, dict) or set(data) != _OPEN_FIELDS or not _is_int(data["v"]):
         return None
     numbers = (data["start"], data["end"], data["seen"])
-    texts = (data["pairing"], data["stepup"])
     if data["v"] != _FORMAT or not all(_is_int(n) for n in numbers):
         return None
-    if not all(_is_text(t) for t in texts) or not _is_id(data["id"]):
+    if not _is_text(data["pairing"]) or not _is_id(data["id"]) or not _is_mark(data["account"]):
         return None
     if not all(0 <= n <= _MAX_EPOCH for n in numbers):
         return None
@@ -568,9 +646,18 @@ def _parse_open(text: str) -> LeaseRecord | None:
         start=data["start"],
         end=data["end"],
         pairing=data["pairing"],
-        stepup=data["stepup"],
+        account=data["account"],
         seen=data["seen"],
     )
+
+
+def _says_ended(text: str) -> bool:
+    """結束紀錄，不管是哪一版寫的：沒有東西會復活，不用刪。"""
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(data, dict) and data.get("ended") is True
 
 
 def _is_int(value: object) -> bool:
@@ -583,3 +670,7 @@ def _is_text(value: object) -> bool:
 
 def _is_id(value: object) -> bool:
     return isinstance(value, str) and NONCE.fullmatch(value) is not None
+
+
+def _is_mark(value: object) -> bool:
+    return isinstance(value, str) and ACCOUNT_MARK.fullmatch(value) is not None

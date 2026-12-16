@@ -26526,22 +26526,18 @@
       "LocalEndLease": {
         "properties": {
           "lease_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9_-]{22}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{22}$",
             "title": "Lease Id"
           }
         },
         "additionalProperties": false,
         "type": "object",
+        "required": [
+          "lease_id"
+        ],
         "title": "LocalEndLease",
-        "description": "要小幫手結束租約。``lease_id`` 是 None 時不論哪個租約都結束（本人驗證不 OK 時）。"
+        "description": "配對的人在設定頁要小幫手結束這個租約。"
       },
       "LocalFolderEntry": {
         "properties": {
@@ -26938,7 +26934,7 @@
           },
           "remaining_seconds": {
             "type": "integer",
-            "maximum": 86400.0,
+            "maximum": 604800.0,
             "minimum": 1.0,
             "title": "Remaining Seconds"
           }
@@ -27187,12 +27183,24 @@
                 "type": "null"
               }
             ]
+          },
+          "account": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?:[0-9a-f]{64}|blocked|unknown)$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "title": "LocalPollResponse",
-        "description": "下一件工作、已經不用做的工作編號、主機上已經掛進容器的路徑、要不要結束租約。\n\n第 5 版起回覆原文由 Touka 蓋章（標頭 ``X-Touka-Local-Signature``），小幫手核對過才照做。"
+        "description": "下一件工作、已經不用做的工作編號、主機上已經掛進容器的路徑、要不要結束租約。\n\n第 5 版起回覆原文由 Touka 蓋章（標頭 ``X-Touka-Local-Signature``），小幫手核對過才照做。\n``account`` 是配對的帳號現在的標記，小幫手拿來比和開租約時同不同（ADR-0353 PR 3c-2）；\n只送給看得懂的小幫手，送給舊的回覆裡沒有這個欄位。"
       },
       "LocalRevokeRequest": {
         "properties": {

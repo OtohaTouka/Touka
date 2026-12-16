@@ -217,6 +217,9 @@ class _Client:
     reports: list[dict[str, Any]] = field(default_factory=list)
     report_answer: bool | Exception = True
 
+    def pairing_fingerprint(self) -> str:
+        return "fp"
+
     def poll(self, *, lease: tuple[str, int] | None) -> PollResponse:
         response = self.responses.pop(0)
         if isinstance(response, Exception):

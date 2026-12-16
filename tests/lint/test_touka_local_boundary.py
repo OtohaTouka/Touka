@@ -1415,80 +1415,43 @@ def test_only_the_main_window_opens_folders_that_run_programs() -> None:
     assert {call.split(" ")[1] for call in calls["app.py"]} == _MAIN_WINDOW_ONLY
 
 
-# --- 開租約與小幫手驗證只在主視窗的租約區（ADR-0353 PR 3c-1）---
+# --- 開租約只有一條路：系統匣 → 確認框 → 開始（ADR-0353 PR 3c-2）---
 
-LEASE_PANEL_FILE = "lease_panel.py"
-_LEASE_PANEL_ONLY = frozenset(
-    {
-        "start_lease",
-        "verify_for_lease",
-        "begin_totp",
-        "register_totp",
-        "remove_totp",
-        "reset_helper_stepup",
-    }
-)
-_PROOF_MAKER = "helper_stepup.py"
-
-
-def _lease_panel_only_uses(tree: ast.AST) -> list[str]:
-    """呼叫、當回呼傳出去、匯入（含改名）都算。"""
-    found = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and node.attr in _LEASE_PANEL_ONLY:
-            found.append(f"{node.lineno} {node.attr}")
-        elif isinstance(node, ast.Name) and node.id in _LEASE_PANEL_ONLY:
-            found.append(f"{node.lineno} {node.id}")
-        elif isinstance(node, ast.ImportFrom):
-            found += [f"{node.lineno} {a.name}" for a in node.names if a.name in _LEASE_PANEL_ONLY]
-    return found
+# 名稱 → 唯一准出現的地方（檔案、類別.函式）；定義本身不算
+_LEASE_STEPS = {
+    "_run_tray_steps": {("app.py", "MainWindow._build_tray_menu")},
+    # 定義與選單（tray.py 的模組層）、處理的地方與它的匯入
+    "STEP_LEASE": {
+        ("tray.py", "<module>"),
+        ("app.py", "<module>"),
+        ("app.py", "MainWindow._run_tray_steps"),
+    },
+    "ask_to_start": {("app.py", "MainWindow._run_tray_steps")},
+    "start_lease": {("lease_panel.py", "LeasePanel.ask_to_start")},
+}
 
 
-def _proofs_made(tree: ast.AST) -> list[int]:
-    """``LeaseProof`` 出現的每一行：呼叫、別名匯入、當成值傳都算（別名會躲過只看呼叫的檢查）。"""
-    return sorted(
-        {
-            node.lineno
-            for node in ast.walk(tree)
-            if (isinstance(node, ast.Name) and node.id == "LeaseProof")
-            or (isinstance(node, ast.Attribute) and node.attr == "LeaseProof")
-            or (
-                isinstance(node, ast.ImportFrom)
-                and any(alias.name == "LeaseProof" for alias in node.names)
-            )
-        }
-    )
+def _uses_of(tree: ast.AST, name: str) -> list[str]:
+    """``name`` 每出現一次，記它所在的位置（類別.函式；模組層是 ``<module>``）。
 
-
-def test_only_the_lease_panel_starts_leases_and_changes_step_up() -> None:
-    """Touka 的工作、開放請求、系統匣都叫不到；只有主視窗租約區的按鈕可以。"""
-    uses = {
-        path.name: _lease_panel_only_uses(ast.parse(path.read_text(encoding="utf-8")))
-        for path in _sources()
-    }
-    outside = [
-        f"{name}:{use}" for name, found in uses.items() if name != LEASE_PANEL_FILE for use in found
-    ]
-    assert outside == []
-    assert {use.split(" ")[1] for use in uses[LEASE_PANEL_FILE]} == _LEASE_PANEL_ONLY
-
-
-_EXPAND_FOR_LEASE = "expand_for_lease"
-_TRAY_STEP_HANDLER = ("app.py", "MainWindow._run_tray_steps")
-
-
-def _expand_uses(tree: ast.AST) -> list[str]:
-    """``expand_for_lease`` 每出現一次，記它所在的位置（類別.函式；模組層是 ``<module>``）。"""
+    呼叫、當成值傳、匯入（含改名）、寫成字串（``getattr``）都算。
+    """
     found: list[str] = []
+
+    def used(node: ast.AST) -> bool:
+        return (
+            (isinstance(node, ast.Attribute) and node.attr == name)
+            or (isinstance(node, ast.Name) and node.id == name)
+            or (isinstance(node, ast.ImportFrom) and any(a.name == name for a in node.names))
+            or (isinstance(node, ast.Constant) and node.value == name)
+        )
 
     def visit(node: ast.AST, owner: str) -> None:
         for child in ast.iter_child_nodes(node):
             if isinstance(child, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
                 visit(child, child.name if owner == "<module>" else f"{owner}.{child.name}")
                 continue
-            if (isinstance(child, ast.Attribute) and child.attr == _EXPAND_FOR_LEASE) or (
-                isinstance(child, ast.Name) and child.id == _EXPAND_FOR_LEASE
-            ):
+            if used(child):
                 found.append(owner)
             visit(child, owner)
 
@@ -1496,68 +1459,92 @@ def _expand_uses(tree: ast.AST) -> list[str]:
     return found
 
 
-def test_only_the_tray_step_handler_expands_the_code_field() -> None:
-    """驗證欄位只有系統匣的「開始今天的租約」會展開，Touka 造成的狀態叫不到（ADR-0353 3c-1）。"""
-    uses = {
-        path.name: _expand_uses(ast.parse(path.read_text(encoding="utf-8"))) for path in _sources()
+def test_the_code_never_presses_its_own_menu() -> None:
+    """``menu.invoke(1)`` 等於替人按了「開始租約」，上面的名單看不出來。"""
+    for path in _sources():
+        assert _uses_of(ast.parse(path.read_text(encoding="utf-8")), "invoke") == [], path.name
+
+
+@pytest.mark.parametrize("name", sorted(_LEASE_STEPS))
+def test_each_step_to_a_lease_has_one_caller(name: str) -> None:
+    """Touka 的工作、開放請求、狀態造成的浮出、主視窗每一輪的更新都叫不到。"""
+    places = {
+        (path.name, where)
+        for path in _sources()
+        for where in _uses_of(ast.parse(path.read_text(encoding="utf-8")), name)
     }
-    places = sorted({(name, where) for name, found in uses.items() for where in found})
-    assert places == [_TRAY_STEP_HANDLER]
+    assert places == _LEASE_STEPS[name]
+
+
+def _confirm_problems(source: str) -> list[str]:
+    """``ask_to_start`` 一定先問、預設停在取消、沒按確定就回去，才呼叫 ``start_lease``。
+
+    真的按確認框的測試只在 Windows 跑，CI 沒有；這裡看寫法，哪裡都跑得到。
+    """
+    asks = [
+        node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.FunctionDef) and node.name == "ask_to_start"
+    ]
+    if len(asks) != 1:
+        return ["ask_to_start"]
+    body = asks[0].body
+    text = [ast.unparse(node) for node in body]
+    asked = [i for i, part in enumerate(text) if "confirmed = messagebox.askokcancel(" in part]
+    back = [i for i, part in enumerate(text) if part == "if not confirmed:\n    return"]
+    starts = [i for i, part in enumerate(text) if "start_lease" in part]
+    problems = []
+    if not (len(asked) == len(back) == len(starts) == 1 and asked < back < starts):
+        problems.append("order")
+    if not any("default='cancel'" in text[i] for i in asked):
+        problems.append("default")
+    return problems
+
+
+def test_a_lease_starts_only_after_the_confirm() -> None:
+    panel = next(path for path in _sources() if path.name == "lease_panel.py")
+    assert _confirm_problems(panel.read_text(encoding="utf-8")) == []
+
+
+_ASK = """
+def ask_to_start(self):
+    with self._dialogs.showing():
+        confirmed = messagebox.askokcancel(TITLE, text, default="cancel")
+    if not confirmed:
+        return
+    self._lease.start_lease(ticket)
+"""
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "problems"),
+    [
+        ("", "", []),
+        ("    if not confirmed:\n        return\n", "", ["order"]),
+        ("if not confirmed", "if confirmed", ["order"]),
+        ('default="cancel"', 'default="ok"', ["default"]),
+        (', default="cancel"', "", ["default"]),
+        ("    if not", "    self._lease.start_lease(ticket)\n    if not", ["order"]),
+    ],
+)
+def test_the_confirm_check_notices(old: str, new: str, problems: list[str]) -> None:
+    assert _confirm_problems(_ASK.replace(old, new) if old else _ASK) == problems
 
 
 @pytest.mark.parametrize(
     ("source", "where"),
     [
-        ("go = panel.expand_for_lease", ["<module>"]),
-        ("def f():\n    p.expand_for_lease()", ["f"]),
+        ("go = panel.start_lease", ["<module>"]),
+        ("def f():\n    p.start_lease(t)", ["f"]),
         (
-            "class Other:\n    def _run_tray_steps(self):\n        p.expand_for_lease()",
-            ["Other._run_tray_steps"],
+            "class LeasePanel:\n    def tick(self):\n        self._lease.start_lease(t)",
+            ["LeasePanel.tick"],
         ),
-        ("class C:\n    go = expand_for_lease", ["C"]),
-        ("def f():\n    def g():\n        p.expand_for_lease()", ["f.g"]),
+        ("class C:\n    go = start_lease", ["C"]),
+        ("def f():\n    def g():\n        p.start_lease(t)", ["f.g"]),
+        ("from x import start_lease as s", ["<module>"]),
+        ("def f():\n    getattr(p, 'start_lease')(t)", ["f"]),
     ],
 )
-def test_the_expand_check_names_each_place(source: str, where: list[str]) -> None:
-    assert _expand_uses(ast.parse(source)) == where
-
-
-def test_only_the_step_up_module_makes_lease_proofs() -> None:
-    made = {
-        path.name: _proofs_made(ast.parse(path.read_text(encoding="utf-8"))) for path in _sources()
-    }
-    assert [name for name, lines in made.items() if lines and name != _PROOF_MAKER] == []
-    assert made[_PROOF_MAKER], "helper_stepup.py 驗證對了才發證明"
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        "x.verify_for_lease('1')",
-        "callback = stepup.reset_helper_stepup",
-        "from touka_local.helper_stepup import register_totp as r",
-        "start_lease(proof)",
-    ],
-)
-def test_the_lease_panel_check_sees_each_way_in(source: str) -> None:
-    assert _lease_panel_only_uses(ast.parse(source))
-
-
-def test_the_proof_check_sees_both_spellings() -> None:
-    assert _proofs_made(ast.parse("LeaseProof('n', 1.0, 'e')\nm.LeaseProof('n', 1.0, 'e')")) == [
-        1,
-        2,
-    ]
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        "from touka_local.helper_stepup import LeaseProof as P\nP('n', 1.0, 'e')",
-        "import touka_local.helper_stepup as s\nmake = s.LeaseProof",
-        "kind = LeaseProof",
-    ],
-)
-def test_the_proof_check_sees_aliases(source: str) -> None:
-    """別名匯入或先拿出來再呼叫也算（Gemini 審查）。"""
-    assert _proofs_made(ast.parse(source))
+def test_the_caller_check_names_each_place(source: str, where: list[str]) -> None:
+    assert _uses_of(ast.parse(source), "start_lease") == where

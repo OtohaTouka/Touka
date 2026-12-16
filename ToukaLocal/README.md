@@ -12,7 +12,7 @@
 2. 開一般的 Windows PowerShell（不要用系統管理員，也不要用 PowerShell ISE），貼上這一行，按 Enter：
 
    ```powershell
-   $d=Join-Path $env:TEMP ("touka-helper-"+[guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null; $f=Join-Path $d 'install.ps1'; [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor 3072; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/OtohaTouka/Touka/1f467526dba61c853d6e8b990c0d6b4f064c8b76/ToukaLocal/install.ps1' -OutFile $f; if ((Get-FileHash $f -Algorithm SHA256).Hash -eq '6F24D8D6F0EB6C65529991E9196D1544F0A2976C2EE2F8A115C8D8F6C4E86CCA') { powershell -NoProfile -ExecutionPolicy Bypass -File $f -Commit '1f467526dba61c853d6e8b990c0d6b4f064c8b76' -WorkDir $d } else { Remove-Item -Recurse $d; Write-Error 'install.ps1 does not match' }
+   $d=Join-Path $env:TEMP ("touka-helper-"+[guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null; $f=Join-Path $d 'install.ps1'; [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor 3072; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/OtohaTouka/Touka/28e928f8a708ac543a3bafd0ee95ea1239fd50e6/ToukaLocal/install.ps1' -OutFile $f; if ((Get-FileHash $f -Algorithm SHA256).Hash -eq 'B899068F083CF147C8A59463E976F33DF01075BAF8F0FCF51C86807D58E69582') { powershell -NoProfile -ExecutionPolicy Bypass -File $f -Commit '28e928f8a708ac543a3bafd0ee95ea1239fd50e6' -WorkDir $d } else { Remove-Item -Recurse $d; Write-Error 'install.ps1 does not match' }
    ```
 
 3. 它會問 Touka 資料夾在哪（完整路徑，例如 `D:\Touka`；重裝時按 Enter 沿用上次的），以及要不要開機自動啟動。小幫手會記下 Touka 資料夾，不讓你把它開放出去。
@@ -96,16 +96,17 @@ Touka 網頁：設定 → 本機小幫手 → 產生配對碼，貼到小幫手�
 - 收回：主視窗「拿掉」，或 Touka 設定頁改成只能看、拿掉，都會整筆拿掉。之後這個位置（含裡面與上層）要再開放，都要先檢查、你看過清單；Touka 的開放請求碰到會跳「不能開放」的視窗。這些位置列在名單上，選了按「拿掉」就忘掉；紀錄讀不懂時按「重設紀錄」。
 - 要裝回 0.8.0 以前的小幫手之前，先在主視窗拿掉可以跑程式的資料夾：舊版讀不懂這種資料夾，會把整份名單當成讀不懂，全部不開放。
 
-### 每天的租約
+### 租約
 
-小幫手 0.8.2 起有「租約」：之後的版本只在租約開著時讓靈魂跑程式（這一版還不能跑）。租約最長 24 小時，隨時可以收回。
+租約開著時，之後的版本才會讓靈魂跑程式（這一版還不能跑）。一次 7 天，隨時可以收回，不用輸入任何密碼或驗證碼。
 
-- **先登記驗證碼 App**：主視窗租約區按「登記驗證碼 App」，在手機的驗證碼 App（Google Authenticator、Microsoft Authenticator 等）新增帳號，名稱填「Touka 小幫手」，金鑰手動輸入主視窗顯示的那串（只顯示這一次），再輸入 App 顯示的 6 位數。和 Touka 網頁登記的本人驗證是分開的。
-- **開租約**：右下角小幫手圖示按右鍵選「開始今天的租約」，在主視窗輸入驗證碼。驗證欄位只有這樣才會出現；2 分鐘沒動作或主視窗收起會自己收起。同一組碼不能用兩次，剛登記完要等手機換下一組。
-- **收回**：主視窗「收回租約」，或圖示右鍵「全部停止並收回租約」（也會停下正在做的這批），都不用驗證碼。換配對碼、電腦時間被往回調、Touka 要求結束時，租約也會自己結束，並發通知。
-- **手機掉了**：主視窗按「重設小幫手的驗證」，清掉後重新登記。重設不用驗證碼，會留下時間並通知；如果不是你按的，代表有人在你的電腦前。
-- 打錯 5 次要等 5 分鐘。右下角的圖示建不起來時（例如舊版的 Python），開不了租約。
-- Touka 網頁那邊也要登記本人驗證，租約才留得住：沒登記時，開了租約約 1 秒就會收到「Touka 結束了租約」的通知。
+- **開租約**：右下角小幫手圖示按右鍵選「開始租約」，看一下確認框，按「確定」。確認框會列出可以跑程式的資料夾（暫停中的也列，恢復後一樣在租約範圍裡）；放超過 2 分鐘、或開著的時候情況變了（例如按過「全部停止」），要重新按一次。只有這裡開得了，Touka 開不了。
+- **收回**：主視窗「收回租約」，或圖示右鍵「全部停止並收回租約」（也會停下正在做的這批）。在 Touka 設定頁解除配對或產生新的配對碼，都不會馬上停，最多 10 分鐘後才暫停；要馬上停請按這兩個。
+- **自己結束**：Touka 帳號改過密碼、登出過所有地方、停用、不再是管理員、還原過備份，在小幫手貼上新的配對碼，或電腦時間被往回調。會發通知；不是你做的話，先改密碼，再開租約。還原過備份的話，先在 Touka 登出所有地方。
+- **暫停**：小幫手超過 10 分鐘沒連上 Touka（例如 Docker 沒開）就先暫停，連上會自己恢復，不用重開。
+- 租約開著時，滑鼠停在圖示上會看到「租約開著」；剩不到 1 天會通知。右下角的圖示建不起來時（例如舊版的 Python），開不了租約。
+- 能入侵 Touka 伺服器的人可以假裝帳號沒有變。懷疑被入侵時按「全部停止並收回租約」，這個不經過 Touka。
+- Touka 也要更新到支援的版本，不然會說「請先更新 Touka」，其他功能照常。小幫手 0.8.2 的租約換到這一版要重新開。
 
 ## 核准
 
@@ -128,7 +129,7 @@ Touka 網頁：設定 → 本機小幫手 → 產生配對碼，貼到小幫手�
 
 - 藍色的 T 是小幫手。Windows 第一次可能把它收在「^」裡，把它拖到外面就會一直顯示。
 - 滑鼠停在圖示上會顯示一句狀態（例如「已連線」「連不上 Touka」「版本對不上」），完整說明在主視窗。
-- 左鍵按一下打開主視窗；右鍵的選單有「打開小幫手」「開始今天的租約」「全部停止並收回租約」「結束小幫手」（0.8.1 以前只有頭尾兩項；租約的兩項見上面「每天的租約」）。從選單結束時，會先打開主視窗再問你。
+- 左鍵按一下打開主視窗；右鍵的選單有「打開小幫手」「開始租約」「全部停止並收回租約」「結束小幫手」（0.8.1 以前只有頭尾兩項；租約的兩項見上面「租約」）。從選單結束時，會先打開主視窗再問你。
 - 需要你處理的狀況出現時，圖示變成紅色的驚嘆號，事情解決就變回來。主視窗收著的話，另外會跳一則 Windows 通知（來源寫「Touka 本機小幫手」），主視窗也照舊會以最小化出現在工作列，以防通知被勿擾模式藏起來。點通知本身不會打開小幫手，請點圖示。
 - 要你決定的事照樣跳小幫手自己的視窗，選單裡沒有任何核准的動作。
 - 圖示萬一不見了，從桌面開 `ToukaLocal.cmd` 一樣叫得出主視窗。小幫手被強制結束（例如工作管理員）時，圖示可能殘留到滑鼠移過去才消失。
