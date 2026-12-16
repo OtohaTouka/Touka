@@ -37,9 +37,11 @@ from src.services.approval_flow import (
     card_arguments,
 )
 from src.services.git_write import GitStep, GitWriteRefused
+from src.services.hooks.stopping import stop_baseline
 from src.services.isolation import policy as isolation_policy_module
 from src.services.isolation.consent import consent_subject
 from src.services.isolation.status import LevelDecision, isolation_monitor
+from src.services.rhythm_service import rhythm_service
 from src.tools.builtin import git_write_tool
 from src.tools.contracts import validate_native_arguments
 from src.utils import git_command
@@ -478,6 +480,23 @@ async def test_the_tool_commits_in_the_space_through_the_executor(shell, repo):
     )
     assert repo.rev("feature") == out["commit"]
     assert repo.runner.calls[0] == "hash-object" and repo.runner.calls[-1] == "update-ref"
+
+
+@pytest.mark.parametrize("action", ["commit", "new_branch"])
+async def test_the_tool_stops_when_its_own_turn_was_stopped(shell, repo, action):
+    """這一輪開始之後按過停止（下一則訊息已經清掉旗標也算）：一步都不跑."""
+    shell.append("executor")
+    repo.write("a.txt", "not this time\n")
+    before, sid = repo.run("for-each-ref"), f"s-git-stop-{action}"
+    ctx = {"session_id": sid, **stop_baseline(sid)}
+    rhythm_service.interrupt_session(sid)
+    rhythm_service.clear_interrupt(sid)
+    out = await git_write_tool.git_write(
+        action, identity=SOUL, _ctx=ctx, auth_level="YOLO",
+        branch="feature" if action == "commit" else "g", message="m", paths=["a.txt"],
+    )  # fmt: skip
+    assert _reason(out) == "stopped_by_user"
+    assert repo.runner.calls == [] and repo.run("for-each-ref") == before
 
 
 @pytest.mark.parametrize("level", ["landlock", "none"])
