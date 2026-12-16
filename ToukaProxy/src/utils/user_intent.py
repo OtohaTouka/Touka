@@ -75,6 +75,7 @@ class AdmittedMessage:
 
     text: object  # 存下的原文，還沒過濾
     touch: bool  # 點對話裡的東西送出的（文字不是人打的）
+    has_attachment: bool = False  # 另外夾了檔案或圖片（不在文字裡，審查員看不到）
 
 
 # 前端點擊送出時寫在 user 節點 ``origin`` 的值
@@ -95,7 +96,11 @@ def admitted_message(session: Any, node_id: str, requester_id: str) -> AdmittedM
     node = nodes.get(node_id) if isinstance(nodes, dict) else None
     if not isinstance(node, dict) or node.get("role") != "user":
         return None
-    return AdmittedMessage(node.get("content"), touch=node.get("origin") == TOUCH_ORIGIN)
+    return AdmittedMessage(
+        node.get("content"),
+        touch=node.get("origin") == TOUCH_ORIGIN,
+        has_attachment=bool(node.get("attachment")),
+    )
 
 
 def _truncate(text: str) -> str:

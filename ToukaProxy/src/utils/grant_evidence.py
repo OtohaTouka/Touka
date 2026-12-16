@@ -139,14 +139,16 @@ def citable(message: OwnMessage, state: GrantState, requester_id: str) -> bool:
         and in_current_scope(message, state.scope)
         and message.seq > state.last_revoked
         and message.root_node_id not in state.records
-        and _speaks_for_itself(message.text)
+        and _speaks_for_itself(message)
     )
 
 
-def _speaks_for_itself(text: str) -> bool:
-    """拿掉程式碼區塊與引文還有自己的字，而且沒有看不見的字元."""
-    return bool(own_words(text)) and not has_hidden_characters(
-        text, allowed="\t\r\n", ignorable=True
+def _speaks_for_itself(message: OwnMessage) -> bool:
+    """拿掉程式碼區塊與引文還有自己的字、沒有看不見的字元，也沒有另外夾審查員看不到的附件."""
+    return (
+        not message.has_attachment
+        and bool(own_words(message.text))
+        and not has_hidden_characters(message.text, allowed="\t\r\n", ignorable=True)
     )
 
 
@@ -184,7 +186,7 @@ def _source(
     blocked: GrantCode | None = None
     if message.root_node_id in state.records:
         blocked = GRANT_EXISTS
-    elif not mine or message.seq <= floor or not _speaks_for_itself(message.text):
+    elif not mine or message.seq <= floor or not _speaks_for_itself(message):
         blocked = GRANT_REJECTED
     for label, grant in grants.items():
         if (grant.source_session_id, grant.source_root_node_id) == (
@@ -199,6 +201,7 @@ def _source(
 def _source_payload(source: GrantSource) -> dict[str, Any]:
     return {
         "without_code_and_quotes": own_words_if_changed(source.message.text),
+        "unseen_attachment": source.message.has_attachment,
         "can_be_standing": source.blocked is None,
         "already_grant": source.same_as,
         "edited_version_of_grant": source.edited_from,

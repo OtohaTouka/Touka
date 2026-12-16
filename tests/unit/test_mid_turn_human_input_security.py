@@ -2,12 +2,14 @@
 
 審查員的新標準只在「這一輪從頭到現在人都沒有再開口」時用。計數放在串流本身：插話（含被 hook
 擋下、太長、佇列滿的）、回答 AI 的提問、別的分頁送新訊息都加一；串流不在進行中時查不到（None），
-呼叫端一律當成「不是 0」。
+呼叫端一律當成「不是 0」。這些話不在對話的訊息裡，所以還在資料庫記一筆「這時開過口」：以後不能再
+請審查員看這之前的話（ADR-0357 PR-B2b）。
 """
 
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
@@ -17,16 +19,17 @@ from httpx import ASGITransport, AsyncClient
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
-from src.models.session_persistence import IncognitoStreamAdmission
+from src.models.session_persistence import IncognitoStreamAdmission, PersistedStreamAdmission
 from src.routers import ask_user as ask_user_mod
 from src.routers import ui_interjections as interjection_mod
 from src.routers import ui_sessions as ui_mod
+from src.services import human_voice
 from src.services.ask_user_store import AskUserStore
 from src.services.identity_router import get_verified_identity
 from src.services.interjection_queue import InMemoryInterjectionQueue
 from src.services.stream_buffer_service import StreamBufferService
 from src.tools.builtin import interaction
-from src.utils.async_db import session_service
+from src.utils.async_db import SessionSnapshot, session_service
 from src.utils.presence import TURN_STREAM_ID
 
 if TYPE_CHECKING:
@@ -42,15 +45,35 @@ def buffer(monkeypatch: pytest.MonkeyPatch) -> StreamBufferService:
     queue = InMemoryInterjectionQueue()
     service = StreamBufferService(interjections=queue)
     monkeypatch.setattr(interjection_mod, "interjection_queue", queue)
-    for module in (ui_mod, interjection_mod, ask_user_mod):
+    for module in (ui_mod, interjection_mod, human_voice):
         monkeypatch.setattr(module, "stream_buffer_service", service)
     monkeypatch.setattr(session_service, "is_old_home", AsyncMock(return_value=False))
     return service
 
 
+@pytest.fixture(autouse=True)
+def noted(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    """資料庫的「這時開過口」記號；存檔的那種串流另外驗對話的主人，這裡給一段他自己的."""
+    note = AsyncMock()
+    monkeypatch.setattr(session_service, "note_human_spoke", note)
+    stored = SessionSnapshot({"agent_id": "soul", "owner_user_id": _OWNER.agent_id}, "r")
+    monkeypatch.setattr(
+        session_service, "read_persistence_snapshot", AsyncMock(return_value=stored)
+    )
+    monkeypatch.setattr(ui_mod, "_can_access_session", lambda *_a: True)
+    return note
+
+
 async def _stream(buffer: StreamBufferService) -> StreamEntry:
     admission = IncognitoStreamAdmission(
         mode="incognito", user_parent_id="u", assistant_node_id="a"
+    )
+    return await buffer.create(_SID, identity=_OWNER, admission=admission)
+
+
+async def _saved_stream(buffer: StreamBufferService) -> StreamEntry:
+    admission = PersistedStreamAdmission(
+        mode="persistent", revision="r", user_parent_id="u", assistant_node_id="a"
     )
     return await buffer.create(_SID, identity=_OWNER, admission=admission)
 
@@ -255,3 +278,55 @@ async def test_an_unknown_token_changes_nothing(
         response = await client.post("/v1/ask_user/answer/nope", json={"answers": [["好"]]})
     assert response.json()["status"] == "unknown_token"
     assert buffer.human_inputs(_SID, entry.stream_id) == 0
+
+
+# --- 資料庫的記號 ----------------------------------------------------------------
+
+
+async def test_every_way_of_speaking_is_noted(
+    buffer: StreamBufferService, noted: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """被 hook 擋下、太長的也算：人已經開口了."""
+    entry = await _saved_stream(buffer)
+    assert await _interject(entry.stream_id) == 201
+    assert await _interject(entry.stream_id, "x" * 5000) >= 400
+    await _ask(buffer, monkeypatch, entry.stream_id, [["不要"]])
+    assert [call.args for call in noted.await_args_list] == [(_SID,)] * 3
+    await _ask(buffer, monkeypatch, entry.stream_id, [[" "]])  # 空白的回答不算
+    assert await _interject(entry.stream_id, identity=_STRANGER) >= 400
+    assert noted.await_count == 3
+
+
+async def test_an_incognito_turn_writes_nothing(
+    buffer: StreamBufferService, noted: AsyncMock
+) -> None:
+    entry = await _stream(buffer)
+    assert await _interject(entry.stream_id) == 201
+    noted.assert_not_awaited()
+
+
+async def test_counted_before_the_database_answers(
+    buffer: StreamBufferService, noted: AsyncMock
+) -> None:
+    """寫資料庫會讓出執行權：這一輪的計數要先記好；寫不進去也不擋人說話."""
+    entry = await _saved_stream(buffer)
+    seen: list[int | None] = []
+
+    async def broken(_session_id: str) -> None:
+        seen.append(buffer.human_inputs(_SID, entry.stream_id))
+        raise RuntimeError("database is locked")
+
+    noted.side_effect = broken
+    assert await _interject(entry.stream_id) == 201
+    assert seen == [1]
+
+
+def test_speaking_always_goes_through_one_place() -> None:
+    """直接加計數的只有 ``human_voice`` 與串流自己（送新訊息：那句在對話裡看得到）."""
+    source = Path(human_voice.__file__).resolve().parents[1]
+    callers = {
+        path.name
+        for path in source.rglob("*.py")
+        if "note_human_input(" in path.read_text(encoding="utf-8")
+    }
+    assert callers == {"human_voice.py", "stream_buffer_service.py"}

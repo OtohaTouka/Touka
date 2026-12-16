@@ -2,6 +2,7 @@
 
 - ``human_sent_messages``：誰在哪段對話親手送出哪一則。新增只在 ``record_turn``（由
   ``admit_ui_stream`` 在開始一輪的同一個交易裡呼叫），沒有修改；刪除只在刪對話的觸發器與還原失效。
+  每段對話另有最多一列「進行中開口」的記號（``note_spoke``；節點與作者是空字串，不是任何人的話）。
 - ``projects.scope_token``／``scope_root``：專案的世代。換資料夾、刪掉重建、還原都換新記號。
 - ``review_seq``：先後一律比這個序號，不用主機時間。
 
@@ -77,6 +78,13 @@ _STILL_SENT = (
     "SELECT 1 FROM human_sent_messages WHERE session_id = ? AND node_id = ? "
     "AND author_user_id = ? AND project_id = ? AND scope_token = ? AND seq = ? "
     "AND edit_root_node_id = ?"
+)
+# 沿用同一張表：刪對話、還原失效、退回舊版都不用另外處理
+_IN_TURN: Final = ""
+_NOTE_SPOKE = (
+    "INSERT INTO human_sent_messages (session_id, node_id, author_user_id, content_sha256, "
+    "seq, sent_at, kind, edit_root_node_id) VALUES (?, '', '', '', ?, ?, 'typed', '') "
+    "ON CONFLICT (session_id, node_id) DO UPDATE SET seq = excluded.seq, sent_at = excluded.sent_at"
 )
 _LATEST_SEQ = "SELECT MAX(seq) FROM human_sent_messages WHERE session_id = ? AND author_user_id = ?"
 _SCOPE_OF_PROJECT = "SELECT scope_token FROM projects WHERE id = ?"
@@ -313,45 +321,73 @@ async def _edit_chain(
     return "edited", record["edit_root_node_id"]
 
 
+async def note_spoke(db: aiosqlite.Connection, session_id: str) -> None:
+    """人在一輪進行中開了口（插話、回答提問、拒絕核准卡）：只記時候，不記說了什麼."""
+    await db.execute(_NOTE_SPOKE, (session_id, await next_seq(db), get_current_epoch_ms()))
+
+
 async def own_messages(
     db: aiosqlite.Connection, session: dict[str, Any], node_id: str, author_id: str
 ) -> list[OwnMessage]:
     """``node_id`` 往上那條線上（不含它），這個人親口說的每一則，新的在前.
 
-    有他的送出紀錄、現在的文字和紀錄一字不差、看得到全文才算。
+    有他的送出紀錄、現在的文字和紀錄一字不差、看得到全文才算；之後他還說過這條線上看不到的話
+    （``_hidden_since``）也不算：那句話可能就是收回。
     """
     nodes = _nodes(session)
     if not _ids_agree(nodes):
         return []
     cursor = await db.execute(_RECORDS_OF_AUTHOR, (session["id"], author_id))
     records = {row["node_id"]: row for row in await cursor.fetchall()}
-    found = []
-    for earlier_id in _ancestors(nodes, node_id):
-        record, node = records.get(earlier_id), nodes[earlier_id]
-        text = whole_human_text(node.get("content"))
-        if (
-            record is not None
-            and text is not None
-            and node.get("role") == "user"
-            and record["content_sha256"] == content_fingerprint(node["content"])
-        ):
-            found.append(
-                OwnMessage(
-                    node_id=earlier_id,
-                    root_node_id=record["edit_root_node_id"],
-                    seq=record["seq"],
-                    project_id=record["project_id"],
-                    scope_token=record["scope_token"],
-                    text=text,
-                )
-            )
-    return found
+    intact = [
+        key
+        for key in _line_up(nodes, node_id)
+        if key in records
+        and nodes[key].get("role") == "user"
+        and records[key]["content_sha256"] == content_fingerprint(nodes[key].get("content"))
+    ]
+    in_turn = await _record(db, session["id"], _IN_TURN)
+    hidden = max(_hidden_since(records, intact), in_turn["seq"] if in_turn is not None else 0)
+    return [
+        OwnMessage(
+            node_id=key,
+            root_node_id=records[key]["edit_root_node_id"],
+            seq=records[key]["seq"],
+            project_id=records[key]["project_id"],
+            scope_token=records[key]["scope_token"],
+            text=text,
+            has_attachment=bool(nodes[key].get("attachment")),
+        )
+        for key in intact
+        if key != node_id
+        and records[key]["seq"] > hidden
+        and (text := whole_human_text(nodes[key]["content"])) is not None
+    ]
 
 
-def _ancestors(nodes: dict[str, Any], node_id: str) -> Iterator[str]:
-    """沿樹裡的編號往上走（不看節點自己寫的 ``id``）；繞圈就停."""
-    seen = {node_id}
-    current = nodes.get(node_id, {}).get("parentId")
+def _hidden_since(records: dict[str, Any], intact: list[str]) -> int:
+    """他說過、這條線上卻看不到（拿掉、改過字、在別的分支）的話裡，最新一則的序號；沒有是 0.
+
+    改過再送、而且改的那則就在線上的不算看不到。
+    """
+    newest = {}
+    for key in intact:
+        root, seq = records[key]["edit_root_node_id"], records[key]["seq"]
+        newest[root] = max(seq, newest.get(root, 0))
+    return max(
+        (
+            record["seq"]
+            for record in records.values()
+            if record["seq"] > newest.get(record["edit_root_node_id"], 0)
+        ),
+        default=0,
+    )
+
+
+def _line_up(nodes: dict[str, Any], node_id: str) -> Iterator[str]:
+    """從這一則（含）沿樹裡的編號往上走（不看節點自己寫的 ``id``）；繞圈就停."""
+    seen: set[str] = set()
+    current: str | None = node_id
     while current in nodes and current not in seen:
         yield current
         seen.add(current)

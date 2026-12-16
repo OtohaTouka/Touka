@@ -55,7 +55,7 @@ _INTENT = AttendedIntent(
     first="做一個遊戲", others=("加音效",), latest="跑測試", omitted_messages=2
 )
 # 新提示逐字釘住：改一個字都要連這裡一起改、重新審查
-_ATTENDED_PROMPT_SHA256 = "bd5e9c04ba8af9d0561a447662a3716fcd22d7da787eed6acb8d6afef3b18b30"
+_ATTENDED_PROMPT_SHA256 = "c5263e533cca69ea6a39c157ca67a6e0ddccce929c8cf9b2eecd8c0b7fee8675"
 _GOLDEN_ATTENDED_USER = (
     "<user_intent>\n"
     '{"source": "chat", "first": "做一個遊戲", "others": ["加音效"], "latest": "跑測試", '
@@ -68,8 +68,8 @@ _GOLDEN_ATTENDED_USER = (
     '{"grants": [{"id": "grant_1", "quote": "以後 lint 不用問", "scope": "跑 lint", '
     '"this_conversation_only": false, "without_code_and_quotes": null}], '
     '"omitted_grants": 0, "latest": '
-    '{"without_code_and_quotes": null, "can_be_standing": true, "already_grant": null, '
-    '"edited_version_of_grant": null}}\n'
+    '{"without_code_and_quotes": null, "unseen_attachment": false, "can_be_standing": true, '
+    '"already_grant": null, "edited_version_of_grant": null}}\n'
     "</owner_grants>\n"
     "<action>\n"
     '{"tool": "execute_command", "arguments": {"command": "npm test"}}\n'
@@ -306,6 +306,7 @@ def test_the_prompt_keeps_the_rules_in_order() -> None:
         "there may still be some",
         "or as such a cited message; otherwise it was never noted or was taken back",
         "a limit or exception in the full message always counts",
+        "words that depend on it do not explicitly ask for an action",
         "or when a cited message whose can_be_standing is true gives lasting permission for it and "
         "no later message takes that back (then answer grant standing)",
         "Publishing, deploying, sending out and deleting count only when those words name them",

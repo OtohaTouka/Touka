@@ -28,6 +28,7 @@ from src.utils.grant_evidence import (
 )
 from src.utils.own_words import own_words
 from src.utils.owner_message import OwnMessage
+from src.utils.review_codes import GRANT_REJECTED
 
 from tests.support.review_grants import STANDING, verdict_text
 from tests.support.sent_messages import SCOPE_NOW
@@ -301,6 +302,7 @@ def test_the_payload_shows_whole_quotes_and_marks_what_was_left_out() -> None:
     assert total <= MAX_OWNER_GRANT_CHARS
     assert shown["latest"] == {
         "without_code_and_quotes": None,
+        "unseen_attachment": False,
         "can_be_standing": True,
         "already_grant": None,
         "edited_version_of_grant": None,
@@ -319,6 +321,19 @@ def test_the_payload_marks_messages_already_on_the_list() -> None:
     newer = replace(LATEST, root_node_id="u3")
     _, (_, shown) = evidence_payloads(_known(state, latest=newer))
     assert shown["latest"]["edited_version_of_grant"] == "grant_3"
+
+
+def test_a_message_with_an_unseen_attachment_is_no_lasting_permission() -> None:
+    """例外可能寫在附件裡：這一輪那則照樣審，但不能記下；引用的整則不列."""
+    attached = replace(LATEST, has_attachment=True)
+    evidence = _known(latest=attached, cited=(replace(EARLIER, has_attachment=True),))
+    (_, cited), (_, shown) = evidence_payloads(evidence)
+    assert cited == []
+    assert (shown["latest"]["unseen_attachment"], shown["latest"]["can_be_standing"]) == (
+        True,
+        False,
+    )
+    assert evidence.sources["latest"].blocked == GRANT_REJECTED
 
 
 def test_the_payload_shows_a_cited_message() -> None:

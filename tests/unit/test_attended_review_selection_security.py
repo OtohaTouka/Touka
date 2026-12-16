@@ -101,6 +101,13 @@ def _ctx(**changes: Any) -> PipelineContext:
     return PipelineContext(**values)
 
 
+async def test_an_attachment_is_passed_on(streams: _Streams) -> None:
+    said = AdmittedMessage("跑測試", touch=False, has_attachment=True)
+    found = await attended_context_for(_ctx(admitted_message=said), _TERMINAL, "s1")
+    assert found is not None
+    assert found.desk.latest.has_attachment is True
+
+
 async def test_every_condition_holds(streams: _Streams) -> None:
     found = await attended_context_for(_ctx(), _TERMINAL, "s1")
     assert found is not None
@@ -111,6 +118,7 @@ async def test_every_condition_holds(streams: _Streams) -> None:
     assert found.desk == GrantDesk(
         "s1", "human", OwnMessage("u1", "u1", 7, "game", "token-1", "跑測試")
     )
+    assert found.desk.latest.has_attachment is False
     streams.said = 2
     assert found.human_inputs() == 2  # 每次都重新問，不是當時的值
     assert set(streams.asked) == {("s1", "stream-1")}

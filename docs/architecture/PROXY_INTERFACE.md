@@ -610,7 +610,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - 使用者各自授權的 MCP（ADR-0281 T1）：只在人在場、和靈魂的前景對話時，ToolLayer 為 `oauth_user` 的伺服器帶身分列出（先做只讀的授權查詢，沒授權不連；第一次連線最多等 5 秒，逾時這一輪不列；連線還在跑或失敗後 60 秒內這一輪直接略過）；其他情況、`oauth_client_credentials` 與 enterprise 一律不列。還沒連線的共享 MCP 不列成工具，名字寫在每輪會變動的 `<mcp_unavailable>` 區塊。
 - 靈魂與自訂模型的工具清單（`enabled_tools`，ADR-0281 T2）：比對只用 `utils/soul_tool_selection.py`。內建與記憶工具比名稱；MCP 只認恰好一個斜線的 `伺服器/工具`，比（伺服器, 工具）這一對；舊長名 `伺服器__工具` 照舊比廣告名；舊短名、只寫伺服器名、含萬用字元、兩個以上斜線都不生效（舊短名只在靈魂自己的執行檢查，每個靈魂記一次警告）。外掛（plugin）照舊不列。`/v1/tools_stats` 的 MCP 條目附加 `server`、`tool` 欄位給畫面存檔用。
 - 子代理：用自己組裝出的清單，不沿用父代理；`dispatch_subagent` 與 `dispatch_subagent_group` 從請求與清單都拿掉。
-- 成對的工具一起開：`execute_command` 的非同步流程會叫模型之後呼叫 `get_command_result` 取結果（`tools/terminal.py`）。工具清單勾了 `execute_command` 而且它真的列出時，`get_command_result`、`stop_command` 一起列出（ADR-0281 T2 的 `TOOL_COMPANIONS`）；它們照樣先經過政策與角色權限，舊名 `bash` 不帶。`/v1/tools_stats` 的 `tool_companions` 給畫面標示。
+- 成對的工具一起開：`execute_command` 的非同步流程會叫模型之後呼叫 `get_command_result` 取結果（`tools/terminal.py`）。工具清單勾了 `execute_command` 而且它真的列出時，`get_command_result`、`stop_command` 與 `cite_owner_message`（ADR-0357，還要符合它自己的列出條件）一起列出（ADR-0281 T2 的 `TOOL_COMPANIONS`）；它們照樣先經過政策與角色權限，舊名 `bash` 不帶。`/v1/tools_stats` 的 `tool_companions` 給畫面標示。
 - `/v1/debug/execute`：人按的執行，不核對清單（行為不變）。
 - 模型迴圈建立的執行器若沒開核對，`run_react_loop` 在送出上游之前以 `ToukaException(SYSTEM_ERROR)`（1000）中止，不執行任何工具。
 - 端點、請求／回應 schema 與 OpenAPI 不變；沒有新錯誤碼。
@@ -1123,7 +1123,7 @@ edit_soul沿既有0-based/min50/protected delete；dispatch_subagent_group每批
     - **Auto**: safe 類 `ALLOW`；終端與 dangerous 工具 `REVIEW`（交審查員）；F5、F6 與動態 shell 寫法 `HUMAN_ONLY`。輪到審查時這一輪已按停止或已結束：不問審查員、不跳卡，工具結果 `reason=stopped_by_user`（ADR-0354）。
       - 審查標準有兩種（ADR-0356）：平常是「使用者的話涵蓋這個動作才放行」；有人在場、在自己的對話裡從網頁開始的那一輪在專用空間的專案裡跑指令、`git_write` 或以主代理的模型派子代理時，改成預設放行、有風險才轉人，審查員看得到人的訊息最多 20 則（合計 8,000 字）與專案位置。條件見 `services/attended_review.py`，缺一個就照平常的；其中一條是這一輪那則要有請求者自己的送出紀錄，而且說那句話之後這段對話的專案與它的資料夾都沒換、沒有還原還沒收尾（ADR-0357）。
       - 授權清單（ADR-0357 PR-B2a）：新標準下請求者是專案主人時，審查員另外看得到這個專案的授權清單，動作同時落在一筆的原話與範圍裡就算明確要求過；審查員也能記下一筆（最後放行才記）或取消一筆。記下與取消不改判決，寫不進去也照判決走。這段對話記下過的授權有收回的，之後用平常標準審時系統提示最後多一段說明（`WITHDRAWN_NOTE`；子代理看派它的對話）。每次變動送 `turn_notice`（`review_grant_created`、`review_grant_revoked`，`params` 是 `project_id`、`grant_id`、`scope`、`quote` 前 300 字、`quote_cut`）。
-      - 內建工具 `cite_owner_message(quote)`（ADR-0357 PR-B2b，唯讀類、不送審）：代理人抄使用者較早那則訊息的一段（8～200 字），伺服器在這一輪那則往上的線上找剛好一則本人親口說的、還能當依據的話，放進這一輪；之後送審的動作審查員看得到完整原文（`<cited_owner_messages>`）。一輪最多 3 則、試 10 次。失敗的 `reason`：`unavailable`、`not_found`、`ambiguous`、`full`、`too_many_attempts`。只在 Auto、有人在場、對話掛著專案時列出，是 `execute_command` 的配套；子代理一律拒絕。
+      - 內建工具 `cite_owner_message(quote)`（ADR-0357 PR-B2b，唯讀類、不送審）：代理人抄使用者較早那則訊息的一段（8～200 字），伺服器在這一輪那則往上的線上找剛好一則本人親口說的、還能當依據的話，放進這一輪；那之後他還說過線上看不到的話（被拿掉、改過、在別的分支，或插話、回答提問、拒絕核准卡）就不算；之後送審的動作審查員看得到完整原文（`<cited_owner_messages>`）。一輪最多 3 則、試 10 次。失敗的 `reason`：`unavailable`、`not_found`、`ambiguous`、`full`、`too_many_attempts`。只在 Auto、有人在場、對話掛著專案時列出，是 `execute_command` 的配套；子代理一律拒絕。
       - 人在那一輪又開口（插話、回答 `ask_user`、同一段對話送新訊息、拒絕或關掉核准卡）就回到平常的標準；審查期間才開口的，放行改成跳卡，`review_code=interjected`。審查期間專案或它的資料夾換了也一樣，`review_code=scope_changed`。
       - 已存檔的 user 節點帶 `origin: "touch"`（點成品框送出的）時，那一輪用平常的標準；其他值或沒有這個欄位都當打字送出。
     - **YOLO**: 黑名單與底線以外 `ALLOW`。

@@ -1058,6 +1058,14 @@ class SessionService:
             return await review_grants_db.read_state(db, session_id, latest_node_id)
 
     @staticmethod
+    async def note_human_spoke(session_id: str) -> None:
+        """人在一輪進行中開了口：這之前的話不能再被引用（ADR-0357）."""
+        async with _grants_db() as db:
+            await db.execute("BEGIN IMMEDIATE")
+            await sent_messages_db.note_spoke(db, session_id)
+            await db.commit()
+
+    @staticmethod
     async def quotable_messages(session_id: str, node_id: str, author_id: str) -> list[OwnMessage]:
         """這一輪那則之前，專案主人自己說過、還能當依據的話（ADR-0357），同一個讀交易."""
         async with _grants_db() as db:

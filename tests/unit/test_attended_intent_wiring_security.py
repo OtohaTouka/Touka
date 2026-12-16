@@ -55,6 +55,11 @@ def test_admitted_message_reads_the_stored_node() -> None:
     )
     assert admitted_message(_session(content="按了鈕", origin="touch"), "u1", "me").touch is True
     assert admitted_message(_session(content="x", origin="TOUCH"), "u1", "me").touch is False
+    attached = _session(content="照這份做", attachment={"type": "text", "name": "a.md"})
+    assert admitted_message(attached, "u1", "me").has_attachment is True
+    assert admitted_message(_session(content="x", attachment=None), "u1", "me") == AdmittedMessage(
+        "x", touch=False
+    )
 
 
 @pytest.mark.parametrize("owner", ["別人", "", None])

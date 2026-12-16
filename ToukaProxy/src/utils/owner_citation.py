@@ -31,8 +31,15 @@ class TurnCitations:
 
 
 def find_quote(quote: str, candidates: Sequence[OwnMessage]) -> list[OwnMessage]:
-    """自己說的部分（不含程式碼區塊與引文）含這段字的訊息；太短、太長一律找不到."""
+    """自己說的部分（不含程式碼區塊與引文）含這段字的訊息；太短、太長一律找不到.
+
+    同一句話一字不差說過好幾次的，只算最新那則（``candidates`` 新的在前）。
+    """
     wanted = flat(quote)
     if not MIN_QUOTE_CHARS <= len(wanted) <= MAX_QUOTE_CHARS:
         return []
-    return [message for message in candidates if wanted in flat(own_words(message.text))]
+    found: dict[str, OwnMessage] = {}
+    for message in candidates:
+        if wanted in flat(own_words(message.text)):
+            found.setdefault(message.text, message)
+    return list(found.values())

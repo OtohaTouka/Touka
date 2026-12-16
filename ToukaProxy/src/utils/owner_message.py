@@ -34,7 +34,7 @@ class SentState:
 class OwnMessage:
     """一則有送出紀錄、文字沒變的話：伺服器存的完整原文，和說那句話時的專案世代.
 
-    太長、夾了附件或圖片的不會變成這個型別：看不到全文，就不知道有沒有限制或例外。
+    太長的不會變成這個型別：看不到全文，就不知道有沒有限制或例外。夾了附件的同理，不能當依據。
     """
 
     node_id: str
@@ -43,6 +43,7 @@ class OwnMessage:
     project_id: str | None
     scope_token: str | None
     text: str
+    has_attachment: bool = False  # 檔案或圖片存在節點的另一個欄位，不在文字裡
 
 
 @dataclass(frozen=True)

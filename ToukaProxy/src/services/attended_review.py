@@ -169,6 +169,7 @@ async def attended_turn_context(ctx: Any, session_id: str | None) -> AttendedCon
         project_id=sent.project_id,
         scope_token=sent.scope_token,
         text=intent.latest,
+        has_attachment=ctx["admitted_message"].has_attachment,
     )
     stream_id = ctx.get(TURN_STREAM_ID)
 

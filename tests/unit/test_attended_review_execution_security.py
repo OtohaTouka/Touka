@@ -17,7 +17,7 @@ import pytest
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.models.safety import AuthPoliciesConfig
-from src.models.session_persistence import IncognitoStreamAdmission
+from src.models.session_persistence import PersistedStreamAdmission
 from src.services import attended_review as attended_mod
 from src.services import auto_reviewer as reviewer_module
 from src.services import tool_executor as executor_module
@@ -38,6 +38,7 @@ from src.services.isolation.project_space import ProjectScope
 from src.services.permission_service import permission_service
 from src.services.stream_buffer_service import stream_buffer_service
 from src.services.tool_executor import ToolExecutor
+from src.utils.async_db import session_service
 from src.utils.attended_verdict import ATTENDED_VERDICT_SCHEMA
 from src.utils.grant_evidence import GrantState, StoredGrant
 from src.utils.owner_message import SENT_STATE_KEY
@@ -143,8 +144,8 @@ async def turn(
     entry = await stream_buffer_service.create(
         _SID,
         identity=_HUMAN,
-        admission=IncognitoStreamAdmission(
-            mode="incognito", user_parent_id="u", assistant_node_id="a"
+        admission=PersistedStreamAdmission(
+            mode="persistent", revision="r", user_parent_id="u", assistant_node_id="a"
         ),
     )
     stored = "HUMAN-LATEST 跑測試 @a.md"
@@ -408,11 +409,18 @@ async def test_an_approved_card_keeps_the_new_prompt(
     ],
     ids=["declined", "closed", "stopped", "timeout", "accepted"],
 )
-def test_only_a_human_no_counts(
-    turn: PipelineContext, resolution: ApprovalResolution, counted: int
+async def test_only_a_human_no_counts(
+    monkeypatch: pytest.MonkeyPatch,
+    turn: PipelineContext,
+    resolution: ApprovalResolution,
+    counted: int,
 ) -> None:
-    note_human_rejection(turn, _SID, resolution)
+    """這一輪的計數與資料庫的記號（以後不能再請審查員看這之前的話）都要記."""
+    noted = AsyncMock()
+    monkeypatch.setattr(session_service, "note_human_spoke", noted)
+    await note_human_rejection(turn, _SID, resolution)
     assert stream_buffer_service.human_inputs(_SID, turn[TURN_STREAM_ID]) == counted
+    assert noted.await_count == counted
 
 
 async def test_rejecting_a_verification_command_counts(turn: PipelineContext) -> None:

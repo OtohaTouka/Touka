@@ -133,7 +133,7 @@ from src.utils.turn_notices import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Awaitable, Callable, Mapping
 
     from src.models.policy import PolicyDecision
     from src.services.approval_service import ApprovalResolution
@@ -636,7 +636,7 @@ class ToolExecutor:
         human_only: bool = False,
         on_card_shown: Callable[[], None] | None = None,
         tool_preview: ToolPreview | None = None,
-        on_resolved: Callable[[ApprovalResolution], None] | None = None,
+        on_resolved: Callable[[ApprovalResolution], Awaitable[None]] | None = None,
         stopped: Callable[[], bool] | None = None,
         card_fields: tuple[str, ...] | None = None,
         card_reserved: frozenset[str] = approval_flow.NATIVE_CARD_RESERVED,
@@ -795,9 +795,9 @@ class ToolExecutor:
         resolutions: list[ApprovalResolution] = []
         card_truncated: list[bool] = []  # 卡上參數有沒有截斷（和卡片同一次計算）
 
-        def settled(done: ApprovalResolution) -> None:
+        async def settled(done: ApprovalResolution) -> None:
             resolutions.append(done)
-            approval_flow.note_human_rejection(ctx, call.session_id, done)
+            await approval_flow.note_human_rejection(ctx, call.session_id, done)
 
         verdict = await self._await_human_approval(
             stats=_card_stats(call, human_only=human_only, review=review),
