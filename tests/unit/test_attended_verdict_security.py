@@ -28,6 +28,7 @@ from src.utils.grant_evidence import (
 )
 from src.utils.own_words import own_words
 from src.utils.owner_message import OwnMessage
+from src.utils.review_codes import GRANT_REJECTED
 
 from tests.support.review_grants import STANDING, verdict_text
 from tests.support.sent_messages import SCOPE_NOW
@@ -159,13 +160,12 @@ def test_other_shapes_are_no_verdict(text: str) -> None:
     assert parse_attended_verdict(text, _known()) is None
 
 
-def test_standing_needs_the_whole_message() -> None:
-    cut = replace(EARLIER, truncated=True)
-    (_, shown), _ = evidence_payloads(_known(cited=(cut,)))
-    assert shown[0]["can_be_standing"] is False
+def test_standing_can_come_from_a_cited_message() -> None:
     text = verdict_text(**STANDING | {"grant_source": "cited_1"})
-    assert parse_attended_verdict(text, _known(cited=(EARLIER,))) is not None
-    assert parse_attended_verdict(text, _known(cited=(cut,))) is None
+    found = parse_attended_verdict(text, _known(cited=(EARLIER,)))
+    assert found is not None
+    assert found.standing == StandingWish("cited_1", STANDING["grant_scope"], session_only=False)
+    assert parse_attended_verdict(text, _known()) is None  # 沒有引用就沒有這個編號
 
 
 def test_revoking_the_same_one_twice_counts_once() -> None:
@@ -262,11 +262,16 @@ def test_only_the_owner_sees_grants_and_cited_messages() -> None:
     ("state", "message"),
     [
         (_state(records={"u3": _gone(10)}), EARLIER),
+        (_state(records={"u3": LIVE}), EARLIER),  # 已經在清單裡：看清單那一筆就好
+        (_state(), replace(EARLIER, text="以後\u200b都不用問")),
+        (_state(), replace(EARLIER, text="> 以後都不用問")),
         (_state(last_revoked=20), EARLIER),
         (_state(), replace(EARLIER, scope_token="token-0")),
         (_state(), replace(EARLIER, project_id="other")),
     ],
-    ids=["revoked", "before-a-revocation", "old-scope", "other-project"],
+    ids=[
+        "revoked", "noted", "hidden", "quote", "before-a-revocation", "old-scope", "other-project",
+    ],
 )
 def test_cited_messages_that_no_longer_count_are_dropped(
     state: GrantState, message: OwnMessage
@@ -297,6 +302,7 @@ def test_the_payload_shows_whole_quotes_and_marks_what_was_left_out() -> None:
     assert total <= MAX_OWNER_GRANT_CHARS
     assert shown["latest"] == {
         "without_code_and_quotes": None,
+        "unseen_attachment": False,
         "can_be_standing": True,
         "already_grant": None,
         "edited_version_of_grant": None,
@@ -311,17 +317,43 @@ def test_the_payload_marks_messages_already_on_the_list() -> None:
     (_, cited), (_, shown) = evidence_payloads(_known(state, cited=(EARLIER,)))
     assert shown["latest"]["already_grant"] == "grant_2"
     assert shown["latest"]["can_be_standing"] is False
-    assert cited == [
-        {
-            "id": "cited_1",
-            "message": EARLIER.text,
-            "truncated": False,
-            "without_code_and_quotes": None,
-            "can_be_standing": False,
-            "already_grant": None,
-            "edited_version_of_grant": "grant_3",
-        }
+    assert cited == []  # 較早那則也當過依據：不另外列
+    newer = replace(LATEST, root_node_id="u3")
+    _, (_, shown) = evidence_payloads(_known(state, latest=newer))
+    assert shown["latest"]["edited_version_of_grant"] == "grant_3"
+
+
+def test_words_from_before_he_spoke_in_a_turn_are_no_lasting_permission() -> None:
+    """例如插話收回之後按重新產生：那則照樣審，但不能記下；更早的不列."""
+    state = replace(_state(), last_spoke=LATEST.seq)
+    evidence = _known(state, cited=(EARLIER,))
+    assert evidence.sources["latest"].blocked == GRANT_REJECTED
+    assert set(evidence.sources) == {"latest"}
+    newer = _known(replace(state, last_spoke=EARLIER.seq - 1), cited=(EARLIER,))
+    assert [source.blocked for source in newer.sources.values()] == [None, None]
+
+
+def test_a_message_with_an_unseen_attachment_is_no_lasting_permission() -> None:
+    """例外可能寫在附件裡：這一輪那則照樣審，但不能記下；引用的整則不列."""
+    attached = replace(LATEST, has_attachment=True)
+    evidence = _known(latest=attached, cited=(replace(EARLIER, has_attachment=True),))
+    (_, cited), (_, shown) = evidence_payloads(evidence)
+    assert cited == []
+    assert (shown["latest"]["unseen_attachment"], shown["latest"]["can_be_standing"]) == (
+        True,
+        False,
+    )
+    assert evidence.sources["latest"].blocked == GRANT_REJECTED
+
+
+def test_the_payload_shows_a_cited_message() -> None:
+    noted = replace(EARLIER, text=f"{EARLIER.text}\n> 貼上的")
+    (_, cited), _ = evidence_payloads(_known(cited=(EARLIER, replace(noted, node_id="u4"))))
+    assert [(m["id"], m["message"], m["without_code_and_quotes"]) for m in cited] == [
+        ("cited_1", EARLIER.text, None),
+        ("cited_2", noted.text, EARLIER.text),
     ]
+    assert all(m["can_be_standing"] for m in cited)
 
 
 def test_a_grant_with_pasted_parts_keeps_that_note() -> None:

@@ -154,7 +154,7 @@ def _replace_wait(
 ) -> None:
     async def _wait(**kwargs: Any) -> str:
         if stopped:
-            kwargs["on_resolved"](ApprovalResolution(
+            await kwargs["on_resolved"](ApprovalResolution(
                 decision="cancelled", resolver_id=approval_flow.STOPPED_RESOLVER))
         return verdict
 

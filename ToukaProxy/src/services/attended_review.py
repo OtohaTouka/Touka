@@ -21,14 +21,14 @@ from src.services.stream_buffer_service import stream_buffer_service
 from src.utils.async_db import session_service
 from src.utils.isolation_policy import GIT_WRITE_TOOL
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG
-from src.utils.owner_message import SENT_STATE_KEY, OwnMessage, latest_usable
+from src.utils.owner_message import SENT_STATE_KEY, OwnMessage, SentState, latest_usable
 from src.utils.presence import TURN_STREAM_ID, attended_turn
-from src.utils.user_intent import AdmittedMessage, AttendedIntent
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from src.services.isolation.project_space import ProjectScope
+    from src.utils.user_intent import AttendedIntent
 
 logger = logging.getLogger(__name__)
 
@@ -57,14 +57,13 @@ class AttendedContext:
     human_inputs: Callable[[], int | None]
     # 這一輪那則現在還算不算他親口說的（專案換了、換了資料夾、正在還原都不算）；讀不到當成不算
     still_owned: Callable[[], Awaitable[bool]]
-    # 授權清單（ADR-0357）：問模型前讀、判決定案後寫
+    # 授權清單與這一輪引用的話（ADR-0357）：問模型前讀、判決定案後寫
     desk: GrantDesk
 
 
 def _own_web_turn(ctx: Any) -> bool:
-    """你本人在自己的對話裡從網頁開始、有人在場的那一輪；群聊、無痕、點擊送出的都不算."""
+    """你本人從網頁開始、有人在場的那一輪；群聊、無痕的不算（是不是你的對話見 ``_full_intent``）."""
     requester = ctx.get("ui_requester")
-    admitted = ctx.get("admitted_message")
     return (
         attended_turn(ctx)
         and ctx.get("ui_authorized") is True
@@ -73,15 +72,17 @@ def _own_web_turn(ctx: Any) -> bool:
         and bool(ctx.get("source_message_id"))
         and not ctx.get("incognito")
         and not ctx.get(GROUP_MEMBER_FLAG)
-        and isinstance(admitted, AdmittedMessage)
-        and not admitted.touch
     )
 
 
 def _full_intent(ctx: Any) -> AttendedIntent | None:
-    """這一輪那則看得到全文的原意；沒有那則、太長或中間有附件標記就不用新標準."""
-    intent = ctx.get("user_intent_attended")
-    if not isinstance(intent, AttendedIntent) or intent.latest_missing or intent.latest_truncated:
+    """開始這一輪時算好的原意，而且這一輪那則看得到全文；不是你的對話、點擊送出的沒有原意.
+
+    沒有那則、太長或中間有附件標記也不用新標準。
+    """
+    sent = ctx.get(SENT_STATE_KEY)
+    intent = sent.intent if isinstance(sent, SentState) else None
+    if intent is None or intent.latest_missing or intent.latest_truncated:
         return None
     return intent
 
@@ -126,10 +127,20 @@ async def attended_context_for(
     ctx: Any, facts: ActionFacts, session_id: str | None
 ) -> AttendedContext | None:
     """條件全部成立才回 ``AttendedContext``；其他情況回 None，照原本的標準審."""
-    intent = _full_intent(ctx)
+    if not _covered_action(facts, _turn_model(ctx)):
+        return None
+    return await attended_turn_context(ctx, session_id)
+
+
+def _turn_model(ctx: Any) -> str | None:
     named = ctx.get("model")
-    model = (named.strip() or None) if isinstance(named, str) else None
-    if intent is None or not _own_web_turn(ctx) or not _covered_action(facts, model):
+    return (named.strip() or None) if isinstance(named, str) else None
+
+
+async def attended_turn_context(ctx: Any, session_id: str | None) -> AttendedContext | None:
+    """不看動作，只看這一輪能不能用新標準；請審查員看較早的話（``owner_citation``）也用這個."""
+    intent = _full_intent(ctx)
+    if intent is None or not _own_web_turn(ctx):
         return None
     try:
         scope = await _turn_project(ctx, session_id)
@@ -159,13 +170,18 @@ async def attended_context_for(
         project_id=sent.project_id,
         scope_token=sent.scope_token,
         text=intent.latest,
+        has_attachment=sent.has_attachment,
     )
     stream_id = ctx.get(TURN_STREAM_ID)
 
     def human_inputs() -> int | None:
         return stream_buffer_service.human_inputs(session_id, stream_id)
 
-    if human_inputs() != 0:
+    citations = stream_buffer_service.citations(session_id, stream_id)
+    if human_inputs() != 0 or citations is None:
         return None
-    desk = GrantDesk(session_id, requester_id, latest)
-    return AttendedContext(intent, str(scope.path), model, human_inputs, still_owned, desk)
+    # 引用複製一份：送審當下有幾則就是幾則，之後才引用的給下一個動作
+    desk = GrantDesk(session_id, requester_id, latest, tuple(citations.cited))
+    return AttendedContext(
+        intent, str(scope.path), _turn_model(ctx), human_inputs, still_owned, desk
+    )

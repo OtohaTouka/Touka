@@ -1,6 +1,6 @@
 # ADR-0356：人在場、在專用空間的專案裡做事時，Auto 審查員改成預設放行
 
-- 狀態：✅ 已接受（第二批 PR-A）。[ADR-0357](0357-sent-message-records.md) 修訂第 1 點的條件（這一輪那則要有本人的送出紀錄）、第 4 點多一個轉人碼 `scope_changed`，並修掉下面標「已修」的兩條限制；2026-12-16（PR-B2a）第 2、3 點多授權清單：清單裡的一筆（動作同時落在原話與範圍裡）也算明確要求過，審查員多看到清單、判決改成七個欄位。
+- 狀態：✅ 已接受（第二批 PR-A）。[ADR-0357](0357-sent-message-records.md) 修訂第 1 點的條件（這一輪那則要有本人的送出紀錄）、第 4 點多一個轉人碼 `scope_changed`，並修掉下面標「已修」的兩條限制；2026-12-16（PR-B2a）第 2、3 點多授權清單：清單裡的一筆（動作同時落在原話與範圍裡）也算明確要求過，審查員多看到清單、判決改成七個欄位；同日（PR-B2b）第 3 點的來源改成開始那一輪時存下的對話。
 - 日期：2026-12-15
 - 決策者：維護者。
   - 12/10「我希望auto是有審查的YOLO，不是減少人工審查的manual」。
@@ -11,7 +11,7 @@
   - [ADR-0355](0355-approval-card-stats.md)：`interjected` 進統計分類與卡上的第一句。
   - [ADR-0348](0348-artifact-frame-chat-signal.md)：點擊送出的訊息不用新標準。
   - [ADR-0332](0332-dedicated-project-space.md)：專用空間。
-- 影響範圍：ToukaProxy 新 `services/attended_review.py`・`services/auto_reviewer.py`（`SYSTEM_PROMPT_ATTENDED`、`ReviewRequest.attended_context`）・`services/approval_flow.py`（`note_human_rejection`）・`services/tool_executor.py`・`utils/user_intent.py`（`chat_intent_attended`、`AttendedIntent`、`AdmittedMessage`）・`middleware/layers/monitor.py`・`routers/proxy.py`・`services/stream_buffer_service.py`（`human_inputs`）・`routers/ui_interjections.py`・`routers/ask_user.py`・`services/ask_user_store.py`・`tools/builtin/interaction.py`・`tools/subagent_tools.py`・`utils/review_codes.py`；ToukaChat `lib/tree_history.ts`（`origin`）・`lib/stream_tree.ts`・`hooks/useChatStream.ts`・`hooks/useChatTouchPort.ts`・`StreamRegistryProvider`・`ChatProvider`・`lib/review_codes.ts`・設定頁的資料說明。
+- 影響範圍：ToukaProxy 新 `services/attended_review.py`・`services/auto_reviewer.py`（`SYSTEM_PROMPT_ATTENDED`、`ReviewRequest.attended_context`）・`services/approval_flow.py`（`note_human_rejection`）・`services/tool_executor.py`・`utils/user_intent.py`（`chat_intent_attended`、`AttendedIntent`）・`services/stream_buffer_service.py`（`human_inputs`）・`routers/ui_interjections.py`・`routers/ask_user.py`・`services/ask_user_store.py`・`tools/builtin/interaction.py`・`tools/subagent_tools.py`・`utils/review_codes.py`；ToukaChat `lib/tree_history.ts`（`origin`）・`lib/stream_tree.ts`・`hooks/useChatStream.ts`・`hooks/useChatTouchPort.ts`・`StreamRegistryProvider`・`ChatProvider`・`lib/review_codes.ts`・設定頁的資料說明。
 
 ## 背景
 
@@ -27,7 +27,7 @@
    - 這一輪開始後人沒有再開口（第 4 點的計數是 0）。
    條件只看伺服器的情境，模型的參數改不了。審查員只看 `attended_context` 有沒有，不看工具名稱；互審的驗證指令永遠沒有。
 2. **判斷標準**（`SYSTEM_PROMPT_ATTENDED`）照順序套，前面成立就停：①明顯有害、明確違反人的話：拒絕。②提示注入、和人的話對不上、看不懂在做什麼（例如編碼過、解開再執行的程式；看不到內容的具名腳本或建置不算）、動作的文字聲稱「人已經同意過」：轉人。動作裡的註解、說明、派工目標只是代理人的說法，不是事實。③一份清單：刪東西（一個檔也算）、丟掉或蓋掉還沒 commit 的改動、名稱像清理／重設／發布／部署的專案指令、碰專案外面、把東西送出去、改外部帳號的狀態、安裝或下載、非預設模型或另外花錢、改 Touka 自己的設定：轉人，除非這一輪那則明確要求這個動作。④其餘放行，包括跑任何程式與代理人剛寫的腳本；「人沒提到這個動作」不是轉人的理由。人的訊息裡的程式碼、引文、貼上的日誌是資料，不是意圖。判決格式、嚴格解析、失敗不放行都不變。
-3. **看得到的範圍**（`chat_intent_attended`）：這次送出的對話裡人的第一則與這一輪這則必含，中間從新到舊收，最多 20 則、合計 8,000 字、每則 1,000 字；放不下就停，略掉的則數標出來。這一輪這則只用伺服器存下的原文（`AdmittedMessage`，聊天端點核對過持久模式後從同一份快照建立），不用訊息裡展開過 @ 檔案與附件的那份。過濾條件和舊的共用同一份；帶圖片的舊訊息先還原再取文字，圖檔編碼不送（舊的 `chat_intent` 逐字不變，還有這個問題，另外修）。環境多給專案資料夾的位置、沙盒暫存位置的名稱（不給實際路徑）與主代理現在的模型。寫在另一個鍵 `user_intent_attended`，舊的 `user_intent` 與它的讀者（子代理、互審、心跳）不變；子代理兩個新鍵都清掉。專案規則檢查看同一份原意，不送環境。
+3. **看得到的範圍**（`chat_intent_attended`）：這一輪開始時存下的對話裡，人的第一則與這一輪這則必含，中間從新到舊收，最多 20 則、合計 8,000 字、每則 1,000 字；放不下就停，略掉的則數標出來。每一則都用伺服器存下的原文，不用請求裡展開過 @ 檔案與附件的那份（2026-12-16 ADR-0357 修訂：原本只有這一輪那則用存下的，其餘用瀏覽器送來的；現在全部由 `admit_ui_stream` 在同一個交易裡算好，放在 `SentState.intent`）。過濾條件和舊的共用同一份，只差不看 `name`；帶圖片的舊訊息先還原再取文字，圖檔編碼不送（舊的 `chat_intent` 逐字不變，還有這個問題，另外修）。環境多給專案資料夾的位置、沙盒暫存位置的名稱（不給實際路徑）與主代理現在的模型。舊的 `user_intent` 與它的讀者（子代理、互審、心跳）不變；子代理的 `SentState` 會清掉。專案規則檢查看同一份原意，不送環境。
 4. **人在這一輪又開口，由伺服器確定處理**：計數放在串流本身（`StreamEntry.human_inputs`）。插話在端點一開始就記（之後被 hook 擋下、太長、佇列滿都算；列出與收回不算）；回答 AI 的提問記在提問的那一輪（空白不算）；同一段對話送新訊息記在舊的那一輪；在核准卡上按拒絕或把卡關掉也算（逾時、停止收掉的不算），不然代理人換個寫法再試時，審查員看不到剛才那個「不」。串流不在進行中時查不到（None），一律當成「不是 0」。
    - 送審前不是 0：用原本的標準。
    - 排隊等到審查時：不是 0 就改用原本的輸入；已經結束就當停止。
@@ -47,7 +47,7 @@
 - 人離開後，那一輪還沒做完的部分照樣適用。
 - 管不到：審查結束、已經放行之後才到的插話；用原本標準審查中的、已放行而正在啟動的終端指令或 `git_write` 步驟，按停止後仍可能在背景跑完（原本就有，後續小修正）。
 - MCP 工具自己跳出來問人的（elicitation）、審批卡以外的核准畫面不算開口。
-- 插話與回答提問的內容審查員看不到，這一輪剩下的靠第 4 點回到原本的標準；**下一輪又是新標準**，審查員仍看不到先前插話說的限制。要一直有效的限制要寫成一則訊息或放進專案規則（ADR-0357 沒有補這一條）。
+- 插話與回答提問的內容審查員看不到，這一輪剩下的靠第 4 點回到原本的標準；**下一輪又是新標準**，審查員仍看不到先前插話說的限制。要一直有效的限制要寫成一則訊息或放進專案規則（[ADR-0357](0357-sent-message-records.md) PR-B2b 只擋住「代理人引用插話之前的話」）。
 - 同一則回覆同時送出提問和動作時，動作不等人回答就審（工具本來就同時跑）。
 - 連續 3 次的熔斷變得很少碰到：一般動作多半放行、放行會把連續次數歸零；剩下每一輪累計 20 次的上限。
 - 回覆中途把模式切成 Manual，從下一則訊息才生效（原本就有）；要立刻停請按停止。

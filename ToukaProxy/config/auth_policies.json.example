@@ -27,6 +27,7 @@
       "grep": "read_only",
       "get_command_result": "read_only",
       "ask_user": "read_only",
+      "cite_owner_message": "read_only",
       "search_skill_market": "read_only",
       "write": "safe",
       "edit": "safe",

@@ -98,8 +98,9 @@ def test_non_string_entries_are_ignored():
 
 def test_companions_follow_only_a_listed_execute_command():
     """配套跟著「這一輪真的列出的」執行指令走；舊名 bash 不列給模型，不帶配套。"""
-    assert TOOL_COMPANIONS == {"execute_command": ("get_command_result", "stop_command")}
-    assert companions_of({"execute_command", "read"}) == {"get_command_result", "stop_command"}
+    names = ("get_command_result", "stop_command", "cite_owner_message")
+    assert TOOL_COMPANIONS == {"execute_command": names}
+    assert companions_of({"execute_command", "read"}) == set(names)
     assert companions_of({"bash", "read"}) == frozenset()
     assert ToolSelection.parse(["execute_command"]).names == frozenset({"execute_command"})
 
@@ -390,4 +391,5 @@ async def test_tools_stats_adds_server_and_tool_fields(tmp_path, monkeypatch):
     assert entries[("srv", "lookup")]["function"]["raw_name"] == "srv__lookup"
     assert entries[("srv", "lookup")]["category"] == "MCP: srv"
     # 畫面用來標「隨執行指令一起開」；來源是同一份 TOOL_COMPANIONS
-    assert body["tool_companions"] == {"execute_command": ["get_command_result", "stop_command"]}
+    names = ["get_command_result", "stop_command", "cite_owner_message"]
+    assert body["tool_companions"] == {"execute_command": names}

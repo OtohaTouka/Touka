@@ -17,6 +17,7 @@ from ..file_verbs import (
 from ..mission_tools import mission_tools
 from ..project_tools import project_tools
 from ..vault_tools import vault_tools
+from .cite_tool import cite_owner_message as cite_owner_message
 from .creation import (
     create_mcp as create_mcp,
 )
@@ -104,6 +105,7 @@ tool_registry = {
     "agent_control": agent_control,
     "research": research,
     "ask_user": ask_user,
+    "cite_owner_message": cite_owner_message,
     "local_files": local_files,
     "dev_channel": dev_channel,
     "vault_tools": vault_tools,

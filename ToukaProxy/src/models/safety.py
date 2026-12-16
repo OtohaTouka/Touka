@@ -28,7 +28,8 @@ YOLO 下 dangerous 的 MCP 工具在 ``human_present`` 不是 True 時也是 HUM
 三種模式都一樣（ADR-0309）。
 子代理的指令（environment 的 ``subagent_run``）：窄開關沒打開、派它的那一輪已經結束、或這次不在
 執行器裡跑，一律 DENY，三種模式都一樣（ADR-0333）；打開時照決策表（Auto 送審、YOLO 放行）。
-``SUBAGENT_DENIED_TOOLS``（``git_write``）子代理一律 DENY（ADR-0341）。
+``SUBAGENT_DENIED_TOOLS``（``git_write``、``cite_owner_message``）子代理一律 DENY
+（ADR-0341、ADR-0357）。
 """
 
 import logging
@@ -72,7 +73,9 @@ MIN_TOOL_RISK: dict[tuple[str, str], RiskClass] = {
     (GIT_WRITE_TOOL, "new_branch"): "dangerous",
 }
 # 子代理一律不能用的工具（程式常數，不只靠 permissions.json；ADR-0341）：列出與執行都拒絕
-SUBAGENT_DENIED_TOOLS: frozenset[str] = frozenset({GIT_WRITE_TOOL})
+# 請審查員看使用者的話（ADR-0357）也不給：審查子代理的動作時不看它
+CITE_TOOL = "cite_owner_message"
+SUBAGENT_DENIED_TOOLS: frozenset[str] = frozenset({GIT_WRITE_TOOL, CITE_TOOL})
 # Manual 下不跳卡的內部記帳（ADR-0354，程式常數）：有人在場、只改這段對話自己的任務清單時
 TASK_LIST_TOOL = "mission_tools"
 MANUAL_NO_CARD_ACTIONS: frozenset[tuple[str, str]] = frozenset(
@@ -163,7 +166,7 @@ class ToolRiskConfig(BaseModel):
         """
         builtin = BUILTIN_TOOL_RISK.get(tool_name)
         if builtin is not None:
-            return builtin.action_param
+            return builtin.action_param if isinstance(builtin, ToolRiskEntry) else None
         entry = self.tools.get(tool_name)
         if isinstance(entry, ToolRiskEntry):
             return entry.action_param
@@ -291,7 +294,7 @@ def _require_isolation(context: PolicyContext, decision: PolicyDecision) -> Poli
 
 # 舊的設定檔沒有列到的工具仍是 dangerous（fail-safe）。這個工具自己的核准在使用者電腦上的
 # 小幫手視窗（ADR-0312），只有設定檔成功載入、又沒列到它時才併進去；讀不到設定檔不適用。
-BUILTIN_TOOL_RISK: dict[str, ToolRiskEntry] = {
+BUILTIN_TOOL_RISK: dict[str, RiskClass | ToolRiskEntry] = {
     "local_files": ToolRiskEntry(
         action_param="action",
         actions={
@@ -324,6 +327,7 @@ BUILTIN_TOOL_RISK: dict[str, ToolRiskEntry] = {
             "branches": "read_only",
         },
     ),
+    CITE_TOOL: "read_only",  # 只讀自己這段對話、不放行任何事（ADR-0357）：本身不送審
 }
 
 

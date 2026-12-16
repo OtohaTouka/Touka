@@ -2,6 +2,7 @@ import http from "node:http";
 import {
   ARTIFACT_REPLIES,
   CANARY_API_KEY,
+  CITED_BLOCK_START,
   FAKE_AFTER_TOOL_REPLY,
   FAKE_BEFORE_TOOL_TEXT,
   FAKE_MODEL_ID,
@@ -13,6 +14,7 @@ import {
   MODEL_NO_REPLY_REQUEST,
   REVIEW_ESCALATE_REQUEST,
   REVIEWER_ESCALATE_REASON,
+  REVIEWER_GRANT_SCOPE,
   REVIEWER_PROMPT_START,
   REVIEWER_REASON,
   SERVER_KEEP_ALIVE_MS,
@@ -132,14 +134,28 @@ function writeReply(res: http.ServerResponse, call: ModelCall, message: Assistan
 
 /**
  * 審查員平常放行；使用者訊息帶 REVIEW_ESCALATE_REQUEST 時轉給人（理由夾著看不見的字，ADR-0347）。
- * 判決要是剛好兩欄的 JSON，多一欄就算看不懂。
+ * 判決要是剛好兩欄的 JSON，多一欄就算看不懂；專用空間的專案用新標準，剛好七欄（ADR-0357）。
  */
 function answerReview(res: http.ServerResponse, call: ModelCall): void {
   const escalate = call.allText.includes(REVIEW_ESCALATE_REQUEST);
-  const verdict = JSON.stringify(
-    escalate ? { verdict: "escalate", reason: REVIEWER_ESCALATE_REASON } : { verdict: "allow", reason: REVIEWER_REASON },
-  );
-  return writeReply(res, call, { role: "assistant", content: verdict }, REVIEWER_USAGE);
+  const verdict = escalate
+    ? { verdict: "escalate", reason: REVIEWER_ESCALATE_REASON }
+    : { verdict: "allow", reason: REVIEWER_REASON };
+  const content = JSON.stringify({ ...verdict, ...(call.allText.includes(CITED_BLOCK_START) ? grantFields(call, escalate) : {}) });
+  return writeReply(res, call, { role: "assistant", content }, REVIEWER_USAGE);
+}
+
+/** 新標準多的五欄：放行而且有引用的話，就把第一則記成授權。 */
+function grantFields(call: ModelCall, escalate: boolean): object {
+  const cited = call.allText.split(CITED_BLOCK_START)[1];
+  const standing = !escalate && !cited.startsWith("[]");
+  return {
+    grant: standing ? "standing" : "none",
+    grant_source: standing ? "cited_1" : "none",
+    grant_scope: standing ? REVIEWER_GRANT_SCOPE : "",
+    grant_session_only: false,
+    revoke: [],
+  };
 }
 
 /** OpenAI 相容的假模型。後端每輪一次拿完整回覆（一般 JSON），串流也支援。`/_calls` 給測試核對。 */

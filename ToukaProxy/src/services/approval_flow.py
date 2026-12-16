@@ -38,11 +38,11 @@ from src.services.approval_stats import CardStatsTag, approval_stats, skip_for
 from src.services.hooks.events import neutralize_hook_text
 from src.services.hooks.notifications import notify_approval_card
 from src.services.hooks.tool_hooks import STOPPED_REASON
+from src.services.human_voice import human_spoke, remember_spoken
 from src.services.isolation.consent import ConsentKey, consent_ledger, consent_subject
 from src.services.isolation.policy import policy_level
 from src.services.isolation.profiles import authorize_derived_path, current_layout
 from src.services.isolation.status import isolation_monitor
-from src.services.stream_buffer_service import stream_buffer_service
 from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
 from src.utils import card_text
 from src.utils.isolation_policy import (
@@ -678,7 +678,7 @@ async def await_human_approval(
     human_only: bool = False,
     on_card_shown: Callable[[], None] | None = None,
     tool_preview: ToolPreview | None = None,
-    on_resolved: Callable[[ApprovalResolution], None] | None = None,
+    on_resolved: Callable[[ApprovalResolution], Awaitable[None]] | None = None,
     stopped: Callable[[], bool] | None = None,
     card_fields: tuple[str, ...] | None = None,
     card_reserved: frozenset[str] = NATIVE_CARD_RESERVED,
@@ -750,7 +750,7 @@ async def _card_round_trip(
     human_only: bool,
     on_card_shown: Callable[[], None] | None,
     tool_preview: ToolPreview | None,
-    on_resolved: Callable[[ApprovalResolution], None] | None,
+    on_resolved: Callable[[ApprovalResolution], Awaitable[None]] | None,
     stopped: Callable[[], bool] | None,
     card_fields: tuple[str, ...] | None,
     card_reserved: frozenset[str],
@@ -814,7 +814,7 @@ async def _card_round_trip(
     resolution = await _resolution_unless_stopped(exec_id, stopped)
     trace.resolver_id = resolution.resolver_id
     if on_resolved is not None:
-        on_resolved(resolution)
+        await on_resolved(resolution)
     verdict = APPROVAL_VERDICTS[resolution.decision]
     if verdict == "approved" and isolation is not None:
         verdict = _isolation_verdict(key, isolation, resolution.response_payload)
@@ -824,16 +824,18 @@ async def _card_round_trip(
     return verdict
 
 
-def note_human_rejection(
+async def note_human_rejection(
     ctx: Mapping[str, Any], session_id: str | None, resolution: ApprovalResolution
 ) -> None:
-    """人按了拒絕或把卡關掉：這一輪算人又說了一次話（ADR-0356）；逾時與停止收掉的不算.
+    """人按了拒絕或把卡關掉：這一輪算人又說了一次話（ADR-0356）；逾時不算.
 
-    不記的話，代理人被拒後換個寫法再試，審查員看不到剛才那個「不」，會照預設放行。
+    不記的話，代理人被拒後換個寫法再試，審查員看不到剛才那個「不」，會照預設放行。看著卡按停止也是
+    「不」：那一輪結束了，不用計數，但之前說的話不能再當長期授權的依據（ADR-0357）。
     """
-    said_no = resolution.decision in ("declined", "cancelled")
-    if said_no and resolution.resolver_id != STOPPED_RESOLVER:
-        stream_buffer_service.note_human_input(session_id, ctx.get(TURN_STREAM_ID))
+    if resolution.decision not in ("declined", "cancelled"):
+        return
+    stopped = resolution.resolver_id == STOPPED_RESOLVER
+    await (remember_spoken if stopped else human_spoke)(session_id, ctx.get(TURN_STREAM_ID))
 
 
 async def _resolution_unless_stopped(

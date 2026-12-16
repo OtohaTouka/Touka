@@ -59,7 +59,13 @@ async def _rewrite_schema(sql: str) -> None:
 
 
 async def _records() -> list[dict[str, Any]]:
-    return await _sql("SELECT * FROM human_sent_messages ORDER BY seq")
+    """送出紀錄；不含「開了口、沒有紀錄」的那一列記號."""
+    return await _sql("SELECT * FROM human_sent_messages WHERE node_id <> '' ORDER BY seq")
+
+
+async def _spoke() -> int:
+    async with async_db.get_async_db() as db:
+        return await sent_messages_db.last_spoke(db, "chat")
 
 
 async def _project(root: str = "/projects/game", project_id: str = "game") -> None:
@@ -294,9 +300,36 @@ async def test_a_failed_record_never_stops_the_turn(monkeypatch: pytest.MonkeyPa
 
 @pytest.mark.usefixtures("chat")
 async def test_a_failure_after_the_insert_leaves_no_record(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sent_messages_db, "_LATEST_SEQ", "SELECT broken FROM nowhere")
+    monkeypatch.setattr(sent_messages_db, "_RECORDS_OF_AUTHOR", "SELECT broken FROM nowhere")
     assert await _start(await _add("甲", "m1"), "m1", typed=True) is None
     assert await _records() == []
+
+
+@pytest.mark.usefixtures("chat")
+async def test_words_without_a_record_leave_a_mark(monkeypatch: pytest.MonkeyPatch) -> None:
+    """他開了口、卻沒有紀錄：那則之後被拿掉也看得出來他說過話；有紀錄的不用記."""
+    assert await _start(await _add("甲", "m1"), "m1", typed=True) is not None
+    assert await _spoke() == 0
+    revision = await _add("乙", "m2", "m1")
+    assert await _start(revision, "m2") is None  # 網頁沒標是剛打的
+    (first,) = await _records()
+    marked = await _spoke()
+    assert marked > first["seq"]
+    assert await _start(revision, "m2") is None
+    assert await _spoke() > marked
+
+    with monkeypatch.context() as broken:
+        broken.setattr(sent_messages_db, "chat_intent_attended", None)  # 算不出來也一樣
+        marked = await _spoke()
+        assert await _start(await _add("丙", "m3", "m2"), "m3", typed=True) is None
+        assert await _spoke() > marked
+
+
+@pytest.mark.usefixtures("chat")
+async def test_someone_elses_words_leave_no_mark() -> None:
+    """管理員在你的對話裡開一輪、沒有紀錄：那不是你說的話."""
+    assert await _start(await _add("甲", "m1", who=ADMIN), "m1", ADMIN) is None
+    assert await _spoke() == 0
 
 
 async def test_without_a_project_the_words_never_count() -> None:

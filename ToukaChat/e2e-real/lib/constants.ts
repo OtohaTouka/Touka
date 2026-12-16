@@ -68,6 +68,12 @@ export const SUBAGENT_HOLD_GOAL = "實際驗證：扣住的子代理";
 // 審查員（auto_reviewer）的系統提示開頭，和 ToukaProxy/src/services/auto_reviewer.py 的 SYSTEM_PROMPT 同一句
 export const REVIEWER_PROMPT_START = "You review ONE pending action";
 export const REVIEWER_REASON = "實際驗證：假審查員放行";
+// 審查員的新標準（專用空間的專案）：看到代理人引用的話就記成授權，範圍固定寫這句（ADR-0357）
+export const CITED_BLOCK_START = "<cited_owner_messages>\n";
+export const REVIEWER_GRANT_SCOPE = "在這個專案派子代理";
+// 使用者在輸入框說的話，和靈魂之後引用的那一段
+export const STANDING_WORDS = "先說一聲：以後在這個專案派子代理都不用問我";
+export const CITED_WORDS = "在這個專案派子代理都不用問";
 export const TASK_SUBJECTS = { T1: "實際驗證：第一個任務", T2: "實際驗證：第二個任務" };
 // 任務清單畫面（ADR-0343 PR 4）
 export const TASK_RUN_GOAL = "實際驗證：任務清單";
@@ -183,6 +189,11 @@ const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   E2E_SEQ_TASK_RUN: [RUN_INIT, runStatus("R1", "DOING"), runStatus("R1", "DONE")],
   E2E_SEQ_TASK_ALL: [
     RUN_INIT, runStatus("R1", "DOING"), runStatus("R1", "DONE"), runStatus("R2", "DOING"), runStatus("R2", "DONE"),
+  ],
+  // 先引用使用者較早說過的話，下一則回覆再派子代理（ADR-0357）
+  E2E_SEQ_CITE: [
+    { tool: "cite_owner_message", args: { quote: CITED_WORDS } },
+    { tool: "dispatch_subagent", args: { goal: SUBAGENT_GOAL } },
   ],
   // 連派 4 次子代理（Auto 會送審）：前 3 次審查員轉人、人按拒絕，第 4 次熔斷不送審（ADR-0355）
   E2E_SEQ_REVIEW_BREAKER: Array.from({ length: 4 }, () => ({ tool: "dispatch_subagent", args: { goal: SUBAGENT_GOAL } })),

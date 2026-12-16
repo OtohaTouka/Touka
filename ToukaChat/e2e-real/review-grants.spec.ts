@@ -52,8 +52,8 @@ test("專案側欄：看授權、打開出處、刪掉一筆", async ({ page }, 
   await expect(panel).toContainText(OTHER_QUOTE);
 });
 
-// PR-B2a：審查員記下或取消一筆，回覆下方有提示。提示先放好：沙盒沒有專用空間，走不到新標準；
-// 審查員怎麼記由後端測試涵蓋，這裡看存下的提示讀回來之後能不能展開全文、直接刪掉。
+// PR-B2a：審查員記下或取消一筆，回覆下方有提示。提示先放好：這裡看存下的提示讀回來之後能不能展開全文、
+// 直接刪掉；審查員真的記下一筆的流程在 cite-owner-message.spec.ts。
 test("聊天裡的提示：展開看完整原話、直接刪掉", async ({ page }, info) => {
   const project = "grant-notice-project";
   const chat = "grant-notice-chat";

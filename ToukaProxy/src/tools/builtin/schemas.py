@@ -507,6 +507,21 @@ GIT_SCHEMA = {
     },
 }
 
+CITE_OWNER_MESSAGE_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "cite_owner_message",
+        "description": (
+            "請 Auto 審查員看使用者在這段對話較早說過的一句話，例如「以後在這個專案跑 npm test "
+            "都不用問我」。接下來的動作可能要使用者按核准卡，而他較早的話已經說過以後都可以時才用。"
+            "只要抄那則訊息的一段，完整原文由伺服器去找；這個工具不核准任何事，放不放行由審查員自己"
+            "判斷。同一則回覆裡的工具是同時跑的：先引用，下一則回覆再做動作。使用者這一輪說的話審查員"
+            "本來就看得到，不用引用。"
+        ),
+        "parameters": native_parameters("cite_owner_message"),
+    },
+}
+
 ASK_USER_SCHEMA = {
     "type": "function",
     "function": {
@@ -681,6 +696,7 @@ builtin_tools_schema = [
     EVOLUTION_IMPLEMENT_AND_VERIFY_SCHEMA,
     MISSION_TOOLS_SCHEMA,
     ASK_USER_SCHEMA,
+    CITE_OWNER_MESSAGE_SCHEMA,
     LOCAL_FILES_SCHEMA,
     DEV_CHANNEL_SCHEMA,
     DISPATCH_SUBAGENT_SCHEMA,

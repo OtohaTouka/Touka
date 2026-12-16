@@ -135,7 +135,6 @@ def _standing(data: dict[str, Any], evidence: GrantEvidence) -> StandingWish | N
     if (
         data["verdict"] != "allow"
         or source is None
-        or source.message.truncated
         or not 1 <= len(scope) <= MAX_GRANT_SCOPE_CHARS
     ):
         return None
