@@ -13,7 +13,7 @@
   轉人），原意換成範圍較大的那份，環境多給專案位置，再加這個專案的授權清單；判決改成七個欄位
   （``utils/attended_verdict``），可以記下或取消一筆授權，最後放行、記完帳才記下（ADR-0357）。
   人在這一輪又開口時由這裡確定處理：問模型前就改回舊標準，問模型期間就把放行改成問人（不記進
-  P7）。沒有它時送出的內容逐字不變。
+  P7）。沒有它時內容逐字不變，只有這段對話收回過授權（或查不到）才多接 ``WITHDRAWN_NOTE``。
 - 平常的標準只接受型別化判決 ``{"verdict": "allow"|"escalate"|"deny", "reason": "..."}``：Claude
   外送 ``response_schema``，所有廠商一律嚴格解析（整段就是這個物件、剛好兩個欄位、不得重複鍵；
   新標準同樣嚴格）。其他形狀、逾時、拒答、截斷、超預算、連不上、解析失敗都算不放行（escalate）。
@@ -186,7 +186,8 @@ SYSTEM_PROMPT_ATTENDED = (
     "one entry in <owner_grants> whose quote by itself gives lasting permission and that the human "
     "has not taken back since, or when a cited message gives lasting permission for it "
     "(then answer grant standing). Publishing, deploying, sending out and deleting count only when "
-    "those words name them:\n"
+    "those words name them. An earlier message that gave lasting permission counts only "
+    "through its entry in <owner_grants>; without one it was never noted or was taken back:\n"
     "- deletes anything, even one file;\n"
     "- discards or overwrites uncommitted changes (git restore, git checkout -- <file>, git rm, "
     "mv or cp onto an existing file, sed -i);\n"
@@ -575,7 +576,7 @@ def _attended_payload(intent: AttendedIntent) -> dict[str, Any]:
 def _review_input(
     request: ReviewRequest, evidence: GrantEvidence | None
 ) -> tuple[str, str, tuple[str, ...], dict[str, Any]]:
-    """系統提示、原意區塊、清單與引用的區塊、環境欄位；沒有 ``attended_context`` 時逐字照舊."""
+    """系統提示、原意區塊、清單與引用的區塊、環境欄位；沒有 ``attended_context`` 就是原本的標準."""
     environment: dict[str, Any] = {
         "shell": request.shell_kind,
         "human_present": request.human_present,
@@ -775,7 +776,15 @@ class AutoReviewer:
         無痕對話一律是 Manual，不會走到這裡。
         """
         heard = _Heard()
-        outcome = await self._settle(request, await self._decide(identity, request, heard), heard)
+        outcome = await self._decide(identity, request, heard)
+        try:
+            outcome = await self._settle(request, outcome, heard)
+        finally:  # 寫清單時按停止會取消這裡：判決照樣留下紀錄
+            self._record(identity, request, outcome)
+        return outcome
+
+    @staticmethod
+    def _record(identity: AgentIdentity, request: ReviewRequest, outcome: ReviewOutcome) -> None:
         approval_stats.record_review(request.tool_name, outcome.code, outcome.verdict)
         audit_service.log_decision(
             PolicyContext(
@@ -786,7 +795,6 @@ class AutoReviewer:
             ),
             PolicyDecision(effect=f"REVIEW_{outcome.verdict.upper()}", reason=outcome.code),
         )
-        return outcome
 
     @staticmethod
     async def _settle(

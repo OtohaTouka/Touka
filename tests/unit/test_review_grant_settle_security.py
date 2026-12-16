@@ -329,6 +329,21 @@ async def test_what_other_words_withdrew_still_counts(latest: OwnMessage, sessio
     assert _codes(await _settle(_desk(latest), _verdict())) == ["grant_rejected"]
 
 
+async def test_a_stale_list_cannot_claim_what_other_words_withdrew(latest: OwnMessage) -> None:
+    """問模型的那幾秒，別段對話較新的話先取消了同一筆：不能改寫成自己取消的、再記下新的."""
+    await add_grant("old")
+    desk = _desk(latest)
+    stale = await _read(desk)
+    await seed("another", tree=EMPTY, project_id=PROJECT)
+    newer = GrantDesk("another", OWNER, await add_sent("u2", 300, session_id="another"))
+    await _settle(newer, _verdict("grant_1", standing=False))
+    changes = await desk.settle(
+        stale, _verdict("grant_1"), allowed=True, model="m", still_wanted=lambda: True
+    )
+    assert _codes(changes) == ["grant_rejected"]
+    assert (await grants())["old"]["revoked_by"] == "reviewer:another:u2"
+
+
 @pytest.mark.parametrize("session", ["chat", "another"])
 async def test_a_grant_withdrawn_by_other_words_ends_the_new_rules(
     latest: OwnMessage, session: str
@@ -469,7 +484,10 @@ async def test_a_stuck_read_does_not_hold_the_review(
 
     monkeypatch.setattr(desk_module, "READ_TIMEOUT_S", 0.01)
     monkeypatch.setattr(desk_module.session_service, "review_grant_state", stuck)
-    assert await _desk(latest).read() is None
+    monkeypatch.setattr(desk_module.session_service, "any_review_grant_revoked", stuck)
+    async with desk_module.asyncio.timeout(5):
+        assert await _desk(latest).read() is None
+        assert await desk_module.words_taken_back({}, "chat")
 
 
 async def test_words_of_an_earlier_project_generation_do_not_count(latest: OwnMessage) -> None:

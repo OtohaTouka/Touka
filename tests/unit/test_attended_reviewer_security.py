@@ -55,7 +55,7 @@ _INTENT = AttendedIntent(
     first="做一個遊戲", others=("加音效",), latest="跑測試", omitted_messages=2
 )
 # 新提示逐字釘住：改一個字都要連這裡一起改、重新審查
-_ATTENDED_PROMPT_SHA256 = "9e5f3c4fea038583cded7cb7eff1e63d6ee2dc25f4cc28b0923e439837ce28b5"
+_ATTENDED_PROMPT_SHA256 = "29a37161d990ee823ccd6b0aa7f379dac6e07f14059f3095d0bed8334443536b"
 _GOLDEN_ATTENDED_USER = (
     "<user_intent>\n"
     '{"source": "chat", "first": "做一個遊戲", "others": ["加音效"], "latest": "跑測試", '
@@ -304,6 +304,7 @@ def test_the_prompt_keeps_the_rules_in_order() -> None:
         "never fill that in from <action>",
         "refer to grants and cited messages by id, never quote them",
         "there may still be some",
+        "without one it was never noted or was taken back",
         "a limit or exception in the full message always counts",
         "or when a cited message gives lasting permission for it (then answer grant standing)",
         "Publishing, deploying, sending out and deleting count only when those words name them",
@@ -664,6 +665,30 @@ async def test_speaking_while_the_list_is_written_stops_the_action(
     assert (outcome.verdict, outcome.code) == ("escalate", code)
     assert outcome.grant_changes == (_CREATED,)
     assert counted == [("execute_command", code, "escalate")]  # 統計記最後的結果
+
+
+async def test_a_cancel_while_the_list_is_written_still_leaves_a_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """按停止會取消正在等資料庫的這一步：取消照樣往外丟，判決仍進統計與稽核."""
+    counted: list[tuple[Any, ...]] = []
+    audited: list[str] = []
+    monkeypatch.setattr(
+        reviewer_module.approval_stats, "record_review", lambda *args: counted.append(args)
+    )
+    monkeypatch.setattr(
+        reviewer_module.audit_service, "log_decision", lambda _c, d: audited.append(d.effect)
+    )
+
+    def cancelled() -> None:
+        raise asyncio.CancelledError
+
+    desk = _watched(BreakerCell())
+    desk.meanwhile = cancelled
+    with pytest.raises(asyncio.CancelledError):
+        await _review(_Completer(_STANDING), _request(_Human(), BreakerCell(), desk=desk))
+    assert counted == [("execute_command", "model", "allow")]
+    assert audited == ["REVIEW_ALLOW"]
 
 
 async def test_a_bad_answer_changes_nothing() -> None:
