@@ -11,7 +11,7 @@ import { countRounds } from '../context_usage';
 import { getLinearMessages, migrateFlatToTree } from '../tree_history';
 import { applySessionChange, applySetHome, replaceSession, mergeSessionRefresh, parseSaveResult,
   unknownSave, rejectedSave, isSaved, isOldHomeRefused, sessionWritePayload, sessionContentKey, matchesSessionContent, parseSessionSnapshot,
-  sameStoredBase } from '../session_persistence';
+  sameStoredBase, homeFieldsOf } from '../session_persistence';
 import type { PersistenceState, SessionChange } from '../session_persistence';
 import { graftOntoTrim } from '../trim_graft';
 import { clearFailureDetails } from '../chat/failureDetailStore';
@@ -96,10 +96,8 @@ const writerBusy = (writer: SessionWriter): boolean =>
   !!(writer.unconfirmed || writer.halted || writer.producer || writer.pending.length || writer.recoveryBusy);
 // 第一次存好之後，存檔裡當然有它；之後照常重讀存檔、比對內容才存（ADR-0231）。
 const markSavedHere = (writer: SessionWriter) => { writer.requireAbsence = false; writer.savedHere = true; };
-// 家欄位只由設家改、存檔不寫它（ADR-0301）：設家前送出的保存晚回來時，保留設家的結果，不蓋回送出時的值。
-const withSavedHome = (session: Session, writer: SessionWriter): Session =>
-  ({ ...session, is_home: writer.confirmed.is_home, home_for_agent: writer.confirmed.home_for_agent,
-    is_old_home: writer.confirmed.is_old_home });
+// 家標記由設家和清單決定（ADR-0301）：保存與讀單筆存檔回來時保留現在的標記，不換成送出時或單筆存檔裡的。
+const withSavedHome = (session: Session, writer: SessionWriter): Session => ({ ...session, ...homeFieldsOf(writer.confirmed) });
 // 「僅重試保存」只在存檔沒有別人的新內容時可用（ADR-0313）：剪裁接得上（ADR-0302），或存檔還是失敗那次的底
 const retryAllowed = (writer: SessionWriter, draft: Session): boolean => {
   const recovery = writer.recovery;
@@ -117,6 +115,8 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
   const operations = useRef(new WeakMap<object, Map<string, Promise<SaveResult>>>());
   const requests = useRef(new Set<AbortController>());
   const fromRefresh = useRef(new WeakSet<Session>());
+  // 清單請求的先後（ADR-0301）：最後送出的號碼、已換上的號碼、設家當下已送出的號碼
+  const listOrder = useRef({ sent: 0, applied: 0, beforeHome: 0 });
   const scopeRef = useRef<RequestScope | null>(captureRequestScope());
   const [scopeKey, setScopeKey] = useState(() => scopeId(scopeRef.current));
   const [loadedScopeKey, setLoadedScopeKey] = useState<string | null>(null);
@@ -159,12 +159,12 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
   // set_home 成功後存檔的家欄位變了。這是存檔的事實，不是外部輸入：有未確認草稿的對話也跟著改，其他內容照留。
   // 家欄位不算進版本（ADR-0301）：版本和待恢復的版本都照用，不必重讀存檔。
   const applySavedHome = useCallback((id: string, agentId: string, isHome: boolean) => {
+    listOrder.current.beforeHome = listOrder.current.sent;
     const previous = sessionsRef.current;
     setSessions(applySetHome(previous, id, agentId, isHome).map((session, index) => {
       if (session === previous[index]) return session;
       const writer = getWriter(session);
-      writer.confirmed = { ...writer.confirmed, is_home: session.is_home, home_for_agent: session.home_for_agent,
-        is_old_home: session.is_old_home };
+      writer.confirmed = { ...writer.confirmed, ...homeFieldsOf(session) };
       return session;
     }));
   }, [getWriter, setSessions]);
@@ -241,7 +241,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
     if (!snapshot) return unknownSave();
     if (snapshot.exists) {
       if (writer.requireAbsence || !matchesSessionContent(writer.confirmed, snapshot.session)) return rejectedSave();
-      writer.confirmed = { ...writer.confirmed, ...snapshot.session, revision: snapshot.revision };
+      writer.confirmed = withSavedHome({ ...writer.confirmed, ...snapshot.session, revision: snapshot.revision }, writer);
     } else {
       if (!writer.requireAbsence && !allowAbsentDelete) return { status: 'failed', error_code: ERRORS.SESSION_NOT_FOUND.id };
       writer.confirmed = { ...writer.confirmed, revision: snapshot.revision };
@@ -344,7 +344,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
         if (writers.current.get(id) !== writer || writer.generation !== generation || !isRequestScopeCurrent(scope)) return rejectedSave();
         if (!stored) overwriteError = unknownSave();
         else if (stored.exists) {
-          writer.confirmed = { ...writer.confirmed, ...stored.session, revision: stored.revision };
+          writer.confirmed = withSavedHome({ ...writer.confirmed, ...stored.session, revision: stored.revision }, writer);
           writer.requireAbsence = false;
           writer.unconfirmed = false;
         }
@@ -511,7 +511,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
         writer.unconfirmed = false;
         writer.failedBase = undefined;
         markSavedHere(writer);
-        writer.confirmed = { ...draft, ...snapshot.session, revision: snapshot.revision, is_old_home: writer.confirmed.is_old_home };
+        writer.confirmed = withSavedHome({ ...draft, ...snapshot.session, revision: snapshot.revision }, writer);
         setSessions(previous => replaceSession(previous, writer.confirmed));
       } else {
         result = rejectedSave();
@@ -593,7 +593,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       return writer.result;
     }
     const round_count = countRounds(getLinearMessages(migrateFlatToTree(snapshot.session.messages)));
-    writer.confirmed = { ...draft, ...snapshot.session, round_count, revision: snapshot.revision, is_old_home: writer.confirmed.is_old_home };
+    writer.confirmed = withSavedHome({ ...draft, ...snapshot.session, round_count, revision: snapshot.revision }, writer);
     const result: SaveResult = { status: 'saved', representation: 'full', revision: snapshot.revision };
     writer.result = result;
     writer.halted = false;
@@ -625,7 +625,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       setSessions(previous => [...previous]);
       return undefined;
     }
-    writer.confirmed = { ...current, ...snapshot.session, revision: snapshot.revision, is_old_home: writer.confirmed.is_old_home };
+    writer.confirmed = withSavedHome({ ...current, ...snapshot.session, revision: snapshot.revision }, writer);
     setSessions(previous => replaceSession(previous, writer.confirmed));
     return writer.confirmed;
   }, [ensureScope, getSession, getWriter, readSnapshot, setSessions]);
@@ -654,21 +654,25 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
     const controller = new AbortController();
     requests.current.add(controller);
     const sent = new Map(sessionsRef.current.map(session => [session.id, session]));
+    const order = ++listOrder.current.sent;
     try {
       const res = await fetchTouka(scope.proxyOrigin, '/v1/ui/sessions', { requestScope: scope, signal: controller.signal });
       const parsed: unknown = res.ok ? await res.json() : null;
-      if (!isRequestScopeCurrent(scope) || !Array.isArray(parsed)) return sessionsRef.current;
+      // 比較晚送出的那份已經換上：這份比較舊，整份不用
+      if (!isRequestScopeCurrent(scope) || !Array.isArray(parsed) || order < listOrder.current.applied) return sessionsRef.current;
+      listOrder.current.applied = order;
       const protectedIds = new Set([...writers.current].filter(([, writer]) => writerBusy(writer)).map(([id]) => id));
       // 請求送出後本頁自己改過或新建的那段：這份清單比它舊，不拿來蓋（另一次重抓換上的不算，live-refresh）
       for (const session of sessionsRef.current) {
         if (sent.get(session.id) !== session && !fromRefresh.current.has(session)) protectedIds.add(session.id);
       }
-      const merged = mergeSessionRefresh(sessionsRef.current, parsed, protectedIds);
+      const knowsHome = order > listOrder.current.beforeHome; // 設家前送出的清單，家標記也是設家前的
+      const merged = mergeSessionRefresh(sessionsRef.current, parsed, protectedIds, knowsHome);
       for (const session of merged) if (!protectedIds.has(session.id)) fromRefresh.current.add(session);
       for (const session of parsed as Session[]) {
         const writer = writers.current.get(session.id);
-        if (writer) writer.confirmed = protectedIds.has(session.id)
-          ? { ...writer.confirmed, is_old_home: session.is_old_home } : structuredClone(session);
+        if (writer) writer.confirmed = !protectedIds.has(session.id) ? structuredClone(session)
+          : knowsHome ? { ...writer.confirmed, ...homeFieldsOf(session) } : writer.confirmed;
       }
       setSessions(merged);
       setLoadedScopeKey(scopeId(scope));

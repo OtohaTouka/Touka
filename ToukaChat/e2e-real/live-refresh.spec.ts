@@ -1,9 +1,9 @@
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { newSoulAccount, PASSWORD, row, savedHints, seedChats, sendHeld, setTabVisibility } from "./lib/activity";
-import { adminLogin, awakenSoulOf, savedMessages, waitForFinished } from "./lib/api";
+import { adminLogin, awakenSoulOf, savedMessages, setChatHome, waitForFinished } from "./lib/api";
 import { FAKE_TEXT_REPLY, MODEL_HOLD_REQUEST, WEB_ORIGIN } from "./lib/constants";
 import { releaseModel } from "./lib/control";
-import { clickChatInList, expectNoSaveNotice, loginInBrowser, sendMessage, shot } from "./lib/ui";
+import { clickChatInList, expectNoSaveNotice, loginInBrowser, sendMessage, setChatAsHome, shot } from "./lib/ui";
 
 // 開著的對話跟上別處（live-refresh，ADR-0081 修訂 2026-12-08）：別的視窗送的、心跳寫的，不用按 F5。
 
@@ -152,6 +152,48 @@ test("回合前送出的清單請求晚到：畫面不退回送出前", async ({
   await shot(page, info, "after-late-list");
   await expect(inChat(page, mine)).toBeVisible();
   await expect(inChat(page, FAKE_TEXT_REPLY).first()).toBeVisible();
+});
+
+test("A 視窗換了家並聊過，B 不按 F5 點新家：清單比單筆存檔晚回來，家照樣跟上", async ({ browser }, info) => {
+  const soul = "LiveHome";
+  const { email, token } = await newSoulAccount(adminToken, "live-home", [soul]);
+  await seedChats(token, [
+    { id: "live-home-old", title: "原本的家", agentId: soul, updatedAt: 30 },
+    { id: "live-home-new", title: "後來的家", agentId: soul, updatedAt: 20 },
+    { id: "live-home-side", title: "旁邊的對話", agentId: soul, updatedAt: 10 },
+  ]);
+  await setChatHome(token, "live-home-old", soul);
+  const { a, b, contexts } = await openBoth(browser, email, "旁邊的對話");
+  try {
+    await setChatAsHome(a, "後來的家");
+    const newHome = `${soul}，家對話：後來的家`;
+    await row(a, newHome).getByText(soul).click();
+    await sendMessage(a, "在新家說的話");
+    await expect(inChat(a, FAKE_TEXT_REPLY).first()).toBeVisible();
+    await expect.poll(() => savedReplies(token, "live-home-new")).toBe(1);
+    await expect(row(b, `${soul}，家對話：原本的家`)).toBeVisible();
+
+    // B 點新家：同時重抓清單、讀那段的存檔接回剛結束的一輪。扣住清單，等存檔先到
+    let deliver!: () => void;
+    const gate = new Promise<void>((resolve) => { deliver = resolve; });
+    await b.route(/\/v1\/ui\/sessions$/, async (route) => {
+      const response = await route.fetch();
+      await gate;
+      await route.fulfill({ response });
+    });
+    const read = b.waitForResponse(/\/v1\/ui\/sessions\/live-home-new\?snapshot=true$/);
+    const listed = b.waitForResponse(/\/v1\/ui\/sessions$/);
+    await b.getByRole("treeitem", { name: /^後來的家/ }).click();
+    await (await read).finished();
+    await expect(inChat(b, FAKE_TEXT_REPLY).first()).toBeVisible();
+    deliver();
+    await listed;
+    await expect(row(b, newHome)).toBeVisible();
+    await shot(b, info, "b-follows-home");
+    await expect(b.getByRole("treeitem", { name: /家對話：/ })).toHaveCount(1);
+  } finally {
+    for (const context of contexts) await context.close();
+  }
 });
 
 test("心跳寫進開著的對話：不用點，內容自己更新、提示不留著，再送一則正常", async ({ page }, info) => {
