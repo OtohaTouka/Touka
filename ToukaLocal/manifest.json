@@ -37,7 +37,7 @@
     "touka_local/signing.py": "a9a131e79ded53b75618486ff0a868af46efec44da623c8509df4f6f58f38531",
     "touka_local/tray.py": "c9503f0fd9603d94e4774ed13ea008613eb0977282ec0c4d3b8c989fce7adac0",
     "touka_local/versions.py": "6fb5d20d33befd3201f24520c089990304bee8de2b28263fb83c01437d2f79dc",
-    "touka_local/view.py": "e2d3c5452c48df96adec4ca2aa8875df77b8d997d5ae8d60638433798a3f6657",
+    "touka_local/view.py": "1a40e1a1a30c330599ac8d68ded73ef550b7fabc24317119a33164304a09f552",
     "touka_local/winapi.py": "12627fe6d5fa6711ed994249db4afdf8aeab72f21e0ec5b532b8ff9e483bb947"
   }
 }

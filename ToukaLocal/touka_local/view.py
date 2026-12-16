@@ -461,7 +461,9 @@ _VERSION_TROUBLE: Final = {
     "other_broken": (
         "不能換成另一版（檔案不完整或安裝方式不同）；它比較新的話，這一版可能少了它的安全修補"
     ),
-    "this_broken": "這一版的檔案或紀錄不完整，下次可能打不開。請從 GitHub 官方頁面重裝",
+    "this_broken": (
+        "這一版的檔案或紀錄不完整。先結束小幫手再打開一次；還是一樣的話，" + versions.REINSTALL_HELP
+    ),
     "replaced": "已經裝了別的版本，結束小幫手再打開才生效",
 }
 

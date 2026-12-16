@@ -583,7 +583,8 @@ def test_work_starts_after_the_window_and_stops_with_it() -> None:
     assert isinstance(main, ast.FunctionDef)
     text = [ast.unparse(node) for node in main.body]
     window = next(i for i, part in enumerate(text) if part.startswith("MainWindow("))
-    work = [i for i, part in enumerate(text) if "service.run" in part]
+    # 任何執行緒都算，不只接工作的這一條
+    work = [i for i, part in enumerate(text) if "Thread(" in part or "service.run" in part]
     assert len(work) == 1
     assert work[0] > window
     assert text[work[0] + 1 :] == [

@@ -1601,23 +1601,22 @@ def _confirm_problems(
         problems.append("order")
     if len(answers) != 1:
         problems.append("answer")
-    # 換的是人在確認框上看到的那一份：問完之後不能重新拿一次
-    used = {
-        word.id
+    # 做的是人在確認框上看到的那一份：只傳一個名字，整個函式只指定過一次
+    given = [
+        [*call.args, *(word.value for word in call.keywords)]
         for node in body
         for call in ast.walk(node)
         if isinstance(call, ast.Call) and ast.unparse(call.func).endswith(f".{act}")
-        for argument in call.args
-        for word in ast.walk(argument)
-        if isinstance(word, ast.Name)
-    }
-    late = [
-        word
-        for node in body[max(asked, default=0) + 1 :]
-        for word in ast.walk(node)
-        if isinstance(word, ast.Name) and word.id in used and not isinstance(word.ctx, ast.Load)
     ]
-    if late:
+    names = [
+        values[0].id for values in given if len(values) == 1 and isinstance(values[0], ast.Name)
+    ]
+    stored = [
+        node.id
+        for node in ast.walk(asks[0])
+        if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)
+    ]
+    if len(names) != len(given) or any(stored.count(name) != 1 for name in names):
         problems.append("asked again")
     if not any(
         word.arg == "default" and ast.unparse(word.value) == "'cancel'"
@@ -1635,6 +1634,7 @@ def test_a_lease_starts_only_after_the_confirm() -> None:
 
 _ASK = """
 def ask_to_start(self):
+    ticket = self._lease.prepare()
     with self._dialogs.showing():
         confirmed = messagebox.askokcancel(TITLE, text, default="cancel")
     if not confirmed:
@@ -1656,6 +1656,12 @@ def ask_to_start(self):
         (
             "    self._lease.start",
             "    ticket = self._lease.prepare()\n    self._lease.start",
+            ["asked again"],
+        ),
+        ("start_lease(ticket)", "start_lease(self._lease.prepare())", ["asked again"]),
+        (
+            "    if not confirmed:",
+            "        ticket = self._lease.prepare()\n    if not confirmed:",
             ["asked again"],
         ),
         (

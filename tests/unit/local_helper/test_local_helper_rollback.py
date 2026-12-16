@@ -128,17 +128,21 @@ def test_a_version_that_cannot_be_checked_is_said(maker: VersionMaker, why: str)
     assert "可能少了它的安全修補" in version_text("0.9.1", None, two.book)
 
 
-@pytest.mark.parametrize("why", ["file", "pointer"])
+@pytest.mark.parametrize("why", ["file", "pointer", "file, no other version"])
 def test_this_version_being_broken_is_not_blamed_on_the_other(
     maker: VersionMaker, why: str
 ) -> None:
     two = Two(maker)
-    if why == "file":
+    if why == "file, no other version":
+        maker.point(two.new)
+    if why != "pointer":
         (two.helper / versions.folder_name(two.new) / "touka_local" / "app.py").unlink()
     else:
         (two.helper / versions.POINTER_FILE).write_bytes(b"{")
     assert two.book.offer() is None
-    assert "下次可能打不開" in version_text("0.9.1", None, two.book)
+    text = version_text("0.9.1", None, two.book)
+    assert "這一版的檔案或紀錄不完整" in text
+    assert versions.REINSTALL_HELP in text
 
 
 def test_a_version_installed_meanwhile_is_said(maker: VersionMaker) -> None:
