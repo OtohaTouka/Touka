@@ -1,6 +1,6 @@
 # ADR-0357：誰說的話，只看伺服器在送出那一刻寫下的紀錄
 
-- 狀態：✅ 已接受（第二批 PR-B0；2026-12-16 PR-B1 補上授權清單的存放、列出與刪除；B2 會再修訂這一份）。
+- 狀態：✅ 已接受（第二批 PR-B0；2026-12-16 PR-B1 補上授權清單的存放、列出與刪除，PR-B2a 讓審查員記下、使用、取消授權；PR-B2b 會再修訂這一份）。
 - 日期：2026-12-15
 - 決策者：維護者。
   - 12/15 07:10：授權清單只由審查員依維護者的原話維護，代理人只能指出是哪一則訊息。
@@ -9,10 +9,12 @@
 - 相關：
   - [ADR-0356](0356-auto-review-attended-project-turns.md)：新標準多一個條件（這一輪那則要有可用的送出紀錄），並修掉它列的「編輯 AI 的回覆」與「在別人那則的回覆上重新產生」兩條限制。
   - [ADR-0354](0354-review-breaker-per-turn-and-manual-task-list.md)：多一個轉人碼 `scope_changed`，和 `interjected` 一樣不計入熔斷。
-  - [ADR-0355](0355-approval-card-stats.md)：`scope_changed` 進統計分類與卡上的第一句。
+  - [ADR-0355](0355-approval-card-stats.md)：`scope_changed` 進統計分類與卡上的第一句；授權清單的變動進統計（PR-B2a，用它預留的 `grant`）。
   - [ADR-0081](0081-resumable-stream-cursor-buffer.md)：重新產生不再建新的 user 節點。
   - [ADR-0352](0352-step-up-verification.md)：同一個原則——還原不悄悄放寬。
-- 影響範圍：ToukaProxy 新 `utils/owner_message.py`・新 `utils/sent_messages_db.py`・`utils/async_db.py`・`models/session_persistence.py`（`PersistedStreamAdmission` 的 `typed`、`edited_from`）・`routers/ui_sessions.py`（專案寫入）・`services/dispatcher.py`・`services/dispatchers/group.py`・`tools/subagent_tools.py`・`services/attended_review.py`・`services/auto_reviewer.py`・`utils/review_codes.py`・`scripts/manage_backup.py`；ToukaChat `ChatProvider`・`StreamRegistryProvider`・`hooks/useChatStream.ts`・`lib/stream_tree.ts`・`lib/tree_history.ts`・`lib/chat/interjectionStore.ts`・`SessionListProvider`・`MessageItem`・`lib/review_codes.ts`。PR-B1：新 `utils/review_grants_db.py`・新 `models/review_grants.py`・新 `routers/review_grants.py`・`utils/step_up_routes.py`；ToukaChat 新 `ProjectReviewGrants`・新 `hooks/useProjectReviewGrants.ts`・`ProjectSidebarView`。
+  - [ADR-0246](0246-model-layer-stage-2b-2c.md)：新標準的判決格式多五個欄位（PR-B2a）；平常的標準照舊兩個欄位。
+  - [ADR-0110](0110-gdpr-self-service-data-export.md)：個人資料匯出多 `review_grants.json`（PR-B2a）。
+- 影響範圍：ToukaProxy 新 `utils/owner_message.py`・新 `utils/sent_messages_db.py`・`utils/async_db.py`・`models/session_persistence.py`（`PersistedStreamAdmission` 的 `typed`、`edited_from`）・`routers/ui_sessions.py`（專案寫入）・`services/dispatcher.py`・`services/dispatchers/group.py`・`tools/subagent_tools.py`・`services/attended_review.py`・`services/auto_reviewer.py`・`utils/review_codes.py`・`scripts/manage_backup.py`；ToukaChat `ChatProvider`・`StreamRegistryProvider`・`hooks/useChatStream.ts`・`lib/stream_tree.ts`・`lib/tree_history.ts`・`lib/chat/interjectionStore.ts`・`SessionListProvider`・`MessageItem`・`lib/review_codes.ts`。PR-B1：新 `utils/review_grants_db.py`・新 `models/review_grants.py`・新 `routers/review_grants.py`・`utils/step_up_routes.py`；ToukaChat 新 `ProjectReviewGrants`・新 `hooks/useProjectReviewGrants.ts`・`ProjectSidebarView`。PR-B2a：新 `utils/own_words.py`・新 `utils/grant_evidence.py`・新 `utils/attended_verdict.py`・新 `services/review_grants.py`・`services/auto_reviewer.py`・`services/attended_review.py`・`services/tool_executor.py`・`utils/review_grants_db.py`・`utils/turn_notices.py`・核准卡統計三個檔・`services/gdpr_export_service.py`；ToukaChat 新 `ReviewGrantNotice`・`TurnNoticeList`・`lib/chat/turnNotices.ts`・`lib/visible_text.ts`・`ApprovalStats`。
 
 ## 背景
 
@@ -45,20 +47,39 @@ ADR-0356 的新標準拿「這一輪那則」當你的話：清單裡的動作�
 
 ## 授權清單的存放（2026-12-16，PR-B1）
 
-審查員之後會把維護者說過的「以後這類動作不用問」記成清單（B2）。B1 只做存放、列出與刪除：一開始是空的，沒有任何地方會新增，也不影響放行。
+審查員把維護者說過的「以後這類動作不用問」記成清單（下一節）。B1 只做存放、列出與刪除。
 
-1. **誰能做什麼**：只有審查員能新增（B2）。人只有兩個端點：看、刪。條件和專案的審查規則相同（人類的專案主人或人類管理員）；看得到專案的其他人也不能看，因為內容是某個人說過的原話。刪是往嚴的方向，不必當下驗證（ADR-0352 的撤銷類）。測試釘住沒有新增、修改的端點。
-2. **一筆記什麼**：專案與建立當下的世代、原話（伺服器存的那份）、審查員理解的範圍、只限那段對話還是整個專案、出自哪段對話哪一則、建立的人與時間。只列出世代和專案現在相同、專案的 `root_path` 等於 `scope_root`、而且建立的人就是專案現在主人的。還原標記還在時一律不給，回 409（還原進來的清單和記號是一起回來的，兩邊相符），刪除也不做；做之前和做完各看一次標記，途中開始或剛好收尾的還原都擋得到。讀取只有 `SessionService.current_review_grants` 一個入口（測試釘住），B2 的審查員也走這裡。
+1. **誰能做什麼**：只有審查員能新增。人只有兩個端點：看、刪。條件和專案的審查規則相同（人類的專案主人或人類管理員）；看得到專案的其他人也不能看，因為內容是某個人說過的原話。刪是往嚴的方向，不必當下驗證（ADR-0352 的撤銷類）。測試釘住沒有新增、修改的端點。
+2. **一筆記什麼**：專案與建立當下的世代、原話（伺服器存的那份）、審查員理解的範圍、只限那段對話還是整個專案、出自哪段對話哪一則、建立的人與時間。只列出世代和專案現在相同、專案的 `root_path` 等於 `scope_root`、而且建立的人就是專案現在主人的。還原標記還在時一律不給，回 409（還原進來的清單和記號是一起回來的，兩邊相符），刪除也不做；做之前和做完各看一次標記，途中開始或剛好收尾的還原都擋得到。讀取都經 `SessionService`、都過同一道還原檢查：側欄用 `current_review_grants`，審查員用 `review_grant_state`（條件相同的同一句查詢）。
 3. **刪除＝撤銷**：列留著，取一個共用序號存成 `revoked_seq`；「撤銷了沒」只看這一欄。同一則原話（編輯鏈最早那一則）永遠只能有一筆，撤銷過的也算、換到別的專案也一樣：不然刪掉之後代理人再指同一句話又能建回來。之後要比「這句話是不是在撤銷之後說的」也靠這個號碼。撤銷時把原話、範圍、理由清空：沒有地方再用得到。
 4. **專案變了**：換資料夾、刪專案（端點與清除個人資料兩條路）在同一個交易裡撤銷全部，任一邊失敗就都不發生。只改名稱、說明不影響。同一個編號的專案再建回來時撤銷紀錄還在。表不存在時（剛還原進來的舊備份、還沒重啟）當成沒有東西要撤銷，不擋存專案與刪專案。
 5. **還原**：整張表和送出紀錄、序號一起換成自己建的空表。還原進來的表可能被拿掉限制條件，不沿用（缺欄位的也不會讓下次啟動失敗：啟動只建表、不建索引）；舊的撤銷紀錄也不必留，因為送出紀錄同時清空，舊的話本來就不能再當依據。留著舊號碼反而會讓重新開始的序號永遠追不上，之後說的話都建不了。
 6. **畫面**：專案側欄「不用再問的事」，逐筆顯示完整原話與「審查員的理解」；看不見的、看起來是空白的字元標成跳脫碼，一長串空行縮成一行。刪之前確認，視窗裡寫出原話與範圍。一筆都沒有、或不是專案主人與管理員時不顯示這一區；其他讀不到的情況（要先完成本人驗證、還原還沒收尾、伺服器錯誤）說讀不到，不當成沒有。
 
+## 審查員記下、使用、取消授權（2026-12-16，PR-B2a）
+
+只在 ADR-0356 的新標準下發生；平常的標準、互審的驗證指令、專案規則檢查都看不到清單。清單只是給審查員的依據，不會自己放行：每個動作照樣問一次模型，底線、專案規則、插話與停止都照舊蓋過它。
+
+1. **誰能用**：這段對話的主人、這一輪的請求者、專案現在的主人是同一個人。管理員在自己的對話裡用別人的專案：照常用新標準，但看不到清單、也記不下。專案編號含 `/` 的也不行，側欄的網址叫不到它，記了就刪不掉。
+2. **送審前讀一次**（拿到那一格的鎖之後、問模型之前；一個讀交易、5 秒讀不完當讀不到，所以握鎖最長多 5 秒，仍小於 ADR-0354 的排隊上限 300 秒）：專案世代、有效的清單、最近一次撤銷的序號、這段對話有紀錄的原話。這一次取代原本「這句話還算不算」的讀取。讀不到、還原還沒收尾、世代對不上：用原本的標準。這一輪那則當過依據、而那筆在你說了這句話之後被刪：也用原本的標準。
+   - **原本的標準怎麼知道你收回了**：它只看最近幾則訊息，會把收回的那句話當成你的要求。所以凡是用原本標準審的（你中途又開口或按了拒絕、MCP 工具、別的模型的子代理、子代理自己的指令、互審的驗證指令），都先查這段對話記下過的授權有沒有收回的；有就在提示最後加一段：訊息裡「以後都不用問」的那類動作，就算點了名也要轉人，除非另外清楚要求現在做。子代理查派它的那段對話。讀不到、還原還沒收尾當成有。讀得到而且從來沒有收回過的對話，送出的內容逐字和以前一樣。
+3. **給審查員看的**：提示多兩個區塊。`<owner_grants>` 逐筆放完整原話與範圍（標明範圍是先前審查員的理解，只能縮小原話），新的在前、合計最多 6,000 字，放不下的整筆略過並寫出略過幾筆，不節錄。另外標出這一輪那則能不能當依據、是不是已經記過、是不是某一筆的編輯版；那則或清單裡的原話夾了程式碼或引文時附上拿掉之後的文字（認得的是 ``` 與 ~~~ 區塊、`>` 開頭的行，含清單項目裡的）。提示要求原話自己要看得出是長期授權才算數，免得記錯的一筆一直有效（準不準沒有實測）。`<cited_owner_messages>` 給 PR-B2b 用，現在一律是空的。編號（`grant_1`）只在這一次有效。
+4. **判決格式**：新標準改成七個必填欄位，多 `grant`（`none`／`once`／`standing`）、`grant_source`、`grant_scope`、`grant_session_only`、`revoke`。schema 只用廠商支援的寫法，長度、數量與欄位之間的關係都由解析器檢查；對不上、用了沒列給它的編號，整份不算、轉人。輸出上限至少 1,024。
+5. **記下一筆**要全部成立：審查員判放行並回 `standing`；**最後的結果**仍是放行而且已經記帳（專案規則轉人、插話、停止、換專案都不記）；來源沒有看不見的字元，拿掉程式碼區塊與引文後還有自己的字。原話一律用伺服器存的那份，不用模型給的。寫入時在同一個交易裡再查一次：專案、世代、主人、對話還掛在這個專案、送出紀錄還在、這則（編輯鏈最早那一則）沒有當過依據、這句話比最近一次撤銷新、有效的不到 50 筆，而且等資料庫的這段時間你沒有又開口、沒有按停止。
+6. **取消**：清單裡有一筆和你最近的話相反時，審查員回 `revoke`，不管最後有沒有放行都照做，只能取消這次列給它的。「改掉一筆」是同一次取消舊的、用這一輪的話記新的，同一個交易；記不成時取消照樣生效。這一輪的話是最新的，不能被自己造成的取消擋住：每次取消都記下是因為哪一則話，比先後時只略過這一輪那則自己造成的。這樣兩步分在同一輪的兩次審查也行（第一個送審的動作常和那句話無關，只會先取消舊的）。你在側欄刪的、換資料夾的、別句話造成的都照樣算；側欄還沒更新時，你刪到審查員剛取消的那筆，也改記成你刪的。依據是較早的話時（PR-B2b）全部都算。
+7. **不影響判決**：寫不進去、條件不符只是沒記下，動作照判決走。每個結果記一個碼（`grant_created`、`grant_revoked`、`grant_exists`、`grant_rejected`），進核准卡統計，自成一類、不混進卡數與審查次數。
+8. **畫面**：記下或取消時在回覆下方放提示（`turn_notice` 的 `review_grant_created`、`review_grant_revoked`），寫範圍與原話的前 300 字。一則回覆最多存 50 則小提示，滿了之後這兩種照樣放進去，擠掉最舊的單一工具小提示（先擠計時）：這是你發現記錯的唯一即時提示。記下的可以展開，從清單讀完整原話、直接刪；已經不在清單裡、或你沒有權限看，都照實說。
+
 ## 和計畫不同的地方
 
+- B2 拆成兩個 PR：加上畫面之後產品程式會超過計畫的停止線（1,175 行）。B2a 是上面這一節，依據只認這一輪那則；B2b 是代理人「請審查員看你較早說過的那句」的工具。範圍沒有變。
+- B2a：計畫寫「原話限定這段對話時 `grant_session_only` 為真」之外沒有寫夾帶內容怎麼算。實作把「只有程式碼或引文的訊息」「有看不見的字元的訊息」一律擋在記下之外。
+- B2a：計畫寫「這一輪那則當依據時，只不算這次審查自己的取消」。實作改成不算這一輪那則話造成的所有取消（見上面第 6 點）：照計畫做，同一輪先取消、後記下會永遠記不成（一般審查找到的）。
+- B2a：個人資料匯出加 `review_grants.json`，計畫沒有寫；原話是本人說的話。
+- B2a：計畫寫「這一輪那則當過依據而且被刪了，送出和原本標準逐字相同的內容」。實作凡是用原本標準審的，提示最後多一段說有授權收回了（見上面第 2 點）：原本的標準只看最近 3 則，會把收回的話當成你的要求（對抗式審查兩輪找到的）。只會更嚴。
 - 計畫寫「換資料夾、刪專案也取一個序號」。B0 沒有地方存那個號碼，取了也沒有人讀，所以只在寫紀錄時取；B1 的清單撤銷要存 `revoked_seq` 時再取。
 - 計畫寫審查員看到的專案資料夾和專案世代取自同一次讀取。實作沿用執行指令時的同一個函式（路徑要經 ResourceManager 換算），先讀資料夾、再讀世代：換資料夾一定換記號，所以讀到舊資料夾時後面一定不成立。剩下的是別人在這兩次讀取之間（毫秒）把對話搬到別的專案再搬回來，審查員這一次會看到另一個專案的資料夾位置；指令實際在哪裡跑不受影響。
-- B1：計畫寫還原時把清單標成撤銷、留著列。改成整張表換成空的，理由見上面第 5 點；看到的結果相同（全部不算、要用請再說一次）。
+- B1：計畫寫還原時把清單標成撤銷、留著列。改成整張表換成空的，理由見「授權清單的存放」第 5 點；看到的結果相同（全部不算、要用請再說一次）。
 - B1：計畫把「新增一筆」的寫入函式放在 B1。B1 沒有人呼叫它，會是死碼（禁令 46），移到 B2 和審查員一起做；資料表的限制（同一則原話只能一筆、撤銷要有序號）先在 B1 擋住。
 - B1：撤銷時清空原話、範圍與理由，計畫沒有寫。
 - B1：計畫寫加索引、新增專用錯誤碼，都沒有做：每個專案最多幾十筆，用不到索引；「找不到」沿用現有的 404，畫面把它當成已經刪掉。
@@ -70,6 +91,26 @@ ADR-0356 的新標準拿「這一輪那則」當你的話：清單裡的動作�
 - 「網頁標明」是用戶端說的：拿得到你的登入憑證、照網頁格式送的程式寫得出紀錄（和 ADR-0356 同一條限制）。這裡擋的是**別人**把話塞成你的。
 - 升級之前的訊息沒有紀錄：升級後重新產生、或改那些訊息再送，都用原本的標準；再說一句就好。
 - 打開編輯框之後切到設定之類的別的畫面再回來存：不記得打開時的原文，那一則用原本的標準（只會偏嚴；捲動清單不影響）。
+- 審查員判斷「以後」「這次」「對不對得上」準不準，沒有實測（禁令 61）；上線後看統計與側欄的清單。
+- 授權清單裡允許一個指令，等於信任那個指令會跑到的腳本內容；腳本之後被改，審查員看不到。
+- 在對話裡說「不要了」只是盡力：審查員看得到的只有最近 20 則、8,000 字，而且要等下一次送審才會取消。要確定，就在側欄刪。
+- 問模型的那幾秒你剛好刪掉一筆：那一次可能還照它放行。從下一次起清單裡沒有它，用原本標準審的也會跟審查員說收回了，但不說是哪一句，照不照做靠審查員判斷。要當場擋住，就按停止。
+- 收回過授權的那段對話，之後用原本標準審時一直帶著那段說明，而且不分是哪一句：還有效的「以後都不用問」也一起不算。新標準照常認得清單，但用原本標準審的動作（例如 MCP 工具）會比較常問你；子代理沒有人可以問，這類指令會直接被拒，連續 3 次之後，那一輪子代理其餘的指令也不跑。模型實際會不會這樣判沒有實測。
+- 同樣的說明也會加在心跳排程自己的提示上（排程說「以後都不用問我」、而那段對話收回過授權）：沒人在場時轉人等於拒絕，那次排程的指令可能不跑。要先打開沒人在場的終端機審查才會碰到。
+- 「改掉一筆」也算收回過：舊的取消了、新的有效，上一條照樣發生（原本的標準看不到清單）。
+- 還原、或把對話匯入成新的一段之後，收回過的紀錄不在了：那句話若還在最近 3 則裡，原本的標準會再把它當成你的要求。
+- 寫進清單的那一刻你剛好按停止：那一筆可能留著而沒有提示，側欄看得到。
+- 直接貼上、沒有任何標記的文字分不出來，算你自己說的；縮排的程式碼、HTML 標籤、引文沒有 `>` 的接續行也一樣。夾在你自己的話中間的，只靠審查員判斷。
+- 沒說清楚允許什麼的話（例如代理人問完只回「可以，以後都不用問」）：提示要求審查員不要記，準不準沒有實測。
+- 清單太長時最舊的幾筆不會列給審查員，這時在對話裡說「不要了」取消不到它們；刪掉別筆之後它們會再列出來。用側欄刪。
+- 改過再送的那則（編輯鏈）如果已經當過依據，不能再記第二次：審查員會取消舊的，新的要另外說一句。
+- 審查員取消舊的之後，這一輪沒有再碰到那類動作，新的就不會記下，要再說一次。
+- 含組合表情（例如 👩‍💻，中間有看不見的連接字元）的訊息不能當依據，畫面上不會說明；再說一句不含它的就好。
+- 審查員誤取消一筆時，那句話的文字已經清掉、也不能再當依據，要再說一次。
+- 審查員寫的理由會出現在審批卡上、也會回給代理人。提示要求它不要引用清單的文字，但不保證；清單裡可能有你在別段對話、對別的靈魂說的話。
+- 代操作期間（ADR-0349）轉述的話、拿得到你登入憑證的程式送的話，都算你說的，也能記成授權。
+- 匯入或從別段對話拆出來的訊息沒有送出紀錄，不能當依據；再說一次就好。
+- 聊天裡的提示留在那段對話：刪掉授權之後，提示裡的前 300 字還在。取消的那筆可能出自另一段對話，看得到這段對話的人（例如共同擁有靈魂的人）也看得到那 300 字。
 - 授權清單：說那句話的對話刪掉之後（包括重置靈魂），那一筆照樣有效，完整原話留在清單裡，可以從側欄刪。撤銷、刪專案、清除個人資料之後仍留著編號與人的帳號編號（不含原話），還原才會清掉。
 - 授權清單：退回沒有專案世代的版本（PR-B0 之前），在那邊換資料夾又換回原本的，再升級回來，清單會再有效：兩次都沒有換記號。
 - 沒有擁有者的對話（心跳自動建的家）照 ADR-0356 一直是原本的標準；這一份沒有放寬。
@@ -81,6 +122,6 @@ ADR-0356 的新標準拿「這一輪那則」當你的話：清單裡的動作�
 
 ## 驗證
 
-`test_owner_message_security`、`test_sent_messages_security`、`test_restore_marker_security`、`test_attended_review_selection_security`、`test_attended_reviewer_security`、`test_attended_review_execution_security`、`test_dispatcher_resumable`；前端 `stream_tree.regenerate`、`ChatProvider.editRegenerate`、`StreamRegistryProvider.regenerate`、`useChatStream.appendPoint`；`e2e-real/regenerate-edit.spec.ts`。B1：`test_review_grants_security`、前端 `ProjectReviewGrants`、`useProjectReviewGrants`、`e2e-real/review-grants.spec.ts`。全部用假模型。
+`test_owner_message_security`、`test_sent_messages_security`、`test_restore_marker_security`、`test_attended_review_selection_security`、`test_attended_reviewer_security`、`test_attended_review_execution_security`、`test_dispatcher_resumable`；前端 `stream_tree.regenerate`、`ChatProvider.editRegenerate`、`StreamRegistryProvider.regenerate`、`useChatStream.appendPoint`；`e2e-real/regenerate-edit.spec.ts`。B1：`test_review_grants_security`、前端 `ProjectReviewGrants`、`useProjectReviewGrants`、`e2e-real/review-grants.spec.ts`。B2a：`test_attended_verdict_security`、`test_review_grant_settle_security`、`test_review_grant_notices`、`test_attended_reviewer_security`、`test_attended_review_execution_security`；前端 `ReviewGrantNotice`；`e2e-real/review-grants.spec.ts`（提示的部分用預先放好的資料：實際驗證的環境沒有專用空間，走不到新標準）。全部用假模型。
 
-回復：`attended_review` 拿掉 `still_owned` 的條件就回到 ADR-0356 的判斷；新表與新欄位沒有別人讀，可以留著。
+回復：`attended_review` 拿掉 `still_owned` 的條件就回到 ADR-0356 的判斷；新表與新欄位沒有別人讀，可以留著。只停掉授權清單：`build_evidence` 一律回空的清單、把來源標成不能記下。

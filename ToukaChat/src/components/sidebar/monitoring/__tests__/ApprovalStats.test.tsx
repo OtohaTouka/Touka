@@ -26,6 +26,7 @@ const DATA = {
   reviews_total: 9,
   reviews_asked_model: 7,
   reviews_by_code: [{ code: 'model', count: 7 }, { code: 'p7_breaker', count: 2 }],
+  grants_by_code: [{ code: 'grant_created', count: 4 }],
   reviews_by_verdict: [{ code: 'allow', count: 4 }, { code: 'escalate', count: 5 }],
   per_day: [{ date: '2026-12-15', count: 5 }],
   skipped_rows: 0,

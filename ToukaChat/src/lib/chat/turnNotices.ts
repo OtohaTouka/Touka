@@ -29,8 +29,13 @@ const TURN_NOTICE_KINDS = [
   'tool_hallucination',
   'record_imitation',
   'memory_hallucination',
-  'honesty_warning'
+  'honesty_warning',
+  'review_grant_created',
+  'review_grant_revoked'
 ] as const;
+
+/** 審查員改了授權清單（ADR-0357）：不是警告，另外顯示，也能展開。 */
+const GRANT_NOTICE_KINDS: readonly string[] = ['review_grant_created', 'review_grant_revoked'];
 
 export type TurnNoticeKind = (typeof TURN_NOTICE_KINDS)[number];
 
@@ -51,6 +56,15 @@ const PER_TOOL_NOTICE_KINDS = [
 export interface TurnNotice {
   kind: TurnNoticeKind;
   params: Record<string, string | number>;
+}
+
+/** 有上限；滿了只有授權清單的變動還進得去，擠掉最舊的單一工具小提示、先擠計時（同後端 `add_notice`）。 */
+export function addNotice(notices: TurnNotice[], notice: TurnNotice): TurnNotice[] {
+  if (notices.length < MAX_NOTICES_PER_NODE) return [...notices, notice];
+  const timing = notices.findIndex((kept) => kept.kind === 'tool_finished');
+  const spare = timing >= 0 ? timing : notices.findIndex((kept) => (PER_TOOL_NOTICE_KINDS as readonly string[]).includes(kept.kind));
+  if (!GRANT_NOTICE_KINDS.includes(notice.kind) || spare < 0) return notices;
+  return [...notices.slice(0, spare), ...notices.slice(spare + 1), notice];
 }
 
 /**
@@ -99,19 +113,25 @@ function isKind(value: unknown): value is TurnNoticeKind {
 }
 
 /**
- * 分成三份，各自照原本的順序：
+ * 分成四份，各自照原本的順序：
  * - byStep：單一工具的灰字，同一個工具編號已經有工具列的，交給那一列顯示（不在下面重複列）；
  * - toolNotes：其餘單一工具的灰字（對不上的、舊資料沒有編號的）；
+ * - grants：審查員記下或取消的授權；
  * - warnings：整回合的警告。
  */
 export function splitNotices(
   notices: readonly TurnNotice[],
   stepIds: ReadonlySet<string>,
-): { toolNotes: TurnNotice[]; warnings: TurnNotice[]; byStep: Map<string, TurnNotice[]> } {
+): { toolNotes: TurnNotice[]; grants: TurnNotice[]; warnings: TurnNotice[]; byStep: Map<string, TurnNotice[]> } {
   const toolNotes: TurnNotice[] = [];
+  const grants: TurnNotice[] = [];
   const warnings: TurnNotice[] = [];
   const byStep = new Map<string, TurnNotice[]>();
   for (const notice of notices) {
+    if (GRANT_NOTICE_KINDS.includes(notice.kind)) {
+      grants.push(notice);
+      continue;
+    }
     if (!(PER_TOOL_NOTICE_KINDS as readonly string[]).includes(notice.kind)) {
       warnings.push(notice);
       continue;
@@ -123,7 +143,7 @@ export function splitNotices(
     }
     toolNotes.push(notice);
   }
-  return { toolNotes, warnings, byStep };
+  return { toolNotes, grants, warnings, byStep };
 }
 
 /** 串流事件 → 存進節點的小提示；種類不認得或參數不是物件就不存。 */

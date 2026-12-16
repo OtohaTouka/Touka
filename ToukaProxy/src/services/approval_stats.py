@@ -20,6 +20,7 @@ from src.services.resource_manager import resource_manager
 from src.utils.approval_stats_rows import (
     HEADERS,
     card_row,
+    grant_row,
     minute_of,
     parse_lines,
     review_row,
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
         CardOutcome,
         CardReason,
         CardSurface,
+        GrantCode,
         ReviewCode,
     )
 
@@ -119,6 +121,14 @@ class ApprovalStatsService:
             self._executor.submit(self._append, row)
         except Exception:
             logger.warning("Approval stats: a card was not recorded", exc_info=True)
+
+    def record_grant(self, tool: object, code: GrantCode) -> None:
+        """記一次授權清單的變動（ADR-0357）；任何錯誤只記警告."""
+        try:
+            row = grant_row(minute_of(get_current_epoch()), tool, code)
+            self._executor.submit(self._append, row)
+        except Exception:
+            logger.warning("Approval stats: a grant change was not recorded", exc_info=True)
 
     def _append(self, row: list[str]) -> None:
         try:

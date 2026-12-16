@@ -16,8 +16,9 @@ from src.models.identity import AgentIdentity
 from src.services import attended_review as attended_mod
 from src.services.attended_review import ActionFacts, attended_context_for
 from src.services.isolation.project_space import ProjectScope
+from src.services.review_grants import GrantDesk
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG
-from src.utils.owner_message import SENT_STATE_KEY, ProjectScopeNow
+from src.utils.owner_message import SENT_STATE_KEY, OwnMessage, ProjectScopeNow
 from src.utils.presence import TURN_STREAM_ID
 from src.utils.user_intent import AdmittedMessage, AttendedIntent
 
@@ -101,6 +102,9 @@ async def test_every_condition_holds(streams: _Streams) -> None:
     assert found.project_root == str(_ROOT)
     assert found.default_model == "claude-opus-5-5"
     assert found.human_inputs() == 0
+    assert found.desk == GrantDesk(
+        "s1", "human", OwnMessage("u1", "u1", 7, "game", "token-1", "跑測試")
+    )
     streams.said = 2
     assert found.human_inputs() == 2  # 每次都重新問，不是當時的值
     assert set(streams.asked) == {("s1", "stream-1")}

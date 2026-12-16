@@ -72,6 +72,7 @@ from src.services.local_bridge import ACTION_NEEDING_CONFIRM
 from src.services.mission_conversation import board_conversation
 from src.services.parent_turn import parent_turn_active, review_should_stop
 from src.services.permission_service import permission_service
+from src.services.review_grants import words_taken_back
 from src.services.soul_service import soul_service
 from src.tools.builtin import BUILTIN_EXECUTION_BINDINGS, LEGACY_ADVERTISED_SUCCESSORS
 from src.tools.builtin.schemas import LEGACY_SHIM_SCHEMAS, missing_required_error
@@ -126,6 +127,7 @@ from src.utils.turn_notices import (
     NOTICE_TOOL_BLOCKED,
     NOTICE_TOOL_FAILED,
     NOTICE_TOOL_FINISHED,
+    review_grant_notice,
     tool_exception_notice,
     turn_notice_event,
 )
@@ -706,6 +708,8 @@ class ToolExecutor:
         if decision.effect == "REVIEW" and not pre_hooks.ask:
             review = await self._run_auto_review(call, interactive)
             await _report_review_usage(call, review.usage)
+            for notice in filter(None, map(review_grant_notice, review.grant_changes)):
+                await call.queue.put(notice)
             if review.verdict == "allow":
                 approved_by = APPROVED_BY_AUTO_REVIEWER
             elif review.verdict == "deny":
@@ -773,6 +777,7 @@ class ToolExecutor:
                 # 讀不到時丟例外、由審查員轉人，不當成沒有專案
                 project_lookup=lambda: session_project_id_strict(call.ctx, session_id),
                 attended_context=attended,
+                taken_back=lambda: words_taken_back(call.ctx, session_id),
             ),
         )
 

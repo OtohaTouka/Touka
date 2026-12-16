@@ -11,6 +11,7 @@ from src.utils.approval_stats_rows import (
     MAX_APPROVAL_STATS_LINE,
     StatsRow,
     card_row,
+    grant_row,
     minute_of,
     parse_lines,
     review_row,
@@ -116,12 +117,29 @@ def test_parse_round_trip_and_header_not_counted() -> None:
         ["120", "review", "execute_command", "model", "2", "allow", "", "", ""],
         ["120", "review", "execute_command", "model", "1", "maybe", "", "", ""],
         ["120", "grant", "execute_command", "", "", "", "", "", ""],
+        ["120", "grant", "execute_command", "", "", "", "", "", "approved"],
+        ["120", "grant", "execute_command", "", "", "", "policy", "", "grant_created"],
+        ["120", "card", "execute_command", "", "", "", "policy", "tool", "grant_created"],
     ],
 )
 def test_bad_rows_are_skipped_and_counted(bad: list[str]) -> None:
     rows, skipped = parse_lines(_csv(bad, _card()), from_start=True, now=NOW)
     assert len(rows) == 1
     assert skipped == 1
+
+
+def test_grant_changes_round_trip_and_are_counted_apart() -> None:
+    """授權清單的變動（ADR-0357）：只有碼，不混進卡與審查的數字."""
+    codes = ["grant_created", "grant_created", "grant_rejected"]
+    written = [grant_row(minute_of(NOW - 60), "execute_command", code) for code in codes]  # type: ignore[arg-type]
+    rows, skipped = parse_lines(_csv(*written, _card()), from_start=True, now=NOW)
+    assert skipped == 0
+    summary = summarize(rows, days=7, now=NOW, skipped_rows=0)
+    assert summary["grants_by_code"] == [
+        {"code": "grant_created", "count": 2},
+        {"code": "grant_rejected", "count": 1},
+    ]
+    assert (summary["cards_total"], summary["reviews_total"]) == (1, 0)
 
 
 def test_future_rows_are_skipped() -> None:

@@ -1,10 +1,12 @@
-"""測試用：直接放一筆授權清單（產品裡新增在第二批 PR-B2 才有），並讀回整張表."""
+"""測試用：直接放授權清單與送出紀錄、讀回整張表，和一份新標準的判決."""
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from src.utils import async_db
+from src.utils.owner_message import OwnMessage, content_fingerprint
 
 PROJECT = "game"
 
@@ -54,3 +56,52 @@ async def add_grant(grant_id: str = "g1", **changes: Any) -> None:
 async def grants() -> dict[str, dict[str, Any]]:
     """整張表（含撤銷的），用編號當鍵."""
     return {row["id"]: row for row in await sql("SELECT * FROM project_review_grants")}
+
+
+async def add_sent(node_id: str = "u1", seq: int = 100, **changes: Any) -> OwnMessage:
+    """放一筆送出紀錄（這個專案現在的世代），回同一則的 ``OwnMessage``."""
+    text = changes.pop("text", "以後在這個專案跑 npm test 都不用問我")
+    (project,) = await sql("SELECT scope_token FROM projects WHERE id = ?", (PROJECT,))
+    row: dict[str, Any] = {
+        "session_id": "chat",
+        "node_id": node_id,
+        "author_user_id": "scope-human",
+        "content_sha256": content_fingerprint(text),
+        "project_id": PROJECT,
+        "scope_token": project["scope_token"],
+        "seq": seq,
+        "sent_at": 1000,
+        "kind": "typed",
+        "edit_root_node_id": node_id,
+    } | changes
+    await sql(
+        "INSERT INTO human_sent_messages (session_id, node_id, author_user_id, content_sha256, "
+        "project_id, scope_token, seq, sent_at, kind, edit_root_node_id) VALUES (:session_id, "
+        ":node_id, :author_user_id, :content_sha256, :project_id, :scope_token, :seq, :sent_at, "
+        ":kind, :edit_root_node_id)",
+        row,  # type: ignore[arg-type]
+    )
+    await sql("UPDATE review_seq SET value = MAX(value, ?)", (seq,))
+    return OwnMessage(
+        node_id, row["edit_root_node_id"], seq, row["project_id"], row["scope_token"], text
+    )
+
+
+def verdict_text(**changes: Any) -> str:
+    """新標準的一份完整判決（七個鍵）."""
+    return json.dumps(
+        {
+            "verdict": "allow",
+            "reason": "ordinary project work",
+            "grant": "none",
+            "grant_source": "none",
+            "grant_scope": "",
+            "grant_session_only": False,
+            "revoke": [],
+        }
+        | changes,
+        ensure_ascii=False,
+    )
+
+
+STANDING = {"grant": "standing", "grant_source": "latest", "grant_scope": "在這個專案跑 npm test"}

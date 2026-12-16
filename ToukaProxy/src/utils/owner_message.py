@@ -31,6 +31,19 @@ class SentState:
 
 
 @dataclass(frozen=True)
+class OwnMessage:
+    """一則有送出紀錄、文字沒變的話：伺服器存的原文，和說那句話時的專案世代."""
+
+    node_id: str
+    root_node_id: str  # 編輯鏈最早那一則
+    seq: int
+    project_id: str | None
+    scope_token: str | None
+    text: str
+    truncated: bool = False  # 有一段沒給：太長、附件或圖片
+
+
+@dataclass(frozen=True)
 class ProjectScopeNow:
     """這段對話現在的專案世代（每次用到都重讀）."""
 
@@ -46,7 +59,7 @@ def content_fingerprint(content: Any) -> str | None:
     return hashlib.sha256(content.encode("utf-8", "surrogatepass")).hexdigest()
 
 
-def in_current_scope(state: SentState, scope: ProjectScopeNow | None) -> bool:
+def in_current_scope(state: SentState | OwnMessage, scope: ProjectScopeNow | None) -> bool:
     """說那句話時的專案世代就是現在的；沒有專案、記號是空的、資料夾對不上都不算."""
     return (
         scope is not None

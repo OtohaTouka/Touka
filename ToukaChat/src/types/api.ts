@@ -9446,6 +9446,8 @@ export interface components {
             reviews_by_code: components["schemas"]["ReviewCodeCount"][];
             /** Reviews By Verdict */
             reviews_by_verdict: components["schemas"]["ReviewVerdictCount"][];
+            /** Grants By Code */
+            grants_by_code: components["schemas"]["GrantCodeCount"][];
             /** Per Day */
             per_day: components["schemas"]["DayCount"][];
             /** Skipped Rows */
@@ -10537,6 +10539,19 @@ export interface components {
              * @default 5
              */
             max_pulses_per_session: number;
+        };
+        /**
+         * GrantCodeCount
+         * @description 授權清單變動的次數（ADR-0357）。
+         */
+        GrantCodeCount: {
+            /** Count */
+            count: number;
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "grant_created" | "grant_revoked" | "grant_exists" | "grant_rejected";
         };
         /**
          * GroupWhitelist

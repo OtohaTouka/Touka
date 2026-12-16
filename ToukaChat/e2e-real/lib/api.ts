@@ -91,6 +91,8 @@ export interface ChatSeed {
   agentId?: string;
   updatedAt?: number;
   projectId?: string;
+  /** 對話樹；不給就是空的。 */
+  messages?: { messages: Record<string, unknown>; currentId: string | null };
 }
 
 /** 直接建好一段對話，不經畫面：要先拿到「還不存在」的版本才存得進去。 */
@@ -99,7 +101,7 @@ export async function createChat(token: string, chat: ChatSeed): Promise<void> {
   await call("POST", `/v1/ui/sessions/${chat.id}`, token, {
     id: chat.id,
     title: chat.title,
-    messages: { messages: {}, currentId: null },
+    messages: chat.messages ?? { messages: {}, currentId: null },
     updatedAt: chat.updatedAt ?? 1,
     agent_id: chat.agentId,
     project_id: chat.projectId,

@@ -7,10 +7,13 @@ import type { ReviewGrantList, ReviewGrantView } from '@/lib/types';
 
 export type ReviewGrantRemoval = { ok: true } | { ok: false; code?: ErrorCode };
 
-/** `failed`：讀不到（不當成沒有）；`code` 是伺服器說的原因，例如要先完成本人驗證、還原還沒收尾。 */
-type Loaded = { grants: ReviewGrantView[]; failed: boolean; code?: ErrorCode };
+/**
+ * `ready`：讀過了；`failed`：讀不到（不當成沒有）；`code` 是伺服器說的原因，
+ * 例如要先完成本人驗證、還原還沒收尾；`denied`：不是專案主人或管理員。
+ */
+type Loaded = { grants: ReviewGrantView[]; ready: boolean; failed: boolean; denied?: true; code?: ErrorCode };
 
-const NOTHING: Loaded = { grants: [], failed: false };
+const NOTHING: Loaded = { grants: [], ready: true, failed: false };
 
 function grantsPath(projectId: string, grantId?: string): string {
     const base = `/v1/ui/projects/${encodeURIComponent(projectId)}/review-grants`;
@@ -23,14 +26,14 @@ async function fetchGrants(projectId: string): Promise<Loaded> {
         if (!res.ok) {
             const code = await getResponseErrorCode(res);
             // 只有專案主人和管理員能看：其他看得到專案的人就是沒有這一區，不是錯誤
-            if (code === 'AUTH_PERMISSION_DENIED') return NOTHING;
+            if (code === 'AUTH_PERMISSION_DENIED') return { ...NOTHING, denied: true };
             logSSOTError(new Error(`load failed: HTTP ${res.status}`), 'useProjectReviewGrants:load');
-            return { grants: [], failed: true, code };
+            return { grants: [], ready: true, failed: true, code };
         }
-        return { grants: ((await res.json()) as ReviewGrantList).grants, failed: false };
+        return { grants: ((await res.json()) as ReviewGrantList).grants, ready: true, failed: false };
     } catch (error) {
         logSSOTError(error, 'useProjectReviewGrants:load');
-        return { grants: [], failed: true };
+        return { grants: [], ready: true, failed: true };
     }
 }
 
@@ -39,7 +42,7 @@ async function fetchGrants(projectId: string): Promise<Loaded> {
  * `refresh` 變了就重讀。
  */
 export function useProjectReviewGrants(projectId: string, refresh: number) {
-    const [loaded, setLoaded] = useState<Loaded>(NOTHING);
+    const [loaded, setLoaded] = useState<Loaded>({ ...NOTHING, ready: false });
     const newest = useRef(0); // 只收最後一次讀取的結果，晚到的舊回應不會把刪掉的放回來
 
     const load = useCallback(async () => {

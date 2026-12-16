@@ -15,6 +15,7 @@ from src.utils.review_codes import (
     CARD_OUTCOMES,
     CARD_REASONS,
     CARD_SURFACES,
+    GRANT_CODES,
     REVIEW_CODES,
     STATS_VERDICTS,
     asked_model,
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
         CardOutcome,
         CardReason,
         CardSurface,
+        GrantCode,
         ReviewCode,
     )
 
@@ -113,6 +115,11 @@ def card_row(
     ]
 
 
+def grant_row(minute_epoch: int, tool: object, code: GrantCode) -> list[str]:
+    """授權清單的一個變動（ADR-0357）：碼放在結局那一欄，不帶原話與範圍."""
+    return [str(minute_epoch), "grant", stats_tool_name(tool), "", "", "", "", "", code]
+
+
 def _complete_lines(data: bytes, *, from_start: bool) -> list[bytes]:
     lines = data.split(b"\n")
     lines.pop()  # 最後一段沒有換行：可能寫到一半（空字串時也是這一段）
@@ -184,7 +191,9 @@ def _parse_fields(fields: Sequence[str], now: float) -> StatsRow | None:
             return None
         code_or_none, reason, surface, outcome = card
         return StatsRow(epoch, kind, tool, code_or_none, None, "", reason, surface, outcome)
-    return None  # grant 等這一批還不寫的種類
+    if kind == "grant" and fields[8] in GRANT_CODES and not any(fields[3:8]):
+        return StatsRow(epoch, kind, tool, None, None, "", "", "", fields[8])
+    return None
 
 
 def parse_lines(data: bytes, *, from_start: bool, now: float) -> tuple[list[StatsRow], int]:
@@ -230,6 +239,7 @@ def summarize(
     recent = [row for row in rows if since <= row.minute_epoch <= now + FUTURE_SKEW_SECONDS]
     cards = [row for row in recent if row.kind == "card"]
     reviews = [row for row in recent if row.kind == "review"]
+    grants = [row for row in recent if row.kind == "grant"]
     tools = Counter(row.tool for row in cards).most_common(MAX_TOP_TOOLS)
     per_day = Counter(_day(row.minute_epoch) for row in cards)
     return {
@@ -251,6 +261,7 @@ def summarize(
         "reviews_by_verdict": _counts(
             (row.verdict for row in reviews if row.verdict), _REVIEW_VERDICTS
         ),
+        "grants_by_code": _counts((row.outcome for row in grants), GRANT_CODES),
         "per_day": [{"date": day, "count": per_day[day]} for day in sorted(per_day)],
         "skipped_rows": skipped_rows,
     }
