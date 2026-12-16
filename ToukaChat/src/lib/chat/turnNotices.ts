@@ -58,6 +58,14 @@ export interface TurnNotice {
   params: Record<string, string | number>;
 }
 
+/** 有上限；滿了只有授權清單的變動還進得去，擠掉最舊的單一工具小提示（同後端 `add_notice`）。 */
+export function addNotice(notices: TurnNotice[], notice: TurnNotice): TurnNotice[] {
+  if (notices.length < MAX_NOTICES_PER_NODE) return [...notices, notice];
+  const spare = notices.findIndex((kept) => (PER_TOOL_NOTICE_KINDS as readonly string[]).includes(kept.kind));
+  if (!GRANT_NOTICE_KINDS.includes(notice.kind) || spare < 0) return notices;
+  return [...notices.slice(0, spare), ...notices.slice(spare + 1), notice];
+}
+
 /**
  * 舊對話裡的日誌行：[開頭, 結尾]。從開頭比對到它產生時自帶的結尾為止，不要求在行首；
  * 中間不能換行、不能有結尾的第一個字、不能超過 LEGACY_LOG_MAX_MIDDLE；結尾空字串表示開頭就是整段。
@@ -104,7 +112,7 @@ function isKind(value: unknown): value is TurnNoticeKind {
 }
 
 /**
- * 分成三份，各自照原本的順序：
+ * 分成四份，各自照原本的順序：
  * - byStep：單一工具的灰字，同一個工具編號已經有工具列的，交給那一列顯示（不在下面重複列）；
  * - toolNotes：其餘單一工具的灰字（對不上的、舊資料沒有編號的）；
  * - grants：審查員記下或取消的授權；

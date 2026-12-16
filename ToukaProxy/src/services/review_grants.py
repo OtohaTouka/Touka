@@ -17,7 +17,9 @@ from src.utils.review_codes import GRANT_CREATED, GRANT_REJECTED, GRANT_REVOKED
 from src.utils.review_grants_db import NewGrant
 
 if TYPE_CHECKING:
-    from src.utils.attended_verdict import AttendedVerdict, StandingWish
+    from collections.abc import Callable
+
+    from src.utils.attended_verdict import AttendedVerdict
     from src.utils.grant_evidence import GrantEvidence
     from src.utils.owner_message import OwnMessage
     from src.utils.review_codes import GrantCode
@@ -51,7 +53,9 @@ class GrantDesk:
         """拿到鎖之後、問模型之前讀一次；None＝這次照原本的標準審."""
         try:
             async with asyncio.timeout(READ_TIMEOUT_S):
-                state = await session_service.review_grant_state(self.session_id)
+                state = await session_service.review_grant_state(
+                    self.session_id, self.latest.node_id
+                )
         except Exception:
             logger.warning("Review grants could not be read", exc_info=True)
             return None
@@ -64,19 +68,43 @@ class GrantDesk:
         )
 
     async def settle(
-        self, evidence: GrantEvidence, verdict: AttendedVerdict, *, allowed: bool, model: str
+        self,
+        evidence: GrantEvidence,
+        verdict: AttendedVerdict,
+        *,
+        allowed: bool,
+        model: str,
+        still_wanted: Callable[[], bool],
     ) -> tuple[GrantChange, ...]:
-        """撤銷一律照做；``allowed``（最後結果是放行、已經記帳）才記下新的一筆."""
+        """撤銷一律照做；``allowed``（最後結果是放行、已經記帳）才記下新的一筆.
+
+        等資料庫的時候人可能又開口或按停止，所以 ``still_wanted`` 在寫入的交易裡才問。
+        """
         standing = verdict.standing if allowed else None
         blocked = evidence.sources[standing.source].blocked if standing else None
-        new = self._new(evidence, standing, verdict.reason, model) if not blocked else None
+        new = None
+        if standing is not None and not blocked:
+            new = NewGrant(
+                source=evidence.sources[standing.source].message,
+                from_latest=standing.source == LATEST,
+                scope_text=standing.scope,
+                session_only=standing.session_only,
+                review_model=model,
+                reason=verdict.reason,
+                still_wanted=still_wanted,
+            )
         targets = {evidence.grants[label].id: evidence.grants[label] for label in verdict.revoke}
         changes = [GrantChange(blocked)] if blocked else []
         if not targets and new is None:
             return tuple(changes)
         try:
             revoked, created = await session_service.settle_review_grants(
-                evidence.project_id, self.session_id, self.requester_id, list(targets), new
+                evidence.project_id,
+                self.session_id,
+                self.requester_id,
+                self.latest.node_id,
+                list(targets),
+                new,
             )
         except Exception:
             logger.warning("Review grants were not updated", exc_info=True)
@@ -97,18 +125,3 @@ class GrantDesk:
                 )
             )
         return tuple(changes)
-
-    @staticmethod
-    def _new(
-        evidence: GrantEvidence, standing: StandingWish | None, reason: str, model: str
-    ) -> NewGrant | None:
-        if standing is None:
-            return None
-        return NewGrant(
-            source=evidence.sources[standing.source].message,
-            from_latest=standing.source == LATEST,
-            scope_text=standing.scope,
-            session_only=standing.session_only,
-            review_model=model,
-            reason=reason,
-        )

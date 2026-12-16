@@ -1808,6 +1808,7 @@
       "review_grant_cut": "（後面還有）",
       "review_grant_open": "看完整原話或刪除",
       "review_grant_gone": "這筆授權已經刪除，或不再有效。",
+      "review_grant_denied": "只有專案主人和管理員看得到授權清單。",
       "review_grant_unreadable": "讀不到授權清單，請稍後再試。"
     },
     "message_item": {

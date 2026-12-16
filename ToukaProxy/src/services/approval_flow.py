@@ -471,7 +471,7 @@ APPROVED_BY_REVIEWER_NOTE: Final = (
     "[Approval: the Auto reviewer approved this call; no person approved it.]"
 )
 # 審查員轉人時的理由是模型寫的：單行、中和、有上限才交給主代理。審查員解析時已截過一次
-# （``auto_reviewer.REASON_MAX_CHARS``），中和會讓字變多，這裡在中和之後再截一次
+# （``attended_verdict.VERDICT_REASON_MAX_CHARS``），中和會讓字變多，這裡在中和之後再截一次
 MAX_REVIEW_REASON_CHARS: Final = 300
 # 這一輪被停止時，還在等人的卡多久看一次（ADR-0318 決定 11）
 APPROVAL_STOP_CHECK_SECONDS: Final = 0.5

@@ -1,6 +1,6 @@
 # ADR-0355：核准卡統計與卡上的固定第一句
 
-- 狀態：✅ 已接受（第一批 PR-2）。[ADR-0357](0357-sent-message-records.md) 修訂：分類與卡上的第一句多 `scope_changed`（審查期間這段對話的專案或它的資料夾換了），算真的問了模型。
+- 狀態：✅ 已接受（第一批 PR-2）。[ADR-0357](0357-sent-message-records.md) 修訂：2026-12-16 起多一類 `grant`（授權清單的變動）；分類與卡上的第一句多 `scope_changed`（審查期間這段對話的專案或它的資料夾換了），算真的問了模型。
 - 日期：2026-12-15
 - 決策者：維護者。
   - 12/10 18:40 第 206 項回甲：核准第一批計畫第 5 版（含 PR-2 送審統計）。
@@ -18,7 +18,7 @@
 ## 決定
 
 1. **分類碼是單一來源**：`utils/review_codes.py` 的 `ReviewCode`（20 個碼；[ADR-0356](0356-auto-review-attended-project-turns.md) 加 `interjected`，共 21 個）把審查員的開放碼（`failed:{x}`、`project_rules_failed:{x}`）正規化成封閉集合；`ASKED_MODEL` 與 `NOT_ASKED` 剛好分完（有沒有問模型看碼，不看花費：逾時花費也是 0）。`failed:{x}` 依 `FAILURE_CODES` 分成逾時、看不懂、其他（問了）和沒送出、內部錯誤（沒問）；不認得的落 `failed_unknown`。卡分兩欄：為什麼跳卡（`reason`：`human_only` ＞ `hook` ＞ `auto_review` ＞ `policy`）、哪一種卡（`surface`：`tool`、`verification_cmd`）。端點回應每個分類都是 `[{code, count}]`，`code` 用這些 `Literal`；前端用 `Record<…>` 窮舉對照表，後端加碼時前端型別檢查會失敗，直到補翻譯。
-2. **記什麼**：全域一個 `stats/approval_cards.csv`（`audit_service.stats_dir`），一列一件事：分鐘取整的時間、`kind`（`review`／`card`；`grant` 預留給第二批）、工具名（`[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}`，不合的記 `other`）、碼、有沒有問模型、判決（`stopped` 是空，不算轉人）、`reason`、`surface`、卡的結局。**不記**對話、使用者、靈魂、參數、理由原文。記錄點：`AutoReviewer.review()` 每次判決；`await_human_approval` 每張卡的結局（`stats` 必填，沒帶就報錯）——推卡之後被取消記 `abandoned`，推卡之前被取消不記；解算者是停止時記 `stopped`，和使用者關掉的 `closed` 分開。
+2. **記什麼**：全域一個 `stats/approval_cards.csv`（`audit_service.stats_dir`），一列一件事：分鐘取整的時間、`kind`（`review`／`card`；`grant` 是授權清單的變動，碼放在結局那一欄，2026-12-16 由 [ADR-0357](0357-sent-message-records.md) PR-B2a 開始寫）、工具名（`[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}`，不合的記 `other`）、碼、有沒有問模型、判決（`stopped` 是空，不算轉人）、`reason`、`surface`、卡的結局。**不記**對話、使用者、靈魂、參數、理由原文。記錄點：`AutoReviewer.review()` 每次判決；`await_human_approval` 每張卡的結局（`stats` 必填，沒帶就報錯）——推卡之後被取消記 `abandoned`，推卡之前被取消不記；解算者是停止時記 `stopped`，和使用者關掉的 `closed` 分開。
 3. **不擋路**：寫入在專用的單執行緒背景佇列，`record_*` 從不往外丟例外、不等寫完；寫不進去只記一筆警告。統計壞掉不影響核准結果，也不影響停止。
 4. **不算進來的審批面**：MCP 表單、背景終端、技能安裝、MCP 建立、IDE、本機小幫手（回應模型的 `NotCountedSurface` 是單一來源，`approval_stats.NOT_COUNTED` 由它產生；回應裡照列，畫面上寫明）。統計區塊只在登入者是管理員時掛上（不是管理員連資料都不抓），管理員代打收到 403 再藏起來。
 5. **無痕不記**：無痕對話一律 Manual（ADR-0246 U2c-9），審查員不會被呼叫；卡的 ctx 是無痕、或看不出是不是無痕（dict 缺 `incognito` 鍵、沒有 `get`、讀了出錯）也不記（寧可少記）。聊天路徑的 ctx 是 `PipelineContext`（Pydantic，有 `get` 但不是 Mapping），`incognito` 欄位預設 False、兩個聊天端點一律設定；判斷只看有沒有 `get`，不看型別（實際驗證抓到用 Mapping 判斷時正式路徑每張卡都被略過）。

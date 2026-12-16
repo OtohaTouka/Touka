@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from src.utils.attended_verdict import (
@@ -19,17 +19,21 @@ from src.utils.attended_verdict import (
 )
 from src.utils.grant_evidence import (
     MAX_OWNER_GRANT_CHARS,
-    GrantEvidence,
+    GrantRecord,
     GrantState,
     StoredGrant,
     build_evidence,
     evidence_payloads,
+    reviewer_mark,
 )
 from src.utils.own_words import own_words
 from src.utils.owner_message import OwnMessage
 
 from tests.support.review_grants import STANDING, verdict_text
 from tests.support.sent_messages import SCOPE_NOW
+
+if TYPE_CHECKING:
+    from src.utils.grant_evidence import GrantEvidence
 
 LATEST = OwnMessage("u9", "u9", 50, "game", "token-1", "以後跑 npm test 都不用問我")
 EARLIER = OwnMessage("u3", "u3", 20, "game", "token-1", "以後 lint 都可以直接跑")
@@ -42,8 +46,17 @@ def _grant(name: str, **changes: Any) -> StoredGrant:
     return replace(stored, **changes)
 
 
-def _state(**changes: Any) -> GrantState:
-    return replace(GrantState(SCOPE_NOW, "human", (), 0, {}), **changes)
+LIVE = GrantRecord()
+
+
+def _gone(seq: int = 60, by: str = "human") -> GrantRecord:
+    """撤銷過的紀錄；預設在這一輪那則（50）之後，由人撤銷."""
+    return GrantRecord(seq, by)
+
+
+def _state(last_revoked: int = 0, **changes: Any) -> GrantState:
+    """``last_revoked`` 預設不是因為這一輪那則撤銷的."""
+    return replace(GrantState(SCOPE_NOW, "human", (), last_revoked, last_revoked, {}), **changes)
 
 
 def _evidence(
@@ -85,7 +98,8 @@ def test_once_and_standing() -> None:
     assert once is not None
     assert once.standing is None
     standing = parse_attended_verdict(
-        verdict_text(**STANDING | {"grant_scope": " 跑\n<b>npm test\u200b ", "revoke": []}), _known()
+        verdict_text(**STANDING | {"grant_scope": " 跑\n<b>npm test\u200b ", "revoke": []}),
+        _known(),
     )
     assert standing is not None
     assert standing.standing == StandingWish("latest", "跑 b npm test", session_only=False)
@@ -147,6 +161,8 @@ def test_other_shapes_are_no_verdict(text: str) -> None:
 
 def test_standing_needs_the_whole_message() -> None:
     cut = replace(EARLIER, truncated=True)
+    (_, shown), _ = evidence_payloads(_known(cited=(cut,)))
+    assert shown[0]["can_be_standing"] is False
     text = verdict_text(**STANDING | {"grant_source": "cited_1"})
     assert parse_attended_verdict(text, _known(cited=(EARLIER,))) is not None
     assert parse_attended_verdict(text, _known(cited=(cut,))) is None
@@ -164,6 +180,8 @@ def test_revoking_the_same_one_twice_counts_once() -> None:
 
 def test_the_latest_message_can_be_a_source() -> None:
     assert _known().sources["latest"].blocked is None
+    several_lines = replace(LATEST, text="做一個遊戲\r\n\t以後 npm test 不用問")
+    assert _known(latest=several_lines).sources["latest"].blocked is None
 
 
 @pytest.mark.parametrize(
@@ -176,7 +194,7 @@ def test_the_latest_message_can_be_a_source() -> None:
         (_state(), replace(LATEST, text="以後\u3164都不用問"), "human", "grant_rejected"),
         (_state(), replace(LATEST, text="> 以後都不用問"), "human", "grant_rejected"),
         (_state(), replace(LATEST, text="```\n以後都不用問\n```"), "human", "grant_rejected"),
-        (_state(records={"u9": False}), LATEST, "human", "grant_exists"),
+        (_state(records={"u9": LIVE}), LATEST, "human", "grant_exists"),
     ],
     ids=["revoked-later", "admin", "no-owner", "hidden", "blank", "quote", "code", "recorded"],
 )
@@ -189,15 +207,44 @@ def test_messages_that_cannot_back_a_grant(
 @pytest.mark.parametrize(
     "state",
     [
-        _state(records={"u9": True}),  # 這一輪中途在側欄刪了拿這一則當依據的那筆
         _state(scope=replace(SCOPE_NOW, scope_token="token-2")),
         _state(scope=replace(SCOPE_NOW, project_id="other")),
         _state(scope=replace(SCOPE_NOW, folder_matches=False)),
     ],
-    ids=["revoked", "new-scope", "other-project", "moved-folder"],
+    ids=["new-scope", "other-project", "moved-folder"],
 )
 def test_then_the_old_rules_apply(state: GrantState) -> None:
     assert _evidence(state) is None
+
+
+@pytest.mark.parametrize("token", ["token-1", "token-2"], ids=["same", "moved-too"])
+def test_the_latest_message_was_taken_back(token: str) -> None:
+    """這一輪中途在側欄刪了拿這一則當依據的那筆：什麼都不列，也不能再當依據."""
+    scope = replace(SCOPE_NOW, scope_token=token)
+    evidence = _known(_state(scope=scope, records={"u9": _gone()}, grants=(_grant("g1"),)))
+    assert evidence.withdrawn
+    assert (evidence.grants, evidence.sources) == ({}, {})
+    assert not _known().withdrawn
+
+
+@pytest.mark.parametrize(
+    "record",
+    [LIVE, _gone(40), _gone(60, reviewer_mark("chat", "u9"))],
+    ids=["current", "before-these-words", "because-of-these-words"],
+)
+def test_an_edited_message_is_not_taken_back(record: GrantRecord) -> None:
+    """改過再送的那則：舊的那筆先前就刪了、或是因為這次改的話才撤銷的，都照常用新標準."""
+    evidence = _known(_state(records={"u9": record}))
+    assert not evidence.withdrawn
+    assert evidence.sources["latest"].blocked == "grant_exists"  # 同一則話只能當一次依據
+
+
+def test_revoking_because_of_these_words_does_not_block_them() -> None:
+    """同一輪先撤銷舊的、之後才碰到要記的那個動作；較早的話不行."""
+    state = replace(_state(60), last_revoked_besides_latest=10)
+    evidence = _known(state, cited=(replace(EARLIER, seq=55),))
+    assert evidence.sources["latest"].blocked is None
+    assert set(evidence.sources) == {"latest"}
 
 
 def test_no_state_means_the_old_rules() -> None:
@@ -224,7 +271,7 @@ def test_only_the_owner_sees_grants_and_cited_messages() -> None:
 @pytest.mark.parametrize(
     ("state", "message"),
     [
-        (_state(records={"u3": True}), EARLIER),
+        (_state(records={"u3": _gone(10)}), EARLIER),
         (_state(last_revoked=20), EARLIER),
         (_state(), replace(EARLIER, scope_token="token-0")),
         (_state(), replace(EARLIER, project_id="other")),
@@ -270,7 +317,7 @@ def test_the_payload_marks_messages_already_on_the_list() -> None:
     same = _grant("g1", source_session_id="chat", source_root_node_id="u9", quote=LATEST.text)
     edited = _grant("g2", source_session_id="chat", source_root_node_id="u3", quote="以後都可以")
     elsewhere = _grant("g3", source_root_node_id="u9", quote=LATEST.text)
-    state = _state(grants=(elsewhere, same, edited), records={"u9": False, "u3": False})
+    state = _state(grants=(elsewhere, same, edited), records={"u9": LIVE, "u3": LIVE})
     (_, cited), (_, shown) = evidence_payloads(_known(state, cited=(EARLIER,)))
     assert shown["latest"]["already_grant"] == "grant_2"
     assert shown["latest"]["can_be_standing"] is False
@@ -285,6 +332,16 @@ def test_the_payload_marks_messages_already_on_the_list() -> None:
             "edited_version_of_grant": "grant_3",
         }
     ]
+
+
+def test_a_grant_with_pasted_parts_keeps_that_note() -> None:
+    """記下時有的提醒，之後每次列出來都要有；拿掉之後的文字也算進上限."""
+    quote = "這種都不用問\n```\n" + "x" * 2900 + "\n```\n" + "長" * 2900
+    _, (_, shown) = evidence_payloads(_known(_state(grants=(_grant("g1", quote=quote),))))
+    assert (shown["grants"], shown["omitted_grants"]) == ([], 1)
+    short = _grant("g1", quote="這種都不用問\n> 別人說的")
+    _, (_, shown) = evidence_payloads(_known(_state(grants=(short, _grant("g2")))))
+    assert [g["without_code_and_quotes"] for g in shown["grants"]] == ["這種都不用問", None]
 
 
 def test_the_payload_separates_pasted_parts() -> None:
@@ -306,6 +363,10 @@ def test_the_payload_separates_pasted_parts() -> None:
         ("  > 引文\n>連著\n自己的", "自己的"),
         ("前\r\n> 引文\r\n後", "前\n後"),
         ("```以後```", ""),
+        ("- 我說的\n- > 別人說的", "- 我說的"),
+        ("1. ~~~\n以後\n~~~\n上面是別人寫的", "上面是別人寫的"),
+        ("- ```\n以後\n  ```\n後", "後"),
+        ("5 > 3 而且 ~~~ 以後", "5 > 3 而且 ~~~ 以後"),
     ],
 )
 def test_own_words(text: str, kept: str) -> None:

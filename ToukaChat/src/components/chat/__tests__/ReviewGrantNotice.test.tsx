@@ -2,7 +2,7 @@
  * 審查員記下或取消授權的提示（ADR-0357）：提示只存前 300 字，展開才去清單取完整原話、可以直接刪。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import i18n from '@/lib/i18n';
 import { errorMsg } from '@/lib/error_handler';
 import type { TurnNotice } from '@/lib/chat/turnNotices';
@@ -11,7 +11,7 @@ import { TurnNoticeList } from '../TurnNoticeList';
 
 const remove = vi.fn();
 const asked = vi.fn();
-let state: { grants: ReviewGrantView[]; ready: boolean; failed: boolean; code?: 'SYSTEM_RESTORE_IN_PROGRESS' };
+let state: { grants: ReviewGrantView[]; ready: boolean; failed: boolean; denied?: true; code?: 'SYSTEM_RESTORE_IN_PROGRESS' };
 
 vi.mock('@/hooks/useProjectReviewGrants', () => ({
   useProjectReviewGrants: (...args: unknown[]) => { asked(...args); return { ...state, remove }; },
@@ -55,6 +55,14 @@ describe('ReviewGrantNotice', () => {
     expect(remove).toHaveBeenCalledWith('g1');
   });
 
+  it('刪掉之後焦點回到展開的按鈕', async () => {
+    render(<TurnNoticeList notices={[notice('review_grant_created')]} />);
+    open();
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('projects.review_grants.delete_named', { scope: '範圍' }) }));
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('projects.review_grants.confirm') }));
+    await waitFor(() => expect(screen.getByRole('button', { name: text('review_grant_open') })).toHaveFocus());
+  });
+
   it('清單裡已經沒有 → 說已經刪除；還在讀的時候先不說', () => {
     state = { grants: [], ready: false, failed: false };
     const { rerender } = render(<TurnNoticeList notices={[notice('review_grant_created')]} />);
@@ -71,6 +79,13 @@ describe('ReviewGrantNotice', () => {
     open();
     expect(screen.getByRole('status')).toHaveTextContent(text('review_grant_unreadable'));
     expect(screen.getByRole('status')).toHaveTextContent(errorMsg('SYSTEM_RESTORE_IN_PROGRESS'));
+  });
+
+  it('沒有權限看清單 → 照實說，不說成已經刪除', () => {
+    state = { grants: [], ready: true, failed: false, denied: true };
+    render(<TurnNoticeList notices={[notice('review_grant_created')]} />);
+    open();
+    expect(screen.getByRole('status')).toHaveTextContent(text('review_grant_denied'));
   });
 
   it('取消：只說明，沒有東西可以展開', () => {

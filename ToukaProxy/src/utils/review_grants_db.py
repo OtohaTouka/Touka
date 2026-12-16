@@ -19,13 +19,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from src.models.review_grants import ReviewGrantView
-from src.utils.grant_evidence import GrantState, StoredGrant
+from src.utils.grant_evidence import GrantRecord, GrantState, StoredGrant, reviewer_mark
 from src.utils.owner_message import in_current_scope
 from src.utils.sent_messages_db import next_seq, scope_of_session, still_sent
 from src.utils.time_utils import get_current_epoch_ms
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     import aiosqlite
 
@@ -35,7 +35,6 @@ logger = logging.getLogger(__name__)
 
 PROJECT_DELETED: Final = "project_deleted"
 FOLDER_CHANGED: Final = "folder_changed"
-REVIEWER: Final = "reviewer"
 MAX_REVIEW_GRANTS_PER_PROJECT: Final = 50
 
 _CREATE_TABLE = (
@@ -69,10 +68,11 @@ _OWNER_OF_PROJECT = "SELECT owner_user_id FROM projects WHERE id = ?"
 # 撤銷紀錄跟著專案，也跟著來源的對話：對話換到別的專案，之前的撤銷照樣算
 _LAST_REVOKED = (
     "SELECT COALESCE(MAX(revoked_seq), 0) FROM project_review_grants "
-    "WHERE project_id = ? OR source_session_id = ?"
+    "WHERE (project_id = ? OR source_session_id = ?) AND revoked_by IS NOT ?"
 )
 _RECORDS_OF_SESSION = (
-    "SELECT source_root_node_id, revoked_seq FROM project_review_grants WHERE source_session_id = ?"
+    "SELECT source_root_node_id, revoked_seq, revoked_by FROM project_review_grants "
+    "WHERE source_session_id = ?"
 )
 _INSERT = (
     "INSERT INTO project_review_grants (id, project_id, scope_token, seq, session_only_id, "
@@ -133,19 +133,21 @@ async def _current(db: aiosqlite.Connection, project_id: str) -> tuple[StoredGra
     return tuple(StoredGrant(**dict(row)) for row in await cursor.fetchall())
 
 
-async def _one(db: aiosqlite.Connection, statement: str, *args: str) -> Any:
+async def _one(db: aiosqlite.Connection, statement: str, *args: str | None) -> Any:
     cursor = await db.execute(statement, args)
     row = await cursor.fetchone()
     return row[0] if row is not None else None
 
 
-async def _records_of(db: aiosqlite.Connection, session_id: str) -> dict[str, bool]:
-    """這段對話裡當過依據的每一則（編輯鏈最早那一則）：那一筆撤銷了沒."""
+async def _records_of(db: aiosqlite.Connection, session_id: str) -> dict[str, GrantRecord]:
+    """這段對話裡當過依據的每一則（編輯鏈最早那一則）."""
     cursor = await db.execute(_RECORDS_OF_SESSION, (session_id,))
-    return {row[0]: row[1] is not None for row in await cursor.fetchall()}
+    return {row[0]: GrantRecord(row[1], row[2]) for row in await cursor.fetchall()}
 
 
-async def read_state(db: aiosqlite.Connection, session_id: str) -> GrantState | None:
+async def read_state(
+    db: aiosqlite.Connection, session_id: str, latest_node_id: str
+) -> GrantState | None:
     """一次送審要看的全部，呼叫端要先開讀交易；沒有專案回 None."""
     scope = await scope_of_session(db, session_id)
     if scope is None:
@@ -154,7 +156,14 @@ async def read_state(db: aiosqlite.Connection, session_id: str) -> GrantState | 
         scope=scope,
         owner_id=await _one(db, _OWNER_OF_PROJECT, scope.project_id),
         grants=await _current(db, scope.project_id),
-        last_revoked=await _one(db, _LAST_REVOKED, scope.project_id, session_id),
+        last_revoked=await _one(db, _LAST_REVOKED, scope.project_id, session_id, None),
+        last_revoked_besides_latest=await _one(
+            db,
+            _LAST_REVOKED,
+            scope.project_id,
+            session_id,
+            reviewer_mark(session_id, latest_node_id),
+        ),
         records=await _records_of(db, session_id),
     )
 
@@ -169,6 +178,7 @@ class NewGrant:
     session_only: bool
     review_model: str
     reason: str
+    still_wanted: Callable[[], bool]  # 輪到寫的時候再問：人又開口、按了停止就不記
 
 
 async def settle(
@@ -176,22 +186,23 @@ async def settle(
     project_id: str,
     session_id: str,
     owner_id: str,
+    latest_node_id: str,
     revoke: Sequence[str],
     new: NewGrant | None,
 ) -> tuple[list[str], str | None]:
     """審查員的撤銷與建立，回（真的撤銷的, 新的編號）；呼叫端要先 ``BEGIN IMMEDIATE``.
 
-    「改掉一筆」是撤銷舊的、用這一輪那則建新的，所以依據是那則時只和這次撤銷之前的比；引用較早的話
-    就連這次的也算。建立不成只退回建立，撤銷照樣生效。
+    撤銷記下是因為這一輪那則話。「改掉一筆」是撤銷舊的、用那則話建新的，兩步可能分在同一輪的兩次
+    審查，所以依據是那則時不算它自己造成的撤銷；引用較早的話就全部都算。建立不成只退回建立，撤銷
+    照樣生效。
     """
-    before = await _one(db, _LAST_REVOKED, project_id, session_id)
-    revoked = [found for found in revoke if await revoke_one(db, project_id, found, REVIEWER)]
+    mark = reviewer_mark(session_id, latest_node_id)
+    revoked = [found for found in revoke if await revoke_one(db, project_id, found, mark)]
     if new is None:
         return revoked, None
-    floor = before if new.from_latest else await _one(db, _LAST_REVOKED, project_id, session_id)
     await db.execute("SAVEPOINT new_review_grant")
     try:
-        created = await _add(db, session_id, owner_id, new, floor)
+        created = await _add(db, session_id, owner_id, latest_node_id, new)
     except Exception:
         logger.warning("The review grant was not created", exc_info=True)
         await db.execute("ROLLBACK TO new_review_grant")
@@ -201,19 +212,22 @@ async def settle(
 
 
 async def _add(
-    db: aiosqlite.Connection, session_id: str, owner_id: str, new: NewGrant, floor: int
+    db: aiosqlite.Connection, session_id: str, owner_id: str, latest_node_id: str, new: NewGrant
 ) -> str | None:
     """每個條件都在寫入的同一個交易裡再查一次：問模型的那幾秒，人可能刪了一筆、換了專案."""
     source = new.source
-    state = await read_state(db, session_id)
+    state = await read_state(db, session_id, latest_node_id)
+    if state is None:
+        return None
+    floor = state.last_revoked_besides_latest if new.from_latest else state.last_revoked
     if (
-        state is None
-        or not in_current_scope(source, state.scope)
+        not in_current_scope(source, state.scope)
         or state.owner_id != owner_id
         or source.root_node_id in state.records
         or source.seq <= floor
         or len(state.grants) >= MAX_REVIEW_GRANTS_PER_PROJECT
         or not await still_sent(db, session_id, owner_id, source)
+        or not new.still_wanted()
     ):
         return None
     grant_id = uuid.uuid4().hex

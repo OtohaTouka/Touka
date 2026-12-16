@@ -48,10 +48,10 @@ from src.utils.tool_events import (
 )
 from src.utils.turn_files import CHANGED_FILES_FIELD, TURN_FILES_EVENT, stored_turn_files
 from src.utils.turn_notices import (
-    MAX_NOTICES_PER_NODE,
     NOTICE_INTERRUPTED,
     NOTICES_FIELD,
     TURN_NOTICE_EVENT,
+    add_notice,
     stored_notice,
 )
 
@@ -227,8 +227,7 @@ class ToolStepCollector:
             return
         if notice["kind"] == NOTICE_INTERRUPTED:
             self._stopped = True
-        if len(self._notices) < MAX_NOTICES_PER_NODE:
-            self._notices.append(notice)
+        add_notice(self._notices, notice)
 
     def _add(self, step: dict[str, Any]) -> dict[str, Any] | None:
         step["textAt"] = self._text_len

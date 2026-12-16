@@ -55,6 +55,7 @@ from src.utils.tool_step_collector import (
 )
 from src.utils.turn_notices import (
     MAX_NOTICES_PER_NODE,
+    NOTICE_GRANT_CREATED,
     NOTICE_INTERRUPTED,
     NOTICE_TOOL_FINISHED,
     NOTICES_FIELD,
@@ -536,6 +537,19 @@ def test_notices_are_kept_in_order_with_a_cap_and_bad_ones_are_skipped():
     fields = collector.node_fields()
     assert fields[NOTICES_FIELD] == [STORED_FINISHED] * MAX_NOTICES_PER_NODE
     assert "generationStopped" not in fields
+
+
+def test_a_grant_change_is_never_dropped_behind_tool_timings():
+    """授權清單的變動（ADR-0357）滿了也放得進去：擠掉最舊的工具小提示，不擠整回合的警告."""
+    created = turn_notice_event(NOTICE_GRANT_CREATED, "🔑", project_id="p", grant_id="g1")
+    full = [STOPPED] + [FINISHED] * MAX_NOTICES_PER_NODE
+    notices = _collect(*full, created, created).node_fields()[NOTICES_FIELD]
+    assert len(notices) == MAX_NOTICES_PER_NODE
+    assert [n["kind"] for n in notices].count(NOTICE_GRANT_CREATED) == 2
+    assert [n["kind"] for n in notices[:2]] == [NOTICE_INTERRUPTED, NOTICE_TOOL_FINISHED]
+    assert notices[-1]["params"]["grant_id"] == "g1"
+    only_grants = _collect(*[created] * (MAX_NOTICES_PER_NODE + 5)).node_fields()[NOTICES_FIELD]
+    assert len(only_grants) == MAX_NOTICES_PER_NODE
 
 
 def test_an_interrupted_notice_marks_the_reply_as_stopped():

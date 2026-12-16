@@ -1043,24 +1043,27 @@ class SessionService:
             return found
 
     @staticmethod
-    async def review_grant_state(session_id: str) -> GrantState | None:
+    async def review_grant_state(session_id: str, latest_node_id: str) -> GrantState | None:
         """審查員送審前看的：這段對話的專案世代、有效的清單與撤銷，同一個讀交易."""
         async with _grants_db() as db:
             await db.execute("BEGIN")
-            return await review_grants_db.read_state(db, session_id)
+            return await review_grants_db.read_state(db, session_id, latest_node_id)
 
     @staticmethod
     async def settle_review_grants(
         project_id: str,
         session_id: str,
         owner_id: str,
+        latest_node_id: str,
         revoke: Sequence[str],
         new: review_grants_db.NewGrant | None,
     ) -> tuple[list[str], str | None]:
         """審查員的撤銷與建立，同一個交易；回（真的撤銷的, 新的編號，沒建立是 None）."""
         async with _grants_db() as db:
             await db.execute("BEGIN IMMEDIATE")
-            done = await review_grants_db.settle(db, project_id, session_id, owner_id, revoke, new)
+            done = await review_grants_db.settle(
+                db, project_id, session_id, owner_id, latest_node_id, revoke, new
+            )
             await db.commit()
             return done
 

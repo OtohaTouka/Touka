@@ -51,7 +51,7 @@ describe('useProjectReviewGrants', () => {
     vi.mocked(fetchTouka).mockResolvedValueOnce(reply(403, { detail: { code: 'AUTH_PERMISSION_DENIED', id: 1102 } }));
     const { result } = renderHook(() => useProjectReviewGrants('p1', 0));
     await act(async () => {});
-    expect(result.current).toMatchObject({ grants: [], failed: false });
+    expect(result.current).toMatchObject({ grants: [], ready: true, failed: false, denied: true });
     expect(logSSOTError).not.toHaveBeenCalled();
   });
 

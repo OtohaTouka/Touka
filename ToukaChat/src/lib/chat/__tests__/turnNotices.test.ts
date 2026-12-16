@@ -57,6 +57,21 @@ describe('applyEventToTree with notices', () => {
   });
 });
 
+describe('a full list of notices', () => {
+  it('still takes a change to the permission list, in place of the oldest tool note', () => {
+    const start: TreeHistory = {
+      messages: { reply: { id: 'reply', role: 'assistant', content: '', parentId: null, childrenIds: [] } },
+      currentId: 'reply',
+    };
+    const events = [notice('interrupted'), ...Array.from({ length: MAX_NOTICES_PER_NODE }, () => notice('tool_finished', { tool: 'read' })),
+      notice('review_grant_created', { grant_id: 'g1' }), notice('review_grant_revoked', { grant_id: 'g0' })];
+    const kinds = events.reduce((tree, event) => applyEventToTree(tree, 'reply', event), start).messages.reply.notices?.map((n) => n.kind);
+    expect(kinds).toHaveLength(MAX_NOTICES_PER_NODE);
+    expect(kinds?.slice(0, 2)).toEqual(['interrupted', 'tool_finished']);
+    expect(kinds?.slice(-2)).toEqual(['review_grant_created', 'review_grant_revoked']);
+  });
+});
+
 describe('turn_notice passes the SSE event whitelist', () => {
   const fetchMock = vi.fn();
   beforeEach(() => {

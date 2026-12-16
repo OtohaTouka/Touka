@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { KeyRound } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -17,6 +17,7 @@ import { showWords } from '@/lib/visible_text';
 export function ReviewGrantNotice({ notice }: { notice: TurnNotice }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
   const { project_id, grant_id, scope, quote, quote_cut } = notice.params;
   return (
     <div className="flex flex-col items-start gap-1 rounded-md border border-primary/40 bg-primary/10 px-3 py-1.5 text-foreground">
@@ -29,26 +30,29 @@ export function ReviewGrantNotice({ notice }: { notice: TurnNotice }) {
         {quote_cut === 1 && ` ${t('chat.turn_notice.review_grant_cut')}`}
       </p>
       {notice.kind === 'review_grant_created' && (
-        <Button size="sm" variant="ghost" className="px-0" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Button ref={toggle} size="sm" variant="ghost" className="px-0" aria-expanded={open} onClick={() => setOpen(!open)}>
           {t('chat.turn_notice.review_grant_open')}
         </Button>
       )}
-      {open && <GrantDetail projectId={String(project_id)} grantId={String(grant_id)} />}
+      {open && (
+        <GrantDetail projectId={String(project_id)} grantId={String(grant_id)} onRemoved={() => toggle.current?.focus()} />
+      )}
     </div>
   );
 }
 
-function GrantDetail({ projectId, grantId }: { projectId: string; grantId: string }) {
+/** `onRemoved`：那一筆要消失了，焦點交回展開的按鈕。 */
+function GrantDetail({ projectId, grantId, onRemoved }: { projectId: string; grantId: string; onRemoved: () => void }) {
   const { t } = useTranslation();
-  const { grants, failed, ready, code, remove } = useProjectReviewGrants(projectId, 0);
+  const { grants, failed, denied, ready, code, remove } = useProjectReviewGrants(projectId, 0);
   const grant = grants.find((item) => item.id === grantId);
-  if (grant) return <ul className="w-full"><GrantItem grant={grant} remove={remove} onRemoved={() => {}} /></ul>;
+  if (grant) return <ul className="w-full"><GrantItem grant={grant} remove={remove} onRemoved={onRemoved} /></ul>;
   if (!ready) return null;
   return (
     <p role="status" className="text-muted-foreground">
       {failed
         ? `${t('chat.turn_notice.review_grant_unreadable')} ${code ? errorMsg(code) : ''}`
-        : t('chat.turn_notice.review_grant_gone')}
+        : t(denied ? 'chat.turn_notice.review_grant_denied' : 'chat.turn_notice.review_grant_gone')}
     </p>
   );
 }

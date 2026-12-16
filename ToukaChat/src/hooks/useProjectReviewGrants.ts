@@ -9,9 +9,9 @@ export type ReviewGrantRemoval = { ok: true } | { ok: false; code?: ErrorCode };
 
 /**
  * `ready`：讀過了；`failed`：讀不到（不當成沒有）；`code` 是伺服器說的原因，
- * 例如要先完成本人驗證、還原還沒收尾。
+ * 例如要先完成本人驗證、還原還沒收尾；`denied`：不是專案主人或管理員。
  */
-type Loaded = { grants: ReviewGrantView[]; ready: boolean; failed: boolean; code?: ErrorCode };
+type Loaded = { grants: ReviewGrantView[]; ready: boolean; failed: boolean; denied?: true; code?: ErrorCode };
 
 const NOTHING: Loaded = { grants: [], ready: true, failed: false };
 
@@ -26,7 +26,7 @@ async function fetchGrants(projectId: string): Promise<Loaded> {
         if (!res.ok) {
             const code = await getResponseErrorCode(res);
             // 只有專案主人和管理員能看：其他看得到專案的人就是沒有這一區，不是錯誤
-            if (code === 'AUTH_PERMISSION_DENIED') return NOTHING;
+            if (code === 'AUTH_PERMISSION_DENIED') return { ...NOTHING, denied: true };
             logSSOTError(new Error(`load failed: HTTP ${res.status}`), 'useProjectReviewGrants:load');
             return { grants: [], ready: true, failed: true, code };
         }

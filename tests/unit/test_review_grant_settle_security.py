@@ -23,6 +23,7 @@ from tests.support.session_scope import scope_db as scope_db
 
 if TYPE_CHECKING:
     from pathlib import Path
+
     from src.utils.grant_evidence import GrantEvidence
     from src.utils.owner_message import OwnMessage
 
@@ -64,7 +65,9 @@ async def _read(desk: GrantDesk) -> GrantEvidence:
 async def _settle(
     desk: GrantDesk, verdict: AttendedVerdict, *, allowed: bool = True
 ) -> tuple[GrantChange, ...]:
-    return await desk.settle(await _read(desk), verdict, allowed=allowed, model="test:model")
+    return await desk.settle(
+        await _read(desk), verdict, allowed=allowed, model="test:model", still_wanted=lambda: True
+    )
 
 
 def _codes(changes: tuple[GrantChange, ...]) -> list[str]:
@@ -127,7 +130,7 @@ async def test_one_message_backs_one_grant_only(latest: OwnMessage) -> None:
     stale = await _read(desk)  # 兩個動作同時在審：第二個讀的時候第一筆還沒寫
     assert _codes(await _settle(desk, _verdict())) == ["grant_created"]
     assert _codes(await _settle(desk, _verdict())) == ["grant_exists"]
-    late = await desk.settle(stale, _verdict(), allowed=True, model="m")
+    late = await desk.settle(stale, _verdict(), allowed=True, model="m", still_wanted=lambda: True)
     assert _codes(late) == ["grant_rejected"]
     assert len(await grants()) == 1
 
@@ -141,6 +144,26 @@ async def test_an_edited_resend_is_the_same_message(latest: OwnMessage) -> None:
     evidence = await _read(_desk(edited))
     assert evidence.sources["latest"].edited_from == "grant_1"
     assert _codes(await _settle(_desk(edited), _verdict())) == ["grant_exists"]
+
+
+async def test_a_grant_from_an_edited_message_belongs_to_the_first_one() -> None:
+    """改過再送的那則記下授權：記在編輯鏈最早那一則上，之後再改一次也不能再記."""
+    edited = await add_sent("u2", 300, edit_root_node_id="u1")
+    assert _codes(await _settle(_desk(edited), _verdict())) == ["grant_created"]
+    ((_, row),) = (await grants()).items()
+    assert (row["source_node_id"], row["source_root_node_id"]) == ("u2", "u1")
+    again = await add_sent("u3", 400, edit_root_node_id="u1")
+    assert _codes(await _settle(_desk(again), _verdict())) == ["grant_exists"]
+
+
+async def test_changing_his_mind_while_waiting_for_the_database(latest: OwnMessage) -> None:
+    """等資料庫的時候又開口或按停止：不記；取消照做."""
+    await add_grant("old")
+    desk = _desk(latest)
+    changes = await desk.settle(
+        await _read(desk), _verdict("grant_1"), allowed=True, model="m", still_wanted=lambda: False
+    )
+    assert _codes(changes) == ["grant_revoked", "grant_rejected"]
 
 
 # --- 寫入當下再查一次 -------------------------------------------------------------
@@ -193,9 +216,29 @@ async def test_what_changed_during_the_review_stops_the_grant(
     desk = _desk(latest)
     evidence = await _read(desk)
     await meanwhile()
-    changes = await desk.settle(evidence, _verdict(), allowed=True, model="m")
+    changes = await desk.settle(
+        evidence, _verdict(), allowed=True, model="m", still_wanted=lambda: True
+    )
     assert _codes(changes) == ["grant_rejected"]
     assert set(await grants()) == {"old"}
+
+
+async def test_moving_the_folder_stops_the_first_grant_too(latest: OwnMessage) -> None:
+    """清單還是空的（沒有任何撤銷可以擋）：問模型時換了資料夾，舊世代的話不能記進新世代."""
+    desk = _desk(latest)
+    evidence = await _read(desk)
+    await _move_folder()
+    changes = await desk.settle(
+        evidence, _verdict(), allowed=True, model="m", still_wanted=lambda: True
+    )
+    assert _codes(changes) == ["grant_rejected"]
+    assert await grants() == {}
+
+
+async def test_a_revocation_of_words_from_another_conversation_counts(latest: OwnMessage) -> None:
+    await add_grant("old", source_session_id="another")
+    await _revoke_in_sidebar()
+    assert _codes(await _settle(_desk(latest), _verdict())) == ["grant_rejected"]
 
 
 async def test_only_words_said_after_a_revocation_count(latest: OwnMessage) -> None:
@@ -234,10 +277,12 @@ async def test_revoking_does_not_depend_on_the_outcome(latest: OwnMessage) -> No
     evidence = await _read(desk)
     label = next(name for name, grant in evidence.grants.items() if grant.id == "g2")
     verdict = _verdict(label, standing=False)
-    changes = await desk.settle(evidence, verdict, allowed=False, model="m")
+    changes = await desk.settle(
+        evidence, verdict, allowed=False, model="m", still_wanted=lambda: True
+    )
     assert changes == (GrantChange("grant_revoked", PROJECT, "g2", "以後 git push 不用問", "推送"),)
     rows = await grants()
-    assert rows["g2"]["revoked_by"] == "reviewer"
+    assert rows["g2"]["revoked_by"] == "reviewer:chat:u1"  # 因為哪一則話撤銷的
     assert rows["g2"]["quote"] == ""
     assert rows["g1"]["revoked_seq"] is None
 
@@ -252,6 +297,35 @@ async def test_replacing_one_uses_the_message_of_this_turn(latest: OwnMessage) -
     assert [row["seq"] for row in rows.values()] == [102]
 
 
+async def test_replacing_one_over_two_reviews(latest: OwnMessage) -> None:
+    """這一輪第一個送審的動作和那句話無關，只撤銷了舊的；之後碰到那類動作才記下新的."""
+    await add_grant("old")
+    assert _codes(await _settle(_desk(latest), _verdict("grant_1", standing=False))) == [
+        "grant_revoked"
+    ]
+    assert _codes(await _settle(_desk(latest), _verdict())) == ["grant_created"]
+
+
+async def test_a_deletion_between_the_two_reviews_still_counts(latest: OwnMessage) -> None:
+    """兩次審查之間你自己在側欄刪了一筆：那句話比你的刪除早，不能再記."""
+    await add_grant("old")
+    await add_grant("mine", seq=2)
+    evidence = await _read(_desk(latest))
+    label = next(name for name, grant in evidence.grants.items() if grant.id == "mine")
+    await _settle(_desk(latest), _verdict(label, standing=False))
+    await _revoke_in_sidebar()
+    assert _codes(await _settle(_desk(latest), _verdict())) == ["grant_rejected"]
+
+
+async def test_a_blocked_source_keeps_the_revocation(latest: OwnMessage) -> None:
+    """改過再送的那則不能再當依據，但它要收回的那筆照樣取消."""
+    await _settle(_desk(latest), _verdict())
+    edited = await add_sent("u2", 300, edit_root_node_id="u1", text="以後 npm test 要問我")
+    changes = await _settle(_desk(edited), _verdict("grant_1"))
+    assert sorted(_codes(changes)) == ["grant_exists", "grant_revoked"]
+    assert not (await _read(_desk(edited))).withdrawn  # 是這句話自己要收回的，其他動作照新標準審
+
+
 async def test_a_deletion_in_the_sidebar_still_counts_when_replacing(latest: OwnMessage) -> None:
     await add_grant("old")
     await add_grant("mine", seq=2)
@@ -259,7 +333,9 @@ async def test_a_deletion_in_the_sidebar_still_counts_when_replacing(latest: Own
     evidence = await _read(desk)
     await _revoke_in_sidebar()  # 問模型的那幾秒，人自己刪了另一筆
     label = next(name for name, grant in evidence.grants.items() if grant.id == "mine")
-    changes = await desk.settle(evidence, _verdict(label), allowed=True, model="m")
+    changes = await desk.settle(
+        evidence, _verdict(label), allowed=True, model="m", still_wanted=lambda: True
+    )
     assert _codes(changes) == ["grant_revoked", "grant_rejected"]
 
 
@@ -291,7 +367,11 @@ async def test_a_revocation_of_one_that_is_gone_says_nothing(latest: OwnMessage)
     evidence = await _read(desk)
     await _revoke_in_sidebar()
     changes = await desk.settle(
-        evidence, _verdict("grant_1", standing=False), allowed=True, model="m"
+        evidence,
+        _verdict("grant_1", standing=False),
+        allowed=True,
+        model="m",
+        still_wanted=lambda: True,
     )
     assert changes == ()
 
@@ -304,7 +384,9 @@ async def test_an_unfinished_restore_means_the_old_rules(latest: OwnMessage) -> 
     evidence = await _read(desk)
     async_db.session_service.mark_restore_pending()
     assert await desk.read() is None
-    changes = await desk.settle(evidence, _verdict(), allowed=True, model="m")
+    changes = await desk.settle(
+        evidence, _verdict(), allowed=True, model="m", still_wanted=lambda: True
+    )
     assert _codes(changes) == ["grant_rejected"]
     assert await grants() == {}
 
@@ -317,7 +399,7 @@ async def test_a_database_that_cannot_be_read_means_the_old_rules(latest: OwnMes
 async def test_a_stuck_read_does_not_hold_the_review(
     latest: OwnMessage, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def stuck(_session_id: str) -> None:
+    async def stuck(*_args: str) -> None:
         await desk_module.asyncio.Event().wait()
 
     monkeypatch.setattr(desk_module, "READ_TIMEOUT_S", 0.01)

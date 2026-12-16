@@ -112,9 +112,9 @@ def generation(monkeypatch: pytest.MonkeyPatch) -> ScopeNow:
     """這段對話現在的專案世代；授權清單裡有一筆."""
     scope_now = ScopeNow()
 
-    async def state(session_id: str) -> GrantState | None:
+    async def state(session_id: str, _latest: str) -> GrantState | None:
         scope = await scope_now(session_id)
-        return GrantState(scope, "human", (_GRANT,), 0, {}) if scope else None
+        return GrantState(scope, "human", (_GRANT,), 0, 0, {}) if scope else None
 
     monkeypatch.setattr(attended_mod.session_service, "project_scope_now", scope_now)
     monkeypatch.setattr(attended_mod.session_service, "review_grant_state", state)
@@ -244,8 +244,9 @@ async def test_changes_to_the_list_are_shown_in_the_chat(
     completer.grant = {**STANDING, "revoke": ["grant_1"]}
     events = await _run(executor, turn)
     assert tool.runs == 1
-    ((project_id, session_id, owner, revoke, new),) = asked
-    assert (project_id, session_id, owner, revoke) == ("game", _SID, "human", ["g1"])
+    ((project_id, session_id, owner, latest, revoke, new),) = asked
+    assert (project_id, session_id, owner) == ("game", _SID, "human")
+    assert (latest, revoke) == ("u1", ["g1"])
     assert (new.source.node_id, new.source.text) == ("u1", "HUMAN-LATEST 跑測試 @a.md")
     assert new.from_latest
     notices = {e["kind"]: e["params"] for e in events if e.get("type") == "turn_notice"}
@@ -263,6 +264,25 @@ async def test_changes_to_the_list_are_shown_in_the_chat(
         "quote": "HUMAN-LATEST 跑測試 @a.md",
         "quote_cut": 0,
     }
+
+
+async def test_a_withdrawal_is_shown_even_when_a_card_follows(
+    monkeypatch: pytest.MonkeyPatch, turn: PipelineContext
+) -> None:
+    """審查員轉人、同時取消一筆：提示照送."""
+
+    async def settle(*_args: Any) -> tuple[list[str], None]:
+        return ["g1"], None
+
+    monkeypatch.setattr(attended_mod.session_service, "settle_review_grants", settle)
+    executor, completer, tool = _wire(monkeypatch)
+    completer.verdict = "escalate"
+    completer.grant = {"revoke": ["grant_1"]}
+    events = await _run(executor, turn, approve=False)
+    assert tool.runs == 0
+    assert [e["kind"] for e in events if e.get("type") == "turn_notice"].count(
+        "review_grant_revoked"
+    ) == 1
 
 
 async def test_a_list_that_cannot_be_written_still_runs_the_action(

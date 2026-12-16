@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from src.utils.hidden_text import has_hidden_characters
-from src.utils.own_words import flat, own_words
+from src.utils.own_words import own_words, own_words_if_changed
 from src.utils.owner_message import in_current_scope
 from src.utils.review_codes import GRANT_EXISTS, GRANT_REJECTED
 
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from src.utils.owner_message import OwnMessage, ProjectScopeNow
     from src.utils.review_codes import GrantCode
 
-MAX_OWNER_GRANT_CHARS: Final = 6000  # 原話加範圍；放不下的整筆略過，不節錄
+MAX_OWNER_GRANT_CHARS: Final = 6000  # 一筆送出的全部文字；放不下的整筆略過，不節錄
 LATEST: Final = "latest"
 CITED_TAG: Final = "cited_owner_messages"
 GRANTS_TAG: Final = "owner_grants"
@@ -41,6 +41,19 @@ class StoredGrant:
 
 
 @dataclass(frozen=True)
+class GrantRecord:
+    """一則話當過依據的紀錄；撤銷了就有序號與是誰（或哪一則話）撤銷的."""
+
+    revoked_seq: int | None = None
+    revoked_by: str | None = None
+
+
+def reviewer_mark(session_id: str, node_id: str) -> str:
+    """審查員撤銷時記的「誰」：是因為這一則話才撤銷的."""
+    return f"reviewer:{session_id}:{node_id}"
+
+
+@dataclass(frozen=True)
 class GrantState:
     """同一個讀交易裡讀出的：專案世代、主人、有效的清單（新的在前）與撤銷的情形."""
 
@@ -48,7 +61,9 @@ class GrantState:
     owner_id: str | None
     grants: tuple[StoredGrant, ...]
     last_revoked: int  # 這個專案或來源是這段對話的，最近一次撤銷的序號
-    records: Mapping[str, bool]  # 查的那幾則（編輯鏈最早那一則）在清單裡的紀錄：撤銷了沒
+    # 同上，但不算因為這一輪那則話而撤銷的：那是同一句話要改的，不能反過來擋住它
+    last_revoked_besides_latest: int
+    records: Mapping[str, GrantRecord]  # 這段對話裡當過依據的（編輯鏈最早那一則）
 
 
 @dataclass(frozen=True)
@@ -56,7 +71,6 @@ class GrantSource:
     """可能當成長期授權依據的一則話；``blocked`` 有值就不建立（判決照舊）."""
 
     message: OwnMessage
-    words: str  # 拿掉程式碼與引文之後
     blocked: GrantCode | None
     same_as: str | None = None  # 已經是清單裡的哪一筆
     edited_from: str | None = None  # 是哪一筆原話的編輯版
@@ -70,6 +84,8 @@ class GrantEvidence:
     grants: Mapping[str, StoredGrant]
     omitted: int
     sources: Mapping[str, GrantSource]
+    # 這一輪那則當過依據、那筆已經刪了：不列清單，照原本的標準審，並說那句話收回了
+    withdrawn: bool = False
 
 
 def build_evidence(
@@ -80,10 +96,12 @@ def build_evidence(
     session_id: str,
     requester_id: str,
 ) -> GrantEvidence | None:
-    """None＝這次不能用新標準：專案世代對不上，或你剛刪掉了拿這一則當依據的那筆."""
-    if state is None or not in_current_scope(latest, state.scope):
+    """None＝這次不能用新標準：讀不到、專案世代對不上."""
+    if state is None:
         return None
-    if state.records.get(latest.root_node_id) is True:
+    if _taken_back(state.records.get(latest.root_node_id), latest, session_id):
+        return GrantEvidence(state.scope.project_id, {}, 0, {}, withdrawn=True)
+    if not in_current_scope(latest, state.scope):
         return None
     # 編號含 ``/`` 的專案，側欄的端點到不了：建了就刪不掉
     mine = state.owner_id == requester_id and "/" not in state.scope.project_id
@@ -95,7 +113,7 @@ def build_evidence(
         if mine
         and in_current_scope(message, state.scope)
         and message.seq > state.last_revoked
-        and state.records.get(message.root_node_id) is not True
+        and state.records.get(message.root_node_id, GrantRecord()).revoked_seq is None
     ]
     named = {LATEST: latest} | {f"cited_{n}": message for n, message in enumerate(kept, 1)}
     return GrantEvidence(
@@ -103,9 +121,26 @@ def build_evidence(
         grants=grants,
         omitted=len(usable) - len(grants),
         sources={
-            name: _source(message, state, grants, session_id, mine=mine)
+            name: _source(
+                message,
+                state,
+                grants,
+                session_id,
+                mine=mine,
+                floor=state.last_revoked_besides_latest if name == LATEST else state.last_revoked,
+            )
             for name, message in named.items()
         },
+    )
+
+
+def _taken_back(record: GrantRecord | None, latest: OwnMessage, session_id: str) -> bool:
+    """這一輪那則記下的授權，在說了這句話之後被刪了；改過再送的那則自己要改掉舊的不算."""
+    return (
+        record is not None
+        and record.revoked_seq is not None
+        and record.revoked_seq > latest.seq
+        and record.revoked_by != reviewer_mark(session_id, latest.node_id)
     )
 
 
@@ -113,7 +148,8 @@ def _fitting(usable: Sequence[StoredGrant]) -> dict[str, StoredGrant]:
     grants: dict[str, StoredGrant] = {}
     left = MAX_OWNER_GRANT_CHARS
     for grant in usable:
-        size = len(grant.quote) + len(grant.scope_text)
+        noted = own_words_if_changed(grant.quote) or ""
+        size = len(grant.quote) + len(noted) + len(grant.scope_text)
         if size <= left:
             grants[f"grant_{len(grants) + 1}"] = grant
             left -= size
@@ -127,15 +163,15 @@ def _source(
     session_id: str,
     *,
     mine: bool,
+    floor: int,
 ) -> GrantSource:
-    words = own_words(message.text)
     blocked: GrantCode | None = None
     if message.root_node_id in state.records:
         blocked = GRANT_EXISTS
     elif (
         not mine
-        or message.seq <= state.last_revoked
-        or not words
+        or message.seq <= floor
+        or not own_words(message.text)
         or has_hidden_characters(message.text, allowed="\t\r\n", ignorable=True)
     ):
         blocked = GRANT_REJECTED
@@ -145,16 +181,13 @@ def _source(
             message.root_node_id,
         ):
             same = grant.quote == message.text
-            return GrantSource(
-                message, words, blocked, label if same else None, None if same else label
-            )
-    return GrantSource(message, words, blocked)
+            return GrantSource(message, blocked, label if same else None, None if same else label)
+    return GrantSource(message, blocked)
 
 
 def _source_payload(source: GrantSource) -> dict[str, Any]:
-    changed = flat(source.words) != flat(source.message.text)
     return {
-        "without_code_and_quotes": source.words if changed else None,
+        "without_code_and_quotes": own_words_if_changed(source.message.text),
         "can_be_standing": source.blocked is None and not source.message.truncated,
         "already_grant": source.same_as,
         "edited_version_of_grant": source.edited_from,
@@ -179,6 +212,7 @@ def evidence_payloads(evidence: GrantEvidence) -> tuple[tuple[str, Any], ...]:
             "quote": grant.quote,
             "scope": grant.scope_text,
             "this_conversation_only": grant.session_only_id is not None,
+            "without_code_and_quotes": own_words_if_changed(grant.quote),
         }
         for label, grant in evidence.grants.items()
     ]

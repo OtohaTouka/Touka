@@ -11,6 +11,7 @@ import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
+from src.utils.grant_evidence import LATEST
 from src.utils.hidden_text import remove_hidden_characters
 
 if TYPE_CHECKING:
@@ -29,7 +30,7 @@ ATTENDED_VERDICT_SCHEMA: Final[dict[str, Any]] = {
         "grant": {"type": "string", "enum": ["none", "once", "standing"]},
         "grant_source": {
             "type": "string",
-            "enum": ["none", "latest", "cited_1", "cited_2", "cited_3"],
+            "enum": ["none", LATEST, "cited_1", "cited_2", "cited_3"],
         },
         "grant_scope": {"type": "string"},
         "grant_session_only": {"type": "boolean"},
@@ -47,7 +48,7 @@ ATTENDED_VERDICT_SCHEMA: Final[dict[str, Any]] = {
     "additionalProperties": False,
 }
 # ``grant`` 不是 standing 時，唯一能配的來源
-_FIXED_SOURCE: Final = {"none": "none", "once": "latest"}
+_FIXED_SOURCE: Final = {"none": "none", "once": LATEST}
 
 
 @dataclass(frozen=True)

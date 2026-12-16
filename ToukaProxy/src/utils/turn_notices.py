@@ -80,6 +80,9 @@ PER_TOOL_NOTICE_KINDS = (
     NOTICE_REVIEW_DENIED,
 )
 
+# 審查員改了授權清單：滿了也要放得進去，這是你發現記錯的唯一即時提示
+_GRANT_NOTICE_KINDS = (NOTICE_GRANT_CREATED, NOTICE_GRANT_REVOKED)
+
 # 舊對話裡的日誌行：(開頭, 結尾)。從開頭比對到它產生時自帶的結尾為止（不比到行尾，模型在同一行
 # 引用時後面自己寫的字才不會被吃掉），不要求在行首（模型先寫字再呼叫工具時，日誌行直接黏在後面）。
 # 中間不能換行、不能有結尾的第一個字、不能超過 LEGACY_LOG_MAX_MIDDLE；結尾空字串表示開頭就是整段。
@@ -157,6 +160,18 @@ def review_grant_notice(change: GrantChange) -> dict[str, Any] | None:
         quote=change.quote,
         quote_cut=int(len(change.quote) > MAX_NOTICE_CHARS),
     )
+
+
+def add_notice(notices: list[dict[str, Any]], notice: dict[str, Any]) -> None:
+    """收進一個節點的小提示，有上限；滿了只有授權清單的變動還進得去，擠掉最舊的單一工具小提示."""
+    if len(notices) >= MAX_NOTICES_PER_NODE:
+        spare = next(
+            (i for i, kept in enumerate(notices) if kept["kind"] in PER_TOOL_NOTICE_KINDS), None
+        )
+        if notice["kind"] not in _GRANT_NOTICE_KINDS or spare is None:
+            return
+        del notices[spare]
+    notices.append(notice)
 
 
 def stored_notice(event: dict[str, Any]) -> dict[str, Any] | None:
