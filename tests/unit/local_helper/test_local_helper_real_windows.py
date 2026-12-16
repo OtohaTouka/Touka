@@ -12,6 +12,7 @@ import pytest
 if sys.platform == "win32":
     import _winapi
     import tkinter
+    from tkinter import ttk
 
     # 視窗程式會載入 tkinter，CI 的 Linux 上不一定有，不能在收集測試時就載入
     from touka_local import app as app_module
@@ -26,6 +27,7 @@ from pathlib import PureWindowsPath
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
+from test_local_helper_update_desk import Desk
 from touka_local import grants as grants_module
 from touka_local import settings as settings_module
 from touka_local import tray as tray_module
@@ -576,7 +578,9 @@ class _ShowRequests:
         return False
 
 
-def _build_main_window(real, tmp_path: Path, *, show_ready: bool = True, make_tray=_fake_tray):
+def _build_main_window(
+    real, tmp_path: Path, *, show_ready: bool = True, make_tray=_fake_tray, update_desk=None
+):
     operations, book, _open_dir, _trash = real
     switches = ModeSwitches(tmp_path / "helper")
     gate = ApprovalGate(clock=lambda: 0.0)
@@ -618,8 +622,35 @@ def _build_main_window(real, tmp_path: Path, *, show_ready: bool = True, make_tr
         make_tray=make_tray,
         lease=lease,
         version_book=VersionBook(helper, None),
+        update_desk=update_desk,
     )
     return window, switches, tmp_path / "helper", requests
+
+
+def test_both_lists_stay_visible_next_to_an_update(real, tmp_path: Path, maker) -> None:
+    """更新列多了幾行（ADR-0358 B）：最近批次還沒配對時也要看得到，不能被擠掉。"""
+    desk = Desk(maker)
+    desk.github.publish("0.10.1", protocol=6, security_level=2, state_format=2)
+    desk.check()
+    window, *_rest = _build_main_window(real, tmp_path, update_desk=desk.desk)
+    root = window._root
+    root.deiconify()
+    window._refresh()
+    root.update()
+    try:
+        texts = [str(label.cget("text")) for label in _labels_in(root)]
+        assert any("更新後不能換回現在這一版" in text for text in texts)
+        for table in (window._grant_table, window._batch_table):
+            # 標題一行，至少再看得到兩筆
+            row = table.winfo_reqheight() / (int(str(table.cget("height"))) + 1)
+            assert table.winfo_height() >= 3 * row - 1
+    finally:
+        root.destroy()
+
+
+def _labels_in(widget) -> list[ttk.Label]:
+    found = [widget] if isinstance(widget, ttk.Label) else []
+    return found + [label for child in widget.winfo_children() for label in _labels_in(child)]
 
 
 @pytest.fixture

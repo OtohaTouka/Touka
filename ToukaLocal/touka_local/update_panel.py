@@ -70,7 +70,8 @@ class UpdatePanel:
         controls.pack(fill="x", pady=(2, 6))
         self.branch = tk.StringVar(value=desk.choices.branch)
         self.auto = tk.BooleanVar(value=desk.choices.auto)
-        ttk.Button(controls, text=CHECK_LABEL, command=desk.check).pack(side="left")
+        self.check = ttk.Button(controls, text=CHECK_LABEL, command=desk.check)
+        self.check.pack(side="left")
         ttk.Label(controls, text=BRANCH_LABEL).pack(side="left", padx=(12, 0))
         for name in BRANCHES:
             ttk.Radiobutton(
@@ -102,6 +103,7 @@ class UpdatePanel:
             text=update_button_text(desk.outcome),
             state="normal" if desk.pressable() is not None else "disabled",
         )
+        self.check.configure(state="disabled" if desk.working or desk.settled else "normal")
 
     def _choose(self) -> None:
         """下載到一半不能改；存不進去也照舊：畫面跟著實際的設定走。"""

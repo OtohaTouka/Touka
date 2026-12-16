@@ -68,6 +68,9 @@ class Row:
         self.desk.later(APPROVE_DELAY_SECONDS)
         self.panel.refresh()
 
+    def can_check(self) -> bool:
+        return str(self.panel.check.cget("state")) == "normal"
+
     def button(self) -> tuple[str, bool]:
         button = self.panel.button
         return str(button.cget("text")), str(button.cget("state")) == "normal"
@@ -88,8 +91,11 @@ def test_nothing_starts_before_the_window_runs(row: Row) -> None:
 
 def test_one_press_updates(row: Row) -> None:
     assert row.button() == ("更新", False)
+    row.panel.refresh()
+    assert not row.can_check()
     release = row.found()
     assert row.button() == ("更新到 0.10.1", True)
+    assert row.can_check()
     assert "這版改了什麼" in str(row.panel.label.cget("text"))
     assert len(row.told) == 1
     row.panel.button.invoke()
@@ -98,6 +104,7 @@ def test_one_press_updates(row: Row) -> None:
     assert row.desk.pointer().current == release.digest
     assert row.versions_shown == 1
     assert not row.button()[1]
+    assert not row.can_check()
 
 
 def test_the_button_is_not_ready_right_away(row: Row) -> None:

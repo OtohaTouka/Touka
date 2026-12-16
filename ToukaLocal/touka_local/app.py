@@ -145,7 +145,9 @@ logger = logging.getLogger(__name__)
 _REFRESH_MS: Final = 300
 _APPROVAL_WRAP: Final = APPROVAL_WINDOW_WIDTH - 40
 _APPROVAL_WINDOW_HEIGHT: Final = 520
-_MAIN_WINDOW_SIZE: Final = (780, 680)
+_MAIN_WINDOW_SIZE: Final = (780, 760)
+# 標題列與工作列佔的高度：螢幕放不下時主視窗矮一點
+_SCREEN_MARGIN: Final = 90
 # 走訪視窗多久來看一次背景走訪（ADR-0353 PR 3b）
 _SCAN_POLL_MS: Final = 200
 # 名單表格裡「曾經可以跑程式」那幾列的 iid 開頭（資料夾名稱不會有這個字元）
@@ -637,7 +639,8 @@ class MainWindow:
 
         root.protocol("WM_DELETE_WINDOW", self._close_button)
         width, height = _MAIN_WINDOW_SIZE
-        root.geometry(f"{display.px(width)}x{display.px(height)}")
+        room = root.winfo_screenheight() - display.px(_SCREEN_MARGIN)
+        root.geometry(f"{display.px(width)}x{min(display.px(height), room)}")
         frame = ttk.Frame(root, padding=display.px(_FRAME_PADDING))
         frame.pack(fill="both", expand=True)
         self._build_status(frame)
@@ -749,7 +752,7 @@ class MainWindow:
     def _build_grants(self, frame: ttk.Frame) -> None:
         ttk.Label(frame, text="開放給 Touka 的資料夾").pack(anchor="w")
         columns = ("name", "path", "access", "state")
-        self._grant_table = ttk.Treeview(frame, columns=columns, show="headings", height=8)
+        self._grant_table = ttk.Treeview(frame, columns=columns, show="headings", height=2)
         for column, heading, width in zip(
             columns, ("名稱", "位置", "權限", "狀態"), (130, 420, 90, 90), strict=True
         ):
@@ -782,7 +785,7 @@ class MainWindow:
     def _build_batches(self, frame: ttk.Frame) -> None:
         ttk.Label(frame, text="最近批次").pack(anchor="w")
         columns = ("reason", "done", "undoable")
-        self._batch_table = ttk.Treeview(frame, columns=columns, show="headings", height=6)
+        self._batch_table = ttk.Treeview(frame, columns=columns, show="headings", height=2)
         for column, heading, width in zip(
             columns, ("說明", "完成", "可復原"), (520, 80, 80), strict=True
         ):
