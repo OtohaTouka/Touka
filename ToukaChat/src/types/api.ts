@@ -11265,11 +11265,11 @@ export interface components {
         };
         /**
          * LocalEndLease
-         * @description 要小幫手結束租約。``lease_id`` 是 None 時不論哪個租約都結束（本人驗證不 OK 時）。
+         * @description 配對的人在設定頁要小幫手結束這個租約。
          */
         LocalEndLease: {
             /** Lease Id */
-            lease_id?: string | null;
+            lease_id: string;
         };
         /**
          * LocalFolderEntry
@@ -11530,6 +11530,8 @@ export interface components {
          * @description 下一件工作、已經不用做的工作編號、主機上已經掛進容器的路徑、要不要結束租約。
          *
          *     第 5 版起回覆原文由 Touka 蓋章（標頭 ``X-Touka-Local-Signature``），小幫手核對過才照做。
+         *     ``account`` 是配對的帳號現在的標記，小幫手拿來比和開租約時同不同（ADR-0353 PR 3c-2）；
+         *     只送給看得懂的小幫手，送給舊的回覆裡沒有這個欄位。
          */
         LocalPollResponse: {
             job?: components["schemas"]["LocalJob"] | null;
@@ -11538,6 +11540,8 @@ export interface components {
             /** Host Mount Roots */
             host_mount_roots?: string[];
             end_lease?: components["schemas"]["LocalEndLease"] | null;
+            /** Account */
+            account?: string | null;
         };
         /**
          * LocalRevokeRequest
