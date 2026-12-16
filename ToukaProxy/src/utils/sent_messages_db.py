@@ -2,7 +2,8 @@
 
 - ``human_sent_messages``：誰在哪段對話親手送出哪一則。新增只在 ``record_turn``（由
   ``admit_ui_stream`` 在開始一輪的同一個交易裡呼叫），沒有修改；刪除只在刪對話的觸發器與還原失效。
-  每段對話另有最多一列「進行中開口」的記號（``note_spoke``；節點與作者是空字串，不是任何人的話）。
+  每段對話另有最多一列「開了口、對話裡卻沒有紀錄」的記號（``note_spoke``；節點與作者是空字串，不是
+  任何人的話）。
 - ``projects.scope_token``／``scope_root``：專案的世代。換資料夾、刪掉重建、還原都換新記號。
 - ``review_seq``：先後一律比這個序號，不用主機時間。
 
@@ -224,6 +225,9 @@ async def record_turn(
 
     呼叫端在同一個交易裡已經驗過：請求者是人類、版本相符、這則是目前位置的 user 節點。
     出錯時退回這裡寫的、回 None：這一輪照常開始，只是不當成他說的話。
+
+    主人開了口卻沒有紀錄（不論原因），等於說了審查員看不到的話：之後那則被拿掉就看不出來，所以
+    照進行中開口那樣記一個序號，這之前的話都不能再當長期授權的依據。
     """
     await db.execute("SAVEPOINT sent_record")
     try:
@@ -233,6 +237,11 @@ async def record_turn(
         await db.execute("ROLLBACK TO sent_record")
         state = None
     await db.execute("RELEASE sent_record")
+    if state is None and session.get("owner_user_id") == requester_id:
+        try:
+            await note_spoke(db, session["id"])
+        except Exception:
+            logger.warning("A message without a record was not noted", exc_info=True)
     return state
 
 
@@ -330,7 +339,7 @@ async def _edit_chain(
 
 
 async def note_spoke(db: aiosqlite.Connection, session_id: str) -> None:
-    """人在一輪進行中開了口（插話、回答提問、拒絕核准卡）：只記時候，不記說了什麼."""
+    """人開了口、對話裡卻沒有對得上的紀錄（進行中開口、沒有紀錄的訊息）：只記時候，不記說了什麼."""
     await db.execute(_NOTE_SPOKE, (session_id, await next_seq(db), get_current_epoch_ms()))
 
 
@@ -367,8 +376,9 @@ def _said_earlier(
 def _unbroken_line(nodes: dict[str, Any], records: dict[str, Any], line: list[str]) -> list[str]:
     """從這一輪那則（含）往上，人的話全是他親口說的、照先後排的那一段；碰到不對的就停.
 
-    有權限的別人改得了對話樹。夾了不是他說的或改過字的話、順序倒過來：更早的都不算。回覆裡有插話的
-    也停，那是審查員看不到的話。
+    有權限的別人改得了對話樹。夾了不是他說的或改過字的話、順序倒過來：更早的都不算。審查員看不到的
+    話也停：回覆裡有插話、他那則沒有字，或開頭、中間有系統與附件的標記而被整則或從中截掉。太長而截短
+    的不停（看得到截斷記號）。
     """
     sound: list[str] = []
     for key in line:
@@ -382,6 +392,8 @@ def _unbroken_line(nodes: dict[str, Any], records: dict[str, Any], line: list[st
                 break
             continue
         if sound and record["seq"] > records[sound[-1]]["seq"]:
+            break
+        if not (shown := said_in(node)) or shown != node["content"].strip():
             break
         sound.append(key)
     return sound

@@ -122,7 +122,7 @@ async def test_a_turn_still_starts_when_the_words_cannot_be_worked_out(
     monkeypatch.setattr(sent_messages_db, "chat_intent_attended", broken)
     assert await _start(_tree()) is None
     async with async_db.get_async_db() as db:
-        cursor = await db.execute("SELECT COUNT(*) FROM human_sent_messages")
+        cursor = await db.execute("SELECT COUNT(*) FROM human_sent_messages WHERE node_id <> ''")
         assert tuple(await cursor.fetchone() or ()) == (0,)
 
 
