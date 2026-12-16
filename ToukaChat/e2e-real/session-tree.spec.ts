@@ -321,7 +321,7 @@ test("重新整理後馬上把舊家設回家：設家前就送出的讀取晚�
   await setChatAsHome(page, "晚到乙");
   await expect(row(page, `${soul}，家對話：晚到乙`)).toBeVisible();
 
-  // 重新整理後點舊家，網頁會讀它的單筆存檔（接回剛結束的那一輪）：先拿到設家前的內容，設好家才交給網頁
+  // 甲還開著：重新整理後網頁會讀它的單筆存檔，接回剛結束的那一輪。先拿到設家前的內容，設好家才交給網頁
   let deliver!: () => void;
   const gate = new Promise<void>((resolve) => { deliver = resolve; });
   let markFetched!: () => void;

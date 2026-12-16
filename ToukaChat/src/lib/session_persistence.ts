@@ -75,12 +75,18 @@ export function savedPastTerminal(terminal: StreamTerminalEvent, session: Sessio
   return !!migrateFlatToTree(session.messages).messages[terminal.assistant_node_id];
 }
 
+/** 家標記的三個欄位：只由設家和對話清單改（ADR-0301），不是使用者改的內容。 */
+export const homeFieldsOf = (session: Session) =>
+  ({ is_home: session.is_home, home_for_agent: session.home_for_agent, is_old_home: session.is_old_home });
+const sameHome = (a: Session, b: Session) => !!a.is_home === !!b.is_home && !!a.is_old_home === !!b.is_old_home &&
+  (a.home_for_agent ?? null) === (b.home_for_agent ?? null);
+
 export function mergeSessionRefresh(local: Session[], remote: Session[], protectedIds: ReadonlySet<string>, knowsHome = true): Session[] {
   const stored = new Map(remote.map(session => [session.id, session]));
-  // 舊家由後端的交接紀錄推導（ADR-0306）：內容留本機，這個標記要跟著清單；設家前送出的清單（knowsHome 為否）不跟
+  // 內容留本機，家標記跟著清單（ADR-0301、ADR-0306）；設家前送出的清單（knowsHome 為否）不跟，無痕對話只在本機
   const retained = local.filter(session => session.incognito || protectedIds.has(session.id)).map(session => {
     const latest = stored.get(session.id);
-    return knowsHome && latest && !!latest.is_old_home !== !!session.is_old_home ? { ...session, is_old_home: latest.is_old_home } : session;
+    return knowsHome && latest && !session.incognito && !sameHome(latest, session) ? { ...session, ...homeFieldsOf(latest) } : session;
   });
   const retainedIds = new Set(retained.map(session => session.id));
   return [...retained, ...remote.filter(session => !retainedIds.has(session.id))]

@@ -274,6 +274,94 @@ describe('清單請求回來的順序和送出的不同（ADR-0301 修訂 2026-1
   });
 });
 
+describe('家標記以清單為準（ADR-0301 修訂 2026-12-15）', () => {
+  type Ui = { current: ReturnType<typeof useSessionList> };
+  const HOME = { is_home: true, home_for_agent: 'Alice', is_old_home: false };
+  const OLD = { is_home: false, home_for_agent: null, is_old_home: true };
+  const PLAIN = { is_home: false, home_for_agent: null, is_old_home: false };
+  const chat = (id: string, extra: Partial<Session> = PLAIN) => session(turn('yo'), { id, title: id, agent_id: 'Alice', ...extra });
+  const stored = (value: Session, revision: string) => { // 單筆存檔沒有 is_old_home
+    const { is_old_home: _mark, ...rest } = value;
+    return json({ exists: true, revision, session: { ...rest, last_activity_at: 1 } });
+  };
+  const marks = (ui: Ui) => Object.fromEntries(ui.current.sessions.map(item =>
+    [item.id, item.is_home ? 'home' : item.is_old_home ? 'old' : 'plain']));
+  /** 聊完一輪：畫面換成確認過的那一份，家標記也要對。 */
+  async function finishTurn(ui: Ui, id: string) {
+    serve({ post: () => saved('r9', id) });
+    const producer = ui.current.beginProducer(id)!;
+    await act(async () => {
+      await ui.current.completeProducer(producer, current => ({ ...current, updatedAt: 3 }), { status: 'skipped', reason: 'no_text' });
+    });
+  }
+
+  // 別的視窗把家從 w 換成 x；這一頁點其中一段：重抓清單，同時讀那段的存檔接回剛結束的一輪
+  it.each([
+    ['新家，存檔先回來', 'x', true], ['新家，清單先回來', 'x', false],
+    ['舊家，存檔先回來', 'w', true], ['舊家，清單先回來', 'w', false],
+  ])('別的視窗換了家，這一頁點%s：兩段的標記都跟上', async (_case, clicked, readFirst) => {
+    const { result } = await mount([chat('w', HOME), chat('x')]);
+    const now = [chat('w', OLD), chat('x', HOME)];
+    const [list, read] = [deferred<Response>(), deferred<Response>()];
+    serve({ list: () => list.promise, snapshot: () => read.promise });
+    let listing!: Promise<unknown>;
+    let reading!: Promise<unknown>;
+    act(() => { listing = result.current.refreshSessions(); reading = result.current.prepareResume(clicked); });
+    const answers = [
+      () => act(async () => { read.resolve(stored(now.find(item => item.id === clicked)!, 'r5')); await reading; }),
+      () => act(async () => { list.resolve(json(now)); await listing; }),
+    ];
+    for (const answer of readFirst ? answers : answers.reverse()) await answer();
+    expect(marks(result)).toEqual({ w: 'old', x: 'home' });
+    await finishTurn(result, clicked);
+    expect(marks(result)).toEqual({ w: 'old', x: 'home' });
+  });
+
+  it('存檔失敗停住的那段，別的視窗換了家：改用存檔內容後不會有兩個家', async () => {
+    const { result } = await mount([chat('w'), chat('x', HOME)]);
+    serve({ snapshot: () => stored(chat('x', HOME), 'r1'),
+      post: () => persistence({ status: 'failed', error_code: ERRORS.SESSION_SAVE_FAILED.id }, 'x') });
+    await act(async () => { await result.current.updateSessionTitle('x', 'mine'); });
+    const theirs = chat('x', { ...PLAIN, title: 'theirs' });
+    serve({ list: () => json([chat('w', HOME), theirs]), snapshot: () => stored(theirs, 'r7') });
+    await act(async () => { await result.current.refreshSessions(); });
+    expect(result.current.getSession('x')?.title).toBe('mine');
+    await act(async () => { await result.current.recheckSession('x'); });
+    await act(async () => { await result.current.adoptStoredSession('x'); });
+    expect(result.current.getSession('x')?.title).toBe('theirs');
+    expect(marks(result)).toEqual({ w: 'home', x: 'plain' });
+  });
+
+  it.each([
+    ['跟上別處的讀取', [chat('x'), chat('y')], (ui: Ui) => ui.current.pullStoredSession('x')],
+    ['新出現的對話的下載', [chat('y')], (ui: Ui) => ui.current.discoverSession('x')],
+  ])('%s帶回設家前的家，設家後的清單把它改對', async (_case, initial, read) => {
+    const { result } = await mount(initial);
+    const [list, before] = [deferred<Response>(), deferred<Response>()];
+    serve({ list: () => list.promise, snapshot: () => before.promise });
+    let listing!: Promise<unknown>;
+    let reading!: Promise<unknown>;
+    act(() => { reading = read(result); });
+    act(() => { result.current.applySavedHome('y', 'Alice', true); listing = result.current.refreshSessions(); });
+    await act(async () => { before.resolve(stored(chat('x', HOME), 'r5')); await reading; });
+    await act(async () => { list.resolve(json([chat('x'), chat('y', HOME)])); await listing; });
+    expect(marks(result)).toEqual({ x: 'plain', y: 'home' });
+  });
+
+  it('無痕對話不跟清單，家標記沒變的對話照用原物件', async () => {
+    const { result } = await mount([chat('x', HOME)]);
+    act(() => { result.current.beginProducer('x'); });
+    const before = result.current.getSession('x');
+    serve({ list: () => json([chat('x', HOME)]) });
+    await act(async () => { await result.current.refreshSessions(); });
+    expect(result.current.getSession('x')).toBe(before);
+    act(() => { result.current.setSessions(previous => [...previous, { ...chat('n'), incognito: true }]); });
+    serve({ list: () => json([chat('x', HOME), chat('n', HOME)]) });
+    await act(async () => { await result.current.refreshSessions(); });
+    expect(result.current.getSession('n')).toMatchObject({ incognito: true, ...PLAIN });
+  });
+});
+
 describe('兩個視窗接著同一輪（live-refresh 3.6）', () => {
   const textSaved = { status: 'saved', representation: 'text', revision: 'r2' } as const;
 

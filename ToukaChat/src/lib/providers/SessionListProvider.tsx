@@ -11,7 +11,7 @@ import { countRounds } from '../context_usage';
 import { getLinearMessages, migrateFlatToTree } from '../tree_history';
 import { applySessionChange, applySetHome, replaceSession, mergeSessionRefresh, parseSaveResult,
   unknownSave, rejectedSave, isSaved, isOldHomeRefused, sessionWritePayload, sessionContentKey, matchesSessionContent, parseSessionSnapshot,
-  sameStoredBase } from '../session_persistence';
+  sameStoredBase, homeFieldsOf } from '../session_persistence';
 import type { PersistenceState, SessionChange } from '../session_persistence';
 import { graftOntoTrim } from '../trim_graft';
 import { clearFailureDetails } from '../chat/failureDetailStore';
@@ -96,10 +96,8 @@ const writerBusy = (writer: SessionWriter): boolean =>
   !!(writer.unconfirmed || writer.halted || writer.producer || writer.pending.length || writer.recoveryBusy);
 // 第一次存好之後，存檔裡當然有它；之後照常重讀存檔、比對內容才存（ADR-0231）。
 const markSavedHere = (writer: SessionWriter) => { writer.requireAbsence = false; writer.savedHere = true; };
-// 家欄位只由設家和清單改（ADR-0301）：設家前送出的保存、讀單筆存檔晚回來時，保留設家的結果，不蓋回送出時的值。
-const withSavedHome = (session: Session, writer: SessionWriter): Session =>
-  ({ ...session, is_home: writer.confirmed.is_home, home_for_agent: writer.confirmed.home_for_agent,
-    is_old_home: writer.confirmed.is_old_home });
+// 家標記由設家和清單決定（ADR-0301）：保存與讀單筆存檔回來時保留現在的標記，不換成送出時或單筆存檔裡的。
+const withSavedHome = (session: Session, writer: SessionWriter): Session => ({ ...session, ...homeFieldsOf(writer.confirmed) });
 // 「僅重試保存」只在存檔沒有別人的新內容時可用（ADR-0313）：剪裁接得上（ADR-0302），或存檔還是失敗那次的底
 const retryAllowed = (writer: SessionWriter, draft: Session): boolean => {
   const recovery = writer.recovery;
@@ -166,8 +164,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
     setSessions(applySetHome(previous, id, agentId, isHome).map((session, index) => {
       if (session === previous[index]) return session;
       const writer = getWriter(session);
-      writer.confirmed = { ...writer.confirmed, is_home: session.is_home, home_for_agent: session.home_for_agent,
-        is_old_home: session.is_old_home };
+      writer.confirmed = { ...writer.confirmed, ...homeFieldsOf(session) };
       return session;
     }));
   }, [getWriter, setSessions]);
@@ -669,13 +666,13 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       for (const session of sessionsRef.current) {
         if (sent.get(session.id) !== session && !fromRefresh.current.has(session)) protectedIds.add(session.id);
       }
-      const knowsHome = order > listOrder.current.beforeHome; // 設家前送出的清單，舊家標記也是設家前的
+      const knowsHome = order > listOrder.current.beforeHome; // 設家前送出的清單，家標記也是設家前的
       const merged = mergeSessionRefresh(sessionsRef.current, parsed, protectedIds, knowsHome);
       for (const session of merged) if (!protectedIds.has(session.id)) fromRefresh.current.add(session);
       for (const session of parsed as Session[]) {
         const writer = writers.current.get(session.id);
         if (writer) writer.confirmed = !protectedIds.has(session.id) ? structuredClone(session)
-          : knowsHome ? { ...writer.confirmed, is_old_home: session.is_old_home } : writer.confirmed;
+          : knowsHome ? { ...writer.confirmed, ...homeFieldsOf(session) } : writer.confirmed;
       }
       setSessions(merged);
       setLoadedScopeKey(scopeId(scope));
