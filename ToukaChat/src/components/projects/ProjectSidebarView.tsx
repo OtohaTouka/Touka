@@ -23,6 +23,7 @@ import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import WorkspaceSettings from './WorkspaceSettings';
 import ProjectReviewerRules from './ProjectReviewerRules';
+import ProjectReviewGrants from './ProjectReviewGrants';
 import GitPanel from './GitPanel';
 
 import { useProjects, ProjectOverview, FileNode } from '@/hooks/useProjects';
@@ -36,6 +37,7 @@ export default function ProjectSidebarView() {
     const [overview, setOverview] = useState<ProjectOverview | null>(null);
     const [fileTree, setFileTree] = useState<FileNode[]>([]);
     const [isLoading, setIsLoading] = useState(false);
+    const [refreshes, setRefreshes] = useState(0);
 
     // Get current project_id from active session
     const activeSession = allSessions.find(s => s.id === activeSessionId);
@@ -97,7 +99,7 @@ export default function ProjectSidebarView() {
                                     size="icon"
                                     aria-label={t('projects.project_sidebar_view.refresh_project_data')}
                                     className="h-8 w-8 rounded-lg"
-                                    onClick={fetchData}
+                                    onClick={() => { void fetchData(); setRefreshes((n) => n + 1); }}
                                     disabled={isLoading}
                                 >
                                     <RefreshCw className={cn("w-4 h-4", isLoading && "animate-spin")} />
@@ -204,7 +206,8 @@ export default function ProjectSidebarView() {
                             </div>
                         )}
 
-                        <ProjectReviewerRules key={projectId} projectId={projectId} />
+                        <ProjectReviewGrants key={`grants-${projectId}`} projectId={projectId} refresh={refreshes} />
+                        <ProjectReviewerRules key={`rules-${projectId}`} projectId={projectId} />
                     </div>
                 )}
             </div>

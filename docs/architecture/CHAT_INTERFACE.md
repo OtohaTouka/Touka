@@ -60,6 +60,12 @@
 - 右側「專案」分頁（`ProjectSidebarView`）在最近檔案變更下面多一區 `ProjectReviewerRules`（`key=projectId`，換專案就重來）：顯示目前的規則與字數（超過上限標紅、說明）；`can_edit` 時有「從 AGENTS.md 匯入」（只放進欄位，不存）與「儲存」（沒改過、超過上限時不能按）；不能改的人欄位唯讀、沒有按鈕。讀不到規則時整區不顯示。說明寫明規則會送給審查員用的模型廠商。
 - 資料層 `useProjectReviewerRules(projectId)` 回 `{view, isLoading, save, importFromAgentsFile}`，經 `fetchTouka` 打 `GET`／`PUT /v1/ui/projects/{id}/reviewer-rules` 與 `GET .../reviewer-rules/import`（id 經 `encodeURIComponent`）；失敗回 `{ok: false, code?}`，畫面用 `errorMsg(code)` 說原因。匯入時伺服器拿掉看不見的字元，`hidden_removed > 0` 時畫面另外提醒拿掉幾個。型別 `ReviewerRulesView`、`ReviewerRulesImport` 由 `api.ts` 產生（`lib/types.ts` 別名）。字串在 `projects.reviewer_rules.*`。
 
+## 專案側欄的「不用再問的事」（授權清單，ADR-0357 PR-B1）
+
+- 右側「專案」分頁在「給審查員的規則」上面多一區 `ProjectReviewGrants`：逐筆顯示完整原話、標明「審查員的理解」的範圍、整個專案或只限那段對話、日期，以及出處（還在清單裡的對話可以點過去）。一筆都沒有時整區不顯示；讀不到時說讀不到與原因。刪除先用 `Dialog` 確認，裡面再寫一次原話與範圍。
+- 原話與範圍經 `lib/visible_text.showHiddenAndBlank` 把看不見的、看起來是空白的字元標成跳脫碼（換行、tab、表情符號的樣式字元照留），連續的空行縮成一行。
+- 資料層 `useProjectReviewGrants(projectId, refresh)` 回 `{grants, failed, code?, remove}`，經 `fetchTouka` 打 `GET`／`DELETE /v1/ui/projects/{id}/review-grants`。`AUTH_PERMISSION_DENIED` 當成沒有這一區、不算錯誤，其他失敗（含要先完成本人驗證的 403）`failed`；刪除遇到 404 算刪掉了；側欄的重新整理鈕讓 `refresh` 加一就重讀；只收最後一次讀取的結果，晚到的舊回應不會把刪掉的放回來。
+
 ## 專案頁的下載按鈕（ADR-0332 PR B）
 
 - 每張專案卡片都有一直看得到的「下載」按鈕（`projects.projects_view.download_aria` 帶專案名稱）。按下先跳 `confirmToast`：zip 裡是代理人寫的程式，用 VS Code 開時選「不信任」（`download_confirm_message`）；確認後才下載；打包時按鈕停用並顯示 `download_in_progress`。

@@ -15256,6 +15256,224 @@
         }
       }
     },
+    "/v1/ui/projects/{project_id}/review-grants": {
+      "get": {
+        "tags": [
+          "Project review grants"
+        ],
+        "summary": "List Review Grants",
+        "description": "這個專案現在有效的清單，新的在前.",
+        "operationId": "list_review_grants_v1_ui_projects__project_id__review_grants_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewGrantList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ui/projects/{project_id}/review-grants/{grant_id}": {
+      "delete": {
+        "tags": [
+          "Project review grants"
+        ],
+        "summary": "Delete Review Grant",
+        "description": "刪掉一筆：之後的審查看不到它，同一則原話也不能再當依據.",
+        "operationId": "delete_review_grant_v1_ui_projects__project_id__review_grants__grant_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "grant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Grant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Delete Review Grant V1 Ui Projects  Project Id  Review Grants  Grant Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/projects/{project_id}/review-grants": {
+      "get": {
+        "tags": [
+          "Project review grants"
+        ],
+        "summary": "List Review Grants",
+        "description": "這個專案現在有效的清單，新的在前.",
+        "operationId": "list_review_grants_ui_projects__project_id__review_grants_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewGrantList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/projects/{project_id}/review-grants/{grant_id}": {
+      "delete": {
+        "tags": [
+          "Project review grants"
+        ],
+        "summary": "Delete Review Grant",
+        "description": "刪掉一筆：之後的審查看不到它，同一則原話也不能再當依據.",
+        "operationId": "delete_review_grant_ui_projects__project_id__review_grants__grant_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "grant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Grant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Delete Review Grant Ui Projects  Project Id  Review Grants  Grant Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ui/projects/{project_id}/git/head": {
       "get": {
         "tags": [
@@ -30832,6 +31050,62 @@
         ],
         "title": "ReviewCodeCount",
         "description": "審查員分類碼的次數。"
+      },
+      "ReviewGrantList": {
+        "properties": {
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewGrantView"
+            },
+            "type": "array",
+            "title": "Grants"
+          }
+        },
+        "type": "object",
+        "required": [
+          "grants"
+        ],
+        "title": "ReviewGrantList",
+        "description": "這個專案現在有效的清單，新的在前."
+      },
+      "ReviewGrantView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "quote": {
+            "type": "string",
+            "title": "Quote"
+          },
+          "scope_text": {
+            "type": "string",
+            "title": "Scope Text"
+          },
+          "session_only": {
+            "type": "boolean",
+            "title": "Session Only"
+          },
+          "source_session_id": {
+            "type": "string",
+            "title": "Source Session Id"
+          },
+          "created_at": {
+            "type": "integer",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "quote",
+          "scope_text",
+          "session_only",
+          "source_session_id",
+          "created_at"
+        ],
+        "title": "ReviewGrantView",
+        "description": "一筆有效的長期授權.\n\n``quote`` 是伺服器存的完整原話；``scope_text`` 是審查員的理解，不是人的話；\n``session_only``＝只在說這句話的那段對話有效。"
       },
       "ReviewVerdictCount": {
         "properties": {

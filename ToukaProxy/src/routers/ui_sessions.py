@@ -91,6 +91,7 @@ from src.utils.auth_mode import (  # noqa: TC001
 )
 from src.utils.history_manager import count_rounds_from_linear, get_linear_messages_from_tree
 from src.utils.mcp_request_identity import is_group_model
+from src.utils.review_grants_db import FOLDER_CHANGED, PROJECT_DELETED, revoke_project
 from src.utils.sent_messages_db import PROJECT_INTERNAL_COLUMNS, scope_for_write
 from src.utils.task_list_events import task_list_view
 from src.utils.temp_file_response import TempFileResponse
@@ -1007,6 +1008,7 @@ async def _write_project(project: ProjectModel, identity: AgentIdentity) -> None
                     scope_root,
                 ),
             )
+            await revoke_project(db, project.id, FOLDER_CHANGED, keep_scope=scope_token)
             await db.commit()
     except Exception as e:
         logger.exception("Failed to save project %s", project.id)
@@ -1033,6 +1035,7 @@ async def delete_project(
                 (project_id,),
             )
             await forget_project_avatar_sources(db, project_id)  # ADR-0351
+            await revoke_project(db, project_id, PROJECT_DELETED)  # 授權清單（ADR-0357）
             await db.commit()
     except Exception as e:
         logger.exception("Failed to delete project %s", project_id)

@@ -106,6 +106,8 @@ def test_only_the_turn_admission_creates_a_state_or_a_record() -> None:
     source = (_SRC / "utils" / "async_db.py").read_text(encoding="utf-8")
     assert source.count("sent_messages_db.record_turn(") == 1
     assert source.count("sent_messages_db.forget_all(") == 1
+    # 授權清單的讀取不看還原標記：只能經 SessionService.current_review_grants
+    assert _calls("list_current") == {"utils/async_db.py"}
 
 
 def test_the_table_is_only_touched_by_its_own_module() -> None:

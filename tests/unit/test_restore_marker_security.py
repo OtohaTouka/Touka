@@ -14,6 +14,7 @@ import pytest
 from src.utils import async_db, sent_messages_db
 from src.utils.owner_message import ProjectScopeNow
 
+from tests.support.review_grants import add_grant, grants
 from tests.support.session_scope import EMPTY, raw_row, seed
 from tests.support.session_scope import scope_db as scope_db
 
@@ -268,6 +269,7 @@ async def test_the_next_start_forgets_the_restored_words(
             "('chat', 'm1', 'me', 'x', 'game', 'old-token', 1, 1, 'typed', 'm1')"
         )
         await db.commit()
+    await add_grant("g1")  # 你刪掉的授權會隨備份回來：還原之後一筆都不留
     data = tmp_path.resolve() / "restored"
     root = tmp_path.resolve() / "install"
     root.mkdir()
@@ -289,4 +291,5 @@ async def test_the_next_start_forgets_the_restored_words(
         assert row is not None and row[0] == 0
         cursor = await db.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'")
         assert {item[0] for item in await cursor.fetchall()} == set(sent_messages_db.KNOWN_TRIGGERS)
+    assert await grants() == {}
     assert (await raw_row())["session_scope_version"] == 0

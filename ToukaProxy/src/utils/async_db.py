@@ -33,7 +33,7 @@ from src.services.authorization_gateway import can_access_session, can_drive_sou
 from src.services.resource_manager import resource_manager
 from src.services.ui_conversation_reader import conversation_page, project_conversation
 
-from . import home_transitions, sent_messages_db
+from . import home_transitions, review_grants_db, sent_messages_db
 from .agent_spellings import legacy_spellings
 from .auth_mode import normalize_auth_mode
 from .history_manager import (
@@ -59,6 +59,7 @@ from .tool_records import RECORD_BRIEF, annotate_history
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
 
+    from src.models.review_grants import ReviewGrantView
     from src.models.session_persistence import PersistedStreamAdmission, SaveResult
 
     from .owner_message import ProjectScopeNow, SentState
@@ -96,6 +97,11 @@ def get_restore_pending_path() -> Path:
 def _require_no_pending_restore() -> None:
     if resource_manager.exists(get_restore_pending_path()):
         raise ConversationSearchError("internal_error")
+
+
+def _refuse_during_restore() -> None:
+    if resource_manager.exists(get_restore_pending_path()):
+        raise ToukaException(ErrorCode.SYSTEM_RESTORE_IN_PROGRESS)
 
 
 @asynccontextmanager
@@ -1003,6 +1009,29 @@ class SessionService:
         return None if resource_manager.exists(get_restore_pending_path()) else scope
 
     @staticmethod
+    async def current_review_grants(project_id: str) -> list[ReviewGrantView]:
+        """這個專案現在有效的授權清單（ADR-0357）；還原還沒收尾時丟例外，不當成沒有.
+
+        讀的前後都看標記：前面擋還原到一半，後面擋讀的途中資料庫被換掉。
+        """
+        _refuse_during_restore()
+        async with get_async_db() as db:
+            current = await review_grants_db.list_current(db, project_id)
+        _refuse_during_restore()
+        return current
+
+    @staticmethod
+    async def revoke_review_grant(project_id: str, grant_id: str, revoked_by: str) -> bool:
+        """撤銷一筆；沒有這一筆回 False。還原還沒收尾時丟例外：寫進去的可能被備份蓋掉."""
+        _refuse_during_restore()
+        async with get_async_db() as db:
+            await db.execute("BEGIN IMMEDIATE")
+            found = await review_grants_db.revoke_one(db, project_id, grant_id, revoked_by)
+            await db.commit()
+        _refuse_during_restore()
+        return found
+
+    @staticmethod
     async def get_all_projects() -> list[dict[str, Any]]:
         """獲取所有專案（依更新時間排序）；專案世代的欄位只給伺服器用，不帶出去。"""
         internal = sent_messages_db.PROJECT_INTERNAL_COLUMNS
@@ -1096,6 +1125,7 @@ class SessionService:
                 # 刪除專案設定列（不觸碰 root_path 實體資料夾）
                 await db.execute("DELETE FROM projects WHERE id = ?", (pid,))
                 await forget_project_avatar_sources(db, pid)
+                await review_grants_db.revoke_project(db, pid, review_grants_db.PROJECT_DELETED)
             if await _has_table(db, "avatar_sources"):  # ADR-0351：這位人類設的形象來源
                 await db.execute(_FORGET_PERSON_AVATAR_SQL, (user_id,))
             await db.commit()
@@ -1357,6 +1387,7 @@ class SessionService:
                         if await _has_table(db, table):
                             await db.execute(_INVALIDATE_ALL_SQL[table])
                     await sent_messages_db.forget_all(db)
+                    await review_grants_db.forget_all(db)  # 存了序號，要跟序號一起重來
                     await db.commit()
             resource_manager.remove_file(get_restore_pending_path())
         except Exception as exc:
@@ -1863,6 +1894,7 @@ async def init_db_async() -> None:
         if "reviewer_rules" not in proj_columns:
             await db.execute("ALTER TABLE projects ADD COLUMN reviewer_rules TEXT")
         await sent_messages_db.prepare_tables(db)  # 送出紀錄與專案世代（ADR-0357）
+        await review_grants_db.create_table(db)
 
         await db.commit()
     logger.info("📁 Async Database initialized at %s", get_db_path())

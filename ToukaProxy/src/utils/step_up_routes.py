@@ -120,7 +120,7 @@ _NONE = _levels(
     "dev_channel.revoke_credential", "local_bridge.delete_pairing", "local_bridge.revoke_folder",
     "local_bridge.end_lease", "mcp_oauth.disconnect_mcp_oauth",
     "mcp_oauth_workload.revoke_workload_credential", "mcp_oauth_workload.delete_owner_delegation",
-    "auth.get_me", "system.get_restore_status",
+    "auth.get_me", "system.get_restore_status", "review_grants.delete_review_grant",
 )
 
 # ── 不收人類的登入卡 ──
