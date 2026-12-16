@@ -109,6 +109,14 @@ test("設定頁配對：碼只顯示一次、小幫手連上看得到、解除�
   await expect(page.getByText("已配對，小幫手沒有開著")).toBeVisible();
   await shot(page, info, "paired");
 
+  // 舊版小幫手連上：設定頁教人按小幫手的「檢查更新」（ADR-0358）。
+  // 放在正常連線之前：連上之後 20 秒內一律算已連線，看不到這句
+  expect((await pollAsHelper(request, token, undefined, PROTOCOL - 1)).status()).toBe(409);
+  await expect(page.getByText(/小幫手版本太舊：請在小幫手主視窗按「檢查更新」/)).toBeVisible({
+    timeout: 15_000,
+  });
+  await shot(page, info, "older-helper");
+
   await helloAsHelper(request, key);
   expect((await pollAsHelper(request, WRONG_TOKEN)).status()).toBe(401);
   expect((await pollAsHelper(request, code)).status()).toBe(401);
@@ -120,13 +128,6 @@ test("設定頁配對：碼只顯示一次、小幫手連上看得到、解除�
   await openLocalHelperTab(page);
   await expect(page.getByText("已連線（小幫手版本 e2e）")).toBeVisible();
   await expect(page.getByText("配對碼（只顯示這一次）")).toHaveCount(0);
-
-  // 舊版小幫手連上：設定頁教人按小幫手的「檢查更新」（ADR-0358）
-  expect((await pollAsHelper(request, token, undefined, PROTOCOL - 1)).status()).toBe(409);
-  await expect(page.getByText(/小幫手版本太舊：請在小幫手主視窗按「檢查更新」/)).toBeVisible({
-    timeout: 15_000,
-  });
-  await shot(page, info, "older-helper");
 
   await page.getByRole("button", { name: "解除配對" }).click();
   await page.getByRole("button", { name: "確定", exact: true }).click();
