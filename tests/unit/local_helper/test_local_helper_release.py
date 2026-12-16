@@ -63,9 +63,9 @@ def _flag_problems(read: Callable[[str], str | None], names: list[str], where: s
 
 
 def _less_safe(repo: Repo, new: Any, old: Any) -> bool:
-    """只讀這兩個號碼：以後清單多了欄位，上一版的照樣比得了。"""
+    """只讀這兩個號碼：以後清單多了欄位，上一版的照樣比得了；上一版找不到就不比。"""
     mine, before = (json.loads(repo.at(r.commit, "manifest.json") or "{}") for r in (new, old))
-    return any(mine[name] < before[name] for name in ("security_level", "state_format"))
+    return any(mine[name] < before.get(name, 0) for name in ("security_level", "state_format"))
 
 
 def _version_problems(repo: Repo, release: Any, branches: tuple[str, ...]) -> list[str]:
@@ -239,6 +239,18 @@ def test_a_list_with_other_fields_can_still_be_followed(fake: Fake) -> None:
     fake.run("switch", "dev")
     fake.publish("0.10.1", retired="x")
     fake.run("switch", "-c", "next")
+    fake.publish("0.10.2")
+    assert fake.problems() == []
+
+
+def test_a_release_whose_commit_is_gone_can_be_repaired(fake: Fake) -> None:
+    """squash 合併又刪了分支，dev 指著找不到的 commit：重新發布的 PR 要過得了。"""
+    fake.run("switch", "dev")
+    lost = {**json.loads(fake.repo.now("release.json") or ""), "commit": "f" * 40}
+    fake.write("release.json", json.dumps(lost))
+    fake.commit()
+    assert "not in history" in fake.problems()
+    fake.run("switch", "-c", "repair")
     fake.publish("0.10.2")
     assert fake.problems() == []
 
