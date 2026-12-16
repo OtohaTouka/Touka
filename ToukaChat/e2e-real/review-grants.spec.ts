@@ -51,3 +51,51 @@ test("專案側欄：看授權、打開出處、刪掉一筆", async ({ page }, 
   await expect(panel.getByRole("listitem")).toHaveCount(1);
   await expect(panel).toContainText(OTHER_QUOTE);
 });
+
+// PR-B2a：審查員記下或取消一筆，回覆下方有提示。提示先放好：沙盒沒有專用空間，走不到新標準；
+// 審查員怎麼記由後端測試涵蓋，這裡看存下的提示讀回來之後能不能展開全文、直接刪掉。
+test("聊天裡的提示：展開看完整原話、直接刪掉", async ({ page }, info) => {
+  const project = "grant-notice-project";
+  const chat = "grant-notice-chat";
+  const quote = `以後跑 npm test 不用問。${"說明".repeat(200)}最後一句`;
+  const params = { project_id: project, scope: "在這個專案跑 npm test", quote: quote.slice(0, 300), quote_cut: 1 };
+  const admin = await adminLogin();
+  await createSoul(admin, "GrantNoticeSoul");
+  await createProject(admin, project, "提示專案", project);
+  const node = (id: string, parentId: string | null, childrenIds: string[], rest: object) => ({ id, parentId, childrenIds, ...rest });
+  await createChat(admin, {
+    id: chat,
+    title: "有授權提示的對話",
+    agentId: "GrantNoticeSoul",
+    projectId: project,
+    messages: {
+      currentId: "a1",
+      messages: {
+        u1: node("u1", null, ["a1"], { role: "user", content: quote }),
+        a1: node("a1", "u1", [], {
+          role: "assistant",
+          content: "測試跑完了。",
+          notices: [
+            { kind: "review_grant_created", params: { ...params, grant_id: "n1" } },
+            { kind: "review_grant_revoked", params: { ...params, grant_id: "n0", scope: "改 README", quote: "改 README 不用問", quote_cut: 0 } },
+          ],
+        }),
+      },
+    },
+  });
+  addReviewGrant({ id: "n1", projectId: project, sessionId: chat, quote, scope: "在這個專案跑 npm test" });
+  await loginInBrowser(page);
+  await clickChatInList(page, "有授權提示的對話");
+
+  const notices = page.getByTestId("turn-notice-list");
+  await expect(notices).toContainText("審查員記下了以後不用再問的事：在這個專案跑 npm test");
+  await expect(notices).toContainText("（後面還有）");
+  await expect(notices).toContainText("審查員取消了一筆授權：改 README");
+  await expect(notices).not.toContainText("最後一句");
+  await notices.getByRole("button", { name: "看完整原話或刪除" }).click();
+  await expect(notices.getByRole("listitem")).toContainText("最後一句");
+  await shot(page, info, "notice", notices);
+  await notices.getByRole("button", { name: "刪除授權：在這個專案跑 npm test" }).click();
+  await page.getByRole("dialog", { name: "刪掉這筆授權？" }).getByRole("button", { name: "刪掉" }).click();
+  await expect(notices.getByRole("status")).toContainText("這筆授權已經刪除，或不再有效。");
+});

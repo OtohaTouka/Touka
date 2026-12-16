@@ -115,6 +115,19 @@ async def test_grants_that_no_longer_count_are_not_listed() -> None:
     assert await _listed() == []
 
 
+async def test_the_export_has_every_row_made_from_my_words() -> None:
+    """個人資料匯出：含先前世代的；撤銷過的只剩出處；不含別人說的，也不帶內部的世代記號."""
+    await add_grant("g1", seq=1, scope_token="earlier")
+    await add_grant("g2", seq=2, source_session_id="other")
+    await add_grant("theirs", seq=3, created_by="someone-else")
+    await _delete("g2")
+    first, second = await async_db.session_service.review_grants_said_by(HUMAN.agent_id)
+    assert (first["quote"], first["revoked_at"]) == ("以後 npm test 不用問", None)
+    assert (second["quote"], second["source_session_id"]) == ("", "other")
+    assert second["revoked_at"] > 0
+    assert "scope_token" not in first
+
+
 # --- 刪除＝撤銷 ---------------------------------------------------------------
 
 

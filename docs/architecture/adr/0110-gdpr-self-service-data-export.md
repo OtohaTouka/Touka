@@ -1,6 +1,7 @@
 # ADR-0110：使用者自助 GDPR 完整資料匯出 — 加密 ZIP、僅本人、跨子系統唯讀事實匯出
 
 - **狀態**：✅ 已接受（2026-06-24；Phase 1 後端 + Phase 2 前端經 TDD 完成並全綠驗證：guard 37/37、後端 pytest 2317（含 export_facts 動作/脫敏/加密 roundtrip/symlink 逃逸略過/端點密碼閘）、vitest 771（GeneralTab 匯出 UI + hook）、smoke 24/24、openapi+api.ts 重生；對抗式安全複審（5 個維度，修 4 項））
+- 2026-12-16 由 [ADR-0357](0357-sent-message-records.md) 修訂：匯出多 `review_grants.json`
 - **日期**：2026-06-24
 - **影響範圍**：ToukaMemory（`tools/__init__.py` 新增唯讀 `export_facts` 動作）＋ ToukaProxy（`services/gdpr_export_service.py`、`routers/auth.py` `/auth/export-my-data`）＋ ToukaChat（Phase 2：GeneralTab 匯出 UI／i18n）
 - **關鍵字**：GDPR, data portability, self-service export, encrypted zip, AES-256, pyzipper, JWT self-only, password re-entry, CSRF, read-only, 跨子系統記憶匯出, 設定頁路線圖 軌2, 建基於 ADR-0107（自助清空）/ADR-0108（加密）
@@ -23,7 +24,7 @@ ADR-0107（自助清空個人資料）已將「使用者自助資料匯出（GDP
 SRP 抽出於 auth.py 外。`create_encrypted_export()`：async 收集 → `run_in_threadpool` 建明文 ZIP（檔案以 `zf.write` 由磁碟串流，不整檔入記憶體）→ 信號量下 `encrypt_backup_zip` → **明文暫存即刪（即使加密失敗）**。完全不寫入/修改任何既有資料（含 agent/soul），符合常駐約束。
 
 ### D3 — 匯出範圍（「完整」定義；含/排除明確化）
-**含**：`profile.json`（脫敏**白名單**——顯式列舉可攜欄位，將來新欄位不會意外洩漏）、頭像、`conversations.json`（僅本人自有 agent）、`projects.json`（僅本人擁有）、每個自有 agent 的 `facts.json`（語意記憶）與 `files/`（個人硬碟）、`manifest.json` + `README.txt`（GDPR 知情）。
+**含**：`profile.json`（脫敏**白名單**——顯式列舉可攜欄位，將來新欄位不會意外洩漏）、頭像、`conversations.json`（僅本人自有 agent）、`projects.json`（僅本人擁有）、每個自有 agent 的 `facts.json`（語意記憶）與 `files/`（個人硬碟）、`manifest.json` + `README.txt`（GDPR 知情）。（2026-12-16 起多 `review_grants.json`：審查員從本人說過的話記下的授權，含已撤銷的出處，[ADR-0357](0357-sent-message-records.md)。）
 **排除**（README/manifest 載明理由）：帳號機密（密碼雜湊／所有 token/JTI——安全，非可攜個資）、vector 嵌入（衍生、非人類可讀；其來源 facts 已含）、agent 人格設定 soul/system-prompt（系統配置）、全域系統設定（非個人資料）。
 
 ### D4 — 跨子系統：ToukaMemory 新增唯讀 `export_facts` 動作

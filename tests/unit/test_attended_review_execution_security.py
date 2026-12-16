@@ -33,10 +33,13 @@ from src.services.isolation.project_space import ProjectScope
 from src.services.permission_service import permission_service
 from src.services.stream_buffer_service import stream_buffer_service
 from src.services.tool_executor import ToolExecutor
+from src.utils.attended_verdict import ATTENDED_VERDICT_SCHEMA
+from src.utils.grant_evidence import GrantState, StoredGrant
 from src.utils.owner_message import SENT_STATE_KEY
 from src.utils.presence import TURN_STREAM_ID
 from src.utils.user_intent import AdmittedMessage, chat_intent, chat_intent_attended
 
+from tests.support.review_grants import STANDING, verdict_text
 from tests.support.sent_messages import ScopeNow, sent_state
 
 if TYPE_CHECKING:
@@ -63,6 +66,7 @@ class _Completer:
         self.sent: list[tuple[str, str]] = []
         self.during: Callable[[], Any] | None = None
         self.verdict = "allow"
+        self.grant: dict[str, Any] = {}
 
     async def __call__(
         self,
@@ -72,15 +76,18 @@ class _Completer:
         system: str,
         user: str,
         *_a: Any,
-        **_k: Any,
+        response_schema: Any = None,
     ) -> CompletionResult:
         self.sent.append((system, user))
+        text = json.dumps({"verdict": self.verdict, "reason": "ordinary work"})
+        if response_schema is ATTENDED_VERDICT_SCHEMA:
+            text = verdict_text(verdict=self.verdict, **self.grant)
         if self.during is not None:
             result = self.during()
             if asyncio.iscoroutine(result):
                 await result
         return CompletionResult(
-            text=json.dumps({"verdict": self.verdict, "reason": "ordinary work"}),
+            text=text,
             usage={},
             cost_usd=0.0,
             stop_reason="end",
@@ -97,12 +104,21 @@ class _Tool:
         return json.dumps({"ok": True})
 
 
+_GRANT = StoredGrant("g1", "以後 lint 不用問", "跑 lint", None, "other-chat", "u0", 1000)
+
+
 @pytest.fixture
 def generation(monkeypatch: pytest.MonkeyPatch) -> ScopeNow:
-    """這段對話現在的專案世代."""
-    now = ScopeNow()
-    monkeypatch.setattr(attended_mod.session_service, "project_scope_now", now)
-    return now
+    """這段對話現在的專案世代；授權清單裡有一筆."""
+    scope_now = ScopeNow()
+
+    async def state(session_id: str) -> GrantState | None:
+        scope = await scope_now(session_id)
+        return GrantState(scope, "human", (_GRANT,), 0, {}) if scope else None
+
+    monkeypatch.setattr(attended_mod.session_service, "project_scope_now", scope_now)
+    monkeypatch.setattr(attended_mod.session_service, "review_grant_state", state)
+    return scope_now
 
 
 @pytest.fixture
@@ -211,6 +227,56 @@ async def test_the_reviewer_gets_the_new_prompt_and_only_human_words(
     assert '"project_root"' in sent[1]
     for leaked in ("ASSISTANT-REASONING", "TOOL-OUTPUT", "EXPANDED-FILE"):
         assert leaked not in sent[1]
+
+
+async def test_changes_to_the_list_are_shown_in_the_chat(
+    monkeypatch: pytest.MonkeyPatch, turn: PipelineContext
+) -> None:
+    """審查員記下、撤銷各送一個提示，帶編號讓畫面去取全文；依據是伺服器存的原文."""
+    asked: list[tuple[Any, ...]] = []
+
+    async def settle(*args: Any) -> tuple[list[str], str]:
+        asked.append(args)
+        return ["g1"], "g2"
+
+    monkeypatch.setattr(attended_mod.session_service, "settle_review_grants", settle)
+    executor, completer, tool = _wire(monkeypatch)
+    completer.grant = {**STANDING, "revoke": ["grant_1"]}
+    events = await _run(executor, turn)
+    assert tool.runs == 1
+    ((project_id, session_id, owner, revoke, new),) = asked
+    assert (project_id, session_id, owner, revoke) == ("game", _SID, "human", ["g1"])
+    assert (new.source.node_id, new.source.text) == ("u1", "HUMAN-LATEST 跑測試 @a.md")
+    assert new.from_latest
+    notices = {e["kind"]: e["params"] for e in events if e.get("type") == "turn_notice"}
+    assert notices["review_grant_revoked"] == {
+        "project_id": "game",
+        "grant_id": "g1",
+        "scope": "跑 lint",
+        "quote": "以後 lint 不用問",
+        "quote_cut": 0,
+    }
+    assert notices["review_grant_created"] == {
+        "project_id": "game",
+        "grant_id": "g2",
+        "scope": STANDING["grant_scope"],
+        "quote": "HUMAN-LATEST 跑測試 @a.md",
+        "quote_cut": 0,
+    }
+
+
+async def test_a_list_that_cannot_be_written_still_runs_the_action(
+    monkeypatch: pytest.MonkeyPatch, turn: PipelineContext
+) -> None:
+    async def settle(*_args: Any) -> None:
+        raise RuntimeError
+
+    monkeypatch.setattr(attended_mod.session_service, "settle_review_grants", settle)
+    executor, completer, tool = _wire(monkeypatch)
+    completer.grant = STANDING
+    events = await _run(executor, turn)
+    assert tool.runs == 1
+    assert not [e for e in events if str(e.get("kind", "")).startswith("review_grant")]
 
 
 async def test_an_earlier_interjection_keeps_the_old_prompt(

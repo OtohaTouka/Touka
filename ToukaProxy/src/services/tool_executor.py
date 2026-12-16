@@ -126,6 +126,7 @@ from src.utils.turn_notices import (
     NOTICE_TOOL_BLOCKED,
     NOTICE_TOOL_FAILED,
     NOTICE_TOOL_FINISHED,
+    review_grant_notice,
     tool_exception_notice,
     turn_notice_event,
 )
@@ -706,6 +707,8 @@ class ToolExecutor:
         if decision.effect == "REVIEW" and not pre_hooks.ask:
             review = await self._run_auto_review(call, interactive)
             await _report_review_usage(call, review.usage)
+            for notice in filter(None, map(review_grant_notice, review.grant_changes)):
+                await call.queue.put(notice)
             if review.verdict == "allow":
                 approved_by = APPROVED_BY_AUTO_REVIEWER
             elif review.verdict == "deny":

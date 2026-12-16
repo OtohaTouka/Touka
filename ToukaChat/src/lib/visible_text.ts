@@ -42,6 +42,14 @@ export function showHiddenAndBlank(text: string, keep: string): string {
     return Array.from(showHidden(text, keep), (ch) => (!keep.includes(ch) && BLANK_LOOKING.test(ch) ? escape(ch) : ch)).join('');
 }
 
+const EMOJI_STYLE = '\ufe0f'; // 表情符號後面的樣式字元，標出來只會干擾
+const LONG_GAP = /\n(?:[^\S\n]*\n){2,}/g; // 連著好幾行空白（含全形、不換行空白）：後面的字會被推到要捲動才看得到
+
+/** 授權的原話與範圍：看不見或看起來是空白的字元標成跳脫碼，一長串空行縮成一行。 */
+export function showWords(text: string): string {
+    return showHiddenAndBlank(text, ANNOUNCEMENT_KEEP + EMOJI_STYLE).replace(LONG_GAP, '\n\n');
+}
+
 /** `keep` 裡的字元照留，其他看不見的字元換成跳脫碼；先把 CRLF 換成換行（Windows 貼來的錯誤訊息）。 */
 export function showHidden(text: string, keep: string): string {
     let out = '';

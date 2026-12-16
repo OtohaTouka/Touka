@@ -13,6 +13,7 @@ test("設定頁寫明審查員會收到哪些內容", async ({ page }, info) => 
   const notice = page.getByText("Auto 會把你最近 3 則訊息和要做的動作送到所選模型的廠商審查。", { exact: false });
   await expect(notice).toBeVisible();
   await expect(notice).toContainText("最多 20 則、合計 8,000 字，加上專案資料夾的位置");
+  await expect(notice).toContainText("你在這個專案的授權清單（完整原話，合計最多 6,000 字）"); // ADR-0357
   await notice.scrollIntoViewIfNeeded();
   await shot(page, info, "data-notice");
 });

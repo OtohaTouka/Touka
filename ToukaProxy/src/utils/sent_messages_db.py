@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     import aiosqlite
 
     from src.models.session_persistence import PersistedStreamAdmission
+    from src.utils.owner_message import OwnMessage
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +64,11 @@ _INSERT_RECORD = (
     "INSERT OR IGNORE INTO human_sent_messages (session_id, node_id, author_user_id, "
     "content_sha256, project_id, scope_token, seq, sent_at, kind, edit_root_node_id) "
     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+_STILL_SENT = (
+    "SELECT 1 FROM human_sent_messages WHERE session_id = ? AND node_id = ? "
+    "AND author_user_id = ? AND project_id = ? AND scope_token = ? AND seq = ? "
+    "AND edit_root_node_id = ?"
 )
 _LATEST_SEQ = "SELECT MAX(seq) FROM human_sent_messages WHERE session_id = ? AND author_user_id = ?"
 _SCOPE_OF_PROJECT = "SELECT scope_token FROM projects WHERE id = ?"
@@ -297,6 +303,20 @@ async def _edit_chain(
     ):
         return None
     return "edited", record["edit_root_node_id"]
+
+
+async def still_sent(
+    db: aiosqlite.Connection, session_id: str, author_id: str, message: OwnMessage
+) -> bool:
+    """這一則的送出紀錄還在（對話刪了、還原失效之後就沒有）."""
+    cursor = await db.execute(
+        _STILL_SENT,
+        (
+            session_id, message.node_id, author_id, message.project_id, message.scope_token,
+            message.seq, message.root_node_id,
+        ),
+    )  # fmt: skip
+    return await cursor.fetchone() is not None
 
 
 async def _record(db: aiosqlite.Connection, session_id: str, node_id: str) -> Any:

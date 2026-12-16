@@ -1,0 +1,329 @@
+"""審查員記下、撤銷授權（第二批 PR-B2a，ADR-0357）：真的沙盒資料庫.
+
+- 記下一筆的每個條件都在寫入的同一個交易裡再查一次：問模型的那幾秒，人可能刪了一筆、換了專案。
+- 撤銷過之後，只認撤銷之後說的話；「改掉一筆」的依據是這一輪那則時，不算這次自己的撤銷。
+- 寫不進去只是沒記下，不影響判決；建立不成，撤銷照樣生效。
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from src.routers import ui_sessions
+from src.services import review_grants as desk_module
+from src.services.review_grants import GrantChange, GrantDesk
+from src.utils import async_db, review_grants_db
+from src.utils.attended_verdict import AttendedVerdict, StandingWish
+
+from tests.support.review_grants import PROJECT, add_grant, add_sent, grants, sql
+from tests.support.session_scope import EMPTY, HUMAN, seed
+from tests.support.session_scope import scope_db as scope_db
+
+if TYPE_CHECKING:
+    from pathlib import Path
+    from src.utils.grant_evidence import GrantEvidence
+    from src.utils.owner_message import OwnMessage
+
+OWNER = HUMAN.agent_id
+SCOPE = "在這個專案跑 npm test"
+
+
+@pytest.fixture(autouse=True)
+def _own_marker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(async_db, "get_restore_pending_path", lambda: tmp_path / "restore-pending")
+
+
+async def _save_project(root: str = "/projects/game") -> None:
+    project = ui_sessions.ProjectModel(id=PROJECT, name="game", root_path=root)
+    await ui_sessions._write_project(project, HUMAN)
+
+
+@pytest.fixture(autouse=True)
+async def latest(scope_db: object) -> OwnMessage:
+    """這一輪那則：有送出紀錄、序號 100."""
+    await _save_project()
+    await seed(tree=EMPTY, project_id=PROJECT)
+    return await add_sent()
+
+
+def _verdict(
+    *revoke: str, standing: bool = True, source: str = "latest", session_only: bool = False
+) -> AttendedVerdict:
+    wish = StandingWish(source, SCOPE, session_only) if standing else None
+    return AttendedVerdict("allow", "the owner allowed it", wish, revoke)
+
+
+async def _read(desk: GrantDesk) -> GrantEvidence:
+    evidence = await desk.read()
+    assert evidence is not None
+    return evidence
+
+
+async def _settle(
+    desk: GrantDesk, verdict: AttendedVerdict, *, allowed: bool = True
+) -> tuple[GrantChange, ...]:
+    return await desk.settle(await _read(desk), verdict, allowed=allowed, model="test:model")
+
+
+def _codes(changes: tuple[GrantChange, ...]) -> list[str]:
+    return [change.code for change in changes]
+
+
+def _desk(message: OwnMessage, *cited: OwnMessage) -> GrantDesk:
+    return GrantDesk("chat", OWNER, message, cited)
+
+
+# --- 記下 --------------------------------------------------------------------
+
+
+async def test_a_standing_permission_is_written_from_the_server_text(latest: OwnMessage) -> None:
+    (change,) = await _settle(_desk(latest), _verdict())
+    ((grant_id, row),) = (await grants()).items()
+    assert change == GrantChange("grant_created", PROJECT, grant_id, latest.text, SCOPE)
+    (project,) = await sql("SELECT scope_token FROM projects")
+    assert {key: row[key] for key in row if key not in ("id", "created_at")} == {
+        "project_id": PROJECT,
+        "scope_token": project["scope_token"],
+        "seq": 101,  # 和送出紀錄共用的序號
+        "revoked_seq": None,
+        "session_only_id": None,
+        "created_by": OWNER,
+        "source_session_id": "chat",
+        "source_node_id": "u1",
+        "source_root_node_id": "u1",
+        "quote": latest.text,
+        "scope_text": SCOPE,
+        "review_model": "test:model",
+        "reason": "the owner allowed it",
+        "revoked_at": None,
+        "revoked_by": None,
+    }
+    assert row["created_at"] > 0
+    # 下一次送審就看得到，側欄也列得出來
+    assert [grant.id for grant in (await _read(_desk(latest))).grants.values()] == [grant_id]
+    listed = await async_db.session_service.current_review_grants(PROJECT)
+    assert [grant.id for grant in listed] == [grant_id]
+
+
+async def test_one_for_this_conversation_only(latest: OwnMessage) -> None:
+    await _settle(_desk(latest), _verdict(session_only=True))
+    ((grant_id, row),) = (await grants()).items()
+    assert row["session_only_id"] == "chat"
+    assert [g.id for g in (await _read(_desk(latest))).grants.values()] == [grant_id]
+    await seed("another", tree=EMPTY, project_id=PROJECT)
+    other = await add_sent("u5", 200, session_id="another")
+    assert (await _read(GrantDesk("another", OWNER, other))).grants == {}
+
+
+async def test_nothing_is_written_unless_the_action_was_allowed(latest: OwnMessage) -> None:
+    assert await _settle(_desk(latest), _verdict(), allowed=False) == ()
+    assert await grants() == {}
+
+
+async def test_one_message_backs_one_grant_only(latest: OwnMessage) -> None:
+    desk = _desk(latest)
+    stale = await _read(desk)  # 兩個動作同時在審：第二個讀的時候第一筆還沒寫
+    assert _codes(await _settle(desk, _verdict())) == ["grant_created"]
+    assert _codes(await _settle(desk, _verdict())) == ["grant_exists"]
+    late = await desk.settle(stale, _verdict(), allowed=True, model="m")
+    assert _codes(late) == ["grant_rejected"]
+    assert len(await grants()) == 1
+
+
+async def test_an_edited_resend_is_the_same_message(latest: OwnMessage) -> None:
+    """編輯重送會換新的序號：編輯鏈最早那一則用過，就不能再當依據."""
+    await _settle(_desk(latest), _verdict())
+    edited = await add_sent(
+        "u2", 300, edit_root_node_id="u1", text="以後 npm test 和 lint 都不用問"
+    )
+    evidence = await _read(_desk(edited))
+    assert evidence.sources["latest"].edited_from == "grant_1"
+    assert _codes(await _settle(_desk(edited), _verdict())) == ["grant_exists"]
+
+
+# --- 寫入當下再查一次 -------------------------------------------------------------
+
+
+async def _revoke_in_sidebar() -> None:
+    await async_db.session_service.revoke_review_grant(PROJECT, "old", OWNER)
+
+
+async def _move_folder() -> None:
+    await _save_project("/projects/elsewhere")
+
+
+async def _delete_project() -> None:
+    await sql("DELETE FROM projects WHERE id = ?", (PROJECT,))
+
+
+async def _move_chat() -> None:
+    await sql("UPDATE user_sessions SET project_id = NULL")
+
+
+async def _drop_record() -> None:
+    await sql("DELETE FROM human_sent_messages")
+
+
+async def _new_owner() -> None:
+    await sql("UPDATE projects SET owner_user_id = 'someone-else'")
+
+
+async def _change_record() -> None:
+    await sql("UPDATE human_sent_messages SET author_user_id = 'someone-else'")
+
+
+@pytest.mark.parametrize(
+    "meanwhile",
+    [
+        _revoke_in_sidebar,
+        _move_folder,
+        _delete_project,
+        _move_chat,
+        _drop_record,
+        _new_owner,
+        _change_record,
+    ],
+)
+async def test_what_changed_during_the_review_stops_the_grant(
+    meanwhile: Any, latest: OwnMessage
+) -> None:
+    await add_grant("old")
+    desk = _desk(latest)
+    evidence = await _read(desk)
+    await meanwhile()
+    changes = await desk.settle(evidence, _verdict(), allowed=True, model="m")
+    assert _codes(changes) == ["grant_rejected"]
+    assert set(await grants()) == {"old"}
+
+
+async def test_only_words_said_after_a_revocation_count(latest: OwnMessage) -> None:
+    await add_grant("old")
+    await _revoke_in_sidebar()
+    assert _codes(await _settle(_desk(latest), _verdict())) == ["grant_rejected"]
+    newer = await add_sent("u2", 300)
+    assert _codes(await _settle(_desk(newer), _verdict())) == ["grant_created"]
+
+
+async def test_a_revocation_follows_the_conversation_to_another_project(
+    latest: OwnMessage,
+) -> None:
+    await add_grant(
+        "old", project_id="earlier", scope_token="x", revoked_seq=150, revoked_at=1, revoked_by="y"
+    )
+    assert _codes(await _settle(_desk(latest), _verdict())) == ["grant_rejected"]
+
+
+async def test_at_most_fifty_current_grants(latest: OwnMessage) -> None:
+    await add_grant("stale", scope_token="earlier")  # 列不出來的不佔名額
+    for number in range(review_grants_db.MAX_REVIEW_GRANTS_PER_PROJECT - 1):
+        await add_grant(f"g{number}")
+    assert _codes(await _settle(_desk(latest), _verdict())) == ["grant_created"]
+    newer = await add_sent("u2", 300)
+    assert _codes(await _settle(_desk(newer), _verdict())) == ["grant_rejected"]
+
+
+# --- 撤銷與改掉一筆 ---------------------------------------------------------------
+
+
+async def test_revoking_does_not_depend_on_the_outcome(latest: OwnMessage) -> None:
+    await add_grant("g1", seq=2)
+    await add_grant("g2", seq=3, quote="以後 git push 不用問", scope_text="推送")
+    desk = _desk(latest)
+    evidence = await _read(desk)
+    label = next(name for name, grant in evidence.grants.items() if grant.id == "g2")
+    verdict = _verdict(label, standing=False)
+    changes = await desk.settle(evidence, verdict, allowed=False, model="m")
+    assert changes == (GrantChange("grant_revoked", PROJECT, "g2", "以後 git push 不用問", "推送"),)
+    rows = await grants()
+    assert rows["g2"]["revoked_by"] == "reviewer"
+    assert rows["g2"]["quote"] == ""
+    assert rows["g1"]["revoked_seq"] is None
+
+
+async def test_replacing_one_uses_the_message_of_this_turn(latest: OwnMessage) -> None:
+    """撤銷舊的、拿這一輪那則建新的：自己這次的撤銷不算在「之後」裡."""
+    await add_grant("old")
+    changes = await _settle(_desk(latest), _verdict("grant_1"))
+    assert _codes(changes) == ["grant_revoked", "grant_created"]
+    rows = await grants()
+    assert rows.pop("old")["revoked_seq"] == 101
+    assert [row["seq"] for row in rows.values()] == [102]
+
+
+async def test_a_deletion_in_the_sidebar_still_counts_when_replacing(latest: OwnMessage) -> None:
+    await add_grant("old")
+    await add_grant("mine", seq=2)
+    desk = _desk(latest)
+    evidence = await _read(desk)
+    await _revoke_in_sidebar()  # 問模型的那幾秒，人自己刪了另一筆
+    label = next(name for name, grant in evidence.grants.items() if grant.id == "mine")
+    changes = await desk.settle(evidence, _verdict(label), allowed=True, model="m")
+    assert _codes(changes) == ["grant_revoked", "grant_rejected"]
+
+
+async def test_an_earlier_message_cannot_replace_one(latest: OwnMessage) -> None:
+    """依據是較早的話時，這次自己的撤銷也算：撤銷之後只認之後說的."""
+    await add_grant("old")
+    earlier = await add_sent("u0", 50)
+    changes = await _settle(_desk(latest, earlier), _verdict("grant_1", source="cited_1"))
+    assert _codes(changes) == ["grant_revoked", "grant_rejected"]
+    await sql("UPDATE project_review_grants SET revoked_seq = 10")
+    assert _codes(await _settle(_desk(latest, earlier), _verdict(source="cited_1"))) == [
+        "grant_created"
+    ]
+
+
+async def test_a_failed_insert_keeps_the_revocation(
+    latest: OwnMessage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await add_grant("old")
+    monkeypatch.setattr(review_grants_db, "_INSERT", "INSERT INTO nowhere VALUES (1)")
+    changes = await _settle(_desk(latest), _verdict("grant_1"))
+    assert _codes(changes) == ["grant_revoked", "grant_rejected"]
+    assert (await grants())["old"]["revoked_seq"] is not None
+
+
+async def test_a_revocation_of_one_that_is_gone_says_nothing(latest: OwnMessage) -> None:
+    await add_grant("old")
+    desk = _desk(latest)
+    evidence = await _read(desk)
+    await _revoke_in_sidebar()
+    changes = await desk.settle(
+        evidence, _verdict("grant_1", standing=False), allowed=True, model="m"
+    )
+    assert changes == ()
+
+
+# --- 讀不到、寫不進、正在還原 --------------------------------------------------------
+
+
+async def test_an_unfinished_restore_means_the_old_rules(latest: OwnMessage) -> None:
+    desk = _desk(latest)
+    evidence = await _read(desk)
+    async_db.session_service.mark_restore_pending()
+    assert await desk.read() is None
+    changes = await desk.settle(evidence, _verdict(), allowed=True, model="m")
+    assert _codes(changes) == ["grant_rejected"]
+    assert await grants() == {}
+
+
+async def test_a_database_that_cannot_be_read_means_the_old_rules(latest: OwnMessage) -> None:
+    await sql("DROP TABLE project_review_grants")
+    assert await _desk(latest).read() is None
+
+
+async def test_a_stuck_read_does_not_hold_the_review(
+    latest: OwnMessage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def stuck(_session_id: str) -> None:
+        await desk_module.asyncio.Event().wait()
+
+    monkeypatch.setattr(desk_module, "READ_TIMEOUT_S", 0.01)
+    monkeypatch.setattr(desk_module.session_service, "review_grant_state", stuck)
+    assert await _desk(latest).read() is None
+
+
+async def test_words_of_an_earlier_project_generation_do_not_count(latest: OwnMessage) -> None:
+    assert await _desk(replace(latest, scope_token="token-0")).read() is None

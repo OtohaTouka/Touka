@@ -77,11 +77,14 @@ tests/
 | `unit/test_attended_intent_wiring_security.py` | 聊天端點從存下的 user 節點記原文與是不是點擊送出、無痕不記；MonitorLayer 兩個鍵都寫、舊鍵逐字不變；同名的偽造值不認；子代理拿不到 |
 | `unit/test_mid_turn_human_input_security.py` | 這一輪人又開口的計數：插話在 hook 之前就記、被擋下也算、列出與收回不算；回答提問、別的分頁送新訊息；串流結束或換代回 None，晚到的不加到新的一輪 |
 | `unit/test_attended_review_selection_security.py` | 什麼時候能用新標準：每個條件各缺一個都照舊；`refused` 的專案、查詢出錯、指定別的模型（含群組任一個）、形狀不對的參數都照舊；模型的參數改不了 |
-| `unit/test_attended_reviewer_security.py` | 新提示與輸入逐字釘住、規則順序與清單；暫存位置的名稱和沙盒一致；排隊時插話改送舊輸入、審查期間插話轉人、停止不放行，都不記進熔斷；舊標準與互審不受影響 |
+| `unit/test_attended_reviewer_security.py` | 新提示與輸入逐字釘住、規則順序與清單；授權清單只在最後放行才記、取消都照做、舊標準動不到；暫存位置的名稱和沙盒一致；排隊時插話改送舊輸入、審查期間插話轉人、停止不放行，都不記進熔斷；舊標準與互審不受影響 |
 | `unit/test_attended_review_execution_security.py` | 從執行器走到審查員（真的串流、假模型）：看不到助理文字、工具結果與 @ 檔案內容；審查期間插話跳卡、那一輪結束不執行；拒絕或關掉核准卡之後改用原本的標準（逾時與停止不算） |
 | `unit/test_owner_message_security.py` | 「算不算你說的」的純判斷（ADR-0357）：每個條件各缺一個都不算、空的世代記號永遠不相符；守衛：紀錄表只有自己的模組碰、狀態與紀錄只從開始一輪進來、沒有改寫紀錄的 SQL |
 | `unit/test_sent_messages_security.py` | 送出紀錄與專案世代（真的沙盒資料庫）：網頁沒標、別人存的、重啟過、一次新增太多則都不寫；改過的字、把舊話搬到最後、刪掉較新那則都不算；編輯要是你自己沒被動過的那則；換資料夾、刪掉重建、搬到別的專案；四種刪除一起刪紀錄；樹裡的 `id` 借用別則時整棵不認；還原失效（舊備份、空的專案編號、動過手腳的表、欄位、檢視表與觸發器、記號沒換到） |
 | `unit/test_restore_marker_security.py` | 命令列還原的標記：放在還原之後的資料根、放不進去就什麼都不寫、換上資料庫的前後與失敗時都還在、剛好被占用會再試、下次啟動補做失效；檔名和 Proxy 一致 |
+| `unit/test_attended_verdict_security.py` | 新標準的七欄判決與給審查員看的清單（ADR-0357，純函式）：欄位對不上、沒列給它的編號整份不算；哪些話不能當依據；清單放不下整筆略過、不節錄；程式碼與引文不算自己的字 |
+| `unit/test_review_grant_settle_security.py` | 審查員記下、取消授權（真的沙盒資料庫）：寫入當下每個條件再查一次、撤銷之後只認之後的話、改掉一筆、上限 50、記不成時取消照樣生效；還原中、讀不到、讀太久都用原本的標準 |
+| `unit/test_review_grant_notices.py` | 記下與取消授權的聊天提示：原話超過 300 字會截斷並標出；沒有變動就沒有提示 |
 | `unit/test_review_grants_security.py` | 授權清單的存放（真的沙盒資料庫）：只列現在有效的、完整原話；刪除留下撤銷紀錄並取序號；只有專案主人與人類管理員能看與刪、沒有新增的端點；換資料夾、刪專案兩條路、還原之後都不算；同一則原話只能有一筆 |
 | `ToukaChat/src/lib/__tests__/stream_tree.regenerate.test.ts` | 重新產生沿用原本那則、被擋下只拿掉空回覆、就地改文字並拿掉工具步驟的位置 |
 | `ToukaChat/src/lib/providers/__tests__/ChatProvider.editRegenerate.test.tsx` | 這一輪那則怎麼來的由誰標：打字、編輯、重新產生、改 AI 的回覆（不送出） |

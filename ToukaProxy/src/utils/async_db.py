@@ -57,11 +57,12 @@ from .time_utils import get_current_epoch, get_current_epoch_ms
 from .tool_records import RECORD_BRIEF, annotate_history
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Awaitable, Callable
+    from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 
     from src.models.review_grants import ReviewGrantView
     from src.models.session_persistence import PersistedStreamAdmission, SaveResult
 
+    from .grant_evidence import GrantState
     from .owner_message import ProjectScopeNow, SentState
 
     # 和對話列同一個交易裡的額外寫入（剪裁寫前情段落，ADR-0305）
@@ -114,6 +115,18 @@ async def get_async_db() -> AsyncIterator[aiosqlite.Connection]:
         yield db
     finally:
         await db.close()
+
+
+@asynccontextmanager
+async def _grants_db() -> AsyncIterator[aiosqlite.Connection]:
+    """授權清單的讀寫都走這裡：還原還沒收尾時丟例外，不當成沒有.
+
+    前後各看一次標記：前面擋還原到一半，後面擋做到一半資料庫被換掉（寫進去的可能被備份蓋掉）。
+    """
+    _refuse_during_restore()
+    async with get_async_db() as db:
+        yield db
+    _refuse_during_restore()
 
 
 _session_locks: dict[str, asyncio.Lock] = {}
@@ -1010,26 +1023,46 @@ class SessionService:
 
     @staticmethod
     async def current_review_grants(project_id: str) -> list[ReviewGrantView]:
-        """這個專案現在有效的授權清單（ADR-0357）；還原還沒收尾時丟例外，不當成沒有.
+        """這個專案現在有效的授權清單（ADR-0357）."""
+        async with _grants_db() as db:
+            return await review_grants_db.list_current(db, project_id)
 
-        讀的前後都看標記：前面擋還原到一半，後面擋讀的途中資料庫被換掉。
-        """
-        _refuse_during_restore()
-        async with get_async_db() as db:
-            current = await review_grants_db.list_current(db, project_id)
-        _refuse_during_restore()
-        return current
+    @staticmethod
+    async def review_grants_said_by(user_id: str) -> list[dict[str, Any]]:
+        """依這個人說的話記下的授權（個人資料匯出）."""
+        async with _grants_db() as db:
+            return await review_grants_db.said_by(db, user_id)
 
     @staticmethod
     async def revoke_review_grant(project_id: str, grant_id: str, revoked_by: str) -> bool:
-        """撤銷一筆；沒有這一筆回 False。還原還沒收尾時丟例外：寫進去的可能被備份蓋掉."""
-        _refuse_during_restore()
-        async with get_async_db() as db:
+        """撤銷一筆；沒有這一筆回 False."""
+        async with _grants_db() as db:
             await db.execute("BEGIN IMMEDIATE")
             found = await review_grants_db.revoke_one(db, project_id, grant_id, revoked_by)
             await db.commit()
-        _refuse_during_restore()
-        return found
+            return found
+
+    @staticmethod
+    async def review_grant_state(session_id: str) -> GrantState | None:
+        """審查員送審前看的：這段對話的專案世代、有效的清單與撤銷，同一個讀交易."""
+        async with _grants_db() as db:
+            await db.execute("BEGIN")
+            return await review_grants_db.read_state(db, session_id)
+
+    @staticmethod
+    async def settle_review_grants(
+        project_id: str,
+        session_id: str,
+        owner_id: str,
+        revoke: Sequence[str],
+        new: review_grants_db.NewGrant | None,
+    ) -> tuple[list[str], str | None]:
+        """審查員的撤銷與建立，同一個交易；回（真的撤銷的, 新的編號，沒建立是 None）."""
+        async with _grants_db() as db:
+            await db.execute("BEGIN IMMEDIATE")
+            done = await review_grants_db.settle(db, project_id, session_id, owner_id, revoke, new)
+            await db.commit()
+            return done
 
     @staticmethod
     async def get_all_projects() -> list[dict[str, Any]]:

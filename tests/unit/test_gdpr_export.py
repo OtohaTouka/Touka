@@ -16,6 +16,7 @@ import json
 import shutil
 
 import memory_server.tools as mtmod
+import pytest
 import pyzipper
 from fastapi.testclient import TestClient
 from src.main import app
@@ -483,6 +484,41 @@ async def test_export_includes_home_handover_records(zone_data_root, monkeypatch
         enc.unlink(missing_ok=True)
     assert seen == ["A"]
     assert asked == ["U7"]
+
+
+@pytest.mark.parametrize("readable", [True, False])
+async def test_export_includes_grants_made_from_my_words(zone_data_root, monkeypatch, readable):
+    """授權清單（ADR-0357）的原話是這位人類說的；讀不到（例如還原還沒收尾）要寫進略過清單."""
+    user = User(id="U9", email="u9@touka.io", hashed_password="h", owned_agents=[])
+    monkeypatch.setattr(gx.session_service, "get_all_sessions", _empty)
+    monkeypatch.setattr(gx.session_service, "get_all_projects", _empty)
+    monkeypatch.setattr(gx, "find_avatar", lambda _uid: None)
+    asked: list[str] = []
+
+    async def said_by(user_id):
+        asked.append(user_id)
+        if not readable:
+            raise RuntimeError("synthetic restore in progress")
+        return [{"project_id": "p1", "quote": "以後 npm test 不用問", "scope_text": "跑 npm test"}]
+
+    monkeypatch.setattr(gx.session_service, "review_grants_said_by", said_by)
+    enc = await gx.create_encrypted_export(user, _PHRASE)
+    try:
+        with pyzipper.AESZipFile(str(enc)) as zf:
+            zf.setpassword(_PHRASE.encode())
+            manifest = json.loads(zf.read("manifest.json"))
+            assert "review_grants.json" in zf.read("README.txt").decode()
+            assert "review_grants" in manifest["included"]
+            assert manifest["counts"]["review_grants"] == int(readable)
+            missing = {"reason": "review_grants_unavailable"}
+            assert (missing in manifest["skipped"]) is not readable
+            assert ("review_grants.json" in zf.namelist()) is readable
+            if readable:
+                (item,) = json.loads(zf.read("review_grants.json"))
+                assert item["quote"] == "以後 npm test 不用問"
+    finally:
+        enc.unlink(missing_ok=True)
+    assert asked == ["U9"]
 
 
 async def test_export_lists_an_unreadable_prelude_in_skipped(zone_data_root, monkeypatch):

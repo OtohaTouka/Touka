@@ -16,11 +16,12 @@ from src.models.identity import AgentIdentity
 from src.services.isolation.policy import session_project_root
 from src.services.isolation.profiles import configured_projects_root
 from src.services.isolation.project_space import structural_scope
+from src.services.review_grants import GrantDesk
 from src.services.stream_buffer_service import stream_buffer_service
 from src.utils.async_db import session_service
 from src.utils.isolation_policy import GIT_WRITE_TOOL
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG
-from src.utils.owner_message import SENT_STATE_KEY, latest_usable
+from src.utils.owner_message import SENT_STATE_KEY, OwnMessage, latest_usable
 from src.utils.presence import TURN_STREAM_ID, attended_turn
 from src.utils.user_intent import AdmittedMessage, AttendedIntent
 
@@ -56,6 +57,8 @@ class AttendedContext:
     human_inputs: Callable[[], int | None]
     # 這一輪那則現在還算不算他親口說的（專案換了、換了資料夾、正在還原都不算）；讀不到當成不算
     still_owned: Callable[[], Awaitable[bool]]
+    # 授權清單（ADR-0357）：問模型前讀、判決定案後寫
+    desk: GrantDesk
 
 
 def _own_web_turn(ctx: Any) -> bool:
@@ -147,8 +150,16 @@ async def attended_context_for(
             logger.warning("Sent-message scope could not be read", exc_info=True)
             return False
 
-    if not await still_owned():
+    if session_id is None or intent.latest is None or not await still_owned():
         return None
+    latest = OwnMessage(
+        node_id=ctx["source_message_id"],
+        root_node_id=sent.edit_root_node_id,
+        seq=sent.seq,
+        project_id=sent.project_id,
+        scope_token=sent.scope_token,
+        text=intent.latest,
+    )
     stream_id = ctx.get(TURN_STREAM_ID)
 
     def human_inputs() -> int | None:
@@ -156,4 +167,5 @@ async def attended_context_for(
 
     if human_inputs() != 0:
         return None
-    return AttendedContext(intent, str(scope.path), model, human_inputs, still_owned)
+    desk = GrantDesk(session_id, requester_id, latest)
+    return AttendedContext(intent, str(scope.path), model, human_inputs, still_owned, desk)
