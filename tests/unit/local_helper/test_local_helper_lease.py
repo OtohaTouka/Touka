@@ -1,35 +1,36 @@
-"""每天的租約（ADR-0353 PR 3c-1）：開始要證明、變成無效就是終點、結束一定落盤。"""
+"""租約（ADR-0353 PR 3c-1、3c-2）：開始要比對跳框前的狀況、變成無效就是終點、結束一定落盤。"""
 
 from __future__ import annotations
 
 import json
 import threading
-from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
 from touka_local import lease as lease_module
 from touka_local.errors import Refused
 from touka_local.fsops import durable_write_text, remove_official, temporary_path
-from touka_local.helper_stepup import (
-    STEP_UP_BROKEN,
-    STEP_UP_NEWER,
-    STEP_UP_OK,
-    StepUpStatus,
-)
 from touka_local.lease import (
     CLOCK_TOLERANCE_SECONDS,
+    ENDING_SOON_SECONDS,
     EVENT_ENDING_SOON,
+    LEASE_ACCOUNT_BLOCKED,
+    LEASE_ACCOUNT_UNREAD,
+    LEASE_EXPOSED,
     LEASE_FILE,
+    LEASE_NO_CONTACT,
+    LEASE_TOUKA_OLD,
+    LEASE_UNPAIRED,
+    LEASE_UNREADABLE,
+    REASON_ACCOUNT,
     REASON_CLOCK,
     REASON_EXPIRED,
     REASON_PAIRING,
-    REASON_STEP_UP,
     REASON_STOPPED,
     REASON_TOUKA,
-    REASON_TOUKA_STEP_UP,
     SEEN_EVERY_SECONDS,
-    EnrollmentUnknown,
+    START_TICKET_SECONDS,
+    AccountUnknown,
     LeaseBook,
     LeaseStatus,
 )
@@ -40,14 +41,15 @@ from touka_local.view import (
     lease_event_text,
     lease_revoke_pending_text,
     lease_status_text,
-    step_up_status_text,
+    refusal_text,
 )
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 T0 = 1_800_000_000
-PROOF = object()
+DAY = 24 * 3600
+MARK = "a" * 64
 
 
 class Clock:
@@ -63,27 +65,20 @@ class Clock:
 class Context:
     def __init__(self) -> None:
         self.pairing: str | None = "pair-1"
-        self.enrolled: str | None = "enrol-1"
-        self.unknown = False
-        self.allowed = True
-        self.proofs = {PROOF}
+        self.mark: str | None = MARK
+        self.unknown: str | None = None
+        self.problem: str | None = None
 
     def pairing_fingerprint(self) -> str | None:
         return self.pairing
 
-    def enrollment(self) -> str | None:
-        if self.unknown:
-            raise EnrollmentUnknown
-        return self.enrolled
+    def account(self) -> str | None:
+        if self.unknown is not None:
+            raise AccountUnknown(self.unknown)
+        return self.mark
 
-    def may_lease(self) -> bool:
-        return self.allowed
-
-    def consume_proof(self, proof: object) -> str | None:
-        if proof not in self.proofs:
-            return None
-        self.proofs.discard(proof)
-        return self.enrolled
+    def helper_problem(self) -> str | None:
+        return self.problem
 
 
 @pytest.fixture
@@ -110,8 +105,19 @@ def _stored(tmp_path: Path) -> dict[str, object]:
 
 def _started(tmp_path: Path, clock: Clock, context: Context) -> LeaseBook:
     book = _book(tmp_path, clock, context)
-    book.start_lease(PROOF)
+    _start(book)
     return book
+
+
+def _start(book: LeaseBook) -> None:
+    """人按「開始租約」、在確認框按確定。"""
+    book.start_lease(book.prepare())
+
+
+def _refused_to_prepare(book: LeaseBook) -> str:
+    with pytest.raises(Refused) as caught:
+        book.prepare()
+    return caught.value.code
 
 
 def _reasons(book: LeaseBook) -> list[str]:
@@ -121,7 +127,7 @@ def _reasons(book: LeaseBook) -> list[str]:
 # --- 開始 ---
 
 
-def test_a_verified_start_writes_the_lease_and_reports_it(tmp_path, clock, context) -> None:
+def test_a_start_writes_the_lease_and_reports_it(tmp_path, clock, context) -> None:
     book = _started(tmp_path, clock, context)
     reported = book.report()
     assert reported is not None
@@ -131,44 +137,138 @@ def test_a_verified_start_writes_the_lease_and_reports_it(tmp_path, clock, conte
     stored = _stored(tmp_path)
     assert stored["id"] == lease_id
     assert (stored["start"], stored["end"]) == (T0, T0 + MAX_LEASE_SECONDS)
-    assert (stored["pairing"], stored["stepup"]) == ("pair-1", "enrol-1")
+    assert (stored["pairing"], stored["account"]) == ("pair-1", MARK)
 
 
-def test_no_proof_no_lease(tmp_path, clock, context) -> None:
+def test_a_lease_is_seven_days(tmp_path, clock, context) -> None:
+    assert MAX_LEASE_SECONDS == 7 * DAY
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"pairing": None}, LEASE_UNPAIRED),
+        ({"problem": LEASE_EXPOSED}, LEASE_EXPOSED),
+        ({"problem": LEASE_NO_CONTACT}, LEASE_NO_CONTACT),
+        ({"unknown": LEASE_NO_CONTACT}, LEASE_NO_CONTACT),
+        ({"unknown": LEASE_TOUKA_OLD}, LEASE_TOUKA_OLD),
+        ({"unknown": LEASE_ACCOUNT_UNREAD}, LEASE_ACCOUNT_UNREAD),
+        ({"mark": None}, LEASE_ACCOUNT_BLOCKED),
+    ],
+)
+def test_each_reason_not_to_start_has_its_own_words(
+    tmp_path, clock, context, change, code
+) -> None:
+    """跳框前就說得出原因；框開著時才變成這樣，按確定也開不了。"""
     book = _book(tmp_path, clock, context)
+    ticket = book.prepare()
+    for name, value in change.items():
+        setattr(context, name, value)
+    assert _refused_to_prepare(book) == code
     with pytest.raises(Refused) as caught:
-        book.start_lease(object())
-    assert caught.value.code == "lease_proof"
-    assert book.report() is None
+        book.start_lease(ticket)
+    assert caught.value.code == code
     assert not (tmp_path / LEASE_FILE).exists()
+    assert refusal_text(code) != refusal_text("nothing-like-this")
 
 
-def test_a_proof_works_once(tmp_path, clock, context) -> None:
-    book = _started(tmp_path, clock, context)
-    with pytest.raises(Refused):
-        book.start_lease(PROOF)
+def test_the_reasons_do_not_share_words() -> None:
+    codes = (
+        LEASE_UNPAIRED,
+        LEASE_EXPOSED,
+        LEASE_NO_CONTACT,
+        LEASE_TOUKA_OLD,
+        LEASE_ACCOUNT_UNREAD,
+        LEASE_ACCOUNT_BLOCKED,
+        LEASE_UNREADABLE,
+        "lease_changed",
+        "lease_late",
+        "lease_write",
+    )
+    assert len({refusal_text(code) for code in codes}) == len(codes)
 
 
-@pytest.mark.parametrize("blocker", ["allowed", "pairing"])
-def test_no_lease_while_exposed_unmounted_or_unpaired(tmp_path, clock, context, blocker) -> None:
-    if blocker == "allowed":
-        context.allowed = False
-    else:
-        context.pairing = None
-    book = _book(tmp_path, clock, context)
+def _refused_to_start(book: LeaseBook, ticket) -> str:
     with pytest.raises(Refused) as caught:
-        book.start_lease(PROOF)
-    assert caught.value.code == "lease_unavailable"
-    assert PROOF in context.proofs, "擋下時不吃掉證明"
+        book.start_lease(ticket)
+    return caught.value.code
+
+
+def test_a_confirm_left_open_too_long_does_nothing(tmp_path, clock, context) -> None:
+    book = _book(tmp_path, clock, context)
+    ticket = book.prepare()
+    clock.tick(START_TICKET_SECONDS + 1)
+    assert _refused_to_start(book, ticket) == "lease_late"
+    ticket = book.prepare()
+    clock.tick(START_TICKET_SECONDS)
+    book.start_lease(ticket)
+    assert book.report() is not None
+
+
+def test_stopping_while_the_confirm_is_open_wins(tmp_path, clock, context) -> None:
+    """框開著時按了「全部停止」：再按確定也不開，沒有租約時按的也算（DEV-A）。"""
+    book = _book(tmp_path, clock, context)
+    ticket = book.prepare()
+    book.end_now(REASON_STOPPED)
+    assert _refused_to_start(book, ticket) == "lease_changed"
+    assert book.status() is None
+
+
+def test_a_new_account_mark_while_the_confirm_is_open_wins(tmp_path, clock, context) -> None:
+    """框開著時改過密碼：標記換成另一個有效值也算變了，該停下來看一眼（DEV-A）。"""
+    book = _book(tmp_path, clock, context)
+    ticket = book.prepare()
+    context.mark = "b" * 64
+    assert _refused_to_start(book, ticket) == "lease_changed"
+
+
+def test_a_new_pairing_while_the_confirm_is_open_wins(tmp_path, clock, context) -> None:
+    book = _book(tmp_path, clock, context)
+    ticket = book.prepare()
+    context.pairing = "pair-2"
+    assert _refused_to_start(book, ticket) == "lease_changed"
+
+
+def test_touka_ending_the_lease_while_the_confirm_is_open_wins(tmp_path, clock, context) -> None:
+    book = _started(tmp_path, clock, context)
+    reported = book.report()
+    assert reported is not None
+    ticket = book.prepare()
+    book.end_if(reported[0], REASON_TOUKA)
+    assert _refused_to_start(book, ticket) == "lease_changed"
+    assert book.status() is None
+
+
+def test_a_stop_between_the_last_check_and_the_start_wins(
+    tmp_path, clock, context, monkeypatch
+) -> None:
+    """最後一次檢查之後、寫進記憶體之前按了停止：在同一段鎖裡再比一次。"""
+    book = _book(tmp_path, clock, context)
+    ticket = book.prepare()
+    real = book.prepare
+
+    def stopped_right_after():
+        fresh = real()
+        book.end_now(REASON_STOPPED)
+        return fresh
+
+    monkeypatch.setattr(book, "prepare", stopped_right_after)
+    assert _refused_to_start(book, ticket) == "lease_changed"
+    assert book.status() is None
+
+
+def test_a_ticket_starts_only_one_lease(tmp_path, clock, context) -> None:
+    book = _book(tmp_path, clock, context)
+    ticket = book.prepare()
+    book.start_lease(ticket)
+    assert _refused_to_start(book, ticket) == "lease_changed"
 
 
 def test_restarting_gives_a_new_id(tmp_path, clock, context) -> None:
     book = _started(tmp_path, clock, context)
     first = book.report()
-    second_proof = object()
-    context.proofs.add(second_proof)
     clock.tick(60)
-    book.start_lease(second_proof)
+    _start(book)
     second = book.report()
     assert first is not None
     assert second is not None
@@ -185,7 +285,7 @@ def test_a_failed_start_write_leaves_no_lease(tmp_path, clock, context, monkeypa
 
     monkeypatch.setattr(lease_module, "durable_write_text", broken)
     with pytest.raises(Refused) as caught:
-        book.start_lease(PROOF)
+        _start(book)
     assert caught.value.code == "lease_write"
     assert book.report() is None
     assert not temporary_path(tmp_path / LEASE_FILE).exists()
@@ -194,7 +294,7 @@ def test_a_failed_start_write_leaves_no_lease(tmp_path, clock, context, monkeypa
 # --- 到期與時鐘 ---
 
 
-def test_it_expires_after_a_day_and_says_so(tmp_path, clock, context) -> None:
+def test_it_expires_after_seven_days_and_says_so(tmp_path, clock, context) -> None:
     book = _started(tmp_path, clock, context)
     book.take_events()
     clock.tick(MAX_LEASE_SECONDS)
@@ -232,8 +332,8 @@ def test_a_time_sync_right_after_the_start_is_fine(tmp_path, clock, context) -> 
     assert book.report() is not None
 
 
-def test_a_time_sync_and_a_restart_still_leave_at_most_a_day(tmp_path, clock, context) -> None:
-    """剛開租約就往回校正幾秒、小幫手又重開：剩下的最多一天，之後照單調時鐘走（Gemini 審查）。"""
+def test_a_time_sync_and_a_restart_still_leave_at_most_seven_days(tmp_path, clock, context) -> None:
+    """剛開租約就往回校正幾秒、小幫手又重開：剩下的最多 7 天，之後照單調時鐘走（Gemini 審查）。"""
     _started(tmp_path, clock, context)
     clock.wall -= 5
     clock.mono = 50.0
@@ -287,11 +387,9 @@ def test_a_failed_restart_keeps_the_latest_time_seen(tmp_path, clock, context, m
     clock.tick(5 * 60)
     assert book.report() is not None
     book.take_events()
-    second = object()
-    context.proofs.add(second)
     _failing_writes(monkeypatch)
     with pytest.raises(Refused):
-        book.start_lease(second)
+        _start(book)
     clock.wall -= 3 * 60
     assert book.report() is None
     assert _reasons(book) == [REASON_CLOCK]
@@ -304,9 +402,7 @@ def test_a_new_lease_after_a_clock_end_starts_fresh(tmp_path, clock, context) ->
     assert book.report() is not None
     clock.wall -= 1800
     assert book.report() is None
-    second = object()
-    context.proofs.add(second)
-    book.start_lease(second)
+    _start(book)
     assert book.report() is not None
 
 
@@ -352,13 +448,17 @@ def test_a_restart_checks_seen(tmp_path, clock, context) -> None:
 def test_ending_soon_is_said_once(tmp_path, clock, context) -> None:
     book = _started(tmp_path, clock, context)
     book.take_events()
-    clock.tick(MAX_LEASE_SECONDS - 600)
+    clock.tick(MAX_LEASE_SECONDS - ENDING_SOON_SECONDS - 1)
+    book.tick()
+    assert _reasons(book) == []
+    clock.tick(1)
     book.tick()
     book.tick()
     assert _reasons(book) == [EVENT_ENDING_SOON]
+    assert ENDING_SOON_SECONDS == DAY
 
 
-# --- 配對、驗證、暫停 ---
+# --- 配對、帳號、暫停 ---
 
 
 def test_a_new_pairing_ends_it_even_without_writing(tmp_path, clock, context) -> None:
@@ -368,28 +468,58 @@ def test_a_new_pairing_ends_it_even_without_writing(tmp_path, clock, context) ->
     assert _stored(tmp_path)["reason"] == REASON_PAIRING
 
 
-def test_a_changed_enrollment_ends_it(tmp_path, clock, context) -> None:
+@pytest.mark.parametrize("now", ["b" * 64, None])
+def test_a_changed_or_blocked_account_ends_it(tmp_path, clock, context, now) -> None:
     book = _started(tmp_path, clock, context)
-    context.enrolled = "enrol-2"
+    book.take_events()
+    context.mark = now
+    book.recheck()
     assert book.report() is None
-    assert _stored(tmp_path)["reason"] == REASON_STEP_UP
+    assert _stored(tmp_path)["reason"] == REASON_ACCOUNT
+    assert _reasons(book) == [REASON_ACCOUNT]
+    context.mark = MARK
+    assert book.report() is None, "結束是終點"
 
 
-def test_an_unknown_enrollment_only_pauses(tmp_path, clock, context) -> None:
+def test_a_changed_account_ends_it_even_while_exposed(tmp_path, clock, context) -> None:
     book = _started(tmp_path, clock, context)
-    context.unknown = True
+    context.problem = LEASE_EXPOSED
+    context.mark = "b" * 64
+    book.recheck()
+    assert _stored(tmp_path)["reason"] == REASON_ACCOUNT
+
+
+@pytest.mark.parametrize("why", [LEASE_NO_CONTACT, LEASE_TOUKA_OLD, LEASE_ACCOUNT_UNREAD])
+def test_an_unknown_account_only_pauses(tmp_path, clock, context, why) -> None:
+    """暫時不知道不能結束：7 天裡讀不到一次，就得回電腦前重開（継初）。"""
+    book = _started(tmp_path, clock, context)
+    context.unknown = why
     assert book.report() is None
+    status = book.status()
+    assert status is not None
+    assert status.paused == why
     assert "ended" not in _stored(tmp_path)
-    context.unknown = False
+    context.unknown = None
     assert book.report() is not None
 
 
-def test_exposed_or_unmounted_only_pauses(tmp_path, clock, context) -> None:
+def test_a_changed_account_after_an_unknown_one_still_ends_it(tmp_path, clock, context) -> None:
     book = _started(tmp_path, clock, context)
-    context.allowed = False
+    context.unknown = LEASE_NO_CONTACT
+    assert book.report() is None
+    context.unknown = None
+    context.mark = "b" * 64
+    assert book.report() is None
+    assert _stored(tmp_path)["reason"] == REASON_ACCOUNT
+
+
+@pytest.mark.parametrize("why", [LEASE_EXPOSED, LEASE_NO_CONTACT])
+def test_exposed_or_unmounted_only_pauses(tmp_path, clock, context, why) -> None:
+    book = _started(tmp_path, clock, context)
+    context.problem = why
     assert book.report() is None
     assert "ended" not in _stored(tmp_path)
-    context.allowed = True
+    context.problem = None
     assert book.report() is not None
 
 
@@ -418,7 +548,7 @@ def test_touka_ends_the_lease_it_was_told_about(tmp_path, clock, context) -> Non
 
 def test_another_id_does_not_end_it(tmp_path, clock, context) -> None:
     book = _started(tmp_path, clock, context)
-    assert book.end_if("x" * 22, REASON_TOUKA_STEP_UP) is False
+    assert book.end_if("x" * 22, REASON_TOUKA) is False
     assert book.report() is not None
 
 
@@ -427,10 +557,10 @@ def test_ending_twice_says_it_once(tmp_path, clock, context) -> None:
     reported = book.report()
     assert reported is not None
     book.take_events()
-    book.end_if(reported[0], REASON_TOUKA_STEP_UP)
-    book.end_if(reported[0], REASON_TOUKA_STEP_UP)
+    book.end_if(reported[0], REASON_TOUKA)
+    book.end_if(reported[0], REASON_TOUKA)
     book.end_now(REASON_STOPPED)
-    assert _reasons(book) == [REASON_TOUKA_STEP_UP]
+    assert _reasons(book) == [REASON_TOUKA]
 
 
 def test_stopping_ends_it(tmp_path, clock, context) -> None:
@@ -506,9 +636,7 @@ def test_an_unreadable_file_is_unknown_and_retried(tmp_path, clock, context, mon
     book = _book(tmp_path, clock, context)
     assert book.report() is None
     assert book.write_problem() == str(tmp_path / LEASE_FILE)
-    assert not book.can_start()
-    with pytest.raises(Refused, match="lease_unavailable"):
-        book.start_lease(PROOF)
+    assert _refused_to_prepare(book) == LEASE_UNREADABLE
     blocked[0] = False
     book.tick()
     assert book.report() is not None
@@ -618,7 +746,7 @@ def test_a_start_whose_write_was_rolled_back_elsewhere_fails(
 
     monkeypatch.setattr(book, "_flush", other_thread_rolled_back)
     with pytest.raises(Refused, match="lease_write"):
-        book.start_lease(PROOF)
+        _start(book)
     assert book.report() is None
 
 
@@ -629,11 +757,9 @@ def test_a_failed_restart_keeps_the_lease_that_was_open(
     book = _started(tmp_path, clock, context)
     first = book.report()
     assert first is not None
-    second = object()
-    context.proofs.add(second)
     _failing_writes(monkeypatch)
     with pytest.raises(Refused, match="lease_write"):
-        book.start_lease(second)
+        _start(book)
     again = book.report()
     assert again is not None
     assert again[0] == first[0]
@@ -657,9 +783,7 @@ def test_touka_cannot_end_a_restart_by_the_old_number(
         real(path, text)
 
     monkeypatch.setattr(lease_module, "durable_write_text", slow)
-    second = object()
-    context.proofs.add(second)
-    starter = threading.Thread(target=book.start_lease, args=(second,))
+    starter = threading.Thread(target=book.start_lease, args=(book.prepare(),))
     starter.start()
     assert writing.wait(5)
     # 寫檔鎖在 starter 手上（PENDING 中）：這時比對編號；之後的寫檔交給 starter 那一次
@@ -706,18 +830,28 @@ def test_a_stale_open_write_cannot_overwrite_the_end(tmp_path, clock, context, m
 # --- 讀檔 ---
 
 
-def test_a_half_written_start_is_not_a_lease(tmp_path, clock, context) -> None:
-    file = tmp_path / LEASE_FILE
-    record = {
-        "v": 1,
+def _record(**changes: object) -> dict[str, object]:
+    record: dict[str, object] = {
+        "v": 2,
         "id": "a" * 22,
         "start": T0,
         "end": T0 + 60,
         "pairing": "pair-1",
-        "stepup": "enrol-1",
+        "account": MARK,
         "seen": T0,
     }
-    temporary_path(file).write_text(json.dumps(record), encoding="utf-8")
+    return record | changes
+
+
+def test_a_written_lease_is_read_back(tmp_path, clock, context) -> None:
+    """下面那些「不是租約」的對照：這一份是。"""
+    durable_write_text(tmp_path / LEASE_FILE, json.dumps(_record()))
+    assert _book(tmp_path, clock, context).report() == ("a" * 22, 60)
+
+
+def test_a_half_written_start_is_not_a_lease(tmp_path, clock, context) -> None:
+    file = tmp_path / LEASE_FILE
+    temporary_path(file).write_text(json.dumps(_record()), encoding="utf-8")
     book = _book(tmp_path, clock, context)
     assert book.report() is None
     assert not temporary_path(file).exists()
@@ -730,28 +864,65 @@ def test_a_half_written_start_is_not_a_lease(tmp_path, clock, context) -> None:
         {"end": T0 + MAX_LEASE_SECONDS + 1},
         {"id": "short"},
         {"extra": 1},
-        {"v": 2},
+        {"v": 1},
+        {"v": 3},
+        {"account": "short"},
+        {"account": "A" * 64},
         {"seen": float("nan")},
     ],
 )
-def test_odd_files_are_no_lease(tmp_path, clock, context, change) -> None:
-    record = {
-        "v": 1,
-        "id": "a" * 22,
-        "start": T0,
-        "end": T0 + 60,
-        "pairing": "pair-1",
-        "stepup": "enrol-1",
-        "seen": T0,
-    }
-    record.update(change)
-    durable_write_text(tmp_path / LEASE_FILE, json.dumps(record))
-    assert _book(tmp_path, clock, context).report() is None
+def test_odd_files_are_no_lease_and_are_removed(tmp_path, clock, context, change) -> None:
+    """看不懂的檔留著的話，換回看得懂的版本時，收回過的租約會復活（DEV-A）。"""
+    file = tmp_path / LEASE_FILE
+    durable_write_text(file, json.dumps(_record(**change)))
+    book = _book(tmp_path, clock, context)
+    assert book.report() is None
+    assert book.write_problem() is None
+    assert not file.exists()
+
+
+def test_the_old_format_is_no_lease_and_is_removed(tmp_path, clock, context) -> None:
+    """0.8.2 的第 1 版：當作沒有租約，新的照常寫得進去。"""
+    file = tmp_path / LEASE_FILE
+    old = _record(v=1, stepup="enrol-1")
+    del old["account"]
+    durable_write_text(file, json.dumps(old))
+    book = _book(tmp_path, clock, context)
+    assert book.status() is None
+    assert not file.exists()
+    _start(book)
+    assert _stored(tmp_path)["v"] == 2
+
+
+def test_an_ended_record_is_left_alone(tmp_path, clock, context, monkeypatch) -> None:
+    _started(tmp_path, clock, context).end_now(REASON_STOPPED)
+    tries = _never_removable(monkeypatch)
+    book = _book(tmp_path, clock, context)
+    assert book.status() is None
+    assert book.write_problem() is None
+    assert tries == []
+
+
+def test_an_odd_file_that_cannot_be_removed_is_said_and_retried(
+    tmp_path, clock, context, monkeypatch
+) -> None:
+    file = tmp_path / LEASE_FILE
+    durable_write_text(file, json.dumps(_record(v=3)))
+    _never_removable(monkeypatch)
+    book = _book(tmp_path, clock, context)
+    assert book.report() is None
+    assert book.write_problem() == str(file)
+    assert _refused_to_prepare(book) == LEASE_UNREADABLE
+    monkeypatch.setattr(lease_module, "remove_official", remove_official)
+    book.tick()
+    assert book.write_problem() is None
+    assert not file.exists()
 
 
 def test_unreadable_text_is_no_lease(tmp_path, clock, context) -> None:
     (tmp_path / LEASE_FILE).write_bytes(b"\xff\xfe{")
     assert _book(tmp_path, clock, context).report() is None
+    assert not (tmp_path / LEASE_FILE).exists()
 
 
 def test_the_file_is_ascii(tmp_path, clock, context) -> None:
@@ -775,9 +946,8 @@ ALL_EVENTS = (
     REASON_EXPIRED,
     REASON_CLOCK,
     REASON_TOUKA,
-    REASON_TOUKA_STEP_UP,
     REASON_PAIRING,
-    REASON_STEP_UP,
+    REASON_ACCOUNT,
 )
 
 
@@ -821,35 +991,40 @@ def test_a_kept_revoke_is_never_reported(tmp_path, clock, context, monkeypatch) 
     assert seen == ["ended"]
 
 
-def test_the_two_touka_endings_say_different_things() -> None:
-    assert lease_event_text(REASON_TOUKA) != lease_event_text(REASON_TOUKA_STEP_UP)
+def test_the_account_ending_says_what_to_do_if_it_was_not_you() -> None:
+    text = lease_event_text(REASON_ACCOUNT)
+    assert text is not None
+    assert "不是你做的話，先改密碼" in text
+    assert "還原過備份的話，先登出所有地方" in text
 
 
 def test_a_stop_the_person_pressed_is_not_notified() -> None:
     assert lease_event_text(REASON_STOPPED) is None
 
 
-def test_the_lease_line_shows_the_end_and_what_is_left() -> None:
+@pytest.mark.parametrize(
+    ("remaining", "text"),
+    [
+        (7 * DAY, "租約：還剩 7 天"),
+        (6 * DAY + 5 * 3600 + 1, "租約：還剩 6 天 6 小時"),
+        (DAY, "租約：還剩 1 天"),
+        (DAY - 1, "租約：還剩 1 天"),
+        (DAY - 60, "租約：還剩 23 小時 59 分"),
+        (2 * 3600 + 5 * 60 + 1, "租約：還剩 2 小時 6 分"),
+        (3600, "租約：還剩 1 小時"),
+        (3599, "租約：還剩 1 小時"),
+        (59 * 60, "租約：還剩 59 分"),
+        (30, "租約：還剩 1 分"),
+    ],
+)
+def test_the_lease_line_shows_what_is_left(remaining: int, text: str) -> None:
+    status = LeaseStatus(end=T0, remaining=remaining, paused=None)
+    assert lease_status_text(status) == text
+
+
+def test_the_lease_line_without_a_lease_or_while_paused() -> None:
     assert lease_status_text(None) == "租約：沒有。"
-    status = LeaseStatus(end=T0 + 3600, remaining=2 * 3600 + 5 * 60 + 1, paused=False)
-    assert lease_status_text(status) == "租約：還剩 2 小時 6 分"
-    paused = LeaseStatus(end=T0, remaining=30, paused=True)
+    paused = LeaseStatus(end=T0, remaining=DAY, paused=LEASE_NO_CONTACT)
     text = lease_status_text(paused)
-    assert text.startswith("租約：還剩 0 小時 1 分")
-    assert "先不讓 Touka 用" in text
-
-
-def test_the_step_up_line_explains_each_state() -> None:
-    plain = StepUpStatus(
-        state=STEP_UP_OK, registered=False, reset_at=None, locked_seconds=0, clock_suspect=False
-    )
-    assert "還沒登記" in step_up_status_text(plain, None)
-    registered = replace(plain, registered=True)
-    assert step_up_status_text(registered, None) == "已登記驗證碼 App。"
-    busy = replace(registered, locked_seconds=61, clock_suspect=True)
-    text = step_up_status_text(busy, 3 * 3600 + 5)
-    assert "2 分鐘後" in text
-    assert "往回調過" in text
-    assert "3 小時前被重設過" in text
-    assert "新版小幫手" in step_up_status_text(replace(plain, state=STEP_UP_NEWER), None)
-    assert "讀不懂" in step_up_status_text(replace(plain, state=STEP_UP_BROKEN), None)
+    assert text.startswith("租約：還剩 1 天。暫停中：")
+    assert refusal_text(LEASE_NO_CONTACT) in text

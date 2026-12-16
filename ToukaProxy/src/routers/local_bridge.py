@@ -8,7 +8,7 @@
 - 協議第 5 版：小幫手送權杖之前先打招呼，Touka 用配對鑰匙推導的鑰匙蓋章回去；poll 回覆原文
   也蓋章（標頭 ``X-Touka-Local-Signature``），小幫手核對過才照做。
 - 租約：小幫手回報、Touka 只記著給配對的人看，只能要求結束（收回租約不驗本人驗證）。
-  配對的人本人驗證不 OK 時，poll 回覆帶不綁編號的結束要求（ADR-0353 決定 8）。
+  poll 回覆帶配對的人現在的帳號標記，小幫手自己比：變了就結束租約（ADR-0353 PR 3c-2）。
 """
 
 import asyncio
@@ -22,10 +22,11 @@ from src.config import settings
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.models.local_bridge import (
+    ACCOUNT_BLOCKED,
+    ACCOUNT_UNKNOWN,
     MAX_JOB_RESULT_BYTES,
     PROTOCOL_VERSION,
     SIGNATURE_HEADER,
-    LocalEndLease,
     LocalFolderList,
     LocalFolderReport,
     LocalHelloRequest,
@@ -44,6 +45,7 @@ from src.models.local_bridge import (
     LocalPollResponse,
     LocalRevokeRequest,
     LocalRevokeResult,
+    helper_reads_account,
 )
 from src.services.authorization_gateway import require_admin_human
 from src.services.local_bridge import (
@@ -60,7 +62,7 @@ from src.services.local_bridge import (
 )
 from src.services.local_bridge_log import Refusal
 from src.services.local_bridge_pairing import get_local_pairing_store
-from src.services.local_lease_signal import local_exec_step_up_ok
+from src.services.local_lease_signal import read_paired_account
 from src.utils.csrf_guard import require_trusted_origin, verify_origin
 from src.utils.local_bridge_host import is_loopback_host
 from src.utils.local_bridge_signing import decision_key_from_hex, key_id, sign_hello, sign_poll
@@ -233,8 +235,12 @@ async def hello(body: LocalHelloRequest, request: Request) -> LocalHelloResponse
 
 
 def _signed_reply(reply: LocalPollResponse, key: bytes, nonce: str) -> Response:
-    """回覆原文蓋章。最後一步才序列化，蓋的就是送出的位元組，兩邊不必重新序列化。"""
-    body = reply.model_dump_json().encode("utf-8")
+    """回覆原文蓋章。最後一步才序列化，蓋的就是送出的位元組，兩邊不必重新序列化。
+
+    沒有帳號標記時整個欄位拿掉，其他欄位照舊：舊的小幫手看到多一個或少一個欄位就會斷線。
+    """
+    skipped = {"account"} if reply.account is None else None
+    body = reply.model_dump_json(exclude=skipped).encode("utf-8")
     return Response(
         content=body,
         media_type="application/json",
@@ -258,19 +264,20 @@ async def poll(
     if key is None:
         # 沒有鑰匙就蓋不了章：絕不回沒蓋章的 200
         raise ToukaException(ErrorCode.LOCAL_HELPER_NEEDS_NEW_PAIRING)
-    # 只在小幫手回報有租約時查本人驗證，不必每次 poll 都讀使用者檔（ADR-0353 決定 8）；
-    # 讀檔是阻塞的，放到執行緒
-    keep_lease = req.lease is None or (
-        pairing.human_id is not None
-        and await asyncio.to_thread(local_exec_step_up_ok, pairing.human_id)
-    )
+    reads_account = helper_reads_account(req.helper_version)
+    counts = reads_account
+    if req.lease is not None and reads_account:
+        # 讀使用者檔是阻塞的，放到執行緒
+        account = await asyncio.to_thread(read_paired_account, pairing.human_id)
+        counts = account not in (ACCOUNT_BLOCKED, ACCOUNT_UNKNOWN)
     response = await get_local_bridge().poll(
         pairing.generation,
         req.helper_version,
-        hold=POLL_HOLD_SECONDS if keep_lease else 0,
-        # 要求結束的租約不記成有效：之後的閘門與設定頁都不會把它當成還在
-        lease=req.lease if keep_lease else None,
-        refused_lease=None if keep_lease else req.lease,
+        hold=POLL_HOLD_SECONDS,
+        # 不算數的租約不記成有效：之後的閘門與設定頁都不會把它當成還在。
+        # 舊的小幫手收不到標記，改了密碼也不會自己結束，所以它的租約一律不算
+        lease=req.lease if counts else None,
+        refused_lease=None if counts else req.lease,
     )
     if response is None:
         get_local_bridge().log.refused(Refusal.PAIRING_CHANGED)
@@ -281,13 +288,11 @@ async def poll(
         settings.MEMORY_SYSTEM_SRC_DIR,
         settings.HEARTBEAT_CONFIG_DIR,
     )
-    if keep_lease:
-        reply = response.model_copy(update={"host_mount_roots": mounts})
-    else:
-        # 不綁編號：任何租約都結束，也蓋過配對的人先前要結束的那一個
-        reply = response.model_copy(
-            update={"host_mount_roots": mounts, "end_lease": LocalEndLease(lease_id=None)}
-        )
+    account = None
+    if reads_account:
+        # 回覆前一刻再讀：等工作的那幾秒可能剛好改密碼
+        account = await asyncio.to_thread(read_paired_account, pairing.human_id)
+    reply = response.model_copy(update={"host_mount_roots": mounts, "account": account})
     return _signed_reply(reply, key, req.helper_nonce)
 
 

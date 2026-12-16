@@ -275,8 +275,8 @@ class LocalBridge:
     def lease_active(self) -> bool:
         """小幫手在線、回報有租約、還沒到期。
 
-        只反映小幫手的回報（本人驗證不 OK 時路由不記租約）；PR 6 的閘門用它之外，
-        派工當下還要另外嚴格查本人驗證（ADR-0353）。
+        只反映小幫手的回報（配對的帳號不能用時路由不記租約）。PR 6 的閘門用它之外，派工當下
+        還要另外嚴格查帳號，並把帳號標記與租約編號綁進工作的章（ADR-0353「之後的 PR」）。
         """
         lease = self._lease
         return self.online and lease is not None and self._clock() < lease[1]
@@ -458,7 +458,7 @@ class LocalBridge:
         """等下一件工作。回 None 表示這個權杖世代已經作廢。
 
         要結束租約時馬上回，不等；小幫手放掉租約後下一次 poll 就不再帶。
-        ``refused_lease`` 是小幫手回報、Touka 不收的租約，只寫日誌。
+        ``refused_lease`` 是小幫手回報、但不算數的租約，只寫日誌。
         """
         if self._generation is None:
             self._generation = generation

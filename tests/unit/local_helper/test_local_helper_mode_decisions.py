@@ -25,6 +25,9 @@ class _Client:
     confirmed: list[str] = field(default_factory=list)
     results: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
 
+    def pairing_fingerprint(self) -> str:
+        return "fp"
+
     def poll(self, *, lease: tuple[str, int] | None) -> PollResponse:
         return self.responses.pop(0)  # type: ignore[return-value]
 

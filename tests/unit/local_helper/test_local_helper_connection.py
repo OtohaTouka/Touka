@@ -21,6 +21,7 @@ from touka_local.connection import (
     ConnectionLost,
     Deadlines,
     HelloRefused,
+    LeaseNotAccepted,
     NoRedirect,
     NotTouka,
     ProtocolMismatch,
@@ -134,6 +135,16 @@ def test_parse_job() -> None:
     assert parsed.host_mount_roots == ("D:/Work",)
 
 
+@pytest.mark.parametrize("account", ["a" * 64, "blocked", "unknown"])
+def test_parse_the_account_mark(account: str) -> None:
+    parsed = parse_poll_response({**_EMPTY, "account": account})
+    assert parsed.account == account
+
+
+def test_a_reply_without_the_account_mark_is_from_an_older_touka() -> None:
+    assert parse_poll_response(_EMPTY).account is None
+
+
 @pytest.mark.parametrize(
     "payload",
     [
@@ -141,6 +152,11 @@ def test_parse_job() -> None:
         [],
         {"job": None, "cancelled": []},
         {"job": None, "cancelled": [], "host_mount_roots": [], "extra": 1},
+        {"job": None, "cancelled": [], "host_mount_roots": [], "end_lease": None, "extra": 1},
+        {"job": None, "cancelled": [], "host_mount_roots": [], "account": "a" * 64},
+        {"job": None, "cancelled": [], "host_mount_roots": [], "end_lease": None, "account": None},
+        {"job": None, "cancelled": [], "host_mount_roots": [], "end_lease": None, "account": 1},
+        {"job": None, "cancelled": [], "host_mount_roots": [], "end_lease": None, "account": "ok"},
         {"job": None, "cancelled": "x", "host_mount_roots": [], "end_lease": None},
         {"job": None, "cancelled": [1], "host_mount_roots": [], "end_lease": None},
         {"job": None, "cancelled": [], "host_mount_roots": [1]},
@@ -345,6 +361,15 @@ def test_a_lease_is_reported_clamped() -> None:
         "id": "L" * 22,
         "remaining_seconds": MAX_LEASE_SECONDS,
     }
+
+
+def test_a_refused_lease_is_told_apart() -> None:
+    """3b 那一版的 Touka 只收 24 小時以內的租約，其他回 422。不帶租約的 422 照舊只是連不上。"""
+    with pytest.raises(LeaseNotAccepted):
+        _client(_Touka(poll=_http_error(422))).poll(lease=("L" * 22, MAX_LEASE_SECONDS))
+    with pytest.raises(ConnectionLost) as caught:
+        _client(_Touka(poll=_http_error(422))).poll(lease=None)
+    assert not isinstance(caught.value, LeaseNotAccepted)
 
 
 @pytest.mark.parametrize(

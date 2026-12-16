@@ -17,6 +17,7 @@ from touka_local.connection import (
     AuthLost,
     ConnectionLost,
     HelloRefused,
+    LeaseNotAccepted,
     NotTouka,
     ProtocolMismatch,
     ToukaOlder,
@@ -24,7 +25,13 @@ from touka_local.connection import (
 from touka_local.errors import Refused
 from touka_local.floors import plan_entries, window_reason
 from touka_local.folder_report import FolderReporter
-from touka_local.lease import REASON_TOUKA, REASON_TOUKA_STEP_UP
+from touka_local.lease import (
+    LEASE_ACCOUNT_UNREAD,
+    LEASE_NO_CONTACT,
+    LEASE_TOUKA_OLD,
+    REASON_TOUKA,
+    AccountUnknown,
+)
 from touka_local.open_request import (
     OPEN_ALREADY_OPEN,
     OPEN_DECISION_SECONDS,
@@ -43,6 +50,8 @@ from touka_local.open_request import (
 )
 from touka_local.operations import ApplyLimits, Plan
 from touka_local.protocol import (
+    ACCOUNT_BLOCKED,
+    ACCOUNT_UNKNOWN,
     DECIDED_BY_HELPER_WINDOW,
     ProtocolError,
     folder_report,
@@ -68,6 +77,9 @@ HELPER_EXECUTION_LIMIT_SECONDS: Final = 300.0
 RETRY_SECONDS: Final = 3.0
 # 回覆沒有工作時，兩次 poll 之間至少隔這麼久；有工作的馬上再拿（ADR-0353 PR 3c-1）
 MIN_POLL_INTERVAL_SECONDS: Final = 1.0
+# 超過這麼久沒有收到帳號標記就當作不知道，租約暫停（ADR-0353 PR 3c-2）：偷到登入的人先解除配對，
+# 小幫手就再也收不到「改過密碼」的通知。夠 Touka 重啟或更新映像用
+CONTACT_LIMIT_SECONDS: Final = 600.0
 # 和 Touka 的佇列上限相同
 MAX_JOB_THREADS: Final = 8
 # 取消可能比工作先到；工作最多排 8 件，記 32 件夠了
@@ -194,6 +206,15 @@ class _Preview:
     reason: str | None = None
 
 
+@dataclass(frozen=True)
+class _SeenAccount:
+    """最近一次收到的帳號標記（帳號不能用是 None）、那時的配對指紋與時間。"""
+
+    mark: str | None
+    pairing: str
+    at: float
+
+
 def _refused_payload(exc: Refused) -> dict[str, Any]:
     message = _MODEL_MESSAGES.get(exc.code, _FALLBACK_MESSAGE)
     if exc.detail:
@@ -278,6 +299,8 @@ class HelperService:
         self._open_pause = OpenPause()
         self.state = STATE_STARTING if client is not None else STATE_UNPAIRED
         self._end_lease_asked = False
+        # 收到的帳號標記，或為什麼不知道（原因代碼）。一次換掉整個值，Tk 執行緒讀不到一半
+        self._account: _SeenAccount | str = LEASE_NO_CONTACT
         # 開放名單的回報（ADR-0330）：每次啟動一個新的編號，Touka 靠它知道修改次數從頭算
         self._instance = secrets.token_urlsafe(16)
         self._reporter = FolderReporter(clock=clock)
@@ -334,6 +357,31 @@ class HelperService:
         client = self._client
         return client.pairing_fingerprint() if client is not None else None
 
+    def account(self) -> str | None:
+        """配對的 Touka 帳號現在的標記，帳號不能用是 None；不知道丟 ``AccountUnknown``。
+
+        別的配對收到的、或收到超過 ``CONTACT_LIMIT_SECONDS`` 的都不算數。
+        """
+        seen = self._account
+        if isinstance(seen, str):
+            raise AccountUnknown(seen)
+        if (
+            seen.pairing != self.pairing_fingerprint()
+            or self._clock() - seen.at > CONTACT_LIMIT_SECONDS
+        ):
+            raise AccountUnknown(LEASE_NO_CONTACT)
+        return seen.mark
+
+    def _note_account(self, account: str | None, pairing: str) -> None:
+        """記下這次回覆的帳號標記。沒有標記的回覆把舊的也忘掉，不會替舊的重新計時。"""
+        if account is None:
+            self._account = LEASE_TOUKA_OLD
+        elif account == ACCOUNT_UNKNOWN:
+            self._account = LEASE_ACCOUNT_UNREAD
+        else:
+            mark = None if account == ACCOUNT_BLOCKED else account
+            self._account = _SeenAccount(mark, pairing, self._clock())
+
     # --- 輪詢 ---
 
     def run(self, stop: threading.Event) -> None:
@@ -356,8 +404,14 @@ class HelperService:
             return False
         self._last_had_job = False
         reported = self._lease.report() if self._lease is not None else None
+        pairing = client.pairing_fingerprint()
         try:
-            self._handle(client.poll(lease=reported), reported)
+            response = client.poll(lease=reported)
+            if pairing != self.pairing_fingerprint():
+                # 等回覆的時候換了配對：這是上一個配對的回覆，整份不理
+                return True
+            self._note_account(response.account, pairing)
+            self._handle(response, reported)
         except AuthLost:
             # 打招呼核對過之後才送權杖；但 401 本身沒有章，打招呼之後才佔到埠的程式也回得出來，
             # 最壞讓小幫手放棄手上的工作、顯示「尚未配對」（只會少做；ADR-0353 後果）
@@ -382,6 +436,12 @@ class HelperService:
             self.state = STATE_UPGRADE_NEEDED
             self._reporter.connection_lost()
             return False
+        except LeaseNotAccepted:
+            # 退回舊的 Touka 映像：忘掉標記，租約暫停，下一次不帶租約就連得上
+            self._account = LEASE_TOUKA_OLD
+            self.state = STATE_OFFLINE
+            self._reporter.connection_lost()
+            return False
         except ConnectionLost:
             self.state = STATE_OFFLINE
             self._reporter.connection_lost()
@@ -397,15 +457,17 @@ class HelperService:
     def _end_lease_if_asked(self, end: EndLease | None, reported: tuple[str, int] | None) -> None:
         """Touka 要結束租約：只結束這一次 poll 回報的那一個。
 
-        ``null`` 是 Touka 那邊本人驗證不 OK；這次沒回報租約時，``null`` 和別的編號都不理會，
-        只在開始要求時記一筆（Touka 每次 poll 都可能送，不能洗版）。
+        ``null`` 只有 3b 那一版的 Touka 會送，算同一種結束。這次沒回報租約時，``null`` 和別的編號
+        都不理會，只在開始要求時記一筆（Touka 每次 poll 都可能送，不能洗版）。
         """
         ended = False
-        if end is not None and reported is not None and self._lease is not None:
-            if end.lease_id is None:
-                ended = self._lease.end_if(reported[0], REASON_TOUKA_STEP_UP)
-            elif end.lease_id == reported[0]:
-                ended = self._lease.end_if(reported[0], REASON_TOUKA)
+        if (
+            end is not None
+            and reported is not None
+            and self._lease is not None
+            and end.lease_id in (None, reported[0])
+        ):
+            ended = self._lease.end_if(reported[0], REASON_TOUKA)
         asked = end is not None and not ended
         if asked and not self._end_lease_asked:
             logger.info("Touka asked to end the lease; there is no such lease here")
@@ -437,7 +499,9 @@ class HelperService:
         self._reporter.record(revision, exposed=exposed, ok=ok)
 
     def _handle(self, response: PollResponse, reported: tuple[str, int] | None = None) -> None:
-        # 先結束租約再處理工作：同一個回覆裡的工作不能用到 Touka 剛要求結束的租約
+        # 先結束租約再處理工作：同一個回覆裡的工作不能用到帳號剛變了、或 Touka 剛要求結束的租約
+        if self._lease is not None:
+            self._lease.recheck()
         self._end_lease_if_asked(response.end_lease, reported)
         self._grants.set_mount_roots(response.host_mount_roots)
         exposed = self._grants.helper_is_exposed()

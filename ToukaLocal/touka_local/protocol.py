@@ -34,6 +34,12 @@ ACTIONS: Final = (
 RESULT_STATUSES: Final = ("ok", "refused", "error")
 POLL_REQUEST_FIELDS: Final = frozenset({"protocol", "helper_version", "helper_nonce", "lease"})
 POLL_RESPONSE_FIELDS: Final = frozenset({"job", "cancelled", "host_mount_roots", "end_lease"})
+# 帳號標記（ADR-0353 PR 3c-2）：Touka 只送給 0.8.3 以上的小幫手，更舊的 Touka 不送。
+# 是 64 個十六進位字元，或下面兩個字；只拿來比和開租約時同不同
+OPTIONAL_POLL_RESPONSE_FIELDS: Final = frozenset({"account"})
+ACCOUNT_BLOCKED: Final = "blocked"
+ACCOUNT_UNKNOWN: Final = "unknown"
+ACCOUNT_MARK: Final = re.compile(r"[0-9a-f]{64}")
 # 協議第 5 版：先打招呼（不帶權杖），Touka 用配對鑰匙推導的鑰匙蓋章回來，核對過才送權杖。
 # 打招呼的格式永久不變；版本不同時送給 Touka 記錄的 poll 也只帶版號與小幫手版本。
 HELLO_REQUEST_FIELDS: Final = frozenset({"protocol", "helper_nonce", "key_id"})
@@ -43,7 +49,7 @@ MISMATCH_POLL_FIELDS: Final = frozenset({"protocol", "helper_version"})
 SIGNATURE_HEADER: Final = "X-Touka-Local-Signature"
 LEASE_FIELDS: Final = frozenset({"id", "remaining_seconds"})
 END_LEASE_FIELDS: Final = frozenset({"lease_id"})
-MAX_LEASE_SECONDS: Final = 24 * 60 * 60
+MAX_LEASE_SECONDS: Final = 7 * 24 * 60 * 60
 # 小幫手看得懂的 Touka 錯誤（``detail.code`` 是名稱字串）
 ERROR_NOT_PAIRED: Final = "LOCAL_HELPER_NOT_PAIRED"
 ERROR_NEEDS_NEW_PAIRING: Final = "LOCAL_HELPER_NEEDS_NEW_PAIRING"
@@ -107,7 +113,10 @@ class Job:
 
 @dataclass(frozen=True)
 class EndLease:
-    """Touka 要小幫手結束租約。``lease_id`` 是 None 時不論哪個租約都結束。"""
+    """Touka 要小幫手結束租約。
+
+    ``lease_id`` 是 None 時不論哪個租約都結束：現在的 Touka 不送，3b 那一版還會送，所以照收。
+    """
 
     lease_id: str | None
 
@@ -120,6 +129,8 @@ class PollResponse:
     cancelled: tuple[str, ...]
     host_mount_roots: tuple[str, ...]
     end_lease: EndLease | None = None
+    # 回覆裡沒有這個欄位（舊的 Touka）是 None
+    account: str | None = None
 
 
 def _text_list(value: object) -> tuple[str, ...]:
@@ -187,9 +198,23 @@ def _parse_end_lease(value: object) -> EndLease | None:
     return EndLease(lease_id)
 
 
+def _parse_account(payload: dict[str, Any]) -> str | None:
+    if "account" not in payload:
+        return None
+    value = payload["account"]
+    if not isinstance(value, str) or (
+        value not in (ACCOUNT_BLOCKED, ACCOUNT_UNKNOWN) and ACCOUNT_MARK.fullmatch(value) is None
+    ):
+        raise ProtocolError
+    return value
+
+
 def parse_poll_response(payload: object) -> PollResponse:
-    """解析輪詢回應，多一個或少一個欄位都拒絕。"""
-    if not isinstance(payload, dict) or set(payload) != POLL_RESPONSE_FIELDS:
+    """解析輪詢回應：四個欄位一個都不能少，只多得了 ``account``，其他都拒絕。"""
+    if (
+        not isinstance(payload, dict)
+        or set(payload) - OPTIONAL_POLL_RESPONSE_FIELDS != POLL_RESPONSE_FIELDS
+    ):
         raise ProtocolError
     raw_job = payload["job"]
     return PollResponse(
@@ -197,6 +222,7 @@ def parse_poll_response(payload: object) -> PollResponse:
         cancelled=_text_list(payload["cancelled"]),
         host_mount_roots=_text_list(payload["host_mount_roots"]),
         end_lease=_parse_end_lease(payload["end_lease"]),
+        account=_parse_account(payload),
     )
 
 

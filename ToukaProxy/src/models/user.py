@@ -1,5 +1,7 @@
 """User models for ToukaProxy."""
 
+import hashlib
+import json
 from collections.abc import Iterable
 from typing import Any
 
@@ -70,6 +72,9 @@ class User(UserBase):
     # P3（認證縫）：最近一次登出/撤銷的 epoch 秒＝access 撤銷水位（與 password_changed_at
     # 取 max）。此前簽發的 access token 立即失效——登出即撤，不再殘活至 1h 自然過期。
     tokens_revoked_at: int | None = None
+    # 最近一次還原備份的隨機編號，還原腳本寫（ADR-0353 PR 3c-2）：本機租約靠它收回。
+    # 不是時間、不併入上面的水位，不會把人登出
+    restore_id: str | None = None
     # 以下四個是升級前「一個帳號一張續期卡」的欄位，只給升級前沒有 sid 的舊卡轉換用。
     refresh_token_exp: int | None = None
     refresh_token_jti: str | None = None      # P13 fix: jti for replay detection
@@ -86,6 +91,14 @@ class User(UserBase):
     def latest_refresh_exp(self) -> int | None:
         """這個帳號最晚的續期卡到期時間。"""
         return latest_refresh_exp(self.refresh_sessions, self.refresh_token_exp)
+
+    def account_mark(self) -> str:
+        """帳號狀態的指紋：改過密碼、撤銷過所有登入、還原過備份就不同（ADR-0353 PR 3c-2）。
+
+        只拿來比同不同，不比先後，所以不受兩邊時鐘的差距影響。停權與角色要另外看。
+        """
+        state = [self.id, self.password_changed_at, self.tokens_revoked_at, self.restore_id]
+        return hashlib.sha256(json.dumps(state).encode("ascii")).hexdigest()
 
 class UserOut(UserBase):
     """User model for public API responses, excluding sensitive data."""

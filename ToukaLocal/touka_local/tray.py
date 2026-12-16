@@ -42,7 +42,8 @@ ICON_PNG: Final = {
 }
 
 # 選單不核准、不放寬任何事。「結束」先叫出主視窗，確認框和說明才看得到。
-# 開租約只叫出主視窗並展開驗證欄位，要在主視窗輸入驗證碼；全部停止只會收回、停下（ADR-0353 PR 3c-1）
+# 開租約只叫出主視窗、跳確認框，按確定才開；全部停止只會收回、停下（ADR-0353 PR 3c-2）。
+# 沒有名稱的是分隔線：想緊急停止的人不會點錯一格變成開租約
 STEP_SHOW: Final = "show"
 STEP_LEASE: Final = "lease"
 STEP_STOP_ALL: Final = "stop_all"
@@ -50,7 +51,9 @@ STEP_QUIT: Final = "quit"
 MENU: Final = (
     (TRAY_OPEN_LABEL, (STEP_SHOW,)),
     (TRAY_LEASE_LABEL, (STEP_SHOW, STEP_LEASE)),
+    ("", ()),
     (TRAY_STOP_ALL_LABEL, (STEP_STOP_ALL,)),
+    ("", ()),
     (QUIT_LABEL, (STEP_SHOW, STEP_QUIT)),
 )
 

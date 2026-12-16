@@ -17,6 +17,7 @@ import io
 import json
 import os
 import re
+import secrets
 import shutil
 import string
 import subprocess
@@ -115,6 +116,8 @@ USERS_FILENAME = "users.json"
 EXAMPLE_SUFFIX = ".example"
 STEP_UP_SESSION_FIELDS = ("verified_at", "fresh_ticket", "webauthn_challenge", "pending_reconfirm")
 STEP_UP_USER_FIELDS = ("pending_totp", "pending_webauthn")
+# 每次還原換一個的隨機編號，寫進每個帳號（ADR-0353 PR 3c-2）：本機租約靠它收回
+RESTORE_ID_FIELD = "restore_id"
 # 還原比對（PR 1b）讀寫的欄位
 STEP_UP_MERGE_FIELDS = (
     "totp", "webauthn", "secret_sealed", "last_counter", "needs_reconfirm", "credential_id",
@@ -474,7 +477,8 @@ def scrub_step_up_verification(
     不存在是 None）比對：同一個留著（計數取大）、不同或只有備份有的待確認、只有還原前有的帶過來並
     待確認、恢復碼取交集、還原前已關閉的移除、方式版本取大加一；備份裡沒有任何帳號還在（重灌後
     還原）時保留備份的恢復碼。備份沒有 ``step_up`` 的帳號補成空的再比。整份還原前看不懂（或
-    ``prior_unreadable``）時全部待確認、恢復碼清空。備份讀不懂就原樣回傳，Proxy 讀到壞檔會拒絕；
+    ``prior_unreadable``）時全部待確認、恢復碼清空。每個帳號另外寫一個這次還原的隨機編號，開著的
+    本機租約會因此結束（ADR-0353）。備份讀不懂就原樣回傳，Proxy 讀到壞檔會拒絕；
     解析成功之後的例外交給呼叫端中止整個還原（寫任何東西之前）。
     """
     try:
@@ -490,9 +494,11 @@ def scrub_step_up_verification(
     reinstall = not unreadable and not skipped and not any(_user_id(u) in before for u in users)
     taken = _backup_key_ids(users)
     at = int(time.time())
+    restore_id = secrets.token_hex(16)
     for user in users:
         if not isinstance(user, dict):
             continue
+        user[RESTORE_ID_FIELD] = restore_id
         sessions = user.get("refresh_sessions")
         for session in sessions if isinstance(sessions, list) else []:
             if isinstance(session, dict):
