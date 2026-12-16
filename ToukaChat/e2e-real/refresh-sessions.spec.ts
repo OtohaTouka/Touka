@@ -1,8 +1,8 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { logOut, newSoulAccount, PASSWORD } from "./lib/activity";
 import { adminLogin } from "./lib/api";
-import { API_ORIGIN, WEB_ORIGIN } from "./lib/constants";
-import { composer, loginInBrowser, shot, sideMenuButton, submitLogin } from "./lib/ui";
+import { API_ORIGIN, FAKE_TEXT_REPLY, WEB_ORIGIN } from "./lib/constants";
+import { composer, loginInBrowser, selectSoul, sendMessage, shot, sideMenuButton, submitLogin } from "./lib/ui";
 
 const REFRESH_COOKIE = "refresh_token";
 const PROJECT_LIST_URL = "**/v1/ui/projects/list";
@@ -182,11 +182,17 @@ test("登出後換帳號：上一個帳號晚到的 401 不會把新登入踢出
   await submitLogin(page, second.email, PASSWORD);
 
   await context.clearCookies({ name: REFRESH_COOKIE }); // 登出的回應比登入晚到時的樣子
+  const sentAfterRelease: string[] = [];
+  page.on("request", (request) => sentAfterRelease.push(new URL(request.url()).pathname));
   const late = page.waitForResponse((response) => response.url().endsWith("/v1/ui/projects/list") && response.status() === 401);
   release();
   await late;
-  await page.waitForLoadState("networkidle");
+  // 新登入照樣能聊；這段時間夠舊請求的 401 發作
+  await selectSoul(page, "LateSecondSoul");
+  await sendMessage(page, "換了帳號之後的一則");
+  await expect(page.getByText(FAKE_TEXT_REPLY).first()).toBeVisible();
   expect(new URL(page.url()).pathname).not.toContain("login");
-  await expect(composer(page)).toBeVisible();
+  expect(sentAfterRelease).not.toContain("/v1/auth/refresh");
+  expect(sentAfterRelease).not.toContain("/v1/ui/projects/list");
   await shot(page, info, "second-account-stays");
 });

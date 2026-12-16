@@ -26,10 +26,10 @@ import { getSystemEpoch } from '../time_utils';
 const fetchMock = vi.fn();
 const onExpired = vi.fn();
 
-function makeJwt(expEpochSec: number): string {
+function makeJwt(expEpochSec: number, sub = 'u'): string {
   const b64url = (o: object) =>
     btoa(JSON.stringify(o)).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-  return `h.${b64url({ sub: 'u', exp: expEpochSec })}.s`;
+  return `h.${b64url({ sub, exp: expEpochSec })}.s`;
 }
 function nowSec(): number {
   return Math.floor(getSystemEpoch() / 1000);
@@ -178,7 +178,7 @@ describe('fetchTouka 帶卡 401 一次性續期重送（修復 2）', () => {
   });
 });
 
-describe('上一個登入送出的請求晚到 401，不動現在的登入（ADR-0144 2026-12-17 修訂）', () => {
+describe('請求只屬於送出它的那次登入（ADR-0144 2026-12-17 修訂）', () => {
   // 登出後馬上換帳號：排隊中的舊請求帶著已登出的卡，401 說的是舊卡，不是現在這張
   const heldRequest = () => {
     const held = Promise.withResolvers<Response>();
@@ -232,6 +232,81 @@ describe('上一個登入送出的請求晚到 401，不動現在的登入（ADR
 
     expect(onError).toHaveBeenCalledTimes(1);
     untouched(second);
+  });
+
+  // 同一個瀏覽器的另一個分頁換了帳號：cookie 是共用的，續期拿到的是別人的卡
+  const renewedAsSomeoneElse = (): string => {
+    const other = makeJwt(nowSec() + 7200, 'someone-else');
+    setAccessToken(makeJwt(nowSec() + 3600));
+    fetchMock.mockResolvedValueOnce(status(401)).mockResolvedValueOnce(refreshResponse(other))
+      .mockResolvedValue(okResponse());
+    return other;
+  };
+
+  it('續期拿到別人的卡：不用它重送這個請求', async () => {
+    const other = renewedAsSomeoneElse();
+
+    const resp = await fetchTouka('http://x', '/v1/ui/projects/save', { method: 'POST', body: '{}' });
+
+    expect(resp.status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(2); // 原請求、續期
+    expect(getAccessToken()).toBe(other);
+  });
+
+  it('續期拿到別人的卡：聊天串流也不重送', async () => {
+    renewedAsSomeoneElse();
+    const onError = vi.fn();
+
+    await fetchChatStream(
+      [{ role: 'user', content: 'hi' }],
+      { provider: 'proxy', baseUrl: 'http://x', model: 'gemini-2.5-flash', protocol: 'openai' },
+      () => {}, () => {}, onError,
+    );
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('送出前等續期時換了帳號：不帶新帳號的卡送出', async () => {
+    const held = Promise.withResolvers<Response>();
+    fetchMock.mockReturnValueOnce(held.promise).mockResolvedValue(status(401));
+    setAccessToken(makeJwt(nowSec() - 10)); // 過期：送出前先續期
+    const late = fetchTouka('http://x', '/v1/ui/projects/save', { method: 'POST', body: '{}' });
+    const second = switchAccount();
+    held.resolve(status(401));
+
+    expect((await late).status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(2); // 續期、原請求
+    const sent = new Headers((fetchMock.mock.calls[1][1] as RequestInit).headers);
+    expect(sent.has('Authorization')).toBe(false);
+    expect(onExpired).not.toHaveBeenCalled();
+    expect(getAccessToken()).toBe(second);
+  });
+
+  it('舊路徑 404：等回應時換了帳號就不改打 /v1', async () => {
+    const held = heldRequest();
+    const late = fetchTouka('http://x', '/editor/files');
+    const second = switchAccount();
+    held.resolve(status(404));
+
+    expect((await late).status).toBe(404);
+    untouched(second);
+  });
+
+  it('舊路徑 404：沒換帳號照舊帶卡改打 /v1；沒帶卡的請求不受影響', async () => {
+    const held = heldRequest();
+    fetchMock.mockReset().mockReturnValueOnce(held.promise).mockResolvedValue(okResponse());
+    const late = fetchTouka('http://x', '/editor/files');
+    held.resolve(status(404));
+    expect((await late).ok).toBe(true);
+
+    clearAccessToken();
+    const heldCardless = Promise.withResolvers<Response>();
+    fetchMock.mockReset().mockReturnValueOnce(heldCardless.promise).mockResolvedValue(okResponse());
+    const cardless = fetchTouka('http://x', '/editor/files');
+    setAccessToken(makeJwt(nowSec() + 3600));
+    heldCardless.resolve(status(404));
+    expect((await cardless).ok).toBe(true);
   });
 });
 

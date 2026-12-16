@@ -432,6 +432,10 @@ export async function fetchTouka(
     const cleanPath = path.startsWith('/') ? path : '/' + path;
     const { requestScope, nonStreaming, credentialEpoch: _credentialEpoch, ...requestOptions } = options;
     assertRequestScope(requestScope, proxyUrl, options);
+    // 一個請求只屬於送出它的那次登入：中途登出或換了帳號（別的分頁換的也算），不拿新的卡送出或重送，
+    // 晚到的 401 也不拿來判斷現在的登入（ADR-0144 修訂）。同一個人續期，世代不變。
+    const generation = _tokenGeneration;
+    const sameLogin = () => generation === _tokenGeneration;
 
     // 批1 ①：送出前 token 續期——已登入且 access token（將）過期時，先 single-flight
     // refresh 再送。根因：本機 LDH 對「帶過期人類 token」的請求不回 401，而是靜默降級成
@@ -449,9 +453,8 @@ export async function fetchTouka(
     // 1. 送卡：從記憶體獲取並注入 Token (P4 fix: no longer localStorage)
     // usedModuleToken＝本請求帶的是「模組管理的人類卡」（呼叫端自帶 Authorization
     // 者除外）——僅這類請求適用修復 2 的 401 續期重送。
-    const moduleToken = cardFor(proxyUrl);
+    const moduleToken = sameLogin() ? cardFor(proxyUrl) : null;
     const usedModuleToken = !!moduleToken && !headers.has('Authorization');
-    const sentGeneration = _tokenGeneration;
     if (usedModuleToken) {
         headers.set('Authorization', `Bearer ${moduleToken}`);
     }
@@ -500,18 +503,16 @@ export async function fetchTouka(
         // 但已失效，送出前續期攔不到）→ single-flight 續期一次並以新卡重送一次。
         // 續期也被判死時 refreshAccessToken 已清卡＋通知導回登入，這裡原樣回傳 401。
         // auth 端點除外：登入失敗等 401 是正常業務回應，不得觸發續期。
-        // 送出之後登出或換了帳號：401 說的是舊卡，不拿來判斷現在的登入，也不用新的卡重送舊請求。
-        if (resp.status === 401 && usedModuleToken && sentGeneration === _tokenGeneration &&
-            !_retried && !isAuthEndpoint(cleanPath)) {
+        if (resp.status === 401 && usedModuleToken && sameLogin() && !_retried && !isAuthEndpoint(cleanPath)) {
             const freshToken = await refreshAccessToken(proxyUrl);
             assertRequestScope(requestScope, proxyUrl, options);
-            if (freshToken) {
+            if (freshToken && sameLogin()) {
                 return await fetchTouka(proxyUrl, path, options, true);
             }
         }
 
         // 僅在路徑尚未包含 /v1 且發生 404 時嘗試自動回退
-        if (resp.status === 404 && !cleanPath.startsWith('/v1')) {
+        if (resp.status === 404 && !cleanPath.startsWith('/v1') && (!usedModuleToken || sameLogin())) {
             return await fetchTouka(proxyUrl, '/v1' + cleanPath, options, _retried);
         }
         return resp;
@@ -730,7 +731,7 @@ export async function fetchChatStream(
                 signal
             });
         };
-        const sentGeneration = _tokenGeneration;
+        const generation = _tokenGeneration;
         let response = await sendStream();
 
         // --- [認證全鏈路整合：Streaming 模式領卡] ---
@@ -747,10 +748,10 @@ export async function fetchChatStream(
 
         // 修復 2（ADR-0144）：帶模組卡串流被判 401 → single-flight 續期一次重送
         //（改密碼撤銷等「未過期但已失效」情境）。續期死＝handler 已通知導回登入，
-        // 走下方 !response.ok 的既有錯誤路徑（onError）。送出之後換了登入就不續期（同 fetchTouka）。
-        if (provider === 'proxy' && response.status === 401 && sentGeneration === _tokenGeneration && cardFor(baseUrl)) {
+        // 走下方 !response.ok 的既有錯誤路徑（onError）。換了登入就不續期、不重送（同 fetchTouka）。
+        if (provider === 'proxy' && response.status === 401 && generation === _tokenGeneration && cardFor(baseUrl)) {
             const freshToken = await refreshAccessToken(baseUrl);
-            if (freshToken) {
+            if (freshToken && generation === _tokenGeneration) {
                 response = await sendStream();
             }
         }
