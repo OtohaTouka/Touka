@@ -113,6 +113,8 @@ class _Answer:
         self.length = missing
 
     def read(self, amount: int) -> bytes:
+        # 和 http.client 一樣：沒讀完的算在 length
+        self.length += max(len(self._body) - amount, 0)
         return self._body[:amount]
 
 

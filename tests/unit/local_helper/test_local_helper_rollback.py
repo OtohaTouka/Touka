@@ -236,3 +236,118 @@ def test_every_refusal_has_words(code: str) -> None:
 @pytest.mark.parametrize("code", [versions.SWITCH_PYTHON, versions.SWITCH_STATE])
 def test_what_needs_a_reinstall_says_where(code: str) -> None:
     assert versions.REINSTALL_HELP in refusal_text(code)
+
+
+# --- 換上剛下載好的新版（ADR-0358 B）。呼叫的人說什麼都不信，只看磁碟上核對過的 ---
+
+
+def _newest(two: Two, **fields: object) -> str:
+    """從 GitHub 放好、還沒換上的那一版。兩版的清單除了 ``fields`` 都一樣。"""
+    return two.maker.add("newest", **{"version": "0.9.2", "security_level": 2, **fields})
+
+
+def _not_adopted(two: Two, digest: str) -> str:
+    before = two.pointer()
+    with pytest.raises(Refused) as caught:
+        two.book.adopt(digest)
+    assert two.pointer() == before
+    assert two.book.switched is None
+    assert (two.helper / versions.folder_name(two.old)).is_dir()
+    return caught.value.code
+
+
+def test_a_new_version_takes_over_and_this_one_can_come_back(maker: VersionMaker) -> None:
+    two = Two(maker)
+    newest = _newest(two)
+    two.book.adopt(newest)
+    assert two.pointer() == Pointer(newest, two.new)
+    assert two.book.switched is not None
+    assert two.book.switched.version == "0.9.2"
+    folders = {entry.name for entry in two.helper.iterdir() if entry.is_dir()}
+    assert folders == {versions.folder_name(newest), versions.folder_name(two.new)}
+    # 重開之前不再換
+    assert _not_adopted_again(two, newest) == VERSION_CHANGED
+
+
+def _not_adopted_again(two: Two, digest: str) -> str:
+    with pytest.raises(Refused) as caught:
+        two.book.adopt(digest)
+    return caught.value.code
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"version": "0.9.1"},
+        {"version": "0.9.0"},
+        {"version": "0.8.10"},
+        {"security_level": 1},
+        {"python": "3.14.9"},
+        {"python_sha256": "0" * 64},
+        {"layout": versions.LAYOUT + 1},
+    ],
+)
+def test_only_a_real_upgrade_takes_over(maker: VersionMaker, fields: dict[str, object]) -> None:
+    two = Two(maker)
+    assert _not_adopted(two, _newest(two, **fields)) == VERSION_CHANGED
+
+
+def test_a_version_that_reads_fewer_records_does_not_take_over(maker: VersionMaker) -> None:
+    two = Two(maker)
+    two.new = maker.add("new", version="0.9.1", security_level=2, state_format=2)
+    maker.point(two.new, two.old)
+    two.book = VersionBook(maker.helper, two.new)
+    assert _not_adopted(two, _newest(two)) == VERSION_CHANGED
+
+
+@pytest.mark.parametrize("why", ["damaged", "missing", "installed meanwhile", "pointer broken"])
+def test_the_disk_is_checked_again_before_taking_over(maker: VersionMaker, why: str) -> None:
+    two = Two(maker)
+    newest = _newest(two)
+    if why == "damaged":
+        (two.helper / versions.folder_name(newest) / "touka_local" / "app.py").write_bytes(b"x")
+    elif why == "missing":
+        newest = "0" * 64
+    elif why == "installed meanwhile":
+        maker.point(maker.add("other", version="0.9.5"), two.new)
+    else:
+        (two.helper / versions.POINTER_FILE).write_bytes(b"{")
+        assert _not_adopted_again(two, newest) == VERSION_CHANGED
+        return
+    assert _not_adopted(two, newest) == VERSION_CHANGED
+
+
+def test_the_version_before_coming_back_as_an_update_is_not_deleted(maker: VersionMaker) -> None:
+    """換回過一次之後，那一版重新下載再換上：它同時是「原本的上一版」。"""
+    two = Two(maker)
+    newest = _newest(two)
+    maker.point(two.new, newest)
+    two.book.adopt(newest)
+    assert two.pointer() == Pointer(newest, two.new)
+    assert versions.open_current(two.helper).name == versions.folder_name(newest)
+
+
+def test_a_pointer_that_cannot_be_written_keeps_both(
+    maker: VersionMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    two = Two(maker)
+
+    def full(_path: object, _text: str) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(rollback, "durable_replace_text", full)
+    assert _not_adopted(two, _newest(two)) == VERSION_WRITE
+
+
+def test_a_locked_old_folder_does_not_undo_the_update(
+    maker: VersionMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    two = Two(maker)
+    newest = _newest(two)
+
+    def locked(_folder: object) -> None:
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(rollback, "remove_tree", locked)
+    two.book.adopt(newest)
+    assert two.pointer() == Pointer(newest, two.new)
