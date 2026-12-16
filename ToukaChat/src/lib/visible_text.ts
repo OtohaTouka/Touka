@@ -34,6 +34,14 @@ function escape(ch: string): string {
     return code <= BMP_LAST ? `${BACKSLASH}u${hex.padStart(4, '0')}` : `${BACKSLASH}U${hex.padStart(8, '0')}`;
 }
 
+/** 看起來是空白、類別卻不在上面的字元：韓文填充字、組合字連接符等預設可忽略的，以及點字空白。 */
+const BLANK_LOOKING = /[\p{Default_Ignorable_Code_Point}\u2800]/u;
+
+/** 同 `showHidden`，另外標出看起來是空白的字元（授權清單的原話，ADR-0357；開發者通道的規則不變）。 */
+export function showHiddenAndBlank(text: string, keep: string): string {
+    return Array.from(showHidden(text, keep), (ch) => (!keep.includes(ch) && BLANK_LOOKING.test(ch) ? escape(ch) : ch)).join('');
+}
+
 /** `keep` 裡的字元照留，其他看不見的字元換成跳脫碼；先把 CRLF 換成換行（Windows 貼來的錯誤訊息）。 */
 export function showHidden(text: string, keep: string): string {
     let out = '';

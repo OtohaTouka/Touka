@@ -62,9 +62,9 @@
 
 ## 專案側欄的「不用再問的事」（授權清單，ADR-0357 PR-B1）
 
-- 右側「專案」分頁在「給審查員的規則」上面多一區 `ProjectReviewGrants`：逐筆顯示完整原話、標明「審查員的理解」的範圍、整個專案或只限那段對話、日期，以及出處（還在清單裡的對話可以點過去）。一筆都沒有時整區不顯示；讀不到時說讀不到。刪除先用 `Dialog` 確認，裡面再顯示一次原話。
-- 原話與範圍經 `showHidden` 把看不見的字元標成跳脫碼（換行、tab、表情符號的樣式字元照留）。
-- 資料層 `useProjectReviewGrants(projectId, refresh)` 回 `{grants, failed, remove}`，經 `fetchTouka` 打 `GET`／`DELETE /v1/ui/projects/{id}/review-grants`。403 當成沒有這一區、不算錯誤；側欄的重新整理鈕讓 `refresh` 加一就重讀；只收最後一次讀取的結果，晚到的舊回應不會把刪掉的放回來。
+- 右側「專案」分頁在「給審查員的規則」上面多一區 `ProjectReviewGrants`：逐筆顯示完整原話、標明「審查員的理解」的範圍、整個專案或只限那段對話、日期，以及出處（還在清單裡的對話可以點過去）。一筆都沒有時整區不顯示；讀不到時說讀不到與原因。刪除先用 `Dialog` 確認，裡面再寫一次原話與範圍。
+- 原話與範圍經 `lib/visible_text.showHiddenAndBlank` 把看不見的、看起來是空白的字元標成跳脫碼（換行、tab、表情符號的樣式字元照留），連續的空行縮成一行。
+- 資料層 `useProjectReviewGrants(projectId, refresh)` 回 `{grants, failed, code?, remove}`，經 `fetchTouka` 打 `GET`／`DELETE /v1/ui/projects/{id}/review-grants`。`AUTH_PERMISSION_DENIED` 當成沒有這一區、不算錯誤，其他失敗（含要先完成本人驗證的 403）`failed`；刪除遇到 404 算刪掉了；側欄的重新整理鈕讓 `refresh` 加一就重讀；只收最後一次讀取的結果，晚到的舊回應不會把刪掉的放回來。
 
 ## 專案頁的下載按鈕（ADR-0332 PR B）
 

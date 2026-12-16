@@ -34,16 +34,20 @@ test("專案側欄：看授權、打開出處、刪掉一筆", async ({ page }, 
   await expect(first).toContainText("審查員的理解： 在這個專案執行 npm test");
   await shot(page, info, "list", panel);
 
+  const opened = page.locator('[aria-current="true"]').filter({ hasText: "說這句話的對話" });
+  await expect(opened).toHaveCount(0);
   await first.getByRole("button", { name: "打開說這句話的對話：說這句話的對話" }).click();
+  await expect(opened).toHaveCount(1);
   await expect(panel.getByRole("listitem")).toHaveCount(2); // 換到同一個專案的另一段對話，清單一樣
-  await first.getByRole("button", { name: "刪除" }).click();
+  await first.getByRole("button", { name: "刪除授權：在這個專案執行 npm test" }).click();
   const dialog = page.getByRole("dialog", { name: "刪掉這筆授權？" });
   await expect(dialog).toContainText(QUOTE);
   await shot(page, info, "confirm", dialog);
   await dialog.getByRole("button", { name: "刪掉" }).click();
   await expect(panel.getByRole("listitem")).toHaveCount(1);
+  const reread = page.waitForResponse((res) => res.url().endsWith("/review-grants") && res.request().method() === "GET");
   await page.getByRole("button", { name: "重新整理專案資料" }).click();
-  await page.waitForLoadState("networkidle");
+  expect((await (await reread).json()).grants.map((grant: { id: string }) => grant.id)).toEqual(["g2"]);
   await expect(panel.getByRole("listitem")).toHaveCount(1);
   await expect(panel).toContainText(OTHER_QUOTE);
 });

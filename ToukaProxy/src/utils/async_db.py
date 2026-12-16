@@ -59,6 +59,7 @@ from .tool_records import RECORD_BRIEF, annotate_history
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
 
+    from src.models.review_grants import ReviewGrantView
     from src.models.session_persistence import PersistedStreamAdmission, SaveResult
 
     from .owner_message import ProjectScopeNow, SentState
@@ -96,6 +97,11 @@ def get_restore_pending_path() -> Path:
 def _require_no_pending_restore() -> None:
     if resource_manager.exists(get_restore_pending_path()):
         raise ConversationSearchError("internal_error")
+
+
+def _refuse_during_restore() -> None:
+    if resource_manager.exists(get_restore_pending_path()):
+        raise ToukaException(ErrorCode.SYSTEM_RESTORE_IN_PROGRESS)
 
 
 @asynccontextmanager
@@ -1003,6 +1009,27 @@ class SessionService:
         return None if resource_manager.exists(get_restore_pending_path()) else scope
 
     @staticmethod
+    async def current_review_grants(project_id: str) -> list[ReviewGrantView]:
+        """這個專案現在有效的授權清單（ADR-0357）；還原還沒收尾時丟例外，不當成沒有.
+
+        先讀再看標記，和 ``project_scope_now`` 同一個理由。
+        """
+        async with get_async_db() as db:
+            current = await review_grants_db.list_current(db, project_id)
+        _refuse_during_restore()
+        return current
+
+    @staticmethod
+    async def revoke_review_grant(project_id: str, grant_id: str, revoked_by: str) -> bool:
+        """撤銷一筆；沒有這一筆回 False。還原還沒收尾時丟例外：剛寫進去的可能被備份蓋掉."""
+        async with get_async_db() as db:
+            await db.execute("BEGIN IMMEDIATE")
+            found = await review_grants_db.revoke_one(db, project_id, grant_id, revoked_by)
+            await db.commit()
+        _refuse_during_restore()
+        return found
+
+    @staticmethod
     async def get_all_projects() -> list[dict[str, Any]]:
         """獲取所有專案（依更新時間排序）；專案世代的欄位只給伺服器用，不帶出去。"""
         internal = sent_messages_db.PROJECT_INTERNAL_COLUMNS
@@ -1865,7 +1892,7 @@ async def init_db_async() -> None:
         if "reviewer_rules" not in proj_columns:
             await db.execute("ALTER TABLE projects ADD COLUMN reviewer_rules TEXT")
         await sent_messages_db.prepare_tables(db)  # 送出紀錄與專案世代（ADR-0357）
-        await review_grants_db.create_tables(db)
+        await review_grants_db.create_table(db)
 
         await db.commit()
     logger.info("📁 Async Database initialized at %s", get_db_path())

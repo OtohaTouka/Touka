@@ -6,6 +6,7 @@
 - 看、刪：人類的專案主人或人類管理員（管理員代打、靈魂、Debugger 都不行），和專案的審查規則同一個
   條件。清單是某個人說過的原話，所以看得到專案的其他人也不能看。
 - 刪是往嚴的方向，不必當下驗證（ADR-0352 的撤銷類）。
+- 還原還沒收尾時兩個都回 409：這時讀到的可能是備份裡的清單，刪的也可能被蓋掉。
 """
 
 from __future__ import annotations
@@ -21,8 +22,7 @@ from src.services.authorization_gateway import (
     can_edit_project_reviewer_rules,
     require_authenticated,
 )
-from src.utils import review_grants_db
-from src.utils.async_db import get_async_db, session_service
+from src.utils.async_db import session_service
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/ui", tags=["Project review grants"])
@@ -44,8 +44,7 @@ async def list_review_grants(
 ) -> ReviewGrantList:
     """這個專案現在有效的清單，新的在前."""
     await _refuse_unless_manager(identity, project_id)
-    async with get_async_db() as db:
-        return ReviewGrantList(grants=await review_grants_db.list_current(db, project_id))
+    return ReviewGrantList(grants=await session_service.current_review_grants(project_id))
 
 
 @router.delete("/projects/{project_id}/review-grants/{grant_id}")
@@ -56,11 +55,8 @@ async def delete_review_grant(
 ) -> dict[str, str]:
     """刪掉一筆：之後的審查看不到它，同一則原話也不能再當依據."""
     await _refuse_unless_manager(identity, project_id)
-    async with get_async_db() as db:
-        await db.execute("BEGIN IMMEDIATE")
-        if not await review_grants_db.revoke_one(db, project_id, grant_id, identity.agent_id):
-            raise ToukaException(ErrorCode.SESSION_NOT_FOUND, detail_override=_GRANT_NOT_FOUND)
-        await db.commit()
+    if not await session_service.revoke_review_grant(project_id, grant_id, identity.agent_id):
+        raise ToukaException(ErrorCode.SESSION_NOT_FOUND, detail_override=_GRANT_NOT_FOUND)
     logger.info(
         "AUDIT: %s revoked review grant %r of project %r", identity.agent_id, grant_id, project_id
     )

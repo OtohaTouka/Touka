@@ -54,6 +54,15 @@ describe('useProjectReviewGrants', () => {
   });
 
   it.each([
+    ['要先完成本人驗證', 403, 'AUTH_STEP_UP_REQUIRED'],
+    ['還原還沒收尾', 409, 'SYSTEM_RESTORE_IN_PROGRESS'],
+  ])('%s → 說原因，不悄悄當成沒有', async (_name, status, code) => {
+    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(status, { detail: { code, id: 1 } }));
+    const { result } = renderHook(() => useProjectReviewGrants('p1', 0));
+    await waitFor(() => expect(result.current).toMatchObject({ grants: [], failed: true, code }));
+  });
+
+  it.each([
     ['伺服器錯誤', () => Promise.resolve(reply(500, {}))],
     ['連不上', () => Promise.reject(new Error('offline'))],
   ])('讀不到（%s）→ 說讀不到，不當成沒有', async (_name, answer) => {
@@ -79,17 +88,31 @@ describe('useProjectReviewGrants', () => {
     expect(ids(result.current.grants)).toEqual(['g2']);
   });
 
-  it('刪不掉 → 帶回錯誤碼、重讀一次（可能別的分頁已經刪了）', async () => {
+  it('那一筆已經不在（別的分頁刪了）→ 算刪掉了', async () => {
     vi.mocked(fetchTouka)
       .mockResolvedValueOnce(list('g1'))
-      .mockResolvedValueOnce(reply(404, { detail: { code: 'SESSION_NOT_FOUND', id: 1301 } }))
-      .mockResolvedValueOnce(list());
+      .mockResolvedValueOnce(reply(404, { detail: { code: 'SESSION_NOT_FOUND', id: 1207 } }))
+      .mockReturnValueOnce(new Promise(() => {}));
     const { result } = renderHook(() => useProjectReviewGrants('p1', 0));
     await waitFor(() => expect(result.current.grants).toHaveLength(1));
     let outcome: unknown;
     await act(async () => { outcome = await result.current.remove('g1'); });
-    expect(outcome).toEqual({ ok: false, code: 'SESSION_NOT_FOUND' });
-    await waitFor(() => expect(result.current.grants).toEqual([]));
+    expect(outcome).toEqual({ ok: true });
+    expect(result.current.grants).toEqual([]);
+  });
+
+  it('刪不掉 → 帶回錯誤碼、那一筆還在、重讀一次', async () => {
+    vi.mocked(fetchTouka)
+      .mockResolvedValueOnce(list('g1'))
+      .mockResolvedValueOnce(reply(409, { detail: { code: 'SYSTEM_RESTORE_IN_PROGRESS', id: 1414 } }))
+      .mockResolvedValueOnce(list('g1'));
+    const { result } = renderHook(() => useProjectReviewGrants('p1', 0));
+    await waitFor(() => expect(result.current.grants).toHaveLength(1));
+    let outcome: unknown;
+    await act(async () => { outcome = await result.current.remove('g1'); });
+    expect(outcome).toEqual({ ok: false, code: 'SYSTEM_RESTORE_IN_PROGRESS' });
+    expect(ids(result.current.grants)).toEqual(['g1']);
+    expect(fetchTouka).toHaveBeenCalledTimes(3);
   });
 
   it('刪除送不出去 → 失敗，清單照舊', async () => {

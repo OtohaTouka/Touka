@@ -37,17 +37,14 @@ _CREATE_TABLE = (
     "CHECK ((revoked_seq IS NULL) = (revoked_at IS NULL)), "
     "CHECK ((revoked_seq IS NULL) = (revoked_by IS NULL)))"
 )
-_CREATE_INDEX = (
-    "CREATE INDEX IF NOT EXISTS idx_project_review_grants_project "
-    "ON project_review_grants (project_id, revoked_seq)"
-)
+_HAS_TABLE = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_review_grants'"
 
-# 專案的資料夾和換記號那時不同（舊版本換過）也不算，和送出紀錄同一個規則
+# 專案的資料夾和換記號那時不同（舊版本換過）也不算，和送出紀錄同一個規則；建立的人要是專案現在的主人
 _LIST_CURRENT = (
     "SELECT g.id, g.quote, g.scope_text, g.session_only_id, g.source_session_id, g.created_at "
     "FROM project_review_grants AS g JOIN projects AS p ON p.id = g.project_id "
     "WHERE g.project_id = ? AND g.revoked_seq IS NULL AND g.scope_token = p.scope_token "
-    "AND p.root_path = p.scope_root ORDER BY g.seq DESC"
+    "AND p.root_path = p.scope_root AND g.created_by = p.owner_user_id ORDER BY g.seq DESC"
 )
 _FIND_ACTIVE = (
     "SELECT 1 FROM project_review_grants WHERE project_id = ? AND id = ? AND revoked_seq IS NULL"
@@ -69,14 +66,16 @@ _REVOKE_OUTSIDE = (
 )
 
 
-async def create_tables(db: aiosqlite.Connection) -> None:
-    """每次啟動：建表與索引."""
+async def create_table(db: aiosqlite.Connection) -> None:
+    """每次啟動建表。不建索引：還原進來的同名表可能缺欄位，建索引失敗會讓 Proxy 開不起來."""
     await db.execute(_CREATE_TABLE)
-    await db.execute(_CREATE_INDEX)
 
 
 async def list_current(db: aiosqlite.Connection, project_id: str) -> list[ReviewGrantView]:
-    """這個專案現在有效的清單，新的在前."""
+    """這個專案現在有效的清單，新的在前.
+
+    這裡不知道還原收尾了沒：一律經 ``SessionService.current_review_grants``.
+    """
     cursor = await db.execute(_LIST_CURRENT, (project_id,))
     return [
         ReviewGrantView(
@@ -110,8 +109,12 @@ async def revoke_project(
 ) -> None:
     """撤銷這個專案全部有效的；``keep_scope`` 是現在的記號時，只撤銷先前世代的.
 
-    在呼叫端刪專案、換資料夾的同一個交易裡；沒有要撤銷的就不取序號。
+    在呼叫端刪專案、換資料夾的同一個交易裡；沒有要撤銷的就不取序號。表不在（剛還原進來的舊備份、
+    還沒重啟）就沒有東西要撤銷，不能讓存專案、刪專案跟著失敗。
     """
+    cursor = await db.execute(_HAS_TABLE)
+    if await cursor.fetchone() is None:
+        return
     cursor = await db.execute(_FIND_OUTSIDE, (project_id, keep_scope))
     if await cursor.fetchone() is None:
         return
@@ -124,4 +127,4 @@ async def revoke_project(
 async def forget_all(db: aiosqlite.Connection) -> None:
     """還原失效：整張表換成自己建的空表，不沿用還原進來的（限制條件可能被拿掉）."""
     await db.execute("DROP TABLE IF EXISTS project_review_grants")
-    await create_tables(db)
+    await create_table(db)

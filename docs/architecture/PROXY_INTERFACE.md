@@ -334,7 +334,7 @@
 - marker 只在受管 INSERT 設 1，舊列預設 0、更新永不提升；部署加欄與重啟會作廢舊 revision，須重讀 snapshot。准入換綁後生成失敗／取消／no_text 不回滾，不能自動重送模型；所有 writer 須一併升級。
 - `POST /v1/souls` 與 `POST /v1/souls/{id}` 補建靈魂時，在寫 config 前、後各以單一交易降低正式 ID／別名的 agent_id 或 home_for_agent 列 marker，第二次涵蓋期間的人類存檔；失敗回固定 `SESSION_SAVE_FAILED`，第二次失敗回滾新靈魂／復原原設定。新增或轉換的 ID 以 `ToukaSoul` 開頭（不分大小寫）時，在降標記前回 `VALIDATION_ERROR`。既有靈魂的一般更新保留 marker；不刪對話、不改內容或擁有者。工具補建仍限同一靈魂，見 ADR-0277。
 - `POST /v1/system/restore/run` 的背景還原先經 ResourceManager 在當次資料根原子寫入 `.session-restore-pending`，寫入失敗不啟動子程序；標記存在時，ui／all 對話搜尋在讀列前回固定 `internal_error`。還原成功或失敗都在報完成或重啟前經 Proxy SessionService 將現存對話庫全部 marker 降為 0，成功才刪持久標記；備份不含 DB 亦同。降標記或刪標記失敗以 `failed`／`SYSTEM_BACKUP_FAILED` 回報、不重啟。缺庫不建立，缺表／欄視為無列可降，交正常 startup migration（預設 0）。啟動在 migration 後、服務請求與 bots 前補降待處理還原；失敗保留標記並記固定 `SESSION_RESTORE_RECOVERY_FAILED`，不阻擋啟動、搜尋仍拒絕。還原的 UI 對話不可搜尋，只有還原後新建的能依正常條件搜尋；續寫不恢復舊標記。還原 `.env` 改用另一資料根不在此保護範圍，見 ADR-0277。
-  - 同一次失效也清掉全部送出紀錄、換掉每個專案的世代記號，授權清單換成空的，提交前核對（ADR-0357）；資料庫裡有自己建的資料表、索引、觸發器以外的東西就整個失敗、留下標記。失敗時日誌另記 `SESSION_RESTORE_INVALIDATION_FAILED（原因）`：`foreign_schema`（不該有的東西）、`scope_not_renewed`（記號沒換到），或例外類別。標記在的時候，任何送出紀錄都不算。
+  - 同一次失效也清掉全部送出紀錄、換掉每個專案的世代記號（提交前核對），授權清單換成空的表（ADR-0357）；資料庫裡有自己建的資料表、索引、觸發器以外的東西就整個失敗、留下標記。失敗時日誌另記 `SESSION_RESTORE_INVALIDATION_FAILED（原因）`：`foreign_schema`（不該有的東西）、`scope_not_renewed`（記號沒換到），或例外類別。標記在的時候，任何送出紀錄都不算。
   - **命令列還原**（`manage_backup.py restore`，含 `--new-data-path`）現在也寫同一個標記，放在還原之後的資料根：寫任何東西之前先放，放不進去就整個不還原（結束碼 5，`.env` 也沒換）；換上每個資料庫的前後與結束時重寫。所以命令列還原後第一次啟動也會做上面的失效，以前不會。
 
 ## 演化部署與驗證
@@ -491,6 +491,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - `GET /v1/ui/projects/{id}/review-grants` 回 `{grants: [{id, quote, scope_text, session_only, source_session_id, created_at}]}`，只有現在有效的、新的在前。`quote` 是伺服器存的完整原話，`scope_text` 是審查員的理解。
 - `DELETE /v1/ui/projects/{id}/review-grants/{grant_id}` 撤銷一筆；不存在、已撤銷、不屬於這個專案都是 404 `SESSION_NOT_FOUND`。本人驗證等級是撤銷類（不必驗證）。
 - 兩個都只給人類的專案主人或人類管理員，其他人（包括看得到專案的）403 `AUTH_PERMISSION_DENIED`。沒有新增、修改的端點：只有審查員能新增（PR-B2）。
+- 還原標記還在時兩個都回 409 `SYSTEM_RESTORE_IN_PROGRESS`。
 - 換專案資料夾、刪專案、清除個人資料時在同一個交易撤銷；還原後清單是空的。
 
 ## 模型溝通層第 4a 段：插話佇列與端點（ADR-0249）

@@ -105,6 +105,11 @@ async def test_grants_that_no_longer_count_are_not_listed() -> None:
     await add_grant("elsewhere", seq=4, project_id=LEGACY)
     await add_grant("current", seq=5)
     assert await _listed() == ["current"]
+    # 專案換了主人：清單是原本那位主人說的話
+    await sql("UPDATE projects SET owner_user_id = 'someone-else' WHERE id = ?", (PROJECT,))
+    assert await _listed(who=ADMIN) == []
+    await sql("UPDATE projects SET owner_user_id = ? WHERE id = ?", (HUMAN.agent_id, PROJECT))
+    assert await _listed() == ["current"]
     # 在沒有這個功能的舊版本換過資料夾：記號沒換，但資料夾已經不是當時那個
     await sql("UPDATE projects SET root_path = '/projects/moved' WHERE id = ?", (PROJECT,))
     assert await _listed() == []
@@ -182,9 +187,9 @@ async def test_a_conversation_in_the_project_is_not_enough() -> None:
 
 
 async def test_a_human_admin_can_see_and_delete_any_projects_grants() -> None:
-    await add_grant("g1", project_id=LEGACY)
-    assert await _listed(LEGACY, ADMIN) == ["g1"]
-    await _delete("g1", LEGACY, ADMIN)
+    await add_grant("g1")
+    assert await _listed(who=ADMIN) == ["g1"]
+    await _delete("g1", who=ADMIN)
     assert (await grants())["g1"]["revoked_by"] == ADMIN.agent_id
 
 
@@ -272,6 +277,30 @@ async def test_deleting_the_project_revokes_but_keeps_the_record(
     assert (await grants())["g1"]["revoked_seq"] == 9
 
 
+@pytest.mark.parametrize("remove", [_delete_by_endpoint, _delete_with_the_account])
+async def test_a_project_that_cannot_revoke_is_not_deleted(
+    remove: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """撤銷和刪專案在同一個交易：沒有序號、撤銷不了，專案也還在."""
+    await add_grant("g1")
+    await sql("DELETE FROM review_seq")
+    with pytest.raises((ToukaException, sent_messages_db.SentRecordError)):
+        await remove(monkeypatch)
+    assert {row["id"] for row in await sql("SELECT id FROM projects")} == {PROJECT, LEGACY}
+    assert await _listed() == ["g1"]
+
+
+@pytest.mark.parametrize("remove", [_delete_by_endpoint, _delete_with_the_account])
+async def test_a_missing_table_does_not_block_projects(
+    remove: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """剛還原進來的舊備份、還沒重啟：沒有這張表就沒有東西要撤銷."""
+    await sql("DROP TABLE project_review_grants")
+    await _save_project("/projects/new")
+    await remove(monkeypatch)
+    assert await sql("SELECT id FROM projects") == [{"id": LEGACY}]
+
+
 async def test_a_failed_project_save_keeps_the_grants() -> None:
     """撤銷和換資料夾在同一個交易：存檔失敗就都沒發生."""
     await add_grant("g1")
@@ -302,11 +331,43 @@ async def test_a_restore_revokes_everything_and_starts_over() -> None:
     assert await _listed() == ["again"]
 
 
+async def test_grants_do_not_count_while_a_restore_is_unfinished() -> None:
+    """還原進來的清單和專案記號是一起回來的，兩邊相符：收尾之前不能當成有效，刪也不能說成功."""
+    await add_grant("g1")
+    await sql("CREATE VIEW planted AS SELECT 1")  # 收尾會失敗，標記留著
+    with pytest.raises(ToukaException):
+        await _restore()
+    listing = review_grants.list_review_grants(PROJECT, HUMAN)
+    assert await _refused(listing) is ErrorCode.SYSTEM_RESTORE_IN_PROGRESS
+    assert await _refused(_delete("g1")) is ErrorCode.SYSTEM_RESTORE_IN_PROGRESS
+    await sql("DROP VIEW planted")
+    await async_db.session_service.recover_pending_restore()
+    assert await _listed() == []
+
+
+async def test_the_marker_is_read_after_the_grants(monkeypatch: pytest.MonkeyPatch) -> None:
+    """先讀再看標記：讀的途中資料庫被換掉，標記一定看得到."""
+    await add_grant("g1")
+    read = review_grants_db.list_current
+
+    async def _swapped(*args: Any) -> Any:
+        result = await read(*args)
+        async_db.session_service.mark_restore_pending()
+        return result
+
+    monkeypatch.setattr(review_grants_db, "list_current", _swapped)
+    listing = review_grants.list_review_grants(PROJECT, HUMAN)
+    assert await _refused(listing) is ErrorCode.SYSTEM_RESTORE_IN_PROGRESS
+
+
 async def test_the_restored_table_is_replaced_by_our_own() -> None:
-    """還原進來的表可能沒有限制條件（例如同一則原話能再建一次）：不沿用它."""
+    """還原進來的表可能缺欄位、沒有限制條件（例如同一則原話能再建一次）：不沿用，也不擋啟動."""
     await sql("DROP TABLE project_review_grants")
-    await sql("CREATE TABLE project_review_grants (id TEXT, project_id TEXT, revoked_seq TEXT)")
-    await _restore()
+    await sql("CREATE TABLE project_review_grants (id TEXT)")
+    async_db.session_service.mark_restore_pending()
+    await async_db.init_db_async()  # 命令列還原後的順序：先準備資料表，再收尾
+    await async_db.session_service.recover_pending_restore()
+    assert not async_db.get_restore_pending_path().exists()
     await add_grant("g1")
     with pytest.raises(Exception, match="UNIQUE constraint failed"):
         await add_grant("g2", source_root_node_id="g1-node")

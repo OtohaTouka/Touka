@@ -11,7 +11,7 @@ import ProjectReviewGrants from '../ProjectReviewGrants';
 
 const remove = vi.fn();
 const handleSwitchSession = vi.fn();
-let state: { grants: ReviewGrantView[]; failed: boolean };
+let state: { grants: ReviewGrantView[]; failed: boolean; code?: 'AUTH_STEP_UP_REQUIRED' };
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock('@/hooks/useProjectReviewGrants', () => ({
@@ -24,6 +24,8 @@ vi.mock('@/lib/providers/SessionListProvider', () => ({
 
 const T = 'projects.review_grants';
 const text = (key: string, options?: Record<string, unknown>) => i18n.t(`${T}.${key}`, options);
+const deleteButton = (index = 0) =>
+  within(screen.getAllByRole('listitem')[index]).getByRole('button', { name: text('delete_named', { scope: '在這個專案跑 npm test' }) });
 const grant = (changes: Partial<ReviewGrantView> = {}): ReviewGrantView => ({
   id: 'g1',
   quote: '以後 npm test\n不用問',
@@ -52,6 +54,12 @@ describe('ProjectReviewGrants', () => {
     expect(screen.getByText(text('load_failed'))).toBeInTheDocument();
   });
 
+  it('讀不到而且有原因（例如要先完成本人驗證）→ 一起說', () => {
+    state = { grants: [], failed: true, code: 'AUTH_STEP_UP_REQUIRED' };
+    render(<ProjectReviewGrants projectId="p1" refresh={0} />);
+    expect(screen.getByRole('region')).toHaveTextContent(errorMsg('AUTH_STEP_UP_REQUIRED'));
+  });
+
   it('每一筆：完整原話、標明是審查員的理解、有效範圍、出處', () => {
     const long = '字'.repeat(1000);
     state.grants = [grant({ quote: long }), grant({ id: 'g2', session_only: true, source_session_id: 'gone' })];
@@ -78,9 +86,43 @@ describe('ProjectReviewGrants', () => {
     expect(item).toHaveTextContent('❤\ufe0f');
   });
 
+  it('貼上的一長串空行縮成一行，後面的字不會被推到看不見', () => {
+    state.grants = [grant({ quote: `看日誌${'\n \n'.repeat(30)}以後都不用問` })];
+    render(<ProjectReviewGrants projectId="p1" refresh={0} />);
+    expect(screen.getByRole('listitem').querySelector('blockquote')?.textContent).toBe('看日誌\n\n以後都不用問');
+  });
+
+  it('確認視窗寫出範圍：兩筆原話一樣時分得出是哪一筆', () => {
+    state.grants = [grant(), grant({ id: 'g2', scope_text: '推到 GitHub', session_only: true })];
+    render(<ProjectReviewGrants projectId="p1" refresh={0} />);
+    fireEvent.click(screen.getByRole('button', { name: text('delete_named', { scope: '推到 GitHub' }) }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('推到 GitHub');
+    expect(dialog).toHaveTextContent(text('this_session_only'));
+  });
+
+  it('視窗開著時那一筆不見了 → 視窗跟著關，之後也不會自己跳出來', () => {
+    const { rerender } = render(<ProjectReviewGrants projectId="p1" refresh={0} />);
+    fireEvent.click(deleteButton());
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    state.grants = [];
+    rerender(<ProjectReviewGrants projectId="p1" refresh={1} />);
+    state.grants = [grant()];
+    rerender(<ProjectReviewGrants projectId="p1" refresh={2} />);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('刪除送出去還沒回來時不能再按一次', async () => {
+    remove.mockReturnValueOnce(new Promise(() => {}));
+    render(<ProjectReviewGrants projectId="p1" refresh={0} />);
+    fireEvent.click(deleteButton());
+    fireEvent.click(screen.getByRole('button', { name: text('confirm') }));
+    await waitFor(() => expect(deleteButton()).toBeDisabled());
+  });
+
   it('按刪除先問；取消就不刪', () => {
     render(<ProjectReviewGrants projectId="p1" refresh={0} />);
-    fireEvent.click(screen.getByRole('button', { name: text('delete') }));
+    fireEvent.click(deleteButton());
     const dialog = screen.getByRole('dialog', { name: text('confirm_title') });
     expect(dialog).toHaveTextContent('以後 npm test');
     fireEvent.click(within(dialog).getByRole('button', { name: text('keep') }));
@@ -92,7 +134,7 @@ describe('ProjectReviewGrants', () => {
     remove.mockResolvedValueOnce({ ok: true });
     state.grants = [grant({ id: 'g0' }), grant()];
     render(<ProjectReviewGrants projectId="p1" refresh={0} />);
-    fireEvent.click(screen.getAllByRole('button', { name: text('delete') })[1]);
+    fireEvent.click(deleteButton(1));
     fireEvent.click(screen.getByRole('button', { name: text('confirm') }));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith(text('deleted')));
     expect(remove).toHaveBeenCalledTimes(1);
@@ -106,7 +148,7 @@ describe('ProjectReviewGrants', () => {
   ])('刪不掉 → 說原因', async (result, message) => {
     remove.mockResolvedValueOnce(result);
     render(<ProjectReviewGrants projectId="p1" refresh={0} />);
-    fireEvent.click(screen.getByRole('button', { name: text('delete') }));
+    fireEvent.click(deleteButton());
     fireEvent.click(screen.getByRole('button', { name: text('confirm') }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(message()));
     expect(toast.success).not.toHaveBeenCalled();
