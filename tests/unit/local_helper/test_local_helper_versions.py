@@ -539,7 +539,7 @@ def test_the_reinstall_help_names_the_official_page() -> None:
 _LAYOUT = {
     "layout": 2,
     "launcher": "fd474c5c0066c8bb30f2efa49c17678d8e479cbb33adc80d0f164b46d7bb5004",
-    "versions": "6fb5d20d33befd3201f24520c089990304bee8de2b28263fb83c01437d2f79dc",
+    "versions": "022cb6dd397a77373344c5b89c54113a530173ef38c8dca307c7798d1b156703",
     # 已經有小幫手在跑時再開一次，可能是另一版：靠這兩個名字叫出原本的視窗
     "mutex": "Local\\ToukaLocalHelper",
     "show event": "Local\\ToukaLocalHelperShow",

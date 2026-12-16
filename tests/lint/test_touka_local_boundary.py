@@ -12,9 +12,9 @@ Tcl 直譯器（``.tk``）一律不准碰，只有一個窄例外（ADR-0338）�
 在 tray.py 模組層只准定義一次。用 tkinter 其他方法變相繞過，一樣靠審查擋。
 
 從哪裡載入程式也不准改（ADR-0358）：``sys`` 只准用 ``ALLOWED_SYS_ATTRIBUTES``，拿得到載入器的屬性
-一律不准。例外只有 ``LOADER_STATEMENTS`` 列的那幾句：安裝程式匯入同一個來源的兩個檔，啟動檔載入核對過的
-版本；啟動檔整份內容另外由 ``test_local_helper_versions.py`` 釘住。``typing.get_type_hints``、
-``match`` 的類別樣式也拿得到，那是刻意繞過，靠審查擋。
+一律不准。例外只有 ``LOADER_STATEMENTS`` 列的那幾句：安裝程式匯入同一個來源的兩個檔，啟動檔載入
+核對過的版本；啟動檔整份內容另外由 ``test_local_helper_versions.py`` 釘住。
+``typing.get_type_hints``、``match`` 的類別樣式也拿得到，那是刻意繞過，靠審查擋。
 """
 
 from __future__ import annotations
