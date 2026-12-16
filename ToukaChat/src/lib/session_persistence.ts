@@ -75,7 +75,7 @@ export function savedPastTerminal(terminal: StreamTerminalEvent, session: Sessio
   return !!migrateFlatToTree(session.messages).messages[terminal.assistant_node_id];
 }
 
-/** 家標記的三個欄位：只由設家和對話清單改（ADR-0301），不是使用者改的內容。 */
+/** 家標記的三個欄位：由設家和對話清單決定（ADR-0301；例外見決定 3），不是使用者改的內容。 */
 export const homeFieldsOf = (session: Session) =>
   ({ is_home: session.is_home, home_for_agent: session.home_for_agent, is_old_home: session.is_old_home });
 const sameHome = (a: Session, b: Session) => !!a.is_home === !!b.is_home && !!a.is_old_home === !!b.is_old_home &&
