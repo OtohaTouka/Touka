@@ -274,6 +274,7 @@ def test_nothing_is_looked_up_when_this_version_is_not_the_current_one(
     desk.desk.check()
     assert desk.jobs == []
     assert desk.desk.working == ""
+    assert desk.desk.outcome == Outcome(update_desk.STUCK)
 
 
 # --- 失敗 ---
@@ -301,7 +302,8 @@ def test_a_failed_check_always_ends(desk: Desk, step: str, error: Exception, kin
 @pytest.mark.parametrize(
     ("step", "error", "kind"),
     [
-        ("look", Unreachable(), Unreachable.kind),
+        ("look", Unreachable(), update_desk.BEHIND),
+        ("look", NotPublished(), NotPublished.kind),
         ("fetch", Unreachable(), update_desk.BEHIND),
         ("fetch", Mismatch(), Mismatch.kind),
         ("fetch", KeyError("x"), update_desk.BROKEN),
@@ -546,22 +548,33 @@ def _notices(desk: Desk) -> list[str]:
 
 
 @pytest.mark.parametrize(
-    "step", ["unreachable", "only the first answer", "nothing published", "wrong content"]
+    "step",
+    [
+        "unreachable",
+        "only the first answer",
+        "nothing published",
+        "wrong content",
+        "this one broke",
+    ],
 )
 def test_a_week_without_an_answer_is_said_once_a_week(desk: Desk, step: str) -> None:
     if step == "only the first answer":
         desk.github.publish("0.10.1")
         desk.github.broken["manifest"] = Unreachable()
+    elif step == "this one broke":
+        (desk.helper / versions.folder_name(desk.running) / "touka_local" / "app.py").unlink()
     elif step != "nothing published":
         desk.github.broken["look"] = Unreachable() if step == "unreachable" else Mismatch()
     told = []
     for day in range(22):
+        # 每天開機，半小時後再試一次
+        _automatic(desk)
+        desk.later(RETRY_SECONDS)
         _automatic(desk)
         if _notices(desk):
             told.append(day)
-        # 每天重開
         desk.choices = UpdateChoices(desk.helper, lambda: desk.time)
-        desk.later(DAY_SECONDS)
+        desk.later(DAY_SECONDS - RETRY_SECONDS)
         desk.open()
     assert told == [7, 14, 21]
 
@@ -573,6 +586,38 @@ def test_a_computer_that_was_off_looks_before_it_complains(desk: Desk) -> None:
     desk.open()
     assert _automatic(desk).kind == update_desk.LATEST
     assert _notices(desk) == []
+
+
+@pytest.mark.parametrize("restarted", [True, False])
+def test_waking_up_without_a_network_is_not_a_week_without_an_answer(
+    desk: Desk, restarted: bool
+) -> None:
+    """放長假回來，開機或醒來的那一刻還沒有網路：不能馬上說 7 天查不到。"""
+    desk.github.publish("0.10.0")
+    _automatic(desk)
+    desk.later(QUIET_SECONDS * 2)
+    if restarted:
+        desk.open()
+    desk.github.broken["look"] = Unreachable()
+    _automatic(desk)
+    assert _notices(desk) == []
+    desk.later(RETRY_SECONDS)
+    _automatic(desk)
+    assert _notices(desk) == [update_desk.QUIET]
+
+
+def test_a_clock_that_ran_ahead_does_not_hide_the_silence(desk: Desk) -> None:
+    """電腦時間曾經快 60 天，那時查成功過；校正後一直連不上，不能等到 67 天才說。"""
+    desk.time += 60 * DAY_SECONDS
+    desk.choices.choose(branch="dev", auto=True)
+    desk.choices.note(checked=True)
+    desk.choices.note(checked=False)
+    desk.time -= 60 * DAY_SECONDS
+    desk.github.broken["look"] = Unreachable()
+    _automatic(desk)
+    desk.later(RETRY_SECONDS)
+    _automatic(desk)
+    assert _notices(desk) == [update_desk.QUIET]
 
 
 def test_an_answer_starts_the_week_again(desk: Desk) -> None:
@@ -663,6 +708,7 @@ def test_a_later_field_is_not_unreadable(maker: VersionMaker) -> None:
         '{"branch": "dev", "auto": true, "warned_at": NaN}',
         '{"branch": ["dev"], "auto": true}',
         '{"branch": "dev", "auto": true, "warned_at": 1' + "0" * 400 + "}",
+        pytest.param('{"branch": ' + "[" * 200_000, id="deeply nested"),
     ],
 )
 def test_an_unreadable_file_stops_the_automatic_check_until_someone_decides(
@@ -673,6 +719,8 @@ def test_an_unreadable_file_stops_the_automatic_check_until_someone_decides(
     desk.choices = UpdateChoices(maker.helper, lambda: desk.time)
     desk.open()
     assert (desk.choices.branch, desk.choices.auto, desk.choices.readable) == ("main", False, False)
+    # 主視窗平常收著：不說的話，人不知道自動檢查關掉了
+    assert desk.notices() == [(update_desk.UNREADABLE, "")]
     desk.later(DAY_SECONDS)
     desk.tick()
     assert desk.jobs == []
@@ -685,11 +733,18 @@ def test_an_unreadable_file_stops_the_automatic_check_until_someone_decides(
     assert _open(maker).readable
 
 
+def test_deciding_again_starts_the_week(maker: VersionMaker) -> None:
+    """讀不懂之後重新決定，分支剛好沒換：從那時起算 7 天，不能馬上說 7 天查不到。"""
+    _file(maker).write_text("{", encoding="utf-8")
+    _open(maker).choose(branch="main", auto=True)
+    assert _open(maker, 8.0).quiet_for() == 3.0
+
+
 def test_a_clock_that_was_wrong_is_not_believed(maker: VersionMaker) -> None:
     _open(maker, 10 * DAY_SECONDS).note(checked=True)
     assert _open(maker, 10 * DAY_SECONDS - 60).checked_ago() == 0
     assert _open(maker, 1.0).checked_ago() is None
-    assert _open(maker, 1.0).quiet_for() == 0
+    assert _open(maker, 1.0).quiet_for() > QUIET_SECONDS
 
 
 def test_a_setting_that_cannot_be_saved_is_said(

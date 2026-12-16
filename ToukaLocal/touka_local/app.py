@@ -598,7 +598,7 @@ class MainWindow:
         make_tray: Callable[[tk.Tk, Callable[[], None], Callable[[], None]], TrayView],
         lease: LeaseBook,
         version_book: VersionBook,
-        update_desk: UpdateDesk | None = None,
+        updates: UpdateDesk | None = None,
         pathext: tuple[str, ...] = (),
     ) -> None:
         self._root = root
@@ -666,12 +666,12 @@ class MainWindow:
             say=self._say,
             wrap=_MAIN_WRAP,
         )
-        if update_desk is not None:
+        if updates is not None:
             UpdatePanel(
                 frame,
                 root=root,
                 display=display,
-                desk=update_desk,
+                desk=updates,
                 dialogs=self._dialogs,
                 say=self._say,
                 notify=self._notify,
@@ -1548,7 +1548,7 @@ def main() -> int:
         make_tray=_make_tray,
         lease=lease,
         version_book=version_book,
-        update_desk=_make_update_desk(helper_dir, version_book) if running is not None else None,
+        updates=_make_update_desk(helper_dir, version_book) if running is not None else None,
         pathext=tuple(ext for ext in environ.get("PATHEXT", "").split(";") if ext),
     )
     # 視窗建好才開始接工作，出錯離開也先停：啟動檔會跳訊息，那段時間沒有視窗能看、能按停止

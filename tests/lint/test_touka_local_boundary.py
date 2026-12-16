@@ -1409,7 +1409,7 @@ def _window_classes(source: str) -> list[ast.ClassDef]:
     return [node for node in ast.parse(source).body if isinstance(node, ast.ClassDef)]
 
 
-_WINDOW_FILES = ("app.py", "lease_panel.py", "rollback_panel.py")
+_WINDOW_FILES = ("app.py", "lease_panel.py", "rollback_panel.py", "update_panel.py")
 
 
 def test_every_dialog_in_the_windows_is_marked() -> None:
@@ -1757,7 +1757,6 @@ def test_the_caller_check_names_each_place(source: str, where: list[str]) -> Non
 # --- 換版本只有兩條路：主視窗的按鈕，和新版一開就壞時啟動檔問的那一次（ADR-0358）---
 
 _SWITCH_STEPS = {
-    "ask_to_switch": {("rollback_panel.py", "RollbackPanel.__init__")},
     "switch_to": {("rollback_panel.py", "RollbackPanel.ask_to_switch")},
     # 寫指標的函式與檔名：安裝程式、換回上一版、讀的那一處
     "durable_replace_text": {
@@ -1782,7 +1781,6 @@ _SWITCH_STEPS = {
     "RollbackPanel": {("app.py", "<module>"), ("app.py", "MainWindow.__init__")},
     "running_digest": {("app.py", "main")},
     # 更新（ADR-0358 B）：按鈕 →（換不回來的先問）→ 背景下載並放好 → 視窗的執行緒換指標
-    "ask_to_update": {("update_panel.py", "UpdatePanel.__init__")},
     "_ask_one_way": {("update_panel.py", "UpdatePanel.ask_to_update")},
     "agree": {
         ("update_panel.py", "UpdatePanel.ask_to_update"),
@@ -1930,8 +1928,24 @@ _WHERE_TO = {
     },
     "connection.py": {"TOUKA_HOST": "'127.0.0.1'"},
 }
-# 名字 → 唯一准出現的地方（匯入那一行不算）
-_WHO_CONNECTS = {
+# 名字 → 唯一准出現的地方與次數（匯入那一行不算）
+_EXACTLY = {
+    # 按鈕：同一個函式裡再接一次（計時器、勾選框）也不行
+    "ask_to_switch": [("rollback_panel.py", "RollbackPanel.__init__")],
+    "ask_to_update": [("update_panel.py", "UpdatePanel.__init__")],
+    "choose": [("update_desk.py", "UpdateDesk.choose"), ("update_panel.py", "UpdatePanel._choose")],
+    # 主視窗把它交給更新列就放手，收 Touka 狀態的地方拿不到
+    "updates": [("app.py", "MainWindow.__init__")] * 2,
+    # 每一種連線：改走明文、多連一個主機都要先改這裡
+    "HTTPConnection": [
+        ("connection.py", "_DeadlineConnection"),
+        ("updater.py", "_Connection.connect"),
+    ],
+    "_DeadlineConnection": [("connection.py", "_DeadlineHandler.http_open")],
+    "_opener": [
+        ("connection.py", "ToukaClient.__init__"),
+        ("connection.py", "ToukaClient._exchange"),
+    ],
     "ssl": [("updater.py", "_Connection.__init__")],
     "HTTPSConnection": [("updater.py", "_Connection")],
     "_tls": [("updater.py", "_Connection.__init__")] * 2 + [("updater.py", "_Connection.connect")],
@@ -1998,15 +2012,15 @@ def test_the_addresses_are_fixed(file_name: str) -> None:
     assert all(stored.count(name) == 1 for name in wanted)
 
 
-@pytest.mark.parametrize("name", sorted(_WHO_CONNECTS))
-def test_each_connection_is_made_in_one_place(name: str) -> None:
+@pytest.mark.parametrize("name", sorted(_EXACTLY))
+def test_the_buttons_and_the_connections_have_one_place(name: str) -> None:
     places = [
         (path.name, where)
         for path in _sources()
         if path.name != "winapi.py"
         for where in _uses_of(ast.parse(path.read_text(encoding="utf-8")), name)
     ]
-    assert sorted(places) == sorted(_WHO_CONNECTS[name])
+    assert sorted(places) == sorted(_EXACTLY[name])
 
 
 # --- 從哪裡載入程式（ADR-0358）---

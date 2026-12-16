@@ -622,7 +622,7 @@ def _build_main_window(
         make_tray=make_tray,
         lease=lease,
         version_book=VersionBook(helper, None),
-        update_desk=update_desk,
+        updates=update_desk,
     )
     return window, switches, tmp_path / "helper", requests
 

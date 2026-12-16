@@ -52,7 +52,7 @@ class UpdateChoices:
             self.branch, self.auto, self._times = _parse(read_durable_text(self._file))
         except FileNotFoundError:
             self.note(checked=False)
-        except (OSError, ValueError, LookupError, TypeError, AttributeError, ArithmeticError):
+        except (OSError, ValueError, LookupError, TypeError, ArithmeticError, RecursionError):
             logger.warning("the update settings could not be read; checking is off")
             self.readable = self.auto = False
 
@@ -61,8 +61,9 @@ class UpdateChoices:
         durable_write_text(self._file, json.dumps(payload))
 
     def choose(self, *, branch: str, auto: bool) -> None:
-        """人改了設定；存不進去丟 ``OSError``，照舊。換了分支，時間從現在重新算。"""
-        times = self._times if branch == self.branch else (None, self._wall())
+        """人改了設定；存不進去丟 ``OSError``，照舊。換了分支、或沒有紀錄時，時間從現在算起。"""
+        same = branch == self.branch and any(self._times)
+        times = self._times if same else (None, self._wall())
         self._save(branch, times, auto=auto)
         self.branch, self.auto, self._times, self.readable = branch, auto, times, True
 
@@ -85,5 +86,7 @@ class UpdateChoices:
         return self._age(self._times[0])
 
     def quiet_for(self) -> float:
-        """多久沒查成功、也沒提醒過。"""
-        return min((age for age in map(self._age, self._times) if age is not None), default=0.0)
+        """多久沒查成功、也沒提醒過。時鐘亂過、兩個時間都不能信時當成很久。"""
+        return min(
+            (age for age in map(self._age, self._times) if age is not None), default=math.inf
+        )

@@ -151,6 +151,11 @@ def main(argv: list[str] | None = None) -> int:
         print()
         print(one_line(arguments.commit, sha256))
         if arguments.release:
+            init = blob_at(arguments.commit, f"ToukaLocal/{PACKAGE}/__init__.py")
+            if b"\nRELEASABLE = True" not in init:
+                parser.error("這個 commit 標成還不能發布（RELEASABLE）")
+            last = json.loads((LOCAL / RELEASE).read_text(encoding="utf-8"))["commit"]
+            print(f"發布前看一次：git diff {last} {arguments.commit} -- ToukaLocal")
             text = release_text(arguments.commit, arguments.release)
             (LOCAL / RELEASE).write_text(text, encoding="utf-8", newline="\n")
     return 0

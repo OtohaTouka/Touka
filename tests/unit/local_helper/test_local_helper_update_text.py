@@ -32,7 +32,7 @@ def test_an_offer_says_what_changes(maker: VersionMaker) -> None:
 @pytest.mark.parametrize(
     ("fields", "words"),
     [
-        ({"protocol": 6}, "這一版要配同一版的 Touka"),
+        ({"protocol": 6}, "還沒的話先更新 Touka"),
         ({"security_level": 2}, "租約會結束"),
         ({"state_format": 2}, "不能換回"),
     ],
@@ -117,6 +117,7 @@ def test_unreadable_settings_are_said_until_someone_decides(maker: VersionMaker)
 
 def test_every_result_has_words() -> None:
     kinds = {*update_desk.ANSWERED, update_desk.BEHIND, update_desk.NO_ROOM, update_desk.BROKEN}
+    kinds.add(update_desk.STUCK)
     kinds |= {NotPublished.kind, Unreachable.kind, Mismatch.kind}
     assert set(update_text._OUTCOMES) == kinds
     assert versions.REINSTALL_HELP in update_text._OUTCOMES[update_desk.REINSTALL]
@@ -139,6 +140,7 @@ def test_notices_never_carry_words_from_github(maker: VersionMaker) -> None:
     assert "改了什麼" not in text
     assert "重裝" in update_text.update_notice_text(Outcome(update_desk.REINSTALL, "0.10.1"))
     assert "7 天" in update_text.update_notice_text(Outcome(update_desk.QUIET))
+    assert "讀不懂" in update_text.update_notice_text(Outcome(update_desk.UNREADABLE))
 
 
 def test_the_button_names_the_version_only_when_there_is_one() -> None:

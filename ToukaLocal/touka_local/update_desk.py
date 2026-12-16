@@ -50,12 +50,14 @@ ANSWERED: Final = frozenset({LATEST, OLDER, SWAPPED, OFFER, REINSTALL, WEAKER})
 # 沒查成，或沒換成（另外三種是 updater 的例外自己帶的 kind）
 BEHIND: Final = "behind"
 NO_ROOM: Final = "no_room"
+STUCK: Final = "stuck"
 BROKEN: Final = "broken"
 # 只在內部用：放好了等著換上；按下時官方剛換了版本，要重查
 PLACED: Final = "placed"
 CHANGED: Final = "changed"
 # 通知
 QUIET: Final = "quiet"
+UNREADABLE: Final = "unreadable"
 
 DAY_SECONDS: Final = 24 * 60 * 60.0
 RETRY_SECONDS: Final = 30 * 60.0
@@ -114,9 +116,9 @@ def survey(session: Session, mine: Manifest, swappable: str | None, *, own_pytho
 def bring(session: Session, plan: Plan, helper_dir: Path) -> Outcome:
     """下載並放好，還沒換上。先重讀一次建議的版本：剛撤回的不裝。"""
     release = plan.release
-    if session.look() != release:
-        return Outcome(CHANGED)
     try:
+        if session.look() != release:
+            return Outcome(CHANGED)
         files = session.fetch(release, plan.manifest)
     except Unreachable:
         return Outcome(BEHIND, release.version)
@@ -170,8 +172,10 @@ class UpdateDesk:
         self._next_auto = clock()
         self._offered_at = 0.0
         self._told: set[str] = set()
+        # 上一次檢查就連不上
+        self._offline = False
         # 要發的通知，視窗拿走就沒了
-        self.notices: list[Outcome] = []
+        self.notices = [] if choices.readable else [Outcome(UNREADABLE)]
 
     # --- 給視窗看的 ---
 
@@ -212,7 +216,7 @@ class UpdateDesk:
         self._next_auto = self._clock() + RETRY_SECONDS
         found, mine = self._book.offer(), self._book.mine()
         if mine is None:
-            # 指標已經不是這一版，或這一版壞了：版本列會說
+            self._checked(Outcome(STUCK))
             return
         swaps = found is not None and versions.switch_problem(mine, found.other) is None
         swappable = found.digest if found is not None and swaps else None
@@ -269,11 +273,14 @@ class UpdateDesk:
         self._next_auto = self._clock() + wait
         if answered:
             self.choices.note(checked=True)
+        # 剛開機、剛醒來常常還沒有網路：第一次連不上先不提醒，30 分鐘後再連不上才算
+        first, self._offline = not self._offline, outcome.kind == Unreachable.kind
         if not self._auto:
             return
         if outcome.kind in (OFFER, REINSTALL) and outcome.version not in self._told:
             self._told.add(outcome.version)
             self.notices.append(outcome)
-        if not answered and self.choices.quiet_for() >= QUIET_SECONDS:
+        waiting = first and self._offline
+        if not answered and not waiting and self.choices.quiet_for() >= QUIET_SECONDS:
             self.choices.note(checked=False)
             self.notices.append(Outcome(QUIET))

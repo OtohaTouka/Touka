@@ -62,6 +62,14 @@ def _flag_problems(read: Callable[[str], str | None], names: list[str], where: s
     return [f"{where}: unfinished"] if unfinished and flags == ["RELEASABLE = True"] else []
 
 
+def _less_safe(repo: Repo, new: Any, old: Any) -> bool:
+    mine, theirs = (
+        versions.parse_manifest((repo.at(release.commit, "manifest.json") or "").encode())
+        for release in (new, old)
+    )
+    return mine.security_level < theirs.security_level or mine.state_format < theirs.state_format
+
+
 def _version_problems(repo: Repo, release: Any, branches: tuple[str, ...]) -> list[str]:
     """內容變了，版號就要比兩個分支上的都高，不然小幫手看不到新版。"""
     problems = []
@@ -77,6 +85,9 @@ def _version_problems(repo: Repo, release: Any, branches: tuple[str, ...]) -> li
         newer = versions.release_key(release.version) > versions.release_key(old.version)
         if old.digest != release.digest and not newer:
             problems.append(f"version against {branch}")
+        # 變小的話，已經裝上的人都更新不到，畫面只說「少了安全修補」
+        if _less_safe(repo, release, old):
+            problems.append(f"safety against {branch}")
     return problems
 
 
@@ -116,13 +127,16 @@ def release_problems(repo: Repo, branches: tuple[str, ...]) -> list[str]:
 
 def test_what_this_repository_publishes() -> None:
     repo = Repo(ROOT)
-    if repo.git("rev-parse", "--is-shallow-repository") != "false\n":
+    on_ci = os.environ.get("CI")  # noqa: ENV_SSOT_VIOLATION - CI 門檻，非產品設定
+    if repo.git("rev-parse", "--is-shallow-repository") != "false\n" and not on_ci:
         pytest.skip("淺層 clone 沒有完整歷史；CI 的 contracts job 用 fetch-depth: 0")
     problems = release_problems(repo, ("origin/main", "origin/dev"))
     missing = [problem for problem in problems if problem.startswith("no origin/")]
-    if missing and not os.environ.get("CI"):  # noqa: ENV_SSOT_VIOLATION - CI 門檻，非產品設定
+    if missing and not on_ci:
         problems = [problem for problem in problems if problem not in missing]
-    assert problems == [], "發版步驟在 ToukaLocal/README.md「換版本」"
+    assert problems == [], (
+        "發版步驟在 ToukaLocal/README.md「換版本」；說 no origin/… 的話，先把那個分支抓下來"
+    )
 
 
 # --- 規則自己：小的假 repo ---
@@ -157,14 +171,18 @@ class Fake:
         self.run("commit", "--allow-empty", "-m", "x")
         return self.run("rev-parse", "HEAD")
 
-    def source(self, version: str, flag: str = "RELEASABLE = True", extra: str = "") -> str:
+    def source(
+        self, version: str, flag: str = "RELEASABLE = True", extra: str = "", **fields: Any
+    ) -> str:
         """第 1 個 commit：程式與清單。"""
         files = self.maker.contents(f"{version}{extra}")
         files[f"touka_local/{Path(INIT).name}"] = f"# {version}\n{flag}\n".encode()
         files["touka_local/app.py"] += extra.encode()
         for name, data in files.items():
             self.write(name, data.decode())
-        self.write("manifest.json", json.dumps(self.maker.manifest(files, version=version)))
+        self.write(
+            "manifest.json", json.dumps(self.maker.manifest(files, version=version, **fields))
+        )
         return self.commit()
 
     def point(self, commit: str, **changes: Any) -> str:
@@ -216,6 +234,17 @@ def test_new_content_needs_a_higher_number(fake: Fake) -> None:
 def test_numbers_are_not_compared_as_text(fake: Fake) -> None:
     fake.publish("0.9.1")
     assert "version against dev" in fake.problems()
+
+
+@pytest.mark.parametrize("field", ["security_level", "state_format"])
+def test_a_release_that_nobody_would_take_is_noticed(fake: Fake, field: str) -> None:
+    """安全版號或紀錄格式變小：已經裝上的人都會停在舊版。"""
+    fake.publish("0.10.1", **{field: 3})
+    fake.run("switch", "dev")
+    fake.run("merge", "--no-ff", "-m", "x", "work")
+    fake.run("switch", "-c", "next")
+    fake.publish("0.10.2", **{field: 2})
+    assert fake.problems() == ["safety against dev"]
 
 
 def test_a_number_used_by_the_other_branch_is_noticed(fake: Fake) -> None:

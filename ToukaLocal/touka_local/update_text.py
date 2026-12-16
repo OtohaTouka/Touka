@@ -35,11 +35,16 @@ _OUTCOMES: Final = {
     Unreachable.kind: "連不上 GitHub，不知道有沒有新版",
     update_desk.BEHIND: "有新版 {version}，但下載不到。請晚一點再按「檢查更新」",
     Mismatch.kind: "GitHub 給的內容和官方紀錄不符，沒有更新。請晚一點再按「檢查更新」",
-    update_desk.NO_ROOM: "新版 {version} 放不進這台電腦（磁碟滿了，或被防毒擋住），沒有更新",
+    update_desk.NO_ROOM: "新版 {version} 放不進來（磁碟滿了或被防毒擋住）。處理好再按「檢查更新」",
+    update_desk.STUCK: (
+        "現在查不了：這一版的檔案不完整，或已經裝了別的版本。結束小幫手再打開，會看到現在的情況"
+    ),
     update_desk.BROKEN: "查更新時出了問題，細節在紀錄檔 helper.log",
 }
 _FROM_DEV: Final = "。小幫手是照 dev 的頁面裝的話，請把分支選成 dev"
-_PROTOCOL: Final = "・這一版要配同一版的 Touka；Touka 已經更新過就直接按"
+_PROTOCOL: Final = (
+    "・這一版要配新版的 Touka：Touka 更新過就直接按，還沒的話先更新 Touka，不然會連不上"
+)
 _LEASE: Final = "・更新後租約會結束，要重新開"
 _ONE_WAY: Final = "・更新後不能換回現在這一版"
 _UNITS: Final = ((24 * 60 * 60, "天"), (60 * 60, "小時"), (60, "分鐘"))
@@ -105,6 +110,8 @@ def update_notice_text(outcome: Outcome) -> str:
     """Windows 通知：只寫版號，不放 GitHub 上的說明。"""
     if outcome.kind == update_desk.QUIET:
         return "已經 7 天查不到小幫手有沒有新版。打開小幫手看原因"
+    if outcome.kind == update_desk.UNREADABLE:
+        return "小幫手的更新設定讀不懂，已改成不自動檢查。打開小幫手重新選"
     if outcome.kind == update_desk.REINSTALL:
         return f"小幫手有新版 {outcome.version}，這次要重裝。打開小幫手看怎麼做"
     return f"小幫手有新版 {outcome.version}。打開小幫手，按「更新到 {outcome.version}」"

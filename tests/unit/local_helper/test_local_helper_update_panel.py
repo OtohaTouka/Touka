@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from test_local_helper_update_desk import Desk
+from touka_local import versions
 from touka_local.approval import APPROVE_DELAY_SECONDS
 from touka_local.display import DisplayScale
 from touka_local.presence import NativeDialogs
@@ -125,6 +126,17 @@ def test_an_update_without_a_way_back_asks_first(row: Row, answer: bool) -> None
     assert row.asked[0]["default"] == "cancel"
     assert "不能換回 0.10.0" in row.asked[0]["text"]
     assert (row.desk.pointer().current == release.digest) == answer
+
+
+def test_a_check_that_cannot_start_says_why(row: Row) -> None:
+    """這一版剛壞掉時查不了：不能只剩「上次查到：剛剛」，看起來像查成功。"""
+    row.found()
+    running = row.desk.helper / versions.folder_name(row.desk.running)
+    (running / "touka_local" / "app.py").unlink()
+    row.panel.check.invoke()
+    row.panel.refresh()
+    assert "現在查不了：這一版的檔案不完整" in str(row.panel.label.cget("text"))
+    assert row.button() == ("更新", False)
 
 
 def test_another_open_dialog_wins(row: Row) -> None:
