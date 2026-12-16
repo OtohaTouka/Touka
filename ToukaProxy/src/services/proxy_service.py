@@ -118,8 +118,9 @@ async def _refuse_old_home(request: Any, ctx: PipelineContext) -> None:
         raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
     if old:
         raise ToukaException(ErrorCode.SESSION_OLD_HOME_READ_ONLY)
-    if unadmitted and isinstance(requester, AgentIdentity):
-        await human_voice.spoke_outside_web(session_id, requester)
+    speaker_id = ctx.get("human_principal_id")  # 用 X-Agent-ID 換成靈魂身分之前，背後那個人
+    if unadmitted and speaker_id:
+        await human_voice.spoke_outside_web(session_id, speaker_id)
 
 
 async def _run_request(request: Any, ctx: PipelineContext, is_anthropic: bool) -> Any:

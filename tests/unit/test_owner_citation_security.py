@@ -743,8 +743,12 @@ async def test_words_spoken_during_a_turn_cut_off_the_earlier_ones(open_chat: Op
     assert (await chat.review())[1] == []  # 已經引用的也不再列給審查員
 
 
-def _outside_web(who: Any, **ctx: Any) -> Callable[[], Any]:
-    """編輯器擴充或直接呼叫端點開始的一輪：走真的共同入口，到組提示之前就停."""
+def _outside_web(who: Any, person: Any, **ctx: Any) -> Callable[[], Any]:
+    """編輯器擴充或直接呼叫端點開始的一輪：走真的共同入口，到組提示之前就停.
+
+    ``who`` 是執行的身分、``person`` 是背後那個人（``X-Agent-ID`` 會讓兩者不同；SNS 沒有）。
+    """
+    ctx["human_principal_id"] = person.agent_id if person else None
 
     async def speak() -> None:
         request = SimpleNamespace(session_id="chat", ui_persistence=None, model="m")
@@ -764,9 +768,12 @@ def _stops_at_the_pipeline(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("_stops_at_the_pipeline")
-async def test_words_said_outside_the_web_page_cut_off_the_earlier_ones(open_chat: Open) -> None:
+@pytest.mark.parametrize("acting_as", [HUMAN, A], ids=["himself", "as-his-soul"])
+async def test_words_said_outside_the_web_page_cut_off_the_earlier_ones(
+    open_chat: Open, acting_as: Any
+) -> None:
     """從編輯器擴充說的話不存進對話，那可能就是收回：這之前的話都不能再引用."""
-    chat = await open_chat(STANDING_TEXT, before=_outside_web(HUMAN))
+    chat = await open_chat(STANDING_TEXT, before=_outside_web(acting_as, HUMAN))
     assert _earlier(chat) == ["u1"]
     assert _refused(await chat.cite(STANDING_TEXT), "not_found")
 
@@ -774,8 +781,13 @@ async def test_words_said_outside_the_web_page_cut_off_the_earlier_ones(open_cha
 @pytest.mark.usefixtures("_stops_at_the_pipeline")
 @pytest.mark.parametrize(
     "speak",
-    [_outside_web(ADMIN), _outside_web(A), _outside_web(HUMAN, incognito=True)],
-    ids=["someone-else", "a-soul", "incognito"],
+    [
+        _outside_web(ADMIN, ADMIN),
+        _outside_web(A, ADMIN),
+        _outside_web(A, None),
+        _outside_web(HUMAN, HUMAN, incognito=True),
+    ],
+    ids=["someone-else", "someone-else-as-the-soul", "nobody", "incognito"],
 )
 async def test_only_the_owners_words_leave_a_mark(
     open_chat: Open, speak: Callable[[], Any]
@@ -790,7 +802,7 @@ async def test_a_mark_that_cannot_be_written_never_stops_the_words(
 ) -> None:
     broken = AsyncMock(side_effect=RuntimeError("database is locked"))
     monkeypatch.setattr(async_db.session_service, "note_human_spoke", broken)
-    await open_chat(STANDING_TEXT, before=_outside_web(HUMAN))
+    await open_chat(STANDING_TEXT, before=_outside_web(HUMAN, HUMAN))
     broken.assert_awaited_once()
 
 
