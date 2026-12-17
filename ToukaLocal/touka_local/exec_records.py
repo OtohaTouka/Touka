@@ -158,8 +158,11 @@ class ExecRecords:
         )
 
     def has_baseline(self, path: str) -> bool:
-        """開放時存的基準還在；收回時一定先刪掉它。"""
-        return self._baseline_file(path).exists()
+        """開放時存的基準還在；收回時一定先刪掉它。讀不到就當成沒有。"""
+        try:
+            return self._baseline_file(path).exists()
+        except OSError:
+            return False
 
     def drop_baseline(self, path: str) -> None:
         """收回時刪掉基準；刪不掉不影響收回（PR 4 讀到沒有名單的基準不會用）。"""

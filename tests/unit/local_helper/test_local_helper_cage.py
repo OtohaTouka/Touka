@@ -1304,6 +1304,17 @@ def test_a_full_disk_and_a_folder_held_by_others_do_not_bring_it_back(world, mon
     assert world.book.needs_reopening(grant)
 
 
+def test_a_baseline_that_cannot_be_read_counts_as_none(world, monkeypatch) -> None:
+    """主視窗與連 Touka 的執行緒都會問：讀不到就是不能用，不能丟錯。"""
+    grant = world.open()
+
+    def locked(_path: Path) -> bool:
+        raise PermissionError(13, "locked")
+
+    monkeypatch.setattr("pathlib.Path.exists", locked)
+    assert not world.book.is_usable(grant)
+
+
 def test_a_list_that_did_not_fit_is_saved_later(world, monkeypatch) -> None:
     world.open()
     with monkeypatch.context() as patch:

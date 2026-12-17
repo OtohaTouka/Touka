@@ -34,7 +34,12 @@ from touka_local.errors import InUse, Refused
 from touka_local.exec_records import ExecRecords
 from touka_local.fsops import RealFs
 from touka_local.grants import Environment, GrantBook
-from touka_local.winapi import acl_is_special, current_user_sid, real_location
+from touka_local.winapi import (
+    acl_is_special,
+    current_user_sid,
+    expand_environment,
+    real_location,
+)
 
 if sys.platform == "win32":
     import _winapi
@@ -692,7 +697,7 @@ def test_a_program_holding_the_folder_above_does_not_stop_the_look(tmp_path) -> 
 
 
 def test_short_names_are_spelled_out() -> None:
-    programs = os.environ["ProgramFiles"]
+    programs = expand_environment("%ProgramFiles%")
     short = ctypes.create_unicode_buffer(600)
     assert ctypes.WinDLL("kernel32").GetShortPathNameW(programs, short, 600)
     assert real_location(short.value) == programs
