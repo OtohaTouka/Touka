@@ -44,7 +44,8 @@ export interface SubagentRunState {
 
 const EMPTY: SubagentRunState = { view: null, failed: false };
 
-export function useSubagentRun(sessionId: string, callId: string, open: boolean, running: boolean): SubagentRunState {
+/** `live`：還在跑或還在排隊，要一直讀。 */
+export function useSubagentRun(sessionId: string, callId: string, open: boolean, live: boolean): SubagentRunState {
   const [state, setState] = useState<SubagentRunState>(EMPTY);
 
   useEffect(() => {
@@ -53,7 +54,7 @@ export function useSubagentRun(sessionId: string, callId: string, open: boolean,
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     const tick = async () => {
-      let next = running ? SUBAGENT_RUN_POLL_MS : 0; // 0：不再讀
+      let next = live ? SUBAGENT_RUN_POLL_MS : 0; // 0：不再讀
       if (document.visibilityState === 'visible') {
         try {
           const body = await read(sessionId, callId, '');
@@ -81,7 +82,7 @@ export function useSubagentRun(sessionId: string, callId: string, open: boolean,
       stopped = true;
       clearTimeout(timer);
     };
-  }, [sessionId, callId, open, running]);
+  }, [sessionId, callId, open, live]);
 
   return state;
 }

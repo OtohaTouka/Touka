@@ -2181,7 +2181,7 @@
       "steps_dropped": "Too many steps; not recorded: {{count}}",
       "loading": "Loading…",
       "read_failed": "Could not be read; trying again automatically",
-      "not_started": "Not started yet; steps appear when its turn comes",
+      "not_started": "No record yet: it starts when its turn comes, and stays empty if this turn was interrupted",
       "no_record": "No record of this subagent (removed after 7 days; incognito ones after 2 hours or when Touka restarts)",
       "replaced": "This record was replaced by a newer subagent with the same id",
       "outcome_done": "Result: done",

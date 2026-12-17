@@ -61,6 +61,16 @@ describe('開合', () => {
     expect(screen.getByText('讀到的內容')).toBeInTheDocument();
   });
 
+  it('自己把步驟收起來，不會讓工具組一直開著', () => {
+    const keepOpen = vi.fn();
+    render(<KeepToolGroupOpenContext.Provider value={keepOpen}><SubagentSteps {...props} running /></KeepToolGroupOpenContext.Provider>);
+    fireEvent.click(toggle());
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false');
+    expect(keepOpen).not.toHaveBeenCalled();
+    fireEvent.click(toggle());
+    expect(keepOpen).toHaveBeenCalledOnce();
+  });
+
   it('報讀器的按鈕名稱帶代號', () => {
     answer({ outputChars: 3 });
     opened();
@@ -130,7 +140,7 @@ describe('內容', () => {
   it.each([
     ['讀取中', null, false, false, '讀取中…'],
     ['讀不到', null, true, false, '讀不到，會自動再試'],
-    ['剛派出去', { state: 'none' }, false, true, '還沒開始，輪到它時才有紀錄'],
+    ['剛派出去', { state: 'none' }, false, true, '還沒有紀錄：輪到它才開始記，這一輪如果中斷了就不會有'],
     ['沒有紀錄', { state: 'none' }, false, false, /沒有這個子代理的紀錄/],
     ['沒用工具', { steps: [] }, false, false, '沒有用工具'],
     ['還沒用到工具', { steps: [], state: 'running', outcome: null }, false, true, '還沒有用到工具'],
@@ -143,7 +153,8 @@ describe('內容', () => {
   it('群組裡排隊的：工作狀態還沒有它，派工那一步還沒結束，寫還沒開始', () => {
     answer({ state: 'none' });
     opened({ dispatching: true });
-    expect(screen.getByText('還沒開始，輪到它時才有紀錄')).toBeInTheDocument();
+    expect(useSubagentRun).toHaveBeenLastCalledWith('s1', 'call_1', true, true); // 一直讀，輪到它才看得到
+    expect(screen.getByText('還沒有紀錄：輪到它才開始記，這一輪如果中斷了就不會有')).toBeInTheDocument();
   });
 
   it('沒有步驟時標題不寫 0 步', () => {

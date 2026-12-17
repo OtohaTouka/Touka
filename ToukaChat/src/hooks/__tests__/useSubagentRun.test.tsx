@@ -91,6 +91,21 @@ describe('useSubagentRun', () => {
     expect(result.current.view?.steps).toHaveLength(1);
   });
 
+  it('排隊時打開、切到別的分頁，回來時已經跑完：讀得到結果', async () => {
+    answers(run('none'));
+    const { result, rerender } = show(true, true);
+    await pass(0);
+    expect(result.current.view?.state).toBe('none');
+    hidden(true);
+    rerender({ o: true, r: false });
+    await pass(SUBAGENT_RUN_POLL_MS * 3);
+    expect(calls()).toBe(1);
+    hidden(false);
+    answers(run('finished', 2));
+    await pass(SUBAGENT_RUN_POLL_MS);
+    expect(result.current.view).toMatchObject({ state: 'finished' });
+  });
+
   it.each(['回應', '失敗'])('讀到一半離開，之後才%s：不再讀', async (kind) => {
     let settle: () => void = () => {};
     vi.mocked(fetchTouka).mockReturnValueOnce(new Promise((resolve, reject) => {

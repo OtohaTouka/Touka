@@ -2173,7 +2173,7 @@
       "steps_dropped": "另有 {{count}} 步太多沒有記下",
       "loading": "讀取中…",
       "read_failed": "讀不到，會自動再試",
-      "not_started": "還沒開始，輪到它時才有紀錄",
+      "not_started": "還沒有紀錄：輪到它才開始記，這一輪如果中斷了就不會有",
       "no_record": "沒有這個子代理的紀錄（超過 7 天會清掉；無痕對話的在 2 小時後或 Touka 重啟後就沒有）",
       "replaced": "這筆紀錄被同編號的新派工蓋掉了",
       "outcome_done": "結果：完成",

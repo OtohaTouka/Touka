@@ -114,7 +114,8 @@ export function SubagentSteps({ sessionId, callId, label, running, dispatching =
   const open = chosen ?? running;
   const keepGroupOpen = useKeepToolGroupOpen();
   const named = useNamed(label);
-  const { view, failed } = useSubagentRun(sessionId, callId, open, running);
+  // 排隊中的也要一直讀：它可能在兩次工作狀態之間、或分頁看不見時就跑完，`running` 從沒變過
+  const { view, failed } = useSubagentRun(sessionId, callId, open, running || dispatching);
   const replaced = !!view?.startedAt && !!dispatchedAt && view.startedAt - dispatchedAt > REPLACED_AFTER_MS;
 
   const message = () => {
@@ -130,7 +131,7 @@ export function SubagentSteps({ sessionId, callId, label, running, dispatching =
   const title = count > 0 ? t('chat.subagent.steps_counted', { count }) : t('chat.subagent.steps');
   const choose = (next: boolean) => {
     setChosen(next);
-    keepGroupOpen();
+    if (next) keepGroupOpen();
   };
 
   return (
