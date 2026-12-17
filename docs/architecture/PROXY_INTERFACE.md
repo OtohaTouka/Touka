@@ -104,7 +104,7 @@
 
 ## 工作區設定多一欄專用空間的位置（2026-12-17）
 
-- `GET /v1/ui/settings/workspace` 多 `project_space`：登記專用空間的專案時要寫的位置（工作區根加 `touka-projects`，正斜線）；沒有專用空間、或照工作區根寫過不了工作區檢查時是 null。其他欄位不變，舊前端不用改。
+- `GET /v1/ui/settings/workspace` 多 `project_space`：登記專用空間的專案時要寫的位置（工作區根加 `touka-projects`，正斜線）；沒有專用空間、或照工作區根的寫法對不到專用空間時是 null。其他欄位不變，舊前端不用改。
 
 ## 從網頁下載專用空間的專案（2026-11-25，ADR-0332 PR B）
 

@@ -196,8 +196,8 @@ tests/
 | `unit/test_archive_names.py` | **zip 裡的名稱**（ADR-0332 PR B；禁令 18）：不能放的原因（git 的資料夾、會讓資料夾變成 repository 的、Windows 不能用的、雙向控制字元、捷徑類、`.env`）、一般名稱照放；不分大小寫的比對鍵；報告裡的跳脫與截短 |
 | `project_download.test.ts`、`useProjects.download.test.ts`、`ProjectsView.download.test.tsx`（ToukaChat） | **專案頁的下載**（ADR-0332 PR B）：每個被拒原因與錯誤碼有自己的說明（兩語），沒有權限說只有主人能下載；檔名安全；經 `fetchTouka` 拿 zip、過一會兒才收回網址；先跳提醒；打包時按鈕停用 |
 | `unit/test_project_files_no_follow_security.py` | **專案檔案清單頁不跟隨連結**（禁令 20）：指向根外或根裡的連結都不列也不進入；舊的判斷說「在根裡」也不跟隨；最多四層、隱藏名稱、資料夾在前；錨點本身、第二層、根之後被換成連到專用空間的連結都 403 |
-| `project_save_wording.test.ts`、`useProjects.save.test.ts`、`ProjectsView.saveFailure.test.tsx`（ToukaChat） | **專案頁說得出原因**：每個專用空間的原因與錯誤碼有自己的說明（兩語），其他是一般的「存不了」；`saveProject` 帶回錯誤碼與原因；被拒時表單保持開啟 |
-| `ProjectProvider.list.test.tsx`、`ProjectsView.edit.test.tsx`、`ProjectSidebarView.folder.test.tsx`（ToukaChat） | **專案清單只有一份、專案可以編輯**（遊戲彩排第 1、7、8 點）：清單永遠是陣列、只收最後一次讀取、換登入狀態就清空；編輯存同一個編號、換資料夾才提醒、儲存中不能連按、刪除後對話清單也重抓、路徑範例照部署寫；右欄跟著改名與換資料夾 |
+| `project_save_wording.test.ts`、`useProjects.save.test.ts`、`ProjectsView.saveFailure.test.tsx`（ToukaChat） | **專案頁說得出原因**：每個專用空間的原因與錯誤碼有自己的說明（兩語），其他是一般的「存不了」；`saveProject` 帶回錯誤碼與原因；被拒時表單保持開啟；`fetchProjectSpace` 沒有專用空間、舊後端、被拒或斷線都是 null |
+| `ProjectProvider.list.test.tsx`、`ProjectsView.edit.test.tsx`、`ProjectSidebarView.folder.test.tsx`（ToukaChat） | **專案清單只有一份、專案可以編輯**（遊戲彩排第 1、7、8 點）：清單永遠是陣列、比已經放上去的新才收、換登入狀態就清空；編輯存同一個編號、換資料夾才提醒、焦點移到表單再還回來、儲存中不能連按、存檔中換開別張不受影響、刪除後對話清單也重抓、路徑範例照部署寫；右欄跟著改名與換資料夾、重新整理也重抓清單 |
 | `useEvolution.transport.test.ts`、`useEvolution.confirmInstall.test.ts`、`EvolutionModal.creation.test.tsx`（ToukaChat） | **確認安裝失敗說出原因**：不是管理員（403）、申請過期（404）、其他錯誤碼、沒有錯誤碼、斷線各自的錯誤碼與畫面文字，失敗時視窗不關；`useEvolution.transport.test.ts` 走真的 `fetchTouka`：申請過期時根路徑 404、改打 `/v1` 拿回通用 404，仍是 `TERMINAL_APPROVAL_NOT_FOUND`；不是管理員的 403 不重打 |
 
 既有測試照計畫放寬（只放過專用空間那一筆）：`test_executor_compose_security.py`（執行器多一個掛載，目標是 `--project-root`、來源是 `touka-projects`；proxy 同位置同 volume；映像預建）、`test_hard_floor_roots_security.py`（`mounts_separate` 的 `project_space`）、`test_executor_server_cli.py`、`test_executor_e2e_assets.py`；Linux 真核心 `integration/test_isolation_linux.py` 加三條；容器 `tests/docker/executor_check.py` 加六項。
@@ -1538,7 +1538,7 @@ python scripts/guard_all.py
 | `e2e-real/other-port.spec.ts` ⭐ | ADR-0337 實際驗證：同一台電腦另一個埠（主機名稱和後端相同）的網頁讀不到登入卡；用 no-cors 送續期、登出、登出所有地方之後續期卡沒變；把 Touka 框起來時，正式標頭（serve.json）讓瀏覽器直接擋下、模擬開發模式（不帶標頭）只看到 FrameGuard 的提示，兩種卡都沒變；最後重新整理 Touka 仍是登入狀態（專用帳號） |
 | `src/lib/__tests__/git_display.test.ts`、`src/hooks/__tests__/useProjectGit.test.ts`、`src/components/git/__tests__/DiffViewer.test.tsx`、`src/components/projects/__tests__/GitPanel.test.tsx`、`src/components/layout/__tests__/ProjectBranchChip.test.tsx` | ADR-0341 PR 2 專案的 git 畫面：不可印的字跳脫、同一個網址不重疊、忙碌保留舊結果、回合結束重讀；diff 對話框的隱藏／二進位／太大／之後又改過與失敗說明；側欄分組、點檔名用原路徑開 diff；頂列「專案名・分支」、worktree 標記、推到 main 的提醒 |
 | `e2e-real/git-view.spec.ts` ⭐ | ADR-0341 PR 2 實際驗證：沙盒裡用真 git 建 repo，頂列寫分支、側欄列 commit（改變方向的字跳脫）與改動、點檔名看 diff、`.env` 不顯示內容、送一則之後側欄自己重讀 |
-| `e2e-real/project-page.spec.ts` ⭐ | 遊戲彩排後小修正的實際驗證：同一頁不重新載入，新增專案後聊天頂列看到名字、編輯改名與換資料夾後跟著變、刪掉對話綁的專案之後下一則照樣送得出去 |
+| `e2e-real/project-page.spec.ts` ⭐ | 遊戲彩排後小修正的實際驗證：同一頁不重新載入，新增專案後聊天頂列看到名字、編輯改名與換資料夾後跟著變、刪掉對話綁的專案之後下一則照樣送得出去；12 個專案、桌面與手機寬度，從最下面那張按編輯，表單在畫面裡 |
 | `src/lib/chat/__tests__/turnFiles.test.ts`、`src/components/chat/__tests__/TurnChangesCard.test.tsx` | ADR-0341 PR 3 回合卡片：事件形狀驗證（和後端同一套）、存進節點、過 SSE 白名單、不送給模型；卡片列檔與行數、點檔名帶回合開始的 commit 與結束的內容編號、另一個 repo、名稱不安全與沒有專案編號的不能點、沒有內容資訊的檔和 HEAD 比、各種說明（HEAD 換了、N 個以上、英文單複數）、形狀不對不畫 |
 | `e2e-real/turn-card.spec.ts` ⭐ | ADR-0341 PR 3 實際驗證：沙盒裡用真 git 建 repo，靈魂（假模型）經核准改專案裡的檔，回覆下方列出那個檔與行數、點開看這一回合的 diff、重新整理後還在、什麼都沒改的回合不出卡片 |
 | `src/lib/__tests__/connections.logout-scope.security.test.ts` | ADR-0336 兩種登出的連線層：預設只登出這裡、換後端打登出所有地方且舊後端 404 時改打舊登出、其他錯誤不改打；`logoutEverywhereTouka` 四種結果、只有成功與失效清卡、讀內容時逾時算不確定、10 秒上限、算認證端點（不先續期）、送出中重新登入或換後端時不清卡 |

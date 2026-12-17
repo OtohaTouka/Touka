@@ -85,15 +85,17 @@ export function ProjectForm({ request, onSave, onCancel }: {
                         value={form.root_path}
                         onChange={e => setForm({...form, root_path: e.target.value})}
                     />
-                    <div id="project-root-help" aria-live="polite" className="space-y-2 text-xs leading-relaxed break-words">
+                    <div id="project-root-help" className="space-y-2 text-xs leading-relaxed break-words">
                         {space && (
                             <p className="text-muted-foreground">
                                 {t('projects.projects_view.project_space_hint', { space })}
                             </p>
                         )}
-                        {project && form.root_path !== project.root_path && (
-                            <p className="text-foreground">{t('projects.projects_view.folder_change_notice')}</p>
-                        )}
+                        <div aria-live="polite">
+                            {project && form.root_path !== project.root_path && (
+                                <p className="text-foreground">{t('projects.projects_view.folder_change_notice')}</p>
+                            )}
+                        </div>
                     </div>
                 </div>
             </div>

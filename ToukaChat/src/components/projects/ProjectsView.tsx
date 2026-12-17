@@ -30,6 +30,7 @@ export function ProjectsView() {
     const { confirmToast } = useConfirmToast();
     const [openForm, setOpenForm] = useState<OpenForm | null>(null);
     const opened = useRef(0);
+    const openedFrom = useRef<Element | null>(null);
     // 正在打包下載的專案（伺服器同時只做一個，打包時按鈕停用）
     const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
@@ -38,9 +39,16 @@ export function ProjectsView() {
     }, [refreshProjects]);
 
     const showForm = (project?: Project) => {
+        openedFrom.current = document.activeElement;
         opened.current += 1;
         const serial = opened.current;
         setOpenForm(current => (current && current.project?.id === project?.id ? { ...current } : { serial, project }));
+    };
+
+    // 取消：焦點還給剛才按的那個按鈕（按編輯時移到上方的表單了）
+    const closeForm = () => {
+        setOpenForm(null);
+        if (openedFrom.current instanceof HTMLElement) openedFrom.current.focus();
     };
 
     const handleSave = async (values: ProjectFormValues) => {
@@ -51,8 +59,9 @@ export function ProjectsView() {
         const result = await saveProject({ id, ...values });
 
         if (result.ok) {
-            // 存的時候改開了別的表單（清工具暫存最長 60 秒）：那一個不關
-            setOpenForm(current => (current?.serial === openForm.serial ? null : current));
+            // 存的時候改開了別的表單（清工具暫存最長 60 秒）：那一個不關；重開的是同一個專案就一起關，
+            // 它填的是存之前的舊內容
+            setOpenForm(current => (current?.serial === openForm.serial || current?.project?.id === id ? null : current));
             await refreshProjects();
         } else {
             // D-fix: 後端拒絕（403 權限 / 422 越界 root_path / 5xx）時表單保持開啟並提示，
@@ -133,7 +142,7 @@ export function ProjectsView() {
                         key={openForm.serial}
                         request={openForm}
                         onSave={handleSave}
-                        onCancel={() => setOpenForm(null)}
+                        onCancel={closeForm}
                     />
                 )}
 
