@@ -678,7 +678,8 @@ READ_SUBAGENT_OUTPUT_SCHEMA = {
     "function": {
         "name": "read_subagent_output",
         "description": (
-            "讀你派出的子代理的完整結果。只在派工結果帶 full_output（太長、只放了結尾）而你需要"
+            "讀你派出的子代理的完整結果。只在派工結果帶 full_output（群組是 full_outputs；"
+            "太長、只放了結尾）而你需要"
             "前面的內容時用，例如它寫在回報裡的程式碼；結尾已經夠用就不必讀。"
             "一次一段，接著讀給 next_offset。"
         ),

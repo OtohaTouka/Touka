@@ -194,9 +194,10 @@ RESULT_UNREAD = "result not read yet; read it"
 # 讀過的也附：結果檔還在、可以重讀，之後的回合才拿得到全文（審查 LOW-2）；寫明需要才讀，免得白讀
 READ_RESULT_CALL = 'mission_tools(action="await_dispatch_result", callback_token="{token}")'
 # 等它做完與群組的：結果已經在那一輪的工具回覆裡，但只有結尾；下一輪的工具紀錄留不住編號（ADR-0359）
-READ_OUTPUT_CALL = (
-    "the result only had the end; full text if you need it: "
-    'read_subagent_output(output_id="{output_id}")'
+OUTPUT_ID = 'output_id="{output_id}"'
+READ_OUTPUT_NOTE = (  # 只寫一次：群組一次可能列 8 個，每一輪都帶著
+    "; results listed with an output_id only had the end: read_subagent_output gives the full text "
+    "if you need it"
 )
 UNREPORTED_LABEL = "Other conversations with new activity not yet reported to this home"
 NO_ACTIVE_MISSION = "no active mission"
@@ -457,7 +458,7 @@ def running_subagents_line(soul: AgentIdentity, session_id: str | None, now_s: f
 
 def _how_to_read(entry: FinishedSubagent) -> str:
     if not entry.token:
-        return READ_OUTPUT_CALL.format(output_id=entry.output_id)
+        return OUTPUT_ID.format(output_id=entry.output_id)
     state = RESULT_READ if entry.read else RESULT_UNREAD
     return f"{state}: {READ_RESULT_CALL.format(token=entry.token)}"
 
@@ -479,7 +480,8 @@ def finished_subagents_line(
         f"{_when(now_s, int(entry.finished_at * _MS_PER_SECOND))}; {_how_to_read(entry)}"
         for entry in finished
     ]
-    return f"- {FINISHED_SUBAGENTS_LABEL}: {' | '.join(items)} {SERVER_MEMORY}"
+    note = "" if all(entry.token for entry in finished) else READ_OUTPUT_NOTE
+    return f"- {FINISHED_SUBAGENTS_LABEL}: {' | '.join(items)}{note} {SERVER_MEMORY}"
 
 
 async def _unreported_line(soul: AgentIdentity, now_s: float) -> str | None:

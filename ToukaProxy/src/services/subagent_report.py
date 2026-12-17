@@ -20,7 +20,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 _VALID_STATUSES = frozenset({"done", "partial", "failed", "unverified"})
-_REPORT_KEYS = frozenset({"status", "claims", "artifact_refs", "confidence"})
+_REPORT_KEYS = frozenset({"claims", "artifact_refs"})  # 別種 JSON 不會有的回報欄位
 _JSON_BLOCK_RE = re.compile(r"```json\s*(.*?)```", re.DOTALL)
 
 # 子代理任務指示的回報格式要求（_subagent_user_prompt 附掛）。
@@ -80,12 +80,14 @@ def parse_subagent_report(text: str) -> SubagentReport:
         data = json.loads(last.group(1))
     except (json.JSONDecodeError, ValueError):
         return SubagentReport(summary=raw)
-    if not isinstance(data, dict) or not _REPORT_KEYS & data.keys():
-        # 一個回報欄位都沒有：是它交回的 JSON 檔（例如 package.json），不是回報塊，不能拿掉
+    if not isinstance(data, dict):
         return SubagentReport(summary=raw)
 
     status = str(data.get("status", "")).strip().lower()
     if status not in _VALID_STATUSES:
+        if not _REPORT_KEYS & data.keys():
+            # 是它交回的 JSON（package.json、API 回應的例子），不是回報塊，不能拿掉
+            return SubagentReport(summary=raw)
         status = "unverified"
 
     summary = (raw[: last.start()] + raw[last.end() :]).strip()

@@ -239,7 +239,8 @@ async def test_the_next_turn_still_says_how_to_read_it(
     _reply(monkeypatch, LONG + REPORT)
     result = await PATHS[path]({"session_id": "s-next"})
     line = _next_turn()
-    assert f'{TOOL}(output_id="{result["full_output"]["output_id"]}")' in line
+    assert f'output_id="{result["full_output"]["output_id"]}"' in line
+    assert line.count(TOOL) == 1  # 怎麼讀只寫一次
     assert "t done, finished " in line
     assert "await_dispatch_result" not in line
     assert _next_turn("s-other") == ""
