@@ -9,18 +9,24 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from src.utils.secrets import (
     MASK,
+    PRIVATE_KEY,
+    PRIVATE_KEY_TO_END,
     SecretScanIncompleteError,
+    find_secrets,
     is_record_secret_key,
-    mask_found_secrets,
     mask_record_secret_keys,
 )
 from src.utils.tool_step_collector import TRUNCATED_NOTE
 from src.utils.turn_notices import MAX_NOTICE_CHARS
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+_Span = tuple[int, int, str]
 SCAN_FAILED_NOTE: Final = "（這段沒有顯示：檢查金鑰時沒有做完）"
 _CUT = re.escape(TRUNCATED_NOTE)
 # 截斷處的半把金鑰：一串金鑰會用的字，後面就是截斷說明。前面的 (?<!…) 讓每一串只從頭試一次
@@ -28,7 +34,7 @@ _HALF_TOKEN_RE = re.compile(
     rf"(?<![A-Za-z0-9_.+/=~-])[A-Za-z0-9_.+/=~-]{{6,}}+(?={_CUT})", re.ASCII
 )
 # 有名字的值從哪裡開始。比對只前進過名字本身，後面的等號與引號只看不算進去：一個寫法認錯了，
-# 不會把下一個名字或引號吃掉（見 ``_secret_spans``）。
+# 不會把下一個名字或引號吃掉。
 # - ``"password": "``、``["API_KEY"] = '``：鍵名有引號；引號前可以有反斜線（改檔工具的結果是 JSON，
 #   檔案內容在裡面再跳脫一層）
 # - ``password = "``、``password: str = "``、``password: """``：鍵名沒有引號
@@ -43,7 +49,9 @@ _VALUE_HEAD_RE = re.compile(
     re.ASCII,
 )
 _BARE_VALUE_END_RE = re.compile(rf"""[\s"\\]|{_CUT}""")
-_URL_PASSWORD_RE = re.compile(r"""(//[^/\s:@"']*:)[^/\s"]+(?=@)""")
+# 同一行沒有收尾引號（grep 只留關鍵字附近）時，一長串沒有空白、引號與括號的字還是當成值
+_LONG_RUN_RE = re.compile(r"""[^\s"'()\[\]{}<>\\]{8,}+""")
+_URL_PASSWORD_RE = re.compile(r"""(?P<before>//[^/\s:@"']*:)[^/\s"]+(?=@)""")
 
 
 def _value_end(text: str, start: int, opening: str, *, one_line: bool) -> tuple[int, int | None]:
@@ -63,12 +71,8 @@ def _value_end(text: str, start: int, opening: str, *, one_line: bool) -> tuple[
     return end, end
 
 
-def _secret_spans(text: str) -> list[tuple[int, int]]:
-    """要遮的值在哪裡（開頭, 結尾）。每個鍵名各自找自己的值，一個寫法認錯了不會讓後面的漏掉.
-
-    同一種收尾只往前找、不重找（``seen``），所以再多鍵名也是線性時間。
-    """
-    spans: list[tuple[int, int]] = []
+def _named_values(text: str) -> Iterator[_Span]:
+    """名字像密碼的值。每個名字各自找自己的值；同一種收尾只往前找、不重找（``seen``），所以是線性時間。"""
     seen: dict[tuple[str, bool], tuple[int, int | None]] = {}
     for head in _VALUE_HEAD_RE.finditer(text):
         if not is_record_secret_key(head["key"] or head["name"] or head["env"]):
@@ -79,33 +83,45 @@ def _secret_spans(text: str) -> list[tuple[int, int]]:
         if kind not in seen or start > seen[kind][0]:
             seen[kind] = _value_end(text, start, opening, one_line=kind[1])
         end = seen[kind][1]
+        if end is None and (run := _LONG_RUN_RE.match(text, start)):
+            end = run.end()
         if end is not None and end > start:
-            spans.append((start, end))
-    return sorted(spans)
+            yield start, end, MASK
 
 
-def _mask_named_values(text: str) -> str:
-    """鍵名要遮的值換成 ``MASK``；重疊的併成一段。"""
-    out: list[str] = []
-    shown_to = 0
-    for start, end in _secret_spans(text):
-        if start >= shown_to:
-            out += [text[shown_to:start], MASK]
-        shown_to = max(shown_to, end)
-    return "".join([*out, text[shown_to:]])
+def _spans(text: str) -> Iterator[_Span]:
+    """要遮的每一段（開頭, 結尾, 換成什麼）：都在原文上找，一種樣式不會把另一種的線索先改掉。"""
+    for hit in find_secrets(text):
+        if hit.kind == PRIVATE_KEY:  # 結尾標記不可靠，遮到最後（同 ``mask_found_secrets``）
+            yield hit.start, len(text), PRIVATE_KEY_TO_END
+        else:
+            yield hit.start, hit.end, MASK
+    yield from _named_values(text)
+    for url in _URL_PASSWORD_RE.finditer(text):
+        yield url.end("before"), url.end(), MASK
+    for half in _HALF_TOKEN_RE.finditer(text):
+        yield half.start(), half.end(), ""
 
 
 def mask_text(text: str) -> str:
-    """一段文字：金鑰樣式、有名字的密碼、網址裡的密碼與截斷處的半把金鑰換掉.
+    """一段文字：金鑰樣式、有名字的密碼、網址裡的密碼與截斷處的半把金鑰換掉，重疊的併成一段.
 
     存不進 UTF-8 的字（落單的代理字元）換成 ``?``：留著的話寫檔和回應都會失敗。
     """
     try:
-        masked = mask_found_secrets(text)
+        spans = sorted(_spans(text))
     except SecretScanIncompleteError:
         return SCAN_FAILED_NOTE
-    masked = _URL_PASSWORD_RE.sub(rf"\g<1>{MASK}", _mask_named_values(masked))
-    return _HALF_TOKEN_RE.sub("", masked).encode("utf-8", "replace").decode("utf-8")
+    out: list[str] = []
+    shown_to = 0
+    for start, end, shown in spans:
+        if start >= shown_to or not out:
+            out += [text[shown_to:start], shown]
+        else:
+            out[-1] = max(out[-1], shown, key=len)  # 私鑰的說明 > 遮罩 > 拿掉
+        shown_to = max(shown_to, end)
+    masked = "".join([*out, text[shown_to:]])
+    return masked.encode("utf-8", "replace").decode("utf-8")
 
 
 def mask_strings(value: Any) -> Any:

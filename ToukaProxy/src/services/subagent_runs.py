@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _SUBDIR = "subagent_runs"
+_LABEL_SCAN_CHARS = 1000  # 代號是模型寫的、沒有上限，畫面每幾秒讀一次，不能每次都掃完
 RunKey = tuple[str, str]
 
 
@@ -57,7 +58,7 @@ class SubagentRun:
     @property
     def shown_label(self) -> str:
         """存檔與畫面用的代號：先遮再截，截在金鑰中間才認得出來。"""
-        return mask_text(self.label)[:ACTIVITY_LABEL_CHARS]
+        return mask_text(self.label[:_LABEL_SCAN_CHARS])[:ACTIVITY_LABEL_CHARS]
 
 
 _live: dict[RunKey, SubagentRun] = {}
@@ -147,7 +148,7 @@ def _write(run: SubagentRun, outcome: SubagentOutcome, text: str) -> bool:
     if run.incognito:
         return False
     _prune_logged()
-    if _live.get(run.key) is not run:  # 整理的時候又派了新的：舊的不蓋回去
+    if _live.get(run.key, run) is not run:  # 整理的時候又派了新的：舊的不蓋回去
         return False
     try:
         resource_manager.write_json(_run_path(run.key), run.record.model_dump())

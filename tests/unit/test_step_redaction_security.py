@@ -5,11 +5,12 @@ from __future__ import annotations
 import copy
 import itertools
 import json
+import random
 from typing import Any
 
 import pytest
 from src.utils import step_redaction as sr
-from src.utils.secrets import SecretScanIncompleteError
+from src.utils.secrets import PRIVATE_KEY_TO_END, SecretScanIncompleteError
 from src.utils.time_utils import get_monotonic_ms
 from src.utils.tool_step_collector import TRUNCATED_NOTE
 from src.utils.turn_notices import MAX_NOTICE_CHARS, stored_notice
@@ -66,6 +67,18 @@ def test_a_secret_value_whose_closing_quote_was_cut_off_is_masked(value: str) ->
     assert value not in masked
     assert escaped not in masked
     assert "a.txt" in masked
+
+
+def test_a_private_key_is_hidden_to_the_end_with_a_note() -> None:
+    text = "PRIVATE_KEY=-----BEGIN PRIVATE KEY-----\nMIIabc\n-----END PRIVATE KEY-----\n後面"
+    assert sr.mask_text("前面 " + text) == f"前面 PRIVATE_KEY={PRIVATE_KEY_TO_END}"
+
+
+def test_a_value_whose_line_was_cut_before_the_closing_quote_is_masked() -> None:
+    """grep 遇到很長的行只留關鍵字附近，收尾的引號不見了."""
+    masked = sr.mask_text('settings.py:12: ... JWT_SIGNING_SECRET = "0123456789abcdef...\nnext = 1')
+    assert "0123456789abcdef" not in masked
+    assert masked.endswith("\nnext = 1")
 
 
 def test_every_cut_is_handled_not_only_the_last_one() -> None:
@@ -149,6 +162,9 @@ BEFORE = [
     'print("token: ", ',
     "password = get()\n",
     "API_KEY=",
+    "AUTH_TYPE=Bearer\n",  # 金鑰樣式跨過換行，把下一行的名字吃掉
+    "Authorization: Basic\n",
+    "id sk-aaaaaaaaaaaa",
 ]
 
 
@@ -164,6 +180,29 @@ def test_whatever_comes_before_never_uncovers_a_password(before: str, depth: int
             continue  # 這種寫法裡要先跳脫，或寫成 %2F
         text: Any = before + style.format(value) + " # 後面\n下一行"
         for _ in range(depth):
+            text = json.dumps({"preview": text}, ensure_ascii=False)
+        masked = sr.mask_text(text)
+        if "hunter2" in masked or "plain" in masked:
+            shown.append((text, masked))
+    assert shown == []
+
+
+# 隨機拼的前後文：看起來像金鑰樣式開頭、名字、等號、引號、反斜線的碎片
+BITS = [
+    "Bearer", "Basic", "Authorization:", "sk-", "sk-abcdefghijkl", "ghp_", "AKIA", "eyJ", "token",
+    "password", "TOKEN", "API_KEY", "=", ":", '"', "'", "\\\\", "3:", "a.py:", "//", "@", "(", ")",
+    "{", "}", ",", "x", "abc.def", "中文", "http:", "-", "_", "=>", ":=", "None",
+    "str", " ", "\n", "\t",
+]  # fmt: skip
+
+
+def test_random_surroundings_never_uncover_a_password() -> None:
+    rng, shown = random.Random(7), []
+    for _ in range(20_000):
+        before = "".join(rng.choices(BITS, k=rng.randrange(9))) + rng.choice([" ", "\n", ", ", ""])
+        after = rng.choice([" ", "\n"]) + "".join(rng.choices(BITS, k=rng.randrange(5)))
+        text = before + rng.choice(STYLES).format("hunter2.plain") + after
+        for _ in range(rng.randrange(3)):
             text = json.dumps({"preview": text}, ensure_ascii=False)
         masked = sr.mask_text(text)
         if "hunter2" in masked or "plain" in masked:
@@ -206,6 +245,7 @@ HOSTILE = [
     "password:" + "a " * 100_000,
     "'password': \"a\\" * 12_000,
     "@" * 100_000 + "//a:" + "@" * 100_000,
+    'password="aaaaaaaa,' * 10_000,
 ]
 
 
@@ -227,10 +267,10 @@ def test_text_that_was_not_cut_keeps_its_last_word() -> None:
 
 
 def test_an_unfinished_scan_never_shows_the_text(monkeypatch: pytest.MonkeyPatch) -> None:
-    def _slow(_text: str) -> str:
+    def _slow(_text: str) -> list[Any]:
         raise SecretScanIncompleteError
 
-    monkeypatch.setattr(sr, "mask_found_secrets", _slow)
+    monkeypatch.setattr(sr, "find_secrets", _slow)
     assert sr.mask_text("原文") == sr.SCAN_FAILED_NOTE
 
 

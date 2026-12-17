@@ -395,5 +395,8 @@ RETAINED_STORES: tuple[tuple[str, str], ...] = (
         "舊對話庫若還留著憑證，期間內仍讀得到",
     ),
     ("subagent_outputs", "子代理的完整結果（data/temp，ADR-0359）；同上，最多 7 天自動清"),
-    ("subagent_runs", "子代理的步驟紀錄（data/temp，ADR-0359）；同上，最多 7 天自動清"),
+    (
+        "subagent_runs",
+        "子代理的步驟紀錄（data/temp，ADR-0359）；7 天後讀不到，存下一筆或 Touka 啟動時刪",
+    ),
 )

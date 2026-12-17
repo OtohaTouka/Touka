@@ -24,6 +24,7 @@ from src.services.rhythm_service import rhythm_service
 from src.services.temp_records import record_name
 from src.tools import subagent_tools as st
 from src.utils import tool_records
+from src.utils.time_utils import get_monotonic_ms
 from src.utils.tool_step_collector import MAX_STORED_STEPS, TRUNCATED_NOTE, ToolStepCollector
 
 if TYPE_CHECKING:
@@ -442,6 +443,9 @@ async def test_being_cancelled_while_saving_does_not_leave_it_running(
         await task
     assert runs.held_run(KEY) is None
     go_on.set()
+    async with asyncio.timeout(GUARD_S):  # 檔照樣寫完，紀錄不會整筆不見
+        while await runs.stored_run(KEY) is None:
+            await asyncio.sleep(0.01)
 
 
 async def test_saving_does_not_hold_a_place_in_the_group(
@@ -560,6 +564,15 @@ async def test_the_name_is_short_and_masked() -> None:
     assert KEY_TEXT[:9] not in record.label
     assert record.label.startswith("長長")
     assert len(record.label) <= ACTIVITY_LABEL_CHARS
+
+
+async def test_a_huge_name_is_not_scanned_to_the_end_every_time() -> None:
+    """代號是模型寫的、沒有上限；畫面每幾秒讀一次，遮罩在事件迴圈上跑."""
+    run = await _open(label="password='" * 100_000)
+    started = get_monotonic_ms()
+    for _ in range(20):
+        assert len(run.shown_label) <= ACTIVITY_LABEL_CHARS
+    assert get_monotonic_ms() - started < 2_000
 
 
 async def test_an_older_run_finishing_late_never_overwrites_the_newer_one() -> None:
