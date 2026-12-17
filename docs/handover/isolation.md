@@ -2,7 +2,7 @@
 
 範圍：隔離執行、MCP 來源、代理人資料夾不跟隨連結（ADR-0272、0275、0293）。
 
-這份只放這個範圍沒做完、有未解限制、做完還沒部署或要特別操作的事。總覽見 [HANDOVER](../../HANDOVER.md)，舊內容見 [封存](../changelog/handover-archive-2026-11.md)。做完一項就從這裡刪掉，紀錄寫進 [CHANGELOG](../CHANGELOG.md)。
+這份只放這個範圍沒做完、有未解限制、做完還沒部署或要特別操作的事。總覽見 [HANDOVER](../../HANDOVER.md)，舊內容見 [封存](../changelog/handover-archive-2026-11.md)。做完一項就從這裡刪掉，紀錄寫成 `changelog/entries/` 的一個檔（[寫法](../changelog/README.md)）。
 
 ## 現況
 
