@@ -179,6 +179,7 @@ class _Parts:
             clock=self.clock,
             spawn=spawn,
             decision_key=lambda: self.key.value,
+            folder_problem=lambda: None,
         )
 
 

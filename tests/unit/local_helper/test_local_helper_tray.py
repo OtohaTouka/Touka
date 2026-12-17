@@ -74,7 +74,9 @@ def _attention() -> tuple[str, ...]:
     """presence 會回報的全部狀況：每個狀態加上兩種狀態以外的狀況。"""
     found: set[str] = set()
     for state in STATES:
-        found |= attention_reasons(state=state, open_paused=True, records_readable=False)
+        found |= attention_reasons(
+            state=state, open_paused=True, records_readable=False, folder_problem=True
+        )
     return tuple(sorted(found))
 
 

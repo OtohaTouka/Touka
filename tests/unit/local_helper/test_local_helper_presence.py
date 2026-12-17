@@ -17,6 +17,7 @@ from touka_local.presence import (
     QUIET,
     REASON_OPEN_PAUSED,
     REASON_RECORDS_UNREADABLE,
+    REASON_TOUKA_FOLDER,
     SHOW,
     SHOWN,
     SURFACE,
@@ -120,18 +121,33 @@ def test_a_second_copy_shows_the_first_or_says_it_is_open(
     ],
 )
 def test_service_states_that_need_a_person(state: str, reason: str) -> None:
-    assert attention_reasons(state=state, open_paused=False, records_readable=True) == {reason}
+    assert attention_reasons(
+        state=state, open_paused=False, records_readable=True, folder_problem=False
+    ) == {reason}
 
 
 @pytest.mark.parametrize("state", [STATE_ONLINE, STATE_OFFLINE, STATE_STARTING])
 def test_normal_states_need_nobody(state: str) -> None:
     # Touka 沒開（連不上）是平常的事，不叫人
-    assert attention_reasons(state=state, open_paused=False, records_readable=True) == set()
+    assert (
+        attention_reasons(
+            state=state, open_paused=False, records_readable=True, folder_problem=False
+        )
+        == set()
+    )
 
 
 def test_paused_open_requests_and_unreadable_records_need_a_person() -> None:
-    reasons = attention_reasons(state=STATE_ONLINE, open_paused=True, records_readable=False)
+    reasons = attention_reasons(
+        state=STATE_ONLINE, open_paused=True, records_readable=False, folder_problem=False
+    )
     assert reasons == {REASON_OPEN_PAUSED, REASON_RECORDS_UNREADABLE}
+
+
+def test_an_open_touka_folder_needs_a_person() -> None:
+    assert attention_reasons(
+        state=STATE_ONLINE, open_paused=False, records_readable=True, folder_problem=True
+    ) == {REASON_TOUKA_FOLDER}
 
 
 def test_a_new_condition_is_raised_once() -> None:

@@ -47,10 +47,17 @@ from touka_local.lease import (
 )
 from touka_local.open_request import STATE_NOT_OPENABLE, STATE_OPENABLE, checking
 from touka_local.operations import ApplyLimits, Operations, Plan, PlanItem
-from touka_local.presence import AttentionTracker
+from touka_local.presence import REASON_TOUKA_FOLDER, AttentionTracker
 from touka_local.rollback import VersionBook
 from touka_local.service import CLOSE_BLOCKED, CLOSE_WAIT, STATE_UNPAIRED, HelperService
 from touka_local.settings import ModeSwitches, Settings, load_settings
+from touka_local.touka_folder import (
+    FOLDER_OPEN,
+    FOLDER_UNCHECKED,
+    FOLDER_UNREADABLE,
+    FolderWatch,
+    Verdict,
+)
 from touka_local.tray import ICON_ALERT, MENU, STEP_LEASE, STEP_STOP_ALL, Tray, icon_kind
 from touka_local.view import (
     LEASE_CONFIRM_TITLE,
@@ -72,6 +79,7 @@ from touka_local.winapi import (
     create_show_event,
     drive_type,
     expand_environment,
+    file_access,
     known_folder_path,
     real_location,
     registry_environment,
@@ -579,7 +587,13 @@ class _ShowRequests:
 
 
 def _build_main_window(
-    real, tmp_path: Path, *, show_ready: bool = True, make_tray=_fake_tray, update_desk=None
+    real,
+    tmp_path: Path,
+    *,
+    show_ready: bool = True,
+    make_tray=_fake_tray,
+    update_desk=None,
+    look=lambda _mounts: Verdict(None),
 ):
     operations, book, _open_dir, _trash = real
     switches = ModeSwitches(tmp_path / "helper")
@@ -594,6 +608,7 @@ def _build_main_window(
         decision_key=switches.decision_key,
         following=switches.following,
         mode_reset=switches.reset_at,
+        folder_problem=lambda: None,
     )
     helper = tmp_path / "helper"
     lease = LeaseBook(
@@ -622,6 +637,9 @@ def _build_main_window(
         make_tray=make_tray,
         lease=lease,
         version_book=VersionBook(helper, None),
+        folder_watch=FolderWatch(
+            look=look, mounts=book.mount_roots, clock=lambda: 0.0, spawn=lambda work: work()
+        ),
         updates=update_desk,
     )
     return window, switches, tmp_path / "helper", requests
@@ -646,6 +664,118 @@ def test_both_lists_stay_visible_next_to_an_update(real, tmp_path: Path, maker) 
             assert table.winfo_height() >= 3 * row - 1
     finally:
         root.destroy()
+
+
+class _Folder:
+    """主視窗看到的 Touka 資料夾檢查結果；測試換掉 ``verdict`` 再 ``look``。"""
+
+    def __init__(self, real, tmp_path: Path) -> None:
+        self.verdict = Verdict(FOLDER_OPEN, "D:\\Touka", ("S-1-1-0",), command="tighten it")
+        self.book = real[1]
+        self.window, *_rest = _build_main_window(real, tmp_path, look=lambda _m: self.verdict)
+        self.panel = self.window._folder_panel
+        self.tray = self.window._tray
+        # 先跑一輪：還沒配對的提醒算已經提醒過，再收起來
+        self.verdict, first = Verdict(None), self.verdict
+        self.window._refresh()
+        self.verdict = first
+        self.window._root.withdraw()
+
+    def look(self, verdict: Verdict | None = None) -> None:
+        self.verdict = verdict or self.verdict
+        self.window._folder_watch.look_again()
+        # 第一輪看，第二輪系統匣才知道
+        self.window._refresh()
+        self.window._refresh()
+        self.window._root.update()
+
+    @property
+    def text(self) -> str | None:
+        return str(self.panel.label.cget("text")) if self.panel._row.winfo_manager() else None
+
+    @property
+    def loud(self) -> tuple[bool, bool, int]:
+        """紅字、紅圖示、通知了幾次這件事。"""
+        notices = [text for _title, text in self.tray.notices if "Touka 資料夾的權限" in text]
+        red = str(self.panel.label.cget("foreground")) not in ("", "SystemWindowText")
+        return red, self.window._attention >= {REASON_TOUKA_FOLDER}, len(notices)
+
+
+@pytest.fixture
+def folder(real, tmp_path: Path):
+    made = _Folder(real, tmp_path)
+    try:
+        yield made
+    finally:
+        made.window._root.destroy()
+
+
+def test_an_open_touka_folder_is_a_quiet_line_for_file_tools_only(folder) -> None:
+    """沒有可以跑程式的資料夾、沒有租約：只有一行說明，圖示不變、不通知（ADR-0353 PR 4a）。"""
+    folder.look()
+    assert "所有人（Everyone）" in (folder.text or "")
+    assert folder.loud == (False, False, 0)
+
+
+def test_it_is_loud_once_a_folder_may_run_programs(folder, monkeypatch) -> None:
+    running = replace(folder.book.grants()[0], executable=True)
+    monkeypatch.setattr(folder.book, "grants", lambda: [running])
+    for _round in range(3):
+        folder.look()
+    assert folder.loud == (True, True, 1)
+    # 處理好就整行不見；還在檢查不算警告
+    folder.look(Verdict(None))
+    assert (folder.text, folder.window._attention) == (None, {STATE_UNPAIRED})
+    folder.look(Verdict(FOLDER_UNCHECKED))
+    assert "正在檢查" in (folder.text or "")
+    assert folder.loud == (False, False, 1)
+
+
+def test_it_is_loud_while_a_lease_is_open(folder) -> None:
+    folder.look(Verdict(None))
+    lease = folder.window._lease
+    lease.start_lease(lease.prepare())
+    folder.look(Verdict(FOLDER_OPEN, "D:\\Touka", ("S-1-1-0",)))
+    assert folder.loud == (True, True, 1)
+
+
+def test_the_command_is_copied_by_the_button_only(folder, monkeypatch) -> None:
+    # 不碰這台電腦真的剪貼簿
+    copied: list[str] = []
+    monkeypatch.setattr(folder.window._root, "clipboard_clear", copied.clear)
+    monkeypatch.setattr(folder.window._root, "clipboard_append", copied.append)
+    folder.look()
+    assert copied == []
+    folder.panel.copy.invoke()
+    assert copied == ["tighten it"]
+    # 給不了指令時按不了
+    for _twice in range(2):
+        folder.look(Verdict(FOLDER_UNREADABLE, "D:\\Touka\\nul"))
+    assert str(folder.panel.copy.cget("state")) == "disabled"
+    folder.panel.copy.invoke()
+    assert copied == ["tighten it"]
+    assert "D:\\Touka\\nul" in (folder.text or "")
+
+
+def test_the_button_checks_again(folder) -> None:
+    folder.look()
+    folder.verdict = Verdict(None)
+    folder.panel.again.invoke()
+    folder.window._refresh()
+    assert folder.text is None
+
+
+def test_the_real_check_is_put_together_for_this_computer(real, tmp_path: Path) -> None:
+    """主視窗用的那一份：真的權限、真的使用者；測試的暫存資料夾只開放給自己。"""
+    touka = tmp_path / "Touka"
+    (touka / "data" / "local_bridge").mkdir(parents=True)
+    (touka / "data" / "local_bridge" / "pairing.json").write_text("x", encoding="utf-8")
+    env = replace(_environment(tmp_path), touka_folder=str(touka))
+    watch = app_module._make_folder_watch(env, RealFs(), real[1])
+    assert watch.look_now() is None
+    _icacls(touka, "/grant", "*S-1-1-0:(OI)(CI)(R)")
+    assert watch.look_now() == FOLDER_OPEN
+    assert watch.verdict.command is not None
 
 
 def _labels_in(widget) -> list[ttk.Label]:
@@ -1309,6 +1439,17 @@ def test_an_explicit_grant_to_everyone_is_special(tmp_path: Path) -> None:
     shared.mkdir()
     _icacls(shared, "/grant", "*S-1-1-0:(R)")
     assert acl_is_special(str(shared)) is True
+
+
+def test_a_group_allowed_by_the_parent_is_not_special(tmp_path: Path) -> None:
+    """沿用上層的是磁碟的預設，不是這個資料夾自己開放的。"""
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    _icacls(shared, "/grant", "*S-1-1-0:(OI)(CI)(R)")
+    inside = shared / "inside"
+    inside.mkdir()
+    assert (0, "S-1-1-0") in (file_access(str(inside))[1] or ())
+    assert acl_is_special(str(inside)) is False
 
 
 def test_the_scan_sees_hard_links_on_windows(tmp_path: Path) -> None:

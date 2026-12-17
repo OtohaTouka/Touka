@@ -106,6 +106,7 @@ def service(fs, book, trash, clock, gate, tmp_path: Path, client: _Client, key: 
         clock=clock,
         spawn=lambda work: work(),
         decision_key=lambda: key.value,
+        folder_problem=lambda: None,
     )
 
 
@@ -257,6 +258,7 @@ def test_read_only_on_an_executable_folder_reports_removed(
         clock=clock,
         spawn=lambda work: work(),
         decision_key=lambda: key.value,
+        folder_problem=lambda: None,
     )
     payload = _poll(service, client, _job("Run", "D:\\Run"))
     assert payload["status"] == "ok"

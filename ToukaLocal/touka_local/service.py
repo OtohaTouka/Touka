@@ -276,6 +276,7 @@ class HelperService:
         grants: GrantBook,
         clock: Clock,
         spawn: Callable[[Callable[[], None]], None],
+        folder_problem: Callable[[], str | None],
         decision_key: Callable[[], bytes | None] = lambda: None,
         following: Callable[[], bool] = lambda: False,
         mode_reset: Callable[[], float | None] = lambda: None,
@@ -288,6 +289,7 @@ class HelperService:
         self._grants = grants
         self._clock = clock
         self._spawn = spawn
+        self._folder_problem = folder_problem
         self._decision_key = decision_key
         self._following = following
         self._mode_reset = mode_reset
@@ -375,10 +377,15 @@ class HelperService:
         return seen.mark
 
     def lease_problem(self) -> str | None:
-        """小幫手自己現在能不能有租約：被看見、還沒收到掛載位置時回原因代碼。"""
+        """小幫手自己現在能不能有租約：被看見、還沒收到掛載位置、Touka 資料夾開放給別人。
+
+        租約拿著鎖、每 0.3 秒問一次，所以資料夾那一項只讀存好的結果（ADR-0353 PR 4a）。
+        """
         if self._grants.helper_is_exposed():
             return LEASE_EXPOSED
-        return None if self._grants.mounts_known() else LEASE_NO_CONTACT
+        if not self._grants.mounts_known():
+            return LEASE_NO_CONTACT
+        return self._folder_problem()
 
     def use_lease(self, lease: LeaseSignal) -> None:
         """之後每次 poll 回報它的狀況。"""

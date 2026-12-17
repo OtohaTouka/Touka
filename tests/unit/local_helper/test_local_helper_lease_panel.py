@@ -21,6 +21,7 @@ from touka_local.lease import (
     LeaseSources,
 )
 from touka_local.presence import NativeDialogs
+from touka_local.touka_folder import FOLDER_OPEN, FOLDER_UNCHECKED
 from touka_local.view import (
     LEASE_CONFIRM_TITLE,
     lease_confirm_text,
@@ -65,6 +66,9 @@ class Panel:
         self.mark: str | None = "a" * 64
         self.unknown: str | None = None
         self.folders: list[tuple[str, bool]] = []
+        # 按「開始租約」當場看 Touka 資料夾的結果
+        self.seen: str | None = None
+        self.looks = 0
         # 確認框：記下怎麼問的，開著的時候做一件事，再回答
         self.asked: list[tuple[str, str, dict[str, Any]]] = []
         self.meanwhile: Callable[[], object] = lambda: None
@@ -89,8 +93,13 @@ class Panel:
             dialogs=self.dialogs,
             say=self.said.append,
             folders=lambda: self.folders,
+            look_now=self._look_now,
             wrap=740,
         )
+
+    def _look_now(self) -> str | None:
+        self.looks += 1
+        return self.seen
 
     def _account(self) -> str | None:
         if self.unknown is not None:
@@ -159,6 +168,27 @@ def test_another_open_dialog_keeps_it_from_stacking(setup) -> None:
     with setup.dialogs.showing():
         setup.panel.ask_to_start()
     assert setup.asked == []
+    assert setup.looks == 0
+
+
+def test_the_touka_folder_is_checked_on_the_spot(setup) -> None:
+    """存著的結果還是「沒問題」，當場看到太寬（或讀不到）就不問、不開（ADR-0353 PR 4a）。"""
+    setup.seen = FOLDER_OPEN
+    setup.panel.ask_to_start()
+    assert setup.asked == []
+    assert setup.lease.status() is None
+    assert refusal_text(FOLDER_OPEN) in setup.said[0]
+    setup.seen = None
+    setup.panel.ask_to_start()
+    assert setup.lease.status() is not None
+
+
+def test_other_reasons_are_said_before_the_folder(setup) -> None:
+    # 沒連上 Touka 時還不知道資料在哪裡，「還在檢查」會讓人白等
+    setup.seen = FOLDER_UNCHECKED
+    setup.problem = LEASE_NO_CONTACT
+    setup.panel.ask_to_start()
+    assert refusal_text(LEASE_NO_CONTACT) in setup.said[0]
 
 
 @pytest.mark.parametrize(

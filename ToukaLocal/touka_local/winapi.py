@@ -253,6 +253,14 @@ _ACE_SID_OFFSET: Final = 8
 BROAD_GROUP_SIDS: Final = ("S-1-1-0", "S-1-5-32-545", "S-1-5-11", "S-1-15-2-1", "S-1-15-2-2")
 
 
+OWNER_SECURITY_INFORMATION: Final = 0x00000001
+ACCESS_DENIED_ACE_TYPE: Final = 1
+TOKEN_QUERY: Final = 0x0008
+_TOKEN_USER_CLASS: Final = 1
+# 這顆磁碟記得住權限（NTFS 有，FAT、exFAT 沒有）
+FILE_PERSISTENT_ACLS: Final = 0x00000008
+
+
 class _AclSizeInformation(ctypes.Structure):
     _fields_ = (
         ("AceCount", wintypes.DWORD),
@@ -298,31 +306,38 @@ def _security_libraries() -> tuple[Any, Any]:
     advapi32.GetAclInformation.restype = wintypes.BOOL
     advapi32.GetAce.argtypes = (ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p))
     advapi32.GetAce.restype = wintypes.BOOL
-    advapi32.ConvertStringSidToSidW.argtypes = (
-        wintypes.LPCWSTR,
+    advapi32.ConvertSidToStringSidW.argtypes = (
+        ctypes.c_void_p,
         ctypes.POINTER(ctypes.c_void_p),
     )
-    advapi32.ConvertStringSidToSidW.restype = wintypes.BOOL
-    advapi32.EqualSid.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
-    advapi32.EqualSid.restype = wintypes.BOOL
+    advapi32.ConvertSidToStringSidW.restype = wintypes.BOOL
     kernel32.LocalFree.argtypes = (ctypes.c_void_p,)
     kernel32.LocalFree.restype = ctypes.c_void_p
     return advapi32, kernel32
 
 
-def acl_is_special(path: str) -> bool:
-    """權限受保護（不沿用上層），或自己明確開放給大群組。讀不到丟 ``OSError``。
+def _sid_text(advapi32: Any, kernel32: Any, sid: ctypes.c_void_p, what: str) -> str:
+    text = ctypes.c_void_p()
+    if not advapi32.ConvertSidToStringSidW(sid, ctypes.byref(text)) or not text.value:
+        raise OSError(ctypes.get_last_error(), what)
+    try:
+        return ctypes.wstring_at(text.value)
+    finally:
+        kernel32.LocalFree(text)
 
-    沒有 DACL（任何人都能做任何事）也算特殊。只讀，不改任何權限。
+
+def _security_of(path: str) -> tuple[str, bool, tuple[tuple[int, int, str], ...] | None]:
+    """擁有者、權限受不受保護（不沿用上層）、每一條的（種類、旗標、識別碼）。讀不到丟 ``OSError``。
+
+    一般允許與拒絕以外的種類，識別碼不在固定的位置：回空字串。沒有權限表回 None。
     """
     advapi32, kernel32 = _security_libraries()
-    dacl = ctypes.c_void_p()
-    descriptor = ctypes.c_void_p()
+    owner, dacl, descriptor = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
     code = advapi32.GetNamedSecurityInfoW(
         path,
         SE_FILE_OBJECT,
-        DACL_SECURITY_INFORMATION,
-        None,
+        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+        ctypes.byref(owner),
         None,
         ctypes.byref(dacl),
         None,
@@ -330,41 +345,122 @@ def acl_is_special(path: str) -> bool:
     )
     if code != 0:
         raise OSError(code, path)
-    broad: list[ctypes.c_void_p] = []
     try:
-        control = wintypes.WORD()
-        revision = wintypes.DWORD()
+        control, revision = wintypes.WORD(), wintypes.DWORD()
         if not advapi32.GetSecurityDescriptorControl(
             descriptor, ctypes.byref(control), ctypes.byref(revision)
         ):
             raise OSError(ctypes.get_last_error(), path)
-        if control.value & SE_DACL_PROTECTED or not dacl.value:
-            return True
+        owner_text = _sid_text(advapi32, kernel32, owner, path)
+        protected = bool(control.value & SE_DACL_PROTECTED)
+        if not dacl.value:
+            return owner_text, protected, None
         info = _AclSizeInformation()
         if not advapi32.GetAclInformation(
             dacl, ctypes.byref(info), ctypes.sizeof(info), _ACL_SIZE_INFORMATION_CLASS
         ):
             raise OSError(ctypes.get_last_error(), path)
-        for text in BROAD_GROUP_SIDS:
-            sid = ctypes.c_void_p()
-            if not advapi32.ConvertStringSidToSidW(text, ctypes.byref(sid)):
-                raise OSError(ctypes.get_last_error(), text)
-            broad.append(sid)
+        entries: list[tuple[int, int, str]] = []
         for index in range(info.AceCount):
             ace = ctypes.c_void_p()
             if not advapi32.GetAce(dacl, index, ctypes.byref(ace)) or not ace.value:
                 raise OSError(ctypes.get_last_error(), path)
             header = ctypes.cast(ace, ctypes.POINTER(_AceHeader)).contents
-            if header.AceType != ACCESS_ALLOWED_ACE_TYPE or header.AceFlags & INHERITED_ACE:
-                continue
-            sid = ctypes.c_void_p(ace.value + _ACE_SID_OFFSET)
-            if any(advapi32.EqualSid(sid, group) for group in broad):
-                return True
-        return False
+            sid = ""
+            if header.AceType in (ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE):
+                place = ctypes.c_void_p(ace.value + _ACE_SID_OFFSET)
+                sid = _sid_text(advapi32, kernel32, place, path)
+            entries.append((header.AceType, header.AceFlags, sid))
+        return owner_text, protected, tuple(entries)
     finally:
-        for sid in broad:
-            kernel32.LocalFree(sid)
         kernel32.LocalFree(descriptor)
+
+
+def acl_is_special(path: str) -> bool:
+    """權限受保護（不沿用上層），或自己明確開放給大群組。讀不到丟 ``OSError``。
+
+    沒有 DACL（任何人都能做任何事）也算特殊。只讀，不改任何權限。
+    """
+    _owner, protected, entries = _security_of(path)
+    if protected or entries is None:
+        return True
+    return any(
+        kind == ACCESS_ALLOWED_ACE_TYPE and not flags & INHERITED_ACE and sid in BROAD_GROUP_SIDS
+        for kind, flags, sid in entries
+    )
+
+
+def file_access(path: str) -> tuple[str, tuple[tuple[int, str], ...] | None]:
+    """Touka 資料夾的權限檢查用的原始資料（ADR-0353 PR 4a）：擁有者、每一條的種類與識別碼。
+
+    繼承來的也算。怎樣算太寬在 ``touka_folder.py``。
+    """
+    owner, _protected, entries = _security_of(path)
+    return owner, None if entries is None else tuple((kind, sid) for kind, _, sid in entries)
+
+
+class _TokenUser(ctypes.Structure):
+    _fields_ = (("Sid", ctypes.c_void_p), ("Attributes", wintypes.DWORD))
+
+
+def current_user_sid() -> str:
+    """執行小幫手的使用者的識別碼。讀不到丟 ``OSError``。"""
+    advapi32, kernel32 = _security_libraries()
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    advapi32.OpenProcessToken.argtypes = (
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.HANDLE),
+    )
+    advapi32.OpenProcessToken.restype = wintypes.BOOL
+    advapi32.GetTokenInformation.argtypes = (
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    advapi32.GetTokenInformation.restype = wintypes.BOOL
+    token = wintypes.HANDLE()
+    if not advapi32.OpenProcessToken(
+        kernel32.GetCurrentProcess(), TOKEN_QUERY, ctypes.byref(token)
+    ):
+        raise OSError(ctypes.get_last_error(), "token")
+    try:
+        # 識別碼最長 68 位元組，接在結構後面
+        buffer = ctypes.create_string_buffer(256)
+        needed = wintypes.DWORD()
+        if not advapi32.GetTokenInformation(
+            token, _TOKEN_USER_CLASS, buffer, len(buffer), ctypes.byref(needed)
+        ):
+            raise OSError(ctypes.get_last_error(), "token user")
+        user = ctypes.cast(buffer, ctypes.POINTER(_TokenUser)).contents
+        return _sid_text(advapi32, kernel32, ctypes.c_void_p(user.Sid), "token user")
+    finally:
+        kernel32.CloseHandle(token)
+
+
+def keeps_permissions(anchor: str) -> bool:
+    """這顆磁碟記不記得住權限。讀不到丟 ``OSError``。"""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetVolumeInformationW.argtypes = (
+        wintypes.LPCWSTR,
+        wintypes.LPWSTR,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.POINTER(wintypes.DWORD),
+        wintypes.LPWSTR,
+        wintypes.DWORD,
+    )
+    kernel32.GetVolumeInformationW.restype = wintypes.BOOL
+    flags = wintypes.DWORD()
+    if not kernel32.GetVolumeInformationW(
+        anchor, None, 0, None, None, ctypes.byref(flags), None, 0
+    ):
+        raise OSError(ctypes.get_last_error(), anchor)
+    return bool(flags.value & FILE_PERSISTENT_ACLS)
 
 
 def drive_type(anchor: str) -> str:

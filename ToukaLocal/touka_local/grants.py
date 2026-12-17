@@ -470,6 +470,11 @@ class GrantBook:
             self._mounts = tuple(r for r in resolved if r is not None)
             self._mounts_known = True
 
+    def mount_roots(self) -> tuple[str, ...] | None:
+        """Touka 回報的掛載來源（換成主機路徑）；還沒收到過是 None。"""
+        with self._lock:
+            return self._mounts if self._mounts_known else None
+
     def mounts_known(self) -> bool:
         """收到過 Touka 回報的掛載來源了沒（小幫手一啟動是還沒）。"""
         with self._lock:
