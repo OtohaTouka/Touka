@@ -557,13 +557,20 @@ async def test_an_old_file_that_cannot_be_removed_does_not_stop_the_dispatch(
 
 
 async def test_the_name_is_short_and_masked() -> None:
-    label = "長" * (ACTIVITY_LABEL_CHARS - 20) + f" {KEY_TEXT}"  # 截在金鑰中間
+    label = "長" * (ACTIVITY_LABEL_CHARS - 12) + f" {KEY_TEXT}"  # 截在金鑰中間，留下的太短認不出來
     await runs.finish_run(await _open(label=label), "done", "x")
     record = await runs.stored_run(KEY)
     assert record is not None
     assert KEY_TEXT[:9] not in record.label
     assert record.label.startswith("長長")
     assert len(record.label) <= ACTIVITY_LABEL_CHARS
+
+
+async def test_a_key_cut_where_the_scan_stops_is_dropped() -> None:
+    """前面一長段遮短之後，切在第 1,000 字的半把金鑰會移進看得到的 80 字."""
+    long_value = "A_TOKEN=" + "a" * (runs._LABEL_SCAN_CHARS - 20) + " "
+    run = await _open(label=long_value + KEY_TEXT)
+    assert KEY_TEXT[:9] not in run.shown_label
 
 
 async def test_a_huge_name_is_not_scanned_to_the_end_every_time() -> None:
