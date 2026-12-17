@@ -54,6 +54,7 @@ from src.models.session_persistence import (
     UnknownResult,
 )
 from src.models.task_list import TaskListResponse
+from src.routers.subagent_runs import subagent_visible
 from src.services import mission_boards, project_download, soul_prelude_service
 from src.services.activity_registry import activity_registry
 from src.services.agent_service import agent_service
@@ -71,7 +72,7 @@ from src.services.process_registry import process_registry, terminate_processes
 from src.services.project_root_gate import OUTSIDE_WORKSPACE
 from src.services.resource_manager import resource_manager
 from src.services.rhythm_service import rhythm_service
-from src.services.stream_buffer_service import same_requester, stream_buffer_service
+from src.services.stream_buffer_service import stream_buffer_service
 from src.services.subagent_registry import subagent_registry
 from src.utils.activity_visibility import agent_visibility, record_agent
 from src.utils.async_db import (
@@ -111,7 +112,6 @@ if TYPE_CHECKING:
     from starlette.responses import Response
 
     from src.models.task_list import TaskListView
-    from src.services.subagent_registry import RunningSubagent
 
 
 class SessionPersistenceRoute(APIRoute):
@@ -817,14 +817,18 @@ def _running_subagents(
 ) -> list[RunningSubagentActivity]:
     """還在跑的子代理（ADR-0342）：看得到派它的靈魂才列；派它的靈魂一律不回。
 
-    無痕對話別人打不開，它的子代理只回給送出那一輪的人（同 ``streams``），而且不回目標。
+    無痕對話別人打不開，它的子代理只回給送出那一輪的人（``subagent_visible``），而且不回目標。
     一列壞掉只略過那一列，工作狀態其他部分照回（同 ``background``）。
     """
     rows: list[RunningSubagentActivity] = []
     for entry in subagent_registry.running():
-        if entry.session_id is None or not can_see(entry.parent_agent_id):
-            continue
-        if entry.incognito and not _sent_by(entry, identity):
+        if entry.session_id is None or not subagent_visible(
+            entry.parent_agent_id,
+            identity,
+            can_see,
+            incognito=entry.incognito,
+            requester=entry.requester,
+        ):
             continue
         try:
             rows.append(
@@ -839,12 +843,6 @@ def _running_subagents(
         except (ValidationError, TypeError):
             logger.warning("Skipping malformed running subagent record")
     return rows
-
-
-def _sent_by(entry: RunningSubagent, identity: AgentIdentity) -> bool:
-    """送出那一輪的是同一個人；用代理人身分送出的不算（同一個靈魂身分查詢的人都對得上）。"""
-    requester = entry.requester
-    return requester is not None and requester.is_human and same_requester(requester, identity)
 
 
 @router.delete("/sessions/{session_id}")

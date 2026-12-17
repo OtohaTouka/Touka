@@ -16292,6 +16292,242 @@
         }
       }
     },
+    "/v1/ui/sessions/{session_id}/subagent-run": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Subagent Run",
+        "description": "派工那一步（``call_id``，群組是 ``<編號>#<序號>``）的子代理做了什麼.",
+        "operationId": "get_subagent_run_v1_ui_sessions__session_id__subagent_run_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "call_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "title": "Call Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubagentRunResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ui/sessions/{session_id}/subagent-run/output": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Subagent Output",
+        "description": "子代理交回的完整輸出；還在跑時只回 ``state``.",
+        "operationId": "get_subagent_output_v1_ui_sessions__session_id__subagent_run_output_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "call_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "title": "Call Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubagentOutputResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/subagent-run": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Subagent Run",
+        "description": "派工那一步（``call_id``，群組是 ``<編號>#<序號>``）的子代理做了什麼.",
+        "operationId": "get_subagent_run_ui_sessions__session_id__subagent_run_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "call_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "title": "Call Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubagentRunResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/subagent-run/output": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Subagent Output",
+        "description": "子代理交回的完整輸出；還在跑時只回 ``state``.",
+        "operationId": "get_subagent_output_ui_sessions__session_id__subagent_run_output_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "call_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "title": "Call Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubagentOutputResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ui/sessions/{session_id}/interjections": {
       "post": {
         "tags": [
@@ -33186,6 +33422,129 @@
         ],
         "title": "StreamTerminalEvent",
         "type": "object"
+      },
+      "SubagentOutputResponse": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "finished",
+              "none"
+            ],
+            "title": "State",
+            "default": "none"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "default": ""
+          },
+          "total_chars": {
+            "type": "integer",
+            "title": "Total Chars",
+            "default": 0
+          },
+          "cut": {
+            "type": "boolean",
+            "title": "Cut",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SubagentOutputResponse",
+        "description": "子代理的完整輸出（遮過金鑰）；``cut``：太長，中間沒有保存。"
+      },
+      "SubagentRunResponse": {
+        "properties": {
+          "steps": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Steps",
+            "default": []
+          },
+          "steps_dropped": {
+            "type": "integer",
+            "title": "Steps Dropped",
+            "default": 0
+          },
+          "notices": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Notices",
+            "default": []
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "finished",
+              "none"
+            ],
+            "title": "State",
+            "default": "none"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "default": ""
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "done",
+                  "partial",
+                  "failed",
+                  "cancelled"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "output_chars": {
+            "type": "integer",
+            "title": "Output Chars",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SubagentRunResponse",
+        "description": "子代理的步驟；沒有紀錄、過期與看不到，都是 ``state=\"none\"``、其他欄位空著.\n\n``output_chars`` 是完整輸出的字數，全文另外讀：這個入口在跑的時候每幾秒查一次。"
       },
       "SystemConfig": {
         "properties": {

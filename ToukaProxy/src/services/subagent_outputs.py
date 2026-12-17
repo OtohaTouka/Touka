@@ -76,7 +76,7 @@ def _prune_memory() -> None:
     _memory.update(fresh[-MEMORY_KEEP:])
 
 
-def _shortened(text: str) -> SubagentOutput:
+def shortened(text: str) -> SubagentOutput:
     """太長時頭尾各留一半，中間寫明省略了幾個字。"""
     omitted = len(text) - MAX_OUTPUT_CHARS
     if omitted <= 0:
@@ -102,7 +102,7 @@ def _read(path: Path) -> SubagentOutput | None:
 async def save_output(identity: AgentIdentity, text: str, *, incognito: bool) -> str:
     """存一份全文，回讀取編號（猜不到的隨機字串）；寫不進去時往外丟，由呼叫端決定。"""
     output_id = secrets.token_urlsafe(_ID_BYTES)
-    path, output = _output_path(identity, output_id), _shortened(text)
+    path, output = _output_path(identity, output_id), shortened(text)
     if incognito:
         _memory[path.name] = (get_current_epoch(), output)
         _prune_memory()

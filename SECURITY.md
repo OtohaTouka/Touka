@@ -219,6 +219,15 @@ Touka 的權限是以「使用者都互相信任」來設計的：擁有靈魂�
 - git 畫面（PR 2）：人自己在靈魂寫得到的 repo 裡打 git（`git push`、`git status`…），git 會照 repo 裡的設定執行程式（`.git/hooks`、`core.hooksPath`、`core.fsmonitor`、`core.sshCommand`、帶 `!` 的 `credential.helper`、`remote.*.receivepack` 等），靈魂用檔案工具就寫得到（不經底線），例如 `pre-push` hook 把 commit 推到 main；推送提示不看這些（讀到的時候沒有不代表人打指令時沒有）。推送前先檢查 `.git/hooks` 與 `.git/config`，或用乾淨的 clone（側欄 git 區塊一定有一句這個提醒）。畫面上的 diff 不遮金鑰（只給有權看專案的人）。
 - 看的工具 `git`（PR 4b）：輸出先跳脫（寫成 `\u{XXXX}`）再遮金鑰：`Bearer`、`Authorization` 與權杖之間是不換行空白這類特殊空白、金鑰中間夾零寬字元時遮不到；超過 8 KB、又剛好跨在 60 KB 截斷點或 4 KiB 分段重疊上的權杖可能沒遮。diff 片段裡沒有私鑰開頭標記時本體照樣顯示（`read` 也讀得到）；repo 內容放私鑰開頭標記或大量像金鑰的字串，能讓輸出後段被遮或整份不給（會說原因）。`.aws/credentials`、`.kube/config`、`credentials.json` 不在隱藏名單。commit 訊息第一行與作者名讀的時候就截到 1,000／200 字，跨在那裡的金鑰前段會顯示。
 
+### 子代理的步驟與完整輸出的已知限制（ADR-0359）
+
+子代理做了什麼（工具、參數、結果與它寫下的字）跑的時候在記憶體，做完存在 `data/temp/subagent_runs` 7 天，給畫面看；看得到派它的靈魂的人才看得到，無痕對話只給送出那一輪的人、不寫硬碟。看不到和沒有紀錄回的一樣。
+
+- 金鑰照鍵名與樣式遮，認不出來的格式會留在紀錄裡；給靈魂讀的全文（`data/temp/subagent_outputs`）是子代理的答案，不遮。
+- 同一個靈魂的每位主人與管理員都看得到一般對話的子代理紀錄，和看得到那段對話的人相同。
+- 刪掉對話或靈魂後，兩種紀錄最多再留 7 天。
+- 隔離層級是 none 時，經人核准的未隔離指令讀寫得到這兩個資料夾（同 ADR-0324）。
+
 ### 代理人指令隔離的其他已知限制
 
 - **AF_SMC 沒有處理**（ADR-0272）：沒有可靠的唯讀方法判斷主機能不能建立 SMC socket。【推測】SMC 連線退回 TCP 時，核心內部的 socket 可能不經過 Landlock 的埠檢查，因此有機會繞過封鎖埠；Docker 預設的 seccomp 不擋 AF_SMC。對策見 README_QUICKSTART 的隔離說明。

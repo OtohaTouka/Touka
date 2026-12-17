@@ -104,6 +104,7 @@ from .routers.skills import router as skills_router  # Add this
 from .routers.souls import router as souls_router
 from .routers.stats import router as stats_router
 from .routers.step_up import router as step_up_router
+from .routers.subagent_runs import router as subagent_runs_router
 from .routers.system import router as system_router
 from .routers.terminal import router as terminal_router
 from .routers.tools_approval import router as tools_approval_router
@@ -139,6 +140,7 @@ from .services.sns_gateway import sns_gateway
 from .services.step_up_reset_service import apply_step_up_reset_requests
 from .services.subagent_outputs import prune_expired_outputs
 from .services.subagent_results import prune_expired_results
+from .services.subagent_runs import prune_expired_runs
 from .services.zone_file_response import zone_file_response
 from .tools.builtin import builtin_tools_schema, tool_registry
 from .tools.plugin_loader import load_plugins
@@ -361,7 +363,7 @@ class _LifespanResources:
 
 def _prune_subagent_temp() -> None:
     """子代理的暫存超過保留期限的清掉（ADR-0324、ADR-0359）；只在啟動時跑一次，失敗只記 log。"""
-    for prune_expired in (prune_expired_results, prune_expired_outputs):
+    for prune_expired in (prune_expired_results, prune_expired_outputs, prune_expired_runs):
         try:
             prune_expired()
         except Exception:
@@ -796,6 +798,7 @@ CORE_ROUTERS = [
     review_grants_router,  # ADR-0357：專案的授權清單（看與刪）
     project_git_router,  # ADR-0341 PR 2：專案的 git 畫面（只讀）
     avatar_router,  # ADR-0351：靈魂的形象來源
+    subagent_runs_router,  # ADR-0359：子代理做了什麼（只讀）
     ui_interjections_router,
     setup_router,
     feedback_router,

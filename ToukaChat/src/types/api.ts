@@ -6745,6 +6745,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/sessions/{session_id}/subagent-run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Subagent Run
+         * @description 派工那一步（``call_id``，群組是 ``<編號>#<序號>``）的子代理做了什麼.
+         */
+        get: operations["get_subagent_run_v1_ui_sessions__session_id__subagent_run_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/sessions/{session_id}/subagent-run/output": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Subagent Output
+         * @description 子代理交回的完整輸出；還在跑時只回 ``state``.
+         */
+        get: operations["get_subagent_output_v1_ui_sessions__session_id__subagent_run_output_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/subagent-run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Subagent Run
+         * @description 派工那一步（``call_id``，群組是 ``<編號>#<序號>``）的子代理做了什麼.
+         */
+        get: operations["get_subagent_run_ui_sessions__session_id__subagent_run_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/subagent-run/output": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Subagent Output
+         * @description 子代理交回的完整輸出；還在跑時只回 ``state``.
+         */
+        get: operations["get_subagent_output_ui_sessions__session_id__subagent_run_output_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ui/sessions/{session_id}/interjections": {
         parameters: {
             query?: never;
@@ -14208,6 +14288,82 @@ export interface components {
              */
             generation: "completed" | "error" | "cancelled";
             persistence: components["schemas"]["SaveResult"];
+        };
+        /**
+         * SubagentOutputResponse
+         * @description 子代理的完整輸出（遮過金鑰）；``cut``：太長，中間沒有保存。
+         */
+        SubagentOutputResponse: {
+            /**
+             * State
+             * @default none
+             * @enum {string}
+             */
+            state: "running" | "finished" | "none";
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+            /**
+             * Total Chars
+             * @default 0
+             */
+            total_chars: number;
+            /**
+             * Cut
+             * @default false
+             */
+            cut: boolean;
+        };
+        /**
+         * SubagentRunResponse
+         * @description 子代理的步驟；沒有紀錄、過期與看不到，都是 ``state="none"``、其他欄位空著.
+         *
+         *     ``output_chars`` 是完整輸出的字數，全文另外讀：這個入口在跑的時候每幾秒查一次。
+         */
+        SubagentRunResponse: {
+            /**
+             * Steps
+             * @default []
+             */
+            steps: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Steps Dropped
+             * @default 0
+             */
+            steps_dropped: number;
+            /**
+             * Notices
+             * @default []
+             */
+            notices: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * State
+             * @default none
+             * @enum {string}
+             */
+            state: "running" | "finished" | "none";
+            /**
+             * Label
+             * @default
+             */
+            label: string;
+            /** Outcome */
+            outcome?: ("done" | "partial" | "failed" | "cancelled") | null;
+            /** Started At */
+            started_at?: number | null;
+            /** Finished At */
+            finished_at?: number | null;
+            /**
+             * Output Chars
+             * @default 0
+             */
+            output_chars: number;
         };
         /**
          * SystemConfig
@@ -25850,6 +26006,138 @@ export interface operations {
                     "image/png": unknown;
                     "image/jpeg": unknown;
                     "image/webp": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_subagent_run_v1_ui_sessions__session_id__subagent_run_get: {
+        parameters: {
+            query: {
+                call_id: string;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubagentRunResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_subagent_output_v1_ui_sessions__session_id__subagent_run_output_get: {
+        parameters: {
+            query: {
+                call_id: string;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubagentOutputResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_subagent_run_ui_sessions__session_id__subagent_run_get: {
+        parameters: {
+            query: {
+                call_id: string;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubagentRunResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_subagent_output_ui_sessions__session_id__subagent_run_output_get: {
+        parameters: {
+            query: {
+                call_id: string;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubagentOutputResponse"];
                 };
             };
             /** @description Validation Error */
