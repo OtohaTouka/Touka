@@ -54,7 +54,8 @@ export default function ProjectSidebarView() {
     const activeSession = allSessions.find(s => s.id === activeSessionId);
     const projectId = activeSession?.project_id;
     // 名稱與路徑讀共用的清單：在專案頁改了，這裡馬上跟著變
-    const listed = useProjectList().projects.find(p => p.id === projectId);
+    const { projects, refreshProjects } = useProjectList();
+    const listed = projects.find(p => p.id === projectId);
     const folderChanges = useFolderChanges(projectId, listed?.root_path);
     // Sessions other than the active one (the empty list must trigger a fallback —
     // `[].map() || <p>` never fired because an empty array is truthy).
@@ -113,7 +114,7 @@ export default function ProjectSidebarView() {
                                     size="icon"
                                     aria-label={t('projects.project_sidebar_view.refresh_project_data')}
                                     className="h-8 w-8 rounded-lg"
-                                    onClick={() => { void fetchData(); setRefreshes((n) => n + 1); }}
+                                    onClick={() => { void refreshProjects(); void fetchData(); setRefreshes((n) => n + 1); }}
                                     disabled={isLoading}
                                 >
                                     <RefreshCw className={cn("w-4 h-4", isLoading && "animate-spin")} />

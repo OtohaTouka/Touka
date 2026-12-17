@@ -72,10 +72,24 @@ describe('ProjectsView', () => {
     expect(screen.queryByText(notice)).not.toBeInTheDocument();
     fireEvent.change(field('field_root_path'), { target: { value: 'D:/Moved' } });
     expect(screen.getByText(notice)).toBeInTheDocument();
+    expect(field('field_root_path')).toHaveAccessibleDescription(notice); // 報讀器也知道有後果
     fireEvent.click(screen.getByRole('button', { name: t('add_project_button') }));
     expect(field('field_root_path')).toHaveValue('');
     fireEvent.change(field('field_root_path'), { target: { value: 'D:/New' } });
     expect(screen.queryByText(notice)).not.toBeInTheDocument();
+  });
+
+  it('按編輯或新增：焦點移到名稱欄（表單在清單上方，不移就看不到）；再按同一個也回去，改到一半的不清掉', async () => {
+    await show();
+    openEdit();
+    expect(field('field_name')).toHaveFocus();
+    fireEvent.change(field('field_name'), { target: { value: '改到一半' } });
+    field('field_description').focus();
+    openEdit();
+    expect(field('field_name')).toHaveFocus();
+    expect(field('field_name')).toHaveValue('改到一半');
+    fireEvent.click(screen.getByRole('button', { name: t('add_project_button') }));
+    expect(field('field_name')).toHaveFocus();
   });
 
   it('編輯中改按另一個專案的編輯：換成那一個的內容', async () => {
@@ -124,11 +138,29 @@ describe('ProjectsView', () => {
     expect(screen.getByRole('button', { name: t('save_button') })).toBeEnabled();
   });
 
-  it('編輯與刪除在手機上一直看得到（滑過才出現只限大螢幕）', async () => {
+  it('新增存到一半又開了一張新增：第一張存完，第二張和它的內容還在', async () => {
+    let finish: (value: { ok: boolean }) => void = () => {};
+    saveProject.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    await show();
+    const add = () => fireEvent.click(screen.getByRole('button', { name: t('add_project_button') }));
+    add();
+    fireEvent.change(field('field_name'), { target: { value: '第一張' } });
+    fireEvent.change(field('field_root_path'), { target: { value: 'D:/One' } });
+    save();
+    openEdit(OTHER);
+    add();
+    fireEvent.change(field('field_name'), { target: { value: '第二張' } });
+    await act(async () => finish({ ok: true }));
+    expect(refreshProjects).toHaveBeenCalledTimes(1);
+    expect(field('field_name')).toHaveValue('第二張');
+  });
+
+  it('編輯與刪除在手機上一直看得到（滑過才出現只限大螢幕），鍵盤移到時也看得到', async () => {
     await show();
     const actions = screen.getByRole('button', { name: t('edit_project_aria', { name: PROJECT.name }) }).parentElement;
     expect(actions?.className).toMatch(/(^| )opacity-100( |$)/);
     expect(actions?.className).not.toMatch(/(^| )opacity-0( |$)/);
+    expect(actions?.className).toContain('md:group-focus-within:opacity-100');
   });
 
   it('取消：不存', async () => {

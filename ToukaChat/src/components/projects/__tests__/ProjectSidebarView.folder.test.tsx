@@ -3,16 +3,18 @@
  * git 與授權，只改名字或換一段對話不多讀。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import i18n from '@/lib/i18n';
 import ProjectSidebarView from '../ProjectSidebarView';
 
 const fetchProjectOverview = vi.fn(async (id: string) => ({ project: { id, name: '舊名字', root_path: '/舊' }, recent_audits: [], sessions: [], agents: [] }));
 const fetchProjectFiles = vi.fn(async () => []);
 const gitMounts = vi.fn();
+const refreshProjects = vi.fn();
 let projects: { id: string; name: string; root_path: string }[] = [];
 let active = 's1';
 
-vi.mock('@/lib/providers/ProjectProvider', () => ({ useProjects: () => ({ projects }) }));
+vi.mock('@/lib/providers/ProjectProvider', () => ({ useProjects: () => ({ projects, refreshProjects }) }));
 vi.mock('@/hooks/useProjects', () => ({ useProjects: () => ({ fetchProjectOverview, fetchProjectFiles }) }));
 vi.mock('@/lib/providers/ChatProvider', () => ({ useChat: () => ({ activeSessionId: active, handleSwitchSession: vi.fn() }) }));
 vi.mock('@/lib/providers/SessionActivityProvider', () => ({ useSessionActivity: () => ({ statusOf: () => 'idle' }) }));
@@ -60,6 +62,15 @@ describe('ProjectSidebarView', () => {
     await change([{ ...P1, name: '落磚' }, P2]);
     expect(screen.getByRole('heading', { name: '落磚' })).toBeInTheDocument();
     expect(reads()).toEqual([0, 0]);
+  });
+
+  it('按重新整理：共用的清單也重抓（別的分頁改了名字，名稱與路徑才會跟上）', async () => {
+    await show([P1, P2]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: i18n.t('projects.project_sidebar_view.refresh_project_data') }));
+    });
+    expect(refreshProjects).toHaveBeenCalledTimes(1);
+    expect(fetchProjectFiles).toHaveBeenCalledTimes(1);
   });
 
   it('換資料夾：新路徑，檔案樹、git 與授權都重讀', async () => {

@@ -18,24 +18,26 @@ const ProjectContext = createContext<ProjectContextType | undefined>(undefined);
 export function ProjectProvider({ children }: { children: React.ReactNode }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  // 只收最後一次讀取：連刪兩個、或換了登入狀態時，晚到的舊回應不能把舊清單放回來
-  const newest = useRef(0);
+  // 比已經放上去的新才收（`SessionListProvider` 的 listOrder 同款）：連刪兩個時晚到的舊回應不能把舊清單
+  // 放回來；後送的失敗時，先送的成功照收
+  const order = useRef({ sent: 0, applied: 0 });
 
   const refreshProjects = useCallback(async () => {
-    newest.current += 1;
-    const turn = newest.current;
+    const turn = ++order.current.sent;
     try {
       const proxyUrl = getActiveProxyUrl();
       const res = await fetchTouka(proxyUrl, '/v1/ui/projects/list');
       // fetchTouka 不會對非 2xx 丟例外；錯誤的 body 是合法 JSON 物件，放進去畫面的 map 會壞掉
       if (!res.ok) throw new Error(`projects/list failed: HTTP ${res.status}`);
       const data: unknown = await res.json();
-      if (turn === newest.current) setProjects(Array.isArray(data) ? data : []);
+      if (turn <= order.current.applied) return;
+      order.current.applied = turn;
+      setProjects(Array.isArray(data) ? data : []);
     } catch (e) {
       // 讀不到時留著上一份
       logSSOTError(e, "ProjectProvider:refreshProjects");
     } finally {
-      if (turn === newest.current) setIsLoading(false);
+      if (turn === order.current.sent) setIsLoading(false);
     }
   }, []);
 
@@ -46,6 +48,7 @@ export function ProjectProvider({ children }: { children: React.ReactNode }) {
     // 退化『未知專案』→ 登入後不重抓」；換帳號重登入亦重抓＝關閉跨帳號殘留清單。
     // 只在登入狀態翻轉時發（AgentProvider 同款）：前一個身分的清單不留到新的回來
     const handleAuthChanged = () => {
+      order.current.applied = order.current.sent; // 還在路上的是前一個身分的：都不收
       setProjects([]);
       setIsLoading(true);
       refreshProjects();

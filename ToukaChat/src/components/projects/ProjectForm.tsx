@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from "react-i18next";
 import { Loader2, Pencil, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -12,17 +12,21 @@ export interface ProjectFormValues {
     description: string;
 }
 
-const LOCAL_EXAMPLE = 'D:/Projects/MyApp';
 const FIELD_CLASS = "w-full bg-muted border-none rounded-xl p-3 focus:ring-2 ring-primary transition-all text-foreground";
 const LABEL_CLASS = "text-xs font-bold uppercase tracking-wider text-muted-foreground";
 
-/** 新增或編輯專案的表單；給 `project` 就是編輯，先填好它的內容。 */
-export function ProjectForm({ project, onSave, onCancel }: {
-    project?: Project;
+/**
+ * 新增或編輯專案的表單；`request.project` 有值就是編輯，先填好它的內容。`request` 換物件就把焦點移到名稱欄：
+ * 表單在清單上方，從下面的卡片按編輯時要捲上來，不然看起來像沒反應。
+ */
+export function ProjectForm({ request, onSave, onCancel }: {
+    request: { project?: Project };
     onSave: (values: ProjectFormValues) => Promise<void>;
     onCancel: () => void;
 }) {
     const { t } = useTranslation();
+    const { project } = request;
+    const nameRef = useRef<HTMLInputElement>(null);
     const { fetchProjectSpace } = useProjects();
     const [space, setSpace] = useState<string | null>(null);
     // 專用空間登記前要清資料夾的工具暫存，最長 60 秒：存完之前不能再按一次
@@ -32,6 +36,8 @@ export function ProjectForm({ project, onSave, onCancel }: {
         root_path: project?.root_path ?? '',
         description: project?.description ?? '',
     });
+
+    useEffect(() => { nameRef.current?.focus(); }, [request]);
 
     useEffect(() => {
         let shown = true;
@@ -60,7 +66,8 @@ export function ProjectForm({ project, onSave, onCancel }: {
                     <label htmlFor="project-name" className={LABEL_CLASS}>{t('projects.projects_view.field_name_label')}</label>
                     <input
                         id="project-name"
-                        className={FIELD_CLASS}
+                        ref={nameRef}
+                        className={`${FIELD_CLASS} scroll-mt-28`}
                         placeholder={t('projects.projects_view.field_name_placeholder')}
                         value={form.name}
                         onChange={e => setForm({...form, name: e.target.value})}
@@ -70,21 +77,24 @@ export function ProjectForm({ project, onSave, onCancel }: {
                     <label htmlFor="project-root" className={LABEL_CLASS}>{t('projects.projects_view.field_root_path_label')}</label>
                     <input
                         id="project-root"
+                        aria-describedby="project-root-help"
                         className={FIELD_CLASS}
-                        placeholder={t('projects.projects_view.field_root_path_example', { path: space ? `${space}/MyApp` : LOCAL_EXAMPLE })}
+                        placeholder={space
+                            ? t('projects.projects_view.field_root_path_example', { path: `${space}/MyApp` })
+                            : t('projects.projects_view.field_root_path_placeholder')}
                         value={form.root_path}
                         onChange={e => setForm({...form, root_path: e.target.value})}
                     />
-                    {space && (
-                        <p className="text-xs text-muted-foreground leading-relaxed break-words">
-                            {t('projects.projects_view.project_space_hint', { space })}
-                        </p>
-                    )}
-                    {project && form.root_path !== project.root_path && (
-                        <p className="text-xs text-foreground leading-relaxed">
-                            {t('projects.projects_view.folder_change_notice')}
-                        </p>
-                    )}
+                    <div id="project-root-help" aria-live="polite" className="space-y-2 text-xs leading-relaxed break-words">
+                        {space && (
+                            <p className="text-muted-foreground">
+                                {t('projects.projects_view.project_space_hint', { space })}
+                            </p>
+                        )}
+                        {project && form.root_path !== project.root_path && (
+                            <p className="text-foreground">{t('projects.projects_view.folder_change_notice')}</p>
+                        )}
+                    </div>
                 </div>
             </div>
             <div className="space-y-2 mb-6">

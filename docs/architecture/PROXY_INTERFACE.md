@@ -102,6 +102,10 @@
 - 拒絕是結構化錯誤，`reason` 是 `subagent_commands:not_allowed`、`subagent_commands:parent_turn_ended` 或 `subagent_commands:needs_executor`（專用空間的專案被拒時照舊是它自己的原因，建議也換成交回主代理）；終端紀錄被收掉時的原因是 `parent_turn_ended`。建議一律是「不要重試，寫進報告交給派你的主代理」。
 - `Subagent` 角色多三個指令工具（`permissions.json` 與 `.example` 一起改）；端點、請求／回應 schema 與 OpenAPI 不變；沒有新錯誤碼。
 
+## 工作區設定多一欄專用空間的位置（2026-12-17）
+
+- `GET /v1/ui/settings/workspace` 多 `project_space`：登記專用空間的專案時要寫的位置（工作區根加 `touka-projects`，正斜線）；沒有專用空間、或照工作區根寫過不了工作區檢查時是 null。其他欄位不變，舊前端不用改。
+
 ## 從網頁下載專用空間的專案（2026-11-25，ADR-0332 PR B）
 
 - `GET /v1/ui/projects/{id}/download`（也有 `/ui/...`）回 `application/zip`（`Cache-Control: no-store`、`X-Content-Type-Options: nosniff`），送完就刪暫存檔、不支援續傳。只有專案的主人（人類本人）能下載；沒有主人的舊專案只給人類管理員；其他人（含非主人的管理員、管理員代打、靈魂、診斷身分）403。

@@ -83,6 +83,28 @@ describe('ProjectProvider 的專案清單', () => {
     expect(result.current.projects).toEqual([]);
   });
 
+  it('後送的失敗：先送、晚到的成功照收', async () => {
+    let late: (value: Response) => void = () => {};
+    mockFetch.mockReturnValueOnce(new Promise((resolve) => { late = resolve; })); // 掛載時那次
+    mockFetch.mockResolvedValueOnce(reply(500, { detail: 'err' }));
+    const { result } = renderHook(() => useProjects(), { wrapper: ProjectProvider });
+    await act(async () => { await result.current.refreshProjects(); });
+    await act(async () => late(reply(200, LIST)));
+    expect(result.current.projects).toEqual(LIST);
+    expect(result.current.isLoading).toBe(false);
+  });
+
+  it('換身分時還在路上的舊讀取：不放上去，也不提早結束讀取中', async () => {
+    let late: (value: Response) => void = () => {};
+    mockFetch.mockReturnValueOnce(new Promise((resolve) => { late = resolve; }));
+    const { result } = renderHook(() => useProjects(), { wrapper: ProjectProvider });
+    mockFetch.mockReturnValueOnce(new Promise(() => {})); // 新身分的還沒回來
+    await act(async () => { window.dispatchEvent(new Event('touka_auth_changed')); });
+    await act(async () => late(reply(200, LIST)));
+    expect(result.current.projects).toEqual([]);
+    expect(result.current.isLoading).toBe(true);
+  });
+
   it('登入狀態翻轉：前一個身分的清單馬上清掉，回到讀取中', async () => {
     mockFetch.mockResolvedValueOnce(reply(200, LIST));
     const { result } = await mounted();
