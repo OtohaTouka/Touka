@@ -181,6 +181,7 @@ tests/
 | `unit/test_git_turn_changes.py` | **回合卡片**（ADR-0341 PR 3）：沙盒 tmp 的真 git；追蹤器列出改的檔與新 commit、沒改與開始時就沒有 git 不送、回合中把 repo 弄壞照送、忙碌與比不了的狀態照說、送出的卡片一定存得下、共用閘門；收集器只存形狀對的卡片；不送給模型；網頁串流泵與心跳：正常結束與出錯送、按停止與還沒生成就出錯不比對、組不出來或送不出去不影響回覆、無痕不存；常數和前端一樣 |
 | `unit/test_repo_paths_security.py` | **repo 裡的路徑段**（ADR-0341）：單一安全段且 Windows 上也是同一個名稱（保留名稱、`:` 等字元、結尾點與空白、控制字元）；repo 內路徑的任何一段不能是 `.git`（含短名稱、macOS 忽略的字元與先轉大寫才相同的寫法，如 `.gıt`）；Windows 保留名稱只有一份（`isolation_policy.WINDOWS_RESERVED_NAMES`，技能名稱共用）；像 8.3 短名的段落（含雜湊型 `GIxxxx~1`）拒絕 |
 | `unit/test_project_root_gate_security.py` | **共用專案根閘門**（ADR-0341）：找不到、代理人的根路上有連結（人類不擋）、受保護的位置（只有管理員擁有的靈魂不限）、要求時看專用空間結構層的 `refused`、根的連結有迴圈當成拒絕；檔案工具的行為由 `test_project_root_protected_security.py` 照舊釘住 |
+| `unit/test_project_root_refusal_wording.py` | **專案資料夾不能用時說真正的原因**（遊戲彩排第 10 點）：`git` 和檔案工具同一份說法（檔案工具原文一字不變）、專用空間五種原因各說各的、訊息不帶路徑；說法給不出來時仍然拒絕；沒有專案照舊 `no_project`。另釘 `GET /ui/settings/workspace` 的 `project_space`：照著寫真的登記得了，沒有專用空間或寫不到時是 null |
 | `unit/test_find_secrets_security.py` | **金鑰掃描 `find_secrets`**（ADR-0341）：每種樣式只回位置、行號與種類；PRIVATE KEY 只看 BEGIN 標記且大量 BEGIN 行是線性；PGP、SSH2、PuTTY 私鑰與標籤的字元集（數字、`_`、`-`，如 `ED25519`），兩種公鑰、解析 .ppk 的原始碼與超過 3 位數的 PuTTY 版本不算，標籤 64 字接 ` BLOCK` 的邊界；JWT 平方時間的輸入每次 `re` 只看一段（看段落大小，不靠計時）；跨段落邊界只算一次、段落邊界不多出命中；命中超過上限與逾時都丟例外（不靜默截斷）、掃描 32 MiB 時事件迴圈仍有回應；共用樣式與遮罩不變；`hard_floor.is_secret_path`（結尾點與空白、macOS 忽略的字元照比對） |
 | `unit/test_approval_card_fields_security.py` | **審批卡只逐一列出工具宣告的欄位**（ADR-0345，approval-args）：照這一輪的工具定義逐一列、舊名用舊工具自己的欄位、MCP 合併根層分支的欄位；系統鍵、數字鍵（宣告過也收）、沒宣告的鍵與同名的收起列收成最後一列「其他欄位」（短的在前、截到 200 字）；`paths`、一般欄位、長清單、內容欄位、`message`、其他欄位的順序；換行（ADR-0346 起只有 LF 換行：一般欄位畫成 ⏎、內容欄位是真的換行，CRLF 的 CR 畫成記號，其他換行字整個呼叫不跳卡）；依賴清單到 8 KB、排在一般欄位之後與程式碼之前（照真的演化工具定義）；拿不到清單時的保守規則（原生與 MCP 各自的系統鍵）；預覽與截斷一次算出、收起列被截時 MCP 不帶 `human_approved`；執行器的終端、合約工具、外掛、舊名與 MCP 卡；原 dict 不被改；log 只記系統鍵名稱（單行、有上限）；`AdvertisedTools` 能 deepcopy |
 | `unit/test_approval_windows_text_security.py` | **其他核准畫面也照實畫看不見的字**（ADR-0347，approval-windows-text）：`approval_window` 的畫字（字串、清單、名稱畫法、不截斷）、會被執行的值、照 Python 讀檔換行的 `file_text`（和標準函式庫的通用換行逐一對照）、`file_problems`（含 NUL）、`usable_as_key`；審批卡上的審查員與 hook 理由畫成記號、換行照留、經 `await_human_approval` 送出的卡也一樣；演化部署視窗（記號、畫不出來就不部署、問題在很後面也一樣、照 Python 讀檔換行、digest 仍綁原始位元組、檢查與畫字都在執行緒裡、經 `evolution_implement_and_verify` 時拒絕原因照樣看得到）；技能安裝視窗（記號、指令與參數的空白、型別與環境變數名稱、`env_requirements` 寫 null 照舊、市場缺檔／讀不到／沒有這項的早退、核准後寫原值、送到聊天與 `terminal_history` 的是畫好的）；舊終端通道（畫不出來就不建紀錄、顯示畫好的、執行原字串）；每條測試還原沙盒 config 的共用檔 |
@@ -195,7 +196,8 @@ tests/
 | `unit/test_archive_names.py` | **zip 裡的名稱**（ADR-0332 PR B；禁令 18）：不能放的原因（git 的資料夾、會讓資料夾變成 repository 的、Windows 不能用的、雙向控制字元、捷徑類、`.env`）、一般名稱照放；不分大小寫的比對鍵；報告裡的跳脫與截短 |
 | `project_download.test.ts`、`useProjects.download.test.ts`、`ProjectsView.download.test.tsx`（ToukaChat） | **專案頁的下載**（ADR-0332 PR B）：每個被拒原因與錯誤碼有自己的說明（兩語），沒有權限說只有主人能下載；檔名安全；經 `fetchTouka` 拿 zip、過一會兒才收回網址；先跳提醒；打包時按鈕停用 |
 | `unit/test_project_files_no_follow_security.py` | **專案檔案清單頁不跟隨連結**（禁令 20）：指向根外或根裡的連結都不列也不進入；舊的判斷說「在根裡」也不跟隨；最多四層、隱藏名稱、資料夾在前；錨點本身、第二層、根之後被換成連到專用空間的連結都 403 |
-| `project_save_wording.test.ts`、`useProjects.save.test.ts`、`ProjectsView.saveFailure.test.tsx`（ToukaChat） | **專案頁說得出原因**：每個專用空間的原因與錯誤碼有自己的說明（兩語），其他是一般的「存不了」；`saveProject` 帶回錯誤碼與原因；被拒時表單保持開啟 |
+| `project_save_wording.test.ts`、`useProjects.save.test.ts`、`ProjectsView.saveFailure.test.tsx`（ToukaChat） | **專案頁說得出原因**：每個專用空間的原因與錯誤碼有自己的說明（兩語），其他是一般的「存不了」；`saveProject` 帶回錯誤碼與原因；被拒時表單保持開啟；`fetchProjectSpace` 沒有專用空間、舊後端、被拒或斷線都是 null |
+| `ProjectProvider.list.test.tsx`、`ProjectsView.edit.test.tsx`、`ProjectSidebarView.folder.test.tsx`（ToukaChat） | **專案清單只有一份、專案可以編輯**（遊戲彩排第 1、7、8 點）：清單永遠是陣列、比已經放上去的新才收、換登入狀態就清空；編輯存同一個編號、換資料夾才提醒、焦點移到表單再還回來、儲存中不能連按、存檔中換開別張不受影響、刪除後對話清單也重抓、路徑範例照部署寫；右欄跟著改名與換資料夾、重新整理也重抓清單 |
 | `useEvolution.transport.test.ts`、`useEvolution.confirmInstall.test.ts`、`EvolutionModal.creation.test.tsx`（ToukaChat） | **確認安裝失敗說出原因**：不是管理員（403）、申請過期（404）、其他錯誤碼、沒有錯誤碼、斷線各自的錯誤碼與畫面文字，失敗時視窗不關；`useEvolution.transport.test.ts` 走真的 `fetchTouka`：申請過期時根路徑 404、改打 `/v1` 拿回通用 404，仍是 `TERMINAL_APPROVAL_NOT_FOUND`；不是管理員的 403 不重打 |
 
 既有測試照計畫放寬（只放過專用空間那一筆）：`test_executor_compose_security.py`（執行器多一個掛載，目標是 `--project-root`、來源是 `touka-projects`；proxy 同位置同 volume；映像預建）、`test_hard_floor_roots_security.py`（`mounts_separate` 的 `project_space`）、`test_executor_server_cli.py`、`test_executor_e2e_assets.py`；Linux 真核心 `integration/test_isolation_linux.py` 加三條；容器 `tests/docker/executor_check.py` 加六項。
@@ -214,8 +216,9 @@ tests/
 | 檔案 | 說明 |
 |---|---|
 | `unit/test_stop_before_start_security.py` | **ADR-0318 2026-12-16 修訂・按停止之後還沒開始的動作不開始**：執行器（YOLO、審查員、人剛按核准、串流不在、心跳旗標被清掉；上一輪與別段對話的停止不擋；真的走 `dispatch_request` 照跑）、終端（停在準備與啟動途中、舊核准視窗、登記後由停止端點殺、背景指令在那一輪結束後照跑、fd 與登記清乾淨）、互審驗證指令（每個時點都不送審不計次數、卡收掉並記開口）、核准視窗收掉後按核准是「申請已過期」、安裝與部署與演化的下一階段不做 |
-| `unit/test_subagent_stop.py` | **ADR-0318 PR 2・子代理跟著停止與等結果的憑證**：同步、背景、多個子代理都跟著停並交回「已取消」；別段對話與沒有對話不受影響；較早派出的也會停；這一輪被收掉時取消往外傳（收掉時又按停止也一樣）；等 hook 時被停也是已取消；沒做完才收行程；子代理迴圈收掉時工具全停；心跳主代理被停照常收尾；還在跑的子代理列出與中和、沒有對話不列；背景子代理結束後列進「最近結束」、拿到結果才算讀過、同步與多個不列、無痕不記、每段對話 5 筆、2 小時清掉、讀過沒有都附憑證（ADR-0319 PR 4）；站內憑證逾時不作廢、過期清掉、HTTP 回呼拒絕；等候說法 |
+| `unit/test_subagent_stop.py` | **ADR-0318 PR 2・子代理跟著停止與等結果的憑證**：同步、背景、多個子代理都跟著停並交回「已取消」；別段對話與沒有對話不受影響；較早派出的也會停；這一輪被收掉時取消往外傳（收掉時又按停止也一樣）；等 hook 時被停也是已取消；沒做完才收行程；子代理迴圈收掉時工具全停；心跳主代理被停照常收尾；還在跑的子代理列出與中和、沒有對話不列；背景子代理結束後列進「最近結束」、拿到結果才算讀過、同步與多個結果夠短時不列、無痕不記、每段對話 5 筆、2 小時清掉、讀過沒有都附憑證（ADR-0319 PR 4）；站內憑證逾時不作廢、過期清掉、HTTP 回呼拒絕；等候說法 |
 | `unit/test_subagent_outcomes.py` | **ADR-0318 PR 1・子代理的結果**：網頁、心跳、IDE 派的子代理碰到模型錯誤都是 FAILED 加固定種類、不帶廠商原文；失敗前寫的文字交回；子代理不沿用父代理的網頁與失敗旗標；逾時交回部分文字、時限包住 hook 與組裝、別的逾時不算子代理逾時；長結果保留結尾；子代理的文字沒有工具日誌行；自評失敗不算成功；同步派工的說法 |
+| `unit/test_subagent_full_output.py` | **ADR-0359 PR 1・靈魂拿得到完整結果**：超過 4000 字時三條派工路（等它做完、背景、群組）都多 `full_output`，一段段讀回來和原文一字不差，逾時、模型錯誤、被切斷、被停的部分結果也是；沒超過時結果不變；存不了或關機時照樣交付；群組派滿 8 個、整份被切時編號都還在；下一輪的 `<continuity>` 找得到編號；一次的回覆不會超過給模型的總上限；三種模式不跳卡、子代理沒有這個工具 |
 
 ### 系統說明保留、模式與核准說明（ADR-0316）
 
@@ -497,6 +500,7 @@ tests/
 | `test_interjection_notes.py` ⭐ | **ADR-0249 第 4a 段・伺服器端重組標註**：範本與前端 `INTERJECTION_NOTE_TEMPLATE` 純文字比對相同；照步數排、只取已送達有文字的；只改助理節點、不改原節點；回合數不變；心跳脈衝訊息、主線帶的家原文（`home_messages_of`）、摘要輸入都帶標註 |
 | `test_c4_c5_c6_c7_security.py` | C4/C5/C6/C7：路徑穿越、Shell metachar 注入（升級成 CONFIRM 的日誌不含指令的任何片段，禁令 23 同類）、演化工具名稱只經 MCP 協定傳遞、不進程式碼或 argv、Webhook 驗簽框架 |
 | `test_subagent_result_forgery_security.py` ⭐ | （ADR-0324）子代理結果不能被主代理偽造：個人空間舊位置的假結果不被採用（憑證發過照舊等真結果、沒發過回憑證不明、真結果照樣拿到）；結果存在不屬於任何代理人資料夾的系統暫存、檔名不含憑證、別的代理人讀不到、編號大小寫不影響；7 天清理在存、讀與啟動時跑、只清頂層，資料夾不存在時不建，啟動時清理失敗不影響啟動；重置保留清單與匯出的不含清單都列出它 |
+| `test_subagent_output_store_security.py` ⭐ | （ADR-0359）子代理完整結果的存放：在系統暫存、檔名看不到編號、只有派它的靈魂讀得到、奇怪的編號離不開資料夾、壞檔當成沒有；無痕不碰硬碟、2 小時與 50 筆；20 萬字上限留頭尾；7 天在啟動、存、讀時清，只清頂層 |
 | `test_secret_mask_cjk_security.py` ⭐ | （ADR-0324 PR 2）金鑰遮蔽的缺口：緊貼中文的金鑰、全形與不換行空白後的 Bearer 權杖照遮；新樣式（`Authorization: Basic`、`github_pat_`、Slack、Stripe、`AIza`）各一個會遮、一般文字不遮；`apiKey` 類進共用鍵名；`Authorization` 鍵名與字串裡 `"鍵名": "值"` 只在紀錄裡遮，設定頁照常；怪字母（`ſ`、克耳文符號、`ı`）鍵名兩邊都不遮；`Authorization:` 標頭的值不吃後面的文字、`HTTP_AUTHORIZATION:` 也遮；空白字元集照 Python 與 ECMAScript 規格逐字核對。 |
 | `test_mission_board_out_of_agent_reach_security.py` ⭐ | （ADR-0325）任務看板在 `data/missions/<逐字編號的雜湊>.json`，不在任何代理人資料夾：檔名與鎖名、不是單一段的編號、舊位置的假看板不被讀、路上有連結時讀寫拒絕、督導照舊讀 DispatchAgent 看板、只差大小寫的兩個編號各有各的看板、刪除與搬移看板（搬移時改寫 `agent_id`、同編號不動、讀不懂的原樣搬）。 |
 | `test_mission_board_migration.py` | （ADR-0325）升級後舊看板只搬一次：搬過去並刪舊檔、記號、不覆蓋、壞看板與連結略過並記錯誤、`agent_id` 只差大小寫或是改名前的舊編號時改寫、讀回不一致、列不完整不寫記號、系統編號被設成 Owner、候選順序（含 Linux 上模擬不分大小寫的磁碟）、啟動時在外部 MCP 之前且失敗不擋啟動。 |
@@ -1538,6 +1542,7 @@ python scripts/guard_all.py
 | `e2e-real/other-port.spec.ts` ⭐ | ADR-0337 實際驗證：同一台電腦另一個埠（主機名稱和後端相同）的網頁讀不到登入卡；用 no-cors 送續期、登出、登出所有地方之後續期卡沒變；把 Touka 框起來時，正式標頭（serve.json）讓瀏覽器直接擋下、模擬開發模式（不帶標頭）只看到 FrameGuard 的提示，兩種卡都沒變；最後重新整理 Touka 仍是登入狀態（專用帳號） |
 | `src/lib/__tests__/git_display.test.ts`、`src/hooks/__tests__/useProjectGit.test.ts`、`src/components/git/__tests__/DiffViewer.test.tsx`、`src/components/projects/__tests__/GitPanel.test.tsx`、`src/components/layout/__tests__/ProjectBranchChip.test.tsx` | ADR-0341 PR 2 專案的 git 畫面：不可印的字跳脫、同一個網址不重疊、忙碌保留舊結果、回合結束重讀；diff 對話框的隱藏／二進位／太大／之後又改過與失敗說明；側欄分組、點檔名用原路徑開 diff；頂列「專案名・分支」、worktree 標記、推到 main 的提醒 |
 | `e2e-real/git-view.spec.ts` ⭐ | ADR-0341 PR 2 實際驗證：沙盒裡用真 git 建 repo，頂列寫分支、側欄列 commit（改變方向的字跳脫）與改動、點檔名看 diff、`.env` 不顯示內容、送一則之後側欄自己重讀 |
+| `e2e-real/project-page.spec.ts` ⭐ | 遊戲彩排後小修正的實際驗證：同一頁不重新載入，新增專案後聊天頂列看到名字、編輯改名與換資料夾後跟著變、刪掉對話綁的專案之後下一則照樣送得出去；12 個專案、桌面與手機寬度，從最下面那張按編輯，表單在畫面裡 |
 | `src/lib/chat/__tests__/turnFiles.test.ts`、`src/components/chat/__tests__/TurnChangesCard.test.tsx` | ADR-0341 PR 3 回合卡片：事件形狀驗證（和後端同一套）、存進節點、過 SSE 白名單、不送給模型；卡片列檔與行數、點檔名帶回合開始的 commit 與結束的內容編號、另一個 repo、名稱不安全與沒有專案編號的不能點、沒有內容資訊的檔和 HEAD 比、各種說明（HEAD 換了、N 個以上、英文單複數）、形狀不對不畫 |
 | `e2e-real/turn-card.spec.ts` ⭐ | ADR-0341 PR 3 實際驗證：沙盒裡用真 git 建 repo，靈魂（假模型）經核准改專案裡的檔，回覆下方列出那個檔與行數、點開看這一回合的 diff、重新整理後還在、什麼都沒改的回合不出卡片 |
 | `src/lib/__tests__/connections.logout-scope.security.test.ts` | ADR-0336 兩種登出的連線層：預設只登出這裡、換後端打登出所有地方且舊後端 404 時改打舊登出、其他錯誤不改打；`logoutEverywhereTouka` 四種結果、只有成功與失效清卡、讀內容時逾時算不確定、10 秒上限、算認證端點（不先續期）、送出中重新登入或換後端時不清卡 |
@@ -1552,6 +1557,7 @@ python scripts/guard_all.py
 | `e2e-real/sidebar-menu.spec.ts` ⭐ | ADR-0295 實際驗證：底部選單列出全部項目、鍵盤開關、每個項目到得了（看畫面標題）並標出目前畫面、點對話或新對話回聊天、回聊天後內容還在且再送一則存得進去、登出第一下不關選單；手機頂列沒有設定鈕，選單選了之後抽屜關掉、畫面還點得動，選單開著按 Esc 只關選單，新對話回聊天時抽屜關掉 |
 | `e2e-real/task-list.spec.ts` ⭐ | ADR-0343 PR 4 實際驗證：同一輪連續改清單（假模型 `E2E_SEQ_TASK_RUN:step` 逐步扣住），停靠列在最新訊息下面、看得到進行中、回覆結束前打勾、收合展開、右欄按「看完整版」才打開；加、改、拿掉一步，重新整理後還在；兩段對話各一張，做完的到你下一則訊息前還看得到 |
 | `e2e-real/subagent-cards.spec.ts` ⭐ | ADR-0342 PR B 實際驗證：背景派工時把子代理自己的第一次模型呼叫扣住，卡片寫代號、還在跑、目標、背景執行，最新回覆上方「目前 1 個子代理在跑」點開看得到代號與目標；放行後那一組自己收起，按開後不再寫還在跑，Token Usage 寫「子代理・派它的：靈魂・目標」；工具清單沒有 `mission_tools` 的靈魂派工，做完寫等它做完 |
+| `e2e-real/subagent-full-output.spec.ts` ⭐ | ADR-0359 PR 1 實際驗證：子代理回得很長，派工結果只有結尾和編號，靈魂接著用編號讀到開頭（不跳卡、子代理自己沒有這個工具），畫面展開看得到，重新整理後一樣 |
 | `e2e-real/reviewer-cost.spec.ts` ⭐ | ADR-0342 PR C 實際驗證：Auto 派子代理會送審（測試後端的審查員是假模型、一律放行，ADR-0295 決定 13），活動列本回合花費後面有不是零的審查員花費、不跳批准、假模型收到審查員的呼叫；重新整理後還在 |
 | `e2e-real/session-activity.spec.ts` ⭐ | ADR-0300 實際驗證：呼吸動畫與週期、心跳進度、新對話自動出現、查詢之間跑完、分頁藏起來、不重抓清單、下載失敗與晚到、舊查詢、換帳號、收起來也亮、查詢失敗與恢復、刪掉重建、列被搬動時的焦點與改名。 |
 | `e2e-real/session-attention.spec.ts` ⭐ | ADR-0300 實際驗證：核准與提問與外掛工具亮等您處理、同時提問排隊、重新整理、有新內容的小點、減少動態、無痕、可見範圍、手機、有新內容提示與存檔失敗。 |

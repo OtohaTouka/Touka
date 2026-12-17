@@ -15,12 +15,12 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from src.services.resource_manager import resource_manager
+from src.services.temp_records import prune_older_than, record_name
 from src.utils.time_utils import get_current_epoch
 
 if TYPE_CHECKING:
@@ -31,8 +31,6 @@ logger = logging.getLogger(__name__)
 _SUBDIR = "dispatch_results"
 # 只為「重啟後還拿得回結果」：站內憑證在記憶體最多約 40 分鐘，7 天涵蓋隔夜與週末（ADR-0324）
 RESULT_RETENTION_SECONDS = 7 * 24 * 3600
-_NAME_SEPARATOR = "\0"
-_NS_PER_SECOND = 1_000_000_000
 
 
 def _results_dir() -> Path:
@@ -41,30 +39,12 @@ def _results_dir() -> Path:
 
 
 def _result_path(identity: AgentIdentity, token: str) -> Path:
-    key = f"{identity.agent_id.casefold()}{_NAME_SEPARATOR}{token}"
-    return _results_dir() / f"{hashlib.sha256(key.encode('utf-8')).hexdigest()}.json"
+    return _results_dir() / record_name(identity.agent_id, token)
 
 
 def prune_expired_results() -> int:
-    """刪掉資料夾頂層超過保留期限的檔，回刪掉幾個；資料夾不存在時什麼都不做（不建）。
-
-    頂層的檔都算（包含原子寫入中斷留下的暫存檔）；子資料夾裡的不動。
-
-    單一檔刪不掉只記警告、繼續下一個；列不出資料夾時往外丟，由呼叫端決定（啟動時只記 log）。
-    """
-    cutoff_ns = int((get_current_epoch() - RESULT_RETENTION_SECONDS) * _NS_PER_SECOND)
-    directory = _results_dir()
-    removed = 0
-    for rel, _size, mtime_ns in resource_manager.stat_files(directory):
-        if "/" in rel or mtime_ns >= cutoff_ns:
-            continue
-        try:
-            resource_manager.remove_file(directory / rel, missing_ok=True)
-        except OSError:
-            logger.warning("expired dispatch result could not be removed: %s", rel)
-        else:
-            removed += 1
-    return removed
+    """刪掉超過保留期限的結果，回刪掉幾個（做法與例外見 ``prune_older_than``）。"""
+    return prune_older_than(_results_dir(), get_current_epoch() - RESULT_RETENTION_SECONDS)
 
 
 def _prune_logged() -> None:

@@ -1,6 +1,6 @@
 # ADR-0281：ADR-0269 的後續：工具使用分三種、個人授權的 MCP、工具名稱比對（T1～T3）
 
-- 狀態：✅ 已實作（T3、T1、T2）；2026-12-16 由 [ADR-0357](0357-sent-message-records.md) 修訂第 3 點：`execute_command` 的配套多 `cite_owner_message`
+- 狀態：✅ 已實作（T3、T1、T2）；2026-12-16 由 [ADR-0357](0357-sent-message-records.md) 修訂第 3 點：`execute_command` 的配套多 `cite_owner_message`；2026-12-17 由 [ADR-0359](0359-subagent-output-and-steps-visible.md) 修訂第 3 點：兩個派工工具帶上 `read_subagent_output`
 - 日期：2026-10-24
 - 決策者：維護者（2026-10-24 核准 tool-listing 一頁計畫：T3 → T1 → T2 三個 PR）
 - 影響範圍（T3）：ToukaProxy（新 `utils/tool_usage.py`；`services/tool_executor.py`、`services/guard_service.py`、

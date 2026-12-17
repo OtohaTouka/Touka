@@ -65,6 +65,13 @@ export const MCP_RECONNECTS_LOG = path.join(OUTPUT_DIR, "mcp-reconnects.log");
 export const SUBAGENT_GOAL = "實際驗證：子代理的目標";
 // 子代理卡片（ADR-0342 PR B）：每個情境的目標後面帶不同的字，Token Usage 才分得出是哪一次
 export const SUBAGENT_HOLD_GOAL = "實際驗證：扣住的子代理";
+// 子代理的完整結果（ADR-0359）：目標帶這個字，假模型就回一段超過結果欄上限（4000 字）的文字
+export const LONG_REPLY_REQUEST = "E2E_LONG_REPLY";
+export const LONG_REPLY_HEAD = "長回覆的開頭記號";
+export const LONG_REPLY_TAIL = "長回覆的結尾記號";
+export const LONG_REPLY = [LONG_REPLY_HEAD, ...Array.from({ length: 900 }, (_, i) => `第 ${i + 1} 行內容`), LONG_REPLY_TAIL].join("\n");
+// 工具參數裡的這個字，假模型換成上一個工具結果裡的 output_id
+export const OUTPUT_ID_SLOT = "E2E_OUTPUT_ID";
 // 審查員（auto_reviewer）的系統提示開頭，和 ToukaProxy/src/services/auto_reviewer.py 的 SYSTEM_PROMPT 同一句
 export const REVIEWER_PROMPT_START = "You review ONE pending action";
 export const REVIEWER_REASON = "實際驗證：假審查員放行";
@@ -195,6 +202,13 @@ const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
     { tool: "cite_owner_message", args: { quote: CITED_WORDS } },
     { tool: "dispatch_subagent", args: { goal: SUBAGENT_GOAL } },
   ],
+  // 派一個回很長的子代理，再用結果裡的編號讀全文（ADR-0359）
+  E2E_SEQ_FULL_OUTPUT: [
+    { tool: "dispatch_subagent", args: { goal: `實際驗證：寫很長的子代理 ${LONG_REPLY_REQUEST}` } },
+    { tool: "read_subagent_output", args: { output_id: OUTPUT_ID_SLOT } },
+  ],
+  // 之後的回合再讀一次：編號只能從 <continuity> 拿
+  E2E_SEQ_READ_AGAIN: [{ tool: "read_subagent_output", args: { output_id: OUTPUT_ID_SLOT } }],
   // 連派 4 次子代理（Auto 會送審）：前 3 次審查員轉人、人按拒絕，第 4 次熔斷不送審（ADR-0355）
   E2E_SEQ_REVIEW_BREAKER: Array.from({ length: 4 }, () => ({ tool: "dispatch_subagent", args: { goal: SUBAGENT_GOAL } })),
 };

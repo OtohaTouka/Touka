@@ -29,13 +29,11 @@ async function save() {
 describe('useProjects.saveProject 的結果', () => {
   beforeEach(() => vi.mocked(fetchTouka).mockReset());
 
-  it('成功 → ok，並重新載入清單', async () => {
+  it('成功 → ok，不自己重抓清單（清單在 ProjectProvider，由專案頁重抓）', async () => {
     vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, { status: 'success' }));
-    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, []));
     expect(await save()).toEqual({ ok: true });
     expect(vi.mocked(fetchTouka).mock.calls.map((call) => call[1])).toEqual([
       '/v1/ui/projects/save',
-      '/v1/ui/projects/list',
     ]);
   });
 
@@ -61,5 +59,27 @@ describe('useProjects.saveProject 的結果', () => {
   it('斷線 → 只有 ok: false', async () => {
     vi.mocked(fetchTouka).mockRejectedValueOnce(new TypeError('Failed to fetch'));
     expect(await save()).toEqual({ ok: false });
+  });
+});
+
+describe('useProjects.fetchProjectSpace', () => {
+  beforeEach(() => vi.mocked(fetchTouka).mockReset());
+
+  it.each([
+    ['有專用空間', 200, { workspace_root: '/app/workspace', project_space: '/app/workspace/touka-projects' }, '/app/workspace/touka-projects'],
+    ['沒有專用空間', 200, { workspace_root: 'D:/Work', project_space: null }, null],
+    ['舊後端沒有這一欄', 200, { workspace_root: '/app/workspace' }, null],
+    ['被拒絕', 403, { project_space: '/x' }, null],
+  ])('%s', async (_name, status, body, expected) => {
+    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(status, body));
+    const { result } = renderHook(() => useProjects());
+    expect(await result.current.fetchProjectSpace()).toBe(expected);
+    expect(vi.mocked(fetchTouka).mock.calls[0][1]).toBe('/v1/ui/settings/workspace');
+  });
+
+  it('斷線：null', async () => {
+    vi.mocked(fetchTouka).mockRejectedValueOnce(new Error('network down'));
+    const { result } = renderHook(() => useProjects());
+    expect(await result.current.fetchProjectSpace()).toBeNull();
   });
 });

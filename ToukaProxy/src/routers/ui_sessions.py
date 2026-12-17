@@ -68,6 +68,7 @@ from src.services.hooks.lifecycle import notify_config_change
 from src.services.identity_router import get_verified_identity
 from src.services.isolation import profiles, project_binding, project_space
 from src.services.process_registry import process_registry, terminate_processes
+from src.services.project_root_gate import OUTSIDE_WORKSPACE
 from src.services.resource_manager import resource_manager
 from src.services.rhythm_service import rhythm_service
 from src.services.stream_buffer_service import same_requester, stream_buffer_service
@@ -214,7 +215,6 @@ async def _can_modify_project(caller: AgentIdentity, project_id: str | None) -> 
     return not await session_service.project_exists(project_id)
 
 
-_OUTSIDE_WORKSPACE = "outside_workspace"
 _ROOT_REFUSED = (
     "Project root_path must be inside the workspace root and outside the folders Touka protects."
 )
@@ -240,7 +240,7 @@ async def _project_root_problem(caller: AgentIdentity, root_path: str | None) ->
     if caller.is_admin_or_debugger():
         return None
     if not await resource_manager.is_within_workspace(root_path or ""):
-        return _OUTSIDE_WORKSPACE
+        return OUTSIDE_WORKSPACE
     target = Path(await resource_manager.translate_path(root_path or ""))
     return await profiles.project_root_reason(target, profiles.current_layout())
 
@@ -1051,9 +1051,15 @@ async def delete_project(
 async def get_workspace_settings(
     _identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
 ) -> dict[str, Any]:
-    """獲取目前的工作區路徑設定。"""
+    """獲取目前的工作區路徑設定。
+
+    ``project_space`` 是登記專用空間的專案時要寫的位置；這個部署沒有專用空間時是 null。
+    """
     root = await get_system_setting("workspace_root", DEFAULT_WORKSPACE_ROOT)
-    return {"workspace_root": root}
+    return {
+        "workspace_root": root,
+        "project_space": await project_binding.space_to_register_under(),
+    }
 
 
 class WorkspaceSettings(BaseModel):

@@ -23,10 +23,17 @@ from typing import TYPE_CHECKING
 from src.services import tool_errors
 from src.services.authorization_gateway import only_admins_own
 from src.services.isolation import profiles
-from src.services.isolation.project_space import structural_scope
+from src.services.isolation.project_space import (
+    PROJECT_LINKED,
+    PROJECT_NAME_UNSAFE,
+    PROJECT_NOT_TOP_LEVEL,
+    PROJECT_SPACE_ROOT,
+    PROJECT_SPACE_UNAVAILABLE,
+    structural_scope,
+)
 from src.services.resource_manager import bypasses_project_jail, resource_manager
 from src.utils import async_db
-from src.utils.touka_dirs import LINKED_ROOT
+from src.utils.touka_dirs import LINKED_ROOT, PROTECTED_LOCATION
 
 if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
@@ -34,7 +41,31 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 ROOT_NOT_FOUND = "root_not_found"
-OUTSIDE_WORKSPACE = "outside_workspace"  # 和登記時（ui_sessions）拒絕的原因同名
+OUTSIDE_WORKSPACE = "outside_workspace"  # 登記時（ui_sessions）拒絕的原因也用這個
+# 專用空間的位置不對：（專案根怎麼了, 請使用者怎麼做）
+_SPACE_PROBLEMS = {
+    PROJECT_SPACE_ROOT: (
+        "is the dedicated project space (touka-projects) itself, not a folder in it",
+        "Ask the user to register one folder directly inside it.",
+    ),
+    PROJECT_NOT_TOP_LEVEL: (
+        "is deeper than the first level of the dedicated project space (touka-projects)",
+        "Ask the user to register the folder directly inside touka-projects.",
+    ),
+    PROJECT_NAME_UNSAFE: (
+        "has a folder name Touka cannot use",
+        "Ask the user to rename the folder, then register it again.",
+    ),
+    PROJECT_LINKED: (
+        "goes through a link or '..' in the dedicated project space",
+        "Ask the user to register the folder's real path, without links.",
+    ),
+    PROJECT_SPACE_UNAVAILABLE: (
+        "uses the name touka-projects, but this Touka has no dedicated project space",
+        "Ask the user to update the Docker compose setup (see README_QUICKSTART.md), or to "
+        "register a folder whose path does not contain that name.",
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -75,22 +106,66 @@ async def check_project_root(
     return ProjectRootVerdict(root, agent, None)
 
 
-async def missing_root_error(project_id: str) -> str:
-    """檔案工具回不出專案根時給模型的訊息；只決定怎麼說，不改判斷（開發者通道回報 #2）.
+@dataclass(frozen=True)
+class RootRefusal:
+    """專案根不能用時給模型的說法（不帶路徑）；``reason`` 是代碼."""
 
-    登記了、但根在工作區外（``_resolve_project_path`` 因此拒絕）時說碰不到、請使用者把專案搬進來，
-    不說「找不到」；訊息不帶路徑（A-fix）。沒登記或別的原因回不出，照舊說找不到。
+    message: str
+    suggestion: str
+    reason: str
+
+    def as_tool_error(self) -> str:
+        """一律是 ``permission_denied``：換個寫法也不會好."""
+        return tool_errors.build_tool_error(
+            tool_errors.PERMISSION_DENIED,
+            self.message,
+            suggestion=self.suggestion,
+            reason=self.reason,
+        )
+
+
+async def root_refusal(project_id: str, verdict: ProjectRootVerdict) -> RootRefusal | None:
+    """專案根不能用時怎麼說；檔案工具與 ``git`` 共用.
+
+    **只決定怎麼說**：擋不擋由呼叫端看 ``verdict``，不能拿這裡的 None 當成可以用。沒登記、別的
+    原因回不出根時回 None（呼叫端照自己的說法）。登記了、但根在工作區外
+    （``_resolve_project_path`` 因此拒絕）時說碰不到、請使用者把專案搬進來，不說「找不到」
+    （開發者通道回報 #2）。訊息不帶路徑（A-fix）。
     """
+    if verdict.root is not None:
+        return _reason_refusal(project_id, verdict.reason) if verdict.reason else None
     registered = await async_db.get_project_root_path(project_id)
     if not registered or await resource_manager.is_within_workspace(registered):
-        return f"Error: Project root for '{project_id}' not found."
-    return tool_errors.build_tool_error(
-        tool_errors.PERMISSION_DENIED,
+        return None
+    return RootRefusal(
         f"Project '{project_id}' is registered, but its folder is outside what Touka can reach.",
-        suggestion=(
-            "Do not retry with other paths. Ask the user to move the project into Touka's "
-            "workspace (with Docker: the dedicated project space touka-projects, see "
-            "README_QUICKSTART.md) and register it again."
-        ),
-        reason=OUTSIDE_WORKSPACE,
+        "Do not retry with other paths. Ask the user to move the project into Touka's "
+        "workspace (with Docker: the dedicated project space touka-projects, see "
+        "README_QUICKSTART.md) and register it again.",
+        OUTSIDE_WORKSPACE,
     )
+
+
+def _reason_refusal(project_id: str, reason: str) -> RootRefusal:
+    """受保護、路上有連結、專用空間的結構層，或（容器裡）還沒查完."""
+    if reason == PROTECTED_LOCATION:
+        message = f"Project root for '{project_id}' is in a location Touka protects."
+        suggestion = "Ask the user to choose a project folder outside Touka's own folders."
+    elif reason == LINKED_ROOT:
+        message = (
+            f"Project root for '{project_id}' is not its real path: it goes through a symbolic "
+            "link or junction, or is written another way (for example with '..', a trailing "
+            "space or dot, or a short 8.3 name). Agents cannot use it because a link can be "
+            "changed to point elsewhere."
+        )
+        suggestion = "Ask the user to register the folder's full real path, without links."
+    elif reason in _SPACE_PROBLEMS:
+        problem, suggestion = _SPACE_PROBLEMS[reason]
+        message = f"Project root for '{project_id}' {problem}."
+    else:
+        message = (
+            f"Touka could not finish checking the project root for '{project_id}' "
+            "(too many folders, a folder it cannot read, or the check is still running)."
+        )
+        suggestion = "Try again shortly; if it keeps failing, ask the user for a smaller folder."
+    return RootRefusal(message, suggestion, reason)

@@ -1,5 +1,5 @@
 "use client";
-import { useState, useCallback } from 'react';
+import { useCallback } from 'react';
 import { getActiveProxyUrl, fetchTouka } from '@/lib/connections';
 import { getSystemEpoch, getSystemNow } from '@/lib/time_utils';
 import { getResponseDetailString, getResponseErrorCode, logSSOTError } from '@/lib/error_handler';
@@ -59,31 +59,8 @@ export interface ProjectOverview {
     agents: string[];
 }
 
+/** 專案的動作；清單在 `ProjectProvider`，存檔或刪除成功後由呼叫端重抓。 */
 export function useProjects() {
-    const [projects, setProjects] = useState<Project[]>([]);
-    const [isLoading, setIsLoading] = useState(true);
-
-    const fetchProjects = useCallback(async () => {
-        setIsLoading(true);
-        try {
-            const proxyUrl = getActiveProxyUrl();
-            const res = await fetchTouka(proxyUrl, "/v1/ui/projects/list");
-            // fetchTouka 不會對非 2xx 丟例外；任一錯誤狀態的 body 是合法 JSON 錯誤物件
-            // ({detail:{...}})，若直接灌入 setProjects 會讓 projects 變非陣列、render 期崩潰。
-            if (!res.ok) {
-                throw new Error(`projects/list failed: HTTP ${res.status}`);
-            }
-            const data = await res.json();
-            // SSOT 不變式：projects 永遠是陣列；非陣列 body 強制收斂為空陣列。
-            setProjects(Array.isArray(data) ? data : []);
-        } catch (error) {
-            // 失敗時不觸碰 projects（保留前次良好陣列），僅記錄；不變式恆成立。
-            logSSOTError(error, "useProjects:fetchProjects");
-        } finally {
-            setIsLoading(false);
-        }
-    }, []);
-
     const saveProject = async (project: Omit<Project, 'updatedAt'>): Promise<ProjectSaveResult> => {
         try {
             const proxyUrl = getActiveProxyUrl();
@@ -104,7 +81,6 @@ export function useProjects() {
                 logSSOTError(new Error(`projects/save failed: HTTP ${res.status}`), "useProjects:saveProject");
                 return { ok: false, ...failure };
             }
-            await fetchProjects();
             return { ok: true };
         } catch (error) {
             logSSOTError(error, "useProjects:saveProject");
@@ -119,7 +95,6 @@ export function useProjects() {
             if (!res.ok) {
                 throw new Error(`projects/delete failed: HTTP ${res.status}`);
             }
-            await fetchProjects();
             return true;
         } catch (error) {
             logSSOTError(error, "useProjects:deleteProject");
@@ -193,6 +168,18 @@ export function useProjects() {
         }
     }, []);
 
+    /** 登記專用空間的專案時要寫的位置；這個部署沒有、舊後端或讀不到時是 null。 */
+    const fetchProjectSpace = useCallback(async (): Promise<string | null> => {
+        try {
+            const res = await fetchTouka(getActiveProxyUrl(), "/v1/ui/settings/workspace");
+            const space: unknown = res.ok ? (await res.json()).project_space : null;
+            return typeof space === "string" ? space : null;
+        } catch (error) {
+            logSSOTError(error, "useProjects:fetchProjectSpace");
+            return null;
+        }
+    }, []);
+
     const saveWorkspaceRoot = async (path: string) => {
         try {
             const proxyUrl = getActiveProxyUrl();
@@ -208,15 +195,13 @@ export function useProjects() {
     };
 
     return {
-        projects,
-        isLoading,
-        fetchProjects,
         saveProject,
         deleteProject,
         downloadProject,
         fetchProjectOverview,
         fetchProjectFiles,
         fetchWorkspaceRoot,
+        fetchProjectSpace,
         saveWorkspaceRoot
     };
 }

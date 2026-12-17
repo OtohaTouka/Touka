@@ -328,6 +328,7 @@ BUILTIN_TOOL_RISK: dict[str, RiskClass | ToolRiskEntry] = {
         },
     ),
     CITE_TOOL: "read_only",  # 只讀自己這段對話、不放行任何事（ADR-0357）：本身不送審
+    "read_subagent_output": "read_only",  # 只讀自己派出的子代理交回的全文（ADR-0359）
 }
 
 

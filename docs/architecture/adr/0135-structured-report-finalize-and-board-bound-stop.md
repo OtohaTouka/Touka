@@ -1,6 +1,6 @@
 # ADR-0135: 結構化回報＋finalize 閉環＋停止綁看板（Phase 2）
 
-> **現況**：決策 #3「停止綁看板」已移除（ADR-0146）。
+> **現況**：決策 #3「停止綁看板」已移除（ADR-0146）。決策 #1 的退回條件多一種（[ADR-0359](0359-subagent-output-and-steps-visible.md)，2026-12-17）：最後的 JSON 塊沒有有效的 `status`，也沒有 `claims`、`artifact_refs` 的，是子代理交回的成果，不當成回報塊。
 
 ## 狀態
 

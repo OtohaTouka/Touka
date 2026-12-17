@@ -8,10 +8,8 @@
 import logging
 from typing import Any
 
-from src.services import tool_errors
-from src.services.project_root_gate import check_project_root, missing_root_error
+from src.services.project_root_gate import check_project_root, root_refusal
 from src.utils.async_db import add_project_event
-from src.utils.touka_dirs import LINKED_ROOT, PROTECTED_LOCATION
 
 logger = logging.getLogger(__name__)
 
@@ -30,30 +28,6 @@ except ImportError:
     # 避免單行賦值過長
     core_delete = core_find = core_grep = None
     core_list = core_read = core_str_replace = core_write = None
-
-
-def _root_refused(project_id: str, reason: str) -> str:
-    """專案根不能用時給模型的結構化錯誤：受保護、路上有連結，或（容器裡）還沒查完。"""
-    if reason == PROTECTED_LOCATION:
-        message = f"Project root for '{project_id}' is in a location Touka protects."
-        suggestion = "Ask the user to choose a project folder outside Touka's own folders."
-    elif reason == LINKED_ROOT:
-        message = (
-            f"Project root for '{project_id}' is not its real path: it goes through a symbolic "
-            "link or junction, or is written another way (for example with '..', a trailing "
-            "space or dot, or a short 8.3 name). Agents cannot use it because a link can be "
-            "changed to point elsewhere."
-        )
-        suggestion = "Ask the user to register the folder's full real path, without links."
-    else:
-        message = (
-            f"Touka could not finish checking the project root for '{project_id}' "
-            "(too many folders, a folder it cannot read, or the check is still running)."
-        )
-        suggestion = "Try again shortly; if it keeps failing, ask the user for a smaller folder."
-    return tool_errors.build_tool_error(
-        tool_errors.PERMISSION_DENIED, message, suggestion=suggestion, reason=reason
-    )
 
 
 async def project_tools(action: str, path: str | None = None, **kwargs: Any) -> Any:
@@ -83,10 +57,11 @@ async def project_tools(action: str, path: str | None = None, **kwargs: Any) -> 
     # A-fix: 傳入呼叫者身分，使 _resolve_project_path 對非 admin/Debugger 套用工作區
     # 包含性檢查 (越界專案根目錄即拒絕)。
     verdict = await check_project_root(project_id, identity)
-    if verdict.root is None:
-        return await missing_root_error(project_id)  # 登記在範圍外時另外說（開發者通道回報 #2）
-    if verdict.reason:
-        return _root_refused(project_id, verdict.reason)
+    if verdict.reason or verdict.root is None:
+        refusal = await root_refusal(project_id, verdict)
+        if refusal is not None:
+            return refusal.as_tool_error()
+        return f"Error: Project root for '{project_id}' not found."
     root_bound, agent = verdict.root, verdict.agent
     # 代理人的根上面查過就是真實路徑：core ops 再解析時變成別的地方，就是查過之後才換成連結，
     # 拒絕（root_is_real，ADR-0292 決定 12）
