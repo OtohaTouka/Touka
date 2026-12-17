@@ -78,6 +78,9 @@ def test_a_value_with_a_key_in_the_middle_is_masked_to_its_end() -> None:
 def test_a_private_key_is_hidden_to_the_end_with_a_note() -> None:
     text = "PRIVATE_KEY=-----BEGIN PRIVATE KEY-----\nMIIabc\n-----END PRIVATE KEY-----\n後面"
     assert sr.mask_text("前面 " + text) == f"前面 PRIVATE_KEY={PRIVATE_KEY_TO_END}"
+    # 後面還有別的要遮時，說明照樣留著
+    both = sr.mask_text(text + 'password = "hunter2"')
+    assert both == f"PRIVATE_KEY={PRIVATE_KEY_TO_END}"
 
 
 def test_a_value_whose_line_was_cut_before_the_closing_quote_is_masked() -> None:
