@@ -28,7 +28,7 @@ from src.services.subagent_results import RESULT_RETENTION_SECONDS
 from src.services.temp_records import prune_older_than, record_name
 from src.utils.step_redaction import mask_notice, mask_step, mask_text
 from src.utils.time_utils import get_current_epoch, get_current_epoch_ms
-from src.utils.tool_step_collector import STEPS_DROPPED_FIELD, ToolStepCollector
+from src.utils.tool_step_collector import STEPS_DROPPED_FIELD, TRUNCATED_NOTE, ToolStepCollector
 from src.utils.turn_notices import NOTICES_FIELD
 
 if TYPE_CHECKING:
@@ -58,7 +58,10 @@ class SubagentRun:
     @property
     def shown_label(self) -> str:
         """存檔與畫面用的代號：先遮再截，截在金鑰中間才認得出來。"""
-        return mask_text(self.label[:_LABEL_SCAN_CHARS])[:ACTIVITY_LABEL_CHARS]
+        label = self.label
+        if len(label) > _LABEL_SCAN_CHARS:  # 附上說明，切在這裡的半把金鑰才會一起拿掉
+            label = label[:_LABEL_SCAN_CHARS] + TRUNCATED_NOTE
+        return mask_text(label)[:ACTIVITY_LABEL_CHARS]
 
 
 _live: dict[RunKey, SubagentRun] = {}

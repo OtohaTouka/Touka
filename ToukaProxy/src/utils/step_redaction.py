@@ -115,7 +115,7 @@ def mask_text(text: str) -> str:
     out: list[str] = []
     shown_to = 0
     for start, end, shown in spans:
-        if start >= shown_to or not out:
+        if start >= shown_to:
             out += [text[shown_to:start], shown]
         else:
             out[-1] = max(out[-1], shown, key=len)  # 私鑰的說明 > 遮罩 > 拿掉

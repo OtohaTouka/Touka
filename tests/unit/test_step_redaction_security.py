@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 from src.utils import step_redaction as sr
-from src.utils.secrets import PRIVATE_KEY_TO_END, SecretScanIncompleteError
+from src.utils.secrets import MASK, PRIVATE_KEY_TO_END, SecretScanIncompleteError
 from src.utils.time_utils import get_monotonic_ms
 from src.utils.tool_step_collector import TRUNCATED_NOTE
 from src.utils.turn_notices import MAX_NOTICE_CHARS, stored_notice
@@ -67,6 +67,12 @@ def test_a_secret_value_whose_closing_quote_was_cut_off_is_masked(value: str) ->
     assert value not in masked
     assert escaped not in masked
     assert "a.txt" in masked
+
+
+def test_a_value_with_a_key_in_the_middle_is_masked_to_its_end() -> None:
+    """兩種樣式疊在一起時遮到比較遠的那個結尾."""
+    text = '"password": "x Bearer abcdefghijklmnop hunter2", "b": "後面"'
+    assert sr.mask_text(text) == f'"password": "{MASK}", "b": "後面"'
 
 
 def test_a_private_key_is_hidden_to_the_end_with_a_note() -> None:
@@ -298,11 +304,11 @@ def test_names_written_by_the_model_are_masked_too() -> None:
 
 def test_a_notice_cut_in_the_middle_of_a_key_is_masked() -> None:
     """小提示的字截到 300 字時沒有說明."""
-    detail = "說" * (MAX_NOTICE_CHARS - 40) + " " + KEY_TEXT
+    detail = "說" * (MAX_NOTICE_CHARS - 12) + " " + KEY_TEXT  # 留下的太短，光看樣式認不出來
     event = {"kind": "approval_blocked", "params": {"detail": detail, "call_id": "b1", "n": 3}}
     stored = stored_notice(event)
     assert stored is not None
-    assert KEY_TEXT[:39] in stored["params"]["detail"]
+    assert KEY_TEXT[:11] in stored["params"]["detail"]
     masked = sr.mask_notice(stored)
     assert KEY_TEXT[:9] not in str(masked)
     assert (masked["kind"], masked["params"]["call_id"]) == ("approval_blocked", "b1")
