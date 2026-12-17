@@ -69,6 +69,7 @@ from src.utils.time_utils import (
 
 if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
+    from src.services.subagent_registry import FinishedSubagent
     from src.utils.continuity_events_db import TimelineSnapshot
 
 logger = logging.getLogger(__name__)
@@ -185,13 +186,19 @@ MISSION_LABEL = "Mission board"
 RUNNING_SUBAGENTS_LABEL = "Sub-agents you dispatched in this conversation, still running"
 RUNNING_SUBAGENTS_SHOWN = 5  # 最多列幾個，其餘只寫數量（ADR-0318）
 FINISHED_SUBAGENTS_LABEL = (
-    "Background sub-agents you dispatched in this conversation that finished in the last "
-    f"{FINISHED_KEEP_SECONDS // _HOUR} hours (newest first)"
+    "Sub-agents you dispatched in this conversation whose results you can still read, finished in "
+    f"the last {FINISHED_KEEP_SECONDS // _HOUR} hours (newest first)"
 )
 RESULT_READ = "result already read; re-read only if you need the full result"
 RESULT_UNREAD = "result not read yet; read it"
 # 讀過的也附：結果檔還在、可以重讀，之後的回合才拿得到全文（審查 LOW-2）；寫明需要才讀，免得白讀
 READ_RESULT_CALL = 'mission_tools(action="await_dispatch_result", callback_token="{token}")'
+# 等它做完與群組的：結果已經在那一輪的工具回覆裡，但只有結尾；下一輪的工具紀錄留不住編號（ADR-0359）
+OUTPUT_ID = 'output_id="{output_id}"'
+READ_OUTPUT_NOTE = (  # 只寫一次：群組一次可能列 8 個，每一輪都帶著
+    "; results listed with an output_id only had the end: read_subagent_output gives the full text "
+    "if you need it"
+)
 UNREPORTED_LABEL = "Other conversations with new activity not yet reported to this home"
 NO_ACTIVE_MISSION = "no active mission"
 NONE_RECORDED = "none recorded"
@@ -449,13 +456,20 @@ def running_subagents_line(soul: AgentIdentity, session_id: str | None, now_s: f
     return f"- {RUNNING_SUBAGENTS_LABEL}: {'; '.join(items)} {SERVER_MEMORY}"
 
 
+def _how_to_read(entry: FinishedSubagent) -> str:
+    if not entry.token:
+        return OUTPUT_ID.format(output_id=entry.output_id)
+    state = RESULT_READ if entry.read else RESULT_UNREAD
+    return f"{state}: {READ_RESULT_CALL.format(token=entry.token)}"
+
+
 def finished_subagents_line(
     soul: AgentIdentity, session_id: str | None, now_s: float
 ) -> str | None:
-    """背景派出、最近結束的子代理（ADR-0319 PR 4）；沒有就不加這一行.
+    """最近結束、還讀得到結果的子代理（ADR-0319 PR 4）；沒有就不加這一行.
 
-    標籤經 ``safe_ref``、結果只用固定值；附上讀結果的憑證（系統產生的）。讀過的也附：結果檔還在，
-    之後的回合要全文時可以重讀。
+    標籤經 ``safe_ref``、結果只用固定值；附上讀結果的憑證或讀全文的編號（都是系統產生的）。
+    讀過的也附：結果檔還在，之後的回合要全文時可以重讀。
     """
     finished = subagent_registry.finished_in(soul.agent_id, session_id, now_s)
     if not finished:
@@ -463,12 +477,11 @@ def finished_subagents_line(
     items = [
         f"{safe_ref(entry.label)} "
         f"{entry.outcome if entry.outcome in _SUBAGENT_OUTCOMES else 'unknown'}, finished "
-        f"{_when(now_s, int(entry.finished_at * _MS_PER_SECOND))}; "
-        f"{RESULT_READ if entry.read else RESULT_UNREAD}: "
-        f"{READ_RESULT_CALL.format(token=entry.token)}"
+        f"{_when(now_s, int(entry.finished_at * _MS_PER_SECOND))}; {_how_to_read(entry)}"
         for entry in finished
     ]
-    return f"- {FINISHED_SUBAGENTS_LABEL}: {' | '.join(items)} {SERVER_MEMORY}"
+    note = "" if all(entry.token for entry in finished) else READ_OUTPUT_NOTE
+    return f"- {FINISHED_SUBAGENTS_LABEL}: {' | '.join(items)}{note} {SERVER_MEMORY}"
 
 
 async def _unreported_line(soul: AgentIdentity, now_s: float) -> str | None:

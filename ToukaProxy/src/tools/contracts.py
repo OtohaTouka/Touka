@@ -561,6 +561,17 @@ class CiteOwnerMessageInput(PublicToolInput):
     )
 
 
+class ReadSubagentOutputInput(PublicToolInput):
+    """Public input model for ReadSubagentOutput."""
+
+    output_id: str = Field(
+        min_length=1,
+        max_length=64,
+        description="派工結果 full_output（群組是 full_outputs）或 <continuity> 裡的 output_id",
+    )
+    offset: int = Field(0, ge=0, description="從第幾個字開始；接著讀就給上一次的 next_offset")
+
+
 class GitBranchesInput(PublicToolInput):
     """Public input model for GitBranches."""
 
@@ -604,6 +615,7 @@ PUBLIC_TOOL_CONTRACTS = {
     "git_write": GIT_WRITE_ACTION_CONTRACTS,
     "git": GIT_ACTION_CONTRACTS,
     "cite_owner_message": CiteOwnerMessageInput,
+    "read_subagent_output": ReadSubagentOutputInput,
 }
 
 # 不廣告的舊名工具也照後繼工具的共同欄位驗證（不算 typed、不產生 schema；ADR-0228 修訂）。

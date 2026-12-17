@@ -60,6 +60,7 @@ SAFE_INVOKE: dict[str, dict] = {
 # 僅結構檢查、不實際執行（破壞性／外部／阻塞）
 WIRED_ONLY: dict[str, str] = {
     "ask_user": "阻塞等待人類回答",
+    "read_subagent_output": "讀子代理留下的完整結果（smoke 沒有派過；行為由 pytest 沙盒覆蓋）",
     "cite_owner_message": "只在網頁回合、專用空間的專案能用（行為由 pytest 沙盒覆蓋）",
     "local_files": "需要已配對的小幫手，會碰使用者電腦",
     "dev_channel": "會寫入開發者通道（smoke 不做實寫；行為由 pytest 沙盒覆蓋）",

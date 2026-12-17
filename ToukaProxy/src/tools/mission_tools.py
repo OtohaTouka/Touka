@@ -286,6 +286,10 @@ def _render_dispatch_result(result: dict[str, Any]) -> str:
         lines.append(f"Artifacts: {', '.join(artifact_refs[:10])}")
     # 子代理被拒答、被擋或提到沒呼叫的工具（系統寫的，不是子代理說的；ADR-0323）
     lines.extend(f"System note: {note}" for note in result.get("system_notes") or [])
+    full = result.get("full_output")  # 太長只放了結尾：全文怎麼讀（ADR-0359）
+    if full:
+        size, output_id = full["total_chars"], full["output_id"]
+        lines.append(f"Full output: {size} chars, output_id={output_id}（{full['note']}）")
     lines.append(f"Result: {result.get('result_summary', '')}")
     return "\n".join(lines)
 

@@ -1,6 +1,6 @@
 # ADR-0324：子代理結果移出代理人寫得到的地方、看板擋檔案工具、SNS 驗證標記、遮罩缺口
 
-- 狀態：✅ 已實作（PR 1：子代理結果、看板擋檔案工具、SNS 驗證標記，2026-11-20；PR 2：遮罩缺口與多段內容的假標記，2026-11-20）〔[ADR-0325](0325-mission-board-system-folder.md) 修訂：看板搬到 `data/missions`，決定 3 的「終端還改得到看板」已解決〕
+- 狀態：✅ 已實作（PR 1：子代理結果、看板擋檔案工具、SNS 驗證標記，2026-11-20；PR 2：遮罩缺口與多段內容的假標記，2026-11-20）〔[ADR-0325](0325-mission-board-system-folder.md) 修訂：看板搬到 `data/missions`，決定 3 的「終端還改得到看板」已解決〕〔[ADR-0359](0359-subagent-output-and-steps-visible.md) 修訂：同一種暫存多一個 `subagent_outputs`，檔名與清理的做法抽成共用的 `services/temp_records.py`〕
 - 日期：2026-11-19
 - 決策者：維護者（一頁計畫第 2.1 版，總覽板第 92 項回「甲：照 2.1 版做」；保留 7 天、不掛刪除與改名、看板只先擋檔案工具、SNS 不改成拒收，是計畫裡寫明的「我自己定的」）
 - 相關：[ADR-0138](0138-parallel-fanout-and-resumable-delivery.md)（耐久結果）、[ADR-0051](0051-dispatch-callback-channel.md)（等結果的憑證）、[ADR-0293](0293-agent-folders-no-follow.md)（代理人資料夾）、[ADR-0255](0255-personal-drive-catalog.md)（個人空間目錄與 `.touka/` 拒寫）、[ADR-0137](0137-adversarial-review-subsystem.md)（互審關卡）、[ADR-0287](0287-hold-heartbeats-during-destructive-ops.md)（刪除時的子代理）、[ADR-0276](0276-heartbeat-session-scope.md)（SNS 外人）、[ADR-0319](0319-tool-records-carried-into-next-turn.md)（遮罩缺口）

@@ -8,6 +8,7 @@ status／claims／artifact_refs／confidence；解析容錯——弱模型不遵
 
 from __future__ import annotations
 
+import pytest
 from src.services.subagent_report import REPORT_INSTRUCTION, parse_subagent_report
 
 _VALID_BLOCK = (
@@ -81,6 +82,22 @@ def test_status_normalized_and_unknown_maps_unverified():
     assert upper.status == "done"
     weird = parse_subagent_report('```json\n{"status":"awesome"}\n```')
     assert weird.status == "unverified"
+
+
+@pytest.mark.parametrize(
+    "block", ['{"name": "my-app", "version": "1.0.0"}', '{"status": "ok", "items": [1]}', "{}"]
+)
+def test_json_at_the_end_is_not_mistaken_for_the_report(block: str):
+    """交回的是 JSON（沒有有效的 status，也沒有回報才有的欄位）：那是成果，不能從摘要裡拿掉。"""
+    text = f"寫好了：\n```json\n{block}\n```"
+    report = parse_subagent_report(text)
+    assert report.summary == text
+    assert report.structured is False
+    assert report.status == "unverified"
+    claims_only = parse_subagent_report('好了\n```json\n{"claims": ["做完"]}\n```')
+    assert (claims_only.summary, claims_only.claims) == ("好了", ["做完"])
+    files_only = parse_subagent_report('好了\n```json\n{"artifact_refs": ["a.txt"]}\n```')
+    assert (files_only.summary, files_only.artifact_refs) == ("好了", ["a.txt"])
 
 
 def test_report_instruction_mentions_json_block():

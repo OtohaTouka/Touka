@@ -137,6 +137,7 @@ from .services.resource_manager import resource_manager
 from .services.skill_service import skill_service
 from .services.sns_gateway import sns_gateway
 from .services.step_up_reset_service import apply_step_up_reset_requests
+from .services.subagent_outputs import prune_expired_outputs
 from .services.subagent_results import prune_expired_results
 from .services.zone_file_response import zone_file_response
 from .tools.builtin import builtin_tools_schema, tool_registry
@@ -356,6 +357,15 @@ class _LifespanResources:
     protocol_cleanup_required: bool = False
     protocol_services_bound: bool = False
     bot_cleanup_required: bool = False
+
+
+def _prune_subagent_temp() -> None:
+    """子代理的暫存超過保留期限的清掉（ADR-0324、ADR-0359）；只在啟動時跑一次，失敗只記 log。"""
+    for prune_expired in (prune_expired_results, prune_expired_outputs):
+        try:
+            prune_expired()
+        except Exception:
+            logger.exception("[Startup] 子代理結果暫存清理失敗")
 
 
 @asynccontextmanager
@@ -591,11 +601,7 @@ async def _lifespan_runtime(
         interrupted = []
     # 掃到的各記一筆 crashed 結束，下一次心跳看得到（ADR-0318）；不會丟例外
     await record_crashed_heartbeats(interrupted, identity_service.get_identity)
-    # ADR-0324：子代理結果暫存超過保留期限的清掉；只在啟動時跑一次（不排程），失敗只記 log
-    try:
-        prune_expired_results()
-    except Exception:
-        logger.exception("[Startup] 子代理結果暫存清理失敗")
+    _prune_subagent_temp()
 
     # ADR-0082：dispatch 併入 proxy 容器——supervisor spawn/監督 localhost 子程序。
     # 預設關閉（settings.DISPATCH_AUTOSPAWN）；compose 於 proxy 服務顯式開啟。

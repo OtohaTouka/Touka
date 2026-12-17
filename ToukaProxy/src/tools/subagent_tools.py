@@ -23,6 +23,8 @@
   維持互動語意——不得硬編 False）。子代理不消耗每日自主配額、不觸發續命 nudge；
   工具執行（ReAct-on-tool_use）不受影響。
 - 失敗也必 deliver（``FAILED``）：等待者不會空等到 TIMEOUT 才知道出事。
+- 結果欄只放結尾 ``_RESULT_SUMMARY_MAX`` 字；超過時全文另存，多一欄 ``full_output``，靈魂用
+  ``read_subagent_output`` 讀（ADR-0359）。三條派工路都經 ``_settle`` 與 ``_with_full_output``。
 """
 
 from __future__ import annotations
@@ -68,6 +70,7 @@ from src.services.models.model_rules import claude_rules
 from src.services.parent_turn import ParentTurnEndedError, current_stream_id, turn_active
 from src.services.resource_manager import resource_manager
 from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS
+from src.services.subagent_outputs import save_output
 from src.services.subagent_registry import (
     GOAL_KEEP_CHARS,
     FinishedSubagent,
@@ -112,7 +115,7 @@ from src.utils.turn_notices import (
 from src.utils.user_intent import subagent_intent
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Coroutine, Sequence
+    from collections.abc import AsyncGenerator, Awaitable, Coroutine, Sequence
 
     from src.services.subagent_registry import SubagentOutcome
 
@@ -129,6 +132,7 @@ _SUB_TIMEOUT_SECONDS = SUBAGENT_TIMEOUT_SECONDS
 _RESULT_SUMMARY_MAX = 4000
 # 結果太長時保留結尾（子代理的結論寫在最後），開頭標明省略了（ADR-0318）
 OMITTED_HEAD_NOTE = "…（前段過長已省略）\n"
+_FULL_OUTPUT_NOTE = "結果只放了結尾；要前面的內容，用 read_subagent_output 帶 output_id 讀"
 _PARTIAL_HEADER = "已做到的部分（沒做完，可能不完整）："
 # 結果的三種結局：傳輸失敗或自己回報失敗都算失敗；沒附回報與部分完成另計（ADR-0318）
 _OUTCOME_WORDS: dict[SubagentOutcome, str] = {
@@ -830,6 +834,12 @@ def _result_from_text(
     return payload
 
 
+def _partial_of(exc: BaseException) -> str:
+    """沒做完的子代理已經寫下的文字；標準函式庫的例外也有 ``partial``，但那是 bytes，不算。"""
+    partial = getattr(exc, "partial", "")
+    return partial if isinstance(partial, str) else ""
+
+
 def _result_from_error(exc: BaseException, label: str) -> dict[str, Any]:
     """子代理沒做完的結構化結果（FAILED）。
 
@@ -851,12 +861,75 @@ def _result_from_error(exc: BaseException, label: str) -> dict[str, Any]:
             "status": "FAILED",
             "result_summary": sanitize_error_text(f"{type(exc).__name__}: {exc}"),
         }
-    partial = _keep_tail(parse_subagent_report(exc.partial).summary)
+    partial = _keep_tail(parse_subagent_report(_partial_of(exc)).summary)
     return {
         "task_id": label,
         "status": status,
         "result_summary": f"{reason}\n{_PARTIAL_HEADER}\n{partial}" if partial else reason,
     }
+
+
+async def _settle(
+    work: Awaitable[str], label: str, notices: Sequence[dict[str, Any]], what: str, *log_args: Any
+) -> tuple[dict[str, Any], str]:
+    """等子代理跑完，收成結構化結果，連同它寫下的文字（沒做完時是已經寫下的部分）。"""
+    try:
+        text = await work
+        return _result_from_text(text, label, notices), text
+    except Exception as exc:
+        _log_failure(exc, what, *log_args)
+        return _result_from_error(exc, label), _partial_of(exc)
+
+
+async def _with_full_output(
+    payload: dict[str, Any], text: str, parent_identity: AgentIdentity | None, base_ctx: Any
+) -> dict[str, Any]:
+    """結果欄放不下時另存全文，結果多一欄讀取編號（ADR-0359）；存不了就照舊只有結尾。"""
+    full = parse_subagent_report(text).summary
+    if parent_identity is None or len(full) <= _RESULT_SUMMARY_MAX:
+        return payload
+    try:
+        output_id = await save_output(
+            parent_identity, full, incognito=bool(base_ctx.get("incognito"))
+        )
+    except Exception:
+        logger.warning("A sub-agent's full output could not be saved", exc_info=True)
+        return payload
+    details = {"output_id": output_id, "total_chars": len(full), "note": _FULL_OUTPUT_NOTE}
+    return {**payload, "full_output": details}
+
+
+def _list_for_next_turn(
+    payload: dict[str, Any], parent_identity: AgentIdentity | None, base_ctx: Any, token: str = ""
+) -> None:
+    """下一輪列在「最近結束」：背景的附讀結果的憑證；其他的只列另存了全文的，附讀取編號.
+
+    沒有對話（IDE）分不出是哪個視窗，同「還在跑」不列；無痕不留痕。
+    """
+    output_id = (payload.get("full_output") or {}).get("output_id", "")
+    session_id = base_ctx.get("session_id")
+    if not session_id or base_ctx.get("incognito") or not (token or output_id):
+        return
+    subagent_registry.record_finished(
+        FinishedSubagent(
+            label=payload["task_id"],
+            parent_agent_id=parent_identity.agent_id if parent_identity else "unknown",
+            session_id=session_id,
+            finished_at=get_current_epoch(),
+            outcome=_outcome(payload),
+            token=token,
+            output_id=output_id,
+        )
+    )
+
+
+def _listed_outputs(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """群組：讀取編號從各個結果搬到最前面的清單；整份太長時系統切掉的是中間，編號不能留在那裡。"""
+    return [
+        {"result": number, "task_id": result["task_id"], **result.pop("full_output")}
+        for number, result in enumerate(results, start=1)
+        if "full_output" in result
+    ]
 
 
 def _outcome(payload: dict[str, Any]) -> SubagentOutcome:
@@ -888,39 +961,32 @@ async def _run_and_deliver(
     """
     label = _label_of(task_id)
     notices: list[dict[str, Any]] = []
+    # 整個背景 task 被取消（例如 Touka 關機）時交回的：還沒做完是「已取消」，做完了就是結果
+    payload = {"task_id": label, "status": "CANCELLED", "result_summary": _SHUTDOWN_NOTE}
     try:
-        text = await _run_subagent(
-            goal=goal,
-            parent_identity=parent_identity,
-            parent_request_id=parent_request_id,
-            base_ctx=base_ctx,
-            model=model,
-            read_only=read_only,
-            label=label,
-            notices=notices,
-            parent_stream_id=parent_stream_id,
-            call_id=call_id,
+        payload, text = await _settle(
+            _run_subagent(
+                goal=goal,
+                parent_identity=parent_identity,
+                parent_request_id=parent_request_id,
+                base_ctx=base_ctx,
+                model=model,
+                read_only=read_only,
+                label=label,
+                notices=notices,
+                parent_stream_id=parent_stream_id,
+                call_id=call_id,
+            ),
+            label,
+            notices,
+            "in-process subagent (token=%s…)",
+            token[:8],
         )
-        payload = _result_from_text(text, label, notices)
+        payload = await _with_full_output(payload, text, parent_identity, base_ctx)
     except asyncio.CancelledError:
-        # 整個背景 task 被取消（例如 Touka 關機）：照樣交回「已取消」，等的一方不空等（ADR-0318）
-        _deliver(
-            token,
-            parent_identity,
-            {"task_id": label, "status": "CANCELLED", "result_summary": _SHUTDOWN_NOTE},
-        )
+        _deliver(token, parent_identity, payload)  # 等的一方不空等（ADR-0318）
         raise
-    except Exception as exc:
-        _log_failure(exc, "in-process subagent (token=%s…)", token[:8])
-        payload = _result_from_error(exc, label)
-    session_id = base_ctx.get("session_id")
-    # 下一輪列「最近結束」；沒有對話（IDE）分不出是哪個視窗，同「還在跑」不列；無痕不留痕
-    if session_id and not base_ctx.get("incognito"):
-        parent = parent_identity.agent_id if parent_identity else "unknown"
-        finished_at = get_current_epoch()
-        subagent_registry.record_finished(
-            FinishedSubagent(label, parent, session_id, finished_at, _outcome(payload), token)
-        )
+    _list_for_next_turn(payload, parent_identity, base_ctx, token)
     _deliver(token, parent_identity, payload)
 
 
@@ -981,8 +1047,8 @@ async def run_subagent_group(
         label = _label_of(spec.get("task_id"), f"sub{index + 1}")
         notices: list[dict[str, Any]] = []
         async with sem:
-            try:
-                text = await _run_subagent(
+            payload, text = await _settle(  # 一子失敗不沉全組
+                _run_subagent(
                     goal=str(spec.get("goal", "")),
                     parent_identity=parent_identity,
                     parent_request_id=f"{parent_request_id}:grp{index + 1}",
@@ -993,11 +1059,15 @@ async def run_subagent_group(
                     notices=notices,
                     parent_stream_id=parent_stream_id,
                     call_id=f"{call_id}#{index + 1}" if call_id else None,
-                )
-                return _result_from_text(text, label, notices)
-            except Exception as exc:  # noqa: BLE001 — 隔離：一子失敗不沉全組
-                _log_failure(exc, "group subagent '%s'", label)
-                return _result_from_error(exc, label)
+                ),
+                label,
+                notices,
+                "group subagent '%s'",
+                label,
+            )
+        payload = await _with_full_output(payload, text, parent_identity, base_ctx)
+        _list_for_next_turn(payload, parent_identity, base_ctx)
+        return payload
 
     return await asyncio.gather(*(_one(i, spec) for i, spec in enumerate(subtasks)))
 
@@ -1045,8 +1115,9 @@ async def _dispatch_and_wait(
     """
     label = _label_of(task_id)
     notices: list[dict[str, Any]] = []
-    try:
-        text = await _run_subagent(
+    # 和非同步分支一樣，失敗也交回結構化結果（FAILED）
+    payload, text = await _settle(
+        _run_subagent(
             goal=goal,
             parent_identity=identity,
             parent_request_id=str(request_id or "req"),
@@ -1057,12 +1128,13 @@ async def _dispatch_and_wait(
             notices=notices,
             parent_stream_id=parent_stream_id,
             call_id=call_id,
-        )
-        payload = _result_from_text(text, label, notices)
-    except Exception as exc:
-        # 和非同步分支一樣，失敗也交回結構化結果（FAILED）
-        _log_failure(exc, "in-process subagent (sync dispatch)")
-        payload = _result_from_error(exc, label)
+        ),
+        label,
+        notices,
+        "in-process subagent (sync dispatch)",
+    )
+    payload = await _with_full_output(payload, text, identity, base_ctx)
+    _list_for_next_turn(payload, identity, base_ctx)
     return tool_errors.build_tool_success(
         f"子代理（{label}）已結束：{_OUTCOME_WORDS[_outcome(payload)]}。{why}",
         result=payload,
@@ -1236,5 +1308,6 @@ async def dispatch_subagent_group(
         partial=counts["partial"],
         failed=counts["failed"],
         cancelled=counts["cancelled"],
+        full_outputs=_listed_outputs(results),
         results=results,
     )

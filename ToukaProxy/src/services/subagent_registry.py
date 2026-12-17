@@ -4,7 +4,8 @@
   子代理自己的停止監看負責）。子代理開始時登記、結束時（不論成敗或取消）`finish`。
 - 最近結束的（ADR-0319 PR 4）：背景派出的子代理結束時記標籤、結果種類（固定值）、結束時間、讀結果的
   憑證與讀過沒有；每段對話只留最新 ``FINISHED_PER_CONVERSATION`` 筆，``FINISHED_KEEP_SECONDS``
-  之後清掉。
+  之後清掉。等它做完與群組的，結果放不下、全文另存時才記（讀取編號，ADR-0359），另外算
+  ``OUTPUTS_PER_CONVERSATION`` 筆，不擠掉背景的。
 
 畫面（chat-readability A2 PR B，ADR-0342）：還在跑的另外記派工那一步的工具編號（群組是
 ``<編號>#<序號>``）、目標前 ``GOAL_KEEP_CHARS`` 字、是不是無痕對話與送出那一輪的人，給
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
 
 SubagentOutcome = Literal["done", "partial", "failed", "cancelled"]
 FINISHED_PER_CONVERSATION = 5
+OUTPUTS_PER_CONVERSATION = 8  # 群組一次最多派 8 個
 FINISHED_KEEP_SECONDS = 2 * 3600
 GOAL_KEEP_CHARS = 200
 
@@ -48,7 +50,10 @@ class RunningSubagent:
 
 @dataclass(frozen=True)
 class FinishedSubagent:
-    """一個背景派出、已經結束的子代理；``token`` 是系統產生的讀結果憑證。"""
+    """一個已經結束的子代理；``token`` 是系統產生的讀結果憑證（背景派出的才有）.
+
+    ``output_id`` 是讀全文的編號（結果放不下才有，ADR-0359）。
+    """
 
     label: str
     parent_agent_id: str
@@ -57,6 +62,7 @@ class FinishedSubagent:
     outcome: SubagentOutcome
     token: str
     read: bool = False
+    output_id: str = ""
 
 
 class SubagentRegistry:
@@ -103,11 +109,13 @@ class SubagentRegistry:
         )
 
     def record_finished(self, entry: FinishedSubagent) -> None:
-        """背景派出的子代理結束時記下；同一段對話只留最新幾筆，過期的順便清掉。"""
+        """子代理結束時記下；同一段對話只留最新幾筆（有沒有憑證分開算），過期的順便清掉。"""
         self._drop_expired(entry.finished_at)
         self._finished.append(entry)
-        same = self._finished_for(entry.parent_agent_id, entry.session_id)
-        stale = {id(old) for old in same[:-FINISHED_PER_CONVERSATION]}
+        listed = self._finished_for(entry.parent_agent_id, entry.session_id)
+        same = [old for old in listed if bool(old.token) == bool(entry.token)]
+        keep = FINISHED_PER_CONVERSATION if entry.token else OUTPUTS_PER_CONVERSATION
+        stale = {id(old) for old in same[:-keep]}
         self._finished = [kept for kept in self._finished if id(kept) not in stale]
 
     def mark_read(self, token: str) -> None:
