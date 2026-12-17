@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { ToolStep } from '@/lib/tree_history';
 import { firstJsonObject, parseToolResult } from '@/lib/tool_result';
-import { useRunningSubagents } from './RunningSubagentsContext';
+import { useRunningSubagents, useSubagentSession } from './RunningSubagentsContext';
+import { SubagentSteps } from './SubagentSteps';
 
 const SINGLE_TOOL = 'dispatch_subagent';
 const GROUP_TOOL = 'dispatch_subagent_group';
@@ -72,18 +73,33 @@ function describeMode(step: ToolStep, t: TFunction): string | null {
   return null;
 }
 
-function SubagentLine({ item, running }: { item: CardItem; running: boolean }) {
+/** 一個子代理：代號、還在不在跑、目標前幾個字，下面按開看它做了什麼。 */
+function SubagentLine({ item, running, step }: { item: CardItem; running: boolean; step: ToolStep }) {
   const { t } = useTranslation();
+  const sessionId = useSubagentSession();
   return (
-    <div className="flex flex-wrap items-baseline gap-x-2">
-      <span className="font-bold">{item.label}</span>
-      {running && <span className="text-primary">{t('chat.subagent.running')}</span>}
-      {item.goal && <span className="min-w-0 break-words text-muted-foreground">{item.goal}</span>}
+    <div>
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <span className="font-bold">{item.label}</span>
+        {running && <span className="text-primary">{t('chat.subagent.running')}</span>}
+        {item.goal && <span className="min-w-0 break-words text-muted-foreground">{item.goal}</span>}
+      </div>
+      {/* 還在等人核准時沒有派出去：編號會重複的連線，這時查到的是上一次的紀錄 */}
+      {sessionId && step.status !== 'awaiting_approval' && (
+        <SubagentSteps
+          sessionId={sessionId}
+          callId={item.callId}
+          label={item.label}
+          running={running}
+          dispatching={step.status === 'running'}
+          dispatchedAt={step.finishedAt}
+        />
+      )}
     </div>
   );
 }
 
-/** 派工那一步下面的子代理卡片（chat-readability A2 PR B）：代號、目標前幾個字、怎麼等它、還在不在跑。 */
+/** 派工那一步下面的子代理卡片（chat-readability A2 PR B；步驟是 ADR-0359 PR 3）。 */
 export function SubagentCard({ step }: { step: ToolStep }) {
   const { t } = useTranslation();
   const running = useRunningSubagents();
@@ -100,11 +116,15 @@ export function SubagentCard({ step }: { step: ToolStep }) {
     >
       {mode && <div className="text-muted-foreground">{mode}</div>}
       {step.tool === SINGLE_TOOL ? (
-        items.map(item => <SubagentLine key={item.callId} item={item} running={isRunning(item)} />)
+        items.map(item => (
+          <SubagentLine key={item.callId} item={item} running={isRunning(item)} step={step} />
+        ))
       ) : (
         <ul className="flex flex-col gap-0.5">
           {items.map(item => (
-            <li key={item.callId}><SubagentLine item={item} running={isRunning(item)} /></li>
+            <li key={item.callId}>
+              <SubagentLine item={item} running={isRunning(item)} step={step} />
+            </li>
           ))}
         </ul>
       )}
