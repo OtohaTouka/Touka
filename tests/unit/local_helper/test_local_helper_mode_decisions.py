@@ -96,6 +96,7 @@ def service(
         spawn=lambda work: work(),
         decision_key=lambda: switches.key,
         following=lambda: switches.following,
+        folder_problem=lambda: None,
     )
 
 

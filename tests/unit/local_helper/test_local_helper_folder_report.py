@@ -259,6 +259,7 @@ def _service(client: _Client, fs, book: GrantBook, trash, clock, tmp_path: Path)
         grants=book,
         clock=clock,
         spawn=lambda work: work(),
+        folder_problem=lambda: None,
     )
 
 

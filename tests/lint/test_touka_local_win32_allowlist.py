@@ -46,9 +46,13 @@ ALLOWED_FUNCTIONS = frozenset(
         "GetSecurityDescriptorControl",
         "GetAclInformation",
         "GetAce",
-        "ConvertStringSidToSidW",
-        "EqualSid",
         "LocalFree",
+        # ADR-0353 PR 4a：只讀（Touka 資料夾的權限、自己是誰、磁碟記不記得住權限）
+        "ConvertSidToStringSidW",
+        "GetCurrentProcess",
+        "OpenProcessToken",
+        "GetTokenInformation",
+        "GetVolumeInformationW",
     }
 )
 BANNED_CTYPES_ATTRIBUTES = frozenset(

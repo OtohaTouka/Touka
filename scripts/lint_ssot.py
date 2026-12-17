@@ -880,6 +880,8 @@ class SSOTGuard(ast.NodeVisitor):
         "test_local_helper_exec_locations.py",
         "test_local_helper_executable_scan.py",
         "test_local_helper_exec_view.py",
+        # ADR-0353 PR 4a：Touka 資料夾的權限檢查，同樣以 Windows 路徑為測試資料
+        "test_local_helper_touka_folder.py",
     }
 
     def __init__(self, filename: str, ignored_lines: dict[int, set[str]] = None) -> None:

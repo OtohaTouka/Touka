@@ -31,6 +31,7 @@ from touka_local.lease import (
 )
 from touka_local.operations import Operations
 from touka_local.protocol import EndLease, Job, PollResponse, ProtocolError
+from touka_local.touka_folder import FOLDER_OPEN
 from touka_local.service import (
     CONTACT_LIMIT_SECONDS,
     MAX_JOB_THREADS,
@@ -134,6 +135,7 @@ def service(
         grants=book,
         clock=clock,
         spawn=lambda work: work(),
+        folder_problem=lambda: None,
     )
 
 
@@ -498,6 +500,7 @@ def leased(
         grants=book,
         clock=clock,
         spawn=lambda work: work(),
+        folder_problem=lambda: None,
     )
     service.use_lease(lease)
     return service
@@ -607,6 +610,16 @@ def test_an_exposed_helper_pauses_the_real_lease(opened, service, book, monkeypa
 def test_unknown_mounts_pause_the_real_lease(opened, book, monkeypatch) -> None:
     monkeypatch.setattr(book, "mounts_known", lambda: False)
     assert opened.status().paused == LEASE_NO_CONTACT
+
+
+def test_an_open_touka_folder_pauses_the_real_lease(opened, service, monkeypatch) -> None:
+    before = opened.report()
+    monkeypatch.setattr(service, "_folder_problem", lambda: FOLDER_OPEN)
+    assert opened.status().paused == FOLDER_OPEN
+    assert opened.report() is None
+    # 收緊之後自動恢復，是同一張租約
+    monkeypatch.setattr(service, "_folder_problem", lambda: None)
+    assert opened.report() == before
 
 
 def test_touka_ends_the_real_lease_while_it_is_paused(opened, service, client) -> None:
@@ -962,6 +975,7 @@ def test_job_threads_are_capped(client, fs, book, trash, clock, gate, tmp_path) 
         grants=book,
         clock=clock,
         spawn=started.append,
+        folder_problem=lambda: None,
     )
     for number in range(MAX_JOB_THREADS):
         _run(service, client, _response(_job("list", {}, f"j{number}")))
@@ -1086,7 +1100,13 @@ def _service_with(spawn: Any, client, fs, book, trash, clock, gate, tmp_path) ->
         fs=fs, grants=book, trash=trash, clock=clock, journal_dir=tmp_path / "threads"
     )
     return HelperService(
-        client=client, operations=operations, gate=gate, grants=book, clock=clock, spawn=spawn
+        client=client,
+        operations=operations,
+        gate=gate,
+        grants=book,
+        clock=clock,
+        spawn=spawn,
+        folder_problem=lambda: None,
     )
 
 

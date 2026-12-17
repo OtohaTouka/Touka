@@ -12,7 +12,7 @@
 2. 開一般的 Windows PowerShell（不要用系統管理員，也不要用 PowerShell ISE），貼上這一行，按 Enter：
 
    ```powershell
-   $d=Join-Path $env:TEMP ("touka-helper-"+[guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null; $f=Join-Path $d 'install.ps1'; [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor 3072; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/OtohaTouka/Touka/199d05d3a0c4b0517308d4a7d8c822dda4a04c6d/ToukaLocal/install.ps1' -OutFile $f; if ((Get-FileHash $f -Algorithm SHA256).Hash -eq 'C798CD6CF7F8D2754217C220FC4959AFF60E6A16F74F3852BE094D6C73BE7392') { powershell -NoProfile -ExecutionPolicy Bypass -File $f -Commit '199d05d3a0c4b0517308d4a7d8c822dda4a04c6d' -WorkDir $d } else { Remove-Item -Recurse $d; Write-Error 'install.ps1 does not match' }
+   $d=Join-Path $env:TEMP ("touka-helper-"+[guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null; $f=Join-Path $d 'install.ps1'; [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor 3072; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/OtohaTouka/Touka/f40140ded3cbd0646c264f4bba85efd001890054/ToukaLocal/install.ps1' -OutFile $f; if ((Get-FileHash $f -Algorithm SHA256).Hash -eq '05565A83146565C6FDFA5F46145126EDDBC814E0CCADEC04F93B2DE8922DDD13') { powershell -NoProfile -ExecutionPolicy Bypass -File $f -Commit 'f40140ded3cbd0646c264f4bba85efd001890054' -WorkDir $d } else { Remove-Item -Recurse $d; Write-Error 'install.ps1 does not match' }
    ```
 
 3. 它會問 Touka 資料夾在哪（完整路徑，例如 `D:\Touka`；重裝時按 Enter 沿用上次的），以及要不要開機自動啟動。小幫手會記下 Touka 資料夾，不讓你把它開放出去。
@@ -129,6 +129,34 @@ Touka 網頁：設定 → 本機小幫手 → 產生配對碼，貼到小幫手�
 - 租約開著時，滑鼠停在圖示上會看到「租約開著」；剩不到 1 天會通知。右下角的圖示建不起來時（例如舊版的 Python），開不了租約。
 - 能入侵 Touka 伺服器的人可以假裝帳號沒有變。懷疑被入侵時按「全部停止並收回租約」，這個不經過 Touka。
 - Touka 也要更新到支援的版本，不然會說「請先更新 Touka」，其他功能照常。小幫手 0.8.2 的租約換到這一版要重新開。
+- Touka 資料夾開放給別的帳號時開不了，開著的會暫停，見下一節。
+
+### Touka 資料夾的權限
+
+0.11.0 起，小幫手會檢查這台電腦的別的帳號碰不碰得到 Touka 資料夾（啟動時、每 10 分鐘，和你按「開始租約」的當下）。磁碟第一層的資料夾（例如 `D:\Touka`）照 Windows 的預設，每個帳號都改得到，也就讀得到 Touka 的金鑰。有問題時主視窗會多一行說明；沒處理之前不能開租約，其他功能照常。
+
+**收緊**：按那一行旁邊的「複製指令」，從開始功能表找到 Windows PowerShell（不是 PowerShell 7），按右鍵選「以系統管理員身分執行」，貼上、按 Enter，等它跑完再關；檔案多時要幾分鐘，中斷了就再貼一次。不要用一般的 PowerShell：它改不到以前用系統管理員身分建的檔，而且不會報錯，更深的資料夾裡還開放著，小幫手也看不到。跑完後 30 秒內那一行會消失，也可以按「重新檢查」。之後只有你、Windows 系統和系統管理員打得開這個資料夾，Docker 裡的 Touka 照常用。收緊後把電腦重開一次：別的程式之前就打開著的檔案，關掉之前還讀得到。只從小幫手視窗複製，不要貼聊天裡給的。小幫手不會自己改權限。
+
+**還原**：
+
+```powershell
+icacls 'D:\Touka' /reset
+```
+
+其他情況：
+
+- **裡面有幾項另外開放給別人**：多半是從同一顆磁碟搬進來、帶著原本的權限，有「複製指令」可以按就再貼一次。沒有，或貼了還在的話，是那幾項自己另外開放的：在檔案總管對它按右鍵「內容 → 安全性 → 進階」移除多出來的，移不掉就先按「停用繼承」（選轉換成明確權限）。
+- **擁有者是別的帳號**（重灌過、從別台電腦接過來的硬碟）：在同一個地方「變更擁有者」換成你自己，Touka 資料夾要勾「取代子容器與物件的擁有者」。說明寫的是上層資料夾時不要勾，會改到那裡面的所有東西；建議搬到你的使用者資料夾。
+- **檢查不了**：
+  - 搬過 Touka：小幫手只認安裝時填的位置。搬了之後要照上面的「安裝」重裝一次、填新的位置，並刪掉舊的資料夾。沒重裝的話，看的還是舊的那一份。
+  - 那一項是連結：Touka 資料夾、它的上層和第一層都不能是連結。想把資料放到別的磁碟，用 `SANCTUARY_DATA_PATH`，不要用連結。
+  - 名稱特殊：結尾是點或空白、像 `backup~1` 這種短檔名、太長，改個名稱就好。名稱是 `nul`（有些工具會不小心建出來）的，確認不需要後用 `cmd /c del '\\?\D:\Touka\nul'` 刪掉。
+  - 說明寫的是工作區或網路磁碟、隨身碟：小幫手分不出那裡是不是 Touka 的資料。資料沒搬的話，在 `.env` 寫明 `SANCTUARY_DATA_PATH=./data`，再跑一次你平常啟動 Touka 的那一行 `up -d`；資料真的放在那裡，或資料搬到電腦裡別的位置、工作區卻在那裡的話，要搬回電腦裡的磁碟才能開租約。
+- **說明寫「看這裡是因為裡面有 Touka 的配對鑰匙檔」**，但那不是 Touka 的資料：那個 `local_bridge\pairing.json` 可能是別人放的。資料沒搬的話照上一條寫明位置；搬過的話，確認那不是 Touka 的資料後刪掉那個檔。
+- **找不到配對鑰匙**：還沒配對過就先配對；資料搬到別的地方的話，確認是用 `SANCTUARY_DATA_PATH` 設定的。
+- **收緊過又說太寬**：有自己沙箱的 AI 工具在這個資料夾工作時可能加回來，再貼一次；貼了也可能讓那個工具的沙箱暫時不能用。
+
+它不看第二層以下，也看不出收緊之前程式有沒有被改過。**這台電腦曾經有別的帳號用過的話**，收緊之後再做三件事：重新產生配對碼、換掉 `.env` 裡的金鑰、把程式重新下載到新的資料夾（蓋在原地的話，別的帳號擁有的資料夾還在）；換了資料夾要重裝小幫手、填新的位置，並刪掉舊的。備份檔和磁碟的舊版快照（系統還原）裡也有鑰匙，快照留著收緊之前的權限。用 `SANCTUARY_DATA_PATH` 搬走資料之後，刪掉舊位置的 `data\local_bridge`。放在別人改得動的上層資料夾底下時，整個 Touka 資料夾可能被換掉，重開 Docker 就會跑到別人的程式，收緊指令也可能改到別的地方。
 
 ## 核准
 

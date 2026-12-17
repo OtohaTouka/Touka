@@ -27,12 +27,13 @@ from touka_local.errors import Refused
 from touka_local.exec_locations import ExecLocations, LocationSources
 from touka_local.exec_records import ExecRecords, RecordsUnreadable
 from touka_local.executable_scan import JOB_RUNNING, ScanJob
+from touka_local.folder_panel import FolderPanel
 from touka_local.fsops import RealFs
 from touka_local.grants import GrantBook
 from touka_local.lease import LEASE_FILE, REASON_STOPPED
 from touka_local.lease_panel import LeasePanel
 from touka_local.operations import Operations
-from touka_local.paths import same_path
+from touka_local.paths import join, parts_of, same_path
 from touka_local.presence import (
     ALREADY_OPEN,
     HIDE,
@@ -70,6 +71,7 @@ from touka_local.settings import (
     save_settings,
 )
 from touka_local.signing import split_pairing_code
+from touka_local.touka_folder import FOLDER_UNCHECKED, Access, FolderCheck, FolderWatch
 from touka_local.tray import MENU, STEP_LEASE, STEP_QUIT, STEP_SHOW, STEP_STOP_ALL, Tray, icon_kind
 from touka_local.update_choices import UpdateChoices
 from touka_local.update_desk import UpdateDesk
@@ -137,6 +139,7 @@ if TYPE_CHECKING:
     from touka_local.grants import Environment, Grant
     from touka_local.lease import LeaseBook
     from touka_local.open_request import OpenRequest
+    from touka_local.touka_folder import Verdict
     from touka_local.tray import TrayView
     from touka_local.view import ApprovalRow
 
@@ -145,7 +148,7 @@ logger = logging.getLogger(__name__)
 _REFRESH_MS: Final = 300
 _APPROVAL_WRAP: Final = APPROVAL_WINDOW_WIDTH - 40
 _APPROVAL_WINDOW_HEIGHT: Final = 520
-_MAIN_WINDOW_SIZE: Final = (780, 760)
+_MAIN_WINDOW_SIZE: Final = (780, 840)
 # 標題列與工作列佔的高度：螢幕放不下時主視窗矮一點
 _SCREEN_MARGIN: Final = 90
 # 走訪視窗多久來看一次背景走訪（ADR-0353 PR 3b）
@@ -598,11 +601,13 @@ class MainWindow:
         make_tray: Callable[[tk.Tk, Callable[[], None], Callable[[], None]], TrayView],
         lease: LeaseBook,
         version_book: VersionBook,
+        folder_watch: FolderWatch,
         updates: UpdateDesk | None = None,
         pathext: tuple[str, ...] = (),
     ) -> None:
         self._root = root
         self._lease = lease
+        self._folder_watch = folder_watch
         self._pathext = pathext
         self._scan_window: ExecScanWindow | None = None
         # 曾經可以跑程式的紀錄讀不讀得懂；讀不懂只在變成讀不懂時說一次，不蓋掉別的訊息
@@ -645,6 +650,10 @@ class MainWindow:
         frame.pack(fill="both", expand=True)
         self._build_status(frame)
         self._build_mode(frame)
+        # Touka 資料夾開放給別人時才出現（ADR-0353 PR 4a）
+        self._folder_panel = FolderPanel(
+            frame, root=root, display=display, watch=folder_watch, say=self._say, wrap=_MAIN_WRAP
+        )
         # 租約區（ADR-0353 PR 3c-2）：開租約的確認框只有系統匣叫得到
         self._lease_panel = LeasePanel(
             frame,
@@ -654,6 +663,7 @@ class MainWindow:
             dialogs=self._dialogs,
             say=self._say,
             folders=self._folders_that_run_programs,
+            look_now=folder_watch.look_now,
             wrap=_MAIN_WRAP,
         )
         # 現在是哪一版、換回上一版、更新（ADR-0358）
@@ -1253,11 +1263,20 @@ class MainWindow:
         if now - self._last_hint >= _MODE_HINT_REFRESH_SECONDS:
             self._last_hint = now
             self._refresh_mode_hint()
+        self._folder_panel.tick(loud=self._folder_alert())
         self._refresh_lease()
         # 系統匣排最後：它出了什麼事都擋不到上面的叫出主視窗與核准視窗
         self._tray.update(
             tray_tooltip(self._service.state, self._attention, self._lease.status()),
             icon_kind(self._attention),
+        )
+
+    def _folder_alert(self) -> bool:
+        """Touka 資料夾的權限有問題，而且有可以跑程式的資料夾、或租約開著：要人處理。"""
+        if self._folder_watch.verdict.code in (None, FOLDER_UNCHECKED):
+            return False
+        return self._lease.status() is not None or any(
+            grant.executable for grant in self._grants.grants()
         )
 
     def _refresh_lease(self) -> None:
@@ -1290,6 +1309,7 @@ class MainWindow:
             state=self._service.state,
             open_paused=self._service.open_paused_until is not None,
             records_readable=self._records_readable,
+            folder_problem=self._folder_alert(),
         )
         self._attention = reasons
         # 每一輪都要問：主視窗開著時出現的狀況也算提醒過
@@ -1444,6 +1464,31 @@ def _make_update_desk(helper_dir: Path, book: VersionBook) -> UpdateDesk:
     )
 
 
+def _make_folder_watch(env: Environment, fs: RealFs, grants: GrantBook) -> FolderWatch:
+    """Touka 資料夾的權限檢查（ADR-0353 PR 4a）。讀不到自己是誰時，那一次算檢查不了。"""
+
+    def look(mounts: tuple[str, ...] | None) -> Verdict:
+        return FolderCheck(
+            touka_folder=env.touka_folder,
+            fs=fs,
+            drive_type=winapi.drive_type,
+            keeps_permissions=winapi.keeps_permissions,
+            access=lambda path: Access(*winapi.file_access(path)),
+            user=winapi.current_user_sid(),
+            user_profile=env.user_profile,
+            system_folders=(
+                env.windows_dir,
+                *env.program_files,
+                env.program_data,
+                env.app_data,
+                env.local_app_data,
+                join(*parts_of(env.user_profile)[:-1], "Public"),
+            ),
+        ).look(mounts)
+
+    return FolderWatch(look=look, mounts=grants.mount_roots, clock=time.monotonic, spawn=_spawn)
+
+
 # 可以跑程式的資料夾的紀錄與基準（ADR-0353 PR 3b）
 EXEC_RECORDS_FOLDER: Final = "exec"
 
@@ -1508,6 +1553,7 @@ def main() -> int:
     gate = ApprovalGate(clock=time.monotonic)
     switches = ModeSwitches(helper_dir)
     client = _make_client(settings, switches.decision_key())
+    folder_watch = _make_folder_watch(environment, fs, grants)
     service = HelperService(
         client=client,
         operations=operations,
@@ -1515,6 +1561,7 @@ def main() -> int:
         grants=grants,
         clock=time.monotonic,
         spawn=_spawn,
+        folder_problem=folder_watch.problem,
         decision_key=switches.decision_key,
         following=switches.following,
         mode_reset=switches.reset_at,
@@ -1548,6 +1595,7 @@ def main() -> int:
         make_tray=_make_tray,
         lease=lease,
         version_book=version_book,
+        folder_watch=folder_watch,
         updates=_make_update_desk(helper_dir, version_book) if running is not None else None,
         pathext=tuple(ext for ext in environ.get("PATHEXT", "").split(";") if ext),
     )

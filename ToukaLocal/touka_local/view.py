@@ -23,6 +23,14 @@ from touka_local.lease import (
 )
 from touka_local.open_request import REASON_CONTAINS, STATE_CHECKING, OpenRequest
 from touka_local.paths import is_hidden_character, is_misleading_character
+from touka_local.touka_folder import (
+    FOLDER_DRIVE,
+    FOLDER_NO_KEY,
+    FOLDER_OPEN,
+    FOLDER_OWNER,
+    FOLDER_UNCHECKED,
+    FOLDER_UNREADABLE,
+)
 
 if TYPE_CHECKING:
     from touka_local.executable_scan import ScanResult
@@ -156,6 +164,13 @@ _REFUSALS: Final = {
     LEASE_ACCOUNT_UNREAD: "Touka 暫時讀不到你的帳號資料（也可能正在還原備份），通常等一下就好",
     LEASE_ACCOUNT_BLOCKED: "配對的 Touka 帳號不能用：已經停用、刪除，或不是管理員了",
     LEASE_UNREADABLE: "租約檔讀不到或刪不掉",
+    # Touka 資料夾的權限（ADR-0353 PR 4a）：詳細的說明與指令在主視窗那一列
+    FOLDER_OPEN: "這台電腦的別的帳號碰得到 Touka 資料夾。看主視窗的說明",
+    FOLDER_OWNER: "Touka 資料夾（裡面或上層）的擁有者是別的帳號。看主視窗的說明",
+    FOLDER_DRIVE: "Touka 資料夾所在的磁碟記不住權限。看主視窗的說明",
+    FOLDER_UNREADABLE: "檢查不了 Touka 資料夾的權限。看主視窗的說明",
+    FOLDER_NO_KEY: "找不到 Touka 的配對鑰匙放在哪裡。看主視窗的說明",
+    FOLDER_UNCHECKED: "還在檢查 Touka 資料夾的權限，等幾秒再試；一直這樣就看主視窗的說明",
     "lease_changed": "確認框開著的時候情況變了。要開的話請重新按「開始租約」",
     "lease_late": "確認框開太久了。要開的話請重新按「開始租約」",
     "lease_write": "租約檔存不進去",
@@ -623,6 +638,7 @@ _TRAY_SHORT: Final = {
     "exposed": "為了安全已停止服務",
     "open_paused": "開放請求暫停中",
     "records_unreadable": "有紀錄檔讀不懂",
+    "touka_folder": "Touka 資料夾的權限要處理",
 }
 _TRAY_ORDER: Final = (
     "unpaired",
@@ -634,6 +650,7 @@ _TRAY_ORDER: Final = (
     "exposed",
     "open_paused",
     "records_unreadable",
+    "touka_folder",
 )
 _TRAY_UNKNOWN: Final = "狀態不明"
 _TRAY_LEASE_OPEN: Final = "，租約開著"
@@ -763,7 +780,7 @@ def lease_confirm_text(folders: list[tuple[str, bool]], *, replacing: bool) -> s
     ``folders`` 是（路徑、現在能不能用）。
     """
     shown = [
-        f"・{_shortened(path)}{'' if usable else _LEASE_CONFIRM_PAUSED}"
+        f"・{shortened(path)}{'' if usable else _LEASE_CONFIRM_PAUSED}"
         for path, usable in folders[:_LEASE_CONFIRM_FOLDERS]
     ]
     if len(folders) > _LEASE_CONFIRM_FOLDERS:
@@ -772,12 +789,12 @@ def lease_confirm_text(folders: list[tuple[str, bool]], *, replacing: bool) -> s
     return text + _LEASE_CONFIRM_REPLACES if replacing else text
 
 
-def _shortened(path: str) -> str:
+def shortened(path: str, limit: int = _LEASE_CONFIRM_PATH_CHARS) -> str:
     """路徑太長時留頭尾：確認框的按鈕不能被推出畫面。"""
     safe = display_safe(path)
-    if len(safe) <= _LEASE_CONFIRM_PATH_CHARS:
+    if len(safe) <= limit:
         return safe
-    half = _LEASE_CONFIRM_PATH_CHARS // 2
+    half = limit // 2
     return f"{safe[:half]}…{safe[-half:]}"
 
 

@@ -727,6 +727,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | 開放前的唯讀走訪與自動執行清單（ADR-0353 PR 3b） | `ToukaLocal/touka_local/executable_scan.py` 的 `scan_folder`、`ScanJob`；哪些算自動執行在 `rules.is_auto_run_entry`、`COMMON_COMMANDS` |
 | 小幫手的租約（真正決定能不能跑的那一份，ADR-0353 PR 3c-1） | `ToukaLocal/touka_local/lease.py` 的 `LeaseBook`（`lease.json`；最長沿用 `protocol.py` 的 `MAX_LEASE_SECONDS`）；service 只拿得到 `LeaseSignal`；兩邊在 `service.py` 的 `connect_lease` 接起來 |
 | 開租約的唯一一條路（ADR-0353 PR 3c-2） | 系統匣 → `ToukaLocal/touka_local/lease_panel.py` 的 `LeasePanel.ask_to_start`（確認框）→ `lease.py` 的 `LeaseBook.start_lease`（`StartTicket`）；`tests/lint/test_touka_local_boundary.py` 釘住 |
+| Touka 資料夾的權限怎樣算太寬、收緊的指令、多久看一次（ADR-0353 PR 4a） | `ToukaLocal/touka_local/touka_folder.py` 的 `FolderCheck`、`tighten_command`、`FolderWatch`；原始資料由 `winapi.file_access` 讀；租約從 `HelperService.lease_problem` 問 |
 | 小幫手能呼叫的 Win32 函式與 DLL（ADR-0353 PR 3b） | `tests/lint/test_touka_local_win32_allowlist.py` 的 `ALLOWED_DLLS`、`ALLOWED_FUNCTIONS` |
 | 核准前的預覽 | `ToukaProxy/src/services/tool_previews.py`（註冊表 `PREVIEWERS`） |
 | 小幫手沒做成時的說法 | `ToukaProxy/src/services/local_bridge_results.py` |

@@ -55,6 +55,7 @@ class LeasePanel:
         dialogs: NativeDialogs,
         say: Callable[[str], None],
         folders: Callable[[], list[tuple[str, bool]]],
+        look_now: Callable[[], str | None],
         wrap: int,
     ) -> None:
         self._root = root
@@ -62,6 +63,7 @@ class LeasePanel:
         self._dialogs = dialogs
         self._say = say
         self._folders = folders
+        self._look_now = look_now
         row = ttk.Frame(parent)
         row.pack(fill="x", pady=(0, 6))
         self._lease_label = ttk.Label(row, text="", wraplength=display.px(wrap - 140))
@@ -86,10 +88,16 @@ class LeasePanel:
         """系統匣按了「開始租約」：先看開不開得了，再跳確認框，按確定才開。"""
         if self._dialogs.active:
             return
+        # Touka 資料夾的權限當場再看一次，不用最多 10 分鐘前的結果（ADR-0353 PR 4a）
+        problem = self._look_now()
         try:
             ticket = self._lease.prepare()
         except Refused as exc:
             self._say(_NOT_STARTED.format(reason=refusal_text(exc.code)))
+            return
+        if problem is not None:
+            # 只讀不到一次：開著的租約不暫停，但不能新開
+            self._say(_NOT_STARTED.format(reason=refusal_text(problem)))
             return
         text = lease_confirm_text(self._folders(), replacing=ticket.lease_id is not None)
         with self._dialogs.showing():

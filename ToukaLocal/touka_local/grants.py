@@ -465,10 +465,17 @@ class GrantBook:
     def set_mount_roots(self, values: Iterable[str]) -> None:
         """Touka 回報的掛載來源，只用來多擋，不會讓任何資料夾變得能開放。"""
         env = self._env
-        resolved = (resolve_mount_root(v, env.touka_folder, env.user_profile) for v in values)
+        named = tuple(value for value in values if value.strip())
+        resolved = tuple(resolve_mount_root(v, env.touka_folder, env.user_profile) for v in named)
         with self._lock:
             self._mounts = tuple(r for r in resolved if r is not None)
+            self._places = tuple(r or v for r, v in zip(resolved, named, strict=True))
             self._mounts_known = True
+
+    def mount_roots(self) -> tuple[str, ...] | None:
+        """Touka 回報的掛載來源；還沒收到過是 None。換不成本機路徑的（網路路徑）照原樣留著。"""
+        with self._lock:
+            return self._places if self._mounts_known else None
 
     def mounts_known(self) -> bool:
         """收到過 Touka 回報的掛載來源了沒（小幫手一啟動是還沒）。"""
