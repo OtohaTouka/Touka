@@ -219,6 +219,8 @@ tests/
 | `unit/test_subagent_stop.py` | **ADR-0318 PR 2・子代理跟著停止與等結果的憑證**：同步、背景、多個子代理都跟著停並交回「已取消」；別段對話與沒有對話不受影響；較早派出的也會停；這一輪被收掉時取消往外傳（收掉時又按停止也一樣）；等 hook 時被停也是已取消；沒做完才收行程；子代理迴圈收掉時工具全停；心跳主代理被停照常收尾；還在跑的子代理列出與中和、沒有對話不列；背景子代理結束後列進「最近結束」、拿到結果才算讀過、同步與多個結果夠短時不列、無痕不記、每段對話 5 筆、2 小時清掉、讀過沒有都附憑證（ADR-0319 PR 4）；站內憑證逾時不作廢、過期清掉、HTTP 回呼拒絕；等候說法 |
 | `unit/test_subagent_outcomes.py` | **ADR-0318 PR 1・子代理的結果**：網頁、心跳、IDE 派的子代理碰到模型錯誤都是 FAILED 加固定種類、不帶廠商原文；失敗前寫的文字交回；子代理不沿用父代理的網頁與失敗旗標；逾時交回部分文字、時限包住 hook 與組裝、別的逾時不算子代理逾時；長結果保留結尾；子代理的文字沒有工具日誌行；自評失敗不算成功；同步派工的說法 |
 | `unit/test_subagent_full_output.py` | **ADR-0359 PR 1・靈魂拿得到完整結果**：超過 4000 字時三條派工路（等它做完、背景、群組）都多 `full_output`，一段段讀回來和原文一字不差，逾時、模型錯誤、被切斷、被停的部分結果也是；沒超過時結果不變；存不了或關機時照樣交付；群組派滿 8 個、整份被切時編號都還在；下一輪的 `<continuity>` 找得到編號；一次的回覆不會超過給模型的總上限；三種模式不跳卡、子代理沒有這個工具 |
+| `unit/test_subagent_runs.py` | **ADR-0359 PR 2・記下子代理做了什麼**：三條派工路都記步驟與完整輸出；跑的時候看得到目前的步驟；模型錯誤、被停、整輪取消的結果種類；主代理、審查員與前情都不多東西；無痕不碰硬碟；同編號又派一次時舊的不會蓋回來；7 天、2 小時與 50 筆；存檔前遮金鑰（含切在中間的半把） |
+| `unit/test_step_redaction_security.py` ⭐ | ADR-0359 PR 2：步驟的遮罩（鍵名、內容樣式、截斷處的半把金鑰、掃描沒做完不給原文；一般文字不變） |
 
 ### 系統說明保留、模式與核准說明（ADR-0316）
 
@@ -1024,6 +1026,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_dispatcher_resumable.py` ⭐ | ADR-0081／0231 dispatcher 解耦與 UI 持久化：resumable_stream 旗標+session_id → producer 入緩衝、回應改訂閱者；不消費/中途斷線 producer 仍跑完並伺服器端持久化 assistant（驗 sandbox DB 樹）；無旗標原路徑零緩衝零雙寫；無身分跳過持久化不崩潰；還沒開始串流就被停止的請求不換綁對話、不建立串流，換綁期間按的停止也一樣（ADR-0292）；基底與 scope 驗過後模型失敗回 `generation_failed`，按停止、讀基底失敗、scope 不對、無痕照舊（ADR-0231） |
 | `test_stream_resume_endpoints.py` ⭐ | ADR-0081 resume 端點：starting_after 切片重播、無緩衝 STREAM_NOT_FOUND、非擁有者 IDOR 拒絕、active 清單擁有權過濾、stop 擴充取消緩衝串流；還沒開始串流的請求（hook 執行中）由請求者本人不指名停止，只停自己的請求、對話存在時要有存取權才停整個對話（沒有回 403）、查詢期間串流開始了仍要指名（ADR-0292） |
 | `test_ui_activity_security.py` ⭐ | ADR-0300 側欄工作狀態端點：登入、別人的靈魂與串流、對不到靈魂的紀錄只給管理員、無痕、白名單欄位、別人的心跳結束時回應逐字不變、`since` 與上限、不碰對話資料庫；ADR-0342 PR B：子代理只列看得到的靈魂、欄位白名單與長度、無痕不回目標、沒有對話的不列 |
+| `test_subagent_runs_security.py` ⭐ | ADR-0359 PR 2 子代理步驟的兩個讀取入口：看得到派它的靈魂才看得到、看不到和沒有紀錄逐字相同、無痕只給送出的人（其他主人、管理員、診斷員、代理人都不給）、跑的時候也遮金鑰、沒登入 401、`call_id` 長度 422 |
 | `test_code_review_fixes.py` ⭐ | 2026-06-11 code review 修復 TDD：AgentIdentity 欄位 `validate_default`（heartbeat/debug 請求模型）、`_extract_response_text` content=None 安全、三家 handler System 豁免一致（結構性）、Gemini finish_reason 對映（length/content_filter/tool_calls/fallback + model 透傳）、`ModelHealthResponse.model_id` 為 str、`reset_quota` 持鎖、`_reassemble_final_json` 空 choices 防禦、MCP Hub 缺鍵條目跳過/拒絕、`get_secret` double-checked locking（結構性＋16 執行緒並行）、custom_models per-model-id 鎖 TOCTOU 串行化（update/delete/rename 雙鎖排序取得）、npm 下載量誠實化（`fetch_npm_downloads` None=未知／真 0 保留／hub 不偽造 downloads、排序退回 popularity；前端對應 `formatHubDownloads` 測試在 `mcp_version.test.ts`） |
 | `test_blank_assistant_turns.py` | ADR-0231 決定 6：送給模型前拿掉空白的助理訊息（失敗那一輪存下的空回覆），前後兩則 user 併成一則；有工具呼叫或其他區塊的不算空白、原本相鄰的 user 不動、不改動輸入；四條送往各家的路都收到清過的前文，Claude、Gemini 轉換後沒有空白回覆 |
 | `test_factory_live_keys.py` ⭐ | **ADR-0118（extends ADR-0099）供應商金鑰免重啟即時生效**：dispatcher `factory.py` gemini 分支改讀即時 `src.config.GEMINI_API_KEY`（非 from-import 快照）、claude 分支以 `with_options(api_key=…)` 每請求套即時金鑰（回副本、不污染啟動快照 client）；無即時金鑰時不以空值覆寫既有 client（monkeypatch 模擬 `apply_runtime_env` 執行期改鍵）；ADR-0247：換金鑰後沿用注入的 no-redirect http client |

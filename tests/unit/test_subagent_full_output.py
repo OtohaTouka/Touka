@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from src.models.identity import AgentIdentity
+from src.models.permissions import PermissionsConfig
 from src.models.policy import PolicyContext
 from src.models.safety import BUILTIN_TOOL_RISK, AuthPoliciesConfig, with_builtin_tool_risk
 from src.services import continuity_service, tool_errors
@@ -401,11 +402,18 @@ def test_it_is_read_only_even_when_the_settings_file_does_not_list_it() -> None:
     assert old.tool_risk.tools[TOOL] == "read_only"
 
 
-def test_souls_get_it_with_dispatching_and_sub_agents_never_do() -> None:
+def test_souls_get_it_with_dispatching_and_sub_agents_never_do(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     assert TOOL in {schema["function"]["name"] for schema in builtin_tools_schema}
     for dispatching in ("dispatch_subagent", "dispatch_subagent_group"):
         assert TOOL_COMPANIONS[dispatching] == (TOOL,)
+    # 單例可能留著別的測試改過的角色，用隨附的範例檔
+    example = REPO / "ToukaProxy" / "config" / "permissions.json.example"
+    roles = PermissionsConfig.model_validate(json.loads(example.read_text(encoding="utf-8")))
     permissions = PermissionService()
+    monkeypatch.setattr(permissions, "_auto_reload_check", lambda: None)
+    monkeypatch.setattr(permissions, "roles_config", roles)
     assert permissions.get_allowed_tools(_soul()).allows(TOOL) is True
     sub = AgentIdentity.for_role("__subagent_x__", "Subagent")
     assert permissions.get_allowed_tools(sub).allows(TOOL) is False

@@ -38,6 +38,7 @@ from memory_server.utils.legacy_time import to_epoch_ms
 from src.adapters.content_normalize import append_to_last_user
 from src.handlers.adapters.retry import KNOWN_ERROR_TYPES
 from src.models.heartbeat_schedule import HeartbeatSchedule
+from src.models.subagent_run import SubagentOutcome
 from src.services.continuity_events import HeartbeatEnd, HeartbeatSkip, safe_ref
 from src.services.continuity_lines import (
     CONVERSATION_LABEL,
@@ -54,7 +55,6 @@ from src.services.mission_conversation import board_conversation
 from src.services.prompt_blocks import CONTINUITY, MISSION_AWARENESS, wrap_block
 from src.services.subagent_registry import (
     FINISHED_KEEP_SECONDS,
-    SubagentOutcome,
     subagent_registry,
 )
 from src.utils.async_db import session_service

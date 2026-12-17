@@ -1,11 +1,11 @@
 # ADR-0359：子代理的完整結果與步驟看得見
 
-- 狀態：🚧 進行中（PR 1：靈魂拿得到完整結果，2026-12-17 已實作；PR 2：記下子代理的步驟、PR 3：卡片顯示步驟與完整結果，計畫中）
+- 狀態：🚧 進行中（PR 1：靈魂拿得到完整結果、PR 2：記下子代理的步驟，2026-12-17 已實作；PR 3：卡片顯示步驟與完整結果，計畫中）
 - 日期：2026-12-17
 - 決策者：維護者（2026-12-08，總覽板第 187 項「全部照建議」；2026-12-17「好，現在做」）
 - 相關：[ADR-0324](0324-subagent-results-out-of-agent-reach.md)（暫存的位置與清理）、[ADR-0318](0318-stop-timeout-failure-made-clear.md)（結果只留結尾）、[ADR-0342](0342-reply-text-and-tools-in-order.md)（子代理卡片）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（同步派工）、[ADR-0281](0281-tool-list-follow-ups.md)（靈魂的工具清單）、[ADR-0335](0335-dev-channel.md)（開發者通道回報 #3）
-- 修訂：ADR-0318（結果超過 4000 字時，另外給讀全文的編號）、ADR-0324（多一個暫存資料夾，清理與檔名抽成共用）、ADR-0319（第 12 點：「最近結束」也列等它做完與群組裡另存了全文的）、ADR-0281（第 3 點：派工工具帶上讀取工具）、ADR-0135（決策 #1：不像回報的 JSON 不當成回報塊）
-- 影響範圍：PR 1：`ToukaProxy/src/services/subagent_outputs.py`（新）、`services/temp_records.py`（新）、`services/subagent_results.py`、`tools/builtin/subagent_output.py`（新）、`tools/subagent_tools.py`、`services/subagent_registry.py`、`services/continuity_service.py`、`services/subagent_report.py`、`tools/mission_tools.py`、`tools/contracts.py`、`tools/builtin/schemas.py`、`tools/builtin/__init__.py`、`models/safety.py`、`utils/soul_tool_selection.py`、`config/auth_policies.json.example`、`main.py`、`services/agent_reset/primitives.py`、`services/gdpr_export_service.py`
+- 修訂：ADR-0318（結果超過 4000 字時，另外給讀全文的編號）、ADR-0324（多兩個暫存資料夾，清理與檔名抽成共用）、ADR-0319（第 12 點：「最近結束」也列等它做完與群組裡另存了全文的）、ADR-0281（第 3 點：派工工具帶上讀取工具）、ADR-0342（子代理自己叫的工具與寫的字有紀錄可看）、ADR-0135（決策 #1：不像回報的 JSON 不當成回報塊）
+- 影響範圍：PR 1：`ToukaProxy/src/services/subagent_outputs.py`（新）、`services/temp_records.py`（新）、`services/subagent_results.py`、`tools/builtin/subagent_output.py`（新）、`tools/subagent_tools.py`、`services/subagent_registry.py`、`services/continuity_service.py`、`services/subagent_report.py`、`tools/mission_tools.py`、`tools/contracts.py`、`tools/builtin/schemas.py`、`tools/builtin/__init__.py`、`models/safety.py`、`utils/soul_tool_selection.py`、`config/auth_policies.json.example`、`main.py`、`services/agent_reset/primitives.py`、`services/gdpr_export_service.py`；PR 2：`services/subagent_runs.py`（新）、`routers/subagent_runs.py`（新）、`models/subagent_run.py`（新）、`utils/step_redaction.py`（新）、`tools/subagent_tools.py`、`services/subagent_outputs.py`、`routers/ui_sessions.py`、`main.py`、兩份清單
 
 ## 背景
 
@@ -15,7 +15,7 @@
 
 ### PR 1：靈魂拿得到完整結果
 
-1. **結果欄不變，另存全文。** 子代理寫的文字（不含回報塊）超過 4000 字時，全文另存，結果多一欄 `full_output`：`output_id`、`total_chars`、一句怎麼讀的說明。沒超過時結果一字不差。等它做完、背景、群組三條派工路都經同一個 `_settle` 與 `_with_full_output`；逾時、模型錯誤、被切斷、被停的「已做到的部分」也一樣。`await_dispatch_result` 把結果改寫成文字時也寫出編號。
+1. **結果欄不變，另存全文。** 子代理寫的文字（不含回報塊）超過 4000 字時，全文另存，結果多一欄 `full_output`：`output_id`、`total_chars`、一句怎麼讀的說明。沒超過時結果一字不差。等它做完、背景、群組三條派工路都經同一個 `_settle` 與 `_put_away`；逾時、模型錯誤、被切斷、被停的「已做到的部分」也一樣。`await_dispatch_result` 把結果改寫成文字時也寫出編號。
    - 群組的編號不放在各個結果裡，集中在前面的 `full_outputs`（沒有就是空清單）：派滿 8 個、都寫很長時，整份仍可能超過總上限，被切掉的是中間。
    - 下一輪還找得到：工具紀錄只留結果開頭 80 字，編號不在裡面。`<continuity>` 的「最近結束」多列等它做完與群組裡另存了全文的（編號、結果種類；2 小時內、每段對話最新 8 個，不擠掉背景的 5 個）；背景的照舊用憑證重讀結果。
    - 子代理最後一段 JSON 沒有有效的 `status`，也沒有 `claims`、`artifact_refs` 時（例如交回一份 `package.json`），不當成回報塊拿掉。
@@ -26,23 +26,39 @@
 5. **存不了不影響交付。** 寫檔失敗只記一行，結果照舊只有結尾。子代理已經做完、正在存全文時 Touka 停止，背景派工交回的是做完的結果，不是「已取消」。
 6. **全文不遮金鑰。** 這是子代理交給派它的靈魂的答案，結果欄本來就沒遮；遮了會改壞程式碼範例。
 
-### PR 2、PR 3（計畫中）
+### PR 2：記下子代理做了什麼
 
-記下子代理每一步叫了什麼工具、結果如何（遮過金鑰），聊天裡的子代理卡片看得到；只給看得到那個靈魂的人。
+7. **沿用同一個收集器。** 子代理的串流本來就帶工具事件，以前收到就丟掉；現在順手餵給 `ToolStepCollector`，步驟和主代理的同一個形狀、同樣的上限（執行過的 30 步、被擋下的 10 步、每個結果 2000 字）。一筆的鍵是（對話, 派它的那一步的工具編號；群組是 `<編號>#<序號>`）；沒有對話（IDE）或沒有編號的不記。
+8. **不進主代理。** 步驟只在子代理自己的串流裡收，不經過工具的進度事件，所以主代理的串流、存下的步驟、下一輪的工具紀錄、`<continuity>` 與審查員的輸入都和以前一樣；這些模組都不碰這份紀錄（測試釘住）。
+9. **跑的時候在記憶體，做完寫一份。** 寫到 `data/temp/subagent_runs`，保留 7 天（同第 4 點）。內容是代號、結果種類、開始與結束時間、步驟、小提示、完整輸出（最多 20 萬字；沒做完的前面寫原因）。無痕的、硬碟寫不進去的、派它的那一輪整個被取消的，只放記憶體（2 小時、最多 50 筆）。同一個鍵又派一次時新的蓋掉舊的（一開始跑就刪掉舊檔），舊的晚一步結束也不會蓋回來（兩邊剛好同時寫檔的一瞬間除外）。
+10. **存檔和顯示之前都遮金鑰。** 參數照鍵名，文字照 git 工具輸出的同一組樣式，再加有名字的值（`"password": "…"`、`password = "…"`、`os.environ["API_KEY"] = "…"`，改檔工具的結果是 JSON、裡面再包一層跳脫也認；大寫的 `DB_PASSWORD=…`）與網址裡的帳密；所有要遮的位置都在原文上找、最後一次合併遮完，所以一種樣式認錯了，不會把另一種的線索改掉、讓真的值露出來（測試把每種寫法、前文與包幾層全部組合一次，再加隨機拼的前後文）；收集器截斷的地方可能留下半把金鑰，所以每個截斷說明前面那一串像金鑰的字也拿掉；掃描沒做完就整格換成固定說法。比對時整個 Touka 會停住，所以每條樣式都要是線性時間（測試用 20 萬字的惡意排列釘住）。給靈魂的全文不遮（第 6 點），給畫面的這一份遮。
+11. **兩個只讀入口。** `GET /v1/ui/sessions/{對話}/subagent-run?call_id=…` 回步驟，`…/subagent-run/output` 回完整輸出；分開是因為前一個在跑的時候每幾秒查一次。
+12. **誰看得到：和工作狀態同一個判斷**（`subagent_visible`，ADR-0342 決定 14）。看得到派它的靈魂才看得到；無痕的只給送出那一輪的人，其他主人、管理員、診斷員與代理人都不給。看不到和沒有紀錄，回的內容、標頭與狀態碼一樣（花的時間沒有刻意拉平）。
+
+### PR 3（計畫中）
+
+聊天裡的子代理卡片顯示這些步驟與完整輸出。
 
 ## 後果
 
 - 每個會派子代理的靈魂，工具清單多一個工具的說明。
 - 有另存全文的子代理之後的 2 小時，同一段對話每一輪的 `<continuity>` 多一段編號（每個約 100 字，最多 8 個）；讀過了也還在。
-- 重置靈魂與匯出個人資料都不含這個資料夾，兩份清單寫明最多 7 天自動清（同 ADR-0324）。
+- 重置靈魂與匯出個人資料都不含這兩個資料夾，兩份清單寫明最多 7 天自動清（同 ADR-0324）。
+- 子代理的工具結果（可能有檔案內容）多一份遮過的紀錄在硬碟上，最多 7 天。
 
 ### 已知限制
 
-- 刪掉對話或靈魂之後，全文最多再留 7 天。
+- 刪掉對話或靈魂之後，全文與步驟最多再留 7 天就讀不到；步驟的檔在下一次存紀錄或 Touka 啟動時才刪（畫面每幾秒讀一次，讀的時候不掃整個資料夾）。
+- 同一段對話裡工具編號重複時（有些自訂連線每一輪都從 `call_1` 開始，群聊兩個靈魂也會撞），只留最新一筆。
 - 全文留 7 天，但編號只在 `<continuity>` 留 2 小時，Touka 重啟也會不見；之後靈魂要讀，得自己記下編號。無痕對話下一輪就不列。
 - 靈魂讀過的段落是那一步的工具結果，和讀檔一樣原文留在對話裡，不跟著 7 天清掉。
 - 無痕全文 2 小時後讀不到，記憶體要到下一次存或讀才清。
-- 隔離層級是 none 時，經人核准的未隔離指令寫得到這個資料夾；不受專案限制的身分把專案登記在涵蓋 data 的位置時也是（同 ADR-0324）。
+- 畫面上的字數是遮過之後的，可能和靈魂拿到的 `total_chars` 差一點；輸出裡提到私鑰的開頭標記時，從那裡到最後都不顯示（同 git 工具，ADR-0341）。
+- 遮罩認樣式和鍵名；認不出來的金鑰仍會留在步驟與輸出裡（種類見 `SECURITY.md`）。反過來，程式碼裡 `API_KEY=…`、`token = "…"` 這類寫法在畫面上也會被遮。主代理那一列（派工的參數與結果）照舊不遮。
+- 群聊裡，成員靈魂的主人打不開別人開的那段對話，但看得到自己的靈魂派出的子代理（工作狀態本來就是這樣，決定 14）。
+- Touka 停止或重啟時，還在跑的與只放記憶體的步驟都沒有了。
+- 群組裡排隊的子代理，輪到才開始記（同 ADR-0342）。
+- 隔離層級是 none 時，經人核准的未隔離指令寫得到這兩個資料夾；不受專案限制的身分把專案登記在涵蓋 data 的位置時也是（同 ADR-0324）。
 - 無痕的全文在 Touka 重啟後就沒有了，靈魂會收到「不存在」的說明。
 
 *Last Updated: 2026-12-17*

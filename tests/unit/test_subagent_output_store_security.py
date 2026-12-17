@@ -194,8 +194,11 @@ async def test_a_failing_prune_does_not_lose_the_output(monkeypatch: pytest.Monk
     assert await so.load_output(_soul(), output_id) is not None
 
 
-@pytest.mark.parametrize("failing", ["prune_expired_results", "prune_expired_outputs"])
-def test_startup_prunes_both_even_if_one_fails(
+STARTUP_PRUNES = ["prune_expired_results", "prune_expired_outputs", "prune_expired_runs"]
+
+
+@pytest.mark.parametrize("failing", STARTUP_PRUNES)
+def test_startup_prunes_all_even_if_one_fails(
     monkeypatch: pytest.MonkeyPatch, failing: str
 ) -> None:
     calls: list[str] = []
@@ -206,16 +209,17 @@ def test_startup_prunes_both_even_if_one_fails(
             raise OSError
         return 0
 
-    for name in ("prune_expired_results", "prune_expired_outputs"):
+    for name in STARTUP_PRUNES:
         monkeypatch.setattr(main_module, name, lambda name=name: _record(name))
     with TestClient(main_module.app):
         pass
-    assert calls == ["prune_expired_results", "prune_expired_outputs"]
+    assert calls == STARTUP_PRUNES
 
 
 # --- 重置與匯出照實列出 ------------------------------------------------------ #
 
 
-def test_reset_and_export_say_the_outputs_are_kept() -> None:
-    assert "7" in dict(RETAINED_STORES)["subagent_outputs"]
-    assert any(item.startswith("subagent_outputs") for item in EXPORT_EXCLUDED)
+@pytest.mark.parametrize("store", ["subagent_outputs", "subagent_runs"])
+def test_reset_and_export_say_the_records_are_kept(store: str) -> None:
+    assert "7" in dict(RETAINED_STORES)[store]
+    assert any(item.startswith(store) for item in EXPORT_EXCLUDED)

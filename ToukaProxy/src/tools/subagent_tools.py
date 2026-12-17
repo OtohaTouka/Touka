@@ -24,13 +24,15 @@
   工具執行（ReAct-on-tool_use）不受影響。
 - 失敗也必 deliver（``FAILED``）：等待者不會空等到 TIMEOUT 才知道出事。
 - 結果欄只放結尾 ``_RESULT_SUMMARY_MAX`` 字；超過時全文另存，多一欄 ``full_output``，靈魂用
-  ``read_subagent_output`` 讀（ADR-0359）。三條派工路都經 ``_settle`` 與 ``_with_full_output``。
+  ``read_subagent_output`` 讀（ADR-0359）。三條派工路都經 ``_settle`` 與 ``_put_away``；步驟與完整
+  輸出另外記給畫面看（``subagent_runs``），不進主代理的串流、工具紀錄與前情。
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import itertools
 import json
 import logging
@@ -78,6 +80,7 @@ from src.services.subagent_registry import (
     subagent_registry,
 )
 from src.services.subagent_report import REPORT_INSTRUCTION, parse_subagent_report
+from src.services.subagent_runs import abandon_run, finish_run, open_run
 from src.tools.contracts import (
     MAX_SUBAGENT_GROUP,
     SUBAGENT_GROUP_CONCURRENCY,
@@ -115,9 +118,11 @@ from src.utils.turn_notices import (
 from src.utils.user_intent import subagent_intent
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Coroutine, Sequence
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Sequence
 
-    from src.services.subagent_registry import SubagentOutcome
+    from src.models.subagent_run import SubagentOutcome
+    from src.services.subagent_runs import SubagentRun
+    from src.utils.tool_step_collector import ToolStepCollector
 
 logger = logging.getLogger(__name__)
 
@@ -499,6 +504,26 @@ async def _drain_text(
     return "".join(parts).strip()
 
 
+def _requester(base_ctx: Any) -> AgentIdentity | None:
+    """送出這一輪的身分（無痕的子代理只給他看）；沒有或不是身分物件回 None。"""
+    requester = base_ctx.get("ui_requester")
+    return requester if isinstance(requester, AgentIdentity) else None
+
+
+async def _recorded(
+    stream: AsyncGenerator[str], steps: ToolStepCollector
+) -> AsyncGenerator[str]:
+    """子代理的串流原樣往下傳，順手記下工具步驟（只給畫面看，ADR-0359）；記不下來不影響子代理。"""
+    async with contextlib.aclosing(stream):
+        async for chunk in stream:
+            if isinstance(chunk, str):
+                try:
+                    steps.feed_sse(chunk)
+                except Exception:  # 例如參數巢狀太深
+                    logger.warning("A sub-agent's step could not be recorded", exc_info=True)
+            yield chunk
+
+
 async def _run_subagent(
     *,
     goal: str,
@@ -511,6 +536,7 @@ async def _run_subagent(
     notices: list[dict[str, Any]] | None = None,
     parent_stream_id: str | None = None,
     call_id: str | None = None,
+    steps: ToolStepCollector | None = None,
 ) -> str:
     """開一個 in-process 子 ReAct loop 跑到完成，回傳最終文字產出（``notices`` 收拒答等小提示）。
 
@@ -519,7 +545,7 @@ async def _run_subagent(
     文字，SubagentStop hook 也拿到它（ADR-0318）。跑的期間登記在 ``subagent_registry``；結束時
     （做完或沒做完）它開的指令行程一起收掉（ADR-0333）。``parent_stream_id`` 是派它的那一輪的
     串流編號（派工工具一進入就記下）；能在專案裡跑指令時，那一輪結束後一直收它的指令。
-    ``call_id`` 是派它的那一步的工具編號，畫面用它對上那張卡（ADR-0342）。
+    ``call_id`` 是派它的那一步的工具編號，畫面用它對上那張卡（ADR-0342）；``steps`` 收它的工具步驟。
     """
     seq = next(_SUB_SEQ)
     sub_identity = AgentIdentity.for_role(
@@ -543,7 +569,6 @@ async def _run_subagent(
     reply = ""
     deadline = asyncio.timeout(_SUB_TIMEOUT_SECONDS)
     incognito = bool(base_ctx.get("incognito"))
-    requester = base_ctx.get("ui_requester")
     key = subagent_registry.add(
         RunningSubagent(
             label,
@@ -553,7 +578,7 @@ async def _run_subagent(
             call_id=call_id,
             goal=goal[:GOAL_KEEP_CHARS],
             incognito=incognito,
-            requester=requester if isinstance(requester, AgentIdentity) else None,
+            requester=_requester(base_ctx),
         )
     )
     try:
@@ -576,6 +601,7 @@ async def _run_subagent(
                     parent_label=parent_label,
                     parts=parts,
                     notices=notices,
+                    steps=steps,
                 ),
                 base_ctx,
                 _turn_commands(sub_identity, base_ctx, scope),
@@ -668,6 +694,7 @@ async def _assemble_and_run(
     parent_label: str,
     parts: list[str],
     notices: list[dict[str, Any]] | None = None,
+    steps: ToolStepCollector | None = None,
 ) -> str:
     """組裝（含 SubagentStart hook）、執行；``parts`` 收已經收到的文字。"""
     request = await _assemble_subagent_request(
@@ -679,7 +706,7 @@ async def _assemble_and_run(
         parent_label=parent_label,
     )
     return await _run_assembled(
-        request, sub_identity, sub_request_id, base_ctx, goal, scope, parts, notices
+        request, sub_identity, sub_request_id, base_ctx, goal, scope, parts, notices, steps
     )
 
 
@@ -741,6 +768,7 @@ async def _run_assembled(
     scope: SubagentScope,
     parts: list[str],
     notices: list[dict[str, Any]] | None = None,
+    steps: ToolStepCollector | None = None,
 ) -> str:
     """跑組裝好的子代理請求，回傳最終文字；模型失敗時丟 ``SubagentModelError``。"""
     ctx = _derive_context(base_ctx)
@@ -766,7 +794,7 @@ async def _run_assembled(
         get_current_epoch(),
         ctx,
     )
-    text = await _drain_text(stream, parts, notices)
+    text = await _drain_text(_recorded(stream, steps) if steps else stream, parts, notices)
     stop = ctx.get("final_stop_reason")
     failed = bool(ctx.get("model_failed")) or stop == "max_tokens" or not text
     logger.info(
@@ -840,63 +868,107 @@ def _partial_of(exc: BaseException) -> str:
     return partial if isinstance(partial, str) else ""
 
 
-def _result_from_error(exc: BaseException, label: str) -> dict[str, Any]:
-    """子代理沒做完的結構化結果（FAILED）。
-
-    逾時與模型錯誤用固定說法，附上已做到的部分（ADR-0318）；其他例外攜遮罩後的例外摘要。
-    """
-    status = "FAILED"
+def _failure_reason(exc: BaseException) -> str:
+    """子代理沒做完的原因：逾時與模型錯誤用固定說法，其他例外是遮罩後的例外摘要。"""
     if isinstance(exc, SubagentTimeoutError):
-        reason = f"逾時：超過約 {_limit_minutes()} 分鐘沒做完，已中止。"
-    elif isinstance(exc, SubagentModelError):
-        reason = f"模型錯誤（{exc.error_type}）：子代理沒有做完。"
-    elif isinstance(exc, SubagentCutOffError):
-        reason = SUBAGENT_CUT_OFF
-    elif isinstance(exc, SubagentCancelledError):
-        status = "CANCELLED"
-        reason = "已取消：這段對話被按了停止，子代理跟著停下。"
-    else:
-        return {
-            "task_id": label,
-            "status": "FAILED",
-            "result_summary": sanitize_error_text(f"{type(exc).__name__}: {exc}"),
-        }
-    partial = _keep_tail(parse_subagent_report(_partial_of(exc)).summary)
+        return f"逾時：超過約 {_limit_minutes()} 分鐘沒做完，已中止。"
+    if isinstance(exc, SubagentModelError):
+        return f"模型錯誤（{exc.error_type}）：子代理沒有做完。"
+    if isinstance(exc, SubagentCutOffError):
+        return SUBAGENT_CUT_OFF
+    if isinstance(exc, SubagentCancelledError):
+        return "已取消：這段對話被按了停止，子代理跟著停下。"
+    return sanitize_error_text(f"{type(exc).__name__}: {exc}")
+
+
+def _partial_text(exc: BaseException) -> str:
+    """沒做完的子代理已經寫下的文字（不含回報塊）；其他例外沒有。"""
+    return parse_subagent_report(_partial_of(exc)).summary
+
+
+def _reason_and_partial(reason: str, partial: str) -> str:
+    return f"{reason}\n{_PARTIAL_HEADER}\n{partial}" if partial else reason
+
+
+def _result_from_error(exc: BaseException, label: str) -> dict[str, Any]:
+    """子代理沒做完的結構化結果（FAILED，被停的是 CANCELLED），附上已做到的部分（ADR-0318）。"""
     return {
         "task_id": label,
-        "status": status,
-        "result_summary": f"{reason}\n{_PARTIAL_HEADER}\n{partial}" if partial else reason,
+        "status": "CANCELLED" if isinstance(exc, SubagentCancelledError) else "FAILED",
+        "result_summary": _reason_and_partial(_failure_reason(exc), _keep_tail(_partial_text(exc))),
     }
 
 
+@dataclass(frozen=True)
+class _Settled:
+    """跑完的子代理：交回的結果、它寫下的全文（不含回報塊）、畫面看的完整輸出、步驟的紀錄。"""
+
+    payload: dict[str, Any]
+    full: str
+    shown: str
+    run: SubagentRun | None
+
+
 async def _settle(
-    work: Awaitable[str], label: str, notices: Sequence[dict[str, Any]], what: str, *log_args: Any
-) -> tuple[dict[str, Any], str]:
-    """等子代理跑完，收成結構化結果，連同它寫下的文字（沒做完時是已經寫下的部分）。"""
+    work: Callable[..., Awaitable[str]],
+    *,
+    label: str,
+    parent_identity: AgentIdentity | None,
+    base_ctx: Any,
+    call_id: str | None,
+    log: tuple[str, *tuple[Any, ...]],
+) -> _Settled:
+    """跑一個子代理到底，收成結構化結果；沒做完也是（``log`` 是失敗時的記錄）。步驟另外記下.
+
+    ``work`` 是填好目標、模型等參數的 ``_run_subagent``；其餘參數這裡和紀錄用同一份。
+    """
+    notices: list[dict[str, Any]] = []
+    run = open_run(
+        base_ctx.get("session_id"),
+        call_id,
+        parent_agent_id=parent_identity.agent_id if parent_identity else "unknown",
+        label=label,
+        incognito=bool(base_ctx.get("incognito")),
+        requester=_requester(base_ctx),
+    )
     try:
-        text = await work
-        return _result_from_text(text, label, notices), text
+        text = await work(
+            label=label,
+            parent_identity=parent_identity,
+            base_ctx=base_ctx,
+            call_id=call_id,
+            notices=notices,
+            steps=run.steps if run else None,
+        )
+        payload = _result_from_text(text, label, notices)
+        full = parse_subagent_report(text).summary
+        return _Settled(payload, full, full or payload["result_summary"], run)
+    except asyncio.CancelledError:
+        abandon_run(run)
+        raise
     except Exception as exc:
-        _log_failure(exc, what, *log_args)
-        return _result_from_error(exc, label), _partial_of(exc)
+        _log_failure(exc, *log)
+        partial = _partial_text(exc)
+        shown = _reason_and_partial(_failure_reason(exc), partial)
+        return _Settled(_result_from_error(exc, label), partial, shown, run)
 
 
-async def _with_full_output(
-    payload: dict[str, Any], text: str, parent_identity: AgentIdentity | None, base_ctx: Any
+async def _put_away(
+    done: _Settled, parent_identity: AgentIdentity | None, base_ctx: Any
 ) -> dict[str, Any]:
-    """結果欄放不下時另存全文，結果多一欄讀取編號（ADR-0359）；存不了就照舊只有結尾。"""
-    full = parse_subagent_report(text).summary
-    if parent_identity is None or len(full) <= _RESULT_SUMMARY_MAX:
-        return payload
+    """交回之前存好（ADR-0359）：步驟與完整輸出給畫面，結果欄放不下的全文給靈魂；存不了照樣交回。"""
+    await finish_run(done.run, _outcome(done.payload), done.shown)
+    if parent_identity is None or len(done.full) <= _RESULT_SUMMARY_MAX:
+        return done.payload
     try:
         output_id = await save_output(
-            parent_identity, full, incognito=bool(base_ctx.get("incognito"))
+            parent_identity, done.full, incognito=bool(base_ctx.get("incognito"))
         )
     except Exception:
         logger.warning("A sub-agent's full output could not be saved", exc_info=True)
-        return payload
-    details = {"output_id": output_id, "total_chars": len(full), "note": _FULL_OUTPUT_NOTE}
-    return {**payload, "full_output": details}
+        return done.payload
+    details = {"output_id": output_id, "total_chars": len(done.full), "note": _FULL_OUTPUT_NOTE}
+    return {**done.payload, "full_output": details}
 
 
 def _list_for_next_turn(
@@ -960,29 +1032,26 @@ async def _run_and_deliver(
     仍可重讀——記憶體 Event 重啟即失、但結果不失（``await_dispatch_result`` 耐久優先）。
     """
     label = _label_of(task_id)
-    notices: list[dict[str, Any]] = []
     # 整個背景 task 被取消（例如 Touka 關機）時交回的：還沒做完是「已取消」，做完了就是結果
     payload = {"task_id": label, "status": "CANCELLED", "result_summary": _SHUTDOWN_NOTE}
     try:
-        payload, text = await _settle(
-            _run_subagent(
+        done = await _settle(
+            functools.partial(
+                _run_subagent,
                 goal=goal,
-                parent_identity=parent_identity,
                 parent_request_id=parent_request_id,
-                base_ctx=base_ctx,
                 model=model,
                 read_only=read_only,
-                label=label,
-                notices=notices,
                 parent_stream_id=parent_stream_id,
-                call_id=call_id,
             ),
-            label,
-            notices,
-            "in-process subagent (token=%s…)",
-            token[:8],
+            label=label,
+            parent_identity=parent_identity,
+            base_ctx=base_ctx,
+            call_id=call_id,
+            log=("in-process subagent (token=%s…)", token[:8]),
         )
-        payload = await _with_full_output(payload, text, parent_identity, base_ctx)
+        payload = done.payload
+        payload = await _put_away(done, parent_identity, base_ctx)
     except asyncio.CancelledError:
         _deliver(token, parent_identity, payload)  # 等的一方不空等（ADR-0318）
         raise
@@ -1045,27 +1114,23 @@ async def run_subagent_group(
 
     async def _one(index: int, spec: dict[str, Any]) -> dict[str, Any]:
         label = _label_of(spec.get("task_id"), f"sub{index + 1}")
-        notices: list[dict[str, Any]] = []
         async with sem:
-            payload, text = await _settle(  # 一子失敗不沉全組
-                _run_subagent(
+            done = await _settle(  # 一子失敗不沉全組
+                functools.partial(
+                    _run_subagent,
                     goal=str(spec.get("goal", "")),
-                    parent_identity=parent_identity,
                     parent_request_id=f"{parent_request_id}:grp{index + 1}",
-                    base_ctx=base_ctx,
                     model=(spec.get("sub_model") or "").strip() or model,
                     read_only=_is_read_only(spec.get("read_only")),
-                    label=label,
-                    notices=notices,
                     parent_stream_id=parent_stream_id,
-                    call_id=f"{call_id}#{index + 1}" if call_id else None,
                 ),
-                label,
-                notices,
-                "group subagent '%s'",
-                label,
+                label=label,
+                parent_identity=parent_identity,
+                base_ctx=base_ctx,
+                call_id=f"{call_id}#{index + 1}" if call_id else None,
+                log=("group subagent '%s'", label),
             )
-        payload = await _with_full_output(payload, text, parent_identity, base_ctx)
+        payload = await _put_away(done, parent_identity, base_ctx)
         _list_for_next_turn(payload, parent_identity, base_ctx)
         return payload
 
@@ -1114,26 +1179,23 @@ async def _dispatch_and_wait(
     和 ``run_subagent_group`` 同一條路（同一個 ``_run_subagent``）；不產生憑證、不寫耐久結果。
     """
     label = _label_of(task_id)
-    notices: list[dict[str, Any]] = []
     # 和非同步分支一樣，失敗也交回結構化結果（FAILED）
-    payload, text = await _settle(
-        _run_subagent(
+    done = await _settle(
+        functools.partial(
+            _run_subagent,
             goal=goal,
-            parent_identity=identity,
             parent_request_id=str(request_id or "req"),
-            base_ctx=base_ctx,
             model=model,
             read_only=read_only,
-            label=label,
-            notices=notices,
             parent_stream_id=parent_stream_id,
-            call_id=call_id,
         ),
-        label,
-        notices,
-        "in-process subagent (sync dispatch)",
+        label=label,
+        parent_identity=identity,
+        base_ctx=base_ctx,
+        call_id=call_id,
+        log=("in-process subagent (sync dispatch)",),
     )
-    payload = await _with_full_output(payload, text, identity, base_ctx)
+    payload = await _put_away(done, identity, base_ctx)
     _list_for_next_turn(payload, identity, base_ctx)
     return tool_errors.build_tool_success(
         f"子代理（{label}）已結束：{_OUTCOME_WORDS[_outcome(payload)]}。{why}",

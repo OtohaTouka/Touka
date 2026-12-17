@@ -4587,7 +4587,8 @@
           "label",
           "notices",
           "parent_stream_id",
-          "call_id"
+          "call_id",
+          "steps"
         ],
         "kwargs": null,
         "reads": [
@@ -4598,10 +4599,6 @@
           [
             "base_ctx",
             "session_id"
-          ],
-          [
-            "base_ctx",
-            "ui_requester"
           ]
         ],
         "dynamic": []
@@ -4730,7 +4727,8 @@
           "goal",
           "scope",
           "parts",
-          "notices"
+          "notices",
+          "steps"
         ],
         "kwargs": null,
         "reads": [
@@ -4896,7 +4894,8 @@
           "scope",
           "parent_label",
           "parts",
-          "notices"
+          "notices",
+          "steps"
         ],
         "kwargs": null,
         "reads": [],
@@ -5055,25 +5054,20 @@
         "parameters": [
           "work",
           "label",
-          "notices",
-          "what"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "_with_full_output": {
-        "parameters": [
-          "payload",
-          "text",
           "parent_identity",
-          "base_ctx"
+          "base_ctx",
+          "call_id",
+          "log"
         ],
         "kwargs": null,
         "reads": [
           [
             "base_ctx",
             "incognito"
+          ],
+          [
+            "base_ctx",
+            "session_id"
           ]
         ],
         "dynamic": []
@@ -5119,6 +5113,68 @@
           [
             "result",
             "full_output"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_requester": {
+        "parameters": [
+          "base_ctx"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "base_ctx",
+            "ui_requester"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_recorded": {
+        "parameters": [
+          "stream",
+          "steps"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_failure_reason": {
+        "parameters": [
+          "exc"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_partial_text": {
+        "parameters": [
+          "exc"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_reason_and_partial": {
+        "parameters": [
+          "reason",
+          "partial"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_put_away": {
+        "parameters": [
+          "done",
+          "parent_identity",
+          "base_ctx"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "base_ctx",
+            "incognito"
           ]
         ],
         "dynamic": []

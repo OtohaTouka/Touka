@@ -136,7 +136,13 @@ from src import config as runtime_config  # noqa: E402
 from src.core.logging_config import close_sandbox_log_handlers  # noqa: E402
 from src.main import app, protocol_manager  # noqa: E402
 from src.models.identity import AgentIdentity  # noqa: E402
-from src.services import approval_stats, destructive_ops, home_handover  # noqa: E402
+from src.services import (  # noqa: E402
+    approval_stats,
+    destructive_ops,
+    home_handover,
+    subagent_outputs,
+    subagent_runs,
+)
 from src.services.audit_service import PolicyAuditService  # noqa: E402
 from src.services.auto_reviewer import unattended_breakers  # noqa: E402
 from src.services.autonomy import autonomy_service  # noqa: E402
@@ -652,6 +658,8 @@ def setup_test_environment(global_test_sandbox):
     skill_service.reset_for_test()
     model_manager.reset_for_test()
     subagent_registry.reset_for_test()
+    subagent_outputs.reset_for_test()
+    subagent_runs.reset_for_test()
     unattended_breakers.reset_for_test()  # 審查員沒人在場那張表（ADR-0354）
     # 還原成功靠重啟行程清掉「還原中」；測試不重啟，留著會讓之後的本人驗證全回 409（ADR-0352）
     clear_restore_running()
