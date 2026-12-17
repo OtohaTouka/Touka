@@ -58,6 +58,7 @@ from .schemas import (
 from .schemas import (
     builtin_tools_schema as builtin_tools_schema,
 )
+from .subagent_output import read_subagent_output as read_subagent_output
 from .system import (
     activate_skill as activate_skill,
 )
@@ -106,6 +107,7 @@ tool_registry = {
     "research": research,
     "ask_user": ask_user,
     "cite_owner_message": cite_owner_message,
+    "read_subagent_output": read_subagent_output,
     "local_files": local_files,
     "dev_channel": dev_channel,
     "vault_tools": vault_tools,

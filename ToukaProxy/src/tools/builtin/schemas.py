@@ -673,6 +673,19 @@ DISPATCH_SUBAGENT_GROUP_SCHEMA = {
     },
 }
 
+READ_SUBAGENT_OUTPUT_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "read_subagent_output",
+        "description": (
+            "讀你派出的子代理的完整結果。只在派工結果帶 full_output（太長、只放了結尾）而你需要"
+            "前面的內容時用，例如它寫在回報裡的程式碼；結尾已經夠用就不必讀。"
+            "一次一段，接著讀給 next_offset。"
+        ),
+        "parameters": native_parameters("read_subagent_output"),
+    },
+}
+
 builtin_tools_schema = [
     CREATE_SKILL_SCHEMA,
     CREATE_MCP_SCHEMA,
@@ -701,6 +714,7 @@ builtin_tools_schema = [
     DEV_CHANNEL_SCHEMA,
     DISPATCH_SUBAGENT_SCHEMA,
     DISPATCH_SUBAGENT_GROUP_SCHEMA,
+    READ_SUBAGENT_OUTPUT_SCHEMA,
 ]
 
 _REQUIRED_ARGUMENTS: dict[str, tuple[str, ...]] = {

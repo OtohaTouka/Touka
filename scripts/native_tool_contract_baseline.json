@@ -53,7 +53,8 @@
         "request_mcp_creation": "Name(id='request_mcp_creation', ctx=Load())",
         "create_skill": "Name(id='create_skill', ctx=Load())",
         "create_mcp": "Name(id='create_mcp', ctx=Load())",
-        "scaffold_mcp": "Name(id='scaffold_mcp', ctx=Load())"
+        "scaffold_mcp": "Name(id='scaffold_mcp', ctx=Load())",
+        "read_subagent_output": "Name(id='read_subagent_output', ctx=Load())"
       },
       "imports": [
         "ImportFrom(module='types', names=[alias(name='MappingProxyType')], level=0)",
@@ -81,6 +82,7 @@
         "ImportFrom(module='research', names=[alias(name='research', asname='research')], level=1)",
         "ImportFrom(module='schemas', names=[alias(name='UPDATE_MY_SOUL_SCHEMA', asname='UPDATE_MY_SOUL_SCHEMA')], level=1)",
         "ImportFrom(module='schemas', names=[alias(name='builtin_tools_schema', asname='builtin_tools_schema')], level=1)",
+        "ImportFrom(module='subagent_output', names=[alias(name='read_subagent_output', asname='read_subagent_output')], level=1)",
         "ImportFrom(module='system', names=[alias(name='activate_skill', asname='activate_skill')], level=1)",
         "ImportFrom(module='system', names=[alias(name='agent_control', asname='agent_control')], level=1)",
         "ImportFrom(module='system', names=[alias(name='connect_mcp_server', asname='connect_mcp_server')], level=1)",
@@ -156,7 +158,8 @@
     "vault_tools": "legacy",
     "verify_mcp_locally": "legacy",
     "write": "existing_public",
-    "write_mcp_implementation": "legacy"
+    "write_mcp_implementation": "legacy",
+    "read_subagent_output": "typed"
   },
   "legacy_tools": [
     "bash",
@@ -922,6 +925,24 @@
       "function": "cite_owner_message",
       "models": [
         "CiteOwnerMessageInput"
+      ],
+      "aliases": {},
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/builtin/subagent_output.py",
+      "function": "read_subagent_output",
+      "models": [
+        "ReadSubagentOutputInput"
       ],
       "aliases": {},
       "trusted": [
@@ -4059,6 +4080,10 @@
           ],
           [
             "result",
+            "full_output"
+          ],
+          [
+            "result",
             "report_status"
           ],
           [
@@ -5037,6 +5062,33 @@
         ],
         "kwargs": null,
         "reads": [],
+        "dynamic": []
+      },
+      "_settle": {
+        "parameters": [
+          "work",
+          "label",
+          "notices",
+          "what"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_with_full_output": {
+        "parameters": [
+          "payload",
+          "text",
+          "parent_identity",
+          "base_ctx"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "base_ctx",
+            "incognito"
+          ]
+        ],
         "dynamic": []
       }
     },
@@ -6129,6 +6181,30 @@
           [
             "kwargs",
             "session_id"
+          ]
+        ],
+        "dynamic": []
+      }
+    },
+    "ToukaProxy/src/tools/builtin/subagent_output.py": {
+      "_part": {
+        "parameters": [
+          "text"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "read_subagent_output": {
+        "parameters": [
+          "output_id",
+          "offset"
+        ],
+        "kwargs": "kwargs",
+        "reads": [
+          [
+            "kwargs",
+            "identity"
           ]
         ],
         "dynamic": []

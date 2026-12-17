@@ -22,6 +22,7 @@
 | 子代理多久看一次停止 | `tools/subagent_tools.py` `STOP_CHECK_SECONDS` | `_cancel_when_parent_stops` |
 | 站內等結果憑證的壽命 | `services/dispatch_callback_store.py` `IN_PROCESS_TOKEN_GRACE_SECONDS`、`IN_PROCESS_TOKEN_LIFETIME_SECONDS` | `DispatchCallbackStore._drop_expired` |
 | 子代理耐久結果的位置、檔名與保留期限（data 底下的系統暫存，代理人寫不到；ADR-0324） | `services/subagent_results.py`（`_SUBDIR`、`RESULT_RETENTION_SECONDS`、`prune_expired_results`；位置經 `resource_manager.get_temp_path`） | `subagent_tools._persist_durable`、`mission_tools`（`await_dispatch_result`）、`main.py` 啟動時清一次；重置的 `RETAINED_STORES`、GDPR 匯出的 `EXPORT_EXCLUDED` 列出它 |
+| 子代理完整結果的位置、上限與保留（同一種系統暫存；無痕只在記憶體；ADR-0359） | `services/subagent_outputs.py`（`save_output`、`load_output`、`prune_expired_outputs`）；檔名與到期清理的共用做法是 `services/temp_records.py`（`record_name`、`prune_older_than`） | `subagent_tools._with_full_output`、`tools/builtin/subagent_output.py`（`read_subagent_output`）、`main.py` 啟動時清一次；重置的 `RETAINED_STORES`、GDPR 匯出的 `EXPORT_EXCLUDED` 列出它 |
 | 子代理結果的長度上限與省略標示（保留結尾） | `tools/subagent_tools.py` `_RESULT_SUMMARY_MAX`、`OMITTED_HEAD_NOTE`、`_keep_tail` | 子代理的成功、逾時、模型錯誤結果 |
 
 ## 系統說明保留、模式與核准說明（2026-11-16，ADR-0316）

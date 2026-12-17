@@ -7,11 +7,14 @@ import {
   FAKE_BEFORE_TOOL_TEXT,
   FAKE_MODEL_ID,
   FAKE_TEXT_REPLY,
+  LONG_REPLY,
+  LONG_REPLY_REQUEST,
   MODEL_400_REQUEST,
   MODEL_BAD_JSON_REQUEST,
   MODEL_EMPTY_REPLY_REQUEST,
   MODEL_HOLD_REQUEST,
   MODEL_NO_REPLY_REQUEST,
+  OUTPUT_ID_SLOT,
   REVIEW_ESCALATE_REQUEST,
   REVIEWER_ESCALATE_REASON,
   REVIEWER_GRANT_SCOPE,
@@ -84,7 +87,10 @@ function assistantReply(call: ModelCall): AssistantMessage {
   const sequence = toolSequenceIn(call.turnText);
   if (sequence) {
     const step = sequence.steps[call.toolResults];
-    if (step && call.tools.includes(step.tool)) return toolCallReply(step.tool, step.args, `call_${call.toolResults + 1}`);
+    if (step && call.tools.includes(step.tool)) {
+      const args = step.args.replace(OUTPUT_ID_SLOT, call.lastText.match(/"output_id": "([\w-]+)"/)?.[1] ?? "");
+      return toolCallReply(step.tool, args, `call_${call.toolResults + 1}`);
+    }
   }
   if (call.lastRole === "tool") return { role: "assistant", content: FAKE_AFTER_TOOL_REPLY };
   const request = call.lastRole === "user" ? toolRequestIn(call.lastText) : null;
@@ -93,6 +99,8 @@ function assistantReply(call: ModelCall): AssistantMessage {
     // 後端走一般 JSON，所以字要放在這則回覆本身，不能只在串流送
     return toolCallReply(request.tool, request.args, "call_1");
   }
+  // 子代理的目標不在最後一段（後面還有回報格式），看整則
+  if (call.turnText.includes(LONG_REPLY_REQUEST)) return { role: "assistant", content: LONG_REPLY };
   const newest = newestUserText(call);
   const artifact = ARTIFACT_REPLIES.find(([request]) => newest.includes(request));
   if (artifact) return { role: "assistant", content: artifact[1] };
