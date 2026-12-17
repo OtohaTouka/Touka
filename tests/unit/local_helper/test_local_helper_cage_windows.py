@@ -12,7 +12,8 @@ import struct
 import subprocess
 import sys
 import tempfile
-from typing import TYPE_CHECKING
+import threading
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from touka_local import grants as grants_module
@@ -20,6 +21,7 @@ from touka_local.cage_folder import (
     CHANGE,
     CHECK,
     HOLD,
+    Progress,
     cage_sid,
     item_check,
     lock_folder,
@@ -27,7 +29,7 @@ from touka_local.cage_folder import (
     permission_table,
     tidy_folder,
 )
-from touka_local.cages import CageKeeper, OpenStopped, cage_is_ready
+from touka_local.cages import WHOLE_FOLDER, CageKeeper, OpenStopped, cage_is_ready
 from touka_local.errors import InUse, Refused
 from touka_local.exec_records import ExecRecords
 from touka_local.fsops import RealFs
@@ -50,10 +52,6 @@ pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="只測真 Windo
 _EVERYONE = "(A;ID;FA;;;WD)"
 
 
-def _quiet(_rel: str) -> None:
-    return None
-
-
 class Place:
     """一個測試用的資料夾，和它的開放版、收回版。"""
 
@@ -73,10 +71,10 @@ class Place:
         (root / "sub" / "b.txt").write_text("b", encoding="utf-8")
 
     def lock(self) -> None:
-        lock_folder(self.api, str(self.root), self.opened, _quiet)
+        lock_folder(self.api, str(self.root), self.opened, Progress(lambda _rel: None))
 
     def tidy(self) -> tuple[tuple[str, ...], int]:
-        return tidy_folder(self.api, str(self.root), self.opened, self.closed, _quiet)
+        return tidy_folder(self.api, str(self.root), self.opened, self.closed)
 
     def text(self, path: Path) -> str:
         with self.api.open_item(str(path), CHANGE) as item:
@@ -171,8 +169,8 @@ def test_a_junction_stops_it_and_is_never_followed(place) -> None:
     with pytest.raises(Refused) as caught:
         place.lock()
     assert (caught.value.code, caught.value.detail) == ("link", "j")
-    # 整理時改的是連結自己
-    assert place.tidy() == ((), 0)
+    # 整理時改的是連結自己，並請人留意
+    assert "j" in place.tidy()[0]
     assert place.text(place.root / "j") == place.closed.folder
     assert (place.text(outside), place.text(outside / "o.txt")) == before
     (place.root / "j").rmdir()
@@ -191,7 +189,7 @@ def test_a_path_that_leads_elsewhere_is_noticed(place) -> None:
             _winapi.CreateJunction(str(outside), str(place.root / "sub"))
 
     with pytest.raises(Refused) as caught:
-        lock_folder(place.api, str(place.root), place.opened, swap)
+        lock_folder(place.api, str(place.root), place.opened, Progress(swap))
     assert caught.value.code == "scan_changed"
     assert place.text(outside / "b.txt") == before
     (place.root / "sub").rmdir()
@@ -220,7 +218,7 @@ def test_a_private_folder_made_by_python_is_noticed(place) -> None:
 def test_tidying_takes_the_cage_out_everywhere(place) -> None:
     place.lock()
     place.open_to_everyone(place.root / "sub" / "b.txt")
-    assert place.tidy() == ((), 0)
+    assert place.tidy() == (("sub\\b.txt",), 1)
     assert place.text(place.root) == place.closed.root
     assert place.text(place.root / "sub") == place.closed.folder
     assert place.text(place.root / "sub" / "b.txt") == place.closed.file
@@ -230,7 +228,7 @@ def test_a_second_name_inside_does_not_hide_a_file(place) -> None:
     place.lock()
     os.link(place.root / "a.txt", place.root / "sub" / "again.txt")
     place.open_to_everyone(place.root / "a.txt")
-    assert place.tidy() == ((), 0)
+    assert place.tidy()[1] == 1
     assert place.text(place.root / "sub" / "again.txt") == place.closed.file
 
 
@@ -249,7 +247,7 @@ def test_a_folder_dressed_up_as_a_link_is_still_tidied(place) -> None:
     place.lock()
     _set_other_tag(place.root / "sub")
     place.open_to_everyone(place.root / "sub" / "b.txt")
-    assert place.tidy() == ((), 0)
+    assert place.tidy() == (("sub\\b.txt",), 1)
     assert place.text(place.root / "sub" / "b.txt") == place.closed.file
 
 
@@ -276,12 +274,52 @@ def test_what_cannot_be_changed_is_reported_and_the_rest_is_done(place) -> None:
     locked.unlink()
 
 
-def test_someone_still_holding_an_opened_up_file_is_reported(place) -> None:
+@pytest.mark.parametrize("who", ["AC", "S-1-15-2-9"])
+def test_what_leaves_you_out_is_still_tidied(place, who) -> None:
+    """籠子建東西時可以不把使用者寫進權限表：擁有者只剩改權限的權利，還是要進得去、改得到。"""
     place.lock()
-    place.open_to_everyone(place.root / "a.txt")
-    with (place.root / "a.txt").open("r+b"):
-        assert place.tidy() == (("a.txt",), 1)
+    inner = place.root / "hide" / "in"
+    inner.mkdir(parents=True)
+    (inner / "x.txt").write_text("x", encoding="utf-8")
+    hidden = (inner / "x.txt", inner, place.root / "hide")
+    for path in hidden:
+        place.put(path, f"D:(A;;FA;;;{who})")
+    with pytest.raises(PermissionError):
+        (inner / "x.txt").read_text(encoding="utf-8")
+    names, count = place.tidy()
+    assert (set(names), count) == ({"hide", "hide\\in", "hide\\in\\x.txt"}, 3)
+    for path in reversed(hidden):
+        assert place.text(path) == (place.closed.file if path.suffix else place.closed.folder)
+
+
+def test_a_very_long_list_of_permissions_is_read_whole(place) -> None:
+    """超過 4 KB 的權限表：讀得完，也換得掉。"""
+    place.lock()
+    many = "".join(f"(A;ID;FR;;;S-1-15-2-{number})" for number in range(11, 311))
+    place.put(place.root / "a.txt", place.opened.file + many)
+    assert place.text(place.root / "a.txt").count(";S-1-15-2-") == 301
+    assert place.tidy() == (("a.txt",), 1)
     assert place.text(place.root / "a.txt") == place.closed.file
+
+
+def test_a_name_too_long_for_windows_is_an_error_not_another_file(place) -> None:
+    """長度欄位只有 16 位元：超過時不能繞一圈變成打開別的東西。"""
+    # 繞一圈之後剛好是 a.txt 的長度
+    name = str(place.root / "a.txt")
+    longer = name + "x" * 32_768
+    with pytest.raises(OSError) as caught, place.api.open_item(longer, CHANGE):
+        pass
+    assert caught.value.winerror == 206
+
+
+def test_a_folder_that_was_opened_up_is_reported(place) -> None:
+    """別的帳號可能還拿著能改權限的把手：改好了也要說，因為它改得回去。"""
+    place.lock()
+    place.put(place.root / "sub", place.opened.folder + "(A;OICIID;FA;;;WD)")
+    with place.api.open_item(str(place.root / "sub"), CHANGE) as late:
+        assert place.tidy() == (("sub",), 1)
+        late.set_permissions(place.opened.folder + "(A;OICIID;FA;;;WD)")
+    assert place.text(place.root / "sub") != place.closed.folder
 
 
 def test_the_integrity_label_is_left_alone(place) -> None:
@@ -484,3 +522,128 @@ def test_the_folder_itself_held_by_another_program_is_said(flow) -> None:
     finally:
         _winapi.CloseHandle(handle)
     assert caught.value.code == "in_use"
+
+
+def test_nothing_above_can_be_swapped_while_it_is_set_or_tidied(flow) -> None:
+    """設權限、整理的整段期間都拿著根目錄：它和上一層都改不了名。"""
+    opened = flow.api.open_item
+    tried: list[Path] = []
+
+    def rename(path: str, how: str) -> Any:
+        if how == CHANGE and path.endswith("main.py"):
+            for place in (flow.work, flow.work.parent):
+                with pytest.raises(OSError, match=r"WinError (32|5)\b"):
+                    place.rename(place.with_name("elsewhere"))
+                tried.append(place)
+        return opened(path, how)
+
+    flow.api.open_item = rename
+    flow.open()
+    assert len(tried) == 2
+    flow.book.remove(flow.book.grants()[0].name)
+    flow.settle()
+    assert len(tried) == 4
+    assert flow.book.cages() == []
+
+
+def test_the_way_it_was_typed_does_not_matter(flow) -> None:
+    """人選的大小寫和磁碟上的不同：照樣開得了、收得回。"""
+    flow.work = flow.work.with_name(flow.work.name.swapcase())
+    flow.open()
+    (grant,) = flow.book.grants()
+    assert flow.book.is_usable(grant)
+    flow.book.remove(grant.name)
+    flow.settle()
+    assert (flow.book.cages(), flow.identities) == ([], set())
+
+
+def test_a_folder_put_in_its_place_before_the_tidying_is_not_touched(tmp_path, monkeypatch) -> None:
+    """換掉根目錄之後，別的帳號把上一層改名、放一個 junction 指到使用者別的同名資料夾。"""
+    monkeypatch.setattr(grants_module, "SYSTEM_FOLDER_NAMES", frozenset())
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    flow = _Flow(parent)
+    flow.open()
+    (grant,) = flow.book.grants()
+    other = tmp_path / "other"
+    (other / "Comfy").mkdir(parents=True)
+    (other / "Comfy" / "mine.txt").write_text("x", encoding="utf-8")
+    places = (other / "Comfy", other / "Comfy" / "mine.txt")
+    before = [flow.text(path) for path in places]
+    opened = flow.api.open_item
+
+    def swap(path: str, how: str) -> Any:
+        if how == HOLD and not (tmp_path / "moved").exists():
+            parent.rename(tmp_path / "moved")
+            _winapi.CreateJunction(str(other), str(parent))
+        return opened(path, how)
+
+    flow.book.remove(grant.name)
+    monkeypatch.setattr(flow.api, "open_item", swap)
+    flow.settle()
+    parent.rmdir()
+    assert [flow.text(path) for path in places] == before
+    assert [cage.left_count for cage in flow.book.cages()] == [WHOLE_FOLDER]
+
+
+# 拿著根目錄不放的另一個程式：要求 Windows 在別人動它之前先問（oplock），然後不回答
+_HOLDER = """
+import ctypes, struct, sys, time
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.CreateFileW.restype = kernel32.CreateEventW.restype = ctypes.c_void_p
+handle = ctypes.c_void_p(
+    kernel32.CreateFileW(sys.argv[1], 0x80000000, int(sys.argv[2]), None, 3, 0x42000000, None)
+)
+event = ctypes.c_void_p(kernel32.CreateEventW(None, 1, 0, None))
+waiting = (ctypes.c_void_p * 4)(None, None, None, event.value)
+asked = struct.pack("<HHII", 1, 12, 3, 1)
+answer = ctypes.create_string_buffer(struct.pack("<HHIIIIHH", 1, 24, 0, 0, 0, 0, 0, 0))
+kernel32.DeviceIoControl(
+    handle, 0x00090240, asked, len(asked), answer, 24, None, ctypes.byref(waiting)
+)
+print(ctypes.get_last_error(), flush=True)
+time.sleep(60)
+"""
+
+
+@pytest.mark.parametrize("share", [0, 7])
+def test_a_program_that_will_not_let_go_stops_neither_the_window_nor_the_identity(
+    flow, tmp_path, share
+) -> None:
+    """主視窗與連 Touka 的執行緒只看一眼，不能停在那裡等；收回卡住時身分照刪，放手之後做完。"""
+    flow.open()
+    (grant,) = flow.book.grants()
+    threads: list[threading.Thread] = []
+
+    def spawn(work: Callable[[], None]) -> None:
+        threads.append(threading.Thread(target=work, daemon=True))
+        threads[-1].start()
+
+    flow.keeper._spawn = spawn
+    script = tmp_path / "holder.py"
+    script.write_text(_HOLDER, encoding="utf-8")
+    command = [sys.executable, str(script), str(flow.work), str(share)]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as holder:
+        try:
+            # 997：要到了，等著被問
+            assert holder.stdout.readline().strip() == "997"
+            looked: list[bool] = []
+            look = threading.Thread(
+                target=lambda: looked.append(flow.book.is_usable(grant)), daemon=True
+            )
+            look.start()
+            look.join(10)
+            assert looked == [True]
+            flow.book.remove(grant.name)
+            flow.keeper.tick()
+            threads[1].join(10)
+            assert flow.identities == set()
+            assert threads[0].is_alive()
+        finally:
+            holder.kill()
+    threads[0].join(10)
+    assert not threads[0].is_alive()
+    flow.settle()
+    for thread in threads:
+        thread.join(10)
+    assert flow.book.cages() == []

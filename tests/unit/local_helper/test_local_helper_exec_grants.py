@@ -118,7 +118,8 @@ def _make(book: GrantBook, scan: ScanResult) -> Grant:
     """開放在名單這一半做的事；籠子與權限那一半在 test_local_helper_cage.py。"""
     path = book.check_can_add_executable(scan.path)
     cage = Cage(new_cage_name(), path, 1, 1)
-    before = book.begin_executable(cage, scan)
+    before, _old = book.start_reopening(path)
+    book.begin_executable(cage, scan, before)
     book._exec_records.save_baseline(scan)
     return book.finish_executable(cage.name, before)
 

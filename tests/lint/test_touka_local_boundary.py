@@ -1568,8 +1568,8 @@ _CAGE_STEPS = {
     "lock_folder": {("cages.py", "<module>"), ("cages.py", "CageKeeper._make")},
     "tidy_folder": {("cages.py", "<module>"), ("cages.py", "CageKeeper._close")},
     "set_permissions": {
-        ("cage_folder.py", "lock_folder"),
-        ("cage_folder.py", "_Tidy.one"),
+        ("cage_folder.py", "lock_folder.visit"),
+        ("cage_folder.py", "_Tidy.close"),
         ("cages.py", "CageKeeper._release"),
     },
     "WindowsCageApi": {

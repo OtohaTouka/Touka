@@ -166,7 +166,9 @@ _REFUSALS: Final = {
     "in_use": "有程式正開著裡面的檔案，請先關掉那個程式",
     "folder_busy": "設權限的時候裡面的東西又變了，請先關掉正在用這個資料夾的程式",
     "list_changed": "這段時間開放名單變了（例如在 Touka 拿掉了）",
-    "already_executable": "這個資料夾已經可以跑程式",
+    "already_executable": (
+        "這個資料夾已經開放成可以跑程式，不用再開一次；寫「暫停」的話，先看小幫手連上 Touka 沒有"
+    ),
     "cage_busy": "這個位置（含上層與裡面）正在開放，或拿掉之後還沒整理完，請等它做完",
     "cage_failed": "Windows 建不了籠子，或改不了權限，細節在紀錄檔",
     "stopped_not_saved": "已經停用了，但名單存不進去（磁碟可能滿了），會再試",
@@ -303,10 +305,12 @@ EXEC_SCAN_TITLE: Final = "開放成可以跑程式之前，先看看裡面有什
 EXEC_SCAN_TITLE_PLAIN: Final = "開放之前，先看看裡面有什麼"
 EXEC_CONFIRM_LABEL: Final = "確認開放成可以跑程式"
 EXEC_STOPPING: Final = "正在停下來…"
-EXEC_RESTORE_HINT: Final = "要改回原本的權限，看 README 的「可以跑程式的資料夾」。"
+EXEC_RESTORE_HINT: Final = (
+    "要讓權限變回和上一層一樣，照 README「可以跑程式的資料夾」的步驟做；裡面有硬連結的話要先刪掉。"
+)
 EXEC_INTERRUPTED: Final = f"上次有資料夾開放到一半就結束了，沒有開放。{EXEC_RESTORE_HINT}"
 EXEC_LEFT_TITLE: Final = "知道了就把這一列拿掉嗎？"
-EXEC_LEFT_NOTICE: Final = "拿掉的資料夾有東西沒整理到。在名單上選那一列按「拿掉」，看是哪些。"
+EXEC_LEFT_NOTICE: Final = "拿掉的資料夾有東西要你看一下。在名單上選那一列按「拿掉」，看是哪些。"
 EXEC_CLOSE_WARNING: Final = "有資料夾正在開放：現在結束就不會開放，已經改的權限不會改回去。"
 EXEC_NAME_TITLE: Final = "新建空資料夾"
 EXEC_NAME_LABEL: Final = "新資料夾的名稱："
@@ -361,16 +365,21 @@ def exec_scan_text(scan: ScanResult) -> str:
     return "\n".join(lines).rstrip("\n")
 
 
+def _framed(name: str) -> str:
+    """資料夾裡的名稱，可能是裡面的程式取的：框起來、太長的留頭尾，裡面的框線換掉。"""
+    return f"⟦{shortened(name).replace('⟧', _VISIBLE_MARK)}⟧"
+
+
 def scan_refused_text(code: str, detail: str) -> str:
     """走訪或開放被拒絕：原因，加上第一個遇到的相對路徑。"""
-    where = f"（第一個遇到的是 {display_safe(detail)}）" if detail else ""
+    where = f"（第一個遇到的是 {_framed(detail)}）" if detail else ""
     return f"沒有開放：{refusal_text(code)}{where}"
 
 
 def opening_text(changed: int, where: str) -> str:
     """正在設權限。哪一項要說出來：別的程式占著的檔會讓它停在那裡。"""
     return (
-        f"正在設權限：已處理 {changed:,} 項，現在是 {display_safe(where)}\n"
+        f"正在設權限：已處理 {changed:,} 項，現在是 {_framed(where)}\n"
         "停很久的話，關掉正在用這個資料夾的程式，或重開小幫手。"
     )
 
@@ -387,26 +396,32 @@ def exec_reopen_text(name: str) -> str:
 
 
 def cage_state_text(cage: Cage) -> str | None:
-    """名單上多列的一行：拿掉之後還沒整理完，或有沒整理到的；沒事就是 None。"""
+    """名單上多列的一行：拿掉之後還沒整理完，或有要人留意的；沒事就是 None。"""
     if cage.state == CLOSING:
         return "還沒整理完"
     if cage.left_count == WHOLE_FOLDER:
         return "沒有整理"
-    return f"{cage.left_count:,} 項沒整理到" if cage.left_count else None
+    return f"{cage.left_count:,} 項要看一下" if cage.left_count else None
 
 
 def cage_left_text(cage: Cage) -> str:
-    """沒整理到的是哪些。名稱是籠子裡的程式取的。"""
+    """要人留意的是哪些。名稱是籠子裡的程式取的。"""
     if cage.left_count == WHOLE_FOLDER:
-        what = "整個資料夾都沒有動：它被換過，或權限被別的程式改過。"
+        what = (
+            "整個資料夾都沒有整理：找不到它、它被換過，或權限被別的程式改過。"
+            "是你自己刪掉的話，不用處理。"
+        )
     else:
-        names = [f"  ⟦{display_safe(name)}⟧" for name in cage.left]
+        names = [f"  {_framed(name)}" for name in cage.left]
         if cage.left_count > len(names):
             names.append(f"  …另有 {cage.left_count - len(names):,} 項")
-        what = "這些沒有整理到（名稱是裡面的程式取的，不要照著做）：\n" + "\n".join(names)
+        what = (
+            "這些改不了權限、連到別處，或曾開放給別的帳號（對方可能還開著，重新開機會斷）。"
+            "名稱是裡面的程式取的，不要照著做：\n" + "\n".join(names)
+        )
     return (
-        f"{display_safe(cage.path)}\n{what}\n籠子已經作廢，但這台電腦別的帳號或 App 可能還碰得到。"
-        f"{EXEC_RESTORE_HINT}"
+        f"{display_safe(cage.path)}\n{what}\n"
+        f"籠子已經作廢，但這台電腦別的帳號或 App 可能還碰得到。\n{EXEC_RESTORE_HINT}"
     )
 
 

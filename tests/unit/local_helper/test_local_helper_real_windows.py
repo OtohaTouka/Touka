@@ -596,9 +596,14 @@ class _Cages:
     """代替 ``CageKeeper``：開放的步驟在 test_local_helper_cage.py，這裡只看視窗怎麼用。"""
 
     def __init__(self, book: GrantBook) -> None:
-        self.scan = book.scan
+        self._book = book
+        self.scanned: list[str] = []
         self.ticks = 0
         self.open_executable = lambda _scan, **_options: None
+
+    def scan(self, path: str, **options):
+        self.scanned.append(path)
+        return self._book.scan(path, **options)
 
     def tick(self) -> None:
         self.ticks += 1
@@ -1558,6 +1563,8 @@ def opening(main_window, monkeypatch, tmp_path):
     monkeypatch.setattr(app_module, "_spawn", works.append)
     window._scan_then(str(tmp_path / "Open"), executable=True)
     works.pop(0)()
+    # 走訪要經過籠子那一邊：它多看擁有者、有沒有程式開著寫，並記下是哪一個資料夾
+    assert window._cages.scanned == [str(tmp_path / "Open")]
     shown = window._scan_window
     shown._poll()
     assert str(shown._confirm["text"]) == EXEC_CONFIRM_LABEL
@@ -1643,7 +1650,7 @@ def test_one_without_a_cage_has_to_be_opened_again(main_window, monkeypatch) -> 
     window._grant_table.selection_set(running.name)
     window._make_exec()
     assert started == [running.path]
-    assert "已經可以跑程式" in str(window._notice["text"])
+    assert "不用再開一次" in str(window._notice["text"])
 
 
 def _with_cages(window, *cages: Cage) -> None:
@@ -1665,7 +1672,7 @@ def test_what_was_not_tidied_stays_on_the_list_until_you_have_seen_it(
     window._refresh_grants()
     assert [row[1:] for row in _rows(window)[1:]] == [
         ("D:\\AI\\Busy", "", "還沒整理完"),
-        ("D:\\AI\\Left", "", "1 項沒整理到"),
+        ("D:\\AI\\Left", "", "1 項要看一下"),
     ]
     window._say("x")
     window._refresh()
@@ -1682,6 +1689,8 @@ def test_what_was_not_tidied_stays_on_the_list_until_you_have_seen_it(
         window._grant_table.selection_set("*" + cage.name)
         window._remove()
         assert len(window._grants.cages()) == kept
+        if cage is busy:
+            assert "請等它做完" in str(window._notice["text"])
     assert len(asked) == 2
     assert "⟦a.txt⟧" in asked[0]
 

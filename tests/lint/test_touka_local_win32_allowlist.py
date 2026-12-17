@@ -1,6 +1,6 @@
 """小幫手能叫的 Win32 函式與 DLL 是一份白名單（ADR-0353 PR 3b）.
 
-小幫手能用 ctypes 的檔案（ADR-0312）：``winapi.py``，和只管籠子的 ``cage_api.py``（ADR-0353 PR 4b）。
+能用 ctypes 的檔案（ADR-0312）：``winapi.py``，和只管籠子的 ``cage_api.py``（ADR-0353 PR 4b）。
 每個檔各有一份名單：改權限、建身分的函式不會因此在 ``winapi.py`` 也能用。新的系統呼叫一定要改
 名單，審查看得到。會改資料夾權限或系統設定的，舊版收不回：先想 ``STATE_FORMAT`` 要不要加一
 （ADR-0358）。會往下傳的 ``SetSecurityInfo``、``SetNamedSecurityInfo`` 不能加：還沒核對過的連結
@@ -57,10 +57,11 @@ ALLOWED_FUNCTIONS = frozenset(
         "GetVolumeInformationW",
     }
 )
-CAGE_DLLS = frozenset({"kernel32", "advapi32", "userenv"})
+CAGE_DLLS = frozenset({"kernel32", "advapi32", "userenv", "ntdll"})
 CAGE_FUNCTIONS = frozenset(
     {
-        "CreateFileW",
+        "NtOpenFile",
+        "RtlNtStatusToDosError",
         "CloseHandle",
         "GetFileInformationByHandle",
         "GetFileInformationByHandleEx",
@@ -109,30 +110,38 @@ def _makes_dll(value: ast.expr | None) -> bool:
 
 
 def _dll_names(tree: ast.AST) -> set[str]:
-    """拿來放 DLL 的變數：指派、加型別的指派、``:=`` 拿到 ``ctypes.WinDLL(...)`` 的，
-    用 DLL 名稱命名的變數，以及從這些變數換個名字（``k2 = kernel32``）的。
+    """拿來放 DLL 的變數與屬性：指派、加型別的指派、``:=`` 拿到 ``ctypes.WinDLL(...)`` 的，
+    用 DLL 名稱命名的（含 ``self.kernel32``），以及從這些換個名字（``k2 = kernel32``）的。
     這是擋不小心的寫法，不是擋刻意繞過。"""
     names = set(ALLOWED_DLLS | CAGE_DLLS)
     while True:
         before = len(names)
         for node in ast.walk(tree):
             if isinstance(node, ast.Assign) and _is_dll(node.value, names):
-                names |= {t.id for t in node.targets if isinstance(t, ast.Name)}
+                names |= {name for t in node.targets if (name := _name_of(t))}
             elif (
                 isinstance(node, (ast.AnnAssign, ast.NamedExpr))
                 and node.value is not None
                 and _is_dll(node.value, names)
-                and isinstance(node.target, ast.Name)
+                and (name := _name_of(node.target))
             ):
-                names.add(node.target.id)
+                names.add(name)
         if len(names) == before:
             return names
 
 
+def _name_of(node: ast.expr) -> str | None:
+    """變數的名稱，或屬性的最後一段（``self.kernel32`` 的 ``kernel32``）。"""
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return node.id if isinstance(node, ast.Name) else None
+
+
 def _is_dll(node: ast.expr, dlls: set[str]) -> bool:
-    """這個式子是一個 DLL：放 DLL 的變數、``ctypes.WinDLL(...)``、``(k := ctypes.WinDLL(...))``。"""
-    if isinstance(node, ast.Name):
-        return node.id in dlls
+    """這個式子是一個 DLL：放 DLL 的變數或屬性、``ctypes.WinDLL(...)``、
+    ``(k := ctypes.WinDLL(...))``。"""
+    if isinstance(node, (ast.Name, ast.Attribute)):
+        return _name_of(node) in dlls
     if isinstance(node, ast.NamedExpr):
         return _makes_dll(node.value)
     return _makes_dll(node)
@@ -226,6 +235,8 @@ def test_only_listed_functions_and_dlls_are_used(file: str) -> None:
         ("cage_api.py", "advapi32.SetSecurityInfo"),
         ("cage_api.py", "advapi32.SetNamedSecurityInfoW"),
         ("cage_api.py", "kernel32.CreateProcessW"),
+        ("cage_api.py", "self.ntdll.NtDeleteFile"),
+        ("winapi.py", "ctypes.WinDLL('ntdll')"),
         ("cage_api.py", "self.kernel32.WriteFile"),
         ("cage_api.py", "ctypes.WinDLL('user32')"),
     ],
@@ -263,6 +274,10 @@ def test_each_file_has_its_own_list(file: str, call: str) -> None:
         "load = ctypes.WinDLL\nk = load('msvcrt')\nk.system(b'x')",
         "k2 = kernel32\nf = k2.lstrcpyW",
         "k = ctypes.WinDLL('kernel32')\nk2 = k\nf = k2._lcreat",
+        # 放在物件上的（4b 審查）
+        "self.kernel32 = kernel32\nf = self.kernel32._lcreat",
+        "f = self._api.advapi32.lstrcpyW",
+        "self.k: Any = ctypes.WinDLL('kernel32')\nf = self.k._lwrite",
     ],
 )
 def test_the_allowlist_catches_other_spellings(source: str) -> None:

@@ -12,7 +12,7 @@ from ctypes import wintypes
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from touka_local.cage_folder import CHANGE, CHECK, HOLD
+from touka_local.cage_folder import CHANGE, CHECK, HOLD, LOOK
 from touka_local.errors import InUse
 
 if TYPE_CHECKING:
@@ -28,6 +28,8 @@ SHARE_WRITE: Final = 2
 SHARE_DELETE: Final = 4
 # 打開方式 →（要求的權限、准別人同時做什麼）。沒有一種要求寫內容
 OPEN_MODES: Final = {
+    # 只看編號與權限：不碰內容，別人拿著這個資料夾不放也不會讓它停在那裡等（主視窗會叫）
+    LOOK: (READ_CONTROL | FILE_READ_ATTRIBUTES, SHARE_READ | SHARE_WRITE | SHARE_DELETE),
     # 拿著根目錄：整段期間它和上層都改不了名
     HOLD: (READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_READ_DATA, SHARE_READ | SHARE_WRITE),
     # 核對：不准別人同時開著寫，有人先開著就會失敗
@@ -37,9 +39,9 @@ OPEN_MODES: Final = {
         SHARE_READ | SHARE_WRITE | SHARE_DELETE,
     ),
 }
-_OPEN_EXISTING: Final = 3
-# 打得開資料夾；打開的是連結本身，不是它指到的東西
-OPEN_FLAGS: Final = 0x02000000 | 0x00200000
+# 打開的是連結本身，不是它指到的東西
+OPEN_OPTIONS: Final = 0x00200000
+_CASE_INSENSITIVE: Final = 0x40
 _OWNER_AND_DACL: Final = 0x00000001 | 0x00000004
 DACL_SECURITY_INFORMATION: Final = 0x00000004
 _FILE_ATTRIBUTE_DIRECTORY: Final = 0x0010
@@ -47,8 +49,10 @@ _FILE_ATTRIBUTE_REPARSE_POINT: Final = 0x0400
 _FILE_ATTRIBUTE_TAG_INFO: Final = 9
 _SDDL_REVISION: Final = 1
 _ERROR_SHARING_VIOLATION: Final = 32
-_INVALID_HANDLE: Final = ctypes.c_void_p(-1).value
 _LONG_PREFIX: Final = "\\\\?\\"
+_NT_PREFIX: Final = "\\??\\"
+_MAX_NAME_BYTES: Final = 0xFFFE
+_ERROR_NAME_TOO_LONG: Final = 206
 _MAX_PATH_CHARS: Final = 32_768
 _HRESULT_MASK: Final = 0xFFFFFFFF
 # 沒有這個身分：檔案、路徑、元素找不到
@@ -74,6 +78,25 @@ class _TagInformation(ctypes.Structure):
     _fields_ = (("dwFileAttributes", wintypes.DWORD), ("dwReparseTag", wintypes.DWORD))
 
 
+class _UnicodeString(ctypes.Structure):
+    _fields_ = (
+        ("Length", wintypes.USHORT),
+        ("MaximumLength", wintypes.USHORT),
+        ("Buffer", wintypes.LPWSTR),
+    )
+
+
+class _ObjectAttributes(ctypes.Structure):
+    _fields_ = (
+        ("Length", wintypes.ULONG),
+        ("RootDirectory", wintypes.HANDLE),
+        ("ObjectName", ctypes.POINTER(_UnicodeString)),
+        ("Attributes", wintypes.ULONG),
+        ("SecurityDescriptor", ctypes.c_void_p),
+        ("SecurityQualityOfService", ctypes.c_void_p),
+    )
+
+
 def _check(ok: object, what: str) -> None:
     if not ok:
         raise OSError(ctypes.get_last_error(), what)
@@ -97,7 +120,9 @@ class WindowsCageApi:
             wintypes.DWORD,
         )
         block, out = ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
-        _declare(kernel32.CreateFileW, handle, text, number, number, block, number, number, handle)
+        ntdll = ctypes.WinDLL("ntdll")
+        _declare(ntdll.NtOpenFile, ctypes.c_long, block, number, block, block, number, number)
+        _declare(ntdll.RtlNtStatusToDosError, number, ctypes.c_long)
         _declare(kernel32.CloseHandle, flag, handle)
         _declare(kernel32.LocalFree, block, block)
         _declare(kernel32.GetFileInformationByHandle, flag, handle, block)
@@ -113,6 +138,7 @@ class WindowsCageApi:
         _declare(to_text, flag, block, number, number, out, block)
         _declare(advapi32.ConvertSidToStringSidW, flag, block, out)
         _declare(advapi32.FreeSid, block, block)
+        self.ntdll: Any = ntdll
         self.kernel32: Any = kernel32
         self.advapi32: Any = advapi32
 
@@ -146,17 +172,29 @@ class WindowsCageApi:
 
     @contextmanager
     def open_item(self, path: str, how: str) -> Iterator[WindowsItem]:
-        """打開一項，不跟隨連結；別人占著丟 ``InUse``。"""
-        kernel32 = self.kernel32
+        """打開一項，不跟隨連結；別人占著丟 ``InUse``。
+
+        不用 ``CreateFileW``：它一定會多要一個「等候」的權利。籠子建東西時可以不把使用者寫進權限表，
+        擁有者這時只剩看權限與改權限，多要的那一個就會讓它打不開、整理不到。
+        """
+        kernel32, ntdll = self.kernel32, self.ntdll
         access, share = OPEN_MODES[how]
-        handle = kernel32.CreateFileW(
-            _LONG_PREFIX + path, access, share, None, _OPEN_EXISTING, OPEN_FLAGS, None
+        size = len((_NT_PREFIX + path).encode("utf-16-le", "surrogatepass"))
+        if size > _MAX_NAME_BYTES:
+            raise ctypes.WinError(_ERROR_NAME_TOO_LONG)
+        name = _UnicodeString(size, size, _NT_PREFIX + path)
+        wanted = _ObjectAttributes(
+            ctypes.sizeof(_ObjectAttributes), None, ctypes.pointer(name), _CASE_INSENSITIVE
         )
-        if handle is None or handle == _INVALID_HANDLE:
-            code = ctypes.get_last_error()
+        handle, outcome = wintypes.HANDLE(), (ctypes.c_void_p * 2)()
+        status = ntdll.NtOpenFile(
+            ctypes.byref(handle), access, ctypes.byref(wanted), outcome, share, OPEN_OPTIONS
+        )
+        if status < 0:
+            code = ntdll.RtlNtStatusToDosError(status)
             raise InUse(code, path) if code == _ERROR_SHARING_VIOLATION else ctypes.WinError(code)
         try:
-            yield WindowsItem(self, handle)
+            yield WindowsItem(self, handle.value or 0)
         finally:
             kernel32.CloseHandle(handle)
 

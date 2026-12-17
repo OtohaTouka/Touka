@@ -998,8 +998,8 @@ class MainWindow:
         try:
             change()
         except Refused as exc:
+            # 停用了但名單存不進去時，畫面上也要馬上不見
             self._say(refusal_text(exc.code))
-            return
         except (OSError, RecordsUnreadable):
             self._say("名單存不進去，這次沒有變更。")
             return
@@ -1099,6 +1099,7 @@ class MainWindow:
         """沒整理到的：看過就好，「曾經可以跑程式」的紀錄不動。"""
         cage = self._grants.cage(name)
         if cage is None or not cage.left_count:
+            self._say(refusal_text("cage_busy"))
             return
         with self._dialogs.showing():
             ok = messagebox.askokcancel(EXEC_LEFT_TITLE, cage_left_text(cage), parent=self._root)

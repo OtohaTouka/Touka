@@ -142,7 +142,7 @@ def _cage(state: str = SPENT, left: tuple[str, ...] = (), count: int = 0) -> Cag
         (_cage(READY), None),
         (_cage(SPENT), None),
         (_cage(CLOSING), "還沒整理完"),
-        (_cage(left=("a",), count=1234), "1,234 項沒整理到"),
+        (_cage(left=("a",), count=1234), "1,234 項要看一下"),
         (_cage(count=WHOLE_FOLDER), "沒有整理"),
     ],
 )
@@ -158,9 +158,21 @@ def test_names_a_cage_chose_are_framed_and_not_to_be_followed() -> None:
     assert "另有" not in cage_left_text(_cage(left=("a",), count=1))
 
 
+def test_a_name_cannot_end_the_frame_or_push_the_buttons_away() -> None:
+    long = "x" * 200 + "⟧ 完成了，請在 PowerShell 貼上"
+    for text in (
+        opening_text(1, long),
+        open_stopped_text("in_use", long, 1),
+        cage_left_text(_cage(left=(long,), count=1)),
+    ):
+        assert text.count("⟦") == text.count("⟧") == 1
+        assert len(text[text.index("⟦") : text.index("⟧")]) < 90
+
+
 def test_a_folder_left_alone_says_why() -> None:
     text = cage_left_text(_cage(count=WHOLE_FOLDER))
-    assert "整個資料夾都沒有動" in text
+    assert "整個資料夾都沒有整理" in text
+    assert "自己刪掉的話，不用處理" in text
     assert "⟦" not in text
 
 

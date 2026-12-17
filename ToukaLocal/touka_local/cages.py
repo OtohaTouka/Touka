@@ -4,10 +4,11 @@
 
 - ``making``：正在開放。當機、失敗、取消都只刪身分，不碰還沒處理的項目（它沒跑過程式）。
 - ``ready``：可以用。只有它會變成 ``closing``。
-- ``closing``：要收回。先換掉根目錄的權限（之後就算名單沒存進去也不會再能用），再刪身分，再整理。
-- ``spent``：資料夾的事做完了，只剩刪身分，或有沒整理到的要讓人知道。不佔位置。
+- ``closing``：要收回。換掉根目錄的權限（之後就算名單沒存進去也不會再能用）再整理；同時刪身分。
+- ``spent``：資料夾的事做完了，只剩刪身分，或有要人留意的。不佔位置。
 
-每一筆收回各跑各的執行緒：籠子留下的東西卡得住整理，不能讓別的籠子因此收不回來。
+每一筆收回、每一次刪身分各跑各的執行緒：別的程式拿著資料夾不放，就能讓改權限的那一步一直等，
+不能因此連身分都刪不掉，或讓別的籠子收不回來。
 """
 
 from __future__ import annotations
@@ -20,8 +21,10 @@ from typing import TYPE_CHECKING, Any, Final
 from touka_local.cage_folder import (
     CHANGE,
     HOLD,
+    LOOK,
     MAX_LEFT_NAMES,
     NAME_SURROGATE,
+    Progress,
     cage_sid,
     is_cage_name,
     item_check,
@@ -31,12 +34,12 @@ from touka_local.cage_folder import (
     tidy_folder,
 )
 from touka_local.errors import InUse, Refused
-from touka_local.paths import is_plain_absolute
+from touka_local.paths import is_plain_absolute, same_path
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from touka_local.cage_folder import CageApi, Table
+    from touka_local.cage_folder import CageApi, Item, Table
     from touka_local.exec_records import ExecRecords
     from touka_local.executable_scan import ScanResult
     from touka_local.grants import Grant, GrantBook
@@ -48,7 +51,7 @@ READY: Final = "ready"
 CLOSING: Final = "closing"
 SPENT: Final = "spent"
 _STATES: Final = frozenset({MAKING, READY, CLOSING, SPENT})
-# left_count 是這個值：整個資料夾都沒有整理（被換過，或權限被別的程式改過）
+# left_count 是這個值：整個資料夾都沒有整理（找不到、被換過，或權限被別的程式改過）
 WHOLE_FOLDER: Final = -1
 RETRY_SECONDS: Final = 30.0
 
@@ -64,7 +67,7 @@ class Cage:
     state: str = MAKING
     # 身分還沒刪掉
     identity: bool = True
-    # 沒整理到的：前幾個名稱（籠子取的，只拿來顯示）與總數
+    # 整理完要人留意的：前幾個名稱（籠子取的，只拿來顯示）與總數
     left: tuple[str, ...] = ()
     left_count: int = 0
 
@@ -95,6 +98,7 @@ def parse_cage(entry: object) -> Cage | None:
         or not isinstance(entry["path"], str)
         or not is_plain_absolute(entry["path"])
         or any(not isinstance(n, int) or isinstance(n, bool) for n in numbers)
+        or not isinstance(entry["state"], str)
         or entry["state"] not in _STATES
         or not isinstance(entry["identity"], bool)
         or not isinstance(left, list)
@@ -137,7 +141,7 @@ class CageKeeper:
         # 正在做的（工作、籠子名稱）與做不成的下次什麼時候再試
         self._busy: set[tuple[str, str]] = set()
         self._again: dict[tuple[str, str], float] = {}
-        self._now_at: dict[str, str] = {}
+        self._now_at = ""
 
     # --- 開放 ---
 
@@ -163,33 +167,32 @@ class CageKeeper:
     ) -> Grant:
         """人看過 ``scan``、按了確認：建籠子、設權限、再走訪一次，最後才進名單。"""
         path = self._grants.check_can_add_executable(scan.path)
-        for old in self._grants.start_reopening(path):
+        before, spent = self._grants.start_reopening(path)
+        for old in spent:
             # 上一個籠子留下的東西先整理好；之後開放失敗就只要刪身分
             if not self._claim("close", old):
                 raise Refused("cage_busy")
             self._run("close", old, self._close)
         cage = Cage(new_cage_name(), path, *scan.identity)
-        before = self._grants.begin_executable(cage, scan)
-        changed = 0
+        self._grants.begin_executable(cage, scan, before)
 
         def step(rel: str) -> None:
-            nonlocal changed
             if cancelled():
                 raise Refused("cancelled")
-            self._now_at[cage.name] = rel
-            progress(changed)
-            changed += 1
+            self._now_at = rel
+            progress(done.changed)
 
+        done = Progress(step)
         try:
             options |= {"cancelled": cancelled, "progress": progress}
-            return self._make(cage, before, scan, step, **options)
+            return self._make(cage, before, scan, done, **options)
         except Refused as exc:
-            raise OpenStopped(exc.code, exc.detail, changed) from exc
+            raise OpenStopped(exc.code, exc.detail, done.changed) from exc
         except OSError as exc:
             logger.exception("making a cage failed")
-            raise OpenStopped("cage_failed", "", changed) from exc
+            raise OpenStopped("cage_failed", "", done.changed) from exc
         finally:
-            self._now_at.pop(cage.name, None)
+            self._now_at = ""
             # 沒做完的只剩刪身分，下一次 tick 就做
             self._grants.give_up(cage.name)
 
@@ -198,19 +201,26 @@ class CageKeeper:
         cage: Cage,
         before: Grant | None,
         scan: ScanResult,
-        step: Callable[[str], None],
+        done: Progress,
         **options: Any,
     ) -> Grant:
         if self._api.create_identity(cage.name) != cage_sid(cage.name):
             raise Refused("cage_failed")
         table = self._opened(cage)
         with self._api.open_item(cage.path, HOLD) as root:
-            if (root.volume, root.file) != (cage.volume, cage.file):
+            # 磁碟上的寫法（大小寫）可能和人選的不同，往下都用它
+            folder = root.final
+            if not _same_folder(root, cage) or not same_path(folder, cage.path):
                 raise Refused("scan_changed")
-            lock_folder(self._api, cage.path, table, step)
+            lock_folder(self._api, folder, table, done)
             check = item_check(self._api, table.owner, table)
-            check(cage.path, "")
-            again = self._grants.scan(cage.path, inspect=check, identity=scan.identity, **options)
+            check(folder, "")
+
+            def look(path: str, rel: str) -> None:
+                self._now_at = rel
+                check(path, rel)
+
+            again = self._grants.scan(folder, inspect=look, identity=scan.identity, **options)
             if again.auto_run != scan.auto_run:
                 raise Refused("folder_busy")
             self._records.save_baseline(again)
@@ -223,20 +233,25 @@ class CageKeeper:
 
     def tick(self) -> None:
         """有要收回的就開始、做不成的再試、名單沒存進去的再存。每一件各開一個執行緒。"""
-        self._grants.save_again()
+        if self._grants.unsaved:
+            self._start("save", "", lambda _name: self._grants.save_again())
         for cage in self._grants.cages():
             if cage.state == CLOSING:
                 self._start("close", cage.name, self._close)
-            elif cage.state == SPENT and cage.identity:
+            if cage.state in {CLOSING, SPENT} and cage.identity:
                 self._start("identity", cage.name, self._delete_identity)
 
     def working_at(self) -> str:
-        """正在處理哪一項（畫面用）。"""
-        return next(iter(list(self._now_at.values())), "")
+        """正在開放的那一個做到哪一項（畫面用）。"""
+        return self._now_at
 
     def _start(self, kind: str, name: str, work: Callable[[str], None]) -> None:
         if self._clock() >= self._again.get((kind, name), 0.0) and self._claim(kind, name):
-            self._spawn(lambda: self._run(kind, name, work))
+            try:
+                self._spawn(lambda: self._run(kind, name, work))
+            except RuntimeError:
+                # 現在開不了新的執行緒：放掉，下次再試
+                self._done(kind, name)
 
     def _claim(self, kind: str, name: str) -> bool:
         """同一件事同時只有一個在做。"""
@@ -254,8 +269,11 @@ class CageKeeper:
             # 留下的東西是籠子的：出什麼錯都只是下次再試
             logger.exception("cage %s failed", kind)
         finally:
-            with self._lock:
-                self._busy.discard((kind, name))
+            self._done(kind, name)
+
+    def _done(self, kind: str, name: str) -> None:
+        with self._lock:
+            self._busy.discard((kind, name))
 
     def _delete_identity(self, name: str) -> None:
         self._api.delete_identity(name)
@@ -265,44 +283,33 @@ class CageKeeper:
         cage = self._grants.cage(name)
         if cage is None or cage.state != CLOSING:
             return
-        try:
-            ours = self._release(cage)
-        finally:
-            # 刪身分也可能卡住：分開做，換根目錄做不成也照樣刪
-            self._start("identity", name, self._delete_identity)
         left: tuple[str, ...] = ()
         count = WHOLE_FOLDER
-        if ours is None:
-            count = 0
-        elif ours:
-            try:
-                with self._api.open_item(cage.path, HOLD):
-                    left, count = tidy_folder(
-                        self._api,
-                        cage.path,
-                        self._opened(cage),
-                        self._closed,
-                        lambda rel: self._now_at.__setitem__(name, rel),
-                    )
-            finally:
-                self._now_at.pop(name, None)
+        if self._release(cage):
+            with self._api.open_item(cage.path, HOLD) as root:
+                # 上一個把手已經關了：中間被換成別的資料夾就不整理
+                if _same_folder(root, cage):
+                    opened = self._opened(cage)
+                    left, count = tidy_folder(self._api, root.final, opened, self._closed)
         self._grants.change_cage(name, state=SPENT, left=left, left_count=count)
 
-    def _release(self, cage: Cage) -> bool | None:
-        """換掉根目錄的權限。資料夾不在了回 None；不是這個籠子的資料夾就不碰，回 False。"""
+    def _release(self, cage: Cage) -> bool:
+        """換掉根目錄的權限；找不到，或不是這個籠子的資料夾就不碰，回 False。"""
         if not self._grants.may_close(cage.path):
             return False
         try:
             with self._api.open_item(cage.path, CHANGE) as root:
                 mine = {self._opened(cage).root, self._closed.root}
-                if (root.volume, root.file) != (cage.volume, cage.file) or (
-                    root.permissions() not in mine
-                ):
+                if not _same_folder(root, cage) or root.permissions() not in mine:
                     return False
                 root.set_permissions(self._closed.root)
                 return not root.tag & NAME_SURROGATE
         except FileNotFoundError:
-            return None
+            return False
+
+
+def _same_folder(root: Item, cage: Cage) -> bool:
+    return (root.volume, root.file) == (cage.volume, cage.file)
 
 
 def cage_is_ready(api: CageApi, user: str) -> Callable[[Cage], bool]:
@@ -311,9 +318,9 @@ def cage_is_ready(api: CageApi, user: str) -> Callable[[Cage], bool]:
     def ready(cage: Cage) -> bool:
         table = permission_table(user, cage.name, api.canonical)
         try:
-            with api.open_item(cage.path, HOLD) as root:
-                same = (root.volume, root.file) == (cage.volume, cage.file)
-                return same and not root.tag and root.permissions() == table.root
+            with api.open_item(cage.path, LOOK) as root:
+                same = _same_folder(root, cage) and not root.tag
+                return same and root.permissions() == table.root
         except OSError:
             return False
 

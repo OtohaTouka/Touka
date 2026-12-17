@@ -98,19 +98,19 @@ def resolve_mount_root(value: str, touka_folder: str, user_profile: str) -> str 
     return ntpath.normpath(ntpath.join(touka_folder, text))
 
 
-def _read(file: Path) -> tuple[str, str | None]:
-    """（內容, 問題）。防毒這類程式會短暫占住檔案：等一下再試，不能拿空的名單去蓋。"""
+def _read(file: Path) -> tuple[str | None, str | None]:
+    """（內容, 問題）；沒有這個檔是 (None, None)。防毒會短暫占住檔案：等一下再試，不拿空的去蓋。"""
     for attempt in range(_READ_TRIES):
         try:
             return read_durable_text(file), None
         except FileNotFoundError:
-            return "", None
+            return None, None
         except ValueError:
-            return "", LIST_BROKEN
+            return None, LIST_BROKEN
         except OSError:
             if attempt + 1 < _READ_TRIES:
                 time.sleep(_RETRY_SECONDS)
-    return "", LIST_UNREADABLE
+    return None, LIST_UNREADABLE
 
 
 def _parse(text: str) -> tuple[list[Grant], list[Cage]] | None:
@@ -191,14 +191,15 @@ class GrantBook:
         self.load_problem: str | None = None
         self.interrupted: tuple[str, ...] = ()
         self._load()
-        self._unsaved = False
+        # 有一次沒存進去：``CageKeeper.tick`` 會再存
+        self.unsaved = False
         # 這次啟動以來存檔成功的次數；回報給 Touka 時用來判斷新舊（ADR-0330）
         self._revision = 0
 
     def _load(self) -> None:
         text, self.load_problem = _read(self._file)
-        parsed = _parse(text) if text else None
-        if text and parsed is None:
+        parsed = None if text is None else _parse(text)
+        if text is not None and parsed is None:
             self.load_problem = LIST_BROKEN
         if self.load_problem == LIST_BROKEN:
             with contextlib.suppress(OSError):
@@ -323,18 +324,18 @@ class GrantBook:
                     records.forget_covered(normalized)
         return grant
 
-    def start_reopening(self, path: str) -> list[str]:
-        """同一個位置原本就可以跑程式：能用就不必再開；不能用的籠子先收回，回傳名稱。"""
+    def start_reopening(self, path: str) -> tuple[Grant | None, list[str]]:
+        """回傳這個位置原本的那一筆，與要先收回的籠子名稱；本來就能用的不必再開。"""
         if self._caged(path):
             raise Refused("already_executable")
         with self._lock:
             old = [c.name for c in self._cages if c.state == READY and same_path(c.path, path)]
             if old:
                 self._commit_anyway(self._grants, self._closing(path))
-            return old
+            return self._at(path), old
 
-    def begin_executable(self, cage: Cage, scan: ScanResult) -> Grant | None:
-        """記下要建的籠子，佔住這個位置；回傳同一個位置原本的那一筆。``scan`` 是人看過的走訪。
+    def begin_executable(self, cage: Cage, scan: ScanResult, before: Grant | None) -> None:
+        """記下要建的籠子，佔住這個位置。``scan`` 是人看過的走訪；``before`` 是原本的那一筆。
 
         呼叫的人剛用 ``check_can_add_executable`` 看過位置規則（要讀磁碟，不拿鎖）。
         """
@@ -344,8 +345,10 @@ class GrantBook:
         if records is None:
             raise Refused("exec_unavailable")
         with self._lock:
-            before = self._at(cage.path)
-            self._check_free(cage.path, [g for g in self._grants if g is not before])
+            # 整理上一個籠子的時候，Touka 那邊可能已經拿掉了
+            if self._at(cage.path) != before:
+                raise Refused("list_changed")
+            self._check_free(cage.path, [g for g in self._grants if g != before])
             try:
                 records.remember(cage.path)
                 self._commit(self._grants, [*self._cages, cage])
@@ -353,7 +356,6 @@ class GrantBook:
                 raise Refused("records_unreadable") from exc
             except OSError as exc:
                 raise Refused("io_error") from exc
-            return before
 
     def finish_executable(self, name: str, before: Grant | None) -> Grant:
         """籠子與權限都好了：名單和籠子的紀錄一次寫進去。原本那一筆被拿掉或改了就不開放。
@@ -409,7 +411,7 @@ class GrantBook:
     def save_again(self) -> None:
         """上次沒存進去的再存一次。"""
         with self._lock:
-            if self._unsaved:
+            if self.unsaved:
                 with contextlib.suppress(OSError):
                     self._commit(self._grants, self._cages)
 
@@ -650,7 +652,7 @@ class GrantBook:
         try:
             self._save(grants, cages)
         except OSError:
-            self._unsaved = True
+            self.unsaved = True
             return False
         return True
 
@@ -662,7 +664,7 @@ class GrantBook:
             payload["cages"] = [cage_entry(cage) for cage in cages]
         # ensure_ascii：沒整理到的名稱是籠子取的，可以有寫不成 UTF-8 的字元
         durable_replace_text(self._file, json.dumps(payload, ensure_ascii=True, indent=2))
-        self._unsaved = False
+        self.unsaved = False
 
     def _unique_name(self, base: str) -> str:
         taken = {grant.name.casefold() for grant in self._grants}

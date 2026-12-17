@@ -14,13 +14,13 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final, Protocol
 
 from touka_local.errors import InUse, Refused
-from touka_local.paths import same_path
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from contextlib import AbstractContextManager
 
-# 打開一項的三種方式（要求哪些權限在 cage_api.py）
+# 打開一項的四種方式（要求哪些權限在 cage_api.py）
+LOOK: Final = "look"
 HOLD: Final = "hold"
 CHECK: Final = "check"
 CHANGE: Final = "change"
@@ -33,6 +33,8 @@ _NAME: Final = re.compile(re.escape(_NAME_PREFIX) + r"[0-9a-f]{32}")
 # 修改，不含改權限、改擁有者、刪子項；根目錄另外少了刪除，籠子刪不掉也改不了它的名字
 _MODIFY: Final = "0x1301bf"
 _MODIFY_ROOT: Final = "0x1201bf"
+# 權限表裡的一條「允許」或「拒絕」：給誰
+_ENTRY: Final = re.compile(r"\([AD];[^;()]*;[^;()]*;;;([^;()]+)\)")
 
 
 class Item(Protocol):
@@ -137,8 +139,19 @@ def permission_table(user: str, name: str | None, canonical: Callable[[str], str
     )
 
 
-def _below(path: str, rel: str, names: list[str]) -> list[tuple[str, str]]:
-    return [(f"{path}\\{name}", f"{rel}\\{name}" if rel else name) for name in names]
+def _walk(folder: str, visit: Callable[[str, str], list[str]]) -> None:
+    """由上往下看每一項；``visit``（路徑, 相對路徑）回傳要再看的裡面的名稱。
+
+    只留名稱，路徑用到才組：籠子能做出又深又多的檔，全部的路徑都留著會撐爆記憶體。
+    """
+    trail = [("", visit(folder, ""))]
+    while trail:
+        if not trail[-1][1]:
+            trail.pop()
+            continue
+        name = trail[-1][1].pop()
+        rel = "\\".join([*(above for above, _names in trail[1:]), name])
+        trail.append((name, visit(f"{folder}\\{rel}", rel)))
 
 
 def _problem(item: Item, owner: str) -> str | None:
@@ -163,7 +176,7 @@ def item_check(
                 problem = _problem(item, owner)
                 if problem is None and expected is not None:
                     wanted = expected.of(root=not rel, is_dir=item.is_dir)
-                    if item.permissions() != wanted or (rel and item.final != path):
+                    if item.permissions() != wanted or item.final != path:
                         problem = "folder_busy"
         except InUse as exc:
             raise Refused("in_use", rel) from exc
@@ -175,105 +188,122 @@ def item_check(
     return check
 
 
-def lock_folder(api: CageApi, folder: str, table: Table, step: Callable[[str], None]) -> None:
+@dataclass
+class Progress:
+    """開放做到哪裡：每一項之前叫 ``step``；``changed`` 是已經改掉權限的項數。"""
+
+    step: Callable[[str], None]
+    changed: int = 0
+
+
+def lock_folder(api: CageApi, folder: str, table: Table, progress: Progress) -> None:
     """由上往下把每一項設成 ``table``。任何一項不對就停，丟 ``Refused``；已經設好的不改回去。
 
-    資料夾設好才列裡面的：列完之後別的帳號已經進不來。
+    ``folder`` 是拿著根目錄的把手問到的最終路徑。資料夾設好才列裡面的：列完之後別的帳號已經進不來。
     """
-    stack = [(folder, "")]
-    while stack:
-        path, rel = stack.pop()
-        step(rel)
+
+    def visit(path: str, rel: str) -> list[str]:
+        progress.step(rel)
         try:
             with api.open_item(path, CHANGE) as item:
-                if not rel and same_path(item.final, path):
-                    path = item.final
                 problem = "scan_changed" if item.final != path else _problem(item, table.owner)
                 if problem is not None:
                     raise Refused(problem, rel)
                 item.set_permissions(table.of(root=not rel, is_dir=item.is_dir))
+                progress.changed += 1
                 is_dir = item.is_dir
                 if not is_dir and item.links() != 1:
                     raise Refused("hard_link", rel)
-            if is_dir:
-                stack += _below(path, rel, api.children(path))
+            return api.children(path) if is_dir else []
         except OSError as exc:
             raise Refused("unreadable", rel) from exc
+
+    _walk(folder, visit)
 
 
 @dataclass
 class _Tidy:
-    """整理：能改的都改回收回版，改不到的記下來，不停。"""
+    """整理：能改的都改成收回版，要人知道的記下來，不停。
+
+    名稱與權限都是籠子留下的：任何一項出什麼錯，都不能讓其他的沒人整理。
+    """
 
     api: CageApi
     opened: Table
     closed: Table
-    step: Callable[[str], None]
     names: list[str] = field(default_factory=list)
     count: int = 0
-    # 檔案編號 → （硬連結數、看到的名稱）：全部看到了才知道沒有一個在外面
-    linked: dict[tuple[int, int], tuple[int, list[tuple[str, str]]]] = field(default_factory=dict)
+    # 有別的名稱的檔 → 在裡面看到幾個名稱；第二次走過的改成 0（改好了）或 -1（外面也有）
+    linked: dict[tuple[int, int], int] = field(default_factory=dict)
 
     def leave(self, rel: str) -> None:
         self.count += 1
         if len(self.names) < MAX_LEFT_NAMES:
             self.names.append(rel[:_MAX_LEFT_CHARS])
 
-    def run(self, folder: str) -> None:
-        stack = [(folder, "")]
-        while stack:
-            path, rel = stack.pop()
-            self.step(rel)
-            # 名稱與權限都是籠子留下的：任何一項出什麼錯，都不能讓其他的沒人整理
-            try:
-                if not rel:
-                    with self.api.open_item(path, HOLD) as root:
-                        path = root.final
-                if self.one(path, rel):
-                    stack += _below(path, rel, self.api.children(path))
-            except (OSError, ValueError):
-                self.leave(rel)
-        for links, seen in self.linked.values():
-            if len(seen) != links:
-                for _path, rel in seen:
-                    self.leave(rel)
-                continue
-            path, rel = seen[0]
-            try:
-                self.one(path, rel, all_inside=True)
-            except (OSError, ValueError):
-                self.leave(rel)
+    def opened_up(self, text: str) -> bool:
+        """曾經開放給使用者、系統、這個籠子以外的誰；看不懂的寫法也算。"""
+        known = {*_ENTRY.findall(self.opened.root), "OW", "CO"}
+        rest = _ENTRY.sub(lambda found: "" if found[1] in known else found[0], text)
+        return "(" in rest or "NO_ACCESS_CONTROL" in rest
 
-    def one(self, path: str, rel: str, *, all_inside: bool = False) -> bool:
-        """整理一項；回傳要不要往裡面走。"""
-        with self.api.open_item(path, CHANGE) as item:
-            before = item.permissions()
-            if item.final != path or owner_of(before) != self.closed.owner:
-                self.leave(rel)
-                return False
-            links = 1 if item.is_dir else item.links()
-            if links != 1 and not all_inside:
-                _links, seen = self.linked.setdefault((item.volume, item.file), (links, []))
-                seen.append((path, rel))
-                return False
-            shape = {"root": not rel, "is_dir": item.is_dir}
-            item.set_permissions(self.closed.of(**shape))
-            inside = item.is_dir and not item.tag & NAME_SURROGATE
-            own = before not in (self.opened.of(**shape), self.closed.of(**shape))
-        if own and not shape["is_dir"]:
-            # 籠子自己開放過的檔：別人先打開了準備寫的話，權限改了也擋不住那一個
-            with self.api.open_item(path, CHECK):
-                pass
-        return inside
+    def close(self, item: Item, rel: str) -> None:
+        """改成收回版。連結改的是它自己；指到別處的、開放過給別人的（可能還拿著把手）要說。"""
+        before = item.permissions()
+        item.set_permissions(self.closed.of(root=not rel, is_dir=item.is_dir))
+        if item.tag & NAME_SURROGATE or self.opened_up(before):
+            self.leave(rel)
+
+    def visit(self, path: str, rel: str) -> list[str]:
+        try:
+            with self.api.open_item(path, CHANGE) as item:
+                if item.final != path or owner_of(item.permissions()) != self.closed.owner:
+                    self.leave(rel)
+                    return []
+                if not item.is_dir and item.links() != 1:
+                    number = item.volume, item.file
+                    self.linked[number] = self.linked.get(number, 0) + 1
+                    return []
+                self.close(item, rel)
+                inside = item.is_dir and not item.tag & NAME_SURROGATE
+            return self.api.children(path) if inside else []
+        except (OSError, ValueError):
+            self.leave(rel)
+            return []
+
+    def visit_linked(self, path: str, rel: str) -> list[str]:
+        """再走一次，只管有別的名稱的檔：全部的名稱都在裡面才改，少一個就表示外面也有。"""
+        try:
+            with self.api.open_item(path, CHANGE) as item:
+                if item.final != path or item.tag & NAME_SURROGATE:
+                    return []
+                number = item.volume, item.file
+                seen = 0 if item.is_dir else self.linked.get(number, 0)
+                if seen and item.links() == seen:
+                    self.close(item, rel)
+                    self.linked[number] = 0
+                elif seen:
+                    self.leave(rel)
+                    self.linked[number] = -1
+                inside = item.is_dir
+            return self.api.children(path) if inside else []
+        except (OSError, ValueError):
+            # 第一次就打不開的已經記過；這次才打不開的，裡面的檔會算成沒有走到
+            return []
 
 
 def tidy_folder(
-    api: CageApi, folder: str, opened: Table, closed: Table, step: Callable[[str], None]
+    api: CageApi, folder: str, opened: Table, closed: Table
 ) -> tuple[tuple[str, ...], int]:
-    """籠子作廢之後，把它留下的東西改回收回版。回傳沒整理到的（前幾個名稱、總數）。
+    """籠子作廢之後，把它留下的東西改成收回版。回傳要人知道的（前幾個名稱、總數）。
 
-    連結改的是它自己，不往裡面走；籠子能在有內容的資料夾上設別種標籤來裝成連結，那種照樣往裡面走。
+    ``folder`` 是拿著根目錄的把手問到的最終路徑。籠子能在有內容的資料夾上設別種標籤來裝成連結，
+    那種照樣往裡面走。
     """
-    tidy = _Tidy(api=api, opened=opened, closed=closed, step=step)
-    tidy.run(folder)
+    tidy = _Tidy(api=api, opened=opened, closed=closed)
+    _walk(folder, tidy.visit)
+    if tidy.linked:
+        _walk(folder, tidy.visit_linked)
+        # 第二次沒有走到的：名稱不知道搬去哪了
+        tidy.count += sum(seen > 0 for seen in tidy.linked.values())
     return tuple(tidy.names), tidy.count
