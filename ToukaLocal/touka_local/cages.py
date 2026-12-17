@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from dataclasses import asdict, dataclass, fields
 from typing import TYPE_CHECKING, Any, Final
 
@@ -54,6 +55,7 @@ _STATES: Final = frozenset({MAKING, READY, CLOSING, SPENT})
 # left_count 是這個值：整個資料夾都沒有整理（找不到、被換過，或權限被別的程式改過）
 WHOLE_FOLDER: Final = -1
 RETRY_SECONDS: Final = 30.0
+_WAIT_SECONDS: Final = 0.2
 
 
 @dataclass(frozen=True)
@@ -169,10 +171,14 @@ class CageKeeper:
         path = self._grants.check_can_add_executable(scan.path)
         before, spent = self._grants.start_reopening(path)
         for old in spent:
-            # 上一個籠子留下的東西先整理好；之後開放失敗就只要刪身分
-            if not self._claim("close", old):
-                raise Refused("cage_busy")
+            # 上一個籠子留下的東西先整理好；之後開放失敗就只要刪身分。``tick`` 先做了就等它
+            while not self._claim("close", old):
+                if cancelled():
+                    raise Refused("cancelled")
+                time.sleep(_WAIT_SECONDS)
             self._run("close", old, self._close)
+            if cancelled():
+                raise Refused("cancelled")
         cage = Cage(new_cage_name(), path, *scan.identity)
         self._grants.begin_executable(cage, scan, before)
 
@@ -188,6 +194,8 @@ class CageKeeper:
             return self._make(cage, before, scan, done, **options)
         except Refused as exc:
             raise OpenStopped(exc.code, exc.detail, done.changed) from exc
+        except InUse as exc:
+            raise OpenStopped("in_use", "", done.changed) from exc
         except OSError as exc:
             logger.exception("making a cage failed")
             raise OpenStopped("cage_failed", "", done.changed) from exc

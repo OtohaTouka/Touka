@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from touka_local import cage_api
+from touka_local import cages as cages_module
 from touka_local import exec_records as records_module
 from touka_local import grants as grants_module
 from touka_local.cage_folder import (
@@ -695,8 +696,11 @@ def test_a_failed_reopening_has_already_tidied_what_the_old_cage_left(world) -> 
     world.api.perms[_key(COMFY)] = world.table().root
     world.api.perms[_inside("main.py")] = f"O:{ME}D:(A;;FA;;;WD)"
     assert world.book.needs_reopening(grant)
-    with pytest.raises(OpenStopped):
+    with pytest.raises(Refused) as caught:
         world.open(cancel_after=0)
+    assert caught.value.code == "cancelled"
+    # 整理完就停：不再多建一個身分
+    assert [kind for kind, _what in world.api.log].count("create") == 1
     world.settle()
     assert world.perm("main.py") == world.table().file
     assert world.book.grants() == [grant]
@@ -763,14 +767,54 @@ def test_reopening_uses_a_new_cage(world) -> None:
     assert world.perm("custom_nodes") == world.table(new.name).folder
 
 
-def test_reopening_waits_for_tidying_that_is_still_running(world) -> None:
+def _closed_outside(world: World) -> str:
+    """開放過，但根目錄被改過、要重新開放；回傳舊籠子的名稱。"""
     world.open()
     world.api.perms[_key(COMFY)] = world.table().root
     (old,) = world.book.cages()
-    assert world.keeper._claim("close", old.name)
+    return old.name
+
+
+def test_reopening_waits_for_tidying_that_already_started(world, monkeypatch) -> None:
+    """背景剛好搶先在整理上一個籠子：等它做完接著開，不會無故說「還沒整理完」。"""
+    old = _closed_outside(world)
+    scan = world.scan()
+    waits: list[float] = []
+
+    def done(seconds: float) -> None:
+        waits.append(seconds)
+        world.keeper._run("close", old, world.keeper._close)
+
+    monkeypatch.setattr(cages_module.time, "sleep", done)
+    assert world.keeper._claim("close", old)
+    grant = world.open(scan=scan)
+    assert len(waits) == 1
+    assert world.book.is_usable(grant)
+
+
+def test_waiting_for_the_tidying_can_be_cancelled(world, monkeypatch) -> None:
+    old = _closed_outside(world)
+    scan = world.scan()
+    monkeypatch.setattr(cages_module.time, "sleep", lambda _seconds: None)
+    assert world.keeper._claim("close", old)
     with pytest.raises(Refused) as caught:
-        world.open()
-    assert caught.value.code == "cage_busy"
+        world.open(scan=scan, cancel_after=3)
+    assert caught.value.code == "cancelled"
+    assert world.states() == [CLOSING]
+
+
+def test_the_folder_taken_right_after_confirming_is_said(world) -> None:
+    scan, opened = world.scan(), world.api.open_item
+
+    def taken(path: str, how: str) -> Any:
+        if how == HOLD:
+            raise InUse(32, path)
+        return opened(path, how)
+
+    world.api.open_item = taken
+    with pytest.raises(OpenStopped) as caught:
+        world.open(scan=scan)
+    assert (caught.value.code, caught.value.detail, caught.value.changed) == ("in_use", "", 0)
 
 
 # --- 收回 -----------------------------------------------------------------
