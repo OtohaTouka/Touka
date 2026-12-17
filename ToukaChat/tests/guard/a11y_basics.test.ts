@@ -156,8 +156,8 @@ describe('a11y 鍵盤可操作性守衛（A2 批）', () => {
     );
   });
 
-  it('ToolStepTracker：展開列有 aria-expanded — WCAG 4.1.2', () => {
-    const content = readFileSync(join(SRC, 'components/chat/ToolStepTracker.tsx'), 'utf-8');
+  it('ToolStepRow：展開列有 aria-expanded — WCAG 4.1.2', () => {
+    const content = readFileSync(join(SRC, 'components/chat/ToolStepRow.tsx'), 'utf-8');
     expect(content).toMatch(/aria-expanded/);
   });
 

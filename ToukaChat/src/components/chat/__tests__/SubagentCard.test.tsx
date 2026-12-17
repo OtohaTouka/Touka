@@ -1,9 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import type { ToolStep } from '@/lib/tree_history';
 import type { RunningSubagentActivity } from '@/lib/types';
-import { RunningSubagentsContext } from '../RunningSubagentsContext';
+import { RunningSubagentsContext, SubagentSessionContext } from '../RunningSubagentsContext';
 import { ToolStepTracker } from '../ToolStepTracker';
+
+vi.mock('../SubagentSteps', () => ({
+  SubagentSteps: (props: object) => <div data-testid="steps">{JSON.stringify(props)}</div>,
+}));
 
 const running = (callId: string, sessionId = 's1'): RunningSubagentActivity => ({
   call_id: callId, session_id: sessionId, label: 'subagent', goal_preview: null, started_at: 1,
@@ -52,6 +56,40 @@ describe('子代理卡片（chat-readability A2 PR B）', () => {
     };
     renderWith([step], []);
     expect(screen.getByText('等它做完')).toBeInTheDocument();
+  });
+
+  it('每個子代理下面都有自己的步驟（ADR-0359）：帶對話、編號、還在不在跑與派工完成的時間', () => {
+    const group: ToolStep = {
+      id: 'call_g', tool: 'dispatch_subagent_group', args: { subtasks: [{ goal: '甲' }, { goal: '乙' }] },
+      status: 'success', finishedAt: 9,
+    };
+    render(
+      <SubagentSessionContext.Provider value="s1">
+        <RunningSubagentsContext.Provider value={[running('call_g#2')]}>
+          <ToolStepTracker steps={[group]} />
+        </RunningSubagentsContext.Provider>
+      </SubagentSessionContext.Provider>,
+    );
+    expect(screen.getAllByTestId('steps').map(node => JSON.parse(node.textContent ?? ''))).toEqual([
+      { sessionId: 's1', callId: 'call_g#1', label: 'sub1', running: false, dispatching: false, dispatchedAt: 9 },
+      { sessionId: 's1', callId: 'call_g#2', label: 'sub2', running: true, dispatching: false, dispatchedAt: 9 },
+    ]);
+  });
+
+  it('派工還在跑：告訴步驟區塊，排隊的才不會寫成沒有紀錄；還在等核准的沒有步驟', () => {
+    const step: ToolStep = { id: 'c', tool: 'dispatch_subagent', args: { goal: 'g' }, status: 'running' };
+    const view = (status: ToolStep['status']) => (
+      <SubagentSessionContext.Provider value="s1"><ToolStepTracker steps={[{ ...step, status }]} /></SubagentSessionContext.Provider>
+    );
+    const { rerender } = render(view('running'));
+    expect(JSON.parse(screen.getByTestId('steps').textContent ?? '')).toMatchObject({ dispatching: true });
+    rerender(view('awaiting_approval'));
+    expect(screen.queryByTestId('steps')).not.toBeInTheDocument();
+  });
+
+  it('不在訊息列表裡（不知道是哪一段對話）就沒有步驟', () => {
+    renderWith([background('call_1', 'g')], []);
+    expect(screen.queryByTestId('steps')).not.toBeInTheDocument();
   });
 
   it('群組：每一項用 <編號>#<序號> 對上，各自顯示還在跑', () => {

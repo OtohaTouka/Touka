@@ -1,13 +1,13 @@
 // src/components/chat/ToolGroupRow.tsx
 "use client";
 
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight, Wrench } from 'lucide-react';
 import type { ToolStep } from '@/lib/tree_history';
 import type { TurnNotice } from '@/lib/chat/turnNotices';
 import { ToolStepTracker } from './ToolStepTracker';
-import { useRunningSubagents } from './RunningSubagentsContext';
+import { KeepToolGroupOpenContext, useRunningSubagents } from './RunningSubagentsContext';
 import { subagentCallIds } from './SubagentCard';
 
 /** 收成一行時摘要最多列幾個工具名稱。 */
@@ -58,6 +58,7 @@ interface ToolGroupRowProps {
 export function ToolGroupRow({ steps, notes }: ToolGroupRowProps) {
   const { t } = useTranslation();
   const [chosen, setChosen] = useState<boolean | null>(null);
+  const keepOpen = useCallback(() => setChosen(true), []);
   const running = useRunningSubagents();
   const counts = countSteps(steps, step => subagentCallIds(step).some(id => running.some(row => row.call_id === id)));
   const attention = Object.values(counts).some(count => count > 0);
@@ -93,7 +94,11 @@ export function ToolGroupRow({ steps, notes }: ToolGroupRowProps) {
         {open ? <ChevronDown className="w-3.5 h-3.5 shrink-0" /> : <ChevronRight className="w-3.5 h-3.5 shrink-0" />}
       </button>
       {/* 打開與收起用同一個元件：收起時還在等人的那幾列是同一份（填到一半的表單、倒數都留著） */}
-      {(open || waiting.length > 0) && <ToolStepTracker steps={open ? steps : waiting} notes={notes} />}
+      {(open || waiting.length > 0) && (
+        <KeepToolGroupOpenContext.Provider value={keepOpen}>
+          <ToolStepTracker steps={open ? steps : waiting} notes={notes} />
+        </KeepToolGroupOpenContext.Provider>
+      )}
     </div>
   );
 }

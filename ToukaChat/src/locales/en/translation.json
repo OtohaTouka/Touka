@@ -2171,7 +2171,25 @@
       "mode_group": "Waits for all of them to finish",
       "running_count": "Subagents running: {{count}}",
       "goal_hidden": "Incognito chat: goal not shown",
-      "separator": ": "
+      "separator": ": ",
+      "steps": "What the subagent did",
+      "steps_counted": "What the subagent did (steps: {{count}})",
+      "no_steps": "Used no tools",
+      "no_steps_yet": "No tools used yet",
+      "output_failed": "Could not be read; close and open it to try again",
+      "step_unfinished": "Not finished",
+      "steps_dropped": "Too many steps; not recorded: {{count}}",
+      "loading": "Loading…",
+      "read_failed": "Could not be read; trying again automatically",
+      "not_started": "No record yet: it starts when its turn comes, and stays empty if this turn was interrupted",
+      "no_record": "No record of this subagent (removed after 7 days; incognito ones after 2 hours or when Touka restarts)",
+      "replaced": "This record was replaced by a newer subagent with the same id",
+      "outcome_done": "Result: done",
+      "outcome_partial": "Result: partly done or not confirmed",
+      "outcome_failed": "Result: failed",
+      "outcome_cancelled": "Result: cancelled",
+      "output": "Full output (characters: {{count}})",
+      "output_cut": "Too long; the middle was not kept"
     }
   },
   "dashboard": {

@@ -1,11 +1,11 @@
 # ADR-0359：子代理的完整結果與步驟看得見
 
-- 狀態：🚧 進行中（PR 1：靈魂拿得到完整結果、PR 2：記下子代理的步驟，2026-12-17 已實作；PR 3：卡片顯示步驟與完整結果，計畫中）
+- 狀態：✅ 已實作（2026-12-17；PR 1：靈魂拿得到完整結果、PR 2：記下子代理的步驟、PR 3：卡片顯示步驟與完整輸出）
 - 日期：2026-12-17
 - 決策者：維護者（2026-12-08，總覽板第 187 項「全部照建議」；2026-12-17「好，現在做」）
 - 相關：[ADR-0324](0324-subagent-results-out-of-agent-reach.md)（暫存的位置與清理）、[ADR-0318](0318-stop-timeout-failure-made-clear.md)（結果只留結尾）、[ADR-0342](0342-reply-text-and-tools-in-order.md)（子代理卡片）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（同步派工）、[ADR-0281](0281-tool-list-follow-ups.md)（靈魂的工具清單）、[ADR-0335](0335-dev-channel.md)（開發者通道回報 #3）
 - 修訂：ADR-0318（結果超過 4000 字時，另外給讀全文的編號）、ADR-0324（多兩個暫存資料夾，清理與檔名抽成共用）、ADR-0319（第 12 點：「最近結束」也列等它做完與群組裡另存了全文的）、ADR-0281（第 3 點：派工工具帶上讀取工具）、ADR-0342（子代理自己叫的工具與寫的字有紀錄可看）、ADR-0135（決策 #1：不像回報的 JSON 不當成回報塊）
-- 影響範圍：PR 1：`ToukaProxy/src/services/subagent_outputs.py`（新）、`services/temp_records.py`（新）、`services/subagent_results.py`、`tools/builtin/subagent_output.py`（新）、`tools/subagent_tools.py`、`services/subagent_registry.py`、`services/continuity_service.py`、`services/subagent_report.py`、`tools/mission_tools.py`、`tools/contracts.py`、`tools/builtin/schemas.py`、`tools/builtin/__init__.py`、`models/safety.py`、`utils/soul_tool_selection.py`、`config/auth_policies.json.example`、`main.py`、`services/agent_reset/primitives.py`、`services/gdpr_export_service.py`；PR 2：`services/subagent_runs.py`（新）、`routers/subagent_runs.py`（新）、`models/subagent_run.py`（新）、`utils/step_redaction.py`（新）、`tools/subagent_tools.py`、`services/subagent_outputs.py`、`routers/ui_sessions.py`、`main.py`、兩份清單
+- 影響範圍：PR 1：`ToukaProxy/src/services/subagent_outputs.py`（新）、`services/temp_records.py`（新）、`services/subagent_results.py`、`tools/builtin/subagent_output.py`（新）、`tools/subagent_tools.py`、`services/subagent_registry.py`、`services/continuity_service.py`、`services/subagent_report.py`、`tools/mission_tools.py`、`tools/contracts.py`、`tools/builtin/schemas.py`、`tools/builtin/__init__.py`、`models/safety.py`、`utils/soul_tool_selection.py`、`config/auth_policies.json.example`、`main.py`、`services/agent_reset/primitives.py`、`services/gdpr_export_service.py`；PR 2：`services/subagent_runs.py`（新）、`routers/subagent_runs.py`（新）、`models/subagent_run.py`（新）、`utils/step_redaction.py`（新）、`tools/subagent_tools.py`、`services/subagent_outputs.py`、`routers/ui_sessions.py`、`main.py`、兩份清單；PR 3：`ToukaChat/src/components/chat/SubagentSteps.tsx`（新）、`ToolStepRow.tsx`（從 `ToolStepTracker.tsx` 拆出）、`SubagentCard.tsx`、`RunningSubagentsContext.tsx`、`hooks/useSubagentRun.ts`（新）、`lib/chat/subagentRun.ts`（新）、兩份翻譯
 
 ## 背景
 
@@ -35,9 +35,12 @@
 11. **兩個只讀入口。** `GET /v1/ui/sessions/{對話}/subagent-run?call_id=…` 回步驟，`…/subagent-run/output` 回完整輸出；分開是因為前一個在跑的時候每幾秒查一次。
 12. **誰看得到：和工作狀態同一個判斷**（`subagent_visible`，ADR-0342 決定 14）。看得到派它的靈魂才看得到；無痕的只給送出那一輪的人，其他主人、管理員、診斷員與代理人都不給。看不到和沒有紀錄，回的內容、標頭與狀態碼一樣（花的時間沒有刻意拉平）。
 
-### PR 3（計畫中）
+### PR 3：卡片看得到
 
-聊天裡的子代理卡片顯示這些步驟與完整輸出。
+13. **每個子代理下面一塊「子代理做了什麼（N 步）」。** 群組是每一項各一塊。開合和工具組一樣：還在跑時自己打開、跑完自己收起，使用者按過就照使用者的。在裡面按開步驟或完整輸出也算按過，連外面的工具組都不自己收：不然正在讀的內容，子代理一結束就跟著不見。派工還在等人核准時沒有這一塊（還沒派出去）；群組裡排隊的寫還沒有紀錄、輪到它才開始記。打開看得到步驟（失敗與沒有執行的寫原因；子代理被停或逾時時還沒有結果的，寫沒有做完）、幾步沒記、結果種類，以及按開才讀的「完整輸出（N 字）」。
+14. **只能看。** 用主代理同一個步驟列（`ToolStepRow`），但不畫審批卡與表單；解析時就不帶那些資料。子代理要人核准的動作照舊直接擋下。
+15. **打開才讀。** 打開時讀一次；還在跑或排隊時每 3 秒讀一次，分頁看不見時不讀；工作狀態說它停了、紀錄也寫完了就停。讀不到時留著上一次的，寫「讀不到，會自動再試」，每 10 秒再讀一次，收起來就停。
+16. **同編號的新派工不充數。** 紀錄開始的時間比派工那一步完成晚超過 60 秒，就是後來同編號的派工，寫「這筆紀錄被同編號的新派工蓋掉了」，不拿別次的步驟來顯示（背景派工本來就會晚一點點開始，所以留 60 秒）。
 
 ## 後果
 
@@ -57,7 +60,11 @@
 - 遮罩認樣式和鍵名；認不出來的金鑰仍會留在步驟與輸出裡（種類見 `SECURITY.md`）。反過來，程式碼裡 `API_KEY=…`、`token = "…"` 這類寫法在畫面上也會被遮。主代理那一列（派工的參數與結果）照舊不遮。
 - 群聊裡，成員靈魂的主人打不開別人開的那段對話，但看得到自己的靈魂派出的子代理（工作狀態本來就是這樣，決定 14）。
 - Touka 停止或重啟時，還在跑的與只放記憶體的步驟都沒有了。
-- 群組裡排隊的子代理，輪到才開始記（同 ADR-0342）。
+- 群組裡排隊的子代理，輪到才開始記（同 ADR-0342）；畫面照實寫。
+- 60 秒內又有同編號的派工時，畫面分不出來，會顯示新的那一次。
+- 步驟每 3 秒更新，不是即時的；還在跑時看不到它正在寫的字。
+- 群組的目標很長（整組參數超過 500 字），而那一輪是後端存檔的（分頁關著、心跳、社群平台），重新整理後沒有這張卡片，步驟也就看不到（ADR-0342 的既有限制：參數存成截短的文字）。
+- 編號會重複的連線，群組裡還在排隊的那一項，輪到之前可能先顯示上一次同編號的紀錄。
 - 隔離層級是 none 時，經人核准的未隔離指令寫得到這兩個資料夾；不受專案限制的身分把專案登記在涵蓋 data 的位置時也是（同 ADR-0324）。
 - 無痕的全文在 Touka 重啟後就沒有了，靈魂會收到「不存在」的說明。
 

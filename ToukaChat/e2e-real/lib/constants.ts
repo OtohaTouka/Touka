@@ -65,6 +65,8 @@ export const MCP_RECONNECTS_LOG = path.join(OUTPUT_DIR, "mcp-reconnects.log");
 export const SUBAGENT_GOAL = "實際驗證：子代理的目標";
 // 子代理卡片（ADR-0342 PR B）：每個情境的目標後面帶不同的字，Token Usage 才分得出是哪一次
 export const SUBAGENT_HOLD_GOAL = "實際驗證：扣住的子代理";
+export const MISSING_FILE = "e2e-no-such-file.txt";
+export const SUBAGENT_STEPS_GOAL = "實際驗證：看步驟的子代理 E2E_SEQ_LOOK_AROUND:step";
 // 子代理的完整結果（ADR-0359）：目標帶這個字，假模型就回一段超過結果欄上限（4000 字）的文字
 export const LONG_REPLY_REQUEST = "E2E_LONG_REPLY";
 export const LONG_REPLY_HEAD = "長回覆的開頭記號";
@@ -144,6 +146,8 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
     args: () => ({ questions: [{ question: ASK_QUESTION, options: [ASK_ANSWER, "停下"] }], _timeout: 3 }),
   },
   E2E_CALL_SUBAGENT: { tool: "dispatch_subagent", args: () => ({ goal: SUBAGENT_GOAL }) },
+  // 派一個會用兩個工具的子代理，它每個工具做完後扣住（ADR-0359）
+  E2E_CALL_SUBAGENT_STEPS: { tool: "dispatch_subagent", args: () => ({ goal: SUBAGENT_STEPS_GOAL }) },
   E2E_CALL_SUBAGENT_HOLD: { tool: "dispatch_subagent", args: (tag) => ({ goal: subagentHoldGoal(tag) }) },
   // 派一個會寫專案檔的子代理，子代理自己的第一次模型呼叫先扣住（sub-wait，ADR-0341 修訂）
   E2E_CALL_SUBAGENT_PROJECTWRITE: {
@@ -209,6 +213,11 @@ const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   ],
   // 之後的回合再讀一次：編號只能從 <continuity> 拿
   E2E_SEQ_READ_AGAIN: [{ tool: "read_subagent_output", args: { output_id: OUTPUT_ID_SLOT } }],
+  // 子代理自己用的：讀一個不存在的檔（失敗），再找檔案（沒有符合的也算成功）
+  E2E_SEQ_LOOK_AROUND: [
+    { tool: "read", args: { scope: "personal", path: MISSING_FILE } },
+    { tool: "find", args: { scope: "personal", pattern: "*.txt" } },
+  ],
   // 連派 4 次子代理（Auto 會送審）：前 3 次審查員轉人、人按拒絕，第 4 次熔斷不送審（ADR-0355）
   E2E_SEQ_REVIEW_BREAKER: Array.from({ length: 4 }, () => ({ tool: "dispatch_subagent", args: { goal: SUBAGENT_GOAL } })),
 };
