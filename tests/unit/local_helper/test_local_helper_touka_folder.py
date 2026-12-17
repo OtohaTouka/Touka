@@ -738,6 +738,23 @@ def test_a_look_that_started_earlier_does_not_replace_a_newer_answer(bench) -> N
     assert bench.watch.verdict == TOO_OPEN
 
 
+def test_a_refusal_just_shown_is_not_wiped_by_an_earlier_look(bench) -> None:
+    bench.run()
+
+    def late(_mounts: tuple[str, ...] | None) -> Verdict:
+        bench.now += 1
+        bench.watch._look = lambda _mounts: UNREADABLE
+        assert bench.watch.look_now() == FOLDER_UNREADABLE
+        return Verdict(None)
+
+    bench.watch._look = late
+    bench.after(600)
+    assert bench.watch.verdict == UNREADABLE
+    # 讀不到一次也還記著：30 秒後再看，又讀不到就算數
+    bench.after(30)
+    assert bench.watch.problem() == FOLDER_UNREADABLE
+
+
 def test_the_button_looks_again_right_away(bench) -> None:
     bench.run()
     bench.result = TOO_OPEN

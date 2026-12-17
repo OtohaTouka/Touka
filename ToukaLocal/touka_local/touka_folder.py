@@ -352,6 +352,7 @@ class FolderWatch:
         self._lock = threading.Lock()
         self._answer: _Answer | None = None
         self._shown = Verdict(None)
+        self._latest = 0.0
         self._missed = False
         self._next_at = 0.0
         self._asked: tuple[str, ...] | None = None
@@ -427,16 +428,18 @@ class FolderWatch:
             logger.exception("checking the Touka folder failed")
             verdict = Verdict(FOLDER_UNREADABLE)
         with self._lock:
+            if started < self._latest:
+                # 背景和「開始租約」可能同時在看：比較早開始的整個不算
+                return verdict
+            self._latest = started
             unreadable = verdict.code == FOLDER_UNREADABLE
             first_miss = unreadable and not self._missed
             self._missed = unreadable
-            # 偶爾讀不到一次不算：留著上一次的結果（時間不更新），很快再看。
-            # 背景和「開始租約」可能同時在看：比較早開始的不蓋掉比較晚的
-            newer = self._answer is None or started >= self._answer.at
-            if newer and not first_miss:
+            # 偶爾讀不到一次不算：留著上一次的結果（時間不更新），很快再看
+            if not first_miss:
                 self._answer = _Answer(verdict, mounts, started)
             # 剛拒絕開租約的人，馬上看得到是哪一項讀不到
-            if newer and (on_the_spot or not first_miss):
+            if on_the_spot or not first_miss:
                 self._shown = verdict
             soon = verdict.code is not None
             self._next_at = self._clock() + (LOOK_AGAIN_SECONDS if soon else LOOK_EVERY_SECONDS)

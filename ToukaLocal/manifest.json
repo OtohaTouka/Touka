@@ -37,7 +37,7 @@
     "touka_local/service.py": "1859af6d9b3d326ac0b0a0a915c7d857bda656992a8f187ca2365ea242b708d4",
     "touka_local/settings.py": "7cb908082dd8daa1d128f9eeffb15f8b5888ca3266d7b4e46e94a7b23779453a",
     "touka_local/signing.py": "a9a131e79ded53b75618486ff0a868af46efec44da623c8509df4f6f58f38531",
-    "touka_local/touka_folder.py": "2980cdc826256d51e43074c2b8a3443c0b0a98c65e5311cd5cdce794eb96fccd",
+    "touka_local/touka_folder.py": "564d6f34993c28b5b4ceedaf5d3f53de6a5d79d0f785431e8179a1c0404dac84",
     "touka_local/tray.py": "c9503f0fd9603d94e4774ed13ea008613eb0977282ec0c4d3b8c989fce7adac0",
     "touka_local/update_choices.py": "ecf95d6a777345b8e964970ed6f85bd2008af3c0f731202f2ca28e85041e433b",
     "touka_local/update_desk.py": "316f68f805776b325ecf1ef6901352a7ee04f43dc738403d7fdeaef32dc0bd36",
