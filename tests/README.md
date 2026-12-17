@@ -366,6 +366,8 @@ tests/
 | `unit/local_helper/test_local_helper_lease_panel.py` | ADR-0353 PR 3c-2：主視窗租約區（真 Tk、只在 Windows）：開租約的確認框、框開著時情況變了、收回 |
 | `unit/local_helper/test_local_helper_touka_folder.py` | ADR-0353 PR 4a：Touka 資料夾的權限：看哪些位置、怎樣算太寬、給人貼的指令、什麼時候看與結果留多久、主視窗的說明 |
 | `unit/local_helper/test_local_helper_touka_folder_windows.py` | ADR-0353 PR 4a：真的權限表與 Windows PowerShell（只在 Windows、只動暫存資料夾）：貼了指令真的收緊、認不得的識別碼、連結 |
+| `unit/local_helper/test_local_helper_cage.py` | ADR-0353 PR 4b：籠子的開放與收回（假的系統呼叫）：每一步當機一次、每次寫檔與系統呼叫失敗一次，重開後名單、紀錄、身分對得上 |
+| `unit/local_helper/test_local_helper_cage_windows.py` | ADR-0353 PR 4b：真的權限表（只在 Windows、只動暫存資料夾、不建身分）：逐項設定與整理、連結、硬連結、裝成連結的資料夾、README 的還原做法 |
 | `unit/local_helper/test_local_helper_display.py` | ADR-0312：小幫手視窗跟著螢幕縮放的倍數、字型選擇、宣告縮放失敗不影響服務 |
 | `unit/test_local_protocol_parity.py` | ADR-0312：小幫手和 Touka 兩份協議相同 |
 | `unit/test_local_bridge_folders.py` | ADR-0330：Touka 收下的開放名單：離線、等待、過期、新舊與重開、換配對清掉；版本不符說是哪一邊舊 |

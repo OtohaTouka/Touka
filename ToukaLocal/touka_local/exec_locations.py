@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from touka_local.errors import Refused
-from touka_local.paths import is_plain_absolute, join, related, same_path
+from touka_local.paths import anchor_of, is_plain_absolute, join, related, same_path
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -76,6 +76,7 @@ class LocationSources:
     - ``registry_values``：某個環境變數在 HKCU、HKLM 的原文（還沒展開，沒有就是空字串）。
     - ``environment``：這個程式自己的環境變數（名稱不分大小寫比對）。
     - ``expand``：展開 ``%VAR%``；出錯丟 ``OSError``。
+    - ``keeps_permissions``：這顆磁碟記不記得住權限；讀取出錯丟 ``OSError``。
     - ``resolve``：實際位置（解開連結與短檔名）；不存在回 None，其他錯誤丟 ``OSError``。
     """
 
@@ -87,6 +88,7 @@ class LocationSources:
     resolve: Callable[[str], str | None]
     profile_children: Callable[[], list[str]]
     is_reparse: Callable[[str], bool]
+    keeps_permissions: Callable[[str], bool]
 
 
 class ExecLocations:
@@ -102,6 +104,7 @@ class ExecLocations:
             for place in also:
                 blocked += self._with_real(place)
             real = self._real(path)
+            keeps = self._sources.keeps_permissions(anchor_of(path))
         except OSError as exc:
             # 說是哪一項讀不到，人才知道要修哪裡（例如 PATH 裡拔掉的隨身碟）
             where = exc.filename or next((a for a in exc.args if isinstance(a, str)), "")
@@ -111,6 +114,8 @@ class ExecLocations:
             raise Refused("not_real_place")
         if any(related(path, place) for place in blocked):
             raise Refused("exec_location")
+        if not keeps:
+            raise Refused("no_permissions")
 
     def blocked(self) -> list[str]:
         """這次要擋的全部位置（原寫法與實際位置）。讀不到丟 ``OSError``。"""

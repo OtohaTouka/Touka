@@ -319,7 +319,7 @@ def test_a_failed_save_leaves_the_list_unchanged(fs, book, monkeypatch) -> None:
     def boom(_file: object, _text: str) -> None:
         raise OSError(28, "disk full")
 
-    monkeypatch.setattr(grants_module, "durable_write_text", boom)
+    monkeypatch.setattr(grants_module, "durable_replace_text", boom)
     other = _dir(fs, "D:\\Other")
     with pytest.raises(OSError, match="disk full"):
         book.add(other, writable=True)

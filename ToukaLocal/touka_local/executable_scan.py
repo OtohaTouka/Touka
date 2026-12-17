@@ -10,7 +10,7 @@ import hashlib
 import logging
 import threading
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from touka_local.errors import Refused
 from touka_local.paths import (
@@ -61,6 +61,8 @@ class ScanResult:
     secrets: tuple[str, ...]
     special_acl: tuple[str, ...]
     odd_names: tuple[str, ...]
+    # 根目錄的磁碟區序號與檔案編號：確認時還要是同一個資料夾（ADR-0353 PR 4b）
+    identity: tuple[int, int] = (0, 0)
 
 
 def _odd(name: str) -> bool:
@@ -76,12 +78,15 @@ def scan_folder(
     special_acl: Callable[[str], bool],
     cancelled: Callable[[], bool] = lambda: False,
     progress: Callable[[int], None] | None = None,
+    inspect: Callable[[str, str], None] | None = None,
+    identity: tuple[int, int] = (0, 0),
 ) -> ScanResult:
     """唯讀走訪 ``path``，不跟隨連結。
 
     遇到連結、硬連結、讀不到的資料夾就拒絕（``detail`` 是相對路徑）。
 
-    權限只讀資料夾與自動執行檔（不讀每個檔，太慢）；讀不到也列出來。
+    權限只讀資料夾與自動執行檔（不讀每個檔，太慢）；讀不到也列出來。``inspect`` 有給時每一項都
+    另外用把手看一次（路徑、相對路徑），不對就由它丟 ``Refused``。
     """
     root = fs.lstat(path)
     if root is None or not root.is_dir:
@@ -106,6 +111,8 @@ def scan_folder(
                 raise Refused("too_many")
             if progress is not None and seen % PROGRESS_EVERY == 0:
                 progress(seen)
+            if inspect is not None:
+                inspect(full, "\\".join(here))
             found.note(full, here, info)
             if info.is_dir:
                 stack.append((full, here))
@@ -119,6 +126,7 @@ def scan_folder(
         secrets=tuple(sorted(found.secrets, key=str.casefold)),
         special_acl=tuple(sorted(found.special, key=str.casefold)),
         odd_names=tuple(sorted(found.odd, key=str.casefold)),
+        identity=identity,
     )
 
 
@@ -195,11 +203,11 @@ def _auto_run_item(
 
 
 class ScanJob:
-    """在背景執行緒走訪一次；視窗每隔一下來看 ``state()``（Tk 只能在主執行緒碰）。"""
+    """在背景執行緒走訪（或開放）一次；視窗每隔一下來看 ``state()``（Tk 只能在主執行緒碰）。"""
 
     def __init__(
         self,
-        scan: Callable[..., ScanResult],
+        scan: Callable[..., Any],
         *,
         spawn: Callable[[Callable[[], None]], None],
     ) -> None:
@@ -209,7 +217,7 @@ class ScanJob:
         self._lock = threading.Lock()
         self._cancel = threading.Event()
         self._seen = 0
-        self._result: ScanResult | None = None
+        self._result: Any = None
         self._refused: Refused | None = None
 
     def start(self) -> None:
@@ -220,7 +228,7 @@ class ScanJob:
         """要走訪停下；停下後 ``state()`` 是被拒絕、代碼 ``cancelled``。"""
         self._cancel.set()
 
-    def state(self) -> tuple[str, int, ScanResult | None, Refused | None]:
+    def state(self) -> tuple[str, int, Any, Refused | None]:
         """（狀態、看過幾項、結果、拒絕原因）。"""
         with self._lock:
             if self._result is not None:
@@ -245,7 +253,8 @@ class ScanJob:
             refused = Refused("internal")
         else:
             with self._lock:
-                self._seen = result.entries_seen
+                if isinstance(result, ScanResult):
+                    self._seen = result.entries_seen
                 self._result = result
             return
         with self._lock:

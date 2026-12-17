@@ -12,7 +12,15 @@ import hashlib
 from dataclasses import fields
 from pathlib import Path
 
-from touka_local import STATE_FORMAT, exec_records, lease, operations, settings, update_choices
+from touka_local import (
+    STATE_FORMAT,
+    cages,
+    exec_records,
+    lease,
+    operations,
+    settings,
+    update_choices,
+)
 from touka_local.executable_scan import AutoRunItem
 
 PACKAGE = Path(__file__).resolve().parents[3] / "ToukaLocal" / "touka_local"
@@ -21,8 +29,8 @@ WRITERS = {"durable_write_text", "durable_replace_text"}
 # 寫紀錄的每一個函式 → 內容的指紋（不含說明與註解）。多一個、少一個、寫的東西變了都會紅
 _WRITTEN: dict[str, str] = {
     "exec_records.py:ExecRecords._write": "eb6defee6a3a1c13",
-    "exec_records.py:ExecRecords.save_baseline": "7d0631d503f25c15",
-    "grants.py:GrantBook._commit": "93bb82cd2203e94c",
+    "exec_records.py:ExecRecords.save_baseline": "2cf0b3433377410e",
+    "grants.py:GrantBook._save": "d36ac161b6edcd06",
     "lease.py:LeaseBook._flush": "d223c1c80059a57d",
     "operations.py:Operations._write_journal": "7ca7f06cb648cf11",
     "rollback.py:VersionBook._point_to": "69648841ec019832",
@@ -32,8 +40,15 @@ _WRITTEN: dict[str, str] = {
     "settings.py:save_mode_reset": "2ef031fadf1340d2",
     "update_choices.py:UpdateChoices._save": "d0e7bb20a5362620",
 }
-# 不直接寫檔，但決定寫進去什麼
+# 不直接寫檔，但決定寫進去什麼；資料夾的權限與 Windows 裡的身分也算（ADR-0353 PR 4b）
 _SHAPES: dict[str, str] = {
+    "cage_api.py:WindowsCageApi.create_identity": "00c66cacba398a67",
+    "cage_api.py:WindowsCageApi.delete_identity": "7d556e9ec33ca7b0",
+    "cage_api.py:WindowsItem.set_permissions": "de1636af23dbf4f5",
+    "cage_folder.py:cage_sid": "e1f38267980db138",
+    "cage_folder.py:new_cage_name": "8425247efb960c46",
+    "cage_folder.py:permission_table": "bd753df3606114b4",
+    "cages.py:cage_entry": "5f63add0e492f515",
     "grants.py:_entry": "2d3ab05f7f4ce1cd",
     "lease.py:_text_for": "7701d84c3438a170",
     "operations.py:Operations._new_journal": "cf7472e6680f3a33",
@@ -43,7 +58,7 @@ _SHAPES: dict[str, str] = {
     "../install.py:update_settings": "a02c330943dbb25b",
 }
 _NAMES = {
-    "state format": 1,
+    "state format": 2,
     "settings": "settings.json",
     "grants": "grants.json",
     "key": "decision_key",
@@ -121,6 +136,22 @@ def test_what_the_baseline_rows_hold() -> None:
     ]
 
 
+def test_what_the_cage_rows_hold() -> None:
+    """``cage_entry`` 也用 ``asdict``；四種狀態的名稱舊版都要看得懂。"""
+    assert [field.name for field in fields(cages.Cage)] == [
+        "name",
+        "path",
+        "volume",
+        "file",
+        "state",
+        "identity",
+        "left",
+        "left_count",
+    ]
+    states = (cages.MAKING, cages.READY, cages.CLOSING, cages.SPENT, cages.WHOLE_FOLDER)
+    assert states == ("making", "ready", "closing", "spent", -1)
+
+
 def test_every_place_that_writes_a_record_is_known() -> None:
     assert _writers() == _WRITTEN
 
@@ -150,10 +181,10 @@ def test_the_names_and_formats_are_known() -> None:
 
 
 def test_a_changed_meaning_is_noticed() -> None:
-    """``acl_applied`` 從 false 變成 true 時，欄位沒變，意思變了。"""
+    """``acl_applied`` 的值變了時（4b 從 false 變成 true），欄位沒變，意思變了。"""
     source = (PACKAGE / "exec_records.py").read_text(encoding="utf-8")
-    assert source.count('"acl_applied": False') == 1
-    changed = source.replace('"acl_applied": False', '"acl_applied": True')
+    assert source.count('"acl_applied": True') == 1
+    changed = source.replace('"acl_applied": True', '"acl_applied": False')
     name = "ExecRecords.save_baseline"
     before = _digest(source, dict(_functions(ast.parse(source)))[name])
     assert _digest(changed, dict(_functions(ast.parse(changed)))[name]) != before

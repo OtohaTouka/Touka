@@ -10,3 +10,7 @@ class Refused(Exception):
         super().__init__(code)
         self.code = code
         self.detail = detail
+
+
+class InUse(OSError):
+    """別的程式正占著這一項（例如開著準備寫）。"""

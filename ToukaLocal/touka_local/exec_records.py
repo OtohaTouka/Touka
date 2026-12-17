@@ -145,17 +145,24 @@ class ExecRecords:
         return self._folder / BASELINE_FOLDER / f"{digest}.json"
 
     def save_baseline(self, scan: ScanResult) -> None:
-        """開放時存下走訪看到的自動執行檔。3b 時期還沒設權限（``acl_applied`` 是 false）。"""
+        """開放時存下走訪看到的自動執行檔（設好權限之後那一次）。"""
         payload = {
             "v": _FORMAT,
             "path": scan.path,
             "taken_at": scan.finished_at,
-            "acl_applied": False,
+            "acl_applied": True,
             "entries": [asdict(item) for item in scan.auto_run],
         }
         durable_write_text(
             self._baseline_file(scan.path), json.dumps(payload, ensure_ascii=True, indent=1)
         )
+
+    def has_baseline(self, path: str) -> bool:
+        """開放時存的基準還在；收回時一定先刪掉它。讀不到就當成沒有。"""
+        try:
+            return self._baseline_file(path).exists()
+        except OSError:
+            return False
 
     def drop_baseline(self, path: str) -> None:
         """收回時刪掉基準；刪不掉不影響收回（PR 4 讀到沒有名單的基準不會用）。"""

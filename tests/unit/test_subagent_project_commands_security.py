@@ -757,10 +757,13 @@ async def test_a_real_run_collects_after_its_turn_and_bills_the_soul(monkeypatch
     stream_id = await stream("s-parent")
     collected: list[Any] = []
     seen: dict[str, Any] = {}
-    release = asyncio.Event()
+    # 等訊號，不猜時間：走到這裡之前要先寫一次硬碟，忙碌的機器不只 0.05 秒
+    started, ended, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
     async def _stop(identity: AgentIdentity, *, error: Exception | None = None) -> int:
         collected.append(type(error))
+        if isinstance(error, ParentTurnEndedError):
+            ended.set()
         return 0
 
     async def _scope(*_args: Any) -> subagent_tools.SubagentScope:
@@ -770,6 +773,7 @@ async def test_a_real_run_collects_after_its_turn_and_bills_the_soul(monkeypatch
         ctx = PipelineContext()
         subagent_tools._mark_subagent_run(ctx, kwargs["base_ctx"], "做", kwargs["scope"])
         seen.update({key: ctx.get(key) for key in (PARENT_IDENTITY, PARENT_STREAM_ID)})
+        started.set()
         await release.wait()
         return "完成"
 
@@ -781,12 +785,13 @@ async def test_a_real_run_collects_after_its_turn_and_bills_the_soul(monkeypatch
         goal="做", parent_identity=SOUL, parent_request_id="p", model="m",
         base_ctx={**_parent(), "identity": SOUL}, parent_stream_id=stream_id,
     ))
-    await asyncio.sleep(0.05)
+    await asyncio.wait_for(started.wait(), WAIT_S)
+    await asyncio.sleep(0.05)  # 那一輪還在：監看已經看過幾次，都不能收
     assert seen == {PARENT_IDENTITY: SOUL, PARENT_STREAM_ID: stream_id}
     assert collected == []
     await stream_buffer_service.finish("s-parent", stream_id=stream_id)
-    await asyncio.sleep(0.05)
-    assert ParentTurnEndedError in collected and not run.done()
+    await asyncio.wait_for(ended.wait(), WAIT_S)
+    assert not run.done()
     release.set()
     await asyncio.wait_for(run, WAIT_S)
 

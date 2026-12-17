@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 from touka_local import exec_records as records_module
+from touka_local.cage_folder import new_cage_name
+from touka_local.cages import CLOSING, SPENT, Cage
 from touka_local.errors import Refused
 from touka_local.exec_records import (
     BASELINE_FOLDER,
@@ -94,6 +96,7 @@ def book(fs, env, tmp_path, clock, locations, records) -> GrantBook:
         clock=clock,
         exec_locations=locations,
         exec_records=records,
+        cage_ready=lambda _cage: True,
     )
     made.set_mount_roots([])
     return made
@@ -111,9 +114,26 @@ def _scan(path: str = COMFY, *, at: float = 1_000.0) -> ScanResult:
     )
 
 
+def _make(book: GrantBook, scan: ScanResult) -> Grant:
+    """開放在名單這一半做的事；籠子與權限那一半在 test_local_helper_cage.py。"""
+    path = book.check_can_add_executable(scan.path)
+    cage = Cage(new_cage_name(), path, 1, 1)
+    before, _old = book.start_reopening(path)
+    book.begin_executable(cage, scan, before)
+    book._exec_records.save_baseline(scan)
+    return book.finish_executable(cage.name, before)
+
+
+def _tidied(book: GrantBook) -> None:
+    """拿掉之後背景整理完的樣子。"""
+    for cage in book.cages():
+        if cage.state == CLOSING:
+            book.change_cage(cage.name, state=SPENT, identity=False)
+
+
 def _open_exec(fs, book: GrantBook, path: str = COMFY) -> Grant:
     fs.add_dir(path)
-    return book.add_executable(_scan(path))
+    return _make(book, _scan(path))
 
 
 # --- 名單檔的格式 ---------------------------------------------------------
@@ -122,9 +142,9 @@ def _open_exec(fs, book: GrantBook, path: str = COMFY) -> Grant:
 def test_an_executable_folder_is_saved_with_a_fourth_field(fs, book, tmp_path) -> None:
     _open_exec(fs, book)
     saved = json.loads((tmp_path / "grants.json").read_text(encoding="utf-8"))
-    assert saved == {
-        "grants": [{"name": "ComfyUI", "path": COMFY, "writable": True, "executable": True}]
-    }
+    assert saved["grants"] == [
+        {"name": "ComfyUI", "path": COMFY, "writable": True, "executable": True}
+    ]
 
 
 def test_without_executable_folders_the_file_keeps_three_fields(fs, book, tmp_path) -> None:
@@ -218,7 +238,7 @@ def test_a_stale_scan_must_be_redone(fs, book, clock) -> None:
     fs.add_dir(COMFY)
     clock.now = 1_000.0 + SCAN_VALID_SECONDS + 1
     with pytest.raises(Refused) as caught:
-        book.add_executable(_scan())
+        _make(book, _scan())
     assert caught.value.code == "scan_stale"
     assert book.grants() == []
 
@@ -227,7 +247,7 @@ def test_the_location_rules_run_when_opening(fs, book, locations) -> None:
     fs.add_dir(COMFY)
     locations.refused.add(COMFY)
     with pytest.raises(Refused) as caught:
-        book.add_executable(_scan())
+        _make(book, _scan())
     assert caught.value.code == "exec_location"
     assert book.grants() == []
 
@@ -246,7 +266,7 @@ def test_before_touka_reports_its_mounts_nothing_can_be_executable(
     )
     fs.add_dir(COMFY)
     with pytest.raises(Refused) as caught:
-        fresh.add_executable(_scan())
+        _make(fresh, _scan())
     assert caught.value.code == "mounts_unknown"
 
 
@@ -255,7 +275,7 @@ def test_without_location_rules_nothing_can_be_executable(fs, env, tmp_path) -> 
     plain.set_mount_roots([])
     fs.add_dir(COMFY)
     with pytest.raises(Refused):
-        plain.add_executable(_scan())
+        _make(plain, _scan())
 
 
 def test_a_git_clone_can_be_executable_but_not_an_ordinary_open(fs, book) -> None:
@@ -263,7 +283,7 @@ def test_a_git_clone_can_be_executable_but_not_an_ordinary_open(fs, book) -> Non
     with pytest.raises(Refused) as caught:
         book.add(COMFY, writable=True)
     assert caught.value.code == "git_project"
-    grant = book.add_executable(_scan())
+    grant = _make(book, _scan())
     assert grant.executable is True
     _revision, shown = book.snapshot()
     assert shown == [(grant, True)]
@@ -273,14 +293,14 @@ def test_a_git_project_above_still_refuses(fs, book) -> None:
     fs.add_dir("D:\\AI\\.git")
     fs.add_dir(COMFY)
     with pytest.raises(Refused) as caught:
-        book.add_executable(_scan())
+        _make(book, _scan())
     assert caught.value.code == "git_project"
 
 
 def test_a_writable_folder_can_be_made_executable_in_place(fs, book) -> None:
     fs.add_dir(COMFY)
     book.add(COMFY, writable=True)
-    grant = book.add_executable(_scan())
+    grant = _make(book, _scan())
     assert book.grants() == [grant]
     assert grant == Grant("ComfyUI", COMFY, writable=True, executable=True)
 
@@ -289,7 +309,7 @@ def test_overlapping_another_folder_is_still_refused(fs, book) -> None:
     fs.add_dir(f"{COMFY}\\output")
     book.add(f"{COMFY}\\output", writable=True)
     with pytest.raises(Refused) as caught:
-        book.add_executable(_scan())
+        _make(book, _scan())
     assert caught.value.code == "overlap"
 
 
@@ -358,7 +378,7 @@ def test_a_missing_record_is_written_when_taken_back(fs, book, records) -> None:
     assert records.paths() == (COMFY,)
 
 
-def test_taking_back_stops_if_the_missing_record_cannot_be_written(
+def test_a_record_that_cannot_be_written_does_not_stop_taking_it_back(
     fs, book, records, monkeypatch
 ) -> None:
     _open_exec(fs, book)
@@ -368,10 +388,8 @@ def test_taking_back_stops_if_the_missing_record_cannot_be_written(
         raise OSError
 
     monkeypatch.setattr(records, "remember", broken)
-    with pytest.raises(Refused) as caught:
-        book.shrink("ComfyUI", COMFY, "remove")
-    assert caught.value.code == "io_error"
-    assert book.grants()[0].executable is True
+    book.shrink("ComfyUI", COMFY, "remove")
+    assert book.grants() == []
 
 
 # --- 曾經可以跑程式的位置 ----------------------------------------------------
@@ -381,6 +399,7 @@ def test_taking_back_stops_if_the_missing_record_cannot_be_written(
 def test_an_ordinary_open_near_a_record_needs_a_scan(fs, book, path) -> None:
     _open_exec(fs, book)
     book.remove("ComfyUI")
+    _tidied(book)
     fs.add_dir(path)
     with pytest.raises(Refused) as caught:
         book.add(path, writable=True)
@@ -391,6 +410,7 @@ def test_an_ordinary_open_near_a_record_needs_a_scan(fs, book, path) -> None:
 def test_a_scan_of_a_subfolder_keeps_the_record_above(fs, book, records) -> None:
     _open_exec(fs, book)
     book.remove("ComfyUI")
+    _tidied(book)
     fs.add_dir(f"{COMFY}\\output")
     book.add(f"{COMFY}\\output", writable=True, scan=_scan(f"{COMFY}\\output"))
     assert records.paths() == (COMFY,)
@@ -399,6 +419,7 @@ def test_a_scan_of_a_subfolder_keeps_the_record_above(fs, book, records) -> None
 def test_a_scan_that_covers_the_record_clears_it(fs, book, records) -> None:
     _open_exec(fs, book)
     book.remove("ComfyUI")
+    _tidied(book)
     book.add("D:\\AI", writable=False, scan=_scan("D:\\AI"))
     assert records.paths() == ()
 
@@ -406,6 +427,7 @@ def test_a_scan_that_covers_the_record_clears_it(fs, book, records) -> None:
 def test_the_scan_must_be_of_the_same_folder(fs, book) -> None:
     _open_exec(fs, book)
     book.remove("ComfyUI")
+    _tidied(book)
     with pytest.raises(Refused) as caught:
         book.add(COMFY, writable=True, scan=_scan("D:\\Elsewhere"))
     assert caught.value.code == "needs_scan"
@@ -416,11 +438,11 @@ def test_a_full_record_refuses_new_executable_folders(fs, book, records) -> None
         records.remember(f"E:\\Old{index}")
     fs.add_dir(COMFY)
     with pytest.raises(Refused) as caught:
-        book.add_executable(_scan())
+        _make(book, _scan())
     assert caught.value.code == "records_full"
     assert len(records.paths()) == MAX_REVOKED_RECORDS
     records.forget("E:\\Old0")
-    assert book.add_executable(_scan()).executable is True
+    assert _make(book, _scan()).executable is True
 
 
 def test_unreadable_records_need_a_scan_everywhere(fs, book, records, tmp_path) -> None:
@@ -432,7 +454,7 @@ def test_unreadable_records_need_a_scan_everywhere(fs, book, records, tmp_path) 
     assert caught.value.code == "needs_scan"
     fs.add_dir(COMFY)
     with pytest.raises(Refused) as caught:
-        book.add_executable(_scan())
+        _make(book, _scan())
     assert caught.value.code == "records_unreadable"
 
 
@@ -450,6 +472,7 @@ def test_resetting_rebuilds_from_the_current_executable_folders(
 def test_touka_cannot_request_a_location_that_once_ran_programs(fs, book) -> None:
     _open_exec(fs, book)
     book.remove("ComfyUI")
+    _tidied(book)
     for path in (COMFY, f"{COMFY}\\output", "D:\\AI"):
         fs.add_dir(path)
         with pytest.raises(Refused) as caught:
@@ -540,7 +563,7 @@ def test_the_baseline_is_the_list_you_saw(fs, book, tmp_path) -> None:
         progress=lambda _n: None,
     )
     fs.add_file(f"{COMFY}\\.git\\hooks\\pre-commit", b"b")
-    book.add_executable(shown)
+    _make(book, shown)
     baseline = next((tmp_path / "exec" / BASELINE_FOLDER).glob("*.json"))
     saved = json.loads(baseline.read_text(encoding="utf-8"))
     assert [entry["rel"] for entry in saved["entries"]] == [item.rel for item in shown.auto_run]
@@ -620,6 +643,7 @@ def test_a_new_folder_is_not_made_when_the_records_are_full(fs, book, records) -
 def test_records_that_can_be_read_are_not_reset(fs, book, records) -> None:
     _open_exec(fs, book)
     book.remove("ComfyUI")
+    _tidied(book)
     with pytest.raises(Refused) as caught:
         book.reset_exec_records()
     assert caught.value.code == "records_readable"

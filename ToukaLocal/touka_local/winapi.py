@@ -216,28 +216,16 @@ def expand_environment(text: str) -> str:
     return buffer.value
 
 
-def long_path(path: str) -> str:
-    """把 8.3 短檔名換成完整名稱。出錯丟 ``OSError``。"""
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.GetLongPathNameW.argtypes = (wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD)
-    kernel32.GetLongPathNameW.restype = wintypes.DWORD
-    buffer = ctypes.create_unicode_buffer(_MAX_TEXT_CHARS)
-    length = kernel32.GetLongPathNameW(path, buffer, _MAX_TEXT_CHARS)
-    if length == 0 or length > _MAX_TEXT_CHARS:
-        raise OSError(ctypes.get_last_error(), path)
-    return buffer.value
-
-
 def real_location(path: str) -> str | None:
     """實際位置：解開 junction、符號連結與短檔名。不存在回 None，其他錯誤丟 ``OSError``。
 
-    一定要 ``strict=True``：不加時遇到拒絕存取會悄悄回一半解析的路徑。
+    一定要 ``strict=True``：不加時遇到拒絕存取會悄悄回一半解析的路徑。短檔名這一步就解開了，不用
+    ``GetLongPathNameW``：它要列上一層，別的程式拿著上一層不放時會一直等，主視窗也會停住。
     """
     try:
-        resolved = ntpath.realpath(path, strict=True)
+        return ntpath.realpath(path, strict=True)
     except FileNotFoundError:
         return None
-    return long_path(resolved)
 
 
 # 權限特殊的子項（ADR-0353 PR 3b）：不沿用上層，或自己明確開放給大群組
