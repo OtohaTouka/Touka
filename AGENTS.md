@@ -52,13 +52,11 @@
 ---
 ## 🔄 文件協議：任務前讀 (a) → 任務中查 (b) → 任務後更新 (c)
 
-每個任務的三個階段都有對應的文件動作（對齊標準開發循環）：
-- **(a) 任務前讀**：見下方「任務前文件閱讀協議」——動手前先讀對的文件。
 - **(b) 任務中查**：實作過程中遇到 SSOT / 介面 / 架構疑問，**立即查對應文件或詢問使用者，嚴禁自行假設**；文件有衝突或不清楚時當場提出。
-- **(c) 任務後更新**：見下方「任務後文件更新協議」——改動完成後同步更新文件，並由守衛執法。
 
 **ToukaDev 流程問題紀錄**（只適用於使用 ToukaDev 開發方法論 Skill 的維護者；外部貢獻者不需要。這是開發方法論的 Skill，不是產品的 `config/skills/`）
 - 流程或規則出問題時（照做或沒照做而出重大錯誤或差點出事、問題到合併後或由人類才發現、人類表示流程造成困擾或對同一件事第二次糾正、某個步驟花了成本卻沒有作用），記錄到主要專案資料夾的本機 `.toukadev/lessons/`，格式依 improvement-loop Skill；紀錄不是授權，依紀錄修改規則只能經人類啟動並逐條核准的改進任務進行。
+- 產品程式新增超過 1,000 行（不算測試、文件、lock 與自動產生的檔）的 PR，照 dev-workflow 多一次 Gemini 4 Neon 審查；每次送出前照禁令 61 取得同意。
 
 ---
 
@@ -92,7 +90,7 @@
 | 架構層變動（新 SSOT、新守衛等） | 在 `docs/architecture/adr/` 新建 ADR，並更新 `adr/README.md` |
 | 配給 ADR 編號（在程式/測試/文件引用 `ADR-NNNN`） | **ADR 編號主權**：必須**同步**建立 `docs/architecture/adr/NNNN-*.md` 並補 `adr/README.md` 索引列；編號連續無跳號，**嚴禁**引用尚未建檔的編號（Guard #28 `guard_adr_integrity.py` 自動執法） |
 | API 行為變化（影響前端整合） | 對應 `*_INTERFACE.md` 的相關章節 |
-| 重大功能（影響禁令或核心守則） | `AGENTS.md` 對應章節與 `HANDOVER.md` 對應章節；若是歷史記錄則寫入 `docs/CHANGELOG.md` |
+| 重大功能（影響禁令或核心守則） | `AGENTS.md` 對應章節與 `HANDOVER.md` 對應章節；歷史記錄在 `docs/changelog/entries/` 新增一檔（每個 PR 一檔） |
 | 新增測試檔 | `tests/README.md` 加一列（檔名、說明；不寫案例數，ADR-0278） |
 
 常駐文件上限：`AGENTS.md` 40,000、`HANDOVER.md` 10,240 位元組（Guard #46 只提醒），交班項目 30 天（見 `HANDOVER.md`「交班怎麼寫」）。
@@ -218,15 +216,14 @@ npm run package
 
 ### 3. 來回計算主權 (Round Count SSOT) ⭐
 *   **定義**：1 round = 1 個完整的 user+assistant pair。跳過 system/nudge；末尾未配對 user 不計入。
-*   **唯一 SSOT**：見禁令 27。
-*   **前端對等**：見禁令 27。
+*   **唯一 SSOT 與前端對等**：見禁令 27。
 *   **執法**：三處計算（`async_db.py` round_count、`legacy_store.py` message_count、`export-utils.ts` keepCount）已統一，不得各自為政。（ADR-0036）
 *   **插話**：插話存在 AI 回覆裡，不算回合。（ADR-0249）
 
 ### 4. 時間主權 (Time SSOT) ⭐
 *   **基準定址**: 全系統時間獲取操作必須通過 `src.utils.time_utils` (後端) 或 `src/lib/time_utils.ts` (前端) 的專屬窗口。
 *   **底層標準**：系統內部邏輯運算與資料庫標記一律遵守 **UNIX Epoch Time (int/ms 或 float/s)**。
-*   **執法機制**：由 `lint_ssot.py` (後端) 與 `guard_time.ts` (前端) 進行靜態檢查，嚴禁調用原生 `Date` 或 `datetime` API。
+*   **執法機制**：嚴禁調用原生 `Date` 或 `datetime` API；靜態檢查見禁令 43。
 *   **呈現標準**：僅在 UI、日誌輸出或 Prompt 注入時轉換為台北時間格式。嚴禁在業務邏輯中處理時區偏移。
 
 ### 4. 訊息呈現與 UX 韌性 (UX Continuity) ⭐
@@ -240,8 +237,6 @@ npm run package
 
 ### 6. SOLID 原則與 Middleware 結構
 〔模組：proxy〕脈衝走 Middleware Pipeline，Context 由上層注入。全文：docs/rules/proxy.md
-
-> 📋 歷史更新日誌請見 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ### 7. 資料結構與主權 (Data Structure & Sovereignty)
 *   **路徑主權隔離 (Path Sovereignty Isolation) ⭐**：系統實施 **「預設監獄」** 原則。
@@ -258,8 +253,6 @@ npm run package
 
 ### 9. 跨環境通訊適配 (Cross-Platform Adapting) ⭐
 〔模組：proxy、ide〕Agent 透過統一 Bridge 適配器與 Web、IDE 通訊。全文：docs/rules/proxy.md
-
-### 10. 脈衝自主演化 (Pulse-Based Self-Evolution)
 
 ### 11. 系統穩定性與韌性 (Resilience & Self-Healing) ⭐
 *   **配置自癒義務**: 系統支援自動引導 (Bootstrap)，遺失配置將由 `.example` 復原。Agent 嚴禁嘗試刪除這些自癒基準檔。

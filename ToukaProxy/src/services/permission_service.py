@@ -169,6 +169,9 @@ class PermissionService:
     def reset_for_test(self) -> None:
         """重置當前實例的狀態，並依據最新配置重新初始化 (SSOT)."""
         logger.info("🛡️ Resetting PermissionService instance for testing.")
+        # reset_singleton() 之後 PermissionService() 是另一個物件；不收回來，
+        # 之後的測試會讀到那一份的髒設定。
+        PermissionService._instance = self
         self._initialized = False
         self.__init__(force_init=True)
 

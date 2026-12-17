@@ -2,11 +2,11 @@
 
 範圍：`ToukaProxy/**`：API、工具、模型層、對話流程。
 
-這份只放這個範圍沒做完、有未解限制、做完還沒部署或要特別操作的事。總覽見 [HANDOVER](../../HANDOVER.md)，舊內容見 [封存](../changelog/handover-archive-2026-11.md)。做完一項就從這裡刪掉，紀錄寫進 [CHANGELOG](../CHANGELOG.md)。
+這份只放這個範圍沒做完、有未解限制、做完還沒部署或要特別操作的事。總覽見 [HANDOVER](../../HANDOVER.md)，舊內容見 [封存](../changelog/handover-archive-2026-11.md)。做完一項就從這裡刪掉，紀錄寫成 `changelog/entries/` 的一個檔（[寫法](../changelog/README.md)）。
 
 ## 現況
 
-- **子代理的完整結果與步驟（2026-12-17，ADR-0359；在分支，等下一版）**：放不下的全文存在 `data/temp/subagent_outputs` 7 天，靈魂用 `read_subagent_output` 讀，編號只在 `<continuity>` 留 2 小時；步驟與給畫面看的輸出（遮過金鑰）在 `data/temp/subagent_runs`，經 `GET /ui/sessions/{id}/subagent-run` 讀。三條派工路都經 `_settle` 與 `_put_away`，新的派工路也要。誰看得到只改 `routers/subagent_runs.subagent_visible`。遮金鑰只改 `utils/step_redaction`，樣式都要線性時間（它的測試有長文字）。畫面見 [Chat 交班](chat.md)。
+- **子代理的完整結果與步驟（2026-12-17，ADR-0359；在 `dev`）**：放不下的全文存在 `data/temp/subagent_outputs` 7 天，靈魂用 `read_subagent_output` 讀，編號只在 `<continuity>` 留 2 小時；步驟與給畫面看的輸出（遮過金鑰）在 `data/temp/subagent_runs`，經 `GET /ui/sessions/{id}/subagent-run` 讀。三條派工路都經 `_settle` 與 `_put_away`，新的派工路也要。誰看得到只改 `routers/subagent_runs.subagent_visible`。遮金鑰只改 `utils/step_redaction`，樣式都要線性時間（它的測試有長文字）。畫面見 [Chat 交班](chat.md)。
 - **審查員的熔斷跟著「這一輪」走、Manual 記帳不跳卡（2026-12-10，ADR-0354 PR-1）**：P7 的格放在請求 ctx（有人在場的聊天那一輪 `TURN_BREAKER_SCOPE`；子代理用派它那一輪的 `subagents`；沒人在場的執行用 `ReviewBreaker` 表、以對話為鍵）。同一格一次只問一個，等太久（300 秒）轉人。人核准審查員造成的卡只清連續次數。Manual 下有人在場、改這段對話自己清單的四個記帳動作不跳卡。
 - **Auto 審查員的新標準（2026-12-15，ADR-0356，第二批 PR-A）**：人在場、從網頁自己開始的那一輪在專用空間的專案裡跑指令、用 git 工具或派子代理時預設放行、有風險才轉人；條件只在 `services/attended_review.py` 判斷，缺一個就和原本逐字相同。改 `SYSTEM_PROMPT_ATTENDED` 要連測試的雜湊一起改、重新審查。上線後先看統計頁比較改之前後的卡數（看「資料從 X 開始」）。
 - **送出紀錄（2026-12-15，ADR-0357，第二批 PR-B0）**：「誰說的」只看 `human_sent_messages`（`admit_ui_stream` 寫），判斷在 `utils/owner_message.py`；不要從對話樹推論作者。授權清單：存放在 `utils/review_grants_db.py`，讀寫只走 `SessionService`；審查員的讀、記下、取消在 `services/review_grants.py`（PR-B2a，2026-12-16），哪些話能當依據在 `utils/grant_evidence.py`。改 `SYSTEM_PROMPT_ATTENDED` 或判決格式要連測試的雜湊與整份輸入一起改、重新審查。代理人用 `cite_owner_message` 請審查員看較早的那句（PR-B2b，2026-12-16）：審查員看到的話（`SentState.intent`）與找得到的話（`SentState.earlier`）都在開始那一輪的交易裡算好，之後不要再讀對話，也不要從請求的 `messages` 拿；一則話寫成什麼字只改 `user_intent.said_in`。`services/owner_citation.py` 找、`StreamEntry.citations` 放、送審時複製進 `GrantDesk.cited`。新增讓人說話的方式（開始一輪或進行中），不是寫送出紀錄，就是經過 `services/human_voice.py` 留下記號。還沒做：審查員判斷「以後／這次」準不準沒有實測（禁令 61）。注意：先後比 `review_seq`，範圍比專案世代，每次用到都重讀 `project_scope_now`；在對話資料庫建新的觸發器要登記 `KNOWN_TRIGGERS`；存序號的表要在還原失效的同一個交易一起清（還原後序號從頭算）。
