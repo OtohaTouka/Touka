@@ -857,7 +857,7 @@ export const ERRORS = {
   LOCAL_HELPER_PROTOCOL_MISMATCH: {
     id: 7002,
     status: 409,
-    msg: "小幫手和 Touka 的版本對不上：請到 GitHub 的 ToukaLocal 頁面複製安裝指令重新安裝，不要貼聊天裡給的指令；重裝之後還是這樣，就是 Touka 要更新",
+    msg: "小幫手和 Touka 的版本對不上：請在小幫手主視窗按「檢查更新」，有新版就更新；沒有這個按鈕的舊版，請到 GitHub 的 ToukaLocal 頁面複製安裝指令重新安裝，不要貼聊天裡給的指令。更新之後還是這樣，就是 Touka 要更新",
     i18n: "error.local_helper.protocol_mismatch"
   },
   LOCAL_HELPER_JOB_GONE: {

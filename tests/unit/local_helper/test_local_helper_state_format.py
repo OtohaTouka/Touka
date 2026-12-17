@@ -12,7 +12,7 @@ import hashlib
 from dataclasses import fields
 from pathlib import Path
 
-from touka_local import STATE_FORMAT, exec_records, lease, operations, settings
+from touka_local import STATE_FORMAT, exec_records, lease, operations, settings, update_choices
 from touka_local.executable_scan import AutoRunItem
 
 PACKAGE = Path(__file__).resolve().parents[3] / "ToukaLocal" / "touka_local"
@@ -25,11 +25,12 @@ _WRITTEN: dict[str, str] = {
     "grants.py:GrantBook._commit": "93bb82cd2203e94c",
     "lease.py:LeaseBook._flush": "d223c1c80059a57d",
     "operations.py:Operations._write_journal": "7ca7f06cb648cf11",
-    "rollback.py:VersionBook.switch_to": "2a24092317fce3ce",
+    "rollback.py:VersionBook._point_to": "69648841ec019832",
     "settings.py:save_settings": "6964949009beb621",
     "settings.py:save_decision_key": "ff3e312d02d8fa3f",
     "settings.py:save_mode_following": "8967a9d5b446606e",
     "settings.py:save_mode_reset": "2ef031fadf1340d2",
+    "update_choices.py:UpdateChoices._save": "d0e7bb20a5362620",
 }
 # 不直接寫檔，但決定寫進去什麼
 _SHAPES: dict[str, str] = {
@@ -52,6 +53,7 @@ _NAMES = {
     "revoked": ("exec_revoked.json", 1),
     "baselines": ("exec_baseline", 1),
     "journal": ".json",
+    "update": "update.json",
 }
 
 
@@ -143,6 +145,7 @@ def test_the_names_and_formats_are_known() -> None:
         "revoked": (exec_records.REVOKED_FILE, exec_records._FORMAT),
         "baselines": (exec_records.BASELINE_FOLDER, exec_records._FORMAT),
         "journal": operations._JOURNAL_SUFFIX,
+        "update": update_choices.UPDATE_FILE,
     } == _NAMES
 
 

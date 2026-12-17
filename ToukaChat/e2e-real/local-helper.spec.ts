@@ -60,11 +60,16 @@ async function openLocalHelperTab(page: Page): Promise<void> {
 }
 
 /** 扮小幫手輪詢。給了鑰匙就核對回覆原文的章（小幫手核對過才照做）。 */
-async function pollAsHelper(request: APIRequestContext, token: string, key?: Buffer) {
+async function pollAsHelper(
+  request: APIRequestContext,
+  token: string,
+  key?: Buffer,
+  protocol: number = PROTOCOL,
+) {
   const nonce = newNonce();
   const response = await request.post(POLL_URL, {
     headers: { "X-Touka-Local-Token": token },
-    data: { protocol: PROTOCOL, helper_version: "e2e", helper_nonce: nonce, lease: null },
+    data: { protocol, helper_version: "e2e", helper_nonce: nonce, lease: null },
   });
   if (key !== undefined && response.status() === 200) {
     expect(response.headers()[SIGNATURE_HEADER]).toBe(pollStamp(key, nonce, await response.body()));
@@ -103,6 +108,14 @@ test("設定頁配對：碼只顯示一次、小幫手連上看得到、解除�
   const key = Buffer.from(keyText, "base64url");
   await expect(page.getByText("已配對，小幫手沒有開著")).toBeVisible();
   await shot(page, info, "paired");
+
+  // 舊版小幫手連上：設定頁教人按小幫手的「檢查更新」（ADR-0358）。
+  // 放在正常連線之前：連上之後 20 秒內一律算已連線，看不到這句
+  expect((await pollAsHelper(request, token, undefined, PROTOCOL - 1)).status()).toBe(409);
+  await expect(page.getByText(/小幫手版本太舊：請在小幫手主視窗按「檢查更新」/)).toBeVisible({
+    timeout: 15_000,
+  });
+  await shot(page, info, "older-helper");
 
   await helloAsHelper(request, key);
   expect((await pollAsHelper(request, WRONG_TOKEN)).status()).toBe(401);

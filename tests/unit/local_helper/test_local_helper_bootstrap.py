@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 import install as installer
 import pytest
-from touka_local import SECURITY_LEVEL, STATE_FORMAT, __version__, versions
+from touka_local import RELEASABLE, SECURITY_LEVEL, STATE_FORMAT, __version__, versions
 from touka_local.protocol import PROTOCOL_VERSION
 
 from tests.unit.test_uv_dependency_cooldown import COOLDOWN_DAYS
@@ -52,8 +52,10 @@ def _bootstrap_text() -> str:
     return BOOTSTRAP.read_bytes().decode("utf-8-sig").replace("\r\n", "\n")
 
 
-def _helper_hashes() -> dict[str, str]:
-    block = re.search(r"^\$HelperFiles = \[ordered\]@\{\n(.*?)^\}", _bootstrap_text(), re.S | re.M)
+def _helper_hashes(text: str | None = None) -> dict[str, str]:
+    """清單；不給就是現在的 install.ps1，README 指的那個 commit 用它自己的。"""
+    text = _bootstrap_text() if text is None else text
+    block = re.search(r"^\$HelperFiles = \[ordered\]@\{\n(.*?)^\}", text, re.S | re.M)
     assert block, "install.ps1 找不到 $HelperFiles"
     pairs = re.findall(r"^    '([^']+)' = '([0-9A-F]{64})'$", block.group(1), re.M)
     assert len(pairs) == len(block.group(1).strip().splitlines()), "清單有看不懂的列"
@@ -136,6 +138,9 @@ def test_lf_hash_ignores_windows_line_endings() -> None:
 
 
 def test_readme_command_pins_the_current_bootstrap() -> None:
+    """還不能發布的版本不進 README（ADR-0358 B）：小幫手自己會叫人照那一頁重裝。"""
+    if not RELEASABLE:
+        pytest.skip("RELEASABLE 是 False：README 停在上一個發布的版本")
     assert _readme_line()["h"] == pins.file_sha256("install.ps1"), FIX_HINT
 
 
@@ -154,7 +159,7 @@ def test_readme_commit_serves_the_pinned_files() -> None:
     at_commit = _git("show", f"{line['c']}:ToukaLocal/install.ps1")
     assert at_commit.returncode == 0
     assert hashlib.sha256(at_commit.stdout).hexdigest().upper() == line["h"]
-    for relative, sha256 in _helper_hashes().items():
+    for relative, sha256 in _helper_hashes(at_commit.stdout.decode("utf-8-sig")).items():
         blob = _git("show", f"{line['c']}:ToukaLocal/{relative}")
         assert blob.returncode == 0, f"README 的 commit 上沒有 {relative}"
         assert hashlib.sha256(blob.stdout).hexdigest().upper() == sha256, (
@@ -207,7 +212,10 @@ def test_bootstrap_is_utf8_with_bom_and_lf() -> None:
 
 def test_bootstrap_only_talks_to_two_hosts() -> None:
     urls = re.findall(r"https?://[^\s'\"]+", _bootstrap_text())
-    allowed = ("https://www.python.org/ftp/python/", "https://raw.githubusercontent.com/OtohaTouka/Touka")
+    allowed = (
+        "https://www.python.org/ftp/python/",
+        "https://raw.githubusercontent.com/OtohaTouka/Touka",
+    )
     assert urls
     for url in urls:
         assert url.startswith(allowed), url
@@ -276,7 +284,7 @@ def test_bootstrap_sets_up_before_the_first_download() -> None:
         # 雜湊比對
         "    $actual = (Get-FileHash -LiteralPath $Target -Algorithm SHA256).Hash",
         "    if ($actual -ne $Sha256) {",
-        "        Get-Verified \"$RawBase/$Commit/ToukaLocal/$relative\" $target "
+        '        Get-Verified "$RawBase/$Commit/ToukaLocal/$relative" $target '
         "$HelperFiles[$relative]",
         "    Get-Verified $PythonUrl $zip $PythonSha256",
         # 不用系統管理員、只支援 x64、小幫手不能開著
