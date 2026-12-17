@@ -91,8 +91,8 @@ def _nested(value: Any, depth: int) -> str:
 def test_a_password_inside_a_json_string_is_masked(depth: int, value: str) -> None:
     """改檔工具的結果是 JSON，檔案內容在裡面再跳脫一層（審查時實測漏掉的）."""
     masked = sr.mask_text(_nested({"password": value, "path": "a.txt"}, depth))
-    assert value not in masked
-    assert value.split()[0] not in masked
+    for word in value.replace('"', " ").split():  # 引號後面的也不能漏
+        assert word not in masked
     assert "a.txt" in masked
 
 
