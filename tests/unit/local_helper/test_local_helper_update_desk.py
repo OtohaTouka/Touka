@@ -536,6 +536,17 @@ def test_why_a_download_failed_stays_when_the_daily_check_is_due(desk: Desk) -> 
     assert _ticks_until_a_check(desk) == RETRY_SECONDS
 
 
+def test_a_failed_download_is_not_looked_up_again_before_the_day_is_over(desk: Desk) -> None:
+    """按下去才失敗的，等人再按。"""
+    desk.github.publish("0.10.1")
+    desk.check()
+    checked = desk.now
+    desk.github.broken["fetch"] = Unreachable()
+    desk.press()
+    _ticks_until_a_check(desk)
+    assert 0 <= desk.now - checked - DAY_SECONDS < 60
+
+
 def test_a_new_version_is_told_once(desk: Desk) -> None:
     desk.github.publish("0.10.1")
     _automatic(desk)

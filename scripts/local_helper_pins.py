@@ -152,7 +152,7 @@ def main(argv: list[str] | None = None) -> int:
         print(one_line(arguments.commit, sha256))
         if arguments.release:
             init = blob_at(arguments.commit, f"ToukaLocal/{PACKAGE}/__init__.py")
-            if b"\nRELEASABLE = True" not in init:
+            if b"\nRELEASABLE = True\n" not in init:
                 parser.error("這個 commit 標成還不能發布（RELEASABLE）")
             base = "<dev 與 main 上 release.json 的 commit>"
             print(f"發布前看一次：git diff {base} {arguments.commit} -- ToukaLocal")
