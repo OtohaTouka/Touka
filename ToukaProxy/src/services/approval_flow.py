@@ -37,12 +37,14 @@ from src.services.approval_service import (
 from src.services.approval_stats import CardStatsTag, approval_stats, skip_for
 from src.services.hooks.events import neutralize_hook_text
 from src.services.hooks.notifications import notify_approval_card
+from src.services.hooks.stopping import request_stopped
 from src.services.hooks.tool_hooks import STOPPED_REASON
 from src.services.human_voice import human_spoke, remember_spoken
 from src.services.isolation.consent import ConsentKey, consent_ledger, consent_subject
 from src.services.isolation.policy import policy_level
 from src.services.isolation.profiles import authorize_derived_path, current_layout
 from src.services.isolation.status import isolation_monitor
+from src.services.parent_turn import own_turn_over
 from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
 from src.utils import card_text
 from src.utils.isolation_policy import (
@@ -587,15 +589,15 @@ def human_only_unavailable_error(name: str, reason: str | None, *, suggestion: s
 AUTO_REVIEW_DENIED_REASON = "auto_review_denied"
 
 
-def review_stopped_error(name: str, *, suggestion: str | None = None) -> str:
-    """輪到 Auto 審查時已按停止或這一輪已結束（ADR-0354）：不跳卡、不執行；停止不算被拒.
+def turn_stopped_error(name: str, *, suggestion: str | None = None) -> str:
+    """已按停止或這一輪已結束（ADR-0354、ADR-0318）：不跳卡、不開始下一步；停止不算被拒.
 
     ``suggestion`` 由執行器依情境給（子代理交回派它的主代理）；沒給用預設說法。
     """
     return tool_errors.build_tool_error(
         tool_errors.PERMISSION_DENIED,
-        f"This turn was stopped or has ended before the Auto reviewer decided on '{name}'; "
-        "it was not run.",
+        f"This turn was stopped or has ended; '{name}' was not run, or did not go on to its "
+        "next step.",
         suggestion=suggestion or "Do not retry; wait for the user's next message.",
         denied_tool=name,
         reason=STOPPED_REASON,
@@ -692,7 +694,8 @@ async def await_human_approval(
     卡上帶 Auto 審查員轉人的理由與「只有人能核准」標記（有值才帶，ADR-0246）；hook 要求人核准時
     另帶 hook 的理由（可為空字串，ADR-0292）。有預覽時卡上帶小幫手掃描到的清單，解算結果交給
     ``on_resolved``，由執行器判斷是不是配對的人看過整份清單才按的（ADR-0317）。``stopped``
-    說這一輪被停止了時，還在等的卡收成「已取消」（ADR-0318）。
+    說這一輪被停止了時，還在等的卡收成「已取消」（ADR-0318）；一開始就已經停止（例如審查員還在
+    想的時候按的）則不登記、不推卡、不通知，也沒有解算可記。
 
     卡上的參數照 ``card_fields``（這個工具宣告的欄位）與 ``card_reserved`` 排（ADR-0345）；
     預設上限下有沒有截斷交給 ``on_card_truncated``（執行器據此決定 MCP 的 ``human_approved``）。
@@ -700,6 +703,8 @@ async def await_human_approval(
     每張卡的結局記進核准卡統計（``stats`` 必填：為什麼跳卡、哪一種卡、無痕略過；ADR-0355）。
     推卡之後被取消記 ``abandoned``；推卡之前被取消不記。統計本身從不往外丟。
     """
+    if stopped is not None and stopped():
+        return "cancelled"
     trace = _CardTrace()
     try:
         verdict = await _card_round_trip(
@@ -830,11 +835,14 @@ async def note_human_rejection(
     """人按了拒絕或把卡關掉：這一輪算人又說了一次話（ADR-0356）；逾時不算.
 
     不記的話，代理人被拒後換個寫法再試，審查員看不到剛才那個「不」，會照預設放行。看著卡按停止也是
-    「不」：那一輪結束了，不用計數，但之前說的話不能再當長期授權的依據（ADR-0357）。
+    「不」：那一輪結束了，不用計數，但之前說的話不能再當長期授權的依據（ADR-0357）。沒按停止、只是
+    那一輪結束了（被新的一輪取代、超時）而收掉的卡不算。
     """
     if resolution.decision not in ("declined", "cancelled"):
         return
     stopped = resolution.resolver_id == STOPPED_RESOLVER
+    if stopped and not request_stopped(ctx):
+        return
     await (remember_spoken if stopped else human_spoke)(session_id, ctx.get(TURN_STREAM_ID))
 
 
@@ -948,6 +956,7 @@ class CommandApprover:
             human_only=human_only,
             on_card_shown=lambda: notify_approval_card(self._ctx, self.tool_name),
             on_resolved=lambda done: note_human_rejection(self._ctx, self._session_id, done),
+            stopped=lambda: own_turn_over(self._ctx),
         )
         if verdict == "approved":
             self._open.append((call_id, cmd))

@@ -563,7 +563,7 @@ def _stopped(monkeypatch: pytest.MonkeyPatch, session_id: str) -> None:
 
 async def test_a_stop_during_permission_request_keeps_the_card_and_tool_away(monkeypatch, hooks):
     hooks.configure({"PermissionRequest": [group()], "PermissionDenied": [group()]})
-    _stopped(monkeypatch, "s-hook")
+    hooks.http.during["PermissionRequest"] = lambda: _stopped(monkeypatch, "s-hook")
     recorder = Recorder()
     executor = executor_with(monkeypatch, {"write": recorder})
     result, events = await run_tool(executor, "write", dict(_WRITE), mode="Manual")
@@ -579,7 +579,7 @@ async def test_a_permission_request_deny_wins_over_a_stop(monkeypatch, hooks):
     hooks.http.bodies["PermissionRequest"] = _specific(
         "PermissionRequest", decision={"behavior": "deny"}
     )
-    _stopped(monkeypatch, "s-hook")
+    hooks.http.during["PermissionRequest"] = lambda: _stopped(monkeypatch, "s-hook")
     executor = executor_with(monkeypatch, {"write": Recorder()})
     result, _events = await run_tool(executor, "write", dict(_WRITE), mode="Manual")
     assert json.loads(result)["reason"] == "hook_denied"

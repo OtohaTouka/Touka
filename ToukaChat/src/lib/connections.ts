@@ -432,13 +432,17 @@ export async function fetchTouka(
     const cleanPath = path.startsWith('/') ? path : '/' + path;
     const { requestScope, nonStreaming, credentialEpoch: _credentialEpoch, ...requestOptions } = options;
     assertRequestScope(requestScope, proxyUrl, options);
+    // 一個請求只屬於送出它的那次登入：中途登出或換了帳號（別的分頁換的也算），不拿新的卡送出或重送，
+    // 晚到的 401 也不拿來判斷現在的登入（ADR-0144 修訂）。同一個人續期，世代不變。
+    const generation = _tokenGeneration;
+    const sameLogin = () => generation === _tokenGeneration;
 
     // 批1 ①：送出前 token 續期——已登入且 access token（將）過期時，先 single-flight
     // refresh 再送。根因：本機 LDH 對「帶過期人類 token」的請求不回 401，而是靜默降級成
     // DebugAgent；讓 token 永不過期抵達後端，LDH 就永不觸發（比 401-retry 可靠、比定時
     // timer 不受睡眠影響）。refresh 失敗只保留舊卡（由下方領卡防挾持 ② 兜住）。
-    const expiringCard = cardFor(proxyUrl);
-    if (expiringCard && !isAuthEndpoint(cleanPath) && isTokenExpired(expiringCard)) {
+    const cardAtStart = cardFor(proxyUrl);
+    if (cardAtStart && !isAuthEndpoint(cleanPath) && isTokenExpired(cardAtStart)) {
         await refreshAccessToken(proxyUrl);
     }
     assertRequestScope(requestScope, proxyUrl, options);
@@ -449,7 +453,7 @@ export async function fetchTouka(
     // 1. 送卡：從記憶體獲取並注入 Token (P4 fix: no longer localStorage)
     // usedModuleToken＝本請求帶的是「模組管理的人類卡」（呼叫端自帶 Authorization
     // 者除外）——僅這類請求適用修復 2 的 401 續期重送。
-    const moduleToken = cardFor(proxyUrl);
+    const moduleToken = sameLogin() ? cardFor(proxyUrl) : null;
     const usedModuleToken = !!moduleToken && !headers.has('Authorization');
     if (usedModuleToken) {
         headers.set('Authorization', `Bearer ${moduleToken}`);
@@ -499,16 +503,16 @@ export async function fetchTouka(
         // 但已失效，送出前續期攔不到）→ single-flight 續期一次並以新卡重送一次。
         // 續期也被判死時 refreshAccessToken 已清卡＋通知導回登入，這裡原樣回傳 401。
         // auth 端點除外：登入失敗等 401 是正常業務回應，不得觸發續期。
-        if (resp.status === 401 && usedModuleToken && !_retried && !isAuthEndpoint(cleanPath)) {
+        if (resp.status === 401 && usedModuleToken && sameLogin() && !_retried && !isAuthEndpoint(cleanPath)) {
             const freshToken = await refreshAccessToken(proxyUrl);
             assertRequestScope(requestScope, proxyUrl, options);
-            if (freshToken) {
+            if (freshToken && sameLogin()) {
                 return await fetchTouka(proxyUrl, path, options, true);
             }
         }
 
         // 僅在路徑尚未包含 /v1 且發生 404 時嘗試自動回退
-        if (resp.status === 404 && !cleanPath.startsWith('/v1')) {
+        if (resp.status === 404 && !cleanPath.startsWith('/v1') && (!cardAtStart || sameLogin())) {
             return await fetchTouka(proxyUrl, '/v1' + cleanPath, options, _retried);
         }
         return resp;
@@ -708,6 +712,7 @@ export async function fetchChatStream(
     try {
         // 批1 ①：proxy 串流送出前 token 續期（同 fetchTouka）——帶過期卡會被本機 LDH 靜默
         // 降級成 DebugAgent，使回合錯記在 DebugAgent 名下、側欄分組錯亂、模型顯示變 DebugAgent。
+        const generation = _tokenGeneration; // 這一則只屬於現在這次登入（同 fetchTouka）
         const expiringCard = cardFor(baseUrl);
         if (provider === 'proxy' && expiringCard && isTokenExpired(expiringCard)) {
             await refreshAccessToken(baseUrl);
@@ -716,7 +721,7 @@ export async function fetchChatStream(
         // 每次送出都重讀卡（修復 2 的 401 續期重送需以新卡重打）。
         const sendStream = async (): Promise<Response> => {
             if (provider === 'proxy') assertRequestScope(requestScope, baseUrl, { headers, signal });
-            const card = cardFor(baseUrl);
+            const card = generation === _tokenGeneration ? cardFor(baseUrl) : null;
             if (card) {
                 headers["Authorization"] = `Bearer ${card}`;
             }
@@ -743,10 +748,10 @@ export async function fetchChatStream(
 
         // 修復 2（ADR-0144）：帶模組卡串流被判 401 → single-flight 續期一次重送
         //（改密碼撤銷等「未過期但已失效」情境）。續期死＝handler 已通知導回登入，
-        // 走下方 !response.ok 的既有錯誤路徑（onError）。
-        if (provider === 'proxy' && response.status === 401 && cardFor(baseUrl)) {
+        // 走下方 !response.ok 的既有錯誤路徑（onError）。換了登入就不續期、不重送（同 fetchTouka）。
+        if (provider === 'proxy' && response.status === 401 && generation === _tokenGeneration && cardFor(baseUrl)) {
             const freshToken = await refreshAccessToken(baseUrl);
-            if (freshToken) {
+            if (freshToken && generation === _tokenGeneration) {
                 response = await sendStream();
             }
         }

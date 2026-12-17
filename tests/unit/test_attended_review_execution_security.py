@@ -18,6 +18,7 @@ from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.models.safety import AuthPoliciesConfig
 from src.models.session_persistence import PersistedStreamAdmission
+from src.services import approval_flow
 from src.services import attended_review as attended_mod
 from src.services import auto_reviewer as reviewer_module
 from src.services import tool_executor as executor_module
@@ -397,26 +398,30 @@ async def test_an_approved_card_keeps_the_new_prompt(
 
 
 @pytest.mark.parametrize(
-    ("resolution", "counted", "marked"),
+    ("resolution", "pressed_stop", "counted", "marked"),
     [
-        (ApprovalResolution("declined", resolver_id="human"), 1, 1),
-        (ApprovalResolution("cancelled", resolver_id="human"), 1, 1),  # 人把卡關掉
-        (ApprovalResolution("cancelled", resolver_id=STOPPED_RESOLVER), 0, 1),  # 看著卡按停止
-        (ApprovalResolution("timeout"), 0, 0),
-        (ApprovalResolution("accepted", resolver_id="human"), 0, 0),
+        (ApprovalResolution("declined", resolver_id="human"), False, 1, 1),
+        (ApprovalResolution("cancelled", resolver_id="human"), False, 1, 1),  # 人把卡關掉
+        (ApprovalResolution("cancelled", resolver_id=STOPPED_RESOLVER), True, 0, 1),  # 看著卡按停止
+        # 沒按停止，那一輪被取代或超時而收掉的卡（ADR-0318 2026-12-16 修訂）
+        (ApprovalResolution("cancelled", resolver_id=STOPPED_RESOLVER), False, 0, 0),
+        (ApprovalResolution("timeout"), False, 0, 0),
+        (ApprovalResolution("accepted", resolver_id="human"), False, 0, 0),
     ],
-    ids=["declined", "closed", "stopped", "timeout", "accepted"],
+    ids=["declined", "closed", "stopped", "turn_over", "timeout", "accepted"],
 )
 async def test_only_a_human_no_counts(
     monkeypatch: pytest.MonkeyPatch,
     turn: PipelineContext,
     resolution: ApprovalResolution,
+    pressed_stop: bool,
     counted: int,
     marked: int,
 ) -> None:
     """這一輪的計數與資料庫的記號（以後不能再請審查員看這之前的話）都要記."""
     noted = AsyncMock()
     monkeypatch.setattr(session_service, "note_human_spoke", noted)
+    monkeypatch.setattr(approval_flow, "request_stopped", lambda _ctx: pressed_stop)
     await note_human_rejection(turn, _SID, resolution)
     assert stream_buffer_service.human_inputs(_SID, turn[TURN_STREAM_ID]) == counted
     assert noted.await_count == marked

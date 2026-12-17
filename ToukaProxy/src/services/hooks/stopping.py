@@ -1,4 +1,4 @@
-"""這次執行有沒有被停止（ADR-0292）：hook 跑完之後、開始串流之前用.
+"""這次執行有沒有被停止（ADR-0292）：hook 跑完之後、開始串流之前、還沒開始的動作開始之前用.
 
 hook 可能跑上幾十秒；這段時間使用者按了停止、接著又送出下一則，下一則會清掉對話的中斷旗標
 （``MonitorLayer``、心跳每次開始時都會清）。所以這裡不只看旗標，也看這次執行自己的記號：
@@ -23,11 +23,17 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 STOP_BASELINE_KEY: Final[str] = "stop_baseline"
+_STOP_FIELDS: Final = ("session_id", STOP_BASELINE_KEY, "ui_pending")
 
 
 def stop_baseline(session_id: str) -> dict[str, int]:
     """執行開始時放進 ctx 的起點（清掉中斷旗標之後記）。"""
     return {STOP_BASELINE_KEY: rhythm_service.stop_count(session_id)}
+
+
+def stop_marks(ctx: Mapping[str, Any]) -> dict[str, Any]:
+    """只留判斷停止要用的欄位：背景指令帶著它走，不留住整個 ctx（交給 ``request_stopped``）。"""
+    return {key: ctx[key] for key in _STOP_FIELDS if key in ctx}
 
 
 def _session_id(ctx: Mapping[str, Any]) -> str | None:

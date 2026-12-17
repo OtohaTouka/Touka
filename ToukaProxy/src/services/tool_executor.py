@@ -49,7 +49,6 @@ from src.services.autonomy import autonomy_service
 from src.services.hooks.events import attach_to_tool_result, legacy_aliases
 from src.services.hooks.lifecycle import run_elicitation_hooks
 from src.services.hooks.notifications import notify_approval_card, notify_mcp_input
-from src.services.hooks.stopping import request_stopped
 from src.services.hooks.tool_hooks import (
     HOOK_DENIED_REASON,
     STOPPED_REASON,
@@ -70,7 +69,7 @@ from src.services.isolation.policy import (
 )
 from src.services.local_bridge import ACTION_NEEDING_CONFIRM
 from src.services.mission_conversation import board_conversation
-from src.services.parent_turn import parent_turn_active, review_should_stop
+from src.services.parent_turn import own_turn_over, parent_turn_active, review_should_stop
 from src.services.permission_service import permission_service
 from src.services.review_grants import words_taken_back
 from src.services.soul_service import soul_service
@@ -672,6 +671,19 @@ class ToolExecutor:
             on_card_truncated=on_card_truncated,
         )
 
+    async def _clear_unless_stopped(self, call: _ApprovalCall) -> _Clearance:
+        """核准段放行之後再看一次停止：還沒開始的工具不開始（ADR-0318 2026-12-16 修訂）。
+
+        不管是誰放行的（審查員、人、YOLO）；之後到交給工具之間只剩參數檢查與查專案。
+        """
+        clearance = await self._clear_for_execution(call)
+        if clearance.blocked is not None or not own_turn_over(call.ctx):
+            return clearance
+        stopped = approval_flow.turn_stopped_error(
+            call.name, suggestion=_review_denied_suggestion(call.ctx)
+        )
+        return _Clearance(blocked=await _emit_held(call, stopped, CODE_STOPPED))
+
     async def _clear_for_execution(self, call: _ApprovalCall) -> _Clearance:
         """政策、hook 與預覽之後，決定這次呼叫能不能跑（審查員、審批卡、沒人在場的拒絕）。
 
@@ -718,7 +730,7 @@ class ToolExecutor:
                 )
             elif review.code == CODE_STOPPED:
                 # 已按停止或這一輪已結束（ADR-0354）：不跳一張馬上又被收掉的卡
-                denied_text = approval_flow.review_stopped_error(
+                denied_text = approval_flow.turn_stopped_error(
                     call.name, suggestion=_review_denied_suggestion(call.ctx)
                 )
             else:
@@ -814,7 +826,7 @@ class ToolExecutor:
             on_card_shown=lambda: notify_approval_card(ctx, name),
             tool_preview=call.preview,
             on_resolved=settled,
-            stopped=lambda: request_stopped(ctx),
+            stopped=lambda: own_turn_over(ctx),
             card_fields=call.card_fields,
             card_reserved=call.card_reserved,
             on_card_truncated=card_truncated.append,
@@ -844,10 +856,11 @@ class ToolExecutor:
             ).to_result_sse()
         )
         await call.queue.put(None)
-        # 使用者按停止不算被拒（ADR-0292）：停止收掉的卡不發 PermissionDenied；
-        # 看解算者，卡片被關（/v1/tools/cancel）照舊發
+        # 使用者按停止不算被拒（ADR-0292）：停止收掉的卡（和已停止而沒跳的卡）不發
+        # PermissionDenied；看解算者，卡片被關（/v1/tools/cancel）照舊發
         denied_reason = tool_errors.extract_field(result_text, "reason")
-        if resolution is not None and resolution.resolver_id == approval_flow.STOPPED_RESOLVER:
+        closer = resolution.resolver_id if resolution else approval_flow.STOPPED_RESOLVER
+        if verdict == "cancelled" and closer == approval_flow.STOPPED_RESOLVER:
             denied_reason = STOPPED_REASON
         notify_permission_denied(ctx, call.hook_call, denied_reason)
         return _Clearance(blocked=result_text)
@@ -1169,7 +1182,7 @@ class ToolExecutor:
         # 核准（跳下面同一張人類卡，無人在場拒絕）；不能放行、不能改參數。
         pre_hooks = await run_pre_tool_hooks(ctx, hook_call)
         if pre_hooks.denied_text is not None:
-            logger.warning("🪝 PreToolUse hook blocked: %s -> %s", agent_id, name)
+            logger.warning("🪝 Not run (PreToolUse hook or stop): %s -> %s", agent_id, name)
             await queue.put(
                 ToolCallEvent(
                     call_id=call_id,
@@ -1214,7 +1227,7 @@ class ToolExecutor:
         preview: ToolPreview | None = previewed
 
         # 核准段（審查員、審批卡、沒人在場的拒絕）：不跑時事件與 hook 都已送完，直接回傳
-        clearance = await self._clear_for_execution(
+        clearance = await self._clear_unless_stopped(
             _ApprovalCall(
                 name=name,
                 args=args,
