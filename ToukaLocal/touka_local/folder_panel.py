@@ -21,7 +21,9 @@ if TYPE_CHECKING:
 COPY_LABEL: Final = "複製指令"
 AGAIN_LABEL: Final = "重新檢查"
 _WORKING_LABEL: Final = "檢查中……"
-_COPIED: Final = "指令複製好了。貼到 Windows PowerShell，按 Enter，等它跑完再關。"
+_COPIED: Final = (
+    "指令複製好了。貼到用系統管理員身分開的 Windows PowerShell，按 Enter，等它跑完再關。"
+)
 _WARNING_COLOR: Final = "#b00020"
 
 

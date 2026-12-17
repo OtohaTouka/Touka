@@ -154,14 +154,6 @@ def test_another_owner_is_its_own_reason(drive) -> None:
     assert verdict.command is None
 
 
-@pytest.mark.parametrize("owner", [ADMINS, SYSTEM, INSTALLER])
-def test_a_folder_made_by_an_administrator_says_so(drive, owner: str) -> None:
-    drive.access[TOUKA] = Access(owner, WIDE.entries)
-    assert drive.look().needs_admin
-    drive.access[TOUKA] = WIDE
-    assert not drive.look().needs_admin
-
-
 # --- 看哪些位置 ---
 
 
@@ -388,13 +380,16 @@ def test_a_flood_of_places_is_refused_without_reading_them(drive) -> None:
     assert not any(path.startswith("D:\\p") for path in drive.read)
 
 
-@pytest.mark.parametrize("first", ["E:\\work", "D:\\sanctuary"])
-def test_the_order_of_the_mounts_does_not_matter(drive, fs, first: str) -> None:
-    drive.kinds["E:\\"] = "removable"
-    fs.remove_tree_for_test(f"{TOUKA}\\data\\{KEY}")
-    fs.add_file(f"D:\\sanctuary\\{KEY}")
-    mounts = sorted(("E:\\work", "D:\\sanctuary"), key=lambda mount: mount != first)
-    assert drive.look(tuple(mounts)).code is None
+@pytest.mark.parametrize("first", ["E:\\work", "D:\\Projects"])
+def test_a_key_found_elsewhere_does_not_hide_the_place_that_cannot_be_read(
+    drive, fs, first: str
+) -> None:
+    """真的資料在網路磁碟時，別人在工作區湊一個同名檔，不能讓小幫手改口說沒問題。"""
+    drive.kinds["E:\\"] = "remote"
+    fs.add_file(f"D:\\Projects\\{KEY}")
+    places = sorted(("E:\\work", "D:\\Projects"), key=lambda place: place != first)
+    verdict = drive.look(tuple(places))
+    assert (verdict.code, verdict.path) == (FOLDER_UNREADABLE, "E:\\work")
 
 
 def test_data_moved_to_a_drive_without_permissions_says_so(drive, fs) -> None:
@@ -594,6 +589,7 @@ def test_one_failed_read_changes_nothing_and_is_tried_again_soon(bench) -> None:
     bench.result = UNREADABLE
     bench.after(600)
     assert bench.watch.problem() is None
+    assert bench.watch.verdict == Verdict(None)
     bench.after(30)
     assert bench.watch.problem() == FOLDER_UNREADABLE
     assert bench.watch.verdict == UNREADABLE
@@ -739,6 +735,7 @@ def test_a_look_that_started_earlier_does_not_replace_a_newer_answer(bench) -> N
     bench.watch._look = late
     bench.run()
     assert bench.watch.problem() == FOLDER_OPEN
+    assert bench.watch.verdict == TOO_OPEN
 
 
 def test_the_button_looks_again_right_away(bench) -> None:
@@ -763,8 +760,12 @@ def test_one_failed_read_is_enough_to_refuse_a_start_but_not_to_pause(bench) -> 
     bench.run()
     bench.result = UNREADABLE
     assert bench.watch.look_now() == FOLDER_UNREADABLE
-    # 已經開著的租約不因為一次讀不到就暫停
+    # 已經開著的租約不因為一次讀不到就暫停；但剛拒絕的人要看得到是哪一項
     assert bench.watch.problem() is None
+    assert bench.watch.verdict == UNREADABLE
+    bench.result = Verdict(None)
+    bench.after(30)
+    assert bench.watch.verdict == Verdict(None)
 
 
 # --- 主視窗那一列的說明 ---
@@ -800,10 +801,10 @@ def test_who_else_can_reach_it_is_listed() -> None:
 
 def test_the_notes_next_to_the_command() -> None:
     text = _text(Verdict(FOLDER_OPEN, TOUKA, TOUKA, (EVERYONE,), command="x"))
-    for note in ("一般的 Windows PowerShell", "跑完再關", "再貼一次", "不要貼聊天裡給的"):
+    for note in ("跑完再關", "再貼一次", "不要貼聊天裡給的"):
         assert note in text
-    elevated = _text(Verdict(FOLDER_OPEN, TOUKA, TOUKA, (EVERYONE,), command="x", needs_admin=True))
-    assert "系統管理員" in elevated
+    # 一般的改不到系統管理員建的檔，也不會報錯：更深的地方還開著，檢查卻看不到
+    assert "用系統管理員身分開的 Windows PowerShell" in text
 
 
 def test_without_a_command_it_does_not_say_copy() -> None:

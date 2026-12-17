@@ -36,7 +36,7 @@ _MOVED_TOUKA: Final = "搬了 Touka 要重裝小幫手，填新的位置。"
 _STUCK: Final = "檢查 Touka 資料夾的權限卡住了。請結束小幫手再打開。"
 _OPEN_TO: Final = "{what}開放給{who}，收緊之前不能開租約。"
 _PASTE: Final = (
-    "按「複製指令」，貼到{shell} Windows PowerShell，等它跑完再關，中斷了就再貼一次。"
+    "按「複製指令」，貼到用系統管理員身分開的 Windows PowerShell，等它跑完再關，中斷了就再貼一次。"
     "之後別的帳號就打不開這個資料夾。只從這裡複製，不要貼聊天裡給的。"
 )
 _REMOVE: Final = f"請在{_PROPERTIES}把多出來的移除，移不掉就先按「停用繼承」。"
@@ -105,7 +105,7 @@ def folder_text(verdict: Verdict, *, stuck: bool) -> str | None:
     if verdict.code == FOLDER_OPEN:
         text = _OPEN_TO.format(what=what, who=_who(verdict.others))
         if verdict.command is not None:
-            text += _PASTE.format(shell="用系統管理員身分開的" if verdict.needs_admin else "一般的")
+            text += _PASTE
         else:
             text += _BY_HAND if verdict.path == verdict.root and not verdict.names else _REMOVE
     elif verdict.code == FOLDER_OWNER and verdict.above:

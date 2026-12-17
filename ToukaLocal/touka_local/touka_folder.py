@@ -108,8 +108,6 @@ class Verdict:
     more: int = 0
     # 收緊 ``root`` 的一行指令；給不了、或貼了也沒用時是 None
     command: str | None = None
-    # 這個使用者不是擁有者：要用系統管理員的 PowerShell 貼
-    needs_admin: bool = False
     # 有問題的是上層資料夾
     above: bool = False
     # 看這個位置，是因為在裡面找到配對鑰匙檔
@@ -216,15 +214,14 @@ class FolderCheck:
             # Touka 說資料就在這裡：別的是工作區之類，裡面的同名檔可能是別人放的
             places = []
         far = next((place for place in places if self._far(place)), None)
-        near = [place for place in places[:_MAX_MOUNTS] if not self._far(place)]
-        moved = [place for place in near if self._has_key(place)]
-        roots = [own] if self._has_key(own) else []
-        if len(places) > _MAX_MOUNTS or (far is not None and not moved):
-            # 真的資料可能在看不到的那裡，舊位置留著的鑰匙檔不能證明什麼
+        if far is not None or len(places) > _MAX_MOUNTS:
+            # 真的資料可能在看不到的那裡：別處找到的鑰匙檔可能是舊的，或別人放的
             yield Verdict(FOLDER_UNREADABLE, far or "", far or "")
-        elif not moved and not roots:
+            places = []
+        roots = [root for root in (own, *places) if self._has_key(root)]
+        if not roots and far is None:
             yield Verdict(FOLDER_UNCHECKED if mounts is None else FOLDER_NO_KEY)
-        for root in (*roots, *moved):
+        for root in roots:
             found = self._folder(root)
             if not _blocked(found):
                 for depth in range(1, len(_KEY_PARTS) + 1):
@@ -265,16 +262,14 @@ class FolderCheck:
         elif access.owner not in {self.user, _SYSTEM, _ADMINISTRATORS, TRUSTED_INSTALLER}:
             yield Verdict(FOLDER_OWNER, path, root, (access.owner,), above=above)
         elif not above and (others := self._others(access)):
-            itself = path == root
             # 裡面的項目自己另外開放的，收緊 root 拿不掉；沿用來的（搬進來的檔）才會跟著重算
-            closes = itself or all(flags & _INHERITED for flags, _sid in others)
+            closes = path == root or all(flags & _INHERITED for flags, _sid in others)
             yield Verdict(
                 FOLDER_OPEN,
                 path,
                 root,
                 others=tuple(dict.fromkeys(sid for _flags, sid in others)),
                 command=self._command(root) if closes else None,
-                needs_admin=itself and access.owner != self.user,
             )
 
     def _others(self, access: Access) -> list[tuple[int, str]]:
@@ -356,6 +351,7 @@ class FolderWatch:
         self._spawn = spawn
         self._lock = threading.Lock()
         self._answer: _Answer | None = None
+        self._shown = Verdict(None)
         self._missed = False
         self._next_at = 0.0
         self._asked: tuple[str, ...] | None = None
@@ -364,7 +360,7 @@ class FolderWatch:
     @property
     def verdict(self) -> Verdict:
         """給主視窗與提醒用：最近一次看到的。重看的那一下不變，不然同一件事會通知好幾次。"""
-        return self._answer.verdict if self._answer is not None else Verdict(None)
+        return self._shown
 
     def problem(self) -> str | None:
         """現在為什麼不能有租約；沒問題是 None。還沒看過、太舊、掛載位置變了都算還沒檢查完。"""
@@ -415,7 +411,7 @@ class FolderWatch:
 
         背景卡在某個位置時不看：主視窗會跟著卡住。
         """
-        return FOLDER_UNCHECKED if self.stuck else self._look_once().code
+        return FOLDER_UNCHECKED if self.stuck else self._look_once(on_the_spot=True).code
 
     def _work(self) -> None:
         try:
@@ -423,7 +419,7 @@ class FolderWatch:
         finally:
             self._working_since = None
 
-    def _look_once(self) -> Verdict:
+    def _look_once(self, *, on_the_spot: bool = False) -> Verdict:
         started, mounts = self._clock(), self._mounts()
         try:
             verdict = self._look(mounts)
@@ -439,6 +435,9 @@ class FolderWatch:
             newer = self._answer is None or started >= self._answer.at
             if newer and not first_miss:
                 self._answer = _Answer(verdict, mounts, started)
+            # 剛拒絕開租約的人，馬上看得到是哪一項讀不到
+            if newer and (on_the_spot or not first_miss):
+                self._shown = verdict
             soon = verdict.code is not None
             self._next_at = self._clock() + (LOOK_AGAIN_SECONDS if soon else LOOK_EVERY_SECONDS)
         return verdict
