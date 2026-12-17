@@ -227,8 +227,8 @@ async def test_a_blocked_step_and_its_notices_are_kept(stream: Callable[..., Non
     stream(
         _sse({"type": "tool_result", "id": "b1", "tool": "write", "status": "error",
               "error_class": "permission_denied", "result": "需要核准"}),
-        _sse({"type": "turn_notice", "kind": "tool_failed_tip", "call_id": "b1",
-              "tool": "write", "reason": "no_one_to_ask"}),
+        _sse({"type": "turn_notice", "kind": "approval_blocked",
+              "params": {"call_id": "b1", "tool": "write", "detail": f"用 {KEY_TEXT} 寫"}}),
         _text("沒寫成"),
     )  # fmt: skip
     await _waited(_ctx())
@@ -237,6 +237,10 @@ async def test_a_blocked_step_and_its_notices_are_kept(stream: Callable[..., Non
     (step,) = record.steps
     assert step["blocked"] is True
     assert step["errorClass"] == "permission_denied"
+    (notice,) = record.notices
+    assert notice["kind"] == "approval_blocked"
+    assert (notice["params"]["call_id"], notice["params"]["tool"]) == ("b1", "write")
+    assert KEY_TEXT not in str(notice)  # 小提示也遮過
 
 
 async def test_too_many_steps_are_counted(stream: Callable[..., None]) -> None:
@@ -342,6 +346,50 @@ async def test_tearing_the_turn_down_leaves_a_cancelled_record_in_memory(
     assert _files() == []
 
 
+async def test_a_cancelled_record_that_cannot_be_finished_still_lets_the_cancel_through(
+    stream: Callable[..., None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """整理紀錄時出錯蓋掉取消的話，等結果的一方會空等，紀錄也會一直寫「還在跑」."""
+
+    def _boom(_step: Any) -> Any:
+        raise RecursionError
+
+    stream(_start(), asyncio.Event())
+    task = asyncio.create_task(_waited(_ctx()))
+    async with asyncio.timeout(GUARD_S):
+        while not ((run := runs.held_run(KEY)) and run.steps.steps):
+            await asyncio.sleep(0)
+    monkeypatch.setattr(runs, "mask_step", _boom)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert runs.held_run(KEY) is None
+
+
+async def test_a_step_that_cannot_be_recorded_does_not_stop_the_subagent(
+    stream: Callable[..., None],
+) -> None:
+    """參數巢狀太深時收集器會出錯：少記一步，子代理照樣做完."""
+    deep = '{"a": ' * 1_500 + "1" + "}" * 1_500
+    broken = 'data: {"type": "tool_start", "id": "s1", "tool": "read", "args": ' + deep + "}\n\n"
+    stream(broken, _start("s2"), _result("s2"), _text("做完了"))
+    assert (await _waited(_ctx()))["result_summary"] == "做完了"
+    record = await runs.stored_run(KEY)
+    assert record is not None
+    assert [step["id"] for step in record.steps] == ["s2"]
+
+
+async def test_characters_that_cannot_be_stored_do_not_lose_the_record(
+    stream: Callable[..., None],
+) -> None:
+    stream(_start(path="a\udcff.txt"), _result(result="\ud83d"), _text("檔名有怪字 \udcff"))
+    await _waited(_ctx())
+    record = await runs.stored_run(KEY)
+    assert record is not None
+    assert record.output == "檔名有怪字 ?"
+    record.model_dump_json()
+
+
 async def test_records_in_memory_are_limited_in_time_and_number(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -408,8 +456,8 @@ async def test_records_are_kept_for_seven_days(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(runs, "get_current_epoch", lambda: started + 7 * 86400 - 60)
     assert await runs.stored_run(KEY) is not None
     monkeypatch.setattr(runs, "get_current_epoch", lambda: started + 7 * 86400 + 60)
-    assert await runs.stored_run(KEY) is None  # 讀的時候自己清
-    assert _files() == []
+    assert await runs.stored_run(KEY) is None
+    assert _files() == [record_name(*KEY)]  # 讀的時候不掃資料夾，存下一筆或重啟時才刪
 
 
 async def test_saving_prunes_old_records_and_survives_a_failing_prune(

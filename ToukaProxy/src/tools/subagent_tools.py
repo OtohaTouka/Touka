@@ -513,11 +513,14 @@ def _requester(base_ctx: Any) -> AgentIdentity | None:
 async def _recorded(
     stream: AsyncGenerator[str], steps: ToolStepCollector
 ) -> AsyncGenerator[str]:
-    """子代理的串流原樣往下傳，順手記下工具步驟（只給畫面看，ADR-0359）。"""
+    """子代理的串流原樣往下傳，順手記下工具步驟（只給畫面看，ADR-0359）；記不下來不影響子代理。"""
     async with contextlib.aclosing(stream):
         async for chunk in stream:
             if isinstance(chunk, str):
-                steps.feed_sse(chunk)
+                try:
+                    steps.feed_sse(chunk)
+                except Exception:  # 例如參數巢狀太深
+                    logger.warning("A sub-agent's step could not be recorded", exc_info=True)
             yield chunk
 
 

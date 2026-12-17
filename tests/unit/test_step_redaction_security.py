@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import copy
+import json
 from typing import Any
 
 import pytest
 from src.utils import step_redaction as sr
 from src.utils.secrets import SecretScanIncompleteError
+from src.utils.time_utils import get_monotonic_ms
 from src.utils.tool_step_collector import TRUNCATED_NOTE
 
 KEY_TEXT = "sk-" + "a1B2c3D4" * 6
@@ -64,6 +66,99 @@ def test_a_secret_value_whose_closing_quote_was_cut_off_is_masked(value: str) ->
     assert "a.txt" in masked
 
 
+def test_every_cut_is_handled_not_only_the_last_one() -> None:
+    """參數太多時整組收成一個 JSON 字串，前面每個值各自截過."""
+    half = KEY_TEXT[:40]
+    text = json.dumps({"a": half + TRUNCATED_NOTE, "b": "尾巴", "c": "x"}, ensure_ascii=False)
+    masked = sr.mask_text(text[:-4] + TRUNCATED_NOTE)
+    assert half not in masked
+    assert "尾巴" in masked
+
+
+def test_a_cut_value_that_is_not_secret_keeps_its_text() -> None:
+    masked = sr.mask_text('{"content": "第一行 說明' + TRUNCATED_NOTE)
+    assert masked == '{"content": "第一行 說明' + TRUNCATED_NOTE
+
+
+def _nested(value: Any, depth: int) -> str:
+    for _ in range(depth):
+        value = {"ok": True, "preview": json.dumps(value, ensure_ascii=False)}
+    return json.dumps(value, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("depth", [0, 1, 2])
+@pytest.mark.parametrize("value", ["hunter2-plain", 'has "quote"', "two words"])
+def test_a_password_inside_a_json_string_is_masked(depth: int, value: str) -> None:
+    """改檔工具的結果是 JSON，檔案內容在裡面再跳脫一層（審查時實測漏掉的）."""
+    masked = sr.mask_text(_nested({"password": value, "path": "a.txt"}, depth))
+    assert value not in masked
+    assert value.split()[0] not in masked
+    assert "a.txt" in masked
+
+
+@pytest.mark.parametrize(
+    ("text", "kept"),
+    [
+        ("  1\tDB_PASSWORD=hunter2 # 資料庫", "# 資料庫"),
+        (json.dumps({"preview": "A=1\nDB_PASSWORD=hunter2\nB=看得到"}, ensure_ascii=False), "看得到"),
+        ("password = 'hunter2'\nname = 'ok'", "name = 'ok'"),
+        ('password: "hunter2"', "password"),
+        ('password = "hunter2' + TRUNCATED_NOTE, TRUNCATED_NOTE),
+        ("{'password': 'hunter2', 'path': 'a.txt'}", "a.txt"),
+        ("postgres://user:hunter2@host/db", "@host/db"),
+    ],
+)
+def test_other_ways_of_writing_a_password_are_masked(text: str, kept: str) -> None:
+    masked = sr.mask_text(text)
+    assert "hunter2" not in masked
+    assert kept in masked
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "token = get_token()\nif token == 'x':",
+        "def f(token: str | None = None) -> None:",
+        "https://example.com:8080/a?b=c",
+        'print("password: ")',
+        'print("password: ")\nprint("下一行")',
+        '{"tokens": 12, "path": "a.txt"}',
+    ],
+)
+def test_ordinary_code_is_left_alone(code: str) -> None:
+    assert sr.mask_text(code) == code
+
+
+# 每一種都在以前的樣式或容易寫壞的樣式上是平方時間；比對時不放 GIL，慢了整個 Touka 會停住
+HOSTILE = [
+    "a" * 200_000,
+    "a" * 200_000 + TRUNCATED_NOTE,
+    "a.b-" * 50_000 + "，" + TRUNCATED_NOTE,
+    '"password": "' * 15_000,
+    '\\"password\\": \\"' * 12_000,
+    "'password': \"" * 14_000,
+    'password="' * 20_000,
+    "A_TOKEN=" * 25_000,
+    "password" + " " * 200_000,
+    "\\" * 200_000,
+    "//a:" * 50_000,
+    "//" + "a:" * 100_000,
+]
+
+
+@pytest.mark.parametrize("text", HOSTILE, ids=range(len(HOSTILE)))
+def test_long_hostile_text_is_masked_quickly(text: str) -> None:
+    started = get_monotonic_ms()
+    sr.mask_text(text)
+    assert get_monotonic_ms() - started < 5_000
+
+
+def test_characters_that_cannot_be_stored_are_replaced() -> None:
+    masked = sr.mask_text("壞的\ud83d字，好的😀")
+    assert masked == "壞的?字，好的😀"
+    masked.encode("utf-8")
+
+
 def test_text_that_was_not_cut_keeps_its_last_word() -> None:
     assert sr.mask_text("檔名是 a_long_file_name.txt") == "檔名是 a_long_file_name.txt"
 
@@ -90,6 +185,12 @@ def test_arguments_and_results_are_masked_at_any_depth() -> None:
     assert masked["args"]["n"] == 3
     assert masked["result"]["lines"][1] == "ok"
     assert step == before  # 還在跑的那一份不動
+
+
+def test_names_written_by_the_model_are_masked_too() -> None:
+    masked = sr.mask_step(_step(tool=f"read {KEY_TEXT}", args={KEY_TEXT: 1, "note": "a"}))
+    assert KEY_TEXT not in str(masked)
+    assert masked["args"]["note"] == "a"
 
 
 def test_the_other_fields_stay_as_they_are() -> None:

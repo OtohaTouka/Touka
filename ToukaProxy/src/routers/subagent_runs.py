@@ -19,6 +19,7 @@ from src.models.subagent_run import (
 )
 from src.services.authorization_gateway import can_access_session, require_authenticated
 from src.services.stream_buffer_service import same_requester
+from src.services.subagent_outputs import MAX_OUTPUT_CHARS
 from src.services.subagent_runs import SubagentRun, held_run, masked_steps, stored_run
 from src.utils.activity_visibility import agent_visibility
 
@@ -107,5 +108,5 @@ async def get_subagent_output(
         state="finished",
         text=found.output,
         total_chars=found.output_chars,
-        cut=len(found.output) != found.output_chars,
+        cut=found.output_chars > MAX_OUTPUT_CHARS,
     )

@@ -25,7 +25,7 @@ from src.services.resource_manager import resource_manager
 from src.services.subagent_outputs import MEMORY_KEEP, MEMORY_KEEP_SECONDS, shortened
 from src.services.subagent_results import RESULT_RETENTION_SECONDS
 from src.services.temp_records import prune_older_than, record_name
-from src.utils.step_redaction import mask_step, mask_text
+from src.utils.step_redaction import mask_step, mask_strings, mask_text
 from src.utils.time_utils import get_current_epoch, get_current_epoch_ms
 from src.utils.tool_step_collector import STEPS_DROPPED_FIELD, ToolStepCollector
 from src.utils.turn_notices import NOTICES_FIELD
@@ -64,7 +64,7 @@ def masked_steps(fields: dict[str, Any]) -> dict[str, Any]:
     return {
         "steps": [mask_step(step) for step in fields.get("steps", [])],
         "steps_dropped": fields.get(STEPS_DROPPED_FIELD, 0),
-        "notices": fields.get(NOTICES_FIELD, []),
+        "notices": mask_strings(fields.get(NOTICES_FIELD, [])),
     }
 
 
@@ -166,10 +166,18 @@ async def finish_run(run: SubagentRun | None, outcome: SubagentOutcome, text: st
 
 
 def abandon_run(run: SubagentRun | None) -> None:
-    """派它的那一輪整個被取消（含 Touka 停止），沒有人會收尾：標成已取消，只留在記憶體。"""
-    if run is not None and _live.get(run.key) is run:
+    """派它的那一輪整個被取消（含 Touka 停止），沒有人會收尾：標成已取消，只留在記憶體.
+
+    出什麼錯都不往外丟：呼叫端正在處理 ``CancelledError``，蓋掉它會讓等結果的一方空等。
+    """
+    if run is None or _live.get(run.key) is not run:
+        return
+    try:
         run.record = _finished(run, "cancelled", "")
-        _close(run, keep=True)
+    except Exception:
+        logger.warning("A cancelled sub-agent's record could not be finished", exc_info=True)
+    finally:
+        _close(run, keep=run.record is not None)
 
 
 def held_run(key: RunKey) -> SubagentRun | None:
@@ -180,11 +188,13 @@ def held_run(key: RunKey) -> SubagentRun | None:
 
 
 def _read(key: RunKey) -> SubagentRunRecord | None:
-    _prune_logged()
+    # 這裡不清過期的檔：畫面每幾秒讀一次，整個資料夾掃一遍太慢。過期的當成沒有，存下一筆時才刪
     try:
-        return SubagentRunRecord.model_validate(resource_manager.read_json(_run_path(key)))
+        record = SubagentRunRecord.model_validate(resource_manager.read_json(_run_path(key)))
     except ValidationError:  # 沒有這個檔（None）或內容看不懂
         return None
+    expired = record.finished_at / 1000 < get_current_epoch() - RESULT_RETENTION_SECONDS
+    return None if expired else record
 
 
 async def stored_run(key: RunKey) -> SubagentRunRecord | None:

@@ -19,6 +19,7 @@ from src.services import subagent_runs as runs
 from src.services.auth_service import AuthService
 from src.services.identity_router import get_verified_identity
 from src.services.resource_manager import resource_manager
+from src.services.subagent_outputs import MAX_OUTPUT_CHARS, shortened
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -122,6 +123,17 @@ def test_finished_comes_from_the_disk_and_the_text_is_separate(client: TestClien
     assert output == {
         "state": "finished", "text": "全文 " + "字" * 5000, "total_chars": 5003, "cut": False,
     }  # fmt: skip
+
+
+def test_a_cut_output_says_so_even_when_the_length_happens_to_match(client: TestClient) -> None:
+    """省略說明剛好和省略的字一樣長：只比長度看不出來."""
+    text = next(
+        long for extra in range(1, 100)
+        if len(shortened(long := "字" * (MAX_OUTPUT_CHARS + extra)).text) == len(long)
+    )  # fmt: skip
+    _finish(_open(), text)
+    output = _get(client, SENDER, BASE + "/output")
+    assert (output["cut"], len(output["text"])) == (True, output["total_chars"])
 
 
 def test_the_root_path_works_too(client: TestClient) -> None:
