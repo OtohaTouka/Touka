@@ -123,6 +123,12 @@ def test_progress_names_the_item_it_is_on() -> None:
     assert "重開小幫手" in text
 
 
+def test_tidying_the_old_cage_first_does_not_look_stuck() -> None:
+    text = opening_text(0, "")
+    assert "先整理上一次留下的東西" in text
+    assert "⟦" not in text
+
+
 def test_stopping_says_how_much_changed_and_where_to_read_more() -> None:
     assert open_stopped_text("in_use", "a.txt", 0) == scan_refused_text("in_use", "a.txt")
     text = open_stopped_text("in_use", "a.txt", 5)

@@ -43,7 +43,6 @@ ALLOWED_FUNCTIONS = frozenset(
         "CoTaskMemFree",
         "RegGetValueW",
         "ExpandEnvironmentStringsW",
-        "GetLongPathNameW",
         "GetNamedSecurityInfoW",
         "GetSecurityDescriptorControl",
         "GetAclInformation",

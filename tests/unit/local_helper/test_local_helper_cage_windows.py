@@ -34,7 +34,7 @@ from touka_local.errors import InUse, Refused
 from touka_local.exec_records import ExecRecords
 from touka_local.fsops import RealFs
 from touka_local.grants import Environment, GrantBook
-from touka_local.winapi import acl_is_special, current_user_sid
+from touka_local.winapi import acl_is_special, current_user_sid, real_location
 
 if sys.platform == "win32":
     import _winapi
@@ -290,6 +290,27 @@ def test_what_leaves_you_out_is_still_tidied(place, who) -> None:
     assert (set(names), count) == ({"hide", "hide\\in", "hide\\in\\x.txt"}, 3)
     for path in reversed(hidden):
         assert place.text(path) == (place.closed.file if path.suffix else place.closed.folder)
+
+
+def test_permissions_windows_cannot_spell_out_are_still_closed(place) -> None:
+    """Windows 收得下、卻轉不成文字的項目：看不懂也要改好、往裡面走，並請人留意。"""
+    place.lock()
+    everyone = bytes.fromhex("010100000000000100000000")
+    entries = b"".join(
+        struct.pack("<BBHI", kind, 3, 20, mask) + everyone
+        for kind, mask in ((0, 0x1F01FF), (0x20, 1))
+    )
+    listed = struct.pack("<BBHHH", 2, 0, 8 + len(entries), 2, 0) + entries
+    raw = struct.pack("<BBHIIII", 1, 0, 0x8004, 0, 0, 0, 20) + listed
+    sub = place.root / "sub"
+    with place.api.open_item(str(sub), CHANGE) as item:
+        assert place.api.advapi32.SetKernelObjectSecurity(item._handle, 4, raw)
+        assert item.permissions() == f"O:{place.user}D:(?)"
+    place.open_to_everyone(sub / "b.txt")
+    names, count = place.tidy()
+    assert (set(names), count) == ({"sub", "sub\\b.txt"}, 2)
+    assert place.text(sub) == place.closed.folder
+    assert place.text(sub / "b.txt") == place.closed.file
 
 
 def test_a_very_long_list_of_permissions_is_read_whole(place) -> None:
@@ -647,3 +668,31 @@ def test_a_program_that_will_not_let_go_stops_neither_the_window_nor_the_identit
     for thread in threads:
         thread.join(10)
     assert flow.book.cages() == []
+
+
+def test_a_program_holding_the_folder_above_does_not_stop_the_look(tmp_path) -> None:
+    """找實際位置也是主視窗會叫的：別的程式拿著上一層不放時，不能停在那裡等。"""
+    inner = tmp_path / "above" / "Comfy"
+    inner.mkdir(parents=True)
+    script = tmp_path / "holder.py"
+    script.write_text(_HOLDER, encoding="utf-8")
+    command = [sys.executable, str(script), str(inner.parent), "0"]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as holder:
+        try:
+            assert holder.stdout.readline().strip() == "997"
+            found: list[str | None] = []
+            look = threading.Thread(
+                target=lambda: found.append(real_location(str(inner))), daemon=True
+            )
+            look.start()
+            look.join(10)
+            assert found == [str(inner)]
+        finally:
+            holder.kill()
+
+
+def test_short_names_are_spelled_out() -> None:
+    programs = os.environ["ProgramFiles"]
+    short = ctypes.create_unicode_buffer(600)
+    assert ctypes.WinDLL("kernel32").GetShortPathNameW(programs, short, 600)
+    assert real_location(short.value) == programs

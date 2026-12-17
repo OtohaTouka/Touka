@@ -71,6 +71,9 @@ def _key(path: str) -> str:
     return str(PureWindowsPath(path)).casefold()
 
 
+_ROOTS = {_key(COMFY), _key("D:\\Second")}
+
+
 def _inside(rel: str) -> str:
     return _key(f"{COMFY}\\{rel}" if rel else COMFY)
 
@@ -92,6 +95,9 @@ class FakeItem:
         return self._api.perms.get(self._key, BEFORE)
 
     def set_permissions(self, text: str) -> None:
+        # 裡面的東西只能在拿著根目錄時改：不然上一層可以被換掉，改到別的地方
+        held = any(self._key.startswith(f"{root}\\") for root in self._api.held)
+        assert held or self._key in _ROOTS
         self._api.event("set", self._api.fs.names[self._key])
         # 同一個檔的每個名稱看到的是同一份權限
         for key, number in self._api.ids.items():
@@ -110,6 +116,7 @@ class FakeApi:
         self.ids: dict[str, int] = {}
         self.final: dict[str, str] = {}
         self.in_use: set[str] = set()
+        self.held: list[str] = []
         self.denied: set[str] = set()
         self.log: list[tuple[str, str]] = []
         self.before_event: Callable[[str, str], None] = lambda _kind, _what: None
@@ -137,7 +144,14 @@ class FakeApi:
             raise PermissionError(path)
         if how == CHECK and key in self.in_use:
             raise InUse(32, path)
-        yield FakeItem(self, key)
+        if how != HOLD:
+            yield FakeItem(self, key)
+            return
+        self.held.append(key)
+        try:
+            yield FakeItem(self, key)
+        finally:
+            self.held.remove(key)
 
     def children(self, path: str) -> list[str]:
         return self.fs.children(path)
@@ -456,7 +470,8 @@ def test_a_link_made_while_setting_is_noticed(world) -> None:
 
 def _lock(world: World) -> Any:
     table = world.table(new_cage_name())
-    lock_folder(world.api, COMFY, table, Progress(lambda _rel: None))
+    with world.api.open_item(COMFY, HOLD):
+        lock_folder(world.api, COMFY, table, Progress(lambda _rel: None))
     return table
 
 
@@ -713,6 +728,27 @@ def test_taking_it_away_while_the_old_cage_is_tidied_wins(world, how) -> None:
     assert world.book.grants() == []
     assert world.book.cages() == []
     assert world.api.identities == set()
+    # 只有第一次開放建過身分：這次什麼都還沒動就停了
+    assert [kind for kind, _what in world.api.log].count("create") == 1
+
+
+def test_another_spelling_of_the_same_place_works(world) -> None:
+    grant = world.open("D:\\ai\\comfyUI")
+    assert world.book.snapshot()[1] == [(grant, True)]
+    world.book.remove(grant.name)
+    world.settle()
+    assert world.perm("main.py") == world.table().file
+    assert world.book.cages() == []
+
+
+def test_a_place_that_really_is_somewhere_else_is_refused(world) -> None:
+    """拿著根目錄問到的位置不是人選的那一個：什麼都不設。"""
+    scan = world.scan()
+    world.api.final[_key(COMFY)] = "D:\\Other"
+    with pytest.raises(OpenStopped) as caught:
+        world.open(scan=scan)
+    assert caught.value.code == "scan_changed"
+    assert "set" not in [kind for kind, _what in world.api.log]
 
 
 def test_reopening_uses_a_new_cage(world) -> None:
@@ -933,6 +969,26 @@ def test_a_file_with_more_names(world, links, left) -> None:
     named = tuple(sorted(name for cage in world.book.cages() for name in cage.left))
     assert named == left
     assert (world.perm("custom_nodes\\node.py") == before) == bool(left)
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        lambda api: api.tags.__setitem__(_inside("custom_nodes"), JUNCTION),
+        lambda api: api.final.__setitem__(_inside("custom_nodes"), "D:\\Elsewhere"),
+    ],
+)
+def test_the_second_pass_does_not_follow_a_link_either(world, spoil) -> None:
+    """有硬連結時會再走一次：那一次也不能跟著連結走到別處去改。"""
+    world.open()
+    for rel in ("main.py", "custom_nodes\\node.py"):
+        world.fs.nodes[_inside(rel)].links = 2
+    world.api.ids[_inside("custom_nodes\\node.py")] = world.api.ids[_inside("main.py")]
+    spoil(world.api)
+    world.book.remove("ComfyUI")
+    world.settle()
+    (cage,) = world.book.cages()
+    assert (set(cage.left), cage.left_count) == ({"custom_nodes", "main.py"}, 2)
 
 
 @pytest.mark.parametrize("what", ["gone", "unreadable"])
@@ -1226,6 +1282,26 @@ def test_a_full_disk_does_not_bring_it_back(world, monkeypatch) -> None:
     # 名單沒存進去就重開：根目錄已經換掉，不會又能用
     world.restart()
     assert [usable for _grant, usable in world.book.snapshot()[1]] == [False]
+
+
+def test_a_full_disk_and_a_folder_held_by_others_do_not_bring_it_back(world, monkeypatch) -> None:
+    """名單存不進去，根目錄也換不掉，這時重開：還是不能用。"""
+    grant = world.open()
+
+    def fail(kind: str, what: str) -> None:
+        if (kind, what) == ("set", COMFY):
+            raise OSError(5, what)
+
+    world.api.before_event = fail
+    with monkeypatch.context() as patch:
+        patch.setattr(grants_module, "durable_replace_text", _full)
+        with pytest.raises(Refused):
+            world.book.remove("ComfyUI")
+        world.settle()
+    world.restart()
+    assert world.states() == [READY]
+    assert world.book.snapshot()[1] == [(grant, False)]
+    assert world.book.needs_reopening(grant)
 
 
 def test_a_list_that_did_not_fit_is_saved_later(world, monkeypatch) -> None:

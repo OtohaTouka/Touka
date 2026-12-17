@@ -1695,6 +1695,25 @@ def test_what_was_not_tidied_stays_on_the_list_until_you_have_seen_it(
     assert "⟦a.txt⟧" in asked[0]
 
 
+def test_one_that_was_stopped_but_not_saved_leaves_the_list_at_once(
+    main_window, monkeypatch
+) -> None:
+    window, _switches, _helper = main_window
+    book = window._grants
+    name = book.grants()[0].name
+
+    def gone(_name: str) -> None:
+        with book._lock:
+            book._grants = []
+        raise Refused("stopped_not_saved")
+
+    monkeypatch.setattr(book, "remove", gone)
+    window._grant_table.selection_set(name)
+    window._remove()
+    assert name not in [row[0] for row in _rows(window)]
+    assert "已經停用了" in str(window._notice["text"])
+
+
 def test_quitting_while_opening_says_what_happens(main_window, monkeypatch) -> None:
     window, _switches, _helper = main_window
     asked: list[str] = []

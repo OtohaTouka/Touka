@@ -157,6 +157,10 @@ class ExecRecords:
             self._baseline_file(scan.path), json.dumps(payload, ensure_ascii=True, indent=1)
         )
 
+    def has_baseline(self, path: str) -> bool:
+        """開放時存的基準還在；收回時一定先刪掉它。"""
+        return self._baseline_file(path).exists()
+
     def drop_baseline(self, path: str) -> None:
         """收回時刪掉基準；刪不掉不影響收回（PR 4 讀到沒有名單的基準不會用）。"""
         file = self._baseline_file(path)

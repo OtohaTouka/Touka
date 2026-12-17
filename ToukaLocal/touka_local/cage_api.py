@@ -42,12 +42,15 @@ OPEN_MODES: Final = {
 # 打開的是連結本身，不是它指到的東西
 OPEN_OPTIONS: Final = 0x00200000
 _CASE_INSENSITIVE: Final = 0x40
-_OWNER_AND_DACL: Final = 0x00000001 | 0x00000004
+_OWNER: Final = 0x00000001
+_OWNER_AND_DACL: Final = _OWNER | 0x00000004
 DACL_SECURITY_INFORMATION: Final = 0x00000004
 _FILE_ATTRIBUTE_DIRECTORY: Final = 0x0010
 _FILE_ATTRIBUTE_REPARSE_POINT: Final = 0x0400
 _FILE_ATTRIBUTE_TAG_INFO: Final = 9
 _SDDL_REVISION: Final = 1
+# 代替轉不成文字的權限表：和哪一張都不相同，也看不出給了誰
+_UNREADABLE_TABLE: Final = "D:(?)"
 _ERROR_SHARING_VIOLATION: Final = 32
 _LONG_PREFIX: Final = "\\\\?\\"
 _NT_PREFIX: Final = "\\??\\"
@@ -219,13 +222,11 @@ class WindowsCageApi:
         _check(convert(text, _SDDL_REVISION, ctypes.byref(out), None), "sddl")
         return out
 
-    def text_of(self, descriptor: Any) -> str:
+    def text_of(self, descriptor: Any, what: int = _OWNER_AND_DACL) -> str:
         """二進位轉成 SDDL：擁有者與權限表。"""
         advapi32, out = self.advapi32, ctypes.c_void_p()
         convert = advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW
-        _check(
-            convert(descriptor, _SDDL_REVISION, _OWNER_AND_DACL, ctypes.byref(out), None), "sddl"
-        )
+        _check(convert(descriptor, _SDDL_REVISION, what, ctypes.byref(out), None), "sddl")
         return self._take_text(out)
 
     def free(self, block: ctypes.c_void_p) -> None:
@@ -280,7 +281,11 @@ class WindowsItem:
             if advapi32.GetKernelObjectSecurity(
                 self._handle, _OWNER_AND_DACL, buffer, size, ctypes.byref(needed)
             ):
-                return self._api.text_of(buffer)
+                try:
+                    return self._api.text_of(buffer)
+                except OSError:
+                    # 籠子放得進 Windows 收、卻轉不成文字的項目：擁有者照樣讀得到，才整理得了
+                    return self._api.text_of(buffer, _OWNER) + _UNREADABLE_TABLE
         raise OSError(ctypes.get_last_error(), "permissions")
 
     def set_permissions(self, text: str) -> None:

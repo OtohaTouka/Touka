@@ -428,6 +428,9 @@ class GrantBook:
         return grant.executable and self._rules_ok(grant) and not self._caged(grant.path)
 
     def _caged(self, path: str) -> bool:
+        # 基準刪掉了就是收回過：名單沒存進去、根目錄又一直換不掉時重開，也不會又能用
+        if self._exec_records is None or not self._exec_records.has_baseline(path):
+            return False
         with self._lock:
             found = [c for c in self._cages if c.state == READY and same_path(c.path, path)]
         return any(self._cage_ready(cage) for cage in found)

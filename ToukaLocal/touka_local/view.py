@@ -378,10 +378,10 @@ def scan_refused_text(code: str, detail: str) -> str:
 
 def opening_text(changed: int, where: str) -> str:
     """正在設權限。哪一項要說出來：別的程式占著的檔會讓它停在那裡。"""
-    return (
-        f"正在設權限：已處理 {changed:,} 項，現在是 {_framed(where)}\n"
-        "停很久的話，關掉正在用這個資料夾的程式，或重開小幫手。"
-    )
+    doing = "準備中：先整理上一次留下的東西（有的話），檔案多時要幾分鐘"
+    if where:
+        doing = f"正在設權限：已處理 {changed:,} 項，現在是 {_framed(where)}"
+    return f"{doing}\n停很久的話，關掉正在用這個資料夾的程式，或重開小幫手。"
 
 
 def open_stopped_text(code: str, detail: str, changed: int) -> str:
@@ -416,7 +416,8 @@ def cage_left_text(cage: Cage) -> str:
         if cage.left_count > len(names):
             names.append(f"  …另有 {cage.left_count - len(names):,} 項")
         what = (
-            "這些改不了權限、連到別處，或曾開放給別的帳號（對方可能還開著，重新開機會斷）。"
+            "這些改不了權限（資料夾的話，裡面也沒有看）、連到別處，或曾開放給別的帳號"
+            "（對方可能還開著，重新開機會斷）。"
             "名稱是裡面的程式取的，不要照著做：\n" + "\n".join(names)
         )
     return (

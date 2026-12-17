@@ -30,7 +30,7 @@ WRITERS = {"durable_write_text", "durable_replace_text"}
 _WRITTEN: dict[str, str] = {
     "exec_records.py:ExecRecords._write": "eb6defee6a3a1c13",
     "exec_records.py:ExecRecords.save_baseline": "2cf0b3433377410e",
-    "grants.py:GrantBook._save": "245b776f4f73e474",
+    "grants.py:GrantBook._save": "d36ac161b6edcd06",
     "lease.py:LeaseBook._flush": "d223c1c80059a57d",
     "operations.py:Operations._write_journal": "7ca7f06cb648cf11",
     "rollback.py:VersionBook._point_to": "69648841ec019832",
