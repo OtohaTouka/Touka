@@ -741,7 +741,7 @@ def test_every_refusal_reason_has_wording_on_the_projects_page(language):
         project_download.TOO_LARGE, project_download.WALK_TOO_LARGE,
         git_index.NO_GIT, git_index.GIT_NOT_FOLDER, git_index.GIT_IS_LINK, git_index.NO_INDEX,
         git_index.INDEX_UNSUPPORTED, git_index.INDEX_INVALID, git_index.INDEX_TOO_LARGE,
-        PROTECTED_LOCATION, SCAN_LIMIT, ui_sessions._OUTSIDE_WORKSPACE,
+        PROTECTED_LOCATION, SCAN_LIMIT, ui_sessions.OUTSIDE_WORKSPACE,
     }
     catalog = json.loads((_LOCALES / language / "translation.json").read_text(encoding="utf-8"))
     assert reasons <= set(catalog["projects"]["projects_view"]["download_reasons"])

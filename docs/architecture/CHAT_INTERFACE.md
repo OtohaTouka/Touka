@@ -73,6 +73,12 @@
 - `useProjects.downloadProject(project)` 回 `ProjectDownloadResult`：經 `fetchTouka` 打 `GET /v1/ui/projects/{id}/download`（id 經 `encodeURIComponent`），成功時把 blob 交給暫時的 `<a download>` 存檔、40 秒後收回網址，回 `{ok: true}`；被拒絕是 `{ok: false, code?, reason?}`；斷線只有 `{ok: false}`。不做帶 token 的下載連結。
 - `lib/project_download.ts`：`projectDownloadFileName(name, now)` 是專案名稱（Windows 保留字元、控制字元、雙向控制字元換成 `_`，去掉頭尾空白與點，最多 60 字，空的用 `project`）加 `-YYYY-MM-DD.zip`；`projectDownloadFailureText` 選一句：`VALIDATION_ERROR` 加下載的原因 → `download_reasons.<原因>`，加專用空間的形狀 → 和登記同一句 `space_reasons.<原因>`；`REQUEST_TOO_LARGE` 加超過上限的原因 → `download_reasons.<原因>`；`PROJECT_DOWNLOAD_BUSY`、`PROJECT_FOLDER_TAKEN` → 錯誤碼的說明；`PROJECT_FOLDER_MISSING` → `download_folder_missing`；`AUTH_PERMISSION_DENIED` → `download_not_allowed`（只有主人能下載）；其他 → `download_failed`。
 
+## 專案頁的清單與編輯（2026-12-17）
+
+- 專案清單只有 `ProjectProvider` 這一份（專案頁、側欄分組、頂列、右欄專案分頁都讀它）。專案頁新增、編輯、刪除成功後呼叫 `refreshProjects()`；刪除另外重抓對話清單（後端會清掉對話的專案欄，對話版本跟著變）。只收比已經放上去的新的那次；登入狀態翻轉時清空重讀，還在路上的不收。右欄的重新整理也會重抓。
+- 表單是 `components/projects/ProjectForm.tsx`，新增與編輯共用，在清單上方；按編輯或新增時焦點移到名稱欄（畫面跟著捲上去）。編輯帶原本的編號打 `POST /v1/ui/projects/save`。換資料夾時先提醒後果（檔案不搬、授權不再算、專用空間清 HOME）；右欄發現資料夾換了會重讀檔案樹、git 與授權。路徑範例取自 `GET /v1/ui/settings/workspace` 的 `project_space`，沒有就用本機寫法。
+- 側欄的專案分組用名稱記收合狀態，改名後那一組會重新展開。
+
 ## 專案頁登記失敗的原因（ADR-0332）
 
 - `useProjects.saveProject` 回 `ProjectSaveResult`：成功是 `{ok: true}`；被拒絕是 `{ok: false, code?, reason?}`（`getResponseErrorCode`、`getResponseDetailString(res, "reason")`；斷線時兩個都沒有）。

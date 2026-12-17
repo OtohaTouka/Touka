@@ -47,7 +47,7 @@
 - `GET /editor/read` - 讀取實體檔案內容
 
 ### 系統設定 (UI Settings) ⭐
-- `GET /ui/settings/workspace` - 獲取主機工作區路徑設定
+- `GET /ui/settings/workspace` - 獲取主機工作區路徑設定；`project_space` 是登記專用空間的專案時要寫的位置（沒有專用空間時是 null）
 - `POST /ui/settings/workspace` - 更新主機工作區路徑設定
 
 ### 技能、權限與身分管理 (New) ⭐

@@ -13640,7 +13640,7 @@
           "UI Sessions"
         ],
         "summary": "Get Workspace Settings",
-        "description": "獲取目前的工作區路徑設定。",
+        "description": "獲取目前的工作區路徑設定。\n\n``project_space`` 是登記專用空間的專案時要寫的位置；這個部署沒有專用空間時是 null。",
         "operationId": "get_workspace_settings_v1_ui_settings_workspace_get",
         "responses": {
           "200": {
@@ -14680,7 +14680,7 @@
           "UI Sessions"
         ],
         "summary": "Get Workspace Settings",
-        "description": "獲取目前的工作區路徑設定。",
+        "description": "獲取目前的工作區路徑設定。\n\n``project_space`` 是登記專用空間的專案時要寫的位置；這個部署沒有專用空間時是 null。",
         "operationId": "get_workspace_settings_ui_settings_workspace_get",
         "responses": {
           "200": {

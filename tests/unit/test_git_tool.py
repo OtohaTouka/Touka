@@ -471,7 +471,7 @@ async def test_no_project_or_a_refused_root_reads_nothing(repo, monkeypatch):
         return ProjectRootVerdict("x", True, "linked_root")
 
     monkeypatch.setattr(git_tool, "check_project_root", refused)
-    assert _error(await _run("status"))["reason"] == "no_project"
+    assert _error(await _run("status"))["reason"] == "linked_root"  # 說真正的原因（彩排第 10 點）
 
 
 async def test_the_project_never_comes_from_arguments(repo):

@@ -5825,6 +5825,8 @@ export interface paths {
         /**
          * Get Workspace Settings
          * @description 獲取目前的工作區路徑設定。
+         *
+         *     ``project_space`` 是登記專用空間的專案時要寫的位置；這個部署沒有專用空間時是 null。
          */
         get: operations["get_workspace_settings_v1_ui_settings_workspace_get"];
         put?: never;
@@ -6224,6 +6226,8 @@ export interface paths {
         /**
          * Get Workspace Settings
          * @description 獲取目前的工作區路徑設定。
+         *
+         *     ``project_space`` 是登記專用空間的專案時要寫的位置；這個部署沒有專用空間時是 null。
          */
         get: operations["get_workspace_settings_ui_settings_workspace_get"];
         put?: never;
