@@ -519,22 +519,46 @@ async def test_the_old_record_does_not_come_back_when_the_new_one_is_memory_only
     assert _files() == []
 
 
-async def test_an_old_file_that_cannot_be_removed_does_not_stop_the_dispatch(
+async def test_an_old_run_still_saving_does_not_bring_its_record_back(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """舊的正在整理紀錄時派了新的：舊的整理完不再寫檔."""
+    preparing, go_on = threading.Event(), threading.Event()
+    finished = runs._finished
+
+    def _slow(*args: Any) -> Any:
+        preparing.set()
+        go_on.wait(GUARD_S)
+        return finished(*args)
+
+    monkeypatch.setattr(runs, "_finished", _slow)
+    saving = asyncio.create_task(runs.finish_run(await _open(), "done", "舊"))
+    assert await asyncio.to_thread(preparing.wait, GUARD_S)
+    newer = await _open()
+    go_on.set()
+    await saving
+    assert _files() == []
+    assert runs.held_run(KEY) is newer
+
+
+@pytest.mark.parametrize("error", [PermissionError, ValueError])
+async def test_an_old_file_that_cannot_be_removed_does_not_stop_the_dispatch(
+    error: type[Exception], monkeypatch: pytest.MonkeyPatch
+) -> None:
     def _locked(*_args: Any) -> None:
-        raise PermissionError
+        raise error
 
     monkeypatch.setattr(resource_manager, "remove_file", _locked)
     assert runs.held_run((await _open()).key) is not None
 
 
 async def test_the_name_is_short_and_masked() -> None:
-    await runs.finish_run(await _open(label=f"用 {KEY_TEXT} " + "長" * 500), "done", "x")
+    label = "長" * (ACTIVITY_LABEL_CHARS - 20) + f" {KEY_TEXT}"  # 截在金鑰中間
+    await runs.finish_run(await _open(label=label), "done", "x")
     record = await runs.stored_run(KEY)
     assert record is not None
-    assert KEY_TEXT not in record.label
-    assert record.label.startswith("用 ")
+    assert KEY_TEXT[:9] not in record.label
+    assert record.label.startswith("長長")
     assert len(record.label) <= ACTIVITY_LABEL_CHARS
 
 

@@ -19,6 +19,7 @@ from src.utils.secrets import (
     mask_record_secret_keys,
 )
 from src.utils.tool_step_collector import TRUNCATED_NOTE
+from src.utils.turn_notices import MAX_NOTICE_CHARS
 
 SCAN_FAILED_NOTE: Final = "（這段沒有顯示：檢查金鑰時沒有做完）"
 _CUT = re.escape(TRUNCATED_NOTE)
@@ -26,47 +27,71 @@ _CUT = re.escape(TRUNCATED_NOTE)
 _HALF_TOKEN_RE = re.compile(
     rf"(?<![A-Za-z0-9_.+/=~-])[A-Za-z0-9_.+/=~-]{{6,}}+(?={_CUT})", re.ASCII
 )
-# 有名字的值的開頭：``"password": "``、``password = "``（冒號也算）、``DB_PASSWORD=``。引號前可以有
-# 反斜線：改檔工具的結果是 JSON，檔案內容在裡面再跳脫一層
-_NAMED_VALUE_RE = re.compile(
-    r"""(?P<quote>\\{0,7}["'])(?P<key>[A-Za-z0-9_.-]{1,64})(?P=quote)[ \t]*:[ \t]*(?P=quote)"""
-    r"""|(?<![A-Za-z0-9_.-])(?P<name>[A-Za-z0-9_.-]{1,64})[ \t]*[:=][ \t]*"""
-    r"""(?P<opening>\\{0,7}["'])"""
-    r"""|(?P<env>[A-Z][A-Z0-9_]{0,63})=(?=[^\s"'\\=])""",
+# 有名字的值從哪裡開始。比對只前進過名字本身，後面的等號與引號只看不算進去：一個寫法認錯了，
+# 不會把下一個名字或引號吃掉（見 ``_secret_spans``）。
+# - ``"password": "``、``["API_KEY"] = '``：鍵名有引號；引號前可以有反斜線（改檔工具的結果是 JSON，
+#   檔案內容在裡面再跳脫一層）
+# - ``password = "``、``password: str = "``、``password: """``：鍵名沒有引號
+# - ``DB_PASSWORD=``：大寫的環境變數，值沒有引號
+_QUOTE = r"""\\{0,7}["']"""
+_NAME = r"[A-Za-z0-9_.-]{1,64}+"
+_VALUE_HEAD_RE = re.compile(
+    rf"""(?:(?P<quote>{_QUOTE})(?P<key>{_NAME})(?P=quote)|(?<![A-Za-z0-9_.-])(?P<name>{_NAME}))"""
+    r"""(?=\]?[ \t]*(?::=?|=>?|:[^=:"'\\\n]{1,60}=)(?!=)[ \t]*[A-Za-z]{0,2}"""
+    rf"""(?P<opening>(?P<mark>{_QUOTE})(?:(?P=mark){{2}})?))"""
+    r"""|(?P<env>[A-Z][A-Z0-9_]{0,63}+)(?==[^\s"'\\=])""",
     re.ASCII,
 )
-_BARE_VALUE_END_RE = re.compile(rf"""[\s"'\\]|{_CUT}""")
-_URL_PASSWORD_RE = re.compile(r"""(//[^/\s:@"']+:)[^/\s@"']+(?=@)""")
+_BARE_VALUE_END_RE = re.compile(rf"""[\s"\\]|{_CUT}""")
+_URL_PASSWORD_RE = re.compile(r"""(//[^/\s:@"']*:)[^/\s"]+(?=@)""")
 
 
-def _value_end(text: str, head: re.Match[str]) -> int | None:
-    """值到哪裡為止：同一種、沒有再被跳脫的引號；沒有引號的到空白為止；或截斷說明、全文結尾.
+def _value_end(text: str, start: int, opening: str, *, one_line: bool) -> tuple[int, int | None]:
+    """找值的收尾：同一種、沒有再被跳脫的引號；沒有引號的到空白為止；或截斷說明、全文結尾.
 
-    ``password: "`` 的引號也可能是一句話的結尾（``print("password: ")``）：同一行沒有收尾就不是值，
-    回 None。
+    回（看到哪裡, 值的結尾）。``one_line``：``password: "`` 的引號也可能是一句話的結尾
+    （``print("password: ")``），同一行沒有收尾就不是值，結尾是 None。
     """
-    quote, stop = head["quote"] or head["opening"], _BARE_VALUE_END_RE
-    if quote:
-        line_end = r"|\n" if head["opening"] else ""
-        stop = re.compile(rf"(?<!\\){re.escape(quote)}|{_CUT}{line_end}")
-    found = stop.search(text, head.end())
-    if head["opening"] and (found is None or found[0] == "\n"):
-        return None
-    return found.start() if found else len(text)
+    stop = _BARE_VALUE_END_RE
+    if opening:
+        line_end = r"|\n" if one_line else ""
+        stop = re.compile(rf"(?<!\\){re.escape(opening)}|{_CUT}{line_end}")
+    found = stop.search(text, start)
+    if one_line and (found is None or found[0] == "\n"):
+        return found.start() if found else len(text), None
+    end = found.start() if found else len(text)
+    return end, end
+
+
+def _secret_spans(text: str) -> list[tuple[int, int]]:
+    """要遮的值在哪裡（開頭, 結尾）。每個鍵名各自找自己的值，一個寫法認錯了不會讓後面的漏掉.
+
+    同一種收尾只往前找、不重找（``seen``），所以再多鍵名也是線性時間。
+    """
+    spans: list[tuple[int, int]] = []
+    seen: dict[tuple[str, bool], tuple[int, int | None]] = {}
+    for head in _VALUE_HEAD_RE.finditer(text):
+        if not is_record_secret_key(head["key"] or head["name"] or head["env"]):
+            continue
+        opening = head["opening"] or ""
+        start = head.end("opening") if opening else head.end() + len("=")
+        kind = (opening, head["name"] is not None and opening == head["mark"])
+        if kind not in seen or start > seen[kind][0]:
+            seen[kind] = _value_end(text, start, opening, one_line=kind[1])
+        end = seen[kind][1]
+        if end is not None and end > start:
+            spans.append((start, end))
+    return sorted(spans)
 
 
 def _mask_named_values(text: str) -> str:
-    """鍵名要遮的值換成 ``MASK``（認得的寫法見 ``_NAMED_VALUE_RE``）。"""
+    """鍵名要遮的值換成 ``MASK``；重疊的併成一段。"""
     out: list[str] = []
     shown_to = 0
-    for head in _NAMED_VALUE_RE.finditer(text):
-        name = head["key"] or head["name"] or head["env"]
-        if head.start() < shown_to or not is_record_secret_key(name):
-            continue
-        end = _value_end(text, head)
-        if end is not None:
-            out += [text[shown_to : head.end()], MASK]
-            shown_to = end
+    for start, end in _secret_spans(text):
+        if start >= shown_to:
+            out += [text[shown_to:start], MASK]
+        shown_to = max(shown_to, end)
     return "".join([*out, text[shown_to:]])
 
 
@@ -92,6 +117,17 @@ def mask_strings(value: Any) -> Any:
     if isinstance(value, list):
         return [mask_strings(item) for item in value]
     return value
+
+
+def mask_notice(notice: dict[str, Any]) -> dict[str, Any]:
+    """一則小提示的複本。它的字截短時沒有說明，補上說明，截斷處的半把金鑰才會一起處理。"""
+    params = {
+        key: value + TRUNCATED_NOTE
+        if isinstance(value, str) and len(value) >= MAX_NOTICE_CHARS
+        else value
+        for key, value in notice.get("params", {}).items()
+    }
+    return mask_strings({**notice, "params": params})
 
 
 def mask_step(step: dict[str, Any]) -> dict[str, Any]:

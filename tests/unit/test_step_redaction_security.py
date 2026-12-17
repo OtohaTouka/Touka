@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import itertools
 import json
 from typing import Any
 
@@ -11,6 +12,7 @@ from src.utils import step_redaction as sr
 from src.utils.secrets import SecretScanIncompleteError
 from src.utils.time_utils import get_monotonic_ms
 from src.utils.tool_step_collector import TRUNCATED_NOTE
+from src.utils.turn_notices import MAX_NOTICE_CHARS, stored_notice
 
 KEY_TEXT = "sk-" + "a1B2c3D4" * 6
 
@@ -114,6 +116,61 @@ def test_other_ways_of_writing_a_password_are_masked(text: str, kept: str) -> No
     assert kept in masked
 
 
+# 遮罩的整類問題是「一個寫法認錯，後面真的值就露出來」：每種寫法放在每種前文後面、包 0～2 層 JSON
+STYLES = [
+    '"password": "{}"',
+    "'password': '{}'",
+    '"password": "{}", "path": "ok"',
+    'password = "{}"',
+    "password: '{}'",
+    'password: str = "{}"',
+    'password := "{}"',
+    'password = b"{}"',
+    'password = """{}"""',
+    'os.environ["API_KEY"] = "{}"',
+    "{{'password' => '{}'}}",
+    "DB_PASSWORD={}",
+    'DB_PASSWORD="{}"',
+    "redis://:{}@host/0",
+    "postgres://user:{}@host/db",
+]
+BEFORE = [
+    "",
+    "config.json:3: ",  # grep -rn
+    "config.py: ",  # grep -r
+    "  12\t",
+    "Response: ",
+    'x = input("password: ")\n',
+    'x = input("password: "); ',
+    "it's ",
+    '"a": "b", ',
+    '"password": "", ',
+    "name: ",
+    'print("token: ", ',
+    "password = get()\n",
+    "API_KEY=",
+]
+
+
+VALUES = ["hunter2-plain", "hunter2.it'sfine-plain", "hunter2/plain", "hunter2=p@ss:plain"]
+
+
+@pytest.mark.parametrize("depth", [0, 1, 2])
+@pytest.mark.parametrize("before", BEFORE)
+def test_whatever_comes_before_never_uncovers_a_password(before: str, depth: int) -> None:
+    shown = []
+    for style, value in itertools.product(STYLES, VALUES):
+        if ("'" in style and "'" in value) or ("://" in style and "/" in value):
+            continue  # 這種寫法裡要先跳脫，或寫成 %2F
+        text: Any = before + style.format(value) + " # 後面\n下一行"
+        for _ in range(depth):
+            text = json.dumps({"preview": text}, ensure_ascii=False)
+        masked = sr.mask_text(text)
+        if "hunter2" in masked or "plain" in masked:
+            shown.append((text, masked))
+    assert shown == []
+
+
 @pytest.mark.parametrize(
     "code",
     [
@@ -143,6 +200,12 @@ HOSTILE = [
     "\\" * 200_000,
     "//a:" * 50_000,
     "//" + "a:" * 100_000,
+    "A_TOKEN=x" * 22_000,
+    "password = '" * 16_000,
+    'password: """' * 15_000,
+    "password:" + "a " * 100_000,
+    "'password': \"a\\" * 12_000,
+    "@" * 100_000 + "//a:" + "@" * 100_000,
 ]
 
 
@@ -191,6 +254,18 @@ def test_names_written_by_the_model_are_masked_too() -> None:
     masked = sr.mask_step(_step(tool=f"read {KEY_TEXT}", args={KEY_TEXT: 1, "note": "a"}))
     assert KEY_TEXT not in str(masked)
     assert masked["args"]["note"] == "a"
+
+
+def test_a_notice_cut_in_the_middle_of_a_key_is_masked() -> None:
+    """小提示的字截到 300 字時沒有說明."""
+    detail = "說" * (MAX_NOTICE_CHARS - 40) + " " + KEY_TEXT
+    event = {"kind": "approval_blocked", "params": {"detail": detail, "call_id": "b1", "n": 3}}
+    stored = stored_notice(event)
+    assert stored is not None
+    assert KEY_TEXT[:39] in stored["params"]["detail"]
+    masked = sr.mask_notice(stored)
+    assert KEY_TEXT[:9] not in str(masked)
+    assert (masked["kind"], masked["params"]["call_id"]) == ("approval_blocked", "b1")
 
 
 def test_the_other_fields_stay_as_they_are() -> None:

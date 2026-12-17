@@ -26,7 +26,7 @@ from src.services.resource_manager import resource_manager
 from src.services.subagent_outputs import MEMORY_KEEP, MEMORY_KEEP_SECONDS, shortened
 from src.services.subagent_results import RESULT_RETENTION_SECONDS
 from src.services.temp_records import prune_older_than, record_name
-from src.utils.step_redaction import mask_step, mask_strings, mask_text
+from src.utils.step_redaction import mask_notice, mask_step, mask_text
 from src.utils.time_utils import get_current_epoch, get_current_epoch_ms
 from src.utils.tool_step_collector import STEPS_DROPPED_FIELD, ToolStepCollector
 from src.utils.turn_notices import NOTICES_FIELD
@@ -54,6 +54,11 @@ class SubagentRun:
     steps: ToolStepCollector = field(default_factory=ToolStepCollector)
     record: SubagentRunRecord | None = None
 
+    @property
+    def shown_label(self) -> str:
+        """存檔與畫面用的代號：先遮再截，截在金鑰中間才認得出來。"""
+        return mask_text(self.label)[:ACTIVITY_LABEL_CHARS]
+
 
 _live: dict[RunKey, SubagentRun] = {}
 # 結束了、只放記憶體的：鍵 →（結束的時間, 紀錄），舊的在前
@@ -65,7 +70,7 @@ def masked_steps(fields: dict[str, Any]) -> dict[str, Any]:
     return {
         "steps": [mask_step(step) for step in fields.get("steps", [])],
         "steps_dropped": fields.get(STEPS_DROPPED_FIELD, 0),
-        "notices": mask_strings(fields.get(NOTICES_FIELD, [])),
+        "notices": [mask_notice(notice) for notice in fields.get(NOTICES_FIELD, [])],
     }
 
 
@@ -111,14 +116,13 @@ def open_run(
     """
     if not session_id or not call_id:
         return None
-    label = label[:ACTIVITY_LABEL_CHARS]
     run = SubagentRun((session_id, call_id), parent_agent_id, label, incognito, requester)
     _live[run.key] = run
     _kept.pop(run.key, None)
     if not incognito:
         try:
             resource_manager.remove_file(_run_path(run.key))
-        except OSError:
+        except Exception:  # 派工不能因為記不下來而失敗
             logger.warning("An older sub-agent record could not be removed", exc_info=True)
     return run
 
@@ -127,7 +131,7 @@ def _finished(run: SubagentRun, outcome: SubagentOutcome, text: str) -> Subagent
     output = shortened(mask_text(text))
     return SubagentRunRecord(
         parent_agent_id=run.parent_agent_id,
-        label=mask_text(run.label),
+        label=run.shown_label,
         outcome=outcome,
         started_at=run.started_at,
         finished_at=get_current_epoch_ms(),
@@ -143,6 +147,8 @@ def _write(run: SubagentRun, outcome: SubagentOutcome, text: str) -> bool:
     if run.incognito:
         return False
     _prune_logged()
+    if _live.get(run.key) is not run:  # 整理的時候又派了新的：舊的不蓋回去
+        return False
     try:
         resource_manager.write_json(_run_path(run.key), run.record.model_dump())
     except Exception:

@@ -22,7 +22,6 @@ from src.services.stream_buffer_service import same_requester
 from src.services.subagent_outputs import MAX_OUTPUT_CHARS
 from src.services.subagent_runs import SubagentRun, held_run, masked_steps, stored_run
 from src.utils.activity_visibility import agent_visibility
-from src.utils.step_redaction import mask_text
 
 router = APIRouter(prefix="/ui/sessions", tags=["UI Sessions"])
 _require_authenticated = require_authenticated
@@ -85,7 +84,7 @@ async def get_subagent_run(
         return SubagentRunResponse(state="finished", **fields)
     return SubagentRunResponse(
         state="running",
-        label=mask_text(found.label),
+        label=found.shown_label,
         started_at=found.started_at,
         **await asyncio.to_thread(masked_steps, found.steps.node_fields()),
     )
