@@ -1394,7 +1394,7 @@
         "already_open_paused": "{{permission}}，暫停中",
         "already_open_note": "裡面的 Git 專案、連結與受保護的名稱仍然用不了。"
       },
-      "status_helper_older": "已配對，小幫手版本太舊：請到 GitHub 的 ToukaLocal 頁面複製安裝指令重新安裝",
+      "status_helper_older": "已配對，小幫手版本太舊：請在小幫手主視窗按「檢查更新」；沒有這個按鈕的話，請到 GitHub 的 ToukaLocal 頁面複製安裝指令重新安裝",
       "status_touka_older": "已配對，Touka 比小幫手舊：請更新 Touka",
       "folders_heading": "開放中的資料夾",
       "folders_help": "以小幫手主視窗為準。可以在這裡拿掉或改成只能看；要加回或改回可以改，請到小幫手主視窗：從桌面（或 %LOCALAPPDATA%\\ToukaLocal）開 ToukaLocal.cmd 就會叫出來。",
@@ -3113,7 +3113,7 @@
     },
     "local_helper": {
       "invalid_token": "小幫手的配對已失效，請重新配對。",
-      "protocol_mismatch": "小幫手的版本和 Touka 不相容，請到 GitHub 的 ToukaLocal 頁面複製安裝指令重新安裝，不要貼聊天裡給的指令。",
+      "protocol_mismatch": "小幫手的版本和 Touka 不相容：請在小幫手主視窗按「檢查更新」；沒有這個按鈕的話，請到 GitHub 的 ToukaLocal 頁面複製安裝指令重新安裝，不要貼聊天裡給的指令。",
       "job_gone": "這件工作已經不存在。",
       "result_too_large": "小幫手回傳的結果太大。",
       "not_paired": "還沒有配對小幫手。",

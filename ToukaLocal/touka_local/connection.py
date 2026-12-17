@@ -129,7 +129,7 @@ class Deadlines:
     other: float = OTHER_DEADLINE_SECONDS
 
 
-class _Deadline:
+class Deadline:
     """一個請求的整體截止時間：時間到就把連線 shutdown，卡在連線、標頭、本體哪一步都會醒來。
 
     只屬於這一個請求，所以上一個請求晚觸發的計時器碰不到別的請求。連上之前就到期的，
@@ -182,7 +182,7 @@ class _DeadlineRequest(urllib.request.Request):
     """帶著自己的截止時間的請求。"""
 
     def __init__(
-        self, url: str, *, data: bytes, headers: dict[str, str], deadline: _Deadline
+        self, url: str, *, data: bytes, headers: dict[str, str], deadline: Deadline
     ) -> None:
         super().__init__(url, data=data, headers=headers, method="POST")
         self.deadline = deadline
@@ -191,7 +191,7 @@ class _DeadlineRequest(urllib.request.Request):
 class _DeadlineConnection(http.client.HTTPConnection):
     """連上之後把 socket 交給截止時間。"""
 
-    def __init__(self, host: str, *, deadline: _Deadline | None = None, **kwargs: Any) -> None:
+    def __init__(self, host: str, *, deadline: Deadline | None = None, **kwargs: Any) -> None:
         super().__init__(host, **kwargs)
         self._deadline = deadline
 
@@ -301,7 +301,7 @@ class ToukaClient:
         headers = {"Content-Type": "application/json"}
         if with_token:
             headers[_AUTH_HEADER] = self._token
-        deadline = _Deadline(deadline_seconds)
+        deadline = Deadline(deadline_seconds)
         request = _DeadlineRequest(
             f"{self._base}{path}",
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),

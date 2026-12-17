@@ -1,10 +1,10 @@
-# ADR-0358：本機小幫手的版本資料夾、固定啟動檔與換回上一版
+# ADR-0358：本機小幫手的版本資料夾、換回上一版與一鍵更新
 
-- 狀態：🚧 進行中（一鍵更新分兩個 PR；這是 A：安裝版面與換回。B 才從 GitHub 下載新版）
-- 日期：2026-12-16
+- 狀態：✅ 已實作（兩個 PR：A 安裝版面與換回，B 從 GitHub 下載新版）
+- 日期：2026-12-16（A）、2026-12-17（B）
 - 決策者：維護者（2026-12-11，總覽板第 209 項「全部照建議」）
 - 相關：[ADR-0312](0312-local-helper-for-host-files.md)（小幫手的邊界）、[ADR-0329](0329-one-line-install-for-the-local-helper.md)（一行指令安裝）、[ADR-0353](0353-local-helper-runs-programs.md)（租約、之後要跑程式）
-- 影響範圍：`ToukaLocal/__main__.py`、`install.py`、`install.ps1`、`manifest.json`（新）、`touka_local/versions.py`（新）、`rollback.py`（新）、`rollback_panel.py`（新）、`lease.py`、`fsops.py`、`scripts/local_helper_pins.py`、`tests/lint/test_touka_local_boundary.py`
+- 影響範圍：`ToukaLocal/__main__.py`、`install.py`、`install.ps1`、`manifest.json`（新）、`release.json`（新）、`touka_local/versions.py`（新）、`rollback.py`（新）、`rollback_panel.py`（新）、`updater.py`・`update_choices.py`・`update_desk.py`・`update_panel.py`・`update_text.py`（新，B）、`lease.py`、`fsops.py`、`scripts/local_helper_pins.py`、`tests/lint/test_touka_local_boundary.py`
 
 ## 背景
 
@@ -16,7 +16,7 @@
 
 ```
 %LOCALAPPDATA%\ToukaLocal\
-  app\                       啟動檔（__main__.py、versions.py），只有 install.py 會換
+  app\                       啟動檔（__main__.py、versions.py、fsops.py），只有 install.py 會換
   app-<manifest 的 sha256>\  manifest.json 與 touka_local\
   current.json               目前與上一版的 sha256
 ```
@@ -43,7 +43,7 @@
 - 只能換成這台電腦上的另一個版本，兩份都要核對得過；`state_format`、Python 要相同，`layout` 不同的核對就不會過。
 - 按確定之後重讀指標：還指著正在跑的這一版、上一版還是確認框上那一版，才對調。重開才生效，重開前不能再換。
 - 安全版號比較小時先警告，換過之後主視窗一直寫著少了哪一版的修補。另一版核對不過（檔案不完整、`layout` 不同）時按鈕不見，但主視窗照樣寫「這一版可能少了它的安全修補」。只和指標記著的那一版比：連裝兩個舊版之後，就看不出以前裝過更新的。
-- 寫指標只有安裝程式與這個確認框做得到（`tests/lint` 釘住每一步唯一的呼叫處）。Touka、靈魂、開放請求都叫不到，協議不變。
+- 寫指標只有安裝程式、這個確認框、更新與啟動檔問的那一次（B）做得到（`tests/lint` 釘住每一步唯一的呼叫處）。Touka、靈魂、開放請求都叫不到，協議不變。
 
 ### 5. 安全版號不同，租約就結束
 
@@ -57,7 +57,7 @@
 | `STATE_FORMAT`（`__init__.py`） | 新版會留下舊版讀不懂、不處理或收不乾淨的東西，包括值換了意思、資料夾權限 | 不能換回 |
 | `SECURITY_LEVEL`（`__init__.py`） | 修了安全問題 | 租約重新開，換回先警告 |
 
-一鍵更新不會換 `app\`，所以測試把 `LAYOUT` 和兩個啟動檔的指紋、單一實例鎖與「叫出視窗」事件的名字釘成一組；`STATE_FORMAT` 和每一個寫紀錄的函式釘成一組。捷徑的內容（含開機啟動的旗標）也在前一組。一變就紅，訊息叫人想過再更新。
+一鍵更新不會換 `app\`，所以測試把 `LAYOUT` 和啟動檔、`versions.py`、寫指標那幾個函式的指紋、單一實例鎖與「叫出視窗」事件的名字釘成一組；`STATE_FORMAT` 和每一個寫紀錄的函式釘成一組。捷徑的內容（含開機啟動的旗標）也在前一組。一變就紅，訊息叫人想過再更新。
 
 `main` 與 `dev` 各自修了不同的安全問題時，兩邊的 `SECURITY_LEVEL` 會加到同一個號碼，互換就不警告、租約也不結束。合併兩邊時取大的再加一。
 
@@ -65,13 +65,29 @@
 
 `sys` 改成只准用八個唯讀屬性，從任何物件拿 `importlib`、`__path__`、載入器也不准。例外只有啟動檔與安裝程式各兩句，逐句比對。
 
-## 給 B 的條件
+## 給 B 的條件（B 照這些做，見下一節）
 
 - 來源證明是官方 repo 的 `release.json` 記的 manifest 指紋，不是 `versions.verify`。
 - `layout`、Python 和裝好的不同，或 `security_level` 比目前小（換 main／dev 分支時可能發生），不提供一鍵。manifest 的 Python 只是宣稱，另外看 `sys.base_prefix`。
-- 已放好、還沒重開時要留三個資料夾：正在跑的、目前、上一版。暫存資料夾用 `.new`、`.old` 結尾，清理只認這兩種。
+- 已放好、還沒重開時要留三個資料夾：正在跑的、目前、上一版（B 只要兩個：還沒重開就不能再換，上一版就是正在跑的）。暫存資料夾用 `.new`、`.old` 結尾，清理只認這兩種。
 - 檢查更新的執行緒也要在主視窗建好之後才開。之後若做「重設紀錄」，逐個寫檔名，不要掃資料夾：版本的指標也在裡面。
-- 發出去之前再決定兩件事，之後改就要大家重裝：新版一開就壞時，啟動檔要不要先問人、再換回上一版（現在只有訊息）；清單的欄位與檔名（只收 `touka_local/*.py`）夠不夠 PR 4～7 用。
+- 發出去之前再決定兩件事，之後改就要大家重裝：新版一開就壞時，啟動檔要不要先問人、再換回上一版（要，B 第 5 點）；清單的欄位與檔名（只收 `touka_local/*.py`）夠不夠 PR 4～7 用（夠）。
+
+## B：從 GitHub 更新（小幫手 0.10.0）
+
+維護者 2026-12-17（第 227 項甲）：含「一打開就壞時幫你換回」。
+
+1. **唯一的來源證明是加密連線**：`https://raw.githubusercontent.com/OtohaTouka/Touka/refs/heads/<main 或 dev>/ToukaLocal/release.json` 寫著建議的 commit 與它的 manifest 指紋，再照指紋下載清單與每個檔。憑證與主機名稱檢查照 Python 的預設，整段寫法由 `tests/lint` 逐字釘住。不走系統代理、不跟隨轉址，請求裡沒有版本或識別碼。**完全不看 Touka 說什麼**，收 Touka 訊息的檔匯入不到更新。
+2. **人按了才下載、才換**：自動檢查（啟動時與每 24 小時，可以關）只看有沒有新版。按「更新到 X」→ 重讀一次 `release.json`，內容變了就重查 → 一次把檔下載核對完才寫磁碟 → 放進自己的資料夾、再核對一次 → 視窗的執行緒重讀指標才換。重開才生效。更新後換不回來（`state_format` 變大）的另外問一次，預設取消。
+3. **只升不降**：版號用數字比；`security_level`、`state_format` 比較小的不給；`layout`、Python 不同，或小幫手不是用自己那份 Python 跑的，請人用一行指令重裝。剛換回的那一版不再叫人更新。
+4. **查不到要說**：連不上、內容不符、還沒發布、磁碟放不進去各說各的。檢查失敗 30 分鐘後再試（還沒發布的 24 小時）；按下去才失敗的，等人再按。7 天都沒查成功時通知一次，之後每 7 天最多一次；剛開機、剛醒來的第一次連不上不算，半小時後再連不上才通知。
+5. **新版一開就壞**：啟動檔的訊息框先問要不要換回上一版，預設「否」。只在指標還指著剛打開的那一版、兩版都完整、上一版的安全版號沒有比較小時才問；按「是」之後情況變了就不換。上一版少了安全修補的不問，請人重裝或等下一版。救不到的：Python 接不住的當掉（視窗直接消失），以及兩版 `STATE_FORMAT` 不同，都要重裝。
+6. **發布和合併分開**：`RELEASABLE`（`__init__.py`）是 False 時，`release.json` 與 README 停在上一個發布的版本，兩者一定指同一個 commit。測試同時看現在的原始碼和發布的那個 commit：`CreateProcess`、`CreateAppContainerProfile` 出現時兩邊都要是 False（PR 7 審查過才拿掉這條），內容變了版號就要比 `main` 與 `dev` 上的都高，安全版號與 `state_format` 不能變小。測試擋不住「差異裡看不到的 commit」，發布前要照 README 看一次完整差異。
+7. **`update.json` 不算進 `STATE_FORMAT`**：只放分支、要不要自動檢查、兩個時間。舊版不讀它，多的欄位也不理，換回去不會壞。
+
+**GitHub 帳號或 repo 改名、刪除之前，要先發一版換掉寫死的位置**：名字空出來之後誰都能註冊，就能對所有裝好的小幫手發版。
+
+擋不到的：拿得到 GitHub 這個 repo 推送權的人能發布任何內容（一行指令安裝也一樣）；能在這台電腦裝憑證的人能假冒 GitHub；連線被擋住時只知道「查不到」，看不出是故意的，所以有第 4 點的通知。控制 DNS 的人還能讓「檢查中」拖很久（每個位址各等 5 秒），最後一樣算查不到，不會換錯東西。
 
 ## 替代方案
 
@@ -80,6 +96,6 @@
 
 ## 後果
 
-- 裝過兩版之後，換回上一版是一個按鈕，不用 PowerShell。0.8.x 升上來的第一次沒有上一版可以換。
+- 更新和換回上一版都是一個按鈕，不用 PowerShell；只有版面、Python 變了才要重裝。0.8.x 升上來的第一次沒有上一版可以換。
 - 小幫手的檔改了要多跑一次 `local_helper_pins.py --write`。
 - 貼舊版（0.8.x）的指令會整個換掉 `app\`，版本資料夾與指標留著沒人讀；再裝新版時照常接上。

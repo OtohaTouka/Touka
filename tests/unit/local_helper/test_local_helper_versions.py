@@ -47,7 +47,7 @@ def test_manifest_is_read_back(maker: VersionMaker) -> None:
 
 
 def _with_file(name: str) -> dict[str, str]:
-    needed = ("__init__.py", "app.py", "versions.py")
+    needed = ("__init__.py", "app.py", "fsops.py", "versions.py")
     return {**{f"touka_local/{n}": A for n in needed}, name: A}
 
 
@@ -82,7 +82,7 @@ def test_manifest_refuses_other_names(maker: VersionMaker, name: str) -> None:
         versions.parse_manifest(_manifest(maker, files=_with_file(name)))
 
 
-@pytest.mark.parametrize("missing", ["__init__.py", "app.py", "versions.py"])
+@pytest.mark.parametrize("missing", ["__init__.py", "app.py", "fsops.py", "versions.py"])
 def test_manifest_needs_the_files_a_start_needs(maker: VersionMaker, missing: str) -> None:
     files = _with_file("touka_local/x.py")
     del files[f"touka_local/{missing}"]
@@ -381,18 +381,31 @@ def test_when_another_version_can_take_over(
 # --- 啟動檔 ---
 
 
+# 啟動檔旁邊的兩個檔，和版本資料夾裡的是同一份
+LAUNCHER_HELPERS = ("versions.py", "fsops.py")
+
+
 class FakeTk:
     """訊息框的假實作：Linux CI 沒有 tkinter，Windows 也不要真的跳視窗。"""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.shown: list[str] = []
+        self.asked: list[str] = []
+        # 人怎麼回答；回答之前可以先出事
+        self.answer = lambda: False
         box = types.ModuleType("tkinter.messagebox")
+        box.askyesno = self._ask  # type: ignore[attr-defined]
         box.showerror = lambda _title, text: self.shown.append(text)  # type: ignore[attr-defined]
         package = types.ModuleType("tkinter")
         package.messagebox = box  # type: ignore[attr-defined]
         package.Tk = lambda: types.SimpleNamespace(withdraw=lambda: None)  # type: ignore[attr-defined]
         monkeypatch.setitem(sys.modules, "tkinter", package)
         monkeypatch.setitem(sys.modules, "tkinter.messagebox", box)
+
+    def _ask(self, _title: str, text: str, *, default: str, icon: str) -> bool:
+        assert (default, icon) == ("no", "warning")
+        self.asked.append(text)
+        return self.answer()
 
 
 class Start:
@@ -404,11 +417,14 @@ class Start:
         self.app = maker.helper / "app"
         self.app.mkdir()
         (self.app / "__main__.py").write_bytes(LAUNCHER.read_bytes())
-        (self.app / "versions.py").write_bytes((LOCAL / "touka_local/versions.py").read_bytes())
+        for name in LAUNCHER_HELPERS:
+            (self.app / name).write_bytes((LOCAL / "touka_local" / name).read_bytes())
         monkeypatch.setattr(sys, "platform", "win32")
         monkeypatch.setattr(sys, "dont_write_bytecode", sys.dont_write_bytecode)
         self.flags(monkeypatch, isolated=1, no_site=1)
-        for name in [n for n in sys.modules if n.split(".")[0] in {"touka_local", "versions"}]:
+        for name in [
+            n for n in sys.modules if n.split(".")[0] in {"touka_local", "versions", "fsops"}
+        ]:
             monkeypatch.delitem(sys.modules, name)
         self.path = [str(self.app), *sys.path]
         monkeypatch.setattr(sys, "path", self.path)
@@ -421,7 +437,9 @@ class Start:
     def run(self) -> object:
         with pytest.raises(SystemExit) as caught:
             runpy.run_path(str(self.app / "__main__.py"), run_name="__main__")
-        for name in [n for n in sys.modules if n.split(".")[0] in {"touka_local", "versions"}]:
+        for name in [
+            n for n in sys.modules if n.split(".")[0] in {"touka_local", "versions", "fsops"}
+        ]:
             del sys.modules[name]
         return caught.value.code
 
@@ -486,15 +504,16 @@ def test_a_version_that_fails_to_load_stops_with_a_message(
     _says_how_to_reinstall(start)
 
 
+@pytest.mark.parametrize("name", ["versions.py", "fsops.py"])
 @pytest.mark.parametrize("content", [None, b"raise OSError\n", b"x = \n"])
 def test_a_broken_launcher_folder_stops_with_a_message(
-    start: Start, maker: VersionMaker, content: bytes | None
+    start: Start, maker: VersionMaker, content: bytes | None, name: str
 ) -> None:
     maker.point(_add_app(maker))
     if content is None:
-        (start.app / "versions.py").unlink()
+        (start.app / name).unlink()
     else:
-        (start.app / "versions.py").write_bytes(content)
+        (start.app / name).write_bytes(content)
     assert start.run() == 1
     _says_how_to_reinstall(start)
 
@@ -509,6 +528,110 @@ def test_an_error_inside_the_helper_is_said(
     assert "inside" in start.tk.shown[0]
     # 事後看 helper.log 查得到在哪裡壞的
     assert "RuntimeError" in caplog.text
+
+
+# --- 新版一開就壞：先問人，再換回上一版（ADR-0358 B）---
+
+_CRASH = b"def main():\n    raise RuntimeError('inside')\n"
+
+
+def _crashing(maker: VersionMaker, source: bytes = _CRASH, **older: object) -> tuple[str, str]:
+    """剛更新到 0.10.1 就壞掉，上一版是 0.10.0。回傳（上一版、這一版）的指紋。"""
+    old = _add_app(maker, **{"version": "0.10.0", **older})
+    new = _add_app(maker, source, version="0.10.1", security_level=2)
+    maker.point(new, old)
+    return old, new
+
+
+@pytest.mark.parametrize("source", [_CRASH, b"x =", b"import no_such_module\n"])
+def test_a_new_version_that_fails_can_go_back(
+    start: Start, maker: VersionMaker, source: bytes
+) -> None:
+    old, new = _crashing(maker, source, security_level=2)
+    start.tk.answer = lambda: True
+    assert start.run() == 1
+    assert "換回上一版 0.10.0 嗎" in start.tk.asked[0]
+    assert versions.read_pointer(maker.helper) == versions.Pointer(old, new)
+    assert "已換回 0.10.0" in start.tk.shown[0]
+    # 再打開就是上一版
+    start.path[0] = str(start.app)
+    assert start.run() == versions.folder_name(old)
+
+
+def test_going_back_needs_a_yes(start: Start, maker: VersionMaker) -> None:
+    old, new = _crashing(maker, security_level=2)
+    assert start.run() == 1
+    assert len(start.tk.asked) == 1
+    assert versions.read_pointer(maker.helper) == versions.Pointer(new, old)
+    _says_how_to_reinstall(start)
+    assert "等下一版" in start.tk.shown[0]
+
+
+@pytest.mark.parametrize(
+    "why", ["less safe", "state", "python", "broken", "this broken", "none", "updated meanwhile"]
+)
+def test_nothing_is_asked_when_going_back_is_not_safe(
+    start: Start, maker: VersionMaker, why: str
+) -> None:
+    fields = {"state": {"state_format": 2}, "python": {"python": "3.14.9"}}.get(why, {})
+    old, new = _crashing(maker, **{"security_level": 1 if why == "less safe" else 2, **fields})
+    if why == "broken":
+        (_folder(maker, old) / "touka_local" / "app.py").unlink()
+    elif why == "this broken":
+        (_folder(maker, new) / "touka_local" / "app.py").unlink()
+    elif why == "none":
+        maker.point(new)
+    elif why == "updated meanwhile":
+        # 開著的時候按過「更新」、還沒重開就壞掉：壞的不是剛裝好的那一版
+        newest = _add_app(maker, version="0.10.2", security_level=2)
+        pointer = versions.pointer_text(versions.Pointer(newest, new))
+        crash = (
+            f"from pathlib import Path\n\ndef main():\n"
+            f"    Path({str(maker.helper / versions.POINTER_FILE)!r}).write_text({pointer!r})\n"
+            "    raise RuntimeError('inside')\n"
+        )
+        maker.point(_add_app(maker, crash.encode(), version="0.10.1", security_level=2), old)
+    start.tk.answer = lambda: True
+    assert start.run() == 1
+    assert start.tk.asked == []
+    _says_how_to_reinstall(start)
+
+
+@pytest.mark.parametrize("meanwhile", ["switched", "reinstalled"])
+def test_a_second_box_does_not_switch_again(
+    start: Start, maker: VersionMaker, meanwhile: str
+) -> None:
+    """連開兩次會有兩個訊息框；或框開著時重裝過。按「是」都不能換成別的。"""
+    old, new = _crashing(maker, security_level=2)
+    newest = _add_app(maker, version="0.10.2", security_level=2)
+    now = versions.Pointer(old, new) if meanwhile == "switched" else versions.Pointer(newest, new)
+
+    def answer() -> bool:
+        maker.point(now.current, now.previous)
+        return True
+
+    start.tk.answer = answer
+    assert start.run() == 1
+    assert versions.read_pointer(maker.helper) == now
+    assert "沒有換" in start.tk.shown[0]
+
+
+def test_a_failed_way_back_still_says_something(
+    start: Start, maker: VersionMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old, new = _crashing(maker, security_level=2)
+
+    def answer() -> bool:
+        def locked(*_args: object) -> None:
+            raise PermissionError("locked")
+
+        monkeypatch.setattr(sys.modules["fsops"], "durable_replace_text", locked)
+        return True
+
+    start.tk.answer = answer
+    assert start.run() == 1
+    assert versions.read_pointer(maker.helper) == versions.Pointer(new, old)
+    _says_how_to_reinstall(start)
 
 
 @pytest.mark.parametrize("flags", [{"isolated": 0}, {"no_site": 0}])
@@ -547,8 +670,10 @@ def test_the_reinstall_help_names_the_official_page() -> None:
 # （加了就只能用一行指令重裝）。
 _LAYOUT = {
     "layout": 2,
-    "launcher": "67f55326f91c8192111f1dbe055fa6dde687c140e2a2dbe38840de9bf15633cd",
-    "versions": "6fb5d20d33befd3201f24520c089990304bee8de2b28263fb83c01437d2f79dc",
+    "launcher": "25fecd371db4c644017d37cd8bb73b88112bac3662996f1cb9e4924af3929cbb",
+    "versions": "9a1a8d8ca8ee37d9e6f36fcde5d2718de2744e1606434395ccd016acab4d29db",
+    # 啟動檔換回上一版時寫指標的那幾個函式；整個 fsops.py 常常改，不釘
+    "pointer writer": "6ac2af3e5c043cfb8826ea74d5e18636bdbf8ba0c184a61900927301fb2e3a90",
     # 已經有小幫手在跑時再開一次，可能是另一版：靠這兩個名字叫出原本的視窗
     "mutex": "Local\\ToukaLocalHelper",
     "show event": "Local\\ToukaLocalHelperShow",
@@ -561,6 +686,12 @@ def _lf_digest(file: Path) -> str:
     return versions.digest_of(file.read_bytes().replace(b"\r\n", b"\n"))
 
 
+def _pointer_writer() -> str:
+    names = ("temporary_path", "previous_path", "durable_write_text", "durable_replace_text")
+    found = {n.name: n for n in _top_level("fsops.py") if isinstance(n, ast.FunctionDef)}
+    return versions.digest_of("".join(ast.unparse(found[name]) for name in names).encode())
+
+
 def test_what_an_installed_launcher_relies_on() -> None:
     plan = installer.InstallPlan("H", "A", "P", "L", "T")
     assert installer._BACKGROUND_FLAG == BACKGROUND_FLAG
@@ -568,6 +699,7 @@ def test_what_an_installed_launcher_relies_on() -> None:
         "layout": versions.LAYOUT,
         "launcher": _lf_digest(LAUNCHER),
         "versions": _lf_digest(LOCAL / "touka_local" / "versions.py"),
+        "pointer writer": _pointer_writer(),
         "mutex": winapi._MUTEX_NAME,
         "show event": winapi.SHOW_EVENT_NAME,
         "shortcut": installer.launcher_text(plan, background=True),
@@ -629,7 +761,8 @@ def test_the_launcher_runs_under_the_real_command(maker: VersionMaker, tmp_path:
     app = maker.helper / "app"
     app.mkdir()
     (app / "__main__.py").write_bytes(LAUNCHER.read_bytes())
-    (app / "versions.py").write_bytes((LOCAL / "touka_local/versions.py").read_bytes())
+    for name in LAUNCHER_HELPERS:
+        (app / name).write_bytes((LOCAL / "touka_local" / name).read_bytes())
     command = [sys.executable, "-I", "-S", str(app), "--background"]
     done: Any = subprocess.run(command, capture_output=True, timeout=60, check=False)
     assert done.returncode == 0, done.stderr

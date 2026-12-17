@@ -44,6 +44,8 @@ REINSTALL_HELP: Final = (
 
 SWITCH_STATE: Final = "switch_state"
 SWITCH_PYTHON: Final = "switch_python"
+NOT_NEWER: Final = "not_newer"
+LESS_SAFE: Final = "less_safe"
 
 _HASH: Final = re.compile(r"[0-9a-f]{64}")
 _RELEASE: Final = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}")
@@ -53,7 +55,9 @@ _MODULE: Final = re.compile(PACKAGE + r"/([a-z_][a-z0-9_]*)\.py")
 _DEVICES: Final = frozenset(
     {"con", "prn", "aux", "nul", *(f"{port}{n}" for port in ("com", "lpt") for n in range(10))}
 )
-_NEEDED: Final = frozenset(f"{PACKAGE}/{name}.py" for name in ("__init__", "app", "versions"))
+_NEEDED: Final = frozenset(
+    f"{PACKAGE}/{name}.py" for name in ("__init__", "app", "fsops", "versions")
+)
 _NUMBERS: Final = ("layout", "state_format", "security_level", "protocol")
 _RELEASES: Final = ("version", "python")
 _HASHES: Final = ("python_sha256", "launcher_sha256")
@@ -244,10 +248,50 @@ def open_current(helper_dir: Path) -> Path:
     return helper_dir / folder_name(digest)
 
 
+@dataclass(frozen=True)
+class WayBack:
+    """換回上一版要寫的指標，以及它的版號。"""
+
+    pointer: str
+    version: str
+
+
+def way_back(helper_dir: Path, opened: Path) -> WayBack | None:
+    """剛打開就壞的那一版能不能換回上一版：指標還指著它、兩版都完整、不會少掉安全修補。"""
+    try:
+        pointer = read_pointer(helper_dir)
+        if folder_name(pointer.current) != opened.name or pointer.previous is None:
+            return None
+        mine, other = verify(helper_dir, pointer.current), verify(helper_dir, pointer.previous)
+    except VersionUnusable:
+        return None
+    if switch_problem(mine, other) is not None or other.security_level < mine.security_level:
+        return None
+    return WayBack(pointer_text(Pointer(pointer.previous, pointer.current)), other.version)
+
+
 def switch_problem(mine: Manifest, other: Manifest) -> str | None:
     """兩個都核對過的版本能不能直接換；版面不同的核對時就擋下了。"""
     if mine.state_format != other.state_format:
         return SWITCH_STATE
     if (mine.python, mine.python_sha256) != (other.python, other.python_sha256):
         return SWITCH_PYTHON
+    return None
+
+
+def release_key(version: str) -> tuple[int, ...]:
+    """版號用數字比：``0.10.0`` 比 ``0.9.0`` 新，用字串比剛好相反。"""
+    if _RELEASE.fullmatch(version) is None:
+        raise VersionUnusable("版號讀不懂")
+    return tuple(int(part) for part in version.split("."))
+
+
+def upgrade_problem(mine: Manifest, new: Manifest) -> str | None:
+    """從網路來的版本能不能一鍵換上：只升不降（換回上一版看 ``switch_problem``）。"""
+    if release_key(new.version) <= release_key(mine.version):
+        return NOT_NEWER
+    if (mine.python, mine.python_sha256) != (new.python, new.python_sha256):
+        return SWITCH_PYTHON
+    if new.security_level < mine.security_level or new.state_format < mine.state_format:
+        return LESS_SAFE
     return None

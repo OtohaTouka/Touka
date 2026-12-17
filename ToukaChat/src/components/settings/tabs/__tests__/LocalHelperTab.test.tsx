@@ -62,7 +62,7 @@ describe('LocalHelperTab（ADR-0312）', () => {
     });
 
     it.each([
-        ['helper_older', '已配對，小幫手版本太舊：請到 GitHub 的 ToukaLocal 頁面複製安裝指令重新安裝'],
+        ['helper_older', '已配對，小幫手版本太舊：請在小幫手主視窗按「檢查更新」；沒有這個按鈕的話，請到 GitHub 的 ToukaLocal 頁面複製安裝指令重新安裝'],
         ['touka_older', '已配對，Touka 比小幫手舊：請更新 Touka'],
     ] as const)('版本不符（%s）時說要更新哪一邊，不說沒有開著（ADR-0330）', (problem, text) => {
         helper.status = { paired: true, online: false, helper_version: null, version_problem: problem };

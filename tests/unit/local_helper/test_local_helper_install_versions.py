@@ -89,6 +89,7 @@ def test_the_package_holds_the_version_and_the_launcher(machine: Machine) -> Non
     assert package.launcher == {
         versions.LAUNCHER_FILE: LAUNCHER,
         "versions.py": b"# a versions.py\n",
+        "fsops.py": b"# a fsops.py\n",
     }
 
 
@@ -150,7 +151,11 @@ def test_installing_over_the_old_layout(machine: Machine) -> None:
     digest = machine.install("a")
     assert machine.opens() == digest
     assert versions.read_pointer(machine.helper) == Pointer(digest, None)
-    assert {p.name for p in machine.app.iterdir()} == {versions.LAUNCHER_FILE, "versions.py"}
+    assert {p.name for p in machine.app.iterdir()} == {
+        versions.LAUNCHER_FILE,
+        "versions.py",
+        "fsops.py",
+    }
     assert machine.folders() == {"app", versions.folder_name(digest)}
 
 
@@ -308,7 +313,7 @@ def test_a_damaged_folder_stays_when_it_cannot_be_replaced(
 def test_a_full_disk_changes_nothing(machine: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
     machine.install("a")
     states = _states(machine)
-    real, written = installer.write_synced, []
+    real, written = fsops.write_synced, []
 
     def full(file: Path, data: bytes) -> None:
         written.append(file)
@@ -316,7 +321,7 @@ def test_a_full_disk_changes_nothing(machine: Machine, monkeypatch: pytest.Monke
             raise OSError("disk full")
         real(file, data)
 
-    monkeypatch.setattr(installer, "write_synced", full)
+    monkeypatch.setattr(fsops, "write_synced", full)
     with pytest.raises(OSError, match="disk full"):
         machine.install("b")
     assert _states(machine) == states
@@ -334,9 +339,9 @@ def test_the_only_copy_is_put_back_before_anything_is_removed(
         raise OSError("disk full")
 
     package = machine.package("a")
-    monkeypatch.setattr(installer, "write_synced", full)
+    monkeypatch.setattr(fsops, "write_synced", full)
     with pytest.raises(OSError, match="disk full"):
-        installer.place(machine.app, package.launcher)
+        fsops.place_files(machine.app, package.launcher)
     assert _states(machine) == states
 
 
@@ -363,13 +368,13 @@ def test_a_version_is_checked_again_after_it_is_placed(
 ) -> None:
     """防毒可能一放好就拿走一個檔：還沒換指標就停。"""
     digest, package = machine.install("a"), machine.package("b")
-    real = installer.place
+    real = fsops.place_files
 
     def quarantine(folder: Path, files: Any) -> None:
         real(folder, files)
         (folder / "touka_local" / "app.py").unlink(missing_ok=True)
 
-    monkeypatch.setattr(installer, "place", quarantine)
+    monkeypatch.setattr(fsops, "place_files", quarantine)
     with pytest.raises(VersionUnusable):
         installer.install_version(machine.helper, machine.app, package)
     assert machine.opens() == digest
@@ -411,8 +416,8 @@ def test_files_are_flushed_to_the_disk(
 ) -> None:
     """斷電後不能是「指標換好了、檔案是空的」。"""
     synced: list[int] = []
-    monkeypatch.setattr(installer.os, "fsync", synced.append)
-    installer.write_synced(tmp_path / "x", b"data")
+    monkeypatch.setattr(fsops.os, "fsync", synced.append)
+    fsops.write_synced(tmp_path / "x", b"data")
     assert (tmp_path / "x").read_bytes() == b"data"
     assert len(synced) == 1
 
@@ -497,7 +502,7 @@ def test_a_folder_that_cannot_be_removed_is_reported(
     def stubborn(_folder: Path) -> None:
         raise OSError("in use")
 
-    monkeypatch.setattr(installer, "remove_tree", stubborn)
+    monkeypatch.setattr(fsops, "remove_tree", stubborn)
     assert stale.name in installer.clean_up(machine.helper)
 
 

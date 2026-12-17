@@ -1396,7 +1396,7 @@
         "already_open_paused": "{{permission}}, paused",
         "already_open_note": "Git projects, links and protected names inside it still cannot be used."
       },
-      "status_helper_older": "Paired, but the helper is too old: copy the install line from the ToukaLocal page on GitHub and reinstall",
+      "status_helper_older": "Paired, but the helper is too old: press “檢查更新” (Check for updates) in the helper's window. If it has no such button, copy the install line from the ToukaLocal page on GitHub and reinstall",
       "status_touka_older": "Paired, but Touka is older than the helper: update Touka",
       "folders_heading": "Open folders",
       "folders_help": "The helper's main window is what counts. You can remove a folder or make it view only here; to add one back or allow changes again, use the helper's main window: open ToukaLocal.cmd from the desktop (or %LOCALAPPDATA%\\ToukaLocal) to bring it up.",
@@ -3123,7 +3123,7 @@
     },
     "local_helper": {
       "invalid_token": "The helper's pairing is no longer valid. Pair it again.",
-      "protocol_mismatch": "This helper version does not work with Touka. Reinstall it with the command on the ToukaLocal page on GitHub; do not paste a command given in chat.",
+      "protocol_mismatch": "This helper version does not work with Touka. Press “檢查更新” (Check for updates) in the helper's window. If it has no such button, reinstall it with the command on the ToukaLocal page on GitHub; do not paste a command given in chat.",
       "job_gone": "This job no longer exists.",
       "result_too_large": "The helper's result is too large.",
       "not_paired": "The helper is not paired yet.",
