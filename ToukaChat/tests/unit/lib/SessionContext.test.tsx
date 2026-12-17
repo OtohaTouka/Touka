@@ -8,6 +8,7 @@ import * as connections from '@/lib/connections';
 import { SessionPersistenceNotice } from '@/components/chat/SessionPersistenceNotice';
 import type { Session } from '@/lib/types';
 import { useDebug } from '@/lib/providers/DebugProvider';
+import { useModels } from '@/lib/providers/ModelProvider';
 import { useSessionActions } from '@/hooks/useSessionActions';
 import { migrateFlatToTree } from '@/lib/tree_history';
 import i18n from '@/lib/i18n';
@@ -119,6 +120,7 @@ global.fetch = globalFetch as any;
 const TestComponent = () => {
   const { sessions } = useSessionList();
   const debug = useDebug();
+  const { selectedModel } = useModels();
   const { 
     activeSessionId, handleNewSession, 
     inputValue, setInputValue, handleSend, isSending, history, handleSetProject
@@ -128,6 +130,7 @@ const TestComponent = () => {
     <div>
       <div data-testid="active-id">{activeSessionId}</div>
       <div data-testid="sessions-count">{sessions.length}</div>
+      <div data-testid="selected-model">{selectedModel}</div>
       <div data-testid="sending-status">{isSending ? 'Sending' : 'Ready'}</div>
       <div data-testid="history">{JSON.stringify(history)}</div>
       <input 
@@ -144,6 +147,12 @@ const TestComponent = () => {
     </div>
   );
 };
+
+/** 等選好模型再按送出：清單還沒回來時，產品不會送（e2e-hooks-flake） */
+async function clickSend(): Promise<void> {
+  await waitFor(() => expect(screen.getByTestId('selected-model')).toHaveTextContent('gpt-4o'));
+  await act(async () => { screen.getByTestId('send-btn').click(); });
+}
 
 describe('SessionContext (Baseline)', () => {
   beforeEach(() => {
@@ -199,9 +208,7 @@ describe('SessionContext (Baseline)', () => {
     fireEvent.change(input, { target: { value: 'Hello' } });
 
     // Send
-    await act(async () => {
-      screen.getByTestId('send-btn').click();
-    });
+    await clickSend();
 
     await waitFor(() => {
       expect(screen.getByTestId('sending-status').textContent).toBe('Ready');
@@ -225,7 +232,7 @@ describe('SessionContext (Baseline)', () => {
     render(<SessionProvider><TestComponent /></SessionProvider>);
     await act(async () => { screen.getByTestId('new-session').click(); });
     fireEvent.change(screen.getByTestId('input'), { target: { value: 'unsaved synthetic' } });
-    await act(async () => { screen.getByTestId('send-btn').click(); });
+    await clickSend();
     expect(connections.fetchChatStream).not.toHaveBeenCalled();
     expect(screen.getByTestId('input')).toHaveValue('unsaved synthetic');
     expect(screen.getByTestId('sending-status').textContent).toBe('Ready');
@@ -235,7 +242,7 @@ describe('SessionContext (Baseline)', () => {
     await act(async () => { screen.getByTestId('new-session').click(); });
     connectionState.failAssistantSave = true;
     fireEvent.change(screen.getByTestId('input'), { target: { value: 'first' } });
-    await act(async () => { screen.getByTestId('send-btn').click(); });
+    await clickSend();
     expect(connections.fetchChatStream).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('history')).toHaveTextContent('rich');
     await act(async () => { screen.getByRole('button', { name: i18n.t('chat.persistence.recheck') }).click(); });
@@ -245,7 +252,7 @@ describe('SessionContext (Baseline)', () => {
     expect(connections.fetchChatStream).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('history')).toHaveTextContent('rich');
     fireEvent.change(screen.getByTestId('input'), { target: { value: 'second' } });
-    await act(async () => { screen.getByTestId('send-btn').click(); });
+    await clickSend();
     expect(connections.fetchChatStream).toHaveBeenCalledTimes(2);
   });
   it('actual SessionContext resets Debug payload at the credential scope boundary', async () => {
