@@ -1,12 +1,12 @@
 # Touka 目前交班
 
-更新：2026-12-05。這份是寫給維護者與 AI 程式代理人的現況交班，先讀 [AGENTS.md](AGENTS.md)。本檔只放總覽；各範圍的細節在下面的模組交班檔，歷史見 [CHANGELOG](docs/CHANGELOG.md)。
+更新：2026-12-17。這份是寫給維護者與 AI 程式代理人的現況交班，先讀 [AGENTS.md](AGENTS.md)。本檔只放總覽；各範圍的細節在下面的模組交班檔，歷史見 [更新日誌](docs/changelog/README.md)。
 
 ## 1. 現況
 
 - **分支**：開源快照（2026-10-22）時 `main` 與 `dev` 內容相同。PR 開到 `dev`，`main` 由維護者從 `dev` 合入。
 - **產品版本**：GHCR 最新是 `0.1.5`、`latest`（2026-11-11，公開 main 的 `a25f804d`，內容和 `dev` 的 `0e7d58ac` 相同）；上一版 `0.1.4` 是 2026-11-09 的 `c46688f4`；`modern-*` 開頭的 tag 是開源前的舊發行。下一次發版：手動執行 GHCR workflow 並填入 `version`，再依 [README_QUICKSTART](README_QUICKSTART.md) 第 4 節升級。
-- **發行與 dev 的差距**：`0e7d58ac` 之後進 `dev` 的改動，要等下一次發版才進 GHCR；有哪些看 [CHANGELOG](docs/CHANGELOG.md)。
+- **發行與 dev 的差距**：`0e7d58ac` 之後進 `dev` 的改動，要等下一次發版才進 GHCR；有哪些看 [更新日誌](docs/changelog/entries/)與 2026-12-17 以前的 [CHANGELOG](docs/CHANGELOG.md)。
 - **最近進度**：連結防護（ADR-0293）的 PR 都已合併，後續項目見 [isolation](docs/handover/isolation.md)；Hook 全部事件已接線（[proxy](docs/handover/proxy.md)）；實際驗證（ADR-0295）已上線，見 [tests](docs/handover/tests.md)；隔離的 MCP 部分（ADR-0275）仍待整批整合驗證；git 看得到、靈魂會用（ADR-0341）7 個 PR 都已合併（底線 F8、讀 git 的底層與服務、寫入工具 `git_write`、看的工具 `git`、畫面與回合卡片；[proxy](docs/handover/proxy.md)、[chat](docs/handover/chat.md)），等下一版。
 - **目前卡住的事**：
   - docgen 一類的工具在安全讀寫做好之前一律被拒（2026-10-30，[isolation](docs/handover/isolation.md)）。
@@ -38,7 +38,7 @@
 
 ### 交班怎麼寫
 
-- 新的未完成事項、已知限制、待部署與操作注意事項寫進對應的模組交班檔，做完就刪掉，紀錄寫進 CHANGELOG。
+- 新的未完成事項、已知限制、待部署與操作注意事項寫進對應的模組交班檔，做完就刪掉，紀錄寫成 `docs/changelog/entries/` 的一個檔。
 - 本檔只改總覽、最近一次驗證與產品層的未完成事項。
 - 「目前卡住的事」每項寫問題第一次記下的日期，超過 30 天還沒有人動手，就搬到第 3 節或模組交班檔的「待排小項」（已經在那裡的就從這裡拿掉），或寫明原因。第 3 節和待排小項就是候選清單，不算天數。
 

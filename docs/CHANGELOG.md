@@ -1,6 +1,6 @@
-# Touka 更新摘要
+# Touka 更新摘要（到 2026-12-17 為止）
 
-最近的變更摘要與歷史入口。現況以 [HANDOVER](../HANDOVER.md) 為準。
+之後的更新每個 PR 一個檔，放在 [`changelog/entries/`](changelog/entries/)，寫法見 [更新日誌](changelog/README.md)。這一份不再往裡面加。現況以 [HANDOVER](../HANDOVER.md) 為準。
 
 開源（2026-10-22）之前的開發在私人 repo 進行；本頁與 `changelog/` 各檔提到的 PR 編號與 commit 指的是那段歷史，在這個 repo 找不到。
 
