@@ -407,3 +407,12 @@ def test_a_mount_above_or_below_the_code_still_counts(env: Environment, fs, tmp_
     book = GrantBook(tmp_path / "g4.json", fs=fs, env=env, drive_type=lambda _a: "fixed")
     book.set_mount_roots(["E:\\Python\\Lib\\x"])
     assert book.helper_is_exposed() is True
+
+
+def test_places_that_are_not_on_this_computer_are_still_reported(book) -> None:
+    """換不成本機路徑的不能悄悄不見：Touka 的資料可能就在那裡（ADR-0353 PR 4a）。"""
+    assert book.mount_roots() is None
+    book.set_mount_roots(["./data", " ", "\\\\nas\\touka"])
+    touka_data, network = book.mount_roots()
+    assert touka_data.endswith("\\data")
+    assert network == "\\\\nas\\touka"

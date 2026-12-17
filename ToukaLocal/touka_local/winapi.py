@@ -390,13 +390,13 @@ def acl_is_special(path: str) -> bool:
     )
 
 
-def file_access(path: str) -> tuple[str, tuple[tuple[int, str], ...] | None]:
-    """Touka 資料夾的權限檢查用的原始資料（ADR-0353 PR 4a）：擁有者、每一條的種類與識別碼。
+def file_access(path: str) -> tuple[str, tuple[tuple[int, int, str], ...] | None]:
+    """Touka 資料夾的權限檢查用的原始資料（ADR-0353 PR 4a）：擁有者、每一條的種類、旗標與識別碼。
 
     繼承來的也算。怎樣算太寬在 ``touka_folder.py``。
     """
     owner, _protected, entries = _security_of(path)
-    return owner, None if entries is None else tuple((kind, sid) for kind, _, sid in entries)
+    return owner, entries
 
 
 class _TokenUser(ctypes.Structure):

@@ -594,6 +594,7 @@ def _build_main_window(
     make_tray=_fake_tray,
     update_desk=None,
     look=lambda _mounts: Verdict(None),
+    clock=lambda: 0.0,
 ):
     operations, book, _open_dir, _trash = real
     switches = ModeSwitches(tmp_path / "helper")
@@ -633,12 +634,12 @@ def _build_main_window(
         switches=switches,
         show_requested=requests,
         show_ready=show_ready,
-        tracker=AttentionTracker(clock=lambda: 0.0),
+        tracker=AttentionTracker(clock=clock),
         make_tray=make_tray,
         lease=lease,
         version_book=VersionBook(helper, None),
         folder_watch=FolderWatch(
-            look=look, mounts=book.mount_roots, clock=lambda: 0.0, spawn=lambda work: work()
+            look=look, mounts=book.mount_roots, clock=clock, spawn=lambda work: work()
         ),
         updates=update_desk,
     )
@@ -650,7 +651,10 @@ def test_both_lists_stay_visible_next_to_an_update(real, tmp_path: Path, maker) 
     desk = Desk(maker)
     desk.github.publish("0.10.1", protocol=6, security_level=2, state_format=2)
     desk.check()
-    window, *_rest = _build_main_window(real, tmp_path, update_desk=desk.desk)
+    # 加上 Touka 資料夾那一列（ADR-0353 PR 4a），是最擠的情況
+    window, *_rest = _build_main_window(
+        real, tmp_path, update_desk=desk.desk, look=lambda _m: _open_folder(command="x")
+    )
     root = window._root
     root.deiconify()
     window._refresh()
@@ -658,6 +662,7 @@ def test_both_lists_stay_visible_next_to_an_update(real, tmp_path: Path, maker) 
     try:
         texts = [str(label.cget("text")) for label in _labels_in(root)]
         assert any("更新後不能換回現在這一版" in text for text in texts)
+        assert any("收緊之前不能開租約" in text for text in texts)
         for table in (window._grant_table, window._batch_table):
             # 標題一行，至少再看得到兩筆
             row = table.winfo_reqheight() / (int(str(table.cget("height"))) + 1)
@@ -666,13 +671,21 @@ def test_both_lists_stay_visible_next_to_an_update(real, tmp_path: Path, maker) 
         root.destroy()
 
 
+def _open_folder(command: str | None = None) -> Verdict:
+    touka = "D:\\Touka"
+    return Verdict(FOLDER_OPEN, touka, touka, ("S-1-1-0",), command=command)
+
+
 class _Folder:
     """主視窗看到的 Touka 資料夾檢查結果；測試換掉 ``verdict`` 再 ``look``。"""
 
     def __init__(self, real, tmp_path: Path) -> None:
-        self.verdict = Verdict(FOLDER_OPEN, "D:\\Touka", ("S-1-1-0",), command="tighten it")
+        self.verdict = _open_folder(command="tighten it")
         self.book = real[1]
-        self.window, *_rest = _build_main_window(real, tmp_path, look=lambda _m: self.verdict)
+        self.now = 0.0
+        self.window, *_rest = _build_main_window(
+            real, tmp_path, look=lambda _m: self.verdict, clock=lambda: self.now
+        )
         self.panel = self.window._folder_panel
         self.tray = self.window._tray
         # 先跑一輪：還沒配對的提醒算已經提醒過，再收起來
@@ -727,15 +740,31 @@ def test_it_is_loud_once_a_folder_may_run_programs(folder, monkeypatch) -> None:
     folder.look(Verdict(None))
     assert (folder.text, folder.window._attention) == (None, {STATE_UNPAIRED})
     folder.look(Verdict(FOLDER_UNCHECKED))
-    assert "正在檢查" in (folder.text or "")
+    assert "連上 Touka" in (folder.text or "")
     assert folder.loud == (False, False, 1)
+
+
+def test_waking_up_does_not_notify_again(folder, monkeypatch) -> None:
+    """電腦睡了很久、或掛載位置剛收到：結果過期要重看，但不是新的狀況。"""
+    running = replace(folder.book.grants()[0], executable=True)
+    monkeypatch.setattr(folder.book, "grants", lambda: [running])
+    folder.look()
+    for _night in range(3):
+        folder.window._root.withdraw()
+        folder.now += 8 * 3600
+        for _round in range(3):
+            folder.window._refresh()
+    folder.window._root.withdraw()
+    folder.book.set_mount_roots(["D:/work"])
+    folder.look()
+    assert folder.loud == (True, True, 1)
 
 
 def test_it_is_loud_while_a_lease_is_open(folder) -> None:
     folder.look(Verdict(None))
     lease = folder.window._lease
     lease.start_lease(lease.prepare())
-    folder.look(Verdict(FOLDER_OPEN, "D:\\Touka", ("S-1-1-0",)))
+    folder.look(_open_folder())
     assert folder.loud == (True, True, 1)
 
 
@@ -1448,7 +1477,7 @@ def test_a_group_allowed_by_the_parent_is_not_special(tmp_path: Path) -> None:
     _icacls(shared, "/grant", "*S-1-1-0:(OI)(CI)(R)")
     inside = shared / "inside"
     inside.mkdir()
-    assert (0, "S-1-1-0") in (file_access(str(inside))[1] or ())
+    assert "S-1-1-0" in {sid for _kind, _flags, sid in file_access(str(inside))[1] or ()}
     assert acl_is_special(str(inside)) is False
 
 

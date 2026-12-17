@@ -70,8 +70,18 @@ def _folder_check(folder: Path) -> FolderCheck:
         keeps_permissions=keeps_permissions,
         access=lambda path: Access(*file_access(path)),
         user=current_user_sid(),
-        never_tighten=tuple(expand_environment(f"%{name}%") for name in ("WINDIR", "USERPROFILE")),
+        user_profile=expand_environment("%USERPROFILE%"),
+        system_folders=(expand_environment("%WINDIR%"),),
     )
+
+
+def _allowed(path: Path) -> set[tuple[int, str]]:
+    return {(kind, sid) for kind, _flags, sid in file_access(str(path))[1] or ()}
+
+
+def _tighten(folder: Path) -> str:
+    profile = expand_environment("%USERPROFILE%")
+    return tighten_command(str(folder), current_user_sid(), profile, ()) or "exit 1"
 
 
 @pytest.fixture
@@ -99,19 +109,17 @@ def test_the_pasted_command_closes_a_real_folder(touka_like: Path) -> None:
         done = _windows_powershell(command)
         assert (done.returncode, done.stderr.strip()) == (0, "")
         assert check.look(()).code is None
-    owner, entries = file_access(str(touka_like))
-    assert owner == owner_before
+    assert file_access(str(touka_like))[0] == owner_before
     mine = {(0, current_user_sid()), (0, "S-1-5-18"), (0, "S-1-5-32-544")}
-    assert set(entries or ()) == mine
+    assert _allowed(touka_like) == mine
     # 裡面原本沿用的也跟著收緊，之後新建的沿用
     (touka_like / "deep" / "new.txt").write_text("x")
     for inside in ("deep/er/code.py", "data/local_bridge/pairing.json", "deep/new.txt"):
-        assert set(file_access(str(touka_like / inside))[1] or ()) == mine
+        assert _allowed(touka_like / inside) == mine
 
 
 def test_powershell_reads_the_command_as_three_statements(touka_like: Path) -> None:
-    command = tighten_command(str(touka_like), current_user_sid(), ())
-    assert command is not None
+    command = _tighten(touka_like)
     encoded = base64.b64encode(command.encode("utf-16-le")).decode()
     counted = _windows_powershell(
         f"$t=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('{encoded}'));"
@@ -133,17 +141,38 @@ def test_a_folder_that_lists_nobody_or_everybody(touka_like: Path) -> None:
         wide = _folder_check(touka_like).look(())
     finally:
         # 裡面的項目這時連自己都碰不到；先救回來再判斷，不然失敗時 pytest 清不掉
-        rescue = tighten_command(str(touka_like), current_user_sid(), ())
-        assert _windows_powershell(rescue or "exit 1").returncode == 0
-    assert entries is None or (0, "S-1-1-0") in entries
+        rescue = _tighten(touka_like)
+        assert _windows_powershell(rescue).returncode == 0
+    assert entries is None or any(sid == "S-1-1-0" for _kind, _flags, sid in entries)
     assert (wide.code, wide.path) == (FOLDER_OPEN, str(touka_like))
     # 一樣的指令也救得回這種資料夾
     assert wide.command == rescue
     assert _folder_check(touka_like).look(()).code is None
 
 
+def test_a_folder_moved_in_from_the_same_drive_is_closed_by_pasting_again(
+    touka_like: Path, tmp_path: Path
+) -> None:
+    """同一顆磁碟搬進來的帶著原本沿用來的權限；自己另外開放的才要手動移除。"""
+    assert _windows_powershell(_tighten(touka_like)).returncode == 0
+    wide = tmp_path / "downloads"
+    wide.mkdir()
+    _open_to(wide, "S-1-1-0")
+    (wide / "moved").mkdir()
+    (wide / "moved").rename(touka_like / "moved")
+    check = _folder_check(touka_like)
+    verdict = check.look(())
+    assert (verdict.code, verdict.names) == (FOLDER_OPEN, ("moved",))
+    assert verdict.command == _tighten(touka_like)
+    assert _windows_powershell(verdict.command or "exit 1").returncode == 0
+    assert check.look(()).code is None
+    _open_to(touka_like / "moved", "S-1-1-0")
+    again = check.look(())
+    assert (again.code, again.names, again.command) == (FOLDER_OPEN, ("moved",), None)
+
+
 def test_a_junction_to_the_data_cannot_be_checked(touka_like: Path, tmp_path: Path) -> None:
-    _windows_powershell(tighten_command(str(touka_like), current_user_sid(), ()) or "exit 1")
+    _windows_powershell(_tighten(touka_like))
     moved = tmp_path / "moved"
     (touka_like / "data").rename(moved)
     link = touka_like / "data"

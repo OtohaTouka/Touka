@@ -33,7 +33,7 @@ from touka_local.grants import GrantBook
 from touka_local.lease import LEASE_FILE, REASON_STOPPED
 from touka_local.lease_panel import LeasePanel
 from touka_local.operations import Operations
-from touka_local.paths import same_path
+from touka_local.paths import join, parts_of, same_path
 from touka_local.presence import (
     ALREADY_OPEN,
     HIDE,
@@ -148,7 +148,7 @@ logger = logging.getLogger(__name__)
 _REFRESH_MS: Final = 300
 _APPROVAL_WRAP: Final = APPROVAL_WINDOW_WIDTH - 40
 _APPROVAL_WINDOW_HEIGHT: Final = 520
-_MAIN_WINDOW_SIZE: Final = (780, 760)
+_MAIN_WINDOW_SIZE: Final = (780, 840)
 # 標題列與工作列佔的高度：螢幕放不下時主視窗矮一點
 _SCREEN_MARGIN: Final = 90
 # 走訪視窗多久來看一次背景走訪（ADR-0353 PR 3b）
@@ -1273,7 +1273,7 @@ class MainWindow:
 
     def _folder_alert(self) -> bool:
         """Touka 資料夾的權限有問題，而且有可以跑程式的資料夾、或租約開著：要人處理。"""
-        if self._folder_watch.problem() in (None, FOLDER_UNCHECKED):
+        if self._folder_watch.verdict.code in (None, FOLDER_UNCHECKED):
             return False
         return self._lease.status() is not None or any(
             grant.executable for grant in self._grants.grants()
@@ -1475,14 +1475,14 @@ def _make_folder_watch(env: Environment, fs: RealFs, grants: GrantBook) -> Folde
             keeps_permissions=winapi.keeps_permissions,
             access=lambda path: Access(*winapi.file_access(path)),
             user=winapi.current_user_sid(),
-            never_tighten=(
+            user_profile=env.user_profile,
+            system_folders=(
                 env.windows_dir,
                 *env.program_files,
                 env.program_data,
-                env.user_profile,
                 env.app_data,
                 env.local_app_data,
-                env.helper_dir,
+                join(*parts_of(env.user_profile)[:-1], "Public"),
             ),
         ).look(mounts)
 
