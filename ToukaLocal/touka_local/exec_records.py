@@ -145,12 +145,12 @@ class ExecRecords:
         return self._folder / BASELINE_FOLDER / f"{digest}.json"
 
     def save_baseline(self, scan: ScanResult) -> None:
-        """開放時存下走訪看到的自動執行檔。3b 時期還沒設權限（``acl_applied`` 是 false）。"""
+        """開放時存下走訪看到的自動執行檔（設好權限之後那一次）。"""
         payload = {
             "v": _FORMAT,
             "path": scan.path,
             "taken_at": scan.finished_at,
-            "acl_applied": False,
+            "acl_applied": True,
             "entries": [asdict(item) for item in scan.auto_run],
         }
         durable_write_text(

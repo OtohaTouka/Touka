@@ -181,6 +181,13 @@ def read_durable_text(path: Path) -> str:
         return temporary_path(path).read_text(encoding="utf-8")
 
 
+def set_aside(path: Path) -> None:
+    """讀不懂的檔改名留著（``.broken``，只留最近一份），之後存檔才不會蓋掉。"""
+    kept = path.with_name(f"{path.name}.broken")
+    kept.unlink(missing_ok=True)
+    path.rename(kept)
+
+
 def read_official_text(path: Path) -> str:
     """只讀正式檔，不改讀暫存檔：寫到一半的內容不能當成已經寫好（租約，ADR-0353 PR 3c-1）。"""
     return path.read_text(encoding="utf-8")

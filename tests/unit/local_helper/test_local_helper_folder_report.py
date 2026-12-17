@@ -192,7 +192,7 @@ def test_a_change_that_could_not_be_saved_is_not_counted(
     def fail(*_args: object, **_kwargs: object) -> None:
         raise OSError
 
-    monkeypatch.setattr(grants_module, "durable_write_text", fail)
+    monkeypatch.setattr(grants_module, "durable_replace_text", fail)
     with pytest.raises(OSError):
         book.remove("Open")
     assert book.revision == start

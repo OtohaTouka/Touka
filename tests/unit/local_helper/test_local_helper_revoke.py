@@ -326,7 +326,7 @@ def test_a_save_failure_is_reported_and_changes_nothing(service, client, book, m
     def _fail(*_args: Any, **_kwargs: Any) -> None:
         raise OSError
 
-    monkeypatch.setattr("touka_local.grants.durable_write_text", _fail)
+    monkeypatch.setattr("touka_local.grants.durable_replace_text", _fail)
     payload = _poll(service, client, _job())
     assert (payload["status"], payload["code"]) == ("error", "io_error")
     assert {g.name: g.writable for g in book.grants()}["Open"] is True

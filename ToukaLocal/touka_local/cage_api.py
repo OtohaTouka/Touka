@@ -1,0 +1,259 @@
+"""建籠子與設資料夾權限的系統呼叫（ADR-0353 PR 4b）。
+
+``winapi.py`` 以外唯一能用 ctypes 的檔案；能叫哪些函式是另一份白名單
+（``tests/lint/test_touka_local_win32_allowlist.py``）。規則在 ``cage_folder.py``。
+"""
+
+from __future__ import annotations
+
+import ctypes
+from contextlib import contextmanager
+from ctypes import wintypes
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final
+
+from touka_local.cage_folder import CHANGE, CHECK, HOLD
+from touka_local.errors import InUse
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+READ_CONTROL: Final = 0x00020000
+WRITE_DAC: Final = 0x00040000
+FILE_READ_ATTRIBUTES: Final = 0x0080
+# 檔案是讀內容，資料夾是列內容
+FILE_READ_DATA: Final = 0x0001
+SHARE_READ: Final = 1
+SHARE_WRITE: Final = 2
+SHARE_DELETE: Final = 4
+# 打開方式 →（要求的權限、准別人同時做什麼）。沒有一種要求寫內容
+OPEN_MODES: Final = {
+    # 拿著根目錄：整段期間它和上層都改不了名
+    HOLD: (READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_READ_DATA, SHARE_READ | SHARE_WRITE),
+    # 核對：不准別人同時開著寫，有人先開著就會失敗
+    CHECK: (READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_READ_DATA, SHARE_READ | SHARE_DELETE),
+    CHANGE: (
+        READ_CONTROL | WRITE_DAC | FILE_READ_ATTRIBUTES,
+        SHARE_READ | SHARE_WRITE | SHARE_DELETE,
+    ),
+}
+_OPEN_EXISTING: Final = 3
+# 打得開資料夾；打開的是連結本身，不是它指到的東西
+OPEN_FLAGS: Final = 0x02000000 | 0x00200000
+_OWNER_AND_DACL: Final = 0x00000001 | 0x00000004
+DACL_SECURITY_INFORMATION: Final = 0x00000004
+_FILE_ATTRIBUTE_DIRECTORY: Final = 0x0010
+_FILE_ATTRIBUTE_REPARSE_POINT: Final = 0x0400
+_FILE_ATTRIBUTE_TAG_INFO: Final = 9
+_SDDL_REVISION: Final = 1
+_ERROR_SHARING_VIOLATION: Final = 32
+_INVALID_HANDLE: Final = ctypes.c_void_p(-1).value
+_LONG_PREFIX: Final = "\\\\?\\"
+_MAX_PATH_CHARS: Final = 32_768
+_HRESULT_MASK: Final = 0xFFFFFFFF
+# 沒有這個身分：檔案、路徑、元素找不到
+_IDENTITY_ABSENT: Final = frozenset({0x80070002, 0x80070003, 0x80070490})
+
+
+class _FileInformation(ctypes.Structure):
+    _fields_ = (
+        ("dwFileAttributes", wintypes.DWORD),
+        ("ftCreationTime", wintypes.FILETIME),
+        ("ftLastAccessTime", wintypes.FILETIME),
+        ("ftLastWriteTime", wintypes.FILETIME),
+        ("dwVolumeSerialNumber", wintypes.DWORD),
+        ("nFileSizeHigh", wintypes.DWORD),
+        ("nFileSizeLow", wintypes.DWORD),
+        ("nNumberOfLinks", wintypes.DWORD),
+        ("nFileIndexHigh", wintypes.DWORD),
+        ("nFileIndexLow", wintypes.DWORD),
+    )
+
+
+class _TagInformation(ctypes.Structure):
+    _fields_ = (("dwFileAttributes", wintypes.DWORD), ("dwReparseTag", wintypes.DWORD))
+
+
+def _check(ok: object, what: str) -> None:
+    if not ok:
+        raise OSError(ctypes.get_last_error(), what)
+
+
+def _declare(function: Any, result: Any, *arguments: Any) -> None:
+    function.argtypes, function.restype = arguments, result
+
+
+class WindowsCageApi:
+    """``cage_folder.CageApi`` 的實作。"""
+
+    def __init__(self) -> None:
+        """載入程式庫、宣告每個函式的型別。"""
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+        text, flag, handle, number = (
+            wintypes.LPCWSTR,
+            wintypes.BOOL,
+            wintypes.HANDLE,
+            wintypes.DWORD,
+        )
+        block, out = ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
+        _declare(kernel32.CreateFileW, handle, text, number, number, block, number, number, handle)
+        _declare(kernel32.CloseHandle, flag, handle)
+        _declare(kernel32.LocalFree, block, block)
+        _declare(kernel32.GetFileInformationByHandle, flag, handle, block)
+        _declare(kernel32.GetFileInformationByHandleEx, flag, handle, ctypes.c_int, block, number)
+        _declare(
+            kernel32.GetFinalPathNameByHandleW, number, handle, wintypes.LPWSTR, number, number
+        )
+        _declare(advapi32.GetKernelObjectSecurity, flag, handle, number, block, number, block)
+        _declare(advapi32.SetKernelObjectSecurity, flag, handle, number, block)
+        from_text = advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW
+        _declare(from_text, flag, text, number, out, block)
+        to_text = advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW
+        _declare(to_text, flag, block, number, number, out, block)
+        _declare(advapi32.ConvertSidToStringSidW, flag, block, out)
+        _declare(advapi32.FreeSid, block, block)
+        self.kernel32: Any = kernel32
+        self.advapi32: Any = advapi32
+
+    # --- 身分 ---
+
+    def create_identity(self, name: str) -> str:
+        """建 AppContainer 身分，回傳識別碼；已經有同名的就失敗，不沿用。"""
+        userenv, advapi32 = ctypes.WinDLL("userenv"), self.advapi32
+        sid, text = ctypes.c_void_p(), ctypes.c_void_p()
+        place, words = ctypes.POINTER(ctypes.c_void_p), wintypes.LPCWSTR
+        create = userenv.CreateAppContainerProfile
+        _declare(create, ctypes.c_long, words, words, words, ctypes.c_void_p, wintypes.DWORD, place)
+        code = create(name, name, "Touka local helper", None, 0, ctypes.byref(sid))
+        if code != 0:
+            raise OSError(code & _HRESULT_MASK, name)
+        try:
+            _check(advapi32.ConvertSidToStringSidW(sid, ctypes.byref(text)), name)
+            return self._take_text(text)
+        finally:
+            advapi32.FreeSid(sid)
+
+    def delete_identity(self, name: str) -> None:
+        """刪身分，連同 Windows 替它建的資料夾與登錄；本來就沒有也算好了。"""
+        userenv = ctypes.WinDLL("userenv")
+        _declare(userenv.DeleteAppContainerProfile, ctypes.c_long, wintypes.LPCWSTR)
+        code = userenv.DeleteAppContainerProfile(name) & _HRESULT_MASK
+        if code != 0 and code not in _IDENTITY_ABSENT:
+            raise OSError(code, name)
+
+    # --- 一項 ---
+
+    @contextmanager
+    def open_item(self, path: str, how: str) -> Iterator[WindowsItem]:
+        """打開一項，不跟隨連結；別人占著丟 ``InUse``。"""
+        kernel32 = self.kernel32
+        access, share = OPEN_MODES[how]
+        handle = kernel32.CreateFileW(
+            _LONG_PREFIX + path, access, share, None, _OPEN_EXISTING, OPEN_FLAGS, None
+        )
+        if handle is None or handle == _INVALID_HANDLE:
+            code = ctypes.get_last_error()
+            raise InUse(code, path) if code == _ERROR_SHARING_VIOLATION else ctypes.WinError(code)
+        try:
+            yield WindowsItem(self, handle)
+        finally:
+            kernel32.CloseHandle(handle)
+
+    def children(self, path: str) -> list[str]:
+        """資料夾裡的名稱。加了前綴，超長的路徑、結尾是點的名稱都照原樣。"""
+        return [child.name for child in Path(_LONG_PREFIX + path).iterdir()]
+
+    # --- 權限的文字 ---
+
+    def canonical(self, text: str) -> str:
+        """轉成二進位再轉回來，就是讀出來時會看到的寫法。"""
+        descriptor = self.descriptor(text)
+        try:
+            return self.text_of(descriptor)
+        finally:
+            self.free(descriptor)
+
+    def descriptor(self, text: str) -> ctypes.c_void_p:
+        """SDDL 轉成二進位；用完要 ``free``。"""
+        advapi32, out = self.advapi32, ctypes.c_void_p()
+        convert = advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW
+        _check(convert(text, _SDDL_REVISION, ctypes.byref(out), None), "sddl")
+        return out
+
+    def text_of(self, descriptor: Any) -> str:
+        """二進位轉成 SDDL：擁有者與權限表。"""
+        advapi32, out = self.advapi32, ctypes.c_void_p()
+        convert = advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW
+        _check(
+            convert(descriptor, _SDDL_REVISION, _OWNER_AND_DACL, ctypes.byref(out), None), "sddl"
+        )
+        return self._take_text(out)
+
+    def free(self, block: ctypes.c_void_p) -> None:
+        """放掉系統給的記憶體。"""
+        kernel32 = self.kernel32
+        kernel32.LocalFree(block)
+
+    def _take_text(self, block: ctypes.c_void_p) -> str:
+        try:
+            return ctypes.wstring_at(block.value or 0)
+        finally:
+            self.free(block)
+
+
+class WindowsItem:
+    """``cage_folder.Item`` 的實作：都從把手讀，不再用路徑。"""
+
+    def __init__(self, api: WindowsCageApi, handle: int) -> None:
+        """讀種類、編號與最終路徑。"""
+        self._api = api
+        self._handle = handle
+        kernel32, found, tag = api.kernel32, self._information(), _TagInformation()
+        self.is_dir = bool(found.dwFileAttributes & _FILE_ATTRIBUTE_DIRECTORY)
+        self.volume = int(found.dwVolumeSerialNumber)
+        self.file = int(found.nFileIndexHigh) << 32 | int(found.nFileIndexLow)
+        if found.dwFileAttributes & _FILE_ATTRIBUTE_REPARSE_POINT:
+            read_tag = kernel32.GetFileInformationByHandleEx
+            size = ctypes.sizeof(tag)
+            _check(read_tag(handle, _FILE_ATTRIBUTE_TAG_INFO, ctypes.byref(tag), size), "tag")
+        self.tag = int(tag.dwReparseTag)
+        buffer = ctypes.create_unicode_buffer(_MAX_PATH_CHARS)
+        length = kernel32.GetFinalPathNameByHandleW(handle, buffer, _MAX_PATH_CHARS, 0)
+        _check(0 < length < _MAX_PATH_CHARS, "final path")
+        self.final = buffer.value.removeprefix(_LONG_PREFIX)
+
+    def _information(self) -> _FileInformation:
+        kernel32, found = self._api.kernel32, _FileInformation()
+        done = kernel32.GetFileInformationByHandle(self._handle, ctypes.byref(found))
+        _check(done, "information")
+        return found
+
+    def links(self) -> int:
+        """現在的硬連結數。"""
+        return int(self._information().nNumberOfLinks)
+
+    def permissions(self) -> str:
+        """擁有者與權限表。"""
+        advapi32, needed = self._api.advapi32, wintypes.DWORD()
+        # 權限表最大 64 KiB，加上前面的固定欄位與擁有者
+        for size in (4096, 66_000):
+            buffer = ctypes.create_string_buffer(size)
+            if advapi32.GetKernelObjectSecurity(
+                self._handle, _OWNER_AND_DACL, buffer, size, ctypes.byref(needed)
+            ):
+                return self._api.text_of(buffer)
+        raise OSError(ctypes.get_last_error(), "permissions")
+
+    def set_permissions(self, text: str) -> None:
+        """換掉權限表。只動這一項、只動權限表：擁有者與完整性標籤不變，也不往下傳。"""
+        advapi32 = self._api.advapi32
+        # AR：要求留下「自動沿用」的標記，不然讀回來會少 AI，之後新建的檔也不一樣
+        descriptor = self._api.descriptor(text.replace("AI(", "ARAI(", 1))
+        try:
+            done = advapi32.SetKernelObjectSecurity(
+                self._handle, DACL_SECURITY_INFORMATION, descriptor
+            )
+            _check(done, "set permissions")
+        finally:
+            self._api.free(descriptor)

@@ -37,6 +37,8 @@ class Sources:
         self.unreadable: set[str] = set()
         self.profile_children: list[str] = ["Desktop", "Documents", "Downloads", "Music"]
         self.reparse_children: set[str] = set()
+        # 記不住權限的磁碟
+        self.forgetful: set[str] = set()
 
     def known_folder(self, name: str) -> str | None:
         if self.known_error == name:
@@ -80,7 +82,15 @@ class Sources:
             resolve=self.resolve,
             profile_children=lambda: list(self.profile_children),
             is_reparse=lambda path: path.rsplit("\\", 1)[-1] in self.reparse_children,
+            keeps_permissions=lambda anchor: anchor not in self.forgetful,
         )
+
+
+def test_a_drive_that_forgets_permissions_is_refused(sources) -> None:
+    """籠子靠資料夾的權限（ADR-0353 PR 4b）：exFAT 這類磁碟什麼都擋不住。"""
+    sources.forgetful.add("D:\\")
+    assert _refused(sources, "D:\\AI\\ComfyUI") == "no_permissions"
+    _check(sources, "E:\\AI\\ComfyUI")
 
 
 @pytest.fixture

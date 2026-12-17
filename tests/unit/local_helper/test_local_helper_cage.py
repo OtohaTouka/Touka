@@ -1,0 +1,1249 @@
+"""籠子的開放與收回（ADR-0353 PR 4b）：規則與順序，用假的系統呼叫，**不建真的身分**。
+
+最重要的幾條在最下面：開放與收回的**每一步之前**都當成當機一次，重開後名單、籠子紀錄、身分
+三者要對得上，沒處理到的項目不能被改；每一次寫檔、每一個系統呼叫也都各失敗一次。
+真的權限表在 test_local_helper_cage_windows.py。
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import shutil
+from contextlib import contextmanager
+from pathlib import PureWindowsPath
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from touka_local import cage_api
+from touka_local import exec_records as records_module
+from touka_local import grants as grants_module
+from touka_local.cage_folder import (
+    CHANGE,
+    CHECK,
+    HOLD,
+    MAX_LEFT_NAMES,
+    cage_sid,
+    is_cage_name,
+    lock_folder,
+    new_cage_name,
+    permission_table,
+)
+from touka_local.cages import (
+    CLOSING,
+    MAKING,
+    READY,
+    RETRY_SECONDS,
+    SPENT,
+    WHOLE_FOLDER,
+    Cage,
+    CageKeeper,
+    OpenStopped,
+    cage_entry,
+    cage_is_ready,
+    parse_cage,
+)
+from touka_local.errors import InUse, Refused
+from touka_local.exec_records import ExecRecords
+from touka_local.grants import LIST_BROKEN, LIST_UNREADABLE, Environment, Grant, GrantBook
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+    from pathlib import Path
+
+ME = "S-1-5-21-1-2-3-1001"
+USER = "C:\\Users\\Me"
+AI = "D:\\AI"
+COMFY = f"{AI}\\ComfyUI"
+BEFORE = f"O:{ME}D:AI(A;ID;0x1301bf;;;AU)"
+EVERYONE = "(A;ID;FA;;;WD)"
+JUNCTION = 0xA0000003
+OTHER_TAG = 0x10000042
+ITEMS = ("", "custom_nodes", "output", "main.py", "custom_nodes\\node.py")
+EXEC_ENTRY = {"name": "ComfyUI", "path": COMFY, "writable": True, "executable": True}
+
+
+def _key(path: str) -> str:
+    return str(PureWindowsPath(path)).casefold()
+
+
+def _inside(rel: str) -> str:
+    return _key(f"{COMFY}\\{rel}" if rel else COMFY)
+
+
+class FakeItem:
+    def __init__(self, api: FakeApi, key: str) -> None:
+        self._api = api
+        self._key = key
+        self.final = api.final.get(key, api.fs.names[key])
+        self.is_dir = api.fs.nodes[key].is_dir
+        self.tag = api.tags.get(key, 0)
+        self.volume = 7
+        self.file = api.ids.setdefault(key, len(api.ids) + 1)
+
+    def links(self) -> int:
+        return self._api.fs.nodes[self._key].links
+
+    def permissions(self) -> str:
+        return self._api.perms.get(self._key, BEFORE)
+
+    def set_permissions(self, text: str) -> None:
+        self._api.event("set", self._api.fs.names[self._key])
+        # 同一個檔的每個名稱看到的是同一份權限
+        for key, number in self._api.ids.items():
+            if number == self.file:
+                self._api.perms[key] = text
+
+
+class FakeApi:
+    """假的 Windows：身分、每一項的權限、誰占著誰。``before_event`` 在每個會改東西的呼叫之前叫。"""
+
+    def __init__(self, fs: Any) -> None:
+        self.fs = fs
+        self.identities: set[str] = set()
+        self.perms: dict[str, str] = {}
+        self.tags: dict[str, int] = {}
+        self.ids: dict[str, int] = {}
+        self.final: dict[str, str] = {}
+        self.in_use: set[str] = set()
+        self.denied: set[str] = set()
+        self.log: list[tuple[str, str]] = []
+        self.before_event: Callable[[str, str], None] = lambda _kind, _what: None
+
+    def event(self, kind: str, what: str) -> None:
+        self.before_event(kind, what)
+        self.log.append((kind, what))
+
+    def create_identity(self, name: str) -> str:
+        self.event("create", name)
+        assert name not in self.identities
+        self.identities.add(name)
+        return cage_sid(name)
+
+    def delete_identity(self, name: str) -> None:
+        self.event("delete", name)
+        self.identities.discard(name)
+
+    @contextmanager
+    def open_item(self, path: str, how: str) -> Iterator[FakeItem]:
+        key = _key(path)
+        if key not in self.fs.nodes:
+            raise FileNotFoundError(path)
+        if key in self.denied:
+            raise PermissionError(path)
+        if how == CHECK and key in self.in_use:
+            raise InUse(32, path)
+        yield FakeItem(self, key)
+
+    def children(self, path: str) -> list[str]:
+        return self.fs.children(path)
+
+    def canonical(self, text: str) -> str:
+        return text
+
+
+class World:
+    """一台電腦：磁碟、系統、名單與籠子。``restart`` 換一個小幫手，磁碟與系統不變。"""
+
+    def __init__(self, fs: Any, folder: Path, clock: Any) -> None:
+        self.fs = fs
+        self.folder = folder
+        self.clock = clock
+        self.api = FakeApi(fs)
+        self.waiting: list[Callable[[], None]] = []
+        self.restart()
+
+    def restart(self) -> None:
+        env = Environment(
+            user_profile=USER,
+            windows_dir="C:\\Windows",
+            program_files=("C:\\Program Files",),
+            program_data="C:\\ProgramData",
+            app_data=f"{USER}\\AppData\\Roaming",
+            local_app_data=f"{USER}\\AppData\\Local",
+            helper_dir=f"{USER}\\AppData\\Local\\ToukaLocal",
+            code_paths=("E:\\Python",),
+            touka_folder="D:\\Touka",
+        )
+        self.waiting.clear()
+        self.records = ExecRecords(self.folder / "exec")
+        self.book = GrantBook(
+            self.folder / "grants.json",
+            fs=self.fs,
+            env=env,
+            drive_type=lambda _anchor: "fixed",
+            clock=self.clock,
+            exec_locations=lambda _path, _also=(): None,
+            exec_records=self.records,
+            cage_ready=cage_is_ready(self.api, ME),
+        )
+        self.book.set_mount_roots([])
+        self.keeper = CageKeeper(
+            grants=self.book,
+            records=self.records,
+            api=self.api,
+            user=ME,
+            clock=self.clock,
+            spawn=self.waiting.append,
+        )
+
+    def settle(self, rounds: int = 4) -> None:
+        """讓背景做完：每一輪過 30 秒，失敗的會再試。"""
+        for _ in range(rounds):
+            self.keeper.tick()
+            while self.waiting:
+                self.waiting.pop(0)()
+            self.clock.now += RETRY_SECONDS + 1
+
+    def scan(self, path: str = COMFY) -> Any:
+        return self.keeper.scan(
+            path,
+            pathext=(),
+            special_acl=lambda _path: False,
+            cancelled=lambda: False,
+            progress=lambda _seen: None,
+        )
+
+    def open(
+        self, path: str = COMFY, *, scan: Any = None, cancel_after: int | None = None
+    ) -> Grant:
+        asked = iter(range(10_000))
+        return self.keeper.open_executable(
+            scan or self.scan(path),
+            pathext=(),
+            special_acl=lambda _path: False,
+            cancelled=lambda: cancel_after is not None and next(asked) >= cancel_after,
+            progress=lambda _seen: None,
+        )
+
+    def perm(self, rel: str = "") -> str:
+        return self.api.perms.get(_inside(rel), BEFORE)
+
+    def table(self, name: str | None = None) -> Any:
+        return permission_table(ME, name, self.api.canonical)
+
+    def list_text(self) -> str:
+        return (self.folder / "grants.json").read_text(encoding="utf-8")
+
+    def write_list(self, text: str) -> None:
+        (self.folder / "grants.json").write_text(text, encoding="utf-8")
+        self.restart()
+
+    def states(self) -> list[str]:
+        return [cage.state for cage in self.book.cages()]
+
+
+@pytest.fixture
+def world(fs, tmp_path, clock) -> World:
+    for folder in ("custom_nodes", "output"):
+        fs.add_dir(f"{COMFY}\\{folder}")
+    fs.add_file(f"{COMFY}\\main.py", b"print()")
+    fs.add_file(f"{COMFY}\\custom_nodes\\node.py", b"x")
+    home = tmp_path / "home"
+    home.mkdir()
+    return World(fs, home, clock)
+
+
+# --- 識別碼、權限表、紀錄 ---------------------------------------------------
+
+
+def test_the_identifier_is_worked_out_the_way_windows_does() -> None:
+    # 微軟公開文件與多份公開資料都有的市集 App 名稱與識別碼
+    name = "Microsoft.MicrosoftEdge_8wekyb3d8bbwe"
+    known = "S-1-15-2-3624051433-2125758914-1423191267-1740899205-1073925389-3782572162-737981194"
+    assert cage_sid(name) == cage_sid(name.upper()) == known
+
+
+def test_names_are_random_and_recognised() -> None:
+    first, second = new_cage_name(), new_cage_name()
+    assert first != second
+    assert is_cage_name(first)
+    for other in ("Touka.Cage.", "Touka.Cage." + "G" * 32, "Microsoft.Edge", first + "x", None):
+        assert not is_cage_name(other)
+
+
+def test_the_cage_can_change_things_inside_but_not_the_folder_itself(world) -> None:
+    name = new_cage_name()
+    table, closed = world.table(name), world.table()
+    sid = cage_sid(name)
+    # 0x1301bf 沒有改權限、改擁有者、刪子項；根目錄自己那一條還少了刪除
+    assert f"(A;;0x1201bf;;;{sid})(A;OICIIO;0x1301bf;;;{sid})" in table.root
+    assert f"(A;OICIID;0x1301bf;;;{sid})" in table.folder
+    assert f"(A;ID;0x1301bf;;;{sid})" in table.file
+    assert table.root.startswith(f"O:{ME}D:PAI(")
+    for text in (closed.root, closed.folder, closed.file):
+        assert "S-1-15" not in text
+        assert [part.rpartition(";")[2] for part in text.split(")")[:-1]] == [ME, "SY", "BA"]
+
+
+def test_a_record_survives_the_round_trip() -> None:
+    cage = Cage(
+        new_cage_name(), COMFY, 7, 9, SPENT, identity=False, left=("a\ud800", "b"), left_count=2
+    )
+    assert parse_cage(json.loads(json.dumps(cage_entry(cage), ensure_ascii=True))) == cage
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("name", "Microsoft.Edge"),
+        ("path", "ComfyUI"),
+        ("path", None),
+        ("volume", "7"),
+        ("file", True),
+        ("state", "open"),
+        ("identity", 1),
+        ("left", "a"),
+        ("left", [1]),
+        ("left", ["x"] * 21),
+        ("extra", 1),
+    ],
+)
+def test_a_record_that_was_tampered_with_is_not_used(field, value) -> None:
+    entry = json.loads(json.dumps(cage_entry(Cage(new_cage_name(), COMFY, 7, 9))))
+    assert parse_cage(entry) is not None
+    assert parse_cage({**entry, field: value}) is None
+
+
+def test_the_three_ways_to_open_something() -> None:
+    """沒有一種能寫內容、刪除或改擁有者；連結打開的是它自己。"""
+    look, change = 0x20000 | 0x80 | 0x1, 0x20000 | 0x40000 | 0x80
+    assert {
+        # 拿著：不准別人刪除或改名（4）
+        HOLD: (look, 1 | 2),
+        # 核對：不准別人開著寫（2）
+        CHECK: (look, 1 | 4),
+        CHANGE: (change, 1 | 2 | 4),
+    } == cage_api.OPEN_MODES
+    assert cage_api.OPEN_FLAGS == 0x02000000 | 0x00200000
+    # 只換權限表（4）：擁有者（1）與完整性標籤（0x10）不動
+    assert cage_api.DACL_SECURITY_INFORMATION == 4
+
+
+# --- 開放 -----------------------------------------------------------------
+
+
+def test_opening_locks_every_item_and_lists_it_last(world) -> None:
+    grant = world.open()
+    (cage,) = world.book.cages()
+    table = world.table(cage.name)
+    assert cage.state == READY
+    assert [world.perm(rel) for rel in ITEMS] == [
+        table.root,
+        table.folder,
+        table.folder,
+        table.file,
+        table.file,
+    ]
+    assert grant == Grant("ComfyUI", COMFY, writable=True, executable=True)
+    assert world.book.snapshot()[1] == [(grant, True)]
+    assert world.api.identities == {cage.name}
+    assert world.api.perms.keys() == {_inside(rel) for rel in ITEMS}
+    (baseline,) = (world.folder / "exec" / "exec_baseline").iterdir()
+    assert json.loads(baseline.read_text(encoding="utf-8"))["acl_applied"] is True
+
+
+def test_the_record_is_on_disk_before_the_identity_exists(world) -> None:
+    seen: list[list[str]] = []
+
+    def look(kind: str, name: str) -> None:
+        if kind == "create":
+            kept = json.loads(world.list_text())["cages"]
+            seen.append([c["state"] for c in kept if c["name"] == name])
+
+    world.api.before_event = look
+    world.open()
+    assert seen == [[MAKING]]
+
+
+def test_a_folder_is_set_before_what_is_in_it(world) -> None:
+    world.open()
+    order = [what for kind, what in world.api.log if kind == "set"]
+    assert order.index(COMFY) == 0
+    assert order.index(f"{COMFY}\\custom_nodes") < order.index(f"{COMFY}\\custom_nodes\\node.py")
+
+
+@pytest.mark.parametrize(
+    ("spoil", "code"),
+    [
+        (lambda api, key: api.perms.__setitem__(key, "O:BAD:(A;;FA;;;BA)"), "not_yours"),
+        (lambda api, key: api.in_use.add(key), "in_use"),
+        (lambda api, key: api.denied.add(key), "unreadable"),
+    ],
+)
+def test_what_is_wrong_is_said_before_anything_changes(world, spoil, code) -> None:
+    spoil(world.api, _inside("custom_nodes\\node.py"))
+    with pytest.raises(Refused) as caught:
+        world.scan()
+    assert (caught.value.code, caught.value.detail) == (code, "custom_nodes\\node.py")
+    assert world.api.log == []
+
+
+def test_the_folder_itself_is_looked_at_too(world) -> None:
+    world.api.perms[_key(COMFY)] = "O:BAD:(A;;FA;;;BA)"
+    with pytest.raises(Refused) as caught:
+        world.scan()
+    assert (caught.value.code, caught.value.detail) == ("not_yours", "")
+
+
+def test_another_identifier_than_expected_is_not_used(world, monkeypatch) -> None:
+    """識別碼從名稱算；Windows 給的不一樣，權限就會開給別的身分。"""
+    make = world.api.create_identity
+    monkeypatch.setattr(world.api, "create_identity", lambda name: make(name) + "1")
+    with pytest.raises(OpenStopped) as caught:
+        world.open()
+    world.settle()
+    assert caught.value.code == "cage_failed"
+    assert world.perm() == BEFORE
+    assert world.api.identities == set()
+
+
+def test_the_list_is_checked_again_when_the_place_is_taken(world) -> None:
+    """看過位置規則之後、佔住位置之前，別處開放了上層。"""
+    scan = world.scan()
+    world.book.add(AI, writable=True)
+    with pytest.raises(Refused) as caught:
+        world.book.begin_executable(Cage(new_cage_name(), COMFY, 7, 1), scan)
+    assert caught.value.code == "overlap"
+    assert world.book.cages() == []
+
+
+@pytest.mark.parametrize(
+    ("spoil", "code"),
+    [
+        (lambda api: api.tags.__setitem__(_inside("output"), JUNCTION), "link"),
+        (lambda api: setattr(api.fs.nodes[_inside("main.py")], "links", 2), "hard_link"),
+        (lambda api: api.final.__setitem__(_inside("output"), "D:\\Other"), "scan_changed"),
+        (lambda api: api.perms.__setitem__(_inside("output"), "O:BAD:(A;;FA;;;BA)"), "not_yours"),
+        (lambda api: api.denied.add(_inside("output")), "unreadable"),
+    ],
+)
+def test_a_change_while_locking_stops_it(world, spoil, code) -> None:
+    scan = world.scan()
+    spoil(world.api)
+    before = dict(world.api.perms)
+    with pytest.raises(OpenStopped) as caught:
+        world.open(scan=scan)
+    world.settle()
+    assert caught.value.code == code
+    assert world.book.grants() == []
+    assert world.book.cages() == []
+    assert world.api.identities == set()
+    bad = _inside(caught.value.detail)
+    assert world.api.perms.get(bad) == before.get(bad)
+
+
+def test_a_link_made_while_setting_is_noticed(world) -> None:
+    scan = world.scan()
+
+    def link(kind: str, what: str) -> None:
+        if kind == "set" and what.endswith("main.py"):
+            world.fs.nodes[_inside("main.py")].links = 2
+
+    world.api.before_event = link
+    with pytest.raises(OpenStopped) as caught:
+        world.open(scan=scan)
+    assert (caught.value.code, caught.value.detail) == ("hard_link", "main.py")
+
+
+def _lock(world: World) -> Any:
+    table = world.table(new_cage_name())
+    lock_folder(world.api, COMFY, table, lambda _rel: None)
+    return table
+
+
+def test_a_link_made_while_setting_stops_right_there(world) -> None:
+    """設之前只有一個名稱、設完變兩個：不等第二次走訪，後面的也不再設。"""
+    target = f"{COMFY}\\main.py"
+
+    def link(kind: str, what: str) -> None:
+        if (kind, what) == ("set", target):
+            world.fs.nodes[_key(target)].links = 2
+
+    world.api.before_event = link
+    with pytest.raises(Refused) as caught:
+        _lock(world)
+    assert (caught.value.code, caught.value.detail) == ("hard_link", "main.py")
+    assert world.api.log[-1] == ("set", target)
+
+
+def test_what_arrives_before_a_folder_is_closed_is_set_too(world) -> None:
+    """資料夾設好才列裡面的：設之前一刻才放進去的檔也列得到。"""
+    late = f"{COMFY}\\output\\late.py"
+
+    def arrive(kind: str, what: str) -> None:
+        if (kind, what) == ("set", f"{COMFY}\\output"):
+            world.fs.add_file(late, b"x")
+
+    world.api.before_event = arrive
+    table = _lock(world)
+    assert world.api.perms[_key(late)] == table.file
+
+
+@pytest.mark.parametrize("name", ["private.py", "desktop.ini"])
+def test_the_second_look_catches_what_slipped_in(world, name) -> None:
+    """權限對不上的檔；權限對、但會自己執行而人沒看過的檔。"""
+    scan = world.scan()
+    target = f"{COMFY}\\output\\{name}"
+
+    def slip(kind: str, what: str) -> None:
+        if kind == "set" and what.endswith("node.py"):
+            world.fs.add_file(target, b"x")
+            if name == "desktop.ini":
+                (cage,) = world.book.cages()
+                world.api.perms[_key(target)] = world.table(cage.name).file
+
+    world.api.before_event = slip
+    with pytest.raises(OpenStopped) as caught:
+        world.open(scan=scan)
+    assert caught.value.code == "folder_busy"
+    assert world.book.grants() == []
+
+
+def test_the_second_look_includes_the_folder_itself(world) -> None:
+    scan = world.scan()
+
+    def loosen(kind: str, what: str) -> None:
+        if kind == "set" and what.endswith("node.py"):
+            world.api.perms[_key(COMFY)] += EVERYONE
+
+    world.api.before_event = loosen
+    with pytest.raises(OpenStopped) as caught:
+        world.open(scan=scan)
+    assert (caught.value.code, caught.value.detail) == ("folder_busy", "")
+
+
+def test_someone_writing_during_the_second_look_stops_it(world) -> None:
+    scan = world.scan()
+    world.api.in_use.add(_inside("main.py"))
+    with pytest.raises(OpenStopped) as caught:
+        world.open(scan=scan)
+    assert (caught.value.code, caught.value.detail) == ("in_use", "main.py")
+
+
+def test_another_folder_at_the_same_place_is_not_the_one_that_was_seen(world) -> None:
+    scan = world.scan()
+    world.api.ids[_key(COMFY)] = 999
+    with pytest.raises(OpenStopped) as caught:
+        world.open(scan=scan)
+    assert caught.value.code == "scan_changed"
+    assert world.perm() == BEFORE
+
+
+@pytest.mark.parametrize("after", range(7))
+def test_cancelling_leaves_the_rest_as_it_was(world, after) -> None:
+    with pytest.raises(OpenStopped) as caught:
+        world.open(cancel_after=after)
+    done = [what for kind, what in world.api.log if kind == "set"]
+    world.settle()
+    assert caught.value.code == "cancelled"
+    assert caught.value.changed >= len(done)
+    assert [what for kind, what in world.api.log if kind == "set"] == done
+    assert world.book.grants() == []
+    assert world.api.identities == set()
+    # 已經改過權限：之後要開放都得先走訪
+    assert world.records.paths() == (COMFY,)
+
+
+def test_taking_the_old_entry_away_meanwhile_wins(world) -> None:
+    world.book.add(COMFY, writable=True)
+
+    def revoke(kind: str, _what: str) -> None:
+        if kind == "create":
+            world.book.shrink("ComfyUI", COMFY, "remove")
+
+    world.api.before_event = revoke
+    with pytest.raises(OpenStopped) as caught:
+        world.open()
+    world.settle()
+    assert caught.value.code == "list_changed"
+    assert world.book.grants() == []
+    assert world.book.cages() == []
+    assert world.api.identities == set()
+
+
+def test_the_place_is_taken_while_it_is_being_opened(world) -> None:
+    world.fs.add_dir("D:\\Notes")
+    world.fs.add_dir("D:\\Other")
+    notes = world.book.add("D:\\Notes", writable=True)
+    codes: list[str] = []
+    usable: list[list[Grant]] = []
+
+    def look(kind: str, _what: str) -> None:
+        if kind != "create":
+            return
+        for attempt in (
+            lambda: world.book.check_can_add(AI),
+            lambda: world.book.check_can_request(f"{COMFY}\\output"),
+            lambda: world.book.create_exec_folder(COMFY, "new"),
+            lambda: world.book.check_can_add_executable(COMFY),
+        ):
+            with pytest.raises(Refused) as caught:
+                attempt()
+            codes.append(caught.value.code)
+        usable.append(world.book.usable())
+
+    world.api.before_event = look
+    world.open()
+    assert codes == ["cage_busy"] * 4
+    assert usable == [[notes]]
+
+
+def test_file_tools_cannot_use_it_from_the_moment_it_is_being_opened(world) -> None:
+    grant = world.book.add(COMFY, writable=True)
+    assert world.book.find("ComfyUI") == grant
+    seen: list[Grant | None] = []
+    world.api.before_event = lambda kind, _what: (
+        seen.append(world.book.find("ComfyUI")) if kind == "create" else None
+    )
+    world.open()
+    assert seen == [None]
+
+
+# --- 現在能不能用、重新開放 ---------------------------------------------------
+
+
+def test_an_older_entry_has_to_be_opened_again(world) -> None:
+    world.write_list(json.dumps({"grants": [EXEC_ENTRY]}))
+    (grant,) = world.book.grants()
+    assert world.book.needs_reopening(grant)
+    assert world.book.snapshot()[1] == [(grant, False)]
+    assert world.open() == grant
+    assert world.book.snapshot()[1] == [(grant, True)]
+    assert not world.book.needs_reopening(grant)
+
+
+def test_one_that_works_is_not_opened_twice(world) -> None:
+    world.open()
+    with pytest.raises(Refused) as caught:
+        world.open()
+    assert caught.value.code == "already_executable"
+    assert world.states() == [READY]
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        lambda api: api.perms.__setitem__(_key(COMFY), api.perms[_key(COMFY)] + EVERYONE),
+        lambda api: api.ids.__setitem__(_key(COMFY), 999),
+        lambda api: api.tags.__setitem__(_key(COMFY), OTHER_TAG),
+        lambda api: api.denied.add(_key(COMFY)),
+    ],
+)
+def test_a_folder_that_is_no_longer_the_same_cannot_be_used(world, spoil) -> None:
+    grant = world.open()
+    spoil(world.api)
+    assert world.book.snapshot()[1] == [(grant, False)]
+    assert world.book.needs_reopening(grant)
+
+
+def test_not_knowing_the_mounts_is_a_pause_not_a_reason_to_reopen(world) -> None:
+    grant = world.open()
+    world.book._mounts_known = False
+    assert world.book.snapshot()[1] == [(grant, False)]
+    assert not world.book.needs_reopening(grant)
+    # 同時也少了籠子：還沒連上 Touka 時開放不了，先不叫人去開
+    world.api.tags[_key(COMFY)] = OTHER_TAG
+    assert not world.book.needs_reopening(grant)
+    world.book.set_mount_roots([])
+    assert world.book.needs_reopening(grant)
+
+
+def test_a_failed_reopening_has_already_tidied_what_the_old_cage_left(world) -> None:
+    grant = world.open()
+    # 上次收回到一半就斷電、名單也沒存進去的樣子：根目錄換掉了，裡面還沒整理
+    world.api.perms[_key(COMFY)] = world.table().root
+    world.api.perms[_inside("main.py")] = f"O:{ME}D:(A;;FA;;;WD)"
+    assert world.book.needs_reopening(grant)
+    with pytest.raises(OpenStopped):
+        world.open(cancel_after=0)
+    world.settle()
+    assert world.perm("main.py") == world.table().file
+    assert world.book.grants() == [grant]
+    assert world.book.needs_reopening(grant)
+    assert world.api.identities == set()
+    assert world.book.cages() == []
+
+
+def test_reopening_uses_a_new_cage(world) -> None:
+    world.open()
+    (old,) = world.book.cages()
+    world.api.ids[_key(COMFY)] = 999
+    world.open()
+    world.settle()
+    (new,) = world.book.cages()
+    assert new.name != old.name
+    assert world.api.identities == {new.name}
+    assert world.perm("custom_nodes") == world.table(new.name).folder
+
+
+def test_reopening_waits_for_tidying_that_is_still_running(world) -> None:
+    world.open()
+    world.api.perms[_key(COMFY)] = world.table().root
+    (old,) = world.book.cages()
+    assert world.keeper._claim("close", old.name)
+    with pytest.raises(Refused) as caught:
+        world.open()
+    assert caught.value.code == "cage_busy"
+
+
+# --- 收回 -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("how", ["window", "remove", "read_only"])
+def test_taking_it_back_works_at_once_and_is_tidied_later(world, how) -> None:
+    world.open()
+    if how == "window":
+        world.book.remove("ComfyUI")
+    else:
+        world.book.shrink("ComfyUI", COMFY, how)
+    assert world.book.grants() == []
+    assert world.states() == [CLOSING]
+    assert [c["state"] for c in json.loads(world.list_text())["cages"]] == [CLOSING]
+    with pytest.raises(Refused) as caught:
+        world.book.check_can_add(AI)
+    assert caught.value.code == "cage_busy"
+    world.settle()
+    closed = world.table()
+    assert [world.perm(rel) for rel in ITEMS] == [
+        closed.root,
+        closed.folder,
+        closed.folder,
+        closed.file,
+        closed.file,
+    ]
+    assert world.api.identities == set()
+    assert world.book.cages() == []
+    assert json.loads(world.list_text()) == {"grants": []}
+    assert world.book.check_can_add(AI) == AI
+
+
+def test_the_folder_itself_comes_first(world) -> None:
+    world.open()
+    world.api.log.clear()
+    world.book.remove("ComfyUI")
+    world.keeper.tick()
+    world.waiting.pop(0)()
+    assert world.api.log[0] == ("set", COMFY)
+
+
+def test_what_the_cage_opened_to_others_is_closed_again(world) -> None:
+    world.open()
+    world.api.perms[_inside("custom_nodes\\node.py")] = f"O:{ME}D:(A;;FA;;;WD)(A;;FA;;;AC)"
+    # 看起來是連結、其實有內容的資料夾，也要往裡面走
+    world.api.tags[_inside("custom_nodes")] = OTHER_TAG
+    world.book.remove("ComfyUI")
+    world.settle()
+    assert world.perm("custom_nodes\\node.py") == world.table().file
+    assert world.book.cages() == []
+
+
+def test_a_real_link_is_changed_itself_and_not_followed(world) -> None:
+    world.open()
+    world.api.tags[_inside("custom_nodes")] = JUNCTION
+    inside = world.perm("custom_nodes\\node.py")
+    world.book.remove("ComfyUI")
+    world.settle()
+    assert world.perm("custom_nodes") == world.table().folder
+    assert world.perm("custom_nodes\\node.py") == inside
+
+
+def test_what_is_left_is_named_and_does_not_block_the_place(world) -> None:
+    world.open()
+    world.api.denied.add(_inside("custom_nodes"))
+    world.api.perms[_inside("main.py")] = f"O:{ME}D:(A;;FA;;;WD)"
+    world.api.in_use.add(_inside("main.py"))
+    world.book.remove("ComfyUI")
+    world.settle()
+    (cage,) = world.book.cages()
+    assert (cage.state, cage.identity, cage.left_count) == (SPENT, False, 2)
+    assert set(cage.left) == {"custom_nodes", "main.py"}
+    # 改得到的照樣改好了
+    assert world.perm("main.py") == world.table().file
+    assert world.perm("output") == world.table().folder
+    world.restart()
+    world.settle()
+    assert world.book.cages() == [cage]
+    world.api.denied.clear()
+    world.api.in_use.clear()
+    world.open()
+    assert world.states() == [READY]
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        lambda api: api.perms.__setitem__(_inside("custom_nodes"), "O:BAD:(A;;FA;;;WD)"),
+        lambda api: api.final.__setitem__(_inside("custom_nodes"), "D:\\Elsewhere"),
+    ],
+)
+def test_tidying_leaves_what_is_not_yours_or_not_there(world, spoil) -> None:
+    """擁有者是別人的、路徑帶到別處的：不改、不往裡面走，列出來。"""
+    world.open()
+    spoil(world.api)
+    before = world.perm("custom_nodes"), world.perm("custom_nodes\\node.py")
+    world.book.remove("ComfyUI")
+    world.settle()
+    (cage,) = world.book.cages()
+    assert cage.left == ("custom_nodes",)
+    assert (world.perm("custom_nodes"), world.perm("custom_nodes\\node.py")) == before
+    assert world.perm("main.py") == world.table().file
+
+
+def test_only_the_first_names_are_kept_but_all_are_counted(world) -> None:
+    world.open()
+    for number in range(MAX_LEFT_NAMES + 5):
+        world.fs.add_file(f"{COMFY}\\output\\{number}.bin")
+        world.api.denied.add(_inside(f"output\\{number}.bin"))
+    world.book.remove("ComfyUI")
+    world.settle()
+    (cage,) = world.book.cages()
+    assert (len(cage.left), cage.left_count) == (MAX_LEFT_NAMES, MAX_LEFT_NAMES + 5)
+    # 讀得回來
+    world.restart()
+    assert world.book.cages() == [cage]
+
+
+def test_names_the_cage_chose_never_break_the_list(world) -> None:
+    world.open()
+    for name in ("bad\ud800name", "x" * 250):
+        world.fs.add_file(f"{COMFY}\\output\\{name}")
+        world.api.denied.add(_inside(f"output\\{name}"))
+    world.book.remove("ComfyUI")
+    world.settle()
+    (cage,) = world.book.cages()
+    assert cage.left_count == 2
+    assert max(len(name) for name in cage.left) == 200
+    world.restart()
+    assert world.book.load_problem is None
+    assert world.book.cages() == [cage]
+
+
+@pytest.mark.parametrize(
+    ("links", "left"), [(2, ()), (3, ("custom_nodes\\node.py", "output\\again.py"))]
+)
+def test_a_file_with_more_names(world, links, left) -> None:
+    """全部的名稱都在裡面才改得：少一個就表示外面也有。"""
+    world.open()
+    world.fs.add_file(f"{COMFY}\\output\\again.py", b"x", links=links)
+    world.fs.nodes[_inside("custom_nodes\\node.py")].links = links
+    world.api.ids[_inside("output\\again.py")] = world.api.ids[_inside("custom_nodes\\node.py")]
+    before = world.perm("custom_nodes\\node.py")
+    world.book.remove("ComfyUI")
+    world.settle()
+    named = tuple(sorted(name for cage in world.book.cages() for name in cage.left))
+    assert named == left
+    assert (world.perm("custom_nodes\\node.py") == before) == bool(left)
+
+
+def test_a_record_pointing_at_a_protected_place_is_never_followed(world) -> None:
+    """就算編號與權限都對得上，位置規則不准的地方也不碰。"""
+    world.open()
+    world.fs.add_dir(USER)
+    world.api.ids[_key(USER)] = world.api.ids[_key(COMFY)]
+    world.api.perms[_key(USER)] = world.perm()
+    listed = json.loads(world.list_text())
+    listed["cages"][0]["path"] = USER
+    world.write_list(json.dumps(listed))
+    before = world.api.perms[_key(USER)]
+    world.settle()
+    assert world.api.perms[_key(USER)] == before
+    assert [cage.left_count for cage in world.book.cages()] == [WHOLE_FOLDER]
+
+
+@pytest.mark.parametrize("what", ["replaced", "changed", "record"])
+def test_a_folder_that_is_not_the_cages_is_left_alone_and_said(world, what) -> None:
+    world.open()
+    if what == "replaced":
+        world.api.ids[_key(COMFY)] = 999
+    elif what == "changed":
+        world.api.perms[_key(COMFY)] += EVERYONE
+    else:
+        # 紀錄被改成使用者資料夾
+        world.fs.add_dir(USER)
+        listed = json.loads(world.list_text())
+        listed["cages"][0]["path"] = USER
+        world.write_list(json.dumps(listed))
+    before = dict(world.api.perms)
+    world.book.remove("ComfyUI")
+    world.settle()
+    (cage,) = world.book.cages()
+    assert (cage.state, cage.identity, cage.left_count) == (SPENT, False, WHOLE_FOLDER)
+    assert world.api.perms == before
+    assert world.api.identities == set()
+
+
+def test_a_folder_that_is_gone_only_loses_its_identity(world) -> None:
+    world.open()
+    world.book.remove("ComfyUI")
+    world.fs.remove_tree_for_test(COMFY)
+    world.settle()
+    assert world.book.cages() == []
+    assert world.api.identities == set()
+
+
+@pytest.mark.parametrize("mount", ["D:\\", COMFY, f"{COMFY}\\output"])
+def test_touka_cannot_make_the_tidying_skip_a_folder(world, mount) -> None:
+    world.open()
+    world.book.set_mount_roots([mount])
+    world.book.remove("ComfyUI")
+    world.settle()
+    assert world.perm() == world.table().root
+    assert world.book.cages() == []
+
+
+def test_one_that_is_stuck_does_not_hold_up_another(world) -> None:
+    world.fs.add_dir("D:\\Second")
+    world.open()
+    world.open("D:\\Second")
+    world.book.remove("ComfyUI")
+    world.keeper.tick()
+    # 第一個卡住了：它的執行緒一直沒有往下走
+    assert len(world.waiting) == 1
+    world.waiting.clear()
+    world.book.remove("Second")
+    world.keeper.tick()
+    assert len(world.waiting) == 1
+    world.waiting.pop(0)()
+    assert world.api.perms[_key("D:\\Second")] == world.table().root
+
+
+def test_the_identity_is_deleted_apart_from_the_tidying(world) -> None:
+    """刪身分也可能卡住：它自己一個執行緒，整理不等它。"""
+    world.open()
+    world.book.remove("ComfyUI")
+    world.keeper.tick()
+    world.waiting.pop(0)()
+    assert world.perm("main.py") == world.table().file
+    assert world.states() == [SPENT]
+    assert len(world.api.identities) == 1
+    assert len(world.waiting) == 1
+
+
+def test_an_identity_that_cannot_be_deleted_blocks_nothing(world) -> None:
+    world.open()
+
+    def fail(kind: str, what: str) -> None:
+        if kind == "delete":
+            raise OSError(5, what)
+
+    world.api.before_event = fail
+    world.book.remove("ComfyUI")
+    world.settle()
+    (cage,) = world.book.cages()
+    assert (cage.state, cage.identity) == (SPENT, True)
+    assert world.perm("main.py") == world.table().file
+    assert world.book.check_can_add(AI) == AI
+    world.restart()
+    world.api.before_event = lambda _kind, _what: None
+    world.settle()
+    assert world.book.cages() == []
+    assert world.api.identities == set()
+
+
+def test_a_folder_that_cannot_be_closed_still_loses_its_identity(world) -> None:
+    """根目錄一直換不掉：籠子照樣作廢，位置佔住、一直再試，不會說整理好了。"""
+    world.open()
+
+    def fail(kind: str, what: str) -> None:
+        if (kind, what) == ("set", COMFY):
+            raise OSError(5, what)
+
+    world.api.before_event = fail
+    world.book.remove("ComfyUI")
+    world.settle()
+    assert world.api.identities == set()
+    assert [(cage.state, cage.identity) for cage in world.book.cages()] == [(CLOSING, False)]
+    world.api.before_event = lambda _kind, _what: None
+    world.settle()
+    assert world.perm() == world.table().root
+    assert world.book.cages() == []
+
+
+def test_only_half_a_minute_later_is_it_tried_again(world) -> None:
+    world.open()
+    tries: list[str] = []
+
+    def fail(kind: str, what: str) -> None:
+        if kind == "delete":
+            tries.append(what)
+            raise OSError(5, what)
+
+    world.api.before_event = fail
+    world.book.remove("ComfyUI")
+    for _ in range(5):
+        world.keeper.tick()
+        while world.waiting:
+            world.waiting.pop(0)()
+    assert len(tries) == 1
+    world.settle(rounds=2)
+    assert len(tries) >= 2
+
+
+def _full(_path: object, _text: str) -> None:
+    raise OSError(28, "full")
+
+
+def test_a_full_disk_does_not_bring_it_back(world, monkeypatch) -> None:
+    world.open()
+    revision = world.book.revision
+    with monkeypatch.context() as patch:
+        patch.setattr(grants_module, "durable_replace_text", _full)
+        with pytest.raises(Refused) as caught:
+            world.book.remove("ComfyUI")
+        assert caught.value.code == "stopped_not_saved"
+        assert world.book.grants() == []
+        assert world.book.revision > revision
+        world.settle()
+        assert world.perm() == world.table().root
+        assert world.api.identities == set()
+    # 名單沒存進去就重開：根目錄已經換掉，不會又能用
+    world.restart()
+    assert [usable for _grant, usable in world.book.snapshot()[1]] == [False]
+
+
+def test_a_list_that_did_not_fit_is_saved_later(world, monkeypatch) -> None:
+    world.open()
+    with monkeypatch.context() as patch:
+        patch.setattr(grants_module, "durable_replace_text", _full)
+        with pytest.raises(Refused):
+            world.book.remove("ComfyUI")
+        # 全部都做完了，只有名單一直沒存進去
+        world.settle()
+        assert json.loads(world.list_text())["grants"] != []
+    world.keeper.tick()
+    assert json.loads(world.list_text()) == {"grants": []}
+
+
+# --- 名單檔 ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("spoil", ["{", "[]", '{"grants": [], "cages": 1}', "cage"])
+def test_a_broken_list_is_kept_aside_and_nothing_is_cleaned(world, spoil) -> None:
+    world.open()
+    broken = world.list_text().replace("Touka.Cage.", "Other.App.") if spoil == "cage" else spoil
+    before = dict(world.api.perms), set(world.api.identities)
+    world.write_list(broken)
+    world.settle()
+    assert world.book.load_problem == LIST_BROKEN
+    assert world.book.grants() == []
+    assert (dict(world.api.perms), set(world.api.identities)) == before
+    assert (world.folder / "grants.json.broken").read_text(encoding="utf-8") == broken
+    # 同一個位置照樣開得回來
+    world.open()
+    assert world.states() == [READY]
+
+
+def test_a_list_that_cannot_be_read_now_is_never_overwritten(world, monkeypatch) -> None:
+    world.open()
+    text = world.list_text()
+
+    def locked(_path: object) -> str:
+        raise PermissionError(13, "locked")
+
+    monkeypatch.setattr(grants_module, "read_durable_text", locked)
+    monkeypatch.setattr(grants_module.time, "sleep", lambda _seconds: None)
+    world.restart()
+    assert world.book.load_problem == LIST_UNREADABLE
+    world.fs.add_dir("D:\\Notes")
+    with pytest.raises(Refused) as caught:
+        world.book.add("D:\\Notes", writable=True)
+    assert caught.value.code == LIST_UNREADABLE
+    world.settle()
+    assert world.list_text() == text
+
+
+def test_a_short_lock_is_waited_out(world, monkeypatch) -> None:
+    world.open()
+    real, tries = grants_module.read_durable_text, iter([True, True, False])
+
+    def briefly(path: Path) -> str:
+        if next(tries):
+            raise PermissionError(13, "locked")
+        return real(path)
+
+    monkeypatch.setattr(grants_module, "read_durable_text", briefly)
+    monkeypatch.setattr(grants_module.time, "sleep", lambda _seconds: None)
+    world.restart()
+    assert len(world.book.grants()) == 1
+
+
+def test_an_opening_that_was_cut_short_is_told_once(world) -> None:
+    cage = Cage(new_cage_name(), COMFY, 7, 1, MAKING)
+    world.write_list(json.dumps({"grants": [], "cages": [cage_entry(cage)]}))
+    assert world.book.interrupted == (COMFY,)
+    world.settle()
+    world.restart()
+    assert world.book.interrupted == ()
+
+
+# --- 每一步都當機一次、每一次寫檔與系統呼叫都失敗一次 --------------------------------
+
+_WRITERS = ((grants_module, "durable_replace_text"), (records_module, "durable_write_text"))
+
+
+class Snapshots:
+    """每個會改東西的動作之前，把磁碟上的紀錄與系統的樣子留一份。"""
+
+    def __init__(self, world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.world = world
+        self.taken: list[tuple[str, Path, dict[str, Any]]] = []
+        world.api.before_event = lambda kind, what: self.take(f"{kind} {what}")
+        for module, name in _WRITERS:
+            real = getattr(module, name)
+
+            def write(path: Path, text: str, real: Any = real) -> None:
+                self.take(f"write {path.name}")
+                real(path, text)
+
+            monkeypatch.setattr(module, name, write)
+
+    def take(self, label: str) -> None:
+        api = self.world.api
+        place = self.world.folder.parent / f"snap-{len(self.taken)}"
+        shutil.copytree(self.world.folder, place)
+        kept = ("identities", "perms", "tags", "ids")
+        state = {key: copy.deepcopy(getattr(api, key)) for key in kept}
+        self.taken.append((label, place, state))
+
+
+def _after_crash(world: World, place: Path, state: dict[str, Any]) -> World:
+    again = World(world.fs, place, world.clock)
+    for key, value in state.items():
+        setattr(again.api, key, copy.deepcopy(value))
+    again.settle()
+    return again
+
+
+def _consistent(world: World, label: str) -> None:
+    """名單、籠子紀錄、身分對得上，沒有做到一半的。"""
+    assert [c.state for c in world.book.cages() if c.state != READY] == [], label
+    assert world.api.identities == {c.name for c in world.book.cages()}, label
+
+
+@pytest.mark.parametrize("kind", ["new", "was_plain", "older"])
+def test_a_crash_at_any_step_of_opening(world, monkeypatch, kind) -> None:
+    if kind == "was_plain":
+        world.book.add(COMFY, writable=True)
+    elif kind == "older":
+        world.write_list(json.dumps({"grants": [EXEC_ENTRY]}))
+    listed = world.book.grants()
+    scan = world.scan()
+    with monkeypatch.context() as patch:
+        snapshots = Snapshots(world, patch)
+        world.open(scan=scan)
+    assert len(snapshots.taken) == 2 + 1 + len(ITEMS) + 2
+    for label, place, state in snapshots.taken:
+        again = _after_crash(world, place, state)
+        _consistent(again, label)
+        # 沒有開成；已經改的留著，沒處理到的不碰，身分不留
+        assert again.book.grants() == listed, label
+        assert again.api.perms == state["perms"], label
+        assert again.api.identities == set(), label
+
+
+def test_a_crash_at_any_step_of_taking_it_back(world, monkeypatch) -> None:
+    grant = world.open()
+    with monkeypatch.context() as patch:
+        snapshots = Snapshots(world, patch)
+        world.book.remove("ComfyUI")
+        world.settle()
+    assert len(snapshots.taken) >= 3 + len(ITEMS)
+    for number, (label, place, state) in enumerate(snapshots.taken):
+        again = _after_crash(world, place, state)
+        _consistent(again, label)
+        if number == 0:
+            # 名單還沒存進去就當機：等於還沒拿掉
+            assert again.book.grants() == [grant], label
+            continue
+        assert again.book.grants() == [], label
+        assert again.perm() == world.table().root, label
+        assert again.perm("custom_nodes\\node.py") == world.table().file, label
+
+
+def _fail_write(monkeypatch: pytest.MonkeyPatch, number: int) -> list[str]:
+    """第 ``number`` 次寫檔失敗；回傳寫過的。"""
+    seen: list[str] = []
+    for module, name in _WRITERS:
+        real = getattr(module, name)
+
+        def write(path: Path, text: str, real: Any = real) -> None:
+            seen.append(path.name)
+            if len(seen) - 1 == number:
+                raise OSError(28, "full")
+            real(path, text)
+
+        monkeypatch.setattr(module, name, write)
+    return seen
+
+
+@pytest.mark.parametrize("number", range(4))
+def test_any_write_that_fails_while_opening(world, monkeypatch, number) -> None:
+    with monkeypatch.context() as patch:
+        seen = _fail_write(patch, number)
+        with pytest.raises(Refused):
+            world.open()
+        world.settle()
+    assert len(seen) > number
+    for _ in range(2):
+        world.settle()
+        _consistent(world, seen[number])
+        assert world.book.grants() == []
+        world.restart()
+
+
+@pytest.mark.parametrize("number", range(4))
+def test_any_write_that_fails_while_taking_it_back(world, monkeypatch, number) -> None:
+    world.open()
+    with monkeypatch.context() as patch:
+        _fail_write(patch, number)
+        if number == 0:
+            with pytest.raises(Refused):
+                world.book.remove("ComfyUI")
+        else:
+            world.book.remove("ComfyUI")
+        world.settle()
+    for _ in range(2):
+        world.settle()
+        assert world.book.grants() == []
+        assert world.book.cages() == []
+        assert world.api.identities == set()
+        world.restart()
+
+
+@pytest.mark.parametrize("number", range(len(ITEMS) + 1))
+def test_any_system_call_that_fails_while_opening(world, number) -> None:
+    calls = iter(range(10_000))
+
+    def once(_kind: str, what: str) -> None:
+        if next(calls) == number:
+            raise OSError(5, what)
+
+    world.api.before_event = once
+    with pytest.raises(OpenStopped):
+        world.open()
+    world.settle()
+    _consistent(world, str(number))
+    assert world.book.grants() == []
+
+
+@pytest.mark.parametrize("number", range(len(ITEMS) + 2))
+def test_any_system_call_that_fails_while_taking_it_back(world, number) -> None:
+    """失敗一次：根目錄與身分之後再試，裡面的項目說得出是哪一個。"""
+    world.open()
+    calls = iter(range(10_000))
+
+    def once(_kind: str, what: str) -> None:
+        if next(calls) == number:
+            raise OSError(5, what)
+
+    world.api.before_event = once
+    world.book.remove("ComfyUI")
+    world.settle()
+    assert world.perm() == world.table().root
+    assert world.api.identities == set()
+    left = [name for cage in world.book.cages() for name in cage.left]
+    assert [world.perm(name) == world.table().file or "." not in name for name in left] == [
+        "." not in name for name in left
+    ]
+    assert len(left) <= 1

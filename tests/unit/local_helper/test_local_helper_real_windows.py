@@ -32,12 +32,14 @@ from touka_local import grants as grants_module
 from touka_local import settings as settings_module
 from touka_local import tray as tray_module
 from touka_local.approval import ApprovalGate, PendingApproval
+from touka_local.cage_folder import new_cage_name
+from touka_local.cages import CLOSING, MAKING, SPENT, Cage, OpenStopped
 from touka_local.display import DisplayScale
 from touka_local.errors import Refused
 from touka_local.exec_locations import ExecLocations
 from touka_local.executable_scan import scan_folder
 from touka_local.fsops import RealFs
-from touka_local.grants import Environment, GrantBook
+from touka_local.grants import LIST_BROKEN, LIST_UNREADABLE, Environment, Grant, GrantBook
 from touka_local.lease import (
     LEASE_ACCOUNT_UNREAD,
     LEASE_FILE,
@@ -60,6 +62,10 @@ from touka_local.touka_folder import (
 )
 from touka_local.tray import ICON_ALERT, MENU, STEP_LEASE, STEP_STOP_ALL, Tray, icon_kind
 from touka_local.view import (
+    EXEC_CLOSE_WARNING,
+    EXEC_CONFIRM_LABEL,
+    EXEC_LEFT_NOTICE,
+    EXEC_STOPPING,
     LEASE_CONFIRM_TITLE,
     LEASE_REVOKE_PENDING_NOTICE,
     LEASE_STOPPED_TEXT,
@@ -586,6 +592,21 @@ class _ShowRequests:
         return False
 
 
+class _Cages:
+    """代替 ``CageKeeper``：開放的步驟在 test_local_helper_cage.py，這裡只看視窗怎麼用。"""
+
+    def __init__(self, book: GrantBook) -> None:
+        self.scan = book.scan
+        self.ticks = 0
+        self.open_executable = lambda _scan, **_options: None
+
+    def tick(self) -> None:
+        self.ticks += 1
+
+    def working_at(self) -> str:
+        return "venv\\a\u200b.py"
+
+
 def _build_main_window(
     real,
     tmp_path: Path,
@@ -627,6 +648,7 @@ def _build_main_window(
         service=service,
         gate=gate,
         grants=book,
+        cages=_Cages(book),
         operations=operations,
         settings=Settings(port=8000, token=None, touka_folder="Z:\\NoTouka"),
         settings_file=tmp_path / "helper" / "settings.json",
@@ -1523,3 +1545,177 @@ def test_the_scan_refuses_names_windows_would_rewrite(tmp_path: Path, name: str)
     assert caught.value.code == "bad_path"
     assert caught.value.detail == name
     os.rmdir("\\\\?\\" + str(root / "lib") + name[-1])
+
+
+# --- 開放成可以跑程式、收回之後（ADR-0353 PR 4b）---
+
+
+@pytest.fixture
+def opening(main_window, monkeypatch, tmp_path):
+    """走訪完、按了確認：開放的工作放在 ``works`` 裡還沒跑。"""
+    window, _switches, _helper = main_window
+    works: list = []
+    monkeypatch.setattr(app_module, "_spawn", works.append)
+    window._scan_then(str(tmp_path / "Open"), executable=True)
+    works.pop(0)()
+    shown = window._scan_window
+    shown._poll()
+    assert str(shown._confirm["text"]) == EXEC_CONFIRM_LABEL
+
+    def confirm(result) -> None:
+        def work(_scan, *, progress, **_options):
+            progress(12)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        window._cages.open_executable = work
+        shown._confirmed()
+
+    return window, shown, works, confirm
+
+
+def test_confirming_shows_where_it_is_until_it_is_open(opening) -> None:
+    window, shown, works, confirm = opening
+    confirm(Grant("Comfy", "D:\\AI\\Comfy", writable=True, executable=True))
+    text = str(shown._status["text"])
+    assert "正在設權限" in text
+    assert "venv\\a⍰.py" in text
+    assert str(shown._confirm["state"]) == "disabled"
+    works.pop(0)()
+    shown._poll()
+    assert window._scan_window is None
+    assert str(window._notice["text"]) == "已開放「Comfy」。"
+
+
+def test_cancelling_waits_so_it_can_say_how_much_changed(opening) -> None:
+    window, shown, works, confirm = opening
+    confirm(OpenStopped("cancelled", "", 34))
+    shown.close()
+    assert window._scan_window is shown
+    shown._poll()
+    assert str(shown._status["text"]) == EXEC_STOPPING
+    works.pop(0)()
+    shown._poll()
+    text = str(shown._status["text"])
+    assert text.startswith("沒有開放：已取消")
+    assert "34 項已經改成只有你能用" in text
+    shown.close()
+    assert window._scan_window is None
+
+
+def test_a_second_close_does_not_wait(opening) -> None:
+    """有東西卡住停不下來時，視窗還是關得掉。"""
+    window, shown, _works, confirm = opening
+    confirm(OpenStopped("cancelled", "", 1))
+    shown.close()
+    shown.close()
+    assert window._scan_window is None
+
+
+def _rows(window) -> list[tuple[str, ...]]:
+    table = window._grant_table
+    return [tuple(map(str, table.item(row, "values"))) for row in table.get_children()]
+
+
+def test_one_without_a_cage_has_to_be_opened_again(main_window, monkeypatch) -> None:
+    window, _switches, _helper = main_window
+    book = window._grants
+    running = replace(book.grants()[0], executable=True)
+    monkeypatch.setattr(book, "grants", lambda: [running])
+    monkeypatch.setattr(book, "paused_names", lambda: [running.name])
+    monkeypatch.setattr(book, "needs_reopening", lambda _grant: True)
+    started: list[str] = []
+    monkeypatch.setattr(window, "_check_then_scan", started.append)
+    window._refresh_grants()
+    assert _rows(window)[0][3] == "要重新開放"
+    assert "改成可以跑程式" in str(window._notice["text"])
+    # 只說一次，不蓋掉後來的訊息
+    window._say("x")
+    window._refresh_grants_status()
+    assert str(window._notice["text"]) == "x"
+    window._grant_table.selection_set(running.name)
+    window._make_exec()
+    assert started == [running.path]
+    monkeypatch.setattr(book, "needs_reopening", lambda _grant: False)
+    window._refresh_grants()
+    assert _rows(window)[0][3] == "暫停"
+    window._grant_table.selection_set(running.name)
+    window._make_exec()
+    assert started == [running.path]
+    assert "已經可以跑程式" in str(window._notice["text"])
+
+
+def _with_cages(window, *cages: Cage) -> None:
+    with window._grants._lock:
+        window._grants._cages = list(cages)
+
+
+def test_what_was_not_tidied_stays_on_the_list_until_you_have_seen_it(
+    main_window, monkeypatch
+) -> None:
+    window, _switches, _helper = main_window
+    busy = Cage(new_cage_name(), "D:\\AI\\Busy", 1, 1, CLOSING)
+    done = Cage(new_cage_name(), "D:\\AI\\Done", 1, 2, SPENT)
+    left = Cage(new_cage_name(), "D:\\AI\\Left", 1, 3, SPENT, False, ("a.txt",), 1)
+    _with_cages(window, busy, done, left)
+    window._refresh()
+    assert window._cages.ticks >= 1
+    assert str(window._notice["text"]) == EXEC_LEFT_NOTICE
+    window._refresh_grants()
+    assert [row[1:] for row in _rows(window)[1:]] == [
+        ("D:\\AI\\Busy", "", "還沒整理完"),
+        ("D:\\AI\\Left", "", "1 項沒整理到"),
+    ]
+    window._say("x")
+    window._refresh()
+    assert str(window._notice["text"]) == "x"
+    asked: list[str] = []
+    answers = iter([False, True])
+
+    def ask(_title, text, **_kwargs) -> bool:
+        asked.append(text)
+        return next(answers)
+
+    monkeypatch.setattr(app_module.messagebox, "askokcancel", ask)
+    for cage, kept in ((busy, 3), (left, 3), (left, 2)):
+        window._grant_table.selection_set("*" + cage.name)
+        window._remove()
+        assert len(window._grants.cages()) == kept
+    assert len(asked) == 2
+    assert "⟦a.txt⟧" in asked[0]
+
+
+def test_quitting_while_opening_says_what_happens(main_window, monkeypatch) -> None:
+    window, _switches, _helper = main_window
+    asked: list[str] = []
+
+    def answer(_title, text, **_kwargs) -> bool:
+        asked.append(text)
+        return False
+
+    monkeypatch.setattr(app_module.messagebox, "askokcancel", answer)
+    window._close()
+    _with_cages(window, Cage(new_cage_name(), "D:\\AI\\Busy", 1, 1, MAKING))
+    window._close()
+    assert EXEC_CLOSE_WARNING not in asked[0]
+    assert asked[1].endswith(EXEC_CLOSE_WARNING)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "words"),
+    [
+        ("load_problem", LIST_BROKEN, "開放名單讀不懂"),
+        ("load_problem", LIST_UNREADABLE, "請重開小幫手"),
+        ("interrupted", ("D:\\AI\\Comfy",), "上次有資料夾開放到一半"),
+    ],
+)
+def test_what_happened_to_the_list_is_said_at_the_start(
+    real, tmp_path, field, value, words
+) -> None:
+    setattr(real[1], field, value)
+    window, *_rest = _build_main_window(real, tmp_path)
+    try:
+        assert words in str(window._notice["text"])
+    finally:
+        window._root.destroy()

@@ -46,10 +46,12 @@ RENAME_ATTRIBUTES = NAME_FIELDS | {"register", "_register", "_name"}
 PATTERN_NAME = "_OWN_COMMAND"
 GUARDED_NAMES = frozenset({COMMAND_CHECK, PATTERN_NAME, "re"})
 WINDOWS_ONLY_FILE = "winapi.py"
+# 只管籠子：建刪身分、資料夾的權限（ADR-0353 PR 4b）
+CAGE_ONLY_FILE = "cage_api.py"
 # 只有這幾個檔能匯入的模組；從別的模組身上拿（winapi.ctypes、connection.http）也不行。
 # 連出去的路只有兩條：connection.py 連本機的 Touka，updater.py 連 GitHub 官方頁面（ADR-0358）
 FILE_ONLY_MODULES = {
-    "ctypes": frozenset({WINDOWS_ONLY_FILE}),
+    "ctypes": frozenset({WINDOWS_ONLY_FILE, CAGE_ONLY_FILE}),
     "http": frozenset({"connection.py", "updater.py"}),
     "ssl": frozenset({"updater.py"}),
     "urllib": frozenset({"connection.py"}),
@@ -1514,7 +1516,7 @@ def test_the_dialog_check_catches_an_unmarked_dialog() -> None:
 # --- 可以跑程式的資料夾只能從主視窗設（ADR-0353 PR 3b）---
 
 _MAIN_WINDOW_ONLY = frozenset(
-    {"add_executable", "create_exec_folder", "reset_exec_records", "forget_exec_record"}
+    {"open_executable", "create_exec_folder", "reset_exec_records", "forget_exec_record"}
 )
 
 
@@ -1554,6 +1556,38 @@ def test_only_the_main_window_opens_folders_that_run_programs() -> None:
     outside = [call for name, found in calls.items() if name != "app.py" for call in found]
     assert outside == []
     assert {call.split(" ")[1] for call in calls["app.py"]} == _MAIN_WINDOW_ONLY
+
+
+# 建身分、改權限、進名單各只有一處（ADR-0353 PR 4b）：跳過其中一步就不是完整的開放或收回
+_CAGE_STEPS = {
+    "start_reopening": {("cages.py", "CageKeeper.open_executable")},
+    "begin_executable": {("cages.py", "CageKeeper.open_executable")},
+    "finish_executable": {("cages.py", "CageKeeper._make")},
+    "create_identity": {("cages.py", "CageKeeper._make")},
+    "delete_identity": {("cages.py", "CageKeeper._delete_identity")},
+    "lock_folder": {("cages.py", "<module>"), ("cages.py", "CageKeeper._make")},
+    "tidy_folder": {("cages.py", "<module>"), ("cages.py", "CageKeeper._close")},
+    "set_permissions": {
+        ("cage_folder.py", "lock_folder"),
+        ("cage_folder.py", "_Tidy.one"),
+        ("cages.py", "CageKeeper._release"),
+    },
+    "WindowsCageApi": {
+        ("app.py", "<module>"),
+        ("app.py", "main"),
+        ("cage_api.py", "WindowsItem.__init__"),
+    },
+}
+
+
+@pytest.mark.parametrize("name", sorted(_CAGE_STEPS))
+def test_each_step_of_a_cage_has_one_caller(name: str) -> None:
+    places = {
+        (path.name, where)
+        for path in _sources()
+        for where in _uses_of(ast.parse(path.read_text(encoding="utf-8")), name)
+    }
+    assert places == _CAGE_STEPS[name]
 
 
 # --- 開租約只有一條路：系統匣 → 確認框 → 開始（ADR-0353 PR 3c-2）---
@@ -1766,6 +1800,9 @@ _SWITCH_STEPS = {
         ("__main__.py", "<module>"),
         ("rollback.py", "<module>"),
         ("rollback.py", "VersionBook._point_to"),
+        # 開放名單：收回存到一半失敗，也要讀得到原本的（ADR-0353 PR 4b）
+        ("grants.py", "<module>"),
+        ("grants.py", "GrantBook._save"),
     },
     "_point_to": {
         ("rollback.py", "VersionBook.switch_to"),

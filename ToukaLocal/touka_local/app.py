@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING, Any, Final
 
 from touka_local import __version__, versions, winapi
 from touka_local.approval import APPROVE_DELAY_SECONDS, ApprovalGate
+from touka_local.cage_api import WindowsCageApi
+from touka_local.cages import MAKING, CageKeeper, OpenStopped, cage_is_ready
 from touka_local.connection import ToukaClient, check_port
 from touka_local.display import (
     TREE_ROW_PADDING,
@@ -79,12 +81,17 @@ from touka_local.update_panel import UpdatePanel
 from touka_local.view import (
     APPROVAL_COLUMNS,
     APPROVAL_WINDOW_WIDTH,
+    EXEC_CLOSE_WARNING,
     EXEC_CONFIRM_LABEL,
     EXEC_CONFIRM_RULES,
+    EXEC_INTERRUPTED,
+    EXEC_LEFT_NOTICE,
+    EXEC_LEFT_TITLE,
     EXEC_NAME_LABEL,
     EXEC_NAME_TITLE,
     EXEC_SCAN_TITLE,
     EXEC_SCAN_TITLE_PLAIN,
+    EXEC_STOPPING,
     LEASE_REVOKE_PENDING_NOTICE,
     LEASE_STOPPED_TEXT,
     OPEN_ACKNOWLEDGE,
@@ -105,11 +112,14 @@ from touka_local.view import (
     approval_rows,
     approval_title,
     approval_window_kind,
+    cage_left_text,
+    cage_state_text,
     clean_reason,
     close_hint_text,
     connection_text,
     display_safe,
     exec_progress_text,
+    exec_reopen_text,
     exec_scan_text,
     lease_close_warning,
     lease_event_text,
@@ -118,6 +128,8 @@ from touka_local.view import (
     open_outcome_text,
     open_paused_text,
     open_reason_text,
+    open_stopped_text,
+    opening_text,
     pairing_saved_text,
     refusal_text,
     report_text,
@@ -155,6 +167,8 @@ _SCREEN_MARGIN: Final = 90
 _SCAN_POLL_MS: Final = 200
 # 名單表格裡「曾經可以跑程式」那幾列的 iid 開頭（資料夾名稱不會有這個字元）
 _RECORD_ROW: Final = "?"
+# 同上：拿掉之後還沒整理完、或有沒整理到的（ADR-0353 PR 4b）
+_CAGE_ROW: Final = "*"
 _MAIN_WRAP: Final = 740
 _FRAME_PADDING: Final = 12
 _NAMED_FONTS: Final = ("TkDefaultFont", "TkTextFont", "TkHeadingFont", "TkMenuFont")
@@ -460,14 +474,21 @@ class ExecScanWindow:
         job: ScanJob,
         *,
         executable: bool,
-        on_confirm: Callable[[ScanResult], str | None],
+        on_confirm: Callable[[ScanResult], str | ScanJob | None],
+        on_opened: Callable[[Grant], None],
         on_close: Callable[[], None],
+        where: Callable[[], str],
         display: DisplayScale,
     ) -> None:
         self._job = job
         self._on_confirm = on_confirm
+        self._on_opened = on_opened
         self._on_close = on_close
+        self._where = where
         self._result: ScanResult | None = None
+        # 確認之後在設權限（ADR-0353 PR 4b）；按了取消要等它停下來，才說得出改了多少
+        self._opening = False
+        self._stopping = False
         self._closed = False
         self._window = tk.Toplevel(parent)
         self._window.title(EXEC_SCAN_TITLE if executable else EXEC_SCAN_TITLE_PLAIN)
@@ -486,7 +507,9 @@ class ExecScanWindow:
                 foreground=_WARNING_COLOR,
                 wraplength=display.px(_APPROVAL_WRAP),
             ).pack(side="bottom", anchor="w", pady=8)
-        self._status = ttk.Label(frame, text=exec_progress_text(0))
+        self._status = ttk.Label(
+            frame, text=exec_progress_text(0), wraplength=display.px(_APPROVAL_WRAP)
+        )
         self._status.pack(anchor="w")
         holder = ttk.Frame(frame)
         holder.pack(fill="both", expand=True, pady=(8, 0))
@@ -510,10 +533,17 @@ class ExecScanWindow:
             return
         state, seen, result, refused = self._job.state()
         if state == JOB_RUNNING:
-            self._status.configure(text=exec_progress_text(seen))
+            text = opening_text(seen, self._where()) if self._opening else exec_progress_text(seen)
+            self._status.configure(text=EXEC_STOPPING if self._stopping else text)
             self._window.after(_SCAN_POLL_MS, self._poll)
         elif refused is not None:
-            self._status.configure(text=scan_refused_text(refused.code, refused.detail))
+            self._opening = False
+            changed = refused.changed if isinstance(refused, OpenStopped) else 0
+            self._status.configure(text=open_stopped_text(refused.code, refused.detail, changed))
+        elif self._opening:
+            self._opening = False
+            self.close()
+            self._on_opened(result)
         elif result is not None:
             self._result = result
             self._status.configure(text="檢查完了，請看完清單再確認。")
@@ -529,12 +559,16 @@ class ExecScanWindow:
     def _confirmed(self) -> None:
         if self._result is None:
             return
-        problem = self._on_confirm(self._result)
-        if problem is None:
+        self._confirm.configure(state="disabled")
+        answer = self._on_confirm(self._result)
+        if answer is None:
             self.close()
+        elif isinstance(answer, str):
+            self._status.configure(text=answer)
         else:
-            self._status.configure(text=problem)
-            self._confirm.configure(state="disabled")
+            self._job, self._opening = answer, True
+            answer.start()
+            self._poll()
 
     def lift(self) -> None:
         """已經開著時叫到前面。"""
@@ -542,11 +576,14 @@ class ExecScanWindow:
         self._window.lift()
 
     def close(self) -> None:
-        """取消走訪、關掉視窗。"""
+        """取消走訪、關掉視窗。正在設權限時第一下只停下來。"""
         if self._closed:
             return
-        self._closed = True
         self._job.cancel()
+        if self._opening and not self._stopping:
+            self._stopping = True
+            return
+        self._closed = True
         self._window.destroy()
         self._on_close()
 
@@ -590,6 +627,7 @@ class MainWindow:
         service: HelperService,
         gate: ApprovalGate,
         grants: GrantBook,
+        cages: CageKeeper,
         operations: Operations,
         settings: Settings,
         settings_file: Path,
@@ -616,6 +654,9 @@ class MainWindow:
         self._service = service
         self._gate = gate
         self._grants = grants
+        self._cages = cages
+        # 要重新開放的、沒整理到的：各說一次
+        self._cages_said: set[str] = set()
         self._operations = operations
         self._settings = settings
         self._settings_file = settings_file
@@ -694,6 +735,10 @@ class MainWindow:
         self._refresh_grants()
         self._refresh_batches()
         self._refresh_mode_hint()
+        if grants.load_problem is not None:
+            self._say(refusal_text(grants.load_problem))
+        elif grants.interrupted:
+            self._say(EXEC_INTERRUPTED)
         root.after(0, self._tick)
 
     # --- 版面 ---
@@ -944,6 +989,8 @@ class MainWindow:
         name = self._selected(self._grant_table)
         if name is not None and name.startswith(_RECORD_ROW):
             self._forget_exec_record(name.removeprefix(_RECORD_ROW))
+        elif name is not None and name.startswith(_CAGE_ROW):
+            self._dismiss_left(name.removeprefix(_CAGE_ROW))
         elif name is not None:
             self._change_grants(lambda: self._grants.remove(name))
 
@@ -969,7 +1016,9 @@ class MainWindow:
     def _make_exec(self) -> None:
         name = self._selected(self._grant_table)
         grant = next((g for g in self._grants.grants() if g.name == name), None)
-        if grant is not None and not grant.executable:
+        if grant is not None and grant.executable and not self._grants.needs_reopening(grant):
+            self._say(refusal_text("already_executable"))
+        elif grant is not None:
             self._check_then_scan(grant.path)
 
     def _check_then_scan(self, path: str) -> None:
@@ -1012,25 +1061,23 @@ class MainWindow:
         if self._scan_window is not None:
             self._scan_window.lift()
             return
-        job = ScanJob(
-            lambda **progress: self._grants.scan(
-                path, pathext=self._pathext, special_acl=winapi.acl_is_special, **progress
-            ),
-            spawn=_spawn,
-        )
+        options = {"pathext": self._pathext, "special_acl": winapi.acl_is_special}
+        look = self._cages.scan if executable else self._grants.scan
+        job = ScanJob(lambda **progress: look(path, **options, **progress), spawn=_spawn)
 
-        def confirm(scan: ScanResult) -> str | None:
+        def confirm(scan: ScanResult) -> str | ScanJob | None:
+            if executable:
+                return ScanJob(
+                    lambda **progress: self._cages.open_executable(scan, **options, **progress),
+                    spawn=_spawn,
+                )
             try:
-                if executable:
-                    grant = self._grants.add_executable(scan)
-                else:
-                    grant = self._grants.add(path, writable=writable, scan=scan)
+                grant = self._grants.add(path, writable=writable, scan=scan)
             except Refused as exc:
                 return scan_refused_text(exc.code, exc.detail)
             except OSError:
                 return "這個資料夾讀不到，或名單存不進去，沒有開放。"
-            self._refresh_grants()
-            self._say(f"已開放「{grant.name}」。")
+            self._opened(grant)
             return None
 
         self._scan_window = ExecScanWindow(
@@ -1038,9 +1085,34 @@ class MainWindow:
             job,
             executable=executable,
             on_confirm=confirm,
+            on_opened=self._opened,
             on_close=self._scan_closed,
+            where=self._cages.working_at,
             display=self._display,
         )
+
+    def _opened(self, grant: Grant) -> None:
+        self._refresh_grants()
+        self._say(f"已開放「{grant.name}」。")
+
+    def _dismiss_left(self, name: str) -> None:
+        """沒整理到的：看過就好，「曾經可以跑程式」的紀錄不動。"""
+        cage = self._grants.cage(name)
+        if cage is None or not cage.left_count:
+            return
+        with self._dialogs.showing():
+            ok = messagebox.askokcancel(EXEC_LEFT_TITLE, cage_left_text(cage), parent=self._root)
+        if ok:
+            self._grants.change_cage(name, left=(), left_count=0)
+            self._refresh_grants()
+
+    def _refresh_cages(self) -> None:
+        """要收回的開始做、做不成的再試（ADR-0353 PR 4b）；要人知道的各說一次。"""
+        self._cages.tick()
+        for cage in self._grants.cages():
+            if cage.left_count and cage.name not in self._cages_said:
+                self._cages_said.add(cage.name)
+                self._say(EXEC_LEFT_NOTICE)
 
     def _scan_closed(self) -> None:
         self._scan_window = None
@@ -1099,9 +1171,15 @@ class MainWindow:
                     grant.name,
                     grant.path,
                     _access_text(grant),
-                    "暫停" if grant.name in paused else "開放中",
+                    self._grant_state(grant, paused=grant.name in paused),
                 ),
             )
+        for cage in self._grants.cages():
+            state = cage_state_text(cage)
+            if state is not None:
+                table.insert(
+                    "", "end", iid=_CAGE_ROW + cage.name, values=("", cage.path, "", state)
+                )
         try:
             records = self._grants.exec_record_paths()
         except RecordsUnreadable:
@@ -1115,6 +1193,16 @@ class MainWindow:
             if any(same_path(path, open_path) for open_path in running):
                 continue
             table.insert("", "end", iid=_RECORD_ROW + path, values=("", path, "", "曾經可以跑程式"))
+
+    def _grant_state(self, grant: Grant, *, paused: bool) -> str:
+        if not paused:
+            return "開放中"
+        if not self._grants.needs_reopening(grant):
+            return "暫停"
+        if grant.path not in self._cages_said:
+            self._cages_said.add(grant.path)
+            self._say(exec_reopen_text(grant.name))
+        return "要重新開放"
 
     def _refresh_batches(self) -> None:
         table = self._batch_table
@@ -1213,6 +1301,8 @@ class MainWindow:
         text = _CLOSE_CONFIRM_TEXT
         if problem is not None:
             text = f"{text}\n\n{lease_close_warning(problem)}"
+        if any(cage.state == MAKING for cage in self._grants.cages()):
+            text = f"{text}\n\n{EXEC_CLOSE_WARNING}"
         # 先問再 request_close：它會順手停掉執行中的批，按取消就不該停
         with self._dialogs.showing():
             confirmed = messagebox.askokcancel(_CLOSE_CONFIRM_TITLE, text, parent=self._root)
@@ -1263,6 +1353,7 @@ class MainWindow:
         if now - self._last_hint >= _MODE_HINT_REFRESH_SECONDS:
             self._last_hint = now
             self._refresh_mode_hint()
+        self._refresh_cages()
         self._folder_panel.tick(loud=self._folder_alert())
         self._refresh_lease()
         # 系統匣排最後：它出了什麼事都擋不到上面的叫出主視窗與核准視窗
@@ -1512,6 +1603,7 @@ def exec_location_sources(
         resolve=winapi.real_location,
         profile_children=lambda: fs.children(profile),
         is_reparse=is_reparse,
+        keeps_permissions=winapi.keeps_permissions,
     )
 
 
@@ -1535,13 +1627,16 @@ def main() -> int:
     helper_dir = Path(environment.helper_dir)
     _setup_logging(helper_dir)
     fs = RealFs()
+    cage_api, user = WindowsCageApi(), winapi.current_user_sid()
+    exec_records = ExecRecords(helper_dir / EXEC_RECORDS_FOLDER)
     grants = GrantBook(
         helper_dir / "grants.json",
         fs=fs,
         env=environment,
         drive_type=winapi.drive_type,
         exec_locations=ExecLocations(exec_location_sources(environment, fs, environ)),
-        exec_records=ExecRecords(helper_dir / EXEC_RECORDS_FOLDER),
+        exec_records=exec_records,
+        cage_ready=cage_is_ready(cage_api, user),
     )
     operations = Operations(
         fs=fs,
@@ -1584,6 +1679,14 @@ def main() -> int:
         service=service,
         gate=gate,
         grants=grants,
+        cages=CageKeeper(
+            grants=grants,
+            records=exec_records,
+            api=cage_api,
+            user=user,
+            clock=time.monotonic,
+            spawn=_spawn,
+        ),
         operations=operations,
         settings=settings,
         settings_file=settings_file,
