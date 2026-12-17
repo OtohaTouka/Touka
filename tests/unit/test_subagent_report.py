@@ -83,6 +83,17 @@ def test_status_normalized_and_unknown_maps_unverified():
     assert weird.status == "unverified"
 
 
+def test_a_json_file_at_the_end_is_not_mistaken_for_the_report():
+    """交回的是 JSON 檔（沒有任何回報欄位）：那一塊是成果，不能從摘要裡拿掉。"""
+    text = '寫好了：\n```json\n{"name": "my-app", "version": "1.0.0"}\n```'
+    report = parse_subagent_report(text)
+    assert report.summary == text
+    assert report.structured is False
+    assert report.status == "unverified"
+    claims_only = parse_subagent_report('好了\n```json\n{"claims": ["做完"]}\n```')
+    assert (claims_only.summary, claims_only.claims) == ("好了", ["做完"])
+
+
 def test_report_instruction_mentions_json_block():
     assert "```json" in REPORT_INSTRUCTION
     assert "claims" in REPORT_INSTRUCTION

@@ -68,12 +68,12 @@ def _prune_logged() -> None:
         logger.warning("expired subagent outputs were not pruned", exc_info=True)
 
 
-def _prune_memory(keep: int) -> None:
-    """過期的拿掉，再只留最新的 ``keep`` 筆。"""
+def _prune_memory() -> None:
+    """過期的拿掉，再只留最新的 ``MEMORY_KEEP`` 筆。"""
     cutoff = get_current_epoch() - MEMORY_KEEP_SECONDS
     fresh = [item for item in _memory.items() if item[1][0] > cutoff]
     _memory.clear()
-    _memory.update(fresh[-keep:])
+    _memory.update(fresh[-MEMORY_KEEP:])
 
 
 def _shortened(text: str) -> SubagentOutput:
@@ -105,7 +105,7 @@ async def save_output(identity: AgentIdentity, text: str, *, incognito: bool) ->
     path, output = _output_path(identity, output_id), _shortened(text)
     if incognito:
         _memory[path.name] = (get_current_epoch(), output)
-        _prune_memory(MEMORY_KEEP)
+        _prune_memory()
     else:
         await asyncio.to_thread(_write, path, output)
     return output_id
@@ -113,7 +113,7 @@ async def save_output(identity: AgentIdentity, text: str, *, incognito: bool) ->
 
 async def load_output(identity: AgentIdentity, output_id: str) -> SubagentOutput | None:
     """讀回自己派出的子代理的全文；不存在、過期或是別人的都回 None。"""
-    _prune_memory(MEMORY_KEEP)
+    _prune_memory()
     path = _output_path(identity, output_id)
     held = _memory.get(path.name)
     return held[1] if held else await asyncio.to_thread(_read, path)

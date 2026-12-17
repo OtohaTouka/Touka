@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 from typing import Any, Final
 
-from src.services.subagent_outputs import load_output
+from src.services.subagent_outputs import MEMORY_KEEP_SECONDS, load_output
+from src.services.subagent_results import RESULT_RETENTION_SECONDS
 from src.services.tool_errors import (
     RESOURCE_NOT_FOUND,
     VALIDATION_ERROR,
@@ -14,6 +15,12 @@ from src.services.tool_errors import (
 )
 
 READ_CHARS: Final = 20_000  # 一次最多讀幾個字
+_NOT_FOUND_HINT: Final = (
+    "Copy output_id from full_output (full_outputs for a group) in the dispatch result, or from "
+    f"<continuity>. Outputs are removed after {RESULT_RETENTION_SECONDS // 86400} days; those of "
+    f"incognito chats after {MEMORY_KEEP_SECONDS // 3600} hours or when Touka restarts. "
+    "If it is gone, dispatch the sub-agent again."
+)
 # 跳脫後的長度上限：比給模型的工具結果總上限小，換行和引號很多的程式碼也不會再被從中間切掉
 _MAX_ENCODED_CHARS: Final = 30_000
 
@@ -36,11 +43,7 @@ async def read_subagent_output(output_id: str = "", offset: int = 0, **kwargs: A
         return build_tool_error(
             RESOURCE_NOT_FOUND,
             "There is no sub-agent output with that output_id for you.",
-            suggestion=(
-                "Copy output_id from full_output in the dispatch result. Outputs are removed after "
-                "7 days; those of incognito chats after 2 hours or when Touka restarts. "
-                "If it is gone, dispatch the sub-agent again."
-            ),
+            suggestion=_NOT_FOUND_HINT,
         )
     part = _part(output.text[offset:])
     if not part:
@@ -49,11 +52,13 @@ async def read_subagent_output(output_id: str = "", offset: int = 0, **kwargs: A
             f"offset is past the end: the stored output has {len(output.text)} characters.",
             suggestion="Start at 0 and continue with next_offset until it is null.",
         )
-    end = offset + len(part)
+    end, stored = offset + len(part), len(output.text)
+    more = end < stored
     return build_tool_success(
-        f"Characters {offset} to {end} of the sub-agent's output, in full:",
+        f"Characters {offset}-{end} of {stored}; "
+        + (f"continue with offset={end}" if more else "this is the end"),
         preview=part,
         offset=offset,
-        next_offset=end if end < len(output.text) else None,
+        next_offset=end if more else None,
         total_chars=output.total_chars,
     )

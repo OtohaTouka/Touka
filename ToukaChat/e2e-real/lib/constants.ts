@@ -207,6 +207,8 @@ const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
     { tool: "dispatch_subagent", args: { goal: `實際驗證：寫很長的子代理 ${LONG_REPLY_REQUEST}` } },
     { tool: "read_subagent_output", args: { output_id: OUTPUT_ID_SLOT } },
   ],
+  // 之後的回合再讀一次：編號只能從 <continuity> 拿
+  E2E_SEQ_READ_AGAIN: [{ tool: "read_subagent_output", args: { output_id: OUTPUT_ID_SLOT } }],
   // 連派 4 次子代理（Auto 會送審）：前 3 次審查員轉人、人按拒絕，第 4 次熔斷不送審（ADR-0355）
   E2E_SEQ_REVIEW_BREAKER: Array.from({ length: 4 }, () => ({ tool: "dispatch_subagent", args: { goal: SUBAGENT_GOAL } })),
 };

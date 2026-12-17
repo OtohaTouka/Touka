@@ -88,7 +88,7 @@ function assistantReply(call: ModelCall): AssistantMessage {
   if (sequence) {
     const step = sequence.steps[call.toolResults];
     if (step && call.tools.includes(step.tool)) {
-      const args = step.args.replace(OUTPUT_ID_SLOT, call.lastText.match(/"output_id": "([\w-]+)"/)?.[1] ?? "");
+      const args = step.args.replace(OUTPUT_ID_SLOT, call.lastText.match(/output_id(?:": |=)"([\w-]+)"/)?.[1] ?? "");
       return toolCallReply(step.tool, args, `call_${call.toolResults + 1}`);
     }
   }

@@ -9,6 +9,7 @@ import { loginInBrowser, openChat, reloadAndSettle, selectSoul, sendMessage, sho
 const SOUL = "FullOutput";
 const READER = "read_subagent_output";
 const REQUEST = "E2E_SEQ_FULL_OUTPUT:go 請派子代理再讀全文";
+const AGAIN = "E2E_SEQ_READ_AGAIN:go 把它寫的開頭貼給我";
 
 test("子代理回得很長：結果欄只有結尾，靈魂用編號讀得到開頭", async ({ page }, info) => {
   const admin = await adminLogin();
@@ -50,4 +51,11 @@ test("子代理回得很長：結果欄只有結尾，靈魂用編號讀得到�
     await shot(page, info, when);
     if (when === "live") await reloadAndSettle(page);
   }
+
+  // 下一輪：工具紀錄只留結果的開頭，編號要從 <continuity> 拿得到
+  await sendMessage(page, AGAIN);
+  await expect(page.getByText(FAKE_AFTER_TOOL_REPLY)).toHaveCount(2);
+  const next = (await modelCalls()).filter((call) => call.turnText.includes(AGAIN));
+  expect(next.map((call) => call.toolResults)).toEqual([0, 1]);
+  expect(next[1].lastText).toContain(LONG_REPLY_HEAD);
 });

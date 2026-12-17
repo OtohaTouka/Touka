@@ -3,6 +3,7 @@
 - 狀態：✅ 已實作（PR 1 超過約 650 行，照計畫拆兩個：PR 1a 後端寫法、心跳歷史、照抄偵測，2026-11-17；PR 1b 網頁對話的前端寫法，2026-11-17；PR 2 後端記下工具步驟，2026-11-17；PR 3 家與子對話，2026-11-17；PR 4 子代理與 SNS 頻道，2026-11-18）
 - 日期：2026-11-17
 - 決策者：維護者（一頁計畫第 2.1 版，總覽板第 80 項回「全部照建議」：每一輪帶工具名、參數開頭、成敗、結果開頭 80 字；PR 1 合併前小量試真模型）
+- 被修訂：2026-12-17 第 12 點「最近結束」也列等它做完與群組裡另存了全文的子代理（by [ADR-0359](0359-subagent-output-and-steps-visible.md)）
 - 相關：[ADR-0249](0249-model-layer-stage-4a-4b.md)（插話標註放回那一則回覆）、[ADR-0318](0318-stop-timeout-failure-made-clear.md)（停止、出錯的記號）、[ADR-0036](0036-unified-round-count-ssot.md)（輪數）
 - 修訂：[ADR-0231](0231-session-persistence-outcomes-and-revisions.md)（第 6 點：只用了工具的回覆不再是空白）、[ADR-0081](0081-resumable-stream-cursor-buffer.md)、[ADR-0302](0302-chat-trim-waits-for-closing-save.md)（PR 2：後端文字版存檔帶工具步驟）、[ADR-0260](0260-home-message-outbound-whitelist.md)、[ADR-0305](0305-soul-prelude-mainline.md)（PR 3：家原文帶簡短紀錄）、[ADR-0307](0307-home-handover-work.md)（PR 3：頻道心跳回報、摘要關閉的註記）、[ADR-0267](0267-trusted-activity-timeline-and-continuity-v1.md)（PR 3：還沒回報那一行；PR 4：最近結束的子代理那一行）、[ADR-0318](0318-stop-timeout-failure-made-clear.md)（PR 4：決定 6 多列最近結束的子代理）；PR 4 的 SNS 頻道歷史也修訂 ADR-0307 決定 8
 - 被修訂：2026-11-18 工具幻覺與照抄紀錄的警告改成畫面上的小提示，不再寫在回覆文字裡（by [ADR-0322](0322-who-said-it-and-which-conversation.md) 決定 9）；2026-11-19 決定 8 心跳不再切段，一個脈衝存一則（by [ADR-0323](0323-group-heartbeat-home-tool-results.md) PR 2）；2026-11-19 決定 11：子對話與心跳頻道的 `<continuity>` 寫出自己的編號，對得上回報的標頭（by [ADR-0323](0323-group-heartbeat-home-tool-results.md) PR 3）；2026-11-20 決定 4 的遮蔽差異與已知限制、決定 7 的多段內容已處理（by [ADR-0324](0324-subagent-results-out-of-agent-reach.md) PR 2）

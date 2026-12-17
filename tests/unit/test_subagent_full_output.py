@@ -15,11 +15,12 @@ import pytest
 from src.models.identity import AgentIdentity
 from src.models.policy import PolicyContext
 from src.models.safety import BUILTIN_TOOL_RISK, AuthPoliciesConfig, with_builtin_tool_risk
+from src.services import continuity_service, tool_errors
 from src.services import subagent_outputs as so
-from src.services import tool_errors
 from src.services.dispatch_callback_store import _reset_callback_store, get_callback_store
 from src.services.permission_service import PermissionService
 from src.services.resource_manager import resource_manager
+from src.services.subagent_registry import OUTPUTS_PER_CONVERSATION, subagent_registry
 from src.services.subagent_results import read_result
 from src.tools import subagent_tools as st
 from src.tools.builtin import builtin_tools_schema, tool_registry
@@ -27,7 +28,9 @@ from src.tools.builtin import subagent_output as tool_module
 from src.tools.contracts import PUBLIC_TOOL_CONTRACTS
 from src.tools.mission_tools import mission_tools
 from src.utils.soul_tool_selection import TOOL_COMPANIONS
-from src.utils.tool_result_cap import MAX_TOOL_RESULT_CHARS
+from src.utils.time_utils import get_current_epoch
+from src.utils.tool_result_cap import MAX_TOOL_RESULT_CHARS, cap_tool_result
+from src.utils.turn_notices import NOTICE_SAFETY
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -163,6 +166,119 @@ async def test_other_failures_have_no_text_to_keep(monkeypatch: pytest.MonkeyPat
     assert "full_output" not in await _waited({})
 
 
+async def test_an_error_with_a_partial_that_is_not_text_is_still_handed_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """標準函式庫的例外也有 ``partial``（bytes）：照樣交回失敗，等的人不空等、也不沉掉整組。"""
+    _reply(monkeypatch, asyncio.IncompleteReadError(b"abc", 10))
+    for path in PATHS.values():
+        result = await path({})
+        assert result["status"] == "FAILED"
+        assert "IncompleteReadError" in result["result_summary"]
+
+
+async def test_a_group_keeps_its_members_notices(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _run(*, notices: list[dict[str, Any]], **_kw: Any) -> str:
+        notices.append({"kind": NOTICE_SAFETY})
+        return "寫到一半"
+
+    monkeypatch.setattr(st, "_run_subagent", _run)
+    for path in PATHS.values():
+        assert (await path({}))["system_notes"] == [st.SUBAGENT_SAFETY_BLOCKED]
+
+
+async def test_every_id_of_a_big_group_survives_the_tool_result_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """8 個都寫很長時整份會被從中間切掉：編號集中在最前面，一個都不能少。"""
+    code = "".join(f'    "行 {n}": "值",\n' for n in range(2500))
+    claims = json.dumps([f"完成第 {n} 項" + "說明" * 20 for n in range(8)], ensure_ascii=False)
+    _reply(monkeypatch, code + f'\n```json\n{{"status": "done", "claims": {claims}}}\n```')
+    answer = str(await st.dispatch_subagent_group(
+        subtasks=[{"goal": "g", "task_id": f"t{n}"} for n in range(8)],
+        identity=_soul(), request_id="r", _ctx={},
+    ))  # fmt: skip
+    assert len(answer) > MAX_TOOL_RESULT_CHARS
+    body = json.loads(answer)
+    listed = body["full_outputs"]
+    assert [(full["result"], full["task_id"]) for full in listed] == [
+        (n + 1, f"t{n}") for n in range(8)
+    ]
+    assert all("full_output" not in result for result in body["results"])
+    shown = cap_tool_result(answer)
+    assert TOOL in shown
+    for full in listed:
+        assert full["output_id"] in shown
+        assert full["total_chars"] == len(code.strip())
+        assert await _read_all(full["output_id"]) == code.strip()
+
+
+async def test_a_group_with_short_results_has_no_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    _reply(monkeypatch, "短" + REPORT)
+    answer = await st.dispatch_subagent_group(
+        subtasks=[{"goal": "g"}], identity=_soul(), request_id="r", _ctx={}
+    )
+    assert "full_output" not in str(answer)
+
+
+# --- 下一輪還找得到編號 ------------------------------------------------------ #
+
+
+def _next_turn(session_id: str = "s-next") -> str:
+    line = continuity_service.finished_subagents_line(_soul(), session_id, get_current_epoch())
+    return line or ""
+
+
+@pytest.mark.parametrize("path", ["等它做完", "群組"])
+async def test_the_next_turn_still_says_how_to_read_it(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """工具紀錄只留結果開頭 80 字，編號不在裡面；``<continuity>`` 要列。"""
+    _reply(monkeypatch, LONG + REPORT)
+    result = await PATHS[path]({"session_id": "s-next"})
+    line = _next_turn()
+    assert f'{TOOL}(output_id="{result["full_output"]["output_id"]}")' in line
+    assert "t done, finished " in line
+    assert "await_dispatch_result" not in line
+    assert _next_turn("s-other") == ""
+
+
+async def test_a_background_result_is_listed_once_with_its_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _reply(monkeypatch, LONG + REPORT)
+    await _background({"session_id": "s-next"}, "tok-c")
+    line = _next_turn()
+    assert 'callback_token="tok-c"' in line
+    assert TOOL not in line
+
+
+@pytest.mark.parametrize("ctx", [{}, {"session_id": "s-next", "incognito": True}])
+async def test_without_a_conversation_or_in_incognito_it_is_not_listed(
+    monkeypatch: pytest.MonkeyPatch, ctx: dict[str, Any]
+) -> None:
+    _reply(monkeypatch, LONG + REPORT)
+    for path in (_waited, _grouped):
+        assert "full_output" in await path(ctx)
+    assert _next_turn() == ""
+
+
+async def test_full_outputs_do_not_push_out_background_results(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _reply(monkeypatch, LONG + REPORT)
+    await _background({"session_id": "s-next"}, "tok-d")
+    ids = [
+        (await _waited({"session_id": "s-next"}))["full_output"]["output_id"]
+        for _ in range(OUTPUTS_PER_CONVERSATION + 1)
+    ]
+    line = _next_turn()
+    assert 'callback_token="tok-d"' in line
+    assert ids[0] not in line
+    assert all(output_id in line for output_id in ids[1:])
+    assert len(subagent_registry.finished_in("DebugAgent", "s-next", get_current_epoch())) == 9
+
+
 async def test_the_awaited_result_tells_the_soul_how_to_read_the_rest(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -238,6 +354,17 @@ async def test_the_parts_say_where_they_are() -> None:
     assert first["total_chars"] == len(text)
     last = await _read(output_id, offset=first["next_offset"])
     assert (last["preview"], last["next_offset"]) == ("字" * 5, None)
+    assert f"0-{tool_module.READ_CHARS} of {len(text)}; continue with offset=" in first["message"]
+    assert last["message"].endswith("this is the end")
+
+
+async def test_an_output_too_long_to_keep_can_still_be_read_to_the_end() -> None:
+    text = "頭" + "字" * 250_000 + "尾"
+    output_id = await so.save_output(_soul(), text, incognito=True)
+    assert (await _read(output_id))["total_chars"] == len(text)
+    read = await _read_all(output_id)
+    assert (read[0], read[-1]) == ("頭", "尾")
+    assert "沒有保存" in read
 
 
 async def test_errors_say_what_to_do() -> None:

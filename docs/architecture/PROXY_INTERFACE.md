@@ -166,7 +166,7 @@
 - 子代理撞到模型錯誤一律 `status="FAILED"`，`result_summary` 寫「模型錯誤（種類）：子代理沒有做完」，種類是 `retry.KNOWN_ERROR_TYPES` 裡的固定名稱（表外的寫 `unknown`），不放廠商原文；網頁、心跳、IDE 派的都一樣（以前網頁派的寫 `UiGenerationStopped`，心跳與 IDE 派的算 DONE）。
 - 逾時（整個子代理，含 SubagentStart hook 與組裝）是 FAILED，寫「逾時：…已中止」並附「已做到的部分」；模型錯誤之前寫下的文字也一樣附上。
 - `result_summary` 太長時保留結尾 4000 字、開頭標「…（前段過長已省略）」；子代理的文字不夾工具日誌行。
-- 太長時結果多一欄 `full_output`（2026-12-17，ADR-0359）：`output_id`、`total_chars`、`note`；沒超過就沒有這一欄。`await_dispatch_result` 的文字結果多一行 `Full output: …`。靈魂用唯讀工具 `read_subagent_output(output_id, offset=0)` 讀：回 `preview`（這一段文字）、`offset`、`next_offset`（讀完是 null）、`total_chars`；不存在、過期或是別的靈魂的，都是 `resource_not_found`；`offset` 超過結尾是 `validation_error`。三種模式都不問人；勾了派工工具就一起帶上，子代理沒有。一般對話留 7 天，無痕只在記憶體。
+- 太長時結果多一欄 `full_output`（2026-12-17，ADR-0359）：`output_id`、`total_chars`、`note`；沒超過就沒有這一欄。`await_dispatch_result` 的文字結果多一行 `Full output: …`。群組的集中在 `results` 前面的 `full_outputs`（`result` 第幾個、`task_id`、`output_id`、`total_chars`），各個結果裡沒有。等它做完與群組的，接下來 2 小時在 `<continuity>` 的「最近結束」也列編號（無痕、IDE、SNS 不列）。靈魂用唯讀工具 `read_subagent_output(output_id, offset=0)` 讀：回 `preview`（這一段文字）、`offset`、`next_offset`（讀完是 null）、`total_chars`；不存在、過期或是別的靈魂的，都是 `resource_not_found`；`offset` 超過結尾是 `validation_error`。三種模式都不問人；勾了派工工具就一起帶上，子代理沒有。一般對話留 7 天，無痕只在記憶體。
 - `dispatch_subagent_group`：`completed` 只算跑完且回報 done，新增 `partial`（回報 partial 或沒附回報塊），`failed` 含自己回報 failed；訊息寫三種數量。同步 `dispatch_subagent` 的訊息寫「已結束：完成／部分完成或未確認／失敗」。
 - SubagentStop hook 的 `last_assistant_message`：逾時、模型失敗或被停（PR 2）時是已做到的部分，其他失敗仍是空字串。
 - 端點、請求／回應 schema 與 OpenAPI 不變；沒有新錯誤碼。
@@ -612,7 +612,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - 使用者各自授權的 MCP（ADR-0281 T1）：只在人在場、和靈魂的前景對話時，ToolLayer 為 `oauth_user` 的伺服器帶身分列出（先做只讀的授權查詢，沒授權不連；第一次連線最多等 5 秒，逾時這一輪不列；連線還在跑或失敗後 60 秒內這一輪直接略過）；其他情況、`oauth_client_credentials` 與 enterprise 一律不列。還沒連線的共享 MCP 不列成工具，名字寫在每輪會變動的 `<mcp_unavailable>` 區塊。
 - 靈魂與自訂模型的工具清單（`enabled_tools`，ADR-0281 T2）：比對只用 `utils/soul_tool_selection.py`。內建與記憶工具比名稱；MCP 只認恰好一個斜線的 `伺服器/工具`，比（伺服器, 工具）這一對；舊長名 `伺服器__工具` 照舊比廣告名；舊短名、只寫伺服器名、含萬用字元、兩個以上斜線都不生效（舊短名只在靈魂自己的執行檢查，每個靈魂記一次警告）。外掛（plugin）照舊不列。`/v1/tools_stats` 的 MCP 條目附加 `server`、`tool` 欄位給畫面存檔用。
 - 子代理：用自己組裝出的清單，不沿用父代理；`dispatch_subagent` 與 `dispatch_subagent_group` 從請求與清單都拿掉。
-- 成對的工具一起開：`execute_command` 的非同步流程會叫模型之後呼叫 `get_command_result` 取結果（`tools/terminal.py`）。工具清單勾了 `execute_command` 而且它真的列出時，`get_command_result`、`stop_command` 與 `cite_owner_message`（ADR-0357，還要符合它自己的列出條件）一起列出（ADR-0281 T2 的 `TOOL_COMPANIONS`）；它們照樣先經過政策與角色權限，舊名 `bash` 不帶。`/v1/tools_stats` 的 `tool_companions` 給畫面標示。
+- 成對的工具一起開：`execute_command` 的非同步流程會叫模型之後呼叫 `get_command_result` 取結果（`tools/terminal.py`）。工具清單勾了 `execute_command` 而且它真的列出時，`get_command_result`、`stop_command` 與 `cite_owner_message`（ADR-0357，還要符合它自己的列出條件）一起列出（ADR-0281 T2 的 `TOOL_COMPANIONS`）；它們照樣先經過政策與角色權限，舊名 `bash` 不帶。兩個派工工具同樣帶上 `read_subagent_output`（ADR-0359）。`/v1/tools_stats` 的 `tool_companions` 給畫面標示。
 - `/v1/debug/execute`：人按的執行，不核對清單（行為不變）。
 - 模型迴圈建立的執行器若沒開核對，`run_react_loop` 在送出上游之前以 `ToukaException(SYSTEM_ERROR)`（1000）中止，不執行任何工具。
 - 端點、請求／回應 schema 與 OpenAPI 不變；沒有新錯誤碼。
