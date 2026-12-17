@@ -109,6 +109,12 @@ def test_every_locked_occurrence_meets_captured_security_floor(project: str, nam
 PROJECT_SECURITY_FLOORS = {
     ("ToukaChat", "@hono/node-server"): "2.1.6",
     ("ToukaIDE", "@hono/node-server"): "1.19.18",
+    # Vite 8's side of GHSA-p4f5-76q4-ffq7 is fixed inside Rolldown, so both are floored.
+    # Chat moving to 8.2 or 8.3 needs new floors: only the major is compared.
+    ("ToukaChat", "vite"): "8.1.7",
+    ("ToukaChat", "rolldown"): "1.1.7",
+    ("ToukaIDE", "vite"): "8.3.7",
+    ("ToukaIDE", "rolldown"): "1.2.17",
 }
 
 
