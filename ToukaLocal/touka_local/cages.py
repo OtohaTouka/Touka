@@ -143,6 +143,7 @@ class CageKeeper:
         # 正在做的（工作、籠子名稱）與做不成的下次什麼時候再試
         self._busy: set[tuple[str, str]] = set()
         self._again: dict[tuple[str, str], float] = {}
+        self._told: set[tuple[str, str]] = set()
         self._now_at = ""
 
     # --- 開放 ---
@@ -274,8 +275,10 @@ class CageKeeper:
         try:
             work(name)
         except Exception:
-            # 留下的東西是籠子的：出什麼錯都只是下次再試
-            logger.exception("cage %s failed", kind)
+            # 留下的東西是籠子的：出什麼錯都只是下次再試。只記第一次，才不會洗掉別的紀錄
+            if (kind, name) not in self._told:
+                self._told.add((kind, name))
+                logger.exception("cage %s failed", kind)
         finally:
             self._done(kind, name)
 

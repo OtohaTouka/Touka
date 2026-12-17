@@ -795,11 +795,19 @@ def test_reopening_waits_for_tidying_that_already_started(world, monkeypatch) ->
 def test_waiting_for_the_tidying_can_be_cancelled(world, monkeypatch) -> None:
     old = _closed_outside(world)
     scan = world.scan()
-    monkeypatch.setattr(cages_module.time, "sleep", lambda _seconds: None)
+    waits: list[float] = []
+
+    def wait(seconds: float) -> None:
+        waits.append(seconds)
+        # 取消沒有用的話要變紅，不能整個卡住
+        assert len(waits) < 10
+
+    monkeypatch.setattr(cages_module.time, "sleep", wait)
     assert world.keeper._claim("close", old)
     with pytest.raises(Refused) as caught:
         world.open(scan=scan, cancel_after=3)
     assert caught.value.code == "cancelled"
+    assert len(waits) == 3
     assert world.states() == [CLOSING]
 
 
@@ -1244,6 +1252,20 @@ def test_the_identity_is_deleted_apart_from_the_tidying(world) -> None:
     assert world.states() == [SPENT]
     assert len(world.api.identities) == 1
     assert len(world.waiting) == 1
+
+
+def test_the_same_failure_is_logged_once(world, caplog) -> None:
+    """籠子能讓身分一直刪不掉：每 30 秒記一次會把別的紀錄洗掉。"""
+    world.open()
+
+    def fail(kind: str, what: str) -> None:
+        if kind == "delete":
+            raise OSError(5, what)
+
+    world.api.before_event = fail
+    world.book.remove("ComfyUI")
+    world.settle(rounds=5)
+    assert [record.message for record in caplog.records] == ["cage identity failed"]
 
 
 def test_an_identity_that_cannot_be_deleted_blocks_nothing(world) -> None:
