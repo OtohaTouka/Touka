@@ -27,6 +27,17 @@ import ProjectReviewGrants from './ProjectReviewGrants';
 import GitPanel from './GitPanel';
 
 import { useProjects, ProjectOverview, FileNode } from '@/hooks/useProjects';
+import { useProjects as useProjectList } from '@/lib/providers/ProjectProvider';
+
+/** 這個專案的資料夾被改過幾次（清單第一次讀到、換成別的專案都不算）：改了就重讀檔案樹、git 與授權。 */
+function useFolderChanges(projectId: string | null | undefined, rootPath: string | undefined): number {
+    const [seen, setSeen] = useState({ projectId, rootPath, changes: 0 });
+    if (seen.projectId !== projectId || (rootPath !== undefined && seen.rootPath !== rootPath)) {
+        const changed = seen.projectId === projectId && seen.rootPath !== undefined;
+        setSeen({ projectId, rootPath, changes: seen.changes + (changed ? 1 : 0) });
+    }
+    return seen.changes;
+}
 
 export default function ProjectSidebarView() {
     const { t } = useTranslation();
@@ -42,6 +53,9 @@ export default function ProjectSidebarView() {
     // Get current project_id from active session
     const activeSession = allSessions.find(s => s.id === activeSessionId);
     const projectId = activeSession?.project_id;
+    // 名稱與路徑讀共用的清單：在專案頁改了，這裡馬上跟著變
+    const listed = useProjectList().projects.find(p => p.id === projectId);
+    const folderChanges = useFolderChanges(projectId, listed?.root_path);
     // Sessions other than the active one (the empty list must trigger a fallback —
     // `[].map() || <p>` never fired because an empty array is truthy).
     const otherSessions = overview?.sessions.filter(s => s.id !== activeSessionId).slice(0, 5) ?? [];
@@ -71,7 +85,7 @@ export default function ProjectSidebarView() {
             setOverview(null);
             setFileTree([]);
         }
-    }, [projectId, fetchData]);
+    }, [projectId, fetchData, folderChanges]);
 
     return (
         <div className="flex flex-col h-full shrink-0">
@@ -92,7 +106,7 @@ export default function ProjectSidebarView() {
                         <div className="flex flex-col gap-1.5">
                             <div className="flex items-center justify-between">
                                 <h3 className="font-bold text-base text-foreground truncate">
-                                    {overview?.project.name || t('projects.project_sidebar_view.loading')}
+                                    {listed?.name || overview?.project.name || t('projects.project_sidebar_view.loading')}
                                 </h3>
                                 <Button
                                     variant="ghost"
@@ -107,11 +121,11 @@ export default function ProjectSidebarView() {
                             </div>
                             <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-mono bg-muted/50 p-1.5 rounded-md">
                                 <HardDrive className="w-3 h-3 shrink-0" />
-                                <span className="truncate">{overview?.project.root_path}</span>
+                                <span className="truncate">{listed?.root_path ?? overview?.project.root_path}</span>
                             </div>
                         </div>
 
-                        <GitPanel key={projectId} projectId={projectId} />
+                        <GitPanel key={`${projectId}-${folderChanges}`} projectId={projectId} />
 
                         {/* File Tree */}
                         <div className="flex flex-col gap-2">
@@ -206,7 +220,7 @@ export default function ProjectSidebarView() {
                             </div>
                         )}
 
-                        <ProjectReviewGrants key={`grants-${projectId}`} projectId={projectId} refresh={refreshes} />
+                        <ProjectReviewGrants key={`grants-${projectId}`} projectId={projectId} refresh={refreshes + folderChanges} />
                         <ProjectReviewerRules key={`rules-${projectId}`} projectId={projectId} />
                     </div>
                 )}

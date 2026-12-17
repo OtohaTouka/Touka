@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 from src.models.identity import AgentIdentity
 from src.services import git_read
 from src.services.isolation.policy import session_project_id
-from src.services.project_root_gate import check_project_root
+from src.services.project_root_gate import RootRefusal, check_project_root, root_refusal
 from src.services.tool_errors import (
     INTERNAL_ERROR,
     PERMISSION_DENIED,
@@ -231,13 +231,17 @@ def _state_error(exc: git_read.GitStateError) -> str:
     return build_tool_error(error_class, message, state=exc.state, reason=exc.reason)
 
 
-async def _project_root(kwargs: dict[str, Any], identity: AgentIdentity) -> str | None:
-    """專案只來自 ctx 或 session 綁的專案（不收參數）；要過共用閘門."""
+async def _project_root(
+    kwargs: dict[str, Any], identity: AgentIdentity
+) -> str | RootRefusal | None:
+    """專案只來自 ctx 或 session 綁的專案（不收參數）；要過共用閘門。不能用時回原因或 None."""
     project_id = await session_project_id(kwargs.get("_ctx") or {}, kwargs.get("session_id"))
     if not project_id:
         return None
     verdict = await check_project_root(project_id, identity, structural=True)
-    return None if verdict.reason or not verdict.root else str(verdict.root)
+    if verdict.reason or not verdict.root:
+        return await root_refusal(project_id, verdict)
+    return str(verdict.root)
 
 
 def _soul_of(identity: AgentIdentity, ctx: Any) -> str:
@@ -278,6 +282,8 @@ async def git(action: str = "", **kwargs: Any) -> str:
         )
     identity = kwargs.get("identity")
     root = await _project_root(kwargs, identity) if isinstance(identity, AgentIdentity) else None
+    if isinstance(root, RootRefusal):
+        return root.as_tool_error()
     if root is None:
         return build_tool_error(
             PERMISSION_DENIED,

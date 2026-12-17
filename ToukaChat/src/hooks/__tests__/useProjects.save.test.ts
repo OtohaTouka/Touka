@@ -29,13 +29,11 @@ async function save() {
 describe('useProjects.saveProject 的結果', () => {
   beforeEach(() => vi.mocked(fetchTouka).mockReset());
 
-  it('成功 → ok，並重新載入清單', async () => {
+  it('成功 → ok，不自己重抓清單（清單在 ProjectProvider，由專案頁重抓）', async () => {
     vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, { status: 'success' }));
-    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, []));
     expect(await save()).toEqual({ ok: true });
     expect(vi.mocked(fetchTouka).mock.calls.map((call) => call[1])).toEqual([
       '/v1/ui/projects/save',
-      '/v1/ui/projects/list',
     ]);
   });
 
