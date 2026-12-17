@@ -219,8 +219,9 @@ async def test_the_space_is_written_under_the_workspace_root(docker):
     mount, workspace_root = docker
     workspace_root(str(mount))
     assert await _space_field() == f"{mount.as_posix()}/{PROJECT_ROOT_NAME}"
-    workspace_root("D:/Work")
-    assert await _space_field() == f"D:/Work/{PROJECT_ROOT_NAME}"
+    host = (mount.parent / "host-root").as_posix()  # 主機上的位置，容器裡沒有
+    workspace_root(host)
+    assert await _space_field() == f"{host}/{PROJECT_ROOT_NAME}"
 
 
 async def test_no_example_when_this_deployment_has_no_space(docker, monkeypatch):
@@ -242,7 +243,8 @@ async def test_no_example_when_the_space_is_not_under_the_workspace_root(docker,
 async def test_the_example_can_really_be_registered(docker, monkeypatch):
     """範例接一個資料夾名就是專用空間第一層（和登記同一個判斷）."""
     mount, workspace_root = docker
-    workspace_root("D:/Work")
+    host = (mount.parent / "host-root").as_posix()  # 主機上的位置，容器裡沒有
+    workspace_root(host)
     scope = await project_binding.project_scope(f"{await _space_field()}/MyApp")
     assert (scope.kind, scope.name) == ("ok", "MyApp")
     assert scope.path == mount / PROJECT_ROOT_NAME / "MyApp"

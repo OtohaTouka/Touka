@@ -24,7 +24,11 @@ vi.mock('../ProjectReviewerRules', () => ({ default: () => null }));
 vi.mock('../ProjectReviewGrants', () => ({ default: ({ refresh }: { refresh: number }) => <p>授權 {refresh}</p> }));
 vi.mock('../GitPanel', async () => {
   const { useEffect } = await import('react');
-  return { default: () => { useEffect(() => { gitMounts(); }, []); return null; } };
+  function GitPanelStub() {
+    useEffect(() => { gitMounts(); }, []);
+    return null;
+  }
+  return { default: GitPanelStub };
 });
 
 const P1 = { id: 'p1', name: 'GameDev', root_path: '/ws/one' };
