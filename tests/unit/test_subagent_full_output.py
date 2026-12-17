@@ -277,6 +277,7 @@ async def test_full_outputs_do_not_push_out_background_results(
     ]
     line = _next_turn()
     assert 'callback_token="tok-d"' in line
+    assert TOOL in line  # 和背景的混在一起列，也要說怎麼讀
     assert ids[0] not in line
     assert all(output_id in line for output_id in ids[1:])
     assert len(subagent_registry.finished_in("DebugAgent", "s-next", get_current_epoch())) == 9

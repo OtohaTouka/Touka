@@ -4,7 +4,7 @@
 - 日期：2026-12-17
 - 決策者：維護者（2026-12-08，總覽板第 187 項「全部照建議」；2026-12-17「好，現在做」）
 - 相關：[ADR-0324](0324-subagent-results-out-of-agent-reach.md)（暫存的位置與清理）、[ADR-0318](0318-stop-timeout-failure-made-clear.md)（結果只留結尾）、[ADR-0342](0342-reply-text-and-tools-in-order.md)（子代理卡片）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（同步派工）、[ADR-0281](0281-tool-list-follow-ups.md)（靈魂的工具清單）、[ADR-0335](0335-dev-channel.md)（開發者通道回報 #3）
-- 修訂：ADR-0318（結果超過 4000 字時，另外給讀全文的編號）、ADR-0324（多兩個暫存資料夾，清理與檔名抽成共用）、ADR-0319（第 12 點：「最近結束」也列等它做完與群組裡另存了全文的）、ADR-0281（第 3 點：派工工具帶上讀取工具）、ADR-0342（子代理自己叫的工具與寫的字有紀錄可看）
+- 修訂：ADR-0318（結果超過 4000 字時，另外給讀全文的編號）、ADR-0324（多兩個暫存資料夾，清理與檔名抽成共用）、ADR-0319（第 12 點：「最近結束」也列等它做完與群組裡另存了全文的）、ADR-0281（第 3 點：派工工具帶上讀取工具）、ADR-0342（子代理自己叫的工具與寫的字有紀錄可看）、ADR-0135（決策 #1：不像回報的 JSON 不當成回報塊）
 - 影響範圍：PR 1：`ToukaProxy/src/services/subagent_outputs.py`（新）、`services/temp_records.py`（新）、`services/subagent_results.py`、`tools/builtin/subagent_output.py`（新）、`tools/subagent_tools.py`、`services/subagent_registry.py`、`services/continuity_service.py`、`services/subagent_report.py`、`tools/mission_tools.py`、`tools/contracts.py`、`tools/builtin/schemas.py`、`tools/builtin/__init__.py`、`models/safety.py`、`utils/soul_tool_selection.py`、`config/auth_policies.json.example`、`main.py`、`services/agent_reset/primitives.py`、`services/gdpr_export_service.py`；PR 2：`services/subagent_runs.py`（新）、`routers/subagent_runs.py`（新）、`models/subagent_run.py`（新）、`utils/step_redaction.py`（新）、`tools/subagent_tools.py`、`services/subagent_outputs.py`、`routers/ui_sessions.py`、`main.py`、兩份清單
 
 ## 背景

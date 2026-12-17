@@ -67,7 +67,7 @@ def _coerce_confidence(value: Any) -> float | None:
 def parse_subagent_report(text: str) -> SubagentReport:
     """解析子代理最終輸出：取「最後一個」```json 塊為回報，其餘為敘事摘要.
 
-    任何解析失敗（缺塊／壞 JSON／頂層非物件）→ 誠實 fallback：
+    任何解析失敗（缺塊／壞 JSON／頂層非物件／不像回報的物件，ADR-0359）→ 誠實 fallback：
     ``unverified``＋``structured=False``＋``summary=全文``。
     """
     raw = (text or "").strip()
