@@ -27,7 +27,7 @@ from src.protocols.mcp.isolated_stdio import StderrLog
 from src.protocols.registry import ProtocolServerConfig
 from src.routers.terminal import request_approval
 from src.services import tool_errors
-from src.services.approval_flow import window_unshowable
+from src.services.approval_flow import turn_stopped_error, window_unshowable
 from src.services.autonomy import autonomy_service
 from src.services.evolution_security import EvolutionPathGuard
 from src.services.isolation.consent import ExecutionGrant
@@ -49,6 +49,7 @@ from src.services.isolation.runners import (
 )
 from src.services.isolation.status import isolation_monitor
 from src.services.mcp_isolation_store import McpIsolationStore, assign, bound_of
+from src.services.parent_turn import own_turn_over
 from src.services.resource_manager import resource_manager
 from src.utils import approval_window, config_utils
 from src.utils.config_utils import MCP_CONFIG_FILENAME
@@ -365,6 +366,8 @@ async def write_mcp_implementation(
 
         # 安裝 Pip 依賴
         if deps:
+            if own_turn_over(_kwargs.get("_ctx") or {}):  # 建環境時按了停止：不下載、不安裝
+                return turn_stopped_error("evolution_implement_and_verify")
             launch = await acquire_evolution_launch(grant, skill_id)
             await launch.run(
                 skill_id,
@@ -596,6 +599,7 @@ async def request_mcp_creation(
         # so this tool ALWAYS failed and could never deploy. Prefer the dispatcher's
         # real identity if present; otherwise build a minimal one (only agent_id is used).
         identity = kwargs.get("identity") or AgentIdentity(agent_id=agent_id)
+        ctx = kwargs.get("_ctx") or {}
         approved, _payload = await request_approval(
             exec_id=exec_id,
             identity=identity,
@@ -604,7 +608,10 @@ async def request_mcp_creation(
             extra_data=window,
             # H2：審批請求同步推進當前聊天 SSE（無通道時 fast-reject、不再空等）
             emit=kwargs.get("_emit_event"),
+            stopped=lambda: own_turn_over(ctx),
         )
+        if own_turn_over(ctx):  # 停止之後才按的核准不算（ADR-0318 2026-12-16 修訂）
+            return turn_stopped_error("request_mcp_creation")
         
         if not approved:
             return f"Rejected: User denied the creation of capability '{skill_id}'."
@@ -620,7 +627,7 @@ async def request_mcp_creation(
         await asyncio.to_thread(_save_deployment, skill_id, digest, entry)
 
         # 3. 動態掛載
-        pm = (kwargs.get("_ctx") or {}).get("protocol_manager")
+        pm = ctx.get("protocol_manager")
         started = bool(pm and await pm.add_server(skill_id, ProtocolServerConfig(**entry)))
         state = (
             "started" if started
@@ -723,6 +730,9 @@ async def evolution_implement_and_verify(
     if impl.startswith("Error") or tool_errors.is_tool_error(impl):
         return impl  # 環境建置失敗或沒有隔離 → 不驗證（狀態機）
     impl = impl.replace(_LEGACY_WRITE_TAIL, "").rstrip()
+    ctx = kwargs.get("_ctx") or {}
+    if own_turn_over(ctx):  # 停止之後不再跑產生的程式（ADR-0318 2026-12-16 修訂）
+        return turn_stopped_error("evolution_implement_and_verify")
 
     outcome = await _verify_mcp(
             skill_id=skill_id,
@@ -733,6 +743,8 @@ async def evolution_implement_and_verify(
     verify = outcome.text
     if tool_errors.is_tool_error(verify):
         return verify  # 驗證時拿不到隔離：沒有執行，也不部署
+    if own_turn_over(ctx):
+        return turn_stopped_error("evolution_implement_and_verify")
     passed = outcome.passed
     sections = [impl, verify.rstrip()]
 

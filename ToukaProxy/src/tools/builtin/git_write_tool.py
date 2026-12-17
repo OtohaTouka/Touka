@@ -28,6 +28,7 @@ from src.services.isolation.runners import (
     IsolationUnavailableError,
     executor_max_seconds,
 )
+from src.services.parent_turn import own_turn_over
 from src.services.permission_service import permission_service
 from src.services.process_registry import (
     process_registry,
@@ -68,7 +69,6 @@ class ExecutorGit:
 
     scope: CommandScope
     root: Path
-    session_id: str | None = None
 
     async def __call__(self, argv: Sequence[str]) -> GitStep:
         """環境只給固定的 PATH（``GIT_SEARCH_PATH``）與 ``LC_ALL``；profile 另外設 HOME 等."""
@@ -80,13 +80,17 @@ class ExecutorGit:
             max_seconds=executor_max_seconds(GIT_STEP_SECONDS),
         )
         try:
-            return await _spawn(prepared.plan, self.scope.identity, self.session_id)
+            return await _spawn(prepared.plan, self.scope.identity)
         finally:
             prepared.report()
 
 
-async def _spawn(plan: LaunchPlan, identity: AgentIdentity, session_id: str | None) -> GitStep:
-    """同終端：登記到執行中子程序（停止、重置與刪除停得到），登記後再看一次是否正在重置."""
+async def _spawn(plan: LaunchPlan, identity: AgentIdentity) -> GitStep:
+    """同終端：登記到執行中子程序（重置與刪除停得到），登記後再看一次是否正在重置.
+
+    不帶對話登記：按停止不從中間殺 git（會留下 ``index.lock``，之後每次都失敗），由
+    ``services/git_write`` 停在下一步之前並還原暫存區（ADR-0318 2026-12-16 修訂）。
+    """
     try:
         proc = await spawn_exec(
             *plan.argv,
@@ -100,7 +104,7 @@ async def _spawn(plan: LaunchPlan, identity: AgentIdentity, session_id: str | No
         )
     finally:
         plan.release()
-    process_registry.register(session_id, proc, agent_id=identity.agent_id)
+    process_registry.register(None, proc, agent_id=identity.agent_id)
     try:
         if destructive_ops.is_held(identity):
             await reap_process_tree(proc, terminate_process_tree)
@@ -113,7 +117,7 @@ async def _spawn(plan: LaunchPlan, identity: AgentIdentity, session_id: str | No
         await reap_cancelled_process(proc, terminate_process_tree)
         raise
     finally:
-        process_registry.unregister(session_id, proc, agent_id=identity.agent_id)
+        process_registry.unregister(None, proc, agent_id=identity.agent_id)
     return GitStep(proc.returncode, output)
 
 
@@ -205,7 +209,7 @@ async def _runner(
     scope = await command_scope(identity, root, grant, attended=is_human_present(ctx))
     if scope.grant.policy_level != "executor":
         raise IsolationUnavailableError(ISOLATION_UNAVAILABLE)
-    return root, ExecutorGit(scope, root, kwargs.get("session_id"))
+    return root, ExecutorGit(scope, root)
 
 
 async def git_write(action: str = "", **kwargs: Any) -> str:
@@ -222,13 +226,18 @@ async def git_write(action: str = "", **kwargs: Any) -> str:
     try:
         identity = _caller(kwargs, action, public)
         root, runner = await _runner(kwargs, identity, public)
+        ctx = kwargs.get("_ctx") or {}
+
+        def stopped() -> bool:
+            return own_turn_over(ctx)
+
         if action == "new_branch":
-            await new_branch(str(root), runner, identity, branch=branch)
+            await new_branch(str(root), runner, identity, branch=branch, stopped=stopped)
             return build_tool_success(f"Created branch {branch} and switched to it.", branch=branch)
         paths = list(public["paths"] or [])
         new = await commit(
             str(root), runner, identity,
-            branch=branch, message=str(public["message"] or ""), paths=paths,
+            branch=branch, message=str(public["message"] or ""), paths=paths, stopped=stopped,
         )  # fmt: skip
         return build_tool_success(
             f"Committed {len(paths)} file(s) to {branch}.", commit=new, branch=branch

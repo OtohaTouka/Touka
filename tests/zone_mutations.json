@@ -634,13 +634,13 @@
       "R11"
     ],
     "file": "ToukaProxy/src/tools/terminal.py",
-    "old": "                if identity is not None and destructive_ops.is_held(identity):",
-    "new": "                if False:",
+    "old": "    if identity is not None and destructive_ops.is_held(identity):\n        error: Exception = AgentBusyError()",
+    "new": "    if False:\n        error: Exception = AgentBusyError()",
     "tests": [
       "tests/unit/test_terminal_agent_stop.py::test_a_reset_that_starts_during_spawn_stops_the_command"
     ],
     "posix_only": false,
-    "note": "old 帶 16 格縮排，只對到登記後那一處（4 格縮排的另一處不算）"
+    "note": "old 帶下一行，只對到登記後那一處（_end_if_called_off）"
   },
   {
     "id": "r11_entry_ignores_hold",

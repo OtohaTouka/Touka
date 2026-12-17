@@ -227,7 +227,7 @@ async def refresh(
     refresh_rate_limiter.record(client_ip, now)
 
     if not refresh_token:
-        raise ToukaException(ErrorCode.SYSTEM_ERROR, detail_override="Missing refresh token")
+        raise ToukaException(ErrorCode.AUTH_INVALID_TOKEN, detail_override="Missing refresh token")
 
     # H6: refresh_access_token now returns both tokens (rotation)
     new_tokens = auth_service.refresh_access_token(refresh_token)

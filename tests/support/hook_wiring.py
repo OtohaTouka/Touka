@@ -44,17 +44,21 @@ class FakeHttp:
     """假的 http runner：記下每次的事件內容，依事件回指定的回應內容。
 
     ``failing`` 裡的事件回 500；``gates`` 裡的事件等到 Event 被 set 才回（內容先記下）。
+    ``during`` 在 hook 正在跑的時候做一件事（例如按停止）。
     """
 
     bodies: dict[str, str] = field(default_factory=dict)
     calls: list[dict[str, Any]] = field(default_factory=list)
     failing: set[str] = field(default_factory=set)
     gates: dict[str, asyncio.Event] = field(default_factory=dict)
+    during: dict[str, Callable[[], None]] = field(default_factory=dict)
 
     async def __call__(self, _hook: Any, payload: bytes, **_kwargs: Any) -> RunResult:
         body = json.loads(payload)
         event = body["hook_event_name"]
         self.calls.append(body)
+        if event in self.during:
+            self.during[event]()
         if event in self.gates:
             await self.gates[event].wait()
         if event in self.failing:

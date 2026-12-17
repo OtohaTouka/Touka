@@ -45,6 +45,8 @@ from src.handlers.adapters.openai_adapter import OpenAIAdapter
 from src.handlers.adapters.responses_adapter import ResponsesAdapter
 from src.handlers.adapters.stream_timeout import RoundClock, liveness_event_hooks
 from src.models.identity import AgentIdentity
+from src.services.hooks.stopping import stop_baseline
+from src.services.rhythm_service import rhythm_service
 from src.utils.turn_notices import NOTICE_REFUSAL
 
 from tests.helpers.stream_transport import (
@@ -237,6 +239,35 @@ def _compat_ctx(rid: str) -> dict:
 _COMPAT_OK = {"choices": [{"message": {"content": "好"}, "finish_reason": "stop"}],
               "usage": {"prompt_tokens": 30, "completion_tokens": 4,
                         "prompt_tokens_details": {"cached_tokens": 10}}}
+
+
+_COMPAT_TOOL = {"choices": [{"message": {"content": "先查一下。", "tool_calls": [
+    {"id": "c1", "type": "function", "function": {"name": "read", "arguments": "{}"}}]}}]}
+
+
+@pytest.mark.parametrize(("when", "sent"), [("before", 0), ("backoff", 1), ("after_round", 1)])
+async def test_a_stop_whose_flag_was_cleared_still_ends_the_loop(monkeypatch, booked, when, sent):
+    """心跳在跑時按停止、接著送的新訊息清掉旗標：看這次執行自己的停止起點，不再問模型、不跑工具."""
+    sid = f"s-cleared-{when}"
+    ctx = {**_compat_ctx(f"r-{sid}"), "session_id": sid, **stop_baseline(sid)}
+
+    def press(*_args: Any, **_kwargs: Any) -> None:
+        rhythm_service.interrupt_session(sid)
+        rhythm_service.clear_interrupt(sid)
+
+    if when == "before":
+        press()
+    monkeypatch.setattr(react_core, "_retry_sleep", AsyncMock(side_effect=press))
+    if when == "after_round":
+        monkeypatch.setattr(react_core, "accumulate_token_usage", press)
+    executor = MagicMock()
+    monkeypatch.setattr(react_core, "ToolExecutor", executor)
+    first = status_reply(503) if when == "backoff" else stream_reply(_COMPAT_TOOL, "one")
+    upstream = FakeUpstream([first, stream_reply(_COMPAT_OK, "one")]).install(monkeypatch)
+    chunks = await _run(OpenAIAdapter(stream=True), "grok-4", ctx)
+    assert len(upstream.requests) == sent
+    assert "⏹️ 已由使用者中斷。" in "".join(chunks)
+    executor.return_value.execute_to_queue.assert_not_called()
 
 
 async def test_compat_400_is_not_retried(monkeypatch, sleeps, booked):

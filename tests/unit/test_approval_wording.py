@@ -167,7 +167,7 @@ async def test_a_missing_approval_is_cancelled_not_rejected() -> None:
 async def test_stopping_the_turn_cancels_the_pending_card(monkeypatch: pytest.MonkeyPatch) -> None:
     stop = {"now": False}
     denied: list[str | None] = []
-    monkeypatch.setattr(executor_module, "request_stopped", lambda _ctx: stop["now"])
+    monkeypatch.setattr(executor_module, "own_turn_over", lambda _ctx: stop["now"])
     monkeypatch.setattr(
         executor_module,
         "notify_permission_denied",
@@ -193,7 +193,7 @@ async def test_stopping_the_turn_cancels_the_pending_card(monkeypatch: pytest.Mo
 async def test_a_closed_card_still_counts_as_denied(monkeypatch: pytest.MonkeyPatch) -> None:
     """卡片被關（沒有按停止）照舊發 PermissionDenied（ADR-0318 決定 11）。"""
     denied: list[str | None] = []
-    monkeypatch.setattr(executor_module, "request_stopped", lambda _ctx: False)
+    monkeypatch.setattr(executor_module, "own_turn_over", lambda _ctx: False)
     monkeypatch.setattr(
         executor_module,
         "notify_permission_denied",
@@ -216,7 +216,7 @@ async def test_a_closed_card_still_counts_as_denied(monkeypatch: pytest.MonkeyPa
 async def test_a_cancelled_tool_call_leaves_no_pending_card(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(executor_module, "request_stopped", lambda _ctx: False)
+    monkeypatch.setattr(executor_module, "own_turn_over", lambda _ctx: False)
     executor = executor_with(monkeypatch, {"write": Recorder()})
     task = asyncio.create_task(run_tool(executor, "write", dict(_WRITE), mode="Manual"))
     async with asyncio.timeout(5):

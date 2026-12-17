@@ -15,9 +15,10 @@ from src.models.session_persistence import SavedResult, SessionChanges
 from src.protocols.registry import ProtocolServerConfig
 from src.routers.terminal import request_approval
 from src.services import tool_errors
-from src.services.approval_flow import window_unshowable
+from src.services.approval_flow import turn_stopped_error, window_unshowable
 from src.services.mcp_isolation_store import McpIsolationStore, assign, bound_of
 from src.services.models import model_manager
+from src.services.parent_turn import own_turn_over
 from src.services.permission_service import permission_service
 from src.services.rhythm_service import rhythm_service
 from src.services.skill_service import skill_service
@@ -583,6 +584,7 @@ async def request_skill_install(
         if refused:
             return refused
         window = _install_window(skill_id, skill)
+        ctx = kwargs.get("_ctx") or {}
 
         exec_id = f"install_{skill_id}_{int(get_current_epoch())}"
 
@@ -595,7 +597,10 @@ async def request_skill_install(
             # 但過去只推 /terminal/stream＝沒人聽 → 空等 180s 後拒絕）
             emit=kwargs.get("_emit_event"),
             extra_data=window,
+            stopped=lambda: own_turn_over(ctx),
         )
+        if own_turn_over(ctx):  # 停止之後才按的核准不算（ADR-0318 2026-12-16 修訂）
+            return turn_stopped_error("request_skill_install")
         
         if not approved:
             return f"Rejected: User denied the installation of skill '{skill_id}'."
@@ -626,7 +631,7 @@ async def request_skill_install(
         config_utils.save_config_json(MCP_CONFIG_FILENAME, data)
             
         try:
-            pm = (kwargs.get("_ctx") or {}).get("protocol_manager")
+            pm = ctx.get("protocol_manager")
             started = bool(pm and await pm.add_server(skill_id, ProtocolServerConfig(**entry)))
         except Exception as e:
             logger.warning(f"Hot-swap failed but config saved: {e}")

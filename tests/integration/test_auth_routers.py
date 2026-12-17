@@ -80,6 +80,15 @@ def test_refresh_token(client):
     assert "access_token" in data
 
 
+def test_refresh_without_a_cookie_asks_to_log_in(client):
+    """沒有登入 cookie 是「沒登入」（401），不是伺服器錯誤；前端靠 401 回登入頁."""
+    client.cookies.clear()
+    resp = client.post("/auth/refresh")
+    assert resp.status_code == 401
+    assert resp.json()["detail"]["code"] == "AUTH_INVALID_TOKEN"
+    assert "refresh_token" not in resp.cookies
+
+
 def _register_and_login(client, email, password="strongpassword"):
     client.post("/auth/register", json={"email": email, "password": password, "role": "normal"})
     resp = client.post("/auth/login", json={"email": email, "password": password})

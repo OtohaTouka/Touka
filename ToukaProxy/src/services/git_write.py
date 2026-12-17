@@ -26,6 +26,7 @@ import stat
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
+from src.services.hooks.tool_hooks import STOPPED_REASON
 from src.services.resource_manager import resource_manager
 from src.services.tool_errors import (
     PERMISSION_DENIED,
@@ -82,7 +83,7 @@ from src.utils.secrets import (
 from src.utils.time_utils import get_monotonic_ms
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from src.models.identity import AgentIdentity
     from src.utils.git_index import IndexEntry
@@ -533,6 +534,24 @@ def _scan(change: PathChange, text: str) -> list[SecretHit]:
 # --- 第 3～6 步：執行器 -------------------------------------------------------------------------
 
 
+def _unless_stopped(runner: GitRunner, stopped: Callable[[], bool] | None) -> GitRunner:
+    """每一步之前看一次停止（ADR-0318 2026-12-16 修訂）；正在跑的那一步讓它做完.
+
+    還原暫存區用原本的 ``runner``：停止之後一定要能還原。
+    """
+
+    async def run(argv: Sequence[str]) -> GitStep:
+        if stopped is not None and stopped():
+            raise _refuse(
+                PERMISSION_DENIED,
+                STOPPED_REASON,
+                "This turn was stopped or has ended; git_write did not go on.",
+            )
+        return await runner(argv)
+
+    return run
+
+
 async def _git(runner: GitRunner, prefix: list[str], args: list[str]) -> str:
     step = await runner([*prefix, *args])
     if step.code is None:
@@ -586,8 +605,10 @@ async def commit(
     branch: str,
     message: str,
     paths: list[str],
+    stopped: Callable[[], bool] | None = None,
 ) -> str:
-    """把這些檔 commit 到目前的分支，回新的 commit 編號."""
+    """把這些檔 commit 到目前的分支，回新的 commit 編號；``stopped`` 成立就停在下一步之前."""
+    steps = _unless_stopped(runner, stopped)
     if not is_commit_message(message):
         raise _refuse(
             VALIDATION_ERROR,
@@ -601,7 +622,7 @@ async def commit(
     files = [change for change in plan.changes if change.oid is not None]
     if files:
         hashed = await _git(
-            runner, prefix, ["hash-object", "--no-filters", "-w", "--", *(c.path for c in files)]
+            steps, prefix, ["hash-object", "--no-filters", "-w", "--", *(c.path for c in files)]
         )
         if _oids(hashed) != [change.oid for change in files]:
             raise _refuse(
@@ -609,9 +630,9 @@ async def commit(
                 "changed_during_check",
                 "A file changed while it was being checked; nothing was committed. Try again.",
             )
-    await _git(runner, prefix, _index_args([(c.path, c.mode, c.oid) for c in plan.changes]))
+    await _git(steps, prefix, _index_args([(c.path, c.mode, c.oid) for c in plan.changes]))
     try:
-        return await _finish(runner, prefix, plan, branch, message)
+        return await _finish(steps, prefix, plan, branch, message)
     except GitWriteRefused as exc:
         await _restore(runner, prefix, plan, exc)
         raise
@@ -674,8 +695,18 @@ def _branch_exists(state: RepoState, branch: str) -> bool:
         raise _read_refusal(exc) from exc
 
 
-async def new_branch(root: str, runner: GitRunner, identity: AgentIdentity, *, branch: str) -> None:
-    """從目前的 commit 建新分支並讓 HEAD 指過去（不動工作區與暫存區）."""
+async def new_branch(
+    root: str,
+    runner: GitRunner,
+    identity: AgentIdentity,
+    *,
+    branch: str,
+    stopped: Callable[[], bool] | None = None,
+) -> None:
+    """從目前的 commit 建新分支並讓 HEAD 指過去（不動工作區與暫存區）.
+
+    ``stopped`` 只在動手之前看：建好 ref 之後一定切過去，不留下沒切過去的空分支。
+    """
     _check_new_branch(branch)
     state = await asyncio.to_thread(read_repo, root, with_index=False)
     if await asyncio.to_thread(_branch_exists, state, branch):
@@ -683,6 +714,7 @@ async def new_branch(root: str, runner: GitRunner, identity: AgentIdentity, *, b
     await asyncio.to_thread(_check_not_shadowed, state, branch, "heads/")
     prefix = hardened_git_argv("/".join(state.git_dir), identity.agent_id)
     ref = f"refs/heads/{branch}"
+    first = _unless_stopped(runner, stopped)
     if state.head:
-        await _git(runner, prefix, ["update-ref", "--no-deref", ref, state.head, ZERO_OID])
-    await _git(runner, prefix, ["symbolic-ref", "HEAD", ref])
+        await _git(first, prefix, ["update-ref", "--no-deref", ref, state.head, ZERO_OID])
+    await _git(runner if state.head else first, prefix, ["symbolic-ref", "HEAD", ref])
