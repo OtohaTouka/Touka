@@ -274,8 +274,9 @@ class CageKeeper:
     def _run(self, kind: str, name: str, work: Callable[[str], None]) -> None:
         try:
             work(name)
+            self._told.discard((kind, name))
         except Exception:
-            # 留下的東西是籠子的：出什麼錯都只是下次再試。只記第一次，才不會洗掉別的紀錄
+            # 留下的東西是籠子的：出什麼錯都只是下次再試。一直失敗時只記第一次，才不會洗掉別的紀錄
             if (kind, name) not in self._told:
                 self._told.add((kind, name))
                 logger.exception("cage %s failed", kind)

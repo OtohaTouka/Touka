@@ -1265,7 +1265,12 @@ def test_the_same_failure_is_logged_once(world, caplog) -> None:
     world.api.before_event = fail
     world.book.remove("ComfyUI")
     world.settle(rounds=5)
-    assert [record.message for record in caplog.records] == ["cage identity failed"]
+    assert [record.message for record in caplog.records].count("cage identity failed") == 1
+    assert world.keeper._told
+    # 做成了就忘掉：之後再失敗是新的事
+    world.api.before_event = lambda _kind, _what: None
+    world.settle()
+    assert not world.keeper._told
 
 
 def test_an_identity_that_cannot_be_deleted_blocks_nothing(world) -> None:

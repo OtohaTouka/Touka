@@ -13,7 +13,7 @@
     "touka_local/approval.py": "59aa42d9c8ee3bdfc621a592836966aefcd4fd0239f34c5373f90323a5eee2a8",
     "touka_local/cage_api.py": "fd46821a448d2957eb9e40a960abbb0ac689735d6bd24145aad7f4bd96e5d251",
     "touka_local/cage_folder.py": "5ae2a7d6d32dad43755ffc41e2f4c9321b007fe0ff5d2e45e1e23c83772139f0",
-    "touka_local/cages.py": "6f49a70f11d655a7ecbf809afc8629c060bb3bbbda16e9e89aec16e11d44a0d7",
+    "touka_local/cages.py": "3bc6136fa2f1775c266b549e75c3702509849bd98f77b2247eae0327615cc4bf",
     "touka_local/connection.py": "a0740f75392e383c044fdbced814337a4f25e6bd3d39636f8df4d8fa2d425453",
     "touka_local/display.py": "e55f95aa007e89887051a36b5ed8a62a8ad37e24e2bb670d3808004a83125206",
     "touka_local/errors.py": "a74fc7445502b24932a724c4cd5ca37f736cd68b6d7d7d28af1faf618d602d0c",
