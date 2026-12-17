@@ -18,12 +18,12 @@ from __future__ import annotations
 
 import itertools
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
+    from src.models.subagent_run import SubagentOutcome
 
-SubagentOutcome = Literal["done", "partial", "failed", "cancelled"]
 FINISHED_PER_CONVERSATION = 5
 OUTPUTS_PER_CONVERSATION = 8  # 群組一次最多派 8 個
 FINISHED_KEEP_SECONDS = 2 * 3600

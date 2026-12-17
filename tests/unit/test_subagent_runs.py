@@ -9,10 +9,12 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import threading
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from src.models.identity import AgentIdentity
+from src.models.session_activity import ACTIVITY_LABEL_CHARS
 from src.services import auto_reviewer, continuity_service, subagent_outputs
 from src.services import subagent_runs as runs
 from src.services.dispatch_callback_store import _reset_callback_store, get_callback_store
@@ -22,7 +24,7 @@ from src.services.rhythm_service import rhythm_service
 from src.services.temp_records import record_name
 from src.tools import subagent_tools as st
 from src.utils import tool_records
-from src.utils.tool_step_collector import MAX_STORED_STEPS, TRUNCATED_NOTE
+from src.utils.tool_step_collector import MAX_STORED_STEPS, TRUNCATED_NOTE, ToolStepCollector
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable, Iterator
@@ -270,12 +272,20 @@ async def test_without_a_conversation_or_a_call_id_nothing_is_recorded(
 # --- 不進主代理 -------------------------------------------------------------------------------- #
 
 
-async def test_the_parent_gets_nothing_new(stream: Callable[..., None]) -> None:
-    """交回的結果沒有多欄位，也沒有子代理的工具或參數."""
-    stream(_start(path="secret-place.txt"), _result(), _text("做完了"))
-    payload = await _waited(_ctx())
-    assert "steps" not in payload
-    assert "secret-place" not in json.dumps(payload, ensure_ascii=False)
+@EACH_WAY
+async def test_the_parent_gets_nothing_new(
+    way: str, stream: Callable[..., None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """交回的結果和沒有記步驟時完全一樣：沒有多欄位，也沒有子代理的工具、參數或結果."""
+    chunks = (_start(path="secret-place.txt"), _result(result="工具讀到的內容"), _text("做完了"))
+    stream(*chunks)
+    recorded = await WAYS[way][0](_ctx())
+    monkeypatch.setattr(st, "open_run", lambda *_a, **_kw: None)
+    stream(*chunks)
+    assert recorded == await WAYS[way][0](_ctx())
+    text = json.dumps(recorded, ensure_ascii=False)
+    for private in ("read", "secret-place", "工具讀到的內容"):
+        assert private not in text
 
 
 @pytest.mark.parametrize("module", [auto_reviewer, continuity_service, tool_records])
@@ -390,6 +400,89 @@ async def test_characters_that_cannot_be_stored_do_not_lose_the_record(
     record.model_dump_json()
 
 
+async def test_saving_never_leaves_a_moment_without_a_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """先寫好硬碟才從記憶體拿掉；寫檔不在事件迴圈的執行緒上."""
+    run, saved, close = await _open(), [], runs._close
+
+    def _write(*args: Any) -> bool:
+        assert threading.get_ident() != loop_thread
+        assert runs.held_run(KEY) is run
+        return write(*args)
+
+    def _closing(*args: Any, **kw: Any) -> None:
+        saved.append(_files())
+        close(*args, **kw)
+
+    loop_thread, write = threading.get_ident(), runs._write
+    monkeypatch.setattr(runs, "_write", _write)
+    monkeypatch.setattr(runs, "_close", _closing)
+    await runs.finish_run(run, "done", "x")
+    assert saved == [[record_name(*KEY)]]
+    assert runs.held_run(KEY) is None
+
+
+async def test_being_cancelled_while_saving_does_not_leave_it_running(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    writing, go_on = threading.Event(), threading.Event()
+    write = runs._write
+
+    def _slow(*args: Any) -> bool:
+        writing.set()
+        go_on.wait(GUARD_S)
+        return write(*args)
+
+    monkeypatch.setattr(runs, "_write", _slow)
+    task = asyncio.create_task(runs.finish_run(await _open(), "done", "x"))
+    assert await asyncio.to_thread(writing.wait, GUARD_S)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert runs.held_run(KEY) is None
+    go_on.set()
+
+
+async def test_saving_does_not_hold_a_place_in_the_group(
+    stream: Callable[..., None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """第一個還在存檔時，第二個就能開始跑."""
+    second_started, real = asyncio.Event(), runs.finish_run
+
+    async def _finish(run: Any, *args: Any) -> None:
+        if run.key[1].endswith("#1"):
+            async with asyncio.timeout(GUARD_S):
+                await second_started.wait()
+        else:
+            second_started.set()
+        await real(run, *args)
+
+    monkeypatch.setattr(st, "finish_run", _finish)
+    stream(_text("做完了"))
+    results = await st.run_subagent_group(
+        subtasks=[{"goal": "a"}, {"goal": "b"}], parent_identity=SOUL, parent_request_id="r",
+        base_ctx=_ctx(), model=None, call_id=CALL, concurrency=1,
+    )  # fmt: skip
+    assert [result["result_summary"] for result in results] == ["做完了", "做完了"]
+
+
+async def test_recording_closes_the_stream_it_wraps() -> None:
+    closed = []
+
+    async def _stream() -> AsyncGenerator[str]:
+        try:
+            yield _text("一")
+            yield _text("二")
+        finally:
+            closed.append(True)
+
+    wrapped = st._recorded(_stream(), ToolStepCollector())
+    await anext(wrapped)
+    await wrapped.aclose()
+    assert closed == [True]
+
+
 async def test_records_in_memory_are_limited_in_time_and_number(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -416,6 +509,33 @@ async def test_a_new_dispatch_with_the_same_call_id_replaces_the_old_record() ->
     record = await runs.stored_run(KEY)
     assert record is not None
     assert (record.label, record.output) == ("新", "新的")
+
+
+async def test_the_old_record_does_not_come_back_when_the_new_one_is_memory_only() -> None:
+    """新的那次被取消、只留在記憶體：過期之後不能又查到上一次的."""
+    await runs.finish_run(await _open(), "done", "舊")
+    assert _files() == [record_name(*KEY)]
+    runs.abandon_run(await _open())
+    assert _files() == []
+
+
+async def test_an_old_file_that_cannot_be_removed_does_not_stop_the_dispatch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _locked(*_args: Any) -> None:
+        raise PermissionError
+
+    monkeypatch.setattr(resource_manager, "remove_file", _locked)
+    assert runs.held_run((await _open()).key) is not None
+
+
+async def test_the_name_is_short_and_masked() -> None:
+    await runs.finish_run(await _open(label=f"用 {KEY_TEXT} " + "長" * 500), "done", "x")
+    record = await runs.stored_run(KEY)
+    assert record is not None
+    assert KEY_TEXT not in record.label
+    assert record.label.startswith("用 ")
+    assert len(record.label) <= ACTIVITY_LABEL_CHARS
 
 
 async def test_an_older_run_finishing_late_never_overwrites_the_newer_one() -> None:

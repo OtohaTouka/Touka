@@ -120,7 +120,7 @@ from src.utils.user_intent import subagent_intent
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Sequence
 
-    from src.services.subagent_registry import SubagentOutcome
+    from src.models.subagent_run import SubagentOutcome
     from src.services.subagent_runs import SubagentRun
     from src.utils.tool_step_collector import ToolStepCollector
 

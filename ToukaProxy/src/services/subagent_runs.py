@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
+from src.models.session_activity import ACTIVITY_LABEL_CHARS
 from src.models.subagent_run import SubagentRunRecord
 from src.services.resource_manager import resource_manager
 from src.services.subagent_outputs import MEMORY_KEEP, MEMORY_KEEP_SECONDS, shortened
@@ -32,7 +33,7 @@ from src.utils.turn_notices import NOTICES_FIELD
 
 if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
-    from src.services.subagent_registry import SubagentOutcome
+    from src.models.subagent_run import SubagentOutcome
 
 logger = logging.getLogger(__name__)
 
@@ -104,12 +105,21 @@ def open_run(
     incognito: bool,
     requester: AgentIdentity | None,
 ) -> SubagentRun | None:
-    """子代理開始跑時開一筆；沒有對話或沒有工具編號的不記，回 None。"""
+    """子代理開始跑時開一筆；沒有對話或沒有工具編號的不記，回 None.
+
+    同一個鍵的舊紀錄這時就拿掉：新的那筆若只留在記憶體，之後不能又查到舊的那一次。
+    """
     if not session_id or not call_id:
         return None
+    label = label[:ACTIVITY_LABEL_CHARS]
     run = SubagentRun((session_id, call_id), parent_agent_id, label, incognito, requester)
     _live[run.key] = run
     _kept.pop(run.key, None)
+    if not incognito:
+        try:
+            resource_manager.remove_file(_run_path(run.key))
+        except OSError:
+            logger.warning("An older sub-agent record could not be removed", exc_info=True)
     return run
 
 
@@ -117,7 +127,7 @@ def _finished(run: SubagentRun, outcome: SubagentOutcome, text: str) -> Subagent
     output = shortened(mask_text(text))
     return SubagentRunRecord(
         parent_agent_id=run.parent_agent_id,
-        label=run.label,
+        label=mask_text(run.label),
         outcome=outcome,
         started_at=run.started_at,
         finished_at=get_current_epoch_ms(),

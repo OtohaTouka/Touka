@@ -100,7 +100,7 @@ def test_a_password_inside_a_json_string_is_masked(depth: int, value: str) -> No
     ("text", "kept"),
     [
         ("  1\tDB_PASSWORD=hunter2 # 資料庫", "# 資料庫"),
-        (json.dumps({"preview": "A=1\nDB_PASSWORD=hunter2\nB=看得到"}, ensure_ascii=False), "看得到"),
+        (json.dumps({"preview": "A=1\nDB_PASSWORD=hunter2\nB=ok-b"}), "ok-b"),
         ("password = 'hunter2'\nname = 'ok'", "name = 'ok'"),
         ('password: "hunter2"', "password"),
         ('password = "hunter2' + TRUNCATED_NOTE, TRUNCATED_NOTE),

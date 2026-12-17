@@ -108,6 +108,8 @@ def test_running_shows_the_steps_so_far(client: TestClient) -> None:
     (step,) = body["steps"]
     assert (step["tool"], step["status"], step["args"]["path"]) == ("read", "running", "a.txt")
     assert KEY_TEXT not in str(body)  # 跑的時候也遮過
+    run.label = KEY_TEXT
+    assert KEY_TEXT not in str(_get(client, SENDER, BASE))
     assert _get(client, SENDER, BASE + "/output") == {**NO_OUTPUT, "state": "running"}
 
 
@@ -134,6 +136,14 @@ def test_a_cut_output_says_so_even_when_the_length_happens_to_match(client: Test
     _finish(_open(), text)
     output = _get(client, SENDER, BASE + "/output")
     assert (output["cut"], len(output["text"])) == (True, output["total_chars"])
+
+
+def test_a_record_that_is_ready_but_still_in_memory_shows_as_finished(client: TestClient) -> None:
+    """寫完檔、還沒從「還在跑」拿掉的那一刻."""
+    run = _open()
+    run.record = runs._finished(run, "done", "全文")
+    assert _get(client, SENDER, BASE)["state"] == "finished"
+    assert _get(client, SENDER, BASE + "/output")["text"] == "全文"
 
 
 def test_the_root_path_works_too(client: TestClient) -> None:

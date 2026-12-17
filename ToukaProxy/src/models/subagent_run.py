@@ -7,7 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict
 
 SubagentRunState = Literal["running", "finished", "none"]
-SubagentRunOutcome = Literal["done", "partial", "failed", "cancelled"]
+SubagentOutcome = Literal["done", "partial", "failed", "cancelled"]
 MAX_CALL_ID_CHARS = 256  # 派工那一步的工具編號（群組再加 ``#<序號>``）
 
 
@@ -27,12 +27,12 @@ class SubagentRunRecord(SubagentSteps):
     """一個結束的子代理的紀錄（存檔用）；時間是 epoch 毫秒。
 
     ``parent_agent_id`` 用來判斷誰看得到，不放進回應。``output`` 太長時中間沒有保存，
-    ``output_chars`` 是原本的字數。
+    ``output_chars`` 是遮過金鑰、還沒省略中間之前的字數。
     """
 
     parent_agent_id: str
     label: str
-    outcome: SubagentRunOutcome
+    outcome: SubagentOutcome
     started_at: int
     finished_at: int
     output: str
@@ -47,7 +47,7 @@ class SubagentRunResponse(SubagentSteps):
 
     state: SubagentRunState = "none"
     label: str = ""
-    outcome: SubagentRunOutcome | None = None
+    outcome: SubagentOutcome | None = None
     started_at: int | None = None
     finished_at: int | None = None
     output_chars: int = 0
