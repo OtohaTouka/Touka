@@ -22,11 +22,12 @@ vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock('@/lib/providers/ChatProvider', () => ({ useChat: () => ({ handleNewSession: vi.fn() }) }));
 vi.mock('@/lib/providers/ModelProvider', () => ({ useModels: () => ({ availableModels: [] }) }));
 vi.mock('@/hooks/useConfirmToast', () => ({ useConfirmToast: () => ({ confirmToast }) }));
+vi.mock('@/lib/providers/SessionListProvider', () => ({ useSessionList: () => ({ refreshSessions: vi.fn() }) }));
+vi.mock('@/lib/providers/ProjectProvider', () => ({
+  useProjects: () => ({ projects: [PROJECT], isLoading: false, refreshProjects: vi.fn() }),
+}));
 vi.mock('@/hooks/useProjects', () => ({
   useProjects: () => ({
-    projects: [PROJECT],
-    isLoading: false,
-    fetchProjects: vi.fn(),
     saveProject: vi.fn(),
     deleteProject: vi.fn(),
     downloadProject,

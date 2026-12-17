@@ -14,13 +14,15 @@ vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock('@/lib/providers/ChatProvider', () => ({ useChat: () => ({ handleNewSession: vi.fn() }) }));
 vi.mock('@/lib/providers/ModelProvider', () => ({ useModels: () => ({ availableModels: [] }) }));
 vi.mock('@/hooks/useConfirmToast', () => ({ useConfirmToast: () => ({ confirmToast: vi.fn() }) }));
+vi.mock('@/lib/providers/SessionListProvider', () => ({ useSessionList: () => ({ refreshSessions: vi.fn() }) }));
+vi.mock('@/lib/providers/ProjectProvider', () => ({
+  useProjects: () => ({ projects: [], isLoading: false, refreshProjects: vi.fn() }),
+}));
 vi.mock('@/hooks/useProjects', () => ({
   useProjects: () => ({
-    projects: [],
-    isLoading: false,
-    fetchProjects: vi.fn(),
     saveProject,
     deleteProject: vi.fn(),
+    fetchProjectSpace: vi.fn(async () => null),
   }),
 }));
 
@@ -30,7 +32,7 @@ function fillAndSave() {
   fireEvent.change(screen.getByPlaceholderText(i18n.t('projects.projects_view.field_name_placeholder')), {
     target: { value: 'repo' },
   });
-  fireEvent.change(screen.getByPlaceholderText(i18n.t('projects.projects_view.field_root_path_placeholder')), {
+  fireEvent.change(screen.getByLabelText(i18n.t('projects.projects_view.field_root_path_label')), {
     target: { value: '/app/workspace/touka-projects/repo/src' },
   });
   fireEvent.click(screen.getByText(i18n.t('projects.projects_view.save_button')));

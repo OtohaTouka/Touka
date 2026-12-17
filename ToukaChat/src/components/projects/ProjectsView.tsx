@@ -1,11 +1,13 @@
 "use client";
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useTranslation } from "react-i18next";
-import { Folder, Plus, Calendar, HardDrive, Trash2, AlertCircle, Download } from 'lucide-react';
+import { Folder, Plus, Calendar, HardDrive, Pencil, Trash2, AlertCircle, Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useChat } from '@/lib/providers/ChatProvider';
 import { useModels } from '@/lib/providers/ModelProvider';
+import { useProjects as useProjectList } from '@/lib/providers/ProjectProvider';
+import { useSessionList } from '@/lib/providers/SessionListProvider';
 import { getSystemEpoch, formatToTaipeiDate } from '@/lib/time_utils';
 
 import { toast } from 'sonner';
@@ -13,39 +15,54 @@ import { useProjects, Project } from '@/hooks/useProjects';
 import { projectSaveFailureText } from '@/lib/project_save_wording';
 import { projectDownloadFailureText } from '@/lib/project_download';
 import { useConfirmToast } from '@/hooks/useConfirmToast';
+import { ProjectForm, type ProjectFormValues } from './ProjectForm';
+
+/** 開著的表單：沒有 `project` 就是新增。`serial` 每開一張新的就換；再按同一個只換物件，表單回到畫面上。 */
+interface OpenForm { serial: number; project?: Project }
 
 export function ProjectsView() {
     const { t } = useTranslation();
     const { handleNewSession } = useChat();
     const { availableModels } = useModels();
-    const { projects, isLoading, fetchProjects, saveProject, deleteProject, downloadProject } = useProjects();
+    const { projects, isLoading, refreshProjects } = useProjectList();
+    const { refreshSessions } = useSessionList();
+    const { saveProject, deleteProject, downloadProject } = useProjects();
     const { confirmToast } = useConfirmToast();
-    const [isAdding, setIsAdding] = useState(false);
+    const [openForm, setOpenForm] = useState<OpenForm | null>(null);
+    const opened = useRef(0);
+    const openedFrom = useRef<Element | null>(null);
     // 正在打包下載的專案（伺服器同時只做一個，打包時按鈕停用）
     const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
-    // Form state
-    const [form, setForm] = useState({
-        name: '',
-        root_path: '',
-        description: ''
-    });
-
     useEffect(() => {
-        fetchProjects();
-    }, [fetchProjects]);
+        refreshProjects();
+    }, [refreshProjects]);
 
-    const handleSave = async () => {
-        if (!form.name || !form.root_path) return;
-        
-        const result = await saveProject({
-            id: `proj-${getSystemEpoch()}`,
-            ...form
-        });
+    const showForm = (project?: Project) => {
+        openedFrom.current = document.activeElement;
+        opened.current += 1;
+        const serial = opened.current;
+        setOpenForm(current => (current && current.project?.id === project?.id ? { ...current } : { serial, project }));
+    };
+
+    // 取消：焦點還給剛才按的那個按鈕（按編輯時移到上方的表單了）
+    const closeForm = () => {
+        setOpenForm(null);
+        if (openedFrom.current instanceof HTMLElement) openedFrom.current.focus();
+    };
+
+    const handleSave = async (values: ProjectFormValues) => {
+        if (!openForm || !values.name || !values.root_path) return;
+
+        // 編輯帶原本的編號：後端同一個端點就是更新
+        const id = openForm.project?.id ?? `proj-${getSystemEpoch()}`;
+        const result = await saveProject({ id, ...values });
 
         if (result.ok) {
-            setIsAdding(false);
-            setForm({ name: '', root_path: '', description: '' });
+            // 存的時候改開了別的表單（清工具暫存最長 60 秒）：那一個不關；重開的是同一個專案就一起關，
+            // 它填的是存之前的舊內容
+            setOpenForm(current => (current?.serial === openForm.serial || current?.project?.id === id ? null : current));
+            await refreshProjects();
         } else {
             // D-fix: 後端拒絕（403 權限 / 422 越界 root_path / 5xx）時表單保持開啟並提示，
             // 不再靜默假成功；專用空間的登記規則（ADR-0332）說出被拒絕的原因。
@@ -59,7 +76,14 @@ export function ProjectsView() {
             async () => {
                 // D-fix: 顯式檢查刪除結果，失敗時提示（deleteProject 現依 res.ok 誠實回傳）。
                 const ok = await deleteProject(id);
-                if (!ok) toast.error(t('projects.projects_view.delete_failed'));
+                if (!ok) {
+                    toast.error(t('projects.projects_view.delete_failed'));
+                    return;
+                }
+                // 正在編輯的就是它：收起表單，不然再按儲存會用同一個編號把它建回來
+                setOpenForm(current => (current?.project?.id === id ? null : current));
+                // 刪專案會清掉它底下對話的專案欄，對話版本跟著變：不重抓對話，下一則會存不進去
+                await Promise.all([refreshProjects(), refreshSessions()]);
             },
             // P-fix: confirmToast 的第 3 參數是「確認按鈕標籤」而非標題；改用語意正確的鍵。
             t('projects.projects_view.delete_confirm_button'),
@@ -106,52 +130,20 @@ export function ProjectsView() {
                         <p className="text-muted-foreground mt-2 font-medium">{t('projects.projects_view.page_subtitle')}</p>
                     </div>
                     <Button 
-                        onClick={() => setIsAdding(true)}
+                        onClick={() => showForm()}
                         className="rounded-xl px-6 py-6 h-auto font-bold text-base shadow-lg shadow-primary/20 hover:scale-105 transition-transform gap-2"
                     >
                         <Plus size={20} /> {t('projects.projects_view.add_project_button')}
                     </Button>
                 </div>
 
-                {isAdding && (
-                    <div className="mb-8 p-6 bg-card rounded-2xl border border-primary/20 shadow-xl animate-in fade-in slide-in-from-top-4 duration-300">
-                        <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
-                            <Plus className="text-primary" size={20} /> {t('projects.projects_view.create_form_title')}
-                        </h3>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-                            <div className="space-y-2">
-                                <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{t('projects.projects_view.field_name_label')}</label>
-                                <input
-                                    className="w-full bg-muted border-none rounded-xl p-3 focus:ring-2 ring-primary transition-all text-foreground"
-                                    placeholder={t('projects.projects_view.field_name_placeholder')}
-                                    value={form.name}
-                                    onChange={e => setForm({...form, name: e.target.value})}
-                                />
-                            </div>
-                            <div className="space-y-2">
-                                <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{t('projects.projects_view.field_root_path_label')}</label>
-                                <input
-                                    className="w-full bg-muted border-none rounded-xl p-3 focus:ring-2 ring-primary transition-all text-foreground"
-                                    placeholder={t('projects.projects_view.field_root_path_placeholder')}
-                                    value={form.root_path}
-                                    onChange={e => setForm({...form, root_path: e.target.value})}
-                                />
-                            </div>
-                        </div>
-                        <div className="space-y-2 mb-6">
-                            <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{t('projects.projects_view.field_description_label')}</label>
-                            <textarea
-                                className="w-full bg-muted border-none rounded-xl p-3 focus:ring-2 ring-primary transition-all h-28 text-foreground"
-                                placeholder={t('projects.projects_view.field_description_placeholder')}
-                                value={form.description}
-                                onChange={e => setForm({...form, description: e.target.value})}
-                            />
-                        </div>
-                        <div className="flex justify-end gap-3">
-                            <Button variant="ghost" onClick={() => setIsAdding(false)} className="rounded-xl font-bold">{t('projects.projects_view.cancel_button')}</Button>
-                            <Button onClick={handleSave} className="rounded-xl px-8 font-bold">{t('projects.projects_view.save_button')}</Button>
-                        </div>
-                    </div>
+                {openForm && (
+                    <ProjectForm
+                        key={openForm.serial}
+                        request={openForm}
+                        onSave={handleSave}
+                        onCancel={closeForm}
+                    />
                 )}
 
                 {isLoading ? (
@@ -159,14 +151,14 @@ export function ProjectsView() {
                         <div className="animate-spin rounded-full h-12 w-12 border-4 border-primary border-t-transparent mb-4"></div>
                         <p className="font-bold">{t('projects.projects_view.loading')}</p>
                     </div>
-                ) : projects.length === 0 && !isAdding ? (
+                ) : projects.length === 0 && !openForm ? (
                     <div className="text-center py-20 bg-card/50 rounded-3xl border-2 border-dashed border-border">
                         <div className="bg-muted w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-6 text-muted-foreground">
                             <HardDrive size={40} />
                         </div>
                         <h3 className="text-xl font-bold mb-2 text-foreground">{t('projects.projects_view.empty_title')}</h3>
                         <p className="text-muted-foreground mb-8 max-w-md mx-auto">{t('projects.projects_view.empty_description')}</p>
-                        <Button onClick={() => setIsAdding(true)} variant="outline" className="rounded-xl font-bold gap-2">
+                        <Button onClick={() => showForm()} variant="outline" className="rounded-xl font-bold gap-2">
                             <Plus size={18} /> {t('projects.projects_view.empty_start_button')}
                         </Button>
                     </div>
@@ -178,7 +170,16 @@ export function ProjectsView() {
                                     <div className="bg-primary/10 p-3 rounded-2xl text-primary group-hover:scale-110 transition-transform duration-300">
                                         <Folder size={24} />
                                     </div>
-                                    <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                    <div className="flex gap-1 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity">
+                                        <Button
+                                            variant="ghost"
+                                            size="icon"
+                                            aria-label={t('projects.projects_view.edit_project_aria', { name: project.name })}
+                                            onClick={() => showForm(project)}
+                                            className="h-9 w-9 text-muted-foreground hover:text-foreground rounded-lg"
+                                        >
+                                            <Pencil size={18} />
+                                        </Button>
                                         <Button
                                             variant="ghost"
                                             size="icon"
