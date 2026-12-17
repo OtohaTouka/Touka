@@ -166,7 +166,7 @@
 - 子代理撞到模型錯誤一律 `status="FAILED"`，`result_summary` 寫「模型錯誤（種類）：子代理沒有做完」，種類是 `retry.KNOWN_ERROR_TYPES` 裡的固定名稱（表外的寫 `unknown`），不放廠商原文；網頁、心跳、IDE 派的都一樣（以前網頁派的寫 `UiGenerationStopped`，心跳與 IDE 派的算 DONE）。
 - 逾時（整個子代理，含 SubagentStart hook 與組裝）是 FAILED，寫「逾時：…已中止」並附「已做到的部分」；模型錯誤之前寫下的文字也一樣附上。
 - `result_summary` 太長時保留結尾 4000 字、開頭標「…（前段過長已省略）」；子代理的文字不夾工具日誌行。
-- 太長時結果多一欄 `full_output`（2026-12-17，ADR-0359）：`output_id`、`total_chars`、`note`；沒超過就沒有這一欄。`await_dispatch_result` 的文字結果多一行 `Full output: …`。群組的集中在 `results` 前面的 `full_outputs`（`result` 第幾個、`task_id`、`output_id`、`total_chars`），各個結果裡沒有。等它做完與群組的，接下來 2 小時在 `<continuity>` 的「最近結束」也列編號（無痕、IDE、SNS 不列）。靈魂用唯讀工具 `read_subagent_output(output_id, offset=0)` 讀：回 `preview`（這一段文字）、`offset`、`next_offset`（讀完是 null）、`total_chars`；不存在、過期或是別的靈魂的，都是 `resource_not_found`；`offset` 超過結尾是 `validation_error`。三種模式都不問人；勾了派工工具就一起帶上，子代理沒有。一般對話留 7 天，無痕只在記憶體。
+- 太長時結果多一欄 `full_output`（2026-12-17，ADR-0359）：`output_id`、`total_chars`、`note`；沒超過就沒有這一欄。`await_dispatch_result` 的文字結果多一行 `Full output: …`。群組的集中在 `results` 前面的 `full_outputs`（`result` 第幾個、`task_id`、`output_id`、`total_chars`、`note`；沒有就是空清單），各個結果裡沒有。等它做完與群組的，接下來 2 小時在 `<continuity>` 的「最近結束」也列編號（無痕、IDE、SNS 不列）。靈魂用唯讀工具 `read_subagent_output(output_id, offset=0)` 讀：回 `preview`（這一段文字）、`offset`、`next_offset`（讀完是 null）、`total_chars`；不存在、過期或是別的靈魂的，都是 `resource_not_found`；`offset` 超過結尾是 `validation_error`。三種模式都不問人；勾了派工工具就一起帶上，子代理沒有。一般對話留 7 天，無痕只在記憶體。
 - `dispatch_subagent_group`：`completed` 只算跑完且回報 done，新增 `partial`（回報 partial 或沒附回報塊），`failed` 含自己回報 failed；訊息寫三種數量。同步 `dispatch_subagent` 的訊息寫「已結束：完成／部分完成或未確認／失敗」。
 - SubagentStop hook 的 `last_assistant_message`：逾時、模型失敗或被停（PR 2）時是已做到的部分，其他失敗仍是空字串。
 - 端點、請求／回應 schema 與 OpenAPI 不變；沒有新錯誤碼。

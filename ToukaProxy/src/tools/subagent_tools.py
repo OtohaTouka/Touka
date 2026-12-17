@@ -923,15 +923,13 @@ def _list_for_next_turn(
     )
 
 
-def _listed_outputs(results: list[dict[str, Any]]) -> dict[str, Any]:
+def _listed_outputs(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """群組：讀取編號從各個結果搬到最前面的清單；整份太長時系統切掉的是中間，編號不能留在那裡。"""
-    listed = []
-    for number, result in enumerate(results, start=1):
-        full = result.pop("full_output", None)
-        if full:
-            keys = {"output_id": full["output_id"], "total_chars": full["total_chars"]}
-            listed.append({"result": number, "task_id": result["task_id"], **keys})
-    return {"full_outputs": listed, "full_outputs_note": _FULL_OUTPUT_NOTE} if listed else {}
+    return [
+        {"result": number, "task_id": result["task_id"], **result.pop("full_output")}
+        for number, result in enumerate(results, start=1)
+        if "full_output" in result
+    ]
 
 
 def _outcome(payload: dict[str, Any]) -> SubagentOutcome:
@@ -1310,6 +1308,6 @@ async def dispatch_subagent_group(
         partial=counts["partial"],
         failed=counts["failed"],
         cancelled=counts["cancelled"],
-        **_listed_outputs(results),
+        full_outputs=_listed_outputs(results),
         results=results,
     )

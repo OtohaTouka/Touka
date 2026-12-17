@@ -213,12 +213,14 @@ async def test_every_id_of_a_big_group_survives_the_tool_result_limit(
         assert await _read_all(full["output_id"]) == code.strip()
 
 
-async def test_a_group_with_short_results_has_no_list(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_group_with_short_results_lists_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     _reply(monkeypatch, "短" + REPORT)
     answer = await st.dispatch_subagent_group(
         subtasks=[{"goal": "g"}], identity=_soul(), request_id="r", _ctx={}
     )
-    assert "full_output" not in str(answer)
+    body = json.loads(answer)
+    assert body["full_outputs"] == []
+    assert "full_output" not in body["results"][0]
 
 
 # --- 下一輪還找得到編號 ------------------------------------------------------ #

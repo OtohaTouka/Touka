@@ -4648,16 +4648,7 @@
           "call_id"
         ],
         "kwargs": null,
-        "reads": [
-          [
-            "base_ctx",
-            "incognito"
-          ],
-          [
-            "base_ctx",
-            "session_id"
-          ]
-        ],
+        "reads": [],
         "dynamic": []
       },
       "_persist_durable": {
@@ -4731,7 +4722,12 @@
           "_ctx"
         ],
         "kwargs": "_kwargs",
-        "reads": [],
+        "reads": [
+          [
+            "_kwargs",
+            "_call_id"
+          ]
+        ],
         "dynamic": []
       },
       "_run_assembled": {
@@ -5087,6 +5083,51 @@
           [
             "base_ctx",
             "incognito"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_partial_of": {
+        "parameters": [
+          "exc"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_list_for_next_turn": {
+        "parameters": [
+          "payload",
+          "parent_identity",
+          "base_ctx",
+          "token"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "base_ctx",
+            "incognito"
+          ],
+          [
+            "base_ctx",
+            "session_id"
+          ],
+          [
+            "payload",
+            "full_output"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_listed_outputs": {
+        "parameters": [
+          "results"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "result",
+            "full_output"
           ]
         ],
         "dynamic": []
