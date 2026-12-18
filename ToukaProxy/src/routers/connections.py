@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from src.config import get_config_dir
 from src.core.exceptions import ErrorCode, ToukaException
@@ -25,6 +25,12 @@ from src.services.hooks.lifecycle import notify_config_change
 from src.services.model_manager import model_manager
 from src.services.providers import registry
 from src.services.resource_manager import resource_manager
+from src.utils.config_document import (
+    BadShapeError,
+    first_problem,
+    read_for_update,
+    require_any_key,
+)
 from src.utils.secrets import is_masked, mask_secret
 from src.utils.ssrf_guard import UnsafeUrlError, validate_outbound_url
 
@@ -54,6 +60,25 @@ class ConnectionItem(BaseModel):
     provider: str = "custom"
     protocol: str = "openai"
     enabled: bool = True
+
+
+
+class _StoredConnections(BaseModel):
+    connections: list[ConnectionItem]
+
+
+def _check_shape(document: dict[str, Any]) -> None:
+    """每一筆都要讀得懂：有一筆看不懂就存檔，其他筆的金鑰會補不回來（ADR-0361）。"""
+    require_any_key(document, ("connections",))
+    try:
+        _StoredConnections.model_validate({"connections": [], **document})
+    except ValidationError as exc:
+        raise BadShapeError(first_problem(exc)[0]) from None
+
+
+def _stored_connections() -> list[dict[str, Any]]:
+    """磁碟上的連線；讀不出來時丟固定錯誤，不當成一條都沒有。"""
+    return read_for_update(CONFIG_PATH, _check_shape).get("connections", [])
 
 
 # Require Owner/Debugger/admin to manage connections (N1/N2 fix).
@@ -112,9 +137,7 @@ async def list_connections(
     安全（遮罩 SSOT）：apiKey 真值**永不回前端**——已設定者回遮罩佔位、未設定者維持空。
     前端編輯時把遮罩佔位原樣送回 → POST 端據此保留既有真值（write-only）。
     """
-    data = resource_manager.read_json(CONFIG_PATH)
-    connections = data.get("connections", []) if data else []
-    return [{**c, "apiKey": mask_secret(c.get("apiKey"))} for c in connections]
+    return [{**c, "apiKey": mask_secret(c.get("apiKey"))} for c in _stored_connections()]
 
 
 @router.post("")
@@ -153,11 +176,7 @@ async def save_connections(
 
     with _connections_lock:  # P9 fix: prevent concurrent file corruption
         try:
-            existing = resource_manager.read_json(CONFIG_PATH) or {}
-            existing_keys = {
-                c.get("id"): c.get("apiKey")
-                for c in existing.get("connections", [])
-            }
+            existing_keys = {c.get("id"): c.get("apiKey") for c in _stored_connections()}
             resolved: list[dict[str, Any]] = []
             for c in connections:
                 item = c.model_dump()
@@ -174,6 +193,8 @@ async def save_connections(
             )
             model_manager.invalidate_custom_routes(resolved)
             logger.info("✅ Connections synchronized and saved to %s", CONFIG_PATH)
+        except ToukaException:  # 讀不出來：原因要照樣回給畫面，不包成系統錯誤
+            raise
         except Exception as exc:
             logger.exception("Failed to save connections.json")
             raise ToukaException(ErrorCode.SYSTEM_ERROR, error_output=str(exc)) from exc

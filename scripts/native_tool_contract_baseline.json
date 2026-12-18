@@ -3543,6 +3543,10 @@
             "protocol_manager"
           ],
           [
+            "data",
+            "mcpServers"
+          ],
+          [
             "kwargs",
             "_ctx"
           ],
@@ -3611,14 +3615,16 @@
         "kwargs": null,
         "reads": [
           [
-            "current_config",
-            "mcpServers"
-          ],
-          [
             "market_data",
             "skills"
           ]
         ],
+        "dynamic": []
+      },
+      "_mcp_config": {
+        "parameters": [],
+        "kwargs": null,
+        "reads": [],
         "dynamic": []
       },
       "_strings": {

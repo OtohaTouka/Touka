@@ -47,6 +47,7 @@ from src.services.permission_service import permission_service
 from src.services.resource_manager import resource_manager
 from src.services.sliding_window_service import sliding_window_service
 from src.utils import config_utils
+from src.utils.config_document import BadShapeError, mcp_servers, read_for_update
 from src.utils.config_utils import read_config_json, save_config_json
 from src.utils.secrets import is_masked, mask_value
 from src.utils.time_utils import format_epoch_to_taipei, get_current_epoch
@@ -259,8 +260,9 @@ def _forget_removed_mcp_records(current: dict[str, Any], merged: dict[str, Any])
 def _clean_connections(incoming: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
     """把 incoming 連線的 apiKey（遮罩／null）「回填」為目標同 id 既有金鑰；無則移除。"""
     cleaned = copy.deepcopy(incoming)
+    stored = current.get("connections")
     cur_by_id = {
-        c.get("id"): c for c in current.get("connections", []) if isinstance(c, dict)
+        c.get("id"): c for c in (stored if isinstance(stored, list) else []) if isinstance(c, dict)
     }
     for conn in cleaned.get("connections", []):
         if not isinstance(conn, dict):
@@ -510,20 +512,20 @@ def apply_snapshot(
         if subset is not None and key not in subset:
             continue
         spec = _BY_KEY[key]
-        current = read_config_json(spec.filename) or {}
+        current = _current_section(spec, mode, warnings)
+        if current is None:
+            continue
 
         if key == "mcp_servers":
             incoming = _refuse_invalid_mcp_entries(incoming, current, warnings)
         cleaned = spec.import_clean_fn(incoming, current) if spec.import_clean_fn else incoming
         _track_masked_secrets(spec, incoming, current, skipped_secrets)
 
-        if mode == "replace":
+        if mode == "replace" or spec.strategy == "replace":
             merged = copy.deepcopy(cleaned)
         elif spec.strategy == "list":
             merged, warns = _upsert_list(spec, current, cleaned)
             warnings.extend(warns)
-        elif spec.strategy == "replace":
-            merged = copy.deepcopy(cleaned)
         else:  # dict
             merged = _deep_merge(current, cleaned)
 
@@ -555,6 +557,45 @@ def apply_snapshot(
 
 
 # ── 內部輔助 ───────────────────────────────────────────────────────────────────
+
+
+def _current_section(
+    spec: SectionSpec, mode: str, warnings: list[str],
+) -> dict[str, Any] | None:
+    """目標現在的內容；``None``＝這一區略過（ADR-0361）。
+
+    合併要有讀得懂的底，讀不出來就不寫，不然本機的設定會被蓋掉。整份取代是壞檔救回來的路，所以
+    內容壞了照樣寫（裡面讀得懂的條目照舊拿來補回金鑰）；暫時讀不到時檔案可能好好的，兩種都不寫。
+    """
+    path = Path(config_utils.CONFIG_DIR) / spec.filename
+    try:
+        return read_for_update(path, _wrapper_check(spec) if mode == "merge" else None)
+    except ToukaException as exc:
+        broken = exc.code is ErrorCode.CONFIG_UNREADABLE
+    if broken and mode == "replace":
+        warnings.append(
+            f"{spec.filename} 原本的內容讀不懂，已經整份換掉：遮罩的金鑰、停用的工具與隔離設定"
+            "帶不回來，請重新確認"
+        )
+        return {}
+    reason = "內容讀不懂，請先修好它，或改用整份取代" if broken else "現在讀不到，請稍後再試"
+    warnings.append(f"{spec.filename} {reason}；這一區沒有匯入")
+    return None
+
+
+def _wrapper_check(spec: SectionSpec) -> Callable[[dict[str, Any]], object] | None:
+    """合併時主要欄位的形狀：清單要是清單、``mcpServers`` 要是物件；個別條目寫錯不擋。"""
+    if spec.key == "mcp_servers":
+        return mcp_servers
+    wrapper = spec.wrapper
+    if wrapper is None:
+        return None
+
+    def check(document: dict[str, Any]) -> None:
+        if not isinstance(document.get(wrapper, []), list):
+            raise BadShapeError(wrapper)
+
+    return check
 
 
 def _reject(detail: str) -> None:

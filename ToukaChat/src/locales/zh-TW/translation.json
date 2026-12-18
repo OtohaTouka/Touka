@@ -1104,6 +1104,10 @@
       "timeout_invalid": "請輸入 1～120 秒。",
       "save_button": "儲存審查員設定"
     },
+    "config_problem": {
+      "save_blocked": "讀到設定之前，這一頁不會存檔。",
+      "reload": "重新讀取"
+    },
     "my_servers_view": {
       "confirm_remove_message": "確定要移除 MCP 伺服器「{{key}}」嗎？",
       "confirm_remove_action": "確認移除",
@@ -1111,6 +1115,11 @@
       "confirm_restart_action": "確認重啟",
       "my_mcp_config_heading": "我的 MCP 配置",
       "refresh_status": "刷新運行狀態",
+      "invalid_heading": "設定頁看不懂的伺服器",
+      "invalid_hint": "存檔時會照原樣留著。請到 server_config.json 修正，或在這裡刪除。",
+      "invalid_where": "位置：{{where}}（{{kind}}）",
+      "invalid_whole": "整個條目（{{kind}}）",
+      "invalid_remove": "刪除「{{name}}」",
       "empty_state": "尚未匯入或安裝任何 MCP"
     },
     "skill_catalog_item": {
@@ -3018,6 +3027,9 @@
     "config": {
       "load_failed": "載入設定失敗",
       "save_failed": "儲存設定失敗",
+      "unreadable": "設定檔的內容讀不懂，所以沒有改動。請修好它；或把它移到別處再重開 Touka，會從範本重建（金鑰要重新填）。",
+      "unreadable_at": "「{{file}}」的內容讀不懂（位置：{{where}}），所以沒有改動。請修好它；或把它移到別處再重開 Touka，會從範本重建（金鑰要重新填）。",
+      "unavailable": "現在讀不到或寫不進設定檔（可能正被別的程式使用，或沒有權限），請稍後再試。",
       "embedding_switch_needs_confirmation": "這樣換嵌入模型會讓既有記憶的語意搜尋失效，沒有存檔。請用首次設定精靈換（會先問你），或改設定檔的模型後重新啟動（Docker 要重建容器；用環境變數設模型的改環境變數）。"
     },
     "resource": {

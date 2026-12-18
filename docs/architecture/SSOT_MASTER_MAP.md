@@ -145,7 +145,8 @@
 | 自癒白名單、保護層、頻率限制與計數 | `services/isolation/repair.py`（`PermissionRepairService`、`install`） | monitor（`ensure_ready` 安裝、定期修根、`_state_issue`）、`GET /isolation` 的 `repairs` |
 | 隔離狀態端點與通用提示代碼 | `routers/observability.py`（`GET /isolation`、`SYSTEM_NOTICE_*`、`collect_system_notices`）＋`models/observability.py`（`IsolationStatusResponse`、`SystemNotice`） | ToukaChat `useIsolationStatus`、`SystemStatusContext` |
 | 卡片與橫幅的文案規則、原因說明的翻譯位置 | ToukaChat `lib/isolation_wording.ts`、`hooks/useIsolationReasonText.ts`；翻譯 `chat.tool_approval_card.isolation.*`、`sidebar.isolation_banner.*`、`sidebar.system_notice.*` | `IsolationNotice`、`IsolationBanner`、`SystemNoticeBar` |
-| 設定讀不到時的健康度 | `autonomy_service.config_health`（`autonomy_config_unreadable`）、`permission_service.permission_config_health`（`auth_policies_unreadable`）；MCP 寫入端 `mcp_hub_service._read_json_or_raise` | `/health` 的 `status` 與 `system_notices` |
+| 設定讀不到時的健康度 | `autonomy_service.config_health`（`autonomy_config_unreadable`）、`permission_service.permission_config_health`（`auth_policies_unreadable`）；會再寫回的設定 `utils/config_document.read_for_update`（ADR-0361） | `/health` 的 `status` 與 `system_notices`；409 `CONFIG_UNREADABLE`（`file`、`where`）與 `PERSISTENCE_ERROR` |
+| 換掉整個檔（暫存檔、重試、`.env` 的權限位元） | `utils/atomic_file.py`（`swap_in`、`replace_env_text`），一般檔案經 `ResourceManager.write_file_text` | 存設定的每個入口 |
 | 隔離邊界不碰完整環境 | `tests/lint/test_isolation_boundary_no_full_env.py`（`child_python_env`、`get_full_env`、`get_clean_env`）；`utils/child_env.py` 的說明 | `sandbox_kernel/**`、`services/isolation/**` |
 | 執行器容器、ipc 與 state volume | 三份 compose 的 `touka-executor`、volume `touka-exec-ipc`、`touka-executor-state`、網路 `touka-exec-net`；Dockerfile 預建 `/app/ipc/executor`、`/app/executor_state` | `test_executor_compose_security.py` 釘住 |
 | Linux 隔離 CI 的判定 | `.github/workflows/isolation.yml`＋`scripts/ci/isolation_junit_check.py` | GitHub Actions |

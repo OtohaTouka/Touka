@@ -28,6 +28,15 @@ export function writeSandboxConfig(fileName: string, data: unknown): void {
   fs.writeFileSync(path.join(root, "config", fileName), JSON.stringify(data), "utf8");
 }
 
+/** 沙盒 config 資料夾裡某個檔現在的內容；``text`` 有給就先換成它（可以不是 JSON，用來弄壞設定）。 */
+export function sandboxConfigText(fileName: string, text?: string): string {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  const file = path.join(root, "config", fileName);
+  if (text !== undefined) fs.writeFileSync(file, text, "utf8");
+  return fs.readFileSync(file, "utf8");
+}
+
 export function removeSandboxConfig(fileName: string): void {
   const root = process.env[ENV_SANDBOX_ROOT];
   if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);

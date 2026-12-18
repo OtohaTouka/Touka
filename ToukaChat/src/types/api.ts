@@ -1113,9 +1113,10 @@ export interface paths {
          * Get Mcp Config
          * @description 讀取 MCP 伺服器配置檔案 (server_config.json)。
          *
-         *     M4 fix: validates the on-disk config through MCPConfigResponse.model_validate()
-         *     so that any injected malicious commands in server_config.json are rejected
-         *     before being returned to the caller.
+         *     M4 fix: validates every on-disk entry through MCPServerItem so that any
+         *     injected malicious commands in server_config.json are rejected before being
+         *     returned to the caller. Entries it cannot accept are named, never echoed, and
+         *     the others still show (ADR-0361).
          */
         get: operations["get_mcp_config_v1_mcp_ui_config_get"];
         put?: never;
@@ -1124,7 +1125,10 @@ export interface paths {
          * @description 保存 MCP 伺服器配置並嘗試熱重載服務。
          *
          *     隔離設定檔（ADR-0275）：新名稱與程式變了的條目先寫紀錄、再寫設定；刪掉的條目
-         *     寫完設定才清紀錄。請求與回應的形狀照舊，只多 ``isolation_cleared``。
+         *     寫完設定才清紀錄。
+         *
+         *     磁碟上看不懂的條目（ADR-0361）：對帳之前先分出來照原樣保留，``remove_invalid`` 點名的才刪；
+         *     送來同名的條目算修好它。看得懂沒有由這裡用磁碟上的內容判斷，不信請求說的。
          */
         post: operations["save_mcp_config_v1_mcp_ui_config_post"];
         delete?: never;
@@ -1403,9 +1407,10 @@ export interface paths {
          * Get Mcp Config
          * @description 讀取 MCP 伺服器配置檔案 (server_config.json)。
          *
-         *     M4 fix: validates the on-disk config through MCPConfigResponse.model_validate()
-         *     so that any injected malicious commands in server_config.json are rejected
-         *     before being returned to the caller.
+         *     M4 fix: validates every on-disk entry through MCPServerItem so that any
+         *     injected malicious commands in server_config.json are rejected before being
+         *     returned to the caller. Entries it cannot accept are named, never echoed, and
+         *     the others still show (ADR-0361).
          */
         get: operations["get_mcp_config_mcp_ui_config_get"];
         put?: never;
@@ -1414,7 +1419,10 @@ export interface paths {
          * @description 保存 MCP 伺服器配置並嘗試熱重載服務。
          *
          *     隔離設定檔（ADR-0275）：新名稱與程式變了的條目先寫紀錄、再寫設定；刪掉的條目
-         *     寫完設定才清紀錄。請求與回應的形狀照舊，只多 ``isolation_cleared``。
+         *     寫完設定才清紀錄。
+         *
+         *     磁碟上看不懂的條目（ADR-0361）：對帳之前先分出來照原樣保留，``remove_invalid`` 點名的才刪；
+         *     送來同名的條目算修好它。看得懂沒有由這裡用磁碟上的內容判斷，不信請求說的。
          */
         post: operations["save_mcp_config_mcp_ui_config_post"];
         delete?: never;
@@ -11188,6 +11196,18 @@ export interface components {
             interjections: components["schemas"]["Interjection"][];
         };
         /**
+         * InvalidMcpServer
+         * @description 設定頁看不懂的一台；只說位置與錯誤類型，不帶內容（裡面可能有金鑰）。
+         */
+        InvalidMcpServer: {
+            /** Name */
+            name: string;
+            /** Where */
+            where: string;
+            /** Kind */
+            kind: string;
+        };
+        /**
          * IsolationExecutorStatus
          * @description 可用的執行器：只有 ABI 與網路設定問題；roots、state_root、digest、boot_id 一律不帶。
          */
@@ -11707,16 +11727,6 @@ export interface components {
             revoked: boolean;
         };
         /**
-         * MCPConfigResponse
-         * @description MCP 全域配置回應模型。
-         */
-        MCPConfigResponse: {
-            /** Mcpservers */
-            mcpServers: {
-                [key: string]: components["schemas"]["MCPServerItem"];
-            };
-        };
-        /**
          * MCPHubResponse
          * @description MCP Hub 列表回應模型。
          */
@@ -12107,6 +12117,21 @@ export interface components {
             message: string;
         };
         /**
+         * McpConfigSaveRequest
+         * @description 設定頁存檔；磁碟上看不懂的條目一律保留，只有在這裡點名的才刪（ADR-0361）。
+         */
+        McpConfigSaveRequest: {
+            /** Mcpservers */
+            mcpServers: {
+                [key: string]: components["schemas"]["MCPServerItem"];
+            };
+            /**
+             * Remove Invalid
+             * @default []
+             */
+            remove_invalid: string[];
+        };
+        /**
          * McpConfigSaveResponse
          * @description ``POST /mcp/ui/config`` 的回應；``isolation_cleared``：程式變了、資料夾被清掉的伺服器。
          */
@@ -12119,6 +12144,21 @@ export interface components {
             status: "success";
             /** Isolation Cleared */
             isolation_cleared?: string[];
+        };
+        /**
+         * McpConfigView
+         * @description 設定頁讀取：看得懂的照常回，看不懂的另外列出來（ADR-0361）。
+         */
+        McpConfigView: {
+            /** Mcpservers */
+            mcpServers: {
+                [key: string]: components["schemas"]["MCPServerItem"];
+            };
+            /**
+             * Invalid Servers
+             * @default []
+             */
+            invalid_servers: components["schemas"]["InvalidMcpServer"][];
         };
         /**
          * McpCreateRequest
@@ -16741,7 +16781,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MCPConfigResponse"];
+                    "application/json": components["schemas"]["McpConfigView"];
                 };
             };
         };
@@ -16755,7 +16795,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["MCPConfigResponse"];
+                "application/json": components["schemas"]["McpConfigSaveRequest"];
             };
         };
         responses: {
@@ -17186,7 +17226,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MCPConfigResponse"];
+                    "application/json": components["schemas"]["McpConfigView"];
                 };
             };
         };
@@ -17200,7 +17240,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["MCPConfigResponse"];
+                "application/json": components["schemas"]["McpConfigSaveRequest"];
             };
         };
         responses: {

@@ -1,0 +1,104 @@
+"""讀一份之後會再寫回去的設定（ADR-0361）.
+
+讀不出來時不能當成空的：接著整份寫回，原本的金鑰與設定就沒了。三種結果要分清楚——
+
+- 沒有檔：當成空的。
+- 內容壞了（不是 JSON、最外層不是物件、主要的欄位形狀不對）：``CONFIG_UNREADABLE``，要人修。
+- 暫時讀不到（沒有權限、被占用）：``PERSISTENCE_ERROR``，檔案可能好好的，稍後再試。
+
+形狀檢查只擋「現在就會出錯」或「存檔會蓋掉資料」的情況；讀得進來的照樣要讀得進來。錯誤只說
+哪個檔、哪個位置，不帶檔案內容（裡面有金鑰）。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from src.core.exceptions import ErrorCode, ToukaException
+from src.services.resource_manager import resource_manager
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
+    from pydantic import ValidationError
+
+logger = logging.getLogger(__name__)
+
+TOP_LEVEL = "top level"
+"""最外層就不對時的位置。"""
+
+
+class BadShapeError(ValueError):
+    """主要欄位的形狀不對；``where`` 是位置（例如 ``connections[1].url``），不帶內容."""
+
+    def __init__(self, where: str) -> None:
+        super().__init__(where)
+        self.where = where
+
+
+def place(parts: Sequence[str | int]) -> str:
+    """位置的寫法：``("connections", 1, "url")`` → ``connections[1].url``."""
+    text = ""
+    for part in parts:
+        text += f"[{part}]" if isinstance(part, int) else f".{part}"
+    return text.removeprefix(".")
+
+
+def first_problem(error: ValidationError) -> tuple[str, str]:
+    """第一個錯誤的位置與類型；``msg``、``input`` 會帶原值，不能拿來顯示或記錄."""
+    found = error.errors(include_url=False, include_context=False, include_input=False)[0]
+    return place(found["loc"]), found["type"]
+
+
+def unreadable(path: Path | str, where: str) -> ToukaException:
+    """固定的「這個檔的內容讀不懂」錯誤."""
+    name = Path(path).name
+    logger.warning("AUDIT: %s cannot be understood (%s); refusing to rewrite it", name, where)
+    return ToukaException(ErrorCode.CONFIG_UNREADABLE, file=name, where=where)
+
+
+def read_for_update(
+    path: Path | str, check: Callable[[dict[str, Any]], object] | None = None
+) -> dict[str, Any]:
+    """讀出整份設定；``check`` 看主要欄位的形狀，不對就丟 ``BadShapeError``."""
+    try:
+        text = resource_manager.read_file_text(path)
+    except FileNotFoundError:
+        return {}
+    except UnicodeDecodeError:
+        raise unreadable(path, TOP_LEVEL) from None
+    except OSError as exc:
+        name = Path(path).name
+        logger.warning("AUDIT: %s exists but cannot be read; refusing to rewrite it", name)
+        raise ToukaException(ErrorCode.PERSISTENCE_ERROR) from exc
+    try:
+        document = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise unreadable(path, f"line {exc.lineno}, column {exc.colno}") from None
+    except (ValueError, RecursionError):
+        raise unreadable(path, TOP_LEVEL) from None
+    if not isinstance(document, dict):
+        raise unreadable(path, TOP_LEVEL)
+    if check is not None:
+        try:
+            check(document)
+        except BadShapeError as exc:
+            raise unreadable(path, exc.where) from None
+    return document
+
+
+def require_any_key(document: dict[str, Any], keys: Sequence[str]) -> None:
+    """有內容卻沒有任何一個主要欄位（多半是打錯字）：照空的存回去會蓋掉它."""
+    if document and not any(key in document for key in keys):
+        raise BadShapeError(keys[0])
+
+
+def mcp_servers(document: dict[str, Any]) -> dict[str, Any]:
+    """``mcpServers`` 的條目；不是物件就丟 ``BadShapeError``。個別條目寫錯不在這裡擋."""
+    servers = document.get("mcpServers", {})
+    if not isinstance(servers, dict):
+        raise BadShapeError("mcpServers")
+    return servers

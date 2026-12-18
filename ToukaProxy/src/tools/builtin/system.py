@@ -6,6 +6,7 @@
 
 import json
 import logging
+from pathlib import Path
 from typing import Any
 
 from src.config import get_config_dir
@@ -22,7 +23,7 @@ from src.services.parent_turn import own_turn_over
 from src.services.permission_service import permission_service
 from src.services.rhythm_service import rhythm_service
 from src.services.skill_service import skill_service
-from src.utils import approval_window, config_utils, mcp_tool_policy, soul_io
+from src.utils import approval_window, config_document, config_utils, mcp_tool_policy, soul_io
 from src.utils.async_db import session_service
 from src.utils.brain_persistence import get_active_brain, set_active_brain
 from src.utils.config_utils import MCP_CONFIG_FILENAME
@@ -89,7 +90,13 @@ async def agent_control(
             )
 
         old_model = get_active_brain(identity)
-        set_active_brain(identity, target_model)
+        try:
+            set_active_brain(identity, target_model)
+        except ToukaException:
+            return (
+                f"Error: the model was not switched (still {old_model}): the file that records it "
+                "cannot be read or written right now. Try again later."
+            )
         logger.info(f"🧠 Brain Switch: {agent_id} from {old_model} to {target_model}")
         return (
             f"Brain switch ready! My underlying brain has been updated "
@@ -496,11 +503,16 @@ def _market_skill(skill_id: str) -> tuple[dict[str, Any], str | None]:
     skill = market_data.get("skills", {}).get(skill_id)
     if not skill:
         return {}, f"Error: Skill ID '{skill_id}' not found in market."
-    if config_utils.config_exists(MCP_CONFIG_FILENAME):
-        current_config = config_utils.read_config_json(MCP_CONFIG_FILENAME)
-        if current_config and skill_id in current_config.get("mcpServers", {}):
-            return {}, f"Status: Skill '{skill_id}' is already installed."
+    if skill_id in config_document.mcp_servers(_mcp_config()):
+        return {}, f"Status: Skill '{skill_id}' is already installed."
     return skill, None
+
+
+def _mcp_config() -> dict[str, Any]:
+    """要加一台再寫回的整份 MCP 設定；讀不出來時丟例外，不當成空的（ADR-0361）."""
+    return config_document.read_for_update(
+        Path(config_utils.CONFIG_DIR) / MCP_CONFIG_FILENAME, config_document.mcp_servers
+    )
 
 
 def _strings(value: Any) -> bool:
@@ -614,11 +626,8 @@ async def request_skill_install(
         if env_vars:
             mcp_config["env"] = env_vars
             
-        data = config_utils.read_config_json(MCP_CONFIG_FILENAME)
-        if not data:
-            data = {}
-        if "mcpServers" not in data:
-            data["mcpServers"] = {}
+        data = _mcp_config()
+        data.setdefault("mcpServers", {})
         # 同名重裝不得抹掉該台既有的政策欄位（ADR-0195）。
         # 誠實註記：上方 `已安裝就早退` 的守衛使本行的 old_entry 目前恆為 None＝純防禦。
         # 保留而非刪除，是因為那道守衛一旦放寬（例如支援「重裝/升級」），抹除就會無聲回歸。
@@ -637,6 +646,15 @@ async def request_skill_install(
             logger.warning(f"Hot-swap failed but config saved: {e}")
             return f"Success: Installed, but needs manual restart. Error: {e}"
 
+    except ToukaException as exc:
+        if exc.code is not ErrorCode.CONFIG_UNREADABLE:
+            logger.exception("🔥 Skill Installation Error")
+            return f"Error during installation: {exc}"
+        return (
+            f"Error: {MCP_CONFIG_FILENAME} cannot be understood, so nothing was installed or "
+            "changed. You cannot fix this from here: ask the owner to open the MCP settings page, "
+            "which says where the problem is."
+        )
     except Exception as e:
         logger.exception("🔥 Skill Installation Error")
         return f"Error during installation: {str(e)}"

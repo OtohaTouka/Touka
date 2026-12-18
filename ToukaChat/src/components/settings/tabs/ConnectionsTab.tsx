@@ -7,6 +7,7 @@ import { useConfirmToast } from "@/hooks/useConfirmToast";
 import { activeConnectionOf } from "@/lib/connections";
 import { Connection } from "@/lib/types";
 import { Button } from "@/components/ui/button";
+import { ConfigProblemNotice } from "@/components/settings/ConfigProblemNotice";
 import { ConnectionItem } from "./connections/ConnectionItem";
 import { AddConnectionForm } from "./connections/AddConnectionForm";
 
@@ -20,6 +21,7 @@ export function ConnectionsTab({ isSystemRefreshing, onRefresh }: Props) {
     const {
         connections,
         connectionStatus,
+        loadProblem,
         fetchConnections,
         fetchConnectionStatus,
         testConnection,
@@ -71,6 +73,8 @@ export function ConnectionsTab({ isSystemRefreshing, onRefresh }: Props) {
                 </Button>
             </div>
 
+            {loadProblem && <ConfigProblemNotice problem={loadProblem} onReload={fetchConnections} />}
+
             <div className="space-y-4">
                 {connections.map(conn => (
                     <ConnectionItem
@@ -84,7 +88,7 @@ export function ConnectionsTab({ isSystemRefreshing, onRefresh }: Props) {
                         onTest={testConnection}
                     />
                 ))}
-                {connections.length === 0 && (
+                {connections.length === 0 && !loadProblem && (
                     <div className="rounded-3xl border-2 border-dashed border-border p-12 text-center text-sm italic text-muted-foreground">
                         {t('settings.connections_tab.empty_state')}
                     </div>

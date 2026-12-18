@@ -18,6 +18,7 @@ const mockUseSnsBotSettings: ReturnType<typeof useSnsBotSettings> = {
     fetchSnsBots: vi.fn().mockResolvedValue(true),
     resetSnsDrafts: vi.fn(),
     loadState: 'ready',
+    loadProblem: null,
     isSaving: false,
     tokenDraftCleared: false,
     saveSnsBots: vi.fn().mockResolvedValue(true)

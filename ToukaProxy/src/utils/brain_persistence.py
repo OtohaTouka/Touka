@@ -6,12 +6,13 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from src.core.exceptions import ErrorCode, ToukaException
 from src.services.resource_manager import resource_manager
+from src.utils.config_document import read_for_update
 
 if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
@@ -32,26 +33,35 @@ def _normalize_agent_id(agent_id: str) -> str:
 
 
 def _get_settings() -> dict[str, Any]:
-    """從檔案系統讀取大腦設定 (Private)。"""
-    settings_path = _get_settings_path()
-    if settings_path.exists():
-        try:
-            with settings_path.open(encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            logger.exception("Error reading brain_settings")
-    return {}
+    """唯讀用：讀不出來就當沒有設定 (Private)。"""
+    try:
+        return read_for_update(_get_settings_path())
+    except ToukaException:
+        logger.exception("Error reading brain_settings")
+        return {}
+
+
+def _settings_for_update() -> dict[str, Any]:
+    """讀改寫用；暫時讀不到時丟 ``PERSISTENCE_ERROR``、不寫（檔案可能好好的，ADR-0361）。
+
+    內容壞了是例外：照舊從空的開始，不然永遠選不了模型、靈魂不能聊天。
+    """
+    try:
+        return read_for_update(_get_settings_path())
+    except ToukaException as exc:
+        if exc.code is not ErrorCode.CONFIG_UNREADABLE:
+            raise
+        logger.exception("brain_settings cannot be understood; starting over from an empty one")
+        return {}
 
 
 def _save_settings(settings: dict[str, Any]) -> None:
-    """將大腦設定寫回檔案系統 (Private DRY helper)。"""
-    settings_path = _get_settings_path()
-    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    """將大腦設定寫回檔案系統；寫不進去就丟 ``PERSISTENCE_ERROR`` (Private DRY helper)。"""
     try:
-        with settings_path.open("w", encoding="utf-8") as f:
-            json.dump(settings, f, indent=4, ensure_ascii=False)
-    except Exception:
+        resource_manager.write_json(_get_settings_path(), settings)
+    except OSError as exc:
         logger.exception("Error saving brain_settings")
+        raise ToukaException(ErrorCode.PERSISTENCE_ERROR) from exc
 
 
 def get_active_brain(identity: AgentIdentity) -> str | None:
@@ -139,12 +149,15 @@ def set_active_brain(identity: AgentIdentity, model_id: str) -> None:
     Args:
         identity: 經驗證的代理人身分物件。
         model_id: 目標模型 ID。
+
+    Raises:
+        ToukaException: 設定檔暫時讀不到或寫不進去（沒有換成功）。
     """
     agent_id = _normalize_agent_id(identity.agent_id)
     if not agent_id or agent_id.lower() == "system":
         return
 
-    settings = _get_settings()
+    settings = _settings_for_update()
 
     if agent_id not in settings or not isinstance(settings[agent_id], dict):
         settings[agent_id] = {
@@ -161,6 +174,8 @@ def set_active_brain(identity: AgentIdentity, model_id: str) -> None:
 def record_working_brain(identity: AgentIdentity, model_id: str) -> None:
     """當型號執行成功時，記錄為可靠大腦 (Identity SSOT)。
 
+    記不了只寫紀錄、不丟例外：它在回覆成功之後才呼叫，丟出去會被當成模型失敗而改用備援。
+
     Args:
         identity: 經驗證的代理人身分物件。
         model_id: 執行成功的模型 ID。
@@ -169,22 +184,24 @@ def record_working_brain(identity: AgentIdentity, model_id: str) -> None:
     if not agent_id or agent_id.lower() == "system":
         return
 
-    settings = _get_settings()
-    if agent_id not in settings or not isinstance(settings[agent_id], dict):
-        settings[agent_id] = {
-            "active_brain": model_id,
-            "last_working_brain": model_id,
-        }
-    else:
-        settings[agent_id]["last_working_brain"] = model_id
-
-    _save_settings(settings)
+    try:
+        settings = _settings_for_update()
+        if agent_id not in settings or not isinstance(settings[agent_id], dict):
+            settings[agent_id] = {
+                "active_brain": model_id,
+                "last_working_brain": model_id,
+            }
+        else:
+            settings[agent_id]["last_working_brain"] = model_id
+        _save_settings(settings)
+    except ToukaException:
+        logger.warning("The working brain of %s was not recorded", agent_id)
 
 
 def clear_agent(identity: AgentIdentity) -> bool:
-    """移除某 agent 的大腦設定鍵（破壞性重置 Batch 6 用）。回是否有刪到。"""
+    """移除某 agent 的大腦設定鍵（破壞性重置 Batch 6 用）。回是否有刪到；讀寫不了時丟例外。"""
     agent_id = _normalize_agent_id(identity.agent_id)
-    settings = _get_settings()
+    settings = _settings_for_update()
     if agent_id in settings:
         del settings[agent_id]
         _save_settings(settings)

@@ -2,12 +2,16 @@ import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchTouka, getActiveProxyUrl } from '@/lib/connections';
 import { logSSOTError } from '@/lib/error_handler';
+import { toast } from 'sonner';
 import { useSnsBotSettings, type SnsBotsConfig } from '../useSnsBotSettings';
 
 vi.mock('@/lib/connections', () => ({
   fetchTouka: vi.fn(), getActiveProxyUrl: vi.fn(),
 }));
-vi.mock('@/lib/error_handler', () => ({ logSSOTError: vi.fn(), errorMsg: () => '儲存失敗' }));
+vi.mock('@/lib/error_handler', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/error_handler')>(),
+  logSSOTError: vi.fn(), errorMsg: () => '儲存失敗',
+}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const mockFetch = vi.mocked(fetchTouka);
@@ -19,6 +23,35 @@ const draft = (): SnsBotsConfig => ({
   discord: [{ ...saved.discord[0], token: secret, enabled: false }], telegram: [],
 });
 const reply = (ok = true, data: unknown = saved) => ({ ok, json: async () => data }) as Response;
+
+describe('設定檔讀不出來（ADR-0361）', () => {
+  const refusal = () => new Response(
+    JSON.stringify({ detail: { code: 'CONFIG_UNREADABLE', file: 'bots.json', where: 'telegram[0]' } }), { status: 409 });
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(getActiveProxyUrl).mockReturnValue('http://localhost:8000');
+  });
+
+  it('讀取時說出哪個檔、哪裡；重讀成功就清掉', async () => {
+    mockFetch.mockResolvedValueOnce(refusal()).mockResolvedValueOnce(reply());
+    const { result } = renderHook(useSnsBotSettings);
+    await act(async () => { await result.current.fetchSnsBots(); });
+    expect(result.current.loadState).toBe('error');
+    expect(result.current.loadProblem).toContain('bots.json');
+    expect(result.current.loadProblem).toContain('telegram[0]');
+
+    await act(async () => { await result.current.fetchSnsBots(); });
+    expect(result.current.loadProblem).toBeNull();
+  });
+
+  it('存檔時才發現：錯誤說出原因', async () => {
+    mockFetch.mockResolvedValueOnce(reply()).mockResolvedValueOnce(refusal());
+    const { result } = renderHook(useSnsBotSettings);
+    await act(async () => { await result.current.fetchSnsBots(); });
+    await act(async () => { await result.current.saveSnsBots(saved); });
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('bots.json'));
+  });
+});
 
 describe('SNS credentials remain in the current form only', () => {
   beforeEach(() => {

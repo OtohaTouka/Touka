@@ -782,7 +782,7 @@ async def test_every_bots_json_read_modify_write_holds_the_lock(
     bots_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: list[tuple[str, bool]] = []
-    real_read, real_write = resource_manager.read_json, resource_manager.write_json
+    real_read, real_write = resource_manager.read_file_text, resource_manager.write_json
 
     def _read(path: Any, *args: Any, **kwargs: Any) -> Any:
         if Path(path) == bots_file:
@@ -794,7 +794,7 @@ async def test_every_bots_json_read_modify_write_holds_the_lock(
             seen.append(("write", bot_service.locked().locked()))
         real_write(path, data, *args, **kwargs)
 
-    monkeypatch.setattr(resource_manager, "read_json", _read)
+    monkeypatch.setattr(resource_manager, "read_file_text", _read)
     monkeypatch.setattr(resource_manager, "write_json", _write)
     monkeypatch.setattr(bot_service, "reload_bots", AsyncMock())
 

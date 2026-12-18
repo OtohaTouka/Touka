@@ -218,6 +218,12 @@ export const ERRORS = {
     msg: "Failed to load configuration",
     i18n: "error.config.load_failed"
   },
+  CONFIG_UNREADABLE: {
+    id: 1313,
+    status: 409,
+    msg: "A settings file cannot be understood, so nothing was changed",
+    i18n: "error.config.unreadable"
+  },
   EMBEDDING_MODEL_SWITCH_NEEDS_CONFIRMATION: {
     id: 1311,
     status: 409,

@@ -10,6 +10,7 @@ const mockUseConnectionSettings = {
         { id: "conn-2", name: "Beta", url: "http://beta", enabled: false, protocol: "anthropic" }
     ],
     connectionStatus: { "conn-1": "ok" },
+    loadProblem: null as string | null,
     fetchConnections: vi.fn(),
     fetchConnectionStatus: vi.fn(),
     testConnection: vi.fn(),
@@ -33,6 +34,20 @@ vi.mock('@/hooks/useConfirmToast', () => ({
 describe('ConnectionsTab (Baseline)', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+    });
+
+    it('設定檔讀不出來：說明原因，修好後可以重讀（ADR-0361）', () => {
+        const { connections } = mockUseConnectionSettings;
+        Object.assign(mockUseConnectionSettings, { loadProblem: '「connections.json」的內容讀不懂', connections: [] });
+        render(<ConnectionsTab isSystemRefreshing={false} onRefresh={() => {}} />);
+        Object.assign(mockUseConnectionSettings, { loadProblem: null, connections });
+        expect(screen.queryByText('尚未建立任何連線來源。')).toBeNull(); // 不能讓人以為設定不見了
+        expect(screen.getByRole('alert')).toHaveTextContent('「connections.json」的內容讀不懂');
+        mockUseConnectionSettings.fetchConnections.mockClear();
+
+        fireEvent.click(screen.getByRole('button', { name: '重新讀取' }));
+
+        expect(mockUseConnectionSettings.fetchConnections).toHaveBeenCalledTimes(1);
     });
 
     it('renders existing connections', () => {

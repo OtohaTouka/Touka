@@ -2578,7 +2578,7 @@
     ],
     "target": "src.services.mcp_isolation_store:bound_of",
     "file": "ToukaProxy/src/services/mcp_isolation_store.py",
-    "old": "        \"args\": list(entry.get(\"args\") or []),",
+    "old": "        \"args\": list(args) if isinstance(args, str | list | tuple) else args,",
     "new": "        \"args\": [],",
     "tests": [
       "tests/unit/test_mcp_isolation_store_security.py::test_bound_ignores_env_but_binds_command_args_and_url",

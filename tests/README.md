@@ -673,6 +673,9 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_isolation_block_ports_security.py` ⭐ | profile 用呼叫端給的 B、超過上限拒絕不截斷、Touka 自己的埠不截斷、Settings 每個 `*_URL` 與每個 `route_url_attr` 都已歸類、registry 停用的遠端也擋、registry 讀不到只記型別 |
 | `test_permission_repair_security.py` ⭐ | （假掛鉤、假 EACCES，Windows 也能跑）：重試與不重試、只處理 Linux 上帶 filename 的 EACCES、巢狀只處理最外層、白名單（原路徑與 resolve 後都要過）與保護層、兩種政策拒絕（errno 是 None）、頻率限制與時間窗、`permission_relock`、`denied_burst` 與彙總告警、掛鉤出錯時原例外照丟、系統快照與記憶庫升級備份（ADR-0270）在白名單外、多執行緒計數 |
 | `test_config_unreadable_fail_closed_security.py` ⭐ | （合併 ADR-0271 後 +2：autonomy 讀不到時送前最壞估算 `would_exceed` 也算超額、`complete_once` 不送出）：7 個設定載入器讀不到時不比檔案寬——auth_policies 啟動讀不到全部拒絕、autonomy 每一項最嚴（審查員逾時用模型預設）、MCP 寫入端讀不到不改檔、設定資料夾列不出來中止啟動、`/health` degraded；其他 5 個鎖住原本的行為；自癒不覆寫讀不到的檔 |
+| `test_config_files_not_lost_security.py` ⭐ | ADR-0361：連線、機器人、MCP、Hub、裝技能、匯入設定、靈魂別名遇到讀不懂或暫時讀不到的設定檔時，原檔一個位元都不變、說出哪個檔哪裡、不帶內容；以前讀得進來的寫法照樣讀得進來 |
+| `test_mcp_broken_entry_security.py` ⭐ | ADR-0361：MCP 一台寫錯時其他台照常載入與存檔，寫錯的那台只有點名才刪，紀錄與回應不帶內容 |
+| `test_config_save_is_whole.py` | ADR-0361：存設定寫到一半出錯時原檔不變、不留暫存檔；Windows 上被占用時重試；`.env` 的權限位元與就地寫的退路；靈魂選的模型存不了時說實話 |
 | `test_isolation_status_endpoint_security.py`、`test_health_system_notices.py`、`test_isolation_card_fields.py` ⭐ | `GET /isolation` 沒登入 401、只有層級與原因代碼（沒有路徑、權杖、digest、金鑰、代理人 ID）、`repairs` 的鍵與計數來自真的 monitor；MCP 互斥計數、設定讀取失敗代碼與狀態轉換警告；`/health` 的 `system_notices`；卡片的 `expected`、`net`、`block_ports_issue`、`local_issue`，創建照帳本層級、scaffold 顯示本機 features、合成未接線工具維持 direct。 |
 | `ToukaChat/src/components/settings/tabs/mcp/__tests__/McpServerItem.test.tsx` | **新增**：等待／暫停／未隔離徽章、按原因恢復、不露原始原因碼；自建等待的自動恢復與手動入口說明、MCP 專用原因優先並沿用共用 hook；停用、遠端與未啟動不誤標 |
 | `ToukaChat/src/components/settings/tabs/mcp/__tests__/MyServersView.test.tsx` | **新增**：常駐啟動入口與忙碌停用、三種去處與能力、雙語未隔離與 TCP 風險、最新來源／bound、取消／讀取失敗／未知能力、單次同意、拒絕後重新確認；非自建等待不給降級入口 |
@@ -1589,8 +1592,10 @@ python scripts/guard_all.py
 | `src/components/sidebar/left/__tests__/SessionStatusMark.test.tsx`、`src/components/layout/__tests__/MobileMenuButton.test.tsx`、`src/components/chat/__tests__/SessionUpdatedNotice.test.tsx` | ADR-0300 畫面：狀態圖示與文字（減少動態時改文字）、手機選單鈕的提示點與名稱、「有新內容，點一下更新」只在開著的那段且存檔沒失敗時出現，點了收起並重讀。 |
 | `src/contexts/__tests__/AuthContext.proxy-switch.security.test.tsx` ⭐ | ADR-0297 換後端網址：真的 AuthProvider、設定頁與 `connections.ts`，只假 fetch 與提示框，攔每個請求的憑證與內容。存檔換網址走確認→探測→向舊後端登出→切換，新網址收不到憑證與清單；取消、連不上、不是 Touka、舊後端連不上或不回、重複確認、留下來的提示、探測中別的分頁換網址；後端清單不能改網址；別的分頁改網址時登出；舊 `/connections` 頁事件晚於寫入；同網址存檔照舊 |
 | `src/lib/__tests__/connections.token-origin.security.test.ts` ⭐ | ADR-0297 統一出口：`fetchTouka`、`fetchChatStream` 對非發卡後端不帶卡、不續期、不重送，對發卡後端照帶（含各種網址寫法）；領卡與續期綁回應的網址；`activeProxyUrlOf`、`keepActiveProxy`、`publishConnections`、`isProxyReachable` |
+| `src/components/settings/tabs/mcp/__tests__/InvalidMcpServers.test.tsx` | ADR-0361：MCP 頁列出看不懂的伺服器，刪除要先確認、只點名那一台；整份讀不出來時說明原因、可以重讀 |
 | `tests/auth/AuthPagesProxyUrl.test.tsx` | ADR-0297 登入與註冊頁顯示目前的網址，別的分頁改網址時跟著變，沒有設定時顯示前端來源 |
 | `e2e-real/connection-switch.spec.ts` ⭐ | ADR-0297 實際驗證：真瀏覽器、真後端、一支放行 CORS 的小伺服器當新後端。確認後兩個分頁都回登入頁、另一個瀏覽器也被登出（ADR-0336：換後端打登出所有地方），小伺服器沒收到憑證、預檢沒要求憑證、沒收到 refresh cookie（同主機換埠）、沒收到清單；連不上時不換、可以重試 |
+| `e2e-real/config-unreadable.spec.ts` ⭐ | ADR-0361 實際驗證：沙盒裡弄壞連線設定，頁面說出哪個檔哪裡、存不了也蓋不掉、修好後重讀就能用；MCP 一台寫錯時列出來、其他台照常、按刪除才刪 |
 | `unit/LeftSidebar.switch.test.tsx` | 點對話：在其他畫面點開著的這段只回聊天、不重新載入；點另一段會切過去也回聊天；已經在聊天時照常切換 |
 | `e2e-real/hooks-baseline.spec.ts` ⭐ | ADR-0295 實際驗證（`npm run test:e2e:real`，不是 Vitest）：真前端、真後端（沙盒）、假模型走 Hook 現有四個事件：設定走畫面、hook 收到的內容鍵固定且不含設定值、執行紀錄看得到；hook 回放行時審批卡照樣跳；hook 失敗不擋動作；UserPromptSubmit 擋下時模型收不到；無痕紀錄只有時間、事件、結果。 |
 | `e2e-real/hooks-tool-events.spec.ts` ⭐ | ADR-0295 實際驗證：工具失敗、審批與通知四個事件走到底；hook 回放行時卡照樣跳、參數不被改；hook 拒絕不跳卡；工具缺參數回一般錯誤；無痕只記時間、事件、結果 |
