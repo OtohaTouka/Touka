@@ -446,7 +446,7 @@ def environment(
         "windir": windows,
         "ComSpec": f"{system}\\cmd.exe",
         "PATHEXT": ".COM;.EXE;.BAT;.CMD",
-        # 只有系統的。cmd 預設先跑目前資料夾裡同名的程式：關掉，要寫 .\\名稱
+        # 只有系統的。cmd 預設先跑目前資料夾裡同名的程式：關掉，要寫 .\名稱
         "PATH": ";".join((system, windows, f"{system}\\Wbem")),
         "NoDefaultCurrentDirectoryInExePath": "1",
         # 沒有它開不了程式：Windows 用它把籠子的暫存資料夾指到 home 裡

@@ -417,22 +417,33 @@ def test_only_the_shared_folder_is_opened_to_the_cages(place) -> None:
     place.put(home, place.closed.root)
     untouched = [home.parent, home, secret, home / "sub", home / "sub" / "b.txt"]
     before = [place.text(path) for path in untouched]
-    shared = SharedFolder(place.api, home / "cage-python", place.user, {"one.py": b"1"})
-    folder = home / "cage-python"
+    folder, file = home / "cage-python", home / "cage-python" / "one.py"
     for _ in range(2):
+        shared = SharedFolder(place.api, folder, place.user, {"one.py": b"1"})
         assert shared.ready() == str(folder)
-        assert [place.text(path) for path in untouched] == before
-        for path in (folder, folder / "one.py"):
-            text = place.text(path)
-            # 讀與執行；不能寫、不能刪、不能改權限
-            assert text.count("S-1-15-2-2") == 1
-            assert re.search(r";(0x1200a9|FRFX);;;S-1-15-2-2\)", text)
-            assert text.startswith(f"O:{place.user}")
+        try:
+            assert [path.name for path in folder.iterdir()] == ["one.py"]
+            assert [place.text(path) for path in untouched] == before
+            for path in (folder, file):
+                text = place.text(path)
+                # 讀與執行；不能寫、不能刪、不能改權限
+                assert text.count("S-1-15-2-2") == 1
+                assert re.search(r";(0x1200a9|FRFX);;;S-1-15-2-2\)", text)
+                assert text.startswith(f"O:{place.user}")
+            # 開著的時候：讀得到，但不能改寫，也不能不分享地占住
+            assert file.read_bytes() == b"1"
+            with pytest.raises(PermissionError):
+                file.open("r+b")
+            for path in (folder, file):
+                with pytest.raises(OSError, match="WinError 32"):
+                    _winapi.CreateFile(str(path), 0x80000000, 0, _winapi.NULL, 3, 0x02000000, 0)
+            with pytest.raises(OSError, match=r"WinError (32|5)\b"):
+                folder.rename(home / "elsewhere")
+        finally:
+            shared._held.close()
         # 第二次：有人放了連結與多的檔
         _winapi.CreateJunction(str(home / "sub"), str(folder / "j"))
         (folder / "os.py").write_text("x", encoding="utf-8")
-    shared.ready()
-    assert [path.name for path in folder.iterdir()] == ["one.py"]
     assert (home / "sub" / "b.txt").read_text(encoding="utf-8") == "b"
 
 

@@ -330,13 +330,18 @@ class _DiskApi:
         self.links: dict[str, int] = {}
         self.stuck = False
         self.held: set[str] = set()
+        self.open: list[str] = []
 
     @contextmanager
     def open_item(self, path: str, how: str) -> Iterator[_DiskItem]:
         item = _DiskItem(self, path)
         if how == CHECK and item._key.name in self.held:
             raise InUse(32, path)
-        yield item
+        self.open.append(item._key.name)
+        try:
+            yield item
+        finally:
+            self.open.remove(item._key.name)
 
     def children(self, path: str) -> list[str]:
         return sorted(one.name for one in Path(path.replace("\\", os.sep)).iterdir())
@@ -349,8 +354,16 @@ class _Shared:
     def __init__(self, home: Path) -> None:
         self.disk = _DiskApi()
         self.folder = home / "cage-python"
+        self.shared = self._another()
+
+    def _another(self) -> SharedFolder:
         api: Any = self.disk
-        self.shared = SharedFolder(api, self.folder, ME, {"one.py": b"1\n"})
+        return SharedFolder(api, self.folder, ME, {"one.py": b"1\n"})
+
+    def restart(self) -> None:
+        """小幫手重開：開著的都放掉，重新核對。"""
+        self.shared._held.close()
+        self.shared = self._another()
 
     def files(self) -> dict[str, bytes]:
         return {one.name: one.read_bytes() for one in self.folder.iterdir()}
@@ -397,23 +410,45 @@ _SPOILED = [_spoil_content, _spoil_extra, _spoil_missing, _spoil_permissions, _s
 
 
 @pytest.mark.parametrize("spoil", _SPOILED)
-def test_anything_out_of_place_is_put_back_first(shared: _Shared, spoil: Any) -> None:
+def test_anything_out_of_place_is_put_back_first(
+    shared: _Shared, spoil: Any, caplog: pytest.LogCaptureFixture
+) -> None:
     right = dict(shared.disk.perms)
     spoil(shared)
+    shared.restart()
     assert shared.shared.ready() == str(shared.folder)
     assert shared.files() == {"one.py": b"1\n"}
     assert shared.disk.perms == right
+    # 換下來的籠子還讀得到：不留著；原因寫進紀錄檔，不帶路徑
+    assert [one.name for one in shared.folder.parent.iterdir()] == ["cage-python"]
+    said = "".join(caplog.messages)
+    # 檔案不見和第一次跑分不出來，不記
+    assert said.startswith("putting back") == (spoil is not _spoil_missing)
+    assert str(shared.folder) not in said
 
 
 def test_when_it_is_right_nothing_is_written(shared: _Shared) -> None:
     before = (shared.folder / "one.py").stat().st_ino
     shared.disk.stuck = True
+    shared.restart()
     shared.shared.ready()
     assert (shared.folder / "one.py").stat().st_ino == before
 
 
-@pytest.mark.parametrize("why", ["permissions", "held", "hard link", "owner"])
-def test_when_it_cannot_be_put_right_nothing_runs(shared: _Shared, why: str) -> None:
+def test_what_was_checked_stays_open_and_is_not_opened_again(shared: _Shared) -> None:
+    """再打開一次的話，籠子裡的程式可以讓它一直等。"""
+    assert shared.disk.open == ["cage-python", "one.py"]
+    shared.disk.held.add("one.py")
+    before = list(shared.disk.open)
+    assert shared.shared.ready() == str(shared.folder)
+    assert shared.disk.open == before
+
+
+@pytest.mark.parametrize("why", ["permissions", "held", "hard link", "owner", "cannot be replaced"])
+def test_when_it_cannot_be_put_right_nothing_runs(
+    shared: _Shared, why: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shared.restart()
     if why == "permissions":
         _spoil_permissions(shared)
         shared.disk.stuck = True
@@ -421,12 +456,21 @@ def test_when_it_cannot_be_put_right_nothing_runs(shared: _Shared, why: str) -> 
         shared.disk.held.add("one.py")
     elif why == "hard link":
         shared.disk.links["one.py"] = 2
+    elif why == "cannot be replaced":
+        _spoil_content(shared)
+
+        def stuck(*_given: object) -> None:
+            raise PermissionError(13, "denied")
+
+        monkeypatch.setattr("touka_local.cage_folder.place_files", stuck)
     else:
         shared.disk.perms["one.py"] = "O:S-1-5-32-544D:PAI"
         shared.disk.stuck = True
     with pytest.raises(Refused) as caught:
         shared.shared.ready()
     assert caught.value.code == "run_patch_folder"
+    # 沒有成功的不留著開
+    assert shared.disk.open == []
 
 
 # --- 識別碼、權限表、紀錄 ---------------------------------------------------

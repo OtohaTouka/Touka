@@ -130,18 +130,18 @@ def test_a_command_is_one_line(end: str, place: str) -> None:
 @pytest.mark.parametrize("symbol", "&^()%")
 def test_a_name_with_symbols_and_a_percent_sign(symbol: str) -> None:
     """``echo %CD%`` 會把名稱的後半段當成指令：整條路徑都要看，不只最後一段。"""
-    place = f"D:\\a{symbol}b\\games"
+    place = f"G:/a{symbol}b/games"
     with pytest.raises(Refused) as refused:
         check_names("echo %CD%", place)
     assert refused.value.code == "run_command_names"
     check_names("echo 1", place)
-    check_names("echo %CD%", "D:\\AI's ’n 中文!\\games")
+    check_names("echo %CD%", "G:/AI's ’n 中文!/games")
 
 
 def test_the_line_is_always_the_same() -> None:
     """沒有指令，也沒有資料夾的名稱：值都等整行的結構看完才換進來。"""
-    assert start_line("W:\\cmd.exe") == (
-        '"W:\\cmd.exe" /d /s /e:on /v:on /c "'
+    assert start_line("W:/cmd.exe") == (
+        '"W:/cmd.exe" /d /s /e:on /v:on /c "'
         '(if /i not "!CD!"=="!TOUKA_PLACE!" '
         "(echo touka: this is not the folder to run in&exit 190))"
         "&chcp.com 65001|findstr.exe /c:touka"

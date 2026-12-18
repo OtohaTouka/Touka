@@ -50,7 +50,7 @@ class Cage:
         order = Order("cage", str(self.work), str(place or self.work), command, "")
         return environment(
             order,
-            environ=os.environ,
+            environ={},
             windows=WINDOWS,
             local_app_data=str(self.root),
             drives={},
@@ -295,6 +295,13 @@ def test_python_can_be_given_as_input(cage: Cage) -> None:
     assert (code, out.decode("utf-8").split()) == (0, ["中", "文"])
 
 
+def test_quiet_error_handling_reaches_the_program(cage: Cage) -> None:
+    """建立那一刻的設定，經過兩層 ``cmd`` 還在。只讀值，不讓程式當掉。"""
+    ask = "import ctypes; print(ctypes.WinDLL('kernel32').GetErrorMode() & 3)"
+    with WindowsLaunchApi().errors_stay_quiet():
+        assert cage.run(f'"{sys.executable}" -c "{ask}"') == (0, b"3\r\n")
+
+
 # --- Python 的補丁 ---
 
 
@@ -333,15 +340,29 @@ def test_python_makes_the_folders_it_needs(cage: Cage) -> None:
     assert (cache / ".gitignore").read_text(encoding=SOURCE) == "mine"
 
 
-@pytest.mark.parametrize("why", ["a file is in the way", "no variables"])
+@pytest.mark.parametrize("why", ["a file is in the way", "no variables", "empty"])
 def test_the_patch_is_there_even_when_the_folders_cannot_be_made(cage: Cage, why: str) -> None:
-    more = {}
-    if why == "no variables":
-        more = {"TOUKA_CACHE": "", "TEMP": ""}
-    else:
+    """變數沒了或是空的時候，也不能把 ``.gitignore`` 放進目前的資料夾：整個專案會被 git 忽略。"""
+    given = cage.values("")
+    if why == "a file is in the way":
         (cage.work / ".touka-cache").write_text("x", encoding=SOURCE)
+    elif why == "empty":
+        given |= {"TOUKA_CACHE": "", "TEMP": ""}
+    else:
+        del given["TOUKA_CACHE"]
+    here = cage.root / "project"
+    here.mkdir()
     ask = "import os; print(os.mkdir.__module__)"
-    assert _python(cage, ask, **more) == "sitecustomize\n"
+    done = subprocess.run(
+        [sys.executable, "-c", ask],
+        env=given,
+        cwd=here,
+        capture_output=True,
+        timeout=60,
+        check=True,
+    )
+    assert done.stdout.split() == [b"sitecustomize"]
+    assert not list(here.iterdir())
 
 
 @pytest.mark.parametrize(

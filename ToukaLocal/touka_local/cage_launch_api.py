@@ -77,7 +77,7 @@ _ATTRIBUTE_PACKAGES_POLICY: Final = 0x0002000F
 # 「所有應用程式套件」不算在內：權限表給它的，這個籠子拿不到（LPAC）
 _OPT_OUT: Final = 1
 # 不跳「程式沒有回應」與找不到磁碟的視窗：建立那一刻的設定會傳給籠子裡的程式，
-# 它當掉時就不叫 Windows 的錯誤報告（.NET 自己送的那一種要實測才知道擋不擋得住）
+# 預期它當掉時不叫 Windows 的錯誤報告（傳得到量過了，真的當掉時還沒試；.NET 自己送的那一種也是）
 _QUIET_ERRORS: Final = 0x0001 | 0x0002
 _STILL_ACTIVE: Final = 259
 _MAX_PATH_CHARS: Final = 1024
@@ -460,7 +460,7 @@ class WindowsLaunchApi:
     # --- 開程式 ---
 
     def start(self, program: Program, job: int) -> Started:
-        """建好、暫停著、已經在 Job 裡、指令已經放進管線。還沒有跑任何一行。"""
+        """建好、暫停著、已經在 Job 裡、輸入內容已經放進管線。還沒有跑任何一行。"""
         ours: list[int] = []
         theirs: list[int] = []
         try:

@@ -301,7 +301,7 @@ def _put_back(old: Path, folder: Path) -> None:
 
 
 def place_files(folder: Path, files: Mapping[str, bytes]) -> None:
-    """寫好整份才換上，舊的先改名留著（``clean_up`` 才刪）；還沒換上就中斷時，舊的改回來。"""
+    """寫好整份才換上，舊的先改名留著（叫的人或 ``clean_up`` 才刪）；還沒換上就中斷時，舊的改回來。"""
     staged, old = temporary_path(folder), previous_path(folder)
     # 上次斷在兩次改名之間的話，那是唯一的一份，不能刪
     _put_back(old, folder)

@@ -110,7 +110,7 @@ def test_an_empty_job_keeps_its_limits(api: WindowsLaunchApi) -> None:
         api.close(job)
 
 
-def test_a_pipe_takes_the_whole_command_before_anyone_reads(api: WindowsLaunchApi) -> None:
+def test_a_pipe_takes_the_whole_input_before_anyone_reads(api: WindowsLaunchApi) -> None:
     read, write = api._pipe(64 * 1024)
     data = b"x" * (16 * 1024 + 100)
     try:
@@ -134,6 +134,10 @@ def test_errors_stay_quiet_only_while_a_caged_program_is_made(api: WindowsLaunch
     before = kernel32.GetErrorMode()
     with api.errors_stay_quiet():
         assert kernel32.GetErrorMode() & 0x3 == 0x3
+    assert kernel32.GetErrorMode() == before
+    # 建不成的時候也還原
+    with pytest.raises(OSError, match="denied"), api.errors_stay_quiet():
+        raise OSError(5, "denied")
     assert kernel32.GetErrorMode() == before
 
 

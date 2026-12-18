@@ -110,7 +110,7 @@ def start(*given):
 os.mkdir, ntpath._getfinalpathname, _winapi.CreateProcess = mkdir, final, start
 try:
     for _name in 'TEMP', 'TOUKA_CACHE':
-        os.makedirs(os.environ.get(_name) or '.', exist_ok=True)
+        os.makedirs(os.environ[_name], exist_ok=True)
     with open(ntpath.join(os.environ['TOUKA_CACHE'], '.gitignore'), 'x') as _file:
         _file.write('*')
 except (KeyError, OSError):
