@@ -187,6 +187,8 @@ export function SoulStudio() {
     }, [refreshAgents, loadSouls]);
     const soulSave = useSoulSave({ proxyUrl: saveProxyUrl, soulId: activeSoul?.id ?? null, readback });
     const busy = actionBusy || soulSave.busy;
+    // 編輯中看表單：清單之後重讀到好的檔，表單裝的仍是預設值，保護不能跟著消失
+    const configProblem = (isEditing && editForm ? editForm : activeSoul)?.configProblem;
     const feedback = soulSave.feedback;
     const unresolved = feedback.phase === 'unknown' && !feedback.reconciled;
 
@@ -422,7 +424,7 @@ export function SoulStudio() {
                                 </button>
                                 <button
                                     onClick={() => { setConfirmPassword(""); setPendingAction("save"); }}
-                                    disabled={busy || activeSoul.configProblem === "locked"}
+                                    disabled={busy || configProblem === "locked"}
                                     className="px-4 py-2 bg-primary-button text-white rounded-xl flex items-center gap-2 text-xs font-black uppercase tracking-widest hover:opacity-90 transition-all"
                                 >
                                     <Save className="w-4 h-4" /> {t("layout.soul_studio.save_changes")}
@@ -452,9 +454,9 @@ export function SoulStudio() {
             </header>
 
             <div className="shrink-0 space-y-2 px-6" aria-live="polite">
-                {activeSoul?.configProblem && (
+                {configProblem && (
                     <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm">
-                        {t(`layout.soul_studio.config_${activeSoul.configProblem}`)}
+                        {t(`layout.soul_studio.config_${configProblem}`)}
                     </p>
                 )}
                 {feedback.phase === 'saved' && (

@@ -654,6 +654,27 @@ describe('SoulStudio — 工具清單', () => {
     expect(screen.getByRole('button', { name: /儲存變更/i })).toBeDisabled();
   });
 
+  it.each(['locked', 'broken'])('編輯到一半清單重讀到好的檔：表單仍是預設值，%s 的保護不能消失（ADR-0361）', async (problem) => {
+    let reads = 0;
+    mockFetchTouka.mockImplementation((proxy: string, path: string, opts?: RequestInit) =>
+      path === '/v1/souls' && !opts?.method
+        ? Promise.resolve(Response.json({ souls: [reads++ === 0 ? { ...SOUL, config: {}, config_problem: problem } : SOUL] }))
+        : baseImpl(proxy, path, opts));
+    const view = render(<SoulStudio />);
+    await screen.findByRole('heading', { name: /MySoul/i });
+    fireEvent.click(screen.getByTitle('編輯靈魂'));
+
+    agentState.agents = [{ id: 'MySoul', type: 'soul' }, { id: 'Other', type: 'soul' }] as typeof agentState.agents;
+    view.rerender(<SoulStudio />);
+    await waitFor(() => expect(reads).toBeGreaterThan(1));
+
+    expect(screen.getByText(/這個靈魂的設定檔/)).toBeInTheDocument();
+    const save = screen.getByRole('button', { name: /儲存變更/i });
+    if (problem === 'locked') expect(save).toBeDisabled(); else expect(save).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: /取消/i }));
+    expect(screen.queryByText(/這個靈魂的設定檔/)).not.toBeInTheDocument();
+  });
+
   it('設定檔正常時不提醒', async () => {
     serveTools(['read']);
     render(<SoulStudio />);

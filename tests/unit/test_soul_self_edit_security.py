@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -73,6 +74,7 @@ OTHER_SPELLINGS = [
     "soul.md.",
     "soul.md ",
     "config.json::$DATA",
+    "soul.md.bak:x",
     "soul.md.bak",
     "CONFIG.JSON.BAK",
     "config.json.tmp",
@@ -150,6 +152,22 @@ async def test_undo_never_drops_the_mark(home: Path) -> None:
 
     assert reply.startswith("Error"), reply
     assert on_disk(home) == before
+
+
+@pytest.mark.parametrize("now", [b"{half", b"[]", b"\xff\xfe", None])
+async def test_the_mark_is_needed_when_the_current_settings_cannot_tell(
+    home: Path, now: bytes | None
+) -> None:
+    """現在的檔讀不懂時，不能當成「本來就沒有記號」."""
+    path = home / "config.json"
+    path.unlink() if now is None else path.write_bytes(now)
+
+    dropped = await edit_soul(action="write", identity=SOUL, type="config", content="{}")
+    kept = await edit_soul(
+        action="write", identity=SOUL, type="config", content='{"is_toukasoul": true}'
+    )
+
+    assert (dropped[:5], kept[:7]) == ("Error", "Success")
 
 
 @pytest.mark.parametrize("mark", ["is_toukasoul", "is_soul"])
@@ -236,6 +254,9 @@ async def test_normal_edits_still_work(home: Path) -> None:
         {"action": "undo_edit", "type": "soul"},
         {"action": "write", "filename": "diary.md", "content": "今天"},
         {"action": "undo_edit", "filename": "photo.md"},
+        *([] if sys.platform == "win32" else [
+            {"action": "write", "filename": "日記 10:30.md", "content": "冒號在 Linux 上是平常的字"}
+        ]),
         {"action": "undo_edit", "filename": "notes.md"},
         {"action": "delete", "filename": "notes.md"},
     ]

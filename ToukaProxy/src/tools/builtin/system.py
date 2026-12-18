@@ -125,25 +125,25 @@ _MIN_PERSONA_CHARS = 50
 
 def _soul_name_problem(filename: str) -> str | None:
     """這個檔名能不能改：受保護的檔只收原本的寫法，備份與暫存檔不能直接動（ADR-0361）."""
-    plain = filename.rstrip(". ").casefold()
+    plain = filename.split(":")[0].rstrip(". ").casefold()  # NTFS 上 ``x:y`` 是同一個檔的另一面
     other_spelling = plain in _PROTECTED_SOUL_FILES and filename != plain
-    if other_spelling or {"~", ":"} & set(filename) or plain.endswith((".bak", ".tmp")):
+    if other_spelling or "~" in filename or plain.endswith((".bak", ".tmp")):
         return (
             f"Error: 檔名 {filename} 不能改。soul.md、config.json 要照原本的寫法；"
-            "備份（.bak）、暫存檔（.tmp）與含 ~ 或冒號的檔名不能直接動。"
+            "備份（.bak）、暫存檔（.tmp）與含 ~ 的檔名不能直接動。"
         )
     return None
 
 
-def _has_soul_mark(text: str | None) -> bool:
-    """這份 ``config.json`` 有沒有「是靈魂」的記號；看法和 ``soul_service.is_toukasoul`` 一樣."""
+def _has_soul_mark(text: str | None) -> bool | None:
+    """這份 ``config.json`` 有沒有「是靈魂」的記號，看法和 ``soul_service`` 一樣；讀不懂回 None."""
     try:
         config = json.loads(text or "")
     except (ValueError, RecursionError):
-        return False
-    return isinstance(config, dict) and bool(
-        config.get("is_toukasoul", config.get("is_soul", False))
-    )
+        return None
+    if not isinstance(config, dict):
+        return None
+    return bool(config.get("is_toukasoul", config.get("is_soul", False)))
 
 
 def _config_problem(identity: AgentIdentity, content: str) -> str | None:
@@ -161,7 +161,7 @@ def _config_problem(identity: AgentIdentity, content: str) -> str | None:
     ):
         return "Error: config.json 的 enabled_tools 必須是工具名稱的清單，沒有寫入。"
     before = soul_io.read_soul_file(identity, "config.json")
-    if _has_soul_mark(before) and not _has_soul_mark(content):
+    if _has_soul_mark(before) is not False and not _has_soul_mark(content):
         return 'Error: config.json 少了 "is_toukasoul": true，存了就不再是靈魂，沒有寫入。'
     return None
 

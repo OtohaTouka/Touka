@@ -125,14 +125,27 @@ async def test_repairing_a_broken_config_keeps_the_old_conversations(
     assert "allowed-old" in result
 
 
+@pytest.mark.parametrize("registered", [True, False])
 @pytest.mark.parametrize("alias", [False, True])
 async def test_nobody_can_plant_history_while_the_config_is_broken(
-    conversation_db: ConversationDB, soul_lifecycle: Path, alias: bool
+    conversation_db: ConversationDB,
+    soul_lifecycle: Path,
+    monkeypatch,
+    alias: bool,
+    registered: bool,
 ) -> None:
     """設定壞掉時它暫時不算靈魂，但資料夾還在：不是擁有者的人照樣不能把對話綁給它."""
     await create()
     (soul_lifecycle / "config.json").write_text("{half", encoding="utf-8")
     target = AgentIdentity(agent_id=f"ToukaSoul{A.agent_id}" if alias else A.agent_id)
+    known = agent_service.identify_agent
+    if not registered:  # 手動放進去的舊靈魂：登記表裡沒有它，壞掉時誰都認不出來
+
+        def only_souls(who):
+            found = known(who)
+            return found if found["is_toukasoul"] else None
+
+        monkeypatch.setattr(agent_service, "identify_agent", only_souls)
 
     stranger = HUMAN.model_copy(update={"owned_agents": []})
     refused = await ui_save(
