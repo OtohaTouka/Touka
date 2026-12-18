@@ -441,20 +441,19 @@ class Runs:
             run.cut = run.cut or len(data) > room
 
     def _finish(self, run: _Run) -> None:
-        """Job 空了。中間哪一步出錯，下一圈再來一次，做過的不重做。"""
-        if run.launched is not None and run.code is None:
+        """Job 空了。"""
+        if run.launched is not None:
             code = self._api.exit_code(run.launched.started.process)
             run.code = _LOOKS_ACTIVE if code is None else code
         why = run.why or ENDED
         self._tools.log.end(run.id, code=run.code, why=why)
         with self._lock:
-            handles, run.handles = [*run.handles, run.job], []
-            run.job = 0
-            for handle in filter(None, handles):
+            # 先算結束：把手關了之後，不能再有人拿來問
+            run.why, run.running = why, False
+            for handle in filter(None, (*run.handles, run.job)):
                 self._api.close(handle)
             if run.launched is not None:
                 self._tokens.append(run.launched.token)
-            run.why, run.running = why, False
             # 照跑完的順序留，不是開始的順序
             del self._runs[run.id]
             if run.began:

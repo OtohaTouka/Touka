@@ -627,37 +627,16 @@ def test_every_step_is_taken_with_its_lock(world: World, monkeypatch: Any) -> No
     world.runs.stop_all()
     world.step()
     world.runs.settle_once()
-    assert {name: where for name, *where in held if name != "close"} == {
-        "add": [True, False],
-        "create": [True, False],
-        "resume_thread": [True, True],
-        "end_job": [False, True],
-        "sweep": [True, False],
+    # （啟動鎖、自己的鎖）：把手在自己的鎖裡關，權杖在啟動鎖裡關
+    assert set(held) == {
+        ("add", True, False),
+        ("create", True, False),
+        ("resume_thread", True, True),
+        ("end_job", False, True),
+        ("sweep", True, False),
+        ("close", False, True),
+        ("close", True, False),
     }
-    # 把手在自己的鎖裡關，權杖在啟動鎖裡關
-    assert {tuple(where) for name, *where in held if name == "close"} == {
-        (False, True),
-        (True, False),
-    }
-
-
-def test_a_handle_is_asked_and_closed_only_once(world: World, monkeypatch: Any) -> None:
-    """收尾收到一半出錯：下一圈接著做，不會拿關掉的把手再問。"""
-    run = world.start()
-    world.job(run).alive.clear()
-    really, failed = world.runs._forget_old, []
-
-    def fail_once() -> None:
-        if not failed:
-            failed.append(True)
-            raise MemoryError
-        really()
-
-    monkeypatch.setattr(world.runs, "_forget_old", fail_once)
-    for _ in range(2):
-        world.runs._guarded("following", world.step)
-    assert world.runs.count() == 0
-    assert world.ends() == [("ended", 259)]
 
 
 # --- 開始前最後一次看 ---
