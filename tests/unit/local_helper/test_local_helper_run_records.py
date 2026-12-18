@@ -213,6 +213,19 @@ def test_only_this_lease_and_the_one_before_are_kept(tmp_path: Path) -> None:
     assert sorted(p.stem for p in (tmp_path / RUNS_FOLDER).iterdir()) == [NEXT, LAST]
 
 
+def test_going_back_to_a_lease_keeps_its_own_log(tmp_path: Path) -> None:
+    """重開之後讀的是舊一點的那一份：清掉的不能是它自己，號碼才擋得住。"""
+    log = _log(tmp_path)
+    _start(log, "n1")
+    folder = tmp_path / RUNS_FOLDER
+    for lease in (NEXT, LAST):
+        (folder / f"{lease}.jsonl").write_bytes(b"")
+    with pytest.raises(Refused, match="run_repeated"):
+        _start(_log(tmp_path), "n1", run="r2")
+    with pytest.raises(Refused, match="run_repeated"):
+        _start(_log(tmp_path), "n1", run="r3")
+
+
 def test_an_end_that_cannot_be_written_is_not_the_end_of_the_world(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

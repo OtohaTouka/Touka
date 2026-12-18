@@ -460,7 +460,7 @@ class WindowsLaunchApi:
             ours.remove(write_in)
             self.close(write_in)
             return Started(made.hProcess, made.hThread, read_out, made.dwProcessId)
-        except OSError:
+        except BaseException:
             for handle in ours:
                 self.close(handle)
             raise
@@ -574,7 +574,7 @@ class WindowsLaunchApi:
         check(kernel32.ResumeThread(thread) == 1, "resume")
 
     def exit_code(self, process: int) -> int | None:
-        """結束碼；還在跑是 None。"""
+        """結束碼；還在跑是 None。剛好用 259 結束的看起來也像在跑：跑完了沒要看 Job 空了沒。"""
         kernel32, code = self.kernel32, wintypes.DWORD()
         check(kernel32.GetExitCodeProcess(process, ctypes.byref(code)), "exit code")
         return None if code.value == _STILL_ACTIVE else int(code.value)

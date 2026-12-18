@@ -70,14 +70,20 @@ def test_a_program_is_ended(api: WindowsSweepApi, child: subprocess.Popen[bytes]
 
 
 def test_a_cage_that_never_ran_leaves_no_trace(api: WindowsSweepApi) -> None:
-    assert not api.leaves_trace("S-1-15-2-1-2-3-4-5-6-7")
+    assert api.trace("S-1-15-2-1-2-3-4-5-6-7") is False
+
+
+def test_what_windows_cannot_answer_is_not_a_no(api: WindowsSweepApi) -> None:
+    """名稱不對、上層不存在：不能當成「都沒了」。"""
+    assert api.trace("no\\such\\place") is None
+    assert api.trace("") is not False
 
 
 def test_a_cage_that_is_running_leaves_one(api: WindowsSweepApi) -> None:
     """開始功能表、搜尋這些本來就在籠子裡跑：看得到權杖的，一定看得到資料夾。"""
     running = {sid for seen in api.processes() if (sid := api.container_of(seen))}
     assert all(sid.startswith("S-1-15-2-") for sid in running)
-    missing = [sid for sid in running if not api.leaves_trace(sid)]
+    missing = [sid for sid in running if api.trace(sid) is not True]
     # 剛好在中間結束的，再看一次就不在清單上
     again = {sid for seen in api.processes() if (sid := api.container_of(seen))}
     assert not [sid for sid in missing if sid in again]

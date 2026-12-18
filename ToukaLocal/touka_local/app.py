@@ -52,7 +52,7 @@ from touka_local.presence import (
 )
 from touka_local.rollback import VersionBook
 from touka_local.rollback_panel import RollbackPanel
-from touka_local.run_until import RunUntil
+from touka_local.run_until import WINDOW_LASTS_SECONDS, RunUntil
 from touka_local.service import (
     CLOSE_BLOCKED,
     CLOSE_NOW,
@@ -1331,6 +1331,8 @@ class MainWindow:
             self._say("有一份清單在等你決定，請先核准或拒絕。")
 
     def _tick(self) -> None:
+        # 主視窗還在動，人按得到停止（ADR-0353 PR 4c-2）
+        self._service.until.window.allow_for(WINDOW_LASTS_SECONDS)
         try:
             self._refresh()
         finally:
@@ -1646,6 +1648,7 @@ def main() -> int:
     fs = RealFs()
     cage_api, user = WindowsCageApi(), winapi.current_user_sid()
     exec_records = ExecRecords(helper_dir / EXEC_RECORDS_FOLDER)
+    until = RunUntil(mono=time.monotonic, wall=time.time)
     grants = GrantBook(
         helper_dir / "grants.json",
         fs=fs,
@@ -1654,6 +1657,7 @@ def main() -> int:
         exec_locations=ExecLocations(exec_location_sources(environment, fs, environ)),
         exec_records=exec_records,
         cage_ready=cage_is_ready(cage_api, user),
+        running=until.cages,
     )
     operations = Operations(
         fs=fs,
@@ -1665,7 +1669,6 @@ def main() -> int:
     gate = ApprovalGate(clock=time.monotonic)
     switches = ModeSwitches(helper_dir)
     client = _make_client(settings, switches.decision_key())
-    until = RunUntil(mono=time.monotonic, wall=time.time)
     folder_watch = _make_folder_watch(environment, fs, grants, until.folder)
     service = HelperService(
         client=client,

@@ -54,7 +54,7 @@ def until(clocks: Clocks) -> RunUntil:
 
 
 def _all_fine(until: RunUntil, seconds: float = 600) -> None:
-    for cell in (until.lease, until.contact, until.folder):
+    for cell in (until.lease, until.contact, until.folder, until.window):
         cell.allow_for(seconds)
 
 
@@ -66,9 +66,9 @@ def test_nothing_may_run_at_first(until: RunUntil) -> None:
     assert until.look().stops == 0
 
 
-@pytest.mark.parametrize("missing", ["lease", "contact", "folder"])
+@pytest.mark.parametrize("missing", ["lease", "contact", "folder", "window"])
 def test_one_silent_source_is_enough_to_stop(until: RunUntil, missing: str) -> None:
-    for name in {"lease", "contact", "folder"} - {missing}:
+    for name in {"lease", "contact", "folder", "window"} - {missing}:
         getattr(until, name).allow_for(600)
     assert not until.look().allowed
     getattr(until, missing).allow_for(600)
@@ -164,6 +164,7 @@ def test_stops_from_several_sources_are_all_counted(until: RunUntil) -> None:
             cell.allow_for(600)
             cell.stop()
 
+    until.window.allow_for(600)
     cells = [until.lease, until.contact, until.folder]
     workers = [threading.Thread(target=blink, args=(cell,)) for cell in cells * 2]
     for worker in workers:
@@ -174,6 +175,53 @@ def test_stops_from_several_sources_are_all_counted(until: RunUntil) -> None:
     assert until.look().stops == stops
     # 同一格有兩個執行緒在寫：每次停的那一刻，另一個可能剛停過，所以只有上下限
     assert 1500 <= stops <= 3000
+
+
+def test_a_stop_wakes_whoever_stops_the_programs(until: RunUntil) -> None:
+    """不用等下一秒。沒有東西停下來就不叫。"""
+    _all_fine(until)
+    assert not until.changed.is_set()
+    for cell in (until.lease, until.contact, until.folder, until.window):
+        cell.stop()
+        assert until.changed.is_set()
+        until.changed.clear()
+        cell.stop()
+        assert not until.changed.is_set()
+    until.cages.refresh(lambda: ["a"])
+    assert not until.changed.is_set()
+    until.cages.withdraw(["a"])
+    assert until.changed.is_set()
+
+
+# --- 哪些籠子可以跑 ---
+
+
+def test_a_cage_keeps_its_number_until_it_stops(until: RunUntil) -> None:
+    cages = until.cages
+    assert cages.number("a") is None
+    cages.refresh(lambda: ["a", "b"])
+    first = cages.number("a")
+    assert first is not None
+    assert first != cages.number("b")
+    cages.refresh(lambda: ["a", "b", "c"])
+    assert cages.number("a") == first
+    cages.refresh(lambda: ["b"])
+    assert cages.number("a") is None
+    cages.refresh(lambda: ["a", "b"])
+    assert cages.number("a") not in {None, first}
+
+
+def test_one_being_taken_back_gets_no_new_number(until: RunUntil) -> None:
+    """名單還沒改好：每次輪詢都會重算，不能又把它加回來。"""
+    cages = until.cages
+    cages.refresh(lambda: ["a", "b"])
+    cages.withdraw(["a"])
+    cages.refresh(lambda: ["a", "b"])
+    assert cages.number("a") is None
+    assert cages.number("b") is not None
+    # 沒收回成：還在名單上，換一個號碼
+    cages.refresh(lambda: ["a", "b"], ["a"])
+    assert cages.number("a") is not None
 
 
 # --- 租約那一格 ---

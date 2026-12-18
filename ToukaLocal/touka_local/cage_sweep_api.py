@@ -162,18 +162,19 @@ class WindowsSweepApi:
         kernel32.CloseHandle(process)
         return None
 
-    def leaves_trace(self, container: str) -> bool:
-        """Windows 替這個籠子留的具名物件資料夾還在不在。
+    def trace(self, container: str) -> bool | None:
+        """Windows 替這個籠子留的具名物件資料夾還在不在；看不出來是 None。
 
         只要有一個這個身分的權杖活著就在，程式怎麼鎖住自己都藏不掉；最後一個沒了才消失。
         """
         kernel32, session = self.kernel32, wintypes.DWORD()
         mine = kernel32.ProcessIdToSessionId(kernel32.GetCurrentProcessId(), ctypes.byref(session))
         check(mine, "session")
+        here = self._there(session.value, container)
         # 0 是服務的：由服務代開的程式可能在那裡
-        return any(self._there(number, container) for number in (session.value, 0))
+        return here if here or self._there(0, container) is False else None
 
-    def _there(self, session: int, container: str) -> bool:
+    def _there(self, session: int, container: str) -> bool | None:
         ntdll, kernel32 = self.ntdll, self.kernel32
         place = f"\\Sessions\\{session}\\AppContainerNamedObjects\\{container}"
         text = ctypes.create_unicode_buffer(place)
@@ -188,5 +189,6 @@ class WindowsSweepApi:
         )
         if status >= 0:
             kernel32.CloseHandle(folder)
-        # 只有「沒有這個名稱」才算不在；打不開、上層不見了，都照還在算
-        return status & _STATUS_MASK != _NAME_NOT_FOUND
+            return True
+        # 只有「沒有這個名稱」才算不在；打不開、上層不見了，都是看不出來
+        return False if status & _STATUS_MASK == _NAME_NOT_FOUND else None

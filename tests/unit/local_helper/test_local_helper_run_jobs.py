@@ -160,6 +160,8 @@ class _Helper:
         records.save_baseline(scan)
         self.grants.finish_executable(cage.name, None)
         until = RunUntil(mono=clock, wall=self._wall)
+        # 主視窗每一輪都會續；這裡沒有主視窗
+        until.window.allow_for(1e9)
         self.watch = FolderWatch(
             look=self._look,
             mounts=self.grants.mount_roots,

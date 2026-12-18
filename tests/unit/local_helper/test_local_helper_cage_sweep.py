@@ -20,6 +20,8 @@ class FakeApi:
     stubborn: set[int] = field(default_factory=set)
     ended: list[int] = field(default_factory=list)
     asked: int = 0
+    # Windows 說不出來的時候
+    unsure: bool = False
 
     def processes(self) -> list[Seen]:
         self.asked += 1
@@ -34,9 +36,9 @@ class FakeApi:
         if seen.pid not in self.stubborn:
             del self.containers[seen.pid]
 
-    def leaves_trace(self, container: str) -> bool:
+    def trace(self, container: str) -> bool | None:
         alive = [*self.containers.values(), *self.hidden.values()]
-        return any(belongs_to(sid, container) for sid in alive)
+        return None if self.unsure else any(belongs_to(sid, container) for sid in alive)
 
 
 def _sweep(api: FakeApi, names: list[str], *, members: frozenset[int] = frozenset()) -> object:
@@ -115,6 +117,10 @@ def test_one_that_goes_wrong_does_not_stop_the_rest() -> None:
     api = Broken({7: cage_sid(ONE), 8: cage_sid(ONE)})
     assert _sweep(api, [ONE]).still == {ONE: ("p7.exe（7）",)}
     assert api.ended == [8]
+
+
+def test_not_being_able_to_tell_is_not_clean() -> None:
+    assert _sweep(FakeApi(unsure=True), [ONE]).still == {ONE: ()}
 
 
 def test_not_being_able_to_look_is_not_clean() -> None:

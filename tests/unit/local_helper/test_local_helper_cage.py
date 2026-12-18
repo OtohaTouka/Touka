@@ -10,7 +10,10 @@ from __future__ import annotations
 import copy
 import json
 import shutil
+import threading
+import time
 import tracemalloc
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import PureWindowsPath
 from typing import TYPE_CHECKING, Any
@@ -51,6 +54,7 @@ from touka_local.cages import (
 from touka_local.errors import InUse, Refused
 from touka_local.exec_records import ExecRecords
 from touka_local.grants import LIST_BROKEN, LIST_UNREADABLE, Environment, Grant, GrantBook
+from touka_local.run_until import RunCages
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -170,6 +174,9 @@ class World:
         self.clock = clock
         self.api = FakeApi(fs)
         self.waiting: list[Callable[[], None]] = []
+        # 裡面的程式還沒收乾淨的籠子
+        self.unsettled: set[str] = set()
+        self.running = RunCages(lambda: None)
         self.restart()
 
     def restart(self) -> None:
@@ -195,6 +202,8 @@ class World:
             exec_locations=lambda _path, _also=(): None,
             exec_records=self.records,
             cage_ready=cage_is_ready(self.api, ME),
+            unsettled=lambda: frozenset(self.unsettled),
+            running=self.running,
         )
         self.book.set_mount_roots([])
         self.keeper = CageKeeper(
@@ -204,6 +213,7 @@ class World:
             user=ME,
             clock=self.clock,
             spawn=self.waiting.append,
+            unsettled=lambda: frozenset(self.unsettled),
         )
 
     def settle(self, rounds: int = 4) -> None:
@@ -680,7 +690,7 @@ def test_a_folder_that_is_no_longer_the_same_cannot_be_used(world, spoil) -> Non
 
 def test_not_knowing_the_mounts_is_a_pause_not_a_reason_to_reopen(world) -> None:
     grant = world.open()
-    world.book._mounts_known = False
+    world.book._mounts = None
     assert world.book.snapshot()[1] == [(grant, False)]
     assert not world.book.needs_reopening(grant)
     # 同時也少了籠子：還沒連上 Touka 時開放不了，先不叫人去開
@@ -1651,3 +1661,225 @@ def test_any_system_call_that_fails_while_taking_it_back(world, number) -> None:
         "." not in name for name in left
     ]
     assert len(left) <= 1
+
+
+# --- 裡面的程式還沒收乾淨（PR 4c-2）---------------------------------------------
+
+
+def _running(world: World) -> str:
+    """開放好、正在跑的。"""
+    world.open()
+    (cage,) = world.book.cages()
+    world.unsettled.add(cage.name)
+    return cage.name
+
+
+def test_a_running_cage_does_not_lock_itself_out(world) -> None:
+    _running(world)
+    (grant,) = world.book.grants()
+    assert world.book.is_usable(grant)
+
+
+def test_taking_it_back_tidies_at_once_and_again_when_the_programs_are_gone(world) -> None:
+    """等停乾淨才整理的話，停不掉的程式就一直讀寫得到；只整理一遍的話，中間新建的沒人整理。"""
+    name = _running(world)
+    opened = world.table(name)
+    world.api.perms[_inside("output")] = opened.folder + "(A;;FA;;;WD)"
+    world.book.remove("ComfyUI")
+    world.settle(1)
+    assert world.perm("main.py") == world.table().file
+    (cage,) = world.book.cages()
+    assert (cage.state, cage.identity) == (CLOSING, True)
+    assert (cage.left, cage.left_count) == (("output",), 1)
+    assert world.api.identities == {name}
+    # 還沒收乾淨：不重做，也不刪身分
+    changed = len(world.api.log)
+    world.settle(3)
+    assert len(world.api.log) == changed
+    # 第一遍之後才出現的
+    world.fs.add_file(f"{COMFY}\\late.txt")
+    world.api.perms[_inside("late.txt")] = opened.file + "(A;;FA;;;WD)"
+    world.unsettled.clear()
+    world.settle(2)
+    assert world.perm("late.txt") == world.table().file
+    (cage,) = world.book.cages()
+    assert (cage.state, cage.identity) == (SPENT, False)
+    # 第一遍看到的，第二遍已經看不出來：要合起來
+    assert (cage.left, cage.left_count) == (("output", "late.txt"), 2)
+    assert world.api.identities == set()
+
+
+def test_what_both_rounds_see_is_counted_once(world) -> None:
+    name = _running(world)
+    world.api.denied.add(_inside("main.py"))
+    world.book.remove("ComfyUI")
+    world.settle(1)
+    world.restart()
+    world.settle(1)
+    world.unsettled.discard(name)
+    world.settle(2)
+    (cage,) = world.book.cages()
+    assert (cage.left, cage.left_count) == (("main.py",), 1)
+
+
+def test_the_place_stays_taken_until_the_programs_are_gone(world) -> None:
+    """整理做不了（資料夾被換過）也一樣：還有程式活著的位置不能開放給別的用途。"""
+    _running(world)
+    world.api.ids[_key(COMFY)] = 999
+    world.book.remove("ComfyUI")
+    world.settle(2)
+    (cage,) = world.book.cages()
+    world.book.change_cage(cage.name, state=SPENT)
+    with pytest.raises(Refused, match="cage_busy"):
+        world.book.add(COMFY, writable=False, scan=world.scan())
+    world.unsettled.clear()
+    world.settle(1)
+    world.book.add(COMFY, writable=False, scan=world.scan())
+
+
+def _until_stopped(world: World, monkeypatch, after: float | None) -> None:
+    """每等一次就過一秒；``after`` 秒後裡面的程式都沒了。"""
+    began = world.clock.now
+
+    def wait(_seconds: float) -> None:
+        world.clock.now += 1
+        if after is not None and world.clock.now - began >= after:
+            world.unsettled.clear()
+
+    monkeypatch.setattr("touka_local.cages.time.sleep", wait)
+
+
+def test_reopening_waits_until_the_old_programs_are_gone(world, monkeypatch) -> None:
+    old = _running(world)
+    world.api.perms[_inside("")] = world.table().root
+    _until_stopped(world, monkeypatch, 3)
+    world.open()
+    cages = {cage.name: cage.state for cage in world.book.cages()}
+    assert cages.pop(old) == SPENT
+    assert list(cages.values()) == [READY]
+
+
+def test_reopening_says_so_when_they_do_not_go_away(world, monkeypatch) -> None:
+    old = _running(world)
+    world.api.perms[_inside("")] = world.table().root
+    _until_stopped(world, monkeypatch, None)
+    with pytest.raises(Refused) as caught:
+        world.open()
+    assert caught.value.code == "cage_not_stopped"
+    assert world.api.identities == {old}
+
+
+# --- 哪些籠子可以跑（PR 4c-2）------------------------------------------------
+
+
+def _number(world: World) -> int | None:
+    name = world.book.cage_at(COMFY)
+    return None if name is None else world.running.number(name)
+
+
+def test_it_may_run_only_once_it_is_saved(world, monkeypatch) -> None:
+    seen = []
+    save = world.book._save
+
+    def look(*given: Any) -> None:
+        seen.append([world.running.number(cage.name) for cage in given[1]])
+        save(*given)
+
+    monkeypatch.setattr(world.book, "_save", look)
+    world.open()
+    assert seen == [[None], [None]]
+    assert _number(world) is not None
+
+
+@pytest.mark.parametrize("how", ["window", "touka"])
+def test_taking_it_back_stops_it_while_someone_else_is_saving(world, how) -> None:
+    """別的存檔卡住、拿著名單的鎖：按了收回還是馬上停，畫面與租約要看的也都讀得到。"""
+    world.open()
+    (cage,) = world.book.cages()
+    before = world.running.number(cage.name)
+    holding, go_on = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with world.book._lock:
+            holding.set()
+            assert go_on.wait(20)
+
+    take = (
+        (lambda: world.book.remove("ComfyUI"))
+        if how == "window"
+        else (lambda: world.book.shrink("ComfyUI", COMFY, "remove"))
+    )
+    threads = [threading.Thread(target=hold, daemon=True), threading.Thread(target=take)]
+    threads[0].start()
+    assert holding.wait(10)
+    threads[1].start()
+    try:
+        end = time.monotonic() + 10
+        while world.running.number(cage.name) is not None and time.monotonic() < end:
+            time.sleep(0.005)
+        assert world.running.number(cage.name) is None
+
+        def read() -> list[object]:
+            book = world.book
+            book.set_mount_roots([])
+            looks = (book.grants, book.cages, book.snapshot, book.mount_roots, book.mounts_known)
+            return [look() for look in (*looks, book.helper_is_exposed, book.paused_names)]
+
+        with ThreadPoolExecutor(1) as pool:
+            assert len(pool.submit(read).result(timeout=10)) == 7
+        assert world.running.number(cage.name) is None
+    finally:
+        go_on.set()
+        for thread in threads:
+            thread.join(10)
+    assert world.running.number(cage.name) is None
+    assert world.book.grants() == []
+    assert before is not None
+
+
+def test_taking_back_something_else_changes_nothing(world) -> None:
+    world.open()
+    before = _number(world)
+    with pytest.raises(Refused, match="not_found"):
+        world.book.shrink("ComfyUI", "D:\\Other", "remove")
+    world.book.remove("nothing")
+    assert _number(world) == before
+
+
+def test_a_mount_over_the_folder_stops_it(world) -> None:
+    """Touka 回報這個資料夾掛進了容器：停；之後拿掉了，號碼也和以前不同。"""
+    world.open()
+    first = _number(world)
+    world.book.set_mount_roots([])
+    assert _number(world) == first
+    world.book.set_mount_roots([f"{COMFY}\\output"])
+    assert _number(world) is None
+    world.book.set_mount_roots([])
+    assert _number(world) not in {None, first}
+
+
+def test_it_waits_for_the_mounts(world) -> None:
+    """小幫手剛啟動：還不知道哪裡會被容器碰到。"""
+    world.open()
+    (cage,) = world.book.cages()
+    fresh = RunCages(lambda: None)
+    book = GrantBook(
+        world.folder / "grants.json",
+        fs=world.fs,
+        env=world.book._env,
+        drive_type=lambda _anchor: "fixed",
+        exec_records=world.records,
+        running=fresh,
+    )
+    book.save_again()
+    assert fresh.number(cage.name) is None
+    book.set_mount_roots([])
+    assert fresh.number(cage.name) is not None
+
+
+def test_reopening_gives_another_cage_another_number(world) -> None:
+    world.open()
+    first = _number(world)
+    world.api.perms[_inside("")] = world.table().root
+    world.open()
+    assert _number(world) not in {None, first}

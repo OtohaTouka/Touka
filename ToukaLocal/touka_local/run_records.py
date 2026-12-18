@@ -34,8 +34,8 @@ RUNS_FOLDER: Final = "runs"
 _FORMAT: Final = 1
 # 每小時 120 件、7 天、每件 16 KiB
 MAX_LOG_BYTES: Final = 320 * 1024 * 1024
-# 這個租約與上一個
-_KEPT_LOGS: Final = 2
+# 這個租約的之外，再留上一個的
+_KEPT_LOGS: Final = 1
 _START: Final = "start"
 _END: Final = "end"
 WHY_RESTARTED: Final = "restarted"
@@ -178,4 +178,4 @@ class RunLog:
         for run in sorted(self._open):
             self._end(run, None, WHY_RESTARTED)
         self._open.clear()
-        keep_newest(self._folder, _KEPT_LOGS - 1)
+        keep_newest(self._folder, _KEPT_LOGS, besides=self._file(lease))

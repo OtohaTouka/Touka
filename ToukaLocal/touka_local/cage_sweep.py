@@ -43,8 +43,8 @@ class SweepApi(Protocol):
     def end(self, seen: Seen) -> None:
         """結束這個程序。"""
 
-    def leaves_trace(self, container: str) -> bool:
-        """還有這個籠子的權杖活著。"""
+    def trace(self, container: str) -> bool | None:
+        """還有沒有這個籠子的權杖活著；看不出來是 None。"""
 
 
 class Swept(NamedTuple):
@@ -80,7 +80,8 @@ def sweep(api: SweepApi, cages: Iterable[str], members: Callable[[], frozenset[i
                 logger.warning("a program of a cage could not be ended")
     still = {}
     for name, container in wanted.items():
-        if api.leaves_trace(container):
+        # 看不出來的，照還在算
+        if api.trace(container) is not False:
             left = [seen for seen in found.get(name, ()) if api.container_of(seen)]
             still[name] = tuple(f"{seen.name}（{seen.pid}）" for seen in left[:_MAX_NAMED])
     return Swept(still)

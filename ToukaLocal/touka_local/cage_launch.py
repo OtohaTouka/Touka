@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import secrets
@@ -32,6 +33,8 @@ INPUT_DESK: Final = "input"
 STATION_RIGHTS: Final = 0x20327
 # 籠子在自己的桌面：讀、建視窗與選單、列舉、寫。沒有攔鍵盤、側錄、切換畫面
 CAGE_DESK_RIGHTS: Final = 0x200C7
+# 桌面的讀取、WinSta0 的列舉桌面：剛好都是最低的那一位
+_READ: Final = 0x1
 _SYSTEM: Final = "S-1-5-18"
 _EVERYONE: Final = "S-1-1-0"
 _ALL_PACKAGES: Final = "S-1-15-2-1"
@@ -231,7 +234,9 @@ class Desks:
         """沒有程式在跑的籠子關掉桌面；一個都沒有時拿掉 WinSta0 那一條。"""
         for cage in [name for name in self._open if name not in in_use]:
             _name, desk = self._open.pop(cage)
-            self._api.close_desk(desk)
+            # 一個關不掉，別的照樣要關、WinSta0 那一條照樣要拿掉
+            with contextlib.suppress(OSError):
+                self._api.close_desk(desk)
         if in_use or not self._note.station:
             return
         security = self._api.station_security()
@@ -269,13 +274,13 @@ class Launcher:
         api: LaunchApi,
         *,
         desks: Desks,
-        leaves_trace: Callable[[str], bool],
+        trace: Callable[[str], bool | None],
         environ: Mapping[str, str],
         local_app_data: str,
     ) -> None:
         self._api = api
         self._desks = desks
-        self._leaves_trace = leaves_trace
+        self._trace = trace
         self._environ = environ
         self._local = local_app_data
 
@@ -306,8 +311,8 @@ class Launcher:
             if not self._api.in_job(started.process, job):
                 problem = "job"
             held.append(self._api.asking_token(started.process))
-            # 之後靠這個看它是不是都沒了：現在一定要看得到，不然以後永遠會說「乾淨」
-            if not self._leaves_trace(container):
+            # 之後靠這個看它是不是都沒了：現在一定要真的看得到，不然以後永遠會說「乾淨」
+            if self._trace(container) is not True:
                 problem = "trace"
             problem = problem or self._reaches(held[-1], desk)
         except BaseException:
@@ -349,10 +354,13 @@ class Launcher:
         for name, security in screens.items():
             if security is not None and ask(token, security, acl.DESK_RIGHTS):
                 return name
-        if ask(token, station, acl.STATION_MAPPING) & ~STATION_RIGHTS:
-            return "station"
         own = self._api.desk_security(desk)
-        if own is None or ask(token, own, acl.DESK_RIGHTS) & ~CAGE_DESK_RIGHTS:
+        # 這兩個一定要碰得到一點：什麼都問不到的話，上面那幾項也不算數
+        rights = ask(token, station, acl.STATION_MAPPING)
+        if rights & ~STATION_RIGHTS or not rights & _READ:
+            return "station"
+        rights = 0 if own is None else ask(token, own, acl.DESK_RIGHTS)
+        if rights & ~CAGE_DESK_RIGHTS or not rights & _READ:
             return "own desktop"
         return None
 

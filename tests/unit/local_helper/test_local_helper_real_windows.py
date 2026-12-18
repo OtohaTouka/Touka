@@ -1016,6 +1016,15 @@ def test_a_cancelled_quit_says_why(shown_window, monkeypatch) -> None:
     assert "先不關" in window._notice.cget("text")
 
 
+def test_every_round_says_that_stop_can_still_be_pressed(main_window) -> None:
+    """主視窗卡住、人按不到停止的話，程式最多再跑兩分鐘（ADR-0353 PR 4c-2）。"""
+    window, _switches, _helper = main_window
+    cell = window._service.until.window
+    assert not cell.look().allowed
+    window._tick()
+    assert cell.look().allowed
+
+
 def test_the_switch_is_saved_when_ticked(main_window) -> None:
     window, switches, helper = main_window
     window._following.set(True)
@@ -1687,7 +1696,7 @@ def test_one_without_a_cage_has_to_be_opened_again(main_window, monkeypatch) -> 
 
 def _with_cages(window, *cages: Cage) -> None:
     with window._grants._lock:
-        window._grants._cages = list(cages)
+        window._grants._put(window._grants.grants(), list(cages))
 
 
 def test_what_was_not_tidied_stays_on_the_list_until_you_have_seen_it(
@@ -1736,7 +1745,7 @@ def test_one_that_was_stopped_but_not_saved_leaves_the_list_at_once(
 
     def gone(_name: str) -> None:
         with book._lock:
-            book._grants = []
+            book._put([], book.cages())
         raise Refused("stopped_not_saved")
 
     monkeypatch.setattr(book, "remove", gone)

@@ -71,8 +71,10 @@ class FakeApi:
     exempt: frozenset[str] = frozenset()
     station: list[bytes] = field(default_factory=lambda: [acl.allow(LOGON, 0xF037F)])
     desks: dict[int, bytes] = field(default_factory=dict)
-    # 籠子的權杖去問，每一種東西得到什麼
-    reach: dict[str, int] = field(default_factory=dict)
+    # 籠子的權杖去問，每一種東西得到什麼；別的都是零
+    reach: dict[str, int] = field(
+        default_factory=lambda: {"station": STATION_RIGHTS, "own": CAGE_DESK_RIGHTS}
+    )
     inside: bool = True
     locked: bool = False
     jobs_work: bool = True
@@ -205,7 +207,7 @@ def launcher(api: FakeApi, desks: Desks) -> Launcher:
     return Launcher(
         api,
         desks=desks,
-        leaves_trace=lambda sid: sid == SID,
+        trace=lambda sid: sid == SID or None,
         environ={"PATHEXT": ".EXE", "OPENAI_API_KEY": "secret", "programdata": "P:/Data"},
         local_app_data=LOCAL,
     )
@@ -317,15 +319,20 @@ def test_a_program_that_is_not_what_was_asked_for(
     assert api.open == {*taken, *api.desks}
 
 
-def test_outside_the_job_or_without_a_trace(api: FakeApi, desks: Desks) -> None:
-    blind = Launcher(
-        api, desks=desks, leaves_trace=lambda _sid: False, environ={}, local_app_data=LOCAL
-    )
+def _with_trace(api: FakeApi, desks: Desks, seen: bool | None) -> Launcher:
+    return Launcher(api, desks=desks, trace=lambda _sid: seen, environ={}, local_app_data=LOCAL)
+
+
+@pytest.mark.parametrize("seen", [False, None])
+def test_without_a_trace_it_does_not_run(api: FakeApi, desks: Desks, seen: bool | None) -> None:
+    """現在就看不到的話，之後會一直說「都沒了」。"""
+    blind = _with_trace(api, desks, seen)
     assert _refused(lambda: blind.create(ORDER, _none)) == "run_not_caged"
+
+
+def test_outside_the_job_it_does_not_run(api: FakeApi, desks: Desks) -> None:
     api.inside = False
-    fine = Launcher(
-        api, desks=desks, leaves_trace=lambda _sid: True, environ={}, local_app_data=LOCAL
-    )
+    fine = _with_trace(api, desks, seen=True)
     assert _refused(lambda: fine.create(ORDER, _none)) == "run_not_caged"
 
 
@@ -339,25 +346,29 @@ def test_outside_the_job_or_without_a_trace(api: FakeApi, desks: Desks) -> None:
         {"station": STATION_RIGHTS | 0x8},
         {"own": CAGE_DESK_RIGHTS | 0x8},
         {"own": CAGE_DESK_RIGHTS | 0x100},
+        # 連自己的都問不到：問法有問題，前面的「碰不到」不能信
+        {"station": 0},
+        {"own": 0},
+        {"station": 0, "own": 0},
     ],
 )
 def test_a_program_that_could_reach_the_users_screen(
     api: FakeApi, launcher: Launcher, reach: dict[str, int]
 ) -> None:
-    api.reach = reach
+    api.reach |= reach
     assert _refused(lambda: launcher.create(ORDER, _none)) == "run_not_caged"
 
 
 def test_the_same_question_again_while_it_runs(api: FakeApi, launcher: Launcher) -> None:
     """跑的期間有人改了桌面的權限、把籠子加進可以連回自己的名單：看得出來。鎖定畫面不算。"""
-    api.reach = {"station": STATION_RIGHTS, "own": CAGE_DESK_RIGHTS}
     launched = launcher.create(ORDER, _none)
     assert launcher.look_again(launched) is None
     api.locked = True
     assert launcher.look_again(launched) is None
     api.reach["default"] = 0x41
     assert launcher.look_again(launched) == "default desktop"
-    api.reach.clear()
+    del api.reach["default"]
+    assert launcher.look_again(launched) is None
     api.exempt = frozenset({SID})
     assert launcher.look_again(launched) == "loopback"
 
@@ -412,6 +423,19 @@ def test_only_my_entry_is_taken_out(desks: Desks, api: FakeApi, steps: list[str]
     assert api.desks == {}
     assert api.station == [*before, acl.allow("S-1-5-21-9-9-9-500", 0x1)]
     assert steps[-2:] == ["station", "note False"]
+
+
+def test_a_desktop_that_does_not_close_keeps_nothing_else(desks: Desks, api: FakeApi) -> None:
+    before = list(api.station)
+    desks.enter(CAGE)
+    desks.enter(OTHER)
+
+    def stuck(_desk: int) -> None:
+        raise OSError(170, "desktop")
+
+    api.close_desk = stuck  # type: ignore[method-assign]
+    desks.leave(set())
+    assert api.station == before
 
 
 def test_an_entry_that_was_there_before_stays(desks: Desks, api: FakeApi, note: Note) -> None:

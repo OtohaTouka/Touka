@@ -213,11 +213,12 @@ def whole_lines(path: Path) -> Iterator[bytes]:
                 yield line[:-1]
 
 
-def keep_newest(folder: Path, count: int) -> None:
-    """資料夾裡只留最近改過的幾個檔；刪不掉的下次再刪。"""
+def keep_newest(folder: Path, count: int, *, besides: Path) -> None:
+    """``besides`` 以外，資料夾裡只留最近改過的幾個檔；刪不掉的下次再刪。"""
     if folder.exists():
-        files = sorted(folder.iterdir(), key=lambda file: file.stat().st_mtime, reverse=True)
-        for old in files[count:]:
+        others = [file for file in folder.iterdir() if file != besides]
+        others.sort(key=lambda file: file.stat().st_mtime, reverse=True)
+        for old in others[count:]:
             with contextlib.suppress(OSError):
                 old.unlink()
 
