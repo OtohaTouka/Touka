@@ -59,8 +59,8 @@ _STATES: Final = frozenset({MAKING, READY, CLOSING, SPENT})
 WHOLE_FOLDER: Final = -1
 RETRY_SECONDS: Final = 30.0
 _WAIT_SECONDS: Final = 0.2
-# 重新開放時，等上一個籠子的程式收乾淨最多這麼久；正常一兩秒
-_SETTLE_SECONDS: Final = 15.0
+# 重新開放時，等上一個籠子的程式收乾淨最多這麼久；正常一兩秒。比「還沒停乾淨」的期限（30 秒）長一點
+_SETTLE_SECONDS: Final = 35.0
 
 
 @dataclass(frozen=True)

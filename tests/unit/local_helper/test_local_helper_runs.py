@@ -238,7 +238,8 @@ class World:
 
 @pytest.fixture
 def world(tmp_path: Path, clock: Any, monkeypatch: pytest.MonkeyPatch) -> World:
-    for name in ("_STOP_SECONDS", "_LOOK_SECONDS", "_SETTLE_STEP_SECONDS", "_FOLLOW_SECONDS"):
+    waits = "_STOP_SECONDS _LOOK_SECONDS _LOOK_UNCLEAN_SECONDS _SETTLE_STEP_SECONDS _FOLLOW_SECONDS"
+    for name in waits.split(" "):
         monkeypatch.setattr(runs_module, name, 0)
     return World(tmp_path, clock)
 
@@ -911,18 +912,120 @@ def test_another_lease_does_not_get_the_output(world: World) -> None:
 # --- 收乾淨 ---
 
 
-def test_the_next_program_does_not_wait_for_the_sweep(world: World) -> None:
-    """剛跑完、還沒找：不算還沒停乾淨；同一個籠子又開始跑時，找到的不算數。"""
-    first = world.start()
-    world.job(first).alive.clear()
+def _lingering(world: World, looks: int = 10**6) -> None:
+    """跑完一個，看不到程式，但 Windows 的記號再找 ``looks`` 次才消失。"""
+    world.job(world.start()).alive.clear()
     world.step()
+    world.windows.escaped[ONE] = ()
+    really = world.windows.sweep
+
+    def look(*given: Any) -> Swept:
+        if len(world.windows.swept) >= looks:
+            world.windows.escaped.clear()
+        return really(*given)
+
+    object.__setattr__(world.runs._tools, "sweep", look)
+
+
+def test_the_next_program_in_the_same_cage_waits_for_the_last_one(world: World) -> None:
+    """剛跑完、還沒找：不算還沒停乾淨。下一個先找乾淨才開，不用等另一條執行緒。"""
+    _lingering(world, 20)
     assert world.runs.count() == 0
     assert not world.runs.at_rest()
     world.runs.check_room()
     world.start()
-    world.runs.settle_once()
+    assert len(world.windows.swept) == 21
+    assert world.windows.escaped == {}
     assert world.records.unsettled == {ONE}
     assert world.runs.unclean() == []
+
+
+def test_waiting_for_the_last_one_has_an_end(world: World) -> None:
+    """等 10 秒還在就不跑；別的籠子不用等。"""
+    _lingering(world)
+    began = world.clock.now
+    assert _refused(world.start) == "run_settling"
+    assert 10 <= world.clock.now - began < 11
+    world.step()
+    assert world.ends()[-1] == ("not_started", None)
+    assert world.runs.count() == 0
+    assert world.runs.unclean() == []
+    looked = len(world.windows.swept)
+    world.runs.watch_once()
+    world.start(TWO)
+    assert len(world.windows.swept) == looked
+
+
+def test_it_does_not_wait_past_its_own_deadline(world: World) -> None:
+    _lingering(world)
+    began = world.clock.now
+    assert _refused(lambda: world.start(deadline=began + 3)) == "run_settling"
+    assert world.clock.now - began < 4
+
+
+def test_stopping_reaches_one_that_is_still_waiting(world: World) -> None:
+    _lingering(world)
+    really = world.runs._tools.sweep
+
+    def look(*given: Any) -> Swept:
+        if len(world.windows.swept) == 5:
+            world.runs.stop_all()
+        return really(*given)
+
+    object.__setattr__(world.runs._tools, "sweep", look)
+    assert _refused(world.start) == "run_stopped"
+    assert len(world.windows.swept) == 6
+
+
+def test_another_one_still_running_there_is_not_waited_for(world: World) -> None:
+    """別的還在裡面跑（ComfyUI）：記號本來就在，等不到它消失。"""
+    world.start()
+    _lingering(world)
+    world.start()
+    assert world.windows.swept == []
+
+
+def test_only_the_mark_left_is_not_called_unclean_for_a_while(world: World) -> None:
+    """Windows 會晚幾秒才收：看不到程式的話，30 秒內不說；一直不消失才說。"""
+    _lingering(world)
+    began = world.clock.now
+    said: dict[float, bool] = {}
+    really = world.runs._tools.sweep
+
+    def look(*given: Any) -> Swept:
+        said[world.clock.now - began] = bool(world.runs.unclean())
+        return really(*given)
+
+    object.__setattr__(world.runs._tools, "sweep", look)
+    world.runs.settle_once()
+    assert not any(said.values())
+    assert 29 < max(said) < 32
+    assert world.runs.unclean() == [(ONE, ())]
+    assert _refused(world.runs.check_room) == "run_not_stopped"
+
+
+def test_each_cage_has_its_own_time(world: World) -> None:
+    """第二個晚停下來：不能跟著第一個一起說還沒停乾淨；正在跑的也要有人回去重看。"""
+    _lingering(world)
+    second = world.start(TWO)
+    really = world.runs._tools.sweep
+
+    def look(*given: Any) -> Swept:
+        if len(world.windows.swept) == 100:
+            world.windows.escaped[TWO] = ()
+            world.job(second).alive.clear()
+            world.step()
+        return really(*given)
+
+    object.__setattr__(world.runs._tools, "sweep", look)
+    began = world.clock.now
+    world.runs.settle_once()
+    assert world.runs.unclean() == [(ONE, ())]
+    assert world.clock.now - began < 36
+    # 馬上再來，不等下一個 30 秒
+    assert world.runs._sweep.is_set()
+    world.runs.settle_once()
+    assert dict(world.runs.unclean()).keys() == {ONE, TWO}
 
 
 def test_it_is_not_called_unclean_while_still_looking(world: World) -> None:
@@ -990,9 +1093,9 @@ def test_what_got_away_blocks_the_next_one_until_it_is_gone(world: World) -> Non
         return really(*given)
 
     object.__setattr__(world.runs._tools, "sweep", look)
-    world.runs.settle_once()
-    assert len(said) > 10
-    assert all(said)
+    for _ in range(3):
+        world.runs.settle_once()
+    assert said == [True] * 3
     world.windows.escaped.clear()
     world.runs.settle_once()
     assert world.runs.unclean() == []

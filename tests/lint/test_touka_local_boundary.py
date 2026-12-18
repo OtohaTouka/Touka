@@ -1599,6 +1599,7 @@ _PROGRAM_STEPS = {
     "last_look": {
         ("run_jobs.py", "RunJobs._run"),
         ("runs.py", "Runs._launch"),
+        ("runs.py", "Runs._launch_when_clean"),
         ("runs.py", "Runs.start"),
     },
     # 交給 Runs 的只能是核對過的；誰能說「乾淨了」、誰能停一個

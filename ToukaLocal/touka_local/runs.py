@@ -18,6 +18,7 @@ import contextlib
 import logging
 import secrets
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final, NamedTuple, Protocol
 
@@ -51,12 +52,19 @@ _STOPPER_LATE_SECONDS: Final = 5.0
 # 跟著程式的那條看了這麼多圈（約 30 秒），停止那條都沒動過，就自己停
 _STOPPER_GONE_ROUNDS: Final = 300
 _LOOK_SECONDS: Final = 30.0
+# 說了還沒停乾淨之後：乾淨了要快點解除
+_LOOK_UNCLEAN_SECONDS: Final = 5.0
 # 重看過一次可以再跑幾下（停止那條執行緒每秒一下，電腦睡著時不算）
 _LOOK_LASTS_BEATS: Final = 90
 # 主視窗這麼多下沒有動過，人就按不到停止
 _WINDOW_LASTS_BEATS: Final = 120
+# 停下來這麼久還看得到籠子的程式（或找不成）就說還沒停乾淨
 _SETTLE_SECONDS: Final = 5.0
+# 看不到程式、只剩 Windows 的記號：Windows 自己會晚幾秒才收（2026-12-18 量到 3 秒以上），等久一點
+_TRACE_SECONDS: Final = 30.0
 _SETTLE_STEP_SECONDS: Final = 0.2
+# 同一個籠子的下一個程式，最多等上一個收乾淨這麼久
+_WAIT_SECONDS: Final = 10.0
 # 這次登入的視窗資源 Windows 最多給 65,536 個，全部的程式共用：快用完就停，不然人按不到停止
 _MAX_SCREEN_OBJECTS: Final = 45_000
 # 按了停止這麼久 Job 還不空：核心的 I/O 收不完
@@ -172,6 +180,8 @@ class _Run:
     approved: Approved
     # 建立還沒回來：只標記，不收尾
     starting: bool = True
+    # 還在等同一個籠子的上一個收乾淨，什麼都還沒開
+    waiting: bool = True
     job: int = 0
     handles: list[int] = field(default_factory=list)
     launched: Launched | None = None
@@ -213,7 +223,7 @@ class Runs:
         self._lock = threading.Lock()
         self._runs: dict[str, _Run] = {}
         self._starts: collections.deque[float] = collections.deque()
-        # 跑完的程式的權杖：只有收乾淨的那條執行緒用，也由它關
+        # 跑完的程式的權杖：收乾淨的時候關
         self._tokens: list[int] = []
         self._stops = 0
         # 停止那條執行緒醒著數了幾下（一秒一下），與主視窗上次動的時候是第幾下：電腦睡著的時間不算
@@ -226,6 +236,9 @@ class Runs:
         self._sweep = threading.Event()
         # 剛啟動：上次沒收乾淨的，找過一輪之前都算還在
         self._unclean: Mapping[str, tuple[str, ...]] = dict.fromkeys(tools.records.unsettled, ())
+        # 停下來、還沒收乾淨的籠子，各從什麼時候開始等；這一輪找不找得成
+        self._since: dict[str, float] = {}
+        self._blind = False
         self._told: set[str] = set()
 
     def work(self) -> None:
@@ -319,8 +332,7 @@ class Runs:
                 raise Refused("helper_busy") from exc
             raise
         try:
-            with self._launching:
-                self._launch(run, last_look)
+            self._launch_when_clean(run, last_look)
         except OSError as exc:
             logger.exception("a program in a cage could not be started")
             raise Refused("run_failed") from exc
@@ -332,11 +344,36 @@ class Runs:
             run.wake.set()
         return run.id
 
+    def _launch_when_clean(self, run: _Run, last_look: Callable[[], None]) -> None:
+        """同一個籠子的上一個收乾淨才開：一個接一個跑的話，躲起來的程式永遠不會被發現。"""
+        deadline = min(run.approved.deadline, self._clock() + _WAIT_SECONDS)
+        while True:
+            with self._launching:
+                if self._unclean or not self._settling(run.approved.cage):
+                    return self._launch(run, last_look)
+            with self._lock:
+                why = run.why or self._why_stop(run)
+            if why:
+                raise Refused(_REFUSALS.get(why, "run_late"))
+            if self._clock() >= deadline:
+                raise Refused("run_settling")
+            if self._settle():
+                time.sleep(_SETTLE_STEP_SECONDS)
+
+    def _settling(self, cage: str) -> bool:
+        """上一個停了還沒收乾淨，而且沒有別的在裡面跑（有的話分不出記號是誰的）。"""
+        return cage in self._records.unsettled and cage not in self._busy()
+
+    def _busy(self) -> set[str]:
+        with self._lock:
+            return {run.approved.cage for run in self._active() if not run.waiting}
+
     def _launch(self, run: _Run, last_look: Callable[[], None]) -> None:
         approved = run.approved
         if self._unclean:
             raise Refused("run_not_stopped")
         self._records.add(approved.cage)
+        run.waiting = False
 
         def take(job: int) -> None:
             with self._lock:
@@ -524,14 +561,19 @@ class Runs:
     # --- 收乾淨 ---
 
     def settle_once(self) -> None:
-        """收乾淨那條執行緒的一圈：有程式跑完就馬上醒，不然每 30 秒一次。"""
-        self._sweep.wait(_LOOK_SECONDS)
+        """收乾淨那條執行緒的一圈：有程式跑完就馬上醒，不然每 30 秒（還沒停乾淨時 5 秒）一次。"""
+        self._sweep.wait(_LOOK_UNCLEAN_SECONDS if self._unclean else _LOOK_SECONDS)
         self._sweep.clear()
         self._look_again()
         self._records.save_again()
-        deadline = self._clock() + _SETTLE_SECONDS
-        while self._settle(late=self._clock() >= deadline):
-            self._sweep.wait(_SETTLE_STEP_SECONDS)
+        began = self._clock()
+        while self._settle():
+            waited = self._clock() - began
+            if waited >= _TRACE_SECONDS + _SETTLE_SECONDS:
+                # 一直有新的停下來：先回去重看正在跑的，馬上再來
+                self._sweep.set()
+                break
+            self._sweep.wait(_SETTLE_STEP_SECONDS if waited < _SETTLE_SECONDS else _STOP_SECONDS)
             self._sweep.clear()
         # 磁碟可能卡住：找完才寫
         self._tools.log.save_again()
@@ -556,12 +598,12 @@ class Runs:
             elif not fine and run.running:
                 self._mark(run, SCREEN)
 
-    def _settle(self, *, late: bool) -> bool:
+    def _settle(self) -> bool:
         """找一輪，乾淨的拿掉紀錄。回傳要不要等一下再找。"""
         with self._launching:
+            busy = self._busy()
             with self._lock:
                 tokens, self._tokens = self._tokens, []
-                busy = {run.approved.cage for run in self._active()}
                 stuck = {
                     run.approved.cage
                     for run in self._active()
@@ -572,23 +614,31 @@ class Runs:
             waiting = self._records.unsettled - busy
             # 還有別的在跑的籠子也要找：逃出去的照樣結束，只是它乾不乾淨要等停下來才看得出來
             left = self._still_there(waiting) if self._records.unsettled else {}
+            now = self._clock()
+            self._since = {cage: self._since.get(cage, now) for cage in left}
             self._unclean = dict.fromkeys(stuck, ()) | {
-                cage: programs for cage, programs in left.items() if late or cage in self._unclean
+                cage: programs
+                for cage, programs in left.items()
+                if cage in self._unclean
+                or now - self._since[cage]
+                >= (_SETTLE_SECONDS if programs or self._blind else _TRACE_SECONDS)
             }
             if waiting - left.keys():
                 self._records.settle(waiting - left.keys())
             self._guarded("tidying after", lambda: self._tools.desks.leave(busy))
-        return bool(left) and not late
+            return bool(left.keys() - self._unclean.keys())
 
     def _still_there(self, waiting: frozenset[str]) -> Mapping[str, tuple[str, ...]]:
         """哪些籠子還有程式。找不成的照還在算。"""
         left: Mapping[str, tuple[str, ...]] = dict.fromkeys(waiting, ())
+        self._blind = True
 
         def look() -> None:
             nonlocal left
             everyone = self._records.unsettled.union(self._tools.cages())
             still = self._tools.sweep(everyone, self._members).still
             left = {cage: programs for cage, programs in still.items() if cage in waiting}
+            self._blind = False
 
         self._guarded("looking for", look)
         return left

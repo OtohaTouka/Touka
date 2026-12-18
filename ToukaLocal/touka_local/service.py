@@ -194,6 +194,10 @@ _MODEL_MESSAGES: Final = {
         "Something an earlier command started is still running and could not be stopped, so "
         "nothing new can start. Tell the user to look at the local helper window."
     ),
+    "run_settling": (
+        "What the last command in that folder started is still being cleaned up. "
+        "Wait a few seconds and try again."
+    ),
     "run_too_many": "Four programs are already running. Wait for one to end or stop one.",
     "run_too_often": "Too many commands were started in the last hour. Try again later.",
     "run_stopped": "The user stopped everything while this command was starting.",
