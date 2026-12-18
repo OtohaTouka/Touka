@@ -176,8 +176,7 @@ _MODEL_MESSAGES: Final = {
     "run_no_subfolder": "There is no such subfolder, it is a link, or its path is too long.",
     "run_patch_folder": (
         "The files every command needs could not be put in place. Something on the computer may be "
-        "holding them: try again. If it keeps happening, the user can find the details in the helper "
-        "log."
+        "holding them: try again. If it keeps happening, the user can find why in the helper log."
     ),
     "run_command_text": (
         "The command or its input has characters a person cannot see, such as control characters, "

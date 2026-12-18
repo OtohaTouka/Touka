@@ -1569,7 +1569,7 @@ _CAGE_STEPS = {
     "create_identity": {("cages.py", "CageKeeper._make")},
     "delete_identity": {("cages.py", "CageKeeper._delete_identity")},
     "lock_folder": {
-        ("cage_folder.py", "SharedFolder.ready"),
+        ("cage_folder.py", "SharedFolder._put_back"),
         ("cages.py", "<module>"),
         ("cages.py", "CageKeeper._make"),
     },
@@ -1906,7 +1906,7 @@ _SWITCH_STEPS = {
     # 版本資料夾只有安裝程式與更新放、只有換上新版之後刪；另一個是給籠子讀的補丁
     "place_files": {
         ("cage_folder.py", "<module>"),
-        ("cage_folder.py", "SharedFolder.ready"),
+        ("cage_folder.py", "SharedFolder._put_back"),
         ("install.py", "install_version"),
         ("update_desk.py", "<module>"),
         ("update_desk.py", "bring"),
