@@ -540,7 +540,7 @@ async def _execute(ctx: PipelineContext, *, enforce: bool = True) -> tuple[dict,
     protocols = _ExecutorProtocols()
     ctx["advertised_tools"] = AdvertisedTools(native=frozenset(), mcp={("private", "lookup")})
     queue: asyncio.Queue = asyncio.Queue()
-    executor = ToolExecutor(protocols, {}, {}, {}, enforce_advertised=enforce)
+    executor = ToolExecutor(protocols, {}, {}, enforce_advertised=enforce)
     result = await executor.execute_to_queue(
         "private__lookup", {"q": "x"}, "req-t1", ctx, queue, call_id="c1"
     )
@@ -580,7 +580,7 @@ async def test_debug_execute_is_not_subject_to_the_check(gates):
 
 async def test_known_tool_names_include_the_user_scoped_tools_listed_this_turn():
     names = await guard_service.collect_known_tool_names(
-        {"read": object()}, {}, {}, None, extra_names=frozenset({"private__lookup"})
+        {"read": object()}, {}, None, extra_names=frozenset({"private__lookup"})
     )
     assert names == {"read", "private__lookup"}
 

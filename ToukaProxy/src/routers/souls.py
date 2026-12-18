@@ -125,8 +125,7 @@ async def _edit_create_unclaimed(identity: AgentIdentity) -> bool:
     """用編輯建立新資料夾時，名字是否不屬於任何代理人（ADR-0326）.
 
     除了看板用的判斷，名字還在某人的擁有清單或模型清單（``models.json``）裡，就是在修復資料夾
-    不見的既有靈魂：舊東西是它的，不清。模型清單看全部，停用、離線的也算（``get_model_ids`` 只回
-    開啟且在線的，不能用）。
+    不見的既有靈魂：舊東西是它的，不清。模型清單看全部，停用、離線的也算。
     """
     if not await mission_boards.new_board_unclaimed(identity, refuse_claimed=False):
         return False

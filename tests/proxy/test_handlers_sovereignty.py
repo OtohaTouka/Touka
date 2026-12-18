@@ -22,7 +22,6 @@ def mock_context():
         "protocol_manager": MagicMock(),
         "tool_registry": {},
         "memory_tool_registry": {},
-        "plugin_registry": {},
     }
 
 

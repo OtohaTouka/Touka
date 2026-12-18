@@ -47,10 +47,3 @@ class HumanModelHandler:
 
         yield yield_delta(message)
         yield "data: [DONE]\n\n"
-
-    async def generate_tool_calls(
-        self, _request: Any, _ctx: dict[str, Any]
-    ) -> list[dict[str, Any]]:
-        """人類代理不主動產生工具調用。
-        """
-        return []

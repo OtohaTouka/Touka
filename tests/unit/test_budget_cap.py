@@ -171,7 +171,6 @@ async def test_claude_handler_stops_autonomous_loop_when_over_budget():
         "protocol_manager": MagicMock(),
         "tool_registry": {"vault_tools": tool_mock},
         "memory_tool_registry": {},
-        "plugin_registry": {},
         "request_id": request_id,
         "t0": 0.0,
         "agent_id": "Charlie",

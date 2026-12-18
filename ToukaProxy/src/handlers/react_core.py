@@ -301,7 +301,6 @@ async def run_react_loop(  # noqa: PLR0915
     protocol_manager = context.get("protocol_manager")
     tool_registry = context.get("tool_registry")
     memory_tool_registry = context.get("memory_tool_registry")
-    plugin_registry = context.get("plugin_registry")
     request_id = context.get("request_id")
     t0 = context.get("t0", get_current_epoch())
     agent_id = context.get("agent_id")
@@ -322,7 +321,6 @@ async def run_react_loop(  # noqa: PLR0915
         protocol_manager,
         tool_registry,
         memory_tool_registry,
-        plugin_registry,
         enforce_advertised=True,
     )
     # 模型迴圈只執行這一輪列給模型的工具：開關沒開就在送出上游之前停下（不用 assert）。
@@ -704,7 +702,7 @@ async def run_react_loop(  # noqa: PLR0915
         response_text = adapter.extract_final_text(state, final_raw)
         # 已知工具集走 guard_service SSOT——涵蓋動態 MCP 工具（禁令 59(c)）。
         all_known_tools = await guard_service.collect_known_tool_names(
-            tool_registry, memory_tool_registry, plugin_registry, protocol_manager,
+            tool_registry, memory_tool_registry, protocol_manager,
             extra_names=context.get("user_scoped_tool_names"),
         )
         hallucination_warnings = guard_service.detect_tool_hallucinations(

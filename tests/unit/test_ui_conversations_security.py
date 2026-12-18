@@ -247,7 +247,7 @@ async def test_real_tool_layer_and_executor_refuse_incognito(
     await conversation_db.ui("ordinary", "allowed-ui")
     conversation_db.legacy("allowed-legacy")
     executor = ToolExecutor(
-        None, {"memory_tools": gateway.memory_tools}, {}, {}, enforce_advertised=True
+        None, {"memory_tools": gateway.memory_tools}, {}, enforce_advertised=True
     )
     results = []
     for incognito in (False, True):

@@ -267,7 +267,6 @@ async def _run_tool(
         protocol_manager=None,
         tool_registry={name: recorder},
         memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
     actor = AgentIdentity.for_role(agent_id="ProjectProbe", role="Owner", is_human=False)

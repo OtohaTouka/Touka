@@ -40,8 +40,7 @@ def _openai_context(**over):
     ctx = {
         "api_key": "fake", "url": "http://fake", "provider": "OpenAI",
         "custom_connection": False,  # 直接呼叫 handler：明寫不是自訂連線（R-3b ① L4）
-        "protocol_manager": MagicMock(), "tool_registry": {}, "memory_tool_registry": {},
-        "plugin_registry": {}, "request_id": "req-fv", "t0": 0.0, "agent_id": "Charlie",
+        "protocol_manager": MagicMock(), "tool_registry": {}, "memory_tool_registry": {}, "request_id": "req-fv", "t0": 0.0, "agent_id": "Charlie",
         "identity": AgentIdentity.for_role(agent_id="Charlie", role="Owner", capabilities=["*"]),
         "is_toukasoul": False, "session_id": "sess-fv", "model": "gpt-4",
     }
@@ -72,7 +71,7 @@ async def test_tool_executor_error_includes_detail(monkeypatch):
         "src.utils.async_db.session_service.get_session_by_id",
         AsyncMock(return_value=None),
     )
-    te = ToolExecutor(None, {"boom": boom_tool}, {}, {}, enforce_advertised=False)
+    te = ToolExecutor(None, {"boom": boom_tool}, {}, enforce_advertised=False)
     ctx = {
         "identity": AgentIdentity.for_role(agent_id="Charlie", role="Owner", capabilities=["*"]),
         "session_id": "s",
@@ -141,7 +140,7 @@ async def test_gemini_handler_injects_degraded_warning(monkeypatch):
     request.messages = []
     ctx = {
         "gemini_api_key": "fake", "protocol_manager": MagicMock(), "tool_registry": {},
-        "memory_tool_registry": {}, "plugin_registry": {}, "request_id": "req-fv-g", "t0": 0.0,
+        "memory_tool_registry": {}, "request_id": "req-fv-g", "t0": 0.0,
         "agent_id": "Charlie",
         "identity": AgentIdentity.for_role(agent_id="Charlie", role="Owner", capabilities=["*"]),
         "is_toukasoul": False, "session_id": "sess-fv-g", "model": "gemini-2.5-flash",

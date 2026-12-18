@@ -446,11 +446,10 @@ async def list_all_tools(
     ctx = request.app.state.context
     tools_dict = {}
     
-    # 整合來源：1. 內建工具, 2. 記憶工具, 3. 插件
+    # 整合來源：1. 內建工具, 2. 記憶工具
     schemas_and_categories = [
         ("builtin_tools_schema", "系統核心"),
         ("memory_tools_schema", "記憶層"),
-        ("plugin_schemas", "擴充插件")
     ]
     
     for key, category in schemas_and_categories:
@@ -539,7 +538,6 @@ async def get_tools_stats(
     return {
         "builtin_schemas": ctx.get("builtin_tools_schema", []),
         "memory_schemas": ctx.get("memory_tools_schema", []),
-        "plugin_schemas": ctx.get("plugin_schemas", []),
         "mcp_schemas": mcp_schemas,
         "tool_companions": {tool: list(names) for tool, names in TOOL_COMPANIONS.items()},
     }

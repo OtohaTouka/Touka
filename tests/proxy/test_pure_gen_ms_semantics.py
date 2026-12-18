@@ -43,7 +43,6 @@ def _base_ctx(**extra) -> dict:
         "protocol_manager": MagicMock(get_all_tools=AsyncMock(return_value=[])),
         "tool_registry": {},
         "memory_tool_registry": {},
-        "plugin_registry": {},
         "request_id": "req_timing",
         "t0": 1000.0,
         "agent_id": "Sumi",

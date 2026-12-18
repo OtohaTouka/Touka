@@ -696,7 +696,7 @@ async def test_tool_hooks_see_the_arguments_the_model_sent(monkeypatch, hooks):
     )
     mcp = _FakeMcp()
     executor = ToolExecutor(
-        protocol_manager=mcp, tool_registry={}, memory_tool_registry={}, plugin_registry={},
+        protocol_manager=mcp, tool_registry={}, memory_tool_registry={},
         enforce_advertised=False,
     )
     ctx = {"identity": _SOUL, "auth_level": "Manual", "session_id": None}
@@ -719,7 +719,7 @@ async def test_a_vault_jailed_tool_is_refused_before_any_hook_runs(monkeypatch, 
     )
     mcp = _FakeMcp(vault_jail_arg="base_dir")
     executor = ToolExecutor(
-        protocol_manager=mcp, tool_registry={}, memory_tool_registry={}, plugin_registry={},
+        protocol_manager=mcp, tool_registry={}, memory_tool_registry={},
         enforce_advertised=False,
     )
     ctx = {"identity": _SOUL, "auth_level": "Manual", "session_id": None}
@@ -745,8 +745,7 @@ async def test_an_mcp_tool_called_by_its_bare_name_matches_its_full_names(
         lambda _ctx: PolicyDecision(effect="ALLOW", reason="test-allow"),
     )
     executor = ToolExecutor(
-        protocol_manager=_FakeMcp("docs"), tool_registry={}, memory_tool_registry={},
-        plugin_registry={}, enforce_advertised=False,
+        protocol_manager=_FakeMcp("docs"), tool_registry={}, memory_tool_registry={}, enforce_advertised=False,
     )
     ctx = {"identity": _SOUL, "auth_level": "Manual", "session_id": None}
     async with asyncio.timeout(_WAIT_S):

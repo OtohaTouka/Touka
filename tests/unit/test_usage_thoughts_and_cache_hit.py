@@ -105,7 +105,7 @@ def _loop_ctx(rid: str, agent_id: str) -> dict[str, Any]:
     return {
         "gemini_api_key": "fake-key", "agent_id": agent_id,
         "protocol_manager": MagicMock(get_all_tools=AsyncMock(return_value=[])),
-        "tool_registry": {}, "memory_tool_registry": {}, "plugin_registry": {},
+        "tool_registry": {}, "memory_tool_registry": {},
         "request_id": rid, "t0": 0.0, "identity": AgentIdentity.for_role(agent_id, "Owner"),
     }
 

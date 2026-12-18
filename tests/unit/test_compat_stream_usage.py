@@ -60,7 +60,7 @@ def _ctx(rid: str, **extra: Any) -> dict:
     return {"provider": "Grok", "url": "https://api.x.test/v1/chat/completions",
             "custom_connection": False,  # 直接呼叫 handler：明寫不是自訂連線（R-3b ① L4）
             "api_key": "fake-key", "protocol_manager": MagicMock(), "tool_registry": {},
-            "memory_tool_registry": {}, "plugin_registry": {}, "request_id": rid, "t0": 0.0,
+            "memory_tool_registry": {}, "request_id": rid, "t0": 0.0,
             "agent_id": "Sumi", "identity": _IDENTITY, **extra}
 
 

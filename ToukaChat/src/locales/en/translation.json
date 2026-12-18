@@ -1011,7 +1011,7 @@
       "search_placeholder": "Search tools (name, category)...",
       "no_results": "No tools match your search",
       "empty_title": "No system tools available yet",
-      "empty_hint": "Check that ToukaProxy has loaded its tools and plugins correctly"
+      "empty_hint": "Check that ToukaProxy has loaded its tools correctly"
     },
     "theme_settings_tab": {
       "theme_mode_heading": "Appearance",

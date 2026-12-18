@@ -106,7 +106,7 @@ def _ctx(agent_id: str, **extra) -> dict:
         "api_key": "fake-key", "url": "http://fake-api.test", "provider": "OpenAI",
         "custom_connection": False,  # 直接呼叫 handler：明寫不是自訂連線（R-3b ① L4）
         "protocol_manager": MagicMock(get_all_tools=AsyncMock(return_value=[])),
-        "tool_registry": {}, "memory_tool_registry": {}, "plugin_registry": {},
+        "tool_registry": {}, "memory_tool_registry": {},
         "request_id": f"req-acct-{agent_id}", "t0": 0.0, "agent_id": agent_id,
         "identity": _identity(agent_id), "is_toukasoul": True,
         "session_id": f"sess-acct-{agent_id}",

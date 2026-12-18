@@ -97,4 +97,3 @@ strict = true
 "ToukaProxy/src/services/process_registry.py" = ["TID251"] # 進程樹終止基建：taskkill 子程序（其為進程管理層本身，無法繞 src.tools.terminal）
 "ToukaProxy/src/utils/mcp_sentinels.py" = ["TID251"] # MCP env 哨兵純路徑 SSOT：get_app_data_dir 為 app-data 根存取、純路徑運算無 I/O
 "ToukaProxy/diag_models.py" = ["TID251"]
-"ToukaProxy/plugin_manager.py" = ["TID251"]

@@ -172,14 +172,13 @@ def _build_identity(agent_id: str, role: str | None = None) -> AgentIdentity:
 def _episode_ctx() -> dict[str, Any]:
     """子 loop 執行所需最小 ctx：真實 builtin registry（工具真的執行）。
 
-    v1 邊界：不掛 MCP（protocol_manager=None）、無 memory/plugin registry；
+    v1 邊界：不掛 MCP（protocol_manager=None）、無 memory registry；
     Claude 原生 brain 需另備 anthropic_client——v1 走 OpenAI 相容供應商
     （與 live_select_only 相同的文件化限制）。
     """
     return {
         "tool_registry": tool_registry,
         "memory_tool_registry": {},
-        "plugin_registry": {},
         "protocol_manager": None,
         "is_toukasoul": False,
         "enable_autonomy": False,

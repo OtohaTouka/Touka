@@ -1,7 +1,7 @@
 """統一工具審批 broker（hitl-unification H2）。
 
 泛化 ``routers/terminal.py`` 的審批機殼（asyncio.Event＋單發解算＋逾時自動拒）成
-Gate-2 全家族（原生／memory／plugin／MCP／終端）共用的同步 HITL 通道：
+Gate-2 全家族（原生／memory／MCP／終端）共用的同步 HITL 通道：
 
 - **請求面**：``tool_executor`` 對 CONFIRM 決策先 ``register`` 再把
   ``tool_approval_request`` 事件（tool_events 封套）推進**當前聊天 SSE 佇列**——

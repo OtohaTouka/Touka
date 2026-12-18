@@ -261,7 +261,7 @@ async def _execute(
     monkeypatch.setattr(
         "src.utils.async_db.session_service.session_binding", AsyncMock(return_value=None)
     )
-    executor = ToolExecutor(None, {name: handler}, {}, {}, enforce_advertised=False)
+    executor = ToolExecutor(None, {name: handler}, {}, enforce_advertised=False)
     return await executor.execute_to_queue(
         name,
         args,

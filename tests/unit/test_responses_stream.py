@@ -395,7 +395,7 @@ async def test_cancel_waits_until_upstream_is_closed(monkeypatch):
 
 def _loop_ctx(rid: str) -> dict:
     return {**_CTX, "protocol_manager": MagicMock(get_all_tools=AsyncMock(return_value=[])),
-            "tool_registry": {}, "memory_tool_registry": {}, "plugin_registry": {},
+            "tool_registry": {}, "memory_tool_registry": {},
             "request_id": rid, "t0": 0.0, "agent_id": "Sumi",
             "identity": AgentIdentity.for_role("Sumi", "Owner")}
 

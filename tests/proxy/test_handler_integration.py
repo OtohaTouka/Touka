@@ -21,7 +21,6 @@ def mock_context():
         "protocol_manager": MagicMock(),
         "tool_registry": {},
         "memory_tool_registry": {},
-        "plugin_registry": {},
         "request_id": "test_req_123",
         "t0": 0.0,
         "agent_id": "Charlie",

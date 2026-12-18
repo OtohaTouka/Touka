@@ -151,7 +151,7 @@ def _ctx(native: set[str], **extra: Any) -> PipelineContext:
 async def _run(tools: dict, name: str, ctx: PipelineContext, args: dict) -> ToolUsage:
     used = ToolUsage()
     queue: asyncio.Queue = asyncio.Queue()
-    executor = ToolExecutor(None, tools, {}, {}, enforce_advertised=True)
+    executor = ToolExecutor(None, tools, {}, enforce_advertised=True)
     await executor.execute_to_queue(
         name, dict(args), "req-t3", ctx, queue, call_id="c1", actually_used_tools=used
     )
@@ -211,7 +211,7 @@ async def _run_registries(
 ) -> tuple[ToolUsage, str]:
     used = ToolUsage()
     queue: asyncio.Queue = asyncio.Queue()
-    executor = ToolExecutor(None, tools, memory_tools, {}, enforce_advertised=True)
+    executor = ToolExecutor(None, tools, memory_tools, enforce_advertised=True)
     result = await executor.execute_to_queue(
         name, dict(args), "req-t3", ctx, queue, call_id="c1", actually_used_tools=used
     )

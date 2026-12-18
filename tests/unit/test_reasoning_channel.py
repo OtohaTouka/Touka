@@ -62,7 +62,6 @@ def ctx():
         "protocol_manager": MagicMock(),
         "tool_registry": {},
         "memory_tool_registry": {},
-        "plugin_registry": {},
         "request_id": "req_reasoning_t1",
         "t0": 0.0,
         "agent_id": "Charlie",

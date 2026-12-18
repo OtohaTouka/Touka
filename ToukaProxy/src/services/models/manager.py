@@ -106,10 +106,6 @@ class ModelManager:
         self.load_initial_config()
         logger.info("🛡️ ModelManager test state reset.")
 
-    def _get_config_path(self, filename: str) -> str:
-        """此方法已廢棄，請直接傳送檔名至 config_utils。"""
-        return filename
-
     def _load_blacklist(self) -> None:
         filename = "models_blacklist.json"
         if config_utils.config_exists(filename):
@@ -613,63 +609,6 @@ class ModelManager:
         except Exception:
             logger.exception("Failed to run health check")
 
-
-    def prune_offline_models(self, threshold_seconds: int = 86400 * 7) -> None:
-        """清理長時間不見的離線模型。
-        
-        實施 L1 保護：只要物理靈魂目錄存在，即受保護而不被清理。
-        """
-        now_epoch = get_current_epoch()
-        original_count = len(self._models_cache)
-        
-        def should_keep(m: dict[str, Any]) -> bool:
-            """判斷模型是否應該保留在快取中.
-
-            Args:
-                m (dict[str, Any]): 模型資訊字典。
-
-            Returns:
-                bool: 若模型應被保留則回傳 True，否則回傳 False。
-            """
-            if m.get("enabled"):
-                return True
-            if m.get("owned_by") in ("touka", "proxy"):
-                return True
-            
-            # 硬執法：保護已發現的靈魂代理人 (L1 Protection)
-            agent_ids = {a["id"] for a in agent_service.get_all_agents()}
-            m_id = m.get("id", "")
-            if m_id in agent_ids:
-                return True
-            # 兼容舊版前綴 ID 的保護
-            if m_id.startswith("ToukaSoul") and m_id[9:] in agent_ids:
-                return True
-
-            if "last_seen" in m:
-                last_seen = m["last_seen"]
-                if isinstance(last_seen, (int, float)):
-                    if now_epoch - last_seen < threshold_seconds:
-                        return True
-                elif isinstance(last_seen, str):
-                    try:
-                        from datetime import UTC, datetime
-                        ls_dt = datetime.fromisoformat(last_seen)
-                        if ls_dt.tzinfo is None:
-                            ls_dt = ls_dt.replace(tzinfo=UTC)
-                        if now_epoch - ls_dt.timestamp() < threshold_seconds:
-                            return True
-                    except Exception:
-                        logger.debug("Failed to parse last_seen ISO format, ignoring.")
-                return False
-            return False
-
-        self._models_cache = [m for m in self._models_cache if should_keep(m)]
-        
-        pruned_count = original_count - len(self._models_cache)
-        if pruned_count > 0:
-            logger.info(f"🧹 Pruned {pruned_count} obsolete offline models from cache.")
-            self._save_config()
-
     def set_models(self, models: list[dict[str, Any]]) -> None:
         """設定模型快取。"""
         self._models_cache = [_sanitize_model_descriptor(model) for model in models]
@@ -860,12 +799,5 @@ class ModelManager:
             deleted_any = True
             
         return deleted_any
-
-    def get_model_ids(self) -> list[str]:
-        """僅回傳開啟且在線的模型供對話使用。"""
-        return [
-            m["id"] for m in self.get_models() 
-            if m.get("enabled") and m.get("status") == "online"
-        ]
 
 # 移除了全域實體以避免單例衝突，請透過 src.services.models.model_manager 存取
