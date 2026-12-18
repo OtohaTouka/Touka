@@ -40,7 +40,7 @@
 - 0.11.0（ADR-0353 PR 4a，2026-12-17，Touka 資料夾的權限檢查）：太寬時不能開租約，主視窗多一行說明、「複製指令」「重新檢查」。不改協議，主視窗按「更新到 0.11.0」就好。更新後要看：那一行的排版、貼指令之後 30 秒內消失、Docker 與 Touka 照常、電腦睡醒後不會再通知一次；收緊 `D:\Touka` 由維護者自己貼，要用系統管理員身分；貼完唯讀抽查深層的檔有沒有都收緊（系統管理員身分改得到是推得的）。收緊後容器照常讀寫已經用測試資料夾試過（2026-12-17），沒試過容器跑著的時候收緊。
 - 0.12.0（ADR-0353 PR 4b，2026-12-17，籠子與資料夾的權限，**不發布**）：`RELEASABLE` 是 False、`STATE_FORMAT` 是 2，使用者的小幫手停在 0.11.0，到 PR 7 才一起發。改籠子的系統呼叫或權限表時，`test_local_helper_cage_windows.py` 要在 Windows 本機跑（CI 只有 Linux）；自動測試不建真的身分，真的籠子照每一批實測先列清楚、維護者同意才跑。
 - 0.13.0（ADR-0353 PR 4c-1，2026-12-18，收得到跑程式的工作，**不發布**）：`run`、`run_output`、`run_stop` 小幫手看得懂、核對完一律回 `not_supported`；租約檔格式 4、確認框寫明擋不住什麼。新增會停掉程式的原因時，寫進 `run_until.py` 對應的那一格；要扣掉電腦睡著時間的放 `runs.py` 的 `_why_stop`。不要再長出第三個地方。
-- 0.14.0（ADR-0353 PR 4c-2，2026-12-18，籠子裡真的跑程式，**不發布**）：`runs.py` 開始、停止、收乾淨，`STATE_FORMAT` 是 3。停止的路（`stop_programs`）只能拿 `runs` 自己的鎖，不能加會等磁碟或別人的東西。要多給籠子能力（`CAPABILITIES`）先過資安審查再問維護者。改 `cage_launch_api.py`、`cage_sweep_api.py`、`cage_boot.py` 時，`tests/unit/local_helper/` 的 `*_windows.py` 要在 Windows 本機跑；真的開籠子只有實測腳本，跑之前先問維護者。接著做 4d（核准視窗）。
+- 0.14.0（ADR-0353 PR 4c-2，2026-12-18，籠子裡真的跑程式，**不發布**）：`runs.py` 開始、停止、收乾淨，`STATE_FORMAT` 是 3。停止的路（`stop_programs`）只能拿 `runs` 自己的鎖，不能加會等磁碟或別人的東西。指令用 `cmd` 跑、不支援 PowerShell：要多給籠子能力（`CAPABILITIES`）先過資安審查再問維護者。`cage-python` 資料夾的權限只能設它自己，設到上一層會把配對權杖開放給所有沙箱程式。改 `cage_launch_api.py`、`cage_sweep_api.py`、`cage_boot.py` 時，`tests/unit/local_helper/` 的 `*_windows.py` 要在 Windows 本機跑；真的開籠子只有實測腳本，跑之前先問維護者。接著做 4d（核准視窗）。
 - OneDrive 資料夾本身會不會帶雲端佔位屬性沒有實測。如果會，整個 OneDrive 底下都會當連結拒絕，試行時留意。
 
 ## 也和這裡有關
