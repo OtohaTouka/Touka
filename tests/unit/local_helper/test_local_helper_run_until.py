@@ -300,7 +300,7 @@ def test_the_reason_it_ended_is_not_mixed_up(lease: Lease) -> None:
 
 class Folder:
     def __init__(self, clocks: Clocks, until: RunUntil) -> None:
-        self.mounts: tuple[str, ...] | None = ("D:\\work",)
+        self.mounts: tuple[str, ...] | None = ("work-1",)
         self.verdict = Verdict(None)
         self.cell = until.folder
         self.watch = FolderWatch(
@@ -339,7 +339,7 @@ def test_a_folder_others_can_change_stops_everything(folder: Folder, code: str) 
 def test_moving_the_mounts_stops_until_it_is_looked_at_again(folder: Folder) -> None:
     folder.watch.look_now()
     folder.watch.problem()
-    folder.mounts = ("E:\\work",)
+    folder.mounts = ("work-2",)
     folder.watch.problem()
     assert not folder.cell.look().allowed
     folder.watch.look_now()
