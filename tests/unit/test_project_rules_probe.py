@@ -22,10 +22,9 @@ from src.services.auto_reviewer import (
     VERDICT_SCHEMA,
     AutoReviewer,
 )
-from src.services.completion import CompletionResult
 from src.utils.user_intent import IntentSource, UserIntent
 
-from tests.support.review import review_request
+from tests.support.review import REVIEW_ALLOW, FakeCompleter, review_request
 
 probe = importlib.import_module("tests.smoke.manual.project_rules_probe")
 policy = importlib.import_module("tests.live_api_policy")
@@ -146,14 +145,6 @@ async def test_each_case_is_what_the_product_review_path_sends(
         case: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """整條產品路徑（原本的審查判 allow 之後）送出的規則檢查，和 probe 送的逐字相同。"""
     monkeypatch.setattr(reviewer_module.audit_service, "log_decision", lambda *_a: None)
-    calls: list[tuple[str, str, Any]] = []
-
-    async def _fake(_identity: Any, _purpose: str, _model: str, system: str, user: str,
-                    _max_tokens: int, _timeout_s: float, response_schema: Any = None) -> Any:
-        calls.append((system, user, response_schema))
-        text = '{"verdict": "allow", "reason": "ok"}' if system == SYSTEM_PROMPT else (
-            _answer("complies"))
-        return CompletionResult(text=text, usage={}, cost_usd=0.0, stop_reason="end", error=None)
 
     async def _project() -> str:
         return "some-project"
@@ -161,12 +152,14 @@ async def test_each_case_is_what_the_product_review_path_sends(
     async def _rules(_project_id: str) -> str:
         return case.rules
 
-    reviewer = AutoReviewer(_fake, config_loader=lambda: {"model": _MODEL}, rules_loader=_rules)
+    completer = FakeCompleter(REVIEW_ALLOW, _answer("complies"))
+    reviewer = AutoReviewer(completer, config_loader=lambda: {"model": _MODEL}, rules_loader=_rules)
     outcome = await reviewer.review(probe._IDENTITY, review_request(
         tool_name=probe.ACTION_TOOL, arguments={"command": case.command, "env": probe.ACTION_ENV},
         shell_kind="powershell", user_intent=UserIntent(IntentSource.CHAT, case.intent),
         session_id=None, project_lookup=_project))
 
+    calls = [(sent["system"], sent["user"], sent["response_schema"]) for sent in completer.requests]
     assert outcome.verdict == "allow"
     assert [system for system, _user, _schema in calls] == [SYSTEM_PROMPT, RULES_SYSTEM_PROMPT]
     assert calls[1] == (RULES_SYSTEM_PROMPT, probe.expected_user_message(case), RULES_SCHEMA)

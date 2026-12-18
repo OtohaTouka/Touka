@@ -6,12 +6,12 @@ its model into "the review failed, ask a person", so a plain ``TypeError`` would
 
 from __future__ import annotations
 
-import dataclasses
 import inspect
+from typing import TYPE_CHECKING
 
 import pytest
 from src.models.identity import AgentIdentity
-from src.services.auto_reviewer import AutoReviewer, BreakerCell, ReviewRequest
+from src.services.auto_reviewer import AutoReviewer, BreakerCell
 from src.services.completion import complete_once
 
 from tests.support.review import (
@@ -23,6 +23,9 @@ from tests.support.review import (
     make_command_reviewer,
     review_request,
 )
+
+if TYPE_CHECKING:
+    from src.models.policy import PolicyContext
 
 SOUL = AgentIdentity.for_role(agent_id="ReviewSupport", role="Owner", is_human=False)
 CALL = (SOUL, "review", "claude-haiku-5-5", "system text", "user text", 300, 7.0)
@@ -92,18 +95,19 @@ def test_a_request_takes_any_field_and_never_shares_its_cell() -> None:
     assert review_request(breaker=None).breaker is None
     with pytest.raises(TypeError):
         review_request(conversation_key="gone since ADR-0354")
-    assert dataclasses.is_dataclass(ReviewRequest)
 
 
-async def test_the_command_reviewer_uses_the_turns_session(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(("given", "session"), [({}, "s-ctx"), ({"session_id": "s-own"}, "s-own")])
+async def test_the_command_reviewer_uses_the_turns_session_unless_told(
+    monkeypatch: pytest.MonkeyPatch, given: dict, session: str
 ) -> None:
-    seen: list[tuple] = []
+    seen: list[PolicyContext] = []
     monkeypatch.setattr(
-        "src.services.auto_reviewer.audit_service.log_decision", lambda *a: seen.append(a)
+        "src.services.auto_reviewer.audit_service.log_decision",
+        lambda context, _decision: seen.append(context),
     )
     completer = FakeCompleter()
-    review = make_command_reviewer(_reviewer(completer), SOUL, {"session_id": "s-ctx"})
+    review = make_command_reviewer(_reviewer(completer), SOUL, {"session_id": "s-ctx"}, **given)
     assert (await review("pytest -q")).verdict == "allow"
     assert "pytest -q" in completer.sent[0][1]
-    assert seen
+    assert [context.environment["session_id"] for context in seen] == [session]
