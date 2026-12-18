@@ -149,6 +149,7 @@ _CONTAINER_WORDS: Final = frozenset({"docker", "docker-compose", "podman"})
 _CONTAINER_STOP: Final = frozenset({"up", "down", "stop", "restart", "kill", "rm", "prune"})
 _DELETE_WORDS: Final = frozenset({"rm", "rmdir", "rd", "del", "erase", "remove-item", "ri"})
 _MOVE_WORDS: Final = frozenset({"mv", "move", "move-item", "mi", "ren", "rename", "rename-item"})
+_PATH_BACKSLASH_RE: Final = re.compile(r"\\(?=[\w.])")  # D:\proj 的反斜線是路徑；\( \; 是跳脫
 _HOME_WORDS: Final = frozenset({"~", "$home", "${home}", "%userprofile%", "$env:userprofile"})
 _FIND_NAME_FILTERS: Final = frozenset({"-name", "-iname", "-path", "-ipath", "-regex", "-iregex"})
 _FIND_EXEC: Final = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
@@ -286,7 +287,8 @@ def _classify_shell(command: str) -> FloorCategory | None:
 
 def _classify_paths(command: str) -> FloorCategory | None:
     segments = [*_SEGMENT_RE.split(command), *_SEGMENT_OR_QUOTE_RE.split(command)]
-    words = [w for segment in segments for w in _command_candidates(segment)]
+    finds = _find_commands(command)
+    words = [*(w for segment in segments for w in _command_candidates(segment)), *finds]
     if any(_is_system_damage(w[0], w[1:]) for w in words) or _piped_delete_wipes(command):
         return "F7"
     tokens = [t for t in _PATH_SPLIT_RE.split(command) if t]
@@ -306,7 +308,9 @@ def _classify_paths(command: str) -> FloorCategory | None:
         return "F4"
     if any(_is_data(p) for p in paths):
         return "F1"
-    targets = [(a, r) for t, r in _root_targets(command) for a in _alias_paths(t, aliases)]
+    starts = [t for w in finds if _removes(w) for t in map(_abs_path, _find_starts(w[1:])) if t]
+    found = [*_root_targets(command), *((t, True) for t in starts)]
+    targets = [(a, r) for t, r in found for a in _alias_paths(t, aliases)]
     return _root_category(targets, data, source, plain)
 
 
@@ -413,6 +417,22 @@ def _find_starts(lowered: list[str]) -> list[str]:
     if any(a in _FIND_NAME_FILTERS for a in lowered):
         return [s for s in starts if any(p != "*" for p in _path_parts(s))]
     return starts
+
+
+def _find_commands(text: str, depth: int = 0) -> list[list[str]]:
+    r"""整句的 ``find``，含內嵌指令與子指令裡的：括號、``{}``、``\;`` 是它的參數，不在那裡切開。
+
+    其他地方把括號當斷句，起點和後面的 ``-delete`` 就不在同一段。拆不了或太長時只剩那一層。
+    """
+    if depth > _F8_DEPTH or len(text) > _F8_PARSE_MAX or "find" not in text.lower():
+        return []
+    text = _PATH_BACKSLASH_RE.sub("/", _CONTINUATION_RE.sub("", text))
+    statements = _shell_statements(text) or _shell_statements(_executed_text(text)) or []
+    inner = [*_substitutions(text), *(t for s in statements for t in _inline_commands(s))]
+    return [
+        *(w for s in statements for w in _f8_candidates(s) if w[0] == "find"),
+        *(w for t in dict.fromkeys(inner) for w in _find_commands(t, depth + 1)),
+    ]
 
 
 def _piped_delete_wipes(command: str) -> bool:
