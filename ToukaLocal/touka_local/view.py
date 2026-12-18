@@ -754,7 +754,7 @@ def tray_tooltip(state: str, reasons: frozenset[str], lease: LeaseStatus | None 
     """滑鼠停在系統匣圖示上的一句話；租約開著時看得出來，還有別的狀況時請人看一下。"""
     text = f"{TRAY_TITLE}：{_tray_words(state)}"
     if lease is not None:
-        text += _TRAY_LEASE_OPEN if lease.paused is None else _TRAY_LEASE_PAUSED
+        text += _TRAY_LEASE_PAUSED if lease.paused else _TRAY_LEASE_OPEN
     return f"{text}，需要你看一下" if reasons - {state} else text
 
 
@@ -896,6 +896,6 @@ def lease_status_text(status: LeaseStatus | None) -> str:
     if status is None:
         return _LEASE_NONE
     text = _LEASE_OPEN.format(left=_time_left(status.remaining))
-    if status.paused is None:
+    if not status.paused:
         return text
-    return text + _LEASE_PAUSED.format(reason=refusal_text(status.paused))
+    return text + _LEASE_PAUSED.format(reason="；".join(map(refusal_text, status.paused)))

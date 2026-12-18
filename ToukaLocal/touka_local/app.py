@@ -52,6 +52,7 @@ from touka_local.presence import (
 )
 from touka_local.rollback import VersionBook
 from touka_local.rollback_panel import RollbackPanel
+from touka_local.run_until import RunUntil
 from touka_local.service import (
     CLOSE_BLOCKED,
     CLOSE_NOW,
@@ -151,6 +152,7 @@ if TYPE_CHECKING:
     from touka_local.grants import Environment, Grant
     from touka_local.lease import LeaseBook
     from touka_local.open_request import OpenRequest
+    from touka_local.run_until import RunCell
     from touka_local.touka_folder import Verdict
     from touka_local.tray import TrayView
     from touka_local.view import ApprovalRow
@@ -1556,7 +1558,9 @@ def _make_update_desk(helper_dir: Path, book: VersionBook) -> UpdateDesk:
     )
 
 
-def _make_folder_watch(env: Environment, fs: RealFs, grants: GrantBook) -> FolderWatch:
+def _make_folder_watch(
+    env: Environment, fs: RealFs, grants: GrantBook, until: RunCell
+) -> FolderWatch:
     """Touka 資料夾的權限檢查（ADR-0353 PR 4a）。讀不到自己是誰時，那一次算檢查不了。"""
 
     def look(mounts: tuple[str, ...] | None) -> Verdict:
@@ -1578,7 +1582,9 @@ def _make_folder_watch(env: Environment, fs: RealFs, grants: GrantBook) -> Folde
             ),
         ).look(mounts)
 
-    return FolderWatch(look=look, mounts=grants.mount_roots, clock=time.monotonic, spawn=_spawn)
+    return FolderWatch(
+        look=look, mounts=grants.mount_roots, clock=time.monotonic, spawn=_spawn, until=until
+    )
 
 
 # 可以跑程式的資料夾的紀錄與基準（ADR-0353 PR 3b）
@@ -1649,7 +1655,8 @@ def main() -> int:
     gate = ApprovalGate(clock=time.monotonic)
     switches = ModeSwitches(helper_dir)
     client = _make_client(settings, switches.decision_key())
-    folder_watch = _make_folder_watch(environment, fs, grants)
+    until = RunUntil(mono=time.monotonic, wall=time.time)
+    folder_watch = _make_folder_watch(environment, fs, grants, until.folder)
     service = HelperService(
         client=client,
         operations=operations,
@@ -1661,6 +1668,7 @@ def main() -> int:
         decision_key=switches.decision_key,
         following=switches.following,
         mode_reset=switches.reset_at,
+        until=until,
     )
     lease = connect_lease(service, helper_dir / LEASE_FILE, wall=time.time, mono=time.monotonic)
     if client is None and settings.token is not None:

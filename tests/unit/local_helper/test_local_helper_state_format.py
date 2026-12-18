@@ -31,7 +31,7 @@ _WRITTEN: dict[str, str] = {
     "exec_records.py:ExecRecords._write": "eb6defee6a3a1c13",
     "exec_records.py:ExecRecords.save_baseline": "2cf0b3433377410e",
     "grants.py:GrantBook._save": "d36ac161b6edcd06",
-    "lease.py:LeaseBook._flush": "d223c1c80059a57d",
+    "lease.py:LeaseBook._flush": "8673031c5f834940",
     "operations.py:Operations._write_journal": "7ca7f06cb648cf11",
     "rollback.py:VersionBook._point_to": "69648841ec019832",
     "settings.py:save_settings": "6964949009beb621",

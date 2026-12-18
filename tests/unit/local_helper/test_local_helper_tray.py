@@ -336,8 +336,8 @@ def _every_reason_set() -> list[frozenset[str]]:
     ]
 
 
-_OPEN_LEASE = LeaseStatus(end=0, remaining=7 * 24 * 3600, paused=None)
-_PAUSED_LEASE = LeaseStatus(end=0, remaining=7 * 24 * 3600, paused=LEASE_NO_CONTACT)
+_OPEN_LEASE = LeaseStatus(end=0, remaining=7 * 24 * 3600, paused=())
+_PAUSED_LEASE = LeaseStatus(end=0, remaining=7 * 24 * 3600, paused=(LEASE_NO_CONTACT,))
 
 
 def test_every_tooltip_fits_the_windows_limit() -> None:

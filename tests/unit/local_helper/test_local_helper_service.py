@@ -30,8 +30,14 @@ from touka_local.lease import (
     AccountUnknown,
 )
 from touka_local.operations import Operations
-from touka_local.protocol import EndLease, Job, PollResponse, ProtocolError
-from touka_local.touka_folder import FOLDER_OPEN
+from touka_local.protocol import (
+    ACCOUNT_BLOCKED,
+    ACCOUNT_UNKNOWN,
+    EndLease,
+    Job,
+    PollResponse,
+    ProtocolError,
+)
 from touka_local.service import (
     CONTACT_LIMIT_SECONDS,
     MAX_JOB_THREADS,
@@ -41,6 +47,8 @@ from touka_local.service import (
     HelperService,
     connect_lease,
 )
+from touka_local.touka_folder import FOLDER_OPEN
+from touka_local.view import lease_status_text, refusal_text
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -450,7 +458,7 @@ class _Lease:
     """假的租約：記下 service 怎麼用它。"""
 
     def __init__(self, order: list[str]) -> None:
-        self.current: tuple[str, int] | None = (LEASE_ID, 3600)
+        self.reported: tuple[str, int] | None = (LEASE_ID, 3600)
         # 開著的編號；暫停時照樣開著，只是不回報
         self.open_id: str | None = LEASE_ID
         self.ended: list[tuple[str, str]] = []
@@ -458,7 +466,7 @@ class _Lease:
         self._order = order
 
     def report(self) -> tuple[str, int] | None:
-        return self.current
+        return self.reported
 
     def recheck(self) -> None:
         self._order.append("recheck")
@@ -468,12 +476,15 @@ class _Lease:
         matched = self.open_id == reported_id
         if matched:
             self.ended.append((reported_id, reason))
-            self.open_id = self.current = None
+            self.open_id = self.reported = None
         return matched
+
+    def current(self) -> tuple[str, str] | None:
+        return None if self.open_id is None else (self.open_id, MARK)
 
     def end_for_pairing_change(self) -> None:
         self.pairing_changes += 1
-        self.current = None
+        self.reported = None
 
 
 @pytest.fixture
@@ -523,14 +534,14 @@ def test_a_null_end_ends_the_lease_reported_this_time(leased, client, lease) -> 
 
 
 def test_a_null_end_without_a_reported_lease_ends_nothing(leased, client, lease) -> None:
-    lease.current = None
+    lease.reported = None
     _run(leased, client, replace(_response(), end_lease=EndLease(lease_id=None)))
     assert lease.ended == []
 
 
 def test_touka_ends_a_paused_lease_too(leased, client, lease) -> None:
     """暫停中、剛重開的小幫手這次沒回報，按編號要結束的照樣結束（對抗式 DEV-B MEDIUM-2）。"""
-    lease.current = None
+    lease.reported = None
     _run(leased, client, replace(_response(), end_lease=EndLease(lease_id=LEASE_ID)))
     assert lease.ended == [(LEASE_ID, REASON_TOUKA)]
 
@@ -538,7 +549,7 @@ def test_touka_ends_a_paused_lease_too(leased, client, lease) -> None:
 def test_another_lease_id_ends_nothing(leased, client, lease) -> None:
     _run(leased, client, replace(_response(), end_lease=EndLease(lease_id="M" * 22)))
     assert lease.ended == []
-    assert lease.current == (LEASE_ID, 3600)
+    assert lease.reported == (LEASE_ID, 3600)
 
 
 def test_the_lease_ends_before_a_job_starts(leased, client, order, monkeypatch) -> None:
@@ -603,19 +614,111 @@ def test_the_real_lease_comes_back_after_a_restart(opened, service, clock, tmp_p
 
 def test_an_exposed_helper_pauses_the_real_lease(opened, service, book, monkeypatch) -> None:
     monkeypatch.setattr(book, "helper_is_exposed", lambda: True)
-    assert opened.status().paused == LEASE_EXPOSED
+    assert opened.status().paused == (LEASE_EXPOSED,)
     assert opened.report() is None
 
 
 def test_unknown_mounts_pause_the_real_lease(opened, book, monkeypatch) -> None:
     monkeypatch.setattr(book, "mounts_known", lambda: False)
-    assert opened.status().paused == LEASE_NO_CONTACT
+    assert opened.status().paused == (LEASE_NO_CONTACT,)
+
+
+# --- 可以跑到什麼時候：「Touka 的消息」那一格（ADR-0353 PR 4c-1） ---
+
+
+def _may_run(service: HelperService) -> bool:
+    return service.until.contact.look().allowed
+
+
+def test_a_fresh_mark_lets_programs_run_for_ten_minutes(service, client, clock) -> None:
+    assert not _may_run(service)
+    _run(service, client, _marked())
+    clock.now += CONTACT_LIMIT_SECONDS - 1
+    assert _may_run(service)
+    clock.now += 1
+    assert not _may_run(service), "沒有人再來問，時間到了照樣停"
+
+
+@pytest.mark.parametrize("account", [None, ACCOUNT_UNKNOWN, ACCOUNT_BLOCKED])
+def test_a_reply_without_a_usable_mark_stops_programs(service, client, account) -> None:
+    _run(service, client, _marked())
+    _run(service, client, replace(_response(), account=account))
+    assert not _may_run(service)
+    _run(service, client, _marked())
+    assert _may_run(service)
+    assert service.until.contact.look().stops == 1
+
+
+@pytest.mark.parametrize("error", [AuthLost(), LeaseNotAccepted()])
+def test_being_turned_away_stops_programs_at_once(service, client, error) -> None:
+    _run(service, client, _marked())
+    _run(service, client, error)
+    assert not _may_run(service)
+
+
+@pytest.mark.parametrize(
+    "error", [ConnectionLost(), NotTouka(), HelloRefused("unpaired"), ToukaOlder()]
+)
+def test_what_anyone_on_this_computer_can_fake_does_not(service, client, clock, error) -> None:
+    """連不上、或還沒確認對方是誰：照 10 分鐘規則，不讓佔住埠的程式一下子就停掉全部。"""
+    _run(service, client, _marked())
+    _run(service, client, error)
+    assert _may_run(service)
+    clock.now += CONTACT_LIMIT_SECONDS
+    assert not _may_run(service)
+
+
+def test_an_exposed_helper_stays_stopped_at_every_poll(service, client, book, monkeypatch) -> None:
+    """標記照常收到，也不能在中間放行一下。"""
+    _run(service, client, _marked())
+    monkeypatch.setattr(book, "helper_is_exposed", lambda: True)
+    allowed: list[float] = []
+    _run(service, client, _marked())
+    monkeypatch.setattr(service.until.contact, "allow_for", allowed.append)
+    _run(service, client, _marked())
+    assert allowed == []
+    assert not _may_run(service)
+
+
+def test_a_new_pairing_stops_programs_and_a_new_port_does_not(opened, service, client) -> None:
+    _run(service, client, _marked())
+    same = _Client()
+    service.replace_client(same)
+    assert _may_run(service)
+    other = _Client()
+    other.fingerprint = "another"
+    service.replace_client(other)
+    assert not _may_run(service)
+
+
+def test_new_mount_roots_reach_the_folder_check_before_anything_is_allowed(
+    service, client, book, monkeypatch
+) -> None:
+    """同一個回覆換了掛載位置：Touka 資料夾那一格先跟著變，才輪到放行。"""
+    order: list[object] = []
+    monkeypatch.setattr(
+        service, "_folder_problem", lambda: order.append(book.mount_roots()) or None
+    )
+    monkeypatch.setattr(service.until.contact, "allow_for", lambda _s: order.append("allow"))
+    _run(service, client, _marked(host_mount_roots=("E:\\new",)))
+    assert order == [("E:\\new",), "allow"]
+
+
+def test_every_reason_for_a_pause_is_shown(opened, service, client, monkeypatch) -> None:
+    """兩件事同時發生時兩個都要看得到，不讓一個蓋掉另一個。"""
+    monkeypatch.setattr(service, "_folder_problem", lambda: FOLDER_OPEN)
+    _run(service, client, _marked(ACCOUNT_UNKNOWN))
+    status = opened.status()
+    assert status.paused == (FOLDER_OPEN, LEASE_ACCOUNT_UNREAD)
+    text = lease_status_text(status)
+    assert refusal_text(FOLDER_OPEN) in text
+    assert refusal_text(LEASE_ACCOUNT_UNREAD) in text
 
 
 def test_an_open_touka_folder_pauses_the_real_lease(opened, service, monkeypatch) -> None:
     before = opened.report()
     monkeypatch.setattr(service, "_folder_problem", lambda: FOLDER_OPEN)
-    assert opened.status().paused == FOLDER_OPEN
+    assert opened.status().paused == (FOLDER_OPEN,)
     assert opened.report() is None
     # 收緊之後自動恢復，是同一張租約
     monkeypatch.setattr(service, "_folder_problem", lambda: None)

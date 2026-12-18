@@ -63,6 +63,7 @@ from touka_local.protocol import (
 )
 from touka_local.revoke import revoke_data, verify_revoke
 from touka_local.run_jobs import RunJobs, RunSources
+from touka_local.run_until import RunUntil
 from touka_local.signing import decision_signature_ok, text_fingerprint
 from touka_local.view import preview_text
 
@@ -159,6 +160,15 @@ _MODEL_MESSAGES: Final = {
     "run_command_text": (
         "The command has characters a person cannot see, such as control characters, "
         "zero-width or right-to-left marks. Only plain text, tabs and line breaks are taken."
+    ),
+    "run_no_lease": (
+        "The user has not started a lease, so programs cannot run on their computer. "
+        "Only the user can start one, from the local helper's tray icon."
+    ),
+    "run_other_lease": "The lease changed. Send the command again.",
+    "run_paused": (
+        "The lease is paused, so nothing can run right now. "
+        "The reason is shown in the local helper window."
     ),
     "run_needs_window": (
         "The user has to approve this command in the local helper window, "
@@ -291,6 +301,7 @@ class HelperService:
         decision_key: Callable[[], bytes | None] = lambda: None,
         following: Callable[[], bool] = lambda: False,
         mode_reset: Callable[[], float | None] = lambda: None,
+        until: RunUntil | None = None,
     ) -> None:
         self._client = client
         self._lease: LeaseSignal | None = None
@@ -304,7 +315,16 @@ class HelperService:
         self._decision_key = decision_key
         self._following = following
         self._mode_reset = mode_reset
-        self._run_jobs = RunJobs(RunSources(key=decision_key, following=following))
+        # 可以跑到什麼時候（ADR-0353 PR 4c-1）：這裡寫「Touka 的消息」那一格
+        self.until = until or RunUntil(mono=clock, wall=operations.wall_time)
+        self._run_jobs = RunJobs(
+            RunSources(
+                key=decision_key,
+                following=following,
+                until=self.until,
+                lease=self._current_lease,
+            )
+        )
         self._previews: dict[str, _Preview] = {}
         self._lock = threading.Lock()
         self._job_slots = threading.BoundedSemaphore(MAX_JOB_THREADS)
@@ -359,6 +379,7 @@ class HelperService:
             after = client.pairing_fingerprint() if client is not None else None
             if before is not None and before != after:
                 self._lease.end_for_pairing_change()
+                self.until.contact.stop()
         with self._lock:
             self._previews.clear()
         self._client = client
@@ -402,6 +423,22 @@ class HelperService:
     def use_lease(self, lease: LeaseSignal) -> None:
         """之後每次 poll 回報它的狀況。"""
         self._lease = lease
+
+    def _current_lease(self) -> tuple[str, str] | None:
+        return self._lease.current() if self._lease is not None else None
+
+    def _contact_changed(self, *, exposed: bool) -> None:
+        """更新「Touka 的消息」那一格：標記能用、小幫手沒被看見，從收到那時起算 10 分鐘。"""
+        seen = self._account
+        if (
+            exposed
+            or isinstance(seen, str)
+            or seen.mark is None
+            or seen.pairing != self.pairing_fingerprint()
+        ):
+            self.until.contact.stop()
+        else:
+            self.until.contact.allow_for(seen.at + CONTACT_LIMIT_SECONDS - self._clock())
 
     def _note_account(self, account: str | None, pairing: str) -> None:
         """記下這次回覆的帳號標記。沒有標記的回覆把舊的也忘掉，不會替舊的重新計時。"""
@@ -447,6 +484,7 @@ class HelperService:
             # 打招呼核對過之後才送權杖；但 401 本身沒有章，打招呼之後才佔到埠的程式也回得出來，
             # 最壞讓小幫手放棄手上的工作、顯示「尚未配對」（只會少做；ADR-0353 後果）
             self.state = STATE_UNPAIRED
+            self.until.contact.stop()
             self._abandon_work()
             self._reporter.connection_lost()
             return False
@@ -470,6 +508,7 @@ class HelperService:
         except LeaseNotAccepted:
             # 退回舊的 Touka 映像：忘掉標記，租約暫停，下一次不帶租約就連得上
             self._account = LEASE_TOUKA_OLD
+            self.until.contact.stop()
             self.state = STATE_OFFLINE
             self._reporter.connection_lost()
             return False
@@ -528,7 +567,10 @@ class HelperService:
             self._lease.recheck()
         self._end_lease_if_asked(response.end_lease, reported)
         self._grants.set_mount_roots(response.host_mount_roots)
+        # 掛載位置可能剛換：Touka 資料夾要重看，那一格馬上跟著變，不等主視窗
+        self._folder_problem()
         exposed = self._grants.helper_is_exposed()
+        self._contact_changed(exposed=exposed)
         self.state = STATE_EXPOSED if exposed else STATE_ONLINE
         if exposed:
             self._abandon_work()
@@ -971,6 +1013,7 @@ def connect_lease(
         ),
         wall=wall,
         mono=mono,
+        until=service.until.lease,
     )
     service.use_lease(lease)
     lease.load()

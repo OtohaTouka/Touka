@@ -31,6 +31,7 @@ from touka_local.paths import (
     related,
     same_path,
 )
+from touka_local.run_until import RunCell
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
@@ -344,7 +345,10 @@ class FolderWatch:
         mounts: Callable[[], tuple[str, ...] | None],
         clock: Clock,
         spawn: Callable[[Callable[[], None]], None],
+        until: RunCell | None = None,
     ) -> None:
+        # 「可以跑到什麼時候」裡這個資料夾的那一格（ADR-0353 PR 4c-1）
+        self._until = until if until is not None else RunCell(clock, clock)
         self._look = look
         self._mounts = mounts
         self._clock = clock
@@ -364,15 +368,21 @@ class FolderWatch:
         return self._shown
 
     def problem(self) -> str | None:
-        """現在為什麼不能有租約；沒問題是 None。還沒看過、太舊、掛載位置變了都算還沒檢查完。"""
-        answer = self._answer
-        if (
-            answer is None
-            or self._clock() - answer.at > ANSWER_LASTS_SECONDS
-            or answer.mounts != self._mounts()
-        ):
-            return FOLDER_UNCHECKED
-        return answer.verdict.code
+        """現在為什麼不能有租約；沒問題是 None。還沒看過、太舊、掛載位置變了都算還沒檢查完。
+
+        每問一次就順便更新可以跑到什麼時候的那一格：主視窗每一輪、每次 poll 都會問。
+        """
+        with self._lock:
+            answer = self._answer
+            left = -1.0
+            if answer is not None and answer.mounts == self._mounts():
+                left = answer.at + ANSWER_LASTS_SECONDS - self._clock()
+            code = FOLDER_UNCHECKED if answer is None or left < 0 else answer.verdict.code
+            if code is None:
+                self._until.allow_for(left)
+            else:
+                self._until.stop()
+        return code
 
     @property
     def working(self) -> bool:

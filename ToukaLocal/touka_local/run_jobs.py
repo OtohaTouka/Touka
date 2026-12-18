@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from touka_local.protocol import Job
+    from touka_local.run_until import RunUntil
 
 _RUN: Final = "run"
 # 為什麼要人按：Touka 給的代碼，用逗號隔開；沒有就是空字串
@@ -42,6 +43,9 @@ class RunSources:
 
     key: Callable[[], bytes | None]
     following: Callable[[], bool]
+    until: RunUntil
+    # 開著的租約的（編號、帳號標記）
+    lease: Callable[[], tuple[str, str] | None]
 
 
 class RunJobs:
@@ -62,6 +66,7 @@ class RunJobs:
         if not self._from.following():
             raise Refused("run_needs_window")
         self._check_stamp(job, args)
+        self._check_lease(args)
 
     def _check_stamp(self, job: Job, args: dict[str, str]) -> None:
         key = self._from.key()
@@ -71,6 +76,17 @@ class RunJobs:
             raise Refused("bad_signature")
         if job.decision.decided_by == DECIDED_BY_HELPER_PROMPT or args["reasons"]:
             raise Refused("run_needs_window")
+
+    def _check_lease(self, args: dict[str, str]) -> None:
+        # 先看能不能跑、再看是哪一個租約：中間換了租約，次數一定不同
+        window = self._from.until.look()
+        lease = self._from.lease()
+        if lease is None:
+            raise Refused("run_no_lease")
+        if lease != (args["lease"], args["account"]):
+            raise Refused("run_other_lease")
+        if not window.allowed:
+            raise Refused("run_paused")
 
 
 def _texts(args: dict[str, Any]) -> dict[str, str]:

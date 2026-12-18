@@ -610,7 +610,7 @@ def test_an_unknown_account_only_pauses(tmp_path, clock, context, why) -> None:
     assert book.report() is None
     status = book.status()
     assert status is not None
-    assert status.paused == why
+    assert status.paused == (why,)
     assert "ended" not in _stored(tmp_path)
     context.unknown = None
     assert book.report() is not None
@@ -1210,13 +1210,13 @@ def test_a_stop_the_person_pressed_is_not_notified() -> None:
     ],
 )
 def test_the_lease_line_shows_what_is_left(remaining: int, text: str) -> None:
-    status = LeaseStatus(end=T0, remaining=remaining, paused=None)
+    status = LeaseStatus(end=T0, remaining=remaining, paused=())
     assert lease_status_text(status) == text
 
 
 def test_the_lease_line_without_a_lease_or_while_paused() -> None:
     assert lease_status_text(None) == "租約：沒有。"
-    paused = LeaseStatus(end=T0, remaining=DAY, paused=LEASE_NO_CONTACT)
+    paused = LeaseStatus(end=T0, remaining=DAY, paused=(LEASE_NO_CONTACT,))
     text = lease_status_text(paused)
     assert text.startswith("租約：還剩 1 天。暫停中：")
     assert refusal_text(LEASE_NO_CONTACT) in text

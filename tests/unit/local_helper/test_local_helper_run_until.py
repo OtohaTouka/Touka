@@ -1,0 +1,357 @@
+"""「可以跑到什麼時候」（ADR-0353 PR 4c-1）：三個來源各寫一格，任何一格停著就不能跑。"""
+
+from __future__ import annotations
+
+import threading
+from typing import TYPE_CHECKING
+
+import pytest
+from touka_local.errors import Refused
+from touka_local.lease import (
+    LEASE_FILE,
+    REASON_PAIRING,
+    REASON_STOPPED,
+    REASON_TOUKA,
+    LeaseBook,
+    LeaseSources,
+)
+from touka_local.run_until import RunUntil
+from touka_local.touka_folder import (
+    ANSWER_LASTS_SECONDS,
+    FOLDER_OPEN,
+    FOLDER_UNREADABLE,
+    FolderWatch,
+    Verdict,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from touka_local.run_until import RunCell
+
+MARK = "a" * 64
+
+
+class Clocks:
+    """兩種時鐘，可以只動其中一種。"""
+
+    def __init__(self) -> None:
+        self.mono, self.wall = 1000.0, 1.8e9
+
+    def after(self, seconds: float) -> None:
+        self.mono += seconds
+        self.wall += seconds
+
+
+@pytest.fixture
+def clocks() -> Clocks:
+    return Clocks()
+
+
+@pytest.fixture
+def until(clocks: Clocks) -> RunUntil:
+    return RunUntil(mono=lambda: clocks.mono, wall=lambda: clocks.wall)
+
+
+def _all_fine(until: RunUntil, seconds: float = 600) -> None:
+    for cell in (until.lease, until.contact, until.folder):
+        cell.allow_for(seconds)
+
+
+# --- 一格 ---
+
+
+def test_nothing_may_run_at_first(until: RunUntil) -> None:
+    assert not until.look().allowed
+    assert until.look().stops == 0
+
+
+@pytest.mark.parametrize("missing", ["lease", "contact", "folder"])
+def test_one_silent_source_is_enough_to_stop(until: RunUntil, missing: str) -> None:
+    for name in {"lease", "contact", "folder"} - {missing}:
+        getattr(until, name).allow_for(600)
+    assert not until.look().allowed
+    getattr(until, missing).allow_for(600)
+    assert until.look().allowed
+
+
+def test_it_ends_by_itself_at_the_earliest_of_the_three(until: RunUntil, clocks: Clocks) -> None:
+    _all_fine(until)
+    until.contact.allow_for(60)
+    clocks.after(59.9)
+    assert until.look().allowed
+    clocks.after(0.1)
+    assert not until.look().allowed
+
+
+@pytest.mark.parametrize("which", ["mono", "wall"])
+def test_both_clocks_have_to_agree(until: RunUntil, clocks: Clocks, which: str) -> None:
+    """睡著時有一種時鐘可能不走；往回調牆上時鐘也不會變長。"""
+    _all_fine(until)
+    setattr(clocks, which, getattr(clocks, which) + 600)
+    assert not until.look().allowed
+
+
+def test_another_source_does_not_undo_a_stop(until: RunUntil) -> None:
+    _all_fine(until)
+    until.folder.stop()
+    for _ in range(3):
+        until.lease.allow_for(600)
+        until.contact.allow_for(600)
+        assert not until.look().allowed
+
+
+def test_a_short_stop_can_still_be_seen_afterwards(until: RunUntil) -> None:
+    _all_fine(until)
+    before = until.look()
+    until.contact.stop()
+    until.contact.allow_for(600)
+    after = until.look()
+    assert after.allowed
+    assert after != before
+
+
+def test_staying_stopped_or_open_is_not_another_stop(until: RunUntil) -> None:
+    _all_fine(until)
+    until.contact.stop()
+    stops = until.look().stops
+    until.contact.stop()
+    until.contact.allow_for(600)
+    until.contact.allow_for(600)
+    assert until.look().stops == stops
+
+
+@pytest.mark.parametrize("which", ["mono", "wall"])
+def test_running_out_before_being_renewed_counts_as_a_stop(
+    until: RunUntil, clocks: Clocks, which: str
+) -> None:
+    """電腦睡了 11 分鐘：醒來馬上連上 Touka、又續了 10 分鐘，也看得出中間停過。"""
+    _all_fine(until)
+    before = until.look().stops
+    setattr(clocks, which, getattr(clocks, which) + 660)
+    until.contact.allow_for(600)
+    assert until.look().stops == before + 1
+
+
+def test_stops_from_several_sources_are_all_counted(until: RunUntil) -> None:
+    """每一格各記各的：一起加同一個數字會少算，正好漏掉一次很短的暫停。"""
+    ready = threading.Barrier(6)
+
+    def blink(cell: RunCell) -> None:
+        ready.wait(10)
+        for _ in range(500):
+            cell.allow_for(600)
+            cell.stop()
+
+    cells = [until.lease, until.contact, until.folder]
+    workers = [threading.Thread(target=blink, args=(cell,)) for cell in cells * 2]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(30)
+    stops = sum(cell.look().stops for cell in cells)
+    assert until.look().stops == stops
+    # 同一格有兩個執行緒在寫：每次停的那一刻，另一個可能剛停過，所以只有上下限
+    assert 1500 <= stops <= 3000
+
+
+# --- 租約那一格 ---
+
+
+class Lease:
+    def __init__(self, tmp_path: Path, clocks: Clocks, until: RunUntil) -> None:
+        self.pairing: str | None = "pair-1"
+        self.mark: str | None = MARK
+        self.until = until
+        self.book = self._open(tmp_path, clocks)
+
+    def _open(self, tmp_path: Path, clocks: Clocks) -> LeaseBook:
+        book = LeaseBook(
+            tmp_path / LEASE_FILE,
+            LeaseSources(
+                pairing=lambda: self.pairing, account_of=lambda: self.mark, problem=lambda: None
+            ),
+            wall=lambda: clocks.wall,
+            mono=lambda: clocks.mono,
+            until=self.until.lease,
+        )
+        book.load()
+        return book
+
+    def start(self) -> None:
+        self.book.start_lease(self.book.prepare())
+
+    @property
+    def allowed(self) -> bool:
+        return self.until.lease.look().allowed
+
+
+@pytest.fixture
+def lease(tmp_path: Path, clocks: Clocks, until: RunUntil) -> Lease:
+    return Lease(tmp_path, clocks, until)
+
+
+def test_only_an_open_lease_lets_programs_run(lease: Lease) -> None:
+    assert not lease.allowed
+    assert lease.book.current() is None
+    lease.start()
+    assert lease.allowed
+    reported = lease.book.report()
+    assert reported is not None
+    assert lease.book.current() == (reported[0], MARK)
+
+
+def test_the_lease_cell_ends_when_the_lease_does(lease: Lease, clocks: Clocks) -> None:
+    """租約那一邊沒有人再來看，時間到了照樣不能跑。"""
+    lease.start()
+    clocks.after(7 * 24 * 3600 - 1)
+    assert lease.allowed
+    clocks.after(1)
+    assert not lease.allowed
+
+
+@pytest.mark.parametrize("how", ["stopped", "touka", "pairing", "account"])
+def test_ending_the_lease_stops_it_at_once(lease: Lease, how: str) -> None:
+    lease.start()
+    current = lease.book.current()
+    assert current is not None
+    if how == "stopped":
+        lease.book.end_now(REASON_STOPPED)
+    elif how == "touka":
+        assert lease.book.end_if(current[0], REASON_TOUKA)
+    elif how == "pairing":
+        lease.book.end_for_pairing_change()
+    else:
+        lease.mark = "b" * 64
+        lease.book.recheck()
+    assert not lease.allowed
+    assert lease.book.current() is None
+
+
+def test_it_stops_before_the_file_is_written(lease: Lease, monkeypatch) -> None:
+    """寫租約檔可能很慢或卡住：停程式不等它。"""
+    lease.start()
+    seen: list[bool] = []
+    monkeypatch.setattr(
+        "touka_local.lease.durable_write_text", lambda _file, _text: seen.append(lease.allowed)
+    )
+    lease.book.end_now(REASON_STOPPED)
+    assert seen == [False]
+
+
+def test_a_new_lease_is_a_stop_for_the_old_one(lease: Lease) -> None:
+    """「重新算 7 天」會換編號；拿舊編號跑的程式看得出換過。"""
+    lease.start()
+    first, before = lease.book.current(), lease.until.lease.look()
+    lease.start()
+    after = lease.until.lease.look()
+    assert lease.book.current() != first
+    assert after.allowed
+    assert after.stops == before.stops + 1
+
+
+def test_a_lease_that_could_not_be_written_never_lets_anything_run(
+    lease: Lease, monkeypatch
+) -> None:
+    def broken(_file: Path, _text: str) -> None:
+        assert not lease.allowed
+        raise OSError
+
+    monkeypatch.setattr("touka_local.lease.durable_write_text", broken)
+    with pytest.raises(Refused):
+        lease.start()
+    assert not lease.allowed
+
+
+def test_a_lease_read_back_after_a_restart_counts_again(
+    lease: Lease, tmp_path: Path, clocks: Clocks
+) -> None:
+    lease.start()
+    clocks.after(3600)
+    again = RunUntil(mono=lambda: clocks.mono, wall=lambda: clocks.wall)
+    other = Lease(tmp_path, clocks, again)
+    assert other.allowed
+    clocks.after(7 * 24 * 3600 - 3600)
+    assert not other.allowed
+
+
+def test_an_unreadable_lease_file_lets_nothing_run(lease: Lease, monkeypatch) -> None:
+    lease.start()
+
+    def unreadable(_file: Path) -> str:
+        raise PermissionError
+
+    monkeypatch.setattr("touka_local.lease.read_official_text", unreadable)
+    lease.book.load()
+    assert not lease.allowed
+    assert lease.book.current() is None
+
+
+def test_the_reason_it_ended_is_not_mixed_up(lease: Lease) -> None:
+    lease.start()
+    lease.pairing = "pair-2"
+    lease.book.recheck()
+    assert [event.kind for event in lease.book.take_events()] == [REASON_PAIRING]
+    assert not lease.allowed
+
+
+# --- Touka 資料夾那一格 ---
+
+
+class Folder:
+    def __init__(self, clocks: Clocks, until: RunUntil) -> None:
+        self.mounts: tuple[str, ...] | None = ("D:\\work",)
+        self.verdict = Verdict(None)
+        self.cell = until.folder
+        self.watch = FolderWatch(
+            look=lambda _mounts: self.verdict,
+            mounts=lambda: self.mounts,
+            clock=lambda: clocks.mono,
+            spawn=lambda work: work(),
+            until=until.folder,
+        )
+
+
+@pytest.fixture
+def folder(clocks: Clocks, until: RunUntil) -> Folder:
+    return Folder(clocks, until)
+
+
+def test_the_folder_has_to_be_looked_at_first(folder: Folder) -> None:
+    assert folder.watch.problem() is not None
+    assert not folder.cell.look().allowed
+    folder.watch.look_now()
+    folder.watch.problem()
+    assert folder.cell.look().allowed
+
+
+@pytest.mark.parametrize("code", [FOLDER_OPEN, FOLDER_UNREADABLE])
+def test_a_folder_others_can_change_stops_everything(folder: Folder, code: str) -> None:
+    folder.watch.look_now()
+    assert folder.watch.problem() is None
+    folder.verdict = Verdict(code)
+    folder.watch.look_now()
+    folder.watch.look_now()
+    assert folder.watch.problem() == code
+    assert not folder.cell.look().allowed
+
+
+def test_moving_the_mounts_stops_until_it_is_looked_at_again(folder: Folder) -> None:
+    folder.watch.look_now()
+    folder.watch.problem()
+    folder.mounts = ("E:\\work",)
+    folder.watch.problem()
+    assert not folder.cell.look().allowed
+    folder.watch.look_now()
+    folder.watch.problem()
+    assert folder.cell.look().allowed
+
+
+def test_an_old_answer_runs_out_by_itself(folder: Folder, clocks: Clocks) -> None:
+    """背景一直沒有重看、也沒有人來問：時間到了照樣停。"""
+    folder.watch.look_now()
+    folder.watch.problem()
+    clocks.after(ANSWER_LASTS_SECONDS - 1)
+    assert folder.cell.look().allowed
+    clocks.after(1)
+    assert not folder.cell.look().allowed

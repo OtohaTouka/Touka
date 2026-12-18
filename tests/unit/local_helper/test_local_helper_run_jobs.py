@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from touka_local.approval import ApprovalGate
 from touka_local.grants import Environment, GrantBook
+from touka_local.lease import REASON_STOPPED
 from touka_local.operations import Operations
 from touka_local.protocol import (
     ACTIONS,
@@ -15,8 +16,10 @@ from touka_local.protocol import (
     ProtocolError,
     parse_poll_response,
 )
-from touka_local.service import HelperService
+from touka_local.run_until import RunUntil
+from touka_local.service import CONTACT_LIMIT_SECONDS, HelperService, connect_lease
 from touka_local.signing import run_digest, sign_decision, sign_run
+from touka_local.touka_folder import FOLDER_OPEN, FolderWatch, Verdict
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -24,13 +27,14 @@ if TYPE_CHECKING:
     from touka_local.protocol import PollResponse
 
 KEY = bytes(range(32))
+MARK = "a" * 64
 ARGS = {
     "command": "python main.py",
     "folder": "ComfyUI",
     "path": "D:\\ComfyUI",
     "subfolder": "",
     "lease": "L" * 22,
-    "account": "a" * 64,
+    "account": MARK,
     "soul": "soul",
     "conversation": "c-1",
     "reasons": "",
@@ -38,7 +42,7 @@ ARGS = {
 
 
 def _reply(action: str, args: dict[str, Any], decision: object = None) -> dict[str, Any]:
-    """Touka 回 poll 的原始內容，經真的解析。"""
+    """Touka 回 poll 的原始內容，經真的解析。帳號標記每次都帶。"""
     return {
         "job": {
             "id": "job-1",
@@ -51,6 +55,7 @@ def _reply(action: str, args: dict[str, Any], decision: object = None) -> dict[s
         "cancelled": [],
         "host_mount_roots": [],
         "end_lease": None,
+        "account": MARK,
     }
 
 
@@ -94,6 +99,9 @@ class _Helper:
 
     def __init__(self, fs, trash, clock, tmp_path: Path) -> None:
         self.client = _Client()
+        self.clock = clock
+        self.mounts = ("E:\\data",)
+        self.folder_verdict = Verdict(None)
         self.pairing_key: bytes | None = KEY
         self.following = True
         env = Environment(
@@ -108,6 +116,14 @@ class _Helper:
             touka_folder="D:\\Touka",
         )
         self.grants = GrantBook(tmp_path / "g.json", fs=fs, env=env, drive_type=lambda _a: "fixed")
+        until = RunUntil(mono=clock, wall=self._wall)
+        self.watch = FolderWatch(
+            look=lambda _mounts: self.folder_verdict,
+            mounts=self.grants.mount_roots,
+            clock=clock,
+            spawn=lambda work: work(),
+            until=until.folder,
+        )
         self.service = HelperService(
             client=self.client,
             operations=Operations(
@@ -117,10 +133,36 @@ class _Helper:
             grants=self.grants,
             clock=clock,
             spawn=lambda work: work(),
-            folder_problem=lambda: None,
+            folder_problem=self.watch.problem,
             decision_key=lambda: self.pairing_key,
             following=lambda: self.following,
+            until=until,
         )
+        self.lease = connect_lease(
+            self.service, tmp_path / "lease.json", wall=self._wall, mono=clock
+        )
+        # 連上過一次、看過 Touka 資料夾，人開了租約
+        self.poll()
+        self.watch.tick()
+        self.start_lease()
+
+    def _wall(self) -> float:
+        return 1.8e9 + self.clock.now
+
+    def start_lease(self) -> None:
+        self.lease.start_lease(self.lease.prepare())
+
+    def poll(self, **changes: Any) -> None:
+        """一次沒有工作的 poll。"""
+        quiet = {**_reply("run", {}), "job": None, "host_mount_roots": list(self.mounts)}
+        self.client.replies.append(parse_poll_response({**quiet, **changes}))
+        self.service.poll_once()
+
+    def run(self, by: str = "auto_review", **changes: str) -> dict[str, Any]:
+        """拿現在開著的租約的編號組一件 ``run``。"""
+        current = self.lease.current()
+        assert current is not None
+        return _run(by, **{"lease": current[0], "account": current[1], **changes})
 
     def refusal(self, reply: dict[str, Any]) -> str:
         """這件工作為什麼被拒。每一種都要有寫給靈魂看的說明，不能是通用的那一句。"""
@@ -131,6 +173,7 @@ class _Helper:
 
     def answer(self, reply: dict[str, Any]) -> dict[str, Any]:
         """送一件工作進去，拿它回報的結果。"""
+        reply = {**reply, "host_mount_roots": list(self.mounts)}
         self.client.replies.append(parse_poll_response(reply))
         self.service.poll_once()
         (job_id, payload) = self.client.results.pop()
@@ -170,7 +213,7 @@ def test_other_unknown_actions_are_still_turned_away() -> None:
 
 def test_a_good_job_goes_all_the_way_and_is_still_refused(helper: _Helper) -> None:
     """這一版還不會跑任何程式；也不走搬移檔案用的那個沒有章的確認。"""
-    assert helper.refusal(_run()) == "not_supported"
+    assert helper.refusal(helper.run()) == "not_supported"
     assert helper.client.confirmed == []
 
 
@@ -226,7 +269,7 @@ def test_a_subfolder_has_to_be_plain_names(helper: _Helper, subfolder: str) -> N
 
 
 def test_a_plain_subfolder_is_fine(helper: _Helper) -> None:
-    assert helper.refusal(_run(subfolder="custom_nodes/my node")) == "not_supported"
+    assert helper.refusal(helper.run(subfolder="custom_nodes/my node")) == "not_supported"
 
 
 def test_the_command_is_checked_first(helper: _Helper) -> None:
@@ -243,7 +286,7 @@ def test_without_the_switch_every_command_needs_the_window(helper: _Helper) -> N
 
 @pytest.mark.parametrize("by", ["auto_review", "yolo"])
 def test_the_two_modes_are_taken(helper: _Helper, by: str) -> None:
-    assert helper.refusal(_run(by)) == "not_supported"
+    assert helper.refusal(helper.run(by)) == "not_supported"
 
 
 def test_what_a_person_has_to_press_waits_for_the_window(helper: _Helper) -> None:
@@ -299,3 +342,61 @@ def test_moving_files_does_not_take_the_decision_of_a_run(helper: _Helper) -> No
     assert parsed is not None
     assert parsed.decision is not None
     assert parsed.decision.signature == ""
+
+
+# --- run：租約、能不能跑 ---
+
+
+def test_without_a_lease_nothing_runs(helper: _Helper) -> None:
+    reply = helper.run()
+    helper.lease.end_now(REASON_STOPPED)
+    assert helper.refusal(reply) == "run_no_lease"
+
+
+def test_a_job_made_for_the_previous_lease_does_not_run(helper: _Helper) -> None:
+    reply = helper.run()
+    helper.start_lease()
+    assert helper.refusal(reply) == "run_other_lease"
+    assert helper.refusal(helper.run()) == "not_supported"
+
+
+def test_a_job_made_for_another_account_does_not_run(helper: _Helper) -> None:
+    assert helper.refusal(helper.run(account="b" * 64)) == "run_other_lease"
+
+
+def test_the_account_changing_with_the_job_ends_the_lease_first(helper: _Helper) -> None:
+    assert helper.refusal({**helper.run(), "account": "b" * 64}) == "run_no_lease"
+
+
+@pytest.mark.parametrize("account", ["unknown", None])
+def test_a_job_next_to_an_unusable_mark_does_not_run(helper: _Helper, account: object) -> None:
+    reply = {**helper.run(), "account": account}
+    if account is None:
+        del reply["account"]
+    assert helper.refusal(reply) == "run_paused"
+
+
+def test_a_touka_folder_others_can_change_keeps_everything_stopped(helper: _Helper) -> None:
+    """租約照常續、Touka 的消息照常來，也不能把資料夾那一格的停蓋掉（4a 的檢查才有用）。"""
+    helper.folder_verdict = Verdict(FOLDER_OPEN)
+    helper.watch.look_now()
+    for _ in range(3):
+        helper.poll()
+        helper.lease.tick()
+        assert helper.refusal(helper.run()) == "run_paused"
+    helper.folder_verdict = Verdict(None)
+    helper.watch.look_now()
+    assert helper.refusal(helper.run()) == "not_supported"
+
+
+def test_a_job_that_waited_too_long_does_not_run(helper: _Helper, monkeypatch) -> None:
+    """工作拿到手、還沒輪到它，Touka 就沒了消息：照 10 分鐘規則，不看那時有沒有人在問。"""
+    late: list[Any] = []
+    monkeypatch.setattr(helper.service, "_spawn", late.append)
+    helper.client.replies.append(
+        parse_poll_response({**helper.run(), "host_mount_roots": list(helper.mounts)})
+    )
+    helper.service.poll_once()
+    helper.clock.now += CONTACT_LIMIT_SECONDS
+    late.pop()()
+    assert helper.client.results.pop()[1]["code"] == "run_paused"

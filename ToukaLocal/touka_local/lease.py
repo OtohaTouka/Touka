@@ -35,6 +35,7 @@ from touka_local.fsops import (
     temporary_path,
 )
 from touka_local.protocol import ACCOUNT_MARK, MAX_LEASE_SECONDS, NONCE
+from touka_local.run_until import RunCell
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -143,7 +144,11 @@ class StartTicket:
 
 
 class LeaseSignal(Protocol):
-    """service（poll 執行緒）拿得到的窄介面：只能回報與結束，開不了租約。"""
+    """service（poll 執行緒）拿得到的窄介面：只能看、回報與結束，開不了租約。"""
+
+    def current(self) -> tuple[str, str] | None:
+        """開著的租約的（編號、帳號標記）；沒有是 None。只看記憶體，不寫檔。"""
+        ...
 
     def report(self) -> tuple[str, int] | None:
         """（編號、剩下秒數）；沒有是 None。"""
@@ -188,8 +193,8 @@ class LeaseStatus:
 
     end: int
     remaining: int
-    # 暫停的原因代碼；沒有暫停是 None
-    paused: str | None
+    # 暫停的原因代碼，可能同時有兩個；沒有暫停是空的
+    paused: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -209,7 +214,7 @@ class _Memory:
 class _Look:
     lease: LeaseRecord
     remaining: int
-    paused: str | None
+    paused: tuple[str, ...]
 
 
 class LeaseBook:
@@ -222,8 +227,13 @@ class LeaseBook:
         *,
         wall: Callable[[], float],
         mono: Callable[[], float],
+        until: RunCell | None = None,
     ) -> None:
-        """``wall`` 是牆上時鐘（epoch 秒），``mono`` 是單調時鐘。"""
+        """``wall`` 是牆上時鐘（epoch 秒），``mono`` 是單調時鐘。
+
+        ``until`` 是「可以跑到什麼時候」裡租約的那一格：租約變了就跟著變（PR 4c-1）。
+        """
+        self._until = until if until is not None else RunCell(mono, wall)
         self._file = file
         self._context = context
         self._wall = wall
@@ -240,6 +250,15 @@ class LeaseBook:
         self._revoked_while_unknown: str | None = None
         # 收回過幾次（沒有租約時按的也算）：確認框開著時按過停止，再按確定也不開
         self._stops = 0
+
+    def _remember(self, memory: _Memory) -> None:
+        """換掉記憶體裡的那一份。拿著狀態鎖呼叫；可以跑到什麼時候在同一步跟著變，不等寫檔。"""
+        self._memory = memory
+        if memory.state == _OPEN and memory.lease is not None:
+            left = min(memory.lease.end - self._wall(), memory.mono_end - self._mono())
+            self._until.allow_for(left)
+        else:
+            self._until.stop()
 
     # --- 讀檔 ---
 
@@ -283,20 +302,20 @@ class LeaseBook:
 
     def _set_unknown(self) -> None:
         with self._state_lock:
-            self._memory = _Memory(self._memory.version + 1, _UNKNOWN)
+            self._remember(_Memory(self._memory.version + 1, _UNKNOWN))
 
     def _set_loaded(self, record: LeaseRecord | None, *, revoked: str | None = None) -> None:
         """``revoked``：讀不到時人按過收回，開著的那筆在同一段鎖裡直接結束，一刻也不回報。"""
         with self._state_lock:
             version = self._memory.version + 1
             if record is None:
-                self._memory = _Memory(version, _NONE)
+                self._remember(_Memory(version, _NONE))
                 return
             # 時間被往回校正（容許範圍內）時，現在至少是檔案記下的最晚時間：從那裡算剩下的
             # （不會超過上限：讀檔時已確認 end - start 不超過 ``MAX_LEASE_SECONDS``）
             latest = max(self._wall(), record.start, record.seen)
             mono_end = self._mono() + (record.end - latest)
-            self._memory = _Memory(version, _OPEN, record, mono_end=mono_end)
+            self._remember(_Memory(version, _OPEN, record, mono_end=mono_end))
             self._latest_wall = 0.0
             if revoked is not None:
                 self._end_locked(revoked)
@@ -345,12 +364,14 @@ class LeaseBook:
             # 剛才檢查完到這裡之間，也可能按了停止、或 Touka 結束了租約
             if (self._stops, self._open_id()) != (ticket.stops, ticket.lease_id):
                 raise Refused(_LEASE_CHANGED)
-            self._memory = _Memory(
-                previous.version + 1,
-                _PENDING,
-                record,
-                mono_end=self._mono() + MAX_LEASE_SECONDS,
-                previous=previous,
+            self._remember(
+                _Memory(
+                    previous.version + 1,
+                    _PENDING,
+                    record,
+                    mono_end=self._mono() + MAX_LEASE_SECONDS,
+                    previous=previous,
+                )
             )
         self._flush()
         # 別的執行緒可能先替這筆寫檔、寫失敗退回了：只看最後記憶體裡是不是這一筆開著
@@ -401,7 +422,7 @@ class LeaseBook:
             return
         self._revoked_while_unknown = None
         with self._state_lock:
-            self._memory = _Memory(self._memory.version + 1, _NONE)
+            self._remember(_Memory(self._memory.version + 1, _NONE))
 
     def end_for_pairing_change(self) -> None:
         """配對的權杖或鑰匙換了。"""
@@ -413,9 +434,18 @@ class LeaseBook:
         """給 poll：（編號、剩下秒數）；沒有、暫停或剛變成無效都是 None。"""
         look = self._look()
         self._flush()
-        if look is None or look.paused is not None:
+        if look is None or look.paused:
             return None
         return look.lease.id, look.remaining
+
+    def current(self) -> tuple[str, str] | None:
+        """開著的租約的（編號、帳號標記）。
+
+        只看記憶體、不寫檔：能不能跑看 ``RunUntil``，不在這裡判斷暫停與到期。
+        """
+        with self._state_lock:
+            record = self._memory.lease if self._memory.state == _OPEN else None
+        return None if record is None else (record.id, record.account)
 
     def recheck(self) -> None:
         """剛收到新的帳號標記：不再有效就馬上結束。"""
@@ -451,11 +481,13 @@ class LeaseBook:
                 and not memory.unwritten
                 and wall - record.seen >= SEEN_EVERY_SECONDS
             ):
-                self._memory = replace(
-                    memory,
-                    version=memory.version + 1,
-                    lease=replace(record, seen=wall),
-                    unwritten=True,
+                self._remember(
+                    replace(
+                        memory,
+                        version=memory.version + 1,
+                        lease=replace(record, seen=wall),
+                        unwritten=True,
+                    )
                 )
         self._flush()
 
@@ -500,38 +532,43 @@ class LeaseBook:
                 self._events.append(LeaseEvent(EVENT_ENDING_SOON, record.id))
             return _Look(record, remaining, paused)
 
-    def _check(self, memory: _Memory, record: LeaseRecord) -> tuple[str | None, str | None, int]:
-        """（結束的原因、暫停的原因、剩下秒數）。"""
+    def _check(
+        self, memory: _Memory, record: LeaseRecord
+    ) -> tuple[str | None, tuple[str, ...], int]:
+        """（結束的原因、暫停的原因、剩下秒數）。暫停的原因分開給，不讓一個蓋掉另一個。"""
         wall, mono = self._wall(), self._mono()
         latest = max(record.start, record.seen, self._latest_wall)
         if wall < latest - CLOCK_TOLERANCE_SECONDS:
-            return REASON_CLOCK, None, 0
+            return REASON_CLOCK, (), 0
         self._latest_wall = max(self._latest_wall, wall)
         remaining = min(record.end - wall, memory.mono_end - mono)
         if remaining <= 0:
-            return REASON_EXPIRED, None, 0
+            return REASON_EXPIRED, (), 0
         if self._context.pairing_fingerprint() != record.pairing:
-            return REASON_PAIRING, None, 0
+            return REASON_PAIRING, (), 0
         unknown = None
         try:
             if self._context.account() != record.account:
-                return REASON_ACCOUNT, None, 0
+                return REASON_ACCOUNT, (), 0
         except AccountUnknown as exc:
             unknown = exc.code
-        return None, self._context.helper_problem() or unknown, max(1, int(remaining))
+        paused = tuple(why for why in (self._context.helper_problem(), unknown) if why is not None)
+        return None, paused, max(1, int(remaining))
 
     def _end_locked(self, reason: str) -> bool:
         memory = self._memory
         record = memory.lease
         if memory.state not in (_OPEN, _PENDING) or record is None:
             return False
-        self._memory = _Memory(
-            memory.version + 1,
-            _ENDED,
-            record,
-            reason=reason,
-            ended_at=int(self._wall()),
-            unwritten=True,
+        self._remember(
+            _Memory(
+                memory.version + 1,
+                _ENDED,
+                record,
+                reason=reason,
+                ended_at=int(self._wall()),
+                unwritten=True,
+            )
         )
         self._events.append(LeaseEvent(reason, record.id))
         return True
@@ -555,7 +592,7 @@ class LeaseBook:
                             # 新的租約寫進去了才從現在算：之前看過的較晚時間不算進來。
                             # 寫失敗退回舊租約時，舊租約看過的時間照舊留著
                             self._latest_wall = 0.0
-                        self._memory = _written(memory)
+                        self._remember(_written(memory))
                         self._write_failed = False
                         return True
 
@@ -568,7 +605,7 @@ class LeaseBook:
                 reverted = memory.previous or _Memory(0, _NONE)
                 # 舊的那一筆可能沒放回正式檔，下一輪再寫一次
                 again = reverted.unwritten or reverted.state == _OPEN
-                self._memory = replace(reverted, version=memory.version + 1, unwritten=again)
+                self._remember(replace(reverted, version=memory.version + 1, unwritten=again))
             ending = current.state == _ENDED and current.version == memory.version
         if reverted is not None:
             if reverted.state == _OPEN:
@@ -590,7 +627,7 @@ class LeaseBook:
             return False
         with self._state_lock:
             if self._memory.version == memory.version:
-                self._memory = _written(memory)
+                self._remember(_written(memory))
                 self._write_failed = False
                 return True
         return False
