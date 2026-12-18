@@ -86,13 +86,13 @@ from touka_local.winapi import (
     consume_show_event,
     create_show_event,
     drive_type,
+    environment_names,
     expand_environment,
     file_access,
     known_folder_path,
     real_location,
     registry_environment,
     signal_show_event,
-    user_environment_names,
 )
 
 if TYPE_CHECKING:
@@ -1447,14 +1447,19 @@ def test_path_is_read_from_the_registry_without_expanding() -> None:
     assert registry_environment("TOUKA_NO_SUCH_VALUE") == ["", ""]
 
 
-def test_the_names_of_the_user_variables_are_read_without_their_values() -> None:
-    """和標準函式庫列出來的比；不印出內容，這是測試的人自己的電腦。"""
+def test_the_names_of_all_variables_are_read_without_their_values() -> None:
+    """使用者的與系統的。和標準函式庫列出來的比；不印出內容，這是測試的人自己的電腦。"""
     expected = []
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
-        for index in range(winreg.QueryInfoKey(key)[1]):
-            expected.append(winreg.EnumValue(key, index)[0])
-    same = user_environment_names() == expected
+    system = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+    places = ((winreg.HKEY_CURRENT_USER, "Environment"), (winreg.HKEY_LOCAL_MACHINE, system))
+    for root, place in places:
+        with winreg.OpenKey(root, place) as key:
+            for index in range(winreg.QueryInfoKey(key)[1]):
+                expected.append(winreg.EnumValue(key, index)[0])
+    names = environment_names()
+    same = sorted(names) == sorted(set(expected))
     assert same
+    assert "PATHEXT" in names
 
 
 def test_variable_names_that_cannot_be_read_are_said(monkeypatch) -> None:
@@ -1462,7 +1467,7 @@ def test_variable_names_that_cannot_be_read_are_said(monkeypatch) -> None:
         raise OSError(5, "x")
 
     assert app_module._variable_names() is not None
-    monkeypatch.setattr(app_module.winapi, "user_environment_names", broken)
+    monkeypatch.setattr(app_module.winapi, "environment_names", broken)
     assert app_module._variable_names() is None
 
 

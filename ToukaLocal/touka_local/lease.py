@@ -404,10 +404,14 @@ class LeaseBook:
 
     def end_now(self, reason: str) -> None:
         """人按了收回、配對換了。沒有開著的、或租約檔讀不到時，也把檔案刪掉：重開就不會出現。"""
+        with self._state_lock:
+            self._stops += 1
+            ended = self._end_locked(reason)
+        # 記憶體先改，才等寫檔的鎖：磁碟很慢、別人正寫到一半時也馬上停
         with self._write_lock:
             with self._state_lock:
-                self._stops += 1
-                ended = self._end_locked(reason)
+                # 等的時候可能剛從檔案讀到一筆開著的
+                ended = self._end_locked(reason) or ended
             if not ended:
                 self._remove_locked(reason)
                 return

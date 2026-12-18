@@ -373,15 +373,19 @@ class FolderWatch:
         每問一次就順便更新可以跑到什麼時候的那一格：主視窗每一輪、每次 poll 都會問。
         """
         with self._lock:
-            answer = self._answer
-            left = -1.0
-            if answer is not None and answer.mounts == self._mounts():
-                left = answer.at + ANSWER_LASTS_SECONDS - self._clock()
-            code = FOLDER_UNCHECKED if answer is None or left < 0 else answer.verdict.code
-            if code is None:
-                self._until.allow_for(left)
-            else:
-                self._until.stop()
+            return self._judge()
+
+    def _judge(self) -> str | None:
+        """拿著鎖呼叫：照手上的結果判斷，並更新可以跑到什麼時候的那一格。"""
+        answer = self._answer
+        left = -1.0
+        if answer is not None and answer.mounts == self._mounts():
+            left = answer.at + ANSWER_LASTS_SECONDS - self._clock()
+        code = FOLDER_UNCHECKED if answer is None or left < 0 else answer.verdict.code
+        if code is None:
+            self._until.allow_for(left)
+        else:
+            self._until.stop()
         return code
 
     @property
@@ -418,11 +422,15 @@ class FolderWatch:
         self._next_at = 0.0
 
     def look_now(self) -> str | None:
-        """當場看一次：按「開始租約」（主視窗的執行緒）、要跑程式之前（那件工作自己的執行緒）。
+        """按「開始租約」的當下在主視窗的執行緒看一次。讀不到一次就不能開。
 
-        讀不到一次就算不行。背景卡在某個位置時不看：叫的人會跟著卡住。
+        背景卡在某個位置時不看：主視窗會跟著卡住。
         """
         return FOLDER_UNCHECKED if self.stuck else self._look_once(on_the_spot=True).code
+
+    def look_for_a_job(self) -> str | None:
+        """要跑程式之前，在那件工作自己的執行緒看一次。讀不到一次，這件就不跑；不跳警告。"""
+        return FOLDER_UNCHECKED if self.stuck else self._look_once().code
 
     def _work(self) -> None:
         try:
@@ -453,4 +461,6 @@ class FolderWatch:
                 self._shown = verdict
             soon = verdict.code is not None
             self._next_at = self._clock() + (LOOK_AGAIN_SECONDS if soon else LOOK_EVERY_SECONDS)
+            # 看到的那一刻就停，不等下一個人來問
+            self._judge()
         return verdict

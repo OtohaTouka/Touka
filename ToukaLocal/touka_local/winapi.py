@@ -204,8 +204,19 @@ def registry_environment(value: str) -> list[str]:
     ]
 
 
-def user_environment_names() -> list[str]:
-    """使用者環境變數的名稱。只問名稱，值從頭到尾不讀；讀不到丟 ``OSError``。"""
+def environment_names() -> list[str]:
+    """使用者與系統環境變數的名稱，重複的只列一次。只問名稱，值從頭到尾不讀。
+
+    籠子對兩邊的讀取權限一樣，所以都要看。讀不到丟 ``OSError``。
+    """
+    names = [
+        *_registry_value_names(HKEY_CURRENT_USER, _USER_ENVIRONMENT),
+        *_registry_value_names(HKEY_LOCAL_MACHINE, _MACHINE_ENVIRONMENT),
+    ]
+    return list(dict.fromkeys(names))
+
+
+def _registry_value_names(root: int, place: str) -> list[str]:
     advapi32 = ctypes.WinDLL("advapi32")
     advapi32.RegOpenKeyExW.argtypes = (
         wintypes.HKEY,
@@ -229,13 +240,11 @@ def user_environment_names() -> list[str]:
     advapi32.RegCloseKey.argtypes = (wintypes.HKEY,)
     advapi32.RegCloseKey.restype = wintypes.LONG
     key = wintypes.HKEY()
-    code = advapi32.RegOpenKeyExW(
-        HKEY_CURRENT_USER, _USER_ENVIRONMENT, 0, _KEY_QUERY_VALUE, ctypes.byref(key)
-    )
+    code = advapi32.RegOpenKeyExW(root, place, 0, _KEY_QUERY_VALUE, ctypes.byref(key))
     if code == _ERROR_FILE_NOT_FOUND:
         return []
     if code != _ERROR_SUCCESS:
-        raise OSError(code, _USER_ENVIRONMENT)
+        raise OSError(code, place)
     names: list[str] = []
     buffer = ctypes.create_unicode_buffer(_MAX_VALUE_NAME_CHARS)
     try:
@@ -248,7 +257,7 @@ def user_environment_names() -> list[str]:
             if code == _ERROR_NO_MORE_ITEMS:
                 return names
             if code != _ERROR_SUCCESS:
-                raise OSError(code, _USER_ENVIRONMENT)
+                raise OSError(code, place)
             names.append(buffer[: size.value])
     finally:
         advapi32.RegCloseKey(key)

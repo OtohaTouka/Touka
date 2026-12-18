@@ -798,23 +798,24 @@ _LEASE_CONFIRM: Final = (
     "那些程式在隔離環境裡跑，改不到你其他的資料夾，但擋不住：\n"
     "・上網，包括把那個資料夾裡的東西傳出去\n"
     "・佔用處理器、顯示卡和磁碟空間\n"
-    "・讀 Windows 的使用者設定，包括使用者環境變數\n"
+    "・讀環境變數，以及 Windows 和你裝的程式存在登錄檔裡的設定\n"
     "・解除配對之後，正在跑的最多還會跑 10 分鐘{variables}\n\n"
     "7 天後自動結束，隨時可以從系統匣收回。"
 )
-# 像金鑰的環境變數名稱：寧可多列。PAT 要自己一段，不然 PATH 也算
+# 像金鑰的環境變數名稱：寧可多列。網址常把密碼寫在裡面；短的要自己一段，不然 PATH 也算
 _KEY_LIKE: Final = re.compile(
-    r"key|token|secret|passw|pwd|credential|auth|(?:^|_)pat(?:_|$)", re.IGNORECASE
+    r"key|token|secret|pass|pwd|credential|auth|cookie|jwt|webhook|proxy|conn|pat$"
+    r"|(?:^|_)(?:pat|sas|dsn|ur[il])(?:_|$)",
+    re.IGNORECASE,
 )
 _LEASE_CONFIRM_VARIABLES: Final = (
-    "\n\n使用者環境變數裡，這幾個名稱像金鑰（只看名稱，沒有讀內容）：{names}。"
+    "\n\n環境變數裡，這幾個名稱像金鑰或密碼（只看名稱，沒有讀內容）：\n{names}\n"
     "是的話，先移到別的地方再開。"
 )
-_LEASE_CONFIRM_NO_NAMES: Final = "\n\n讀不到使用者環境變數的名稱，請自己看一下裡面有沒有金鑰。"
-_LEASE_CONFIRM_NAMES: Final = 5
-_LEASE_CONFIRM_NAME_CHARS: Final = 16
+_LEASE_CONFIRM_NO_NAMES: Final = "\n\n讀不到環境變數的名稱，請自己看一下裡面有沒有金鑰。"
+_LEASE_CONFIRM_NAME_CHARS: Final = 40
 _LEASE_CONFIRM_REPLACES: Final = "\n\n現在開著的租約會換成新的，重新算 7 天。"
-_LEASE_CONFIRM_FOLDERS: Final = 5
+_LEASE_CONFIRM_LINES: Final = 5
 _LEASE_CONFIRM_PAUSED: Final = "（現在暫停）"
 _LEASE_CONFIRM_PATH_CHARS: Final = 80
 LEASE_STOPPED_TEXT: Final = "已全部停止：租約收回了，正在做的這批也停下了。"
@@ -879,29 +880,28 @@ def _key_like_text(variables: list[str] | None) -> str:
     found = [name for name in variables if _KEY_LIKE.search(name) is not None]
     if not found:
         return ""
-    names = "、".join(
-        shortened(name, _LEASE_CONFIRM_NAME_CHARS) for name in found[:_LEASE_CONFIRM_NAMES]
+    return _LEASE_CONFIRM_VARIABLES.format(
+        names=_first_few([shortened(name, _LEASE_CONFIRM_NAME_CHARS) for name in found])
     )
-    if len(found) > _LEASE_CONFIRM_NAMES:
-        names += f"，另外還有 {len(found) - _LEASE_CONFIRM_NAMES} 個"
-    return _LEASE_CONFIRM_VARIABLES.format(names=names)
+
+
+def _first_few(lines: list[str]) -> str:
+    shown = [f"・{line}" for line in lines[:_LEASE_CONFIRM_LINES]]
+    if len(lines) > _LEASE_CONFIRM_LINES:
+        shown.append(f"・另外還有 {len(lines) - _LEASE_CONFIRM_LINES} 個")
+    return "\n".join(shown)
 
 
 def lease_confirm_text(
     folders: list[tuple[str, bool]], variables: list[str] | None, *, replacing: bool
 ) -> str:
-    """開租約的確認框：固定的字，加上可以跑程式的資料夾、像金鑰的使用者環境變數（太長的截短）。
+    """開租約的確認框：固定的字，加上可以跑程式的資料夾、像金鑰的環境變數（太長的截短）。
 
     ``folders`` 是（路徑、現在能不能用）；``variables`` 是全部的名稱，讀不到是 None。
     """
-    shown = [
-        f"・{shortened(path)}{'' if usable else _LEASE_CONFIRM_PAUSED}"
-        for path, usable in folders[:_LEASE_CONFIRM_FOLDERS]
-    ]
-    if len(folders) > _LEASE_CONFIRM_FOLDERS:
-        shown.append(f"・另外還有 {len(folders) - _LEASE_CONFIRM_FOLDERS} 個")
+    lines = [f"{shortened(path)}{'' if ok else _LEASE_CONFIRM_PAUSED}" for path, ok in folders]
     text = _LEASE_CONFIRM.format(
-        folders="\n".join(shown) or "（目前沒有）", variables=_key_like_text(variables)
+        folders=_first_few(lines) or "（目前沒有）", variables=_key_like_text(variables)
     )
     return text + _LEASE_CONFIRM_REPLACES if replacing else text
 

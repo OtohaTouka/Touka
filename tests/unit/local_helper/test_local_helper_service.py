@@ -649,6 +649,18 @@ def test_a_reply_without_a_usable_mark_stops_programs(service, client, account) 
     assert service.until.contact.look().stops == 1
 
 
+@pytest.mark.parametrize("account", [None, ACCOUNT_UNKNOWN, ACCOUNT_BLOCKED])
+def test_an_unusable_mark_stops_programs_first(
+    service, client, opened, monkeypatch, account
+) -> None:
+    """處理回覆的途中要等寫檔，也可能先出錯：停要在那之前。"""
+    _run(service, client, _marked())
+    seen: list[bool] = []
+    monkeypatch.setattr(opened, "recheck", lambda: seen.append(_may_run(service)))
+    _run(service, client, replace(_response(), account=account))
+    assert seen == [False]
+
+
 @pytest.mark.parametrize("error", [AuthLost(), LeaseNotAccepted()])
 def test_being_turned_away_stops_programs_at_once(service, client, error) -> None:
     _run(service, client, _marked())
@@ -688,6 +700,37 @@ def test_a_new_pairing_stops_programs_and_a_new_port_does_not(opened, service, c
     other = _Client()
     other.fingerprint = "another"
     service.replace_client(other)
+    assert not _may_run(service)
+
+
+def test_the_last_reply_of_the_old_pairing_does_not_let_programs_run(
+    opened, service, client, monkeypatch
+) -> None:
+    """換配對換到一半，另一個執行緒剛收完舊配對的回覆。"""
+    _run(service, client, _marked())
+    contact, old = service.until.contact, service.pairing_fingerprint()
+    really_stop = contact.stop
+
+    def stop_then_a_late_reply() -> None:
+        really_stop()
+        if service.pairing_fingerprint() == old:
+            contact.allow_for(600)
+
+    monkeypatch.setattr(contact, "stop", stop_then_a_late_reply)
+    other = _Client()
+    other.fingerprint = "another"
+    service.replace_client(other)
+    assert not _may_run(service)
+
+
+def test_a_pairing_that_changes_while_a_reply_is_handled_does_not_count(
+    opened, service, client, monkeypatch
+) -> None:
+    """回覆收到一半換了配對：舊配對的標記不能放行新的。"""
+    other = _Client()
+    other.fingerprint = "another"
+    monkeypatch.setattr(opened, "recheck", lambda: service.replace_client(other))
+    _run(service, client, _marked())
     assert not _may_run(service)
 
 

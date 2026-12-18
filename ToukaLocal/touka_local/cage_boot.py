@@ -1,23 +1,21 @@
 """靈魂寫的指令：哪些收、哪些不收（ADR-0353 PR 4c-1）。
 
-看不見的字元會讓人在核准視窗看到的和真的執行的不一樣，所以一律不收，不是挑出來標記。
-PR 4c-2 的開頭那段在籠子裡用同一條規則再檢查一次；規則寫成 Python 與 .NET 都懂的正規式。
+看不見的字元會讓人或審查員看到的和真的執行的不一樣，所以一律不收，不是挑出來標記。哪些算看不見
+和檔名用同一張表（``paths.is_hidden_character``）。PR 4c-2 的開頭那段在籠子裡用同一組測資再檢查
+一次；.NET 的字串裡，U+FFFF 之後的字元是兩個代理字元，寫法要從同一張表產生，不能照抄。
 """
 
 from __future__ import annotations
 
-import re
 from typing import Final
 
 from touka_local.errors import Refused
+from touka_local.paths import is_hidden_character
 
 MAX_COMMAND_BYTES: Final = 16 * 1024
-# 控制字元（換行與 tab 可以，``\r`` 只能接著 ``\n``）、看不見的、改變顯示方向的、
-# 只有 Unicode 當成換行的
-_NOT_TAKEN: Final = re.compile(
-    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u061c\u200b-\u200f\u2028-\u202e"
-    r"\u2060-\u2069\ufeff]|\r(?!\n)"
-)
+_LAYOUT: Final = "\n\t"
+# 沒有點的點字：不在「看不見」的表裡，看起來就是一個空白
+_EMPTY_BRAILLE: Final = "\u2800"
 
 
 def check_command(text: str) -> None:
@@ -28,5 +26,9 @@ def check_command(text: str) -> None:
         raise Refused("run_command_text") from exc
     if not text.strip() or size > MAX_COMMAND_BYTES:
         raise Refused("run_command_size")
-    if _NOT_TAKEN.search(text) is not None:
-        raise Refused("run_command_text")
+    # ``\r`` 只能接著 ``\n``
+    for character in text.replace("\r\n", "\n"):
+        if character in _LAYOUT:
+            continue
+        if is_hidden_character(character) or character == _EMPTY_BRAILLE:
+            raise Refused("run_command_text")

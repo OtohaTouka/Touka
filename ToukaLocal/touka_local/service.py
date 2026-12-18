@@ -160,7 +160,8 @@ _MODEL_MESSAGES: Final = {
     "run_command_size": "The command is empty or longer than 16 KiB.",
     "run_command_text": (
         "The command has characters a person cannot see, such as control characters, "
-        "zero-width or right-to-left marks. Only plain text, tabs and line breaks are taken."
+        "zero-width or right-to-left marks, or the invisible part of some emoji. "
+        "Only visible text, spaces, tabs and line breaks are taken."
     ),
     "run_no_lease": (
         "The user has not started a lease, so programs cannot run on their computer. "
@@ -399,15 +400,19 @@ class HelperService:
         ``needs_new_pairing``：有權杖卻沒有鑰匙（舊配對碼），確認不了對方，要重新配對。
         權杖或鑰匙真的換了、或變成沒有配對，先結束租約再換；只換連接埠、第一次配對都不算。
         """
+        changed = False
         if self._lease is not None:
             before = self.pairing_fingerprint()
             after = client.pairing_fingerprint() if client is not None else None
-            if before is not None and before != after:
+            changed = before is not None and before != after
+            if changed:
                 self._lease.end_for_pairing_change()
-                self.until.contact.stop()
         with self._lock:
             self._previews.clear()
         self._client = client
+        if changed:
+            # 換完才停：換之前 poll 那邊還可能替舊的配對續上。租約那一格上面已經停了
+            self.until.contact.stop()
         self._reporter.connection_lost()
         if client is not None:
             self.state = STATE_STARTING
@@ -478,6 +483,9 @@ class HelperService:
         else:
             mark = None if account == ACCOUNT_BLOCKED else account
             self._account = _SeenAccount(mark, pairing, self._clock())
+        if account in (None, ACCOUNT_UNKNOWN, ACCOUNT_BLOCKED):
+            # 馬上停：處理這次回覆的途中可能要等寫檔，也可能先出錯
+            self.until.contact.stop()
 
     # --- 輪詢 ---
 

@@ -85,8 +85,9 @@ RUN_DECISION_FIELDS: Final = frozenset({"nonce", "digest", "decided_by", "signat
 DECIDED_BY_HELPER_PROMPT: Final = "helper_prompt"
 DECIDED_BY_RUN: Final = ("auto_review", "yolo", DECIDED_BY_HELPER_PROMPT)
 # 啟動前向 Touka 確認：回覆本體的用途，也是回覆原文的章的用途。
-# 給 PR 6 的約定：Touka 第一次回「要」就把工作標成已啟動，之後一律回「不要」；回了「要」之後
-# 小幫手仍可能拒絕或啟動失敗，Touka 以回報的結果為準
+# 給 PR 6 的約定：Touka 第一次回「要」就把工作標成已啟動，之後一律回「不要」；已經撤回的、已經
+# 收到結果的（拒絕也算）也回「不要」。回了「要」之後小幫手仍可能拒絕或啟動失敗，Touka 以回報的
+# 結果為準
 RUN_CONFIRM: Final = "run_confirm"
 
 JOB_ID: Final = re.compile(r"[A-Za-z0-9_-]{1,64}")

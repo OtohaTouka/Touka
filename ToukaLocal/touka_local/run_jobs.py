@@ -64,8 +64,10 @@ class RunJobs:
     def __init__(self, sources: RunSources) -> None:
         self._from = sources
         self._lock = threading.Lock()
-        # 正在核對的與用過的一次性號碼。這一版只放記憶體：重開後重送，也只會再被拒絕一次
-        self._numbers: dict[str, None] = {}
+        # 正在核對的一次性號碼（最多和工作的執行緒一樣多），與用過的。這一版只放記憶體：
+        # 重開後重送，也只會再被拒絕一次
+        self._held: set[str] = set()
+        self._spent: dict[str, None] = {}
 
     def handle(self, job: Job) -> NoReturn:
         """核對一件工作；這一版一定丟 ``Refused``。"""
@@ -76,39 +78,50 @@ class RunJobs:
     def _check(self, job: Job) -> None:
         args = _texts(job.args)
         check_command(args["command"])
-        if not self._from.following():
-            raise Refused("run_needs_window")
+        self._check_switch()
         number = self._check_stamp(job, args)
         self._take(number)
         asked = False
         try:
-            window = self._check_lease(args)
-            self._check_folder(args)
-            if self._from.closing():
-                raise Refused("helper_closing")
+            window = self._check_here(args)
             asked = True
             if not self._from.confirm(job.id, number):
                 raise Refused("run_not_confirmed")
-            if self._from.until.look() != window:
-                # 等 Touka 回答的時候停過，就算現在又好了
+            # 等 Touka 回答可能要半分鐘：人在這段時間關掉開關、拿掉資料夾、按結束都算；
+            # 停過就不跑，就算現在又好了
+            self._check_switch()
+            if self._check_here(args) != window:
                 raise Refused("run_paused")
         finally:
-            if not asked:
-                self._give_back(number)
+            self._let_go(number, spent=asked)
 
     def _take(self, number: str) -> None:
         """號碼當場佔住：同一張章同時送兩次，也只有一件往下走。"""
         with self._lock:
-            if number in self._numbers:
+            if number in self._held or number in self._spent:
                 raise Refused("run_repeated")
-            self._numbers[number] = None
-            while len(self._numbers) > REMEMBERED_NUMBERS:
-                del self._numbers[next(iter(self._numbers))]
+            self._held.add(number)
 
-    def _give_back(self, number: str) -> None:
+    def _let_go(self, number: str, *, spent: bool) -> None:
         """還沒問過 Touka 就被拒的，號碼還能用；問過之後不管回什麼都算用掉。"""
         with self._lock:
-            self._numbers.pop(number, None)
+            self._held.discard(number)
+            if spent:
+                self._spent[number] = None
+            while len(self._spent) > REMEMBERED_NUMBERS:
+                del self._spent[next(iter(self._spent))]
+
+    def _check_switch(self) -> None:
+        if not self._from.following():
+            raise Refused("run_needs_window")
+
+    def _check_here(self, args: dict[str, str]) -> RunWindow:
+        """這台電腦上現在能不能跑：租約、資料夾、沒有在關。問 Touka 的前後各看一次。"""
+        window = self._check_lease(args)
+        self._check_folder(args)
+        if self._from.closing():
+            raise Refused("helper_closing")
+        return window
 
     def _check_stamp(self, job: Job, args: dict[str, str]) -> str:
         """章與誰決定的都對，回一次性號碼。"""

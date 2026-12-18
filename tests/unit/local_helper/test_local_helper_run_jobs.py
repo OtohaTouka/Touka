@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from touka_local.protocol import PollResponse
+    from touka_local.run_until import RunWindow
 
 KEY = bytes(range(32))
 MARK = "a" * 64
@@ -176,7 +177,7 @@ class _Helper:
             clock=clock,
             spawn=lambda work: work(),
             folder_problem=self.watch.problem,
-            folder_now=self.watch.look_now,
+            folder_now=self.watch.look_for_a_job,
             decision_key=lambda: self.pairing_key,
             following=lambda: self.following,
             until=until,
@@ -415,6 +416,23 @@ def test_a_job_made_for_another_account_does_not_run(helper: _Helper) -> None:
     assert helper.refusal(helper.run(account="b" * 64)) == "run_other_lease"
 
 
+def test_a_lease_changed_between_two_looks_is_noticed(helper: _Helper, monkeypatch) -> None:
+    """先看能不能跑、再看是哪一個租約：反過來的話，舊租約的工作會用到新租約的時間。"""
+    until = helper.service.until
+    really_look = until.look
+
+    def look_and_then_a_new_lease() -> RunWindow:
+        monkeypatch.setattr(until, "look", really_look)
+        seen = really_look()
+        helper.start_lease()
+        return seen
+
+    reply = helper.run()
+    monkeypatch.setattr(until, "look", look_and_then_a_new_lease)
+    assert helper.refusal(reply) == "run_other_lease"
+    assert helper.client.asked == []
+
+
 def test_the_account_changing_with_the_job_ends_the_lease_first(helper: _Helper) -> None:
     assert helper.refusal({**helper.run(), "account": "b" * 64}) == "run_no_lease"
 
@@ -508,6 +526,8 @@ def test_one_failed_read_refuses_this_job_without_pausing_the_lease(helper: _Hel
     helper.folder_verdict = Verdict(FOLDER_UNREADABLE)
     assert helper.refusal(helper.run()) == "run_touka_folder"
     assert helper.lease.report() is not None
+    # 也不跳警告：靈魂每送一件就看一次，偶爾一次讀不到不用叫人
+    assert helper.watch.verdict.code is None
     helper.folder_verdict = Verdict(None)
     assert helper.refusal(helper.run()) == "not_supported"
 
@@ -618,22 +638,64 @@ def test_only_so_many_spent_numbers_are_remembered(helper: _Helper, monkeypatch)
     assert helper.refusal(replies[0]) == "not_supported"
 
 
-@pytest.mark.parametrize("how", ["touka folder", "a short pause", "a new lease"])
-def test_a_pause_while_asking_touka_stops_it(helper: _Helper, how: str) -> None:
-    """等 Touka 回答最多十幾秒：中間停過就不跑，就算現在又好了。"""
-    contact = helper.service.until.contact
+def test_a_number_being_checked_is_never_forgotten(helper: _Helper, monkeypatch) -> None:
+    """上限只算用過的：還在等 Touka 回答的號碼不會被擠掉，同一張章進不來第二次。"""
+    monkeypatch.setattr(run_jobs, "REMEMBERED_NUMBERS", 1)
+    first = helper.run()
+    codes: list[str] = []
 
     def meanwhile() -> bool:
-        if how == "touka folder":
-            helper.folder_verdict = Verdict(FOLDER_OPEN)
-            helper.watch.look_now()
-            helper.watch.problem()
-        elif how == "a short pause":
-            contact.stop()
-            contact.allow_for(600)
-        else:
-            helper.start_lease()
+        helper.client.touka_says = lambda: True
+        codes.extend(helper.refusal(helper.run()) for _ in range(3))
+        codes.append(helper.refusal(first))
         return True
 
     helper.client.touka_says = meanwhile
-    assert helper.refusal(helper.run()) == "run_paused"
+    assert helper.refusal(first) == "not_supported"
+    assert codes == ["not_supported"] * 3 + ["run_repeated"]
+
+
+@pytest.mark.parametrize(
+    ("how", "code"),
+    [
+        ("a short pause", "run_paused"),
+        ("touka folder", "run_paused"),
+        ("a new lease", "run_other_lease"),
+        ("lease ended", "run_no_lease"),
+        ("switch off", "run_needs_window"),
+        ("folder taken back", "not_open"),
+        ("cage no longer fits", "run_folder_paused"),
+        ("closing", "helper_closing"),
+    ],
+)
+def test_what_changes_while_asking_touka_counts(helper: _Helper, how: str, code: str) -> None:
+    """等 Touka 回答可能要半分鐘：人在這段時間做的事都算，很短的暫停也算。"""
+    contact = helper.service.until.contact
+
+    def pause() -> None:
+        contact.stop()
+        contact.allow_for(600)
+
+    def widen() -> None:
+        helper.folder_verdict = Verdict(FOLDER_OPEN)
+        helper.watch.look_now()
+
+    happens: dict[str, Callable[[], object]] = {
+        "a short pause": pause,
+        "touka folder": widen,
+        "a new lease": helper.start_lease,
+        "lease ended": lambda: helper.lease.end_now("stopped"),
+        "switch off": lambda: setattr(helper, "following", False),
+        "folder taken back": lambda: helper.grants.remove(ARGS["folder"]),
+        "cage no longer fits": lambda: setattr(helper, "cage_ready", False),
+        "closing": helper.service.request_close,
+    }
+
+    def meanwhile() -> bool:
+        happens[how]()
+        return True
+
+    helper.client.touka_says = meanwhile
+    reply = helper.run()
+    assert helper.refusal(reply) == code
+    assert len(helper.client.asked) == 1

@@ -12,10 +12,12 @@ from touka_local.lease import (
     REASON_PAIRING,
     REASON_STOPPED,
     REASON_TOUKA,
+    SEEN_EVERY_SECONDS,
     LeaseBook,
     LeaseSources,
 )
-from touka_local.run_until import RunUntil
+from touka_local.protocol import MAX_LEASE_SECONDS
+from touka_local.run_until import RunCell, RunUntil, RunWindow
 from touka_local.touka_folder import (
     ANSWER_LASTS_SECONDS,
     FOLDER_OPEN,
@@ -26,8 +28,6 @@ from touka_local.touka_folder import (
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    from touka_local.run_until import RunCell
 
 MARK = "a" * 64
 
@@ -131,6 +131,27 @@ def test_running_out_before_being_renewed_counts_as_a_stop(
     setattr(clocks, which, getattr(clocks, which) + 660)
     until.contact.allow_for(600)
     assert until.look().stops == before + 1
+
+
+def test_a_stop_in_the_middle_of_a_renewal_is_not_lost(clocks: Clocks) -> None:
+    """同一格有兩個執行緒在寫：續到一半時來了停止，停止不能被蓋回「可以」（DEV-B）。"""
+    waiting: list[threading.Thread] = []
+
+    def mono() -> float:
+        if waiting:
+            stopper = waiting.pop()
+            stopper.start()
+            # 有鎖時停止在外面等；沒有鎖時這段時間就停完了，接著被續的那一次蓋掉
+            stopper.join(0.5)
+        return clocks.mono
+
+    cell = RunCell(mono, lambda: clocks.wall)
+    cell.allow_for(600)
+    stopper = threading.Thread(target=cell.stop)
+    waiting.append(stopper)
+    cell.allow_for(600)
+    stopper.join(5)
+    assert cell.look() == RunWindow(allowed=False, stops=1)
 
 
 def test_stops_from_several_sources_are_all_counted(until: RunUntil) -> None:
@@ -239,6 +260,41 @@ def test_it_stops_before_the_file_is_written(lease: Lease, monkeypatch) -> None:
     assert seen == [False]
 
 
+@pytest.mark.parametrize("how", ["stopped", "pairing"])
+def test_it_does_not_wait_for_someone_else_writing(
+    lease: Lease, clocks: Clocks, monkeypatch, how: str
+) -> None:
+    """磁碟很慢、別的執行緒正寫到一半時按停止：一樣馬上停（DEV-B）。"""
+    lease.start()
+    writing, go_on, stopped = threading.Event(), threading.Event(), threading.Event()
+
+    def slow(_file: object, _text: str) -> None:
+        writing.set()
+        assert go_on.wait(10)
+
+    monkeypatch.setattr("touka_local.lease.durable_write_text", slow)
+    cell = lease.until.lease
+    really_stop = cell.stop
+    monkeypatch.setattr(cell, "stop", lambda: (really_stop(), stopped.set()))
+    # 每隔一陣子記一次「看過的時間」，租約還開著
+    clocks.after(SEEN_EVERY_SECONDS)
+    writer = threading.Thread(target=lease.book.tick)
+    stop = lease.book.end_for_pairing_change if how == "pairing" else lease.book.end_now
+    stopper = threading.Thread(target=stop, args=() if how == "pairing" else (REASON_STOPPED,))
+    writer.start()
+    assert writing.wait(10)
+    assert lease.allowed
+    stopper.start()
+    try:
+        assert stopped.wait(5), "停止在等別人寫檔"
+        assert not lease.allowed
+        assert lease.book.current() is None
+    finally:
+        go_on.set()
+        writer.join(10)
+        stopper.join(10)
+
+
 def test_a_new_lease_is_a_stop_for_the_old_one(lease: Lease) -> None:
     """「重新算 7 天」會換編號；拿舊編號跑的程式看得出換過。"""
     lease.start()
@@ -273,6 +329,22 @@ def test_a_lease_read_back_after_a_restart_counts_again(
     assert other.allowed
     clocks.after(7 * 24 * 3600 - 3600)
     assert not other.allowed
+
+
+@pytest.mark.parametrize("fast", ["mono", "wall"])
+def test_the_lease_cell_ends_by_the_clock_that_gets_there_first(
+    lease: Lease, clocks: Clocks, fast: str
+) -> None:
+    """兩種時鐘走得不一樣時（睡眠、校時），照先到的那一個，中間重寫過也一樣。"""
+    lease.start()
+    half = MAX_LEASE_SECONDS / 2
+    clocks.after(SEEN_EVERY_SECONDS)
+    setattr(clocks, fast, getattr(clocks, fast) + half)
+    # 記下「看過的時間」時會重算這一格
+    lease.book.tick()
+    assert lease.allowed
+    clocks.after(half)
+    assert not lease.allowed
 
 
 def test_an_unreadable_lease_file_lets_nothing_run(lease: Lease, monkeypatch) -> None:
@@ -332,8 +404,9 @@ def test_a_folder_others_can_change_stops_everything(folder: Folder, code: str) 
     folder.verdict = Verdict(code)
     folder.watch.look_now()
     folder.watch.look_now()
-    assert folder.watch.problem() == code
+    # 看到的那一刻就停，不等下一個人來問
     assert not folder.cell.look().allowed
+    assert folder.watch.problem() == code
 
 
 def test_moving_the_mounts_stops_until_it_is_looked_at_again(folder: Folder) -> None:
@@ -345,6 +418,17 @@ def test_moving_the_mounts_stops_until_it_is_looked_at_again(folder: Folder) -> 
     folder.watch.look_now()
     folder.watch.problem()
     assert folder.cell.look().allowed
+
+
+def test_asking_again_does_not_make_an_old_answer_last_longer(
+    folder: Folder, clocks: Clocks
+) -> None:
+    """主視窗每一輪都會問；期限從看的那一刻算，不是從問的那一刻。"""
+    folder.watch.look_now()
+    clocks.after(ANSWER_LASTS_SECONDS / 2)
+    assert folder.watch.problem() is None
+    clocks.after(ANSWER_LASTS_SECONDS / 2 + 1)
+    assert not folder.cell.look().allowed
 
 
 def test_an_old_answer_runs_out_by_itself(folder: Folder, clocks: Clocks) -> None:

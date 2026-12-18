@@ -208,11 +208,11 @@ def _spawn(work: Callable[[], None]) -> None:
 
 
 def _variable_names() -> list[str] | None:
-    """使用者環境變數的名稱，給開租約的確認框；讀不到是 None，框裡會說。"""
+    """環境變數的名稱，給開租約的確認框；讀不到是 None，框裡會說。"""
     try:
-        return winapi.user_environment_names()
+        return winapi.environment_names()
     except OSError:
-        logger.exception("the names of the user's environment variables could not be read")
+        logger.exception("the names of the environment variables could not be read")
         return None
 
 
@@ -1675,7 +1675,7 @@ def main() -> int:
         clock=time.monotonic,
         spawn=_spawn,
         folder_problem=folder_watch.problem,
-        folder_now=folder_watch.look_now,
+        folder_now=folder_watch.look_for_a_job,
         decision_key=switches.decision_key,
         following=switches.following,
         mode_reset=switches.reset_at,

@@ -381,23 +381,55 @@ def test_the_lease_confirm_names_paused_folders_too() -> None:
 def test_the_lease_confirm_says_what_is_not_stopped() -> None:
     """隔離環境擋不住的，人按確定之前就要看到（ADR-0353 PR 4c-1）。"""
     text = lease_confirm_text([], [], replacing=False)
-    for said in ("上網", "顯示卡", "使用者設定", "最多還會跑 10 分鐘"):
+    for said in ("上網", "顯示卡", "環境變數", "你裝的程式", "最多還會跑 10 分鐘"):
         assert said in text
     assert "像金鑰" not in text
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "AWS_ACCESS_KEY_ID",
+        "DATABASE_URL",
+        "MONGODB_URI",
+        "SENTRY_DSN",
+        "AZURE_STORAGE_CONNECTION_STRING",
+        "AZURE_STORAGE_SAS",
+        "SLACK_WEBHOOK_URL",
+        "DB_PASS",
+        "PGPASSFILE",
+        "GPG_PASSPHRASE",
+        "GitHubPat",
+        "SESSION_COOKIE",
+        "MY_JWT",
+        "HTTPS_PROXY",
+        "PIP_INDEX_URL",
+    ],
+)
+def test_names_that_usually_hold_a_secret_are_listed(name: str) -> None:
+    assert name in lease_confirm_text([], [name], replacing=False)
+
+
+def test_the_variables_of_windows_itself_are_not_listed() -> None:
+    """平常的電腦不該每次都跳一串出來，那樣沒有人會看。"""
+    names = ["Path", "PATHEXT", "TEMP", "TMP", "OS", "ComSpec", "windir", "PSModulePath"]
+    names += ["DriverData", "USERNAME", "OneDrive", "NUMBER_OF_PROCESSORS"]
+    names += ["PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER", "PROCESSOR_LEVEL"]
+    assert "像金鑰" not in lease_confirm_text([], names, replacing=False)
+
+
 def test_the_lease_confirm_names_variables_that_look_like_keys() -> None:
-    """籠子裡的程式可能讀得到使用者環境變數：像金鑰的列出名稱，值從頭到尾沒有讀。"""
+    """籠子裡的程式可能讀得到環境變數：像金鑰的列出名稱，值從頭到尾沒有讀。"""
     names = ["Path", "OPENAI_API_KEY", "TEMP", "GITHUB_PAT", "my_password", "PATHEXT", "Hf_Token"]
     text = lease_confirm_text([], names, replacing=False)
-    assert "OPENAI_API_KEY、GITHUB_PAT、my_password、Hf_Token" in text
+    assert "：\n・OPENAI_API_KEY\n・GITHUB_PAT\n・my_password\n・Hf_Token\n" in text
     assert "Path" not in text and "TEMP" not in text
 
 
 def test_many_or_odd_variable_names_stay_short() -> None:
     names = [f"KEY_{n}" for n in range(9)]
     text = lease_confirm_text([], names, replacing=False)
-    assert "KEY_4，另外還有 4 個" in text
+    assert "・KEY_4\n・另外還有 4 個\n" in text
     assert "KEY_5" not in text
     text = lease_confirm_text([], ["SECRET_" + "x" * 5000 + "\u202e\n1"], replacing=False)
     assert max(len(line) for line in text.split("\n")) < 100
@@ -405,7 +437,7 @@ def test_many_or_odd_variable_names_stay_short() -> None:
 
 
 def test_names_that_cannot_be_read_are_not_passed_over() -> None:
-    assert "讀不到使用者環境變數" in lease_confirm_text([], None, replacing=False)
+    assert "讀不到環境變數的名稱" in lease_confirm_text([], None, replacing=False)
 
 
 def test_every_notice_fits_the_windows_limits() -> None:
