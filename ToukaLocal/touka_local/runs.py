@@ -172,6 +172,8 @@ class RunTools:
     # 名單上全部的籠子，與這個資料夾現在能不能用（讀磁碟）
     cages: Callable[[], Iterable[str]]
     usable: Callable[[str], bool]
+    # 要跑的位置現在在不在（讀磁碟），回真的那個寫法
+    place: Callable[[str], str]
 
 
 @dataclass(eq=False)
@@ -289,8 +291,9 @@ class Runs:
         """還沒停乾淨的籠子。"""
         return [Unclean(cage, programs) for cage, programs in self._unclean.items()]
 
-    def check_room(self) -> None:
-        """現在收不收新的；真的佔位置在 ``start``。"""
+    def check_room(self, place: str) -> None:
+        """現在收不收新的、要跑的位置在不在；真的佔位置在 ``start``。"""
+        self._tools.place(place)
         if self._unclean:
             raise Refused("run_not_stopped")
         if self._crowded:
@@ -381,7 +384,9 @@ class Runs:
             with self._lock:
                 run.job = job
 
-        order = Order(approved.cage, approved.folder, approved.place, approved.command)
+        # 收工作之後可能過了很久：等 Touka 回答、等上一個收乾淨
+        place = self._tools.place(approved.place)
+        order = Order(approved.cage, approved.folder, place, approved.command)
         launched = self._tools.launcher.create(order, take)
         started = launched.started
         with self._lock:

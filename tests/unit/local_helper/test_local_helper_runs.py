@@ -62,6 +62,7 @@ class FakeWindows:
         self.blind = False
         self.stiff = False
         self.objects = 8_000
+        self.orders: list[Order] = []
 
     def _handle(self, job: int) -> int:
         self.next += 1
@@ -74,6 +75,7 @@ class FakeWindows:
         job = self.next
         self.open[job] = job
         self.jobs[job] = _Job(order.cage, set())
+        self.orders.append(order)
         take_job(job)
         self.jobs[job].alive.add(job * 10)
         self.jobs[job].tough = self.tough
@@ -158,6 +160,8 @@ class World:
         self.until.cages.refresh(lambda: [ONE, TWO])
         self.until.changed.clear()
         self.usable = True
+        # 要跑的位置現在在不在
+        self.gone: set[str] = set()
         self.spawned: list[Callable[[], None]] = []
         self.records = CageRuns(tmp_path / CAGE_RUNS_FILE, lambda: ())
         self.log = RunLog(tmp_path / RUNS_FOLDER, wall=clock)
@@ -177,12 +181,18 @@ class World:
                 until=self.until,
                 cages=lambda: [ONE, TWO],
                 usable=lambda _folder: self.usable,
+                place=self.place,
             ),
             clock=self.clock,
             spawn=self.spawned.append,
         )
         runs.watch_once()
         return runs
+
+    def place(self, path: str) -> str:
+        if path in self.gone:
+            raise Refused("run_no_subfolder")
+        return path.upper()
 
     def approved(self, cage: str = ONE, **changes: Any) -> Approved:
         self.made += 1
@@ -461,7 +471,7 @@ def test_using_up_the_windows_of_the_session_stops_it(world: World) -> None:
     assert job.alive == set()
     world.step()
     assert world.ends() == [("crowded", 1)]
-    assert _refused(world.runs.check_room) == "run_crowded"
+    assert _refused(lambda: world.runs.check_room(FOLDER)) == "run_crowded"
     assert _refused(world.start) == "run_crowded"
     world.step()
     world.windows.objects = 8_000
@@ -801,7 +811,7 @@ def test_nothing_is_left_when_it_cannot_begin(
 def test_four_at_a_time(world: World) -> None:
     started = [world.start() for _ in range(4)]
     assert _refused(world.start) == "run_too_many"
-    assert _refused(world.runs.check_room) == "run_too_many"
+    assert _refused(lambda: world.runs.check_room(FOLDER)) == "run_too_many"
     world.job(started[0]).alive.clear()
     world.step()
     world.start()
@@ -932,7 +942,7 @@ def test_the_next_program_in_the_same_cage_waits_for_the_last_one(world: World) 
     _lingering(world, 20)
     assert world.runs.count() == 0
     assert not world.runs.at_rest()
-    world.runs.check_room()
+    world.runs.check_room(FOLDER)
     world.start()
     assert len(world.windows.swept) == 21
     assert world.windows.escaped == {}
@@ -1001,7 +1011,7 @@ def test_only_the_mark_left_is_not_called_unclean_for_a_while(world: World) -> N
     assert not any(said.values())
     assert 29 < max(said) < 32
     assert world.runs.unclean() == [(ONE, ())]
-    assert _refused(world.runs.check_room) == "run_not_stopped"
+    assert _refused(lambda: world.runs.check_room(FOLDER)) == "run_not_stopped"
 
 
 @pytest.mark.parametrize("how", ["seen", "blind"])
@@ -1168,7 +1178,7 @@ def test_what_got_away_blocks_the_next_one_until_it_is_gone(world: World) -> Non
     assert world.runs.unclean() == [(ONE, ("evil.exe（7）",))]
     assert world.records.unsettled == {ONE}
     assert len(world.windows.swept) > 10
-    assert _refused(world.runs.check_room) == "run_not_stopped"
+    assert _refused(lambda: world.runs.check_room(FOLDER)) == "run_not_stopped"
     assert _refused(lambda: world.start(TWO)) == "run_not_stopped"
     world.step()
     # 之後每一輪找的途中也一直算：不會有一小段又能跑
@@ -1253,3 +1263,16 @@ def test_with_nothing_to_do_it_touches_nothing(world: World) -> None:
     assert world.runs.at_rest()
     assert world.windows.swept == []
     assert not (world.folder / CAGE_RUNS_FILE).exists()
+
+
+# --- 要跑的位置 ---
+
+
+def test_the_place_is_looked_at_again_right_before_it_starts(world: World) -> None:
+    """收工作時看過一次；等 Touka 回答、等上一個收乾淨之後再看，用磁碟上真的那個寫法開。"""
+    world.start()
+    assert world.windows.orders[0].place == FOLDER.upper()
+    world.gone.add(FOLDER)
+    assert _refused(lambda: world.runs.check_room(FOLDER)) == "run_no_subfolder"
+    assert _refused(world.start) == "run_no_subfolder"
+    assert len(world.windows.orders) == 1

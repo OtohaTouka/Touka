@@ -7,16 +7,20 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import re
 import secrets
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol
 
 from touka_local.errors import InUse, Refused
+from touka_local.fsops import place_files
+from touka_local.paths import is_too_long, same_path
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
     from contextlib import AbstractContextManager
 
 # 打開一項的四種方式（要求哪些權限在 cage_api.py）
@@ -33,6 +37,9 @@ _NAME: Final = re.compile(re.escape(_NAME_PREFIX) + r"[0-9a-f]{32}")
 # 修改，不含改權限、改擁有者、刪子項；根目錄另外少了刪除，籠子刪不掉也改不了它的名字
 _MODIFY: Final = "0x1301bf"
 _MODIFY_ROOT: Final = "0x1201bf"
+# 讀與執行；「受限的應用程式套件」：籠子這種更緊的 AppContainer 都算
+_READ: Final = "0x1200a9"
+_RESTRICTED: Final = "S-1-15-2-2"
 # 權限表裡的一條「允許」或「拒絕」：給誰
 _ENTRY: Final = re.compile(r"\([AD];[^;()]*;[^;()]*;;;([^;()]+)\)")
 
@@ -123,19 +130,28 @@ def permission_table(user: str, name: str | None, canonical: Callable[[str], str
     裡面的項目標成沿用的：之後新建的檔、人在檔案總管按「啟用繼承」，結果都和這裡一字不差。
     """
     sid = None if name is None else cage_sid(name)
+    # 根目錄自己那一條和往下傳的那一條分開：自己那一條沒有刪除
+    return _table(user, sid, canonical, (("", _MODIFY_ROOT), ("OICIIO", _MODIFY)), _MODIFY)
 
-    def text(kind: str, flags: str, *caged: tuple[str, str]) -> str:
+
+def _table(
+    user: str,
+    sid: str | None,
+    canonical: Callable[[str], str],
+    on_root: tuple[tuple[str, str], ...],
+    inside: str,
+) -> Table:
+    def text(kind: str, flags: str, *given: tuple[str, str]) -> str:
         entries = [(flags, "FA", who) for who in (user, "SY", "BA")]
         if sid is not None:
-            entries += [(cage_flags, rights, sid) for cage_flags, rights in caged]
+            entries += [(its_flags, rights, sid) for its_flags, rights in given]
         listed = "".join(f"(A;{f};{rights};;;{who})" for f, rights, who in entries)
         return canonical(f"O:{user}D:{kind}{listed}")
 
     return Table(
-        # 根目錄自己那一條和往下傳的那一條分開：自己那一條沒有刪除
-        root=text("PAI", "OICI", ("", _MODIFY_ROOT), ("OICIIO", _MODIFY)),
-        folder=text("AI", "OICIID", ("OICIID", _MODIFY)),
-        file=text("AI", "ID", ("ID", _MODIFY)),
+        root=text("PAI", "OICI", *on_root),
+        folder=text("AI", "OICIID", ("OICIID", inside)),
+        file=text("AI", "ID", ("ID", inside)),
     )
 
 
@@ -307,3 +323,57 @@ def tidy_folder(
         # 第二次沒有走到的：名稱不知道搬去哪了
         tidy.count += sum(seen > 0 for seen in tidy.linked.values())
     return tuple(tidy.names), tidy.count
+
+
+def place_to_run(api: CageApi, path: str) -> str:
+    """要跑的位置現在真的是資料夾、不是連結，就在那裡；回磁碟上真的那個寫法。"""
+    with contextlib.suppress(OSError):
+        if not is_too_long(path):
+            with api.open_item(path, LOOK) as item:
+                if item.is_dir and not item.tag and same_path(item.final, path):
+                    return item.final
+    raise Refused("run_no_subfolder")
+
+
+@dataclass(frozen=True)
+class SharedFolder:
+    """全部的籠子都只能讀的資料夾，裡面剛好只有這幾個檔（ADR-0353 PR 4c-2）。
+
+    放的是公開的程式碼，沒有秘密。多一個檔都不行：Python 會先載入這裡的，蓋過標準的模組。
+    """
+
+    api: CageApi
+    folder: Path
+    user: str
+    files: Mapping[str, bytes]
+
+    def ready(self) -> str:
+        """核對過的位置；每次要跑之前叫，一次一個。不對就整個重放，還是不對就不跑。"""
+        with contextlib.suppress(OSError, Refused):
+            return self._checked()
+        try:
+            place_files(self.folder, self.files)
+            # 剛放好的沿用上一層的權限，籠子還讀不到；設好才讀得到
+            lock_folder(self.api, self._final(), self._table(), Progress(lambda _rel: None))
+            return self._checked()
+        except (OSError, Refused) as exc:
+            raise Refused("run_patch_folder") from exc
+
+    def _table(self) -> Table:
+        return _table(self.user, _RESTRICTED, self.api.canonical, (("OICI", _READ),), _READ)
+
+    def _final(self) -> str:
+        with self.api.open_item(str(self.folder), LOOK) as item:
+            return item.final
+
+    def _checked(self) -> str:
+        folder, table = self._final(), self._table()
+        check = item_check(self.api, table.owner, table)
+        check(folder, "")
+        right = sorted(self.api.children(folder)) == sorted(self.files)
+        for name, data in self.files.items():
+            check(f"{folder}\\{name}", name)
+            right = right and Path(folder, name).read_bytes() == data
+        if not right:
+            raise Refused("scan_changed")
+        return folder

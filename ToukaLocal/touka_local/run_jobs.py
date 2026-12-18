@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from touka_local.approval import MAX_DECISION_SECONDS
-from touka_local.cage_boot import check_command
+from touka_local.cage_boot import check_command, check_names
 from touka_local.errors import Refused
 from touka_local.paths import MAX_REQUEST_PATH_CHARS, check_segment_syntax, join, same_path
 from touka_local.protocol import (
@@ -134,9 +134,11 @@ class RunJobs:
             stops, cage = runs.stops, self._from.grants.cage_at(args["path"]) or ""
             cage_number = self._from.until.cages.number(cage)
             window = self._check_lease(args)
-            self._check_folder(args)
+            grant = self._check_folder(args)
+            place = join(grant.path, *filter(None, args["subfolder"].split("/")))
+            check_names(args["command"], place)
             self._check_closing()
-            runs.check_room()
+            runs.check_room(place)
             asked = True
             if not self._from.confirm(job.id, number):
                 raise Refused("run_not_confirmed")
@@ -161,7 +163,7 @@ class RunJobs:
             window=window,
             stops=stops,
             folder=grant.path,
-            place=join(grant.path, *filter(None, args["subfolder"].split("/"))),
+            place=place,
             command=args["command"],
             deadline=deadline,
             details={

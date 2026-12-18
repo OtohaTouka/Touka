@@ -128,11 +128,14 @@ class _Runs:
         self.started: list[Approved] = []
         self.stopped: list[tuple[str, str, str]] = []
         self.full: str | None = None
+        # 問過哪些位置能不能跑
+        self.places: list[str] = []
         self.left = 0
         # 建立程式的那段時間裡發生的事
         self.during: Callable[[], object] = lambda: None
 
-    def check_room(self) -> None:
+    def check_room(self, place: str) -> None:
+        self.places.append(place)
         if self.full is not None:
             raise Refused(self.full)
 
@@ -421,10 +424,20 @@ def test_a_plain_subfolder_is_fine(helper: _Helper) -> None:
     assert helper.refusal(helper.run(subfolder="custom_nodes/my node")) == "started"
 
 
+def test_where_it_runs_is_checked_before_touka_is_asked(helper: _Helper) -> None:
+    """打錯子資料夾是常事：不浪費一次性號碼。名稱有符號時，也不收會換成名稱的寫法。"""
+    assert helper.refusal(helper.run(subfolder="a (1)", command="echo %CD%")) == "run_command_names"
+    helper.runs.full = "run_no_subfolder"
+    assert helper.refusal(helper.run(subfolder="nowhere")) == "run_no_subfolder"
+    assert helper.runs.places == ["D:\\ComfyUI\\nowhere"]
+    assert helper.client.asked == []
+
+
 def test_the_command_is_checked_first(helper: _Helper) -> None:
     helper.following = False
     assert helper.refusal(_run(command="echo \u202e1")) == "run_command_text"
     assert helper.refusal(_run(command="")) == "run_command_size"
+    assert helper.refusal(_run(command="echo 1\necho 2")) == "run_command_lines"
 
 
 def test_without_the_switch_every_command_needs_the_window(helper: _Helper) -> None:

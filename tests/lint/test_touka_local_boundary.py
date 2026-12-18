@@ -51,8 +51,6 @@ CAGE_ONLY_FILE = "cage_api.py"
 # 只開籠子程式、只找與結束籠子程式（ADR-0353 PR 4c-2）
 LAUNCH_ONLY_FILE = "cage_launch_api.py"
 SWEEP_ONLY_FILE = "cage_sweep_api.py"
-# 籠子裡先跑的那段 PowerShell：它的 ``::`` 看起來像 Tcl 命名空間。只有這一個檔，碰不到畫面
-POWERSHELL_FILE = "cage_boot.py"
 # 只有這幾個檔能匯入的模組；從別的模組身上拿（winapi.ctypes、connection.http）也不行。
 # 連出去的路只有兩條：connection.py 連本機的 Touka，updater.py 連 GitHub 官方頁面（ADR-0358）
 FILE_ONLY_MODULES = {
@@ -539,8 +537,7 @@ def _other_violations(path: Path, node: ast.AST) -> list[str]:
     where = f"{path.name}:{getattr(node, 'lineno', 0)}"
     if isinstance(node, ast.Constant) and node.value in NAME_FIELDS:
         return [f"{where} 不能用字串指到 {node.value}"]
-    tcl = isinstance(node, ast.Constant) and _names_a_tcl_namespace(node.value)
-    if tcl and path.name != POWERSHELL_FILE:
+    if isinstance(node, ast.Constant) and _names_a_tcl_namespace(node.value):
         return [f"{where} 不能寫 Tcl 命名空間裡的名字"]
     if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name in NAME_FIELDS:
         return [f"{where} 不能定義叫 {node.name} 的方法"]
@@ -1571,7 +1568,11 @@ _CAGE_STEPS = {
     "finish_executable": {("cages.py", "CageKeeper._make")},
     "create_identity": {("cages.py", "CageKeeper._make")},
     "delete_identity": {("cages.py", "CageKeeper._delete_identity")},
-    "lock_folder": {("cages.py", "<module>"), ("cages.py", "CageKeeper._make")},
+    "lock_folder": {
+        ("cage_folder.py", "SharedFolder.ready"),
+        ("cages.py", "<module>"),
+        ("cages.py", "CageKeeper._make"),
+    },
     "tidy_folder": {("cages.py", "<module>"), ("cages.py", "CageKeeper._close")},
     "set_permissions": {
         ("cage_folder.py", "lock_folder.visit"),
@@ -1595,6 +1596,9 @@ _PROGRAM_STEPS = {
         ("cage_launch.py", "Desks._let_in"),
     },
     "resume_thread": {("runs.py", "Runs._launch")},
+    # 指令只進籠子的環境變數；籠子只能讀的資料夾只有補丁那一個
+    "start_line": {("cage_launch.py", "<module>"), ("cage_launch.py", "Launcher._program")},
+    "SharedFolder": {("app.py", "<module>"), ("app.py", "_make_runs")},
     "end_job": {("runs.py", "Runs._mark")},
     "last_look": {
         ("run_jobs.py", "RunJobs._run"),
@@ -1637,17 +1641,6 @@ def test_each_step_of_a_program_has_one_caller(name: str) -> None:
         for where in _uses_of(ast.parse(path.read_text(encoding="utf-8")), name)
     }
     assert places == _PROGRAM_STEPS[name]
-
-
-def test_the_powershell_goes_only_into_the_cage() -> None:
-    """那個檔的字串不照 Tcl 的規則查：所以它不能匯入別的，內容也只交給開籠子的地方。"""
-    sources = {path.name: path.read_text(encoding="utf-8") for path in _sources()}
-    tree = ast.parse(sources[POWERSHELL_FILE])
-    imports = [n for n in ast.walk(tree) if isinstance(n, ast.Import | ast.ImportFrom)]
-    modules = {name for node in imports for name in _imported_modules(node)}
-    assert modules == {"__future__", "hashlib", "typing", "touka_local.errors", "touka_local.paths"}
-    users = {name for name, text in sources.items() if "boot_script" in text}
-    assert users == {POWERSHELL_FILE, "cage_launch.py"}
 
 
 @pytest.mark.parametrize("name", sorted(_CAGE_STEPS))
@@ -1899,8 +1892,10 @@ _SWITCH_STEPS = {
     "fetch": {("update_desk.py", "bring")},
     "_brought": {("update_desk.py", "UpdateDesk.tick")},
     "adopt": {("update_desk.py", "UpdateDesk._brought")},
-    # 版本資料夾只有安裝程式與更新放、只有換上新版之後刪
+    # 版本資料夾只有安裝程式與更新放、只有換上新版之後刪；另一個是給籠子讀的補丁
     "place_files": {
+        ("cage_folder.py", "<module>"),
+        ("cage_folder.py", "SharedFolder.ready"),
         ("install.py", "install_version"),
         ("update_desk.py", "<module>"),
         ("update_desk.py", "bring"),

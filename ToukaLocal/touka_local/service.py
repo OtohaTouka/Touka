@@ -161,11 +161,25 @@ _MODEL_MESSAGES: Final = {
     "approval_cooldown": "A list was just closed. Do not send another one right away.",
     "helper_busy": "The local helper is handling too many requests.",
     "not_supported": "This version of the local helper does not do that yet.",
-    "run_command_size": "The command is empty or longer than 16 KiB.",
+    "run_command_size": (
+        "The command is empty or too long: at most 7,000 characters and 16 KiB in UTF-8."
+    ),
+    "run_command_lines": (
+        "A command is one line, without a line break at the end either. Join steps with &&."
+    ),
+    "run_command_names": (
+        "The path of that folder has & ^ ( ) or % in it, so a command with % could run part of the "
+        "name. Use relative paths instead of %CD% and the like."
+    ),
+    "run_no_subfolder": "There is no such subfolder, it is a link, or its path is too long.",
+    "run_patch_folder": (
+        "The files every command needs could not be put in place. A program in another folder may "
+        "be holding them: stop it and try again."
+    ),
     "run_command_text": (
         "The command has characters a person cannot see, such as control characters, "
         "zero-width or right-to-left marks, or the invisible part of some emoji. "
-        "Only visible text, spaces, tabs and line breaks are taken."
+        "Only visible text, spaces and tabs are taken."
     ),
     "run_no_lease": (
         "The user has not started a lease, so programs cannot run on their computer. "

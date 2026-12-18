@@ -17,6 +17,8 @@ from typing import TYPE_CHECKING, Any, Final
 from touka_local import __version__, versions, winapi
 from touka_local.approval import APPROVE_DELAY_SECONDS, ApprovalGate
 from touka_local.cage_api import WindowsCageApi
+from touka_local.cage_boot import PYTHON_PATCH
+from touka_local.cage_folder import SharedFolder, place_to_run
 from touka_local.cage_launch import Desks, Launcher
 from touka_local.cage_launch_api import WindowsLaunchApi
 from touka_local.cage_sweep import sweep
@@ -155,6 +157,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
     from touka_local.approval import PendingApproval
+    from touka_local.cage_folder import CageApi
     from touka_local.executable_scan import ScanResult
     from touka_local.grants import Environment, Grant
     from touka_local.lease import LeaseBook
@@ -1650,10 +1653,14 @@ def _make_runs(
     until: RunUntil,
     environ: Mapping[str, str],
     user: str,
+    cage_api: CageApi,
 ) -> Runs:
     """靈魂的程式：開始、停止、收乾淨（ADR-0353 PR 4c-2）。"""
     api, sweeper = WindowsLaunchApi(), WindowsSweepApi()
     desks = Desks(api, records, user)
+    patch = SharedFolder(
+        cage_api, helper_dir / "cage-python", user, {"sitecustomize.py": PYTHON_PATCH.encode()}
+    )
     tools = RunTools(
         api=api,
         launcher=Launcher(
@@ -1662,6 +1669,7 @@ def _make_runs(
             trace=sweeper.trace,
             environ=environ,
             local_app_data=environ["LOCALAPPDATA"],
+            patch=patch.ready,
         ),
         desks=desks,
         sweep=lambda cages, members: sweep(sweeper, cages, members),
@@ -1672,6 +1680,7 @@ def _make_runs(
         usable=lambda folder: any(
             grant.path == folder and grants.is_usable(grant) for grant in grants.grants()
         ),
+        place=lambda path: place_to_run(cage_api, path),
     )
     return Runs(tools, clock=time.monotonic, spawn=_spawn)
 
@@ -1724,7 +1733,7 @@ def main() -> int:
     switches = ModeSwitches(helper_dir)
     client = _make_client(settings, switches.decision_key())
     folder_watch = _make_folder_watch(environment, fs, grants, until.folder)
-    runs = _make_runs(helper_dir, grants, cage_runs, until, environ, user)
+    runs = _make_runs(helper_dir, grants, cage_runs, until, environ, user, cage_api)
     service = HelperService(
         client=client,
         operations=operations,

@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import shutil
 import threading
 import time
 import tracemalloc
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from pathlib import PureWindowsPath
+from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -30,12 +31,14 @@ from touka_local.cage_folder import (
     LOOK,
     MAX_LEFT_NAMES,
     Progress,
+    SharedFolder,
     _walk,
     cage_sid,
     is_cage_name,
     lock_folder,
     new_cage_name,
     permission_table,
+    place_to_run,
 )
 from touka_local.cages import (
     CLOSING,
@@ -58,7 +61,6 @@ from touka_local.run_until import RunCages
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
-    from pathlib import Path
 
 ME = "S-1-5-21-1-2-3-1001"
 USER = "C:\\Users\\Me"
@@ -271,6 +273,157 @@ def world(fs, tmp_path, clock) -> World:
     home = tmp_path / "home"
     home.mkdir()
     return World(fs, home, clock)
+
+
+# --- 要跑的位置、籠子只能讀的資料夾（PR 4c-2）------------------------------
+
+
+def test_where_it_runs_is_the_way_windows_spells_it(world) -> None:
+    api = world.api
+    assert place_to_run(api, COMFY.lower()) == COMFY
+    for path, wrong in (
+        ("nowhere", None),
+        ("main.py", None),
+        ("output", "tag"),
+        ("custom_nodes", "gone"),
+    ):
+        if wrong == "tag":
+            api.tags[_inside(path)] = JUNCTION
+        elif wrong:
+            api.final[_inside(path)] = "D:\\elsewhere"
+        with pytest.raises(Refused) as caught:
+            place_to_run(api, f"{COMFY}\\{path}")
+        assert caught.value.code == "run_no_subfolder"
+    with pytest.raises(Refused):
+        place_to_run(api, COMFY + "\\x" * 400)
+
+
+class _DiskItem:
+    """磁碟上真的一項；權限記在別的地方。"""
+
+    def __init__(self, api: _DiskApi, path: str) -> None:
+        real = Path(path.replace("\\", os.sep))
+        info = real.lstat()
+        self._api, self._key = api, real
+        self.final = path
+        self.is_dir = real.is_dir()
+        self.tag = JUNCTION if real.is_symlink() else 0
+        self.volume, self.file = 7, info.st_ino
+
+    def links(self) -> int:
+        return self._api.links.get(self._key.name, 1)
+
+    def permissions(self) -> str:
+        return self._api.perms.get(self._key.name, BEFORE)
+
+    def set_permissions(self, text: str) -> None:
+        if not self._api.stuck:
+            self._api.perms[self._key.name] = text
+
+
+class _DiskApi:
+    def __init__(self) -> None:
+        self.perms: dict[str, str] = {}
+        self.links: dict[str, int] = {}
+        self.stuck = False
+        self.held: set[str] = set()
+
+    @contextmanager
+    def open_item(self, path: str, how: str) -> Iterator[_DiskItem]:
+        item = _DiskItem(self, path)
+        if how == CHECK and item._key.name in self.held:
+            raise InUse(32, path)
+        yield item
+
+    def children(self, path: str) -> list[str]:
+        return sorted(one.name for one in Path(path.replace("\\", os.sep)).iterdir())
+
+    def canonical(self, text: str) -> str:
+        return text
+
+
+class _Shared:
+    def __init__(self, home: Path) -> None:
+        self.disk = _DiskApi()
+        self.folder = home / "cage-python"
+        api: Any = self.disk
+        self.shared = SharedFolder(api, self.folder, ME, {"one.py": b"1\n"})
+
+    def files(self) -> dict[str, bytes]:
+        return {one.name: one.read_bytes() for one in self.folder.iterdir()}
+
+
+@pytest.fixture
+def shared(tmp_path) -> _Shared:
+    made = _Shared(tmp_path)
+    assert made.shared.ready() == str(made.folder)
+    return made
+
+
+def test_every_cage_may_read_the_shared_folder_and_nothing_more(shared: _Shared) -> None:
+    people = f"(A;{{0}};FA;;;{ME})(A;{{0}};FA;;;SY)(A;{{0}};FA;;;BA)(A;{{0}};0x1200a9;;;S-1-15-2-2)"
+    assert shared.files() == {"one.py": b"1\n"}
+    # 資料夾自己的權限表，不沿用上一層的；只有這兩項，上一層沒有碰
+    assert shared.disk.perms == {
+        "cage-python": f"O:{ME}D:PAI{people.format('OICI')}",
+        "one.py": f"O:{ME}D:AI{people.format('ID')}",
+    }
+
+
+def _spoil_content(shared: _Shared) -> None:
+    (shared.folder / "one.py").write_bytes(b"2\n")
+
+
+def _spoil_extra(shared: _Shared) -> None:
+    (shared.folder / "os.py").write_bytes(b"")
+
+
+def _spoil_missing(shared: _Shared) -> None:
+    (shared.folder / "one.py").unlink()
+
+
+def _spoil_permissions(shared: _Shared) -> None:
+    shared.disk.perms["one.py"] += EVERYONE
+
+
+def _spoil_folder(shared: _Shared) -> None:
+    shared.disk.perms["cage-python"] += EVERYONE
+
+
+_SPOILED = [_spoil_content, _spoil_extra, _spoil_missing, _spoil_permissions, _spoil_folder]
+
+
+@pytest.mark.parametrize("spoil", _SPOILED)
+def test_anything_out_of_place_is_put_back_first(shared: _Shared, spoil: Any) -> None:
+    right = dict(shared.disk.perms)
+    spoil(shared)
+    assert shared.shared.ready() == str(shared.folder)
+    assert shared.files() == {"one.py": b"1\n"}
+    assert shared.disk.perms == right
+
+
+def test_when_it_is_right_nothing_is_written(shared: _Shared) -> None:
+    before = (shared.folder / "one.py").stat().st_ino
+    shared.disk.stuck = True
+    shared.shared.ready()
+    assert (shared.folder / "one.py").stat().st_ino == before
+
+
+@pytest.mark.parametrize("why", ["permissions", "held", "hard link", "owner"])
+def test_when_it_cannot_be_put_right_nothing_runs(shared: _Shared, why: str) -> None:
+    if why == "permissions":
+        _spoil_permissions(shared)
+        shared.disk.stuck = True
+    elif why == "held":
+        shared.disk.held.add("one.py")
+    elif why == "hard link":
+        shared.disk.links["one.py"] = 2
+    else:
+        shared.disk.perms["one.py"] = "O:S-1-5-32-544D:PAI"
+        shared.disk.stuck = True
+    with pytest.raises(Refused) as caught:
+        shared.shared.ready()
+    assert caught.value.code == "run_patch_folder"
 
 
 # --- 識別碼、權限表、紀錄 ---------------------------------------------------

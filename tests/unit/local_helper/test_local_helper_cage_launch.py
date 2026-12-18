@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from touka_local import acl
-from touka_local.cage_boot import boot_script
+from touka_local.cage_boot import start_line
 from touka_local.cage_folder import cage_sid
 from touka_local.cage_launch import (
     CAGE_DESK_RIGHTS,
@@ -33,6 +33,7 @@ CAGE, OTHER = "Touka.Cage." + "1" * 32, "Touka.Cage." + "2" * 32
 SID = cage_sid(CAGE)
 ME, LOGON, APPS = "S-1-5-21-1-2-3-1001", "S-1-5-5-0-777", "S-1-15-2-1"
 WINDOWS, LOCAL, FOLDER = "W:/Windows", "U:/Local", "G:/games"
+PATCH = "U:/Local/ToukaLocal/cage-python"
 ORDER = Order(CAGE, FOLDER, f"{FOLDER}/mine", "python -V")
 
 GOOD = TokenFacts(
@@ -203,13 +204,14 @@ def desks(api: FakeApi, note: Note) -> Desks:
 
 
 @pytest.fixture
-def launcher(api: FakeApi, desks: Desks) -> Launcher:
+def launcher(api: FakeApi, desks: Desks, steps: list[str]) -> Launcher:
     return Launcher(
         api,
         desks=desks,
         trace=lambda sid: sid == SID or None,
         environ={"PATHEXT": ".EXE", "OPENAI_API_KEY": "secret", "programdata": "P:/Data"},
         local_app_data=LOCAL,
+        patch=lambda: steps.append("patch") or PATCH,
     )
 
 
@@ -231,8 +233,8 @@ def test_the_job_is_handed_over_before_anything_starts(
 ) -> None:
     """從有程式的那一刻起就停得掉。"""
     launched = launcher.create(ORDER, lambda job: steps.append(f"took {job in api.open}"))
-    order = [s for s in steps if s in {"job", "took True", "desk", "start", "facts"}]
-    assert order == ["job", "took True", "desk", "start", "facts"]
+    order = [s for s in steps if not s.startswith(("note", "station"))]
+    assert order == ["job", "took True", "desk", "patch", "start", "facts"]
     assert launched.container == SID
     assert {launched.token, *launched.started[:3]} <= api.open
 
@@ -251,22 +253,22 @@ def test_what_is_started(api: FakeApi, launcher: Launcher) -> None:
     launcher.create(ORDER, _none)
     program = api.program
     assert program is not None
-    assert program.path == f"{WINDOWS}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
-    assert program.line.startswith(f'"{program.path}" -NoLogo -NoProfile -NonInteractive ')
-    assert program.line.endswith(f'-Command "{boot_script()}"')
-    assert program.line.count('"') == 4
-    # Windows 的命令列上限
-    assert len(program.line) < 32_000
-    assert program.folder == FOLDER
+    assert program.path == f"{WINDOWS}\\System32\\cmd.exe"
+    # 指令與位置都不在這一行，在環境變數裡，一字不差
+    assert program.line == start_line(program.path)
+    values = dict(one.split("=", 1) for one in program.environment.split("\0") if one)
+    assert values["TOUKA_COMMAND"] == ORDER.command
+    # 兩邊一樣，籠子裡才比得起來
+    assert program.folder == values["TOUKA_PLACE"] == ORDER.place
+    # 有這個名稱的話，!CD! 就不是現在的位置
+    assert "CD" not in {name.upper() for name in values}
+    assert values["PYTHONPATH"] == PATCH
     assert program.desk.startswith("WinSta0\\Touka-")
     assert (program.container, program.capabilities) == (SID, CAPABILITIES)
-    assert program.given.endswith(b"\npython -V")
-    # 指令與位置都不在命令列
-    assert "python -V" not in program.line
-    assert ORDER.place not in program.line
+    assert program.given == b""
 
 
-def test_exactly_these_four_capabilities() -> None:
+def test_exactly_these_two_capabilities() -> None:
     """要多給別的能力，先回到資安審查並問 Owner。"""
     assert CAPABILITIES == (
         # 上網
@@ -274,12 +276,6 @@ def test_exactly_these_four_capabilities() -> None:
         # registryRead
         "S-1-15-3-1024-1065365936-1281604716-3511738428-1654721687-432734479-"
         "3232135806-4053264122-3456934681",
-        # lpacInstrumentation
-        "S-1-15-3-1024-3153509613-960666767-3724611135-2725662640-12138253-"
-        "543910227-1950414635-4190290187",
-        # lpacCom
-        "S-1-15-3-1024-2405443489-874036122-4286035555-1823921565-1746547431-"
-        "2453885448-3625952902-991631256",
     )
 
 
@@ -328,7 +324,14 @@ def test_a_program_that_is_not_what_was_asked_for(
 
 
 def _with_trace(api: FakeApi, desks: Desks, seen: bool | None) -> Launcher:
-    return Launcher(api, desks=desks, trace=lambda _sid: seen, environ={}, local_app_data=LOCAL)
+    return Launcher(
+        api,
+        desks=desks,
+        trace=lambda _sid: seen,
+        environ={},
+        local_app_data=LOCAL,
+        patch=lambda: PATCH,
+    )
 
 
 @pytest.mark.parametrize("seen", [False, None])
@@ -336,6 +339,18 @@ def test_without_a_trace_it_does_not_run(api: FakeApi, desks: Desks, seen: bool 
     """現在就看不到的話，之後會一直說「都沒了」。"""
     blind = _with_trace(api, desks, seen)
     assert _refused(lambda: blind.create(ORDER, _none)) == "run_not_caged"
+
+
+def test_nothing_starts_without_the_patch(api: FakeApi, launcher: Launcher) -> None:
+    def gone() -> str:
+        raise Refused("gone")
+
+    launcher._patch = gone
+    taken: list[int] = []
+    assert _refused(lambda: launcher.create(ORDER, taken.append)) == "gone"
+    # Job 已經交出去，由呼叫的人收
+    assert taken
+    assert api.program is None
 
 
 def test_outside_the_job_it_does_not_run(api: FakeApi, desks: Desks) -> None:
@@ -498,27 +513,38 @@ def test_only_listed_variables_go_in() -> None:
             "OPENAI_API_KEY": "secret",
             "PATH": "G:/games",
             "PSModulePath": "U:/mine",
+            "ComSpec": "G:/games/cmd.exe",
         },
         windows=WINDOWS,
         local_app_data=LOCAL,
         drives={"C:": "\\Device\\One"},
+        patch=PATCH,
     )
     assert set(values) == {
-        *("PATHEXT", "ProgramFiles(x86)", "SystemRoot", "windir", "PATH", "PSModulePath"),
+        *("ProgramFiles(x86)", "SystemRoot", "windir", "ComSpec", "PATH", "PATHEXT"),
+        "NoDefaultCurrentDirectoryInExePath",
         *("LOCALAPPDATA", "TEMP", "TMP", "APPDATA", "USERPROFILE", "HOME"),
         *("PYTHONPATH", "PYTHONIOENCODING", "UV_LINK_MODE", "PIP_CACHE_DIR", "UV_CACHE_DIR"),
         *("HF_TOKEN_PATH", "HF_HOME", "TORCH_HOME", "XDG_CACHE_HOME"),
-        *("TOUKA_HOME", "TOUKA_CACHE", "TOUKA_FOLDER", "TOUKA_PLACE", "TOUKA_DRIVES"),
+        *("TOUKA_CACHE", "TOUKA_PLACE", "TOUKA_COMMAND", "TOUKA_DRIVES"),
     }
     assert "secret" not in "".join(values.values())
     # 資料夾裡放的同名程式蓋不過系統的；也沒有 WindowsApps
     assert all(part.startswith(WINDOWS) for part in values["PATH"].split(";"))
-    assert values["PSModulePath"].startswith(WINDOWS)
+    # 叫 PowerShell 會得到「找不到」，不是開起來又當掉
+    assert "powershell" not in str(values).casefold()
+    # 這兩個不照抄：別的值會讓同一個指令跑到別的程式
+    assert values["ComSpec"] == f"{WINDOWS}\\System32\\cmd.exe"
+    assert values["PATHEXT"] == ".COM;.EXE;.BAT;.CMD"
     inner = f"{LOCAL}\\Packages\\{CAGE}\\AC"
-    for name in ("TEMP", "APPDATA", "USERPROFILE", "PYTHONPATH", "PIP_CACHE_DIR", "HF_TOKEN_PATH"):
-        assert values[name].startswith(inner)
+    for name in ("TEMP", "PIP_CACHE_DIR", "UV_CACHE_DIR", "HF_TOKEN_PATH"):
+        assert values[name].startswith(f"{inner}\\")
+    # Windows 建好的，不用先建
+    assert {values[name] for name in ("APPDATA", "USERPROFILE", "HOME")} == {inner}
+    assert values["PIP_CACHE_DIR"] != f"{inner}\\pip", "和 pip 的設定同一個資料夾"
     # 幾十 GB 的模型放在使用者自己選的資料夾
     for name in ("HF_HOME", "TORCH_HOME", "XDG_CACHE_HOME"):
         assert values[name].startswith(f"{FOLDER}\\.touka-cache\\")
-    assert (values["TOUKA_FOLDER"], values["TOUKA_PLACE"]) == (ORDER.folder, ORDER.place)
+    assert (values["TOUKA_COMMAND"], values["TOUKA_PLACE"]) == (ORDER.command, ORDER.place)
+    assert values["PYTHONPATH"] == PATCH
     assert values["TOUKA_DRIVES"] == "\\Device\\One=C:"

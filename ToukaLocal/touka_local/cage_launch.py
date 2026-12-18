@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, NamedTuple, Protocol
 
 from touka_local import acl
-from touka_local.cage_boot import boot_script, framed
+from touka_local.cage_boot import start_line
 from touka_local.cage_folder import cage_sid
 from touka_local.errors import Refused
 
@@ -59,12 +59,9 @@ def _capability(name: str) -> str:
     return "S-1-15-3-1024-" + "-".join(parts)
 
 
-# 上網；讀登錄檔（沒有它連 Python 都開不了）；登記事件記錄與叫用 COM（少一個 PowerShell 就開不了，
-# 2026-12-18 實測）。要多給別的，先回到資安審查並問 Owner
-CAPABILITIES: Final = (
-    "S-1-15-3-1",
-    *map(_capability, ("registryRead", "lpacInstrumentation", "lpacCom")),
-)
+# 上網；讀登錄檔（沒有它連 Python 都開不了）。要多給別的，先回到資安審查並問 Owner：PowerShell 還要
+# 兩個（登記事件記錄、叫用 COM），2026-12-19 決定先不給
+CAPABILITIES: Final = ("S-1-15-3-1", _capability("registryRead"))
 
 
 @dataclass(frozen=True)
@@ -281,12 +278,15 @@ class Launcher:
         trace: Callable[[str], bool | None],
         environ: Mapping[str, str],
         local_app_data: str,
+        patch: Callable[[], str],
     ) -> None:
         self._api = api
         self._desks = desks
         self._trace = trace
         self._environ = environ
         self._local = local_app_data
+        # 放 Python 補丁的資料夾：籠子只能讀，每次要跑之前核對
+        self._patch = patch
 
     def create(self, order: Order, take_job: Callable[[int], None]) -> Launched:
         """照順序建好並核對；``take_job`` 在開任何程式之前拿到 Job。"""
@@ -370,26 +370,24 @@ class Launcher:
 
     def _program(self, order: Order, container: str, desk: str) -> Program:
         windows = self._api.windows_folder()
-        path = f"{windows}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+        path = f"{windows}\\System32\\cmd.exe"
         values = environment(
             order,
             environ=self._environ,
             windows=windows,
             local_app_data=self._local,
             drives=self._api.drives(),
+            patch=self._patch(),
         )
-        switches = "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass"
         return Program(
             path=path,
-            # 開頭那段固定不變，沒有雙引號，結尾也不是反斜線：整段包在引號裡就是原樣
-            line=f'"{path}" {switches} -Command "{boot_script()}"',
-            # 在根目錄開：它核對過編號，籠子也刪不掉。裡面的位置由開頭那段自己走過去
-            folder=order.folder,
+            line=start_line(path),
+            folder=order.place,
             environment="".join(f"{name}={values[name]}\0" for name in sorted(values)) + "\0",
             desk=f"WinSta0\\{desk}",
             container=container,
             capabilities=CAPABILITIES,
-            given=framed(order.command),
+            given=b"",
             pipe_bytes=PIPE_BYTES,
         )
 
@@ -413,8 +411,6 @@ def wrong_token(
 # 從小幫手自己的環境照抄的：系統的位置與硬體，沒有秘密
 _COPIED: Final = (
     "SystemDrive",
-    "ComSpec",
-    "PATHEXT",
     "ProgramData",
     "ProgramFiles",
     "ProgramFiles(x86)",
@@ -424,7 +420,7 @@ _COPIED: Final = (
     "NUMBER_OF_PROCESSORS",
     "OS",
 )
-# 名單放在資料夾裡的模型快取；內容是 * 的 .gitignore 由開頭那段放
+# 名單放在資料夾裡的模型快取；資料夾與 .gitignore 由 Python 補丁建
 CACHE_FOLDER: Final = ".touka-cache"
 
 
@@ -435,42 +431,43 @@ def environment(
     windows: str,
     local_app_data: str,
     drives: Mapping[str, str],
+    patch: str,
 ) -> dict[str, str]:
     """整份環境變數自己組；使用者的一律不帶（裡面常有金鑰）。"""
     system = f"{windows}\\System32"
-    shell = f"{system}\\WindowsPowerShell\\v1.0"
-    # Windows 替這個籠子準備的資料夾：刪身分時一起清掉
-    inner = f"{local_app_data}\\Packages\\{order.cage}\\AC"
-    home = f"{inner}\\touka"
+    # Windows 替這個籠子建好的資料夾：刪身分時一起清掉
+    home = f"{local_app_data}\\Packages\\{order.cage}\\AC"
     cache = f"{order.folder}\\{CACHE_FOLDER}"
     given = {name.upper(): value for name, value in environ.items()}
     copied = {name: given[name.upper()] for name in _COPIED if name.upper() in given}
     return copied | {
         "SystemRoot": windows,
         "windir": windows,
-        # 只有系統的：資料夾裡放同名的程式蓋不過去
-        "PATH": ";".join((system, windows, f"{system}\\Wbem", shell)),
-        "PSModulePath": f"{shell}\\Modules",
-        # 沒有它開不了程式：Windows 用它把籠子的暫存資料夾指到 inner 裡
+        "ComSpec": f"{system}\\cmd.exe",
+        "PATHEXT": ".COM;.EXE;.BAT;.CMD",
+        # 只有系統的。cmd 預設先跑目前資料夾裡同名的程式：關掉，要寫 .\\名稱
+        "PATH": ";".join((system, windows, f"{system}\\Wbem")),
+        "NoDefaultCurrentDirectoryInExePath": "1",
+        # 沒有它開不了程式：Windows 用它把籠子的暫存資料夾指到 home 裡
         "LOCALAPPDATA": local_app_data,
-        "TEMP": f"{inner}\\Temp",
-        "TMP": f"{inner}\\Temp",
-        "APPDATA": f"{home}\\appdata",
-        "USERPROFILE": f"{home}\\home",
-        "HOME": f"{home}\\home",
-        "PYTHONPATH": f"{home}\\python",
+        "TEMP": f"{home}\\Temp",
+        "TMP": f"{home}\\Temp",
+        "APPDATA": home,
+        "USERPROFILE": home,
+        "HOME": home,
+        "PYTHONPATH": patch,
         "PYTHONIOENCODING": "utf-8",
         # 硬連結會讓資料夾不能重新開放
         "UV_LINK_MODE": "copy",
-        "PIP_CACHE_DIR": f"{home}\\pip",
-        "UV_CACHE_DIR": f"{home}\\uv",
+        # 不能叫 pip、uv：那是它們放設定的資料夾
+        "PIP_CACHE_DIR": f"{home}\\pip-cache",
+        "UV_CACHE_DIR": f"{home}\\uv-cache",
         "HF_TOKEN_PATH": f"{home}\\huggingface-token",
         "HF_HOME": f"{cache}\\huggingface",
         "TORCH_HOME": f"{cache}\\torch",
         "XDG_CACHE_HOME": f"{cache}\\cache",
-        "TOUKA_HOME": home,
         "TOUKA_CACHE": cache,
-        "TOUKA_FOLDER": order.folder,
         "TOUKA_PLACE": order.place,
+        "TOUKA_COMMAND": order.command,
         "TOUKA_DRIVES": ";".join(f"{device}={letter}" for letter, device in drives.items()),
     }
