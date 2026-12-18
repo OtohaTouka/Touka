@@ -56,11 +56,13 @@ from touka_local.protocol import (
     ACCOUNT_BLOCKED,
     ACCOUNT_UNKNOWN,
     DECIDED_BY_HELPER_WINDOW,
+    RUN_ACTIONS,
     ProtocolError,
     folder_report,
     result_payload,
 )
 from touka_local.revoke import revoke_data, verify_revoke
+from touka_local.run_jobs import RunJobs, RunSources
 from touka_local.signing import decision_signature_ok, text_fingerprint
 from touka_local.view import preview_text
 
@@ -114,7 +116,7 @@ CLOSE_NOW: Final = "now"
 CLOSE_WAIT: Final = "wait"
 CLOSE_BLOCKED: Final = "blocked"
 
-_ACTIONS_WITH_DECISION: Final = frozenset({"propose", "request_open", "revoke"})
+_ACTIONS_WITH_DECISION: Final = frozenset({"propose", "request_open", "revoke", "run"})
 
 _FALLBACK_MESSAGE: Final = "The local helper refused this request."
 _MODEL_MESSAGES: Final = {
@@ -153,6 +155,15 @@ _MODEL_MESSAGES: Final = {
     "approval_cooldown": "A list was just closed. Do not send another one right away.",
     "helper_busy": "The local helper is handling too many requests.",
     "not_supported": "This version of the local helper does not do that yet.",
+    "run_command_size": "The command is empty or longer than 16 KiB.",
+    "run_command_text": (
+        "The command has characters a person cannot see, such as control characters, "
+        "zero-width or right-to-left marks. Only plain text, tabs and line breaks are taken."
+    ),
+    "run_needs_window": (
+        "The user has to approve this command in the local helper window, "
+        "and this version cannot ask yet."
+    ),
     "bad_signature": "The local helper could not verify that this request came from Touka.",
     "needs_new_pairing": "The local helper has no key for this pairing. Pair again.",
     "open_paused": "The local helper is not taking folder requests for a while.",
@@ -240,7 +251,7 @@ def _notice_after(payload: dict[str, Any], *, delivered: bool) -> str:
 
 
 def _check_supported(job: Job) -> None:
-    """決定只能出現在搬移、刪除清單，以及開放請求與縮小名單的章（ADR-0320、ADR-0330）。"""
+    """決定只能出現在搬移、刪除清單、開放請求與縮小名單的章（ADR-0320、ADR-0330），以及跑程式。"""
     if job.decision is not None and job.action not in _ACTIONS_WITH_DECISION:
         raise Refused("bad_request")
 
@@ -293,6 +304,7 @@ class HelperService:
         self._decision_key = decision_key
         self._following = following
         self._mode_reset = mode_reset
+        self._run_jobs = RunJobs(RunSources(key=decision_key, following=following))
         self._previews: dict[str, _Preview] = {}
         self._lock = threading.Lock()
         self._job_slots = threading.BoundedSemaphore(MAX_JOB_THREADS)
@@ -585,6 +597,8 @@ class HelperService:
             if job.action == "revoke":
                 self._send(job.id, result_payload("ok", data=self._revoke(job)))
                 return
+            if job.action in RUN_ACTIONS:
+                self._run_jobs.handle(job)
             operations = self._operations
             handlers = {
                 "list": operations.list,

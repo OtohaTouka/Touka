@@ -102,6 +102,11 @@ def test_actions_match() -> None:
     assert _constants("protocol.py")["ACTIONS"] == get_args(LocalAction)
 
 
+def test_touka_does_not_send_run_jobs_yet() -> None:
+    """跑程式的三個動作先只有小幫手看得懂；Touka 到 PR 6 才加（ADR-0353 PR 4c-1）。"""
+    assert not set(_constants("protocol.py")["RUN_ACTIONS"]) & set(get_args(LocalAction))
+
+
 def test_fields_match() -> None:
     helper = _constants("protocol.py")
     assert helper["POLL_REQUEST_FIELDS"] == frozenset(LocalPollRequest.model_fields)

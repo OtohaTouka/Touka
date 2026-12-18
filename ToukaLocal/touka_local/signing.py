@@ -12,12 +12,13 @@ import hashlib
 import hmac
 import json
 import re
+from dataclasses import replace
 from typing import TYPE_CHECKING, Final
 
-from touka_local.protocol import DECIDED_BY_MODES, DECIDED_BY_OPEN_REQUEST
+from touka_local.protocol import DECIDED_BY_MODES, DECIDED_BY_OPEN_REQUEST, DECIDED_BY_RUN
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     from touka_local.protocol import Decision
 
@@ -26,6 +27,7 @@ DECISION_KEY_BYTES: Final = 32
 ACT_PROPOSE: Final = "propose"
 ACT_REQUEST_OPEN: Final = "request_open"
 ACT_REVOKE: Final = "revoke"
+ACT_RUN: Final = "run"
 # 協議第 5 版：先確認對方是 Touka、poll 回覆原文的章。用推導出的通道鑰匙蓋，
 # 打招呼誰都能叫 Touka 蓋任意隨機數，蓋出來的不能當上面三種章。標籤永久不改。
 ACT_HELLO: Final = "hello"
@@ -44,13 +46,14 @@ def text_fingerprint(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _canonical(fields: Mapping[str, object]) -> bytes:
+    """同樣的內容只有一種寫法：兩邊各自算，算出來的要一樣。"""
+    text = json.dumps(fields, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return text.encode("ascii")
+
+
 def _sign(key: bytes, fields: dict[str, object]) -> str:
-    message = json.dumps(
-        {**fields, "v": SIGNATURE_VERSION},
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=True,
-    ).encode("ascii")
+    message = _canonical({**fields, "v": SIGNATURE_VERSION})
     return hmac.new(key, message, hashlib.sha256).hexdigest()
 
 
@@ -164,6 +167,38 @@ def revoke_signature_ok(
     assert key is not None  # _well_formed 已確認
     expected = sign_revoke(
         key, job_id=job_id, nonce=decision.nonce, name=name, path=path, change=change
+    )
+    return hmac.compare_digest(expected, decision.signature)
+
+
+def run_digest(args: Mapping[str, str]) -> str:
+    """一件 ``run`` 全部內容的指紋（ADR-0353 PR 4c-1）。"""
+    return hashlib.sha256(_canonical(args)).hexdigest()
+
+
+def sign_run(key: bytes, *, job_id: str, nonce: str, digest: str, decided_by: str) -> str:
+    """跑程式的章。``act`` 不同，和搬移、刪除清單的章不能互用。"""
+    return _sign(
+        key,
+        {"act": ACT_RUN, "by": decided_by, "digest": digest, "job": job_id, "nonce": nonce},
+    )
+
+
+def run_signature_ok(
+    key: bytes | None, job_id: str, args: Mapping[str, str], decision: Decision
+) -> bool:
+    """跑程式的章：內容的指紋對、決定的方式在名單上、章蓋在這件工作上。"""
+    digest = run_digest(args)
+    if (
+        # 這種決定沒有顯示文字的指紋，借內容的那一個過格式檢查
+        not _well_formed(key, replace(decision, shown=decision.digest))
+        or decision.decided_by not in DECIDED_BY_RUN
+        or decision.digest != digest
+    ):
+        return False
+    assert key is not None  # _well_formed 已確認
+    expected = sign_run(
+        key, job_id=job_id, nonce=decision.nonce, digest=digest, decided_by=decision.decided_by
     )
     return hmac.compare_digest(expected, decision.signature)
 
