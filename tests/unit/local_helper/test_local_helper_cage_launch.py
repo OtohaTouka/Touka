@@ -500,7 +500,7 @@ def test_only_listed_variables_go_in() -> None:
         *("LOCALAPPDATA", "TEMP", "TMP", "APPDATA", "USERPROFILE", "HOME"),
         *("PYTHONPATH", "PYTHONIOENCODING", "UV_LINK_MODE", "PIP_CACHE_DIR", "UV_CACHE_DIR"),
         *("HF_TOKEN_PATH", "HF_HOME", "TORCH_HOME", "XDG_CACHE_HOME"),
-        *("TOUKA_HOME", "TOUKA_CACHE", "TOUKA_PLACE", "TOUKA_DRIVES"),
+        *("TOUKA_HOME", "TOUKA_CACHE", "TOUKA_FOLDER", "TOUKA_PLACE", "TOUKA_DRIVES"),
     }
     assert "secret" not in "".join(values.values())
     # 資料夾裡放的同名程式蓋不過系統的；也沒有 WindowsApps
@@ -512,5 +512,5 @@ def test_only_listed_variables_go_in() -> None:
     # 幾十 GB 的模型放在使用者自己選的資料夾
     for name in ("HF_HOME", "TORCH_HOME", "XDG_CACHE_HOME"):
         assert values[name].startswith(f"{FOLDER}\\.touka-cache\\")
-    assert values["TOUKA_PLACE"] == ORDER.place
+    assert (values["TOUKA_FOLDER"], values["TOUKA_PLACE"]) == (ORDER.folder, ORDER.place)
     assert values["TOUKA_DRIVES"] == "\\Device\\One=C:"

@@ -8,6 +8,7 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -16,6 +17,9 @@ if sys.platform != "win32":
 
 from touka_local.cage_boot import MAX_COMMAND_BYTES, NOT_RECEIVED, boot_script, framed
 from touka_local.cage_launch_api import WindowsLaunchApi
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 NO_WINDOW = 0x08000000
 WINDOWS = WindowsLaunchApi().windows_folder()
@@ -29,10 +33,11 @@ def _environment(**more: object) -> dict[str, str]:
     return {name: str(value) for name, value in given.items()}
 
 
-def _run(folder: Path, given: bytes) -> tuple[int, str]:
-    """像小幫手那樣開：指令放標準輸入，輸出與錯誤同一條。"""
-    home, cache, place = folder / "home", folder / "cache", folder / "work"
-    place.mkdir(parents=True, exist_ok=True)
+def _run(folder: Path, given: bytes, work: Path | None = None, place: str = "") -> tuple[int, str]:
+    """像小幫手那樣開：指令放標準輸入，輸出與錯誤同一條。``work`` 是開放的資料夾。"""
+    home, cache = folder / "home", folder / "cache"
+    work = work or folder / "work"
+    (work / place).mkdir(parents=True, exist_ok=True)
     shell = Path(WINDOWS, "System32/WindowsPowerShell/v1.0/powershell.exe")
     line = f'"{shell}" -NoLogo -NoProfile -NonInteractive -Command "{boot_script()}"'
     done = subprocess.run(
@@ -47,7 +52,8 @@ def _run(folder: Path, given: bytes) -> tuple[int, str]:
             TEMP=folder,
             TOUKA_HOME=home,
             TOUKA_CACHE=cache,
-            TOUKA_PLACE=place,
+            TOUKA_FOLDER=work,
+            TOUKA_PLACE=work / place,
             PYTHONIOENCODING="utf-8",
         ),
     )
@@ -142,6 +148,66 @@ def test_where_it_runs_and_what_it_leaves(tmp_path: Path) -> None:
     left = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file())
     assert left == ["cache/.gitignore", "home/python/sitecustomize.py"]
     assert (tmp_path / "cache/.gitignore").read_text(encoding="utf-8") == "*"
+
+
+# 每一項做完回 True；``$b`` 是相對（``.\\``）或完整路徑
+_EVERYDAY = """
+$f=$env:TOUKA_FOLDER; $ErrorActionPreference='Stop'
+function T($name,$do){ try{ if((& $do) -ne $true){ "$b $name wrong" } }catch{ "$b $name $_" } }
+foreach($b in '.\\',"$f\\"){
+ T 'mkdir' { mkdir "${b}d\\e" >$null; Test-Path "${b}d\\e" }
+ T 'write' { 'x' > "${b}s.txt"; 'y' | Add-Content "${b}s.txt"; (gc "${b}s.txt").Count -eq 2 }
+ T 'copy' { cp "${b}s.txt" "${b}d"; cp "${b}d" "${b}d2" -Recurse; Test-Path "${b}d2\\s.txt" }
+ T 'move' { mv "${b}s.txt" "${b}t.txt"; mv "${b}d2" "${b}d3"; Test-Path "${b}d3" }
+ T 'rename' { rni "${b}t.txt" u.txt; rni "${b}d3" d4; Test-Path "${b}u.txt" }
+ T 'list' { (ls $b -Recurse).Count -eq 7 }
+ T 'item' { (gi "${b}d").FullName -eq "$f\\d" }
+ T 'resolve' { (rvpa "${b}u.txt").Path -eq "$f\\u.txt" }
+ T 'remove' { rm "${b}*.txt"; "${b}d4" | rm -Recurse; ls $b | rm -Recurse; -not (ls $b) }
+ T 'cd' { mkdir "${b}d" >$null; cd "${b}d"; $at="$PWD"; cmd /c cd > in.txt
+  $same=(gc in.txt) -eq $at; cd ..; $same -and $at -eq "$f\\d" -and "$PWD" -eq $f }
+ T 'pushd' { pushd "${b}d"; $at=$PWD.Path; popd; $at -eq "$f\\d" -and $PWD.Path -eq $f }
+ T 'top' { cd ..; $up="$PWD"; cd ($f.ToUpper() -replace '\\\\','/'); rm d -Recurse; $up -eq $f }
+ T 'elsewhere' { cd env:; $at="$PWD"; cd $f; $at -eq 'Env:\\' -and (Get-Location).Path -eq $f }
+}
+'done'
+"""
+
+
+@pytest.fixture
+def out_of_sight(tmp_path: Path) -> Iterator[Path]:
+    """上面兩層都讀不到屬性、也不能列，像籠子裡看到的；裡面的照常。名稱有 PowerShell 會誤會的字。"""
+    levels = tmp_path / "up", tmp_path / "up" / "mid"
+    work = levels[1] / "AI's ’n $x; (y)"
+    work.mkdir(parents=True)
+
+    def icacls(folder: Path, *change: str) -> None:
+        tool = Path(WINDOWS, "System32/icacls.exe")
+        subprocess.run([tool, folder, *change], capture_output=True, timeout=60, check=True)
+
+    for folder in reversed(levels):
+        icacls(folder, "/deny", "*S-1-1-0:(RD,RA,REA)")
+    yield work
+    for folder in levels:
+        icacls(folder, "/remove:d", "*S-1-1-0")
+
+
+def test_everyday_commands_work_when_nothing_above_can_be_read(
+    tmp_path: Path, out_of_sight: Path
+) -> None:
+    """PowerShell 的 cd、rm、mv 會往上讀每一層，籠子讀不到（2026-12-18 實測）。"""
+    with pytest.raises(PermissionError):
+        out_of_sight.parent.stat()
+    assert _run(tmp_path, framed(_EVERYDAY), out_of_sight) == (0, "done\n")
+
+
+def test_it_can_start_below_the_folder(tmp_path: Path, out_of_sight: Path) -> None:
+    asked = framed("$PWD.Path; cmd /c cd; cd ..; cd ..; $PWD.Path")
+    code, out = _run(tmp_path, asked, out_of_sight, "a/b c")
+    assert code == 0
+    there = str(out_of_sight / "a" / "b c")
+    assert out.splitlines()[0] == there
+    assert out.splitlines()[-1] == str(out_of_sight)
 
 
 def test_the_python_patch_works_in_a_real_python(tmp_path: Path) -> None:

@@ -466,6 +466,7 @@ def environment(
         "XDG_CACHE_HOME": f"{cache}\\cache",
         "TOUKA_HOME": home,
         "TOUKA_CACHE": cache,
+        "TOUKA_FOLDER": order.folder,
         "TOUKA_PLACE": order.place,
         "TOUKA_DRIVES": ";".join(f"{device}={letter}" for letter, device in drives.items()),
     }

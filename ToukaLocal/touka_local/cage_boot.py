@@ -52,6 +52,11 @@ def boot_script() -> str:
 NOT_RECEIVED: Final = 191
 # 1. 讀指令、核對；2. 在籠子自己的資料夾放補丁、建快取的資料夾；3. 走到要跑的位置；4. 跑。
 # 變數都在裡面那一層，指令看不到。錯誤訊息用文字印出來；結束碼是最後一個外部程式的
+#
+# 3 為什麼這麼長：PowerShell 的 cd 會讀每一層上層資料夾的屬性，籠子讀不到就是「存取被拒」
+# （2026-12-18 實測）。所以另外掛一個以開放的資料夾為根的磁碟 touka:，並包住幾個指令：位置在裡面的
+# 換成 touka: 再走（ToukaIn）；rm、mv 這幾個在 touka: 裡用相對路徑照樣會往上讀，先換成完整路徑
+# （ToukaOut）。$PWD 與 Get-Location 給真的路徑，外部程式才看得懂
 _BOOT: Final = r"""
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
@@ -80,6 +85,39 @@ $touka=try{& {
 <<PATCH>>
 '@
  Put ($env:TOUKA_CACHE+'\.gitignore') '*'
+}
+function ToukaIn($p){
+ $r=$env:TOUKA_FOLDER+'\';$q=($p -replace '/','\').TrimEnd('\')+'\'
+ if($q.StartsWith($r,[StringComparison]::OrdinalIgnoreCase)){'touka:\'+$q.Substring($r.Length)}else{$p}
+}
+function ToukaOut($p){
+ $l=Microsoft.PowerShell.Management\Get-Location
+ $full=$p -match '^([^\\/]*:|[\\/]{2})' -and $p -notlike 'touka:*'
+ if($full -or [string]$l.Drive -ne 'touka'){$p}
+ elseif($p -match '^(touka:)?[\\/]'){$env:TOUKA_FOLDER+'\'+$p.Substring($Matches[0].Length)}
+ else{$l.ProviderPath.TrimEnd('\')+'\'+($p -replace '^touka:','')}
+}
+function Get-Location{
+ $l=Microsoft.PowerShell.Management\Get-Location @args
+ if([string]$l.Drive -ne 'touka'){return $l}
+ $r=$l.ProviderPath.TrimEnd('\');$o=[psobject]$r
+ foreach($n in 'Path','ProviderPath'){Add-Member -InputObject $o NoteProperty $n $r}
+ Add-Member -InputObject $o NoteProperty Drive $l.Drive;$o
+}
+& {
+ [void](New-PSDrive touka FileSystem $env:TOUKA_FOLDER -Scope Global)
+ $moves='Set-Location','Push-Location','Pop-Location'
+ foreach($n in $moves+'Get-Item','Move-Item','Remove-Item','Rename-Item','Resolve-Path'){
+  $fix=if($moves -contains $n){'ToukaIn'}else{'ToukaOut'}
+  $c=New-Object Management.Automation.CommandMetadata (Get-Command $n -CommandType Cmdlet)
+  $t=[Management.Automation.ProxyCommand]::Create($c)
+  $t=$t.Replace('$wrappedCmd = ','foreach($k in ''Path'',''LiteralPath'',''Destination''){'+
+   'if($PSBoundParameters[$k]){$PSBoundParameters[$k]=$($PSBoundParameters[$k]|%{'+
+   $fix+' $_})}};$wrappedCmd = ')
+  $t=$t.Replace('.Process($_)','.Process($(if($_ -is [string]){'+$fix+' $_}else{$_}))')
+  if($moves -contains $n){$t=$t.Replace('line.End()','line.End();$global:PWD=Get-Location')}
+  Set-Item function:global:$n ([ScriptBlock]::Create($t))
+ }
 }
 Set-Location -LiteralPath $env:TOUKA_PLACE
 [Environment]::CurrentDirectory=$env:TOUKA_PLACE
