@@ -90,7 +90,7 @@ def _full_history() -> None:
     shallow = _git("rev-parse", "--is-shallow-repository")
     assert shallow.returncode == 0, "要在 git repo 裡跑"
     if shallow.stdout.strip() == b"true":
-        pytest.skip("淺層 clone 沒有完整歷史；CI 的 contracts job 用 fetch-depth: 0")
+        pytest.skip("淺層 clone 沒有完整歷史；CI 的 pytest job 用 fetch-depth: 0")
 
 
 # --- 清單與雜湊 ---

@@ -131,7 +131,7 @@ def test_what_this_repository_publishes() -> None:
     repo = Repo(ROOT)
     on_ci = os.environ.get("CI")  # noqa: ENV_SSOT_VIOLATION - CI 門檻，非產品設定
     if repo.git("rev-parse", "--is-shallow-repository") != "false\n" and not on_ci:
-        pytest.skip("淺層 clone 沒有完整歷史；CI 的 contracts job 用 fetch-depth: 0")
+        pytest.skip("淺層 clone 沒有完整歷史；CI 的 pytest job 用 fetch-depth: 0")
     problems = release_problems(repo, ("origin/main", "origin/dev"))
     missing = [problem for problem in problems if problem.startswith("no origin/")]
     if missing and not on_ci:
