@@ -36,7 +36,7 @@ from src.services.permission_service import permission_service
 from src.services.resource_manager import resource_manager
 from src.services.user_service import UserService
 from src.tools import terminal
-from src.utils import custom_io, soul_io
+from src.utils import config_document, custom_io, soul_io
 from src.utils.agent_spellings import legacy_spellings
 from src.utils.async_db import session_service
 from src.utils.brain_persistence import (
@@ -259,6 +259,25 @@ async def create_soul(
     return {"status": "success", "agent_id": agent_id}
 
 
+def _stored_config(path: Path) -> tuple[dict[str, Any], str | None]:
+    """靈魂已存的設定，和讀不出來的原因（ADR-0361）。
+
+    ``broken``：內容壞了，頁面提醒後存檔就重建。``locked``：暫時打不開，檔案可能好好的，不給存。
+    """
+    try:
+        return config_document.read_for_update(path), None
+    except ToukaException as exc:
+        return {}, "broken" if exc.code == ErrorCode.CONFIG_UNREADABLE else "locked"
+
+
+def _config_before_save(path: Path) -> tuple[dict[str, Any], bool]:
+    """存檔前的設定，和「這次是重建」；暫時打不開就不存。"""
+    stored, problem = _stored_config(path)
+    if problem == "locked":
+        raise ToukaException(ErrorCode.PERSISTENCE_ERROR)
+    return stored, problem == "broken"
+
+
 @router.get("")
 async def list_souls(
     identity: Annotated[AgentIdentity, Depends(get_verified_identity)],
@@ -298,8 +317,7 @@ async def list_souls(
             except Exception:
                 logger.exception("Error reading persona for %s", folder)
 
-            config_path = folder_path / "config.json"
-            config = resource_manager.read_json(config_path) or {}
+            config, config_problem = _stored_config(folder_path / "config.json")
 
             # 沒設或讀取出錯都回 null，畫面自己翻譯「未配置」（ADR-0250 A4）
             try:
@@ -312,6 +330,7 @@ async def list_souls(
                 {
                     "id": folder,
                     "config": config,
+                    "config_problem": config_problem,
                     "persona": persona,
                     "active_brain": active_brain,
                 }
@@ -385,12 +404,15 @@ async def update_soul(
 
     # 主要模型兩欄（ADR-0250 A1）：寫入前先讀出已存的「你指定的」與目前在用的主要模型；
     # 要換時先驗證，不能用就 404，config.json 與 soul.md 都不寫。
-    stored = resource_manager.read_json(agent_dir / "config.json")
-    old_model = stored.get("base_model") if isinstance(stored, dict) else None
+    stored, repairing = _config_before_save(agent_dir / "config.json")
+    old_model = stored.get("base_model")
     config_data = data.config.model_dump() if data.config is not None else None
 
-    was_soul = isinstance(stored, dict) and stored.get("is_toukasoul", stored.get("is_soul", False))
-    creating_soul = bool(config_data and config_data["is_toukasoul"] and not was_soul)
+    was_soul = stored.get("is_toukasoul", stored.get("is_soul", False))
+    # 設定壞了但資料夾還在：是在修同一個靈魂，不是新建；舊對話照樣是它的（ADR-0361）
+    creating_soul = bool(
+        config_data and config_data["is_toukasoul"] and not was_soul and not repairing
+    )
     # 名稱已確認不是別名，exists() 就是逐字的結果
     new_dir = not agent_dir.exists()
     # ADR-0303：非人類只能編輯逐字存在、已標成靈魂的資料夾；建立、轉換只有重新輸入密碼的管理員能做。

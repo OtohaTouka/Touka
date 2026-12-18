@@ -27,6 +27,8 @@ from src.services.permission_service import permission_service
 from src.tools.builtin import system as system_tools
 from src.utils import config_utils
 
+from tests.support.locked_file import lock
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -111,18 +113,6 @@ def client(box: Path) -> TestClient:
         app.include_router(module.router)
     app.dependency_overrides[get_verified_identity] = lambda: OWNER
     return TestClient(app, raise_server_exceptions=False)
-
-
-def lock(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
-    """這個檔從現在起打不開（權限不對、或被別的程式占著）；存在不存在照樣查得到."""
-    real = Path.open
-
-    def _open(self: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
-        if self == path and "r" in mode:
-            raise PermissionError(13, "Permission denied", str(self))
-        return real(self, mode, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "open", _open)
 
 
 PAGES = {

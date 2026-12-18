@@ -119,6 +119,86 @@ async def agent_control(
     return f"Error: Unknown action '{action}'."
 
 
+_PROTECTED_SOUL_FILES = ("soul.md", "config.json")
+_MIN_PERSONA_CHARS = 50
+
+
+def _soul_name_problem(filename: str) -> str | None:
+    """這個檔名能不能改：受保護的檔只收原本的寫法，備份與暫存檔不能直接動（ADR-0361）."""
+    plain = filename.split(":")[0].rstrip(". ").casefold()  # NTFS 上 ``x:y`` 是同一個檔的另一面
+    other_spelling = plain in _PROTECTED_SOUL_FILES and filename != plain
+    if other_spelling or "~" in filename or plain.endswith((".bak", ".tmp")):
+        return (
+            f"Error: 檔名 {filename} 不能改。soul.md、config.json 要照原本的寫法；"
+            "備份（.bak）、暫存檔（.tmp）與含 ~ 的檔名不能直接動。"
+        )
+    return None
+
+
+def _has_soul_mark(text: str | None) -> bool | None:
+    """這份 ``config.json`` 有沒有「是靈魂」的記號，看法和 ``soul_service`` 一樣；讀不懂回 None."""
+    try:
+        config = json.loads(text or "")
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(config, dict):
+        return None
+    return bool(config.get("is_toukasoul", config.get("is_soul", False)))
+
+
+def _config_problem(identity: AgentIdentity, content: str) -> str | None:
+    """改完的 ``config.json`` 還能不能用：少了靈魂的記號，工具會全部不見，設定頁也看不出來."""
+    try:
+        config = json.loads(content)
+        json.dumps(config, ensure_ascii=False).encode()  # 半個字會讓靈魂清單整份打不開
+    except (ValueError, RecursionError) as exc:
+        return f"Error: config.json 的 JSON 格式錯誤，沒有寫入: {exc}"
+    if not isinstance(config, dict):
+        return "Error: config.json 必須是 JSON 物件，沒有寫入。"
+    tools = config.get("enabled_tools")
+    if tools is not None and not (
+        isinstance(tools, list) and all(isinstance(tool, str) for tool in tools)
+    ):
+        return "Error: config.json 的 enabled_tools 必須是工具名稱的清單，沒有寫入。"
+    before = soul_io.read_soul_file(identity, "config.json")
+    if _has_soul_mark(before) is not False and not _has_soul_mark(content):
+        return 'Error: config.json 少了 "is_toukasoul": true，存了就不再是靈魂，沒有寫入。'
+    return None
+
+
+def _soul_content_problem(
+    identity: AgentIdentity, filename: str, content: str, *, undo: bool = False
+) -> str | None:
+    """內容會不會把靈魂弄壞。復原時不查人格長度：短的那一版可能是人類存的."""
+    if filename == "config.json":
+        return _config_problem(identity, content)
+    if filename == "soul.md" and not undo and len(content) < _MIN_PERSONA_CHARS:
+        return f"Error: soul.md 內容過短 ({len(content)} 字)，可能損壞核心人格。"
+    return None
+
+
+def _save_soul_file(identity: AgentIdentity, filename: str, content: str, done: str) -> str:
+    """三種改法共用的最後一步：查內容，過了才寫."""
+    if problem := _soul_content_problem(identity, filename, content):
+        return problem
+    if soul_io.write_soul_file(identity, filename, content):
+        return done
+    return f"Error: Failed to write {filename}."
+
+
+def _undo_soul_file(identity: AgentIdentity, filename: str) -> str:
+    """復原上一次修改；受保護的檔先看備份能不能用，壞的不換回來."""
+    if filename in _PROTECTED_SOUL_FILES:
+        backup = soul_io.read_soul_file(identity, f"{filename}.bak")
+        if backup is None:
+            return "Error: No backup found or it cannot be read."
+        if problem := _soul_content_problem(identity, filename, backup, undo=True):
+            return problem
+    if soul_io.undo_soul_edit(identity, filename):
+        return f"Success: Reverted last edit for {filename}."
+    return "Error: No backup found or failed to revert."
+
+
 async def update_my_soul(
     identity: AgentIdentity,
     type: str | None = None,
@@ -148,6 +228,9 @@ async def update_my_soul(
         target_filename = None
 
     try:
+        changing = action in _SOUL_WRITE_ACTIONS and target_filename
+        if changing and (problem := _soul_name_problem(target_filename)):
+            return problem
         # --- [分發邏輯] ---
         if action == "list":
             files = soul_io.list_soul_files(identity)
@@ -178,15 +261,8 @@ async def update_my_soul(
         if action == "write":
             if not target_filename or not content:
                 return "Error: 'target_filename' and 'content' are required for write."
-            if target_filename == "soul.md" and len(content) < 50:
-                return f"Error: soul.md 內容過短 ({len(content)} 字)，可能損壞核心人格。"
-            
-            if type == "config":
-                json.loads(content)  # 格式校驗
-
-            if soul_io.write_soul_file(identity, target_filename, content):
-                return f"Success: {target_filename} has been safely overwritten."
-            return f"Error: Failed to write {target_filename}."
+            done = f"Success: {target_filename} has been safely overwritten."
+            return _save_soul_file(identity, target_filename, content, done)
 
         if action == "str_replace":
             if not target_filename or not old_str or new_str is None:
@@ -199,13 +275,10 @@ async def update_my_soul(
             if data.count(old_str) != 1:
                 return "Error: 找不到唯一匹配的 'old_str'。"
             
-            new_data = data.replace(old_str, new_str)
-            if target_filename == "soul.md" and len(new_data) < 50:
-                return "Error: 替換失敗。修改後的 soul.md 太短。"
-
-            if soul_io.write_soul_file(identity, target_filename, new_data):
-                return f"Success: Modified {target_filename} via string replacement."
-            return "Error: Failed to update soul file."
+            done = f"Success: Modified {target_filename} via string replacement."
+            return _save_soul_file(
+                identity, target_filename, data.replace(old_str, new_str), done
+            )
 
         if action == "insert":
             if not target_filename or insert_line is None or new_str is None:
@@ -217,33 +290,23 @@ async def update_my_soul(
             
             lines = data.splitlines(keepends=True)
             lines.insert(min(len(lines), max(0, insert_line)), new_str + "\n")
-            final_content = "".join(lines)
-            
-            if target_filename == "soul.md" and len(final_content) < 50:
-                return "Error: 插入失敗。內容校驗未通過。"
-
-            if soul_io.write_soul_file(identity, target_filename, final_content):
-                return f"Success: Inserted content into {target_filename}."
-            return "Error: Failed to insert content."
+            done = f"Success: Inserted content into {target_filename}."
+            return _save_soul_file(identity, target_filename, "".join(lines), done)
 
         if action == "undo_edit":
             if not target_filename:
                 return "Error: No file selected."
-            if soul_io.undo_soul_edit(identity, target_filename):
-                return f"Success: Reverted last edit for {target_filename}."
-            return "Error: No backup found or failed to revert."
+            return _undo_soul_file(identity, target_filename)
 
         if action == "delete":
             if not target_filename:
                 return "Error: No file selected."
-            if target_filename in ["soul.md", "config.json"]:
+            if target_filename in _PROTECTED_SOUL_FILES:
                 return "Error: Protected files cannot be deleted."
             if soul_io.delete_soul_file(identity, target_filename):
                 return f"Success: Deleted {target_filename}."
             return "Error: File not found or failed to delete."
 
-    except json.JSONDecodeError as e:
-        return f"Error: JSON 格式錯誤: {e}"
     except Exception as e:
         logger.exception("🔥 Soul Update Exception")
         return f"Error executing {action}: {str(e)}"

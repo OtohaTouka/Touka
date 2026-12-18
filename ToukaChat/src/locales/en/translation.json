@@ -2380,6 +2380,8 @@
   },
   "layout": {
     "soul_studio": {
+      "config_broken": "This Soul's settings file is damaged, so the values below are defaults. Saving rebuilds the settings from what is shown, so choose the model and select the tools again first: with no tools selected, every tool becomes available.",
+      "config_locked": "This Soul's settings file cannot be opened right now (another program may be using it), so the values below are defaults and saving is off. Reload the page in a moment.",
       "not_configured": "Not configured",
       "no_core_soul_detected_short": "No system core Soul detected...",
       "add_core": "Add Core",

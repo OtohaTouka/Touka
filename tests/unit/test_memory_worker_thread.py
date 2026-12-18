@@ -423,15 +423,15 @@ async def test_embedding_switch_detects_and_applies_in_one_job(
 async def test_diagnostics_file_scans_run_off_the_event_loop(
     monkeypatch: pytest.MonkeyPatch, store: Any, vector: Any, gate: _Gate
 ) -> None:
-    """資料夾大小、舊版 facts.jsonl 與搜尋紀錄要走資料夾或讀檔，不在主迴圈上跑."""
-    # 資料夾大小與搜尋紀錄都先取資料目錄；舊版 facts.jsonl 要掃整個事實庫目錄
+    """資料夾大小與舊版 facts.jsonl 要走資料夾，不在主迴圈上跑."""
+    # 資料夾大小先取資料目錄；舊版 facts.jsonl 要掃整個事實庫目錄
     for name in ("get_app_data_dir", "find_unmigrated_jsonl_agents"):
         monkeypatch.setattr(diag_module, name, _gated(gate, name, getattr(diag_module, name)))
     gate.arm()
     reply = await asyncio.wait_for(_memory("diagnostics"), timeout=10)
     assert "Legacy Vault Size" in reply, reply
     started = sorted(label for kind, label, _ in gate.events if kind == "start")
-    assert started == ["find_unmigrated_jsonl_agents", "get_app_data_dir", "get_app_data_dir"]
+    assert started == ["find_unmigrated_jsonl_agents", "get_app_data_dir"]
     _assert_off_loop(gate)
 
 

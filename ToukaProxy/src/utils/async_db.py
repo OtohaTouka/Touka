@@ -31,10 +31,11 @@ from src.models.session_persistence import (
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import can_access_session, can_drive_soul
 from src.services.resource_manager import resource_manager
+from src.services.soul_service import soul_service
 from src.services.ui_conversation_reader import conversation_page, project_conversation
 
 from . import home_transitions, review_grants_db, sent_messages_db
-from .agent_spellings import legacy_spellings
+from .agent_spellings import LEGACY_SOUL_PREFIX, legacy_spellings
 from .auth_mode import normalize_auth_mode
 from .history_manager import (
     TreeMessageManager,
@@ -369,11 +370,16 @@ def _check_session_write(
         ):
             raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
         for value in (existing["agent_id"] if existing else None, bound):
-            passport = agent_service.identify_agent(value) if value else None
-            if (
-                passport
-                and passport["is_toukasoul"]
-                and not can_drive_soul(identity, AgentIdentity(agent_id=passport["agent_id"]))
+            if not value:
+                continue
+            passport = agent_service.identify_agent(value)
+            is_soul = bool(passport and passport["is_toukasoul"])
+            # 設定檔壞掉時暫時不算靈魂、甚至認不出來，但資料夾還在就照樣查，修好後才不會多出
+            # 別人的對話（ADR-0361）
+            name = passport["agent_id"] if is_soul else value.removeprefix(LEGACY_SOUL_PREFIX)
+            agent = AgentIdentity(agent_id=name)
+            if (is_soul or soul_service.has_soul_folder(agent)) and not can_drive_soul(
+                identity, agent
             ):
                 raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     elif bound != (_canonical_session_agent(identity.agent_id) if identity else None):
