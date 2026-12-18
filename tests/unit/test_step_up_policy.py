@@ -54,10 +54,13 @@ def test_lock_remaining_never_exceeds_the_lock_length():
     assert policy.lock_remaining(1000, 30, 1010) == 20
     assert policy.lock_remaining(1000, 30, 980) == 30
     assert policy.lock_remaining(1000, 30, 1030) == 0
+    assert policy.lock_remaining(1000, 30, 1100) == 0  # 過了很久也不會變成負數
 
 
 def test_failure_window_restarts_when_expired_missing_or_in_the_future():
     assert policy.window_expired(None, 1000, 86400)
+    # 同一秒內的失敗要算在同一個窗裡，不然一秒試很多次都不會暫停
+    assert not policy.window_expired(1000, 1000, 86400)
     assert not policy.window_expired(1000, 1000 + 86400, 86400)
     assert policy.window_expired(1000, 1000 + 86401, 86400)
     assert policy.window_expired(1001, 1000, 86400)
@@ -142,9 +145,10 @@ def test_recovery_code_normalization_forgives_case_dashes_spaces_and_lookalikes(
     assert policy.normalize_recovery_code("O" + plain[1:]) == policy.normalize_recovery_code(
         "0" + plain[1:]
     )
-    assert policy.normalize_recovery_code("I" + plain[1:]) == policy.normalize_recovery_code(
-        "1" + plain[1:]
-    )
+    for looks_like_one in ("I", "L"):
+        assert policy.normalize_recovery_code(
+            looks_like_one + plain[1:]
+        ) == policy.normalize_recovery_code("1" + plain[1:])
 
 
 def test_recovery_code_normalization_rejects_wrong_length_or_letters():
