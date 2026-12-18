@@ -59,8 +59,12 @@ def _capability(name: str) -> str:
     return "S-1-15-3-1024-" + "-".join(parts)
 
 
-# 上網，與讀登錄檔（沒有它連 Python 都開不了）。要多給別的，先回到資安審查並問 Owner
-CAPABILITIES: Final = ("S-1-15-3-1", _capability("registryRead"))
+# 上網；讀登錄檔（沒有它連 Python 都開不了）；登記事件記錄與叫用 COM（少一個 PowerShell 就開不了，
+# 2026-12-18 實測）。要多給別的，先回到資安審查並問 Owner
+CAPABILITIES: Final = (
+    "S-1-15-3-1",
+    *map(_capability, ("registryRead", "lpacInstrumentation", "lpacCom")),
+)
 
 
 @dataclass(frozen=True)

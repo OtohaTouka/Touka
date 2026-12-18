@@ -266,12 +266,20 @@ def test_what_is_started(api: FakeApi, launcher: Launcher) -> None:
     assert ORDER.place not in program.line
 
 
-def test_only_the_network_and_reading_the_registry() -> None:
+def test_exactly_these_four_capabilities() -> None:
     """要多給別的能力，先回到資安審查並問 Owner。"""
     assert CAPABILITIES == (
+        # 上網
         "S-1-15-3-1",
+        # registryRead
         "S-1-15-3-1024-1065365936-1281604716-3511738428-1654721687-432734479-"
         "3232135806-4053264122-3456934681",
+        # lpacInstrumentation
+        "S-1-15-3-1024-3153509613-960666767-3724611135-2725662640-12138253-"
+        "543910227-1950414635-4190290187",
+        # lpacCom
+        "S-1-15-3-1024-2405443489-874036122-4286035555-1823921565-1746547431-"
+        "2453885448-3625952902-991631256",
     )
 
 
@@ -300,7 +308,7 @@ def test_it_does_not_even_begin(
         replace(GOOD, package=""),
         replace(GOOD, package=cage_sid(OTHER)),
         replace(GOOD, capabilities=frozenset({*CAPABILITIES, "S-1-15-3-3"})),
-        replace(GOOD, capabilities=frozenset({"S-1-15-3-1"})),
+        replace(GOOD, capabilities=frozenset(CAPABILITIES[:-1])),
         replace(GOOD, integrity="S-1-16-8192"),
         replace(GOOD, privileges=frozenset({23, 20})),
         replace(GOOD, deny_only=frozenset({"S-1-5-32-544"})),
