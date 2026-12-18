@@ -198,9 +198,11 @@ try{. ([ScriptBlock]::Create($touka))}catch{$_|Out-String|Write-Output;exit 1}
 exit $LASTEXITCODE
 """
 # 籠子裡的 Python 有兩件事做不了，pip、venv 都會因此失敗（12/09 第 0 步）：
-# 權限 0o700 的資料夾連自己都進不去；查不了檔案在哪個磁碟代號，realpath 會出錯
+# 權限 0o700 的資料夾連自己都進不去；查不了檔案在哪個磁碟代號，realpath 會出錯。
+# venv 與 pip 開子程式時會拿掉或換掉 PYTHONPATH，補丁就不見了：開的時候補回去。pip 也用
+# sitecustomize.py 隔離它的建置程式，所以做完自己的，接著做下一個
 _PYTHON_PATCH: Final = r"""
-import ntpath, os
+import _winapi, ntpath, os, sys
 _mkdir, _final = os.mkdir, ntpath._getfinalpathname
 def mkdir(path, mode=0o777, *, dir_fd=None):
     return _mkdir(path, 0o777 if mode == 0o700 else mode, dir_fd=dir_fd)
@@ -230,5 +232,18 @@ def final(path):
             if letter and (b.value + '\\').lower().startswith(device.lower() + '\\'):
                 return '\\\\?\\' + letter + b.value[len(device):]
         raise
-os.mkdir, ntpath._getfinalpathname = mkdir, final
+_here, _start = ntpath.dirname(__file__), _winapi.CreateProcess
+def start(*given):
+    env = dict(os.environ if given[6] is None else given[6])
+    rest = env.get('PYTHONPATH') or ''
+    if _here in rest.split(';'):
+        return _start(*given)
+    env['PYTHONPATH'] = _here + ';' + rest if rest else _here
+    return _start(*given[:6], env, *given[7:])
+os.mkdir, ntpath._getfinalpathname, _winapi.CreateProcess = mkdir, final, start
+for _next in (ntpath.join(_one, 'sitecustomize.py') for _one in sys.path if _one != _here):
+    if ntpath.isfile(_next):
+        with open(_next, 'rb') as _file:
+            exec(compile(_file.read(), _next, 'exec'), {'__name__': 'sitecustomize', '__file__': _next})
+        break
 """

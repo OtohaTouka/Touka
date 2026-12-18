@@ -355,3 +355,34 @@ def test_the_python_patch_works_in_a_real_python(tmp_path: Path) -> None:
         check=True,
     )
     assert done.stdout.split(" ", 1) == ["sitecustomize", f"{os.path.realpath(made)}\n"]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    ["env=None", "env=gone", "env={**gone, 'PYTHONPATH': ''}", "env={**gone, 'PYTHONPATH': other}"],
+)
+def test_programs_started_by_python_get_the_patch_too(tmp_path: Path, changed: str) -> None:
+    """``venv`` 與 pip 會拿掉或換掉 ``PYTHONPATH``：少了補丁，它們的子程式進不去自己的暫存資料夾。
+
+    pip 也放一個 ``sitecustomize.py`` 隔離建置程式：我們的做完要接著做它的。
+    """
+    assert _run(tmp_path, framed("'x'"))[0] == 0
+    other = tmp_path / "site"
+    other.mkdir()
+    (other / "sitecustomize.py").write_text("import sys; sys.pips_own = __file__", encoding="utf-8")
+    ask = "import os, sys; print(os.mkdir.__module__, hasattr(sys, 'pips_own'))"
+    # 隔一層再開一次：孫程式也要有
+    again = f"import subprocess, sys; subprocess.run([sys.executable, '-c', {ask!r}], check=True)"
+    start = (
+        "import os, subprocess, sys; other = sys.argv[1]; gone = dict(os.environ);"
+        f"del gone['PYTHONPATH']; subprocess.run([sys.executable, '-c', {again!r}], check=True, {changed})"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", start, str(other)],
+        env=_environment(PYTHONPATH=tmp_path / "home" / "python"),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    assert done.stdout.split() == ["sitecustomize", str("other" in changed)]
