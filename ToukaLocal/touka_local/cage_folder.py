@@ -333,7 +333,7 @@ class SharedFolder:
     """全部的籠子都只能讀的資料夾，裡面剛好只有這幾個檔（ADR-0353 PR 4c-2）。
 
     放的是公開的程式碼，沒有秘密。多一個檔都不行：Python 會先載入這裡的，蓋過標準的模組。
-    核對過就一直開著，到小幫手結束：別人不能改寫，也不能「不分享」地占住它。每次重新打開的話，籠子
+    核對過就一直開著，到小幫手結束：籠子不能改寫，也不能「不分享」地占住它。每次重新打開的話，籠子
     裡的程式可以讓那一步一直等，別的籠子跟著停擺。
     """
 
@@ -349,8 +349,8 @@ class SharedFolder:
             try:
                 self._where = self._hold()
             except (OSError, Refused) as exc:
-                # 第一次要跑時本來就還沒有（檔案不見也算在這裡）
-                if not isinstance(exc, FileNotFoundError):
+                # 第一次要跑時本來就還沒有
+                if self._folder.exists():
                     logger.warning(
                         "putting back the files every caged program reads: %s", _why(exc)
                     )

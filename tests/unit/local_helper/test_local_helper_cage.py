@@ -421,9 +421,8 @@ def test_anything_out_of_place_is_put_back_first(
     assert shared.disk.perms == right
     # 換下來的籠子還讀得到：不留著；原因寫進紀錄檔，不帶路徑
     assert [one.name for one in shared.folder.parent.iterdir()] == ["cage-python"]
-    said = "".join(caplog.messages)
-    # 檔案不見和第一次跑分不出來，不記
-    assert said.startswith("putting back") == (spoil is not _spoil_missing)
+    (said,) = caplog.messages
+    assert said.startswith("putting back")
     assert str(shared.folder) not in said
 
 
