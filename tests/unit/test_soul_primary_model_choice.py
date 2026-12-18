@@ -528,7 +528,7 @@ def test_a_soul_folder_without_a_config_is_not_marked(human_admin):
 
 
 def test_a_config_that_cannot_be_opened_right_now_is_never_rebuilt(human_admin, monkeypatch):
-    """檔案可能好好的：照空的存回去，靈魂的工具就全部不見。"""
+    """檔案可能好好的：照空的存回去，原本的工具限制就不見，變成全部都能用。"""
     soul_dir = _soul(CHOSEN, CHOSEN)
     before = {path.name: path.read_bytes() for path in soul_dir.iterdir()}
     with monkeypatch.context() as locked:

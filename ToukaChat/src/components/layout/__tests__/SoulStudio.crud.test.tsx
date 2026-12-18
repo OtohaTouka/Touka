@@ -627,7 +627,7 @@ describe('SoulStudio — 工具清單', () => {
     });
     render(<SoulStudio />);
     await screen.findByRole('heading', { name: /MySoul/i });
-    expect(screen.getByText(/設定檔讀不出來/)).toHaveTextContent('重新勾選工具');
+    expect(screen.getByText(/設定檔讀不出來/)).toHaveTextContent('一個都不勾就存檔，會變成全部工具都能用');
 
     fireEvent.click(screen.getByTitle('編輯靈魂'));
     expect(screen.getByText(/設定檔讀不出來/)).toBeInTheDocument();
