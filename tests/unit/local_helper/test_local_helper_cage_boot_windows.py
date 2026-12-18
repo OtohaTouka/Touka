@@ -361,7 +361,8 @@ def test_the_patch_is_there_even_when_the_folders_cannot_be_made(cage: Cage, why
         timeout=60,
         check=True,
     )
-    assert done.stdout.split() == [b"sitecustomize"]
+    # 補丁中途出錯的話，Python 會印出來，後面的也沒做
+    assert (done.stdout.split(), done.stderr) == ([b"sitecustomize"], b"")
     assert not list(here.iterdir())
 
 
