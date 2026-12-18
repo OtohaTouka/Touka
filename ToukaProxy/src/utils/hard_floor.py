@@ -426,11 +426,12 @@ def _find_commands(text: str, depth: int = 0) -> list[list[str]]:
     """
     if depth > _F8_DEPTH or len(text) > _F8_PARSE_MAX or "find" not in text.lower():
         return []
-    statements = _shell_statements(_PATH_BACKSLASH_RE.sub("/", text)) or []
+    text = _PATH_BACKSLASH_RE.sub("/", _CONTINUATION_RE.sub("", text))
+    statements = _shell_statements(text) or _shell_statements(_executed_text(text)) or []
     inner = [*_substitutions(text), *(t for s in statements for t in _inline_commands(s))]
     return [
         *(w for s in statements for w in _f8_candidates(s) if w[0] == "find"),
-        *(w for t in inner for w in _find_commands(t, depth + 1)),
+        *(w for t in dict.fromkeys(inner) for w in _find_commands(t, depth + 1)),
     ]
 
 

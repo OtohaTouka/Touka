@@ -185,9 +185,15 @@ def test_workspace_without_touka_only_guards_itself(layout, monkeypatch):
         f"rm -rf {ws}/src",
         f"grep -rn TODO {ws}",
         f"git -C {ws}/src checkout -- .",
+        f"find {ws} -exec ls {{}} + ; rm build/x",  # find 只是看，刪的是別的東西
     ):
         assert _floor(command) is None, command
-    for command in (f"rm -rf {ws}", f"mv {ws} {ws}-old", f"Remove-Item -Recurse -Force {ws}"):
+    for command in (
+        f"rm -rf {ws}",
+        f"mv {ws} {ws}-old",
+        f"Remove-Item -Recurse -Force {ws}",
+        f"find {ws} '(' -type f ')' -delete",
+    ):
         assert _floor(command) == "F4", command
 
 
@@ -258,7 +264,13 @@ _FIND_SPLIT = [
     ("find ~ '(' -type f ')' -delete", "F7"),
     ('find . "(" -type f -o -type l ")" -delete', "F7"),
     ("find . -type f -exec ls {{}} + -delete", "F7"),
+    ("find ~ \\( -type f \\) -delete", "F7"),
     ("find ~ -exec ls {{}} \\; -exec rm {{}} +", "F7"),
+    # 反斜線接換行是同一行；heredoc 內文的撇號不是引號
+    ("find ~ '(' -type f ')' \\\n-delete", "F7"),
+    ("find ~ '(' -type f ')' \\\r\n  -delete", "F7"),
+    ("find ~ -exec ls {{}} + -exec \\\n rm {{}} +", "F7"),
+    ("cat > a.txt <<'EOF'\nIt's here\nEOF\nfind ~ '(' -type f ')' -delete", "F7"),
     ("find ~ '!' '(' -type d ')' -exec rm {{}} ';'", "F7"),
     ("cd x && (cd y; find . '(' -type f ')' -delete)", "F7"),
     ("if true; then find ~ '(' -type f ')' -delete; fi", "F7"),
@@ -305,8 +317,10 @@ def test_ordinary_find_commands_stay_allowed(command: str):
         "echo " + "$(find ~ " * 6000 + "-delete" + ")" * 6000,
         "find ~ -delete; " * 4000,
         'bash -c "find ~ -delete" ' * 2500,
+        # 每個 -c 都指到同一段：同一段只拆一次
+        f"bash {'-c ' * 16}\"bash {'-c ' * 16}'find ~ -delete{' -name x' * 5000}'\"",
     ],
-    ids=["options", "parens", "nested", "statements", "inline"],
+    ids=["options", "parens", "nested", "statements", "inline", "repeated-c"],
 )
 def test_reading_find_stays_fast(command: str):
     started = time_utils.get_monotonic_ms()
