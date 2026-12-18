@@ -38,17 +38,16 @@ from src.utils.turn_notices import (
 from src.utils.user_intent import chat_intent
 
 from tests.support.hook_wiring import (
-    REVIEW_ALLOW,
     REVIEW_DENY,
     SOUL,
     WAIT_S,
-    FakeCompleter,
     Recorder,
     clean_approval_state,
     executor_with,
     group,
     install_hooks,
 )
+from tests.support.review import REVIEW_ALLOW, CountingCompleter
 from tests.support.session_db import empty_session_db as empty_session_db
 
 if TYPE_CHECKING:
@@ -122,7 +121,7 @@ def _permission_request_deny(message: str) -> str:
 
 def _prepare(
     monkeypatch: pytest.MonkeyPatch, hooks: HookSetup, setup: Setup, tool: str
-) -> tuple[ToolExecutor, Recorder, FakeCompleter]:
+) -> tuple[ToolExecutor, Recorder, CountingCompleter]:
     recorder = Recorder()
     executor = executor_with(monkeypatch, {tool: recorder})
     monkeypatch.setattr(
@@ -130,7 +129,7 @@ def _prepare(
         "evaluate_policy",
         lambda _ctx: PolicyDecision(effect=setup.effect, reason=f"test-{setup.effect.lower()}"),
     )
-    completer = FakeCompleter(setup.review or REVIEW_ALLOW)
+    completer = CountingCompleter(setup.review or REVIEW_ALLOW)
     config = {"model": "claude-haiku-5-5", "max_tokens": 300, "timeout_s": 7.0,
               "headless_terminal": setup.headless_terminal}
     monkeypatch.setattr(

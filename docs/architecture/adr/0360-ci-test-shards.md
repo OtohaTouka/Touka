@@ -1,10 +1,10 @@
-# ADR-0360：CI 的完整後端測試分成 4 份同時跑；覆蓋率只量不擋
+# ADR-0360：CI 的完整後端測試分成 4 份同時跑；覆蓋率只量不擋；審查員的測試工具共用一份
 
 - 狀態：✅ 已實作
-- 日期：2026-12-18（PR 1 分份；PR 2 覆蓋率，決定 7）
+- 日期：2026-12-18（PR 1 分份；PR 2 覆蓋率，決定 7；PR 3 審查員的測試工具，決定 8）
 - 決策者：維護者（總覽板第 246 項選甲、第 248 項核准一頁計畫）
 - 相關：[ADR-0254](0254-iso-c1-small-fixes-and-execution-gaps.md)（CI 跑什麼）、[ADR-0293](0293-agent-folders-no-follow.md)（Z9 絆線的放行清單檢查，本 ADR 換了它在 CI 的位置）、[ADR-0329](0329-one-line-install-for-the-local-helper.md)（完整測試要有完整 git 歷史）。
-- 影響範圍：`.github/workflows/native-tool-contracts.yml`、`scripts/pytest_shard_plugin.py`（新）、`tests/conftest.py`、`tests/lint/test_ci_pr_checks.py`；`scripts/measure_coverage.py`（新）、`pyproject.toml` 的 `[tool.coverage]` 與 dev 依賴 coverage。產品程式不動，守衛數量不變。
+- 影響範圍：`.github/workflows/native-tool-contracts.yml`、`scripts/pytest_shard_plugin.py`（新）、`tests/conftest.py`、`tests/lint/test_ci_pr_checks.py`；`scripts/measure_coverage.py`（新）、`pyproject.toml` 的 `[tool.coverage]` 與 dev 依賴 coverage；`tests/support/review.py`（新）與用到它的測試。產品程式不動，守衛數量不變。
 
 ## 背景
 
@@ -25,6 +25,9 @@
    - 改到的行算在它所屬的敘述上，用 coverage 自己的解析器（`coverage.parser`，版本釘死）：它只記敘述的第一行，自己重寫對應會把註解或 `case` 算錯（審查抓到）。
    - 刪掉的程式沒有行可以對，另外印出行數；只刪行、只改名也算有改到。
    - 指定測試時是下限；測試沒全過照樣印，但標明並以非零結束。
+8. **審查員的測試工具共用一份**：`tests/support/review.py` 有審查請求、互審接縫與假模型，審查員的介面變了只改這裡。2026-12-10 審查員換一個參數，各檔自己組的請求讓 53 個測試一起壞，要逐檔修。
+   - 假模型的參數直接取自產品的 `complete_once`，不合就 `pytest.fail`。原本有幾份什麼參數都收；另外審查員把模型的任何例外當成「審查失敗、轉人」，所以產品少傳一個參數時，部分測試照樣是綠的。
+   - 只收審查員這一組。工具執行器的小工具名字相同、內容不同，也沒有一起壞過的紀錄，不合併。要數同時進行數的假模型（`test_review_breaker_turns.py`）留在原檔。
 
 ## 沒選的做法
 
@@ -49,6 +52,7 @@
 - `tests/lint/test_ci_pr_checks.py`：三個 job 的形狀、每個指令步驟與觸發條件整組釘住。
 - 2026-12-18 進 dev 的 PR（#296）：四份 12.9～18.7 分鐘，`lint` 0.8 分鐘，`contracts` 綠。
 - `tests/unit/test_measure_coverage.py`：改動的行（新增、修改、刪除、改名、還沒加進 git）、跨行敘述、沒被匯入的檔、各份合併、失敗與沒跑起來時的結果。
+- `tests/unit/test_review_support.py`：共用的審查員工具不比產品寬鬆。搬移前後的測試清單完全相同；同一份 21 種改壞前後各跑一次，原本會紅的照樣紅。
 - 2026-12-18 在拋棄式分支實際跑過（只跑少數測試）：[第 3 份故意失敗](https://github.com/OtohaTouka/Touka/actions/runs/50286695302)，`contracts` 紅；兩份失敗時只重跑另一份，還是紅；[跑到一半取消](https://github.com/OtohaTouka/Touka/actions/runs/50286710717)，`contracts` 照樣執行並且紅。絆線那一步在 Linux 通過，`lint` 整個 52 秒。
 
 ## 回復

@@ -16,6 +16,7 @@ from pathlib import Path
 
 import measure_coverage as mc  # scripts/ 由 tests/conftest.py 加進 sys.path
 import pytest
+from coverage.config import DEFAULT_EXCLUDE
 from lint_ratchet import PRODUCT_SOURCE_ROOTS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -60,7 +61,10 @@ def test_the_measured_folders_are_the_product_folders() -> None:
     assert (coverage["run"]["parallel"], coverage["run"]["relative_files"]) == (True, True)
     assert coverage["run"]["core"] == "sysmon"
     assert set(coverage["report"]) == {"include_namespace_packages", "exclude_lines"}
-    assert not [line for line in coverage["report"]["exclude_lines"] if "pragma" in line.lower()]
+    # 只少「pragma: no cover」那一條；多排除一條，就有程式從報告消失而看不出來
+    defaults = [line for line in DEFAULT_EXCLUDE if "pragma" not in line]
+    assert coverage["report"]["exclude_lines"] == defaults
+    assert len(defaults) == len(DEFAULT_EXCLUDE) - 1
 
 
 # --- 這次改了哪些行 ---

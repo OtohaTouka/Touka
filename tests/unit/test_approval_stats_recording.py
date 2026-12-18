@@ -30,6 +30,7 @@ from tests.support.hook_wiring import (
     run_tool,
     use_reviewer,
 )
+from tests.support.review import review_request
 
 _WRITE = {"scope": "personal", "path": "a.txt", "content": "x"}
 REVIEW_ESCALATE = '{"verdict": "escalate", "reason": "not sure what this is for"}'
@@ -337,18 +338,13 @@ async def test_reviewer_records_every_verdict(monkeypatch, spy) -> None:
     reviewer = reviewer_module.AutoReviewer(config_loader=lambda: {})
     outcome = await reviewer.review(
         ACTOR,
-        reviewer_module.ReviewRequest(
+        review_request(
             tool_name="write",
             arguments={},
             is_command=False,
             shell_kind=None,
-            human_present=True,
-            user_intent=None,
-            session_id="s1",
             breaker=None,
-            stopped=lambda: False,
             isolation="landlock",
-            subagent_command=False,
             project_lookup=lambda: None,
         ),
     )

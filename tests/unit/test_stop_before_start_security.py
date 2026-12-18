@@ -39,7 +39,6 @@ from src.services import dispatcher as dispatcher_module
 from src.services import tool_executor as executor_module
 from src.services.approval_service import approval_service
 from src.services.auto_reviewer import AutoReviewer
-from src.services.completion import CompletionResult
 from src.services.hooks import stopping
 from src.services.hooks.stopping import stop_baseline
 from src.services.permission_service import permission_service
@@ -61,10 +60,13 @@ from src.utils.presence import (
 from src.utils.user_intent import chat_intent
 
 from tests.support.hook_wiring import group, install_hooks
+from tests.support.review import FakeCompleter
 from tests.support.session_db import empty_session_db as empty_session_db
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from src.services.completion import CompletionResult
 
 pytestmark = pytest.mark.usefixtures("empty_session_db")
 
@@ -207,11 +209,12 @@ def _reviewer(
 ) -> AsyncMock:  # fmt: skip
     """Auto 審查員的假模型；``thinking`` 在它想的時候做一件事（按停止）."""
 
-    async def answer(*_args: Any, **_kwargs: Any) -> CompletionResult:
+    model = FakeCompleter(json.dumps({"verdict": verdict, "reason": "because"}))
+
+    async def answer(*args: Any, **kwargs: Any) -> CompletionResult:
         if thinking is not None:
             thinking()
-        text = json.dumps({"verdict": verdict, "reason": "because"})
-        return CompletionResult(text=text, usage={}, cost_usd=0.0, stop_reason="end", error=None)
+        return await model(*args, **kwargs)
 
     completer = AsyncMock(side_effect=answer)
     config = {"model": "claude-haiku-5-5", "max_tokens": 300, "timeout_s": 7.0}

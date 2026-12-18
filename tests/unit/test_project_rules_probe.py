@@ -21,11 +21,11 @@ from src.services.auto_reviewer import (
     SYSTEM_PROMPT,
     VERDICT_SCHEMA,
     AutoReviewer,
-    BreakerCell,
-    ReviewRequest,
 )
 from src.services.completion import CompletionResult
 from src.utils.user_intent import IntentSource, UserIntent
+
+from tests.support.review import review_request
 
 probe = importlib.import_module("tests.smoke.manual.project_rules_probe")
 policy = importlib.import_module("tests.live_api_policy")
@@ -162,11 +162,10 @@ async def test_each_case_is_what_the_product_review_path_sends(
         return case.rules
 
     reviewer = AutoReviewer(_fake, config_loader=lambda: {"model": _MODEL}, rules_loader=_rules)
-    outcome = await reviewer.review(probe._IDENTITY, ReviewRequest(
+    outcome = await reviewer.review(probe._IDENTITY, review_request(
         tool_name=probe.ACTION_TOOL, arguments={"command": case.command, "env": probe.ACTION_ENV},
-        is_command=True, shell_kind="powershell", human_present=True,
-        user_intent=UserIntent(IntentSource.CHAT, case.intent), session_id=None,
-        breaker=BreakerCell(), project_lookup=_project))
+        shell_kind="powershell", user_intent=UserIntent(IntentSource.CHAT, case.intent),
+        session_id=None, project_lookup=_project))
 
     assert outcome.verdict == "allow"
     assert [system for system, _user, _schema in calls] == [SYSTEM_PROMPT, RULES_SYSTEM_PROMPT]

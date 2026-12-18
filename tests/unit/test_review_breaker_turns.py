@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import copy
+from dataclasses import replace
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from src.models.context import PipelineContext
@@ -24,7 +25,6 @@ from src.services.auto_reviewer import (
     BreakerScope,
     ReviewBreaker,
     ReviewOutcome,
-    ReviewRequest,
     attended_cell,
     breaker_cell_for,
     breaker_scope_for,
@@ -40,6 +40,11 @@ from src.utils.presence import (
     breaker_kind,
 )
 from src.utils.user_intent import chat_intent
+
+from tests.support.review import review_request
+
+if TYPE_CHECKING:
+    from src.services.auto_reviewer import ReviewRequest
 
 _SOUL = AgentIdentity.for_role(agent_id="BreakerProbe", role="Owner", is_human=False)
 _HUMAN = AgentIdentity.for_role(agent_id="owner-1", role="admin", is_human=True)
@@ -86,12 +91,7 @@ def _reviewer(completer: Any) -> AutoReviewer:
 
 
 def _request(cell: BreakerCell | None, *, stopped: Any = None) -> ReviewRequest:
-    return ReviewRequest(
-        tool_name="execute_command",
-        arguments={"command": "pytest -q"},
-        is_command=True,
-        shell_kind="bash",
-        human_present=True,
+    return review_request(
         user_intent=chat_intent([{"role": "user", "content": "跑測試"}]),
         session_id="s-1",
         breaker=cell,
@@ -423,7 +423,7 @@ async def test_the_total_time_limit_inside_the_lock_counts_as_blocked(monkeypatc
     config = {**_CONFIG, "timeout_s": 0.05}
     reviewer = AutoReviewer(_Completer(_ALLOW), config_loader=lambda: config)
     cell = BreakerCell()
-    request = ReviewRequest(**{**vars(_request(cell)), "project_lookup": _hang})
+    request = replace(_request(cell), project_lookup=_hang)
     outcome = await reviewer.review(_SOUL, request)
     assert (outcome.code, cell.consecutive) == ("failed:timeout", 1)
 

@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -33,7 +33,7 @@ from src.models.safety import (
 from src.services import auto_reviewer as reviewer_module
 from src.services import parent_turn
 from src.services import tool_executor as executor_module
-from src.services.auto_reviewer import AutoReviewer, BreakerCell, BreakerScope, ReviewRequest
+from src.services.auto_reviewer import AutoReviewer, BreakerScope
 from src.services.isolation import policy as policy_module
 from src.services.isolation.agent_command import CommandScope
 from src.services.isolation.consent import ExecutionGrant
@@ -60,14 +60,13 @@ from src.utils.user_intent import chat_intent
 
 from tests.helpers.claude_stream import delegate_stream_to_create
 from tests.support.hook_wiring import (
-    REVIEW_ALLOW,
     REVIEW_DENY,
     WAIT_S,
-    FakeCompleter,
     Recorder,
     clean_approval_state,
     executor_with,
 )
+from tests.support.review import REVIEW_ALLOW, CountingCompleter, review_request
 from tests.support.session_scope import A, seed
 from tests.support.session_scope import scope_db as scope_db
 from tests.unit.test_project_space_commands_security import (  # noqa: F401 — fixture
@@ -81,6 +80,9 @@ from tests.unit.test_subagent_project_access import (  # noqa: F401 — fixture
     _client,
     world,
 )
+
+if TYPE_CHECKING:
+    from src.services.auto_reviewer import ReviewRequest
 
 SOUL = AgentIdentity.for_role(agent_id="SeiaSoul", role="Owner", is_human=False)
 SUB = AgentIdentity.for_role(agent_id="__subagent_cmdprobe__", role="Subagent")
@@ -406,7 +408,7 @@ def test_denial_text_tells_the_subagent_to_report_back():
 
 
 def _reviewer(text: str = REVIEW_ALLOW, *, headless_terminal: bool = False):
-    completer = FakeCompleter(text)
+    completer = CountingCompleter(text)
     config = {
         "model": "claude-haiku-5-5", "max_tokens": 300, "timeout_s": 7.0,
         "headless_terminal": headless_terminal,
@@ -415,15 +417,11 @@ def _reviewer(text: str = REVIEW_ALLOW, *, headless_terminal: bool = False):
 
 
 def _request(*, is_command: bool = True, subagent_command: bool = True) -> ReviewRequest:
-    return ReviewRequest(
+    return review_request(
         tool_name="execute_command" if is_command else "delete",
-        arguments={"command": "pytest -q"},
         is_command=is_command,
-        shell_kind="bash",
         human_present=False,
-        user_intent=None,
         session_id=None,
-        breaker=BreakerCell(),
         isolation="executor",
         subagent_command=subagent_command,
     )
@@ -450,14 +448,10 @@ async def test_a_subagent_high_risk_tool_is_still_not_reviewed():
 # ── 執行器：完整流程（假審查員、假終端）─────────────────────────────
 
 
-class _Seen(FakeCompleter):
-    def __init__(self, text: str) -> None:
-        super().__init__(text)
-        self.identities: list[str] = []
-
-    async def __call__(self, identity: Any, *args: Any, **kwargs: Any):
-        self.identities.append(identity.agent_id)
-        return await super().__call__(identity, *args, **kwargs)
+class _Seen(CountingCompleter):
+    @property
+    def identities(self) -> list[str]:
+        return [request["identity"].agent_id for request in self.requests]
 
 
 def _use(monkeypatch: pytest.MonkeyPatch, text: str = REVIEW_ALLOW) -> _Seen:
@@ -555,25 +549,13 @@ async def test_blocks_are_counted_with_the_dispatching_conversation(monkeypatch,
     assert (scope.main.consecutive, scope.main.total) == (0, 0)
 
 
-class _Sequenced(_Seen):
-    """依序回不同的答案（原本的審查、專案規則檢查）."""
-
-    def __init__(self, *texts: str) -> None:
-        super().__init__(texts[0])
-        self.texts = list(texts)
-
-    async def __call__(self, identity: Any, *args: Any, **kwargs: Any):
-        self.text = self.texts[min(self.calls, len(self.texts) - 1)]
-        return await super().__call__(identity, *args, **kwargs)
-
-
 async def test_project_rules_also_check_a_subagent_command(monkeypatch, stream):
     # E3（ADR-0340）：子代理的 session_id 是 None、專案只在 ctx；原本放行時照樣做規則檢查，
     # 費用記在派它的靈魂，違反就不跑、交回派它的代理人
     recorder = Recorder("[EXIT_CODE: 0]\nok")
     executor = executor_with(monkeypatch, {"execute_command": recorder})
     monkeypatch.setattr(executor_module, "policy_level", _executor_level)
-    completer = _Sequenced(REVIEW_ALLOW, '{"verdict": "violates", "reason": "no test runs"}')
+    completer = _Seen(REVIEW_ALLOW, '{"verdict": "violates", "reason": "no test runs"}')
     asked: list[str] = []
 
     async def _rules(project_id: str) -> str | None:

@@ -497,6 +497,7 @@
 | 前端 CI | `.github/workflows/native-tool-contracts.yml` 的 `frontend` job；最後一步從 repo 根目錄跑 ESLint 棘輪 Guard #35（ADR-0278） | 每次 PR／push 都跑，不做影響判斷；`tests/lint/test_ci_pr_checks.py` 釘住 Guard #35 那一步 |
 | 完整後端測試 CI（ADR-0360） | 同一個 workflow 的 `pytest` job 分 4 份同時跑（`--shard i/4`）；哪個檔歸哪一份只由 `scripts/pytest_shard_plugin.py` 的 `shard_of` 決定；必過檢查 `contracts` 只判定 `lint` 與 `pytest` 都是 success | 每次 PR／push；份數在 workflow 與 `tests/lint/test_ci_pr_checks.py` 的 `SHARDS`，要一起改 |
 | 測試覆蓋率的範圍（ADR-0360 決定 7） | `pyproject.toml` 的 `[tool.coverage]`（和 `lint_ratchet.PRODUCT_SOURCE_ROOTS` 相同，測試釘住）；量與報告在 `scripts/measure_coverage.py` | 只在本機跑，不擋、CI 不跑 |
+| Auto 審查員的測試替身（ADR-0360 決定 8） | `tests/support/review.py` | 審查員的單元測試；假模型的參數取自 `complete_once` |
 | 後端 pyflakes CI（ADR-0254） | 同一個 workflow 的 `lint` job：鎖定版 `ruff check --no-cache --config ruff.toml --select F ToukaProxy/src ToukaMemory/src ToukaHeartbeat ToukaDispatch ToukaLocal`（挑檔參數和完整 ruff 共用 `lint_ratchet.RUFF_CHECK_ARGS`，ADR-0278 §8） | 每次 PR／push；`tests/lint/test_ci_pr_checks.py` 釘住 |
 | 完整 ruff 只減不增（ADR-0278） | `scripts/lint_ratchet.py` 收集與重拍；基準 `tests/lint/ruff_baseline.json`；`tests/lint/test_ruff_ratchet.py` 要求每條規則數量完全相等 | 在 `pytest` job 裡執行；改善後同一個 PR 重拍基準。git 會收的 Python 檔 ruff 都要看得到，由 `tests/lint/test_ruff_sees_every_file.py` 比對（§8，也涵蓋 Guard #44） |
 | 型別檢查只減不增（ADR-0278 §7） | pyrefly，範圍與設定在 `pyproject.toml` 的 `[tool.pyrefly]`（平台固定 linux）；`scripts/lint_ratchet.py pyrefly` 收集與重拍；基準 `tests/lint/pyrefly_baseline.json`；`tests/lint/test_pyrefly_ratchet.py` 要求每種錯誤數量完全相等 | 在 `pytest` job 裡執行；改善或升級 pyrefly 後同一個 PR 重拍基準 |
