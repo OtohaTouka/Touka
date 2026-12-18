@@ -1,0 +1,287 @@
+# ruff: noqa: S603, S607
+"""``scripts/measure_coverage.py``: which product lines the backend tests run (ADR-0360).
+
+The numbers decide whether a duplicate test may go, so the script must never make a gap
+look covered: failed runs, files nothing imported and half-changed statements all count.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import textwrap
+import tomllib
+from pathlib import Path
+
+import measure_coverage as mc  # scripts/ 由 tests/conftest.py 加進 sys.path
+import pytest
+from lint_ratchet import PRODUCT_SOURCE_ROOTS
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _file(executed: list[int], missing: list[int]) -> dict:
+    return {"executed_lines": executed, "missing_lines": missing}
+
+
+def _git(repo: Path, *args: str) -> None:
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    subprocess.run(["git", *identity, *args], cwd=repo, check=True, capture_output=True)
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    """A tiny repository with one product folder and one test."""
+    root = tmp_path / "mini"
+    (root / "app").mkdir(parents=True)
+    (root / "tests").mkdir()
+    (root / "app/core.py").write_text(
+        "def used():\n    return 1\n\n\ndef unused():\n    return 2\n", encoding="utf-8"
+    )
+    (root / "app/gone.py").write_text("OLD = 1\n", encoding="utf-8")
+    (root / "app/notes.md").write_text("text\n", encoding="utf-8")
+    _git(root, "init", "-q", "-b", "dev")
+    _git(root, "add", ".")
+    _git(root, "commit", "-q", "-m", "base")
+    return root
+
+
+# --- 設定 ---
+
+
+def test_the_measured_folders_are_the_product_folders() -> None:
+    config = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    coverage = config["tool"]["coverage"]
+    assert tuple(coverage["run"]["source"]) == PRODUCT_SOURCE_ROOTS
+    # 很多產品資料夾沒有 __init__.py；少了這個，沒被匯入的檔案會從報告裡消失、比例變好看
+    assert coverage["report"]["include_namespace_packages"] is True
+    assert set(coverage["run"]) == {"source", "parallel", "core", "relative_files"}
+    assert set(coverage["report"]) == {"include_namespace_packages"}
+
+
+# --- 這次改了哪些行 ---
+
+
+def test_added_lines_cover_new_modified_deleted_renamed_and_untracked(repo: Path) -> None:
+    core = repo / "app/core.py"
+    core.write_text(core.read_text(encoding="utf-8").replace("return 2", "return 3"), "utf-8")
+    (repo / "app/gone.py").unlink()
+    (repo / "app/new file é.py").write_text("A = 1\nB = 2\n", encoding="utf-8")
+    (repo / "app/notes.md").write_text("changed\n", encoding="utf-8")
+    (repo / "tests/test_x.py").write_text("A = 1\n", encoding="utf-8")
+    assert mc.added_lines(repo, "dev", ("app",)) == {
+        "app/core.py": {6},
+        "app/new file é.py": {1, 2},
+    }
+
+
+def test_a_renamed_file_counts_only_its_changed_lines(repo: Path) -> None:
+    _git(repo, "mv", "app/core.py", "app/moved.py")
+    moved = repo / "app/moved.py"
+    moved.write_text(moved.read_text(encoding="utf-8").replace("return 1", "return 9"), "utf-8")
+    assert mc.added_lines(repo, "dev", ("app",)) == {"app/moved.py": {2}}
+
+
+def test_added_lines_start_where_the_branch_left_the_base(repo: Path) -> None:
+    """Commits that only the base has are not this change."""
+    _git(repo, "switch", "-q", "-c", "work")
+    (repo / "app/mine.py").write_text("M = 1\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "mine")
+    _git(repo, "switch", "-q", "dev")
+    (repo / "app/core.py").write_text("THEIRS = 1\n", encoding="utf-8")
+    _git(repo, "commit", "-q", "-am", "theirs")
+    _git(repo, "switch", "-q", "work")
+    assert mc.added_lines(repo, "dev", ("app",)) == {"app/mine.py": {1}}
+
+
+def test_an_unknown_base_is_an_error_not_an_empty_change(repo: Path) -> None:
+    with pytest.raises(subprocess.CalledProcessError):
+        mc.added_lines(repo, "no-such-branch", ("app",))
+
+
+# --- 改的行有沒有被跑到 ---
+
+
+def test_a_change_inside_a_long_statement_counts_for_that_statement() -> None:
+    """Coverage records a statement at its first line; the changed line may be the third."""
+    source = textwrap.dedent(
+        """\
+        value = call(
+            1,
+            2,
+        )
+
+
+        @decorate
+        def function(
+            first,
+            second,
+        ):
+            if (
+                first
+                and second
+            ):
+                return [
+                    first,
+                ]
+            return None
+        """
+    )
+    starts = mc.statement_starts(source)
+    assert [starts[line] for line in (1, 2, 3, 4)] == [1, 1, 1, 1]
+    assert [starts[line] for line in (9, 10, 11)] == [8, 8, 8]
+    assert [starts[line] for line in (13, 14, 15)] == [12, 12, 12]
+    assert [starts[line] for line in (16, 17, 18)] == [16, 16, 16]
+    assert starts[19] == 19
+
+
+def test_changed_lines_split_into_run_and_not_run() -> None:
+    source = "a = 1\nif a:\n    b = (\n        2\n    )\n# note\n"
+    result = mc.check_changed(
+        {"app/x.py": {1, 4, 6}}, {"app/x.py": _file([1, 2], [3])}, {"app/x.py": source}.get
+    )
+    assert result == [mc.Changed("app/x.py", covered=1, missed=(3,), measured=True)]
+
+
+def test_a_changed_file_the_report_does_not_know_counts_as_not_run() -> None:
+    source = "a = 1\nb = (\n    2\n)\n"
+    result = mc.check_changed({"app/new.py": {1, 2, 3, 4}}, {}, {"app/new.py": source}.get)
+    assert result == [mc.Changed("app/new.py", covered=0, missed=(1, 2), measured=False)]
+
+
+def test_a_change_with_nothing_to_run_is_left_out() -> None:
+    files = {"app/x.py": _file([1], [])}
+    assert mc.check_changed({"app/x.py": {2}}, files, {"app/x.py": "a = 1\n# note\n"}.get) == []
+
+
+@pytest.mark.parametrize(
+    ("lines", "text"),
+    [((), ""), ((3,), "3"), ((1, 2, 3, 7, 9, 10), "1-3, 7, 9-10")],
+)
+def test_line_numbers_are_shown_as_ranges(lines: tuple[int, ...], text: str) -> None:
+    assert mc.ranges(lines) == text
+
+
+# --- 彙總 ---
+
+
+def test_totals_per_area_count_files_nothing_imported() -> None:
+    files = {
+        "ToukaProxy/src/services/a.py": _file([1, 2, 3], [4]),
+        "ToukaProxy/src/services/deep/b.py": _file([], [1, 2, 3, 4]),
+        "ToukaProxy/src/main.py": _file([1], []),
+        "ToukaLocal/app.py": _file([1], [2]),
+    }
+    assert mc.totals(files) == {
+        "ToukaLocal": (1, 2),
+        "ToukaProxy/src": (1, 1),
+        "ToukaProxy/src/services": (3, 8),
+    }
+
+
+def test_the_lowest_files_skip_the_tiny_ones() -> None:
+    files = {
+        "a.py": _file(list(range(1, 51)), list(range(51, 101))),
+        "b.py": _file(list(range(1, 11)), list(range(11, 101))),
+        "tiny.py": _file([], [1, 2, 3]),
+    }
+    assert mc.lowest(files, count=5, at_least=50) == [("b.py", 10, 100), ("a.py", 50, 100)]
+
+
+def test_the_slowest_tests_come_from_every_shard() -> None:
+    first = (
+        "noise 9.99s call\n3.50s call     tests/a.py::test_one[x y]\n0.20s setup    tests/a.py::t\n"
+    )
+    second = "12.01s teardown tests/b.py::test_two\n"
+    assert mc.slowest([first, second], count=2) == [
+        (12.01, "teardown", "tests/b.py::test_two"),
+        (3.5, "call", "tests/a.py::test_one[x y]"),
+    ]
+
+
+# --- 真的跑一次 ---
+
+
+@pytest.fixture
+def runnable(repo: Path) -> Path:
+    (repo / "pyproject.toml").write_text(
+        '[tool.coverage.run]\nsource = ["app"]\nparallel = true\nrelative_files = true\n'
+        "[tool.coverage.report]\ninclude_namespace_packages = true\n",
+        encoding="utf-8",
+    )
+    (repo / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    (repo / "tests/conftest.py").write_text(
+        "import sys\nfrom pathlib import Path\n\n"
+        "sys.path.insert(0, str(Path(__file__).resolve().parents[1]))\n"
+        f"sys.path.insert(0, {str(REPO_ROOT / 'scripts')!r})\n"
+        "import pytest_shard_plugin\n\n"
+        "pytest_addoption = pytest_shard_plugin.pytest_addoption\n"
+        "pytest_collection_modifyitems = pytest_shard_plugin.pytest_collection_modifyitems\n",
+        encoding="utf-8",
+    )
+    for name in "abcdef":
+        (repo / f"tests/test_{name}.py").write_text(
+            "from app.core import used\n\n\ndef test_it():\n    assert used() == 1\n",
+            encoding="utf-8",
+        )
+    return repo
+
+
+def test_a_real_run_merges_the_shards(runnable: Path, tmp_path: Path) -> None:
+    run = mc.measure(runnable, tmp_path / "work", targets=[], shards=2)
+    assert run.exit_codes == [0, 0]
+    assert run.files["app/core.py"]["executed_lines"] == [1, 2, 5]
+    assert run.files["app/core.py"]["missing_lines"] == [6]
+    assert run.files["app/gone.py"]["missing_lines"] == [1], "never imported, still listed"
+    assert not list(runnable.glob(".coverage*")), "data files stay out of the repository"
+
+
+def test_a_failing_test_is_reported_and_fails_the_command(
+    runnable: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (runnable / "tests/test_a.py").write_text("def test_no():\n    assert 0\n", encoding="utf-8")
+    code = mc.main(["--shards", "2", "--changed", "dev"], root=runnable, work=tmp_path / "work")
+    output = capsys.readouterr().out
+    assert code == 1
+    assert "tests/test_a.py::test_no" in output
+    assert "沒全過" in output
+    assert "app" in output, "the numbers are still printed"
+
+
+def test_naming_tests_marks_the_numbers_as_a_lower_bound(
+    runnable: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (runnable / "app/extra.py").write_text("X = 1\n", encoding="utf-8")
+    code = mc.main(["--changed", "dev", "tests/test_b.py"], root=runnable, work=tmp_path / "work")
+    output = capsys.readouterr().out
+    assert code == 0
+    assert "下限" in output
+    assert "app/extra.py" in output and "0 / 1" in output
+
+
+def test_a_run_that_never_started_says_why(
+    runnable: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A mistyped path must not end as a table of small numbers that looks like a result."""
+    code = mc.main(["tests/test_missing.py"], root=runnable, work=tmp_path / "work")
+    output = capsys.readouterr().out
+    assert code == 1
+    assert "第 1 份沒有跑完" in output
+    assert "file or directory not found: tests/test_missing.py" in output
+
+
+def test_a_change_outside_the_product_is_said_plainly(
+    runnable: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mc.main(["--changed", "dev", "tests/test_b.py"], root=runnable, work=tmp_path / "work")
+    assert "沒有改到產品程式" in capsys.readouterr().out
+
+
+def test_the_command_runs_from_the_repository_root() -> None:
+    result = subprocess.run(
+        [sys.executable, "scripts/measure_coverage.py", "--help"],
+        cwd=REPO_ROOT, capture_output=True, text=True, encoding="utf-8", check=False, timeout=60,
+    )  # fmt: skip
+    assert result.returncode == 0, result.stderr
+    assert "--changed" in result.stdout

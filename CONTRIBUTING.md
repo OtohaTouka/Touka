@@ -118,6 +118,10 @@ python -B -m pytest tests/
 #      模型是假的、不花額度，約 4 分鐘。改到身分、個人資料夾、記憶、MCP 或對話流程時先在本機跑
 python tests/smoke/run_all_smoke_tests.py
 
+# 5-2. 這次改的後端程式有沒有被測試跑到（維護者合併前補跑；只供參考、不擋，ADR-0360）：列出沒跑到的行。
+#      接上相關的測試檔就只跑那些，數字是下限；不接就跑全部，約 25 分鐘
+python scripts/measure_coverage.py --changed origin/dev tests/unit/test_auth_service.py
+
 # 6. 前端測試（CI 會跑）：npm run test 會先產生 artifact runtime 再跑 vitest
 cd ToukaChat && npm run test && cd ..
 
