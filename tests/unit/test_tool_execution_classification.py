@@ -193,7 +193,7 @@ async def test_external_command_parameter_has_no_terminal_exception(
     result = await executor.execute_to_queue(
         "remote-write", {"command": "echo harmless"}, "external", _ctx("SafeAuto"), asyncio.Queue()
     )
-    protocol.execute_tool.assert_not_called()
+    protocol.call_tool_on_server.assert_not_called()
     assert json.loads(result)["reason"] == "approval_required"
 
 

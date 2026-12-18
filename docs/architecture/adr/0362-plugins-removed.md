@@ -31,7 +31,8 @@
 
 ## 驗證
 
-- 測試的改寫用腳本做，改前改後的語法樹比對過，每個檔只少了外掛那一項；消失的測試和動手前列的名單一致。
+- 測試裡空的外掛參數用腳本拿掉，改前改後的語法樹比對過，只少了那一項；真的用到外掛、或測已刪的檔與函式的，逐一手改。
+- 消失的測試 10 個，都是測外掛或已刪的檔：`test_advertised_tool_list_security.py` 2 個、`test_approval_card_fields_security.py` 1 個、`test_hook_tool_events_security.py` 1 個、`test_lint_ssot.py` 2 個、`test_native_tool_execution_grants.py` 2 個、`test_tool_execution_classification.py` 2 個；其中 5 個改寫成現在的樣子。
 - `ToukaChat/e2e-real/tools-page.spec.ts`：真前端接真後端，工具頁照常列出內建與記憶工具。
 - `test_tool_executor_takes_no_plugin_registry`：多傳一個註冊表會直接出錯，不會默默錯位。
 

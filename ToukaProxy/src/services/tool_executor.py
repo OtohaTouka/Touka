@@ -326,7 +326,7 @@ def _card_fields(
 
 
 def _card_reserved(server: str | None) -> frozenset[str]:
-    """執行時系統會蓋掉的鍵：MCP 只補 ``agent_id``，原生與外掛工具是注入的中繼參數。"""
+    """執行時系統會蓋掉的鍵：MCP 只補 ``agent_id``，內建與記憶工具是注入的中繼參數。"""
     return approval_flow.MCP_CARD_RESERVED if server else approval_flow.NATIVE_CARD_RESERVED
 
 

@@ -117,7 +117,7 @@ _PROBLEM_MAX_NODES: Final = 200_000
 _PROBLEM_MAX_CHARS: Final = 4_000_000
 # 收起來的那一列：固定、不是數字的鍵（前端 Object.entries 會把數字鍵排到最前）
 CARD_OTHER_FIELDS_KEY: Final = "(other fields)"
-# 執行時系統會蓋掉的鍵：原生與外掛工具是注入的中繼參數加 identity，MCP 是補上的 agent_id
+# 執行時系統會蓋掉的鍵：內建與記憶工具是注入的中繼參數加 identity，MCP 是補上的 agent_id
 NATIVE_CARD_RESERVED: Final = EXECUTION_CONTEXT_KWARG_NAMES | {"identity"}
 MCP_CARD_RESERVED: Final = frozenset({"agent_id"})
 _DIGIT_KEY: Final = re.compile("[0-9]+", re.ASCII)
@@ -382,7 +382,7 @@ def card_arguments(
 
     ``fields`` 是這個工具宣告的欄位（照模型看到的那份定義）；拿不到或是空的就走保守規則：
     其他欄位照原本的順序列，只把系統鍵、數字鍵與同名的收起列收起來。``reserved`` 是執行時
-    系統會蓋掉的鍵（原生與外掛用 ``NATIVE_CARD_RESERVED``，MCP 用 ``MCP_CARD_RESERVED``）。
+    系統會蓋掉的鍵（內建與記憶工具用 ``NATIVE_CARD_RESERVED``，MCP 用 ``MCP_CARD_RESERVED``）。
 
     值的寫法（``card_text.render``，ADR-0346）：看不見的字畫成 ``⟨U+XXXX⟩``，只有 LF 換行；
     ``command`` 這類內容欄位保留多行、到 8 KB；依賴清單這類長清單也到 8 KB、排在一般欄位之後、

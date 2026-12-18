@@ -114,7 +114,7 @@ async def test_non_native_keeps_existing_authorization_path(
     )
     assert "permission_denied" in result
     gate.resolve_grants.assert_not_called()
-    protocol.execute_tool.assert_not_called()
+    protocol.call_tool_on_server.assert_not_called()
     gate.is_mcp_tool_allowed.assert_called_once()
 
 
