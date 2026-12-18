@@ -1,7 +1,7 @@
 name: Isolation
 
 # iso-c2（ADR-0272）：在 GitHub 的原生 Linux runner 上真的跑 Landlock 隔離測試。
-# contracts job 也會跑同一個模組，但沒關 Fast Open、沒設 TOUKA_REQUIRE_LANDLOCK，靠 landlock
+# CI 的 pytest job 也會跑同一個模組，但沒關 Fast Open、沒設 TOUKA_REQUIRE_LANDLOCK，靠 landlock
 # 層的案例全部照實 skip；這個 job 才真的斷言層級是 landlock。
 # - 原生執行（不加 container:）：pytest 不是 pid 1，孤兒只能經 subreaper 回到執行器，
 #   「沒設 subreaper」的突變才抓得到（docker run 裡 pytest 是 pid 1，孤兒本來就歸它）。
@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          # 和 contracts job 相同（ADR-0329：完整歷史）
+          # 和 CI 的 pytest job 相同（ADR-0329：完整歷史）
           fetch-depth: 0
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
         with:

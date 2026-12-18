@@ -53,7 +53,7 @@
     - Z9 絆線（`tests/support/zone_tripwire.py`，conftest 安裝）：audit hook 記下測試期間對區內路徑的直接 I/O（不經 RM 的）。
       - 路徑：事件的字串、bytes、PathLike 參數都當路徑（相對的補上工作目錄），Linux 上 fd 經 `/proc/self/fd` 還原。子行程只看執行檔與工作目錄；`open` 只看第一個參數；socket 只看 AF_UNIX 的字串位址。參數確定不是路徑的事件（屬性存取、環境變數、`import`、`compile`、`exec`）與 Windows 裝置命名空間不看。
       - 呼叫者：往上第一個不是標準函式庫、也不是 site-packages 的 frame。在 `tests/` 底下的、已登記的轉出放行；明列放行的只有不跟隨連結的原語（`no_follow`）與 Linux 的權限自癒（經 `/proc/self/fd` 改剛核對過的 inode）。正式環境在別的行程跑的模組（執行器伺服器）不看；proxy 只從它拿程式雜湊，由測試釘住。
-      - `TOUKA_Z9_FULL_RUN=1`（CI 的全量 pytest）時另檢查每個放行項目都命中過，只在 Linux 用得到的只在 Linux 檢查；旗標只給最外層的 session，測試再開的 pytest 不繼承。
+      - `TOUKA_Z9_FULL_RUN=1`（原本是 CI 的全量 pytest；2026-12-18 起全量分份跑，改由 `lint` job 只跑會用到它們的測試，[ADR-0360](0360-ci-test-shards.md)）時另檢查每個放行項目都命中過，只在 Linux 用得到的只在 Linux 檢查；旗標只給最外層的 session，測試再開的 pytest 不繼承。
     - Z10（`tests/unit/test_isolation_writable_roots.py`）：每個接上 runner 的動作與 MCP 種類都實際建出 profile，每條可寫規則都在區裡或是錨點本身，`SandboxProfile`／`PathRule` 的建構點釘住。
     - 改壞清單 `tests/zone_mutations.json`（執行器 `tests/zone_mutations.py`，改到防線程式、改壞清單或連結掃描範圍內測試的 PR，驗證步驟都手動跑一次；只在 POSIX 判得出的到 Linux 容器跑、只在 Windows 判得出的在 Windows 跑）：每條故意改壞都要讓指定的測試失敗，判定只看 junitxml 失敗的 `message`（traceback 會印出測試原始碼，不算）。一般 pytest 裡另有測試釘住清單：每條的片段在目標檔裡剛好出現一次、列出的測試存在、R1–R14 每條都有（PR 2 起另加 P1–P10、Q10、Q11、G3、G4、TF）。改之前的樹上，連結測試以 `LINK_FOLLOWED` 標記失敗。
 

@@ -32,6 +32,15 @@ PRODUCT_SOURCE_ROOTS = (
     "ToukaDispatch",
     "ToukaLocal",
 )
+SHARDS = 4
+FULL_PYTEST = (
+    "uv run --no-sync python -m pytest tests/ -q --shard ${{ matrix.shard }}/" + str(SHARDS)
+)
+# 少數測試就用到絆線放行清單的每一項，全量必然也用到；加放行項目時把用到它的測試也加進來
+ZONE_ALLOWANCE_TESTS = (
+    "tests/integration/test_isolation_linux.py"
+    "::test_repair_restores_a_locked_agent_folder_with_owner_bits_only",
+)
 IDE_CI_COMMANDS = (
     "npm run install:controlled",
     "npm test",
@@ -204,42 +213,108 @@ def test_ci_runs_the_eslint_ratchet_after_installing_the_frontend() -> None:
     assert not any("braces" in run for _, run in steps), "ADR-0282 retired the braces backport"
 
 
+def _step_running(job: dict[str, Any], text: str) -> dict[str, Any]:
+    """The one step of ``job`` whose command mentions ``text``."""
+    steps = [step for step in job["steps"] if text in step.get("run", "")]
+    assert len(steps) == 1, (text, steps)
+    return steps[0]
+
+
 def test_ci_pytest_carries_the_ruff_and_pyrefly_ratchets() -> None:
+    """The ratchets run inside the suite, so the suite itself has to run (next test)."""
     assert (ROOT / "tests/lint/test_ruff_ratchet.py").is_file()
     assert (ROOT / "tests/lint/test_pyrefly_ratchet.py").is_file()
-    found = [
-        (name, job)
-        for name, job in _jobs().items()
-        if any(run.endswith("python -m pytest tests/ -q") for _, run in _run_steps(job))
-    ]
-    assert len(found) == 1, "one CI job runs the whole pytest suite"
-    _assert_blocking(*found[0])
+
+
+def test_ci_runs_the_whole_suite_split_over_machines() -> None:
+    """ADR-0360: every shard runs, none is skipped, narrowed or allowed to fail."""
+    assert [name for name, job in _jobs().items() if "pytest tests/ " in str(job)] == ["pytest"]
+    job = _jobs()["pytest"]
+    _assert_blocking("pytest", job)
+    # 整組鍵釘住：env、defaults、container、max-parallel、include／exclude 都可能讓它少跑
+    assert set(job) == {"runs-on", "timeout-minutes", "strategy", "steps"}
+    shards = list(range(1, SHARDS + 1))
+    assert job["strategy"] == {"fail-fast": False, "matrix": {"shard": shards}}
+    assert _step_running(job, "pytest") == {"run": FULL_PYTEST}
+    assert job["steps"][-1] == {"run": FULL_PYTEST}
 
 
 def test_ci_full_pytest_checks_out_the_whole_history() -> None:
     """一行指令的 commit 要在 CI 核對（ADR-0329）；淺層 clone 會讓那幾條安靜地跳過。"""
-    found = [
-        job
-        for job in _jobs().values()
-        if any(run.endswith("python -m pytest tests/ -q") for _, run in _run_steps(job))
-    ]
-    assert len(found) == 1
     checkouts = [
-        step for step in found[0]["steps"] if step.get("uses", "").startswith("actions/checkout@")
+        step
+        for step in _jobs()["pytest"]["steps"]
+        if step.get("uses", "").startswith("actions/checkout@")
     ]
     assert len(checkouts) == 1
     assert checkouts[0].get("with", {}).get("fetch-depth") == 0
 
 
-def test_ci_full_pytest_asks_the_zone_tripwire_to_check_its_allowances() -> None:
-    """全量 pytest 那一步設 Z9 的環境變數：放行清單每項都要用到（ADR-0293 Z9）."""
-    steps = [
-        step
-        for job in _jobs().values()
+def test_ci_asks_the_zone_tripwire_to_check_its_allowances() -> None:
+    """放行清單每項都要用到（ADR-0293 Z9）：分份後由 lint 的一步跑會用到它們的測試."""
+    flagged = [
+        (name, step)
+        for name, job in _jobs().items()
         for step in job["steps"]
-        if " ".join(step.get("run", "").split()).endswith("python -m pytest tests/ -q")
+        if FULL_RUN_ENV in str(step)
     ]
-    assert [step.get("env") for step in steps] == [{FULL_RUN_ENV: "1"}]
+    command = "uv run --no-sync python -m pytest {} -q".format(" ".join(ZONE_ALLOWANCE_TESTS))
+    assert flagged == [("lint", {"run": command, "env": {FULL_RUN_ENV: "1"}})]
+    for test in ZONE_ALLOWANCE_TESTS:
+        path, name = test.split("::")
+        assert f"\ndef {name}(" in (ROOT / path).read_text(encoding="utf-8"), test
+
+
+def test_ci_lint_job_runs_the_quick_checks() -> None:
+    job = _jobs()["lint"]
+    _assert_blocking("lint", job)
+    assert set(job) == {"runs-on", "timeout-minutes", "steps"}
+    runs = [run for _, run in _run_steps(job)]
+    assert runs[0] == "uv sync --locked --all-packages --python 3.12"
+    assert runs[2:5] == [
+        f"uv run --no-sync python -B scripts/{script}.py"
+        for script in ("lint_ssot", "guard_native_tool_contracts", "guard_permissions_registry")
+    ]
+
+
+def test_ci_required_check_needs_every_shard_and_lint_to_succeed() -> None:
+    """``contracts`` is the required check on dev and main: it may only judge the other two.
+
+    GitHub reports a skipped job as a success, so the job always runs, and it compares with
+    ``success``: looking for ``failure`` would let a cancelled or skipped shard through.
+    """
+    job = _jobs()["contracts"]
+    assert set(job) == {"needs", "if", "runs-on", "timeout-minutes", "steps"}
+    assert sorted(job["needs"]) == ["lint", "pytest"]
+    assert job["if"] == "${{ always() }}"
+    assert len(job["steps"]) == 1
+    step = job["steps"][0]
+    assert set(step) == {"run", "env"}
+    assert step["env"] == {
+        "LINT": "${{ needs.lint.result }}",
+        "PYTEST": "${{ needs.pytest.result }}",
+    }
+    assert step["run"].splitlines() == [
+        'echo "lint: $LINT, pytest: $PYTEST"',
+        '[ "$LINT" = success ] && [ "$PYTEST" = success ]',
+    ]
+
+
+def test_ci_only_cancels_older_runs_of_the_same_pr() -> None:
+    """每個 PR 約 12 個 job，免費方案同時最多 20 個；dev 的每次合併都要跑完."""
+    concurrency = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["concurrency"]
+    pull_request = "github.event_name == 'pull_request'"
+    group = "format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id)"
+    assert concurrency == {
+        "group": f"ci-${{{{ {pull_request} && {group} }}}}",
+        "cancel-in-progress": f"${{{{ {pull_request} }}}}",
+    }
+
+
+def test_ci_sets_nothing_for_every_job() -> None:
+    """A workflow-level ``env`` (``PYTEST_ADDOPTS``) or ``defaults`` could narrow every shard."""
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    assert set(workflow) == {"name", True, "permissions", "concurrency", "jobs"}  # True 是 on
 
 
 def test_ci_runs_the_automated_smoke_suite_in_its_own_job() -> None:
@@ -253,7 +328,7 @@ def test_ci_runs_the_automated_smoke_suite_in_its_own_job() -> None:
     assert len(found) == 1, "one CI job runs the smoke suite"
     name, job, runs = found[0]
     _assert_blocking(name, job)
-    assert name != "contracts", "the full pytest job is already close to its time limit"
+    assert name == "smoke"
     assert runs == ["uv sync --locked --all-packages --python 3.12", command]
 
 

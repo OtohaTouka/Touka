@@ -30,7 +30,7 @@ from src.services.isolation.executor_server import EXECUTOR_CODE_FILES
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/isolation.yml"
-CONTRACTS = ROOT / ".github/workflows/native-tool-contracts.yml"
+CI = ROOT / ".github/workflows/native-tool-contracts.yml"
 LINUX_MODULE = "tests/integration/test_isolation_linux.py"
 CHECKER = "scripts/ci/isolation_junit_check.py"
 LAUNCHER = "ToukaProxy/src/sandbox_kernel/launcher.py"
@@ -205,12 +205,12 @@ def test_landlock_job_runs_natively_so_pytest_is_not_pid_1() -> None:
         assert "docker" not in argv
 
 
-def test_landlock_job_checks_out_and_syncs_like_the_contracts_job() -> None:
-    contracts = yaml.safe_load(CONTRACTS.read_text(encoding="utf-8"))["jobs"]["contracts"]
+def test_landlock_job_checks_out_and_syncs_like_the_pytest_job() -> None:
+    suite = yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]["pytest"]
     steps = _job("landlock")["steps"]
     for action in ("actions/checkout@", "astral-sh/setup-uv@"):
         mine = [s for s in steps if s.get("uses", "").startswith(action)]
-        theirs = [s for s in contracts["steps"] if s.get("uses", "").startswith(action)]
+        theirs = [s for s in suite["steps"] if s.get("uses", "").startswith(action)]
         assert len(mine) == 1 and mine == theirs, action
     checkout = next(s for s in steps if s.get("uses", "").startswith("actions/checkout@"))
     assert checkout["with"]["persist-credentials"] is False
