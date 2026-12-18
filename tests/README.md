@@ -381,7 +381,7 @@ tests/
 | `unit/local_helper/test_local_helper_cage_boot.py` | ADR-0353 PR 4c-1：靈魂寫的指令哪些收、哪些不收（長度、看不見的字元） |
 | `unit/local_helper/test_local_helper_run_until.py` | ADR-0353 PR 4c-1：「可以跑到什麼時候」：租約、Touka 的消息、Touka 資料夾各寫一格，不會互相蓋掉；很短的暫停也看得出來 |
 | `unit/local_helper/test_local_helper_acl.py` | ADR-0353 PR 4c-2：權限表與識別碼的位元組怎麼拆、怎麼組 |
-| `unit/local_helper/test_local_helper_cage_boot_windows.py` | ADR-0353 PR 4c-2：籠子裡先跑的那段在真的 PowerShell 上：收到的對不上就一行不跑、特殊名稱的位置、結束碼（只在 Windows、不用籠子） |
+| `unit/local_helper/test_local_helper_cage_boot_windows.py` | ADR-0353 PR 4c-2：籠子裡先跑的那段在真的 PowerShell 上：收到的對不上就一行不跑、特殊名稱的位置、結束碼，上層讀不到時日常指令照常、有風險的寫法會停下來（只乾跑；只在 Windows、不用籠子） |
 | `unit/local_helper/test_local_helper_cage_launch.py` | ADR-0353 PR 4c-2：在籠子裡開程式的順序與核對、桌面與 WinSta0 的進出、環境變數（假的系統呼叫） |
 | `unit/local_helper/test_local_helper_cage_launch_windows.py` | ADR-0353 PR 4c-2：開程式用的系統呼叫裡不留痕跡的那些（只在 Windows） |
 | `unit/local_helper/test_local_helper_cage_sweep.py` | ADR-0353 PR 4c-2：找籠子還活著的程式、說得準乾不乾淨（假的系統呼叫） |

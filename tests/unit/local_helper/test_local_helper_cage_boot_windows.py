@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -167,7 +168,12 @@ foreach($b in '.\\',"$f\\"){
  T 'cd' { mkdir "${b}d" >$null; cd "${b}d"; $at="$PWD"; cmd /c cd > in.txt
   $same=(gc in.txt) -eq $at; cd ..; $same -and $at -eq "$f\\d" -and "$PWD" -eq $f }
  T 'pushd' { pushd "${b}d"; $at=$PWD.Path; popd; $at -eq "$f\\d" -and $PWD.Path -eq $f }
- T 'top' { cd ..; $up="$PWD"; cd ($f.ToUpper() -replace '\\\\','/'); rm d -Recurse; $up -eq $f }
+ T 'top' { $out=try{cd ..; 'walked out'}catch{''}; cd ($f.ToUpper() -replace '\\\\','/')
+  rm d -Recurse; $out -eq '' -and "$PWD" -eq $f }
+ T 'brackets' { mkdir r1,'r[1]' >$null; 'x' > r1\\k.txt; cp r1\\k.txt (gi -LiteralPath 'r[1]')
+  cd -LiteralPath 'r[1]'; mv k.txt m.txt; $moved=Test-Path -LiteralPath "$PWD\\m.txt"
+  rm m.txt; cd ..
+  $left=Test-Path r1\\k.txt; ls | rm -Recurse; $moved -and $left }
  T 'elsewhere' { cd env:; $at="$PWD"; cd $f; $at -eq 'Env:\\' -and (Get-Location).Path -eq $f }
 }
 'done'
@@ -181,15 +187,19 @@ def out_of_sight(tmp_path: Path) -> Iterator[Path]:
     work = levels[1] / "AI's ’n $x; (y)"
     work.mkdir(parents=True)
 
-    def icacls(folder: Path, *change: str) -> None:
+    def icacls(folder: Path, *change: str) -> int:
         tool = Path(WINDOWS, "System32/icacls.exe")
-        subprocess.run([tool, folder, *change], capture_output=True, timeout=60, check=True)
+        done = subprocess.run([tool, folder, *change], capture_output=True, timeout=60, check=False)
+        return done.returncode
 
-    for folder in reversed(levels):
-        icacls(folder, "/deny", "*S-1-1-0:(RD,RA,REA)")
-    yield work
-    for folder in levels:
-        icacls(folder, "/remove:d", "*S-1-1-0")
+    try:
+        hidden = [icacls(folder, "/deny", "*S-1-1-0:(RD,RA,REA)") for folder in reversed(levels)]
+        assert hidden == [0, 0]
+        yield work
+    finally:
+        # 一層還原不了，另一層照樣還原：不然暫存資料夾刪不掉
+        for folder in levels:
+            icacls(folder, "/remove:d", "*S-1-1-0")
 
 
 def test_everyday_commands_work_when_nothing_above_can_be_read(
@@ -199,6 +209,88 @@ def test_everyday_commands_work_when_nothing_above_can_be_read(
     with pytest.raises(PermissionError):
         out_of_sight.parent.stat()
     assert _run(tmp_path, framed(_EVERYDAY), out_of_sight) == (0, "done\n")
+
+
+# 一定要停下來的：照字面做會動到別的東西。(從哪裡跑, 指令)
+_REFUSED = (
+    ("", "cd $undef; rm *.txt"),
+    ("", "mv sub\\keep.txt $undef"),
+    ("", "cd ..; rm sub -Recurse"),
+    ("", "cd ..\\sub; rm keep.txt"),
+    ("", "cd nowhere; rm *.txt"),
+    ("sub", "pushd ..\\..; rm keep.txt"),
+    ("", "rm . -Recurse"),
+    ("", "rm 'sub ' -Recurse"),
+    ("sub", "rm . -Recurse"),
+    ("sub", "rm '...' -Recurse"),
+    ("sub", "rm ..\\sub -Recurse"),
+    ("sub", "rm ..\\s* -Recurse"),
+    ("sub", 'rm "$env:TOUKA_FOLDER\\sub" -Recurse'),
+    ("sub", "rm ' ' -Recurse"),
+    ("sub", "' ' | rm -Recurse"),
+    ("sub", "'..\\sub' | rm -Recurse"),
+    ("sub", "gi ..\\sub | rm -Recurse"),
+    ("sub", "mv ..\\sub ..\\sub9"),
+    ("sub", "rni ..\\sub sub9"),
+    ("sub/deep", "rm .. -Recurse"),
+    ("sub/deep", "rm ..\\..\\s* -Recurse"),
+)
+# 照做的：動到的剛好是這些
+_TOUCHED = (
+    ("", "rm a.txt,b.txt", "a.txt b.txt"),
+    ("", "rm *.txt -Exclude a.txt", "b.txt"),
+    ("", "ls *.txt | rm", "a.txt b.txt"),
+    ("", "ls *.txt | % { rm $_.PSPath }", "a.txt b.txt"),
+    ("", "ls *.txt | mv -Destination { $_.BaseName + '.md' }", "a.txt a.md b.txt b.md"),
+    ("", "mv b.txt sub", "b.txt sub\\b.txt"),
+    ("", "mv b.txt sub/c.txt", "b.txt sub\\c.txt"),
+    ("", "rm nothing.txt; rm a.txt", "a.txt"),
+    ("", "cd sub/deep/..; rm keep.txt", "sub\\keep.txt"),
+    ("", "cd env:; cd -LiteralPath $env:TOUKA_FOLDER; rm a.txt", "a.txt"),
+    ("", "rm 'data[1]\\one.txt'", "data1\\one.txt"),
+    ("", "rm -LiteralPath 'data[1]\\one.txt'", "data[1]\\one.txt"),
+    ("data[1]", "rm * -Recurse -Force", "data[1]\\one.txt"),
+    ("data[1]", "'one.txt' | rm", "data[1]\\one.txt"),
+    ("data[1]", "mv one.txt two.txt", "data[1]\\one.txt data[1]\\two.txt"),
+    ("data[1]", "mv ..\\a.txt .", "a.txt data[1]\\a.txt"),
+    ("sub", "rm ..\\a.txt", "a.txt"),
+    ("sub", "rm deep -Recurse", "sub\\deep"),
+)
+
+
+def test_nothing_but_what_was_meant_is_touched(tmp_path: Path, out_of_sight: Path) -> None:
+    """指到別的地方的寫法會停下來。全部是 ``-WhatIf``：這裡不是籠子，錯了也不能真的刪到東西。"""
+    kept = ("a.txt", "b.txt", "sub/keep.txt", "sub/deep/z.txt", "data1/one.txt", "data[1]/one.txt")
+    for name in kept:
+        (out_of_sight / name).parent.mkdir(parents=True, exist_ok=True)
+        (out_of_sight / name).write_text(name, encoding="utf-8")
+    asked = [(*case, None) for case in _REFUSED] + list(_TOUCHED)
+
+    def touched(at: int) -> tuple[int, list[str]]:
+        place, command, _want = asked[at]
+        given = framed("$WhatIfPreference=$true; " + command)
+        code, out = _run(tmp_path / str(at), given, out_of_sight, place)
+        said = "\n".join(line for line in out.splitlines() if line.startswith("What"))
+        assert said.count(":\\") == said.count(str(out_of_sight)), command
+        return code, re.findall(re.escape(f"{out_of_sight}\\") + r"([^\s\"”]+)", said)
+
+    with ThreadPoolExecutor(6) as pool:
+        got = list(pool.map(touched, range(len(asked))))
+    wrong = {
+        (place, command): did
+        for (place, command, want), did in zip(asked, got, strict=True)
+        if did != ((1, []) if want is None else (0, want.split()))
+    }
+    assert wrong == {}
+    assert all((out_of_sight / name).exists() for name in kept)
+
+
+def test_a_path_that_depends_on_the_current_drive_is_an_error(
+    tmp_path: Path, out_of_sight: Path
+) -> None:
+    """``\\x``、``C:x`` 在哪裡要看目前的磁碟：不猜。只問會算成什麼，不拿去刪。"""
+    ask = "foreach($p in '\\x','/x','\\','C:x','C:',' ','x '){try{ToukaFull $p 'Path'}catch{'no'}}"
+    assert _run(tmp_path, framed(ask), out_of_sight) == (0, "no\n" * 7)
 
 
 def test_it_can_start_below_the_folder(tmp_path: Path, out_of_sight: Path) -> None:

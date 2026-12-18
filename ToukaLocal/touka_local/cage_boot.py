@@ -53,10 +53,15 @@ NOT_RECEIVED: Final = 191
 # 1. 讀指令、核對；2. 在籠子自己的資料夾放補丁、建快取的資料夾；3. 走到要跑的位置；4. 跑。
 # 變數都在裡面那一層，指令看不到。錯誤訊息用文字印出來；結束碼是最後一個外部程式的
 #
-# 3 為什麼這麼長：PowerShell 的 cd 會讀每一層上層資料夾的屬性，籠子讀不到就是「存取被拒」
-# （2026-12-18 實測）。所以另外掛一個以開放的資料夾為根的磁碟 touka:，並包住幾個指令：位置在裡面的
-# 換成 touka: 再走（ToukaIn）；rm、mv 這幾個在 touka: 裡用相對路徑照樣會往上讀，先換成完整路徑
-# （ToukaOut）。$PWD 與 Get-Location 給真的路徑，外部程式才看得懂
+# 3 為什麼這麼長：PowerShell 的 cd、rm、mv 會讀每一層上層資料夾的屬性，籠子讀不到就是「存取被拒」
+# （2026-12-18 實測）。所以另外掛一個以開放的資料夾為根的磁碟 touka:，並包住幾個指令：
+# - 參數先照「真的位置」算成完整路徑（ToukaFull）。空的、結尾是空白的，與 ``\x``、``C:x`` 這種要看
+#   目前磁碟的，直接報錯不猜；其他看不懂的原樣放過：在籠子裡會失敗，不會做錯
+# - cd 走得到的只有開放的資料夾裡面，換成 touka: 再走（ToukaIn）。走不到就整段停下：籠子裡走不到外面
+#   是常事，留在原地往下跑，下一行的 rm 會刪錯地方
+# - 完整路徑會讓 PowerShell 不再檢查「目前的位置不能刪」，rm、mv、rni 自己查（ToukaKeep）
+# $PWD 與 Get-Location 給真的路徑（$PWD 是文字，沒有 Provider）。這些函式與 touka: 指令看得到、
+# 也改得掉：只是讓日常指令照常，擋不擋得住是籠子的事
 _BOOT: Final = r"""
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
@@ -86,16 +91,50 @@ $touka=try{& {
 '@
  Put ($env:TOUKA_CACHE+'\.gitignore') '*'
 }
-function ToukaIn($p){
- $r=$env:TOUKA_FOLDER+'\';$q=($p -replace '/','\').TrimEnd('\')+'\'
- if($q.StartsWith($r,[StringComparison]::OrdinalIgnoreCase)){'touka:\'+$q.Substring($r.Length)}else{$p}
-}
-function ToukaOut($p){
+function ToukaFull($p,$k){
+ if($p -isnot [string]){return $p}
+ if($p -match '^$|\s([\\/]|$)'){throw ('not a path: ['+$p+']')}
+ $p=$p -replace '/','\'
+ if($p -match '::|^~(\\|$)|^\\\\'){return $p}
  $l=Microsoft.PowerShell.Management\Get-Location
- $full=$p -match '^([^\\/]*:|[\\/]{2})' -and $p -notlike 'touka:*'
- if($full -or [string]$l.Drive -ne 'touka'){$p}
- elseif($p -match '^(touka:)?[\\/]'){$env:TOUKA_FOLDER+'\'+$p.Substring($Matches[0].Length)}
- else{$l.ProviderPath.TrimEnd('\')+'\'+($p -replace '^touka:','')}
+ $f=$env:TOUKA_FOLDER;$at=$l.ProviderPath.TrimEnd('\')
+ if($k -ne 'LiteralPath'){$f,$at=$f,$at|%{[WildcardPattern]::Escape($_)}}
+ if($p -match '^touka:\\?'){return $f+'\'+$p.Substring($Matches[0].Length)}
+ if([string]$l.Drive -ne 'touka'){return $p}
+ if($p -match '^\\|^[a-z]:(?!\\)'){throw ('say the whole path: ['+$p+']')}
+ if($p -match ':'){$p}else{$at+'\'+$p}
+}
+function ToukaIn($p,$k){
+ $x=ToukaFull $p $k
+ if($x -notmatch '^.:\\'){return $x}
+ if($x -match '(^|\\)\.{1,2}(\\|$)'){$x=[IO.Path]::GetFullPath($x)}
+ $x=$x.TrimEnd('\')+'\'
+ foreach($f in $env:TOUKA_FOLDER,[WildcardPattern]::Escape($env:TOUKA_FOLDER)){
+  if($x.StartsWith($f+'\',[StringComparison]::OrdinalIgnoreCase)){
+   return 'touka:\'+$x.Substring($f.Length+1)
+  }
+ }
+ $x
+}
+function ToukaKeep($x,$k){
+ $at=(Microsoft.PowerShell.Management\Get-Location).ProviderPath.TrimEnd('\')+'\'
+ $o=@{$k=$x}
+ foreach($one in Microsoft.PowerShell.Management\Resolve-Path @o -ErrorAction SilentlyContinue){
+  $in=[IO.Path]::GetFullPath($one.ProviderPath).TrimEnd('\')+'\'
+  if($at.StartsWith($in,[StringComparison]::OrdinalIgnoreCase)){throw ('in use: '+$in)}
+ }
+}
+function ToukaGiven($name,$k,$v){
+ if($k -ne '-' -and -not $v){throw ('empty '+$k)}
+ foreach($p in $v){
+  $x=$p
+  if($p -is [string]){$x=if($name -like '*-Location'){ToukaIn $p $k}else{ToukaFull $p $k}}
+  elseif($p -and $k -eq '-'){$k='LiteralPath';$p=$p.PSPath}
+  if($name -match '^(Mo|Rem|Ren)' -and $k -ne 'Destination' -and $p -is [string]){
+   ToukaKeep $(if($x -is [string]){$x}else{$p}) $(if($k -eq '-'){'Path'}else{$k})
+  }
+  ,$x
+ }
 }
 function Get-Location{
  $l=Microsoft.PowerShell.Management\Get-Location @args
@@ -108,14 +147,16 @@ function Get-Location{
  [void](New-PSDrive touka FileSystem $env:TOUKA_FOLDER -Scope Global)
  $moves='Set-Location','Push-Location','Pop-Location'
  foreach($n in $moves+'Get-Item','Move-Item','Remove-Item','Rename-Item','Resolve-Path'){
-  $fix=if($moves -contains $n){'ToukaIn'}else{'ToukaOut'}
   $c=New-Object Management.Automation.CommandMetadata (Get-Command $n -CommandType Cmdlet)
   $t=[Management.Automation.ProxyCommand]::Create($c)
+  $stop=if($moves -contains $n){'if(-not $PSBoundParameters.ContainsKey(''ErrorAction'')){'+
+   '$PSBoundParameters[''ErrorAction'']=''Stop''};'}
   $t=$t.Replace('$wrappedCmd = ','foreach($k in ''Path'',''LiteralPath'',''Destination''){'+
-   'if($PSBoundParameters[$k]){$PSBoundParameters[$k]=$($PSBoundParameters[$k]|%{'+
-   $fix+' $_})}};$wrappedCmd = ')
-  $t=$t.Replace('.Process($_)','.Process($(if($_ -is [string]){'+$fix+' $_}else{$_}))')
-  if($moves -contains $n){$t=$t.Replace('line.End()','line.End();$global:PWD=Get-Location')}
+   'if($PSBoundParameters.ContainsKey($k)){'+
+   '$PSBoundParameters[$k]=ToukaGiven '+$n+' $k $PSBoundParameters[$k]}};'+$stop+'$wrappedCmd = ')
+  $t=$t.Replace('.Process($_)',
+   '.Process($(if($MyInvocation.ExpectingInput){ToukaGiven '+$n+' - $_}else{$_}))')
+  if($stop){$t=$t.Replace('line.End()','line.End();$global:PWD=Get-Location')}
   Set-Item function:global:$n ([ScriptBlock]::Create($t))
  }
 }
