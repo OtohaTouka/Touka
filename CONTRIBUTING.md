@@ -110,7 +110,8 @@ python -B scripts/guard_eslint_ratchet.py
 python -B scripts/guard_all.py
 
 # 5. 後端測試（CI 會跑）：新增測試檔時，在 tests/README.md 加一列（檔名放在反引號裡、不寫案例數），
-#    tests/lint/test_tests_readme_listing.py 會檢查
+#    tests/lint/test_tests_readme_listing.py 會檢查。CI 分 4 份在 4 台機器上同時跑（ADR-0360），
+#    要重現其中一份就加 --shard 2/4；失敗看 pytest (1)～(4)，contracts 只寫結果
 python -B -m pytest tests/
 
 # 5-1. 自動冒煙測試（CI 在 PR、合進 dev 後都跑，先不列為必過）：24 支各自在沙盒跑一條完整流程，

@@ -85,7 +85,7 @@ README 放一行指令，做這幾件事：
   - 那個 commit 上的 install.ps1 和每個檔都和釘住的雜湊相同；
   - 整個 repo 只有 README 一處有這一行；
   - install.ps1 的安全檢查逐行還在。
-- CI 的 contracts job 用 `fetch-depth: 0`（landlock job 照規定和它取一樣的 checkout），而且有測試釘住這個設定：只有淺層 clone 才跳過 commit 核對，跳過時會寫出原因。
+- CI 跑完整測試的 job 用 `fetch-depth: 0`（原本是 contracts，2026-12-18 起是 `pytest`，[ADR-0360](0360-ci-test-shards.md)；landlock job 照規定和它取一樣的 checkout），而且有測試釘住這個設定：只有淺層 clone 才跳過 commit 核對，跳過時會寫出原因。
 - 合併一律用 merge commit，指令裡的 commit 永遠留在 dev 與 main 的歷史裡；分支被自動刪掉也一樣。
 
 ### 6. 換版本的做法
