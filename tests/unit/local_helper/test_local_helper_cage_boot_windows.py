@@ -158,6 +158,12 @@ function T($name,$do){ try{ if((& $do) -ne $true){ "$b $name wrong" } }catch{ "$
 foreach($b in '.\\',"$f\\"){
  T 'mkdir' { mkdir "${b}d\\e" >$null; Test-Path "${b}d\\e" }
  T 'write' { 'x' > "${b}s.txt"; 'y' | Add-Content "${b}s.txt"; (gc "${b}s.txt").Count -eq 2 }
+ T 'read' { (gc "${b}s.txt" -Raw) -eq "x`r`ny`r`n" -and (gc "${b}s.txt" -Tail 1) -eq 'y' -and
+  (ls $b -File).Count -eq 1 -and (ls $b -Directory -Name) -contains 'd' }
+ T 'encode' { '中' | sc "${b}u8.txt" -Encoding UTF8; $n=(gi "${b}u8.txt").Length
+  rm "${b}u8.txt"; $n -eq 8 }
+ T 'twice' { 'one' > "${b}o.txt"; 'two' > "${b}o.txt"; $it=gc "${b}o.txt"
+  rm "${b}o.txt"; $it -eq 'two' }
  T 'copy' { cp "${b}s.txt" "${b}d"; cp "${b}d" "${b}d2" -Recurse; Test-Path "${b}d2\\s.txt" }
  T 'move' { mv "${b}s.txt" "${b}t.txt"; mv "${b}d2" "${b}d3"; Test-Path "${b}d3" }
  T 'rename' { rni "${b}t.txt" u.txt; rni "${b}d3" d4; Test-Path "${b}u.txt" }
@@ -219,8 +225,20 @@ _REFUSED = (
     ("", "cd ..\\sub; rm keep.txt"),
     ("", "cd nowhere; rm *.txt"),
     ("sub", "pushd ..\\..; rm keep.txt"),
+    ("", "ls .. | rm -Recurse"),
+    ("", "ls $undef | rm -Recurse"),
+    ("", "ls ..\\sub | rm -Recurse"),
+    ("sub", 'ls "$undef\\sub" | rm -Recurse'),
+    ("sub", "ls deep\\..\\..\\..\\data1 | rm"),
+    ("", "cp b.txt ..\\a.txt"),
+    ("", "cp b.txt \\a.txt"),
+    ("", "'x' | sc ..\\a.txt"),
+    ("", "ac ..\\a.txt x"),
+    ("", "clc ..\\a.txt"),
+    ("", "ni ..\\a.txt -Force"),
     ("", "rm . -Recurse"),
     ("", "rm 'sub ' -Recurse"),
+    ("", "rm 'sub.' -Recurse"),
     ("sub", "rm . -Recurse"),
     ("sub", "rm '...' -Recurse"),
     ("sub", "rm ..\\sub -Recurse"),
@@ -230,6 +248,8 @@ _REFUSED = (
     ("sub", "' ' | rm -Recurse"),
     ("sub", "'..\\sub' | rm -Recurse"),
     ("sub", "gi ..\\sub | rm -Recurse"),
+    ("sub", "rvpa ..\\sub | rm -Recurse"),
+    ("hidden/in", "rm ..\\..\\h* -Recurse -Force"),
     ("sub", "mv ..\\sub ..\\sub9"),
     ("sub", "rni ..\\sub sub9"),
     ("sub/deep", "rm .. -Recurse"),
@@ -246,6 +266,11 @@ _TOUCHED = (
     ("", "mv b.txt sub/c.txt", "b.txt sub\\c.txt"),
     ("", "rm nothing.txt; rm a.txt", "a.txt"),
     ("", "cd sub/deep/..; rm keep.txt", "sub\\keep.txt"),
+    ("sub", "cd ..\\data*1; rm one.txt", "data1\\one.txt"),
+    ("", "cd (gi sub).PSPath; rm keep.txt", "sub\\keep.txt"),
+    ("", "Set-StrictMode -Version Latest; rvpa b.txt | rm", "b.txt"),
+    ("sub", "ls ..\\*.txt | rm", "a.txt b.txt"),
+    ("sub", "cp ..\\a.txt ..\\c.txt", "a.txt c.txt"),
     ("", "cd env:; cd -LiteralPath $env:TOUKA_FOLDER; rm a.txt", "a.txt"),
     ("", "rm 'data[1]\\one.txt'", "data1\\one.txt"),
     ("", "rm -LiteralPath 'data[1]\\one.txt'", "data[1]\\one.txt"),
@@ -260,10 +285,13 @@ _TOUCHED = (
 
 def test_nothing_but_what_was_meant_is_touched(tmp_path: Path, out_of_sight: Path) -> None:
     """指到別的地方的寫法會停下來。全部是 ``-WhatIf``：這裡不是籠子，錯了也不能真的刪到東西。"""
-    kept = ("a.txt", "b.txt", "sub/keep.txt", "sub/deep/z.txt", "data1/one.txt", "data[1]/one.txt")
-    for name in kept:
-        (out_of_sight / name).parent.mkdir(parents=True, exist_ok=True)
-        (out_of_sight / name).write_text(name, encoding="utf-8")
+    names = "a.txt b.txt sub/keep.txt sub/deep/z.txt data1/one.txt data[1]/one.txt hidden/in/h.txt"
+    kept = [out_of_sight / name for name in names.split(" ")]
+    for file in kept:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("x", encoding="utf-8")
+    tool = Path(WINDOWS, "System32/attrib.exe")
+    subprocess.run([tool, "+h", out_of_sight / "hidden"], timeout=60, check=True)
     asked = [(*case, None) for case in _REFUSED] + list(_TOUCHED)
 
     def touched(at: int) -> tuple[int, list[str]]:
@@ -282,7 +310,7 @@ def test_nothing_but_what_was_meant_is_touched(tmp_path: Path, out_of_sight: Pat
         if did != ((1, []) if want is None else (0, want.split()))
     }
     assert wrong == {}
-    assert all((out_of_sight / name).exists() for name in kept)
+    assert all(file.exists() for file in kept)
 
 
 def test_a_path_that_depends_on_the_current_drive_is_an_error(
