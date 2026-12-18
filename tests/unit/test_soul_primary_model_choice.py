@@ -217,6 +217,7 @@ def test_a_failed_switch_can_be_tried_again(human_admin, monkeypatch):
 
 def test_a_failed_switch_while_creating_leaves_no_folder(human_admin, monkeypatch):
     """模型寫不進去時不留空資料夾，不然之後用同名建立會說已經存在（ADR-0361）。"""
+    asyncio.run(init_db_async())
     shutil.rmtree(_soul_dir(), ignore_errors=True)
     monkeypatch.setattr(
         "src.utils.brain_persistence._save_settings",
