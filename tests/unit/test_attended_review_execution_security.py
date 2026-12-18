@@ -34,7 +34,6 @@ from src.services.auto_reviewer import (
     WITHDRAWN_NOTE,
     AutoReviewer,
 )
-from src.services.completion import CompletionResult
 from src.services.isolation.project_space import ProjectScope
 from src.services.permission_service import permission_service
 from src.services.stream_buffer_service import stream_buffer_service
@@ -46,11 +45,14 @@ from src.utils.owner_message import SENT_STATE_KEY
 from src.utils.presence import TURN_STREAM_ID
 from src.utils.user_intent import chat_intent, chat_intent_attended
 
+from tests.support.review import FakeCompleter, answered, make_command_reviewer
 from tests.support.review_grants import STANDING, verdict_text
 from tests.support.sent_messages import ScopeNow, sent_state
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
+
+    from src.services.completion import CompletionResult
 
 _HUMAN = AgentIdentity.for_role(agent_id="human", role="normal", is_human=True)
 _SOUL = AgentIdentity.for_role(agent_id="ReviewProbe", role="Owner", is_human=False)
@@ -68,38 +70,22 @@ _MESSAGES = [
 ]
 
 
-class _Completer:
+class _Completer(FakeCompleter):
     def __init__(self) -> None:
-        self.sent: list[tuple[str, str]] = []
+        super().__init__()
         self.during: Callable[[], Any] | None = None
         self.verdict = "allow"
         self.grant: dict[str, Any] = {}
 
-    async def __call__(
-        self,
-        _identity: Any,
-        _purpose: Any,
-        _model: Any,
-        system: str,
-        user: str,
-        *_a: Any,
-        response_schema: Any = None,
-    ) -> CompletionResult:
-        self.sent.append((system, user))
+    async def reply(self, request: dict[str, Any]) -> CompletionResult:
         text = json.dumps({"verdict": self.verdict, "reason": "ordinary work"})
-        if response_schema is ATTENDED_VERDICT_SCHEMA:
+        if request["response_schema"] is ATTENDED_VERDICT_SCHEMA:
             text = verdict_text(verdict=self.verdict, **self.grant)
         if self.during is not None:
             result = self.during()
             if asyncio.iscoroutine(result):
                 await result
-        return CompletionResult(
-            text=text,
-            usage={},
-            cost_usd=0.0,
-            stop_reason="end",
-            error=None,
-        )
+        return answered(text)
 
 
 class _Tool:
@@ -376,12 +362,12 @@ async def test_verification_commands_hear_it_too(
 
     monkeypatch.setattr(attended_mod.session_service, "any_review_grant_revoked", revoked)
     completer = _Completer()
-    review = AutoReviewer(completer, config_loader=lambda: _CONFIG).command_reviewer(
+    review = make_command_reviewer(
+        AutoReviewer(completer, config_loader=lambda: _CONFIG),
         _SOUL,
+        turn,
         user_intent=turn["user_intent"],
-        human_present=True,
         session_id=_SID,
-        ctx=turn,
     )
     assert (await review("pytest")).verdict == "allow"
     assert completer.sent[0][0] == SYSTEM_PROMPT + WITHDRAWN_NOTE

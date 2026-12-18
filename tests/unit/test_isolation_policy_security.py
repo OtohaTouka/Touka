@@ -23,7 +23,7 @@ import inspect
 import json
 from dataclasses import replace
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -36,11 +36,8 @@ from src.services import auto_reviewer as reviewer_module
 from src.services import tool_executor as executor_module
 from src.services.auto_reviewer import (
     AutoReviewer,
-    BreakerCell,
     ReviewOutcome,
-    ReviewRequest,
 )
-from src.services.completion import CompletionResult
 from src.services.isolation import agent_command
 from src.services.isolation import consent as consent_module
 from src.services.isolation import policy as isolation_policy_module
@@ -56,6 +53,10 @@ from src.utils import isolation_policy as policy
 from src.utils.hard_floor import classify_hard_floor
 
 from tests.support.isolation import PinnedMonitor, pinned_snapshot
+from tests.support.review import FakeCompleter, make_command_reviewer, review_request
+
+if TYPE_CHECKING:
+    from src.services.auto_reviewer import ReviewRequest
 
 _ACTOR = AgentIdentity.for_role(agent_id="IsolationProbe", role="Owner", is_human=False)
 _MISSING = object()  # environment 沒有 isolation 鍵
@@ -173,19 +174,11 @@ def test_classify_command_uses_the_given_level(monkeypatch, seen_policy):
     assert seen_policy[-1].environment["isolation"] == "landlock"
 
 
-class _Completer:
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, str]] = []
+class _Completer(FakeCompleter):
+    calls = FakeCompleter.sent
 
-    async def __call__(self, _identity, _purpose, _model, system, user, *_a, **_k):
-        self.calls.append((system, user))
-        return CompletionResult(
-            text='{"verdict": "escalate", "reason": "x"}',
-            usage={},
-            cost_usd=0.0,
-            stop_reason="end",
-            error=None,
-        )
+    def __init__(self) -> None:
+        super().__init__('{"verdict": "escalate", "reason": "x"}')
 
 
 def _reviewer(completer: _Completer) -> AutoReviewer:
@@ -200,17 +193,7 @@ def _environment_block(user: str) -> dict[str, Any]:
 @pytest.mark.usefixtures("_quiet_audit")
 async def test_reviewer_sees_the_isolation_level_as_reference_only():
     completer = _Completer()
-    request = ReviewRequest(
-        tool_name="execute_command",
-        arguments={"command": "pytest -q"},
-        is_command=True,
-        shell_kind="bash",
-        human_present=True,
-        user_intent=None,
-        session_id="s1",
-        breaker=BreakerCell(),
-        isolation="landlock",
-    )
+    request = review_request(isolation="landlock")
     await _reviewer(completer).review(_ACTOR, request)
     system, user = completer.calls[0]
     assert _environment_block(user) == {
@@ -225,9 +208,7 @@ async def test_reviewer_sees_the_isolation_level_as_reference_only():
 @pytest.mark.usefixtures("_quiet_audit")
 async def test_review_request_without_a_level_reads_none():
     completer = _Completer()
-    # 位置參數：第 8 個是這次算在哪一格（ADR-0354）
-    cell = BreakerCell()
-    request = ReviewRequest("bash", {"command": "ls"}, True, "bash", True, None, None, cell)
+    request = review_request("ls")
     await _reviewer(completer).review(_ACTOR, request)
     assert _environment_block(completer.calls[0][1])["isolation"] == "none"
 
@@ -243,13 +224,7 @@ async def test_command_reviewer_takes_the_agent_level(monkeypatch):
 
     monkeypatch.setattr(isolation_monitor, "level_for", _level_for)
     completer = _Completer()
-    review = _reviewer(completer).command_reviewer(
-        _ACTOR,
-        user_intent=None,
-        human_present=True,
-        session_id="s1",
-        ctx={"session_id": "s1"},
-    )
+    review = make_command_reviewer(_reviewer(completer), _ACTOR, {"session_id": "s1"})
     await review("pytest -q")
     assert _environment_block(completer.calls[0][1])["isolation"] == "executor"
     assert asked == [(_ACTOR, None)]

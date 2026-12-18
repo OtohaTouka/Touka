@@ -31,8 +31,7 @@ from src.services import attended_review as attended_mod
 from src.services import auto_reviewer as reviewer_module
 from src.services import proxy_service
 from src.services.attended_review import ActionFacts, attended_context_for
-from src.services.auto_reviewer import AutoReviewer, BreakerCell, ReviewRequest
-from src.services.completion import CompletionResult
+from src.services.auto_reviewer import AutoReviewer
 from src.services.isolation.project_space import ProjectScope
 from src.services.stream_buffer_service import stream_buffer_service
 from src.tools.builtin import tool_registry
@@ -49,6 +48,7 @@ from src.utils.owner_citation import (
 from src.utils.owner_message import SENT_STATE_KEY, OwnMessage
 from src.utils.presence import TURN_STREAM_ID
 
+from tests.support.review import FakeCompleter, answered, review_request
 from tests.support.review_grants import (
     PROJECT,
     STANDING,
@@ -63,6 +63,8 @@ from tests.support.session_scope import scope_db as scope_db
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
+
+    from src.services.completion import CompletionResult
 
 LATEST_TEXT = "跑一下測試"
 STANDING_TEXT = "以後在這個專案跑 npm test 都不用問我"
@@ -137,18 +139,13 @@ def _tree(*texts: Any) -> dict[str, Any]:
     return {"messages": nodes, "currentId": parent}
 
 
-class _Completer:
+class _Completer(FakeCompleter):
     def __init__(self) -> None:
-        self.sent: list[tuple[str, str]] = []
+        super().__init__()
         self.answer = verdict_text()
 
-    async def __call__(
-        self, _who: Any, _why: Any, _model: Any, system: str, user: str, *_a: Any, **_k: Any
-    ) -> CompletionResult:
-        self.sent.append((system, user))
-        return CompletionResult(
-            text=self.answer, usage={}, cost_usd=0.0, stop_reason="end", error=None
-        )
+    async def reply(self, _request: dict[str, Any]) -> CompletionResult:
+        return answered(self.answer)
 
 
 class _Chat:
@@ -179,17 +176,7 @@ class _Chat:
             self.completer,
             config_loader=lambda: {"model": "claude-haiku-5-5", "max_tokens": 300, "timeout_s": 5},
         )
-        request = ReviewRequest(
-            tool_name="execute_command",
-            arguments={"command": "npm test"},
-            is_command=True,
-            shell_kind="bash",
-            human_present=True,
-            user_intent=None,
-            session_id="chat",
-            breaker=BreakerCell(),
-            attended_context=context,
-        )
+        request = review_request("npm test", session_id="chat", attended_context=context)
         outcome = await reviewer.review(A, request)
         block = self.completer.sent[-1][1].split("<cited_owner_messages>\n")[1]
         return outcome, json.loads(block.split("\n</cited_owner_messages>")[0])
