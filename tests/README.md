@@ -674,7 +674,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_permission_repair_security.py` ⭐ | （假掛鉤、假 EACCES，Windows 也能跑）：重試與不重試、只處理 Linux 上帶 filename 的 EACCES、巢狀只處理最外層、白名單（原路徑與 resolve 後都要過）與保護層、兩種政策拒絕（errno 是 None）、頻率限制與時間窗、`permission_relock`、`denied_burst` 與彙總告警、掛鉤出錯時原例外照丟、系統快照與記憶庫升級備份（ADR-0270）在白名單外、多執行緒計數 |
 | `test_config_unreadable_fail_closed_security.py` ⭐ | （合併 ADR-0271 後 +2：autonomy 讀不到時送前最壞估算 `would_exceed` 也算超額、`complete_once` 不送出）：7 個設定載入器讀不到時不比檔案寬——auth_policies 啟動讀不到全部拒絕、autonomy 每一項最嚴（審查員逾時用模型預設）、MCP 寫入端讀不到不改檔、設定資料夾列不出來中止啟動、`/health` degraded；其他 5 個鎖住原本的行為；自癒不覆寫讀不到的檔 |
 | `test_config_files_not_lost_security.py` ⭐ | ADR-0361：連線、機器人、群聊白名單、MCP、Hub、裝技能、匯入設定、靈魂別名遇到讀不懂或暫時讀不到的設定檔時，原檔一個位元都不變、說出哪個檔哪裡、不帶內容；以前讀得進來的寫法照樣讀得進來 |
-| `test_soul_self_edit_security.py` ⭐ | ADR-0361：靈魂用 `edit_soul` 改自己的檔，五種動作 × 受保護檔名的各種寫法都拒絕、不改檔；`config.json` 改完一定是 JSON 物件（含復原），`soul.md` 不能太短；平常的改法照舊。 |
+| `test_soul_self_edit_security.py` ⭐ | ADR-0361：靈魂用 `edit_soul` 改自己的檔，五種動作 × 受保護檔名的各種寫法都拒絕、不改檔；`config.json` 改完一定是 JSON 物件、靈魂的記號還在、工具清單是字串（含復原），`soul.md` 不能太短；平常的改法照舊。 |
 | `test_mcp_broken_entry_security.py` ⭐ | ADR-0361：MCP 一台寫錯時其他台照常載入與存檔，寫錯的那台只有點名才刪，紀錄與回應不帶內容 |
 | `test_config_save_is_whole.py` | ADR-0361：存設定寫到一半出錯時原檔不變、不留暫存檔；Windows 上被占用時重試；`.env` 的權限位元與就地寫的退路；靈魂選的模型存不了時說實話 |
 | `test_isolation_status_endpoint_security.py`、`test_health_system_notices.py`、`test_isolation_card_fields.py` ⭐ | `GET /isolation` 沒登入 401、只有層級與原因代碼（沒有路徑、權杖、digest、金鑰、代理人 ID）、`repairs` 的鍵與計數來自真的 monitor；MCP 互斥計數、設定讀取失敗代碼與狀態轉換警告；`/health` 的 `system_notices`；卡片的 `expected`、`net`、`block_ports_issue`、`local_issue`，創建照帳本層級、scaffold 顯示本機 features、合成未接線工具維持 direct。 |

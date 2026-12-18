@@ -43,8 +43,8 @@ interface SoulConfig {
     topK: number;
     safetySettings?: Array<{ category: string, threshold: string }>;
     enabledTools: string[];
-    /** 設定檔讀不出來：上面是預設值，存檔會重建（ADR-0361） */
-    configUnreadable?: boolean;
+    /** 設定檔讀不出來，上面是預設值。broken：存檔會重建；locked：暫時打不開，不給存（ADR-0361） */
+    configProblem?: "broken" | "locked" | null;
 }
 
 const DEFAULT_SOUL_CONFIG: SoulConfig = {
@@ -144,7 +144,7 @@ export function SoulStudio() {
                         : soulData.souls;
 
                     const filteredSouls: SoulConfig[] = soulsToMap
-                        .map((s: { id: string, description?: string, persona?: string, active_brain?: string | null, config_unreadable?: boolean, config?: { base_model?: string | null, temperature?: number, top_p?: number, top_k?: number, safety_settings?: unknown[], enabled_tools?: string[] } }) => ({
+                        .map((s: { id: string, description?: string, persona?: string, active_brain?: string | null, config_problem?: "broken" | "locked" | null, config?: { base_model?: string | null, temperature?: number, top_p?: number, top_k?: number, safety_settings?: unknown[], enabled_tools?: string[] } }) => ({
                             id: s.id,
                             name: s.id,
                             description: s.description || "",
@@ -156,7 +156,7 @@ export function SoulStudio() {
                             topK: s.config?.top_k ?? 40,
                             enabledTools: s.config?.enabled_tools || [],
                             safetySettings: s.config?.safety_settings || [...DEFAULT_SOUL_CONFIG.safetySettings!],
-                            configUnreadable: s.config_unreadable === true
+                            configProblem: s.config_problem
                         }));
 
                     if (options.background && filteredSouls.filter(s => s.id === activeSoul?.id).length !== 1) return false;
@@ -322,7 +322,7 @@ export function SoulStudio() {
             if (outcome === 'stale' || outcome === 'ignored') return;
             setConfirmPassword("");
             if (outcome === 'saved') {
-                setSouls(previous => previous.map(soul => soul.id === form.id ? { ...form, configUnreadable: false } : soul));
+                setSouls(previous => previous.map(soul => soul.id === form.id ? { ...form, configProblem: null } : soul));
                 setIsEditing(false);
                 setEditForm(null);
                 setPendingAction(null);
@@ -422,7 +422,7 @@ export function SoulStudio() {
                                 </button>
                                 <button
                                     onClick={() => { setConfirmPassword(""); setPendingAction("save"); }}
-                                    disabled={busy}
+                                    disabled={busy || activeSoul.configProblem === "locked"}
                                     className="px-4 py-2 bg-primary-button text-white rounded-xl flex items-center gap-2 text-xs font-black uppercase tracking-widest hover:opacity-90 transition-all"
                                 >
                                     <Save className="w-4 h-4" /> {t("layout.soul_studio.save_changes")}
@@ -452,9 +452,9 @@ export function SoulStudio() {
             </header>
 
             <div className="shrink-0 space-y-2 px-6" aria-live="polite">
-                {activeSoul?.configUnreadable && (
+                {activeSoul?.configProblem && (
                     <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm">
-                        {t("layout.soul_studio.config_unreadable")}
+                        {t(`layout.soul_studio.config_${activeSoul.configProblem}`)}
                     </p>
                 )}
                 {feedback.phase === 'saved' && (

@@ -31,6 +31,7 @@ FILES = {
     "config.json.bak": json.dumps({"is_toukasoul": True, "enabled_tools": []}),
     "notes.md": "第一行\n第二行\n",
     "notes.md.bak": "更早的筆記",
+    "photo.md": "新的",
 }
 
 
@@ -41,6 +42,7 @@ def home(zone_data_root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     base.mkdir(parents=True)
     for name, text in FILES.items():
         (base / name).write_bytes(text.encode())
+    (base / "photo.md.bak").write_bytes(b"\xff\xfe")  # 不是文字的備份，一般檔照樣能復原
     monkeypatch.setattr(
         soul_io.resource_manager,
         "get_vault_path",
@@ -70,6 +72,7 @@ OTHER_SPELLINGS = [
     "./soul.md",
     "soul.md.",
     "soul.md ",
+    "config.json::$DATA",
     "soul.md.bak",
     "CONFIG.JSON.BAK",
     "config.json.tmp",
@@ -96,6 +99,7 @@ BROKEN_CONFIG = {
     "replace-a-bracket": ("str_replace", {"old_str": '["read"]', "new_str": '["read"'}),
     "replace-everything": ("str_replace", {"old_str": CONFIG, "new_str": "[]"}),
     "insert-a-line": ("insert", {"insert_line": 0, "new_str": "// note"}),
+    "half-a-character": ("write", {"content": '{"is_toukasoul": true, "note": "\\ud800"}'}),
 }
 
 
@@ -111,6 +115,73 @@ async def test_the_settings_must_stay_a_json_object(
 
     assert reply.startswith("Error"), reply
     assert "JSON" in reply
+    assert on_disk(home) == before
+
+
+NOT_A_SOUL: dict[str, tuple[str, dict[str, Any]]] = {
+    "write-without-the-mark": ("write", {"content": '{"enabled_tools": ["read"]}'}),
+    "write-nothing": ("write", {"content": "{}"}),
+    "mark-off": ("write", {"content": '{"is_toukasoul": false}'}),
+    "replace-the-mark": ("str_replace", {"old_str": '"is_toukasoul": true, ', "new_str": ""}),
+    "insert-a-second-value": ("insert", {"insert_line": 1, "new_str": ', "is_toukasoul": null'}),
+}
+
+
+@pytest.mark.parametrize("case", NOT_A_SOUL)
+async def test_a_soul_cannot_drop_the_mark_that_makes_it_a_soul(home: Path, case: str) -> None:
+    """格式完全合法，後果卻一樣：不再算靈魂、工具全部不見，設定頁也看不出來."""
+    action, change = NOT_A_SOUL[case]
+    if action == "insert":  # 同一個鍵寫兩次時，後面的算數
+        (home / "config.json").write_bytes(b'{"is_toukasoul": true\n}')
+    before = on_disk(home)
+
+    reply = await edit_soul(action=action, identity=SOUL, type="config", **change)
+
+    assert reply.startswith("Error"), reply
+    assert on_disk(home) == before
+
+
+async def test_undo_never_drops_the_mark(home: Path) -> None:
+    """備份可能是還沒轉成靈魂時的版本."""
+    (home / "config.json.bak").write_bytes(b'{"enabled_tools": []}')
+    before = on_disk(home)
+
+    reply = await edit_soul(action="undo_edit", identity=SOUL, type="config")
+
+    assert reply.startswith("Error"), reply
+    assert on_disk(home) == before
+
+
+@pytest.mark.parametrize("mark", ["is_toukasoul", "is_soul"])
+async def test_the_old_mark_counts_too(home: Path, mark: str) -> None:
+    (home / "config.json").write_text(json.dumps({mark: True}), encoding="utf-8")
+
+    dropped = await edit_soul(action="write", identity=SOUL, type="config", content='{"a": 1}')
+    kept = await edit_soul(
+        action="write", identity=SOUL, type="config", content='{"is_toukasoul": true}'
+    )
+
+    assert (dropped[:5], kept[:7]) == ("Error", "Success")
+
+
+async def test_settings_that_never_had_the_mark_can_still_be_edited(home: Path) -> None:
+    """自訂模型的 ``config.json`` 走同一條路，本來就沒有記號."""
+    (home / "config.json").write_bytes(b'{"name": "M1"}')
+
+    reply = await edit_soul(action="write", identity=SOUL, type="config", content='{"name": "M2"}')
+
+    assert reply.startswith("Success"), reply
+
+
+@pytest.mark.parametrize("tools", ["read", 5, {"read": True}, ["read", 5]])
+async def test_the_tool_list_must_be_a_list_of_names(home: Path, tools: Any) -> None:
+    """寫成別的型別時，靈魂設定頁會整頁打不開，人就沒辦法從頁面修."""
+    before = on_disk(home)
+    content = json.dumps({"is_toukasoul": True, "enabled_tools": tools})
+
+    reply = await edit_soul(action="write", identity=SOUL, type="config", content=content)
+
+    assert "enabled_tools" in reply
     assert on_disk(home) == before
 
 
@@ -164,6 +235,7 @@ async def test_normal_edits_still_work(home: Path) -> None:
         {"action": "insert", "type": "soul", "insert_line": 0, "new_str": "多一行"},
         {"action": "undo_edit", "type": "soul"},
         {"action": "write", "filename": "diary.md", "content": "今天"},
+        {"action": "undo_edit", "filename": "photo.md"},
         {"action": "undo_edit", "filename": "notes.md"},
         {"action": "delete", "filename": "notes.md"},
     ]

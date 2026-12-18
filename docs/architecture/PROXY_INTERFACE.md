@@ -836,7 +836,7 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 - **`MCPServerItem.command`** 加 `@field_validator` 拒絕 shell metachar (`; | & ` $ < > ( ) \n \r`)；過不了的那台不回內容，只列在 `invalid_servers`（`name`、`where`、`kind`），其他台照常回。
 - **看不懂的條目（ADR-0361）**：POST 一律照原樣保留，`remove_invalid` 點名的才刪，`mcpServers` 裡同名的算修好；磁碟上要帶過去的欄位（工具限制、隔離、授權）自己寫錯時回 409，`where` 說是哪一個，不存檔。舊客戶端不送 `remove_invalid` 也會保留。
 - **設定檔讀不出來（ADR-0361；連線、機器人、群聊白名單、MCP 設定頁與 Hub 的安裝、創建、同步共用）**：內容讀不懂回 409 `CONFIG_UNREADABLE`（1313），`detail.file` 是檔名、`detail.where` 是位置；暫時讀不到回 `PERSISTENCE_ERROR`。都不改檔，也不帶檔案內容。
-- **靈魂的設定檔讀不出來（ADR-0361 決定 11）**：`GET /v1/souls` 那一筆 `config` 是 `{}`、`config_unreadable` 是 `true`；`POST /v1/souls/{soul_id}` 內容壞掉時照送來的重建（壞檔留在 `.bak`、舊對話不失效），暫時打不開回 `PERSISTENCE_ERROR`、不寫。
+- **靈魂的設定檔讀不出來（ADR-0361 決定 11）**：`GET /v1/souls` 那一筆 `config` 是 `{}`，`config_problem` 是 `broken`（內容壞了）或 `locked`（暫時打不開），正常是 `null`；`POST /v1/souls/{soul_id}` 內容壞掉時照送來的重建（壞檔留在 `.bak`、舊對話不失效），暫時打不開回 `PERSISTENCE_ERROR`、不寫。
 - **MCP 2026 合約（ADR-0198～0200／0221）**：現行 modern-only 的 runtime `ProtocolServerConfig` 與 wire `MCPServerItem` 只接受 `protocol_mode="2026-07-28"`；保留 `auth_mode`、`auth_profile_id`、`capability_policy`，移除 `sse_compat_enabled`。必須真送 `server/discover`，完整驗證 version／capabilities 後才 adopt；包含 `-32601 Method Not Found` 在內的 discovery 或 validation error 全部 fail-loud，不重連 legacy。
 - **舊 UI 防覆寫**：POST 只寫 client 明示欄位；舊版 UI 省略上述遷移欄位時，必須從磁碟既有條目 carry over，不得以 schema 預設把 OAuth／protocol policy 洗回預設值。帶 headers 的舊 remote runtime 條目保守推導 `auth_mode=static_headers`。
 - **`POST /mcp/hub/install` (N3 fix)**：必須帶有效 JWT；只接受 `Owner`、`admin` 角色安裝 MCP server。

@@ -89,7 +89,7 @@ test("靈魂的設定檔壞掉：頁面提醒，重新勾選工具後存檔就�
   await openSideMenu(page);
   await page.getByRole("menuitem", { name: "靈魂核心", exact: true }).click();
   await page.getByRole("combobox").filter({ hasText: soul }).selectOption(soul);
-  const notice = page.getByRole("alert").filter({ hasText: "設定檔讀不出來" });
+  const notice = page.getByRole("alert").filter({ hasText: "設定檔內容壞了" });
   await expect(notice).toContainText("重新勾選工具");
   await shot(page, info, "soul-config-broken");
 

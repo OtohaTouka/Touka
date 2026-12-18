@@ -259,18 +259,23 @@ async def create_soul(
     return {"status": "success", "agent_id": agent_id}
 
 
-def _stored_config(path: Path, *, allow_locked: bool) -> tuple[dict[str, Any], bool]:
-    """靈魂已存的設定，和「讀不出來」的標記（ADR-0361）。
+def _stored_config(path: Path) -> tuple[dict[str, Any], str | None]:
+    """靈魂已存的設定，和讀不出來的原因（ADR-0361）。
 
-    內容壞掉時照空的：頁面提醒後存檔重建。暫時打不開的檔可能好好的，存檔前（``allow_locked``
-    是 False）照樣丟錯，不能重建。
+    ``broken``：內容壞了，頁面提醒後存檔就重建。``locked``：暫時打不開，檔案可能好好的，不給存。
     """
     try:
-        return config_document.read_for_update(path), False
+        return config_document.read_for_update(path), None
     except ToukaException as exc:
-        if exc.code != ErrorCode.CONFIG_UNREADABLE and not allow_locked:
-            raise
-        return {}, True
+        return {}, "broken" if exc.code == ErrorCode.CONFIG_UNREADABLE else "locked"
+
+
+def _config_before_save(path: Path) -> tuple[dict[str, Any], bool]:
+    """存檔前的設定，和「這次是重建」；暫時打不開就不存。"""
+    stored, problem = _stored_config(path)
+    if problem == "locked":
+        raise ToukaException(ErrorCode.PERSISTENCE_ERROR)
+    return stored, problem == "broken"
 
 
 @router.get("")
@@ -312,7 +317,7 @@ async def list_souls(
             except Exception:
                 logger.exception("Error reading persona for %s", folder)
 
-            config, unreadable = _stored_config(folder_path / "config.json", allow_locked=True)
+            config, config_problem = _stored_config(folder_path / "config.json")
 
             # 沒設或讀取出錯都回 null，畫面自己翻譯「未配置」（ADR-0250 A4）
             try:
@@ -325,7 +330,7 @@ async def list_souls(
                 {
                     "id": folder,
                     "config": config,
-                    "config_unreadable": unreadable,
+                    "config_problem": config_problem,
                     "persona": persona,
                     "active_brain": active_brain,
                 }
@@ -399,7 +404,7 @@ async def update_soul(
 
     # 主要模型兩欄（ADR-0250 A1）：寫入前先讀出已存的「你指定的」與目前在用的主要模型；
     # 要換時先驗證，不能用就 404，config.json 與 soul.md 都不寫。
-    stored, repairing = _stored_config(agent_dir / "config.json", allow_locked=False)
+    stored, repairing = _config_before_save(agent_dir / "config.json")
     old_model = stored.get("base_model")
     config_data = data.config.model_dump() if data.config is not None else None
 

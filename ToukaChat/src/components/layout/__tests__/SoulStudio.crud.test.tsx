@@ -615,22 +615,22 @@ describe('SoulStudio — 工具清單', () => {
     mockRefreshAgents.mockResolvedValue(true);
   });
 
-  it('設定檔讀不出來：提醒存檔會重建、要重勾工具；仍然能存，存好提醒就消失（ADR-0361）', async () => {
+  it('設定檔壞了：提醒存檔會重建、要重勾工具；仍然能存，存好提醒就消失（ADR-0361）', async () => {
     let broken = true;
     mockFetchTouka.mockImplementation((proxy: string, path: string, opts?: RequestInit) => {
       if (opts?.method) { broken = false; return Promise.resolve(Response.json({ status: 'success', soul_id: 'MySoul' })); }
       if (path === '/v1/tools_stats') return Promise.resolve(Response.json(STATS));
       if (path === '/v1/souls') return Promise.resolve(Response.json({
-        souls: [broken ? { ...SOUL, config: {}, config_unreadable: true } : SOUL],
+        souls: [broken ? { ...SOUL, config: {}, config_problem: 'broken' } : SOUL],
       }));
       return baseImpl(proxy, path, opts);
     });
     render(<SoulStudio />);
     await screen.findByRole('heading', { name: /MySoul/i });
-    expect(screen.getByText(/設定檔讀不出來/)).toHaveTextContent('一個都不勾就存檔，會變成全部工具都能用');
+    expect(screen.getByText(/設定檔內容壞了/)).toHaveTextContent('一個工具都不勾就存檔，會變成全部工具都能用');
 
     fireEvent.click(screen.getByTitle('編輯靈魂'));
-    expect(screen.getByText(/設定檔讀不出來/)).toBeInTheDocument();
+    expect(screen.getByText(/設定檔內容壞了/)).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'srv/lookup' }));
     mockRefreshAgents.mockResolvedValue(false); // 存檔後的重讀失敗，提醒也不能留著
     fireEvent.click(screen.getByRole('button', { name: /儲存變更/i }));
@@ -638,14 +638,27 @@ describe('SoulStudio — 工具清單', () => {
     fireEvent.click(screen.getByRole('button', { name: /確認儲存/i }));
 
     await waitFor(() => expect(sentConfig('/v1/souls/MySoul')?.enabled_tools).toEqual(['srv/lookup']));
-    await waitFor(() => expect(screen.queryByText(/設定檔讀不出來/)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(/設定檔內容壞了/)).not.toBeInTheDocument());
+  });
+
+  it('設定檔暫時打不開：不給存，不然原本的工具限制會不見（ADR-0361）', async () => {
+    mockFetchTouka.mockImplementation((proxy: string, path: string, opts?: RequestInit) =>
+      path === '/v1/souls' && !opts?.method
+        ? Promise.resolve(Response.json({ souls: [{ ...SOUL, config: {}, config_problem: 'locked' }] }))
+        : baseImpl(proxy, path, opts));
+    render(<SoulStudio />);
+    await screen.findByRole('heading', { name: /MySoul/i });
+    expect(screen.getByText(/暫時打不開/)).toHaveTextContent('現在不能存檔');
+
+    fireEvent.click(screen.getByTitle('編輯靈魂'));
+    expect(screen.getByRole('button', { name: /儲存變更/i })).toBeDisabled();
   });
 
   it('設定檔正常時不提醒', async () => {
     serveTools(['read']);
     render(<SoulStudio />);
     await screen.findByRole('heading', { name: /MySoul/i });
-    expect(screen.queryByText(/設定檔讀不出來/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/這個靈魂的設定檔/)).not.toBeInTheDocument();
   });
 
   it('唯讀頁只列勾了的工具，看不到的條目標「目前不在清單」', async () => {

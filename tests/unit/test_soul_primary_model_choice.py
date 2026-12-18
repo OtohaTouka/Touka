@@ -510,21 +510,21 @@ def _listed(identity: AgentIdentity) -> dict[str, Any]:
 @pytest.mark.parametrize("how", _BROKEN)
 def test_a_broken_config_is_marked_and_saving_rebuilds_it(human_admin, how):
     soul_dir = _soul(CHOSEN, CHOSEN)
-    assert _listed(human_admin)["config_unreadable"] is False
+    assert _listed(human_admin)["config_problem"] is None
     (soul_dir / "config.json").write_bytes(_BROKEN[how])
 
     listed = _listed(human_admin)
-    assert (listed["config"], listed["config_unreadable"]) == ({}, True)
+    assert (listed["config"], listed["config_problem"]) == ({}, "broken")
     assert listed["persona"] == "舊人格"
 
     assert _save(human_admin, CHOSEN).status_code == 200
-    assert _listed(human_admin)["config_unreadable"] is False
+    assert _listed(human_admin)["config_problem"] is None
     assert (soul_dir / "config.json.bak").read_bytes() == _BROKEN[how]
 
 
 def test_a_soul_folder_without_a_config_is_not_marked(human_admin):
     (_soul(CHOSEN, None) / "config.json").unlink()
-    assert _listed(human_admin)["config_unreadable"] is False
+    assert _listed(human_admin)["config_problem"] is None
 
 
 def test_a_config_that_cannot_be_opened_right_now_is_never_rebuilt(human_admin, monkeypatch):
@@ -533,7 +533,7 @@ def test_a_config_that_cannot_be_opened_right_now_is_never_rebuilt(human_admin, 
     before = {path.name: path.read_bytes() for path in soul_dir.iterdir()}
     with monkeypatch.context() as locked:
         lock(locked, soul_dir / "config.json")
-        assert _listed(human_admin)["config_unreadable"] is True
+        assert _listed(human_admin)["config_problem"] == "locked"
         reply = _save(human_admin, CHOSEN)
 
     assert reply.json()["detail"]["code"] == "PERSISTENCE_ERROR"

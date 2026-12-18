@@ -3412,8 +3412,40 @@
         "reads": [],
         "dynamic": []
       },
+      "_has_soul_mark": {
+        "parameters": [
+          "text"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "config",
+            "is_soul"
+          ],
+          [
+            "config",
+            "is_toukasoul"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_config_problem": {
+        "parameters": [
+          "identity",
+          "content"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "config",
+            "enabled_tools"
+          ]
+        ],
+        "dynamic": []
+      },
       "_soul_content_problem": {
         "parameters": [
+          "identity",
           "filename",
           "content",
           "undo"
@@ -3428,6 +3460,15 @@
           "filename",
           "content",
           "done"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_undo_soul_file": {
+        "parameters": [
+          "identity",
+          "filename"
         ],
         "kwargs": null,
         "reads": [],
