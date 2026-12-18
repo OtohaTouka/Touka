@@ -15,7 +15,7 @@ from string import ascii_uppercase
 
 from lib.sandbox_env import enable_smoke_sandbox
 
-enable_smoke_sandbox("io_prison")
+SANDBOX_ROOT = Path(enable_smoke_sandbox("io_prison"))
 
 # 1. Path Setup (SSOT)
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -31,7 +31,9 @@ if str(MEMORY_SRC_DIR) not in sys.path:
 from memory_server.tools.core_file_ops import (  # noqa: E402
     PathGuardError,
     _enforce_root_bound,
+    drive_target,
 )
+from memory_server.utils.zone_paths import ZonePathRequiredError  # noqa: E402
 from src.models.identity import AgentIdentity  # noqa: E402
 from src.services.resource_manager import resource_manager  # noqa: E402
 
@@ -47,23 +49,51 @@ async def run_io_prison_smoke_test():
 
     # --- 1. 身分監獄隔離測試 (Identity Sandbox) ---
     print("\n[1] Testing Identity Sandbox Isolation...")
-    alice_personal = resource_manager.get_vault_path("personal", alice)
-    bob_personal = resource_manager.get_vault_path("personal", bob)
-    
-    print(f"[*] Alice Vault: {alice_personal}")
-    print(f"[*] Bob Vault: {bob_personal}")
-    
-    if alice_personal == bob_personal:
+    # 個人空間只以區內路徑表示（ADR-0293）
+    alice_drive = resource_manager.agent_drive(alice)
+    bob_drive = resource_manager.agent_drive(bob)
+    if alice_drive is None or bob_drive is None:
+        print("[FAIL] Personal space could not be resolved.")
+        sys.exit(1)
+
+    print(f"[*] Alice Vault: {alice_drive.display()}")
+    print(f"[*] Bob Vault: {bob_drive.display()}")
+
+    if alice_drive.same_agent(bob_drive):
         print("[FAIL] Identity isolation failed! Both agents share the same path.")
         sys.exit(1)
-    if "Alice" not in str(alice_personal) or "Bob" not in str(bob_personal):
+    if "Alice" not in alice_drive.parts or "Bob" not in bob_drive.parts:
         print("[FAIL] Vault path does not include Agent ID.")
         sys.exit(1)
+    try:
+        resource_manager.get_vault_path("personal", alice)
+        print("[FAIL] The plain-string entrance to personal spaces is open again.")
+        sys.exit(1)
+    except ZonePathRequiredError:
+        print("[OK] Plain-string path to a personal space refused.")
     print("[OK] Identity sandbox isolation verified.")
 
     # --- 2. 路徑穿越防禦測試 (Path Traversal) ---
     print("\n[2] Testing Path Traversal Defense...")
-    root_bound = alice_personal
+    # 兩種邊界各驗一次：個人空間（區內路徑）與其他根（例如代理人的專案，一般資料夾）
+    root_bound = str(SANDBOX_ROOT / "workspace")
+
+    def refused(target: str) -> bool:
+        """兩種邊界都擋下才算；任何一種放行就印出是哪一種。"""
+        guards = {
+            "personal space": lambda: drive_target(target, alice_drive, resource_manager),
+            "plain root": lambda: _enforce_root_bound(target, root_bound),
+        }
+        for label, guard in guards.items():
+            try:
+                guard()
+            except PathGuardError as e:
+                print(f"[OK] {label} blocked '{target}': {e}")
+            else:
+                print(f"[FAIL] {label} let '{target}' through")
+                return False
+        return True
+
     malicious_paths = [
         "../",
         "../../etc/passwd",
@@ -72,12 +102,8 @@ async def run_io_prison_smoke_test():
     ]
     
     for p in malicious_paths:
-        try:
-            _enforce_root_bound(p, root_bound)
-            print(f"[FAIL] Path traversal escape NOT detected for: {p}")
+        if not refused(p):
             sys.exit(1)
-        except PathGuardError as e:
-            print(f"[OK] Traversal blocked for '{p}': {e}")
 
     # --- 3. 靈魂核心禁區保護測試 (Soul Protection) ---
     print("\n[3] Testing Soul Protection Enforcement...")
@@ -97,28 +123,20 @@ async def run_io_prison_smoke_test():
     # 在 Windows 下測試磁碟代號注入，在 Unix 下測試 /tmp 注入
     abs_path = "C:\\Windows\\win.ini" if sys.platform == "win32" else "/etc/shadow"
     
-    try:
-        _enforce_root_bound(abs_path, root_bound)
-        print(f"[FAIL] Absolute path injection NOT detected for: {abs_path}")
+    if not refused(abs_path):
         sys.exit(1)
-    except PathGuardError as e:
-        print(f"[OK] Absolute path blocked: {e}")
 
     # --- 5. 跨磁碟逃逸測試 (Cross-Drive) ---
     if sys.platform == "win32":
         print("\n[5] Testing Cross-Drive Escape (Windows Only)...")
-        # 使用已解析的 sandbox vault 作邊界，合成另一磁碟的逃逸目標。
+        # 以沙盒的一般根所在磁碟為準，合成另一磁碟的逃逸目標。
         root_drive = PureWindowsPath(root_bound).drive.casefold()
         escape_drive = next(
             drive for drive in ascii_uppercase if f"{drive}:".casefold() != root_drive
         )
         escape_path = f"{escape_drive}:\\some_file.txt"
-        try:
-            _enforce_root_bound(escape_path, root_bound)
-            print("[FAIL] Cross-drive escape NOT detected.")
+        if not refused(escape_path):
             sys.exit(1)
-        except PathGuardError as e:
-            print(f"[OK] Cross-drive blocked: {e}")
 
     print("\n" + "=" * 50)
     print("[SUCCESS] IO Prison & Path Sovereignty Tests Passed!")

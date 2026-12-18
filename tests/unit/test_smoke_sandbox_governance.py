@@ -12,6 +12,9 @@ from pathlib import Path, PureWindowsPath
 from types import ModuleType, SimpleNamespace
 
 import pytest
+from memory_server.utils.zone_paths import Anchor, ZonePath, ZonePathRequiredError
+
+from tests.support.zone_records import expect_zone_refusal
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SMOKE_DIR = PROJECT_ROOT / "tests" / "smoke"
@@ -537,6 +540,7 @@ async def test_io_prison_cross_drive_uses_sandbox_bound(
     """Run the original smoke against in-memory services; never resolve either drive."""
     sandbox_root = PureWindowsPath(f"{sandbox_drive}:/synthetic-smoke")
     guard_calls: list[tuple[str, str]] = []
+    drive_calls: list[tuple[str, ZonePath]] = []
 
     class SyntheticPathGuardError(Exception):
         pass
@@ -544,6 +548,16 @@ async def test_io_prison_cross_drive_uses_sandbox_bound(
     def reject_escape(target: str, root: str) -> None:
         guard_calls.append((target, str(root)))
         raise SyntheticPathGuardError
+
+    def reject_drive_escape(target: str, root: ZonePath, _resource_proxy: object) -> None:
+        drive_calls.append((target, root))
+        raise SyntheticPathGuardError
+
+    def personal_space(identity: SimpleNamespace) -> ZonePath:
+        return ZonePath(Anchor.CUSTOM_DRIVE, (identity.agent_id, "drive"))
+
+    def refuse_plain_path(*_args: object) -> None:
+        raise ZonePathRequiredError(None, "get_vault_path")
 
     def reject_soul_write(*_args: object) -> None:
         raise PermissionError
@@ -553,13 +567,15 @@ async def test_io_prison_cross_drive_uses_sandbox_bound(
         "memory_server.tools.core_file_ops": {
             "PathGuardError": SyntheticPathGuardError,
             "_enforce_root_bound": reject_escape,
+            "drive_target": reject_drive_escape,
         },
         "src.models.identity": {
             "AgentIdentity": SimpleNamespace(for_role=lambda **kwargs: SimpleNamespace(**kwargs)),
         },
         "src.services.resource_manager": {
             "resource_manager": SimpleNamespace(
-                get_vault_path=lambda _vault, identity: str(sandbox_root / identity.agent_id),
+                agent_drive=personal_space,
+                get_vault_path=refuse_plain_path,
                 get_base_path=lambda: str(sandbox_root),
                 write_file_text=reject_soul_write,
             ),
@@ -571,9 +587,14 @@ async def test_io_prison_cross_drive_uses_sandbox_bound(
         monkeypatch.setitem(sys.modules, name, fake_module)
     smoke = _load_module("io_prison_synthetic", SMOKE_DIR / "smoke_io_prison.py")
     monkeypatch.setattr(smoke, "sys", SimpleNamespace(platform="win32", exit=sys.exit))
-    await smoke.run_io_prison_smoke_test()
+    with expect_zone_refusal(ZonePathRequiredError, at_most=1):
+        await smoke.run_io_prison_smoke_test()
 
     target, bound = guard_calls[-1]
-    assert PureWindowsPath(bound) == sandbox_root / "Alice"
+    assert PureWindowsPath(bound) == sandbox_root / "workspace"
     assert PureWindowsPath(target).drive.casefold() != PureWindowsPath(bound).drive.casefold()
     assert len(guard_calls) == 6, "Keep traversal, absolute-path and cross-drive negative cases"
+    alice = personal_space(SimpleNamespace(agent_id="Alice"))
+    assert drive_calls == [(tried, alice) for tried, _ in guard_calls], (
+        "Both boundaries get every negative case"
+    )

@@ -242,6 +242,21 @@ def test_ci_full_pytest_asks_the_zone_tripwire_to_check_its_allowances() -> None
     assert [step.get("env") for step in steps] == [{FULL_RUN_ENV: "1"}]
 
 
+def test_ci_runs_the_automated_smoke_suite_in_its_own_job() -> None:
+    """The suite broke for seven weeks because nothing ran it (ADR-0214, 2026-12-18)."""
+    command = "uv run --no-sync python tests/smoke/run_all_smoke_tests.py"
+    found = [
+        (name, job, [run for _, run in _run_steps(job)])
+        for name, job in _jobs().items()
+        if any("tests/smoke/" in run for _, run in _run_steps(job))
+    ]
+    assert len(found) == 1, "one CI job runs the smoke suite"
+    name, job, runs = found[0]
+    _assert_blocking(name, job)
+    assert name != "contracts", "the full pytest job is already close to its time limit"
+    assert runs == ["uv sync --locked --all-packages --python 3.12", command]
+
+
 def test_contributing_ci_labels_match_what_ci_runs() -> None:
     items = _pr_checklist()
     assert _item_running(items, "ruff check --select F", *PRODUCT_SOURCE_ROOTS) == CI_LABEL

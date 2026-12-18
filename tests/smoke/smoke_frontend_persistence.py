@@ -114,17 +114,16 @@ async def run_frontend_smoke_test():
 
     # --- 3. Asset Path Resolution 測試 ---
     print("\n[3] Testing Asset Path Resolution (SSOT)...")  # noqa: T201
-    output_path_str = resource_manager.get_vault_path("personal", identity)
-    if not output_path_str:
+    output_path = resource_manager.outputs_dir(identity)  # 成品放在個人空間的 outputs（ADR-0293）
+    if output_path is None:
         print("[!] Failed to resolve personal vault via ResourceManager.")  # noqa: T201
         sys.exit(1)
 
-    output_path = Path(output_path_str)
-    print(f"[OK] Resolved Physical Path: {output_path}")  # noqa: T201
+    print(f"[OK] Resolved Asset Path: {output_path.display()}")  # noqa: T201
 
     # 驗證路徑邏輯是否符合預期
-    if "DebugAgent" not in str(output_path):
-        print(f"[!] Path does not contain agent_id: {output_path}")  # noqa: T201
+    if identity.agent_id not in output_path.parts:
+        print(f"[!] Path does not contain agent_id: {output_path.display()}")  # noqa: T201
         sys.exit(1)
 
     print("[OK] Asset path resolution compliant with Identity SSOT.")  # noqa: T201

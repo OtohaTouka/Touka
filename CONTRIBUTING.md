@@ -113,6 +113,10 @@ python -B scripts/guard_all.py
 #    tests/lint/test_tests_readme_listing.py 會檢查
 python -B -m pytest tests/
 
+# 5-1. 自動冒煙測試（CI 在 PR、合進 dev 後都跑，先不列為必過）：24 支各自在沙盒跑一條完整流程，
+#      模型是假的、不花額度，約 4 分鐘。改到身分、個人資料夾、記憶、MCP 或對話流程時先在本機跑
+python tests/smoke/run_all_smoke_tests.py
+
 # 6. 前端測試（CI 會跑）：npm run test 會先產生 artifact runtime 再跑 vitest
 cd ToukaChat && npm run test && cd ..
 
