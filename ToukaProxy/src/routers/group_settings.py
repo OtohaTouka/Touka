@@ -14,7 +14,7 @@ from src.services.group_router import drop_legacy_sections
 from src.services.hooks.lifecycle import notify_config_change
 from src.services.identity_router import get_verified_identity
 from src.services.resource_manager import resource_manager
-from src.utils.config_document import BadShapeError, first_problem, read_for_update
+from src.utils.config_document import BadShapeError, first_problem, read_for_update, require_any_key
 
 router = APIRouter(prefix="/group", tags=["Group Chat Settings"])
 
@@ -47,6 +47,7 @@ def _align_ids_with_ssot(data: GroupWhitelist) -> dict:
 
 
 def _check_shape(document: dict) -> None:
+    require_any_key(document, ("ToukaSoul", "Native", "Custom"))  # 後兩個是 ADR-0245 的舊區
     try:
         GroupWhitelist.model_validate(drop_legacy_sections(document))
     except ValidationError as exc:
@@ -54,10 +55,7 @@ def _check_shape(document: dict) -> None:
 
 
 def _stored_whitelist() -> GroupWhitelist:
-    """磁碟上的白名單；讀不出來時丟固定錯誤，不當成空的（ADR-0361）.
-
-    ADR-0245：舊 Native／Custom 區讀到就略過並記警告，不改檔。
-    """
+    """磁碟上的白名單；讀不出來時丟固定錯誤，不當成空的（ADR-0361）."""
     document = read_for_update(_get_whitelist_path(), _check_shape)
     return GroupWhitelist(**drop_legacy_sections(document))
 

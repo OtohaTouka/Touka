@@ -199,6 +199,7 @@ BAD_INSIDE = {
     "bots-misspelt": ("bots", {"discrod": [BOT]}, "discord"),
     "servers-list": ("mcp", {"mcpServers": [SERVER]}, "mcpServers"),
     "servers-misspelt": ("mcp", {"mcpservers": {"old": SERVER}}, "mcpServers"),
+    "aliases-misspelt": ("group", {"ToukaSouls": {"小愛": HIDDEN}}, "ToukaSoul"),
     "aliases-text": ("group", {"ToukaSoul": HIDDEN}, "ToukaSoul"),
     "alias-number": ("group", {"ToukaSoul": {"小愛": 5}, "note": HIDDEN}, "ToukaSoul.小愛"),
 }

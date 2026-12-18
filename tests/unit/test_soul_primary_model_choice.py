@@ -215,6 +215,18 @@ def test_a_failed_switch_can_be_tried_again(human_admin, monkeypatch):
     assert _brain() == NEW
 
 
+def test_a_failed_switch_while_creating_leaves_no_folder(human_admin, monkeypatch):
+    """模型寫不進去時不留空資料夾，不然之後用同名建立會說已經存在（ADR-0361）。"""
+    shutil.rmtree(_soul_dir(), ignore_errors=True)
+    monkeypatch.setattr(
+        "src.utils.brain_persistence._save_settings",
+        MagicMock(side_effect=ToukaException(ErrorCode.PERSISTENCE_ERROR)),
+    )
+    reply = _save(human_admin, NEW)
+    assert reply.json()["detail"]["code"] == "PERSISTENCE_ERROR"
+    assert not _soul_dir().exists()
+
+
 def test_row2_unchanged_choice_keeps_brain_switched_by_model(human_admin):
     """場景 1、5（H2 情境 2，釘住）：只改人格、送回原本的「你指定的」，不蓋掉模型自己換的。"""
     _soul(CHOSEN, SWITCHED)
