@@ -47,6 +47,8 @@ _FOLLOW_SECONDS: Final = 0.1
 _STOP_SECONDS: Final = 1.0
 # 停止的那條執行緒這麼久沒動過，就不開新的
 _STOPPER_LATE_SECONDS: Final = 5.0
+# 跟著程式的那條看了這麼多圈（約 30 秒），停止那條都沒動過，就自己停
+_STOPPER_GONE_ROUNDS: Final = 300
 _LOOK_SECONDS: Final = 30.0
 # 重看過一次可以再跑幾下（停止那條執行緒每秒一下，電腦睡著時不算）
 _LOOK_LASTS_BEATS: Final = 90
@@ -176,6 +178,9 @@ class _Run:
     cut: bool = False
     # 上次重看是第幾下
     looked: int = 0
+    # 跟著它的那條執行緒上次看到停止那條在什麼時候動過，之後又看了幾圈
+    stopper_at: float | None = None
+    rounds: int = 0
     wake: threading.Event = field(default_factory=threading.Event)
 
 
@@ -418,9 +423,12 @@ class Runs:
         with self._lock:
             if run.starting:
                 return
+            if run.stopper_at != self._stopper_at:
+                run.stopper_at, run.rounds = self._stopper_at, 0
+            run.rounds += 1
             why = run.why or self._why_stop(run)
-            if why:
-                self._mark(run, why)
+            if why or run.rounds > _STOPPER_GONE_ROUNDS:
+                self._mark(run, why or UNWATCHED)
             # 根程式先走、背景還在的，也算在跑
             empty = not run.job or self._api.job_count(run.job) == 0
         self._read(run)

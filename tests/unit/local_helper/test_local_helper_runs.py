@@ -404,6 +404,22 @@ def test_not_being_looked_at_for_too_long_stops_it(world: World) -> None:
     assert world.ends() == [("unwatched", 1)]
 
 
+def test_it_stops_when_nobody_counts_any_more(world: World) -> None:
+    """停止那條執行緒自己卡住（寫紀錄檔時磁碟沒回應）：下數不動了，跟著的那條自己停。"""
+    run = world.start()
+    job = world.job(run)
+    for _ in range(2):
+        for _ in range(300):
+            world.step()
+        world.clock.now += 1
+        world.beat()
+    assert job.alive
+    for _ in range(301):
+        world.step()
+    assert job.alive == set()
+    assert world.ends() == [("unwatched", 1)]
+
+
 def test_reaching_the_screen_stops_it_at_once(world: World) -> None:
     run = world.start()
     job = world.job(run)
@@ -782,6 +798,23 @@ def test_a_long_run_keeps_its_output_when_it_ends(
     for run in (short[-1], long):
         assert world.runs.output(run, 0, LEASE).data == run.encode()
     assert _refused(lambda: world.runs.output(short[0], 0, LEASE)) == "run_unknown"
+
+
+def test_the_end_is_written_before_it_counts_as_ended(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """小幫手等大家都停了才關掉：反過來的話，最後一筆可能來不及寫。"""
+    world.job(world.start()).alive.clear()
+    really, seen = world.log.end, []
+
+    def end(*given: Any, **more: Any) -> None:
+        seen.append(world.runs.count())
+        really(*given, **more)
+
+    monkeypatch.setattr(world.log, "end", end)
+    world.step()
+    assert seen == [1]
+    assert world.runs.count() == 0
 
 
 def test_the_last_words_are_not_lost(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
