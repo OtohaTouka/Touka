@@ -25,10 +25,11 @@ from src.services import auto_reviewer as reviewer_module
 from src.services.approval_flow import CommandApprover
 from src.services.approval_service import approval_service
 from src.services.auto_reviewer import AutoReviewer
-from src.services.completion import CompletionResult
 from src.services.review.budget import _reset_review_ledger
 from src.services.review.evidence import REJECTED_BY_HUMAN, policy_command_gate
 from src.tools import mission_tools as mt
+
+from tests.support.review import RecordingCompleter, make_command_reviewer
 
 _SOUL = AgentIdentity.for_role(agent_id="H4CardProbe", role="Owner", is_human=False)
 _CONFIG = {"model": "claude-haiku-5-5", "max_tokens": 300, "timeout_s": 7.0}
@@ -37,19 +38,6 @@ _ESCALATE = json.dumps({"verdict": "escalate", "reason": _ESCALATE_REASON})
 _ALLOW = json.dumps({"verdict": "allow", "reason": "the user asked for it"})
 _FLOOR_CMD = "cat .env"  # F2（讀金鑰）：三種模式都只有人能核准
 _WAIT_S = 5.0
-
-
-class _FakeCompleter:
-    def __init__(self, text: str) -> None:
-        self.text = text
-        self.calls: list[str] = []
-
-    async def __call__(self, identity, purpose, model, system, user, max_tokens, timeout_s,
-                       response_schema=None) -> CompletionResult:
-        self.calls.append(user)
-        return CompletionResult(
-            text=self.text, usage={}, cost_usd=0.0, stop_reason="end", error=None
-        )
 
 
 class _Approver:
@@ -83,8 +71,8 @@ def _clean(monkeypatch: pytest.MonkeyPatch):
     _reset_review_ledger()
 
 
-def _install_reviewer(monkeypatch: pytest.MonkeyPatch, text: str) -> _FakeCompleter:
-    completer = _FakeCompleter(text)
+def _install_reviewer(monkeypatch: pytest.MonkeyPatch, text: str) -> RecordingCompleter:
+    completer = RecordingCompleter(text)
     monkeypatch.setattr(
         mt, "auto_reviewer", AutoReviewer(completer, config_loader=lambda: _CONFIG)
     )
@@ -92,9 +80,7 @@ def _install_reviewer(monkeypatch: pytest.MonkeyPatch, text: str) -> _FakeComple
 
 
 def _command_reviewer() -> Any:
-    return mt.auto_reviewer.command_reviewer(
-        _SOUL, user_intent=None, human_present=True, session_id="s-h4", ctx={"session_id": "s-h4"}
-    )
+    return make_command_reviewer(mt.auto_reviewer, _SOUL, {"session_id": "s-h4"})
 
 
 # ── 審查員回判決＋理由 ─────────────────────────────────────────────────────────────

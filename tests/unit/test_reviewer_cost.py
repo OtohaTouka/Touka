@@ -16,7 +16,7 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -34,8 +34,6 @@ from src.services.auto_reviewer import (
     NO_REVIEW_USAGE,
     REVIEW_USAGE_CTX,
     AutoReviewer,
-    BreakerCell,
-    ReviewRequest,
     ReviewUsage,
 )
 from src.services.completion import CompletionError, CompletionResult
@@ -49,7 +47,11 @@ from src.utils.user_intent import chat_intent
 
 from tests.helpers.claude_stream import delegate_stream_to_create
 from tests.proxy.characterization.harness import drain, make_ctx, msg
+from tests.support.review import CountingCompleter, answered, review_request
 from tests.support.session_db import empty_session_db as empty_session_db
+
+if TYPE_CHECKING:
+    from src.services.auto_reviewer import ReviewRequest
 
 pytestmark = pytest.mark.usefixtures("empty_session_db")
 
@@ -74,8 +76,7 @@ _WAIT_S = 5.0
 
 
 def _ok(text: str = _ALLOW, cost: float = _COST) -> CompletionResult:
-    return CompletionResult(text=text, usage=dict(_USAGE), cost_usd=cost, stop_reason="end",
-                            error=None)  # fmt: skip
+    return answered(text, usage=dict(_USAGE), cost_usd=cost)
 
 
 def _billed_failure(reason: str = "max_tokens") -> CompletionResult:
@@ -84,20 +85,6 @@ def _billed_failure(reason: str = "max_tokens") -> CompletionResult:
         text="", usage=dict(_USAGE), cost_usd=_COST, stop_reason="max_tokens",
         error=CompletionError(error_class="upstream_error", reason=reason, message="x"),
     )  # fmt: skip
-
-
-class _FakeCompleter:
-    def __init__(self, *results: CompletionResult | BaseException) -> None:
-        self.results = list(results) or [_ok()]
-        self.calls = 0
-
-    async def __call__(self, identity, purpose, model, system, user, max_tokens, timeout_s,
-                       response_schema=None) -> CompletionResult:  # fmt: skip
-        self.calls += 1
-        result = self.results[min(self.calls, len(self.results)) - 1]
-        if isinstance(result, BaseException):
-            raise result
-        return result
 
 
 @pytest.fixture(autouse=True)
@@ -110,7 +97,7 @@ def _clean(monkeypatch: pytest.MonkeyPatch):
     _reset_review_ledger()
 
 
-def _reviewer(completer: _FakeCompleter, *, rules: str | None = None,
+def _reviewer(completer: CountingCompleter, *, rules: str | None = None,
               rules_error: bool = False) -> AutoReviewer:  # fmt: skip
     async def _rules(_project_id: str) -> str | None:
         if rules_error:
@@ -125,15 +112,10 @@ def _request(*, present: bool = True, project: bool = False) -> ReviewRequest:
     async def _project() -> str | None:
         return "proj-1"
 
-    return ReviewRequest(
-        tool_name="execute_command",
-        arguments={"command": "pytest -q"},
-        is_command=True,
-        shell_kind="bash",
+    return review_request(
         human_present=present,
         user_intent=chat_intent([{"role": "user", "content": "跑一下測試"}]),
         session_id="s-cost",
-        breaker=BreakerCell(),
         project_lookup=_project if project else None,
     )
 
@@ -147,26 +129,26 @@ async def _review(reviewer: AutoReviewer, request: ReviewRequest | None = None):
 
 
 async def test_an_answer_brings_back_its_tokens_and_cost():
-    outcome = await _review(_reviewer(_FakeCompleter(_ok())))
+    outcome = await _review(_reviewer(CountingCompleter(_ok())))
     assert outcome.verdict == "allow"
     assert (outcome.usage.tokens, outcome.usage.cost_usd) == (10, _COST)
 
 
 @pytest.mark.parametrize("result", [_billed_failure(), _ok("not json")])
 async def test_a_failed_review_still_counts_what_it_cost(result: CompletionResult):
-    outcome = await _review(_reviewer(_FakeCompleter(result)))
+    outcome = await _review(_reviewer(CountingCompleter(result)))
     assert outcome.verdict == "escalate"
     assert (outcome.usage.tokens, outcome.usage.cost_usd) == (10, _COST)
 
 
 async def test_a_review_that_never_answered_costs_nothing():
-    outcome = await _review(_reviewer(_FakeCompleter(RuntimeError("boom"))))
+    outcome = await _review(_reviewer(CountingCompleter(RuntimeError("boom"))))
     assert outcome.verdict == "escalate"
     assert (outcome.usage.tokens, outcome.usage.cost_usd) == (0, 0.0)
 
 
 async def test_no_model_call_means_no_usage():
-    completer = _FakeCompleter()
+    completer = CountingCompleter(_ok())
     outcome = await _review(_reviewer(completer), _request(present=False))  # 無人在場的終端不送審
     assert completer.calls == 0
     assert (outcome.usage.tokens, outcome.usage.cost_usd) == (0, 0.0)
@@ -178,7 +160,7 @@ async def test_no_model_call_means_no_usage():
      (_billed_failure(), "escalate")],
 )  # fmt: skip
 async def test_the_project_rules_check_adds_its_own_cost(second: CompletionResult, verdict: str):
-    reviewer = _reviewer(_FakeCompleter(_ok(), second), rules="不要動 main 分支")
+    reviewer = _reviewer(CountingCompleter(_ok(), second), rules="不要動 main 分支")
     outcome = await _review(reviewer, _request(project=True))
     assert outcome.verdict == verdict
     assert outcome.usage.tokens == 20
@@ -186,7 +168,7 @@ async def test_the_project_rules_check_adds_its_own_cost(second: CompletionResul
 
 
 async def test_unreadable_rules_keep_the_first_answers_cost():
-    reviewer = _reviewer(_FakeCompleter(_ok()), rules_error=True)
+    reviewer = _reviewer(CountingCompleter(_ok()), rules_error=True)
     outcome = await _review(reviewer, _request(project=True))
     assert outcome.verdict == "escalate"
     assert (outcome.usage.tokens, outcome.usage.cost_usd) == (10, _COST)
@@ -204,7 +186,7 @@ class _Recorder:
         return json.dumps({"ok": True})
 
 
-def _executor(monkeypatch: pytest.MonkeyPatch, completer: _FakeCompleter) -> ToolExecutor:
+def _executor(monkeypatch: pytest.MonkeyPatch, completer: CountingCompleter) -> ToolExecutor:
     reviewer = AutoReviewer(completer, config_loader=lambda: _CONFIG)
     monkeypatch.setattr(executor_module, "auto_reviewer", reviewer)
     recorder = _Recorder()
@@ -251,7 +233,7 @@ def _review_usage(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 async def test_each_review_sends_the_running_total_for_this_turn(monkeypatch):
-    executor = _executor(monkeypatch, _FakeCompleter(_ok(), _billed_failure()))
+    executor = _executor(monkeypatch, CountingCompleter(_ok(), _billed_failure()))
     ctx = _turn_ctx()
     first = _review_usage(await _execute(executor, ctx))
     assert first == [{"type": "touka_progress", "kind": "review_usage", "total": 10, "cost": _COST}]
@@ -269,14 +251,14 @@ async def test_each_review_sends_the_running_total_for_this_turn(monkeypatch):
 
 
 async def test_a_new_turn_starts_from_zero(monkeypatch):
-    executor = _executor(monkeypatch, _FakeCompleter(_ok()))
+    executor = _executor(monkeypatch, CountingCompleter(_ok()))
     await _execute(executor, _turn_ctx())
     events = _review_usage(await _execute(executor, _turn_ctx()))
     assert [(e["total"], e["cost"]) for e in events] == [(10, _COST)]
 
 
 async def test_no_review_call_sends_nothing(monkeypatch):
-    executor = _executor(monkeypatch, _FakeCompleter())
+    executor = _executor(monkeypatch, CountingCompleter(_ok()))
     events = await _execute(executor, _turn_ctx(present=False))  # 無人在場的終端不送審
     assert _review_usage(events) == []
     assert not [e for e in events if e.get("kind") == "token_usage"]
@@ -309,7 +291,7 @@ async def test_two_tools_reviewed_at_once_in_one_round_add_up(monkeypatch):
         return None
 
     monkeypatch.setattr(executor_module, "session_project_id_strict", _no_project)
-    executor = _executor(monkeypatch, _FakeCompleter(_ok(), _ok()))
+    executor = _executor(monkeypatch, CountingCompleter(_ok(), _ok()))
     ctx, queue = _turn_ctx(), asyncio.Queue()
     async with asyncio.timeout(_WAIT_S):
         await asyncio.gather(*(
@@ -347,7 +329,7 @@ async def test_the_executor_does_not_bill_the_reviewer_again(monkeypatch):
     for module, name in found:
         monkeypatch.setattr(module, name, getattr(spies, name))
     assert holders() == []  # 每個拿著原本函式的模組（含執行器自己匯入的）都換成了間諜
-    executor = _executor(monkeypatch, _FakeCompleter(_ok()))
+    executor = _executor(monkeypatch, CountingCompleter(_ok()))
     assert _review_usage(await _execute(executor, _turn_ctx()))  # 真的送審了
     spies.accumulate_token_usage.assert_not_called()
     spies.log_usage_audit.assert_not_called()

@@ -37,7 +37,7 @@ from src.services import auto_reviewer as reviewer_module
 from src.services import tool_executor as executor_module
 from src.services.approval_service import approval_service
 from src.services.auto_reviewer import CODE_STOPPED, AutoReviewer, ReviewOutcome
-from src.services.completion import CompletionResult, complete_once
+from src.services.completion import complete_once
 from src.services.permission_service import permission_service
 from src.services.review.budget import _reset_review_ledger
 from src.services.review.evidence import STOPPED_BEFORE_REVIEW, policy_command_gate
@@ -48,6 +48,7 @@ from src.tools.contracts import validate_native_arguments
 from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
 from src.utils.user_intent import chat_intent
 
+from tests.support.review import RecordingCompleter
 from tests.support.session_db import empty_session_db as empty_session_db
 
 # 審查員放行後會查這一輪的專案（ADR-0340 E3）：用建好表的資料庫，不靠測試順序
@@ -63,19 +64,6 @@ _ALLOW = '{"verdict": "allow", "reason": "the user asked for it"}'
 _ESCALATE = '{"verdict": "escalate", "reason": "not sure the user wants this"}'
 _DENY = '{"verdict": "deny", "reason": "clearly harmful"}'
 _WAIT_S = 5.0
-
-
-class _FakeCompleter:
-    def __init__(self, text: str = _ALLOW) -> None:
-        self.text = text
-        self.calls: list[dict[str, Any]] = []
-
-    async def __call__(self, identity, purpose, model, system, user, max_tokens, timeout_s,
-                       response_schema=None) -> CompletionResult:
-        self.calls.append({"identity": identity, "system": system, "user": user})
-        return CompletionResult(
-            text=self.text, usage={}, cost_usd=0.0, stop_reason="end", error=None
-        )
 
 
 class _Recorder:
@@ -99,8 +87,8 @@ def _clean(monkeypatch: pytest.MonkeyPatch):
 
 def _reviewer(
     monkeypatch: pytest.MonkeyPatch, text: str = _ALLOW, config: dict[str, Any] | None = None
-) -> _FakeCompleter:
-    completer = _FakeCompleter(text)
+) -> RecordingCompleter:
+    completer = RecordingCompleter(text)
     reviewer = AutoReviewer(completer, config_loader=lambda: _CONFIG if config is None else config)
     monkeypatch.setattr(executor_module, "auto_reviewer", reviewer)
     monkeypatch.setattr(mt, "auto_reviewer", reviewer)

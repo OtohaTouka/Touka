@@ -22,7 +22,6 @@ from src.services import parent_turn
 from src.services import tool_executor as executor_module
 from src.services.approval_service import approval_service
 from src.services.auto_reviewer import AutoReviewer, BreakerScope
-from src.services.completion import CompletionResult
 from src.services.permission_service import permission_service
 from src.services.stream_buffer_service import stream_buffer_service
 from src.services.tool_executor import ToolExecutor
@@ -35,6 +34,7 @@ from src.utils.presence import (
 )
 from src.utils.user_intent import chat_intent
 
+from tests.support.review import CountingCompleter, make_command_reviewer
 from tests.support.session_db import empty_session_db as empty_session_db
 
 pytestmark = pytest.mark.usefixtures("empty_session_db")
@@ -48,18 +48,6 @@ _CONFIG = {"model": "claude-haiku-5-5", "max_tokens": 300, "timeout_s": 7.0}
 _ESCALATE = '{"verdict": "escalate", "reason": "not sure the user wants this"}'
 _SESSION = "s-breaker-exec"
 _WAIT_S = 5.0
-
-
-class _Completer:
-    def __init__(self, text: str = _ESCALATE) -> None:
-        self.text = text
-        self.calls = 0
-
-    async def __call__(self, *_args: Any, **_kwargs: Any) -> CompletionResult:
-        self.calls += 1
-        return CompletionResult(
-            text=self.text, usage={}, cost_usd=0.0, stop_reason="end", error=None
-        )
 
 
 class _Recorder:
@@ -80,8 +68,8 @@ def _clean(monkeypatch: pytest.MonkeyPatch):
     stream_buffer_service._streams.pop(_SESSION, None)
 
 
-def _reviewer(monkeypatch: pytest.MonkeyPatch, text: str = _ESCALATE) -> _Completer:
-    completer = _Completer(text)
+def _reviewer(monkeypatch: pytest.MonkeyPatch, text: str = _ESCALATE) -> CountingCompleter:
+    completer = CountingCompleter(text)
     reviewer = AutoReviewer(completer, config_loader=lambda: _CONFIG)
     monkeypatch.setattr(executor_module, "auto_reviewer", reviewer)
     return completer
@@ -230,8 +218,8 @@ async def test_approving_a_card_does_not_clear_the_unattended_table(monkeypatch)
 
 def _command_reviewer(monkeypatch: pytest.MonkeyPatch, ctx: dict[str, Any]) -> Any:
     _reviewer(monkeypatch)
-    return executor_module.auto_reviewer.command_reviewer(
-        _SOUL, user_intent=None, human_present=True, session_id=_SESSION, ctx=ctx
+    return make_command_reviewer(
+        executor_module.auto_reviewer, _SOUL, ctx, session_id=_SESSION
     )
 
 
@@ -257,8 +245,8 @@ async def test_verification_approval_does_not_clear_the_unattended_table(monkeyp
 async def test_a_verification_review_after_stop_skips_the_model(monkeypatch):
     ctx = await _turn()
     completer = _reviewer(monkeypatch)
-    review = executor_module.auto_reviewer.command_reviewer(
-        _SOUL, user_intent=None, human_present=True, session_id=_SESSION, ctx=ctx
+    review = make_command_reviewer(
+        executor_module.auto_reviewer, _SOUL, ctx, session_id=_SESSION
     )
     monkeypatch.setattr(parent_turn, "request_stopped", lambda _ctx: True)
     outcome = await review("pytest -q")
