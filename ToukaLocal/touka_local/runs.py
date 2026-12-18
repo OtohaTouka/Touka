@@ -238,6 +238,8 @@ class Runs:
         self._unclean: Mapping[str, tuple[str, ...]] = dict.fromkeys(tools.records.unsettled, ())
         # 停下來、還沒收乾淨的籠子，各從什麼時候開始等；這一輪找不找得成
         self._since: dict[str, float] = {}
+        # 其中看得到程式或找不成的，各從什麼時候開始連續是這樣：一次沒看成不算
+        self._seen: dict[str, float] = {}
         self._blind = False
         self._told: set[str] = set()
 
@@ -566,15 +568,17 @@ class Runs:
         self._sweep.clear()
         self._look_again()
         self._records.save_again()
-        began = self._clock()
+        began, waited = self._clock(), 0.0
         while self._settle():
             waited = self._clock() - began
             if waited >= _TRACE_SECONDS + _SETTLE_SECONDS:
-                # 一直有新的停下來：先回去重看正在跑的，馬上再來
-                self._sweep.set()
+                # 一直有新的停下來：先回去重看正在跑的
                 break
             self._sweep.wait(_SETTLE_STEP_SECONDS if waited < _SETTLE_SECONDS else _STOP_SECONDS)
             self._sweep.clear()
+        if waited >= _SETTLE_SECONDS:
+            # 這一圈等了很久：正在跑的馬上再看一次，不再等 30 秒
+            self._sweep.set()
         # 磁碟可能卡住：找完才寫
         self._tools.log.save_again()
 
@@ -616,12 +620,14 @@ class Runs:
             left = self._still_there(waiting) if self._records.unsettled else {}
             now = self._clock()
             self._since = {cage: self._since.get(cage, now) for cage in left}
+            seen = [cage for cage, programs in left.items() if programs or self._blind]
+            self._seen = {cage: self._seen.get(cage, now) for cage in seen}
             self._unclean = dict.fromkeys(stuck, ()) | {
                 cage: programs
                 for cage, programs in left.items()
                 if cage in self._unclean
-                or now - self._since[cage]
-                >= (_SETTLE_SECONDS if programs or self._blind else _TRACE_SECONDS)
+                or now - self._since[cage] >= _TRACE_SECONDS
+                or now - self._seen.get(cage, now) >= _SETTLE_SECONDS
             }
             if waiting - left.keys():
                 self._records.settle(waiting - left.keys())

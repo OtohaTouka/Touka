@@ -1004,6 +1004,92 @@ def test_only_the_mark_left_is_not_called_unclean_for_a_while(world: World) -> N
     assert _refused(world.runs.check_room) == "run_not_stopped"
 
 
+@pytest.mark.parametrize("how", ["seen", "blind"])
+def test_a_program_still_there_or_no_answer_is_said_after_five_seconds(
+    world: World, how: str
+) -> None:
+    """只有「只剩記號」才多等：看得到程式、找不成的，5 秒就說。"""
+    world.start()
+    world.windows.escaped[ONE] = ("evil.exe（7）",) if how == "seen" else ()
+    world.windows.blind = how == "blind"
+    world.runs.stop_all()
+    world.step()
+    began = world.clock.now
+    world.runs.settle_once()
+    assert [cage for cage, _programs in world.runs.unclean()] == [ONE]
+    assert 5 <= world.clock.now - began < 6
+
+
+def test_one_look_that_failed_does_not_count_as_five_seconds(world: World) -> None:
+    """只剩記號等到第 10 秒，剛好一輪找不成：不能當場就說。"""
+    _lingering(world)
+    really, looks = world.runs._tools.sweep, []
+
+    def look(*given: Any) -> Swept:
+        looks.append(1)
+        world.windows.blind = len(looks) == 50
+        return really(*given)
+
+    object.__setattr__(world.runs._tools, "sweep", look)
+    began = world.clock.now
+    world.runs.settle_once()
+    assert 29 < world.clock.now - began < 32
+
+
+def test_once_said_it_stays_until_it_is_clean(world: World) -> None:
+    """說過了就一直算：程式看不到了、記號還在，不會又放行。"""
+    world.start()
+    world.windows.escaped[ONE] = ("evil.exe（7）",)
+    world.runs.stop_all()
+    world.step()
+    world.runs.settle_once()
+    world.windows.escaped[ONE] = ()
+    world.runs._settle()
+    assert world.runs.unclean() == [(ONE, ())]
+    del world.windows.escaped[ONE]
+    world.runs._settle()
+    assert world.runs.unclean() == []
+
+
+def test_what_was_said_is_looked_at_again_soon(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """還沒停乾淨時 5 秒再看一次，不是 30 秒。"""
+    waits: list[float] = []
+    monkeypatch.setattr(world.runs._sweep, "wait", waits.append)
+    monkeypatch.setattr(runs_module, "_LOOK_SECONDS", 30)
+    monkeypatch.setattr(runs_module, "_LOOK_UNCLEAN_SECONDS", 5)
+    world.runs.settle_once()
+    world.start()
+    world.windows.escaped[ONE] = ("evil.exe（7）",)
+    world.runs.stop_all()
+    world.step()
+    monkeypatch.setattr(runs_module, "_SETTLE_SECONDS", 0)
+    world.runs.settle_once()
+    assert world.runs.unclean()
+    began = len(waits)
+    world.runs.settle_once()
+    assert (waits[0], waits[began]) == (30, 5)
+
+
+def test_after_a_long_wait_the_running_ones_are_looked_at_at_once(world: World) -> None:
+    """等別的籠子收尾等了很久：正在跑的馬上再看，不再等 30 秒（不然離它的期限太近）。"""
+    _lingering(world)
+    really = world.runs._tools.sweep
+
+    def look(*given: Any) -> Swept:
+        if len(world.windows.swept) == 100:
+            world.windows.escaped.clear()
+        return really(*given)
+
+    object.__setattr__(world.runs._tools, "sweep", look)
+    world.runs.settle_once()
+    assert world.runs.unclean() == []
+    assert world.runs._sweep.is_set()
+    world.runs.settle_once()
+    assert not world.runs._sweep.is_set()
+
+
 def test_each_cage_has_its_own_time(world: World) -> None:
     """第二個晚停下來：不能跟著第一個一起說還沒停乾淨；正在跑的也要有人回去重看。"""
     _lingering(world)
