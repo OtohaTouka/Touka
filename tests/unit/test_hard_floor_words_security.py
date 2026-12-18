@@ -1,8 +1,12 @@
-"""底線的每一個字都有一條靠它判斷的指令：從清單拿掉一個字，這裡就會變紅。
+"""底線用到的每一個字都有一條靠它判斷的指令：從清單拿掉一個字，這裡就會變紅。
 
 其他底線測試看的是整類行為，拿掉清單裡的一個字（``cmd /k``、``csh``、``git switch``…）常常照樣
 全過（2026-12-19 故意改壞 32 種，7 種沒被發現）。這裡只問「這條指令是哪一類」，不執行任何東西。
 
+- 範圍：``hard_floor.py`` 的清單與設定檔名，加上 ``git_command.py`` 裡底線用的那幾份。
+- 例外：拿掉也由別條規則擋住的沒有單獨測（``-command`` 另有縮寫規則、標準輸入的 ``-`` 本來就算選項、
+  ``find`` 的 ``(`` 在斷句時就切掉了）；Docker volume 的佈局由 ``test_hard_floor_roots_security.py``
+  測。
 - 同一個字在兩份清單時，各用一條只會碰到那一份的指令；不然兩份互相掩護。
 - 期望值寫死，不從產品的清單產生：從產品產生的話，字拿掉時測試也跟著少一條，不會變紅。
 - 加新的字時在這裡加一個詞就好。
@@ -125,7 +129,15 @@ _PLACES: list[_Group] = [
     (None, "cat {}", "x/config.json x/config/config.json x/pairing.json ToukaHeartbeat"),
     ("F2", "grep -r k {}", "ToukaHeartbeat ToukaHeartbeat/config local_bridge"),
     (None, "grep -r k {}", "x/config x/y"),
+    ("F2", "cat {}", ".env .env.local"),
+    (None, "cat {}", ".env.example .env.sample .env.template"),
     ("F3", "cp a {}", "app/config/x.py ToukaProxy/config/x.py"),
+    (
+        "F3",
+        "cp a {}",
+        "auth_policies.json identity_map.json autonomy.json dispatch_hooks.json server_config.json"
+        " group_whitelist.json permissions.json hooks.json.example auth_policies identity_map",
+    ),
     (None, "cp a {}", "x/config/x.py app/x.py ToukaProxy/x.py"),
     ("F4", "cp a {}", "ToukaProxy/src/x.py"),
     (None, "cp a {}", "x/src/x.py"),
@@ -160,13 +172,103 @@ _GIT: list[_Group] = [
 ]
 
 
+# 寫在別的程式的字串裡，只有「任何位置」那一層看得到，所以看得出動作有沒有在名單上
+_ANYWHERE = "python -c \"os.system('{}')\""
+_GIT_LISTS: list[_Group] = [
+    (
+        "F8",
+        _ANYWHERE.format("git {} x"),
+        "push send-pack http-push send-email imap-send svn p4 subtree",
+    ),
+    ("F8", _ANYWHERE.format("{} pr x"), "gh glab hub tea"),
+    (
+        "F8",
+        _ANYWHERE.format("gh {} x"),
+        "pr mr repo release api gist issue workflow secret variable label run auth ruleset project"
+        " cache pull-request create fork sync push ci-status pulls issues releases repos labels"
+        " login",
+    ),
+    ("F8", _ANYWHERE.format("gh {} v secret x"), "-R --repo --hostname"),
+    (
+        "F8",
+        _ANYWHERE.format("git {} v push"),
+        "-C -c --git-dir --work-tree --namespace --config-env --attr-source --shallow-file",
+    ),
+    ("F8", _ANYWHERE.format("git {} v status"), "-c --config-env"),
+    ("F8", "git {} status", "--exec-path=v --unknown"),
+    ("F8", "{} status", "gh glab hub tea"),
+    ("F8", "echo it's {} here", "git gh glab"),  # 引號不成對，拆不了時只看這三個
+    (None, "echo it's {} here", "hub tea"),
+    ("F8", "git grep {} x", "-O --open-files-in-pager --textconv"),
+    ("F8", "git cat-file {} x", "--textconv --filters"),
+    *(
+        ("F8", f"git {sub} {{}}", "--ext-diff --textconv")
+        for sub in ["diff", "log", "show", "reflog", "blame"]
+    ),
+    ("F8", "{} git branch -D x", "uvx npx watch script coproc strace ltrace parallel"),
+    ("F8", "flock {} git branch -D x", "f"),
+    ("F8", "{} run git branch -D x", "uv poetry pipx"),
+    ("F8", "uv tool {} git branch -D x", "run"),
+    ("F8", "{} exec git branch -D x", "npm pnpm yarn"),
+    ("F8", "echo push | {} git", "xargs parallel"),
+    # 以下是平常的指令：名單少一個字會變成多擋
+    (
+        None,
+        "git {} x",
+        "status diff log show ls-files ls-tree cat-file rev-parse rev-list describe grep blame"
+        " shortlog check-ignore check-attr show-ref for-each-ref help version add rm mv restore"
+        " init merge-base",
+    ),
+    (None, "git {} v status", "-C --git-dir --work-tree --namespace --attr-source --shallow-file"),
+    (
+        None,
+        "git {} status",
+        "-p --paginate -P --no-pager --no-replace-objects --no-lazy-fetch --no-optional-locks"
+        " --no-advice --bare --literal-pathspecs --glob-pathspecs --noglob-pathspecs"
+        " --icase-pathspecs --exec-path --html-path --man-path --info-path --version -v --help -h"
+        " --list-cmds=v",
+    ),
+    (None, "git diff {}", "--text"),
+    (None, "git {}", "remote reflog stash"),
+    (None, "git remote {} x", "show get-url"),
+    (None, "git reflog {}", "show"),
+    (None, "git worktree {}", "list"),
+    (None, "git stash {}", "list show"),
+    (None, "git config {} x", "get list --get --get-all --get-regexp --list -l"),
+    (
+        None,
+        "git switch {} x",
+        "-c --create -d --detach -t --track --no-track -q --quiet --progress --no-progress"
+        " --guess --no-guess -",
+    ),
+    (
+        None,
+        "git checkout {} x",
+        "-b --detach -t --track --no-track -q --quiet --progress --no-progress --guess --no-guess"
+        " - --",
+    ),
+    (
+        None,
+        "git branch {} x",
+        "--list -l -v -vv --verbose -a --all -r --remotes --show-current --contains --no-contains"
+        " --merged --no-merged --points-at --color --no-color --column --no-column --sort --format",
+    ),
+    (
+        None,
+        "git tag {} x",
+        "--list -l -n --contains --no-contains --merged --no-merged --points-at --column"
+        " --no-column --sort --format",
+    ),
+]
+
+
 def _cases(groups: list[_Group]) -> list[tuple[str | None, str]]:
     return [
         (kind, form.format(word.format())) for kind, form, words in groups for word in words.split()
     ]
 
 
-_CASES = _cases([*_DAMAGE, *_PREFIXES, *_READS_AND_WRITES, *_PLACES, *_GIT])
+_CASES = _cases([*_DAMAGE, *_PREFIXES, *_READS_AND_WRITES, *_PLACES, *_GIT, *_GIT_LISTS])
 
 # 有空白、換不進樣板的寫法
 _CASES += [
@@ -236,6 +338,28 @@ def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         ),
         *(f"{word} {{}}" for word in ["rm", "rmdir", "rd", "del", "erase", "remove-item", "ri"]),
         *(f"robocopy empty {{}} {flag}" for flag in ("/mir", "/purge")),
+        *(
+            f"python -c \"{call}('{{}}')\""
+            for call in (
+                "shutil.rmtree",
+                "rmtree",
+                "os.remove",
+                "os.unlink",
+                "os.rmdir",
+                "os.removedirs",
+                "os.rename",
+                "os.replace",
+                "shutil.move",
+                "fs.rm",
+                "fs.rmdir",
+                "fs.unlink",
+                "fs.rmSync",
+                "rmdirSync",
+                "unlinkSync",
+                "remove_tree",
+                "rimraf",
+            )
+        ),
         "rsync --delete empty/ {}",
         *(f"rm -r {{}}/{everything}" for everything in ("*", "**", "*.*")),
         "find {} -delete",
