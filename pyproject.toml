@@ -21,6 +21,8 @@ dev = [
     "ruff==0.15.20",
     # pyrefly：型別檢查只減不增（ADR-0278 §7）。釘死版本；升級時同一個 PR 重拍基準。
     "pyrefly==1.4.0",
+    # coverage：本機量哪些產品程式有被測試跑到（scripts/measure_coverage.py，ADR-0360）；只量、不擋。
+    "coverage==7.18.0",
     # 文件站台建置工具（scripts/update_docs.py → mkdocs build）。納入 dev group 使
     # `uv sync --all-packages` 佈建後 mkdocs 與程式碼依賴同處 .venv（3.12），mkdocstrings
     # 得以匯入 ToukaProxy/ToukaMemory 生成 API 參考頁；--no-dev 故不進 Docker 生產映像。
@@ -59,6 +61,29 @@ explicit = true
 
 [tool.uv.sources]
 torch = { index = "pytorch-cpu" }
+
+# 測試覆蓋率（ADR-0360）：只在本機由 scripts/measure_coverage.py 量，不擋、CI 不跑。
+[tool.coverage.run]
+source = [
+    "ToukaProxy/src",
+    "ToukaMemory/src",
+    "ToukaHeartbeat",
+    "ToukaDispatch",
+    "ToukaLocal",
+]
+parallel = true
+relative_files = true
+# 量「行」的額外負擔最小；Python 3.12 的這個核心不支援量分支
+core = "sysmon"
+
+[tool.coverage.report]
+# 很多產品資料夾沒有 __init__.py；少了這個，沒被匯入的檔會從報告裡消失，比例變好看
+include_namespace_packages = true
+# coverage 預設的排除，拿掉「pragma: no cover」那一條：標了它的程式會從報告消失，沒測到也看不出來
+exclude_lines = [
+    '^\s*(((async )?def .*?)?[\])]+(\s*->.*?)?:\s*)?\.\.\.\s*(#|$)',
+    '^\s*if (typing\.)?TYPE_CHECKING:',
+]
 
 # 型別檢查只減不增（ADR-0278 §7）：基準在 tests/lint/pyrefly_baseline.json，
 # 收集指令只在 scripts/lint_ratchet.py。直譯器由呼叫端用 --python-interpreter-path 傳入，
