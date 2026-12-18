@@ -42,7 +42,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 LEASE_FILE: Final = "lease.json"
-_FORMAT: Final = 3
+# 4：確認框寫明擋不住什麼之前開的都不算（ADR-0353 PR 4c-1）
+_FORMAT: Final = 4
 _ID_BYTES: Final = 16
 # 開著時每隔這麼久記一次看過的最晚牆上時間，小幫手重開時拿它檢查時鐘有沒有被撥回
 SEEN_EVERY_SECONDS: Final = 10 * 60

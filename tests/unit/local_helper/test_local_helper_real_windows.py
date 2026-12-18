@@ -12,6 +12,7 @@ import pytest
 if sys.platform == "win32":
     import _winapi
     import tkinter
+    import winreg
     from tkinter import ttk
 
     # 視窗程式會載入 tkinter，CI 的 Linux 上不一定有，不能在收集測試時就載入
@@ -91,6 +92,7 @@ from touka_local.winapi import (
     real_location,
     registry_environment,
     signal_show_event,
+    user_environment_names,
 )
 
 if TYPE_CHECKING:
@@ -1443,6 +1445,25 @@ def test_path_is_read_from_the_registry_without_expanding() -> None:
     assert "system32" in machine.casefold()
     assert isinstance(user, str)
     assert registry_environment("TOUKA_NO_SUCH_VALUE") == ["", ""]
+
+
+def test_the_names_of_the_user_variables_are_read_without_their_values() -> None:
+    """和標準函式庫列出來的比；不印出內容，這是測試的人自己的電腦。"""
+    expected = []
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+        for index in range(winreg.QueryInfoKey(key)[1]):
+            expected.append(winreg.EnumValue(key, index)[0])
+    same = user_environment_names() == expected
+    assert same
+
+
+def test_variable_names_that_cannot_be_read_are_said(monkeypatch) -> None:
+    def broken() -> list[str]:
+        raise OSError(5, "x")
+
+    assert app_module._variable_names() is not None
+    monkeypatch.setattr(app_module.winapi, "user_environment_names", broken)
+    assert app_module._variable_names() is None
 
 
 def test_variables_are_expanded_and_missing_ones_are_left_as_is() -> None:

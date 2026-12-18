@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
@@ -794,8 +795,24 @@ _LEASE_CONFIRM: Final = (
     "要開始 7 天的租約嗎？\n\n"
     "開了之後，之後的版本會讓 Touka 在你開放成「可以跑程式」的資料夾裡跑程式，"
     "這 7 天裡新開放的也算。現在有：\n{folders}\n\n"
+    "那些程式在隔離環境裡跑，改不到你其他的資料夾，但擋不住：\n"
+    "・上網，包括把那個資料夾裡的東西傳出去\n"
+    "・佔用處理器、顯示卡和磁碟空間\n"
+    "・讀 Windows 的使用者設定，包括使用者環境變數\n"
+    "・解除配對之後，正在跑的最多還會跑 10 分鐘{variables}\n\n"
     "7 天後自動結束，隨時可以從系統匣收回。"
 )
+# 像金鑰的環境變數名稱：寧可多列。PAT 要自己一段，不然 PATH 也算
+_KEY_LIKE: Final = re.compile(
+    r"key|token|secret|passw|pwd|credential|auth|(?:^|_)pat(?:_|$)", re.IGNORECASE
+)
+_LEASE_CONFIRM_VARIABLES: Final = (
+    "\n\n使用者環境變數裡，這幾個名稱像金鑰（只看名稱，沒有讀內容）：{names}。"
+    "是的話，先移到別的地方再開。"
+)
+_LEASE_CONFIRM_NO_NAMES: Final = "\n\n讀不到使用者環境變數的名稱，請自己看一下裡面有沒有金鑰。"
+_LEASE_CONFIRM_NAMES: Final = 5
+_LEASE_CONFIRM_NAME_CHARS: Final = 16
 _LEASE_CONFIRM_REPLACES: Final = "\n\n現在開著的租約會換成新的，重新算 7 天。"
 _LEASE_CONFIRM_FOLDERS: Final = 5
 _LEASE_CONFIRM_PAUSED: Final = "（現在暫停）"
@@ -856,10 +873,26 @@ def lease_event_text(kind: str) -> str | None:
     return _LEASE_EVENTS.get(kind)
 
 
-def lease_confirm_text(folders: list[tuple[str, bool]], *, replacing: bool) -> str:
-    """開租約的確認框：固定的字，加上可以跑程式的資料夾（最多 5 個，太長的截短）。
+def _key_like_text(variables: list[str] | None) -> str:
+    if variables is None:
+        return _LEASE_CONFIRM_NO_NAMES
+    found = [name for name in variables if _KEY_LIKE.search(name) is not None]
+    if not found:
+        return ""
+    names = "、".join(
+        shortened(name, _LEASE_CONFIRM_NAME_CHARS) for name in found[:_LEASE_CONFIRM_NAMES]
+    )
+    if len(found) > _LEASE_CONFIRM_NAMES:
+        names += f"，另外還有 {len(found) - _LEASE_CONFIRM_NAMES} 個"
+    return _LEASE_CONFIRM_VARIABLES.format(names=names)
 
-    ``folders`` 是（路徑、現在能不能用）。
+
+def lease_confirm_text(
+    folders: list[tuple[str, bool]], variables: list[str] | None, *, replacing: bool
+) -> str:
+    """開租約的確認框：固定的字，加上可以跑程式的資料夾、像金鑰的使用者環境變數（太長的截短）。
+
+    ``folders`` 是（路徑、現在能不能用）；``variables`` 是全部的名稱，讀不到是 None。
     """
     shown = [
         f"・{shortened(path)}{'' if usable else _LEASE_CONFIRM_PAUSED}"
@@ -867,7 +900,9 @@ def lease_confirm_text(folders: list[tuple[str, bool]], *, replacing: bool) -> s
     ]
     if len(folders) > _LEASE_CONFIRM_FOLDERS:
         shown.append(f"・另外還有 {len(folders) - _LEASE_CONFIRM_FOLDERS} 個")
-    text = _LEASE_CONFIRM.format(folders="\n".join(shown) or "（目前沒有）")
+    text = _LEASE_CONFIRM.format(
+        folders="\n".join(shown) or "（目前沒有）", variables=_key_like_text(variables)
+    )
     return text + _LEASE_CONFIRM_REPLACES if replacing else text
 
 

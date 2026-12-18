@@ -357,25 +357,55 @@ def test_the_tooltip_shows_an_open_lease() -> None:
 
 
 def test_the_lease_confirm_names_the_folders() -> None:
-    assert "（目前沒有）" in lease_confirm_text([], replacing=False)
-    text = lease_confirm_text([(f"Work/Run{i}", True) for i in range(7)], replacing=True)
+    assert "（目前沒有）" in lease_confirm_text([], [], replacing=False)
+    text = lease_confirm_text([(f"Work/Run{i}", True) for i in range(7)], [], replacing=True)
     assert "・Work/Run4\n・另外還有 2 個\n" in text
     assert "Run5" not in text
     assert "會換成新的，重新算 7 天" in text
-    assert "會換成新的" not in lease_confirm_text([], replacing=False)
+    assert "會換成新的" not in lease_confirm_text([], [], replacing=False)
 
 
 def test_the_lease_confirm_keeps_its_buttons_on_the_screen() -> None:
     """很長的路徑截短、看不見的字元換成記號，確認框才不會把按鈕推出畫面。"""
-    text = lease_confirm_text([("Work/" + "x" * 5000 + "/end\u202e", False)], replacing=False)
+    text = lease_confirm_text([("Work/" + "x" * 5000 + "/end\u202e", False)], [], replacing=False)
     assert max(len(line) for line in text.split("\n")) < 100
     assert "end⍰（現在暫停）" in text
 
 
 def test_the_lease_confirm_names_paused_folders_too() -> None:
     """暫停的之後會恢復，租約照樣涵蓋它；Touka 回報的掛載位置就能讓它暫停（對抗式 DEV-B）。"""
-    text = lease_confirm_text([("Work/a", False), ("Work/b", True)], replacing=False)
+    text = lease_confirm_text([("Work/a", False), ("Work/b", True)], [], replacing=False)
     assert "・Work/a（現在暫停）\n・Work/b\n" in text
+
+
+def test_the_lease_confirm_says_what_is_not_stopped() -> None:
+    """隔離環境擋不住的，人按確定之前就要看到（ADR-0353 PR 4c-1）。"""
+    text = lease_confirm_text([], [], replacing=False)
+    for said in ("上網", "顯示卡", "使用者設定", "最多還會跑 10 分鐘"):
+        assert said in text
+    assert "像金鑰" not in text
+
+
+def test_the_lease_confirm_names_variables_that_look_like_keys() -> None:
+    """籠子裡的程式可能讀得到使用者環境變數：像金鑰的列出名稱，值從頭到尾沒有讀。"""
+    names = ["Path", "OPENAI_API_KEY", "TEMP", "GITHUB_PAT", "my_password", "PATHEXT", "Hf_Token"]
+    text = lease_confirm_text([], names, replacing=False)
+    assert "OPENAI_API_KEY、GITHUB_PAT、my_password、Hf_Token" in text
+    assert "Path" not in text and "TEMP" not in text
+
+
+def test_many_or_odd_variable_names_stay_short() -> None:
+    names = [f"KEY_{n}" for n in range(9)]
+    text = lease_confirm_text([], names, replacing=False)
+    assert "KEY_4，另外還有 4 個" in text
+    assert "KEY_5" not in text
+    text = lease_confirm_text([], ["SECRET_" + "x" * 5000 + "\u202e\n1"], replacing=False)
+    assert max(len(line) for line in text.split("\n")) < 100
+    assert "\u202e" not in text
+
+
+def test_names_that_cannot_be_read_are_not_passed_over() -> None:
+    assert "讀不到使用者環境變數" in lease_confirm_text([], None, replacing=False)
 
 
 def test_every_notice_fits_the_windows_limits() -> None:

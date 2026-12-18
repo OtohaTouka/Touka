@@ -733,6 +733,8 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | Touka 資料夾的權限怎樣算太寬、收緊的指令、多久看一次（ADR-0353 PR 4a） | `ToukaLocal/touka_local/touka_folder.py` 的 `FolderCheck`、`tighten_command`、`FolderWatch`；原始資料由 `winapi.file_access` 讀；租約從 `HelperService.lease_problem` 問 |
 | 籠子的資料夾權限表、識別碼怎麼算（ADR-0353 PR 4b） | `ToukaLocal/touka_local/cage_folder.py` 的 `permission_table`、`cage_sid`；系統呼叫只在 `cage_api.py` |
 | 籠子的紀錄、開放與收回的順序（ADR-0353 PR 4b） | `ToukaLocal/touka_local/cages.py` 的 `Cage`、`CageKeeper`；和開放名單一起存，只由 `GrantBook._save` 寫（`grants.json` 的 `cages`） |
+| 跑程式的工作怎麼核對、順序（ADR-0353 PR 4c-1） | `ToukaLocal/touka_local/run_jobs.py` 的 `RunJobs`；指令收不收在 `cage_boot.py` 的 `check_command`；欄位與誰決定的在 `protocol.py` 的 `RUN_FIELDS`、`DECIDED_BY_RUN`；章在 `signing.py` 的 `sign_run`、`sign_run_confirm`（固定測資在 `test_local_helper_run_signing.py`，Touka 端 PR 6 用同一組） |
+| 可以跑到什麼時候（ADR-0353 PR 4c-1） | `ToukaLocal/touka_local/run_until.py` 的 `RunUntil`；三格各由 `LeaseBook`、`HelperService`、`FolderWatch` 寫 |
 | 小幫手能呼叫的 Win32 函式與 DLL（ADR-0353 PR 3b、4b） | `tests/lint/test_touka_local_win32_allowlist.py` 的 `ALLOWED`（`winapi.py`、`cage_api.py` 各一份） |
 | 核准前的預覽 | `ToukaProxy/src/services/tool_previews.py`（註冊表 `PREVIEWERS`） |
 | 小幫手沒做成時的說法 | `ToukaProxy/src/services/local_bridge_results.py` |

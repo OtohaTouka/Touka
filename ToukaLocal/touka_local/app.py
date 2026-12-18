@@ -207,6 +207,15 @@ def _spawn(work: Callable[[], None]) -> None:
     threading.Thread(target=work, daemon=True).start()
 
 
+def _variable_names() -> list[str] | None:
+    """使用者環境變數的名稱，給開租約的確認框；讀不到是 None，框裡會說。"""
+    try:
+        return winapi.user_environment_names()
+    except OSError:
+        logger.exception("the names of the user's environment variables could not be read")
+        return None
+
+
 def _access_text(grant: Grant) -> str:
     if grant.executable:
         return "可以跑程式"
@@ -706,6 +715,7 @@ class MainWindow:
             dialogs=self._dialogs,
             say=self._say,
             folders=self._folders_that_run_programs,
+            variables=_variable_names,
             look_now=folder_watch.look_now,
             wrap=_MAIN_WRAP,
         )

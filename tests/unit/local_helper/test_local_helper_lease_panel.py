@@ -66,6 +66,7 @@ class Panel:
         self.mark: str | None = "a" * 64
         self.unknown: str | None = None
         self.folders: list[tuple[str, bool]] = []
+        self.names: list[str] | None = ["OPENAI_API_KEY"]
         # 按「開始租約」當場看 Touka 資料夾的結果
         self.seen: str | None = None
         self.looks = 0
@@ -93,6 +94,7 @@ class Panel:
             dialogs=self.dialogs,
             say=self.said.append,
             folders=lambda: self.folders,
+            variables=lambda: self.names,
             look_now=self._look_now,
             wrap=740,
         )
@@ -130,7 +132,8 @@ def test_confirming_starts_the_lease(setup) -> None:
     title, text, options = setup.asked[0]
     assert title == LEASE_CONFIRM_TITLE
     assert "7 天" in title
-    assert text == lease_confirm_text([("Work/run", True)], replacing=False)
+    assert text == lease_confirm_text([("Work/run", True)], ["OPENAI_API_KEY"], replacing=False)
+    assert "OPENAI_API_KEY" in text
     assert options["parent"] is setup.root
     assert "7 天" in setup.said[-1]
     setup.panel.tick()
@@ -213,7 +216,7 @@ def test_starting_again_says_it_replaces_the_old_one(setup) -> None:
     setup.clock.tick(60)
     setup.panel.ask_to_start()
     second = setup.lease.report()
-    assert setup.asked[1][1] == lease_confirm_text([], replacing=True)
+    assert setup.asked[1][1] == lease_confirm_text([], ["OPENAI_API_KEY"], replacing=True)
     assert first is not None
     assert second is not None
     assert second[0] != first[0]

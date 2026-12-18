@@ -64,7 +64,7 @@ _NAMES = {
     "key": "decision_key",
     "following": "mode_following.json",
     "reset": "mode_reset.json",
-    "lease": ("lease.json", 3),
+    "lease": ("lease.json", 4),
     "revoked": ("exec_revoked.json", 1),
     "baselines": ("exec_baseline", 1),
     "journal": ".json",
