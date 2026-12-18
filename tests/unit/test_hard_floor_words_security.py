@@ -297,6 +297,7 @@ _CASES = _cases([*_DAMAGE, *_PREFIXES, *_READS_AND_WRITES, *_PLACES, *_GIT, *_GI
 _CASES += [
     ("F7", "find -delete"),  # 沒寫起點就是目前資料夾
     ("F7", "find ! -type d -delete"),
+    ("F7", "find '(' -type f ')' -delete"),
     (None, "rm -r ./build"),  # ./ 不能變成根目錄
     ("F8", "> out git branch -D x"),  # 重導向的目標不是指令
     ("F8", ">\tout git branch -D x"),
