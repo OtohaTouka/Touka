@@ -3,4 +3,4 @@
 - **修正**：`find` 加 `-delete` 能刪掉整個資料夾，本來一定要人核准；但中間夾了加引號的括號或 `{}` 時，底線認不出來，YOLO 模式會直接跑。現在整句一起看，照樣要人核准。
 - **影響**：這種寫法很少見，沒有發現實際發生過。平常的 `find` 指令照舊，不會多問。
 
-參考：[ADR-0246](../../architecture/adr/0246-model-layer-stage-2b-2c.md)、`SECURITY.md` 的 FL14
+參考：[ADR-0246](../../architecture/adr/0246-model-layer-stage-2b-2c.md)、`SECURITY.md` 的 FL16

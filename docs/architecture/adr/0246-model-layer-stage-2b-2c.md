@@ -343,7 +343,7 @@ F6 核對：原生工具只有 `send_message` 與舊名 `sns_control` 以靈魂�
    - 後來拿掉的特例：Touka 標記檢查、工作區不存在或沒權限時整片保護、容器旗標（R-2c ② 第 3 次複審 HIGH 之後改寫成受保護根目錄、使用者工作區兩條）。
 3. **F2 遞迴讀取**：目標是放金鑰的目錄或它的上層、證明不了的 Docker 掛載點、以 `..` 開頭，或心跳的 `ToukaHeartbeat(/config)` 目錄。遞迴讀取的指令：find／rg／ag／ack／Compress-Archive、tar 建立封存、grep／cp／scp／rsync／zip 帶 -r／-R／-a、gci／Copy-Item 帶 -Recurse、findstr／xcopy／robocopy 帶 /s、/e、/mir；複製的目的地不算讀取。心跳 `config.json` 算 F2。
    - 拿不掉的特例：單獨的 `/` 或磁碟根不算上層（分不出除號，刪根目錄由 F7 擋）；每個指令開頭的程式路徑不算寫入目標（執行不等於寫入）；F2 只看金鑰目錄本身和上層、不看底下；原有名稱規則（data、soul、ToukaProxy/src、政策檔、`.env` 檔名、心跳 config）與相對路徑 `..` 保留。
-4. **F7 繞法**（r1 #2）：前綴指令（sudo／doas／env／nice／ionice／stdbuf／timeout／time／xargs／nohup／exec／command／busybox／setsid／chrt／taskset）連同參數一起跳過；find 帶 -delete 或 -exec rm 算刪除（2026-12-19 起整句一起看，括號、`{}`、`\\;` 不再把起點和 -delete 切開）；`A | xargs rm`／`Remove-Item` 沿用 A 的目標；powershell／pwsh 沒帶 -File 時整段當指令判斷。
+4. **F7 繞法**（r1 #2）：前綴指令（sudo／doas／env／nice／ionice／stdbuf／timeout／time／xargs／nohup／exec／command／busybox／setsid／chrt／taskset）連同參數一起跳過；find 帶 -delete 或 -exec rm 算刪除（2026-12-19 起整句一起看，括號、`{}`、`\;` 不再把起點和 -delete 切開）；`A | xargs rm`／`Remove-Item` 沿用 A 的目標；powershell／pwsh 沒帶 -File 時整段當指令判斷。
 5. **其他**：F5 的動詞由 executor 從 `args["action"]` 取，不受設定檔 `action_param` 左右（r1 #4）；審查員與執行共用 `utils/command_safety.py` 的 `effective_shell`，非 Windows 一律 bash（r1 #5）；Windows 路徑去掉 `\\?\`／`\\.\` 前綴、資料串流與結尾的點和空白（r1 #6）；IDE「由人核准」標記只在審批卡沒有截斷任何參數時產生（r1 #7）。
 
 驗證：`test_hard_floor_roots_security.py`（366；對照表 176 格，U2c-R1c 加 ghcr 加 Docker Desktop 的正例與 5 個反例）、`test_floor_executor_wiring_security.py`（19）。偏嚴的誤判與仍抓不到的寫法見「代價與剩餘風險」。

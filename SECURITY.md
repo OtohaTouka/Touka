@@ -1373,7 +1373,7 @@ openai SDK 3.24 為 Responses API 新加入（3b）；建構前就照 Claude 的
 
 | ID | 檔案 | 弱點 | 嚴重度 | 修復 |
 |---|---|---|---|---|
-| **FL14** | `utils/hard_floor.py` | 底線把括號、`{}`、`\\;` 當成斷句，`find ~ '(' -type f ')' -delete`、`find . -exec ls {} + -delete` 的起點和 `-delete` 不在同一段，刪整個家目錄（F7）、Touka 資料（F1）或工作區（F4）都認不出：YOLO 會直接跑，Auto 交給審查員 | 🟡 Medium | `find` 另外整句判斷（照 shell 的引號與跳脫拆，含內嵌指令與子指令 3 層內），原本的判斷不變，只會更嚴。`test_hard_floor_roots_security.py` |
+| **FL16** | `utils/hard_floor.py` | 底線把括號、`{}`、`\;` 當成斷句，`find ~ '(' -type f ')' -delete`、`find . -exec ls {} + -delete` 的起點和 `-delete` 不在同一段，刪整個家目錄（F7）、Touka 資料（F1）或工作區（F4）都認不出：YOLO 會直接跑，Auto 交給審查員 | 🟡 Medium | `find` 另外整句判斷（照 shell 的引號與跳脫拆，含內嵌指令與子指令 3 層內），原本的判斷不變，只會更嚴。`test_hard_floor_roots_security.py` |
 
 > 殘留：引號不成對、超過 64 KiB 或超過 3 層的指令照原本的判斷；變數、腳本、編碼照舊不追。
 
