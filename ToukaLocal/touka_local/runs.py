@@ -106,6 +106,7 @@ class Approved:
     folder: str
     place: str
     command: str
+    given: str
     # 超過就不跑（小幫手的時鐘）
     deadline: float
     # 寫進紀錄的其他欄位
@@ -386,7 +387,7 @@ class Runs:
 
         # 收工作之後可能過了很久：等 Touka 回答、等上一個收乾淨
         place = self._tools.place(approved.place)
-        order = Order(approved.cage, approved.folder, place, approved.command)
+        order = Order(approved.cage, approved.folder, place, approved.command, approved.given)
         launched = self._tools.launcher.create(order, take)
         started = launched.started
         with self._lock:

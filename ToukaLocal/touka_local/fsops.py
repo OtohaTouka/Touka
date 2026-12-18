@@ -18,7 +18,7 @@ Clock = Callable[[], float]
 TEMPORARY_SUFFIX: Final = ".new"
 _PREVIOUS_SUFFIX: Final = ".old"
 _INVALID: Final = 22
-# 附加的紀錄一行最長多少：指令 16 KiB，跳脫後最多三倍，加上路徑
+# 附加的紀錄一行最長多少：指令與輸入內容 16 KiB，跳脫後最多三倍，加上路徑
 _LONGEST_LINE: Final = 256 * 1024
 # 雲端佔位檔：內容不在這台電腦上，一碰就開始下載
 _PLACEHOLDER_ATTRIBUTES: Final = stat.FILE_ATTRIBUTE_OFFLINE | 0x40000 | 0x400000

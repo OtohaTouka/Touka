@@ -34,7 +34,7 @@ SID = cage_sid(CAGE)
 ME, LOGON, APPS = "S-1-5-21-1-2-3-1001", "S-1-5-5-0-777", "S-1-15-2-1"
 WINDOWS, LOCAL, FOLDER = "W:/Windows", "U:/Local", "G:/games"
 PATCH = "U:/Local/ToukaLocal/cage-python"
-ORDER = Order(CAGE, FOLDER, f"{FOLDER}/mine", "python -V")
+ORDER = Order(CAGE, FOLDER, f"{FOLDER}/mine", "python -", "print('中')\n")
 
 GOOD = TokenFacts(
     package=SID,
@@ -265,7 +265,8 @@ def test_what_is_started(api: FakeApi, launcher: Launcher) -> None:
     assert values["PYTHONPATH"] == PATCH
     assert program.desk.startswith("WinSta0\\Touka-")
     assert (program.container, program.capabilities) == (SID, CAPABILITIES)
-    assert program.given == b""
+    assert program.given == ORDER.given.encode()
+    assert "print" not in program.line + program.environment
 
 
 def test_exactly_these_two_capabilities() -> None:

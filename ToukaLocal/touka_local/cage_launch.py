@@ -184,12 +184,13 @@ class StationNote(Protocol):
 
 @dataclass(frozen=True)
 class Order:
-    """要跑的一件：哪個籠子、開放的資料夾、在裡面的哪裡跑、指令。"""
+    """要跑的一件：哪個籠子、開放的資料夾、在裡面的哪裡跑、指令、給它讀的內容。"""
 
     cage: str
     folder: str
     place: str
     command: str
+    given: str
 
 
 @dataclass(frozen=True)
@@ -387,7 +388,7 @@ class Launcher:
             desk=f"WinSta0\\{desk}",
             container=container,
             capabilities=CAPABILITIES,
-            given=b"",
+            given=order.given.encode(),
             pipe_bytes=PIPE_BYTES,
         )
 

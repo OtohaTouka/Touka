@@ -1643,6 +1643,17 @@ def test_each_step_of_a_program_has_one_caller(name: str) -> None:
     assert places == _PROGRAM_STEPS[name]
 
 
+def test_only_one_folder_of_the_helper_is_shared_with_the_cages() -> None:
+    """指到小幫手資料夾本身的話，配對的權杖就開放出去，整個資料夾還會被換掉。"""
+    (app,) = (path for path in _sources() if path.name == "app.py")
+    source = app.read_text(encoding="utf-8")
+    calls = [node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call)]
+    shared = [call for call in calls if ast.unparse(call.func) == "SharedFolder"]
+    assert [ast.unparse(call.args[1]) for call in shared] == ["helper_dir / 'cage-python'"]
+    # 要跑的位置每次都看磁碟
+    assert source.count("place=lambda path: place_to_run(cage_api, path),") == 1
+
+
 @pytest.mark.parametrize("name", sorted(_CAGE_STEPS))
 def test_each_step_of_a_cage_has_one_caller(name: str) -> None:
     places = {

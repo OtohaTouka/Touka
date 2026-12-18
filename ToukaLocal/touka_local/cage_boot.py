@@ -21,20 +21,20 @@ _EMPTY_BRAILLE: Final = "\u2800"
 _NAME_SYMBOLS: Final = frozenset("&^()%")
 
 
-def check_command(text: str) -> None:
-    """一行、長度、字元；單獨的代理字元寫不成 UTF-8，也不收。"""
+def check_command(text: str, given: str) -> None:
+    """一行、長度、字元；``given`` 是輸入內容，可以多行。單獨的代理字元寫不成 UTF-8，也不收。"""
     # cmd 只跑第一行，後面的不見了也不報錯
     if "\n" in text or "\r" in text:
         raise Refused("run_command_lines")
     try:
-        size = len(text.encode("utf-8"))
+        size = len((text + given).encode("utf-8"))
     except UnicodeEncodeError as exc:
         raise Refused("run_command_text") from exc
     chars = len(text.encode("utf-16-le")) // 2
     if not text.strip() or chars > MAX_COMMAND_CHARS or size > MAX_COMMAND_BYTES:
         raise Refused("run_command_size")
-    for character in text:
-        hidden = character != "\t" and is_hidden_character(character)
+    for character in text + given.replace("\r\n", "\n"):
+        hidden = character not in "\t\n" and is_hidden_character(character)
         if hidden or character == _EMPTY_BRAILLE:
             raise Refused("run_command_text")
 

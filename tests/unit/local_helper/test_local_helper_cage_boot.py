@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 import pytest
-from touka_local.cage_boot import MAX_COMMAND_CHARS, check_command, check_names, start_line
+from touka_local.cage_boot import (
+    MAX_COMMAND_BYTES,
+    MAX_COMMAND_CHARS,
+    check_command,
+    check_names,
+    start_line,
+)
 from touka_local.errors import Refused
 
 GOOD = [
@@ -60,20 +66,29 @@ HIDDEN = {
 
 @pytest.mark.parametrize("text", GOOD, ids=range(len(GOOD)))
 def test_ordinary_commands_are_taken(text: str) -> None:
-    check_command(text)
+    check_command(text, "")
+
+
+@pytest.mark.parametrize(
+    "given",
+    ["a\n\tb\n", "a\r\nb", "\n", " ", "中文", "x" * (MAX_COMMAND_BYTES - 1)],
+    ids=["lines", "windows lines", "empty line", "space", "chinese", "longest"],
+)
+def test_the_input_can_have_many_lines(given: str) -> None:
+    check_command("x", given)
 
 
 @pytest.mark.parametrize("hidden", HIDDEN.values(), ids=HIDDEN.keys())
 @pytest.mark.parametrize("place", ["{0}echo 1", "echo {0}1", "echo 1{0}"])
 def test_characters_a_person_cannot_see_are_not(hidden: str, place: str) -> None:
-    with pytest.raises(Refused) as refused:
-        check_command(place.format(hidden))
-    assert refused.value.code == "run_command_text"
+    assert _refused(place.format(hidden)) == "run_command_text"
+    # 輸入內容也是
+    assert _refused("x", f"a\n{place.format(hidden)}\n") == "run_command_text"
 
 
-def _refused(text: str) -> str:
+def _refused(text: str, given: str = "") -> str:
     with pytest.raises(Refused) as refused:
-        check_command(text)
+        check_command(text, given)
     return refused.value.code
 
 
@@ -92,6 +107,17 @@ def _refused(text: str) -> str:
 def test_how_long_a_command_can_be(text: str) -> None:
     """超過 cmd 的上限時什麼都不跑、還回 0（2026-12-19 量過）：一定要先擋。"""
     assert _refused(text) == "run_command_size"
+
+
+def test_the_command_and_the_input_share_the_bytes() -> None:
+    check_command("中", "x" * (MAX_COMMAND_BYTES - 3))
+    assert _refused("中", "x" * (MAX_COMMAND_BYTES - 2)) == "run_command_size"
+
+
+@pytest.mark.parametrize("given", ["a\rb", "a\r\r\n", "a\r"])
+def test_a_lone_carriage_return_in_the_input_is_not_taken(given: str) -> None:
+    """印出來會蓋掉同一行前面的字。"""
+    assert _refused("x", given) == "run_command_text"
 
 
 @pytest.mark.parametrize("end", ["\n", "\r\n", "\r", "\r\r\n"])

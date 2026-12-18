@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from touka_local import runs as runs_module
-from touka_local.cage_launch import Launched, Started
+from touka_local.cage_launch import Launched, Order, Started
 from touka_local.cage_sweep import Swept
 from touka_local.errors import Refused
 from touka_local.run_records import CAGE_RUNS_FILE, RUNS_FOLDER, CageRuns, RunLog
@@ -22,8 +22,6 @@ from touka_local.runs import Approved, Runs, RunTools
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
     from pathlib import Path
-
-    from touka_local.cage_launch import Order
 
 ONE, TWO = "Touka.Cage." + "1" * 32, "Touka.Cage." + "2" * 32
 FOLDER, LEASE = "D:\\AI\\ComfyUI", "L" * 22
@@ -209,6 +207,7 @@ class World:
             folder=FOLDER,
             place=FOLDER,
             command="python -V",
+            given="1\n",
             deadline=self.clock() + 60,
             details={"command": "python -V"},
         )
@@ -1271,7 +1270,7 @@ def test_with_nothing_to_do_it_touches_nothing(world: World) -> None:
 def test_the_place_is_looked_at_again_right_before_it_starts(world: World) -> None:
     """收工作時看過一次；等 Touka 回答、等上一個收乾淨之後再看，用磁碟上真的那個寫法開。"""
     world.start()
-    assert world.windows.orders[0].place == FOLDER.upper()
+    assert world.windows.orders == [Order(ONE, FOLDER, FOLDER.upper(), "python -V", "1\n")]
     world.gone.add(FOLDER)
     assert _refused(lambda: world.runs.check_room(FOLDER)) == "run_no_subfolder"
     assert _refused(world.start) == "run_no_subfolder"

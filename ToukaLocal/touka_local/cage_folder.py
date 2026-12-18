@@ -130,28 +130,19 @@ def permission_table(user: str, name: str | None, canonical: Callable[[str], str
     裡面的項目標成沿用的：之後新建的檔、人在檔案總管按「啟用繼承」，結果都和這裡一字不差。
     """
     sid = None if name is None else cage_sid(name)
-    # 根目錄自己那一條和往下傳的那一條分開：自己那一條沒有刪除
-    return _table(user, sid, canonical, (("", _MODIFY_ROOT), ("OICIIO", _MODIFY)), _MODIFY)
 
-
-def _table(
-    user: str,
-    sid: str | None,
-    canonical: Callable[[str], str],
-    on_root: tuple[tuple[str, str], ...],
-    inside: str,
-) -> Table:
-    def text(kind: str, flags: str, *given: tuple[str, str]) -> str:
+    def text(kind: str, flags: str, *caged: tuple[str, str]) -> str:
         entries = [(flags, "FA", who) for who in (user, "SY", "BA")]
         if sid is not None:
-            entries += [(its_flags, rights, sid) for its_flags, rights in given]
+            entries += [(cage_flags, rights, sid) for cage_flags, rights in caged]
         listed = "".join(f"(A;{f};{rights};;;{who})" for f, rights, who in entries)
         return canonical(f"O:{user}D:{kind}{listed}")
 
     return Table(
-        root=text("PAI", "OICI", *on_root),
-        folder=text("AI", "OICIID", ("OICIID", inside)),
-        file=text("AI", "ID", ("ID", inside)),
+        # 根目錄自己那一條和往下傳的那一條分開：自己那一條沒有刪除
+        root=text("PAI", "OICI", ("", _MODIFY_ROOT), ("OICIIO", _MODIFY)),
+        folder=text("AI", "OICIID", ("OICIID", _MODIFY)),
+        file=text("AI", "ID", ("ID", _MODIFY)),
     )
 
 
@@ -360,7 +351,15 @@ class SharedFolder:
             raise Refused("run_patch_folder") from exc
 
     def _table(self) -> Table:
-        return _table(self.user, _RESTRICTED, self.api.canonical, (("OICI", _READ),), _READ)
+        people = (("FA", self.user), ("FA", "SY"), ("FA", "BA"), (_READ, _RESTRICTED))
+
+        def text(kind: str, flags: str) -> str:
+            listed = "".join(f"(A;{flags};{rights};;;{who})" for rights, who in people)
+            return self.api.canonical(f"O:{self.user}D:{kind}{listed}")
+
+        # 裡面只有檔案，沒有資料夾
+        inside = text("AI", "ID")
+        return Table(root=text("PAI", "OICI"), folder=inside, file=inside)
 
     def _final(self) -> str:
         with self.api.open_item(str(self.folder), LOOK) as item:

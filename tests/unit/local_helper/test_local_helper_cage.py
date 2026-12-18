@@ -294,8 +294,11 @@ def test_where_it_runs_is_the_way_windows_spells_it(world) -> None:
         with pytest.raises(Refused) as caught:
             place_to_run(api, f"{COMFY}\\{path}")
         assert caught.value.code == "run_no_subfolder"
+    # 真的在，只是太長：Windows 不能在那裡開程式
+    deep = COMFY + "\\deeper" * 40
+    world.fs.add_dir(deep)
     with pytest.raises(Refused):
-        place_to_run(api, COMFY + "\\x" * 400)
+        place_to_run(api, deep)
 
 
 class _DiskItem:

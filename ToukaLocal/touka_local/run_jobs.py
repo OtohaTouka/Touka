@@ -124,7 +124,7 @@ class RunJobs:
     def _run(self, job: Job, runs: Runs) -> str:
         deadline = self._from.clock() + min(job.decide_within, MAX_DECISION_SECONDS)
         args = _texts(job.args)
-        check_command(args["command"])
+        check_command(args["command"], args["input"])
         self._check_switch()
         number = self._check_stamp(job, args)
         self._take(number)
@@ -165,12 +165,14 @@ class RunJobs:
             folder=grant.path,
             place=place,
             command=args["command"],
+            given=args["input"],
             deadline=deadline,
             details={
                 "job": job.id,
                 "folder": grant.path,
                 "subfolder": args["subfolder"],
                 "command": args["command"],
+                "input": args["input"],
                 "decided_by": job.decision.decided_by,
                 "soul": args["soul"],
                 "conversation": args["conversation"],

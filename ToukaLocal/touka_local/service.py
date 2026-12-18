@@ -162,14 +162,16 @@ _MODEL_MESSAGES: Final = {
     "helper_busy": "The local helper is handling too many requests.",
     "not_supported": "This version of the local helper does not do that yet.",
     "run_command_size": (
-        "The command is empty or too long: at most 7,000 characters and 16 KiB in UTF-8."
+        "The command is empty or too long: at most 7,000 characters, and 16 KiB in UTF-8 together "
+        "with its input."
     ),
     "run_command_lines": (
-        "A command is one line, without a line break at the end either. Join steps with &&."
+        "A command is one line, without a line break at the end either. Join steps with &&, and "
+        "put longer text in the input."
     ),
     "run_command_names": (
         "The path of that folder has & ^ ( ) or % in it, so a command with % could run part of the "
-        "name. Use relative paths instead of %CD% and the like."
+        "name. Use relative paths instead of %CD% and the like, or put the text in the input."
     ),
     "run_no_subfolder": "There is no such subfolder, it is a link, or its path is too long.",
     "run_patch_folder": (
@@ -177,9 +179,9 @@ _MODEL_MESSAGES: Final = {
         "be holding them: stop it and try again."
     ),
     "run_command_text": (
-        "The command has characters a person cannot see, such as control characters, "
+        "The command or its input has characters a person cannot see, such as control characters, "
         "zero-width or right-to-left marks, or the invisible part of some emoji. "
-        "Only visible text, spaces and tabs are taken."
+        "Only visible text, spaces and tabs are taken, and line breaks in the input."
     ),
     "run_no_lease": (
         "The user has not started a lease, so programs cannot run on their computer. "

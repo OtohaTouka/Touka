@@ -16,6 +16,7 @@ if sys.platform != "win32":
     pytest.skip("Windows cmd only", allow_module_level=True)
 
 from touka_local.cage_boot import (
+    MAX_COMMAND_BYTES,
     MAX_COMMAND_CHARS,
     NOT_THE_PLACE,
     PYTHON_PATCH,
@@ -46,7 +47,7 @@ class Cage:
         (self.patch / "sitecustomize.py").write_bytes(PYTHON_PATCH.encode())
 
     def values(self, command: str, place: Path | None = None) -> dict[str, str]:
-        order = Order("cage", str(self.work), str(place or self.work), command)
+        order = Order("cage", str(self.work), str(place or self.work), command, "")
         return environment(
             order,
             environ=os.environ,
@@ -166,7 +167,7 @@ def _odd_commands() -> list[str]:
 
 def _taken(character: str) -> bool:
     try:
-        check_command(f"x{character}x")
+        check_command(f"x{character}x", "")
     except Refused:
         return False
     return True
@@ -270,11 +271,28 @@ def test_a_program_in_the_folder_does_not_take_a_name_of_windows(cage: Cage) -> 
     assert got[3].split()[0] == got[1].split()[0]
 
 
-def test_nothing_to_read_means_the_end_right_away(cage: Cage) -> None:
-    """固定的步驟不會吃掉，也不會等。"""
-    ask = f'"{sys.executable}" -c "import sys; print(len(sys.stdin.buffer.read()))"'
-    assert cage.run(ask) == (0, b"0\r\n")
-    assert cage.run(ask, b"a\r\nb\n") == (0, b"5\r\n")
+_INPUTS = {
+    "nothing": "",
+    "no line break at the end": "a\r\nb",
+    "one kind of line break": "中\n文\n",
+    "the most": "x" * MAX_COMMAND_BYTES,
+}
+
+
+@pytest.mark.parametrize("given", _INPUTS.values(), ids=_INPUTS)
+def test_the_input_arrives_byte_for_byte(cage: Cage, given: str) -> None:
+    """固定的步驟不會吃掉，也不會等；說明裡教的寫檔方法就是這一個。"""
+    ask = "import shutil,sys; shutil.copyfileobj(sys.stdin.buffer, open('a.txt','wb'))"
+    assert cage.run(f'"{sys.executable}" -c "{ask}"', given.encode()) == (0, b"")
+    assert (cage.work / "a.txt").read_bytes() == given.encode()
+    # 不讀也不會卡住
+    assert cage.run("echo fine", given.encode()) == (0, b"fine\r\n")
+
+
+def test_python_can_be_given_as_input(cage: Cage) -> None:
+    given = "for one in '中文':\n    print(one)\n"
+    code, out = cage.run(f'"{sys.executable}" -', given.encode())
+    assert (code, out.decode("utf-8").split()) == (0, ["中", "文"])
 
 
 # --- Python 的補丁 ---

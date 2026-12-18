@@ -66,10 +66,11 @@ DECIDED_BY_HELPER_WINDOW: Final = "helper_window"
 DECIDED_BY_OPEN_REQUEST: Final = "owner_request"
 RESULT_FIELDS: Final = frozenset({"status", "code", "message", "data"})
 # ``run`` 的內容與決定（ADR-0353 PR 4c-1），值全部是字串；Touka 端 PR 6 才接。
-# ``reasons`` 是為什麼要人按的代碼
+# ``input`` 送進那個程式的標準輸入，沒有也要送空的；``reasons`` 是為什麼要人按的代碼
 RUN_FIELDS: Final = frozenset(
     {
         "command",
+        "input",
         "folder",
         "path",
         "subfolder",

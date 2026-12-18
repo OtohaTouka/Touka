@@ -49,6 +49,7 @@ KEY = bytes(range(32))
 MARK = "a" * 64
 ARGS = {
     "command": "python main.py",
+    "input": "",
     "folder": "ComfyUI",
     "path": "D:\\ComfyUI",
     "subfolder": "",
@@ -331,7 +332,7 @@ def test_other_unknown_actions_are_still_turned_away() -> None:
 
 def test_a_good_job_starts_with_exactly_what_was_checked(helper: _Helper) -> None:
     """交出去的是名單上的寫法，不是 Touka 送來的；也不走搬移檔案用的那個沒有章的確認。"""
-    reply = helper.run(path="d:/comfyui/.", subfolder="custom_nodes/my node")
+    reply = helper.run(path="d:/comfyui/.", subfolder="custom_nodes/my node", input="1\n2")
     assert helper.refusal(reply) == "started"
     assert helper.client.confirmed == []
     assert helper.client.asked == [("job-1", f"{1:022}")]
@@ -351,12 +352,14 @@ def test_a_good_job_starts_with_exactly_what_was_checked(helper: _Helper) -> Non
         folder="D:\\ComfyUI",
         place="D:\\ComfyUI\\custom_nodes\\my node",
         command="python main.py",
+        given="1\n2",
         deadline=helper.clock() + 540,
         details={
             "job": "job-1",
             "folder": "D:\\ComfyUI",
             "subfolder": "custom_nodes/my node",
             "command": "python main.py",
+            "input": "1\n2",
             "decided_by": "auto_review",
             "soul": "soul",
             "conversation": "c-1",
@@ -438,6 +441,7 @@ def test_the_command_is_checked_first(helper: _Helper) -> None:
     assert helper.refusal(_run(command="echo \u202e1")) == "run_command_text"
     assert helper.refusal(_run(command="")) == "run_command_size"
     assert helper.refusal(_run(command="echo 1\necho 2")) == "run_command_lines"
+    assert helper.refusal(_run(input="\u202e1")) == "run_command_text"
 
 
 def test_without_the_switch_every_command_needs_the_window(helper: _Helper) -> None:
