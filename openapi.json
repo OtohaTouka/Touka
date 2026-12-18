@@ -2480,7 +2480,7 @@
           "mcp"
         ],
         "summary": "Get Mcp Config",
-        "description": "讀取 MCP 伺服器配置檔案 (server_config.json)。\n\nM4 fix: validates the on-disk config through MCPConfigResponse.model_validate()\nso that any injected malicious commands in server_config.json are rejected\nbefore being returned to the caller.",
+        "description": "讀取 MCP 伺服器配置檔案 (server_config.json)。\n\nM4 fix: validates every on-disk entry through MCPServerItem so that any\ninjected malicious commands in server_config.json are rejected before being\nreturned to the caller. Entries it cannot accept are named, never echoed, and\nthe others still show (ADR-0361).",
         "operationId": "get_mcp_config_v1_mcp_ui_config_get",
         "responses": {
           "200": {
@@ -2488,7 +2488,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MCPConfigResponse"
+                  "$ref": "#/components/schemas/McpConfigView"
                 }
               }
             }
@@ -2505,13 +2505,13 @@
           "mcp"
         ],
         "summary": "Save Mcp Config",
-        "description": "保存 MCP 伺服器配置並嘗試熱重載服務。\n\n隔離設定檔（ADR-0275）：新名稱與程式變了的條目先寫紀錄、再寫設定；刪掉的條目\n寫完設定才清紀錄。請求與回應的形狀照舊，只多 ``isolation_cleared``。",
+        "description": "保存 MCP 伺服器配置並嘗試熱重載服務。\n\n隔離設定檔（ADR-0275）：新名稱與程式變了的條目先寫紀錄、再寫設定；刪掉的條目\n寫完設定才清紀錄。\n\n磁碟上看不懂的條目（ADR-0361）：對帳之前先分出來照原樣保留，``remove_invalid`` 點名的才刪；\n送來同名的條目算修好它。看得懂沒有由這裡用磁碟上的內容判斷，不信請求說的。",
         "operationId": "save_mcp_config_v1_mcp_ui_config_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/MCPConfigResponse"
+                "$ref": "#/components/schemas/McpConfigSaveRequest"
               }
             }
           },
@@ -3161,7 +3161,7 @@
           "mcp"
         ],
         "summary": "Get Mcp Config",
-        "description": "讀取 MCP 伺服器配置檔案 (server_config.json)。\n\nM4 fix: validates the on-disk config through MCPConfigResponse.model_validate()\nso that any injected malicious commands in server_config.json are rejected\nbefore being returned to the caller.",
+        "description": "讀取 MCP 伺服器配置檔案 (server_config.json)。\n\nM4 fix: validates every on-disk entry through MCPServerItem so that any\ninjected malicious commands in server_config.json are rejected before being\nreturned to the caller. Entries it cannot accept are named, never echoed, and\nthe others still show (ADR-0361).",
         "operationId": "get_mcp_config_mcp_ui_config_get",
         "responses": {
           "200": {
@@ -3169,7 +3169,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MCPConfigResponse"
+                  "$ref": "#/components/schemas/McpConfigView"
                 }
               }
             }
@@ -3186,13 +3186,13 @@
           "mcp"
         ],
         "summary": "Save Mcp Config",
-        "description": "保存 MCP 伺服器配置並嘗試熱重載服務。\n\n隔離設定檔（ADR-0275）：新名稱與程式變了的條目先寫紀錄、再寫設定；刪掉的條目\n寫完設定才清紀錄。請求與回應的形狀照舊，只多 ``isolation_cleared``。",
+        "description": "保存 MCP 伺服器配置並嘗試熱重載服務。\n\n隔離設定檔（ADR-0275）：新名稱與程式變了的條目先寫紀錄、再寫設定；刪掉的條目\n寫完設定才清紀錄。\n\n磁碟上看不懂的條目（ADR-0361）：對帳之前先分出來照原樣保留，``remove_invalid`` 點名的才刪；\n送來同名的條目算修好它。看得懂沒有由這裡用磁碟上的內容判斷，不信請求說的。",
         "operationId": "save_mcp_config_mcp_ui_config_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/MCPConfigResponse"
+                "$ref": "#/components/schemas/McpConfigSaveRequest"
               }
             }
           },
@@ -26304,6 +26304,30 @@
         "title": "InterjectionListResponse",
         "description": "目前串流的插話（照加入順序）。"
       },
+      "InvalidMcpServer": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "where": {
+            "type": "string",
+            "title": "Where"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "where",
+          "kind"
+        ],
+        "title": "InvalidMcpServer",
+        "description": "設定頁看不懂的一台；只說位置與錯誤類型，不帶內容（裡面可能有金鑰）。"
+      },
       "IsolationExecutorStatus": {
         "properties": {
           "abi": {
@@ -27575,24 +27599,6 @@
         "title": "LogoutResult",
         "description": "登出的回應：``revoked`` 說這張續期卡有沒有真的撤銷了登入（ADR-0334 修訂）。\n\n作廢的舊卡（那一處已重新登入、被擠掉或已登出）照樣清 cookie，但 ``revoked`` 是 false。"
       },
-      "MCPConfigResponse": {
-        "properties": {
-          "mcpServers": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/MCPServerItem"
-            },
-            "type": "object",
-            "title": "Mcpservers"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "mcpServers"
-        ],
-        "title": "MCPConfigResponse",
-        "description": "MCP 全域配置回應模型。"
-      },
       "MCPHubResponse": {
         "properties": {
           "hub": {
@@ -28516,6 +28522,32 @@
         "title": "McpCatalogIssue",
         "description": "單一 catalog item 被隔離時的安全、可顯示原因。"
       },
+      "McpConfigSaveRequest": {
+        "properties": {
+          "mcpServers": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MCPServerItem"
+            },
+            "type": "object",
+            "title": "Mcpservers"
+          },
+          "remove_invalid": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Remove Invalid",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mcpServers"
+        ],
+        "title": "McpConfigSaveRequest",
+        "description": "設定頁存檔；磁碟上看不懂的條目一律保留，只有在這裡點名的才刪（ADR-0361）。"
+      },
       "McpConfigSaveResponse": {
         "properties": {
           "status": {
@@ -28536,6 +28568,32 @@
         "type": "object",
         "title": "McpConfigSaveResponse",
         "description": "``POST /mcp/ui/config`` 的回應；``isolation_cleared``：程式變了、資料夾被清掉的伺服器。"
+      },
+      "McpConfigView": {
+        "properties": {
+          "mcpServers": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MCPServerItem"
+            },
+            "type": "object",
+            "title": "Mcpservers"
+          },
+          "invalid_servers": {
+            "items": {
+              "$ref": "#/components/schemas/InvalidMcpServer"
+            },
+            "type": "array",
+            "title": "Invalid Servers",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mcpServers"
+        ],
+        "title": "McpConfigView",
+        "description": "設定頁讀取：看得懂的照常回，看不懂的另外列出來（ADR-0361）。"
       },
       "McpCreateRequest": {
         "properties": {

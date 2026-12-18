@@ -9,6 +9,7 @@ import logging
 from typing import Any
 
 from src.config import CONFIG_DIR
+from src.services.resource_manager import resource_manager
 
 logger = logging.getLogger(__name__)
 MCP_CONFIG_FILENAME = "server_config.json"
@@ -60,12 +61,10 @@ def config_file_exists(filename: str) -> bool:
 
 
 def save_config_json(filename: str, data: dict[str, Any]) -> None:
-    """儲存 JSON 設定檔，並自動建立目錄。"""
+    """儲存 JSON 設定檔，並自動建立目錄；先寫好暫存檔再換過去，出錯時原檔不變。"""
     path = CONFIG_DIR / filename
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("w", encoding="utf-8") as f:
-            json.dump(data, f, indent=4, ensure_ascii=False)
+        resource_manager.write_json(path, data)
     except Exception:
         logger.exception(f"Error saving config {filename}")
         raise

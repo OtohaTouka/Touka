@@ -7,7 +7,8 @@ vi.mock('@/lib/connections', async importOriginal => ({
     fetchTouka: vi.fn(),
     getActiveProxyUrl: vi.fn(() => ''),
 }));
-vi.mock('@/lib/error_handler', () => ({
+vi.mock('@/lib/error_handler', async importOriginal => ({
+    ...await importOriginal<typeof import('@/lib/error_handler')>(),
     logSSOTError: vi.fn(),
     errorMsg: () => '儲存失敗',
 }));
@@ -20,6 +21,85 @@ import { useConnectionSettings } from '../useConnectionSettings';
 const mockFetch = fetchTouka as ReturnType<typeof vi.fn>;
 const mockProxyUrl = getActiveProxyUrl as ReturnType<typeof vi.fn>;
 const conn = { id: 'c1', name: 'A', url: 'http://a', apiKey: '', provider: 'custom', protocol: 'openai', enabled: true };
+
+const refusal = (code: string, extra: object = {}) => new Response(
+    JSON.stringify({ detail: { code, message: 'x', ...extra } }), { status: 409 });
+
+describe('設定檔讀不出來（ADR-0361）', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockProxyUrl.mockReturnValue('');
+        window.localStorage.setItem('touka_connections', JSON.stringify([conn]));
+    });
+
+    it('說出哪個檔、哪裡，而且同網址的存檔不送出', async () => {
+        mockFetch.mockResolvedValue(refusal('CONFIG_UNREADABLE', { file: 'connections.json', where: 'connections[1].url' }));
+        const { result } = renderHook(() => useConnectionSettings());
+        await act(async () => { await result.current.fetchConnections(); });
+        expect(result.current.loadProblem).toContain('connections.json');
+        expect(result.current.loadProblem).toContain('connections[1].url');
+        mockFetch.mockClear();
+
+        let saved = true;
+        await act(async () => { saved = await result.current.saveConnections([{ ...conn, name: 'B' }]); });
+
+        expect(saved).toBe(false);
+        expect(mockFetch).not.toHaveBeenCalled();
+        expect(toast.error).toHaveBeenCalledWith(result.current.loadProblem);
+        expect(result.current.connections).toEqual([conn]);
+    });
+
+    it.each([
+        ['沒有回應', () => mockFetch.mockRejectedValue(new Error('down'))],
+        ['其他錯誤', () => mockFetch.mockResolvedValue(new Response('', { status: 500 }))],
+    ])('%s：也不能存', async (_name, fail) => {
+        fail();
+        const { result } = renderHook(() => useConnectionSettings());
+        await act(async () => { await result.current.fetchConnections(); });
+        expect(result.current.loadProblem).toBeTruthy();
+        mockFetch.mockClear();
+
+        await act(async () => { await result.current.saveConnections([]); });
+
+        expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it('重讀成功就能再存', async () => {
+        mockFetch.mockResolvedValueOnce(refusal('PERSISTENCE_ERROR'));
+        const { result } = renderHook(() => useConnectionSettings());
+        await act(async () => { await result.current.fetchConnections(); });
+        expect(result.current.loadProblem).toContain('稍後再試');
+
+        mockFetch.mockImplementation(async () => new Response(JSON.stringify([conn])));
+        await act(async () => { await result.current.fetchConnections(); });
+        expect(result.current.loadProblem).toBeNull();
+
+        let saved = false;
+        await act(async () => { saved = await result.current.saveConnections([conn]); });
+        expect(saved).toBe(true);
+    });
+
+    it('換 Touka 網址照常：先問，確認才換', async () => {
+        mockFetch.mockResolvedValue(refusal('CONFIG_UNREADABLE', { file: 'connections.json', where: 'top level' }));
+        const { result } = renderHook(() => useConnectionSettings());
+        await act(async () => { await result.current.fetchConnections(); });
+
+        await act(async () => {
+            await result.current.saveConnections([{ ...conn, id: 'p', provider: 'proxy', protocol: 'proxy', url: 'http://other:8000' }]);
+        });
+
+        expect(toast.error).not.toHaveBeenCalledWith(result.current.loadProblem);
+    });
+
+    it('存檔時才發現：錯誤說出原因', async () => {
+        mockFetch.mockResolvedValue(refusal('CONFIG_UNREADABLE', { file: 'connections.json', where: 'connections' }));
+        const { result } = renderHook(() => useConnectionSettings());
+
+        await act(async () => { await result.current.saveConnections([conn]); });
+
+        expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('connections.json'));
+    });
+});
 
 describe('useConnectionSettings 健康狀態與存檔回饋', () => {
     beforeEach(() => {

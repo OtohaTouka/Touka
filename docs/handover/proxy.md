@@ -6,6 +6,7 @@
 
 ## 現況
 
+- **設定檔讀不出來時不蓋掉（2026-12-19，ADR-0361；在分支 `wt/config-safe`）**：新的「讀出來、改一點、整份寫回」一律用 `utils/config_document.read_for_update`，不要 `read_json(...) or {}`。更新 Docker 後才生效。整份存回的設定頁另外用 `require_any_key` 擋打錯字的主要欄位。
 - **子代理的完整結果與步驟（2026-12-17，ADR-0359；在 `dev`）**：放不下的全文存在 `data/temp/subagent_outputs` 7 天，靈魂用 `read_subagent_output` 讀，編號只在 `<continuity>` 留 2 小時；步驟與給畫面看的輸出（遮過金鑰）在 `data/temp/subagent_runs`，經 `GET /ui/sessions/{id}/subagent-run` 讀。三條派工路都經 `_settle` 與 `_put_away`，新的派工路也要。誰看得到只改 `routers/subagent_runs.subagent_visible`。遮金鑰只改 `utils/step_redaction`，樣式都要線性時間（它的測試有長文字）。畫面見 [Chat 交班](chat.md)。
 - **審查員的熔斷跟著「這一輪」走、Manual 記帳不跳卡（2026-12-10，ADR-0354 PR-1）**：P7 的格放在請求 ctx（有人在場的聊天那一輪 `TURN_BREAKER_SCOPE`；子代理用派它那一輪的 `subagents`；沒人在場的執行用 `ReviewBreaker` 表、以對話為鍵）。同一格一次只問一個，等太久（300 秒）轉人。人核准審查員造成的卡只清連續次數。Manual 下有人在場、改這段對話自己清單的四個記帳動作不跳卡。
 - **Auto 審查員的新標準（2026-12-15，ADR-0356，第二批 PR-A）**：人在場、從網頁自己開始的那一輪在專用空間的專案裡跑指令、用 git 工具或派子代理時預設放行、有風險才轉人；條件只在 `services/attended_review.py` 判斷，缺一個就和原本逐字相同。改 `SYSTEM_PROMPT_ATTENDED` 要連測試的雜湊一起改、重新審查。上線後先看統計頁比較改之前後的卡數（看「資料從 X 開始」）。
@@ -17,7 +18,7 @@
   - 2b（前端）要接：403 `AUTH_STEP_UP_REQUIRED` 的 `detail.step_up.level` 是 `view`／`action`／`fresh`（`fresh` 帶 `digest`），開驗證視窗、驗證後重送一次，同時等的請求排隊、一次只開一個視窗；1126 `AUTH_STEP_UP_ENROLL_FIRST` 說明「先打開本人驗證」並帶到設定頁；切回 Manual 改打 `POST /ui/sessions/{id}/manual`（回 `SessionSaveResponse`，拿新版本接著整份存檔）；狀態的 `temp_password_pending` 顯示「請改密碼」；已登記的帳號打 `/totp/begin`、`/webauthn/register/begin` 不要附密碼；卡片時限（180、120 秒）要夠完成當下驗證；驗證視窗畫在框外、優先通行密鑰；Proxy 重開後摘要對不上要重新驗證一次。
   - **還原較舊的備份**（12/15，ADR-0352 決定 17 修訂）：還原前才有的方式帶過來並待確認、恢復碼取交集；寫任何東西之前先算好，算不出來就中止（出路 `--treat-snapshot-unreadable`）；寫出後印每個帳號的報告（指紋、狀態、只有要主機重設的附指令）。2b 要在設定頁顯示自己的「有幾個方式待確認」「要主機重設」（SELF 等級的 `/auth/step-up/status`：`usable=false`、`recovery_codes_left=0`、`methods[].needs_reconfirm`），並提示不認得的要移除。主機重設改用 `step_up_reset --user-sha=<指紋>`，`--list [--all]` 唯讀列出。
   - 新的 `.env` 寫入點一律經 `utils/env_line.py`、套 `check_global_change`（2a 起看管理員、回 1126），而且用暫存檔加 `replace` 寫（`set_key` 本身就是），不要 `open("w")` 直接寫；盤點用 `git grep -n "set_key\|_merge_env_text"`。
-  - 小修正（不在 1a）：設定頁 `update_env` 還是 `open("w")` 先清空再寫，寫到一半出錯會留下不完整或空的 `.env`；已知的觸發點（寫不成 UTF-8 的字元）在值的檢查擋掉了，改成暫存檔加 `replace` 才算根治。另外值裡有孤立代理字元時，框架的 422 回應會把值原樣放回去而寫不出來、變成 500（所有端點都一樣，不影響資料）。
+  - 小修正（不在 1a）：值裡有孤立代理字元時，框架的 422 回應會把值原樣放回去而寫不出來、變成 500（所有端點都一樣，不影響資料）。
   - 既有問題、2a 之後另開小 PR：`/observability/logs` 與 `/logs/proxy` 用 `require_privileged`，回傳所有人送給模型的內容、沒照身分過濾，一般使用者用 `X-Agent-ID` 代打自己的靈魂就讀得到別人的對話。`POST /debug/scorecard/run` 的 `budget_usd` 沒有上限。
   - 給 PR 6（本機執行）：2026-12-16 起本人驗證不是本機執行的前提，也不拿它收回租約（ADR-0353 PR 3c-2）；收回改看帳號標記 `User.account_mark()`。派工當下要另外嚴格查帳號，條件列在 ADR-0353「之後的 PR」。
   - 給本機執行（継燈 PR 6）：`check_global_change`（2a 起有**管理員**打開時執行者自己也要打開，回 1126）；新端點要列進 `utils/step_up_routes.py`（收回租約這類歸 `NONE`）。

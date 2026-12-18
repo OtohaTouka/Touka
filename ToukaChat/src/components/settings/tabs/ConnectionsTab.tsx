@@ -7,6 +7,7 @@ import { useConfirmToast } from "@/hooks/useConfirmToast";
 import { activeConnectionOf } from "@/lib/connections";
 import { Connection } from "@/lib/types";
 import { Button } from "@/components/ui/button";
+import { ConfigProblemNotice } from "@/components/settings/ConfigProblemNotice";
 import { ConnectionItem } from "./connections/ConnectionItem";
 import { AddConnectionForm } from "./connections/AddConnectionForm";
 
@@ -20,6 +21,7 @@ export function ConnectionsTab({ isSystemRefreshing, onRefresh }: Props) {
     const {
         connections,
         connectionStatus,
+        loadProblem,
         fetchConnections,
         fetchConnectionStatus,
         testConnection,
@@ -62,7 +64,7 @@ export function ConnectionsTab({ isSystemRefreshing, onRefresh }: Props) {
                 <h4 className="text-sm font-bold text-foreground">{t('settings.connections_tab.heading')}</h4>
                 <Button
                     variant="outline"
-                    onClick={onRefresh}
+                    onClick={() => { onRefresh(); void fetchConnections(); }}
                     disabled={isSystemRefreshing}
                     className="flex items-center gap-2 text-sm px-6 h-11 rounded-full font-bold transition-all shadow-sm active:scale-95 border-primary/20 bg-primary/5 text-primary hover:bg-primary/10"
                 >
@@ -70,6 +72,8 @@ export function ConnectionsTab({ isSystemRefreshing, onRefresh }: Props) {
                     {isSystemRefreshing ? t('settings.connections_tab.refreshing') : t('settings.connections_tab.refresh_system_info')}
                 </Button>
             </div>
+
+            {loadProblem && <ConfigProblemNotice problem={loadProblem} onReload={fetchConnections} />}
 
             <div className="space-y-4">
                 {connections.map(conn => (
@@ -84,7 +88,7 @@ export function ConnectionsTab({ isSystemRefreshing, onRefresh }: Props) {
                         onTest={testConnection}
                     />
                 ))}
-                {connections.length === 0 && (
+                {connections.length === 0 && !loadProblem && (
                     <div className="rounded-3xl border-2 border-dashed border-border p-12 text-center text-sm italic text-muted-foreground">
                         {t('settings.connections_tab.empty_state')}
                     </div>

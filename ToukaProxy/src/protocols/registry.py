@@ -9,13 +9,14 @@ import logging
 from pathlib import Path
 from typing import Any, Literal, NoReturn
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from src.protocols.mcp.oauth.workload.target import (
     McpOAuthTargetBindingError,
     canonical_mcp_transport_url,
 )
 from src.utils import mcp_tool_policy
+from src.utils.config_document import first_problem
 from src.utils.mcp_remote import validate_remote_url
 
 logger = logging.getLogger(__name__)
@@ -273,7 +274,12 @@ class ProtocolRegistry:
 
             servers_data = data.get("mcpServers", {})  # 保留 key 值以便相容
             for name, cfg in servers_data.items():
-                parsed = ProtocolServerConfig(**cfg)
+                try:
+                    parsed = ProtocolServerConfig.model_validate(cfg)
+                except ValidationError as exc:  # 只跳過這一台，其他照常（ADR-0361）；不記內容
+                    where, kind = first_problem(exc)
+                    logger.warning("MCP server %r 的設定看不懂，跳過（%s：%s）", name, where, kind)
+                    continue
                 parsed_all[name] = parsed
                 # enabled:false ＝ 停用閘唯一執法點（ADR-0188）：不進 runtime registry
                 # → initialize_all 不 spawn、ensure_connected／resolve_tool 一律 fail-closed。

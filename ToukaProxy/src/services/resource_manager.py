@@ -87,6 +87,7 @@ from src.models.identity import AgentIdentity
 from src.services.soul_service import soul_service
 from src.utils import git_index, git_refs
 from src.utils import project_rules_file as rules_file
+from src.utils.atomic_file import swap_in
 from src.utils.git_objects import (
     GIT_INVALID,
     GIT_LINK,
@@ -1351,7 +1352,7 @@ class ResourceManager:
                 f.write(content)
                 f.flush()
                 os.fsync(f.fileno())
-            Path(tmp_path).replace(p)
+            swap_in(Path(tmp_path), p)
         except Exception:
             with contextlib.suppress(OSError):
                 Path(tmp_path).unlink()

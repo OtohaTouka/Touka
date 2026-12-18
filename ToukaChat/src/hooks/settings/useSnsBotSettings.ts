@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getActiveProxyUrl, fetchTouka } from '@/lib/connections';
-import { errorMsg } from '@/lib/error_handler';
+import { errorMsg, getConfigProblem } from '@/lib/error_handler';
 import { toast } from 'sonner';
 
 // GET supplies write-only token placeholders; only the current form holds edits.
@@ -36,6 +36,7 @@ export function useSnsBotSettings() {
     const { t } = useTranslation();
     const [snsBots, updateBots] = useState<SnsBotsConfig>(emptyConfig);
     const [loadState, setLoadState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+    const [loadProblem, setLoadProblem] = useState<string | null>(null);
     const [isSaving, setIsSaving] = useState(false);
     const [tokenDraftCleared, setTokenDraftCleared] = useState(false);
     const baseline = useRef<SnsBotsConfig>(emptyConfig());
@@ -71,11 +72,14 @@ export function useSnsBotSettings() {
         loadedProxy.current = null;
         loading.current = true;
         setLoadState('loading');
+        setLoadProblem(null);
         updateBots(baseline.current);
         try {
             const response = await fetchTouka(proxyUrl, '/v1/bots', { signal: controller.signal });
             const data: unknown = response.ok ? await response.json() : null;
+            const problem = response.ok ? undefined : await getConfigProblem(response);
             if (!mounted.current || operation !== generation.current) return false;
+            setLoadProblem(problem ?? null);
             if (!isBotsConfig(data) || getActiveProxyUrl() !== proxyUrl) {
                 setLoadState('error');
                 return false;
@@ -123,6 +127,7 @@ export function useSnsBotSettings() {
         setIsSaving(true);
         setTokenDraftCleared(false);
         let accepted = false;
+        let reason: string | undefined;
         try {
             const response = await fetchTouka(proxyUrl, '/v1/bots', {
                 method: 'POST',
@@ -130,6 +135,7 @@ export function useSnsBotSettings() {
                 body: JSON.stringify(newBots),
             });
             accepted = response.ok;
+            if (!accepted) reason = await getConfigProblem(response);
         } catch {
             // Never log the exception or request body from a credential submission.
         } finally {
@@ -148,10 +154,10 @@ export function useSnsBotSettings() {
             await fetchSnsBots();
             if (mounted.current && operation + 1 === generation.current) toast.success(t('hooks.use_sns_bot_settings.bots_saved'));
         } else {
-            toast.error(errorMsg('CONFIG_SAVE_FAILED'));
+            toast.error(reason ?? errorMsg('CONFIG_SAVE_FAILED'));
         }
         return accepted;
     };
 
-    return { snsBots, setSnsBots, fetchSnsBots, saveSnsBots, resetSnsDrafts, loadState, isSaving, tokenDraftCleared };
+    return { snsBots, setSnsBots, fetchSnsBots, saveSnsBots, resetSnsDrafts, loadState, loadProblem, isSaving, tokenDraftCleared };
 }

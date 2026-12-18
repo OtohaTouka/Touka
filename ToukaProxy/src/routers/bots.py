@@ -128,13 +128,13 @@ async def get_bots_config(
     """獲取所有 Bot 設定（token 遮罩、agent_id 攤平為字串；首次讀取一次性補 id 落盤）。"""
     # 讀與遷移寫入在同一把鎖裡（和存檔、停用共用；ADR-0326）
     with bot_service.locked():
-        config = bot_service.load_config()
+        config = bot_service.read_for_page()
         normalized, changed = _normalize_config(config)
         if changed:
             # 一次性遷移：穩定 id 須先落盤，write-only 才可靠。best-effort——磁碟不可寫時
             # 仍回傳遮罩設定（R7：GET 不因遷移寫入失敗而 500），id 留待下次可寫時穩定。
             try:
-                bot_service.save_config(normalized)
+                bot_service.save_config({**config, **normalized})  # 打錯字的平台照原樣留著
             except Exception:
                 logger.warning("bots.json id-migration write failed; serving normalized config")
     return _mask_tokens(normalized)
@@ -149,10 +149,13 @@ async def save_bots_config(
     try:
         # 讀、合併、寫在同一把鎖裡（和讀取遷移、停用共用；ADR-0326）；重載會 await，放鎖外
         with bot_service.locked():
-            existing, _ = _normalize_config(bot_service.load_config())
+            stored = bot_service.read_for_page()
+            existing, _ = _normalize_config(stored)
             merged = _preserve_tokens(data.model_dump(), existing)
-            bot_service.save_config(merged)
+            bot_service.save_config({**stored, **merged})
         await bot_service.reload_bots()
+    except ToukaException:  # 讀不出來：原因要照樣回給畫面，不包成系統錯誤
+        raise
     except Exception as e:
         raise ToukaException(ErrorCode.SYSTEM_ERROR, error_output=str(e)) from e
     else:

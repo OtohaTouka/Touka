@@ -1227,6 +1227,10 @@
       "action_update": "Update Config",
       "action_installed": "Installed"
     },
+    "config_problem": {
+      "save_blocked": "This page will not save until the settings can be read.",
+      "reload": "Read again"
+    },
     "my_servers_view": {
       "confirm_remove_message": "Remove MCP server \"{{key}}\"?",
       "confirm_remove_action": "Confirm Remove",
@@ -1234,6 +1238,11 @@
       "confirm_restart_action": "Confirm Restart",
       "my_mcp_config_heading": "My MCP Config",
       "refresh_status": "Refresh status",
+      "invalid_heading": "Servers this page cannot understand",
+      "invalid_hint": "Saving keeps them as they are. Fix them in server_config.json, or remove them here.",
+      "invalid_where": "At: {{where}} ({{kind}})",
+      "invalid_whole": "The whole entry ({{kind}})",
+      "invalid_remove": "Remove \"{{name}}\"",
       "empty_state": "No MCP imported or installed yet"
     },
     "mcp_server_item": {
@@ -3028,6 +3037,9 @@
     "config": {
       "load_failed": "Failed to load configuration",
       "save_failed": "Failed to save configuration",
+      "unreadable": "A settings file cannot be understood, so nothing was changed. Fix the file, or move it elsewhere and restart Touka to rebuild it from the template (keys must be entered again).",
+      "unreadable_at": "\"{{file}}\" cannot be understood (at: {{where}}), so nothing was changed. Fix the file, or move it elsewhere and restart Touka to rebuild it from the template (keys must be entered again).",
+      "unavailable": "The settings file cannot be read or written right now (another program may be using it, or permission is missing). Try again later; if it keeps happening, the backend log says which file.",
       "embedding_switch_needs_confirmation": "This embedding model change would stop semantic search on existing memories, so nothing was saved. Use the setup wizard (it asks first), or edit the model in the settings file and restart (with Docker, recreate the container; if the model is set by an environment variable, change that instead)."
     },
     "resource": {

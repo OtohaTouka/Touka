@@ -32,7 +32,7 @@ const newBotId = (): string =>
 
 export function SnsBotsTab({ allAgents = [], settings }: Props) {
     const { t } = useTranslation();
-    const { snsBots, setSnsBots, saveSnsBots, fetchSnsBots, resetSnsDrafts, loadState, isSaving, tokenDraftCleared } = settings;
+    const { snsBots, setSnsBots, saveSnsBots, fetchSnsBots, resetSnsDrafts, loadState, loadProblem, isSaving, tokenDraftCleared } = settings;
     const { confirmToast } = useConfirmToast();
     const disabled = isSaving || loadState !== 'ready';
 
@@ -231,6 +231,7 @@ export function SnsBotsTab({ allAgents = [], settings }: Props) {
 
             {loadState !== 'ready' && (
                 <div role="status" className="space-y-2 text-sm">
+                    {loadProblem && <p>{loadProblem}</p>}
                     <p>{t(loadState === 'loading' ? 'settings.sns_bots_tab.loading' : 'settings.sns_bots_tab.reload_required')}</p>
                     <Button variant="outline" disabled={isSaving || loadState === 'loading'} onClick={() => void fetchSnsBots()}>
                         {t('settings.sns_bots_tab.reload')}
