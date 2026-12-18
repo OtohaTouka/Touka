@@ -6,7 +6,12 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from touka_local import run_jobs
 from touka_local.approval import ApprovalGate
+from touka_local.cage_folder import new_cage_name
+from touka_local.cages import Cage
+from touka_local.exec_records import ExecRecords
+from touka_local.executable_scan import ScanResult
 from touka_local.grants import Environment, GrantBook
 from touka_local.lease import REASON_STOPPED
 from touka_local.operations import Operations
@@ -17,11 +22,18 @@ from touka_local.protocol import (
     parse_poll_response,
 )
 from touka_local.run_until import RunUntil
-from touka_local.service import CONTACT_LIMIT_SECONDS, HelperService, connect_lease
+from touka_local.service import (
+    CLOSE_BLOCKED,
+    CLOSE_NOW,
+    CONTACT_LIMIT_SECONDS,
+    HelperService,
+    connect_lease,
+)
 from touka_local.signing import run_digest, sign_decision, sign_run
-from touka_local.touka_folder import FOLDER_OPEN, FolderWatch, Verdict
+from touka_local.touka_folder import FOLDER_OPEN, FOLDER_UNREADABLE, FolderWatch, Verdict
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from touka_local.protocol import PollResponse
@@ -75,6 +87,9 @@ class _Client:
     results: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     replies: list[PollResponse] = field(default_factory=list)
     confirmed: list[str] = field(default_factory=list)
+    # 向 Touka 確認 ``run``：問過哪些、怎麼回
+    asked: list[tuple[str, str]] = field(default_factory=list)
+    touka_says: Callable[[], bool] = lambda: True
 
     def pairing_fingerprint(self) -> str:
         return "fp-1"
@@ -85,6 +100,10 @@ class _Client:
     def confirm(self, job_id: str) -> bool:
         self.confirmed.append(job_id)
         return True
+
+    def confirm_run(self, job_id: str, nonce: str) -> bool:
+        self.asked.append((job_id, nonce))
+        return self.touka_says()
 
     def result(self, job_id: str, payload: dict[str, Any]) -> bool:
         self.results.append((job_id, payload))
@@ -102,6 +121,9 @@ class _Helper:
         self.clock = clock
         self.mounts = ("E:\\data",)
         self.folder_verdict = Verdict(None)
+        self.looking: Callable[[], None] = lambda: None
+        self.cage_ready = True
+        self.made = 0
         self.pairing_key: bytes | None = KEY
         self.following = True
         env = Environment(
@@ -115,10 +137,30 @@ class _Helper:
             code_paths=("C:\\Python",),
             touka_folder="D:\\Touka",
         )
-        self.grants = GrantBook(tmp_path / "g.json", fs=fs, env=env, drive_type=lambda _a: "fixed")
+        records = ExecRecords(tmp_path / "exec")
+        self.grants = GrantBook(
+            tmp_path / "g.json",
+            fs=fs,
+            env=env,
+            drive_type=lambda _a: "fixed",
+            clock=clock,
+            exec_locations=lambda _path, _also: None,
+            exec_records=records,
+            cage_ready=lambda _cage: self.cage_ready,
+        )
+        self.grants.set_mount_roots(self.mounts)
+        for path in (ARGS["path"], "D:\\Photos"):
+            fs.add_dir(path)
+        self.grants.add("D:\\Photos", writable=True)
+        # 開放成可以跑程式：名單這一半做的事（籠子那一半在 test_local_helper_cage.py）
+        scan = ScanResult(ARGS["path"], clock.now, 1, (), (), (), ())
+        cage = Cage(new_cage_name(), ARGS["path"], 1, 1)
+        self.grants.begin_executable(cage, scan, None)
+        records.save_baseline(scan)
+        self.grants.finish_executable(cage.name, None)
         until = RunUntil(mono=clock, wall=self._wall)
         self.watch = FolderWatch(
-            look=lambda _mounts: self.folder_verdict,
+            look=self._look,
             mounts=self.grants.mount_roots,
             clock=clock,
             spawn=lambda work: work(),
@@ -134,6 +176,7 @@ class _Helper:
             clock=clock,
             spawn=lambda work: work(),
             folder_problem=self.watch.problem,
+            folder_now=self.watch.look_now,
             decision_key=lambda: self.pairing_key,
             following=lambda: self.following,
             until=until,
@@ -145,6 +188,10 @@ class _Helper:
         self.poll()
         self.watch.tick()
         self.start_lease()
+
+    def _look(self, _mounts: object) -> Verdict:
+        self.looking()
+        return self.folder_verdict
 
     def _wall(self) -> float:
         return 1.8e9 + self.clock.now
@@ -158,11 +205,14 @@ class _Helper:
         self.client.replies.append(parse_poll_response({**quiet, **changes}))
         self.service.poll_once()
 
-    def run(self, by: str = "auto_review", **changes: str) -> dict[str, Any]:
+    def run(self, by: str = "auto_review", **changes: Any) -> dict[str, Any]:
         """拿現在開著的租約的編號組一件 ``run``。"""
         current = self.lease.current()
         assert current is not None
-        return _run(by, **{"lease": current[0], "account": current[1], **changes})
+        # 每件工作一個新的一次性號碼，和 Touka 一樣
+        self.made += 1
+        values = {"nonce": f"{self.made:022}", "lease": current[0], "account": current[1]}
+        return _run(by, **{**values, **changes})
 
     def refusal(self, reply: dict[str, Any]) -> str:
         """這件工作為什麼被拒。每一種都要有寫給靈魂看的說明，不能是通用的那一句。"""
@@ -215,6 +265,7 @@ def test_a_good_job_goes_all_the_way_and_is_still_refused(helper: _Helper) -> No
     """這一版還不會跑任何程式；也不走搬移檔案用的那個沒有章的確認。"""
     assert helper.refusal(helper.run()) == "not_supported"
     assert helper.client.confirmed == []
+    assert helper.client.asked == [("job-1", f"{1:022}")]
 
 
 @pytest.mark.parametrize("name", sorted(ARGS))
@@ -400,3 +451,189 @@ def test_a_job_that_waited_too_long_does_not_run(helper: _Helper, monkeypatch) -
     helper.clock.now += CONTACT_LIMIT_SECONDS
     late.pop()()
     assert helper.client.results.pop()[1]["code"] == "run_paused"
+
+
+# --- run：資料夾、Touka 資料夾、小幫手在不在關 ---
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"folder": "Other"},
+        {"path": "D:\\Other"},
+        {"path": "D:\\ComfyUI\\inside"},
+        {"folder": "Photos"},
+        {"path": "D:\\Photos"},
+    ],
+)
+def test_the_name_and_the_path_have_to_be_the_same_open_folder(
+    helper: _Helper, changes: dict[str, str]
+) -> None:
+    assert helper.refusal(helper.run(**changes)) == "not_open"
+
+
+def test_upper_and_lower_case_are_the_same_folder(helper: _Helper) -> None:
+    assert helper.refusal(helper.run(folder="COMFYUI", path="d:\\comfyui")) == "not_supported"
+
+
+def test_an_ordinary_open_folder_does_not_run_programs(helper: _Helper) -> None:
+    reply = helper.run(folder="Photos", path="D:\\Photos")
+    assert helper.refusal(reply) == "run_not_executable"
+
+
+def test_a_folder_taken_back_is_gone(helper: _Helper) -> None:
+    helper.grants.remove("ComfyUI")
+    assert helper.refusal(helper.run()) == "not_open"
+
+
+def test_a_cage_that_no_longer_fits_the_folder_stops_it(helper: _Helper) -> None:
+    helper.cage_ready = False
+    assert helper.refusal(helper.run()) == "run_folder_paused"
+
+
+def test_a_folder_touka_can_reach_from_its_container_is_paused(helper: _Helper) -> None:
+    helper.mounts = ("D:\\ComfyUI",)
+    helper.poll()
+    helper.watch.tick()
+    assert helper.refusal(helper.run()) == "run_folder_paused"
+
+
+def test_the_touka_folder_is_looked_at_again_on_the_spot(helper: _Helper) -> None:
+    """上次看是好的、最多 10 分鐘前；剛剛才變寬的也要擋得到。"""
+    helper.folder_verdict = Verdict(FOLDER_OPEN)
+    assert helper.refusal(helper.run()) == "run_touka_folder"
+
+
+def test_one_failed_read_refuses_this_job_without_pausing_the_lease(helper: _Helper) -> None:
+    helper.folder_verdict = Verdict(FOLDER_UNREADABLE)
+    assert helper.refusal(helper.run()) == "run_touka_folder"
+    assert helper.lease.report() is not None
+    helper.folder_verdict = Verdict(None)
+    assert helper.refusal(helper.run()) == "not_supported"
+
+
+def test_nothing_new_starts_while_the_helper_is_closing(helper: _Helper, fs) -> None:
+    assert helper.service.request_close() == CLOSE_NOW
+    assert helper.refusal(helper.run()) == "helper_closing"
+    # 關到一半來了一份要人決定的清單：不關了，程式照收
+    fs.add_file("D:\\Photos\\a.txt")
+    items = {"items": [{"op": "delete", "path": "Photos/a.txt"}], "reason": "整理"}
+    helper.poll(job=_reply("propose", items)["job"])
+    assert helper.service.request_close() == CLOSE_BLOCKED
+    assert helper.refusal(helper.run()) == "not_supported"
+
+
+def test_the_first_thing_wrong_is_the_answer(helper: _Helper) -> None:
+    """全部都不對，一項一項修好：回的原因照固定的順序。"""
+    helper.following = False
+    helper.service.request_close()
+    helper.client.touka_says = lambda: False
+    helper.cage_ready = False
+    helper.folder_verdict = Verdict(FOLDER_OPEN)
+    wrong = {
+        "soul": "",
+        "subfolder": "..",
+        "command": "",
+        "lease": "M" * 22,
+        "folder": "Other",
+    }
+    codes = []
+    for fixed in ("", "soul", "subfolder", "command"):
+        wrong.pop(fixed, None)
+        codes.append(helper.refusal(helper.run(key=bytes(32), **wrong)))
+    helper.following = True
+    codes.append(helper.refusal(helper.run(key=bytes(32), **wrong)))
+    for fixed in ("", "lease", "folder"):
+        wrong.pop(fixed, None)
+        codes.append(helper.refusal(helper.run(**wrong)))
+    helper.cage_ready = True
+    codes.append(helper.refusal(helper.run()))
+    helper.folder_verdict = Verdict(None)
+    helper.watch.look_now()
+    codes.append(helper.refusal(helper.run()))
+    assert helper.client.asked == []
+    helper.service._closing = False
+    codes.append(helper.refusal(helper.run()))
+    helper.client.touka_says = lambda: True
+    codes.append(helper.refusal(helper.run()))
+    assert codes == [
+        "bad_request",
+        "bad_path",
+        "run_command_size",
+        "run_needs_window",
+        "bad_signature",
+        "run_other_lease",
+        "not_open",
+        "run_folder_paused",
+        "run_touka_folder",
+        "helper_closing",
+        "run_not_confirmed",
+        "not_supported",
+    ]
+
+
+# --- run：一次性號碼、向 Touka 確認 ---
+
+
+@pytest.mark.parametrize("answer", [True, False])
+def test_a_number_is_spent_once_touka_has_been_asked(helper: _Helper, answer: bool) -> None:
+    helper.client.touka_says = lambda: answer
+    reply = helper.run()
+    assert helper.refusal(reply) == ("not_supported" if answer else "run_not_confirmed")
+    assert helper.refusal(reply) == "run_repeated"
+    assert len(helper.client.asked) == 1
+
+
+def test_a_number_refused_before_asking_can_be_used_again(helper: _Helper) -> None:
+    reply = helper.run()
+    helper.folder_verdict = Verdict(FOLDER_UNREADABLE)
+    assert helper.refusal(reply) == "run_touka_folder"
+    helper.folder_verdict = Verdict(None)
+    assert helper.refusal(reply) == "not_supported"
+
+
+def test_the_same_number_twice_at_the_same_time_only_counts_once(helper: _Helper) -> None:
+    """第一件還在核對，第二件就進來：號碼是當場佔住的，不是最後才記。"""
+    reply = helper.run()
+    codes: list[str] = []
+
+    def again() -> None:
+        helper.looking = lambda: None
+        codes.append(helper.refusal(reply))
+
+    helper.looking = again
+    codes.append(helper.refusal(reply))
+    assert codes == ["run_repeated", "not_supported"]
+    assert len(helper.client.asked) == 1
+
+
+def test_only_so_many_spent_numbers_are_remembered(helper: _Helper, monkeypatch) -> None:
+    """記憶體有上限；忘掉的舊號碼再送，Touka 也不會再說要。"""
+    monkeypatch.setattr(run_jobs, "REMEMBERED_NUMBERS", 2)
+    replies = [helper.run() for _ in range(3)]
+    for reply in replies:
+        assert helper.refusal(reply) == "not_supported"
+    assert helper.refusal(replies[2]) == "run_repeated"
+    assert helper.refusal(replies[1]) == "run_repeated"
+    assert helper.refusal(replies[0]) == "not_supported"
+
+
+@pytest.mark.parametrize("how", ["touka folder", "a short pause", "a new lease"])
+def test_a_pause_while_asking_touka_stops_it(helper: _Helper, how: str) -> None:
+    """等 Touka 回答最多十幾秒：中間停過就不跑，就算現在又好了。"""
+    contact = helper.service.until.contact
+
+    def meanwhile() -> bool:
+        if how == "touka folder":
+            helper.folder_verdict = Verdict(FOLDER_OPEN)
+            helper.watch.look_now()
+            helper.watch.problem()
+        elif how == "a short pause":
+            contact.stop()
+            contact.allow_for(600)
+        else:
+            helper.start_lease()
+        return True
+
+    helper.client.touka_says = meanwhile
+    assert helper.refusal(helper.run()) == "run_paused"

@@ -8,7 +8,15 @@ import json
 
 import pytest
 from touka_local.protocol import DECIDED_BY_MODES, DECIDED_BY_RUN, Decision
-from touka_local.signing import run_digest, run_signature_ok, sign_decision, sign_run
+from touka_local.signing import (
+    run_confirm_signature_ok,
+    run_digest,
+    run_signature_ok,
+    sign_decision,
+    sign_poll,
+    sign_run,
+    sign_run_confirm,
+)
 
 KEY = bytes(range(32))
 NONCE = "n" * 22
@@ -102,3 +110,43 @@ def test_a_stamp_for_moving_files_does_not_run_anything(shown: str) -> None:
         KEY, job_id="job-1", nonce=NONCE, digest=DIGEST, shown=shown, decided_by="auto_review"
     )
     assert not run_signature_ok(KEY, "job-1", ARGS, _decision(shown=shown, signature=stamp))
+
+
+# --- 啟動前向 Touka 確認：回覆原文的章 ---
+
+HELPER_NONCE = "H" * 22
+CONFIRM_BODY = (
+    b'{"act":"run_confirm","helper_nonce":"HHHHHHHHHHHHHHHHHHHHHH","job":"job-1",'
+    b'"nonce":"nnnnnnnnnnnnnnnnnnnnnn","start":true}'
+)
+CONFIRM_SIGNATURE = "482704a5cdaa900821bf60fe1ab96fa9441d4646911a9733a7c991898522bbc8"
+
+
+def test_the_confirm_stamp_matches_the_shared_vector() -> None:
+    channel = hmac.new(KEY, b"touka-local/v5/channel", hashlib.sha256).digest()
+    body = hashlib.sha256(CONFIRM_BODY).hexdigest()
+    by_hand = _by_hand(channel, {"act": "run_confirm", "body": body, "hn": HELPER_NONCE, "v": 2})
+    stamp = sign_run_confirm(KEY, nonce=HELPER_NONCE, body=CONFIRM_BODY)
+    assert stamp == by_hand == CONFIRM_SIGNATURE
+    assert run_confirm_signature_ok(KEY, HELPER_NONCE, CONFIRM_BODY, CONFIRM_SIGNATURE)
+
+
+@pytest.mark.parametrize(
+    ("key", "nonce", "body", "stamp"),
+    [
+        (KEY, HELPER_NONCE, CONFIRM_BODY + b" ", CONFIRM_SIGNATURE),
+        (KEY, "G" * 22, CONFIRM_BODY, CONFIRM_SIGNATURE),  # 上一次問的回答
+        (bytes(32), HELPER_NONCE, CONFIRM_BODY, CONFIRM_SIGNATURE),
+        (KEY, HELPER_NONCE, CONFIRM_BODY, ""),
+        (KEY, HELPER_NONCE, CONFIRM_BODY, CONFIRM_SIGNATURE.upper()),
+        # poll 的章不能互用
+        (
+            KEY,
+            HELPER_NONCE,
+            CONFIRM_BODY,
+            sign_poll(KEY, nonce=HELPER_NONCE, body=CONFIRM_BODY),
+        ),
+    ],
+)
+def test_anything_wrong_means_no_confirm(key: bytes, nonce: str, body: bytes, stamp: str) -> None:
+    assert not run_confirm_signature_ok(key, nonce, body, stamp)

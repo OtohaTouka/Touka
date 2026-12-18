@@ -84,6 +84,10 @@ RUN_DECISION_FIELDS: Final = frozenset({"nonce", "digest", "decided_by", "signat
 # 要人在小幫手的視窗按（PR 4d）
 DECIDED_BY_HELPER_PROMPT: Final = "helper_prompt"
 DECIDED_BY_RUN: Final = ("auto_review", "yolo", DECIDED_BY_HELPER_PROMPT)
+# 啟動前向 Touka 確認：回覆本體的用途，也是回覆原文的章的用途。
+# 給 PR 6 的約定：Touka 第一次回「要」就把工作標成已啟動，之後一律回「不要」；回了「要」之後
+# 小幫手仍可能拒絕或啟動失敗，Touka 以回報的結果為準
+RUN_CONFIRM: Final = "run_confirm"
 
 JOB_ID: Final = re.compile(r"[A-Za-z0-9_-]{1,64}")
 NONCE: Final = re.compile(r"[A-Za-z0-9_-]{22}")
@@ -244,6 +248,40 @@ def parse_poll_response(payload: object) -> PollResponse:
         host_mount_roots=_text_list(payload["host_mount_roots"]),
         end_lease=_parse_end_lease(payload["end_lease"]),
         account=_parse_account(payload),
+    )
+
+
+def _once_each(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        raise ProtocolError
+    return found
+
+
+def read_json(body: bytes) -> object:
+    """解析蓋過章的回覆。同一個鍵出現兩次就不用：兩邊可能各認一個。"""
+    try:
+        return json.loads(body, object_pairs_hook=_once_each)
+    except (ValueError, RecursionError) as exc:
+        raise ProtocolError from exc
+
+
+def run_confirm_request(nonce: str, helper_nonce: str) -> dict[str, Any]:
+    """啟動前問 Touka 工作還在不在：``run`` 的一次性號碼，與小幫手這一次的隨機數。"""
+    return {"nonce": nonce, "helper_nonce": helper_nonce}
+
+
+def says_start(body: bytes, *, job_id: str, nonce: str, helper_nonce: str) -> bool:
+    """核對過章的回覆是不是對這件工作、這一次問的「要」。其他都當成不要。"""
+    try:
+        payload = read_json(body)
+    except ProtocolError:
+        return False
+    expected = {"act": RUN_CONFIRM, "job": job_id, **run_confirm_request(nonce, helper_nonce)}
+    return (
+        isinstance(payload, dict)
+        and payload.get("start") is True
+        and payload == {**expected, "start": True}
     )
 
 

@@ -1665,6 +1665,7 @@ def main() -> int:
         clock=time.monotonic,
         spawn=_spawn,
         folder_problem=folder_watch.problem,
+        folder_now=folder_watch.look_now,
         decision_key=switches.decision_key,
         following=switches.following,
         mode_reset=switches.reset_at,

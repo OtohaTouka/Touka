@@ -65,6 +65,7 @@ from touka_local.revoke import revoke_data, verify_revoke
 from touka_local.run_jobs import RunJobs, RunSources
 from touka_local.run_until import RunUntil
 from touka_local.signing import decision_signature_ok, text_fingerprint
+from touka_local.touka_folder import FOLDER_UNCHECKED
 from touka_local.view import preview_text
 
 if TYPE_CHECKING:
@@ -166,6 +167,20 @@ _MODEL_MESSAGES: Final = {
         "Only the user can start one, from the local helper's tray icon."
     ),
     "run_other_lease": "The lease changed. Send the command again.",
+    "run_repeated": "That command was already sent once. Ask for a new one.",
+    "run_not_executable": (
+        "The user did not open that folder for running programs. "
+        "Only the user can, in the local helper window."
+    ),
+    "run_folder_paused": (
+        "That folder cannot run programs right now. The reason is shown in the local helper window."
+    ),
+    "run_touka_folder": (
+        "Other accounts on the user's computer can change the Touka folder, or it could not "
+        "be checked, so nothing can run. The local helper window shows how to fix it."
+    ),
+    "helper_closing": "The user is closing the local helper.",
+    "run_not_confirmed": "Touka no longer wants this command, or could not be asked.",
     "run_paused": (
         "The lease is paused, so nothing can run right now. "
         "The reason is shown in the local helper window."
@@ -206,6 +221,9 @@ class Client(Protocol):
 
     def confirm(self, job_id: str) -> bool:
         """確認工作還在。"""
+
+    def confirm_run(self, job_id: str, nonce: str) -> bool:
+        """啟動程式之前確認工作還在；要有 Touka 的章。"""
 
     def result(self, job_id: str, payload: dict[str, Any]) -> bool:
         """回報結果。"""
@@ -302,6 +320,7 @@ class HelperService:
         following: Callable[[], bool] = lambda: False,
         mode_reset: Callable[[], float | None] = lambda: None,
         until: RunUntil | None = None,
+        folder_now: Callable[[], str | None] = lambda: FOLDER_UNCHECKED,
     ) -> None:
         self._client = client
         self._lease: LeaseSignal | None = None
@@ -323,8 +342,14 @@ class HelperService:
                 following=following,
                 until=self.until,
                 lease=self._current_lease,
+                grants=grants,
+                folder_now=folder_now,
+                closing=lambda: self._closing,
+                confirm=self._confirm_run,
             )
         )
+        # 人按了「結束小幫手」：從這一刻起不收新的程式
+        self._closing = False
         self._previews: dict[str, _Preview] = {}
         self._lock = threading.Lock()
         self._job_slots = threading.BoundedSemaphore(MAX_JOB_THREADS)
@@ -423,6 +448,10 @@ class HelperService:
     def use_lease(self, lease: LeaseSignal) -> None:
         """之後每次 poll 回報它的狀況。"""
         self._lease = lease
+
+    def _confirm_run(self, job_id: str, nonce: str) -> bool:
+        client = self._client
+        return client is not None and client.confirm_run(job_id, nonce)
 
     def _current_lease(self) -> tuple[str, str] | None:
         return self._lease.current() if self._lease is not None else None
@@ -935,7 +964,8 @@ class HelperService:
 
     def request_close(self) -> str:
         """人要關視窗。等人決定的清單不能默默丟掉，執行中的要先停。"""
-        if self._gate.current is not None:
+        self._closing = self._gate.current is None
+        if not self._closing:
             return CLOSE_BLOCKED
         if self.running:
             self.stop_running()

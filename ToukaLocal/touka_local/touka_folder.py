@@ -418,9 +418,9 @@ class FolderWatch:
         self._next_at = 0.0
 
     def look_now(self) -> str | None:
-        """按「開始租約」的當下在主視窗的執行緒看一次。讀不到一次就不能開。
+        """當場看一次：按「開始租約」（主視窗的執行緒）、要跑程式之前（那件工作自己的執行緒）。
 
-        背景卡在某個位置時不看：主視窗會跟著卡住。
+        讀不到一次就算不行。背景卡在某個位置時不看：叫的人會跟著卡住。
         """
         return FOLDER_UNCHECKED if self.stuck else self._look_once(on_the_spot=True).code
 

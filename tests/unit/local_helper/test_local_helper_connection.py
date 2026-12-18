@@ -48,7 +48,7 @@ from touka_local.protocol import (
     poll_request,
     result_payload,
 )
-from touka_local.signing import key_id, sign_hello, sign_poll
+from touka_local.signing import key_id, sign_hello, sign_poll, sign_run_confirm
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -277,6 +277,11 @@ def _hello_ok(request: urllib.request.Request, protocol: int = PROTOCOL_VERSION)
     return _Response(body=json.dumps({"protocol": protocol, "proof": proof}).encode())
 
 
+def _signed_bytes(request: urllib.request.Request, body: bytes) -> _Response:
+    nonce = json.loads(request.data)["helper_nonce"]  # type: ignore[arg-type]
+    return _Response(body=body, headers={SIGNATURE_HEADER: sign_poll(KEY, nonce=nonce, body=body)})
+
+
 def _signed(request: urllib.request.Request, payload: object, key: bytes = KEY) -> _Response:
     body = json.dumps(payload, ensure_ascii=False).encode()
     nonce = json.loads(request.data)["helper_nonce"]
@@ -343,6 +348,22 @@ def test_poll_says_hello_first_then_polls_with_the_token() -> None:
     assert sent_poll["helper_nonce"] != sent_hello["helper_nonce"]
     assert poll_timeout == POLL_TIMEOUT_SECONDS
     assert parsed.job is None and parsed.end_lease is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'{"job":null,"cancelled":[],"host_mount_roots":[],"end_lease":null,"job":null}',
+        json.dumps({**_EMPTY, "job": _job(action="run", args={"command": "A"})})
+        .replace('"command": "A"', '"command": "A", "command": "B"')
+        .encode(),
+    ],
+)
+def test_a_reply_that_says_the_same_thing_twice_is_not_used(body: bytes) -> None:
+    """``{"command": "a", "command": "b"}``：兩邊可能各認一個，整份不用（ADR-0353 PR 4c-1）。"""
+    touka = _Touka(poll=lambda request: _signed_bytes(request, body))
+    with pytest.raises(ProtocolError):
+        _client(touka).poll(lease=None)
 
 
 def test_every_poll_uses_a_new_nonce() -> None:
@@ -616,6 +637,91 @@ def test_confirm_false_on_anything_else(outcome: object) -> None:
     assert _client(_Touka(other=outcome)).confirm("job1") is False
 
 
+# --- 啟動前向 Touka 確認 ``run``（ADR-0353 PR 4c-1） ---
+
+RUN_NONCE = "r" * 22
+
+
+def _yes(request: urllib.request.Request, **changes: object) -> bytes:
+    """Touka 說要（``changes`` 改其中幾欄）。"""
+    asked = json.loads(request.data)  # type: ignore[arg-type]
+    answer = {"act": "run_confirm", "job": "job1", **asked, "start": True, **changes}
+    return json.dumps(answer).encode()
+
+
+def _stamped(request: urllib.request.Request, body: bytes, key: bytes = KEY) -> _Response:
+    nonce = json.loads(request.data)["helper_nonce"]  # type: ignore[arg-type]
+    stamp = sign_run_confirm(key, nonce=nonce, body=body)
+    return _Response(body=body, headers={SIGNATURE_HEADER: stamp})
+
+
+def test_confirming_a_run_asks_with_both_numbers_and_takes_a_stamped_yes() -> None:
+    touka = _Touka(other=lambda request: _stamped(request, _yes(request)))
+    client = _client(touka)
+    assert client.confirm_run("job1", RUN_NONCE) is True
+    assert client.confirm_run("job1", RUN_NONCE) is True
+    assert touka.paths() == ["/hello", "/jobs/job1/confirm"] * 2
+    sent = [json.loads(touka.calls[n][0].data) for n in (1, 3)]  # type: ignore[arg-type]
+    assert all(set(one) == {"nonce", "helper_nonce"} for one in sent)
+    assert [one["nonce"] for one in sent] == [RUN_NONCE, RUN_NONCE]
+    assert sent[0]["helper_nonce"] != sent[1]["helper_nonce"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"act": "poll"},
+        {"job": "job2"},
+        {"nonce": "s" * 22},
+        {"helper_nonce": "s" * 22},
+        {"start": False},
+        {"start": 1},
+        {"start": "true"},
+        {"start": None},
+        {"more": 1},
+    ],
+)
+def test_a_stamped_answer_to_something_else_is_a_no(changes: dict[str, object]) -> None:
+    touka = _Touka(other=lambda request: _stamped(request, _yes(request, **changes)))
+    assert _client(touka).confirm_run("job1", RUN_NONCE) is False
+
+
+def _changed_after(request: urllib.request.Request) -> _Response:
+    reply = _stamped(request, _yes(request, start=False))
+    reply.body = reply.body.replace(b"false", b"true")
+    return reply
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        _Response(),  # 現在的 Touka：沒有章
+        lambda request: _Response(body=_yes(request)),
+        lambda request: _signed_bytes(request, _yes(request)),  # poll 的章不能互用
+        lambda request: _stamped(request, _yes(request), bytes(32)),
+        # 先說不要、又說要
+        lambda request: _stamped(
+            request, _yes(request, start=False).replace(b"false", b'false, "start": true')
+        ),
+        _changed_after,
+        lambda request: _stamped(request, _yes(request) + b" " * 5000),  # 太長，讀不完整
+        lambda request: _stamped(request, b"[]"),
+        lambda request: _stamped(request, b"yes"),
+        _http_error(410),
+        _http_error(401),
+        TimeoutError(),
+    ],
+)
+def test_without_a_stamped_yes_it_is_a_no(other: object) -> None:
+    assert _client(_Touka(other=other)).confirm_run("job1", RUN_NONCE) is False
+
+
+def test_an_odd_job_number_is_not_sent() -> None:
+    touka = _Touka()
+    assert _client(touka).confirm_run("../x", RUN_NONCE) is False
+    assert touka.calls == []
+
+
 @pytest.mark.parametrize(
     "hello",
     [
@@ -630,6 +736,7 @@ def test_requests_with_the_token_are_not_sent_without_a_good_hello(hello: object
     touka = _Touka(hello=hello)
     client = _client(touka)
     assert client.confirm("job1") is False
+    assert client.confirm_run("job1", RUN_NONCE) is False
     assert client.result("job1", result_payload("ok")) is False
     assert client.report_folders({"x": 1}) is False
     assert set(touka.paths()) == {"/hello"}
@@ -908,6 +1015,7 @@ def test_slow_confirm_result_and_report_give_up(where: str) -> None:
     with _SlowTouka(answer) as server:
         client = _client_for(server)
         assert _quickly(lambda: client.confirm("abc123")) is False
+        assert _quickly(lambda: client.confirm_run("abc123", RUN_NONCE)) is False
         assert _quickly(lambda: client.result("abc123", {"ok": True})) is False
         assert _quickly(lambda: client.report_folders({})) is False
 

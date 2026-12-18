@@ -15,7 +15,12 @@ import re
 from dataclasses import replace
 from typing import TYPE_CHECKING, Final
 
-from touka_local.protocol import DECIDED_BY_MODES, DECIDED_BY_OPEN_REQUEST, DECIDED_BY_RUN
+from touka_local.protocol import (
+    DECIDED_BY_MODES,
+    DECIDED_BY_OPEN_REQUEST,
+    DECIDED_BY_RUN,
+    RUN_CONFIRM,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -217,12 +222,20 @@ def sign_hello(key: bytes, *, nonce: str, protocol: int) -> str:
     return _sign(_channel_key(key), {"act": ACT_HELLO, "hn": nonce, "protocol": protocol})
 
 
+def _sign_body(key: bytes, act: str, nonce: str, body: bytes) -> str:
+    """回覆原文的章。綁這一次的隨機數，舊回覆不能重播；``act`` 不同就不能互用。"""
+    fields = {"act": act, "body": hashlib.sha256(body).hexdigest(), "hn": nonce}
+    return _sign(_channel_key(key), fields)
+
+
 def sign_poll(key: bytes, *, nonce: str, body: bytes) -> str:
-    """Poll 回覆原文的章，和 Touka 相同的算法。綁這次 poll 的隨機數，舊回覆不能重播。"""
-    return _sign(
-        _channel_key(key),
-        {"act": ACT_POLL, "body": hashlib.sha256(body).hexdigest(), "hn": nonce},
-    )
+    """Poll 回覆原文的章，和 Touka 相同的算法。"""
+    return _sign_body(key, ACT_POLL, nonce, body)
+
+
+def sign_run_confirm(key: bytes, *, nonce: str, body: bytes) -> str:
+    """啟動前向 Touka 確認，回覆原文的章（ADR-0353 PR 4c-1；Touka 端 PR 6）。"""
+    return _sign_body(key, RUN_CONFIRM, nonce, body)
 
 
 def _channel_stamp_ok(
@@ -248,6 +261,13 @@ def hello_proof_ok(key: bytes | None, nonce: str, protocol: int, proof: str) -> 
 def poll_signature_ok(key: bytes | None, nonce: str, body: bytes, signature: str) -> bool:
     """Poll 回覆的原文是不是 Touka 為這次 poll 蓋的章。不對就整份不用。"""
     return _channel_stamp_ok(key, nonce, signature, lambda k: sign_poll(k, nonce=nonce, body=body))
+
+
+def run_confirm_signature_ok(key: bytes | None, nonce: str, body: bytes, signature: str) -> bool:
+    """啟動前的確認，回覆的原文是不是 Touka 為這一次問的蓋的章。"""
+    return _channel_stamp_ok(
+        key, nonce, signature, lambda k: sign_run_confirm(k, nonce=nonce, body=body)
+    )
 
 
 def split_pairing_code(code: str) -> tuple[str, bytes | None]:

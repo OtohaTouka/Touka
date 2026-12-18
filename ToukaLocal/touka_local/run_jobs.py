@@ -8,12 +8,13 @@
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, NoReturn
 
 from touka_local.cage_boot import check_command
 from touka_local.errors import Refused
-from touka_local.paths import MAX_REQUEST_PATH_CHARS, check_segment_syntax
+from touka_local.paths import MAX_REQUEST_PATH_CHARS, check_segment_syntax, same_path
 from touka_local.protocol import (
     ACCOUNT_MARK,
     DECIDED_BY_HELPER_PROMPT,
@@ -29,10 +30,13 @@ from touka_local.signing import run_signature_ok
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from touka_local.grants import GrantBook
     from touka_local.protocol import Job
-    from touka_local.run_until import RunUntil
+    from touka_local.run_until import RunUntil, RunWindow
 
 _RUN: Final = "run"
+# 用過的一次性號碼記這麼多個；忘掉的再送來，Touka 的確認也會說不要
+REMEMBERED_NUMBERS: Final = 1024
 # 為什麼要人按：Touka 給的代碼，用逗號隔開；沒有就是空字串
 _REASONS: Final = re.compile(r"(?:[a-z_]{1,64}(?:,[a-z_]{1,64}){0,7})?")
 
@@ -46,6 +50,12 @@ class RunSources:
     until: RunUntil
     # 開著的租約的（編號、帳號標記）
     lease: Callable[[], tuple[str, str] | None]
+    grants: GrantBook
+    # Touka 資料夾的權限，當場看一次；沒問題是 None
+    folder_now: Callable[[], str | None]
+    closing: Callable[[], bool]
+    # 向 Touka 確認（工作編號、一次性號碼）
+    confirm: Callable[[str, str], bool]
 
 
 class RunJobs:
@@ -53,6 +63,9 @@ class RunJobs:
 
     def __init__(self, sources: RunSources) -> None:
         self._from = sources
+        self._lock = threading.Lock()
+        # 正在核對的與用過的一次性號碼。這一版只放記憶體：重開後重送，也只會再被拒絕一次
+        self._numbers: dict[str, None] = {}
 
     def handle(self, job: Job) -> NoReturn:
         """核對一件工作；這一版一定丟 ``Refused``。"""
@@ -65,10 +78,40 @@ class RunJobs:
         check_command(args["command"])
         if not self._from.following():
             raise Refused("run_needs_window")
-        self._check_stamp(job, args)
-        self._check_lease(args)
+        number = self._check_stamp(job, args)
+        self._take(number)
+        asked = False
+        try:
+            window = self._check_lease(args)
+            self._check_folder(args)
+            if self._from.closing():
+                raise Refused("helper_closing")
+            asked = True
+            if not self._from.confirm(job.id, number):
+                raise Refused("run_not_confirmed")
+            if self._from.until.look() != window:
+                # 等 Touka 回答的時候停過，就算現在又好了
+                raise Refused("run_paused")
+        finally:
+            if not asked:
+                self._give_back(number)
 
-    def _check_stamp(self, job: Job, args: dict[str, str]) -> None:
+    def _take(self, number: str) -> None:
+        """號碼當場佔住：同一張章同時送兩次，也只有一件往下走。"""
+        with self._lock:
+            if number in self._numbers:
+                raise Refused("run_repeated")
+            self._numbers[number] = None
+            while len(self._numbers) > REMEMBERED_NUMBERS:
+                del self._numbers[next(iter(self._numbers))]
+
+    def _give_back(self, number: str) -> None:
+        """還沒問過 Touka 就被拒的，號碼還能用；問過之後不管回什麼都算用掉。"""
+        with self._lock:
+            self._numbers.pop(number, None)
+
+    def _check_stamp(self, job: Job, args: dict[str, str]) -> str:
+        """章與誰決定的都對，回一次性號碼。"""
         key = self._from.key()
         if key is None:
             raise Refused("needs_new_pairing")
@@ -76,8 +119,9 @@ class RunJobs:
             raise Refused("bad_signature")
         if job.decision.decided_by == DECIDED_BY_HELPER_PROMPT or args["reasons"]:
             raise Refused("run_needs_window")
+        return job.decision.nonce
 
-    def _check_lease(self, args: dict[str, str]) -> None:
+    def _check_lease(self, args: dict[str, str]) -> RunWindow:
         # 先看能不能跑、再看是哪一個租約：中間換了租約，次數一定不同
         window = self._from.until.look()
         lease = self._from.lease()
@@ -87,6 +131,27 @@ class RunJobs:
             raise Refused("run_other_lease")
         if not window.allowed:
             raise Refused("run_paused")
+        return window
+
+    def _check_folder(self, args: dict[str, str]) -> None:
+        grants, name = self._from.grants, args["folder"].casefold()
+        grant = next(
+            (
+                one
+                for one in grants.grants()
+                if one.name.casefold() == name and same_path(one.path, args["path"])
+            ),
+            None,
+        )
+        if grant is None:
+            raise Refused("not_open")
+        if not grant.executable:
+            raise Refused("run_not_executable")
+        # 位置規則、籠子能用、根目錄的權限還是它的（讀磁碟）
+        if not grants.is_usable(grant):
+            raise Refused("run_folder_paused")
+        if self._from.folder_now() is not None:
+            raise Refused("run_touka_folder")
 
 
 def _texts(args: dict[str, Any]) -> dict[str, str]:
