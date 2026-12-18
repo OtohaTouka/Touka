@@ -100,12 +100,14 @@ class _ObjectAttributes(ctypes.Structure):
     )
 
 
-def _check(ok: object, what: str) -> None:
+def check(ok: object, what: str) -> None:
+    """系統呼叫回報失敗就丟 ``OSError``，帶它的錯誤碼。"""
     if not ok:
         raise OSError(ctypes.get_last_error(), what)
 
 
-def _declare(function: Any, result: Any, *arguments: Any) -> None:
+def declare(function: Any, result: Any, *arguments: Any) -> None:
+    """宣告一個系統呼叫的型別。"""
     function.argtypes, function.restype = arguments, result
 
 
@@ -124,23 +126,21 @@ class WindowsCageApi:
         )
         block, out = ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
         ntdll = ctypes.WinDLL("ntdll")
-        _declare(ntdll.NtOpenFile, ctypes.c_long, block, number, block, block, number, number)
-        _declare(ntdll.RtlNtStatusToDosError, number, ctypes.c_long)
-        _declare(kernel32.CloseHandle, flag, handle)
-        _declare(kernel32.LocalFree, block, block)
-        _declare(kernel32.GetFileInformationByHandle, flag, handle, block)
-        _declare(kernel32.GetFileInformationByHandleEx, flag, handle, ctypes.c_int, block, number)
-        _declare(
-            kernel32.GetFinalPathNameByHandleW, number, handle, wintypes.LPWSTR, number, number
-        )
-        _declare(advapi32.GetKernelObjectSecurity, flag, handle, number, block, number, block)
-        _declare(advapi32.SetKernelObjectSecurity, flag, handle, number, block)
+        declare(ntdll.NtOpenFile, ctypes.c_long, block, number, block, block, number, number)
+        declare(ntdll.RtlNtStatusToDosError, number, ctypes.c_long)
+        declare(kernel32.CloseHandle, flag, handle)
+        declare(kernel32.LocalFree, block, block)
+        declare(kernel32.GetFileInformationByHandle, flag, handle, block)
+        declare(kernel32.GetFileInformationByHandleEx, flag, handle, ctypes.c_int, block, number)
+        declare(kernel32.GetFinalPathNameByHandleW, number, handle, wintypes.LPWSTR, number, number)
+        declare(advapi32.GetKernelObjectSecurity, flag, handle, number, block, number, block)
+        declare(advapi32.SetKernelObjectSecurity, flag, handle, number, block)
         from_text = advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW
-        _declare(from_text, flag, text, number, out, block)
+        declare(from_text, flag, text, number, out, block)
         to_text = advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW
-        _declare(to_text, flag, block, number, number, out, block)
-        _declare(advapi32.ConvertSidToStringSidW, flag, block, out)
-        _declare(advapi32.FreeSid, block, block)
+        declare(to_text, flag, block, number, number, out, block)
+        declare(advapi32.ConvertSidToStringSidW, flag, block, out)
+        declare(advapi32.FreeSid, block, block)
         self.ntdll: Any = ntdll
         self.kernel32: Any = kernel32
         self.advapi32: Any = advapi32
@@ -153,12 +153,12 @@ class WindowsCageApi:
         sid, text = ctypes.c_void_p(), ctypes.c_void_p()
         place, words = ctypes.POINTER(ctypes.c_void_p), wintypes.LPCWSTR
         create = userenv.CreateAppContainerProfile
-        _declare(create, ctypes.c_long, words, words, words, ctypes.c_void_p, wintypes.DWORD, place)
+        declare(create, ctypes.c_long, words, words, words, ctypes.c_void_p, wintypes.DWORD, place)
         code = create(name, name, "Touka local helper", None, 0, ctypes.byref(sid))
         if code != 0:
             raise OSError(code & _HRESULT_MASK, name)
         try:
-            _check(advapi32.ConvertSidToStringSidW(sid, ctypes.byref(text)), name)
+            check(advapi32.ConvertSidToStringSidW(sid, ctypes.byref(text)), name)
             return self._take_text(text)
         finally:
             advapi32.FreeSid(sid)
@@ -166,7 +166,7 @@ class WindowsCageApi:
     def delete_identity(self, name: str) -> None:
         """刪身分，連同 Windows 替它建的資料夾與登錄；本來就沒有也算好了。"""
         userenv = ctypes.WinDLL("userenv")
-        _declare(userenv.DeleteAppContainerProfile, ctypes.c_long, wintypes.LPCWSTR)
+        declare(userenv.DeleteAppContainerProfile, ctypes.c_long, wintypes.LPCWSTR)
         code = userenv.DeleteAppContainerProfile(name) & _HRESULT_MASK
         if code != 0 and code not in _IDENTITY_ABSENT:
             raise OSError(code, name)
@@ -219,14 +219,14 @@ class WindowsCageApi:
         """SDDL 轉成二進位；用完要 ``free``。"""
         advapi32, out = self.advapi32, ctypes.c_void_p()
         convert = advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW
-        _check(convert(text, _SDDL_REVISION, ctypes.byref(out), None), "sddl")
+        check(convert(text, _SDDL_REVISION, ctypes.byref(out), None), "sddl")
         return out
 
     def text_of(self, descriptor: Any, what: int = _OWNER_AND_DACL) -> str:
         """二進位轉成 SDDL：擁有者與權限表。"""
         advapi32, out = self.advapi32, ctypes.c_void_p()
         convert = advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW
-        _check(convert(descriptor, _SDDL_REVISION, what, ctypes.byref(out), None), "sddl")
+        check(convert(descriptor, _SDDL_REVISION, what, ctypes.byref(out), None), "sddl")
         return self._take_text(out)
 
     def free(self, block: ctypes.c_void_p) -> None:
@@ -255,17 +255,17 @@ class WindowsItem:
         if found.dwFileAttributes & _FILE_ATTRIBUTE_REPARSE_POINT:
             read_tag = kernel32.GetFileInformationByHandleEx
             size = ctypes.sizeof(tag)
-            _check(read_tag(handle, _FILE_ATTRIBUTE_TAG_INFO, ctypes.byref(tag), size), "tag")
+            check(read_tag(handle, _FILE_ATTRIBUTE_TAG_INFO, ctypes.byref(tag), size), "tag")
         self.tag = int(tag.dwReparseTag)
         buffer = ctypes.create_unicode_buffer(_MAX_PATH_CHARS)
         length = kernel32.GetFinalPathNameByHandleW(handle, buffer, _MAX_PATH_CHARS, 0)
-        _check(0 < length < _MAX_PATH_CHARS, "final path")
+        check(0 < length < _MAX_PATH_CHARS, "final path")
         self.final = buffer.value.removeprefix(_LONG_PREFIX)
 
     def _information(self) -> _FileInformation:
         kernel32, found = self._api.kernel32, _FileInformation()
         done = kernel32.GetFileInformationByHandle(self._handle, ctypes.byref(found))
-        _check(done, "information")
+        check(done, "information")
         return found
 
     def links(self) -> int:
@@ -297,6 +297,6 @@ class WindowsItem:
             done = advapi32.SetKernelObjectSecurity(
                 self._handle, DACL_SECURITY_INFORMATION, descriptor
             )
-            _check(done, "set permissions")
+            check(done, "set permissions")
         finally:
             self._api.free(descriptor)

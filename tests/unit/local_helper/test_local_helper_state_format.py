@@ -18,13 +18,14 @@ from touka_local import (
     exec_records,
     lease,
     operations,
+    run_records,
     settings,
     update_choices,
 )
 from touka_local.executable_scan import AutoRunItem
 
 PACKAGE = Path(__file__).resolve().parents[3] / "ToukaLocal" / "touka_local"
-WRITERS = {"durable_write_text", "durable_replace_text"}
+WRITERS = {"durable_write_text", "durable_replace_text", "append_line"}
 
 # 寫紀錄的每一個函式 → 內容的指紋（不含說明與註解）。多一個、少一個、寫的東西變了都會紅
 _WRITTEN: dict[str, str] = {
@@ -34,6 +35,8 @@ _WRITTEN: dict[str, str] = {
     "lease.py:LeaseBook._flush": "8673031c5f834940",
     "operations.py:Operations._write_journal": "7ca7f06cb648cf11",
     "rollback.py:VersionBook._point_to": "69648841ec019832",
+    "run_records.py:CageRuns._save": "d1022a888151fd0c",
+    "run_records.py:RunLog._write": "77d17f28c7c0e1b5",
     "settings.py:save_settings": "6964949009beb621",
     "settings.py:save_decision_key": "ff3e312d02d8fa3f",
     "settings.py:save_mode_following": "8967a9d5b446606e",
@@ -42,12 +45,13 @@ _WRITTEN: dict[str, str] = {
 }
 # 不直接寫檔，但決定寫進去什麼；資料夾的權限與 Windows 裡的身分也算（ADR-0353 PR 4b）
 _SHAPES: dict[str, str] = {
-    "cage_api.py:WindowsCageApi.create_identity": "00c66cacba398a67",
-    "cage_api.py:WindowsCageApi.delete_identity": "7d556e9ec33ca7b0",
-    "cage_api.py:WindowsItem.set_permissions": "de1636af23dbf4f5",
+    "cage_api.py:WindowsCageApi.create_identity": "7d025a788583f739",
+    "cage_api.py:WindowsCageApi.delete_identity": "b4e39bc83efd338c",
+    "cage_api.py:WindowsItem.set_permissions": "89e7ff15920ce200",
     "cage_folder.py:cage_sid": "e1f38267980db138",
     "cage_folder.py:new_cage_name": "8425247efb960c46",
     "cage_folder.py:permission_table": "bd753df3606114b4",
+    "cage_launch.py:Desks._let_in": "ee9bf63c7bd50196",
     "cages.py:cage_entry": "5f63add0e492f515",
     "grants.py:_entry": "2d3ab05f7f4ce1cd",
     "lease.py:_text_for": "7701d84c3438a170",
@@ -55,10 +59,12 @@ _SHAPES: dict[str, str] = {
     "operations.py:Operations.apply": "3819f3769037adce",
     "operations.py:Operations._run_item": "a14a564a235591e4",
     "operations.py:Operations.undo": "373e823961846f71",
+    "run_records.py:RunLog.start": "ca86996bb5a1c80d",
+    "run_records.py:RunLog._end": "7ddc145de0b115b5",
     "../install.py:update_settings": "a02c330943dbb25b",
 }
 _NAMES = {
-    "state format": 2,
+    "state format": 3,
     "settings": "settings.json",
     "grants": "grants.json",
     "key": "decision_key",
@@ -67,6 +73,8 @@ _NAMES = {
     "lease": ("lease.json", 4),
     "revoked": ("exec_revoked.json", 1),
     "baselines": ("exec_baseline", 1),
+    "cage runs": ("cage_runs.json", 1),
+    "run log": "runs",
     "journal": ".json",
     "update": "update.json",
 }
@@ -175,6 +183,8 @@ def test_the_names_and_formats_are_known() -> None:
         "lease": (lease.LEASE_FILE, lease._FORMAT),
         "revoked": (exec_records.REVOKED_FILE, exec_records._FORMAT),
         "baselines": (exec_records.BASELINE_FOLDER, exec_records._FORMAT),
+        "cage runs": (run_records.CAGE_RUNS_FILE, run_records._FORMAT),
+        "run log": run_records.RUNS_FOLDER,
         "journal": operations._JOURNAL_SUFFIX,
         "update": update_choices.UPDATE_FILE,
     } == _NAMES

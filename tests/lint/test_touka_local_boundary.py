@@ -48,10 +48,15 @@ GUARDED_NAMES = frozenset({COMMAND_CHECK, PATTERN_NAME, "re"})
 WINDOWS_ONLY_FILE = "winapi.py"
 # 只管籠子：建刪身分、資料夾的權限（ADR-0353 PR 4b）
 CAGE_ONLY_FILE = "cage_api.py"
+# 只開籠子程式、只找與結束籠子程式（ADR-0353 PR 4c-2）
+LAUNCH_ONLY_FILE = "cage_launch_api.py"
+SWEEP_ONLY_FILE = "cage_sweep_api.py"
+# 籠子裡先跑的那段 PowerShell：它的 ``::`` 看起來像 Tcl 命名空間。只有這一個檔，碰不到畫面
+POWERSHELL_FILE = "cage_boot.py"
 # 只有這幾個檔能匯入的模組；從別的模組身上拿（winapi.ctypes、connection.http）也不行。
 # 連出去的路只有兩條：connection.py 連本機的 Touka，updater.py 連 GitHub 官方頁面（ADR-0358）
 FILE_ONLY_MODULES = {
-    "ctypes": frozenset({WINDOWS_ONLY_FILE, CAGE_ONLY_FILE}),
+    "ctypes": frozenset({WINDOWS_ONLY_FILE, CAGE_ONLY_FILE, LAUNCH_ONLY_FILE, SWEEP_ONLY_FILE}),
     "http": frozenset({"connection.py", "updater.py"}),
     "ssl": frozenset({"updater.py"}),
     "urllib": frozenset({"connection.py"}),
@@ -534,7 +539,8 @@ def _other_violations(path: Path, node: ast.AST) -> list[str]:
     where = f"{path.name}:{getattr(node, 'lineno', 0)}"
     if isinstance(node, ast.Constant) and node.value in NAME_FIELDS:
         return [f"{where} 不能用字串指到 {node.value}"]
-    if isinstance(node, ast.Constant) and _names_a_tcl_namespace(node.value):
+    tcl = isinstance(node, ast.Constant) and _names_a_tcl_namespace(node.value)
+    if tcl and path.name != POWERSHELL_FILE:
         return [f"{where} 不能寫 Tcl 命名空間裡的名字"]
     if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name in NAME_FIELDS:
         return [f"{where} 不能定義叫 {node.name} 的方法"]
@@ -1578,6 +1584,17 @@ _CAGE_STEPS = {
         ("cage_api.py", "WindowsItem.__init__"),
     },
 }
+
+
+def test_the_powershell_goes_only_into_the_cage() -> None:
+    """那個檔的字串不照 Tcl 的規則查：所以它不能匯入別的，內容也只交給開籠子的地方。"""
+    sources = {path.name: path.read_text(encoding="utf-8") for path in _sources()}
+    tree = ast.parse(sources[POWERSHELL_FILE])
+    imports = [n for n in ast.walk(tree) if isinstance(n, ast.Import | ast.ImportFrom)]
+    modules = {name for node in imports for name in _imported_modules(node)}
+    assert modules == {"__future__", "hashlib", "typing", "touka_local.errors", "touka_local.paths"}
+    users = {name for name, text in sources.items() if "boot_script" in text}
+    assert users == {POWERSHELL_FILE, "cage_launch.py"}
 
 
 @pytest.mark.parametrize("name", sorted(_CAGE_STEPS))

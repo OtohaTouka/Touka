@@ -1,0 +1,113 @@
+"""開程式用的系統呼叫，在真的 Windows 上只試不留痕跡的（ADR-0353 PR 4c-2）。
+
+讀權限、看自己的權杖、建一個空的 Job、管線。建桌面、改 WinSta0、建籠子程序是 Owner 同意的實測才做。
+"""
+
+from __future__ import annotations
+
+import sys
+
+import pytest
+
+if sys.platform != "win32":
+    pytest.skip("Windows only", allow_module_level=True)
+
+from touka_local import acl, winapi
+from touka_local.cage_launch import DEFAULT_DESK, INPUT_DESK, JobLimits
+from touka_local.cage_launch_api import WindowsLaunchApi
+
+ME = winapi.current_user_sid()
+
+
+@pytest.fixture(scope="module")
+def api() -> WindowsLaunchApi:
+    return WindowsLaunchApi()
+
+
+def test_my_own_token_is_read(api: WindowsLaunchApi) -> None:
+    facts = api.myself()
+    assert (facts.package, facts.capabilities) == ("", frozenset())
+    assert facts.integrity.startswith("S-1-16-")
+    assert 23 in facts.privileges
+    assert len(facts.login) == 16
+    assert all(sid.startswith("S-1-5-5-") for sid in api.my_logon())
+    assert facts.deny_only.isdisjoint(api.my_logon())
+    assert api.myself() == facts
+
+
+def test_the_window_station_is_read_and_would_be_put_back_the_same(api: WindowsLaunchApi) -> None:
+    security = api.station_security()
+    table = acl.table_in(security)
+    assert table is not None
+    rows = acl.entries(table)
+    mine = acl.allow(ME, 0x20327)
+    made = acl.table_in(acl.with_table(security, acl.table([*rows, mine])))
+    assert made is not None
+    assert acl.entries(made) == [*rows, mine]
+    owner, group, _label, _table = acl.parts_of(security)
+    assert acl.parts_of(acl.with_table(security, table))[:2] == (owner, group)
+
+
+def test_what_i_can_reach_myself(api: WindowsLaunchApi) -> None:
+    """我自己打得開自己的桌面：問法對的話，結果一定不是零；換成空的權限表就是零。"""
+    token = api.asking_token(api.kernel32.GetCurrentProcess())
+    try:
+        default = api.desk_security(DEFAULT_DESK)
+        assert default is not None
+        assert api.rights(token, default, acl.DESK_RIGHTS) & 0x1FF == 0x1FF
+        station = api.station_security()
+        assert api.rights(token, station, acl.STATION_MAPPING) & 0x20327 == 0x20327
+        table = acl.table_in(station)
+        assert table is not None
+        others = acl.with_table(station, acl.desktop_default(table))
+        assert api.rights(token, others, acl.DESK_RIGHTS) != 0
+        nobody = acl.with_table(default, acl.table([]))
+        assert api.rights(token, nobody, acl.DESK_RIGHTS) & 0x1FF == 0
+        stranger = acl.table([acl.allow("S-1-5-21-1-2-3-1001", 0xF01FF)])
+        fresh = acl.descriptor("S-1-5-21-1-2-3-1001", stranger)
+        assert api.rights(token, fresh, acl.DESK_RIGHTS) == 0
+    finally:
+        api.close(token)
+
+
+def test_the_screen_may_be_out_of_reach(api: WindowsLaunchApi) -> None:
+    """鎖定畫面時是 None；其他時候讀得到。兩種都不丟例外。"""
+    screen = api.desk_security(INPUT_DESK)
+    assert screen is None or acl.table_in(screen) is not None
+
+
+def test_this_computer(api: WindowsLaunchApi) -> None:
+    assert api.memory() > 1024**3
+    assert api.windows_folder().casefold().endswith("\\windows")
+    assert all(name.startswith("\\Device\\") for name in api.drives().values())
+    assert all(sid.startswith("S-1-15-2-") for sid in api.loopback_exempt())
+
+
+def test_an_empty_job_keeps_its_limits(api: WindowsLaunchApi) -> None:
+    limits = JobLimits(0x2000 | 0x8 | 0x400 | 0x200 | 0x20, 32, 0x4000, 2 * 1024**3, 0xFF)
+    job = api.make_job(limits)
+    try:
+        assert api.job_count(job) == 0
+        assert api.job_members(job) == frozenset()
+        assert not api.in_job(api.kernel32.GetCurrentProcess(), job)
+        api.end_job(job)
+    finally:
+        api.close(job)
+
+
+def test_a_pipe_takes_the_whole_command_before_anyone_reads(api: WindowsLaunchApi) -> None:
+    read, write = api._pipe(64 * 1024)
+    data = b"x" * (16 * 1024 + 100)
+    try:
+        assert api.read(read, 4096) == b""
+        api._write(write, data)
+        assert api.read(read, 4096) == data[:4096]
+        api.close(write)
+        write = 0
+        assert api.read(read, 64 * 1024) == data[4096:]
+        # 另一端關了、也讀完了
+        assert api.read(read, 4096) is None
+    finally:
+        for handle in (read, write):
+            if handle:
+                api.close(handle)

@@ -160,15 +160,22 @@ class FakeClock:
 
 @pytest.fixture(autouse=True)
 def _no_real_identities(monkeypatch: pytest.MonkeyPatch) -> None:
-    """測試不建也不刪真的 AppContainer 身分（ADR-0353 PR 4b）；那是 Owner 同意的實測才做的事。"""
+    """測試不建也不刪真的 AppContainer 身分（ADR-0353 PR 4b），不建桌面、不改 WinSta0、不在籠子裡開
+    程式（PR 4c-2）；那是 Owner 同意的實測才做的事。"""
     if sys.platform != "win32":
         return
 
-    def never(_self: object, name: str) -> str:
-        raise AssertionError(name)
+    def never(_self: object, *given: object) -> str:
+        raise AssertionError(given)
 
-    for work in ("create_identity", "delete_identity"):
-        monkeypatch.setattr(f"touka_local.cage_api.WindowsCageApi.{work}", never)
+    for work in (
+        "cage_api.WindowsCageApi.create_identity",
+        "cage_api.WindowsCageApi.delete_identity",
+        "cage_launch_api.WindowsLaunchApi.make_desk",
+        "cage_launch_api.WindowsLaunchApi.set_station_security",
+        "cage_launch_api.WindowsLaunchApi.start",
+    ):
+        monkeypatch.setattr(f"touka_local.{work}", never)
 
 
 @pytest.fixture

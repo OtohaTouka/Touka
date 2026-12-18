@@ -1,6 +1,7 @@
 """小幫手能叫的 Win32 函式與 DLL 是一份白名單（ADR-0353 PR 3b）.
 
-能用 ctypes 的檔案（ADR-0312）：``winapi.py``，和只管籠子的 ``cage_api.py``（ADR-0353 PR 4b）。
+能用 ctypes 的檔案（ADR-0312）：``winapi.py``；只管籠子資料夾與身分的 ``cage_api.py``（ADR-0353
+PR 4b）；只開籠子程式的 ``cage_launch_api.py``、只找與結束它們的 ``cage_sweep_api.py``（PR 4c-2）。
 每個檔各有一份名單：改權限、建身分的函式不會因此在 ``winapi.py`` 也能用。新的系統呼叫一定要改
 名單，審查看得到。會改資料夾權限或系統設定的，舊版收不回：先想 ``STATE_FORMAT`` 要不要加一
 （ADR-0358）。會往下傳的 ``SetSecurityInfo``、``SetNamedSecurityInfo`` 不能加：還沒核對過的連結
@@ -80,10 +81,76 @@ CAGE_FUNCTIONS = frozenset(
         "DeleteAppContainerProfile",
     }
 )
+LAUNCH_DLLS = frozenset({"kernel32", "advapi32", "user32", "firewallapi"})
+LAUNCH_FUNCTIONS = frozenset(
+    {
+        "CloseHandle",
+        "GetCurrentProcess",
+        "GlobalMemoryStatusEx",
+        "GetSystemWindowsDirectoryW",
+        "QueryDosDeviceW",
+        # 誰可以連回這台電腦自己：只讀名單
+        "NetworkIsolationGetAppContainerConfig",
+        "GetProcessHeap",
+        "HeapFree",
+        # Job
+        "CreateJobObjectW",
+        "SetInformationJobObject",
+        "QueryInformationJobObject",
+        "TerminateJobObject",
+        "IsProcessInJob",
+        # 管線
+        "CreatePipe",
+        "SetHandleInformation",
+        "WriteFile",
+        "ReadFile",
+        "PeekNamedPipe",
+        # 開程式：只有用降級的權杖這一種
+        "InitializeProcThreadAttributeList",
+        "UpdateProcThreadAttribute",
+        "DeleteProcThreadAttributeList",
+        "CreateProcessAsUserW",
+        "ResumeThread",
+        "GetExitCodeProcess",
+        # 權杖與「碰得到什麼」
+        "OpenProcessToken",
+        "GetTokenInformation",
+        "CreateRestrictedToken",
+        "DuplicateTokenEx",
+        "AccessCheck",
+        # 桌面與 WinSta0
+        "CreateDesktopExW",
+        "OpenDesktopW",
+        "OpenInputDesktop",
+        "CloseDesktop",
+        "OpenWindowStationW",
+        "CloseWindowStation",
+        "GetUserObjectSecurity",
+        "SetUserObjectSecurity",
+    }
+)
+SWEEP_DLLS = frozenset({"kernel32", "advapi32", "ntdll"})
+SWEEP_FUNCTIONS = frozenset(
+    {
+        "CloseHandle",
+        "GetCurrentProcessId",
+        "ProcessIdToSessionId",
+        "OpenProcess",
+        "GetProcessTimes",
+        "OpenProcessToken",
+        "GetTokenInformation",
+        "NtQuerySystemInformation",
+        "NtOpenDirectoryObject",
+        # 只有這個檔能結束 Job 以外的程序
+        "TerminateProcess",
+    }
+)
 # 檔案 →（DLL、函式）
 ALLOWED = {
     "winapi.py": (ALLOWED_DLLS, ALLOWED_FUNCTIONS),
     "cage_api.py": (CAGE_DLLS, CAGE_FUNCTIONS),
+    "cage_launch_api.py": (LAUNCH_DLLS, LAUNCH_FUNCTIONS),
+    "cage_sweep_api.py": (SWEEP_DLLS, SWEEP_FUNCTIONS),
 }
 BANNED_CTYPES_ATTRIBUTES = frozenset(
     {
@@ -116,7 +183,7 @@ def _dll_names(tree: ast.AST) -> set[str]:
     """拿來放 DLL 的變數與屬性：指派、加型別的指派、``:=`` 拿到 ``ctypes.WinDLL(...)`` 的，
     用 DLL 名稱命名的（含 ``self.kernel32``），以及從這些換個名字（``k2 = kernel32``）的。
     這是擋不小心的寫法，不是擋刻意繞過。"""
-    names = set(ALLOWED_DLLS | CAGE_DLLS)
+    names = set(ALLOWED_DLLS | CAGE_DLLS | LAUNCH_DLLS | SWEEP_DLLS)
     while True:
         before = len(names)
         for node in ast.walk(tree):
@@ -242,6 +309,16 @@ def test_only_listed_functions_and_dlls_are_used(file: str) -> None:
         ("winapi.py", "ctypes.WinDLL('ntdll')"),
         ("cage_api.py", "self.kernel32.WriteFile"),
         ("cage_api.py", "ctypes.WinDLL('user32')"),
+        # 不用降級的權杖開程式、把程式叫到使用者的畫面、結束別的程序、切換畫面
+        ("cage_launch_api.py", "self.kernel32.CreateProcessW"),
+        ("cage_launch_api.py", "self.advapi32.CreateProcessWithTokenW"),
+        ("cage_launch_api.py", "self.kernel32.TerminateProcess"),
+        ("cage_launch_api.py", "self.kernel32.OpenProcess"),
+        ("cage_launch_api.py", "self.user32.SwitchDesktop"),
+        ("cage_launch_api.py", "self.user32.SetThreadDesktop"),
+        ("cage_sweep_api.py", "self.kernel32.SetKernelObjectSecurity"),
+        ("cage_sweep_api.py", "self.kernel32.ReadProcessMemory"),
+        ("cage_sweep_api.py", "ctypes.WinDLL('user32')"),
     ],
 )
 def test_each_file_has_its_own_list(file: str, call: str) -> None:

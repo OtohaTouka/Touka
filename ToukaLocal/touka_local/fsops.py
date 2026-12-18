@@ -11,12 +11,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterator, Mapping
 
 Clock = Callable[[], float]
 
 TEMPORARY_SUFFIX: Final = ".new"
 _PREVIOUS_SUFFIX: Final = ".old"
+_INVALID: Final = 22
+# 附加的紀錄一行最長多少：指令 16 KiB，跳脫後最多三倍，加上路徑
+_LONGEST_LINE: Final = 256 * 1024
 # 雲端佔位檔：內容不在這台電腦上，一碰就開始下載
 _PLACEHOLDER_ATTRIBUTES: Final = stat.FILE_ATTRIBUTE_OFFLINE | 0x40000 | 0x400000
 
@@ -179,6 +182,44 @@ def read_durable_text(path: Path) -> str:
         return path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return temporary_path(path).read_text(encoding="utf-8")
+
+
+def append_line(path: Path, line: bytes) -> None:
+    """接一行、落盤（跑過什麼的紀錄，ADR-0353 PR 4c-2）。
+
+    上次寫到一半、沒有換行的那一截先切掉：留著的話，這一行會接在它後面，兩行都讀不懂。
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("ab+") as handle:
+        size = handle.seek(0, os.SEEK_END)
+        start = max(0, size - _LONGEST_LINE)
+        handle.seek(start)
+        last = handle.read().rfind(b"\n")
+        if last < 0 and start:
+            raise OSError(_INVALID, "no line end", str(path))
+        handle.truncate(start + last + 1)
+        handle.write(line + b"\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def whole_lines(path: Path) -> Iterator[bytes]:
+    """一行一行讀，不含換行；結尾寫到一半的不算。沒有這個檔就是沒有。"""
+    if not path.exists():
+        return
+    with path.open("rb") as handle:
+        for line in handle:
+            if line.endswith(b"\n"):
+                yield line[:-1]
+
+
+def keep_newest(folder: Path, count: int) -> None:
+    """資料夾裡只留最近改過的幾個檔；刪不掉的下次再刪。"""
+    if folder.exists():
+        files = sorted(folder.iterdir(), key=lambda file: file.stat().st_mtime, reverse=True)
+        for old in files[count:]:
+            with contextlib.suppress(OSError):
+                old.unlink()
 
 
 def set_aside(path: Path) -> None:
