@@ -214,6 +214,11 @@ def test_ci_runs_the_eslint_ratchet_after_installing_the_frontend() -> None:
     assert not any("braces" in run for _, run in steps), "ADR-0282 retired the braces backport"
 
 
+def _actions(job: dict[str, Any]) -> list[str]:
+    """The actions a job uses, without their pinned commits (dependency updates move those)."""
+    return [step["uses"].split("@")[0] for step in job["steps"] if "uses" in step]
+
+
 def test_ci_pytest_carries_the_ruff_and_pyrefly_ratchets() -> None:
     """The ratchets run inside the suite, so the suite itself has to run (next test)."""
     assert (ROOT / "tests/lint/test_ruff_ratchet.py").is_file()
@@ -236,22 +241,22 @@ def test_ci_runs_the_whole_suite_split_over_machines() -> None:
         {"run": "npm run install:controlled", "working-directory": "ToukaIDE"},
         {"run": FULL_PYTEST},
     ]
-    assert [step["uses"].split("@")[0] for step in job["steps"] if "uses" in step] == [
-        "actions/checkout",
-        "astral-sh/setup-uv",
-        "actions/setup-node",
-    ]
+    assert _actions(job) == ["actions/checkout", "astral-sh/setup-uv", "actions/setup-node"]
 
 
-def test_ci_full_pytest_checks_out_the_whole_history() -> None:
-    """一行指令的 commit 要在 CI 核對（ADR-0329）；淺層 clone 會讓那幾條安靜地跳過。"""
-    checkouts = [
-        step
-        for step in _jobs()["pytest"]["steps"]
-        if step.get("uses", "").startswith("actions/checkout@")
-    ]
-    assert len(checkouts) == 1
-    assert checkouts[0].get("with", {}).get("fetch-depth") == 0
+def test_ci_checks_out_the_commit_under_test() -> None:
+    """``ref`` or ``sparse-checkout`` would test other code, or only some of it, and stay green.
+
+    pytest 要完整歷史：一行指令的 commit 要在 CI 核對（ADR-0329），淺層 clone 會讓那幾條安靜地跳過。
+    """
+    expected = {
+        "lint": {"persist-credentials": False},
+        "pytest": {"persist-credentials": False, "fetch-depth": 0},
+    }
+    for name, options in expected.items():
+        checkout = _jobs()[name]["steps"][0]
+        assert set(checkout) == {"uses", "with"}, name
+        assert checkout["with"] == options, name
 
 
 def test_ci_asks_the_zone_tripwire_to_check_its_allowances() -> None:
@@ -283,6 +288,7 @@ def test_ci_lint_job_runs_the_quick_checks() -> None:
         *({"run": f"uv run --no-sync python -B scripts/{script}.py"} for script in scripts),
     ]
     assert FULL_RUN_ENV in allowances["env"]  # 整步由上一條測試釘住
+    assert _actions(job) == ["actions/checkout", "astral-sh/setup-uv"]
 
 
 def test_ci_required_check_needs_every_shard_and_lint_to_succeed() -> None:
