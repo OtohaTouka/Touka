@@ -802,7 +802,8 @@ _LEASE_CONFIRM: Final = (
     "那些程式在隔離環境裡跑，改不到你其他的資料夾，但擋不住：\n"
     "・上網，包括把那個資料夾裡的東西傳出去\n"
     "・佔用處理器、顯示卡和磁碟空間\n"
-    "・讀環境變數，以及 Windows 和你裝的程式存在登錄檔裡的設定\n"
+    "・讀環境變數，以及 Windows 和你裝的程式存在登錄檔裡的設定與使用紀錄"
+    "（例如最近開過的檔案、「執行」打過的指令）\n"
     "・解除配對之後，正在跑的最多還會跑 10 分鐘{variables}\n\n"
     "7 天後自動結束，隨時可以從系統匣收回。"
 )
@@ -825,7 +826,7 @@ _LEASE_CONFIRM_PATH_CHARS: Final = 80
 _PROGRAM_NAME_CHARS: Final = 40
 _NOT_STOPPED: Final = (
     "{path} 裡的程式還沒停乾淨{names}。先不跑新的，也不能開租約。小幫手會一直再試；"
-    "一直停不掉就登出 Windows 再登入。"
+    "一直停不掉就登出 Windows 再登入，還是不行就重開機。"
 )
 LEASE_STOPPED_TEXT: Final = "已全部停止：租約收回了，靈魂的程式和正在做的這批也停下了。"
 _LEASE_EVENTS: Final = {

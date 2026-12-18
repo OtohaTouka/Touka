@@ -58,7 +58,7 @@
     "touka_local/update_text.py": "8512cfb8855ba8ed22d25c1679d32d8085987b05f1db6dfe026de6cd314fd9c7",
     "touka_local/updater.py": "79a711d52a8ca0e52097795ee2a87d4285a8e8e8c2c699f7aad65136f2b6813b",
     "touka_local/versions.py": "9a1a8d8ca8ee37d9e6f36fcde5d2718de2744e1606434395ccd016acab4d29db",
-    "touka_local/view.py": "e9e3c1f995d038928685c65e82fb64f021dbe5a659b9e048c9d4dc17b8606aae",
+    "touka_local/view.py": "55d2cf2526c4c474557a0bf7a4b5e565c60a4fd8f0dca3ca30d229a92f75109a",
     "touka_local/winapi.py": "be579b9bf835d99f8125c2a07d1494e4735f9e3e9c3c530e5f0cb14c3da834ab"
   }
 }
