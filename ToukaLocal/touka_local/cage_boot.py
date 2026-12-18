@@ -61,8 +61,8 @@ NOT_RECEIVED: Final = 191
 #   是常事，留在原地往下跑，下一行的 rm 會刪錯地方
 # - 完整路徑會讓 PowerShell 不再檢查「目前的位置不能刪」，rm、mv、rni 自己查（ToukaKeep）
 # - PowerShell 走到 touka: 的最上層就停住不報錯，``ls .. | rm`` 會變成刪裡面的：ls、cp 這幾個
-#   只檢查有沒有走出去，參數不動（ToukaStays）。``>``、Out-File、mkdir 與 Test-Path 沒有檢查：
-#   往上走會落在裡面
+#   只檢查有沒有走出去，參數不動（ToukaStays）。沒列的（``>``、Out-File、mkdir、Test-Path、
+#   Export-Csv 等）沒有檢查：往上走會落在裡面
 # $PWD 與 Get-Location 給真的路徑（$PWD 是文字，沒有 Provider）。這些函式與 touka: 指令看得到、
 # 也改得掉：只是讓日常指令照常，擋不擋得住是籠子的事
 _BOOT: Final = r"""
@@ -170,7 +170,8 @@ function Get-Location{
  [void](New-PSDrive touka FileSystem $env:TOUKA_FOLDER -Scope Global)
  $moves='Set-Location','Push-Location','Pop-Location'
  $turn=$moves+'Get-Item','Move-Item','Remove-Item','Rename-Item','Resolve-Path'
- $look='Get-ChildItem','Get-Content','Copy-Item','New-Item','Set-Content','Add-Content','Clear-Content'
+ $pipe='Get-ChildItem','Copy-Item','Get-Content','Convert-Path'
+ $look=$pipe+'New-Item','Set-Content','Add-Content','Clear-Content'
  foreach($n in $turn+$look){
   $c=New-Object Management.Automation.CommandMetadata (Get-Command $n -CommandType Cmdlet)
   $t=[Management.Automation.ProxyCommand]::Create($c)
@@ -180,6 +181,9 @@ function Get-Location{
    'if($PSBoundParameters.ContainsKey($k)){'+
    $(if($look -contains $n){'ToukaStays'}else{'$PSBoundParameters[$k]=ToukaGiven '+$n})+
    ' $k $PSBoundParameters[$k]}};'+$stop+'$wrappedCmd = ')
+  if($pipe -contains $n){$t=$t.Replace('$steppablePipeline.Process($_)',
+   'if($_ -is [string] -and $MyInvocation.ExpectingInput){ToukaStays Path $_};'+
+   '$steppablePipeline.Process($_)')}
   if($turn -contains $n){$t=$t.Replace('.Process($_)',
    '.Process($(if($MyInvocation.ExpectingInput){ToukaGiven '+$n+' - $_}else{$_}))')}
   if($stop){$t=$t.Replace('line.End()','line.End();$global:PWD=Get-Location')}

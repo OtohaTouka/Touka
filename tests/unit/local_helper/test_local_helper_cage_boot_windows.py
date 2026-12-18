@@ -230,6 +230,9 @@ _REFUSED = (
     ("", "ls ..\\sub | rm -Recurse"),
     ("sub", 'ls "$undef\\sub" | rm -Recurse'),
     ("sub", "ls deep\\..\\..\\..\\data1 | rm"),
+    ("", "'..' | ls | rm -Recurse"),
+    ("", "'..\\sub' | ls | rm -Recurse"),
+    ("", "Convert-Path ..\\sub | rm -Recurse"),
     ("", "cp b.txt ..\\a.txt"),
     ("", "cp b.txt \\a.txt"),
     ("", "'x' | sc ..\\a.txt"),
@@ -270,6 +273,9 @@ _TOUCHED = (
     ("", "cd (gi sub).PSPath; rm keep.txt", "sub\\keep.txt"),
     ("", "Set-StrictMode -Version Latest; rvpa b.txt | rm", "b.txt"),
     ("sub", "ls ..\\*.txt | rm", "a.txt b.txt"),
+    ("", "'data1' | ls | rm", "data1\\one.txt"),
+    ("", "Convert-Path b.txt | rm", "b.txt"),
+    ("", "'..\\x' | sc a.txt", "a.txt"),
     ("sub", "cp ..\\a.txt ..\\c.txt", "a.txt c.txt"),
     ("", "cd env:; cd -LiteralPath $env:TOUKA_FOLDER; rm a.txt", "a.txt"),
     ("", "rm 'data[1]\\one.txt'", "data1\\one.txt"),
@@ -299,6 +305,7 @@ def test_nothing_but_what_was_meant_is_touched(tmp_path: Path, out_of_sight: Pat
         given = framed("$WhatIfPreference=$true; " + command)
         code, out = _run(tmp_path / str(at), given, out_of_sight, place)
         said = "\n".join(line for line in out.splitlines() if line.startswith("What"))
+        said = said.replace("touka:\\", f"{out_of_sight}\\")
         assert said.count(":\\") == said.count(str(out_of_sight)), command
         return code, re.findall(re.escape(f"{out_of_sight}\\") + r"([^\s\"”]+)", said)
 
