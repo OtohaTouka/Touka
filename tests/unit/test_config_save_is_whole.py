@@ -303,6 +303,23 @@ def test_a_folder_that_takes_no_new_file_still_gets_the_keys(
     assert "in place" in caplog.text
 
 
+def test_a_full_disk_never_empties_the_env_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """建不了新檔的原因是磁碟滿時，就地寫會先把原檔清空."""
+    path = _env(tmp_path)
+
+    def _full(*_args: Any, **_kwargs: Any) -> Any:
+        raise DiskFullError(28, "No space left on device")
+
+    monkeypatch.setattr("tempfile.mkstemp", _full)
+
+    with pytest.raises(DiskFullError):
+        atomic_file.replace_env_text(path, "NEW=1\n")
+
+    assert path.read_text(encoding="utf-8") == "KEEP=1\n"
+
+
 def test_a_linked_env_file_stays_a_link(tmp_path: Path) -> None:
     real = tmp_path / "real.env"
     real.write_text("KEEP=1\n", encoding="utf-8")
@@ -414,3 +431,11 @@ def test_remembering_a_working_model_never_breaks_the_reply(
     monkeypatch.setattr("os.fsync", _fail)
 
     brain_persistence.record_working_brain(ARIA, "m2")
+
+
+def test_a_model_name_that_cannot_be_written_never_breaks_the_reply(box: Path) -> None:
+    before = _brain(box).read_bytes()
+
+    brain_persistence.record_working_brain(ARIA, "model-\ud800")
+
+    assert (box / "vault" / "brain_settings.json").read_bytes() == before

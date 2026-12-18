@@ -141,7 +141,11 @@ export function useMcpSettings() {
       const res = await fetchTouka(proxyUrl, "/v1/mcp/ui/config", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mcpServers: newConfig, remove_invalid: removeInvalid }),
+        // 有點名才送：舊版後端不認得這個欄位，會整個拒絕。
+        body: JSON.stringify({
+          mcpServers: newConfig,
+          ...(removeInvalid.length > 0 && { remove_invalid: removeInvalid }),
+        }),
       });
       if (res.ok) {
         // 形狀 SSOT＝InstalledMcpConfig：此處原本就地重刻一個窄型別，已因此漏掉

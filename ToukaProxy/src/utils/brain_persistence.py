@@ -59,7 +59,7 @@ def _save_settings(settings: dict[str, Any]) -> None:
     """將大腦設定寫回檔案系統；寫不進去就丟 ``PERSISTENCE_ERROR`` (Private DRY helper)。"""
     try:
         resource_manager.write_json(_get_settings_path(), settings)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:  # ValueError：名稱裡有寫不成 UTF-8 的字
         logger.exception("Error saving brain_settings")
         raise ToukaException(ErrorCode.PERSISTENCE_ERROR) from exc
 

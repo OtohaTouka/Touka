@@ -117,7 +117,7 @@
 - 設定頁存檔算出的網址和目前不同時（改網址、新增、勾選、停用、刪除），`saveConnections` 回 `false` 並跳確認，確認後才走 `switchProxy`：探測新網址（`isProxyReachable`，不帶憑證，要符合 `validHealth`）→ 向舊後端登出所有地方（`logoutTouka(舊網址, signal, 'everywhere')`）→ `publishConnections` → AuthGuard 回登入頁。切換時不呼叫 `POST /v1/ui/connections`。探測失敗只顯示錯誤，清單與登入都不變。
 - 同網址存檔照舊 `POST /v1/ui/connections`；網址比對經 `normalizeProxyUrl`，尾斜線與 `/v1` 不算換網址，`localhost` 換 `127.0.0.1` 算。
 - `GET /v1/ui/connections` 的回應經 `keepActiveProxy`：算出的網址和目前不同時，Proxy 項目留本機的，其他連線用後端的。回應到達時網址已換就丟棄。
-- 設定檔讀不出來（ADR-0361）：連線、MCP、機器人三個設定 hook 最近一次讀取失敗時給 `loadProblem`（MCP 是 `mcpLoadProblem`），頁面用 `ConfigProblemNotice` 說明並可重讀，讀到之前不送存檔；換網址照常。訊息一律經 `error_handler.getConfigProblem`。MCP 看不懂的幾台由 `InvalidMcpServers` 列出，按刪除才放進 `remove_invalid`。
+- 設定檔讀不出來（ADR-0361）：連線、MCP、機器人三個設定 hook 最近一次讀取失敗時給 `loadProblem`（MCP 是 `mcpLoadProblem`），頁面用 `ConfigProblemNotice` 說明並可重讀，讀到之前不送存檔；換網址照常。群聊白名單頁（`useGroupSettings`）用提示說明，讀到之前同樣不送。訊息一律經 `error_handler.getConfigProblem`。MCP 看不懂的幾台由 `InvalidMcpServers` 列出，按刪除才放進 `remove_invalid`。
 - `AuthContext` 在網址移動時（這個分頁的事件，或別的分頁改了清單、清掉 storage）向舊後端登出並清卡。
 - 換網址是真的登出：這個帳號在舊後端所有裝置都要重新登入（打 `/auth/logout/all`，舊版後端回 404 時改打 `/auth/logout`；ADR-0336）。成功時沒有提示（Toaster 隨登出卸載），登入與註冊頁顯示目前的網址（`app.login_page.connected_to`）。
 

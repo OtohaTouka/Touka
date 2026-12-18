@@ -50,6 +50,15 @@ describe('ConnectionsTab (Baseline)', () => {
         expect(mockUseConnectionSettings.fetchConnections).toHaveBeenCalledTimes(1);
     });
 
+    it('「刷新系統資訊」也重讀這一頁，錯誤才會消失（ADR-0361）', () => {
+        const onRefresh = vi.fn();
+        render(<ConnectionsTab isSystemRefreshing={false} onRefresh={onRefresh} />);
+        mockUseConnectionSettings.fetchConnections.mockClear();
+        fireEvent.click(screen.getByRole('button', { name: '刷新系統資訊' }));
+        expect(onRefresh).toHaveBeenCalledTimes(1);
+        expect(mockUseConnectionSettings.fetchConnections).toHaveBeenCalledTimes(1);
+    });
+
     it('renders existing connections', () => {
         render(<ConnectionsTab isSystemRefreshing={false} onRefresh={() => {}} />);
         expect(screen.getAllByText(/Alpha/i)).not.toHaveLength(0);

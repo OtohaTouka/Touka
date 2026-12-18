@@ -19,11 +19,12 @@ import shutil
 import uuid
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
 from src.config import get_config_dir
+from src.core.exceptions import ErrorCode, ToukaException
 from src.main import app
 from src.models.identity import AgentIdentity
 from src.services.auth_service import AuthService
@@ -196,6 +197,22 @@ def test_row1_human_changes_choice_switches_brain(human_admin):
     assert _brain() == NEW
     assert _stored_model() == NEW
     assert _persona() == "新人格"
+
+
+def test_a_failed_switch_can_be_tried_again(human_admin, monkeypatch):
+    """換不成就說換不成；再存一次要真的換，不能因為「你指定的」已經是新值就略過（ADR-0361）。"""
+    _soul(CHOSEN, CHOSEN)
+    with monkeypatch.context() as broken:
+        broken.setattr(
+            "src.utils.brain_persistence._save_settings",
+            MagicMock(side_effect=ToukaException(ErrorCode.PERSISTENCE_ERROR)),
+        )
+        first = _save(human_admin, NEW)
+    assert first.json()["detail"]["code"] == "PERSISTENCE_ERROR"
+    assert _brain() == CHOSEN
+
+    assert _save(human_admin, NEW).status_code == 200
+    assert _brain() == NEW
 
 
 def test_row2_unchanged_choice_keeps_brain_switched_by_model(human_admin):

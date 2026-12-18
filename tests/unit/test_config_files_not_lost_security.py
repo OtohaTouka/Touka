@@ -17,7 +17,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
-from src.routers import bots, connections, mcp
+from src.routers import bots, connections, group_settings, mcp
 from src.services import settings_snapshot_service as snapshots
 from src.services.agent_service import AgentService
 from src.services.bot_service import bot_service
@@ -42,6 +42,7 @@ GOOD = {
     "connections.json": {"connections": [CONNECTION]},
     "bots.json": {"discord": [BOT], "telegram": []},
     "server_config.json": {"mcpServers": {"old": SERVER}},
+    "group_whitelist.json": {"ToukaSoul": {"小愛": "Aria", HIDDEN: "Bea"}},
 }
 HUB_ENTRY = {
     "id": "curated-demo",
@@ -89,21 +90,24 @@ def box(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(connections.model_manager, "invalidate_custom_routes", lambda *_a: None)
     monkeypatch.setattr(bot_service, "config_path", tmp_path / "bots.json")
     monkeypatch.setattr(bot_service, "reload_bots", AsyncMock())
+    monkeypatch.setattr(
+        group_settings, "_get_whitelist_path", lambda: tmp_path / "group_whitelist.json"
+    )
     monkeypatch.setattr(mcp, "get_mcp_config_path", lambda: tmp_path / "server_config.json")
     monkeypatch.setattr(mcp, "get_mcp_hub_path", lambda: tmp_path / "mcp_hub.json")
     monkeypatch.setattr(system_tools, "get_config_dir", lambda: tmp_path)
     monkeypatch.setattr(snapshots, "_RELOADERS", {})
-    for module in (bots, connections, mcp):
+    for module in (bots, connections, group_settings, mcp):
         monkeypatch.setattr(module, "notify_config_change", lambda *_a: None)
     return tmp_path
 
 
 @pytest.fixture
 def client(box: Path) -> TestClient:
-    """只掛這三個路由的小程式；``box`` 先把路徑指到 tmp."""
+    """只掛這幾個路由的小程式；``box`` 先把路徑指到 tmp."""
     del box
     app = FastAPI()
-    for module in (bots, connections, mcp):
+    for module in (bots, connections, group_settings, mcp):
         app.include_router(module.router)
     app.dependency_overrides[get_verified_identity] = lambda: OWNER
     return TestClient(app, raise_server_exceptions=False)
@@ -125,6 +129,7 @@ PAGES = {
     "connections": ("connections.json", "/ui/connections", [NEW_CONNECTION]),
     "bots": ("bots.json", "/bots", {"discord": [NEW_BOT], "telegram": []}),
     "mcp": ("server_config.json", "/mcp/ui/config", {"mcpServers": {"new": {"command": "npx"}}}),
+    "group": ("group_whitelist.json", "/group/whitelist", {"ToukaSoul": {"new": "Aria"}}),
 }
 
 
@@ -194,6 +199,8 @@ BAD_INSIDE = {
     "bots-misspelt": ("bots", {"discrod": [BOT]}, "discord"),
     "servers-list": ("mcp", {"mcpServers": [SERVER]}, "mcpServers"),
     "servers-misspelt": ("mcp", {"mcpservers": {"old": SERVER}}, "mcpServers"),
+    "aliases-text": ("group", {"ToukaSoul": HIDDEN}, "ToukaSoul"),
+    "alias-number": ("group", {"ToukaSoul": {"小愛": 5}, "note": HIDDEN}, "ToukaSoul.小愛"),
 }
 
 
@@ -237,6 +244,18 @@ def test_bot_settings_readable_today_stay_readable(
     assert stopped.config_ok
 
 
+@pytest.mark.parametrize("method", ["get", "post"])
+def test_one_misspelt_platform_keeps_its_bots(box: Path, client: TestClient, method: str) -> None:
+    """另一個平台是對的，所以檔案照樣能用；讀取會補 id 寫回，存檔整份寫回，都不能丟掉它."""
+    telegram = [{"token": "t", "agent_id": "Aria", "enabled": True}]
+    (box / "bots.json").write_text(json.dumps({"discrod": [BOT], "telegram": telegram}), "utf-8")
+
+    reply = client.get("/bots") if method == "get" else client.post("/bots", json=PAGES["bots"][2])
+
+    assert reply.status_code == 200
+    assert json.loads((box / "bots.json").read_text(encoding="utf-8"))["discrod"] == [BOT]
+
+
 # ── 不是設定頁的寫入者 ──────────────────────────────────────────────────────────
 
 
@@ -269,12 +288,15 @@ async def test_adding_a_server_refuses_a_broken_file(
     assert path.read_bytes() == before
 
 
-@pytest.mark.parametrize("how", BROKEN)
+@pytest.mark.parametrize("how", [*BROKEN, "misspelt"])
 async def test_syncing_the_hub_never_drops_the_built_in_entries(
     box: Path, monkeypatch: pytest.MonkeyPatch, how: str
 ) -> None:
     path = box / "mcp_hub.json"
-    path.write_bytes(before := BROKEN[how]({"hub": [{**HUB_ENTRY, "note": HIDDEN}]}))
+    entries = [{**HUB_ENTRY, "note": HIDDEN}]
+    misspelt = json.dumps({"hubs": entries}).encode()
+    before = misspelt if how == "misspelt" else BROKEN[how]({"hub": entries})
+    path.write_bytes(before)
     service = _hub(box)
     monkeypatch.setattr(
         service, "fetch_official_servers", AsyncMock(return_value=[{"id": "o", "name": "Other"}])
@@ -405,16 +427,15 @@ def test_merging_skips_only_the_section_it_cannot_read(
     box: Path, monkeypatch: pytest.MonkeyPatch, how: str, dry_run: bool
 ) -> None:
     path = box / "connections.json"
-    if how == "locked":
-        lock(monkeypatch, path)
-    else:
+    if how != "locked":
         path.write_bytes(BROKEN[how](GOOD[path.name]))
-    before = (box / path.name).stat().st_size, how == "locked" or path.read_bytes()
+    before = path.read_bytes()
+    with monkeypatch.context() as patch:
+        if how == "locked":
+            lock(patch, path)
+        result = snapshots.apply_snapshot(INCOMING, mode="merge", dry_run=dry_run)
 
-    result = snapshots.apply_snapshot(INCOMING, mode="merge", dry_run=dry_run)
-
-    monkeypatch.undo()
-    assert (path.stat().st_size, how == "locked" or path.read_bytes()) == before
+    assert path.read_bytes() == before
     assert result["applied"] == ["mcp_servers"]
     assert any("connections.json" in warning for warning in result["warnings"])
     assert HIDDEN not in json.dumps(result, ensure_ascii=False)

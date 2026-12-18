@@ -436,6 +436,10 @@ async def update_soul(
         await session_service.invalidate_agent_sessions(identity)
     had_config = resource_manager.exists(agent_dir / "config.json")
     resource_manager.make_dir(agent_dir)
+    # 先換模型再寫設定檔：換不成時「你指定的」還是舊值，再存一次才會真的再換（ADR-0361）。
+    if switch_to is not None:
+        set_active_brain(identity, switch_to)
+        logger.info("🧠 Brain for soul %s set to chosen model %s", soul_id, switch_to)
     # 寫入走 soul_io 受認可通道（原子寫＋自動 .bak 備份；Soul Protection 原語不弱化）。
     if config_data is not None:
         config_data["base_model"] = new_model
@@ -457,10 +461,6 @@ async def update_soul(
         identity, "soul.md", data.persona
     ):
         raise ToukaException(ErrorCode.SOUL_WRITE_FAILED)
-
-    if switch_to is not None:
-        set_active_brain(identity, switch_to)
-        logger.info("🧠 Brain for soul %s set to chosen model %s", soul_id, switch_to)
 
     logger.info("✨ Updated soul data for %s", soul_id)
     return {"status": "success", "soul_id": soul_id}

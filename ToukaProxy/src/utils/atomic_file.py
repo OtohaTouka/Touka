@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import logging
 import os
 import stat
@@ -21,6 +22,8 @@ RETRY_WHEN_IN_USE = sys.platform == "win32"
 """只有 Windows 的「拒絕」可能只是檔案剛好被別的程式開著；Linux 上就是沒有權限，重試沒有用。"""
 REPLACE_ATTEMPTS = 5
 _FIRST_PAUSE_SECONDS = 0.01  # 之後每次加倍，合計約 0.15 秒（和 AuthService 寫 users.json 相同）
+
+_NO_NEW_FILE = {errno.EACCES, errno.EPERM, errno.EROFS}
 
 _pause = time.sleep
 
@@ -50,7 +53,9 @@ def replace_env_text(path: Path, text: str) -> None:
         handle, name = tempfile.mkstemp(
             dir=str(target.parent), prefix=f"{target.name}.", suffix=".tmp"
         )
-    except OSError:
+    except OSError as exc:
+        if exc.errno not in _NO_NEW_FILE:  # 例如磁碟滿了：就地寫會先把原檔清空
+            raise
         logger.warning("No new file can be made next to the settings file; writing it in place.")
         with target.open("w", encoding="utf-8") as file:
             file.write(text)

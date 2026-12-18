@@ -64,7 +64,7 @@ export function ConnectionsTab({ isSystemRefreshing, onRefresh }: Props) {
                 <h4 className="text-sm font-bold text-foreground">{t('settings.connections_tab.heading')}</h4>
                 <Button
                     variant="outline"
-                    onClick={onRefresh}
+                    onClick={() => { onRefresh(); void fetchConnections(); }}
                     disabled={isSystemRefreshing}
                     className="flex items-center gap-2 text-sm px-6 h-11 rounded-full font-bold transition-all shadow-sm active:scale-95 border-primary/20 bg-primary/5 text-primary hover:bg-primary/10"
                 >

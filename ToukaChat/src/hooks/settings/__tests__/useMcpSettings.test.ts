@@ -178,7 +178,7 @@ describe('設定檔讀不出來或有幾台看不懂（ADR-0361）', () => {
 
     await act(async () => { await result.current.saveMcpConfig({ good, more: good }); });
 
-    expect(JSON.parse(mockFetch.mock.calls[0][2].body)).toEqual({ mcpServers: { good, more: good }, remove_invalid: [] });
+    expect(JSON.parse(mockFetch.mock.calls[0][2].body)).toEqual({ mcpServers: { good, more: good } });
     expect(result.current.invalidMcpServers).toEqual([broken]);
   });
 

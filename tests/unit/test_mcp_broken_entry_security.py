@@ -94,6 +94,45 @@ def test_the_others_are_loaded(path: Path, how: str, caplog: pytest.LogCaptureFi
     assert ("'broken'" in caplog.text) is (how in NOT_LOADED)
 
 
+def test_a_broken_source_of_a_delegated_server_still_stops_everything(path: Path) -> None:
+    """例外：委派授權的來源看不懂時不能猜，維持全部不載入（ADR-0361 決定 4）."""
+    source = {
+        "url": "https://mcp.example.test/mcp",
+        "auth_mode": "oauth_user",
+        "auth_profile_id": "interactive-profile",
+    }
+    target = {
+        **source,
+        "auth_mode": "oauth_client_credentials",
+        "workload_authority_kind": "owner_delegation",
+        "workload_delegation_id": "delegation-1",
+        "workload_source_installation_id": "source",
+    }
+    registry = ProtocolRegistry(str(path))
+    write(path, source=source, target=target, good=GOOD)
+    registry.load_config()
+    assert set(registry.servers) == {"source", "target", "good"}
+
+    write(path, source={**source, "args": "x"}, target=target, good=GOOD)
+    registry.load_config()
+
+    assert registry.servers == {}
+
+
+def test_the_tool_guide_lists_the_others(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write(path, broken=HIDDEN, good=GOOD)
+    seen: list[str] = []
+    monkeypatch.undo()
+    monkeypatch.setattr("src.services.skill_service.get_config_dir", lambda: path.parent)
+    monkeypatch.setattr(
+        "src.services.skill_service._xml_server_entry", lambda name, _cmd: seen.append(name) or name
+    )
+
+    skill_service.sync_system_dispatcher()
+
+    assert seen == ["good"]
+
+
 def test_a_file_that_is_not_json_still_loads_nothing(path: Path) -> None:
     path.write_text("{", encoding="utf-8")
     registry = ProtocolRegistry(str(path))
@@ -207,18 +246,67 @@ def test_repairing_keeps_the_tool_limits_that_can_be_read(path: Path, client: Te
     assert (after["enabled_tools"], after["disabled_tools"]) == (["read"], ["write"])
 
 
-async def test_the_kept_one_keeps_its_isolation_record(path: Path, client: TestClient) -> None:
-    write(path, broken=PAGE_ONLY["extra-key"][0], good=GOOD)
-    store = McpIsolationStore(path.parent)
-    service = MCPHubService(hub_path=str(path.parent / "hub.json"), config_path=str(path))
-    service.register_server("made", "python", ["s.py"])
-    before = store.load().records
+@pytest.mark.parametrize(
+    "limit",
+    [
+        {"disabled_tools": "create_refund"},
+        {"disabled_tools": ["create_refund", 5]},
+        {"enabled_tools": "read"},
+        {"enabled_tools": ["read", None]},
+        {"vault_jail_arg": 5},
+        {"capability_policy": ["sampling"]},
+    ],
+    ids=lambda limit: f"{next(iter(limit))}-{type(next(iter(limit.values()))).__name__}",
+)
+def test_a_limit_written_wrong_is_never_dropped(
+    path: Path, client: TestClient, limit: dict[str, Any]
+) -> None:
+    """限制寫錯型別時不能當成沒有限制：那台會開始跑，而且工具全開.
 
-    client.post("/mcp/ui/config", json={"mcpServers": {"good": GOOD}})
+    舊分頁也會走到這裡：頁面先開著、有人手改了檔，接著在頁面切換別台，同名的會一起送來。
+    """
+    write(path, broken={"command": "npx", "args": [], **limit}, good=GOOD)
+    before = path.read_bytes()
+    stale = {"command": "npx", "args": [], "enabled_tools": None, "disabled_tools": []}
+
+    reply = client.post("/mcp/ui/config", json={"mcpServers": {"good": GOOD, "broken": stale}})
+
+    detail = reply.json()["detail"]
+    assert (reply.status_code, detail["code"]) == (409, "CONFIG_UNREADABLE")
+    assert detail["where"].startswith(f"mcpServers.broken.{next(iter(limit))}")
+    assert path.read_bytes() == before
+
+
+def test_one_bad_value_does_not_clear_the_other_keys(path: Path, client: TestClient) -> None:
+    write(path, broken={"command": "npx", "args": [], "env": {"TOKEN": HIDDEN, "PORT": 80}})
+    stale = {"command": "npx", "args": [], "env": {"TOKEN": MASK, "PORT": MASK}}
+
+    reply = client.post("/mcp/ui/config", json={"mcpServers": {"broken": stale}})
+
+    assert reply.status_code == 200, reply.text
+    assert saved(path)["broken"]["env"] == {"TOKEN": HIDDEN, "PORT": ""}
+
+
+@pytest.mark.parametrize("sent", ["another", "itself"])
+def test_the_isolation_record_stays(path: Path, client: TestClient, sent: str) -> None:
+    """紀錄說它是代理人自己建的；弄丟了會被當成第三方，隔離變寬."""
+    service = MCPHubService(hub_path=str(path.parent / "hub.json"), config_path=str(path))
+    for name in ("broken", "gone"):
+        service.register_server(name, "python", ["s.py"])
+    store = McpIsolationStore(path.parent)
+    before = store.load().records["broken"]
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["mcpServers"]["broken"]["type"] = "stdio"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    body = (
+        {"good": GOOD} if sent == "another" else {"broken": {"command": "python", "args": ["s.py"]}}
+    )
+
+    assert client.post("/mcp/ui/config", json={"mcpServers": body}).status_code == 200
 
     after = store.load().records
-    assert after.get("broken") == before.get("broken")
-    assert "made" not in after
+    assert after["broken"] == before
+    assert "gone" not in after
 
 
 # ── 其他寫入者：一台帶 ``type`` 不能擋住它們 ───────────────────────────────────

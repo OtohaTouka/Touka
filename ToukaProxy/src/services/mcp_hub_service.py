@@ -190,7 +190,9 @@ class MCPHubService:
             return {"status": "no_update", "synced": 0}
 
         # 保留本地策展 (first-party) 條目，使其不被外部清單覆寫
-        existing = config_document.read_for_update(self.hub_path)
+        existing = config_document.read_for_update(
+            self.hub_path, lambda document: config_document.require_any_key(document, ("hub",))
+        )
         curated = [s for s in existing.get("hub", []) if s.get("source") == "curated"]
 
         # 策展優先合併 (以 name.lower() 為去重 key)；缺 name 的損毀條目跳過不中斷整批

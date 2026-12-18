@@ -777,14 +777,26 @@ def _split_servers(
     return understood, invalid
 
 
-def _readable_part(entry: dict[str, Any]) -> dict[str, Any]:
-    """看不懂的條目裡讀得懂的欄位：修好它時要帶過去的工具限制、隔離政策與程式身分。"""
+_FROM_THE_PAGE = {"command", "args", "env", "url", "headers", "enabled"}
+"""修好一台時由請求決定的欄位；其餘（工具限制、隔離、授權…）要從磁碟帶過去。"""
+
+
+def _before_repair(name: str, entry: dict[str, Any]) -> dict[str, Any]:
+    """送來同名的一台要修好它時，當作「原本的」條目。
+
+    要帶過去的欄位寫錯型別就拒絕存檔：當成沒有的話，停用的工具會被打開（ADR-0361）。
+    """
     try:
         MCPServerItem.model_validate(entry)
     except ValidationError as exc:
-        bad = {error["loc"][0] for error in exc.errors() if error["loc"]}
-        return {key: value for key, value in entry.items() if key not in bad}
-    return entry
+        for error in exc.errors():
+            field = error["loc"][0] if error["loc"] else None
+            if field in MCPServerItem.model_fields and field not in _FROM_THE_PAGE:
+                where = config_document.place(("mcpServers", name, *error["loc"]))
+                raise config_document.unreadable(get_mcp_config_path(), where) from None
+    env = entry.get("env")
+    strings = {k: v for k, v in env.items() if isinstance(v, str)} if isinstance(env, dict) else {}
+    return {**entry, "env": strings}
 
 
 def _is_human_requester(identity: AgentIdentity) -> bool:
@@ -827,7 +839,7 @@ async def save_mcp_config(
         if name not in config.mcpServers and name not in config.remove_invalid
     }
     existing_servers = {name: on_disk[name] for name in understood} | {
-        name: _readable_part(on_disk[name])
+        name: _before_repair(name, on_disk[name])
         for name in invalid
         if name in config.mcpServers and isinstance(on_disk[name], dict)
     }

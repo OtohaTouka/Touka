@@ -286,7 +286,7 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 
 | 弱點 | 修正與驗證 |
 |---|---|
-| 設定檔壞了一個字或當下讀不到時，存連線、機器人、MCP 設定，靈魂裝技能，匯入設定，都會當成空的整份寫回：金鑰、其他 MCP 伺服器與它們停用的工具一起消失。MCP 有一台寫錯時，設定頁顯示空清單，接著存檔就刪掉全部；警告把整個條目（可能有金鑰）寫進紀錄檔。存檔寫到一半出錯會留下半截的檔 | 讀不出來就拒絕寫回並說出哪個檔、哪裡，不帶內容；寫錯的那台照原樣保留，點名才刪；存檔改成先寫好新檔再換過去。`tests/unit/test_config_files_not_lost_security.py`、`test_mcp_broken_entry_security.py`、`test_config_save_is_whole.py` |
+| 設定檔壞了一個字或當下讀不到時，存連線、機器人、群聊白名單、MCP 設定，靈魂裝技能，匯入設定，都會當成空的整份寫回：金鑰、其他 MCP 伺服器與它們停用的工具一起消失。MCP 有一台寫錯時，設定頁顯示空清單，接著存檔就刪掉全部；警告把整個條目（可能有金鑰）寫進紀錄檔。存檔寫到一半出錯會留下半截的檔 | 讀不出來就拒絕寫回並說出哪個檔、哪裡，不帶內容；寫錯的那台照原樣保留，點名才刪；存檔改成先寫好新檔再換過去。`tests/unit/test_config_files_not_lost_security.py`、`test_mcp_broken_entry_security.py`、`test_config_save_is_whole.py` |
 
 殘餘：整份取代的設定匯入仍會換掉讀不懂的檔（這是救回的路），會警告哪些帶不回來。
 
