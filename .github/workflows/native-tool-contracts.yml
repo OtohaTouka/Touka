@@ -9,11 +9,59 @@ on:
 permissions:
   contents: read
 
+# 只有 PR 會取消舊的（同 e2e-real.yml）：一次推送約 12 個 job，免費方案同時最多 20 個
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # 必過的檢查（dev、main 的規則集認這個名稱），只判定 lint 和四份 pytest。
+  # GitHub 把跳過的 job 當成通過，所以一律要跑，而且要等於 success：只找 failure 會放過取消與跳過（ADR-0360）
   contracts:
+    needs: [lint, pytest]
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
-    # 全量 pytest 從 2026-12-02 起約 43～60 分鐘以上、波動大，60 分鐘會被取消；先放寬到 90，慢測試待查（見 docs/handover/tests.md）
-    timeout-minutes: 90
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "lint: $LINT, pytest: $PYTEST"
+          [ "$LINT" = success ] && [ "$PYTEST" = success ]
+        env:
+          LINT: ${{ needs.lint.result }}
+          PYTEST: ${{ needs.pytest.result }}
+
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: "0.12.1"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked --all-packages --python 3.12
+      # 五個產品子專案不能有 pyflakes 錯誤（未定義名稱、沒用到的匯入）；完整 ruff 由 pytest 裡的 tests/lint/test_ruff_ratchet.py 擋（ADR-0278）。
+      - run: uv run --no-sync ruff check --no-cache --config ruff.toml --select F ToukaProxy/src ToukaMemory/src ToukaHeartbeat ToukaDispatch ToukaLocal
+      - run: uv run --no-sync python -B scripts/lint_ssot.py
+      - run: uv run --no-sync python -B scripts/guard_native_tool_contracts.py
+      - run: uv run --no-sync python -B scripts/guard_permissions_registry.py
+      # 測試絆線（ADR-0293 Z9）的放行清單每項都要用到。分份後沒有一份看得到全部，所以另外跑會用到它們的
+      # 少數測試：這裡都用到了，全量必然也用到。加放行項目時，把用到它的測試也加進來
+      - run: uv run --no-sync python -m pytest tests/integration/test_isolation_linux.py::test_repair_restores_a_locked_agent_folder_with_owner_bits_only -q
+        env:
+          TOUKA_Z9_FULL_RUN: "1"
+
+  # 完整後端測試分 4 份、在 4 台機器上同時跑（ADR-0360）；哪個檔歸哪一份見 scripts/pytest_shard_plugin.py
+  pytest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -26,11 +74,6 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --locked --all-packages --python 3.12
-      # 五個產品子專案不能有 pyflakes 錯誤（未定義名稱、沒用到的匯入）；完整 ruff 由 pytest 裡的 tests/lint/test_ruff_ratchet.py 擋（ADR-0278）。
-      - run: uv run --no-sync ruff check --no-cache --config ruff.toml --select F ToukaProxy/src ToukaMemory/src ToukaHeartbeat ToukaDispatch ToukaLocal
-      - run: uv run --no-sync python -B scripts/lint_ssot.py
-      - run: uv run --no-sync python -B scripts/guard_native_tool_contracts.py
-      - run: uv run --no-sync python -B scripts/guard_permissions_registry.py
       # test_mcp_modern_companion 需要 Node 24.22.3 與 ToukaIDE 的 esbuild。
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -39,10 +82,27 @@ jobs:
       - run: npm install -g --ignore-scripts --no-audit --no-fund npm@11.19.1
       - run: npm run install:controlled
         working-directory: ToukaIDE
-      - run: uv run --no-sync python -m pytest tests/ -q
-        # 測試絆線（ADR-0293 Z9）的放行清單每項都要用到；只在這個全量步驟判定
+      - run: uv run --no-sync python -m pytest tests/ -q --shard ${{ matrix.shard }}/4
+
+  # 24 支自動冒煙測試（ADR-0214）：全在沙盒、模型是假的、不花額度。
+  # 另開一個 job 同時跑；先不列為必過。
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: "0.12.1"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked --all-packages --python 3.12
+      - run: uv run --no-sync python tests/smoke/run_all_smoke_tests.py
+        # 卡住被取消時也看得到跑到哪一支
         env:
-          TOUKA_Z9_FULL_RUN: "1"
+          PYTHONUNBUFFERED: "1"
 
   frontend:
     runs-on: ubuntu-24.04

@@ -719,6 +719,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_guard_environment_parity.py` ⭐ | 實際RUN/apk exact Python pin、缺失／歧義／錯minor／echo與escaped separator拒絕，不可digest-only靜默skip；`guard_environment_parity.py`（Guard #30，ADR-0071 amended by ADR-0117）：4個Python workspace members的base＋optional dependencies／dev group逐項對照uv.lock，並要求installable workspace member為editable source；另驗Python版本（py312／multi-stage Dockerfile／requires-python／ruff）與禁loose `>=`。**Check 4** venv-parity純比對器維持extras未裝不報、`--venv` advisory exit 0。本批Guard #30 Green。 |
 | `test_pytest_residue_safety.py` ⭐ | **ADR-0019／Guard #16 pytest-residue 安全邊界**：repo root／absolute／relative／`..`／mixed-case／drive-relative／UNC／sibling-prefix／junction parent containment；cache 缺失、目錄／檔案拒絕、hard link、identity race；Windows junction 指向 root `data/` 與 `ToukaProxy/data/` 時只報 redirect、不得遍歷或讀內容。 |
 | `test_pytest_basetemp_plugin.py` ⭐ | **pytest 啟動期 basetemp policy**：CLI、`PYTEST_ADDOPTS`、pytest config 三種顯式 repo-local 來源皆轉 `UsageError`；可證明位於 repo 外者接受。 |
+| `test_pytest_shard_plugin.py` ⭐ | **ADR-0360 CI 分份**：`--shard i/n` 的各份合起來，每條測試剛好跑一次、同一個檔不拆開；歸哪一份只看檔案路徑（固定值釘住），少一個檔時其他檔不動；收集錯誤時每一份都失敗，沒有檔的一份、寫錯的份數都直接失敗；會印這一份跑幾個檔；`tests/conftest.py` 有接上 |
 | `test_pytest_skip_reasons.py` | （ADR-0251）：`pytest.ini` 的 `addopts` 用 `-r` 時同時含 `f`、`E`、`s`（`-r` 會整個換掉預設的 `fE`），結尾列出失敗、錯誤與每個跳過的原因 |
 | `test_session_sandbox_cleanup.py` ⭐ | （ADR-0251）：`tests/sandbox_cleanup.py` 先跑釋放步驟再刪（模擬 WinError 32）、一步失敗不擋其他步驟、晚到的背景寫入不會把沙盒建回來、刪不掉回傳殘留、已不存在時不做事；conftest 的 `SANDBOX_RELEASE_STEPS` 釘住五步（等稽核寫入、等記憶工作者、關 Qdrant、關 SQLite、關 log handler；兩個等待都在關閉之前）；Qdrant 只在向量模組已載入時關；等稽核寫入在直譯器結束時當成已清空、其他拒絕照報；atexit 殘留寫 stderr、fork 出的子程序不刪父程序的沙盒；結尾摘要列出殘留 |
 | `test_installation_entrypoints.py` | （ADR-0251 新增 8）：安裝與啟動腳本只在假指令的檔案系統裡跑（9 個 bash 測試用 Git for Windows 的 `bin\bash.exe`）；新增：從 `cmd`、`bin`、`mingw64/bin`（不分大小寫）的 `git.exe` 都找得到 `Git\bin\bash.exe`、`cmd`／`bin` 位置不多往上找、找不到回 None 不退回 WSL、缺 bash 的跳過訊息提到 Git for Windows |
@@ -1261,7 +1262,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_npm_docker_paths_guard.py` | Guard #26：npm scripts 的父目錄相對路徑必須在 `docker-compose.yml` 掛載為 volume |
 | `test_release_licensing.py` | 發布的映像與 VSIX 帶著授權聲明：三個映像的 `/app` 都有 LICENSE、NOTICE（chat 從具名 context `touka-root` 取得，它宣告成空的 scratch 階段，沒帶 context 時建置失敗、不會去 registry 拉同名映像；compose 與 GHCR 發布都要帶它）；chat 執行期安裝帶 `--omit=optional`（不帶進 sharp 的 LGPL libvips）；GHCR 發布只在 main 跑、每個 action 都釘 commit SHA；`ToukaIDE/THIRD_PARTY_NOTICES.txt` 列滿 lock 的執行期套件，版本都對得上 lock；映像裡有 node 就要有 Node 的 LICENSE，有 uv 就要有 `ToukaProxy/licenses/uv` 的兩份授權原文（雜湊對得上 uv 0.12.1，各 Dockerfile 的 uv 映像都是這個版本，不被 `.dockerignore` 排除），NOTICE 寫到每個落點；掃版控裡的每個 Dockerfile，逐 stage 追蹤 node、uv 與授權檔經 COPY／ADD（stage 名稱或編號、映像、ARG 預設值，單檔、整個資料夾、萬用字元）和 FROM 落在哪裡，映像是最後一個 stage；看不懂的寫法（heredoc、escape 指令、結尾續行）直接失敗；正反例都釘住 |
 | `test_chat_agent_rules_security.py` | `ToukaChat/next.config.ts` 頂層設 `agentRules: false`，`next dev` 偵測到 AI 代理時不寫出要代理人 commit 的 `AGENTS.md` |
-| `test_ci_pr_checks.py` | **ADR-0254 A4、ADR-0278**：五個產品子專案（`ToukaProxy/src`、`ToukaMemory/src`、`ToukaHeartbeat`、`ToukaDispatch`、`ToukaLocal`）`ruff --select F` 0 錯誤；CI `contracts` job 恰有一個鎖定版 ruff F 步驟涵蓋五個根目錄、沒有放寬旗標；`toukaide` job 在 devEngines 的 Node／npm 上依序跑 `install:controlled`、`test`、`typecheck`、`compile`，不能被 `if`／`continue-on-error` 跳過；`CONTRIBUTING.md`「PR 前必做」寫明 CI 綠燈就能開 PR、每項都標「CI 會跑」或「維護者合併前補跑」、完整 ruff、pyrefly、vulture、函式複雜度與 ESLint 棘輪標 CI、標示和 CI 實際跑的對得上；`frontend` job 在安裝依賴之後跑 Guard #35、不能被跳過，也不再有 braces 步驟（ADR-0282）；跑整套 pytest 的 job 恰有一個（ruff、pyrefly、vulture、複雜度棘輪靠它進 CI）。ruff 帶 `--no-cache`，不寫檔；F 步驟的指令整組釘住，挑檔參數和完整 ruff 共用 `RUFF_CHECK_ARGS`（ADR-0278 §8） |
+| `test_ci_pr_checks.py` | **ADR-0254 A4、ADR-0278**：五個產品子專案（`ToukaProxy/src`、`ToukaMemory/src`、`ToukaHeartbeat`、`ToukaDispatch`、`ToukaLocal`）`ruff --select F` 0 錯誤；CI 恰有一個鎖定版 ruff F 步驟涵蓋五個根目錄、沒有放寬旗標；完整測試的 `pytest` job 分 4 份、指令與整組鍵釘住，`contracts` 一律執行、`lint` 和 `pytest` 都要是 success 才過，絆線放行清單由 `lint` 的一步檢查，只有同一個 PR 的舊執行會被取消（ADR-0360）；`toukaide` job 在 devEngines 的 Node／npm 上依序跑 `install:controlled`、`test`、`typecheck`、`compile`，不能被 `if`／`continue-on-error` 跳過；`CONTRIBUTING.md`「PR 前必做」寫明 CI 綠燈就能開 PR、每項都標「CI 會跑」或「維護者合併前補跑」、完整 ruff、pyrefly、vulture、函式複雜度與 ESLint 棘輪標 CI、標示和 CI 實際跑的對得上；`frontend` job 在安裝依賴之後跑 Guard #35、不能被跳過，也不再有 braces 步驟（ADR-0282）；跑整套 pytest 的 job 恰有一個（ruff、pyrefly、vulture、複雜度棘輪靠它進 CI）。ruff 帶 `--no-cache`，不寫檔；F 步驟的指令整組釘住，挑檔參數和完整 ruff 共用 `RUFF_CHECK_ARGS`（ADR-0278 §8） |
 | `test_pyrefly_ratchet.py` | **ADR-0278 §7**：pyrefly 型別檢查（範圍在 `pyproject.toml` 的 `[tool.pyrefly]`，先從隔離與安全邊界開始），每種錯誤的數量和 `tests/lint/pyrefly_baseline.json` 完全相等；整份設定逐項釘住（範圍、search-path、平台 linux、版本對齊 `.python-version`、不讀 ignore 檔；不准多出排除、錯誤開關或直譯器路徑）；`project-includes` 每個樣式都還對得到檔案；範圍內不准 `# pyrefly: ignore-errors` 整檔壓制；收集指令的參數整組釘住（目前的直譯器、repo 設定、JSON 輸出）；結束碼異常、錯誤輸出有 INFO 以外的行（設定欄位打錯、search-path 不存在、日誌格式改變）、輸出不是完整 JSON 時收集失敗，不當成 0 個；用真的 pyrefly 檢查暫存資料夾的小專案，核對輸出格式與設定錯誤會失敗；`--update` 排序寫出、寫完即通過。收集與重拍共用 `scripts/lint_ratchet.py` |
 | `test_ruff_ratchet.py` | **ADR-0278**：五個產品資料夾的完整 ruff，每條規則的數量和 `tests/lint/ruff_baseline.json` 完全相等（變多要修、變少要重拍基準）；掃描範圍從 CI workflow 讀出、和 F 步驟相同；比對函式的變多、變少、新規則三種情況；ruff 異常結束時收集失敗、不當成 0 個；`--update` 依規則代號排序寫出、寫完即通過、再多一個就失敗；打錯的工具名或參數回 2、不做檢查。收集與重拍共用 `scripts/lint_ratchet.py`；檔案能不能藏起來由 `test_ruff_sees_every_file.py` 把關 |
 | `test_ruff_sees_every_file.py` | **ADR-0278 §8**：git 會收的 Python 檔（已追蹤或還沒 add、沒被忽略，`.py`／`.pyi`／`.pyw` 不分大小寫），ruff 挑檔時都要看得到，範圍是五個產品資料夾與 Guard #44 的 `SCAN_DIRS`；`ruff.toml` 挑檔設定的允許清單（`extend`、`exclude`、`[lint] exclude` 等都擋）；`collect_ruff` 與 Guard #44 的指令整組釘住，共用參數 `RUFF_CHECK_ARGS` 本身也以字面值釘住；用隔離 git 的暫存小 repo 核對：`.gitignore`、子資料夾 `.gitignore`、`.ignore`、`.git/info/exclude`、`dist`／`venv`／`.venv`／`node_modules`、`.PY`、沒 add 的新檔都會報，`.pyi`、`.pyw`、中文檔名、被忽略的執行期檔、本機刪掉的檔不報；`[lint] exclude` 跳過檢查但 `--show-files` 照列；連結與子模組、找不到 git、不是 git repo、資料夾不見、ruff 設定壞掉、沒有 Python 檔都丟錯 |
@@ -1285,8 +1286,9 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 uv run python tests/smoke/run_all_smoke_tests.py
 ```
 
-2026-08-14 實跑結果：**24/24 Green**；manual live probe 明列
-`NOT RUN — HUMAN APPROVAL REQUIRED`，沒有計入成功／失敗數。
+CI 的 `smoke` job 在每個 PR 與合進 dev 後都跑（2026-12-18 起，先不列為必過；
+`tests/lint/test_ci_pr_checks.py` 釘住）。manual live probe 明列
+`NOT RUN — HUMAN APPROVAL REQUIRED`，不計入成功／失敗數。
 
 ### 自動、零計量 API（24 支）
 
@@ -1299,12 +1301,12 @@ uv run python tests/smoke/run_all_smoke_tests.py
 | `smoke_bash_terminal.py` | 終端策略分類；不執行 shell |
 | `smoke_chat.py` | 完整對話 pipeline＋deterministic provider mock，零外連 |
 | `smoke_context_snapshot.py` | context snapshot 組裝 |
-| `smoke_creation_engine.py` | sandbox scaffold、權限與防覆寫；`eval_scoring=False` |
+| `smoke_creation_engine.py` | sandbox scaffold、權限與防覆寫；`eval_scoring=False`；隔離層用 `tests/support/isolation.py` 的替身 |
 | `smoke_dispatch_callback.py` | localhost callback contract |
-| `smoke_frontend_persistence.py` | sandbox session DB 與 setting round-trip |
+| `smoke_frontend_persistence.py` | sandbox session DB 與 setting round-trip；成品資料夾的區內路徑 |
 | `smoke_group_dispatcher.py` | `@alias` 解析與 mock 多 Agent 派發 |
 | `smoke_incognito.py` | 無痕上下文與工具邊界 |
-| `smoke_io_prison.py` | Alice／Bob 陰性路徑隔離只在 sandbox 驗證 |
+| `smoke_io_prison.py` | Alice／Bob 陰性路徑隔離只在 sandbox 驗證；個人空間（區內路徑）與一般根各驗一次 |
 | `smoke_ldh_handshake.py` | LDH 本地握手與 token contract |
 | `smoke_mcp_lifecycle.py` | sandbox MCP 安裝／生命週期，不連外部 MCP |
 | `smoke_memory_tools.py` | sandbox save→query→forget；embedding fake／offline |

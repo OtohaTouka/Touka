@@ -9,13 +9,14 @@ Verifies:
 import sys
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
-# 1. Path Setup (SSOT) — 含 tests/smoke 以匯入 lib.*
+# 1. Path Setup (SSOT) — 含 tests/smoke 以匯入 lib.*、專案根以匯入 tests.support
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PROXY_DIR = PROJECT_ROOT / "ToukaProxy"
 MEMORY_SRC_DIR = PROJECT_ROOT / "ToukaMemory" / "src"
-for _p in (PROXY_DIR, MEMORY_SRC_DIR, Path(__file__).parent):
+for _p in (PROJECT_ROOT, PROXY_DIR, MEMORY_SRC_DIR, Path(__file__).parent):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
@@ -33,6 +34,8 @@ from src.services.identity_service import identity_service
 from src.services.permission_service import permission_service
 from src.services.resource_manager import resource_manager
 
+from tests.support.isolation import install_isolation_doubles
+
 
 def _clean_up_config(test_server_name: str):
     config_path = get_config_dir() / "server_config.json"
@@ -47,8 +50,13 @@ def _clean_up_config(test_server_name: str):
             print(f"[*] Warning: could not clean up server_config.json: {e}")
 
 
-def run_creation_smoke_test():
+def run_creation_smoke_test(monkeypatch: pytest.MonkeyPatch):
     print("[*] Starting Creation Engine Smoke Test")
+
+    # 試跑產生的伺服器需要隔離層，Windows 與沒設定的機器沒有；這支驗的是創建流程，隔離用 pytest 的
+    # 共用替身。隔離不可用時拒絕，由 tests/unit/test_creation_isolation_grant_security.py（同一個端點）
+    # 與 test_mcp_launch_isolation_security.py 驗
+    install_isolation_doubles(monkeypatch)
 
     # Reload services
     permission_service.reload_all()
@@ -179,4 +187,5 @@ if __name__ == "__main__":
     if sys.platform == "win32":
         import io
         sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
-    run_creation_smoke_test()
+    with pytest.MonkeyPatch.context() as patcher:
+        run_creation_smoke_test(patcher)

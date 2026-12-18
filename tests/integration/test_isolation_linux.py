@@ -263,7 +263,7 @@ def test_self_test_reports_unsafe_net_sysctls_and_still_passes(tmp_path, landloc
 
 def test_required_landlock_host_keeps_net_sysctls_safe(landlock_abi, touka_landlock_requirement):
     """設了 TOUKA_REQUIRE_LANDLOCK（§9.6 容器、C2-2 的 Landlock CI job）就必須關掉 Fast Open
-    與 MPTCP；沒設的主機（例如 contracts job 在 runner 上原生執行）照實 skip、寫出是哪個設定."""
+    與 MPTCP；沒設的主機（例如 CI 的 pytest job 在 runner 上原生執行）照實 skip、寫出是哪個設定."""
     issue = _unsafe_net_sysctl(landlock_abi)
     _require(issue is None, f"網路設定不安全（{issue}）", touka_landlock_requirement, tag="net")
 

@@ -54,7 +54,7 @@ SANDBOX_RELEASE_STEPS: list[ReleaseStep] = []
 SANDBOX_RESIDUE_MESSAGE = "測試沙盒沒刪乾淨："
 _sandbox_residue: list[Path] = []
 ZONE_LATE_MESSAGE = "測試結束後才到的區例外紀錄（ADR-0293 R13）：\n"
-ZONE_UNUSED_ALLOWANCE_MESSAGE = "絆線放行清單有項目整個全量測試都沒用到（ADR-0293 Z9）："
+ZONE_UNUSED_ALLOWANCE_MESSAGE = "絆線放行清單有項目這次都沒用到（ADR-0293 Z9）："
 _zone_unused_allowances: list[str] = []
 _zone_late_records: list = []
 _SANDBOX_OWNER_PID = os.getpid()
@@ -114,8 +114,14 @@ def _enforce_pytest_metered_features_off() -> None:
 
 _enforce_pytest_metered_features_off()
 
+import pytest_shard_plugin  # noqa: E402
 from pytest_basetemp_plugin import pytest_configure as pytest_configure  # noqa: E402
 from src.core.bootstrap import hydrate_config_examples  # noqa: E402
+
+# ``--shard i/n``：CI 把測試檔分給幾台機器同時跑（ADR-0360）
+pytest_addoption = pytest_shard_plugin.pytest_addoption
+pytest_collection_modifyitems = pytest_shard_plugin.pytest_collection_modifyitems
+pytest_report_collectionfinish = pytest_shard_plugin.pytest_report_collectionfinish
 
 # ADR-0082：測試環境絕不自動 spawn dispatch 子程序。個別整合測試以
 # monkeypatch.setattr(settings, "DISPATCH_AUTOSPAWN", True) 搭配 mock 開啟。
@@ -243,8 +249,8 @@ SANDBOX_RELEASE_STEPS.extend(
 def pytest_sessionfinish(session: pytest.Session) -> None:
     """Session fixture 沒跑（--collect-only、沒選到測試）時在這裡刪；結果留給結尾摘要。
 
-    測試結束後才到的區例外紀錄（R13）在這裡報出，整個 session 失敗。CI 的全量測試另外要求
-    絆線（Z9）的放行清單每項都用到過。
+    測試結束後才到的區例外紀錄（R13）在這裡報出，整個 session 失敗。設了 ``TOUKA_Z9_FULL_RUN``
+    時另外要求絆線（Z9）的放行清單每項都用到過。
     """
     _cleanup_session_sandbox()
     late = zone_records.remaining()
