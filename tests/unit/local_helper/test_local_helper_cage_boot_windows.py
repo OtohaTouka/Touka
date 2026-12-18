@@ -375,7 +375,8 @@ def test_programs_started_by_python_get_the_patch_too(tmp_path: Path, changed: s
     again = f"import subprocess, sys; subprocess.run([sys.executable, '-c', {ask!r}], check=True)"
     start = (
         "import os, subprocess, sys; other = sys.argv[1]; gone = dict(os.environ);"
-        f"del gone['PYTHONPATH']; subprocess.run([sys.executable, '-c', {again!r}], check=True, {changed})"
+        "del gone['PYTHONPATH'];"
+        f"subprocess.run([sys.executable, '-c', {again!r}], check=True, {changed})"
     )
     done = subprocess.run(
         [sys.executable, "-c", start, str(other)],
