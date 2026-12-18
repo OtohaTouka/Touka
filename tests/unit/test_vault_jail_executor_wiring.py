@@ -84,7 +84,6 @@ async def _dispatch(pm: _FakeProtocolManager, args: dict[str, Any]) -> str:
         protocol_manager=pm,
         tool_registry={},
         memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
     queue: asyncio.Queue = asyncio.Queue()

@@ -131,7 +131,6 @@ def _executor(monkeypatch: pytest.MonkeyPatch, effect: str, recorder: _Recorder)
         protocol_manager=None,
         tool_registry={LEGACY: recorder},
         memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
 

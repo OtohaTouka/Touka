@@ -266,8 +266,3 @@ class LegacySyncService:
                 })
             
         return all_messages
-
-    def export_session_to_json(self, identity: AgentIdentity, session_id: str) -> dict[str, Any]:  # noqa: ARG002
-        """從資料庫還原出原始 JSON 結構 (反向匯出)."""
-        # 未來實作完整對話樹還原邏輯
-        return {}

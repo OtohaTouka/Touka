@@ -68,26 +68,3 @@ def save_config_json(filename: str, data: dict[str, Any]) -> None:
     except Exception:
         logger.exception(f"Error saving config {filename}")
         raise
-
-
-def read_text_config(filename: str) -> str | None:
-    """讀取純文字設定檔。"""
-    path = CONFIG_DIR / filename
-    if not path.exists():
-        return None
-    try:
-        return path.read_text(encoding="utf-8")
-    except Exception:
-        logger.exception(f"Error reading text config {filename}")
-        return None
-
-
-def write_text_config(filename: str, content: str) -> None:
-    """寫入純文字設定檔。"""
-    path = CONFIG_DIR / filename
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
-    except Exception:
-        logger.exception(f"Error writing text config {filename}")
-        raise

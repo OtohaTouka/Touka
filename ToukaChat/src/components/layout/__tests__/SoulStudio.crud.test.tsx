@@ -42,7 +42,7 @@ function baseImpl(_proxy: string, path: string, opts?: RequestInit) {
   if (path === '/v1/tools_stats') {
     return Promise.resolve({
       ok: true,
-      json: () => Promise.resolve({ builtin_schemas: [], memory_schemas: [], plugin_schemas: [], mcp_schemas: [] }),
+      json: () => Promise.resolve({ builtin_schemas: [], memory_schemas: [], mcp_schemas: [] }),
     });
   }
   // /v1/souls GET → one soul; POST/DELETE → success
@@ -584,12 +584,11 @@ describe('SoulStudio — 你指定的模型／目前在用的模型', () => {
   });
 });
 
-// ADR-0281 T2：建立與編輯共用同一個工具勾選器；MCP 存 `伺服器/工具`；外掛不列；看不到的條目保留。
+// ADR-0281 T2：建立與編輯共用同一個工具勾選器；MCP 存 `伺服器/工具`；看不到的條目保留。
 describe('SoulStudio — 工具清單', () => {
   const STATS = {
     builtin_schemas: [{ function: { name: 'read' } }],
     memory_schemas: [],
-    plugin_schemas: [{ function: { name: 'my_plugin' } }],
     mcp_schemas: [{ function: { name: 'lookup', raw_name: 'srv__lookup' }, server: 'srv', tool: 'lookup' }],
   };
 
@@ -693,14 +692,13 @@ describe('SoulStudio — 工具清單', () => {
     expect(screen.getByText('2 個啟用')).toBeInTheDocument();
   });
 
-  it('編輯時能改工具清單：存 `伺服器/工具`，保留看不到的條目，沒有外掛', async () => {
+  it('編輯時能改工具清單：存 `伺服器/工具`，保留看不到的條目', async () => {
     serveTools(['read', 'gone/tool']);
     render(<SoulStudio />);
     await screen.findByRole('heading', { name: /MySoul/i });
     fireEvent.click(screen.getByTitle('編輯靈魂'));
 
     fireEvent.click(await screen.findByRole('button', { name: 'srv/lookup' }));
-    expect(screen.queryByRole('button', { name: 'my_plugin' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /儲存變更/i }));
     fireEvent.change(await screen.findByPlaceholderText(/管理員密碼/i), { target: { value: 'synthetic' } });
     fireEvent.click(screen.getByRole('button', { name: /確認儲存/i }));
@@ -717,7 +715,6 @@ describe('SoulStudio — 工具清單', () => {
     const dialog = await screen.findByRole('dialog');
 
     fireEvent.click(await within(dialog).findByRole('button', { name: 'srv/lookup' }));
-    expect(within(dialog).queryByRole('button', { name: 'my_plugin' })).not.toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: /啟動靈魂核心/i }));
 
     await waitFor(() => expect(sentConfig('/v1/souls')?.enabled_tools).toEqual(['srv/lookup']));

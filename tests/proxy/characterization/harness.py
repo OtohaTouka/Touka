@@ -65,7 +65,6 @@ def make_ctx(request_id: str, session_id: str, **extra) -> dict:
         "protocol_manager": MagicMock(get_all_tools=AsyncMock(return_value=[])),
         "tool_registry": {},
         "memory_tool_registry": {},
-        "plugin_registry": {},
         "request_id": request_id,
         "t0": CLOCK_START,
         "agent_id": "Sumi",

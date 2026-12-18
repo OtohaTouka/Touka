@@ -4446,41 +4446,6 @@
         "dynamic": []
       }
     },
-    "ToukaProxy/src/tools/plugin_loader.py": {
-      "get_type_name": {
-        "parameters": [
-          "annotation"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "parse_docstring": {
-        "parameters": [
-          "docstring"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "generate_schema_from_method": {
-        "parameters": [
-          "m_name",
-          "method"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "load_plugins": {
-        "parameters": [
-          "plugin_dir"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      }
-    },
     "ToukaProxy/src/tools/project_tools.py": {
       "project_tools": {
         "parameters": [

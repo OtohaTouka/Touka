@@ -117,7 +117,6 @@ def _parent(client: MagicMock, session_id: str | None, mode: str, **extra: Any) 
         protocol_manager=MagicMock(get_all_tools=AsyncMock(return_value=[])),
         tool_registry=tool_registry,
         memory_tool_registry={},
-        plugin_registry={},
         request_id="parent",
         t0=0.0,
         agent_id=A.agent_id,

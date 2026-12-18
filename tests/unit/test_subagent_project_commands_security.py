@@ -858,7 +858,7 @@ async def _advertised_for(session_id: str, mode: str, *, read_only: bool = False
     parent = PipelineContext(
         anthropic_client=delegate_stream_to_create(client),
         protocol_manager=MagicMock(get_all_tools=AsyncMock(return_value=[])),
-        tool_registry=tool_registry, memory_tool_registry={}, plugin_registry={},
+        tool_registry=tool_registry, memory_tool_registry={},
         request_id="parent", t0=0.0, agent_id=A.agent_id, identity=A, session_id=session_id,
         auth_level=mode, resumable_stream=True,
         turn_stream_id=stream_buffer_service.active_stream_id(session_id), **extra,

@@ -18,7 +18,7 @@ const { mockFetchTouka, mockRefreshAgents } = vi.hoisted(() => {
       return Promise.resolve({
         ok: true,
         json: () =>
-          Promise.resolve({ builtin_schemas: [], memory_schemas: [], plugin_schemas: [], mcp_schemas: [] }),
+          Promise.resolve({ builtin_schemas: [], memory_schemas: [], mcp_schemas: [] }),
       });
     }
     // Default: /v1/souls (GET + POST), etc.
@@ -59,7 +59,7 @@ describe('SoulStudio', () => {
         return Promise.resolve({
           ok: true,
           json: () =>
-            Promise.resolve({ builtin_schemas: [], memory_schemas: [], plugin_schemas: [], mcp_schemas: [] }),
+            Promise.resolve({ builtin_schemas: [], memory_schemas: [], mcp_schemas: [] }),
         });
       }
       return Promise.resolve({
@@ -119,7 +119,7 @@ describe('SoulStudio', () => {
         return Promise.resolve({
           ok: true,
           json: () =>
-            Promise.resolve({ builtin_schemas: [], memory_schemas: [], plugin_schemas: [], mcp_schemas: [] }),
+            Promise.resolve({ builtin_schemas: [], memory_schemas: [], mcp_schemas: [] }),
         });
       }
       return Promise.resolve({ ok: true, json: () => Promise.resolve({ souls: [] }) });

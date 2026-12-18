@@ -23,6 +23,7 @@ import copy
 import json
 import logging
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -386,7 +387,6 @@ async def _card(
         protocol_manager=None,
         tool_registry={name: _never_called},
         memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
     ctx = {
@@ -426,7 +426,7 @@ async def test_contract_tool_card_lists_only_contract_fields(monkeypatch):
     assert list(card["args"]) == ["path", "new_content", OTHER]
 
 
-async def test_plugin_tool_card_follows_its_advertised_schema(monkeypatch):
+async def test_memory_tool_card_follows_its_advertised_schema(monkeypatch):
     schema = {
         "type": "function",
         "function": {"name": "plug", "parameters": {"properties": {"b": {}, "a": {}}}},
@@ -434,11 +434,15 @@ async def test_plugin_tool_card_follows_its_advertised_schema(monkeypatch):
     monkeypatch.setattr(
         permission_service, "evaluate_policy", lambda _ctx: PolicyDecision(effect="CONFIRM")
     )
+    monkeypatch.setattr(
+        permission_service,
+        "resolve_grants",
+        lambda _role: SimpleNamespace(tools=SimpleNamespace(allows=lambda _name: True)),
+    )
     executor = ToolExecutor(
         protocol_manager=None,
         tool_registry={},
-        memory_tool_registry={},
-        plugin_registry={"plug": _never_called},
+        memory_tool_registry={"plug": _never_called},
         enforce_advertised=False,
     )
     ctx = {
@@ -517,7 +521,7 @@ async def _mcp_run(
     )
     monkeypatch.setattr(permission_service, "is_mcp_tool_allowed", lambda *_a: True)
     pm = _FakeProtocolManager()
-    executor = ToolExecutor(pm, {}, {}, {}, enforce_advertised=False)
+    executor = ToolExecutor(pm, {}, {}, enforce_advertised=False)
     ctx = {
         "identity": _IDENTITY,
         "auth_level": "Manual",

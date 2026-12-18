@@ -208,7 +208,7 @@ def _build_scorecard_context(
     """以生產的 base context 組裝計分卡情境（與聊天／心跳同源）。
 
     base_ctx 來自 app.state.context（含 memory_tools_schema／protocol_manager／builtin／
-    plugins／降級旗標）→ ToolLayer 才注入得了記憶與 MCP 工具。身分用 SSOT 解析、資料仍
+    降級旗標）→ ToolLayer 才注入得了記憶與 MCP 工具。身分用 SSOT 解析、資料仍
     歸 DebugAgent。**刻意不設 resumable_stream**：自主執行無真人可回答 ask_user（與心跳
     一致，否則模型呼叫 ask_user 會卡到逾時）。
 

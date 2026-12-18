@@ -173,7 +173,7 @@ async def tool_preview(
     builtin: bool,
     announce: Callable[[], Awaitable[None]] = _quiet,
 ) -> ToolPreview | str | None:
-    """執行器在核准前呼叫。只認內建工具：同名的外掛或 MCP 工具不預覽。"""
+    """執行器在核准前呼叫。只認內建工具：同名的 MCP 工具不預覽。"""
     previewer = PREVIEWERS.get(name)
     if previewer is None or not builtin or not previewer.applies(args):
         return None

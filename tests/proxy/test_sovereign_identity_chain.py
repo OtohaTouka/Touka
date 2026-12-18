@@ -43,11 +43,10 @@ async def test_sovereign_identity_elevation_and_isolation():
         "vault_tools": AsyncMock(return_value="Vault OK"),
     }
     mock_mem_reg = {}
-    mock_plugin_reg = {}
 
     # 2. 建立 ToolExecutor
     executor = ToolExecutor(
-        mock_pm, mock_tool_reg, mock_mem_reg, mock_plugin_reg, enforce_advertised=False
+        mock_pm, mock_tool_reg, mock_mem_reg, enforce_advertised=False
     )
 
     def mock_identify(agent_id_str):

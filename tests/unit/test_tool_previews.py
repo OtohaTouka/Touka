@@ -90,7 +90,7 @@ async def test_a_list_is_previewed_before_anyone_approves(bridge: MagicMock) -> 
         ({"action": "list"}, "local_files", True),
         ({"action": "create_file", "path": "a", "content": "x"}, "local_files", True),
         (ARGS, "other_tool", True),
-        # 同名的外掛或 MCP 工具不是小幫手
+        # 同名的 MCP 工具不是小幫手
         (ARGS, "local_files", False),
         # 參數不合法：不預覽，之後由原本的驗證回錯
         (

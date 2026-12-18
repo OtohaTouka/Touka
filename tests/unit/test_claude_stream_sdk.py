@@ -203,7 +203,7 @@ async def test_http_status_error_text_is_pinned(stream):
 def _ctx(client: Any, rid: str) -> dict:
     return {
         "anthropic_client": client, "protocol_manager": MagicMock(), "tool_registry": {},
-        "memory_tool_registry": {}, "plugin_registry": {}, "request_id": rid, "t0": 0.0,
+        "memory_tool_registry": {}, "request_id": rid, "t0": 0.0,
         "agent_id": "Sumi", "identity": AgentIdentity.for_role("Sumi", "Owner"),
         "model": _MODEL,
     }

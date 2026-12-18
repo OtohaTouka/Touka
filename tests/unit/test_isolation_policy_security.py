@@ -270,7 +270,6 @@ def _executor(monkeypatch: pytest.MonkeyPatch, name: str, handler: Any) -> ToolE
         protocol_manager=None,
         tool_registry={name: handler},
         memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
 
@@ -374,7 +373,6 @@ async def test_reviewer_sees_none_for_mcp_tools(monkeypatch, name):
     monkeypatch.setattr(permission_service, "is_mcp_tool_allowed", lambda *_a: True)
     executor = ToolExecutor(
         protocol_manager=_McpManager(), tool_registry={}, memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
     await _run(executor, name, {"command": "id"}, dict(_AUTO_CTX))
@@ -443,7 +441,6 @@ async def test_mcp_tool_named_like_an_isolation_action_skips_the_ledger(monkeypa
     monkeypatch.setattr(permission_service, "is_mcp_tool_allowed", lambda *_a: True)
     executor = ToolExecutor(
         protocol_manager=_McpManager(), tool_registry={}, memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
     await _run(executor, name, {"command": "id", "skill_id": "x"}, dict(_AUTO_CTX))

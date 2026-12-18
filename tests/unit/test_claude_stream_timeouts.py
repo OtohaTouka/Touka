@@ -289,7 +289,7 @@ async def test_closing_the_main_loop_closes_upstream(monkeypatch):
     client = _client(upstream)
     request = OpenAIChatRequest(model=_MODEL, messages=[OpenAIMessage(role="user", content="hi")])
     ctx = {"anthropic_client": client, "protocol_manager": None, "tool_registry": {},
-           "memory_tool_registry": {}, "plugin_registry": {}, "request_id": "req-close",
+           "memory_tool_registry": {}, "request_id": "req-close",
            "t0": 0.0, "agent_id": "Sumi", "model": _MODEL}
     try:
         async with asyncio.timeout(_GUARD_S):

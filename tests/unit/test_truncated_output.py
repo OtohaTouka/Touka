@@ -230,7 +230,7 @@ def _parent(replies: list[MagicMock], **extra: Any) -> PipelineContext:
     return PipelineContext(
         anthropic_client=_claude_client(replies),
         protocol_manager=MagicMock(get_all_tools=AsyncMock(return_value=[])),
-        tool_registry={}, memory_tool_registry={}, plugin_registry={},
+        tool_registry={}, memory_tool_registry={},
         request_id="r-cut", t0=0.0, agent_id=_SOUL.agent_id, identity=_SOUL, **extra,
     )  # fmt: skip
 

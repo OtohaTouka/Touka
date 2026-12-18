@@ -1241,7 +1241,7 @@
       "search_placeholder": "搜尋工具 (名稱、分類)...",
       "no_results": "找不到符合搜尋的工具",
       "empty_title": "尚無可用的系統工具",
-      "empty_hint": "請確認 ToukaProxy 是否已正確載入工具與插件"
+      "empty_hint": "請確認 ToukaProxy 是否已正確載入工具"
     },
     "connections_tab": {
       "heading": "連線管理",

@@ -52,7 +52,7 @@ async def test_gemini_tool_calls_get_synthesized_call_ids():
     ctx = {
         "gemini_api_key": "fake",
         "protocol_manager": MagicMock(get_all_tools=AsyncMock(return_value=[])),
-        "tool_registry": {}, "memory_tool_registry": {}, "plugin_registry": {},
+        "tool_registry": {}, "memory_tool_registry": {},
         "request_id": "req_callid", "t0": 0.0,
         "agent_id": "Sumi",
         "identity": AgentIdentity.for_role("Sumi", "Owner", capabilities=["*"]),

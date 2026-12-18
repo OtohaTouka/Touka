@@ -47,7 +47,6 @@ async def _run(monkeypatch: pytest.MonkeyPatch, message: str, *, for_model: bool
         protocol_manager=None,
         tool_registry={"ext_review_boom": _raising(message)},
         memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
     ctx = {"identity": _SOUL, "auth_level": "YOLO", "session_id": None}

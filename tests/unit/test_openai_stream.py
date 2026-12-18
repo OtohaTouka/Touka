@@ -132,7 +132,7 @@ async def test_malformed_chunks_are_round_errors(monkeypatch, event, kind):
 
 def _loop_ctx(rid: str, **extra: Any) -> dict:
     return {**_ctx(), "protocol_manager": MagicMock(), "tool_registry": {},
-            "memory_tool_registry": {}, "plugin_registry": {}, "request_id": rid, "t0": 0.0,
+            "memory_tool_registry": {}, "request_id": rid, "t0": 0.0,
             "agent_id": "Sumi", "identity": AgentIdentity.for_role("Sumi", "Owner"), **extra}
 
 

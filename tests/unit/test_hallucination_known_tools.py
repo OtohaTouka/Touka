@@ -30,13 +30,13 @@ async def test_includes_static_and_mcp_tools():
         {"function": {"name": "srv__draw"}},
         {"name": "bare_tool"},
     ]
-    names = await guard_service.collect_known_tool_names({"a": 1}, {"b": 2}, {"c": 3}, pm)
-    assert {"a", "b", "c", "srv__draw", "bare_tool"} <= names
+    names = await guard_service.collect_known_tool_names({"a": 1}, {"b": 2}, pm)
+    assert {"a", "b", "srv__draw", "bare_tool"} <= names
 
 
 @pytest.mark.asyncio
 async def test_without_protocol_manager_returns_statics():
-    names = await guard_service.collect_known_tool_names({"a": 1}, {}, {}, None)
+    names = await guard_service.collect_known_tool_names({"a": 1}, {}, None)
     assert names == {"a"}
 
 
@@ -44,7 +44,7 @@ async def test_without_protocol_manager_returns_statics():
 async def test_mcp_failure_falls_back_to_statics():
     pm = AsyncMock()
     pm.get_all_tools.side_effect = RuntimeError("mcp down")
-    names = await guard_service.collect_known_tool_names({"a": 1}, {}, {}, pm)
+    names = await guard_service.collect_known_tool_names({"a": 1}, {}, pm)
     assert names == {"a"}
 
 

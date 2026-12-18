@@ -79,7 +79,6 @@ async def test_claude_handler_stops_before_llm_when_interrupted():
             "protocol_manager": MagicMock(),
             "tool_registry": {},
             "memory_tool_registry": {},
-            "plugin_registry": {},
             "request_id": "req-loop-top-1",
             "t0": 0.0,
             "agent_id": "Charlie",
