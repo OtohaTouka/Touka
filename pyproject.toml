@@ -79,6 +79,11 @@ core = "sysmon"
 [tool.coverage.report]
 # 很多產品資料夾沒有 __init__.py；少了這個，沒被匯入的檔會從報告裡消失，比例變好看
 include_namespace_packages = true
+# coverage 預設的排除，拿掉「pragma: no cover」那一條：標了它的程式會從報告消失，沒測到也看不出來
+exclude_lines = [
+    '^\s*(((async )?def .*?)?[\])]+(\s*->.*?)?:\s*)?\.\.\.\s*(#|$)',
+    '^\s*if (typing\.)?TYPE_CHECKING:',
+]
 
 # 型別檢查只減不增（ADR-0278 §7）：基準在 tests/lint/pyrefly_baseline.json，
 # 收集指令只在 scripts/lint_ratchet.py。直譯器由呼叫端用 --python-interpreter-path 傳入，

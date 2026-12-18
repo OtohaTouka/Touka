@@ -43,7 +43,7 @@ LIMITS = """\
   比例在三成上下的檔，可能幾乎沒有測到。
 - 比例低的先看是不是量不到，再看是不是缺測試：在 Windows 上跑時，只有 Linux 才執行的程式
   （隔離、沙盒核心）量不到；測試另外開的程式也不算。
-- 幾份同時跑時電腦很忙，計時很緊的測試可能失敗，單獨重跑會過；另外有兩條測試只要在量就會失敗，
+- 幾份同時跑時電腦很忙，計時很緊的測試可能失敗，單獨重跑會過；另外有幾條測試只要在量就會失敗，
   名單在 docs/handover/tests.md。"""
 
 
@@ -74,7 +74,8 @@ class Changed(NamedTuple):
 
 def _git(root: Path, *args: str) -> str:
     command = ["git", "-c", "core.quotePath=false", *args]
-    return subprocess.run(command, cwd=root, check=True, capture_output=True).stdout.decode("utf-8")
+    result = subprocess.run(command, cwd=root, check=True, capture_output=True)
+    return result.stdout.decode("utf-8", "replace")
 
 
 def _folders(root: Path) -> list[str]:
@@ -84,11 +85,11 @@ def _folders(root: Path) -> list[str]:
 
 def changes(root: Path, base: str, folders: Iterable[str]) -> Changes:
     """What differs from where the branch left ``base``, uncommitted work included."""
-    diff = ("diff", "--merge-base", base, "--find-renames", "--no-color", "--no-ext-diff")
-    names = _git(root, *diff, "--name-only", "-z", "--", *folders).split("\0")
+    diff = ("diff", "--merge-base", base, "--no-color", "--no-ext-diff")
+    names = _git(root, *diff, "--name-only", "--no-renames", "-z", "--", *folders).split("\0")
     patch = _git(
-        root, *diff, "--unified=0", "--inter-hunk-context=0", "--src-prefix=a/", "--dst-prefix=b/",
-        "--", *folders,
+        root, *diff, "--find-renames", "--unified=0", "--inter-hunk-context=0",
+        "--src-prefix=a/", "--dst-prefix=b/", "--", *folders,
     )  # fmt: skip
     added: dict[str, set[int]] = defaultdict(set)
     removed, path = 0, ""
@@ -96,10 +97,11 @@ def changes(root: Path, base: str, folders: Iterable[str]) -> Changes:
     for line in lines:
         if line.startswith(("--- a/", "+++ b/")):
             path = line[6:].rstrip("\t")
-        elif path.endswith(".py") and (hunk := HUNK.match(line)):
+        elif hunk := HUNK.match(line):
             gone, first, new = int(hunk[1] or 1), int(hunk[2]), int(hunk[3] or 1)
-            removed += gone
-            added[path].update(range(first, first + new))
+            if path.endswith(".py"):
+                removed += gone
+                added[path].update(range(first, first + new))
             left = gone + new
             while left:  # 跳過內容：像「+++ b/x」的程式行不能被當成檔頭
                 left -= not next(lines).startswith("\\")
@@ -255,7 +257,7 @@ def main(
     print(f"輸出放在 {work}（看完可以刪）", flush=True)
     run = measure(root, work, args.tests, args.shards or (1 if args.tests else SHARDS))
 
-    failed = any(run.exit_codes)
+    failed = any(run.exit_codes) or not run.files
     print(
         f"測試：{'沒全過，數字只供參考' if failed else '全部通過'}（各份結束碼 {run.exit_codes}）"
     )
