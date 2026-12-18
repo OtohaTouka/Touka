@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from src.utils import hard_floor
@@ -22,6 +22,9 @@ from src.utils.hard_floor import (
 )
 
 from tests.support.zone_roots import point_zone_roots
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 # （期望的類別、指令樣板、逐一換進 {} 的字）；None＝不是底線
 _Group = tuple[str | None, str, str]
@@ -165,6 +168,15 @@ def _cases(groups: list[_Group]) -> list[tuple[str | None, str]]:
 
 _CASES = _cases([*_DAMAGE, *_PREFIXES, *_READS_AND_WRITES, *_PLACES, *_GIT])
 
+# 有空白、換不進樣板的寫法
+_CASES += [
+    ("F7", "find -delete"),  # 沒寫起點就是目前資料夾
+    ("F7", "find ! -type d -delete"),
+    (None, "rm -r ./build"),  # ./ 不能變成根目錄
+    ("F8", "> out git branch -D x"),  # 重導向的目標不是指令
+    ("F8", ">\tout git branch -D x"),
+]
+
 
 @pytest.mark.parametrize(("category", "command"), _CASES)
 def test_the_word_decides_the_category(category: str | None, command: str):
@@ -190,11 +202,16 @@ def test_each_tool_is_on_its_list(category: str, tool: str):
     assert classify_hard_floor("tool_execute", tool) == category
 
 
+def test_only_switching_the_brain_is_on_the_list_for_agent_control():
+    for verb, expected in (("switch_brain", "F5"), ("status", None), (None, None)):
+        assert classify_hard_floor("tool_execute", "agent_control", tool_action=verb) == expected
+
+
 def test_every_category_has_a_label_and_a_rule():
     everything = {f"F{number}" for number in range(1, 9)}
     assert set(FLOOR_LABELS) == everything
-    assert HUMAN_ONLY_CATEGORIES == everything - {"F5", "F6"}
-    assert AUTO_HUMAN_ONLY_CATEGORIES == {"F5", "F6"}
+    assert everything - {"F5", "F6"} == HUMAN_ONLY_CATEGORIES
+    assert {"F5", "F6"} == AUTO_HUMAN_ONLY_CATEGORIES
 
 
 @pytest.fixture
@@ -213,10 +230,14 @@ def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.mark.parametrize(
     "form",
     [
-        *(f"{word} {{}} away" for word in "mv move move-item mi ren rename rename-item".split()),
-        *(f"{word} {{}}" for word in "rm rmdir rd del erase remove-item ri".split()),
+        *(
+            f"{word} {{}} away"
+            for word in ["mv", "move", "move-item", "mi", "ren", "rename", "rename-item"]
+        ),
+        *(f"{word} {{}}" for word in ["rm", "rmdir", "rd", "del", "erase", "remove-item", "ri"]),
         *(f"robocopy empty {{}} {flag}" for flag in ("/mir", "/purge")),
         "rsync --delete empty/ {}",
+        *(f"rm -r {{}}/{everything}" for everything in ("*", "**", "*.*")),
         "find {} -delete",
         "git -C {} clean",
     ],
