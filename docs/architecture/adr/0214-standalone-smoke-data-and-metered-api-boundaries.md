@@ -14,6 +14,7 @@
   [ADR-0209](0209-hermetic-test-config-hydration.md)
 - 2026-10-15 修訂（[ADR-0261](0261-memory-long-horizon-eval.md)）：ADR-0248 後重試在主迴圈，計分卡與 tool_eval episode CLI 原本的 `provider_retry=0` 不成立；兩支現在都把主迴圈設成只送 1 次並揭露 `main_loop_send_attempts=1`。第 5 點的人工入口新增 `tests/smoke/manual/memory_eval_probe.py`（請求 1..40、輸出 1..1,024、USD 軟上限 ≤2、零重試／備援、摘要員與審查員不呼叫）。
 - 2026-11-20 備註（[ADR-0325](0325-mission-board-system-folder.md)）：DebugAgent 的任務看板搬到 `data/missions/<雜湊>.json`，不在 `AgentIdentity("DebugAgent")` jail 解析出的路徑裡。寫入例外的範圍沒有改；人工 live probe 寫這份看板不在例外內（維護者 2026-11-20 決定，總覽板第 95 項）。
+- 2026-12-18 備註：24 支自動 smoke 改由 CI 的 `smoke` job 在每個 PR 與合進 dev 後跑（`.github/workflows/native-tool-contracts.yml`，先不列為必過）。之前只靠人在本機跑，ADR-0293 改了個人空間的路徑後有 3 支從 2026-10-30 起一直是紅的、沒有人發現；另一支在沒有隔離層的機器上會紅，改用 pytest 共用的隔離替身。執行分類、沙盒與人工實測的規則都沒有改。
 
 ## 背景
 

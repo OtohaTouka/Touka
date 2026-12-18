@@ -1277,8 +1277,9 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 uv run python tests/smoke/run_all_smoke_tests.py
 ```
 
-2026-08-14 實跑結果：**24/24 Green**；manual live probe 明列
-`NOT RUN — HUMAN APPROVAL REQUIRED`，沒有計入成功／失敗數。
+CI 的 `smoke` job 在每個 PR 與合進 dev 後都跑（2026-12-18 起，先不列為必過；
+`tests/lint/test_ci_pr_checks.py` 釘住）。manual live probe 明列
+`NOT RUN — HUMAN APPROVAL REQUIRED`，不計入成功／失敗數。
 
 ### 自動、零計量 API（24 支）
 
@@ -1291,12 +1292,12 @@ uv run python tests/smoke/run_all_smoke_tests.py
 | `smoke_bash_terminal.py` | 終端策略分類；不執行 shell |
 | `smoke_chat.py` | 完整對話 pipeline＋deterministic provider mock，零外連 |
 | `smoke_context_snapshot.py` | context snapshot 組裝 |
-| `smoke_creation_engine.py` | sandbox scaffold、權限與防覆寫；`eval_scoring=False` |
+| `smoke_creation_engine.py` | sandbox scaffold、權限與防覆寫；`eval_scoring=False`；隔離層用 `tests/support/isolation.py` 的替身 |
 | `smoke_dispatch_callback.py` | localhost callback contract |
-| `smoke_frontend_persistence.py` | sandbox session DB 與 setting round-trip |
+| `smoke_frontend_persistence.py` | sandbox session DB 與 setting round-trip；成品資料夾的區內路徑 |
 | `smoke_group_dispatcher.py` | `@alias` 解析與 mock 多 Agent 派發 |
 | `smoke_incognito.py` | 無痕上下文與工具邊界 |
-| `smoke_io_prison.py` | Alice／Bob 陰性路徑隔離只在 sandbox 驗證 |
+| `smoke_io_prison.py` | Alice／Bob 陰性路徑隔離只在 sandbox 驗證；個人空間（區內路徑）與一般根各驗一次 |
 | `smoke_ldh_handshake.py` | LDH 本地握手與 token contract |
 | `smoke_mcp_lifecycle.py` | sandbox MCP 安裝／生命週期，不連外部 MCP |
 | `smoke_memory_tools.py` | sandbox save→query→forget；embedding fake／offline |

@@ -44,6 +44,26 @@ jobs:
         env:
           TOUKA_Z9_FULL_RUN: "1"
 
+  # 24 支自動冒煙測試（ADR-0214）：全在沙盒、模型是假的、不花額度。contracts 已接近時間上限，
+  # 所以另開一個 job 同時跑；先不列為必過。
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: "0.12.1"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked --all-packages --python 3.12
+      - run: uv run --no-sync python tests/smoke/run_all_smoke_tests.py
+        # 卡住被取消時也看得到跑到哪一支
+        env:
+          PYTHONUNBUFFERED: "1"
+
   frontend:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

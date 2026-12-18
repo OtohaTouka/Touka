@@ -27,6 +27,7 @@ SMOKE_TESTS_DIR = Path(__file__).parent
 PROXY_DIR = PROJECT_ROOT / "ToukaProxy"
 MEMORY_SRC_DIR = PROJECT_ROOT / "ToukaMemory" / "src"
 SMOKE_TEST_TIMEOUT_SECONDS = 120
+FAILURE_OUTPUT_CHARS = 4000
 _PRODUCT_IMPORT_PREFIXES = ("src", "memory_server", "ToukaHeartbeat", "awaken")
 _RUNNER_PREFIX = "touka_smoke_runner_"
 _CLEANUP_ATTEMPTS = 3
@@ -186,7 +187,8 @@ def _run_one(spec: SmokeSpec) -> SmokeResult:
     else:
         duration = time.monotonic() - start
         success = process.returncode == 0
-        output = process.stdout if success else f"{process.stderr}\n{process.stdout}"
+        # 失敗時只印最後一段：錯誤堆疊（stderr）放最後才不會被切掉
+        output = process.stdout if success else f"{process.stdout}\n{process.stderr}"
         return {
             "name": spec.path,
             "success": success,
@@ -216,7 +218,7 @@ def run_all_tests() -> int:
         tag = "PASS" if result["success"] else "FAIL"
         print(f"[{tag}] {spec.path} ({result['duration']:.2f}s)")  # noqa: T201
         if not result["success"]:
-            print(result["output"][-1000:])  # noqa: T201
+            print(result["output"][-FAILURE_OUTPUT_CHARS:])  # noqa: T201
 
     total_duration = time.monotonic() - total_start
     success_count = sum(result["success"] for result in results)

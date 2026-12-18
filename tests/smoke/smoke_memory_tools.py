@@ -70,11 +70,11 @@ async def run_memory_smoke_test():
 
     # --- 1. ResourceManager 測試 ---
     print("\n[1] Testing ResourceManager...")
-    personal_vault = resource_manager.get_vault_path("personal", identity)
-    if not personal_vault:
+    personal_vault = resource_manager.agent_drive(identity)  # 個人空間是區內路徑（ADR-0293）
+    if personal_vault is None:
         print("[!] Failed to resolve personal vault path.")
         sys.exit(1)
-    print(f"[OK] Resolved Personal Vault: {personal_vault}")
+    print(f"[OK] Resolved Personal Vault: {personal_vault.display()}")
 
     # --- 2. VaultTools 測試 ---
     print("\n[2] Testing Integrated VaultTools...")
