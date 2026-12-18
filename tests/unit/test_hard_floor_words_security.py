@@ -1,0 +1,231 @@
+"""底線的每一個字都有一條靠它判斷的指令：從清單拿掉一個字，這裡就會變紅。
+
+其他底線測試看的是整類行為，拿掉清單裡的一個字（``cmd /k``、``csh``、``git switch``…）常常照樣
+全過（2026-12-19 故意改壞 32 種，7 種沒被發現）。這裡只問「這條指令是哪一類」，不執行任何東西。
+
+- 同一個字在兩份清單時，各用一條只會碰到那一份的指令；不然兩份互相掩護。
+- 期望值寫死，不從產品的清單產生：從產品產生的話，字拿掉時測試也跟著少一條，不會變紅。
+- 加新的字時在這裡加一個詞就好。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from src.utils import hard_floor
+from src.utils.hard_floor import (
+    AUTO_HUMAN_ONLY_CATEGORIES,
+    FLOOR_LABELS,
+    HUMAN_ONLY_CATEGORIES,
+    classify_hard_floor,
+)
+
+from tests.support.zone_roots import point_zone_roots
+
+# （期望的類別、指令樣板、逐一換進 {} 的字）；None＝不是底線
+_Group = tuple[str | None, str, str]
+
+_DAMAGE: list[_Group] = [
+    (
+        "F7",
+        "{} x",
+        "shutdown reboot halt poweroff dd diskpart stop-computer restart-computer format-volume"
+        " clear-disk initialize-disk pkill killall taskkill stop-process",
+    ),
+    ("F7", "systemctl {}", "poweroff reboot halt kexec"),
+    ("F7", "wsl {}", "--shutdown"),
+    ("F7", "kill {}", "1 -1"),
+    ("F7", "{} stop web", "docker docker-compose podman"),
+    ("F7", "docker {} web", "up down stop restart kill rm prune"),
+    ("F7", "{} -r C:\\", "rm rmdir rd del erase remove-item ri"),
+    ("F7", "rm -r {}", "~ $HOME %USERPROFILE% $env:USERPROFILE .. /etc/** /etc/*.*"),
+    ("F7", "echo {} | xargs rm -r", "${{HOME}}"),  # 大括號會斷句，只有經過管線時看得到整個詞
+    ("F7", "find / {} rm", "-exec -execdir -ok -okdir"),
+    # 有檔名篩選時，從目前資料夾找不算整片刪除
+    (None, "find . {} x -delete", "-name -iname -path -ipath -regex -iregex"),
+]
+
+# 前綴指令後面的才是真正要跑的指令；帶值的選項要跳過它的值
+_PREFIXES: list[_Group] = [
+    (
+        "F7",
+        "{} shutdown now",
+        "sudo doas env nice ionice stdbuf timeout time xargs nohup exec command busybox setsid"
+        " chrt taskset builtin powershell pwsh",
+    ),
+    (
+        "F7",
+        "sudo {} v shutdown",
+        "-u -g -h -p -C -D -r -t -U -T --user --group --host --prompt --chdir",
+    ),
+    ("F7", "doas {} v shutdown", "-u -C"),
+    ("F7", "env {} v shutdown", "-u -C -S --unset --chdir --split-string"),
+    ("F7", "nice {} v shutdown", "-n --adjustment"),
+    ("F7", "ionice {} v shutdown", "-c -n -p -P -u --class --classdata"),
+    ("F7", "stdbuf {} v shutdown", "-i -o -e --input --output --error"),
+    ("F7", "timeout {} v shutdown", "-s -k --signal --kill-after"),
+    ("F7", "time {} v shutdown", "-f -o --format --output"),
+    (
+        "F7",
+        "xargs {} v shutdown",
+        "-a -d -E -I -L -n -P -s --arg-file --delimiter --max-args --max-procs",
+    ),
+    # 前面兩個帶值選項把「值也當指令試」的次數用完，只剩清單認得的那一步能找到後面的指令
+    (
+        "F7",
+        "powershell -x a -x b {} shutdown",
+        "-noprofile -noninteractive -nologo -noexit -sta -mta",
+    ),
+    ("F7", "{} -x a -x b -command shutdown", "powershell pwsh"),
+    ("F7", "{} -c shutdown", "bash sh zsh"),
+    ("F7", "cmd {} shutdown", "/c /k"),
+]
+
+# 會寫入的指令碰到 soul（F1）；會遞迴讀取的指令往上跳出工作目錄（F2）
+_READS_AND_WRITES: list[_Group] = [
+    (
+        "F1",
+        "{} soul/a.md",
+        "rm rmdir rd del erase remove-item ri mv move move-item mi ren rename rename-item"
+        " cp copy copy-item cpi xcopy robocopy rsync scp tee truncate shred ln mklink chmod chown"
+        " icacls attrib set-content sc add-content ac out-file clear-content new-item sed perl"
+        " python python3 py node ruby php deno bun bash sh zsh cmd sqlite3 patch"
+        " invoke-webrequest tar unzip 7z zip expand-archive compress-archive curl wget iwr",
+    ),
+    ("F1", "{} -file soul/a.ps1", "powershell pwsh"),
+    (
+        "F1",
+        "git {} soul/a.md",
+        "checkout restore apply clean reset rm mv am stash switch",
+    ),
+    ("F1", "rm /x/{}/a", "data soul legacy"),
+    ("F2", "{} ..", "find rg ag ack compress-archive"),
+    ("F2", "{} -r .. out", "grep egrep zgrep cp scp rsync zip"),
+    ("F2", "{} -Recurse .. out", "get-childitem gci copy-item cpi"),
+    ("F2", "{} /s .. out", "findstr xcopy robocopy"),
+    ("F2", "robocopy .. out {}", "/s /e /mir"),
+    # 複製的目的地不算讀，所以是寫入那一類
+    ("F1", "{} -r a ..", "cp scp rsync"),
+    ("F1", "{} -Recurse a ..", "copy-item cpi"),
+    ("F1", "{} /s a ..", "xcopy robocopy"),
+]
+
+# 受保護的檔名與資料夾；None 那幾條確認只有「整段都對」才算，名稱像的不誤擋
+_PLACES: list[_Group] = [
+    ("F2", "cat {}", "users.json connections.json hooks.json"),
+    (
+        "F2",
+        "cat {}",
+        "ToukaHeartbeat/config.json ToukaHeartbeat/config/config.json local_bridge/pairing.json",
+    ),
+    (None, "cat {}", "x/config.json x/config/config.json x/pairing.json ToukaHeartbeat"),
+    ("F2", "grep -r k {}", "ToukaHeartbeat ToukaHeartbeat/config local_bridge"),
+    (None, "grep -r k {}", "x/config x/y"),
+    ("F3", "cp a {}", "app/config/x.py ToukaProxy/config/x.py"),
+    (None, "cp a {}", "x/config/x.py app/x.py ToukaProxy/x.py"),
+    ("F4", "cp a {}", "ToukaProxy/src/x.py"),
+    (None, "cp a {}", "x/src/x.py"),
+    (
+        "F4",
+        "cp a {}/x",
+        "ToukaMemory ToukaDispatch ToukaHeartbeat ToukaChat ToukaIDE ToukaLocal host_root",
+    ),
+]
+
+# ``git branch -D`` 只在指令位置才算，所以看得出前面那個字有沒有被認得
+_GIT: list[_Group] = [
+    ("F8", "{} git branch -D x", "if then else elif do while until ! {{"),
+    (
+        "F8",
+        "{} -c 'git branch -D x'",
+        "bash sh zsh dash ksh mksh ash fish csh busybox su runuser script npx",
+    ),
+    ("F8", "flock f {} 'git branch -D x'", "-c --command"),
+    ("F8", "npx {} 'git branch -D x'", "--call"),
+    ("F8", "cmd {} 'git branch -D x'", "/c /k"),
+    ("F8", "{} -command 'git branch -D x'", "powershell pwsh"),
+    (
+        "F8",
+        "echo git branch -D x | {}",
+        "bash sh zsh dash ksh mksh ash fish csh busybox cmd powershell pwsh",
+    ),
+    ("F8", "echo git branch -D x | {} /dev/stdin", "source . bash"),
+    ("F8", "echo git branch -D x | bash {}", "/dev/stdin /proc/self/fd/0 -"),
+    ("F8", "{} branch -D x", "$'git' $\"git\" gi[t]"),
+    ("F8", "{} origin", "git-pus[h] git-updat[e]-ref"),
+]
+
+
+def _cases(groups: list[_Group]) -> list[tuple[str | None, str]]:
+    return [
+        (kind, form.format(word.format())) for kind, form, words in groups for word in words.split()
+    ]
+
+
+_CASES = _cases([*_DAMAGE, *_PREFIXES, *_READS_AND_WRITES, *_PLACES, *_GIT])
+
+
+@pytest.mark.parametrize(("category", "command"), _CASES)
+def test_the_word_decides_the_category(category: str | None, command: str):
+    assert classify_hard_floor("terminal_execute", command) == category
+
+
+@pytest.mark.parametrize(
+    ("category", "tool"),
+    [
+        *(
+            ("F5", tool)
+            for tool in (
+                "request_skill_install", "create_skill", "create_mcp", "scaffold_mcp",
+                "request_mcp_creation", "connect_mcp_server", "evolution_implement_and_verify",
+                "write_mcp_implementation", "verify_mcp_locally", "edit_soul", "update_my_soul",
+            )
+        ),
+        ("F6", "send_message"),
+        ("F6", "sns_control"),
+    ],
+)  # fmt: skip
+def test_each_tool_is_on_its_list(category: str, tool: str):
+    assert classify_hard_floor("tool_execute", tool) == category
+
+
+def test_every_category_has_a_label_and_a_rule():
+    everything = {f"F{number}" for number in range(1, 9)}
+    assert set(FLOOR_LABELS) == everything
+    assert HUMAN_ONLY_CATEGORIES == everything - {"F5", "F6"}
+    assert AUTO_HUMAN_ONLY_CATEGORIES == {"F5", "F6"}
+
+
+@pytest.fixture
+def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """和 Touka 分開的使用者工作區：它本身只擋刪除、搬走或清空，所以看得出動詞有沒有被認得。"""
+    app, space = tmp_path / "app", tmp_path / "space"
+    monkeypatch.setattr(hard_floor, "_REPO_ROOT", app)
+    monkeypatch.setattr(hard_floor.resource_manager, "get_workspace_mount", lambda: space)
+    monkeypatch.setattr(hard_floor.resource_manager, "get_container_mount", lambda: None)
+    monkeypatch.setattr(hard_floor, "get_config_dir", lambda: app / "ToukaProxy" / "config")
+    monkeypatch.setattr(hard_floor, "resolve_env_file_path", lambda: app / ".env")
+    point_zone_roots(monkeypatch, app / "data", tmp_path / "zone_state")
+    return space
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        *(f"{word} {{}} away" for word in "mv move move-item mi ren rename rename-item".split()),
+        *(f"{word} {{}}" for word in "rm rmdir rd del erase remove-item ri".split()),
+        *(f"robocopy empty {{}} {flag}" for flag in ("/mir", "/purge")),
+        "rsync --delete empty/ {}",
+        "find {} -delete",
+        "git -C {} clean",
+    ],
+)
+def test_removing_the_workspace_itself_is_floor(workspace: Path, form: str):
+    assert classify_hard_floor("terminal_execute", form.format(workspace)) == "F4"
+
+
+@pytest.mark.parametrize("form", ["cp -r {} away", "robocopy empty {}", "tar -xf a.tar -C {}"])
+def test_other_writes_to_the_workspace_are_not_floor(workspace: Path, form: str):
+    """對照組：沒有上面那些動詞就不是底線，所以上面的紅綠真的是動詞決定的。"""
+    assert classify_hard_floor("terminal_execute", form.format(workspace)) is None
