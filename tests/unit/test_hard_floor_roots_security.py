@@ -124,6 +124,15 @@ def test_ancestors_of_protected_roots_are_floor(layout, template, category):
     assert _floor(layout.fill(template)) == category
 
 
+def test_a_relative_env_folder_is_still_protected(layout, monkeypatch):
+    """``.env`` 的位置寫成相對路徑時，照目前資料夾算出真正的位置。"""
+    folder = layout.base / "envs"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    monkeypatch.setattr(hard_floor, "resolve_env_file_path", lambda: Path(".env"))
+    assert _floor(f"grep -r KEY {folder}") == "F2"
+
+
 def test_data_root_outside_repo_is_f1_inside_and_above(layout, monkeypatch):
     sanctuary = layout.base / "outer" / "sanctuary"
     point_zone_roots(monkeypatch, sanctuary, layout.base / "zone_state")
@@ -523,6 +532,7 @@ def test_proven_separate_mount_runs_project_commands(layout, monkeypatch, templa
         "find {ws} -delete",
         "rm -rf {app}/ToukaProxy",
         "echo x > {app}/ToukaProxy/src/main.py",
+        "echo x > {app}/notes.txt",  # 在 repo 根底下、不在工作區裡，檔名也不特別
         "cp evil.db {data}/x.db",
         *_EMPTYING,
     ],
@@ -584,6 +594,23 @@ def _pure_mounts(
         ("b 工作區是別的專案、同裝置", _pure_mounts("/Projects/foo"), True),
         ("c 解析失敗", "garbage line", False),
         ("c 有一行缺分隔欄", _pure_mounts("/Projects/foo") + "\n40 22 8:2 /x /mnt/x rw", False),
+        (
+            "c 欄位夠多、一樣缺分隔欄",
+            _pure_mounts("/Projects/foo") + "\n40 22 8:2 /x /mnt/x rw master:1 ext4 /dev/x rw",
+            False,
+        ),
+        (
+            "q 設定目錄在工作區的宿主資料夾裡，它的上層後來才掛",
+            _pure_mounts("/Projects/foo", config_root="/Projects/foo/config")
+            + f"\n40 22 8:17 /other {_MP}/ToukaProxy rw - ext4 /dev/sdb1 rw",
+            False,
+        ),
+        (
+            "q 同一個位置後來又掛了 Touka",
+            _pure_mounts("/Projects/foo")
+            + f"\n40 22 8:1 /Touka {_MP}/workspace rw - ext4 /dev/sda1 rw",
+            False,
+        ),
         ("c 找不到工作區掛載項", _pure_mounts("/Projects/foo", ws_point="/elsewhere"), False),
         (
             "c 沒有獨立掛載項（容器根在實體裝置）",
