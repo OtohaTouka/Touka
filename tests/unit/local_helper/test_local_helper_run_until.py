@@ -54,7 +54,7 @@ def until(clocks: Clocks) -> RunUntil:
 
 
 def _all_fine(until: RunUntil, seconds: float = 600) -> None:
-    for cell in (until.lease, until.contact, until.folder, until.window):
+    for cell in (until.lease, until.contact, until.folder):
         cell.allow_for(seconds)
 
 
@@ -66,9 +66,9 @@ def test_nothing_may_run_at_first(until: RunUntil) -> None:
     assert until.look().stops == 0
 
 
-@pytest.mark.parametrize("missing", ["lease", "contact", "folder", "window"])
+@pytest.mark.parametrize("missing", ["lease", "contact", "folder"])
 def test_one_silent_source_is_enough_to_stop(until: RunUntil, missing: str) -> None:
-    for name in {"lease", "contact", "folder", "window"} - {missing}:
+    for name in {"lease", "contact", "folder"} - {missing}:
         getattr(until, name).allow_for(600)
     assert not until.look().allowed
     getattr(until, missing).allow_for(600)
@@ -164,7 +164,6 @@ def test_stops_from_several_sources_are_all_counted(until: RunUntil) -> None:
             cell.allow_for(600)
             cell.stop()
 
-    until.window.allow_for(600)
     cells = [until.lease, until.contact, until.folder]
     workers = [threading.Thread(target=blink, args=(cell,)) for cell in cells * 2]
     for worker in workers:
@@ -181,7 +180,7 @@ def test_a_stop_wakes_whoever_stops_the_programs(until: RunUntil) -> None:
     """不用等下一秒。沒有東西停下來就不叫。"""
     _all_fine(until)
     assert not until.changed.is_set()
-    for cell in (until.lease, until.contact, until.folder, until.window):
+    for cell in (until.lease, until.contact, until.folder):
         cell.stop()
         assert until.changed.is_set()
         until.changed.clear()

@@ -206,6 +206,21 @@ def test_a_broken_line_in_the_middle_stops_this_lease(tmp_path: Path, line: byte
     _start(log, "n2", lease=NEXT, run="r3")
 
 
+def test_a_log_that_cannot_be_read_for_a_moment_is_read_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """防毒占住一下：這件不跑，下一件再讀，不用重新開租約。"""
+    _start(_log(tmp_path), "n1")
+    log = _log(tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(run_records, "whole_lines", _broken)
+        with pytest.raises(OSError, match="disk full"):
+            _start(log, "n2", run="r2")
+    with pytest.raises(Refused, match="run_repeated"):
+        _start(log, "n1", run="r3")
+    _start(log, "n2", run="r3")
+
+
 def test_nothing_runs_when_the_line_cannot_be_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

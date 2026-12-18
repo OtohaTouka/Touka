@@ -57,7 +57,7 @@ from touka_local.presence import (
 from touka_local.rollback import VersionBook
 from touka_local.rollback_panel import RollbackPanel
 from touka_local.run_records import CAGE_RUNS_FILE, RUNS_FOLDER, CageRuns, RunLog
-from touka_local.run_until import WINDOW_LASTS_SECONDS, RunUntil
+from touka_local.run_until import RunUntil
 from touka_local.runs import Runs, RunTools
 from touka_local.service import (
     CLOSE_BLOCKED,
@@ -1349,8 +1349,7 @@ class MainWindow:
             self._say("有一份清單在等你決定，請先核准或拒絕。")
 
     def _tick(self) -> None:
-        # 主視窗還在動，人按得到停止（ADR-0353 PR 4c-2）
-        self._service.until.window.allow_for(WINDOW_LASTS_SECONDS)
+        self._service.window_alive()
         try:
             self._refresh()
         finally:

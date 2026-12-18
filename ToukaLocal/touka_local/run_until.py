@@ -1,8 +1,8 @@
 """「可以跑到什麼時候」與「哪些籠子可以跑」（ADR-0353 PR 4c-1、4c-2）。
 
-靈魂的程式要租約開著、Touka 的消息夠新、Touka 資料夾的權限沒問題、主視窗還活著（人才按得到停止），
-全部都好才能跑。每一邊各寫自己的一格；要用的人只讀這裡，不去問它們（會拿它們的鎖）。哪一邊卡住了，
-時間到照樣算不能跑。任何一格停下來都敲 ``changed``，停止的那條執行緒馬上醒。
+靈魂的程式要租約開著、Touka 的消息夠新、Touka 資料夾的權限沒問題，全部都好才能跑。每一邊各寫自己的
+一格；要用的人只讀這裡，不去問它們（會拿它們的鎖）。哪一邊卡住了，時間到照樣算不能跑。任何一格停下來
+都敲 ``changed``，停止的那條執行緒馬上醒。
 
 - 每個來源一格：共用一個值的話，後寫的會蓋掉別人的暫停。讀的時候每一格都要還沒到。
 - 一格是一次整個換掉的值，讀的不用鎖。兩種時鐘都要還沒到：電腦睡著的時間算進去，往回調牆上
@@ -15,14 +15,10 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
-
-
-# 主視窗每一輪續這麼久：卡住時人按不到停止，時間到就停
-WINDOW_LASTS_SECONDS: Final = 120.0
 
 
 @dataclass(frozen=True)
@@ -128,16 +124,13 @@ class RunUntil:
     def __init__(self, *, mono: Callable[[], float], wall: Callable[[], float]) -> None:
         # 有一格停下來了；只有停止的那條執行緒會清掉它
         self.changed = threading.Event()
-        # 租約（LeaseBook）、Touka 的消息（HelperService）、Touka 資料夾的權限（FolderWatch）、
-        # 主視窗每一輪
+        # 租約（LeaseBook）、Touka 的消息（HelperService）、Touka 資料夾的權限（FolderWatch）
         self.lease = RunCell(mono, wall, self.changed.set)
         self.contact = RunCell(mono, wall, self.changed.set)
         self.folder = RunCell(mono, wall, self.changed.set)
-        self.window = RunCell(mono, wall, self.changed.set)
         self.cages = RunCages(self.changed.set)
 
     def look(self) -> RunWindow:
         """每一格都還沒到才能跑；次數加起來。"""
-        cells = (self.lease, self.contact, self.folder, self.window)
-        seen = [cell.look() for cell in cells]
+        seen = [cell.look() for cell in (self.lease, self.contact, self.folder)]
         return RunWindow(all(one.allowed for one in seen), sum(one.stops for one in seen))

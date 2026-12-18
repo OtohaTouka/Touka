@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import threading
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -144,6 +145,9 @@ class _Runs:
     def stop_all(self) -> None:
         self.stops += 1
 
+    def window_alive(self) -> None:
+        self.alive = True
+
     def stop_one(self, *, run: str = "", job: str = "", why: str = "stopped") -> bool:
         self.stopped.append((run, job, why))
         return run == "run-1"
@@ -190,8 +194,6 @@ class _Helper:
         )
         records = ExecRecords(tmp_path / "exec")
         until = RunUntil(mono=clock, wall=self._wall)
-        # 主視窗每一輪都會續；這裡沒有主視窗
-        until.window.allow_for(1e9)
         self.runs = _Runs()
         self.grants = GrantBook(
             tmp_path / "g.json",
@@ -841,9 +843,10 @@ def test_no_room_is_said_before_touka_is_asked(helper: _Helper, code: str) -> No
     assert helper.refusal(reply) == "started"
 
 
+@pytest.mark.parametrize("when", ["looking at the folder", "asking touka"])
 @pytest.mark.parametrize("how", ["stop", "folder"])
 def test_the_numbers_are_those_from_before_the_lease_was_looked_at(
-    helper: _Helper, how: str
+    helper: _Helper, how: str, when: str
 ) -> None:
     """核對到一半按了停止、收回又重新開放：現在看都好，交出去的號碼要看得出中間變過。"""
     cage = helper.grants.cage_at(ARGS["path"])
@@ -854,6 +857,7 @@ def test_the_numbers_are_those_from_before_the_lease_was_looked_at(
     helper.service.stop_programs()
 
     def meanwhile() -> bool:
+        helper.looking = lambda: None
         if how == "stop":
             helper.service.stop_programs()
         else:
@@ -861,7 +865,10 @@ def test_the_numbers_are_those_from_before_the_lease_was_looked_at(
             cages.refresh(lambda: [cage], [cage])
         return True
 
-    helper.client.touka_says = meanwhile
+    if when == "asking touka":
+        helper.client.touka_says = meanwhile
+    else:
+        helper.looking = meanwhile
     assert helper.refusal(helper.run()) == "started"
     (approved,) = helper.runs.started
     assert approved.stops == 1
@@ -986,3 +993,26 @@ def test_closing_stops_the_programs_and_waits_a_little(helper: _Helper) -> None:
     assert helper.runs.stops == 1
     helper.clock.now += 5
     assert helper.service.request_close() == CLOSE_NOW
+
+
+def test_touka_can_end_the_lease_while_its_file_is_being_written(helper: _Helper) -> None:
+    """磁碟卡在租約檔上：同一個回覆裡的「結束租約」照樣馬上生效（DEV-B M4）。"""
+    current = helper.lease.current()
+    assert current is not None
+    done = threading.Event()
+
+    def poll() -> None:
+        helper.poll(end_lease={"lease_id": current[0]})
+        done.set()
+
+    with helper.lease._write_lock:
+        threading.Thread(target=poll, daemon=True).start()
+        for _ in range(1000):
+            if helper.lease.current() is None:
+                break
+            done.wait(0.01)
+        assert helper.lease.current() is None
+        # 還沒寫進去：這時按「結束小幫手」要先提醒
+        assert helper.lease.write_problem() is not None
+    assert done.wait(10)
+    assert helper.lease.write_problem() is None

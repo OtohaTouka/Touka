@@ -3,8 +3,9 @@
 能跑的一定停得掉，而且停止不等別人：
 
 - **按停止**只拿這裡的鎖，當場結束每一個 Job；不碰租約與名單的鎖（別人可能拿著它們在等磁碟）。
-- **停止的條件**（租約、Touka 的消息、Touka 資料夾、主視窗、籠子被收回、太久沒有重看）都是別人發布的
-  值，這裡只讀記憶體。兩條獨立的執行緒各自看、都能結束 Job，標記了就每一圈再結束一次，直到 Job 空。
+- **停止的條件**（租約、Touka 的消息、Touka 資料夾、籠子被收回、主視窗不動了、太久沒有重看）都是
+  別人發布的值，這裡只讀記憶體。兩條獨立的執行緒各自看、都能結束 Job，標記了就每一圈再結束一次，
+  直到 Job 空。
 - **收乾淨**另有一條執行緒：關掉小幫手自己的把手，找 Job 以外的，確定一個都不剩才拿掉紀錄。
 
 鎖的順序：啟動鎖 → 這裡的鎖。這裡的鎖裡只讀記憶體、對 Job 的短呼叫，不寫磁碟。
@@ -49,6 +50,8 @@ _STOPPER_LATE_SECONDS: Final = 5.0
 _LOOK_SECONDS: Final = 30.0
 # 重看過一次可以再跑幾下（停止那條執行緒每秒一下，電腦睡著時不算）
 _LOOK_LASTS_BEATS: Final = 90
+# 主視窗這麼多下沒有動過，人就按不到停止
+_WINDOW_LASTS_BEATS: Final = 120
 _SETTLE_SECONDS: Final = 5.0
 _SETTLE_STEP_SECONDS: Final = 0.2
 # 按了停止這麼久 Job 還不空：核心的 I/O 收不完
@@ -166,6 +169,8 @@ class _Run:
     why: str = ""
     stopped_at: float = 0.0
     running: bool = True
+    # 真的恢復執行過：只有這種的輸出有人會來拿
+    began: bool = False
     code: int | None = None
     output: bytearray = field(default_factory=bytearray)
     cut: bool = False
@@ -198,8 +203,12 @@ class Runs:
         # 跑完的程式的權杖：只有收乾淨的那條執行緒用，也由它關
         self._tokens: list[int] = []
         self._stops = 0
+        # 停止那條執行緒醒著數了幾下，與主視窗上次動的時候是第幾下：電腦睡著的時間不算
         self._beats = 0
+        self._window = 0
         self._stopper_at: float | None = None
+        # 上一圈結束不了的原因
+        self._not_ended: BaseException | None = None
         self._sweep = threading.Event()
         # 剛啟動：上次沒收乾淨的，找過一輪之前都算還在
         self._unclean: Mapping[str, tuple[str, ...]] = dict.fromkeys(tools.records.unsettled, ())
@@ -231,6 +240,10 @@ class Runs:
     def stops(self) -> int:
         """按過幾次全部停止；核對時最先記下。"""
         return self._stops
+
+    def window_alive(self) -> None:
+        """主視窗還在動，人按得到停止。每一輪叫一次。"""
+        self._window = self._beats
 
     def count(self) -> int:
         """現在有幾個程式（啟動中與正在停的也算）。"""
@@ -327,7 +340,7 @@ class Runs:
                 raise Refused(_REFUSALS.get(why, "run_late"))
             last_look()
             self._api.resume_thread(started.thread)
-            run.starting = False
+            run.starting, run.began = False, True
 
     # --- 停止 ---
 
@@ -355,6 +368,12 @@ class Runs:
         self._stopper_at = self._clock()
         with self._lock:
             self._end_where_needed()
+        self._guarded("ending", self._tell_not_ended)
+
+    def _tell_not_ended(self) -> None:
+        failed, self._not_ended = self._not_ended, None
+        if failed is not None:
+            raise failed
 
     def _end_where_needed(self) -> None:
         for run in self._active():
@@ -366,7 +385,8 @@ class Runs:
         approved = run.approved
         if self._stops != approved.stops:
             return STOPPED
-        if self._until.look() != approved.window:
+        stuck = self._beats - self._window > _WINDOW_LASTS_BEATS
+        if stuck or self._until.look() != approved.window:
             return PAUSED
         if self._until.cages.number(approved.cage) != approved.cage_number:
             return FOLDER
@@ -380,7 +400,11 @@ class Runs:
         if not run.why:
             run.why, run.stopped_at = why, self._clock()
         if run.job:
-            self._guarded(f"ending {run.id}", lambda: self._api.end_job(run.job))
+            try:
+                self._api.end_job(run.job)
+            except (OSError, MemoryError) as exc:
+                # 這裡拿著鎖，不能寫紀錄檔：停止那條執行緒放掉鎖再寫
+                self._not_ended = exc
 
     # --- 跟著一個程式 ---
 
@@ -417,10 +441,12 @@ class Runs:
             run.cut = run.cut or len(data) > room
 
     def _finish(self, run: _Run) -> None:
-        code = None
-        if run.launched is not None:
+        """Job 空了。中間哪一步出錯，下一圈再來一次，做過的不重做。"""
+        if run.launched is not None and run.code is None:
             code = self._api.exit_code(run.launched.started.process)
-            code = _LOOKS_ACTIVE if code is None else code
+            run.code = _LOOKS_ACTIVE if code is None else code
+        why = run.why or ENDED
+        self._tools.log.end(run.id, code=run.code, why=why)
         with self._lock:
             handles, run.handles = [*run.handles, run.job], []
             run.job = 0
@@ -428,10 +454,12 @@ class Runs:
                 self._api.close(handle)
             if run.launched is not None:
                 self._tokens.append(run.launched.token)
-            run.code, run.why = code, run.why or ENDED
-            run.running = False
+            run.why, run.running = why, False
+            # 照跑完的順序留，不是開始的順序
+            del self._runs[run.id]
+            if run.began:
+                self._runs[run.id] = run
             self._forget_old()
-        self._tools.log.end(run.id, code=code, why=run.why)
         self._sweep.set()
 
     def _forget_old(self) -> None:
@@ -449,13 +477,15 @@ class Runs:
 
     def output(self, run: str, start: int, lease: str) -> Output:
         """從 ``start`` 起的一段；別的租約的不給。"""
-        found = self._runs.get(run)
+        with self._lock:
+            found = self._runs.get(run)
         if found is None or found.approved.lease != lease:
             raise Refused("run_unknown")
         # 先看跑完了沒再拿輸出：反過來會漏掉最後一段
         running = found.running
         data = bytes(found.output[start : start + OUTPUT_PART_BYTES])
-        return Output(data, running, found.code, "" if running else found.why, found.cut)
+        code, why = (None, "") if running else (found.code, found.why)
+        return Output(data, running, code, why, found.cut)
 
     # --- 收乾淨 ---
 
@@ -471,23 +501,24 @@ class Runs:
             self._sweep.clear()
 
     def _look_again(self) -> None:
-        """正在跑的再看一次：桌面、回圈豁免、資料夾還能不能用。看不完的，期限到了自己停。"""
+        """正在跑的再看一次：桌面、迴環豁免、資料夾還能不能用。"""
         with self._lock:
             running = [run for run in self._active() if not run.starting]
             beat = self._beats
         for run in running:
-            # 一個看不成，別的照樣看；看不成的沒有續，期限到了自己停
+            # 一個看不成，別的照樣看
             self._guarded(f"looking at {run.id}", lambda one=run: self._look_at(one, beat))
 
     def _look_at(self, run: _Run, beat: int) -> None:
+        """碰得到使用者的畫面就馬上停。資料夾讀不到可能只是一下子：不續，期限到了自己停。"""
         assert run.launched is not None  # 啟動完才會來
         fine = self._tools.launcher.look_again(run.launched) is None
-        usable = self._tools.usable(run.approved.folder)
+        usable = fine and self._tools.usable(run.approved.folder)
         with self._lock:
-            if fine and usable:
+            if usable:
                 run.looked = beat
-            elif run.running:
-                self._mark(run, FOLDER if fine else SCREEN)
+            elif not fine and run.running:
+                self._mark(run, SCREEN)
 
     def _settle(self, *, late: bool) -> bool:
         """找一輪，乾淨的拿掉紀錄。回傳要不要等一下再找。"""
@@ -509,7 +540,7 @@ class Runs:
             }
             if waiting - left.keys():
                 self._records.settle(waiting - left.keys())
-            self._tools.desks.leave(busy)
+            self._guarded("tidying after", lambda: self._tools.desks.leave(busy))
         return bool(left) and not late
 
     def _still_there(self, waiting: frozenset[str]) -> Mapping[str, tuple[str, ...]]:

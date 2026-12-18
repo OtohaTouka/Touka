@@ -506,6 +506,11 @@ class HelperService:
         if self._runs is not None:
             self._runs.stop_all()
 
+    def window_alive(self) -> None:
+        """主視窗每一輪叫：卡住時人按不到停止，靈魂的程式過一下就停。"""
+        if self._runs is not None:
+            self._runs.window_alive()
+
     def programs(self) -> tuple[int, list[tuple[str, tuple[str, ...]]]]:
         """給主視窗：正在跑幾個；還沒停乾淨的資料夾，與看得到的程式名稱。"""
         if self._runs is None:

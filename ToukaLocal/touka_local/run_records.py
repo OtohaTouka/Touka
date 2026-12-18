@@ -173,7 +173,11 @@ class RunLog:
                     cut_short.add(row["run"])
                 else:
                     cut_short.discard(row["run"])
-        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        except OSError:
+            # 可能只是別的程式占著一下：這件不跑，下一件再讀
+            self._lease = ""
+            raise
+        except (ValueError, TypeError, KeyError, RecursionError):
             logger.warning("the log of this lease is unreadable; nothing runs until a new lease")
             return
         self._broken = False

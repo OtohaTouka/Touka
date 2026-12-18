@@ -1019,10 +1019,12 @@ def test_a_cancelled_quit_says_why(shown_window, monkeypatch) -> None:
 def test_every_round_says_that_stop_can_still_be_pressed(main_window) -> None:
     """主視窗卡住、人按不到停止的話，程式最多再跑兩分鐘（ADR-0353 PR 4c-2）。"""
     window, _switches, _helper = main_window
-    cell = window._service.until.window
-    assert not cell.look().allowed
+    said: list[bool] = []
+    window._service._runs = SimpleNamespace(
+        window_alive=lambda: said.append(True), count=lambda: 0, unclean=list
+    )
     window._tick()
-    assert cell.look().allowed
+    assert said == [True]
 
 
 def test_the_switch_is_saved_when_ticked(main_window) -> None:

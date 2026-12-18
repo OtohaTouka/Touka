@@ -450,9 +450,9 @@ class LeaseBook:
         return None if record is None else (record.id, record.account)
 
     def recheck(self) -> None:
-        """剛收到新的帳號標記：不再有效就馬上結束。"""
+        """剛收到新的帳號標記：不再有效就馬上結束。不等別人寫檔：同一個回覆後面還有要處理的。"""
         self._look()
-        self._flush()
+        self._flush(wait=False)
 
     def status(self) -> LeaseStatus | None:
         """給主視窗。"""
@@ -518,7 +518,10 @@ class LeaseBook:
         with self._state_lock:
             memory = self._memory
             failing = memory.state == _UNKNOWN or (
-                self._write_failed and memory.state == _ENDED and memory.unwritten
+                memory.state == _ENDED
+                and memory.unwritten
+                # 有人正在寫：可能就卡在那裡，這時結束小幫手也要先提醒
+                and (self._write_failed or self._write_lock.locked())
             )
         if not failing:
             return None
