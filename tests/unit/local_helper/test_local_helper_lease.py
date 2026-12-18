@@ -894,7 +894,7 @@ def test_a_start_whose_write_was_rolled_back_elsewhere_fails(
     book = _book(tmp_path, clock, context)
     real_flush = book._flush
 
-    def other_thread_rolled_back() -> bool:
+    def other_thread_rolled_back(**_how: bool) -> bool:
         with book._state_lock:
             memory = book._memory
         book._write_failed_for(memory)

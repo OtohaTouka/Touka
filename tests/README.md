@@ -387,6 +387,7 @@ tests/
 | `unit/local_helper/test_local_helper_cage_sweep.py` | ADR-0353 PR 4c-2：找籠子還活著的程式、說得準乾不乾淨（假的系統呼叫） |
 | `unit/local_helper/test_local_helper_cage_sweep_windows.py` | ADR-0353 PR 4c-2：列程序、看具名物件資料夾、只結束測試自己開的子程序（只在 Windows） |
 | `unit/local_helper/test_local_helper_run_records.py` | ADR-0353 PR 4c-2：還沒收乾淨的籠子與跑過什麼，先落盤才跑 |
+| `unit/local_helper/test_local_helper_runs.py` | ADR-0353 PR 4c-2：靈魂的程式怎麼開始、停止、收乾淨；別人卡住或出錯時照樣停得掉（程式與 Job 都是假的） |
 | `unit/test_local_bridge_signing.py` | ADR-0317：Touka 蓋章、配對碼、誰決定的判斷，固定測資和小幫手相同 |
 | `unit/test_local_bridge_log.py` | 小幫手連線的日誌：連上、斷線、換版本、被拒、租約各記一次；有限次、不寫對方給的怪字 |
 | `unit/test_local_bridge_lease.py` | 協議第 5 版：小幫手回報的租約只供參考、過時就當沒有、Touka 只能要求結束且綁編號 |

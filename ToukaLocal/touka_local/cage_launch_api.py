@@ -568,7 +568,7 @@ class WindowsLaunchApi:
         finally:
             self.close(token)
 
-    def resume(self, thread: int) -> None:
+    def resume_thread(self, thread: int) -> None:
         """開始跑。"""
         kernel32 = self.kernel32
         check(kernel32.ResumeThread(thread) == 1, "resume")

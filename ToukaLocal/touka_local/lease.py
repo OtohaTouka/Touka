@@ -435,7 +435,7 @@ class LeaseBook:
     def report(self) -> tuple[str, int] | None:
         """給 poll：（編號、剩下秒數）；沒有、暫停或剛變成無效都是 None。"""
         look = self._look()
-        self._flush()
+        self._flush(wait=False)
         if look is None or look.paused:
             return None
         return look.lease.id, look.remaining
@@ -457,21 +457,19 @@ class LeaseBook:
     def status(self) -> LeaseStatus | None:
         """給主視窗。"""
         look = self._look()
-        self._flush()
+        self._flush(wait=False)
         if look is None:
             return None
         return LeaseStatus(end=look.lease.end, remaining=look.remaining, paused=look.paused)
 
     def tick(self) -> None:
         """Tk 執行緒定時呼叫：重讀讀不到的檔、檢查有效、記看過的時間、重試沒寫進去的結束紀錄。"""
-        with self._write_lock:
-            with self._state_lock:
-                unknown = self._memory.state == _UNKNOWN
-            if unknown and self._revoked_while_unknown is not None:
-                with contextlib.suppress(OSError):
-                    remove_official(self._file)
-            if unknown:
-                self._load_locked()
+        # 別人正寫到一半就下一輪再來：主視窗停住的話，人按不到停止（PR 4c-2）
+        if self._write_lock.acquire(blocking=False):
+            try:
+                self._reread_unknown()
+            finally:
+                self._write_lock.release()
         self._look()
         wall = int(self._wall())
         with self._state_lock:
@@ -491,7 +489,17 @@ class LeaseBook:
                         unwritten=True,
                     )
                 )
-        self._flush()
+        self._flush(wait=False)
+
+    def _reread_unknown(self) -> None:
+        """拿著寫檔鎖呼叫：讀不到的檔再讀一次。"""
+        with self._state_lock:
+            unknown = self._memory.state == _UNKNOWN
+        if unknown and self._revoked_while_unknown is not None:
+            with contextlib.suppress(OSError):
+                remove_official(self._file)
+        if unknown:
+            self._load_locked()
 
     def take_events(self) -> list[LeaseEvent]:
         """拿走要通知的事。"""
@@ -575,28 +583,39 @@ class LeaseBook:
         self._events.append(LeaseEvent(reason, record.id))
         return True
 
-    def _flush(self) -> bool:
-        """把記憶體裡最新的那一份寫進去。回傳最新的狀態是否已經在檔案裡。"""
-        with self._write_lock:
-            while True:
-                with self._state_lock:
-                    memory = self._memory
-                text = _text_for(memory)
-                if text is None:
+    def _flush(self, *, wait: bool = True) -> bool:
+        """把記憶體裡最新的那一份寫進去。回傳最新的狀態是否已經在檔案裡。
+
+        ``wait`` 是 False 時，別人正在寫就算了：固定會再來的（主視窗每一輪、每次輪詢）用這個。
+        """
+        if not self._write_lock.acquire(blocking=wait):
+            return False
+        try:
+            return self._write_latest()
+        finally:
+            self._write_lock.release()
+
+    def _write_latest(self) -> bool:
+        """拿著寫檔鎖呼叫。"""
+        while True:
+            with self._state_lock:
+                memory = self._memory
+            text = _text_for(memory)
+            if text is None:
+                return True
+            try:
+                durable_write_text(self._file, text)
+            except OSError:
+                return self._write_failed_for(memory)
+            with self._state_lock:
+                if self._memory.version == memory.version:
+                    if memory.state == _PENDING:
+                        # 新的租約寫進去了才從現在算：之前看過的較晚時間不算進來。
+                        # 寫失敗退回舊租約時，舊租約看過的時間照舊留著
+                        self._latest_wall = 0.0
+                    self._remember(_written(memory))
+                    self._write_failed = False
                     return True
-                try:
-                    durable_write_text(self._file, text)
-                except OSError:
-                    return self._write_failed_for(memory)
-                with self._state_lock:
-                    if self._memory.version == memory.version:
-                        if memory.state == _PENDING:
-                            # 新的租約寫進去了才從現在算：之前看過的較晚時間不算進來。
-                            # 寫失敗退回舊租約時，舊租約看過的時間照舊留著
-                            self._latest_wall = 0.0
-                        self._remember(_written(memory))
-                        self._write_failed = False
-                        return True
 
     def _write_failed_for(self, memory: _Memory) -> bool:
         """拿著寫檔鎖呼叫。開始寫不進去就退回；結束寫不進去就改成刪掉正式檔。"""

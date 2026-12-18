@@ -61,6 +61,9 @@ class Panel:
     def __init__(self, tmp_path: Path) -> None:
         self.clock = Clock()
         self.said: list[str] = []
+        # 停程式的那一刻，租約是不是還開著；畫面上說的程式狀況
+        self.steps: list[bool] = []
+        self.programs = ""
         self.dialogs = NativeDialogs()
         self.problem: str | None = None
         self.mark: str | None = "a" * 64
@@ -95,6 +98,8 @@ class Panel:
             say=self.said.append,
             folders=lambda: self.folders,
             variables=lambda: self.names,
+            stop=lambda: self.steps.append(self.lease.status() is not None),
+            programs=lambda: self.programs,
             look_now=self._look_now,
             wrap=740,
         )
@@ -229,6 +234,21 @@ def test_revoking_works_with_a_dialog_open(setup) -> None:
         setup.panel._revoke.invoke()
     assert setup.lease.status() is None
     assert setup.said[-1] == "租約收回了。"
+
+
+def test_revoking_stops_the_programs_first(setup) -> None:
+    """收回要寫檔、可能要等：停程式不等它（ADR-0353 PR 4c-2）。"""
+    setup.panel.ask_to_start()
+    setup.panel.tick()
+    setup.panel._revoke.invoke()
+    assert setup.steps == [True]
+    assert setup.lease.status() is None
+
+
+def test_what_runs_is_said_next_to_the_lease(setup) -> None:
+    setup.programs = "靈魂的程式正在跑：2 個。"
+    setup.panel.tick()
+    assert setup.panel._lease_label.cget("text") == "租約：沒有。\n靈魂的程式正在跑：2 個。"
 
 
 def test_without_a_lease_there_is_nothing_to_revoke(setup) -> None:

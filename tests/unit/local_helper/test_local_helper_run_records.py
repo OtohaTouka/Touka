@@ -157,6 +157,25 @@ def test_a_run_cut_short_by_a_restart_is_closed(tmp_path: Path) -> None:
     assert ends == [{"is": "end", "run": "r1", "at": 1.8e9, "code": None, "why": "restarted"}]
 
 
+def test_a_run_that_ends_under_the_next_lease_is_closed_in_its_own_log(tmp_path: Path) -> None:
+    log = _log(tmp_path)
+    _start(log, "n1")
+    _start(log, "n1", lease=NEXT, run="r2")
+    log.end("r1", code=1, why="paused")
+    log.end("r2", code=0, why="ended")
+    assert [row["run"] for row in _rows(tmp_path)] == ["r1", "r1"]
+    assert [row["run"] for row in _rows(tmp_path, NEXT)] == ["r2", "r2"]
+
+
+def test_a_run_still_going_is_not_called_cut_short(tmp_path: Path) -> None:
+    """同一次啟動裡換過租約又讀回來：還在跑的不是「重開時斷掉」。"""
+    log = _log(tmp_path)
+    _start(log, "n1")
+    _start(log, "n1", lease=NEXT, run="r2")
+    _start(log, "n2", run="r3")
+    assert [row["is"] for row in _rows(tmp_path)] == ["start", "start"]
+
+
 def test_half_a_line_does_not_swallow_the_next(tmp_path: Path) -> None:
     """寫到一半就斷電：那一筆沒有跑過。接著寫的那一筆要讀得回來，號碼才擋得住。"""
     _start(_log(tmp_path), "n1")

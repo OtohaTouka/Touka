@@ -1586,6 +1586,49 @@ _CAGE_STEPS = {
 }
 
 
+# 開籠子程式、停止、改 WinSta0 各只有一處（ADR-0353 PR 4c-2）：核對與紀錄都在那條路上
+_PROGRAM_STEPS = {
+    "make_job": {("cage_launch.py", "Launcher.create")},
+    "make_desk": {("cage_launch.py", "Desks.enter")},
+    "set_station_security": {
+        ("cage_launch.py", "Desks.leave"),
+        ("cage_launch.py", "Desks._let_in"),
+    },
+    "resume_thread": {("runs.py", "Runs._launch")},
+    "end_job": {("runs.py", "Runs._mark")},
+    "last_look": {
+        ("run_jobs.py", "RunJobs._run"),
+        ("runs.py", "Runs._launch"),
+        ("runs.py", "Runs.start"),
+    },
+    "stop_programs": {
+        ("service.py", "HelperService.replace_client"),
+        ("service.py", "HelperService._abandon_work"),
+        ("service.py", "HelperService.request_close"),
+        ("app.py", "MainWindow.__init__"),
+        ("app.py", "MainWindow._stop_all"),
+    },
+    "Launcher": {
+        ("app.py", "<module>"),
+        ("app.py", "_make_runs"),
+        ("runs.py", "<module>"),
+        ("runs.py", "RunTools"),
+    },
+    "WindowsLaunchApi": {("app.py", "<module>"), ("app.py", "_make_runs")},
+    "WindowsSweepApi": {("app.py", "<module>"), ("app.py", "_make_runs")},
+}
+
+
+@pytest.mark.parametrize("name", sorted(_PROGRAM_STEPS))
+def test_each_step_of_a_program_has_one_caller(name: str) -> None:
+    places = {
+        (path.name, where)
+        for path in _sources()
+        for where in _uses_of(ast.parse(path.read_text(encoding="utf-8")), name)
+    }
+    assert places == _PROGRAM_STEPS[name]
+
+
 def test_the_powershell_goes_only_into_the_cage() -> None:
     """那個檔的字串不照 Tcl 的規則查：所以它不能匯入別的，內容也只交給開籠子的地方。"""
     sources = {path.name: path.read_text(encoding="utf-8") for path in _sources()}

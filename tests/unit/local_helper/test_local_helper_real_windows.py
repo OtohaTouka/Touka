@@ -1350,6 +1350,25 @@ def test_quitting_with_an_unwritten_lease_end_warns_first(main_window, monkeypat
     assert asked[0].endswith(lease_close_warning("where-the-lease-file-is"))
 
 
+def test_stopping_everything_stops_the_programs_before_anything_else(
+    main_window, monkeypatch
+) -> None:
+    """收回租約要等磁碟、等別人放掉鎖；停程式排在它前面（ADR-0353 PR 4c-2）。"""
+    window, _switches, _helper = main_window
+    order: list[str] = []
+    monkeypatch.setattr(window._service, "stop_programs", lambda: order.append("programs"))
+    monkeypatch.setattr(window._lease, "end_now", lambda _reason: order.append("lease"))
+    window._stop_all()
+    assert order == ["programs", "lease"]
+
+
+def test_no_new_lease_while_something_is_not_stopped(main_window, monkeypatch) -> None:
+    window, _switches, _helper = main_window
+    assert window._look_before_a_lease() is None
+    monkeypatch.setattr(window._service, "programs", lambda: (0, [("D:\\AI", ())]))
+    assert window._look_before_a_lease() == "run_not_stopped"
+
+
 def test_stopping_everything_ends_the_lease_and_the_batch(main_window, monkeypatch) -> None:
     window, _switches, _helper = main_window
     window._lease.start_lease(window._lease.prepare())

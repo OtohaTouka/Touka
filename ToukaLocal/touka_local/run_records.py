@@ -118,7 +118,8 @@ class RunLog:
         self._lock = threading.Lock()
         self._lease = ""
         self._numbers: set[str] = set()
-        self._open: set[str] = set()
+        # 還沒寫結束的執行 → 它的租約：換了新租約，舊的還是寫回自己那一份
+        self._open: dict[str, str] = {}
         self._size = 0
         self._broken = False
 
@@ -134,25 +135,25 @@ class RunLog:
             if self._size >= MAX_LOG_BYTES:
                 raise Refused("run_log_full")
             self._numbers.add(number)
-            self._write({"is": _START, "run": run, "number": number, **details})
-            self._open.add(run)
+            self._write(lease, {"is": _START, "run": run, "number": number, **details})
+            self._open[run] = lease
 
     def end(self, run: str, *, code: int | None, why: str) -> None:
         """跑完了。程式已經停了，所以寫不進去只記一筆，重開時會補。"""
         with self._lock:
-            if run in self._open:
-                self._open.discard(run)
-                self._end(run, code, why)
+            lease = self._open.pop(run, None)
+            if lease is not None:
+                self._end(lease, run, code, why)
 
-    def _end(self, run: str, code: int | None, why: str) -> None:
+    def _end(self, lease: str, run: str, code: int | None, why: str) -> None:
         try:
-            self._write({"is": _END, "run": run, "code": code, "why": why})
+            self._write(lease, {"is": _END, "run": run, "code": code, "why": why})
         except OSError:
             logger.warning("the end of a run could not be written down")
 
-    def _write(self, row: dict[str, Any]) -> None:
+    def _write(self, lease: str, row: dict[str, Any]) -> None:
         line = json.dumps({**row, "at": self._wall()}, ensure_ascii=True).encode("ascii")
-        append_line(self._file(self._lease), line)
+        append_line(self._file(lease), line)
         self._size += len(line) + 1
 
     def _file(self, lease: str) -> Path:
@@ -160,22 +161,22 @@ class RunLog:
 
     def _read(self, lease: str) -> None:
         """第一次用這個租約：讀用過的號碼，沒有結束的補一筆。讀不懂就不能跑，要重新開租約。"""
-        self._lease, self._numbers, self._open = lease, set(), set()
+        self._lease, self._numbers = lease, set()
         self._size, self._broken = 0, True
+        cut_short: set[str] = set()
         try:
             for line in whole_lines(self._file(lease)):
                 row = json.loads(line)
                 self._size += len(line) + 1
                 if row["is"] == _START:
                     self._numbers.add(row["number"])
-                    self._open.add(row["run"])
+                    cut_short.add(row["run"])
                 else:
-                    self._open.discard(row["run"])
+                    cut_short.discard(row["run"])
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             logger.warning("the log of this lease is unreadable; nothing runs until a new lease")
             return
         self._broken = False
-        for run in sorted(self._open):
-            self._end(run, None, WHY_RESTARTED)
-        self._open.clear()
+        for run in sorted(cut_short - self._open.keys()):
+            self._end(lease, run, None, WHY_RESTARTED)
         keep_newest(self._folder, _KEPT_LOGS, besides=self._file(lease))

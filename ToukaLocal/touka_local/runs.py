@@ -1,0 +1,531 @@
+"""靈魂的程式：開始、停止、輸出、收乾淨（ADR-0353 PR 4c-2）。
+
+能跑的一定停得掉，而且停止不等別人：
+
+- **按停止**只拿這裡的鎖，當場結束每一個 Job；不碰租約與名單的鎖（別人可能拿著它們在等磁碟）。
+- **停止的條件**（租約、Touka 的消息、Touka 資料夾、主視窗、籠子被收回、太久沒有重看）都是別人發布的
+  值，這裡只讀記憶體。兩條獨立的執行緒各自看、都能結束 Job，標記了就每一圈再結束一次，直到 Job 空。
+- **收乾淨**另有一條執行緒：關掉小幫手自己的把手，找 Job 以外的，確定一個都不剩才拿掉紀錄。
+
+鎖的順序：啟動鎖 → 這裡的鎖。這裡的鎖裡只讀記憶體、對 Job 的短呼叫，不寫磁碟。
+"""
+
+from __future__ import annotations
+
+import collections
+import logging
+import secrets
+import threading
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Final, NamedTuple, Protocol
+
+from touka_local.cage_launch import Order
+from touka_local.errors import Refused
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Mapping
+
+    from touka_local.cage_launch import Desks, Launched, Launcher
+    from touka_local.cage_sweep import Swept
+    from touka_local.run_records import CageRuns, RunLog
+    from touka_local.run_until import RunUntil, RunWindow
+
+logger = logging.getLogger(__name__)
+
+MAX_RUNNING: Final = 4
+MAX_PER_HOUR: Final = 120
+MAX_OUTPUT_BYTES: Final = 8 * 1024 * 1024
+KEPT_OUTPUTS: Final = 50
+KEPT_OUTPUT_BYTES: Final = 64 * 1024 * 1024
+# 一次給 Touka 的輸出；換成文字之後還在回報的上限內
+OUTPUT_PART_BYTES: Final = 384 * 1024
+_HOUR: Final = 3600.0
+_READ_BYTES: Final = 64 * 1024
+_READS_A_ROUND: Final = 64
+_FOLLOW_SECONDS: Final = 0.1
+_STOP_SECONDS: Final = 1.0
+# 停止的那條執行緒這麼久沒動過，就不開新的
+_STOPPER_LATE_SECONDS: Final = 5.0
+_LOOK_SECONDS: Final = 30.0
+# 重看過一次可以再跑幾下（停止那條執行緒每秒一下，電腦睡著時不算）
+_LOOK_LASTS_BEATS: Final = 90
+_SETTLE_SECONDS: Final = 5.0
+_SETTLE_STEP_SECONDS: Final = 0.2
+# 按了停止這麼久 Job 還不空：核心的 I/O 收不完
+_STUCK_SECONDS: Final = 30.0
+# 剛好用 259 結束的，Windows 說它還在跑；Job 空了就知道不是
+_LOOKS_ACTIVE: Final = 259
+
+ENDED: Final = "ended"
+NOT_STARTED: Final = "not_started"
+STOPPED: Final = "stopped"
+WITHDRAWN: Final = "withdrawn"
+PAUSED: Final = "paused"
+FOLDER: Final = "folder"
+SCREEN: Final = "screen"
+UNWATCHED: Final = "unwatched"
+# 開始之前就變了：回給 Touka 的代碼
+_REFUSALS: Final = {
+    STOPPED: "run_stopped",
+    WITHDRAWN: "run_withdrawn",
+    PAUSED: "run_paused",
+    FOLDER: "run_folder_paused",
+}
+
+
+@dataclass(frozen=True)
+class Approved:
+    """核對過的一件：核對那一刻看到的每一個值，之後拿來比，不重新問。"""
+
+    job: str
+    lease: str
+    number: str
+    cage: str
+    cage_number: int
+    window: RunWindow
+    stops: int
+    # 名單上那一筆的路徑，不是 Touka 送來的寫法
+    folder: str
+    place: str
+    command: str
+    # 超過就不跑（小幫手的時鐘）
+    deadline: float
+    # 寫進紀錄的其他欄位
+    details: Mapping[str, str]
+
+
+class Output(NamedTuple):
+    """一段輸出，與這個程式現在的樣子。"""
+
+    data: bytes
+    running: bool
+    code: int | None
+    why: str
+    cut: bool
+
+
+class Unclean(NamedTuple):
+    """還沒停乾淨的籠子，與看得到的程式名稱。"""
+
+    cage: str
+    programs: tuple[str, ...]
+
+
+class JobApi(Protocol):
+    """對 Job 與開好的程式要用的系統呼叫。"""
+
+    def close(self, handle: int) -> None:
+        """關把手。"""
+
+    def end_job(self, job: int) -> None:
+        """結束裡面全部的程式。"""
+
+    def job_count(self, job: int) -> int:
+        """裡面還有幾個。"""
+
+    def job_members(self, job: int) -> frozenset[int]:
+        """裡面的程序編號。"""
+
+    def resume_thread(self, thread: int) -> None:
+        """開始跑。"""
+
+    def exit_code(self, process: int) -> int | None:
+        """結束碼。"""
+
+    def read(self, pipe: int, limit: int) -> bytes | None:
+        """現在讀得到的輸出，不等。"""
+
+
+@dataclass(frozen=True)
+class RunTools:
+    """開始、找、記要用的，與恢復執行之前最後要看的（全部只讀記憶體）。"""
+
+    api: JobApi
+    launcher: Launcher
+    desks: Desks
+    # 找一輪：（哪些籠子、還活著的 Job 裡的程序）
+    sweep: Callable[[Iterable[str], Callable[[], frozenset[int]]], Swept]
+    records: CageRuns
+    log: RunLog
+    until: RunUntil
+    # 名單上全部的籠子，與這個資料夾現在能不能用（讀磁碟）
+    cages: Callable[[], Iterable[str]]
+    usable: Callable[[str], bool]
+
+
+@dataclass(eq=False)
+class _Run:
+    id: str
+    approved: Approved
+    # 建立還沒回來：只標記，不收尾
+    starting: bool = True
+    job: int = 0
+    handles: list[int] = field(default_factory=list)
+    launched: Launched | None = None
+    # 為什麼停；自己跑完是空的
+    why: str = ""
+    stopped_at: float = 0.0
+    running: bool = True
+    code: int | None = None
+    output: bytearray = field(default_factory=bytearray)
+    cut: bool = False
+    # 上次重看是第幾下
+    looked: int = 0
+    wake: threading.Event = field(default_factory=threading.Event)
+
+
+class Runs:
+    """全部的程式。``work`` 開兩條常駐的執行緒，在主視窗建好的最後一步叫。"""
+
+    def __init__(
+        self,
+        tools: RunTools,
+        *,
+        clock: Callable[[], float],
+        spawn: Callable[[Callable[[], None]], None],
+    ) -> None:
+        self._tools = tools
+        self._api = tools.api
+        self._until = tools.until
+        self._records = tools.records
+        self._clock = clock
+        self._spawn = spawn
+        # 開始、找程式、關桌面一次一個
+        self._launching = threading.Lock()
+        self._lock = threading.Lock()
+        self._runs: dict[str, _Run] = {}
+        self._starts: collections.deque[float] = collections.deque()
+        # 跑完的程式的權杖：只有收乾淨的那條執行緒用，也由它關
+        self._tokens: list[int] = []
+        self._stops = 0
+        self._beats = 0
+        self._stopper_at: float | None = None
+        self._sweep = threading.Event()
+        # 剛啟動：上次沒收乾淨的，找過一輪之前都算還在
+        self._unclean: Mapping[str, tuple[str, ...]] = dict.fromkeys(tools.records.unsettled, ())
+        self._told: set[str] = set()
+
+    def work(self) -> None:
+        """開始對帳與收乾淨。"""
+        self._spawn(lambda: self._forever("stopping", self.watch_once))
+        self._sweep.set()
+        self._spawn(lambda: self._forever("sweeping", self.settle_once))
+
+    def _forever(self, what: str, work: Callable[[], None]) -> None:
+        while True:
+            self._guarded(what, work)
+
+    def _guarded(self, what: str, work: Callable[[], None]) -> None:
+        """出什麼錯（含記憶體不夠）都繼續；一直錯的只記第一次。"""
+        try:
+            work()
+            self._told.discard(what)
+        except Exception:
+            if what not in self._told:
+                self._told.add(what)
+                logger.exception("%s the programs failed; trying again", what)
+
+    # --- 給別人看的 ---
+
+    @property
+    def stops(self) -> int:
+        """按過幾次全部停止；核對時最先記下。"""
+        return self._stops
+
+    def count(self) -> int:
+        """現在有幾個程式（啟動中與正在停的也算）。"""
+        with self._lock:
+            return len(self._active())
+
+    def at_rest(self) -> bool:
+        """沒有程式，也沒有要收的：現在結束小幫手，不會留東西給下次。"""
+        return not (self.count() or self._records.unsettled or self._records.station)
+
+    def unclean(self) -> list[Unclean]:
+        """還沒停乾淨的籠子。"""
+        return [Unclean(cage, programs) for cage, programs in self._unclean.items()]
+
+    def check_room(self) -> None:
+        """現在收不收新的；真的佔位置在 ``start``。"""
+        if self._unclean:
+            raise Refused("run_not_stopped")
+        with self._lock:
+            self._check_room()
+
+    def _check_room(self) -> None:
+        now = self._clock()
+        while self._starts and now - self._starts[0] >= _HOUR:
+            self._starts.popleft()
+        if len(self._active()) >= MAX_RUNNING:
+            raise Refused("run_too_many")
+        if len(self._starts) >= MAX_PER_HOUR:
+            raise Refused("run_too_often")
+
+    def _active(self) -> list[_Run]:
+        return [run for run in self._runs.values() if run.running]
+
+    # --- 開始 ---
+
+    def start(self, approved: Approved, last_look: Callable[[], None]) -> str:
+        """照核對過的開始，回執行編號。``last_look`` 在恢復執行前的鎖裡叫：只能讀記憶體。"""
+        run = _Run(secrets.token_urlsafe(16), approved)
+        with self._lock:
+            self._check_room()
+            self._starts.append(self._clock())
+            run.looked = self._beats
+            self._runs[run.id] = run
+        try:
+            self._tools.log.start(approved.lease, approved.number, run.id, approved.details)
+            # 先有人跟著它，才開程式
+            self._spawn(lambda: self._follow(run))
+        except BaseException as exc:
+            with self._lock:
+                del self._runs[run.id]
+            self._tools.log.end(run.id, code=None, why=NOT_STARTED)
+            if isinstance(exc, OSError):
+                raise Refused("run_log_write") from exc
+            if isinstance(exc, RuntimeError):
+                raise Refused("helper_busy") from exc
+            raise
+        try:
+            with self._launching:
+                self._launch(run, last_look)
+        except OSError as exc:
+            logger.exception("a program in a cage could not be started")
+            raise Refused("run_failed") from exc
+        finally:
+            with self._lock:
+                if run.starting:
+                    self._mark(run, run.why or NOT_STARTED)
+                    run.starting = False
+            run.wake.set()
+        return run.id
+
+    def _launch(self, run: _Run, last_look: Callable[[], None]) -> None:
+        approved = run.approved
+        if self._unclean:
+            raise Refused("run_not_stopped")
+        self._records.add(approved.cage)
+
+        def take(job: int) -> None:
+            with self._lock:
+                run.job = job
+
+        order = Order(approved.cage, approved.folder, approved.place, approved.command)
+        launched = self._tools.launcher.create(order, take)
+        started = launched.started
+        with self._lock:
+            run.launched = launched
+            run.handles = [started.process, started.thread, started.output]
+            late = self._stopper_at is None or (
+                self._clock() - self._stopper_at > _STOPPER_LATE_SECONDS
+            )
+            if late or self._clock() >= approved.deadline:
+                raise Refused("run_late")
+            why = run.why or self._why_stop(run)
+            if why:
+                raise Refused(_REFUSALS.get(why, "run_late"))
+            last_look()
+            self._api.resume_thread(started.thread)
+            run.starting = False
+
+    # --- 停止 ---
+
+    def stop_all(self) -> None:
+        """按了停止、小幫手要結束、配對或帳號失效：當場結束每一個，不等任何人。"""
+        with self._lock:
+            self._stops += 1
+            self._end_where_needed()
+
+    def stop_one(self, *, run: str = "", job: str = "", why: str = STOPPED) -> bool:
+        """停一個，用執行編號或 Touka 的工作編號找；已經結束或沒有這個回 False。"""
+        with self._lock:
+            found = [
+                one for one in self._active() if one.id == run or (job and one.approved.job == job)
+            ]
+            for one in found:
+                self._mark(one, why)
+        return bool(found)
+
+    def watch_once(self) -> None:
+        """停止那條執行緒的一圈：有人停下來就馬上醒，不然每秒一次。"""
+        if not self._until.changed.wait(_STOP_SECONDS):
+            self._beats += 1
+        self._until.changed.clear()
+        self._stopper_at = self._clock()
+        with self._lock:
+            self._end_where_needed()
+
+    def _end_where_needed(self) -> None:
+        for run in self._active():
+            why = run.why or self._why_stop(run)
+            if why:
+                self._mark(run, why)
+
+    def _why_stop(self, run: _Run) -> str:
+        approved = run.approved
+        if self._stops != approved.stops:
+            return STOPPED
+        if self._until.look() != approved.window:
+            return PAUSED
+        if self._until.cages.number(approved.cage) != approved.cage_number:
+            return FOLDER
+        return UNWATCHED if self._beats - run.looked > _LOOK_LASTS_BEATS else ""
+
+    def _mark(self, run: _Run, why: str) -> None:
+        """標記要停，並結束它的 Job。還在開子程式的，一次可能不夠：每一圈都會再叫。
+
+        一個結束不了，別的照樣要結束，收尾也照樣要看它空了沒。
+        """
+        if not run.why:
+            run.why, run.stopped_at = why, self._clock()
+        if run.job:
+            self._guarded(f"ending {run.id}", lambda: self._api.end_job(run.job))
+
+    # --- 跟著一個程式 ---
+
+    def _follow(self, run: _Run) -> None:
+        while run.running:
+            run.wake.wait(_FOLLOW_SECONDS)
+            run.wake.clear()
+            self._guarded(f"following {run.id}", lambda: self._step(run))
+
+    def _step(self, run: _Run) -> None:
+        with self._lock:
+            if run.starting:
+                return
+            why = run.why or self._why_stop(run)
+            if why:
+                self._mark(run, why)
+            # 根程式先走、背景還在的，也算在跑
+            empty = not run.job or self._api.job_count(run.job) == 0
+        self._read(run)
+        if empty:
+            self._finish(run)
+
+    def _read(self, run: _Run) -> None:
+        """管線照樣讀完，程式才不會卡住；超過上限的只記「被截斷」。"""
+        if run.launched is None:
+            return
+        pipe = run.launched.started.output
+        for _ in range(_READS_A_ROUND):
+            data = self._api.read(pipe, _READ_BYTES)
+            if not data:
+                return
+            room = MAX_OUTPUT_BYTES - len(run.output)
+            run.output += data[:room]
+            run.cut = run.cut or len(data) > room
+
+    def _finish(self, run: _Run) -> None:
+        code = None
+        if run.launched is not None:
+            code = self._api.exit_code(run.launched.started.process)
+            code = _LOOKS_ACTIVE if code is None else code
+        with self._lock:
+            handles, run.handles = [*run.handles, run.job], []
+            run.job = 0
+            for handle in filter(None, handles):
+                self._api.close(handle)
+            if run.launched is not None:
+                self._tokens.append(run.launched.token)
+            run.code, run.why = code, run.why or ENDED
+            run.running = False
+            self._forget_old()
+        self._tools.log.end(run.id, code=code, why=run.why)
+        self._sweep.set()
+
+    def _forget_old(self) -> None:
+        """跑完的只留最近幾份輸出。"""
+        done = [run for run in self._runs.values() if not run.running]
+        size = sum(len(run.output) for run in done)
+        for run in done:
+            if len(done) <= KEPT_OUTPUTS and size <= KEPT_OUTPUT_BYTES:
+                return
+            size -= len(run.output)
+            done = done[1:]
+            del self._runs[run.id]
+
+    # --- 輸出 ---
+
+    def output(self, run: str, start: int, lease: str) -> Output:
+        """從 ``start`` 起的一段；別的租約的不給。"""
+        found = self._runs.get(run)
+        if found is None or found.approved.lease != lease:
+            raise Refused("run_unknown")
+        # 先看跑完了沒再拿輸出：反過來會漏掉最後一段
+        running = found.running
+        data = bytes(found.output[start : start + OUTPUT_PART_BYTES])
+        return Output(data, running, found.code, "" if running else found.why, found.cut)
+
+    # --- 收乾淨 ---
+
+    def settle_once(self) -> None:
+        """收乾淨那條執行緒的一圈：有程式跑完就馬上醒，不然每 30 秒一次。"""
+        self._sweep.wait(_LOOK_SECONDS)
+        self._sweep.clear()
+        self._look_again()
+        self._records.save_again()
+        deadline = self._clock() + _SETTLE_SECONDS
+        while self._settle(late=self._clock() >= deadline):
+            self._sweep.wait(_SETTLE_STEP_SECONDS)
+            self._sweep.clear()
+
+    def _look_again(self) -> None:
+        """正在跑的再看一次：桌面、回圈豁免、資料夾還能不能用。看不完的，期限到了自己停。"""
+        with self._lock:
+            running = [run for run in self._active() if not run.starting]
+            beat = self._beats
+        for run in running:
+            # 一個看不成，別的照樣看；看不成的沒有續，期限到了自己停
+            self._guarded(f"looking at {run.id}", lambda one=run: self._look_at(one, beat))
+
+    def _look_at(self, run: _Run, beat: int) -> None:
+        assert run.launched is not None  # 啟動完才會來
+        fine = self._tools.launcher.look_again(run.launched) is None
+        usable = self._tools.usable(run.approved.folder)
+        with self._lock:
+            if fine and usable:
+                run.looked = beat
+            elif run.running:
+                self._mark(run, FOLDER if fine else SCREEN)
+
+    def _settle(self, *, late: bool) -> bool:
+        """找一輪，乾淨的拿掉紀錄。回傳要不要等一下再找。"""
+        with self._launching:
+            with self._lock:
+                tokens, self._tokens = self._tokens, []
+                busy = {run.approved.cage for run in self._active()}
+                stuck = {
+                    run.approved.cage
+                    for run in self._active()
+                    if run.why and self._clock() - run.stopped_at > _STUCK_SECONDS
+                }
+            for token in tokens:
+                self._api.close(token)
+            waiting = self._records.unsettled - busy
+            left = self._still_there(waiting) if waiting else {}
+            self._unclean = dict.fromkeys(stuck, ()) | {
+                cage: programs for cage, programs in left.items() if late or cage in self._unclean
+            }
+            if waiting - left.keys():
+                self._records.settle(waiting - left.keys())
+            self._tools.desks.leave(busy)
+        return bool(left) and not late
+
+    def _still_there(self, waiting: frozenset[str]) -> Mapping[str, tuple[str, ...]]:
+        """哪些籠子還有程式。找不成的照還在算。"""
+        left: Mapping[str, tuple[str, ...]] = dict.fromkeys(waiting, ())
+
+        def look() -> None:
+            nonlocal left
+            everyone = self._records.unsettled.union(self._tools.cages())
+            still = self._tools.sweep(everyone, self._members).still
+            left = {cage: programs for cage, programs in still.items() if cage in waiting}
+
+        self._guarded("looking for", look)
+        return left
+
+    def _members(self) -> frozenset[int]:
+        with self._lock:
+            jobs = [run.job for run in self._active() if run.job]
+            return frozenset().union(*(self._api.job_members(job) for job in jobs))

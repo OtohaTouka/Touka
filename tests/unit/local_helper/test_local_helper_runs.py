@@ -1,0 +1,758 @@
+"""靈魂的程式怎麼開始、停止、收乾淨（ADR-0353 PR 4c-2）。程式、Job、籠子都是假的。
+
+最重要的一條：不管誰卡住、誰出錯，按了停止就停得掉。
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from touka_local import runs as runs_module
+from touka_local.cage_launch import Launched, Started
+from touka_local.cage_sweep import Swept
+from touka_local.errors import Refused
+from touka_local.run_records import CAGE_RUNS_FILE, RUNS_FOLDER, CageRuns, RunLog
+from touka_local.run_until import RunUntil
+from touka_local.runs import Approved, Runs, RunTools
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
+    from pathlib import Path
+
+    from touka_local.cage_launch import Order
+
+ONE, TWO = "Touka.Cage." + "1" * 32, "Touka.Cage." + "2" * 32
+FOLDER, LEASE = "D:\\AI\\ComfyUI", "L" * 22
+
+
+@dataclass
+class _Job:
+    """``alive`` 是裡面的程序；``tough`` 是還要結束幾次才會空。"""
+
+    cage: str
+    alive: set[int]
+    tough: int = 0
+    out: bytearray = field(default_factory=bytearray)
+    code: int | None = None
+    running: bool = False
+
+
+class FakeWindows:
+    """Job、開程式、找程式三樣放在一起：互相看得到。"""
+
+    def __init__(self, clock: Any) -> None:
+        self.clock = clock
+        self.jobs: dict[int, _Job] = {}
+        self.open: dict[int, int] = {}
+        self.next = 100
+        # 逃到 Job 外面、還活著的籠子
+        self.escaped: dict[str, tuple[str, ...]] = {}
+        self.during: Callable[[], None] = lambda: None
+        self.problem: str | None = None
+        self.tough = 0
+        self.swept: list[set[str]] = []
+        self.desks: list[set[str]] = []
+        self.ended: list[int] = []
+        # 結束不了的 Job、看不成的權杖、找不成
+        self.broken: set[int] = set()
+        self.blind = False
+
+    def _handle(self, job: int) -> int:
+        self.next += 1
+        self.open[self.next] = job
+        return self.next
+
+    # 開程式
+    def create(self, order: Order, take_job: Callable[[int], None]) -> Launched:
+        self.next += 1
+        job = self.next
+        self.open[job] = job
+        self.jobs[job] = _Job(order.cage, set())
+        take_job(job)
+        self.jobs[job].alive.add(job * 10)
+        self.jobs[job].tough = self.tough
+        self.during()
+        started = Started(*(self._handle(job) for _ in range(3)), job * 10)
+        return Launched(started, self._handle(job), 1, "sid")
+
+    def look_again(self, launched: Launched) -> str | None:
+        assert launched.token in self.open
+        if self.open[launched.token] in self.broken:
+            raise OSError(5, "denied")
+        return self.problem
+
+    # Job
+    def close(self, handle: int) -> None:
+        del self.open[handle]
+
+    def end_job(self, job: int) -> None:
+        assert job in self.open
+        self.ended.append(job)
+        if job in self.broken:
+            raise OSError(5, "denied")
+        one = self.jobs[job]
+        if one.tough:
+            one.tough -= 1
+        else:
+            one.alive.clear()
+            one.code = 1
+
+    def job_count(self, job: int) -> int:
+        return len(self.jobs[job].alive)
+
+    def job_members(self, job: int) -> frozenset[int]:
+        return frozenset(self.jobs[job].alive)
+
+    def resume_thread(self, thread: int) -> None:
+        self.jobs[self.open[thread]].running = True
+
+    def exit_code(self, process: int) -> int | None:
+        return self.jobs[self.open[process]].code
+
+    def read(self, pipe: int, limit: int) -> bytes | None:
+        out = self.jobs[self.open[pipe]].out
+        data = bytes(out[:limit])
+        del out[:limit]
+        return data
+
+    # 找一輪
+    def sweep(self, cages: Iterable[str], members: Callable[[], frozenset[int]]) -> Swept:
+        members()
+        self.clock.now += 0.2
+        if self.blind:
+            raise OSError(5, "denied")
+        wanted = set(cages)
+        self.swept.append(wanted)
+        # 小幫手自己還拿著把手的，也算還活著
+        held = {self.jobs[job].cage for job in self.open.values()}
+        still = dict.fromkeys(held & wanted, ()) | {
+            cage: programs for cage, programs in self.escaped.items() if cage in wanted
+        }
+        return Swept(still)
+
+    def leave(self, in_use: set[str]) -> None:
+        self.desks.append(set(in_use))
+
+
+class World:
+    def __init__(self, tmp_path: Path, clock: Any) -> None:
+        self.clock = clock
+        self.folder = tmp_path
+        self.windows = FakeWindows(clock)
+        self.until = RunUntil(mono=clock, wall=clock)
+        for cell in (self.until.lease, self.until.contact, self.until.folder, self.until.window):
+            cell.allow_for(1e9)
+        self.until.cages.refresh(lambda: [ONE, TWO])
+        self.until.changed.clear()
+        self.usable = True
+        self.spawned: list[Callable[[], None]] = []
+        self.records = CageRuns(tmp_path / CAGE_RUNS_FILE, lambda: ())
+        self.log = RunLog(tmp_path / RUNS_FOLDER, wall=clock)
+        self.made = 0
+        self.runs = self.another()
+
+    def another(self) -> Runs:
+        windows: Any = self.windows
+        runs = Runs(
+            RunTools(
+                api=windows,
+                launcher=windows,
+                desks=windows,
+                sweep=windows.sweep,
+                records=self.records,
+                log=self.log,
+                until=self.until,
+                cages=lambda: [ONE, TWO],
+                usable=lambda _folder: self.usable,
+            ),
+            clock=self.clock,
+            spawn=self.spawned.append,
+        )
+        runs.watch_once()
+        return runs
+
+    def approved(self, cage: str = ONE, **changes: Any) -> Approved:
+        self.made += 1
+        number = self.until.cages.number(cage)
+        assert number is not None
+        made = Approved(
+            job=f"job-{self.made}",
+            lease=LEASE,
+            number=f"n{self.made}",
+            cage=cage,
+            cage_number=number,
+            window=self.until.look(),
+            stops=self.runs.stops,
+            folder=FOLDER,
+            place=FOLDER,
+            command="python -V",
+            deadline=self.clock() + 60,
+            details={"command": "python -V"},
+        )
+        return replace(made, **changes)
+
+    def start(self, cage: str = ONE, **changes: Any) -> str:
+        return self.runs.start(self.approved(cage, **changes), lambda: None)
+
+    def job(self, run: str) -> _Job:
+        """這個執行的 Job（還沒收掉之前）。"""
+        return self.windows.jobs[self.runs._runs[run].job]
+
+    def step(self) -> None:
+        """跟著每個程式的執行緒各走一圈。"""
+        for run in list(self.runs._runs.values()):
+            if run.running:
+                self.runs._step(run)
+
+    def ends(self) -> list[tuple[str, object]]:
+        rows = [
+            json.loads(line)
+            for file in (self.folder / RUNS_FOLDER).iterdir()
+            for line in file.read_text(encoding="utf-8").splitlines()
+        ]
+        return [(row["why"], row["code"]) for row in rows if row["is"] == "end"]
+
+
+@pytest.fixture
+def world(tmp_path: Path, clock: Any, monkeypatch: pytest.MonkeyPatch) -> World:
+    for name in ("_STOP_SECONDS", "_LOOK_SECONDS", "_SETTLE_STEP_SECONDS", "_FOLLOW_SECONDS"):
+        monkeypatch.setattr(runs_module, name, 0)
+    return World(tmp_path, clock)
+
+
+def _refused(work: Callable[[], object]) -> str:
+    with pytest.raises(Refused) as caught:
+        work()
+    return caught.value.code
+
+
+# --- 從頭到尾 ---
+
+
+def test_a_program_runs_and_everything_is_put_away(world: World) -> None:
+    run = world.start()
+    assert world.job(run).running
+    assert world.records.unsettled == {ONE}
+    assert world.runs.count() == 1
+    world.job(run).out += b"hello"
+    world.step()
+    assert world.runs.output(run, 0, LEASE) == (b"hello", True, None, "", False)
+    job = world.job(run)
+    job.out += b" world"
+    job.alive.clear()
+    job.code = 3
+    world.step()
+    assert world.runs.output(run, 5, LEASE) == (b" world", False, 3, "ended", False)
+    assert world.ends() == [("ended", 3)]
+    assert world.runs.count() == 0
+    world.runs.settle_once()
+    assert world.records.unsettled == frozenset()
+    assert world.windows.open == {}
+    assert world.windows.desks[-1] == set()
+    assert world.windows.ended == []
+
+
+def test_it_is_written_down_before_anything_starts(world: World) -> None:
+    seen = []
+
+    def look() -> None:
+        lines = (world.folder / RUNS_FOLDER / f"{LEASE}.jsonl").read_text(encoding="utf-8")
+        cages = json.loads((world.folder / CAGE_RUNS_FILE).read_text(encoding="utf-8"))["cages"]
+        seen.append((json.loads(lines)["number"], cages))
+
+    world.windows.during = look
+    world.start()
+    assert seen == [("n1", [ONE])]
+
+
+def test_the_first_program_is_gone_but_another_is_left(world: World) -> None:
+    """``start /b`` 之類留在背景的：還在跑，也停得掉。"""
+    run = world.start()
+    job = world.job(run)
+    job.code = 0
+    job.alive = {77}
+    world.step()
+    assert world.runs.count() == 1
+    world.runs.stop_all()
+    world.step()
+    assert world.runs.count() == 0
+    assert world.ends() == [("stopped", 1)]
+
+
+def test_the_exit_code_that_looks_like_still_running(world: World) -> None:
+    run = world.start()
+    world.job(run).alive.clear()
+    world.step()
+    assert world.runs.output(run, 0, LEASE).code == 259
+
+
+# --- 停止 ---
+
+
+def test_stop_ends_every_program_right_then(world: World) -> None:
+    first, second = world.start(), world.start(TWO)
+    jobs = [world.job(first), world.job(second)]
+    world.runs.stop_all()
+    assert [job.alive for job in jobs] == [set(), set()]
+    world.step()
+    assert world.ends() == [("stopped", 1), ("stopped", 1)]
+
+
+@pytest.mark.parametrize(
+    ("what", "why"),
+    [
+        (lambda w: w.until.lease.stop(), "paused"),
+        (lambda w: w.until.window.stop(), "paused"),
+        (lambda w: (w.until.contact.stop(), w.until.contact.allow_for(600)), "paused"),
+        (lambda w: w.until.cages.withdraw([ONE]), "folder"),
+        (
+            lambda w: (
+                w.until.cages.refresh(lambda: [TWO]),
+                w.until.cages.refresh(lambda: [ONE, TWO]),
+            ),
+            "folder",
+        ),
+    ],
+)
+@pytest.mark.parametrize("who", ["stopper", "follower"])
+def test_either_thread_alone_notices(
+    world: World, what: Callable[[World], object], why: str, who: str
+) -> None:
+    """兩條執行緒各看各的：一條死了，另一條照樣停。很短的暫停也算。"""
+    run = world.start()
+    job = world.job(run)
+    what(world)
+    (world.runs.watch_once if who == "stopper" else world.step)()
+    assert job.alive == set()
+    world.step()
+    assert world.ends() == [(why, 1)]
+
+
+def test_one_cage_taken_back_leaves_the_other_running(world: World) -> None:
+    mine, other = world.start(), world.start(TWO)
+    ended, left = world.job(mine), world.job(other)
+    world.until.cages.withdraw([ONE])
+    world.runs.watch_once()
+    assert ended.alive == set()
+    assert left.alive
+
+
+def test_it_is_ended_again_until_nothing_is_left(world: World) -> None:
+    """一直開子程式的：一次不夠。"""
+    world.windows.tough = 3
+    run = world.start()
+    job = world.job(run)
+    world.runs.stop_all()
+    assert job.alive
+    for _ in range(2):
+        world.runs.watch_once()
+    assert job.alive
+    world.step()
+    assert job.alive == set()
+
+
+def test_one_run_is_stopped_by_either_number(world: World) -> None:
+    first, second = world.start(), world.start()
+    assert world.runs.stop_one(run=first)
+    assert world.job(first).alive == set()
+    assert world.job(second).alive
+    assert world.runs.stop_one(job="job-2", why="withdrawn")
+    assert world.job(second).alive == set()
+    world.step()
+    assert world.ends() == [("stopped", 1), ("withdrawn", 1)]
+    for run in (first, "nothing", ""):
+        assert not world.runs.stop_one(run=run)
+    assert not world.runs.stop_one()
+
+
+def test_not_being_looked_at_for_too_long_stops_it(world: World) -> None:
+    """收乾淨的那條執行緒卡住（斷線的網路磁碟）：桌面沒人看，時間到就停。電腦睡著時不算。"""
+    run = world.start()
+    job = world.job(run)
+    world.clock.now += 3600
+    for _ in range(60):
+        world.runs.watch_once()
+    world.runs.settle_once()
+    for _ in range(90):
+        world.runs.watch_once()
+    assert job.alive
+    world.runs.watch_once()
+    world.step()
+    assert world.ends() == [("unwatched", 1)]
+
+
+@pytest.mark.parametrize(("what", "why"), [("problem", "screen"), ("usable", "folder")])
+def test_looking_again_can_stop_it(world: World, what: str, why: str) -> None:
+    run = world.start()
+    job = world.job(run)
+    if what == "problem":
+        world.windows.problem = "default desktop"
+    else:
+        world.usable = False
+    world.runs.settle_once()
+    assert job.alive == set()
+    world.step()
+    assert world.ends() == [(why, 1)]
+
+
+# --- 別人卡住、出錯 ---
+
+
+def _in_thread(work: Callable[[], object]) -> threading.Thread:
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    return thread
+
+
+def _finishes(work: Callable[[], object]) -> bool:
+    thread = _in_thread(work)
+    thread.join(10)
+    return not thread.is_alive()
+
+
+def test_stop_does_not_wait_for_someone_starting_another(world: World) -> None:
+    """建立程式卡住、拿著啟動鎖：在跑的照樣馬上停；卡住的那一個回來之後也不會跑。"""
+    run = world.start()
+    job = world.job(run)
+    stuck, go_on, outcome = threading.Event(), threading.Event(), []
+    world.windows.during = lambda: (stuck.set(), go_on.wait(20))
+    late = world.approved(TWO)
+
+    def second() -> None:
+        outcome.append(_refused(lambda: world.runs.start(late, lambda: None)))
+
+    thread = _in_thread(second)
+    try:
+        assert stuck.wait(10)
+        assert _finishes(world.runs.stop_all)
+        assert job.alive == set()
+        # 還在建立的：只標記，把手不能先關掉
+        world.step()
+        (other,) = [r for r in world.runs._runs.values() if r.running]
+        assert other.job in world.windows.open
+    finally:
+        go_on.set()
+        thread.join(10)
+    assert outcome == ["run_stopped"]
+    assert not world.windows.jobs[other.job].running
+    world.step()
+    assert world.runs.count() == 0
+
+
+def test_stop_does_not_wait_for_the_sweep(world: World) -> None:
+    run = world.start()
+    job = world.job(run)
+    stuck, go_on = threading.Event(), threading.Event()
+    done = world.start(TWO)
+    world.job(done).alive.clear()
+    world.step()
+    really = world.windows.sweep
+
+    def slow(*given: Any) -> Swept:
+        stuck.set()
+        assert go_on.wait(20)
+        return really(*given)
+
+    object.__setattr__(world.runs._tools, "sweep", slow)
+    thread = _in_thread(world.runs.settle_once)
+    try:
+        assert stuck.wait(10)
+        assert _finishes(world.runs.stop_all)
+        assert job.alive == set()
+    finally:
+        go_on.set()
+        thread.join(10)
+
+
+def test_a_thread_that_fails_goes_on(world: World, caplog: pytest.LogCaptureFixture) -> None:
+    """記憶體不夠之類：記一次、繼續看。"""
+    run = world.start()
+    job = world.job(run)
+    really = world.until.look
+    world.until.look = lambda: (_ for _ in ()).throw(MemoryError)  # type: ignore[method-assign]
+    for _ in range(3):
+        world.runs._guarded("stopping", world.runs.watch_once)
+    assert caplog.text.count("stopping the programs failed") == 1
+    assert job.alive
+    world.until.look = really  # type: ignore[method-assign]
+    world.until.lease.stop()
+    world.runs._guarded("stopping", world.runs.watch_once)
+    assert job.alive == set()
+
+
+def test_one_that_cannot_be_ended_does_not_save_the_others(world: World) -> None:
+    """按停止時第一個就出錯：後面的照樣停，出錯的那個也照樣等它空。"""
+    first, second = world.start(), world.start(TWO)
+    bad, good = world.job(first), world.job(second)
+    world.windows.broken = {world.runs._runs[first].job}
+    world.runs.stop_all()
+    assert bad.alive
+    assert good.alive == set()
+    world.step()
+    assert world.runs.count() == 1
+    bad.alive.clear()
+    world.step()
+    assert world.runs.count() == 0
+
+
+def test_one_that_cannot_be_looked_at_is_the_only_one_to_stop(world: World) -> None:
+    first, second = world.start(), world.start(TWO)
+    bad, good = world.job(first), world.job(second)
+    broken = {world.runs._runs[first].job}
+    for _ in range(91):
+        world.windows.broken = broken
+        world.runs.settle_once()
+        world.windows.broken = set()
+        world.runs.watch_once()
+    assert bad.alive == set()
+    assert good.alive
+
+
+def test_the_real_threads_do_all_of_it(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """不是一步一步推的：兩條常駐的加上跟著程式的，從開始到收乾淨。"""
+    for name in ("_STOP_SECONDS", "_LOOK_SECONDS", "_SETTLE_STEP_SECONDS", "_FOLLOW_SECONDS"):
+        monkeypatch.setattr(runs_module, name, 0.01)
+    runs = Runs(world.runs._tools, clock=world.clock, spawn=lambda work: _in_thread(work))
+    stop = threading.Event()
+    monkeypatch.setattr(
+        Runs,
+        "_forever",
+        lambda self, what, work: [self._guarded(what, work) for _ in iter(stop.is_set, True)],
+    )
+    world.runs = runs
+    runs.work()
+    ticks = threading.Event()
+    try:
+        while runs._stopper_at is None:
+            ticks.wait(0.01)
+        for _ in range(5):
+            run = world.start()
+            world.until.lease.stop()
+            while world.records.unsettled:
+                ticks.wait(0.01)
+            world.until.lease.allow_for(1e9)
+            assert runs.output(run, 0, LEASE).why == "paused"
+        assert world.windows.open == {}
+    finally:
+        stop.set()
+
+
+# --- 開始前最後一次看 ---
+
+
+@pytest.mark.parametrize(
+    ("what", "code"),
+    [
+        (lambda w: w.runs.stop_all(), "run_stopped"),
+        (lambda w: w.until.contact.stop(), "run_paused"),
+        (lambda w: (w.until.contact.stop(), w.until.contact.allow_for(600)), "run_paused"),
+        (lambda w: w.until.cages.withdraw([ONE]), "run_folder_paused"),
+        (lambda w: w.runs.stop_one(job="job-1", why="withdrawn"), "run_withdrawn"),
+        (lambda w: setattr(w.clock, "now", w.clock.now + 61), "run_late"),
+        (lambda w: setattr(w.runs, "_stopper_at", w.clock.now - 6), "run_late"),
+        (lambda w: setattr(w.runs, "_stopper_at", None), "run_late"),
+    ],
+)
+def test_what_changes_while_it_is_being_made_counts(
+    world: World, what: Callable[[World], object], code: str
+) -> None:
+    world.windows.during = lambda: what(world)
+    assert _refused(world.start) == code
+    (job,) = world.windows.jobs.values()
+    assert not job.running
+    world.step()
+    assert job.alive == set()
+    assert world.runs.count() == 0
+    assert len(world.ends()) == 1
+    world.runs.settle_once()
+    assert world.windows.open == {}
+    assert world.records.unsettled == frozenset()
+
+
+def test_the_caller_has_the_last_word(world: World) -> None:
+    def no() -> None:
+        raise Refused("run_needs_window")
+
+    approved = world.approved()
+    assert _refused(lambda: world.runs.start(approved, no)) == "run_needs_window"
+    world.step()
+    assert world.ends() == [("not_started", 1)]
+
+
+@pytest.mark.parametrize("where", ["log", "records", "create", "thread"])
+def test_nothing_is_left_when_it_cannot_begin(
+    world: World, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    def full(*_given: object) -> None:
+        raise OSError(28, "disk full")
+
+    def busy(_work: object) -> None:
+        raise RuntimeError
+
+    codes = {"log": "run_log_write", "records": "run_failed", "create": "run_failed"}
+    if where == "log":
+        monkeypatch.setattr(world.log, "start", full)
+    elif where == "records":
+        monkeypatch.setattr(world.records, "add", full)
+    elif where == "create":
+        monkeypatch.setattr(world.windows, "during", full)
+    else:
+        monkeypatch.setattr(world.runs, "_spawn", busy)
+    assert _refused(world.start) == codes.get(where, "helper_busy")
+    world.step()
+    world.runs.settle_once()
+    assert world.runs.count() == 0
+    assert world.windows.open == {}
+    assert world.records.unsettled == frozenset()
+
+
+# --- 上限 ---
+
+
+def test_four_at_a_time(world: World) -> None:
+    started = [world.start() for _ in range(4)]
+    assert _refused(world.start) == "run_too_many"
+    assert _refused(world.runs.check_room) == "run_too_many"
+    world.job(started[0]).alive.clear()
+    world.step()
+    world.start()
+
+
+def test_a_hundred_and_twenty_an_hour(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(runs_module, "MAX_PER_HOUR", 3)
+    for _ in range(3):
+        world.job(world.start()).alive.clear()
+        world.step()
+    assert _refused(world.start) == "run_too_often"
+    world.clock.now += 3600
+    world.runs.watch_once()
+    world.start()
+
+
+def test_long_output_is_cut_but_read_to_the_end(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runs_module, "MAX_OUTPUT_BYTES", 100_000)
+    monkeypatch.setattr(runs_module, "OUTPUT_PART_BYTES", 60_000)
+    run = world.start()
+    world.job(run).out += b"x" * 250_000
+    world.step()
+    assert world.job(run).out == b""
+    first = world.runs.output(run, 0, LEASE)
+    assert (len(first.data), first.cut, first.running) == (60_000, True, True)
+    assert len(world.runs.output(run, 60_000, LEASE).data) == 40_000
+    assert world.runs.output(run, 100_000, LEASE).data == b""
+
+
+def test_only_the_newest_outputs_are_kept(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(runs_module, "KEPT_OUTPUTS", 3)
+    monkeypatch.setattr(runs_module, "KEPT_OUTPUT_BYTES", 100)
+    made = []
+    for size in (1, 1, 1, 1, 60, 60):
+        made.append(world.start())
+        job = world.job(made[-1])
+        job.out += b"x" * size
+        job.alive.clear()
+        world.step()
+    kept = [run for run in made if run in world.runs._runs]
+    assert kept == made[-1:]
+    assert _refused(lambda: world.runs.output(made[0], 0, LEASE)) == "run_unknown"
+
+
+def test_another_lease_does_not_get_the_output(world: World) -> None:
+    run = world.start()
+    assert _refused(lambda: world.runs.output(run, 0, "M" * 22)) == "run_unknown"
+    assert _refused(lambda: world.runs.output("nothing", 0, LEASE)) == "run_unknown"
+
+
+# --- 收乾淨 ---
+
+
+def test_the_next_program_does_not_wait_for_the_sweep(world: World) -> None:
+    """剛跑完、還沒找：不算還沒停乾淨；同一個籠子又開始跑時，找到的不算數。"""
+    first = world.start()
+    world.job(first).alive.clear()
+    world.step()
+    assert world.runs.count() == 0
+    assert not world.runs.at_rest()
+    world.runs.check_room()
+    world.start()
+    world.runs.settle_once()
+    assert world.records.unsettled == {ONE}
+    assert world.runs.unclean() == []
+
+
+def test_what_got_away_blocks_the_next_one_until_it_is_gone(world: World) -> None:
+    world.start()
+    world.windows.escaped[ONE] = ("evil.exe（7）",)
+    world.runs.stop_all()
+    world.step()
+    world.runs.settle_once()
+    assert world.runs.unclean() == [(ONE, ("evil.exe（7）",))]
+    assert world.records.unsettled == {ONE}
+    assert len(world.windows.swept) > 10
+    assert _refused(world.runs.check_room) == "run_not_stopped"
+    assert _refused(lambda: world.start(TWO)) == "run_not_stopped"
+    world.step()
+    world.windows.escaped.clear()
+    world.runs.settle_once()
+    assert world.runs.unclean() == []
+    world.runs.watch_once()
+    world.start()
+
+
+def test_not_being_able_to_look_counts_as_still_there(world: World) -> None:
+    """列不出程式的時候，不能說是乾淨的。"""
+    run = world.start()
+    world.job(run).alive.clear()
+    world.step()
+    world.windows.blind = True
+    world.runs.settle_once()
+    assert world.runs.unclean() == [(ONE, ())]
+    assert world.records.unsettled == {ONE}
+    world.windows.blind = False
+    world.runs.settle_once()
+    assert world.runs.unclean() == []
+
+
+def test_after_a_restart_it_looks_before_anything_runs(world: World) -> None:
+    """上次當掉時還在跑的：找過一輪之前，不能跑、也不說是乾淨的。"""
+    world.records.add(ONE)
+    world.runs = world.another()
+    assert world.runs.unclean() == [(ONE, ())]
+    assert _refused(world.start) == "run_not_stopped"
+    world.step()
+    world.runs.settle_once()
+    assert {ONE, TWO} in world.windows.swept
+    assert world.runs.unclean() == []
+    world.start()
+
+
+def test_a_job_that_never_empties_is_said(world: World) -> None:
+    """結束了、核心還收不完（例如顯示卡）：30 秒後算還沒停乾淨；收完了自己解除。"""
+    world.windows.tough = 10**6
+    run = world.start()
+    job = world.job(run)
+    world.runs.stop_all()
+    world.runs.settle_once()
+    assert world.runs.unclean() == []
+    world.clock.now += 31
+    world.runs.settle_once()
+    assert world.runs.unclean() == [(ONE, ())]
+    job.alive.clear()
+    world.step()
+    world.runs.settle_once()
+    assert world.runs.unclean() == []
+
+
+def test_with_nothing_to_do_it_touches_nothing(world: World) -> None:
+    """沒有跑過任何程式：不找、不寫檔。"""
+    for _ in range(3):
+        world.runs.settle_once()
+    assert world.runs.at_rest()
+    assert world.windows.swept == []
+    assert not (world.folder / CAGE_RUNS_FILE).exists()

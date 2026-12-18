@@ -343,6 +343,43 @@ def test_it_does_not_wait_for_someone_else_writing(
         stopper.join(10)
 
 
+def test_the_window_and_the_poll_do_not_wait_for_a_write(
+    lease: Lease, clocks: Clocks, monkeypatch
+) -> None:
+    """寫租約檔卡住：主視窗每一輪與輪詢照樣動，人才按得到停止；下一輪再寫（PR 4c-2）。"""
+    lease.start()
+    writing, go_on, done = threading.Event(), threading.Event(), threading.Event()
+    texts: list[str] = []
+
+    def slow(_file: object, text: str) -> None:
+        texts.append(text)
+        writing.set()
+        assert go_on.wait(20)
+
+    monkeypatch.setattr("touka_local.lease.durable_write_text", slow)
+    clocks.after(SEEN_EVERY_SECONDS)
+    writer = threading.Thread(target=lease.book.tick)
+    writer.start()
+    assert writing.wait(10)
+
+    def rounds() -> None:
+        lease.book.tick()
+        assert lease.book.status() is not None
+        assert lease.book.report() is not None
+        done.set()
+
+    other = threading.Thread(target=rounds, daemon=True)
+    other.start()
+    try:
+        assert done.wait(10), "主視窗在等別人寫檔"
+    finally:
+        go_on.set()
+        writer.join(10)
+    clocks.after(SEEN_EVERY_SECONDS)
+    lease.book.tick()
+    assert len(texts) == 2
+
+
 def test_a_new_lease_is_a_stop_for_the_old_one(lease: Lease) -> None:
     """「重新算 7 天」會換編號；拿舊編號跑的程式看得出換過。"""
     lease.start()

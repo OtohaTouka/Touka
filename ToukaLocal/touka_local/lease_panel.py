@@ -56,6 +56,8 @@ class LeasePanel:
         say: Callable[[str], None],
         folders: Callable[[], list[tuple[str, bool]]],
         variables: Callable[[], list[str] | None],
+        stop: Callable[[], None],
+        programs: Callable[[], str],
         look_now: Callable[[], str | None],
         wrap: int,
     ) -> None:
@@ -66,6 +68,8 @@ class LeasePanel:
         self._folders = folders
         self._variables = variables
         self._look_now = look_now
+        self._stop = stop
+        self._programs = programs
         row = ttk.Frame(parent)
         row.pack(fill="x", pady=(0, 6))
         self._lease_label = ttk.Label(row, text="", wraplength=display.px(wrap - 140))
@@ -81,7 +85,7 @@ class LeasePanel:
         if problem is not None:
             note = _LEASE_UNREADABLE if self._lease.unreadable() else _LEASE_NOT_WRITTEN
             text = f"{text}\n{note.format(path=problem)}"
-        self._lease_label.configure(text=text)
+        self._lease_label.configure(text="\n".join(filter(None, (text, self._programs()))))
         # 讀不到租約檔時也能收回（刪掉正式檔）
         revocable = status is not None or problem is not None
         self._revoke.configure(state="normal" if revocable else "disabled")
@@ -122,7 +126,8 @@ class LeasePanel:
         self._say(_STARTED)
 
     def _revoke_lease(self) -> None:
-        """租約檔讀不到時刪掉正式檔；刪不掉就照實說。"""
+        """先停程式，再收回。租約檔讀不到時刪掉正式檔；刪不掉就照實說。"""
+        self._stop()
         self._lease.end_now(REASON_STOPPED)
         problem = self._lease.write_problem()
         if problem is None:

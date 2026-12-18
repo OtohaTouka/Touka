@@ -17,6 +17,10 @@ from typing import TYPE_CHECKING, Any, Final
 from touka_local import __version__, versions, winapi
 from touka_local.approval import APPROVE_DELAY_SECONDS, ApprovalGate
 from touka_local.cage_api import WindowsCageApi
+from touka_local.cage_launch import Desks, Launcher
+from touka_local.cage_launch_api import WindowsLaunchApi
+from touka_local.cage_sweep import sweep
+from touka_local.cage_sweep_api import WindowsSweepApi
 from touka_local.cages import MAKING, CageKeeper, OpenStopped, cage_is_ready
 from touka_local.connection import ToukaClient, check_port
 from touka_local.display import (
@@ -52,7 +56,9 @@ from touka_local.presence import (
 )
 from touka_local.rollback import VersionBook
 from touka_local.rollback_panel import RollbackPanel
+from touka_local.run_records import CAGE_RUNS_FILE, RUNS_FOLDER, CageRuns, RunLog
 from touka_local.run_until import WINDOW_LASTS_SECONDS, RunUntil
+from touka_local.runs import Runs, RunTools
 from touka_local.service import (
     CLOSE_BLOCKED,
     CLOSE_NOW,
@@ -132,6 +138,7 @@ from touka_local.view import (
     open_stopped_text,
     opening_text,
     pairing_saved_text,
+    programs_text,
     refusal_text,
     report_text,
     requester_text,
@@ -716,7 +723,9 @@ class MainWindow:
             say=self._say,
             folders=self._folders_that_run_programs,
             variables=_variable_names,
-            look_now=folder_watch.look_now,
+            stop=service.stop_programs,
+            programs=lambda: programs_text(*service.programs()),
+            look_now=self._look_before_a_lease,
             wrap=_MAIN_WRAP,
         )
         # 現在是哪一版、換回上一版、更新（ADR-0358）
@@ -1269,7 +1278,11 @@ class MainWindow:
                 self._root.after_idle(self._close)
 
     def _stop_all(self) -> None:
-        """系統匣「全部停止並收回租約」：收回租約並停下正在做的這批。"""
+        """系統匣「全部停止並收回租約」：停下靈魂的程式與正在做的這批，收回租約。
+
+        停程式排最前面：收回租約要寫檔，而且可能要等別人放掉名單的鎖。
+        """
+        self._service.stop_programs()
         self._lease.end_now(REASON_STOPPED)
         self._service.stop_running()
         problem = self._lease.write_problem()
@@ -1279,6 +1292,11 @@ class MainWindow:
         else:
             self._say(lease_revoke_pending_text(problem, unreadable=self._lease.unreadable()))
             self._notify(LEASE_REVOKE_PENDING_NOTICE)
+
+    def _look_before_a_lease(self) -> str | None:
+        """開租約之前當場再看一次；有問題回原因。"""
+        _running, unclean = self._service.programs()
+        return self._folder_watch.look_now() or ("run_not_stopped" if unclean else None)
 
     def _folders_that_run_programs(self) -> list[tuple[str, bool]]:
         """開租約的確認框要列的：每個可以跑程式的資料夾，與現在能不能用。
@@ -1626,6 +1644,39 @@ def exec_location_sources(
     )
 
 
+def _make_runs(
+    helper_dir: Path,
+    grants: GrantBook,
+    records: CageRuns,
+    until: RunUntil,
+    environ: Mapping[str, str],
+    user: str,
+) -> Runs:
+    """靈魂的程式：開始、停止、收乾淨（ADR-0353 PR 4c-2）。"""
+    api, sweeper = WindowsLaunchApi(), WindowsSweepApi()
+    desks = Desks(api, records, user)
+    tools = RunTools(
+        api=api,
+        launcher=Launcher(
+            api,
+            desks=desks,
+            trace=sweeper.trace,
+            environ=environ,
+            local_app_data=environ["LOCALAPPDATA"],
+        ),
+        desks=desks,
+        sweep=lambda cages, members: sweep(sweeper, cages, members),
+        records=records,
+        log=RunLog(helper_dir / RUNS_FOLDER, wall=time.time),
+        until=until,
+        cages=lambda: [cage.name for cage in grants.cages()],
+        usable=lambda folder: any(
+            grant.path == folder and grants.is_usable(grant) for grant in grants.grants()
+        ),
+    )
+    return Runs(tools, clock=time.monotonic, spawn=_spawn)
+
+
 def main() -> int:
     """啟動小幫手。開機啟動檔帶 ``--background``：已經配對時不顯示主視窗。"""
     background = wants_background(sys.argv[1:])
@@ -1657,7 +1708,11 @@ def main() -> int:
         exec_locations=ExecLocations(exec_location_sources(environment, fs, environ)),
         exec_records=exec_records,
         cage_ready=cage_is_ready(cage_api, user),
+        unsettled=lambda: cage_runs.unsettled,
         running=until.cages,
+    )
+    cage_runs = CageRuns(
+        helper_dir / CAGE_RUNS_FILE, lambda: [cage.name for cage in grants.cages()]
     )
     operations = Operations(
         fs=fs,
@@ -1670,6 +1725,7 @@ def main() -> int:
     switches = ModeSwitches(helper_dir)
     client = _make_client(settings, switches.decision_key())
     folder_watch = _make_folder_watch(environment, fs, grants, until.folder)
+    runs = _make_runs(helper_dir, grants, cage_runs, until, environ, user)
     service = HelperService(
         client=client,
         operations=operations,
@@ -1683,6 +1739,7 @@ def main() -> int:
         following=switches.following,
         mode_reset=switches.reset_at,
         until=until,
+        runs=runs,
     )
     lease = connect_lease(service, helper_dir / LEASE_FILE, wall=time.time, mono=time.monotonic)
     if client is None and settings.token is not None:
@@ -1709,6 +1766,7 @@ def main() -> int:
             user=user,
             clock=time.monotonic,
             spawn=_spawn,
+            unsettled=lambda: cage_runs.unsettled,
         ),
         operations=operations,
         settings=settings,
@@ -1725,6 +1783,8 @@ def main() -> int:
         updates=_make_update_desk(helper_dir, version_book) if running is not None else None,
         pathext=tuple(ext for ext in environ.get("PATHEXT", "").split(";") if ext),
     )
+    # 有視窗能按停止了，才開始對帳與收上次沒收乾淨的
+    runs.work()
     # 視窗建好才開始接工作，出錯離開也先停：啟動檔會跳訊息，那段時間沒有視窗能看、能按停止
     stop = threading.Event()
     threading.Thread(target=service.run, args=(stop,), daemon=True).start()
