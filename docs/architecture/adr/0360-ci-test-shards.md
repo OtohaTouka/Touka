@@ -35,7 +35,8 @@
 ## 驗證
 
 - `tests/unit/test_pytest_shard_plugin.py`：各份合起來每條測試剛好跑一次、拿掉一個檔其他檔不動、收集錯誤時每一份都失敗、沒有檔的一份失敗、寫錯的份數失敗。
-- `tests/lint/test_ci_pr_checks.py`：三個 job 的形狀與指令整組釘住。
+- `tests/lint/test_ci_pr_checks.py`：三個 job 的形狀、每個指令步驟與觸發條件整組釘住。
+- 2026-12-18 在拋棄式分支實際跑過（只跑少數測試）：[第 3 份故意失敗](https://github.com/OtohaTouka/Touka/actions/runs/50286695302)，`contracts` 紅；兩份失敗時只重跑另一份，還是紅；[跑到一半取消](https://github.com/OtohaTouka/Touka/actions/runs/50286710717)，`contracts` 照樣執行並且紅。絆線那一步在 Linux 通過，`lint` 整個 52 秒。
 
 ## 回復
 

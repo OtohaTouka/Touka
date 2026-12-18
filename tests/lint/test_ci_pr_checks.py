@@ -32,6 +32,7 @@ PRODUCT_SOURCE_ROOTS = (
     "ToukaDispatch",
     "ToukaLocal",
 )
+SYNC = "uv sync --locked --all-packages --python 3.12"
 SHARDS = 4
 FULL_PYTEST = (
     "uv run --no-sync python -m pytest tests/ -q --shard ${{ matrix.shard }}/" + str(SHARDS)
@@ -213,13 +214,6 @@ def test_ci_runs_the_eslint_ratchet_after_installing_the_frontend() -> None:
     assert not any("braces" in run for _, run in steps), "ADR-0282 retired the braces backport"
 
 
-def _step_running(job: dict[str, Any], text: str) -> dict[str, Any]:
-    """The one step of ``job`` whose command mentions ``text``."""
-    steps = [step for step in job["steps"] if text in step.get("run", "")]
-    assert len(steps) == 1, (text, steps)
-    return steps[0]
-
-
 def test_ci_pytest_carries_the_ruff_and_pyrefly_ratchets() -> None:
     """The ratchets run inside the suite, so the suite itself has to run (next test)."""
     assert (ROOT / "tests/lint/test_ruff_ratchet.py").is_file()
@@ -235,8 +229,18 @@ def test_ci_runs_the_whole_suite_split_over_machines() -> None:
     assert set(job) == {"runs-on", "timeout-minutes", "strategy", "steps"}
     shards = list(range(1, SHARDS + 1))
     assert job["strategy"] == {"fail-fast": False, "matrix": {"shard": shards}}
-    assert _step_running(job, "pytest") == {"run": FULL_PYTEST}
-    assert job["steps"][-1] == {"run": FULL_PYTEST}
+    # 每個指令步驟都釘住：前面多一步就能刪測試，或經 GITHUB_ENV 設 PYTEST_ADDOPTS，讓四份一起少跑
+    assert [step for step in job["steps"] if "run" in step] == [
+        {"run": SYNC},
+        {"run": "npm install -g --ignore-scripts --no-audit --no-fund npm@11.19.1"},
+        {"run": "npm run install:controlled", "working-directory": "ToukaIDE"},
+        {"run": FULL_PYTEST},
+    ]
+    assert [step["uses"].split("@")[0] for step in job["steps"] if "uses" in step] == [
+        "actions/checkout",
+        "astral-sh/setup-uv",
+        "actions/setup-node",
+    ]
 
 
 def test_ci_full_pytest_checks_out_the_whole_history() -> None:
@@ -269,12 +273,16 @@ def test_ci_lint_job_runs_the_quick_checks() -> None:
     job = _jobs()["lint"]
     _assert_blocking("lint", job)
     assert set(job) == {"runs-on", "timeout-minutes", "steps"}
-    runs = [run for _, run in _run_steps(job)]
-    assert runs[0] == "uv sync --locked --all-packages --python 3.12"
-    assert runs[2:5] == [
-        f"uv run --no-sync python -B scripts/{script}.py"
-        for script in ("lint_ssot", "guard_native_tool_contracts", "guard_permissions_registry")
+    # 整個步驟相等：多一個 shell、env 或 working-directory 就能吞掉失敗或換掉檢查的對象
+    *checks, allowances = [step for step in job["steps"] if "run" in step]
+    ruff = ["uv", "run", "--no-sync", *RUFF_CHECK_ARGS, "--select", "F", *PRODUCT_SOURCE_ROOTS]
+    scripts = ("lint_ssot", "guard_native_tool_contracts", "guard_permissions_registry")
+    assert checks == [
+        {"run": SYNC},
+        {"run": " ".join(ruff)},
+        *({"run": f"uv run --no-sync python -B scripts/{script}.py"} for script in scripts),
     ]
+    assert FULL_RUN_ENV in allowances["env"]  # 整步由上一條測試釘住
 
 
 def test_ci_required_check_needs_every_shard_and_lint_to_succeed() -> None:
@@ -317,6 +325,20 @@ def test_ci_sets_nothing_for_every_job() -> None:
     assert set(workflow) == {"name", True, "permissions", "concurrency", "jobs"}  # True 是 on
 
 
+def test_ci_runs_on_every_pull_request_and_after_merging() -> None:
+    triggers = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))[True]
+    assert triggers == {
+        "pull_request": None,
+        "push": {"branches": ["main", "dev"]},
+        "workflow_dispatch": None,
+    }
+
+
+def test_ci_no_job_takes_another_checks_name() -> None:
+    """A job ``name`` replaces its id: a second ``contracts`` would blur the required check."""
+    assert [name for name, job in _jobs().items() if "name" in job] == []
+
+
 def test_ci_runs_the_automated_smoke_suite_in_its_own_job() -> None:
     """The suite broke for seven weeks because nothing ran it (ADR-0214, 2026-12-18)."""
     command = "uv run --no-sync python tests/smoke/run_all_smoke_tests.py"
@@ -329,7 +351,7 @@ def test_ci_runs_the_automated_smoke_suite_in_its_own_job() -> None:
     name, job, runs = found[0]
     _assert_blocking(name, job)
     assert name == "smoke"
-    assert runs == ["uv sync --locked --all-packages --python 3.12", command]
+    assert runs == [SYNC, command]
 
 
 def test_contributing_ci_labels_match_what_ci_runs() -> None:

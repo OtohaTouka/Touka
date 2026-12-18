@@ -266,8 +266,9 @@ def test_terminal_summary_lists_sandbox_residue(tmp_path, monkeypatch, residue):
     leftover = None if residue is None else tmp_path / "touka_test_session_leftover"
     monkeypatch.setattr(session_conftest, "remove_session_sandbox", lambda _root, _steps: leftover)
     monkeypatch.setattr(session_conftest, "_sandbox_residue", [])
-    # 真的 session hook 也判區的紀錄與 Z9 全量檢查：旗標在匯入 conftest 時就讀進常數（CI 全量是
-    # True，跑到一半時放行清單本來就還沒全部用到）；別的測試還沒結算的紀錄也不能被這裡取走
+    # 真的 session hook 也判區的紀錄與 Z9 全量檢查：旗標在匯入 conftest 時就讀進常數（本機帶旗標
+    # 跑全量時是 True，跑到一半時放行清單本來就還沒全部用到）；別的測試還沒結算的紀錄也不能
+    # 被這裡取走
     monkeypatch.setattr(session_conftest, "_ZONE_FULL_RUN", False)
     monkeypatch.setattr(session_conftest, "_zone_late_records", [])
     monkeypatch.setattr(session_conftest, "_zone_unused_allowances", [])
