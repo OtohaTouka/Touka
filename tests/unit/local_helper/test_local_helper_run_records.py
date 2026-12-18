@@ -250,6 +250,29 @@ def test_an_end_that_cannot_be_written_is_written_later(
     assert [(row["run"], row["why"]) for row in ends] == [("r1", "stopped")]
 
 
+def test_one_file_that_is_taken_does_not_hold_up_the_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = _log(tmp_path)
+    _start(log, "n1")
+    _start(log, "n1", lease=NEXT, run="r2")
+    really = run_records.append_line
+
+    def taken(file: Path, line: bytes) -> None:
+        if LEASE in file.name:
+            raise OSError(32, "in use")
+        really(file, line)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(run_records, "append_line", taken)
+        log.end("r1", code=1, why="paused")
+        log.end("r2", code=0, why="ended")
+    assert [row["is"] for row in _rows(tmp_path)] == ["start"]
+    assert [row["is"] for row in _rows(tmp_path, NEXT)] == ["start", "end"]
+    log.save_again()
+    assert [row["is"] for row in _rows(tmp_path)] == ["start", "end"]
+
+
 def test_the_log_has_a_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(run_records, "MAX_LOG_BYTES", 300)
     log = _log(tmp_path)

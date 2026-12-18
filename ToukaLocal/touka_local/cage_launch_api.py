@@ -337,7 +337,10 @@ class WindowsLaunchApi:
         """這次登入的全部程式一共用了多少視窗資源（GDI、USER 取多的）。不用打開任何程序。"""
         user32 = self.user32
         ask = user32.GetGuiResources
-        return max(int(ask(_WHOLE_SESSION, kind)) for kind in (0, 1))
+        found = [int(ask(_WHOLE_SESSION, kind)) for kind in (0, 1)]
+        # 全部的程式加起來不會是 0：那是問不到
+        check(min(found), "window resources")
+        return max(found)
 
     def desk_security(self, desk: int | str) -> bytes | None:
         """桌面的權限：自己建的（把手）、``Default``，或現在收鍵盤滑鼠的那一個。

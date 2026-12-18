@@ -278,6 +278,8 @@ class Runs:
         """現在收不收新的；真的佔位置在 ``start``。"""
         if self._unclean:
             raise Refused("run_not_stopped")
+        if self._crowded:
+            raise Refused("run_crowded")
         with self._lock:
             self._check_room()
 
@@ -389,9 +391,10 @@ class Runs:
             # 一直被叫醒也照樣往前數；睡一覺起來只算一下
             self._beats += min(now - self._stopper_at, 1.0)
         self._stopper_at = now
-        self._guarded("counting the windows of", self._count_screen_objects)
         self._end_where_needed()
         self._guarded("ending", self._tell_not_ended)
+        # 要問 Windows，可能會慢：排在結束之後。超過的話，跟著程式的那條馬上看得到
+        self._guarded("counting the windows of", self._count_screen_objects)
 
     def _count_screen_objects(self) -> None:
         self._crowded = self._api.screen_objects() > _MAX_SCREEN_OBJECTS
@@ -526,11 +529,12 @@ class Runs:
         self._sweep.clear()
         self._look_again()
         self._records.save_again()
-        self._tools.log.save_again()
         deadline = self._clock() + _SETTLE_SECONDS
         while self._settle(late=self._clock() >= deadline):
             self._sweep.wait(_SETTLE_STEP_SECONDS)
             self._sweep.clear()
+        # 磁碟可能卡住：找完才寫
+        self._tools.log.save_again()
 
     def _look_again(self) -> None:
         """正在跑的再看一次：桌面、迴環豁免、資料夾還能不能用。"""

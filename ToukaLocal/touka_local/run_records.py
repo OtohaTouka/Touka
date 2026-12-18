@@ -158,13 +158,14 @@ class RunLog:
         self._write_late()
 
     def _write_late(self) -> None:
-        while self._late:
+        """每一筆都試：一個租約的檔被占住，不擋別的。"""
+        left, self._late = self._late, []
+        for lease, row in left:
             try:
-                self._write(*self._late[0])
+                self._write(lease, row)
             except OSError:
                 logger.warning("the end of a run could not be written down; trying again later")
-                return
-            del self._late[0]
+                self._late.append((lease, row))
 
     def _write(self, lease: str, row: dict[str, Any]) -> None:
         line = json.dumps({"at": self._wall(), **row}, ensure_ascii=True).encode("ascii")

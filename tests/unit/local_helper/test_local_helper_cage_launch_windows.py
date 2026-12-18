@@ -12,7 +12,7 @@ import pytest
 if sys.platform != "win32":
     pytest.skip("Windows only", allow_module_level=True)
 
-from touka_local import acl, winapi
+from touka_local import acl, cage_launch_api, winapi
 from touka_local.cage_launch import DEFAULT_DESK, INPUT_DESK, JobLimits
 from touka_local.cage_launch_api import WindowsLaunchApi
 
@@ -48,9 +48,15 @@ def test_the_window_station_is_read_and_would_be_put_back_the_same(api: WindowsL
     assert acl.parts_of(acl.with_table(security, table))[:2] == (owner, group)
 
 
-def test_the_window_resources_of_this_session_are_counted(api: WindowsLaunchApi) -> None:
+def test_the_window_resources_of_this_session_are_counted(
+    api: WindowsLaunchApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """至少有我的桌面上那幾百個；離用完還遠，正常用電腦不會碰到上限。"""
     assert 100 < api.screen_objects() < 65_536
+    # 問不到時 Windows 回 0，不是出錯：不能當成「沒有用完」
+    monkeypatch.setattr(cage_launch_api, "_WHOLE_SESSION", 0x7FFF)
+    with pytest.raises(OSError, match="window resources"):
+        api.screen_objects()
 
 
 def test_what_i_can_reach_myself(api: WindowsLaunchApi) -> None:

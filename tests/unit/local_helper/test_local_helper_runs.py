@@ -454,9 +454,13 @@ def test_using_up_the_windows_of_the_session_stops_it(world: World) -> None:
         assert job.alive
     world.windows.objects = 45_001
     world.tick()
+    # 問不到的時候照上一次的
+    world.windows.objects = -1
+    world.tick()
     assert job.alive == set()
     world.step()
     assert world.ends() == [("crowded", 1)]
+    assert _refused(world.runs.check_room) == "run_crowded"
     assert _refused(world.start) == "run_crowded"
     world.step()
     world.windows.objects = 8_000
@@ -952,6 +956,18 @@ def test_what_got_away_is_looked_for_while_another_one_runs(world: World) -> Non
     # 乾不乾淨還看不出來：不說，紀錄也留著
     assert world.runs.unclean() == []
     assert world.records.unsettled == {ONE}
+
+
+def test_a_stuck_disk_does_not_keep_it_from_looking(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """紀錄的補寫排在最後：卡在那裡時，該找的已經找過了。"""
+    world.job(world.start()).alive.clear()
+    world.step()
+    seen: list[int] = []
+    monkeypatch.setattr(world.log, "save_again", lambda: seen.append(len(world.windows.swept)))
+    world.runs.settle_once()
+    assert seen == [1]
 
 
 def test_what_got_away_blocks_the_next_one_until_it_is_gone(world: World) -> None:
