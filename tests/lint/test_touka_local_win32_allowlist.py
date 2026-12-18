@@ -127,6 +127,8 @@ LAUNCH_FUNCTIONS = frozenset(
         "CloseWindowStation",
         "GetUserObjectSecurity",
         "SetUserObjectSecurity",
+        # 這次登入用掉多少視窗資源：只讀總數
+        "GetGuiResources",
     }
 )
 SWEEP_DLLS = frozenset({"kernel32", "advapi32", "ntdll"})

@@ -932,6 +932,29 @@ def test_one_program_is_stopped(helper: _Helper) -> None:
         assert helper.answer(_reply("run_stop", odd))["code"] == "bad_request"
 
 
+def test_stopping_one_that_is_still_being_checked(helper: _Helper) -> None:
+    """還在等 Touka 回答就送停止：現在沒有東西可以停，但它之後也不能開始（資安審查 M2）。"""
+    stop = _reply("run_stop", {"run": "", "job": "job-1"})
+    answers: list[dict[str, Any]] = []
+
+    def meanwhile() -> bool:
+        answers.append(helper.answer(stop))
+        return True
+
+    helper.client.touka_says = meanwhile
+    assert helper.refusal(helper.run()) == "run_withdrawn"
+    assert answers[0]["data"] == {"stopped": False}
+    assert helper.runs.started == []
+
+
+def test_the_time_to_start_has_a_limit(helper: _Helper) -> None:
+    """期限不在章裡：太長的照小幫手自己的上限算。"""
+    reply = helper.run()
+    reply["job"]["decide_within"] = 1e6
+    assert helper.refusal(reply) == "started"
+    assert helper.runs.started[0].deadline == helper.clock() + 540
+
+
 def _ask_output(helper: _Helper, **changes: Any) -> dict[str, Any]:
     current = helper.lease.current()
     assert current is not None

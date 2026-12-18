@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import collections
+import contextlib
 import logging
 import secrets
 import threading
@@ -56,6 +57,8 @@ _LOOK_LASTS_BEATS: Final = 90
 _WINDOW_LASTS_BEATS: Final = 120
 _SETTLE_SECONDS: Final = 5.0
 _SETTLE_STEP_SECONDS: Final = 0.2
+# 這次登入的視窗資源 Windows 最多給 65,536 個，全部的程式共用：快用完就停，不然人按不到停止
+_MAX_SCREEN_OBJECTS: Final = 45_000
 # 按了停止這麼久 Job 還不空：核心的 I/O 收不完
 _STUCK_SECONDS: Final = 30.0
 # 剛好用 259 結束的，Windows 說它還在跑；Job 空了就知道不是
@@ -68,6 +71,7 @@ WITHDRAWN: Final = "withdrawn"
 PAUSED: Final = "paused"
 FOLDER: Final = "folder"
 SCREEN: Final = "screen"
+CROWDED: Final = "crowded"
 UNWATCHED: Final = "unwatched"
 # 開始之前就變了：回給 Touka 的代碼
 _REFUSALS: Final = {
@@ -75,6 +79,7 @@ _REFUSALS: Final = {
     WITHDRAWN: "run_withdrawn",
     PAUSED: "run_paused",
     FOLDER: "run_folder_paused",
+    CROWDED: "run_crowded",
 }
 
 
@@ -140,6 +145,9 @@ class JobApi(Protocol):
     def read(self, pipe: int, limit: int) -> bytes | None:
         """現在讀得到的輸出，不等。"""
 
+    def screen_objects(self) -> int:
+        """這次登入一共用了多少視窗資源。"""
+
 
 @dataclass(frozen=True)
 class RunTools:
@@ -177,7 +185,7 @@ class _Run:
     output: bytearray = field(default_factory=bytearray)
     cut: bool = False
     # 上次重看是第幾下
-    looked: int = 0
+    looked: float = 0.0
     # 跟著它的那條執行緒上次看到停止那條在什麼時候動過，之後又看了幾圈
     stopper_at: float | None = None
     rounds: int = 0
@@ -208,9 +216,10 @@ class Runs:
         # 跑完的程式的權杖：只有收乾淨的那條執行緒用，也由它關
         self._tokens: list[int] = []
         self._stops = 0
-        # 停止那條執行緒醒著數了幾下，與主視窗上次動的時候是第幾下：電腦睡著的時間不算
-        self._beats = 0
-        self._window = 0
+        # 停止那條執行緒醒著數了幾下（一秒一下），與主視窗上次動的時候是第幾下：電腦睡著的時間不算
+        self._beats = 0.0
+        self._window = 0.0
+        self._crowded = False
         self._stopper_at: float | None = None
         # 上一圈結束不了的原因
         self._not_ended: BaseException | None = None
@@ -235,9 +244,11 @@ class Runs:
             work()
             self._told.discard(what)
         except Exception:
-            if what not in self._told:
-                self._told.add(what)
-                logger.exception("%s the programs failed; trying again", what)
+            # 記憶體不夠時連紀錄都可能寫不了：這條執行緒不能因此停下來
+            with contextlib.suppress(Exception):
+                if what not in self._told:
+                    self._told.add(what)
+                    logger.exception("%s the programs failed; trying again", what)
 
     # --- 給別人看的 ---
 
@@ -350,10 +361,14 @@ class Runs:
     # --- 停止 ---
 
     def stop_all(self) -> None:
-        """按了停止、小幫手要結束、配對或帳號失效：當場結束每一個，不等任何人。"""
+        """按了停止、小幫手要結束、配對或帳號失效：當場結束每一個，不等任何人。
+
+        出錯也不往外丟：叫的人接著還要收回租約。沒結束成的由停止那條執行緒接著做。
+        """
         with self._lock:
             self._stops += 1
-            self._end_where_needed()
+        self._guarded("stopping all", self._end_where_needed)
+        self._until.changed.set()
 
     def stop_one(self, *, run: str = "", job: str = "", why: str = STOPPED) -> bool:
         """停一個，用執行編號或 Touka 的工作編號找；已經結束或沒有這個回 False。"""
@@ -367,13 +382,19 @@ class Runs:
 
     def watch_once(self) -> None:
         """停止那條執行緒的一圈：有人停下來就馬上醒，不然每秒一次。"""
-        if not self._until.changed.wait(_STOP_SECONDS):
-            self._beats += 1
+        self._until.changed.wait(_STOP_SECONDS)
         self._until.changed.clear()
-        self._stopper_at = self._clock()
-        with self._lock:
-            self._end_where_needed()
+        now = self._clock()
+        if self._stopper_at is not None:
+            # 一直被叫醒也照樣往前數；睡一覺起來只算一下
+            self._beats += min(now - self._stopper_at, 1.0)
+        self._stopper_at = now
+        self._guarded("counting the windows of", self._count_screen_objects)
+        self._end_where_needed()
         self._guarded("ending", self._tell_not_ended)
+
+    def _count_screen_objects(self) -> None:
+        self._crowded = self._api.screen_objects() > _MAX_SCREEN_OBJECTS
 
     def _tell_not_ended(self) -> None:
         failed, self._not_ended = self._not_ended, None
@@ -381,10 +402,11 @@ class Runs:
             raise failed
 
     def _end_where_needed(self) -> None:
-        for run in self._active():
-            why = run.why or self._why_stop(run)
-            if why:
-                self._mark(run, why)
+        with self._lock:
+            for run in self._active():
+                why = run.why or self._why_stop(run)
+                if why:
+                    self._mark(run, why)
 
     def _why_stop(self, run: _Run) -> str:
         approved = run.approved
@@ -395,6 +417,8 @@ class Runs:
             return PAUSED
         if self._until.cages.number(approved.cage) != approved.cage_number:
             return FOLDER
+        if self._crowded:
+            return CROWDED
         return UNWATCHED if self._beats - run.looked > _LOOK_LASTS_BEATS else ""
 
     def _mark(self, run: _Run, why: str) -> None:
@@ -502,6 +526,7 @@ class Runs:
         self._sweep.clear()
         self._look_again()
         self._records.save_again()
+        self._tools.log.save_again()
         deadline = self._clock() + _SETTLE_SECONDS
         while self._settle(late=self._clock() >= deadline):
             self._sweep.wait(_SETTLE_STEP_SECONDS)
@@ -516,7 +541,7 @@ class Runs:
             # 一個看不成，別的照樣看
             self._guarded(f"looking at {run.id}", lambda one=run: self._look_at(one, beat))
 
-    def _look_at(self, run: _Run, beat: int) -> None:
+    def _look_at(self, run: _Run, beat: float) -> None:
         """碰得到使用者的畫面就馬上停。資料夾讀不到可能只是一下子：不續，期限到了自己停。"""
         assert run.launched is not None  # 啟動完才會來
         fine = self._tools.launcher.look_again(run.launched) is None
@@ -541,7 +566,8 @@ class Runs:
             for token in tokens:
                 self._api.close(token)
             waiting = self._records.unsettled - busy
-            left = self._still_there(waiting) if waiting else {}
+            # 還有別的在跑的籠子也要找：逃出去的照樣結束，只是它乾不乾淨要等停下來才看得出來
+            left = self._still_there(waiting) if self._records.unsettled else {}
             self._unclean = dict.fromkeys(stuck, ()) | {
                 cage: programs for cage, programs in left.items() if late or cage in self._unclean
             }

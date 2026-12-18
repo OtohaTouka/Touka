@@ -48,6 +48,7 @@ from touka_local.view import (
     lease_event_text,
     lease_revoke_pending_text,
     lease_status_text,
+    programs_text,
     refusal_text,
 )
 
@@ -1221,3 +1222,16 @@ def test_the_lease_line_without_a_lease_or_while_paused() -> None:
     text = lease_status_text(paused)
     assert text.startswith("租約：還剩 1 天。暫停中：")
     assert refusal_text(LEASE_NO_CONTACT) in text
+
+
+def test_what_is_running_and_what_is_left_is_said() -> None:
+    assert programs_text(0, []) == ""
+    assert programs_text(2, []) == "靈魂的程式正在跑：2 個。"
+    text = programs_text(1, [("D:\\AI\\ComfyUI", ("evil.exe（7）", "壞" * 200 + "（8）"))])
+    running, left = text.split("\n")
+    assert running == "靈魂的程式正在跑：1 個。"
+    assert left.startswith("D:\\AI\\ComfyUI 裡的程式還沒停乾淨「evil.exe（7）」「壞壞")
+    # 名稱是籠子取的：塞不滿主視窗，編號還看得到
+    assert "壞（8）」。先不跑新的" in left
+    assert len(left) < 160
+    assert "還沒停乾淨。先不跑" in programs_text(0, [("D:\\AI", ())])

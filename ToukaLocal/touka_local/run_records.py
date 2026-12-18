@@ -120,6 +120,8 @@ class RunLog:
         self._numbers: set[str] = set()
         # 還沒寫結束的執行 → 它的租約：換了新租約，舊的還是寫回自己那一份
         self._open: dict[str, str] = {}
+        # 還沒寫進去的結束（籠子塞得滿磁碟）：之後再寫，不然重開時會說成「小幫手重開」
+        self._late: list[tuple[str, dict[str, Any]]] = []
         self._size = 0
         self._broken = False
 
@@ -139,20 +141,33 @@ class RunLog:
             self._open[run] = lease
 
     def end(self, run: str, *, code: int | None, why: str) -> None:
-        """跑完了。程式已經停了，所以寫不進去只記一筆，重開時會補。"""
+        """跑完了。程式已經停了，所以寫不進去就之後再寫。"""
         with self._lock:
             lease = self._open.pop(run, None)
             if lease is not None:
                 self._end(lease, run, code, why)
 
+    def save_again(self) -> None:
+        """上次沒寫進去的結束再寫一次。"""
+        with self._lock:
+            self._write_late()
+
     def _end(self, lease: str, run: str, code: int | None, why: str) -> None:
-        try:
-            self._write(lease, {"is": _END, "run": run, "code": code, "why": why})
-        except OSError:
-            logger.warning("the end of a run could not be written down")
+        row = {"is": _END, "run": run, "code": code, "why": why, "at": self._wall()}
+        self._late.append((lease, row))
+        self._write_late()
+
+    def _write_late(self) -> None:
+        while self._late:
+            try:
+                self._write(*self._late[0])
+            except OSError:
+                logger.warning("the end of a run could not be written down; trying again later")
+                return
+            del self._late[0]
 
     def _write(self, lease: str, row: dict[str, Any]) -> None:
-        line = json.dumps({**row, "at": self._wall()}, ensure_ascii=True).encode("ascii")
+        line = json.dumps({"at": self._wall(), **row}, ensure_ascii=True).encode("ascii")
         append_line(self._file(lease), line)
         self._size += len(line) + 1
 
@@ -181,6 +196,7 @@ class RunLog:
             logger.warning("the log of this lease is unreadable; nothing runs until a new lease")
             return
         self._broken = False
-        for run in sorted(cut_short - self._open.keys()):
+        cut_short -= self._open.keys() | {row["run"] for _lease, row in self._late}
+        for run in sorted(cut_short):
             self._end(lease, run, None, WHY_RESTARTED)
         keep_newest(self._folder, _KEPT_LOGS, besides=self._file(lease))

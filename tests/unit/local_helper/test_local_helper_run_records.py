@@ -230,6 +230,26 @@ def test_nothing_runs_when_the_line_cannot_be_written(
         _start(log, "n1")
 
 
+def test_an_end_that_cannot_be_written_is_written_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """籠子把磁碟塞滿：真正的原因留著，有空間了再寫，不會變成「小幫手重開」。"""
+    log = _log(tmp_path)
+    _start(log, "n1")
+    with monkeypatch.context() as patch:
+        patch.setattr(run_records, "append_line", _broken)
+        log.end("r1", code=1, why="stopped")
+        log.save_again()
+        # 換租約又讀回來，也不會另外補一筆
+    _start(log, "n1", lease=NEXT, run="r2")
+    assert [row["is"] for row in _rows(tmp_path)] == ["start"]
+    _start(log, "n2", run="r3")
+    log.save_again()
+    log.save_again()
+    ends = [row for row in _rows(tmp_path) if row["is"] == "end"]
+    assert [(row["run"], row["why"]) for row in ends] == [("r1", "stopped")]
+
+
 def test_the_log_has_a_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(run_records, "MAX_LOG_BYTES", 300)
     log = _log(tmp_path)

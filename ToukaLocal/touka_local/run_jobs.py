@@ -14,6 +14,7 @@ import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
+from touka_local.approval import MAX_DECISION_SECONDS
 from touka_local.cage_boot import check_command
 from touka_local.errors import Refused
 from touka_local.paths import MAX_REQUEST_PATH_CHARS, check_segment_syntax, join, same_path
@@ -66,6 +67,8 @@ class RunSources:
     confirm: Callable[[str, str], bool]
     # Touka 撤回了這件工作；只讀記憶體、不拿鎖
     withdrawn: Callable[[str], bool]
+    # 這件工作不要了；還沒開始的，之後也不會開始
+    withdraw: Callable[[str], None]
     clock: Callable[[], float]
     runs: Runs | None
 
@@ -92,6 +95,9 @@ class RunJobs:
             return self._output(job.args, runs)
         if set(job.args) != _STOP_FIELDS or not all(isinstance(v, str) for v in job.args.values()):
             raise Refused("bad_request")
+        if job.args["job"]:
+            # 可能還在核對、還沒開始：先記下，再找
+            self._from.withdraw(job.args["job"])
         return {"stopped": runs.stop_one(run=job.args["run"], job=job.args["job"])}
 
     def _output(self, args: dict[str, Any], runs: Runs) -> dict[str, Any]:
@@ -116,7 +122,7 @@ class RunJobs:
         }
 
     def _run(self, job: Job, runs: Runs) -> str:
-        deadline = self._from.clock() + job.decide_within
+        deadline = self._from.clock() + min(job.decide_within, MAX_DECISION_SECONDS)
         args = _texts(job.args)
         check_command(args["command"])
         self._check_switch()

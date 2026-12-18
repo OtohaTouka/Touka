@@ -198,6 +198,10 @@ _MODEL_MESSAGES: Final = {
     "run_too_often": "Too many commands were started in the last hour. Try again later.",
     "run_stopped": "The user stopped everything while this command was starting.",
     "run_withdrawn": "Touka took this command back.",
+    "run_crowded": (
+        "Programs on this computer are using almost all the window resources Windows has, so "
+        "nothing new starts. Close some programs and try again."
+    ),
     "run_late": "The command took too long to start, so it was not run.",
     "run_failed": (
         "Windows could not start the program, or the helper could not write it down. The user can "
@@ -394,6 +398,7 @@ class HelperService:
                 closing=lambda: self._closing,
                 confirm=self._confirm_run,
                 withdrawn=lambda job_id: job_id in self._cancelled,
+                withdraw=self._remember_cancelled,
                 clock=clock,
                 runs=runs,
             )
@@ -714,8 +719,7 @@ class HelperService:
 
     def _cancel(self, job_id: str) -> None:
         """Touka 撤回。開放請求不理會撤回，視窗留到人決定或時間到（ADR-0320）。"""
-        with self._lock:
-            self._cancelled = [*self._cancelled, job_id][-REMEMBERED_CANCELS:]
+        self._remember_cancelled(job_id)
         # 先記下、放掉鎖才叫：還沒開始的，恢復執行之前會看到
         if self._runs is not None:
             self._runs.stop_one(job=job_id, why=WITHDRAWN)
@@ -724,6 +728,10 @@ class HelperService:
                 return
             if self._running is not None and self._running.job_id == job_id:
                 self._running.stop.set()
+
+    def _remember_cancelled(self, job_id: str) -> None:
+        with self._lock:
+            self._cancelled = [*self._cancelled, job_id][-REMEMBERED_CANCELS:]
 
     # --- 工作 ---
 

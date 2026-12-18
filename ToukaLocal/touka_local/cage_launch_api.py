@@ -52,6 +52,8 @@ _DACL: Final = 0x4
 _ERROR_ACCESS_DENIED: Final = 5
 # 只裝得下命令列程式的視窗；預設的互動桌面是 20 MB，每一個都會占掉這次登入共用的空間
 _DESK_HEAP_KB: Final = 3072
+# 不是某一個程序，是這次登入的全部
+_WHOLE_SESSION: Final = -2
 
 _JOB_ACCOUNTING: Final = 1
 _JOB_PROCESSES: Final = 3
@@ -233,6 +235,7 @@ def _libraries() -> tuple[Any, Any, Any]:
         (user32.CloseWindowStation, flag, handle),
         (user32.GetUserObjectSecurity, flag, handle, block, block, number, block),
         (user32.SetUserObjectSecurity, flag, handle, block, block),
+        (user32.GetGuiResources, number, handle, number),
     ):
         declare(function, result, *arguments)
     return kernel32, advapi32, user32
@@ -329,6 +332,12 @@ class WindowsLaunchApi:
         """關桌面；沒有人在用就消失。"""
         user32 = self.user32
         check(user32.CloseDesktop(desk), "desktop")
+
+    def screen_objects(self) -> int:
+        """這次登入的全部程式一共用了多少視窗資源（GDI、USER 取多的）。不用打開任何程序。"""
+        user32 = self.user32
+        ask = user32.GetGuiResources
+        return max(int(ask(_WHOLE_SESSION, kind)) for kind in (0, 1))
 
     def desk_security(self, desk: int | str) -> bytes | None:
         """桌面的權限：自己建的（把手）、``Default``，或現在收鍵盤滑鼠的那一個。

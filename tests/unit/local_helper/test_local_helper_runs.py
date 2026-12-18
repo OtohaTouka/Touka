@@ -61,6 +61,7 @@ class FakeWindows:
         self.broken: set[int] = set()
         self.blind = False
         self.stiff = False
+        self.objects = 8_000
 
     def _handle(self, job: int) -> int:
         self.next += 1
@@ -107,6 +108,11 @@ class FakeWindows:
 
     def job_members(self, job: int) -> frozenset[int]:
         return frozenset(self.jobs[job].alive)
+
+    def screen_objects(self) -> int:
+        if self.objects < 0:
+            raise OSError(5, "denied")
+        return self.objects
 
     def resume_thread(self, thread: int) -> None:
         self.jobs[self.open[thread]].running = True
@@ -211,9 +217,14 @@ class World:
             if run.running:
                 self.runs._step(run)
 
-    def beat(self) -> None:
-        """停止那條執行緒數一下，主視窗也還在動。"""
+    def tick(self) -> None:
+        """過了一秒，停止那條執行緒數一下。"""
+        self.clock.now += 1
         self.runs.watch_once()
+
+    def beat(self) -> None:
+        """主視窗也還在動。"""
+        self.tick()
         self.runs.window_alive()
 
     def ends(self) -> list[tuple[str, object]]:
@@ -411,13 +422,46 @@ def test_it_stops_when_nobody_counts_any_more(world: World) -> None:
     for _ in range(2):
         for _ in range(300):
             world.step()
-        world.clock.now += 1
         world.beat()
     assert job.alive
     for _ in range(301):
         world.step()
     assert job.alive == set()
     assert world.ends() == [("unwatched", 1)]
+
+
+def test_being_woken_all_the_time_does_not_stop_the_count(world: World) -> None:
+    """Touka 一直換掛載位置，停止那條一直被叫醒：照樣算得出太久沒重看（資安審查 LOW 1）。"""
+    run = world.start()
+    job = world.job(run)
+    for _ in range(910):
+        world.until.changed.set()
+        world.clock.now += 0.1
+        world.runs.watch_once()
+        world.runs.window_alive()
+    assert job.alive == set()
+    world.step()
+    assert world.ends() == [("unwatched", 1)]
+
+
+def test_using_up_the_windows_of_the_session_stops_it(world: World) -> None:
+    """視窗資源全部的程式共用：用完的話系統匣選單開不出來，人按不到停止（資安審查 M3）。"""
+    run = world.start()
+    job = world.job(run)
+    for objects in (45_000, -1):
+        world.windows.objects = objects
+        world.tick()
+        assert job.alive
+    world.windows.objects = 45_001
+    world.tick()
+    assert job.alive == set()
+    world.step()
+    assert world.ends() == [("crowded", 1)]
+    assert _refused(world.start) == "run_crowded"
+    world.step()
+    world.windows.objects = 8_000
+    world.tick()
+    world.start()
 
 
 def test_reaching_the_screen_stops_it_at_once(world: World) -> None:
@@ -453,10 +497,10 @@ def test_sleeping_for_a_few_minutes_does_not_stop_it(world: World) -> None:
     job = world.job(run)
     world.clock.now += 180
     for _ in range(120):
-        world.runs.watch_once()
+        world.tick()
         world.runs.settle_once()
     assert job.alive
-    world.runs.watch_once()
+    world.tick()
     world.step()
     assert world.ends() == [("paused", 1)]
     assert _refused(world.start) == "run_paused"
@@ -579,9 +623,30 @@ def test_one_that_cannot_be_looked_at_is_the_only_one_to_stop(world: World) -> N
         world.windows.broken = broken
         world.runs.settle_once()
         world.windows.broken = set()
-        world.runs.watch_once()
+        world.tick()
     assert bad.alive == set()
     assert good.alive
+
+
+def test_stopping_never_fails_for_the_one_who_asks(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """記憶體不夠：叫的人接著還要收回租約，不能斷在這裡；停止那條馬上接著做（資安審查 LOW 2）。"""
+    run = world.start()
+    job = world.job(run)
+
+    def full(*_given: object, **_more: object) -> None:
+        raise MemoryError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(world.runs, "_why_stop", full)
+        patch.setattr(runs_module.logger, "exception", full)
+        world.until.changed.clear()
+        world.runs.stop_all()
+    assert job.alive
+    assert world.until.changed.is_set()
+    world.runs.watch_once()
+    assert job.alive == set()
 
 
 def test_the_real_threads_do_all_of_it(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -874,6 +939,19 @@ def test_it_is_not_called_unclean_while_still_looking(world: World) -> None:
     world.runs.settle_once()
     assert said == [[], [], []]
     assert world.records.unsettled == frozenset()
+
+
+def test_what_got_away_is_looked_for_while_another_one_runs(world: World) -> None:
+    """同一個資料夾一直有東西在跑（ComfyUI）：另一件逃出去的照樣找、照樣結束（資安審查 M1）。"""
+    world.start()
+    other = world.start()
+    world.job(other).alive.clear()
+    world.step()
+    world.runs.settle_once()
+    assert world.windows.swept == [{ONE, TWO}]
+    # 乾不乾淨還看不出來：不說，紀錄也留著
+    assert world.runs.unclean() == []
+    assert world.records.unsettled == {ONE}
 
 
 def test_what_got_away_blocks_the_next_one_until_it_is_gone(world: World) -> None:

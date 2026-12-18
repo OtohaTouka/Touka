@@ -36,7 +36,7 @@ _WRITTEN: dict[str, str] = {
     "operations.py:Operations._write_journal": "7ca7f06cb648cf11",
     "rollback.py:VersionBook._point_to": "69648841ec019832",
     "run_records.py:CageRuns._save": "d1022a888151fd0c",
-    "run_records.py:RunLog._write": "96d0a1b5e1a9d6b9",
+    "run_records.py:RunLog._write": "367e4fbd9b33bcf9",
     "settings.py:save_settings": "6964949009beb621",
     "settings.py:save_decision_key": "ff3e312d02d8fa3f",
     "settings.py:save_mode_following": "8967a9d5b446606e",
@@ -60,7 +60,7 @@ _SHAPES: dict[str, str] = {
     "operations.py:Operations._run_item": "a14a564a235591e4",
     "operations.py:Operations.undo": "373e823961846f71",
     "run_records.py:RunLog.start": "5c5cf14b331e1ce7",
-    "run_records.py:RunLog._end": "2fe2047f61bc1e27",
+    "run_records.py:RunLog._end": "fe9e55dfe0d9b729",
     "../install.py:update_settings": "a02c330943dbb25b",
 }
 _NAMES = {

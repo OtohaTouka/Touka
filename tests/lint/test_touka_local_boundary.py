@@ -1601,6 +1601,15 @@ _PROGRAM_STEPS = {
         ("runs.py", "Runs._launch"),
         ("runs.py", "Runs.start"),
     },
+    # 交給 Runs 的只能是核對過的；誰能說「乾淨了」、誰能停一個
+    "Approved": {
+        ("run_jobs.py", "<module>"),
+        ("run_jobs.py", "RunJobs._run"),
+        ("runs.py", "_Run"),
+        ("runs.py", "Runs.start"),
+    },
+    "settle": {("runs.py", "Runs._settle")},
+    "stop_one": {("run_jobs.py", "RunJobs.handle"), ("service.py", "HelperService._cancel")},
     "stop_programs": {
         ("service.py", "HelperService.replace_client"),
         ("service.py", "HelperService._abandon_work"),

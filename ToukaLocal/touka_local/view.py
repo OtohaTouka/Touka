@@ -822,8 +822,9 @@ _LEASE_CONFIRM_REPLACES: Final = "\n\n現在開著的租約會換成新的，重
 _LEASE_CONFIRM_LINES: Final = 5
 _LEASE_CONFIRM_PAUSED: Final = "（現在暫停）"
 _LEASE_CONFIRM_PATH_CHARS: Final = 80
+_PROGRAM_NAME_CHARS: Final = 40
 _NOT_STOPPED: Final = (
-    "{path} 裡的程式還沒停乾淨{names}，先不跑新的，也不能開租約。小幫手會一直再試；"
+    "{path} 裡的程式還沒停乾淨{names}。先不跑新的，也不能開租約。小幫手會一直再試；"
     "一直停不掉就登出 Windows 再登入。"
 )
 LEASE_STOPPED_TEXT: Final = "已全部停止：租約收回了，靈魂的程式和正在做的這批也停下了。"
@@ -938,7 +939,8 @@ def programs_text(running: int, unclean: list[tuple[str, tuple[str, ...]]]) -> s
     """靈魂的程式：正在跑幾個，與停不掉的在哪裡。沒有要說的是空的。"""
     lines = [f"靈魂的程式正在跑：{running} 個。"] if running else []
     for path, programs in unclean:
-        names = f"（{'、'.join(map(display_safe, programs))}）" if programs else ""
+        # 名稱是籠子裡的程式自己取的：截短、框起來，才不會看起來像小幫手說的話
+        names = "".join(f"「{shortened(name, _PROGRAM_NAME_CHARS)}」" for name in programs)
         lines.append(_NOT_STOPPED.format(path=shortened(path), names=names))
     return "\n".join(lines)
 

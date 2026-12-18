@@ -48,6 +48,11 @@ def test_the_window_station_is_read_and_would_be_put_back_the_same(api: WindowsL
     assert acl.parts_of(acl.with_table(security, table))[:2] == (owner, group)
 
 
+def test_the_window_resources_of_this_session_are_counted(api: WindowsLaunchApi) -> None:
+    """至少有我的桌面上那幾百個；離用完還遠，正常用電腦不會碰到上限。"""
+    assert 100 < api.screen_objects() < 65_536
+
+
 def test_what_i_can_reach_myself(api: WindowsLaunchApi) -> None:
     """我自己打得開自己的桌面：問法對的話，結果一定不是零；換成空的權限表就是零。"""
     token = api.asking_token(api.kernel32.GetCurrentProcess())
