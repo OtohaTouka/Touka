@@ -10,7 +10,7 @@ from pathlib import Path
 
 from lib.sandbox_env import enable_smoke_sandbox
 
-enable_smoke_sandbox("frontend_persistence")
+SANDBOX_ROOT = Path(enable_smoke_sandbox("frontend_persistence"))
 
 # 1. 設置路徑 (SSOT)
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -116,7 +116,7 @@ async def run_frontend_smoke_test():
     print("\n[3] Testing Asset Path Resolution (SSOT)...")  # noqa: T201
     output_path = resource_manager.outputs_dir(identity)  # 成品放在個人空間的 outputs（ADR-0293）
     if output_path is None:
-        print("[!] Failed to resolve personal vault via ResourceManager.")  # noqa: T201
+        print("[!] Failed to resolve the asset folder via ResourceManager.")  # noqa: T201
         sys.exit(1)
 
     print(f"[OK] Resolved Asset Path: {output_path.display()}")  # noqa: T201
@@ -125,6 +125,15 @@ async def run_frontend_smoke_test():
     if identity.agent_id not in output_path.parts:
         print(f"[!] Path does not contain agent_id: {output_path.display()}")  # noqa: T201
         sys.exit(1)
+
+    # 區內路徑只是名稱：真的寫一個成品，確認落在這個沙盒、這個代理人的資料夾
+    asset_name = "smoke_asset.txt"
+    resource_manager.zone_write_text(output_path.child(asset_name), "asset")
+    on_disk = [p.relative_to(SANDBOX_ROOT) for p in SANDBOX_ROOT.rglob(asset_name)]
+    if len(on_disk) != 1 or identity.agent_id not in on_disk[0].parts:
+        print(f"[!] Asset did not land in the agent's folder: {on_disk}")  # noqa: T201
+        sys.exit(1)
+    print(f"[OK] Asset written to: {on_disk[0].as_posix()}")  # noqa: T201
 
     print("[OK] Asset path resolution compliant with Identity SSOT.")  # noqa: T201
 

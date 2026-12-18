@@ -60,6 +60,9 @@ jobs:
           cache-dependency-glob: uv.lock
       - run: uv sync --locked --all-packages --python 3.12
       - run: uv run --no-sync python tests/smoke/run_all_smoke_tests.py
+        # 卡住被取消時也看得到跑到哪一支
+        env:
+          PYTHONUNBUFFERED: "1"
 
   frontend:
     runs-on: ubuntu-24.04

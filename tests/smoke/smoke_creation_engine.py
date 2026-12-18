@@ -54,7 +54,8 @@ def run_creation_smoke_test(monkeypatch: pytest.MonkeyPatch):
     print("[*] Starting Creation Engine Smoke Test")
 
     # 試跑產生的伺服器需要隔離層，Windows 與沒設定的機器沒有；這支驗的是創建流程，隔離用 pytest 的
-    # 共用替身（隔離不可用時拒絕，由 tests/unit/test_mcp_launch_isolation_security.py 驗）
+    # 共用替身。隔離不可用時拒絕，由 tests/unit/test_creation_isolation_grant_security.py（同一個端點）
+    # 與 test_mcp_launch_isolation_security.py 驗
     install_isolation_doubles(monkeypatch)
 
     # Reload services

@@ -505,6 +505,26 @@ def test_runner_cleanup_failure_is_not_silenced(
             actual_cleanup(leaked_root)
 
 
+def test_runner_keeps_the_traceback_in_what_it_prints(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """失敗時只印輸出的最後一段：一般輸出再多，錯誤堆疊也要看得到。"""
+    runner = _load_module("smoke_runner_output", SMOKE_DIR / "run_all_smoke_tests.py")
+    noisy = "progress line\n" * runner.FAILURE_OUTPUT_CHARS
+    monkeypatch.setattr(
+        runner.subprocess,
+        "run",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            returncode=1, stdout=noisy, stderr="Traceback: the real cause"
+        ),
+    )
+
+    result = runner._run_one(runner.automated_specs()[0])
+
+    assert result["success"] is False
+    assert "the real cause" in result["output"][-runner.FAILURE_OUTPUT_CHARS :]
+
+
 def test_runner_uses_manifest_instead_of_glob_discovery() -> None:
     runner = _load_module("smoke_runner_manifest", SMOKE_DIR / "run_all_smoke_tests.py")
     source = (SMOKE_DIR / "run_all_smoke_tests.py").read_text(encoding="utf-8")
