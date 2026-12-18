@@ -45,7 +45,13 @@ async def test_every_argument_is_recorded_under_the_products_names() -> None:
 
 
 @pytest.mark.parametrize(
-    ("arguments", "keywords"), [(CALL[:-1], {}), ((*CALL, None, 1), {}), (CALL, {"extra": 1})]
+    ("arguments", "keywords"),
+    [
+        (CALL[:-1], {}),
+        ((*CALL, None, 1), {}),
+        (CALL, {"extra": 1}),
+        ((None, *CALL[1:]), {}),  # 沒有身分：花費會記不到任何人身上
+    ],
 )
 async def test_a_wrong_call_fails_the_test(arguments: tuple, keywords: dict) -> None:
     completer = CountingCompleter()

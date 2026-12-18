@@ -12,11 +12,11 @@ import inspect
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from src.models.identity import AgentIdentity
 from src.services.auto_reviewer import BreakerCell, ReviewRequest
 from src.services.completion import CompletionResult, complete_once
 
 if TYPE_CHECKING:
-    from src.models.identity import AgentIdentity
     from src.services.auto_reviewer import AutoReviewer, CommandReviewer
 
 REVIEW_ALLOW = '{"verdict": "allow", "reason": "the user asked for it"}'
@@ -53,6 +53,8 @@ class FakeCompleter:
         except TypeError as exc:
             pytest.fail(f"審查員呼叫模型的參數和 complete_once 不合：{exc}")
         call.apply_defaults()
+        if not isinstance(call.arguments["identity"], AgentIdentity):
+            pytest.fail("審查員呼叫模型的參數和 complete_once 不合：沒有身分")
         self.requests.append(call.arguments)
         return await self.reply(call.arguments)
 
