@@ -5,6 +5,10 @@
 
 from __future__ import annotations
 
+import ast
+import inspect
+import textwrap
+
 import sys
 
 import pytest
@@ -122,3 +126,37 @@ def test_a_pipe_takes_the_whole_command_before_anyone_reads(api: WindowsLaunchAp
         for handle in (read, write):
             if handle:
                 api.close(handle)
+
+
+def test_errors_stay_quiet_only_while_a_caged_program_is_made(api: WindowsLaunchApi) -> None:
+    """建立那一刻的錯誤處理設定會傳給籠子裡的程式：那時不叫錯誤報告，建好就還原。"""
+    kernel32 = api.kernel32
+    before = kernel32.GetErrorMode()
+    with api.errors_stay_quiet():
+        assert kernel32.GetErrorMode() & 0x3 == 0x3
+    assert kernel32.GetErrorMode() == before
+
+
+def test_the_caged_program_is_made_while_errors_stay_quiet() -> None:
+    """建籠子程式的那一行一定在 ``errors_stay_quiet`` 裡面。"""
+    tree = ast.parse(textwrap.dedent(inspect.getsource(WindowsLaunchApi._create)))
+    made = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "CreateProcessAsUserW"
+    ]
+    quiet = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.With)
+        and any(
+            isinstance(item.context_expr, ast.Call)
+            and isinstance(item.context_expr.func, ast.Attribute)
+            and item.context_expr.func.attr == "errors_stay_quiet"
+            for item in node.items
+        )
+    ]
+    assert len(made) == 1
+    assert any(made[0] in list(ast.walk(node)) for node in quiet)

@@ -129,6 +129,9 @@ LAUNCH_FUNCTIONS = frozenset(
         "SetUserObjectSecurity",
         # 這次登入用掉多少視窗資源：只讀總數
         "GetGuiResources",
+        # 只改小幫手自己的錯誤處理設定，建籠子程式的那一刻傳給它（不改系統）
+        "GetErrorMode",
+        "SetErrorMode",
     }
 )
 SWEEP_DLLS = frozenset({"kernel32", "advapi32", "ntdll"})

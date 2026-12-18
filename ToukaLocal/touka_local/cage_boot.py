@@ -244,6 +244,7 @@ os.mkdir, ntpath._getfinalpathname, _winapi.CreateProcess = mkdir, final, start
 for _next in (ntpath.join(_one, 'sitecustomize.py') for _one in sys.path if _one != _here):
     if ntpath.isfile(_next):
         with open(_next, 'rb') as _file:
-            exec(compile(_file.read(), _next, 'exec'), {'__name__': 'sitecustomize', '__file__': _next})
+            _code = compile(_file.read(), _next, 'exec')
+        exec(_code, {'__name__': 'sitecustomize', '__file__': _next})
         break
 """

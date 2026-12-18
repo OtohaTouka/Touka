@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import ctypes
+from contextlib import contextmanager
 from ctypes import wintypes
 from typing import TYPE_CHECKING, Any, Final
 
@@ -21,6 +22,8 @@ from touka_local.cage_launch import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from touka_local.cage_launch import Program
 
 _TOKEN_ASSIGN: Final = 0x0001
@@ -73,6 +76,9 @@ _ATTRIBUTE_JOBS: Final = 0x0002000D
 _ATTRIBUTE_PACKAGES_POLICY: Final = 0x0002000F
 # 「所有應用程式套件」不算在內：權限表給它的，這個籠子拿不到（LPAC）
 _OPT_OUT: Final = 1
+# 不跳「程式沒有回應」與找不到磁碟的視窗：建立那一刻的設定會傳給籠子裡的程式，
+# 它當掉時就不叫 Windows 的錯誤報告（.NET 自己送的那一種要實測才知道擋不擋得住）
+_QUIET_ERRORS: Final = 0x0001 | 0x0002
 _STILL_ACTIVE: Final = 259
 _MAX_PATH_CHARS: Final = 1024
 
@@ -180,6 +186,8 @@ def _libraries() -> tuple[Any, Any, Any]:
     block, size = ctypes.c_void_p, ctypes.c_size_t
     for function, result, *arguments in (
         (kernel32.CloseHandle, flag, handle),
+        (kernel32.GetErrorMode, wintypes.UINT),
+        (kernel32.SetErrorMode, wintypes.UINT, wintypes.UINT),
         (kernel32.GetCurrentProcess, handle),
         (kernel32.GlobalMemoryStatusEx, flag, block),
         (kernel32.GetSystemWindowsDirectoryW, number, wintypes.LPWSTR, number),
@@ -535,25 +543,37 @@ class WindowsLaunchApi:
             )
             made = _ProcessInformation()
             token = self._lowered_token()
-            done = advapi32.CreateProcessAsUserW(
-                token,
-                program.path,
-                ctypes.create_unicode_buffer(program.line),
-                None,
-                None,
-                True,
-                _SUSPENDED | _UNICODE_ENVIRONMENT | _EXTENDED_STARTUP | _NO_WINDOW,
-                ctypes.create_unicode_buffer(program.environment),
-                program.folder,
-                ctypes.byref(info),
-                ctypes.byref(made),
-            )
+            with self.errors_stay_quiet():
+                done = advapi32.CreateProcessAsUserW(
+                    token,
+                    program.path,
+                    ctypes.create_unicode_buffer(program.line),
+                    None,
+                    None,
+                    True,
+                    _SUSPENDED | _UNICODE_ENVIRONMENT | _EXTENDED_STARTUP | _NO_WINDOW,
+                    ctypes.create_unicode_buffer(program.environment),
+                    program.folder,
+                    ctypes.byref(info),
+                    ctypes.byref(made),
+                )
             check(done, "create")
             return made
         finally:
             kernel32.DeleteProcThreadAttributeList(attributes)
             if token:
                 self.close(token)
+
+    @contextmanager
+    def errors_stay_quiet(self) -> Iterator[None]:
+        """這段時間建的程式拿到「不跳錯誤視窗、不叫錯誤報告」；之後還原成原本的。"""
+        kernel32 = self.kernel32
+        before = kernel32.GetErrorMode()
+        kernel32.SetErrorMode(before | _QUIET_ERRORS)
+        try:
+            yield
+        finally:
+            kernel32.SetErrorMode(before)
 
     def _lowered_token(self) -> int:
         """自己的權杖，登入識別碼改成只能拿來拒絕、特權只留略過走訪。"""
