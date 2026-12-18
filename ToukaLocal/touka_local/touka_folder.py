@@ -429,8 +429,8 @@ class FolderWatch:
         return FOLDER_UNCHECKED if self.stuck else self._look_once(on_the_spot=True).code
 
     def look_for_a_job(self) -> str | None:
-        """要跑程式之前，在那件工作自己的執行緒看一次。讀不到一次，這件就不跑；不跳警告。"""
-        return FOLDER_UNCHECKED if self.stuck else self._look_once().code
+        """要跑程式之前，在那件工作自己的執行緒看一次。讀不到，只有這件不跑。"""
+        return FOLDER_UNCHECKED if self.stuck else self._look_once(for_a_job=True).code
 
     def _work(self) -> None:
         try:
@@ -438,7 +438,7 @@ class FolderWatch:
         finally:
             self._working_since = None
 
-    def _look_once(self, *, on_the_spot: bool = False) -> Verdict:
+    def _look_once(self, *, on_the_spot: bool = False, for_a_job: bool = False) -> Verdict:
         started, mounts = self._clock(), self._mounts()
         try:
             verdict = self._look(mounts)
@@ -449,8 +449,11 @@ class FolderWatch:
             if started < self._latest:
                 # 背景和「開始租約」可能同時在看：比較早開始的整個不算
                 return verdict
-            self._latest = started
             unreadable = verdict.code == FOLDER_UNREADABLE
+            if unreadable and for_a_job:
+                # 幾件工作可能接連碰到同一次短暫的失敗：連續兩次才算的那一套只數背景檢查
+                return verdict
+            self._latest = started
             first_miss = unreadable and not self._missed
             self._missed = unreadable
             # 偶爾讀不到一次不算：留著上一次的結果（時間不更新），很快再看

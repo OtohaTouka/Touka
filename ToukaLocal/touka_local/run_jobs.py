@@ -83,14 +83,18 @@ class RunJobs:
         self._take(number)
         asked = False
         try:
-            window = self._check_here(args)
+            window = self._check_lease(args)
+            self._check_folder(args)
+            self._check_closing()
             asked = True
             if not self._from.confirm(job.id, number):
                 raise Refused("run_not_confirmed")
-            # 等 Touka 回答可能要半分鐘：人在這段時間關掉開關、拿掉資料夾、按結束都算；
-            # 停過就不跑，就算現在又好了
+            # 等 Touka 回答可能要半分鐘，人在這段時間做的事都算。要讀磁碟的先看，其他只讀
+            # 記憶體的放最後，中間的空檔才小；停過就不跑，就算現在又好了
+            self._check_folder(args)
             self._check_switch()
-            if self._check_here(args) != window:
+            self._check_closing()
+            if self._check_lease(args) != window:
                 raise Refused("run_paused")
         finally:
             self._let_go(number, spent=asked)
@@ -115,13 +119,9 @@ class RunJobs:
         if not self._from.following():
             raise Refused("run_needs_window")
 
-    def _check_here(self, args: dict[str, str]) -> RunWindow:
-        """這台電腦上現在能不能跑：租約、資料夾、沒有在關。問 Touka 的前後各看一次。"""
-        window = self._check_lease(args)
-        self._check_folder(args)
+    def _check_closing(self) -> None:
         if self._from.closing():
             raise Refused("helper_closing")
-        return window
 
     def _check_stamp(self, job: Job, args: dict[str, str]) -> str:
         """章與誰決定的都對，回一次性號碼。"""

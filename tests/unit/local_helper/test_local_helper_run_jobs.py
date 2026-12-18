@@ -522,9 +522,11 @@ def test_the_touka_folder_is_looked_at_again_on_the_spot(helper: _Helper) -> Non
     assert helper.refusal(helper.run()) == "run_touka_folder"
 
 
-def test_one_failed_read_refuses_this_job_without_pausing_the_lease(helper: _Helper) -> None:
+def test_failed_reads_refuse_the_job_without_pausing_the_lease(helper: _Helper) -> None:
+    """同一次短暫的讀取失敗，幾件工作接連碰到也只算各自的：要不要暫停由背景檢查決定。"""
     helper.folder_verdict = Verdict(FOLDER_UNREADABLE)
-    assert helper.refusal(helper.run()) == "run_touka_folder"
+    for _ in range(3):
+        assert helper.refusal(helper.run()) == "run_touka_folder"
     assert helper.lease.report() is not None
     # 也不跳警告：靈魂每送一件就看一次，偶爾一次讀不到不用叫人
     assert helper.watch.verdict.code is None
@@ -655,11 +657,40 @@ def test_a_number_being_checked_is_never_forgotten(helper: _Helper, monkeypatch)
     assert codes == ["not_supported"] * 3 + ["run_repeated"]
 
 
+@pytest.mark.parametrize("how", ["switch", "stop", "pause", "close"])
+def test_the_slow_look_comes_first_after_touka_answers(helper: _Helper, how: str) -> None:
+    """最後看的只讀記憶體：讀磁碟的那段時間裡關開關、按停止或按結束，也來得及擋。"""
+    codes = {
+        "switch": "run_needs_window",
+        "stop": "run_no_lease",
+        "pause": "run_paused",
+        "close": "helper_closing",
+    }
+
+    def while_reading() -> None:
+        helper.looking = lambda: None
+        if how == "switch":
+            helper.following = False
+        elif how == "stop":
+            helper.lease.end_now(REASON_STOPPED)
+        elif how == "pause":
+            helper.service.until.contact.stop()
+        else:
+            helper.service.request_close()
+
+    def answer() -> bool:
+        helper.looking = while_reading
+        return True
+
+    helper.client.touka_says = answer
+    assert helper.refusal(helper.run()) == codes[how]
+
+
 @pytest.mark.parametrize(
     ("how", "code"),
     [
         ("a short pause", "run_paused"),
-        ("touka folder", "run_paused"),
+        ("touka folder", "run_touka_folder"),
         ("a new lease", "run_other_lease"),
         ("lease ended", "run_no_lease"),
         ("switch off", "run_needs_window"),

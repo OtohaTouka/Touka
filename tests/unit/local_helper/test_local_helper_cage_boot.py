@@ -48,6 +48,7 @@ HIDDEN = {
     "symmetric swapping": "\u206a",
     "emoji selector": "\ufe0f",
     "interlinear annotation": "\ufff9",
+    "arabic number sign": "\u0600",
     "musical control": "\U0001d173",
     "tag letter": "\U000e0041",
     "extra selector": "\U000e0100",

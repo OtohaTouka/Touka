@@ -408,14 +408,11 @@ class LeaseBook:
             self._stops += 1
             ended = self._end_locked(reason)
         # 記憶體先改，才等寫檔的鎖：磁碟很慢、別人正寫到一半時也馬上停
+        if ended:
+            self._flush()
+            return
         with self._write_lock:
-            with self._state_lock:
-                # 等的時候可能剛從檔案讀到一筆開著的
-                ended = self._end_locked(reason) or ended
-            if not ended:
-                self._remove_locked(reason)
-                return
-        self._flush()
+            self._remove_locked(reason)
 
     def _remove_locked(self, reason: str) -> None:
         """拿著寫檔鎖呼叫。刪掉正式檔與殘留；刪不掉就當成不知道、記住要結束，``tick`` 會重試。"""
