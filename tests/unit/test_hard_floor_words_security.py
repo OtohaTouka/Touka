@@ -5,8 +5,8 @@
 
 - 範圍：``hard_floor.py`` 的清單與設定檔名，加上 ``git_command.py`` 裡底線用的那幾份。
 - 例外：拿掉結果也一樣、或只會多擋的沒有單獨測（``-command`` 另有縮寫規則、標準輸入的 ``-`` 本來就算
-  選項、``--exec-path=`` 先被「改設定的選項」擋住、``uv run`` 這類包裝指令少了第二個詞）；
-  Docker volume 的佈局由 ``test_hard_floor_roots_security.py`` 測。
+  選項、``--exec-path=`` 先被「改設定的選項」擋住、``uv run`` 這類包裝指令少了第二個詞、
+  內建指令裡的 ``send-pack`` 等六個也在推送的名單）；Docker volume 的佈局由 ``test_hard_floor_roots_security.py`` 測。
 - 同一個字在兩份清單時，各用一條只會碰到那一份的指令；不然兩份互相掩護。
 - 期望值寫死，不從產品的清單產生：從產品產生的話，字拿掉時測試也跟著少一條，不會變紅。
 - 加新的字時在這裡加一個詞就好。
