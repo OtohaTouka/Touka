@@ -850,6 +850,8 @@ def test_the_numbers_are_those_from_before_the_lease_was_looked_at(
     assert cage is not None
     cages = helper.service.until.cages
     before = cages.number(cage)
+    # 更早按過的那一次不算，但號碼要對
+    helper.service.stop_programs()
 
     def meanwhile() -> bool:
         if how == "stop":
@@ -862,9 +864,9 @@ def test_the_numbers_are_those_from_before_the_lease_was_looked_at(
     helper.client.touka_says = meanwhile
     assert helper.refusal(helper.run()) == "started"
     (approved,) = helper.runs.started
-    assert approved.stops == 0
+    assert approved.stops == 1
     assert approved.cage_number == before
-    assert (helper.runs.stops, cages.number(cage)) != (0, before)
+    assert (helper.runs.stops, cages.number(cage)) != (1, before)
 
 
 def test_a_folder_that_was_paused_when_it_was_asked_does_not_run(helper: _Helper) -> None:

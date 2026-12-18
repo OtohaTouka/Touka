@@ -332,6 +332,16 @@ def test_either_thread_alone_notices(
     assert world.ends() == [(why, 1)]
 
 
+def test_the_first_reason_is_the_one_that_is_told(world: World) -> None:
+    world.start()
+    world.until.cages.withdraw([ONE])
+    world.runs.watch_once()
+    world.until.lease.stop()
+    world.runs.stop_all()
+    world.step()
+    assert world.ends() == [("folder", 1)]
+
+
 def test_one_cage_taken_back_leaves_the_other_running(world: World) -> None:
     mine, other = world.start(), world.start(TWO)
     ended, left = world.job(mine), world.job(other)
@@ -525,15 +535,21 @@ def test_the_real_threads_do_all_of_it(world: World, monkeypatch: pytest.MonkeyP
     )
     world.runs = runs
     runs.work()
-    ticks = threading.Event()
+    pause = threading.Event()
+
+    def wait_for(what: Callable[[], object]) -> None:
+        for _ in range(1000):
+            if what():
+                return
+            pause.wait(0.02)
+        pytest.fail("等了 20 秒還沒好")
+
     try:
-        while runs._stopper_at is None:
-            ticks.wait(0.01)
+        wait_for(lambda: runs._stopper_at is not None)
         for _ in range(5):
             run = world.start()
             world.until.lease.stop()
-            while world.records.unsettled:
-                ticks.wait(0.01)
+            wait_for(lambda: not world.records.unsettled)
             world.until.lease.allow_for(1e9)
             assert runs.output(run, 0, LEASE).why == "paused"
         assert world.windows.open == {}
@@ -552,7 +568,8 @@ def test_the_real_threads_do_all_of_it(world: World, monkeypatch: pytest.MonkeyP
         (lambda w: (w.until.contact.stop(), w.until.contact.allow_for(600)), "run_paused"),
         (lambda w: w.until.cages.withdraw([ONE]), "run_folder_paused"),
         (lambda w: w.runs.stop_one(job="job-1", why="withdrawn"), "run_withdrawn"),
-        (lambda w: setattr(w.clock, "now", w.clock.now + 61), "run_late"),
+        # 停止那條執行緒一直在動，只有期限到了
+        (lambda w: (setattr(w.clock, "now", w.clock.now + 61), w.runs.watch_once()), "run_late"),
         (lambda w: setattr(w.runs, "_stopper_at", w.clock.now - 6), "run_late"),
         (lambda w: setattr(w.runs, "_stopper_at", None), "run_late"),
     ],
@@ -686,6 +703,26 @@ def test_the_next_program_does_not_wait_for_the_sweep(world: World) -> None:
     assert world.runs.unclean() == []
 
 
+def test_it_is_not_called_unclean_while_still_looking(world: World) -> None:
+    """慢一點才收完是正常的：五秒內找乾淨，從頭到尾都不說、也不擋下一個。"""
+    world.start()
+    world.windows.escaped[ONE] = ("slow.exe（7）",)
+    world.runs.stop_all()
+    world.step()
+    really, said = world.windows.sweep, []
+
+    def look(*given: Any) -> Swept:
+        said.append(world.runs.unclean())
+        if len(said) == 3:
+            world.windows.escaped.clear()
+        return really(*given)
+
+    object.__setattr__(world.runs._tools, "sweep", look)
+    world.runs.settle_once()
+    assert said == [[], [], []]
+    assert world.records.unsettled == frozenset()
+
+
 def test_what_got_away_blocks_the_next_one_until_it_is_gone(world: World) -> None:
     world.start()
     world.windows.escaped[ONE] = ("evil.exe（7）",)
@@ -741,6 +778,8 @@ def test_a_job_that_never_empties_is_said(world: World) -> None:
     world.runs.settle_once()
     assert world.runs.unclean() == []
     world.clock.now += 31
+    # 一直再結束一次，不會重新開始算
+    world.runs.watch_once()
     world.runs.settle_once()
     assert world.runs.unclean() == [(ONE, ())]
     job.alive.clear()
