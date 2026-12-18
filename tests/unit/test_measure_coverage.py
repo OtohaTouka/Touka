@@ -56,6 +56,8 @@ def test_the_measured_folders_are_the_product_folders() -> None:
     # 很多產品資料夾沒有 __init__.py；少了這個，沒被匯入的檔案會從報告裡消失、比例變好看
     assert coverage["report"]["include_namespace_packages"] is True
     assert set(coverage["run"]) == {"source", "parallel", "core", "relative_files"}
+    assert (coverage["run"]["parallel"], coverage["run"]["relative_files"]) == (True, True)
+    assert coverage["run"]["core"] == "sysmon"
     assert set(coverage["report"]) == {"include_namespace_packages"}
 
 
@@ -69,17 +71,17 @@ def test_added_lines_cover_new_modified_deleted_renamed_and_untracked(repo: Path
     (repo / "app/new file é.py").write_text("A = 1\nB = 2\n", encoding="utf-8")
     (repo / "app/notes.md").write_text("changed\n", encoding="utf-8")
     (repo / "tests/test_x.py").write_text("A = 1\n", encoding="utf-8")
-    assert mc.added_lines(repo, "dev", ("app",)) == {
-        "app/core.py": {6},
-        "app/new file é.py": {1, 2},
-    }
+    change = mc.changes(repo, "dev", ("app",))
+    assert change.added == {"app/core.py": {6}, "app/new file é.py": {1, 2}}
+    assert change.removed == 2, "the replaced line and the deleted file"
+    assert change.files == 3
 
 
 def test_a_renamed_file_counts_only_its_changed_lines(repo: Path) -> None:
     _git(repo, "mv", "app/core.py", "app/moved.py")
     moved = repo / "app/moved.py"
     moved.write_text(moved.read_text(encoding="utf-8").replace("return 1", "return 9"), "utf-8")
-    assert mc.added_lines(repo, "dev", ("app",)) == {"app/moved.py": {2}}
+    assert mc.changes(repo, "dev", ("app",)) == ({"app/moved.py": {2}}, 1, 1)
 
 
 def test_added_lines_start_where_the_branch_left_the_base(repo: Path) -> None:
@@ -92,67 +94,102 @@ def test_added_lines_start_where_the_branch_left_the_base(repo: Path) -> None:
     (repo / "app/core.py").write_text("THEIRS = 1\n", encoding="utf-8")
     _git(repo, "commit", "-q", "-am", "theirs")
     _git(repo, "switch", "-q", "work")
-    assert mc.added_lines(repo, "dev", ("app",)) == {"app/mine.py": {1}}
+    assert mc.changes(repo, "dev", ("app",)) == ({"app/mine.py": {1}}, 0, 1)
 
 
-def test_an_unknown_base_is_an_error_not_an_empty_change(repo: Path) -> None:
-    with pytest.raises(subprocess.CalledProcessError):
-        mc.added_lines(repo, "no-such-branch", ("app",))
+def test_deleting_or_renaming_is_still_a_change(repo: Path) -> None:
+    """Removing a check adds no line; it must not read as "nothing changed"."""
+    core = repo / "app/core.py"
+    core.write_text(core.read_text(encoding="utf-8").replace("    return 2\n", ""), "utf-8")
+    _git(repo, "mv", "app/gone.py", "app/kept.py")
+    assert mc.changes(repo, "dev", ("app",)) == ({}, 1, 2)
+
+
+def test_code_that_looks_like_a_diff_header_is_only_code(repo: Path) -> None:
+    text = 'TEXT = """\n++ b/app/gone.py\n-- a/app/gone.py\n@@ -1 +1,50 @@\n"""\nX = 1'
+    (repo / "app/core.py").write_text(text, encoding="utf-8")  # 結尾沒有換行
+    assert mc.changes(repo, "dev", ("app",)).added == {"app/core.py": set(range(1, 7))}
+
+
+def test_the_users_git_settings_do_not_widen_the_change(repo: Path) -> None:
+    _git(repo, "config", "diff.interHunkContext", "9")
+    _git(repo, "config", "diff.noprefix", "true")
+    core = repo / "app/core.py"
+    core.write_text(core.read_text(encoding="utf-8").replace("return", "return +"), "utf-8")
+    assert mc.changes(repo, "dev", ("app",)).added == {"app/core.py": {2, 6}}
 
 
 # --- 改的行有沒有被跑到 ---
 
-
-def test_a_change_inside_a_long_statement_counts_for_that_statement() -> None:
-    """Coverage records a statement at its first line; the changed line may be the third."""
-    source = textwrap.dedent(
-        """\
-        value = call(
-            1,
-            2,
-        )
-
-
-        @decorate
-        def function(
-            first,
-            second,
-        ):
-            if (
-                first
-                and second
-            ):
-                return [
-                    first,
-                ]
-            return None
-        """
+LONG_STATEMENTS = textwrap.dedent(
+    """\
+    value = call(
+        1,
     )
-    starts = mc.statement_starts(source)
-    assert [starts[line] for line in (1, 2, 3, 4)] == [1, 1, 1, 1]
-    assert [starts[line] for line in (9, 10, 11)] == [8, 8, 8]
-    assert [starts[line] for line in (13, 14, 15)] == [12, 12, 12]
-    assert [starts[line] for line in (16, 17, 18)] == [16, 16, 16]
-    assert starts[19] == 19
+
+
+    @decorate(
+        1,
+    )
+    def function(
+        first,
+    ):
+        # note
+        \'\'\'Doc.\'\'\'
+        if (
+            first
+        ):
+            return [
+                first,
+            ]
+        try:
+            work()
+        except (
+            A,
+            B,
+        ):
+            pass
+        match first:
+            case 1:
+                return 1
+    """
+)
+
+
+@pytest.mark.parametrize(
+    ("line", "statement"),
+    [(2, 1), (7, 6), (10, 9), (15, 14), (18, 17), (23, 22), (28, 28), (12, None), (13, None)],
+)
+def test_a_changed_line_counts_for_its_own_statement(line: int, statement: int | None) -> None:
+    """Coverage records a statement at its first line; the changed line may be the third.
+
+    A comment or docstring under ``def`` runs nothing: it must not count for the ``def``,
+    which is run by importing the file.
+    """
+    result = mc.check_changed({"a.py": {line}}, {}, {"a.py": LONG_STATEMENTS}.__getitem__)
+    assert [item.missed for item in result] == ([] if statement is None else [(statement,)])
 
 
 def test_changed_lines_split_into_run_and_not_run() -> None:
     source = "a = 1\nif a:\n    b = (\n        2\n    )\n# note\n"
     result = mc.check_changed(
-        {"app/x.py": {1, 4, 6}}, {"app/x.py": _file([1, 2], [3])}, {"app/x.py": source}.get
+        {"app/x.py": {1, 4, 6}}, {"app/x.py": _file([1, 2], [3])}, {"app/x.py": source}.__getitem__
     )
     assert result == [mc.Changed("app/x.py", covered=1, missed=(3,), measured=True)]
 
 
 def test_a_changed_file_the_report_does_not_know_counts_as_not_run() -> None:
     source = "a = 1\nb = (\n    2\n)\n"
-    result = mc.check_changed({"app/new.py": {1, 2, 3, 4}}, {}, {"app/new.py": source}.get)
+    result = mc.check_changed({"app/new.py": {1, 2, 3, 4}}, {}, {"app/new.py": source}.__getitem__)
     assert result == [mc.Changed("app/new.py", covered=0, missed=(1, 2), measured=False)]
 
 
 def test_a_change_with_nothing_to_run_is_left_out() -> None:
     files = {"app/x.py": _file([1], [])}
-    assert mc.check_changed({"app/x.py": {2}}, files, {"app/x.py": "a = 1\n# note\n"}.get) == []
+    assert (
+        mc.check_changed({"app/x.py": {2}}, files, {"app/x.py": "a = 1\n# note\n"}.__getitem__)
+        == []
+    )
 
 
 @pytest.mark.parametrize(
@@ -207,6 +244,7 @@ def test_the_slowest_tests_come_from_every_shard() -> None:
 def runnable(repo: Path) -> Path:
     (repo / "pyproject.toml").write_text(
         '[tool.coverage.run]\nsource = ["app"]\nparallel = true\nrelative_files = true\n'
+        'core = "sysmon"\n'
         "[tool.coverage.report]\ninclude_namespace_packages = true\n",
         encoding="utf-8",
     )
@@ -237,16 +275,43 @@ def test_a_real_run_merges_the_shards(runnable: Path, tmp_path: Path) -> None:
     assert not list(runnable.glob(".coverage*")), "data files stay out of the repository"
 
 
+@pytest.mark.parametrize("name", ["test_a", "test_c"])  # 第 2 份、第 1 份各失敗一次
 def test_a_failing_test_is_reported_and_fails_the_command(
-    runnable: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    runnable: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
 ) -> None:
-    (runnable / "tests/test_a.py").write_text("def test_no():\n    assert 0\n", encoding="utf-8")
+    (runnable / f"tests/{name}.py").write_text("def test_no():\n    assert 0\n", encoding="utf-8")
     code = mc.main(["--shards", "2", "--changed", "dev"], root=runnable, work=tmp_path / "work")
     output = capsys.readouterr().out
     assert code == 1
-    assert "tests/test_a.py::test_no" in output
+    assert f"tests/{name}.py::test_no" in output
     assert "沒全過" in output
     assert "app" in output, "the numbers are still printed"
+
+
+def test_tests_that_die_without_data_are_reported(
+    runnable: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (runnable / "tests/conftest.py").write_text("import os\nos._exit(3)\n", encoding="utf-8")
+    assert mc.main(["--shards", "2"], root=runnable, work=tmp_path / "work") == 1
+    output = capsys.readouterr().out
+    assert "第 1 份沒有跑完（結束碼 3）" in output and "第 2 份沒有跑完" in output
+
+
+def test_changed_lines_are_matched_against_what_really_ran(
+    runnable: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (runnable / "app/core.py").write_text(
+        "def used():\n    return (\n        1\n    )\n\n\n"
+        "def unused(value):\n    # new note\n    match value:\n"
+        "        case 1:\n            return 2\n",
+        encoding="utf-8",
+    )
+    code = mc.main(["--changed", "dev", "tests/test_b.py"], root=runnable, work=tmp_path / "work")
+    output = capsys.readouterr().out
+    assert code == 0
+    assert "2 / 5" in output, "the return and def ran; match, case and its return did not"
+    assert "沒跑到：9-11" in output
+    assert "刪掉或換掉" in output
 
 
 def test_naming_tests_marks_the_numbers_as_a_lower_bound(
@@ -271,11 +336,31 @@ def test_a_run_that_never_started_says_why(
     assert "file or directory not found: tests/test_missing.py" in output
 
 
-def test_a_change_outside_the_product_is_said_plainly(
+def test_an_empty_change_and_a_deletion_read_differently(
     runnable: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    mc.main(["--changed", "dev", "tests/test_b.py"], root=runnable, work=tmp_path / "work")
-    assert "沒有改到產品程式" in capsys.readouterr().out
+    command = ["--changed", "dev", "tests/test_b.py"]
+    mc.main(command, root=runnable, work=tmp_path / "one")
+    assert "沒有改到量測範圍內的程式" in capsys.readouterr().out
+    (runnable / "app/gone.py").unlink()
+    mc.main(command, root=runnable, work=tmp_path / "two")
+    output = capsys.readouterr().out
+    assert "沒有改到量測範圍內的程式" not in output
+    assert "另外刪掉或換掉 1 行舊程式" in output
+    assert "碰到 1 個檔" in output
+
+
+@pytest.mark.parametrize(
+    ("arguments", "reason"),
+    [(["--changed", "no-such"], "no-such"), (["--shards", "0"], "--shards")],
+)
+def test_wrong_arguments_stop_before_the_tests_run(
+    runnable: Path, capsys: pytest.CaptureFixture[str], arguments: list[str], reason: str
+) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        mc.main(arguments, root=runnable)
+    assert stopped.value.code == 2
+    assert reason in capsys.readouterr().err
 
 
 def test_the_command_runs_from_the_repository_root() -> None:

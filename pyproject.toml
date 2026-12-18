@@ -73,7 +73,7 @@ source = [
 ]
 parallel = true
 relative_files = true
-# 量「行」幾乎不拖慢測試；Python 3.12 的這個核心不支援量分支
+# 量「行」的額外負擔最小；Python 3.12 的這個核心不支援量分支
 core = "sysmon"
 
 [tool.coverage.report]
