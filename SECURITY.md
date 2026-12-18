@@ -1369,6 +1369,14 @@ openai SDK 3.24 為 Responses API 新加入（3b）；建構前就照 Claude 的
 
 已知限制：開指令前再確認之後、登記之前那一輪結束的指令，要等下一次收（約 0.5 秒）；專案裡的金鑰指令看得到、執行器能上網（同 ADR-0332）；Auto 審查員規則會把「跑代理人自己寫的程式」轉人（對子代理就是拒絕），子代理被擋 3 次後同一對話靈魂的指令也改成跳卡。測試：`test_subagent_project_commands_security.py`、`test_process_registry.py`、`test_dispatcher_resumable.py`。
 
+### `find` 的括號與 `{}` 讓底線看不出在刪除（2026-12-19，ADR-0246）
+
+| ID | 檔案 | 弱點 | 嚴重度 | 修復 |
+|---|---|---|---|---|
+| **FL14** | `utils/hard_floor.py` | 底線把括號、`{}`、`\\;` 當成斷句，`find ~ '(' -type f ')' -delete`、`find . -exec ls {} + -delete` 的起點和 `-delete` 不在同一段，刪整個家目錄（F7）、Touka 資料（F1）或工作區（F4）都認不出：YOLO 會直接跑，Auto 交給審查員 | 🟡 Medium | `find` 另外整句判斷（照 shell 的引號與跳脫拆，含內嵌指令與子指令 3 層內），原本的判斷不變，只會更嚴。`test_hard_floor_roots_security.py` |
+
+> 殘留：引號不成對、超過 64 KiB 或超過 3 層的指令照原本的判斷；變數、腳本、編碼照舊不追。
+
 ## Out of Scope
 
 以下項目**不在**本專案的安全維護範圍內：
