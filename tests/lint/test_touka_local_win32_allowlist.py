@@ -54,6 +54,10 @@ ALLOWED_FUNCTIONS = frozenset(
         "OpenProcessToken",
         "GetTokenInformation",
         "GetVolumeInformationW",
+        # ADR-0353 PR 4c-1：只讀（使用者環境變數的名稱，不讀值）
+        "RegOpenKeyExW",
+        "RegEnumValueW",
+        "RegCloseKey",
     }
 )
 CAGE_DLLS = frozenset({"kernel32", "advapi32", "userenv", "ntdll"})

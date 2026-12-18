@@ -31,6 +31,9 @@ ACTIONS: Final = (
     "request_open",
     "revoke",
 )
+# 跑程式的工作（ADR-0353 PR 4c-1）：先只有小幫手看得懂，Touka 到 PR 6 才送，所以不放進上面
+# 兩邊相同的那一份
+RUN_ACTIONS: Final = ("run", "run_output", "run_stop")
 RESULT_STATUSES: Final = ("ok", "refused", "error")
 POLL_REQUEST_FIELDS: Final = frozenset({"protocol", "helper_version", "helper_nonce", "lease"})
 POLL_RESPONSE_FIELDS: Final = frozenset({"job", "cancelled", "host_mount_roots", "end_lease"})
@@ -62,6 +65,30 @@ DECIDED_BY_HELPER_WINDOW: Final = "helper_window"
 # 開放請求的章（ADR-0320）：只證明是 Touka 送的，一定跳視窗，不算照模式的決定
 DECIDED_BY_OPEN_REQUEST: Final = "owner_request"
 RESULT_FIELDS: Final = frozenset({"status", "code", "message", "data"})
+# ``run`` 的內容與決定（ADR-0353 PR 4c-1），值全部是字串；Touka 端 PR 6 才接。
+# ``reasons`` 是為什麼要人按的代碼
+RUN_FIELDS: Final = frozenset(
+    {
+        "command",
+        "folder",
+        "path",
+        "subfolder",
+        "lease",
+        "account",
+        "soul",
+        "conversation",
+        "reasons",
+    }
+)
+RUN_DECISION_FIELDS: Final = frozenset({"nonce", "digest", "decided_by", "signature"})
+# 要人在小幫手的視窗按（PR 4d）
+DECIDED_BY_HELPER_PROMPT: Final = "helper_prompt"
+DECIDED_BY_RUN: Final = ("auto_review", "yolo", DECIDED_BY_HELPER_PROMPT)
+# 啟動前向 Touka 確認：回覆本體的用途，也是回覆原文的章的用途。
+# 給 PR 6 的約定：Touka 第一次回「要」就把工作標成已啟動，之後一律回「不要」；已經撤回的、已經
+# 收到結果的（拒絕也算）也回「不要」。回了「要」之後小幫手仍可能拒絕或啟動失敗，Touka 以回報的
+# 結果為準
+RUN_CONFIRM: Final = "run_confirm"
 
 JOB_ID: Final = re.compile(r"[A-Za-z0-9_-]{1,64}")
 NONCE: Final = re.compile(r"[A-Za-z0-9_-]{22}")
@@ -87,7 +114,10 @@ class ProtocolError(Exception):
 
 @dataclass(frozen=True)
 class Decision:
-    """Touka 照模式做的決定和它蓋的章。格式不對時各欄是空字串，核對一定不過。"""
+    """Touka 照模式做的決定和它蓋的章。格式不對時各欄是空字串，核對一定不過。
+
+    ``run`` 的決定沒有 ``shown``（沒有另外給人看的文字），那一欄是空字串。
+    """
 
     nonce: str
     digest: str
@@ -139,23 +169,17 @@ def _text_list(value: object) -> tuple[str, ...]:
     return tuple(value)
 
 
-def _parse_decision(value: object) -> Decision | None:
-    """沒有決定是 None；有但格式不對時當作蓋錯章，小幫手會改跳視窗。"""
+def _parse_decision(value: object, fields: frozenset[str]) -> Decision | None:
+    """沒有決定是 None；有但格式不對時當作蓋錯章（搬移、刪除改跳視窗，跑程式拒絕）。"""
     if value is None:
         return None
     if (
         not isinstance(value, dict)
-        or set(value) != DECISION_FIELDS
+        or set(value) != fields
         or not all(isinstance(item, str) for item in value.values())
     ):
         return _UNUSABLE_DECISION
-    return Decision(
-        nonce=value["nonce"],
-        digest=value["digest"],
-        shown=value["shown"],
-        decided_by=value["decided_by"],
-        signature=value["signature"],
-    )
+    return Decision(**{"shown": "", **value})
 
 
 def _parse_job(value: object) -> Job:
@@ -166,7 +190,7 @@ def _parse_job(value: object) -> Job:
     if (
         not isinstance(job_id, str)
         or JOB_ID.fullmatch(job_id) is None
-        or action not in ACTIONS
+        or action not in (*ACTIONS, *RUN_ACTIONS)
         or not isinstance(args, dict)
         or not isinstance(requester, str)
         or isinstance(decide_within, bool)
@@ -181,7 +205,9 @@ def _parse_job(value: object) -> Job:
         args,
         requester[:MAX_REQUESTER_CHARS],
         float(decide_within),
-        _parse_decision(value["decision"]),
+        _parse_decision(
+            value["decision"], RUN_DECISION_FIELDS if action == "run" else DECISION_FIELDS
+        ),
     )
 
 
@@ -223,6 +249,40 @@ def parse_poll_response(payload: object) -> PollResponse:
         host_mount_roots=_text_list(payload["host_mount_roots"]),
         end_lease=_parse_end_lease(payload["end_lease"]),
         account=_parse_account(payload),
+    )
+
+
+def _once_each(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        raise ProtocolError
+    return found
+
+
+def read_json(body: bytes) -> object:
+    """解析蓋過章的回覆。同一個鍵出現兩次就不用：兩邊可能各認一個。"""
+    try:
+        return json.loads(body, object_pairs_hook=_once_each)
+    except (ValueError, RecursionError) as exc:
+        raise ProtocolError from exc
+
+
+def run_confirm_request(nonce: str, helper_nonce: str) -> dict[str, Any]:
+    """啟動前問 Touka 工作還在不在：``run`` 的一次性號碼，與小幫手這一次的隨機數。"""
+    return {"nonce": nonce, "helper_nonce": helper_nonce}
+
+
+def says_start(body: bytes, *, job_id: str, nonce: str, helper_nonce: str) -> bool:
+    """核對過章的回覆是不是對這件工作、這一次問的「要」。其他都當成不要。"""
+    try:
+        payload = read_json(body)
+    except ProtocolError:
+        return False
+    expected = {"act": RUN_CONFIRM, "job": job_id, **run_confirm_request(nonce, helper_nonce)}
+    return (
+        isinstance(payload, dict)
+        and payload.get("start") is True
+        and payload == {**expected, "start": True}
     )
 
 

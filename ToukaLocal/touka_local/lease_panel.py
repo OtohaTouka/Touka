@@ -55,6 +55,7 @@ class LeasePanel:
         dialogs: NativeDialogs,
         say: Callable[[str], None],
         folders: Callable[[], list[tuple[str, bool]]],
+        variables: Callable[[], list[str] | None],
         look_now: Callable[[], str | None],
         wrap: int,
     ) -> None:
@@ -63,6 +64,7 @@ class LeasePanel:
         self._dialogs = dialogs
         self._say = say
         self._folders = folders
+        self._variables = variables
         self._look_now = look_now
         row = ttk.Frame(parent)
         row.pack(fill="x", pady=(0, 6))
@@ -99,7 +101,9 @@ class LeasePanel:
             # 只讀不到一次：開著的租約不暫停，但不能新開
             self._say(_NOT_STARTED.format(reason=refusal_text(problem)))
             return
-        text = lease_confirm_text(self._folders(), replacing=ticket.lease_id is not None)
+        text = lease_confirm_text(
+            self._folders(), self._variables(), replacing=ticket.lease_id is not None
+        )
         with self._dialogs.showing():
             confirmed = messagebox.askokcancel(
                 LEASE_CONFIRM_TITLE,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
@@ -754,7 +755,7 @@ def tray_tooltip(state: str, reasons: frozenset[str], lease: LeaseStatus | None 
     """滑鼠停在系統匣圖示上的一句話；租約開著時看得出來，還有別的狀況時請人看一下。"""
     text = f"{TRAY_TITLE}：{_tray_words(state)}"
     if lease is not None:
-        text += _TRAY_LEASE_OPEN if lease.paused is None else _TRAY_LEASE_PAUSED
+        text += _TRAY_LEASE_PAUSED if lease.paused else _TRAY_LEASE_OPEN
     return f"{text}，需要你看一下" if reasons - {state} else text
 
 
@@ -794,10 +795,27 @@ _LEASE_CONFIRM: Final = (
     "要開始 7 天的租約嗎？\n\n"
     "開了之後，之後的版本會讓 Touka 在你開放成「可以跑程式」的資料夾裡跑程式，"
     "這 7 天裡新開放的也算。現在有：\n{folders}\n\n"
+    "那些程式在隔離環境裡跑，改不到你其他的資料夾，但擋不住：\n"
+    "・上網，包括把那個資料夾裡的東西傳出去\n"
+    "・佔用處理器、顯示卡和磁碟空間\n"
+    "・讀環境變數，以及 Windows 和你裝的程式存在登錄檔裡的設定\n"
+    "・解除配對之後，正在跑的最多還會跑 10 分鐘{variables}\n\n"
     "7 天後自動結束，隨時可以從系統匣收回。"
 )
+# 像金鑰的環境變數名稱：寧可多列。網址常把密碼寫在裡面；短的要自己一段，不然 PATH 也算
+_KEY_LIKE: Final = re.compile(
+    r"key|token|secret|pass|pwd|credential|auth|cookie|jwt|webhook|proxy|conn|pat$"
+    r"|(?:^|_)(?:pat|sas|dsn|ur[il])(?:_|$)",
+    re.IGNORECASE,
+)
+_LEASE_CONFIRM_VARIABLES: Final = (
+    "\n\n環境變數裡，這幾個名稱像金鑰或密碼（只看名稱，沒有讀內容）：\n{names}\n"
+    "是的話，先移到別的地方再開。"
+)
+_LEASE_CONFIRM_NO_NAMES: Final = "\n\n讀不到環境變數的名稱，請自己看一下裡面有沒有金鑰。"
+_LEASE_CONFIRM_NAME_CHARS: Final = 40
 _LEASE_CONFIRM_REPLACES: Final = "\n\n現在開著的租約會換成新的，重新算 7 天。"
-_LEASE_CONFIRM_FOLDERS: Final = 5
+_LEASE_CONFIRM_LINES: Final = 5
 _LEASE_CONFIRM_PAUSED: Final = "（現在暫停）"
 _LEASE_CONFIRM_PATH_CHARS: Final = 80
 LEASE_STOPPED_TEXT: Final = "已全部停止：租約收回了，正在做的這批也停下了。"
@@ -856,18 +874,35 @@ def lease_event_text(kind: str) -> str | None:
     return _LEASE_EVENTS.get(kind)
 
 
-def lease_confirm_text(folders: list[tuple[str, bool]], *, replacing: bool) -> str:
-    """開租約的確認框：固定的字，加上可以跑程式的資料夾（最多 5 個，太長的截短）。
+def _key_like_text(variables: list[str] | None) -> str:
+    if variables is None:
+        return _LEASE_CONFIRM_NO_NAMES
+    found = [name for name in variables if _KEY_LIKE.search(name) is not None]
+    if not found:
+        return ""
+    return _LEASE_CONFIRM_VARIABLES.format(
+        names=_first_few([shortened(name, _LEASE_CONFIRM_NAME_CHARS) for name in found])
+    )
 
-    ``folders`` 是（路徑、現在能不能用）。
+
+def _first_few(lines: list[str]) -> str:
+    shown = [f"・{line}" for line in lines[:_LEASE_CONFIRM_LINES]]
+    if len(lines) > _LEASE_CONFIRM_LINES:
+        shown.append(f"・另外還有 {len(lines) - _LEASE_CONFIRM_LINES} 個")
+    return "\n".join(shown)
+
+
+def lease_confirm_text(
+    folders: list[tuple[str, bool]], variables: list[str] | None, *, replacing: bool
+) -> str:
+    """開租約的確認框：固定的字，加上可以跑程式的資料夾、像金鑰的環境變數（太長的截短）。
+
+    ``folders`` 是（路徑、現在能不能用）；``variables`` 是全部的名稱，讀不到是 None。
     """
-    shown = [
-        f"・{shortened(path)}{'' if usable else _LEASE_CONFIRM_PAUSED}"
-        for path, usable in folders[:_LEASE_CONFIRM_FOLDERS]
-    ]
-    if len(folders) > _LEASE_CONFIRM_FOLDERS:
-        shown.append(f"・另外還有 {len(folders) - _LEASE_CONFIRM_FOLDERS} 個")
-    text = _LEASE_CONFIRM.format(folders="\n".join(shown) or "（目前沒有）")
+    lines = [f"{shortened(path)}{'' if ok else _LEASE_CONFIRM_PAUSED}" for path, ok in folders]
+    text = _LEASE_CONFIRM.format(
+        folders=_first_few(lines) or "（目前沒有）", variables=_key_like_text(variables)
+    )
     return text + _LEASE_CONFIRM_REPLACES if replacing else text
 
 
@@ -896,6 +931,6 @@ def lease_status_text(status: LeaseStatus | None) -> str:
     if status is None:
         return _LEASE_NONE
     text = _LEASE_OPEN.format(left=_time_left(status.remaining))
-    if status.paused is None:
+    if not status.paused:
         return text
-    return text + _LEASE_PAUSED.format(reason=refusal_text(status.paused))
+    return text + _LEASE_PAUSED.format(reason="；".join(map(refusal_text, status.paused)))

@@ -56,12 +56,16 @@ from touka_local.protocol import (
     ACCOUNT_BLOCKED,
     ACCOUNT_UNKNOWN,
     DECIDED_BY_HELPER_WINDOW,
+    RUN_ACTIONS,
     ProtocolError,
     folder_report,
     result_payload,
 )
 from touka_local.revoke import revoke_data, verify_revoke
+from touka_local.run_jobs import RunJobs, RunSources
+from touka_local.run_until import RunUntil
 from touka_local.signing import decision_signature_ok, text_fingerprint
+from touka_local.touka_folder import FOLDER_UNCHECKED
 from touka_local.view import preview_text
 
 if TYPE_CHECKING:
@@ -114,7 +118,7 @@ CLOSE_NOW: Final = "now"
 CLOSE_WAIT: Final = "wait"
 CLOSE_BLOCKED: Final = "blocked"
 
-_ACTIONS_WITH_DECISION: Final = frozenset({"propose", "request_open", "revoke"})
+_ACTIONS_WITH_DECISION: Final = frozenset({"propose", "request_open", "revoke", "run"})
 
 _FALLBACK_MESSAGE: Final = "The local helper refused this request."
 _MODEL_MESSAGES: Final = {
@@ -153,6 +157,39 @@ _MODEL_MESSAGES: Final = {
     "approval_cooldown": "A list was just closed. Do not send another one right away.",
     "helper_busy": "The local helper is handling too many requests.",
     "not_supported": "This version of the local helper does not do that yet.",
+    "run_command_size": "The command is empty or longer than 16 KiB.",
+    "run_command_text": (
+        "The command has characters a person cannot see, such as control characters, "
+        "zero-width or right-to-left marks, or the invisible part of some emoji. "
+        "Only visible text, spaces, tabs and line breaks are taken."
+    ),
+    "run_no_lease": (
+        "The user has not started a lease, so programs cannot run on their computer. "
+        "Only the user can start one, from the local helper's tray icon."
+    ),
+    "run_other_lease": "The lease changed. Send the command again.",
+    "run_repeated": "That command was already sent once. Ask for a new one.",
+    "run_not_executable": (
+        "The user did not open that folder for running programs. "
+        "Only the user can, in the local helper window."
+    ),
+    "run_folder_paused": (
+        "That folder cannot run programs right now. The reason is shown in the local helper window."
+    ),
+    "run_touka_folder": (
+        "Other accounts on the user's computer can change the Touka folder, or it could not "
+        "be checked, so nothing can run. The local helper window shows how to fix it."
+    ),
+    "helper_closing": "The user is closing the local helper.",
+    "run_not_confirmed": "Touka no longer wants this command, or could not be asked.",
+    "run_paused": (
+        "The lease is paused, so nothing can run right now. "
+        "The reason is shown in the local helper window."
+    ),
+    "run_needs_window": (
+        "The user has to approve this command in the local helper window, "
+        "and this version cannot ask yet."
+    ),
     "bad_signature": "The local helper could not verify that this request came from Touka.",
     "needs_new_pairing": "The local helper has no key for this pairing. Pair again.",
     "open_paused": "The local helper is not taking folder requests for a while.",
@@ -185,6 +222,9 @@ class Client(Protocol):
 
     def confirm(self, job_id: str) -> bool:
         """確認工作還在。"""
+
+    def confirm_run(self, job_id: str, nonce: str) -> bool:
+        """啟動程式之前確認工作還在；要有 Touka 的章。"""
 
     def result(self, job_id: str, payload: dict[str, Any]) -> bool:
         """回報結果。"""
@@ -240,7 +280,7 @@ def _notice_after(payload: dict[str, Any], *, delivered: bool) -> str:
 
 
 def _check_supported(job: Job) -> None:
-    """決定只能出現在搬移、刪除清單，以及開放請求與縮小名單的章（ADR-0320、ADR-0330）。"""
+    """決定只能出現在搬移、刪除清單、開放請求與縮小名單的章（ADR-0320、ADR-0330），以及跑程式。"""
     if job.decision is not None and job.action not in _ACTIONS_WITH_DECISION:
         raise Refused("bad_request")
 
@@ -280,6 +320,8 @@ class HelperService:
         decision_key: Callable[[], bytes | None] = lambda: None,
         following: Callable[[], bool] = lambda: False,
         mode_reset: Callable[[], float | None] = lambda: None,
+        until: RunUntil | None = None,
+        folder_now: Callable[[], str | None] = lambda: FOLDER_UNCHECKED,
     ) -> None:
         self._client = client
         self._lease: LeaseSignal | None = None
@@ -293,6 +335,22 @@ class HelperService:
         self._decision_key = decision_key
         self._following = following
         self._mode_reset = mode_reset
+        # 可以跑到什麼時候（ADR-0353 PR 4c-1）：這裡寫「Touka 的消息」那一格
+        self.until = until or RunUntil(mono=clock, wall=operations.wall_time)
+        self._run_jobs = RunJobs(
+            RunSources(
+                key=decision_key,
+                following=following,
+                until=self.until,
+                lease=self._current_lease,
+                grants=grants,
+                folder_now=folder_now,
+                closing=lambda: self._closing,
+                confirm=self._confirm_run,
+            )
+        )
+        # 人按了「結束小幫手」：從這一刻起不收新的程式
+        self._closing = False
         self._previews: dict[str, _Preview] = {}
         self._lock = threading.Lock()
         self._job_slots = threading.BoundedSemaphore(MAX_JOB_THREADS)
@@ -342,14 +400,19 @@ class HelperService:
         ``needs_new_pairing``：有權杖卻沒有鑰匙（舊配對碼），確認不了對方，要重新配對。
         權杖或鑰匙真的換了、或變成沒有配對，先結束租約再換；只換連接埠、第一次配對都不算。
         """
+        changed = False
         if self._lease is not None:
             before = self.pairing_fingerprint()
             after = client.pairing_fingerprint() if client is not None else None
-            if before is not None and before != after:
+            changed = before is not None and before != after
+            if changed:
                 self._lease.end_for_pairing_change()
         with self._lock:
             self._previews.clear()
         self._client = client
+        if changed:
+            # 換完才停：換之前 poll 那邊還可能替舊的配對續上。租約那一格上面已經停了
+            self.until.contact.stop()
         self._reporter.connection_lost()
         if client is not None:
             self.state = STATE_STARTING
@@ -391,6 +454,26 @@ class HelperService:
         """之後每次 poll 回報它的狀況。"""
         self._lease = lease
 
+    def _confirm_run(self, job_id: str, nonce: str) -> bool:
+        client = self._client
+        return client is not None and client.confirm_run(job_id, nonce)
+
+    def _current_lease(self) -> tuple[str, str] | None:
+        return self._lease.current() if self._lease is not None else None
+
+    def _contact_changed(self, *, exposed: bool) -> None:
+        """更新「Touka 的消息」那一格：標記能用、小幫手沒被看見，從收到那時起算 10 分鐘。"""
+        seen = self._account
+        if (
+            exposed
+            or isinstance(seen, str)
+            or seen.mark is None
+            or seen.pairing != self.pairing_fingerprint()
+        ):
+            self.until.contact.stop()
+        else:
+            self.until.contact.allow_for(seen.at + CONTACT_LIMIT_SECONDS - self._clock())
+
     def _note_account(self, account: str | None, pairing: str) -> None:
         """記下這次回覆的帳號標記。沒有標記的回覆把舊的也忘掉，不會替舊的重新計時。"""
         if account is None:
@@ -400,6 +483,9 @@ class HelperService:
         else:
             mark = None if account == ACCOUNT_BLOCKED else account
             self._account = _SeenAccount(mark, pairing, self._clock())
+        if account in (None, ACCOUNT_UNKNOWN, ACCOUNT_BLOCKED):
+            # 馬上停：處理這次回覆的途中可能要等寫檔，也可能先出錯
+            self.until.contact.stop()
 
     # --- 輪詢 ---
 
@@ -435,6 +521,7 @@ class HelperService:
             # 打招呼核對過之後才送權杖；但 401 本身沒有章，打招呼之後才佔到埠的程式也回得出來，
             # 最壞讓小幫手放棄手上的工作、顯示「尚未配對」（只會少做；ADR-0353 後果）
             self.state = STATE_UNPAIRED
+            self.until.contact.stop()
             self._abandon_work()
             self._reporter.connection_lost()
             return False
@@ -458,6 +545,7 @@ class HelperService:
         except LeaseNotAccepted:
             # 退回舊的 Touka 映像：忘掉標記，租約暫停，下一次不帶租約就連得上
             self._account = LEASE_TOUKA_OLD
+            self.until.contact.stop()
             self.state = STATE_OFFLINE
             self._reporter.connection_lost()
             return False
@@ -516,7 +604,10 @@ class HelperService:
             self._lease.recheck()
         self._end_lease_if_asked(response.end_lease, reported)
         self._grants.set_mount_roots(response.host_mount_roots)
+        # 掛載位置可能剛換：Touka 資料夾要重看，那一格馬上跟著變，不等主視窗
+        self._folder_problem()
         exposed = self._grants.helper_is_exposed()
+        self._contact_changed(exposed=exposed)
         self.state = STATE_EXPOSED if exposed else STATE_ONLINE
         if exposed:
             self._abandon_work()
@@ -585,6 +676,8 @@ class HelperService:
             if job.action == "revoke":
                 self._send(job.id, result_payload("ok", data=self._revoke(job)))
                 return
+            if job.action in RUN_ACTIONS:
+                self._run_jobs.handle(job)
             operations = self._operations
             handlers = {
                 "list": operations.list,
@@ -879,7 +972,8 @@ class HelperService:
 
     def request_close(self) -> str:
         """人要關視窗。等人決定的清單不能默默丟掉，執行中的要先停。"""
-        if self._gate.current is not None:
+        self._closing = self._gate.current is None
+        if not self._closing:
             return CLOSE_BLOCKED
         if self.running:
             self.stop_running()
@@ -957,6 +1051,7 @@ def connect_lease(
         ),
         wall=wall,
         mono=mono,
+        until=service.until.lease,
     )
     service.use_lease(lease)
     lease.load()

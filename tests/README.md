@@ -376,6 +376,10 @@ tests/
 | `unit/local_helper/test_local_helper_mode_settings.py` | ADR-0317：鑰匙、開關、重新計算三個小檔，讀不懂與存不進去都往安全的那邊算 |
 | `unit/local_helper/test_local_helper_mode_decisions.py` | ADR-0317：章、號碼、指紋都對又在底線內才不跳視窗；冒充與重送改跳視窗，碰到底線人還按得了核准 |
 | `unit/local_helper/test_local_helper_open_request.py` | ADR-0320：開放請求驗章、能不能開放都跳視窗、人決定前不回報、不理會撤回與 Touka 給的時間、停收與現在恢復 |
+| `unit/local_helper/test_local_helper_run_jobs.py` | ADR-0353 PR 4c-1：跑程式的工作收得到、照順序核對，這一版最後一律拒絕 |
+| `unit/local_helper/test_local_helper_run_signing.py` | ADR-0353 PR 4c-1：跑程式的章與固定測資；搬移檔案的章、網頁按的卡片都不能拿來跑程式 |
+| `unit/local_helper/test_local_helper_cage_boot.py` | ADR-0353 PR 4c-1：靈魂寫的指令哪些收、哪些不收（長度、看不見的字元） |
+| `unit/local_helper/test_local_helper_run_until.py` | ADR-0353 PR 4c-1：「可以跑到什麼時候」：租約、Touka 的消息、Touka 資料夾各寫一格，不會互相蓋掉；很短的暫停也看得出來 |
 | `unit/test_local_bridge_signing.py` | ADR-0317：Touka 蓋章、配對碼、誰決定的判斷，固定測資和小幫手相同 |
 | `unit/test_local_bridge_log.py` | 小幫手連線的日誌：連上、斷線、換版本、被拒、租約各記一次；有限次、不寫對方給的怪字 |
 | `unit/test_local_bridge_lease.py` | 協議第 5 版：小幫手回報的租約只供參考、過時就當沒有、Touka 只能要求結束且綁編號 |

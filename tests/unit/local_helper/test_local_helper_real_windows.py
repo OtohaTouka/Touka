@@ -12,6 +12,7 @@ import pytest
 if sys.platform == "win32":
     import _winapi
     import tkinter
+    import winreg
     from tkinter import ttk
 
     # 視窗程式會載入 tkinter，CI 的 Linux 上不一定有，不能在收集測試時就載入
@@ -51,6 +52,7 @@ from touka_local.open_request import STATE_NOT_OPENABLE, STATE_OPENABLE, checkin
 from touka_local.operations import ApplyLimits, Operations, Plan, PlanItem
 from touka_local.presence import REASON_TOUKA_FOLDER, AttentionTracker
 from touka_local.rollback import VersionBook
+from touka_local.run_until import RunUntil
 from touka_local.service import CLOSE_BLOCKED, CLOSE_WAIT, STATE_UNPAIRED, HelperService
 from touka_local.settings import ModeSwitches, Settings, load_settings
 from touka_local.touka_folder import (
@@ -84,6 +86,7 @@ from touka_local.winapi import (
     consume_show_event,
     create_show_event,
     drive_type,
+    environment_names,
     expand_environment,
     file_access,
     known_folder_path,
@@ -827,11 +830,16 @@ def test_the_real_check_is_put_together_for_this_computer(real, tmp_path: Path) 
     (touka / "data" / "local_bridge").mkdir(parents=True)
     (touka / "data" / "local_bridge" / "pairing.json").write_text("x", encoding="utf-8")
     env = replace(_environment(tmp_path), touka_folder=str(touka))
-    watch = app_module._make_folder_watch(env, RealFs(), real[1])
+    until = RunUntil(mono=time.monotonic, wall=time.time)
+    watch = app_module._make_folder_watch(env, RealFs(), real[1], until.folder)
     assert watch.look_now() is None
+    assert watch.problem() is None
+    assert until.folder.look().allowed
     _icacls(touka, "/grant", "*S-1-1-0:(OI)(CI)(R)")
     assert watch.look_now() == FOLDER_OPEN
     assert watch.verdict.command is not None
+    assert watch.problem() == FOLDER_OPEN
+    assert not until.folder.look().allowed
 
 
 def _labels_in(widget) -> list[ttk.Label]:
@@ -1392,7 +1400,7 @@ def test_everything_still_fits_with_the_lease_rows(shown_window, monkeypatch) ->
         HelperService, "open_paused_until", property(lambda _self: time.monotonic() + 300)
     )
     window._service.state = "touka_older"
-    paused = LeaseStatus(end=0, remaining=7 * 24 * 3600, paused=LEASE_ACCOUNT_UNREAD)
+    paused = LeaseStatus(end=0, remaining=7 * 24 * 3600, paused=(LEASE_ACCOUNT_UNREAD,))
     monkeypatch.setattr(window._lease, "status", lambda: paused)
     window._refresh()
     window._mode_hint.configure(text="第一行提示\n第二行提示")
@@ -1437,6 +1445,30 @@ def test_path_is_read_from_the_registry_without_expanding() -> None:
     assert "system32" in machine.casefold()
     assert isinstance(user, str)
     assert registry_environment("TOUKA_NO_SUCH_VALUE") == ["", ""]
+
+
+def test_the_names_of_all_variables_are_read_without_their_values() -> None:
+    """使用者的與系統的。和標準函式庫列出來的比；不印出內容，這是測試的人自己的電腦。"""
+    expected = []
+    system = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+    places = ((winreg.HKEY_CURRENT_USER, "Environment"), (winreg.HKEY_LOCAL_MACHINE, system))
+    for root, place in places:
+        with winreg.OpenKey(root, place) as key:
+            for index in range(winreg.QueryInfoKey(key)[1]):
+                expected.append(winreg.EnumValue(key, index)[0])
+    names = environment_names()
+    same = sorted(names) == sorted(set(expected))
+    assert same
+    assert "PATHEXT" in names
+
+
+def test_variable_names_that_cannot_be_read_are_said(monkeypatch) -> None:
+    def broken() -> list[str]:
+        raise OSError(5, "x")
+
+    assert app_module._variable_names() is not None
+    monkeypatch.setattr(app_module.winapi, "environment_names", broken)
+    assert app_module._variable_names() is None
 
 
 def test_variables_are_expanded_and_missing_ones_are_left_as_is() -> None:

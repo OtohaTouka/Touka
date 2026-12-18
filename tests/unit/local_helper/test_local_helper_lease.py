@@ -610,7 +610,7 @@ def test_an_unknown_account_only_pauses(tmp_path, clock, context, why) -> None:
     assert book.report() is None
     status = book.status()
     assert status is not None
-    assert status.paused == why
+    assert status.paused == (why,)
     assert "ended" not in _stored(tmp_path)
     context.unknown = None
     assert book.report() is not None
@@ -988,7 +988,7 @@ def test_a_stale_open_write_cannot_overwrite_the_end(tmp_path, clock, context, m
 
 def _record(**changes: object) -> dict[str, object]:
     record: dict[str, object] = {
-        "v": 3,
+        "v": 4,
         "id": "a" * 22,
         "start": T0,
         "end": T0 + 60,
@@ -1021,8 +1021,8 @@ def test_a_half_written_start_is_not_a_lease(tmp_path, clock, context) -> None:
         {"end": T0 + MAX_LEASE_SECONDS + 1},
         {"id": "short"},
         {"extra": 1},
-        {"v": 2},
-        {"v": 4},
+        {"v": 3},
+        {"v": 5},
         {"security": SECURITY_LEVEL + 1},
         {"security": SECURITY_LEVEL - 1},
         {"security": True},
@@ -1047,10 +1047,11 @@ def _old_formats() -> list[dict[str, object]]:
     del second["security"]
     first = {**second, "v": 1, "stepup": "enrol-1"}
     del first["account"]
-    return [first, second]
+    # 0.8.3 之後、PR 4 之前開的：那時確認框寫的和現在不一樣（ADR-0353 PR 4c-1）
+    return [first, second, _record(v=3)]
 
 
-@pytest.mark.parametrize("old", _old_formats(), ids=["0.8.2", "0.8.3"])
+@pytest.mark.parametrize("old", _old_formats(), ids=["0.8.2", "0.8.3", "0.9.0"])
 def test_the_old_format_is_no_lease_and_is_removed(tmp_path, clock, context, old) -> None:
     """當作沒有租約，新的照常寫得進去。"""
     file = tmp_path / LEASE_FILE
@@ -1059,7 +1060,7 @@ def test_the_old_format_is_no_lease_and_is_removed(tmp_path, clock, context, old
     assert book.status() is None
     assert not file.exists()
     _start(book)
-    assert _stored(tmp_path)["v"] == 3
+    assert _stored(tmp_path)["v"] == 4
 
 
 def test_a_lease_stays_with_its_security_level(tmp_path, clock, context, monkeypatch) -> None:
@@ -1099,7 +1100,7 @@ def test_an_odd_file_that_cannot_be_removed_is_said_and_retried(
     tmp_path, clock, context, monkeypatch
 ) -> None:
     file = tmp_path / LEASE_FILE
-    durable_write_text(file, json.dumps(_record(v=4)))
+    durable_write_text(file, json.dumps(_record(v=5)))
     _never_removable(monkeypatch)
     book = _book(tmp_path, clock, context)
     assert book.report() is None
@@ -1210,13 +1211,13 @@ def test_a_stop_the_person_pressed_is_not_notified() -> None:
     ],
 )
 def test_the_lease_line_shows_what_is_left(remaining: int, text: str) -> None:
-    status = LeaseStatus(end=T0, remaining=remaining, paused=None)
+    status = LeaseStatus(end=T0, remaining=remaining, paused=())
     assert lease_status_text(status) == text
 
 
 def test_the_lease_line_without_a_lease_or_while_paused() -> None:
     assert lease_status_text(None) == "租約：沒有。"
-    paused = LeaseStatus(end=T0, remaining=DAY, paused=LEASE_NO_CONTACT)
+    paused = LeaseStatus(end=T0, remaining=DAY, paused=(LEASE_NO_CONTACT,))
     text = lease_status_text(paused)
     assert text.startswith("租約：還剩 1 天。暫停中：")
     assert refusal_text(LEASE_NO_CONTACT) in text

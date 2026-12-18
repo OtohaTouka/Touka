@@ -116,6 +116,10 @@ RRF_NOEXPAND: Final = 0x10000000
 _ERROR_SUCCESS: Final = 0
 _ERROR_FILE_NOT_FOUND: Final = 2
 _ERROR_MORE_DATA: Final = 234
+_ERROR_NO_MORE_ITEMS: Final = 259
+_KEY_QUERY_VALUE: Final = 0x0001
+# 登錄值的名稱最長 16,383 個字元，加結尾
+_MAX_VALUE_NAME_CHARS: Final = 16_384
 _MAX_TEXT_CHARS: Final = 32_767
 
 
@@ -198,6 +202,65 @@ def registry_environment(value: str) -> list[str]:
         _registry_text(HKEY_CURRENT_USER, _USER_ENVIRONMENT, value),
         _registry_text(HKEY_LOCAL_MACHINE, _MACHINE_ENVIRONMENT, value),
     ]
+
+
+def environment_names() -> list[str]:
+    """使用者與系統環境變數的名稱，重複的只列一次。只問名稱，值從頭到尾不讀。
+
+    籠子對兩邊的讀取權限一樣，所以都要看。讀不到丟 ``OSError``。
+    """
+    names = [
+        *_registry_value_names(HKEY_CURRENT_USER, _USER_ENVIRONMENT),
+        *_registry_value_names(HKEY_LOCAL_MACHINE, _MACHINE_ENVIRONMENT),
+    ]
+    return list(dict.fromkeys(names))
+
+
+def _registry_value_names(root: int, place: str) -> list[str]:
+    advapi32 = ctypes.WinDLL("advapi32")
+    advapi32.RegOpenKeyExW.argtypes = (
+        wintypes.HKEY,
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.HKEY),
+    )
+    advapi32.RegOpenKeyExW.restype = wintypes.LONG
+    advapi32.RegEnumValueW.argtypes = (
+        wintypes.HKEY,
+        wintypes.DWORD,
+        wintypes.LPWSTR,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+    )
+    advapi32.RegEnumValueW.restype = wintypes.LONG
+    advapi32.RegCloseKey.argtypes = (wintypes.HKEY,)
+    advapi32.RegCloseKey.restype = wintypes.LONG
+    key = wintypes.HKEY()
+    code = advapi32.RegOpenKeyExW(root, place, 0, _KEY_QUERY_VALUE, ctypes.byref(key))
+    if code == _ERROR_FILE_NOT_FOUND:
+        return []
+    if code != _ERROR_SUCCESS:
+        raise OSError(code, place)
+    names: list[str] = []
+    buffer = ctypes.create_unicode_buffer(_MAX_VALUE_NAME_CHARS)
+    try:
+        while True:
+            size = wintypes.DWORD(_MAX_VALUE_NAME_CHARS)
+            # 後面四個是型別與內容：給 None 就不會讀出來
+            code = advapi32.RegEnumValueW(
+                key, len(names), buffer, ctypes.byref(size), None, None, None, None
+            )
+            if code == _ERROR_NO_MORE_ITEMS:
+                return names
+            if code != _ERROR_SUCCESS:
+                raise OSError(code, place)
+            names.append(buffer[: size.value])
+    finally:
+        advapi32.RegCloseKey(key)
 
 
 def expand_environment(text: str) -> str:

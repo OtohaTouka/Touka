@@ -12,12 +12,18 @@ import hashlib
 import hmac
 import json
 import re
+from dataclasses import replace
 from typing import TYPE_CHECKING, Final
 
-from touka_local.protocol import DECIDED_BY_MODES, DECIDED_BY_OPEN_REQUEST
+from touka_local.protocol import (
+    DECIDED_BY_MODES,
+    DECIDED_BY_OPEN_REQUEST,
+    DECIDED_BY_RUN,
+    RUN_CONFIRM,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     from touka_local.protocol import Decision
 
@@ -26,6 +32,7 @@ DECISION_KEY_BYTES: Final = 32
 ACT_PROPOSE: Final = "propose"
 ACT_REQUEST_OPEN: Final = "request_open"
 ACT_REVOKE: Final = "revoke"
+ACT_RUN: Final = "run"
 # 協議第 5 版：先確認對方是 Touka、poll 回覆原文的章。用推導出的通道鑰匙蓋，
 # 打招呼誰都能叫 Touka 蓋任意隨機數，蓋出來的不能當上面三種章。標籤永久不改。
 ACT_HELLO: Final = "hello"
@@ -44,13 +51,14 @@ def text_fingerprint(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _canonical(fields: Mapping[str, object]) -> bytes:
+    """同樣的內容只有一種寫法：兩邊各自算，算出來的要一樣。"""
+    text = json.dumps(fields, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return text.encode("ascii")
+
+
 def _sign(key: bytes, fields: dict[str, object]) -> str:
-    message = json.dumps(
-        {**fields, "v": SIGNATURE_VERSION},
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=True,
-    ).encode("ascii")
+    message = _canonical({**fields, "v": SIGNATURE_VERSION})
     return hmac.new(key, message, hashlib.sha256).hexdigest()
 
 
@@ -168,6 +176,38 @@ def revoke_signature_ok(
     return hmac.compare_digest(expected, decision.signature)
 
 
+def run_digest(args: Mapping[str, str]) -> str:
+    """一件 ``run`` 全部內容的指紋（ADR-0353 PR 4c-1）。"""
+    return hashlib.sha256(_canonical(args)).hexdigest()
+
+
+def sign_run(key: bytes, *, job_id: str, nonce: str, digest: str, decided_by: str) -> str:
+    """跑程式的章。``act`` 不同，和搬移、刪除清單的章不能互用。"""
+    return _sign(
+        key,
+        {"act": ACT_RUN, "by": decided_by, "digest": digest, "job": job_id, "nonce": nonce},
+    )
+
+
+def run_signature_ok(
+    key: bytes | None, job_id: str, args: Mapping[str, str], decision: Decision
+) -> bool:
+    """跑程式的章：內容的指紋對、決定的方式在名單上、章蓋在這件工作上。"""
+    digest = run_digest(args)
+    if (
+        # 這種決定沒有顯示文字的指紋，借內容的那一個過格式檢查
+        not _well_formed(key, replace(decision, shown=decision.digest))
+        or decision.decided_by not in DECIDED_BY_RUN
+        or decision.digest != digest
+    ):
+        return False
+    assert key is not None  # _well_formed 已確認
+    expected = sign_run(
+        key, job_id=job_id, nonce=decision.nonce, digest=digest, decided_by=decision.decided_by
+    )
+    return hmac.compare_digest(expected, decision.signature)
+
+
 def _channel_key(key: bytes) -> bytes:
     return hmac.new(key, CHANNEL_KEY_LABEL.encode("ascii"), hashlib.sha256).digest()
 
@@ -182,12 +222,20 @@ def sign_hello(key: bytes, *, nonce: str, protocol: int) -> str:
     return _sign(_channel_key(key), {"act": ACT_HELLO, "hn": nonce, "protocol": protocol})
 
 
+def _sign_body(key: bytes, act: str, nonce: str, body: bytes) -> str:
+    """回覆原文的章。綁這一次的隨機數，舊回覆不能重播；``act`` 不同就不能互用。"""
+    fields = {"act": act, "body": hashlib.sha256(body).hexdigest(), "hn": nonce}
+    return _sign(_channel_key(key), fields)
+
+
 def sign_poll(key: bytes, *, nonce: str, body: bytes) -> str:
-    """Poll 回覆原文的章，和 Touka 相同的算法。綁這次 poll 的隨機數，舊回覆不能重播。"""
-    return _sign(
-        _channel_key(key),
-        {"act": ACT_POLL, "body": hashlib.sha256(body).hexdigest(), "hn": nonce},
-    )
+    """Poll 回覆原文的章，和 Touka 相同的算法。"""
+    return _sign_body(key, ACT_POLL, nonce, body)
+
+
+def sign_run_confirm(key: bytes, *, nonce: str, body: bytes) -> str:
+    """啟動前向 Touka 確認，回覆原文的章（ADR-0353 PR 4c-1；Touka 端 PR 6）。"""
+    return _sign_body(key, RUN_CONFIRM, nonce, body)
 
 
 def _channel_stamp_ok(
@@ -213,6 +261,13 @@ def hello_proof_ok(key: bytes | None, nonce: str, protocol: int, proof: str) -> 
 def poll_signature_ok(key: bytes | None, nonce: str, body: bytes, signature: str) -> bool:
     """Poll 回覆的原文是不是 Touka 為這次 poll 蓋的章。不對就整份不用。"""
     return _channel_stamp_ok(key, nonce, signature, lambda k: sign_poll(k, nonce=nonce, body=body))
+
+
+def run_confirm_signature_ok(key: bytes | None, nonce: str, body: bytes, signature: str) -> bool:
+    """啟動前的確認，回覆的原文是不是 Touka 為這一次問的蓋的章。"""
+    return _channel_stamp_ok(
+        key, nonce, signature, lambda k: sign_run_confirm(k, nonce=nonce, body=body)
+    )
 
 
 def split_pairing_code(code: str) -> tuple[str, bytes | None]:

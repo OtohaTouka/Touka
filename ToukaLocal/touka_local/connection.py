@@ -33,12 +33,16 @@ from touka_local.protocol import (
     parse_hello_response,
     parse_poll_response,
     poll_request,
+    read_json,
+    run_confirm_request,
+    says_start,
 )
 from touka_local.signing import (
     DECISION_KEY_BYTES,
     hello_proof_ok,
     key_id,
     poll_signature_ok,
+    run_confirm_signature_ok,
 )
 
 if TYPE_CHECKING:
@@ -421,13 +425,13 @@ class ToukaClient:
             raise NotTouka
         if signature is None or not poll_signature_ok(self._key, nonce, body, signature):
             raise NotTouka
-        try:
-            payload = json.loads(body)
-        except (ValueError, RecursionError) as exc:
-            raise ProtocolError from exc
-        return parse_poll_response(payload)
+        return parse_poll_response(read_json(body))
 
     def _accepted(self, path: str, payload: dict[str, Any]) -> bool:
+        return self._answer(path, payload) is not None
+
+    def _answer(self, path: str, payload: dict[str, Any]) -> tuple[str | None, bytes] | None:
+        """先打招呼，核對過才送。只有 200 才算，回（章、本體）；其他都是 None。"""
         try:
             self._hello_same_version(note_mismatch=False)
         except (
@@ -437,9 +441,9 @@ class ToukaClient:
             HelloRefused,
             ProtocolMismatch,
         ):
-            return False
+            return None
         try:
-            status, _signature, _body = self._post(
+            status, signature, body = self._post(
                 path,
                 payload,
                 REQUEST_TIMEOUT_SECONDS,
@@ -448,14 +452,28 @@ class ToukaClient:
                 limit=MAX_HELLO_BYTES,
             )
         except (*_CONNECTION_FAILURES, _HttpFailure, ConnectionLost):
-            return False
-        return status == _HTTP_OK
+            return None
+        return (signature, body) if status == _HTTP_OK else None
 
     def confirm(self, job_id: str) -> bool:
         """人按了核准之後問 Touka：工作還在嗎？先打招呼；只有明確的 200 才算還在。"""
         if JOB_ID.fullmatch(job_id) is None:
             return False
         return self._accepted(f"/jobs/{job_id}/confirm", {})
+
+    def confirm_run(self, job_id: str, nonce: str) -> bool:
+        """啟動程式之前問 Touka：這件工作還要嗎？要有這一次的章、明確說要，其他都當成不要。"""
+        if JOB_ID.fullmatch(job_id) is None:
+            return False
+        helper_nonce = _new_nonce()
+        answer = self._answer(f"/jobs/{job_id}/confirm", run_confirm_request(nonce, helper_nonce))
+        if answer is None or answer[0] is None:
+            return False
+        signature, body = answer
+        # 太長的本體讀不完整，章就不會對
+        return run_confirm_signature_ok(self._key, helper_nonce, body, signature) and says_start(
+            body, job_id=job_id, nonce=nonce, helper_nonce=helper_nonce
+        )
 
     def result(self, job_id: str, payload: dict[str, Any]) -> bool:
         """回報結果。先打招呼，核對過才送。"""

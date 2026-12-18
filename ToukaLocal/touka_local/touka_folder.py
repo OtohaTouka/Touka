@@ -31,6 +31,7 @@ from touka_local.paths import (
     related,
     same_path,
 )
+from touka_local.run_until import RunCell
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
@@ -344,7 +345,10 @@ class FolderWatch:
         mounts: Callable[[], tuple[str, ...] | None],
         clock: Clock,
         spawn: Callable[[Callable[[], None]], None],
+        until: RunCell | None = None,
     ) -> None:
+        # 「可以跑到什麼時候」裡這個資料夾的那一格（ADR-0353 PR 4c-1）
+        self._until = until if until is not None else RunCell(clock, clock)
         self._look = look
         self._mounts = mounts
         self._clock = clock
@@ -364,15 +368,25 @@ class FolderWatch:
         return self._shown
 
     def problem(self) -> str | None:
-        """現在為什麼不能有租約；沒問題是 None。還沒看過、太舊、掛載位置變了都算還沒檢查完。"""
+        """現在為什麼不能有租約；沒問題是 None。還沒看過、太舊、掛載位置變了都算還沒檢查完。
+
+        每問一次就順便更新可以跑到什麼時候的那一格：主視窗每一輪、每次 poll 都會問。
+        """
+        with self._lock:
+            return self._judge()
+
+    def _judge(self) -> str | None:
+        """拿著鎖呼叫：照手上的結果判斷，並更新可以跑到什麼時候的那一格。"""
         answer = self._answer
-        if (
-            answer is None
-            or self._clock() - answer.at > ANSWER_LASTS_SECONDS
-            or answer.mounts != self._mounts()
-        ):
-            return FOLDER_UNCHECKED
-        return answer.verdict.code
+        left = -1.0
+        if answer is not None and answer.mounts == self._mounts():
+            left = answer.at + ANSWER_LASTS_SECONDS - self._clock()
+        code = FOLDER_UNCHECKED if answer is None or left < 0 else answer.verdict.code
+        if code is None:
+            self._until.allow_for(left)
+        else:
+            self._until.stop()
+        return code
 
     @property
     def working(self) -> bool:
@@ -414,13 +428,17 @@ class FolderWatch:
         """
         return FOLDER_UNCHECKED if self.stuck else self._look_once(on_the_spot=True).code
 
+    def look_for_a_job(self) -> str | None:
+        """要跑程式之前，在那件工作自己的執行緒看一次。讀不到，只有這件不跑。"""
+        return FOLDER_UNCHECKED if self.stuck else self._look_once(for_a_job=True).code
+
     def _work(self) -> None:
         try:
             self._look_once()
         finally:
             self._working_since = None
 
-    def _look_once(self, *, on_the_spot: bool = False) -> Verdict:
+    def _look_once(self, *, on_the_spot: bool = False, for_a_job: bool = False) -> Verdict:
         started, mounts = self._clock(), self._mounts()
         try:
             verdict = self._look(mounts)
@@ -431,8 +449,11 @@ class FolderWatch:
             if started < self._latest:
                 # 背景和「開始租約」可能同時在看：比較早開始的整個不算
                 return verdict
-            self._latest = started
             unreadable = verdict.code == FOLDER_UNREADABLE
+            if unreadable and for_a_job:
+                # 幾件工作可能接連碰到同一次短暫的失敗：連續兩次才算的那一套只數背景檢查
+                return verdict
+            self._latest = started
             first_miss = unreadable and not self._missed
             self._missed = unreadable
             # 偶爾讀不到一次不算：留著上一次的結果（時間不更新），很快再看
@@ -443,4 +464,6 @@ class FolderWatch:
                 self._shown = verdict
             soon = verdict.code is not None
             self._next_at = self._clock() + (LOOK_AGAIN_SECONDS if soon else LOOK_EVERY_SECONDS)
+            # 看到的那一刻就停，不等下一個人來問
+            self._judge()
         return verdict
