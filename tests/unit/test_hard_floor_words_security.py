@@ -4,9 +4,9 @@
 全過（2026-12-19 故意改壞 32 種，7 種沒被發現）。這裡只問「這條指令是哪一類」，不執行任何東西。
 
 - 範圍：``hard_floor.py`` 的清單與設定檔名，加上 ``git_command.py`` 裡底線用的那幾份。
-- 例外：拿掉也由別條規則擋住的沒有單獨測（``-command`` 另有縮寫規則、標準輸入的 ``-`` 本來就算選項、
-  ``find`` 的 ``(`` 在斷句時就切掉了）；Docker volume 的佈局由 ``test_hard_floor_roots_security.py``
-  測。
+- 例外：拿掉結果也一樣、或只會多擋的沒有單獨測（``-command`` 另有縮寫規則、標準輸入的 ``-`` 本來就算
+  選項、``--exec-path=`` 先被「改設定的選項」擋住、``uv run`` 這類包裝指令少了第二個詞）；
+  Docker volume 的佈局由 ``test_hard_floor_roots_security.py`` 測。
 - 同一個字在兩份清單時，各用一條只會碰到那一份的指令；不然兩份互相掩護。
 - 期望值寫死，不從產品的清單產生：從產品產生的話，字拿掉時測試也跟著少一條，不會變紅。
 - 加新的字時在這裡加一個詞就好。
@@ -211,6 +211,29 @@ _GIT_LISTS: list[_Group] = [
     ("F8", "uv tool {} git branch -D x", "run"),
     ("F8", "{} exec git branch -D x", "npm pnpm yarn"),
     ("F8", "echo push | {} git", "xargs parallel"),
+    # 用萬用字元拼出 git-xxx 時，靠內建指令的名單比對
+    (
+        "F8",
+        "g[i]t-{} x",
+        "add am annotate apply archimport archive bisect blame branch bugreport bundle cat-file"
+        " check-attr check-ignore check-mailmap check-ref-format checkout checkout-index cherry"
+        " cherry-pick citool clean clone column commit commit-graph commit-tree config"
+        " count-objects credential credential-cache credential-store cvsexportcommit cvsimport"
+        " cvsserver daemon describe diagnose diff diff-files diff-index diff-tree difftool"
+        " fast-export fast-import fetch fetch-pack filter-branch fmt-merge-msg for-each-ref"
+        " for-each-repo format-patch fsck gc get-tar-commit-id grep gui hash-object help hook"
+        " http-backend http-fetch http-push imap-send index-pack init instaweb"
+        " interpret-trailers log ls-files ls-remote ls-tree mailinfo mailsplit maintenance merge"
+        " merge-base merge-file merge-index merge-one-file merge-tree mergetool mktag mktree"
+        " multi-pack-index mv name-rev notes p4 pack-objects pack-redundant pack-refs patch-id"
+        " prune prune-packed pull push quiltimport range-diff read-tree rebase receive-pack"
+        " reflog refs remote repack replace replay request-pull rerere reset restore rev-list"
+        " rev-parse revert rm send-email send-pack sh-i18n sh-setup shell shortlog show"
+        " show-branch show-index show-ref sparse-checkout stage stash status stripspace"
+        " submodule svn switch symbolic-ref tag unpack-file unpack-objects update-index"
+        " update-ref update-server-info upload-archive upload-pack var verify-commit verify-pack"
+        " verify-tag version whatchanged worktree write-tree",
+    ),
     # 以下是平常的指令：名單少一個字會變成多擋
     (
         None,
