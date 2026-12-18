@@ -338,6 +338,7 @@ def test_the_first_reason_is_the_one_that_is_told(world: World) -> None:
     world.runs.watch_once()
     world.until.lease.stop()
     world.runs.stop_all()
+    world.runs.stop_one(job="job-1", why="withdrawn")
     world.step()
     assert world.ends() == [("folder", 1)]
 
