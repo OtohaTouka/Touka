@@ -615,6 +615,39 @@ describe('SoulStudio — 工具清單', () => {
     mockRefreshAgents.mockResolvedValue(true);
   });
 
+  it('設定檔讀不出來：提醒存檔會重建、要重勾工具；仍然能存，存好提醒就消失（ADR-0361）', async () => {
+    let broken = true;
+    mockFetchTouka.mockImplementation((proxy: string, path: string, opts?: RequestInit) => {
+      if (opts?.method) { broken = false; return Promise.resolve(Response.json({ status: 'success', soul_id: 'MySoul' })); }
+      if (path === '/v1/tools_stats') return Promise.resolve(Response.json(STATS));
+      if (path === '/v1/souls') return Promise.resolve(Response.json({
+        souls: [broken ? { ...SOUL, config: {}, config_unreadable: true } : SOUL],
+      }));
+      return baseImpl(proxy, path, opts);
+    });
+    render(<SoulStudio />);
+    await screen.findByRole('heading', { name: /MySoul/i });
+    expect(screen.getByText(/設定檔讀不出來/)).toHaveTextContent('重新勾選工具');
+
+    fireEvent.click(screen.getByTitle('編輯靈魂'));
+    expect(screen.getByText(/設定檔讀不出來/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'srv/lookup' }));
+    mockRefreshAgents.mockResolvedValue(false); // 存檔後的重讀失敗，提醒也不能留著
+    fireEvent.click(screen.getByRole('button', { name: /儲存變更/i }));
+    fireEvent.change(await screen.findByPlaceholderText(/管理員密碼/i), { target: { value: 'synthetic' } });
+    fireEvent.click(screen.getByRole('button', { name: /確認儲存/i }));
+
+    await waitFor(() => expect(sentConfig('/v1/souls/MySoul')?.enabled_tools).toEqual(['srv/lookup']));
+    await waitFor(() => expect(screen.queryByText(/設定檔讀不出來/)).not.toBeInTheDocument());
+  });
+
+  it('設定檔正常時不提醒', async () => {
+    serveTools(['read']);
+    render(<SoulStudio />);
+    await screen.findByRole('heading', { name: /MySoul/i });
+    expect(screen.queryByText(/設定檔讀不出來/)).not.toBeInTheDocument();
+  });
+
   it('唯讀頁只列勾了的工具，看不到的條目標「目前不在清單」', async () => {
     serveTools(['srv__lookup', 'gone/tool']);
     render(<SoulStudio />);

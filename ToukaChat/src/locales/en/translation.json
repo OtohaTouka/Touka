@@ -2380,6 +2380,7 @@
   },
   "layout": {
     "soul_studio": {
+      "config_unreadable": "This Soul's settings file cannot be read, so the values below are defaults. Reload the page first. If this message is still here, saving rebuilds the settings from what is shown, so select the tools again before you save.",
       "not_configured": "Not configured",
       "no_core_soul_detected_short": "No system core Soul detected...",
       "add_core": "Add Core",

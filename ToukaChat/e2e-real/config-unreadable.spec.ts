@@ -1,10 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
-import { adminLogin, disableHooks } from "./lib/api";
-import { MCP_SERVER } from "./lib/constants";
-import { sandboxConfigText } from "./lib/control";
+import { adminLogin, createSoul, disableHooks } from "./lib/api";
+import { ENV_PASSWORD, MCP_SERVER } from "./lib/constants";
+import { sandboxConfigText, sandboxSoulText } from "./lib/control";
 import { loginInBrowser, openSideMenu, shot } from "./lib/ui";
 
-// 設定檔壞掉時頁面說得出原因、存檔蓋不掉它；MCP 一台寫錯時其他台照常（ADR-0361）。
+// 設定檔壞掉時頁面說得出原因、存檔蓋不掉它；MCP 一台寫錯時其他台照常；靈魂的設定壞了可以重建（ADR-0361）。
 
 const CONNECTIONS = "connections.json";
 const MCP_CONFIG = "server_config.json";
@@ -77,4 +77,30 @@ test("MCP 一台寫錯：列出來、其他照常；存別台時還在，按刪�
   await page.getByRole("button", { name: "確認移除" }).click();
   await expect(section).toHaveCount(0);
   expect(Object.keys(saved())).toEqual(Object.keys(document.mcpServers).filter((name) => name !== BROKEN));
+});
+
+test("靈魂的設定檔壞掉：頁面提醒，重新勾選工具後存檔就重建，壞檔留一份", async ({ page }, info) => {
+  const soul = "ConfigRepairSoul";
+  await createSoul(await adminLogin(), soul, ["read"]);
+  const broken = sandboxSoulText(soul, "config.json").slice(0, -5);
+  sandboxSoulText(soul, "config.json", broken);
+  await page.reload();
+
+  await openSideMenu(page);
+  await page.getByRole("menuitem", { name: "靈魂核心", exact: true }).click();
+  await page.getByRole("combobox").filter({ hasText: soul }).selectOption(soul);
+  const notice = page.getByRole("alert").filter({ hasText: "設定檔讀不出來" });
+  await expect(notice).toContainText("重新勾選工具");
+  await shot(page, info, "soul-config-broken");
+
+  await page.getByTitle("編輯靈魂").click();
+  await page.getByRole("button", { name: "read", exact: true }).click();
+  await page.getByRole("button", { name: "儲存變更" }).click();
+  await page.getByPlaceholder(/管理員密碼/).fill(process.env[ENV_PASSWORD] ?? "");
+  await page.getByRole("button", { name: "確認儲存" }).click();
+
+  await expect(notice).toHaveCount(0);
+  const rebuilt = JSON.parse(sandboxSoulText(soul, "config.json")) as { enabled_tools: string[]; is_toukasoul: boolean };
+  expect(rebuilt).toMatchObject({ enabled_tools: ["read"], is_toukasoul: true });
+  expect(sandboxSoulText(soul, "config.json.bak")).toBe(broken);
 });

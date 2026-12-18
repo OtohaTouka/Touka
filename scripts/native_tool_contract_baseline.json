@@ -1021,15 +1021,6 @@
         "reads": [],
         "dynamic": []
       },
-      "MemoryManager._load_registry": {
-        "parameters": [
-          "self",
-          "resource_proxy"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "MemoryManager.get_factual_store": {
         "parameters": [
           "self"
@@ -1064,15 +1055,6 @@
         "dynamic": []
       },
       "MemoryManager.count_agent_memory": {
-        "parameters": [
-          "self",
-          "identity"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "MemoryManager.normalize_agent_id": {
         "parameters": [
           "self",
           "identity"
@@ -2419,15 +2401,6 @@
         "reads": [],
         "dynamic": []
       },
-      "normalize_agent_id": {
-        "parameters": [
-          "identity",
-          "manager"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "memory_diagnostics": {
         "parameters": [
           "identity",
@@ -3429,6 +3402,35 @@
             "owned_by"
           ]
         ],
+        "dynamic": []
+      },
+      "_soul_name_problem": {
+        "parameters": [
+          "filename"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_soul_content_problem": {
+        "parameters": [
+          "filename",
+          "content",
+          "undo"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_save_soul_file": {
+        "parameters": [
+          "identity",
+          "filename",
+          "content",
+          "done"
+        ],
+        "kwargs": null,
+        "reads": [],
         "dynamic": []
       },
       "update_my_soul": {

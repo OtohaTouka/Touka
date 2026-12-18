@@ -2370,6 +2370,7 @@
   },
   "layout": {
     "soul_studio": {
+      "config_unreadable": "這個靈魂的設定檔讀不出來，下面顯示的是預設值。先重新整理頁面；還是一樣的話，存檔會用這裡的內容重建設定，請先重新勾選工具。",
       "not_configured": "未配置",
       "no_core_soul_detected_short": "未偵測到系統核心靈魂...",
       "add_core": "新增核心",

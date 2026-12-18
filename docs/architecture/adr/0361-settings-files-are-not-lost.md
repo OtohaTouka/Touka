@@ -3,8 +3,8 @@
 - 狀態：✅ 已實作
 - 日期：2026-12-19
 - 決策者：維護者（總覽板第 253、256 項）
-- 相關：[ADR-0096](0096-live-config-boot-validation.md)（啟動健檢）、[ADR-0326](0326-deleted-soul-leftovers-not-inherited.md)（停用機器人）、[ADR-0352](0352-step-up-verification.md)（`.env` 的寫入）、[ADR-0275](0275-mcp-server-and-creation-trial-isolation.md)（隔離紀錄）。
-- 影響範圍：新 `utils/config_document.py`、`utils/atomic_file.py`；連線、機器人、群聊白名單、MCP、MCP Hub、靈魂裝技能、設定匯入、靈魂別名、靈魂選的模型與 `.env` 的讀寫；這四個設定頁。
+- 相關：[ADR-0096](0096-live-config-boot-validation.md)（啟動健檢）、[ADR-0326](0326-deleted-soul-leftovers-not-inherited.md)（停用機器人）、[ADR-0352](0352-step-up-verification.md)（`.env` 的寫入）、[ADR-0275](0275-mcp-server-and-creation-trial-isolation.md)（隔離紀錄）、[ADR-0288](0288-memory-io-on-one-worker-thread.md)（記憶診斷）。
+- 影響範圍：新 `utils/config_document.py`、`utils/atomic_file.py`；連線、機器人、群聊白名單、MCP、MCP Hub、靈魂裝技能、設定匯入、靈魂別名、靈魂選的模型與 `.env` 的讀寫；這四個設定頁。第二個 PR：靈魂改自己的檔（`tools/builtin/system.py`）、靈魂設定頁、記憶診斷（`tools/diag.py`）。
 
 ## 背景
 
@@ -21,6 +21,9 @@
 7. **例外：`brain_settings.json` 壞掉時照舊從空的開始**，不然永遠選不了模型、靈魂不能聊天；暫時讀不到仍然不寫。`set_active_brain` 失敗會讓呼叫端知道，存靈魂時先換模型再寫 `config.json`，失敗後再存一次才會真的再換；`record_working_brain` 只記錄、不丟錯，它在回覆成功後才呼叫，丟錯會被當成模型失敗而改用備援。
 8. **不再長出新的**：同一個函式裡用 `read_json`／`read_config_json` 讀、又整份寫回 JSON 的，只准名單上的 5 處，各寫了不會蓋掉的理由；名單在 `test_config_files_not_lost_security.py`。分在兩個函式裡的抓不到。
 9. **頁面**：讀取失敗時說明原因、可以重讀，讀到之前不能存檔；換 Touka 網址照常。
+10. **靈魂不能把自己改壞**：`edit_soul` 的寫入、替換、插入、復原、刪除共用一套檢查。`config.json` 的結果要是 JSON 物件，`soul.md` 不能太短（復原不查長度，短的可能是人類存的）。兩個檔只收原本的寫法：不分大小寫的檔案系統上 `SOUL.MD`、短檔名 `SOUL~1.MD` 指的是同一個檔，會繞過檢查。備份與暫存檔不能直接動。檢查放在工具層，不放進 `soul_io`：人類在設定頁存檔沒有長度下限。
+11. **靈魂的 `config.json` 讀不出來時還救得回來**：清單標成 `config_unreadable`，頁面提醒存檔會重建、要重新勾選工具，仍然可以存（壞檔留在 `.bak`）。資料夾還在就是同一個靈魂，不當成新建，舊對話照樣是它的；以前會讓它們全部失效。暫時打不開時伺服器端拒絕存檔。
+12. **記憶診斷只看呼叫者自己**：以前先把名字換成登記表裡相近的名字（別名只要包含在名字裡就算），會看到別的靈魂的資料大小與搜尋紀錄。換名字的函式只有它在用，一起刪；搜尋紀錄檔早就沒有程式會寫，那一段也刪。
 
 ## 沒選的做法
 
@@ -38,7 +41,7 @@
 
 ## 驗證
 
-`tests/unit/test_config_files_not_lost_security.py`、`test_mcp_broken_entry_security.py`、`test_config_save_is_whole.py`；`ToukaChat` 四個設定 hook 的測試；改壞驗證後端、前端都全部變紅。`ToukaChat/e2e-real/config-unreadable.spec.ts`。
+`tests/unit/test_config_files_not_lost_security.py`、`test_mcp_broken_entry_security.py`、`test_config_save_is_whole.py`；`test_soul_self_edit_security.py`、`test_soul_primary_model_choice.py`、`test_diag_personal_drive.py`；`ToukaChat` 四個設定 hook 與靈魂頁的測試；改壞驗證後端、前端都全部變紅。`ToukaChat/e2e-real/config-unreadable.spec.ts`。
 
 ## 回復
 

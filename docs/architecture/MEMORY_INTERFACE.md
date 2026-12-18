@@ -19,7 +19,7 @@
 - 主迴圈用 `await run_memory_job(fn, ...)`；不在事件迴圈上的執行緒（記憶清除的工作執行緒）用 `run_memory_job_blocking(fn, ...)` 同步等；在工作者裡呼叫都直接執行。每個工作在呼叫端 contextvars 的複本裡跑（無痕不記事件照樣有效）。
 - 規矩：工作者裡的工作不得同步等主迴圈；主迴圈不得同步等工作者（`run_memory_job_blocking` 在事件迴圈上丟 `MemoryWorkerMisuseError`）；持有工作者裡的工作可能要的鎖（例如 `_UPGRADE_BACKUP_LOCK`）時不得同步等工作者。
 - 包進工作者的：存（查重到寫入一個工作）、查（來源行要 await，留在主迴圈）、forget、`manage_dups`、reindex、診斷、隨機回想、對話搜尋的舊對話庫、匯出；Proxy 的 `GET /v1/memory/list`、切換嵌入模型（偵測與套用是同一個工作 `embedding_service.switch_model`，中間不插進別的記憶操作；寫 `.env` 持 `config.ENV_FILE_LOCK`）、設定頁與首裝精靈寫設定時的換模型評估（`embedding_service.model_change_requires_confirmation`，在拿設定檔鎖之前）、`GET /v1/memory` 的語意索引重算（`embedding_index.refresh_index_status`，最多等 `INDEX_CHECK_WAIT_S` 約 2 秒，逾時用上一次的結果；ADR-0315）、刪除靈魂前記憶檢查（`assert_memory_cleared` 是 async）、重置的清記憶與重算、舊對話統計與同步端點。診斷的資料夾大小、舊版 `facts.jsonl` 與搜尋紀錄用 `asyncio.to_thread`（不碰記憶庫，不佔工作者）。
-- `MemoryManager` 碰儲存的方法（`save_memory`、`query_memory` 以外）仍是同步的；在主迴圈上要經 `run_memory_job` 呼叫，不能直接呼叫或 await。只建物件或正規化 ID 的（`get_legacy_sync_service`、`normalize_agent_id`）照舊直接呼叫。
+- `MemoryManager` 碰儲存的方法（`save_memory`、`query_memory` 以外）仍是同步的；在主迴圈上要經 `run_memory_job` 呼叫，不能直接呼叫或 await。只建物件的（`get_legacy_sync_service`）照舊直接呼叫。記憶診斷只用呼叫者自己的 ID，不找相近的名字（ADR-0361）。
 - 等待被取消時，還在排隊的工作不跑，已經開始的會跑完，之後才失敗的記到 log。持鎖做破壞性操作的（重置的清記憶）用 `run_memory_job_to_end`：已經開始的做完才把取消往外丟，鎖不會在做到一半時就放掉。
 
 ## 任務持久化失敗（可靠性 R2 B1，來源階段）

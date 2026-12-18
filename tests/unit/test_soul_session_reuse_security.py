@@ -105,6 +105,21 @@ def released(row: dict) -> dict:
     }
 
 
+async def test_repairing_a_broken_config_keeps_the_old_conversations(
+    conversation_db: ConversationDB, soul_lifecycle: Path
+) -> None:
+    """設定檔壞掉、在設定頁存檔重建：還是同一個靈魂，不能當成新建而看不到舊對話（ADR-0361）."""
+    await create()
+    await conversation_db.ui("old", "allowed-old")
+    (soul_lifecycle / "config.json").write_text("{half", encoding="utf-8")
+
+    await souls.update_soul(A.agent_id, SoulUpdateRequest(config=SoulConfig()), ADMIN)
+
+    result = await search(source="ui")
+    success(result, 1)
+    assert "allowed-old" in result
+
+
 @pytest.mark.parametrize("alias", [False, True])
 async def test_deleted_soul_recreated_under_new_owner_hides_old_history(
     conversation_db: ConversationDB, soul_lifecycle: Path, alias: bool

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -44,17 +43,12 @@ def personal_drive_bytes(identity: AgentIdentity, manager: MemoryManager) -> int
         return None
 
 
-def normalize_agent_id(identity: AgentIdentity, manager: MemoryManager) -> str:
-    """將代理人身分歸一化為正式 ID。"""
-    return manager.normalize_agent_id(identity)
-
-
 async def memory_diagnostics(
     identity: AgentIdentity, manager: MemoryManager, **kwargs: Any
 ) -> str:
     """獲取您的記憶庫健康與空間分析報告。"""
     _ = kwargs  # 避免 Unused argument 警告
-    agent_id = normalize_agent_id(identity, manager)
+    agent_id = identity.agent_id
     parts = [f"=== Memory & Storage Diagnostics for [ {agent_id} ] ==="]
 
     # 下面幾個走資料夾或讀檔，用 asyncio.to_thread 跑，不卡主迴圈（ADR-0288）
@@ -79,33 +73,7 @@ async def memory_diagnostics(
 
     def has_unmigrated_jsonl() -> bool:
         """還留著舊版 facts.jsonl 嗎."""
-        return bool({identity.agent_id, agent_id} & set(find_unmigrated_jsonl_agents()))
-
-    def search_history_lines() -> list[str]:
-        """搜尋紀錄裡最常查的五個詞."""
-        history_file = Path(get_app_data_dir()) / "stats" / f"{agent_id}_search_history.jsonl"
-        if not history_file.exists():
-            return ["\n[Search] Search History: No search records found yet."]
-        lines: list[str] = []
-        query_counts: dict[str, int] = {}
-        try:
-            content = get_resource_proxy().read_file_text(str(history_file))
-            if content:
-                for line in content.splitlines():
-                    if line.strip():
-                        q = json.loads(line).get("query", "").strip().lower()
-                        if q:
-                            query_counts[q] = query_counts.get(q, 0) + 1
-            if query_counts:
-                lines.append("\n[Search] Search History Analysis:")
-                top_queries = sorted(
-                    query_counts.items(), key=lambda x: x[1], reverse=True
-                )[:5]
-                for idx, (word, count) in enumerate(top_queries, 1):
-                    lines.append(f"  {idx}. '{word}' (Searched {count} times)")
-        except Exception as e:
-            lines.append(f"\n[Search] Search History: Error analyzing logs ({e})")
-        return lines
+        return agent_id in find_unmigrated_jsonl_agents()
 
     parts.extend(await asyncio.to_thread(storage_lines))
 
@@ -160,8 +128,6 @@ async def memory_diagnostics(
             "[Legacy Facts] An old fact/facts.jsonl was never moved into the memory "
             "database; the file is left untouched."
         )
-
-    parts.extend(await asyncio.to_thread(search_history_lines))
 
     return "\n".join(parts)
 

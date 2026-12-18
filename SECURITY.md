@@ -287,6 +287,8 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 | 弱點 | 修正與驗證 |
 |---|---|
 | 設定檔壞了一個字或當下讀不到時，存連線、機器人、群聊白名單、MCP 設定，靈魂裝技能，匯入設定，都會當成空的整份寫回：金鑰、其他 MCP 伺服器與它們停用的工具一起消失。MCP 有一台寫錯時，設定頁顯示空清單，接著存檔就刪掉全部；警告把整個條目（可能有金鑰）寫進紀錄檔。存檔寫到一半出錯會留下半截的檔 | 讀不出來就拒絕寫回並說出哪個檔、哪裡，不帶內容；寫錯的那台照原樣保留，點名才刪；存檔改成先寫好新檔再換過去。`tests/unit/test_config_files_not_lost_security.py`、`test_mcp_broken_entry_security.py`、`test_config_save_is_whole.py` |
+| 靈魂用 `edit_soul` 改自己的檔時，指名 `config.json`、局部替換、插入、復原都不查 JSON，不分大小寫的寫法與短檔名還能繞過受保護的檔名（連刪除都行）：寫壞後它就不算靈魂，工具全部不見。接著在設定頁存檔會當成新建，舊對話全部失效 | 五個動作共用一套檔名與內容檢查；設定頁提醒後重建，不當成新建。`test_soul_self_edit_security.py`、`test_soul_primary_model_choice.py`、`test_soul_session_reuse_security.py` |
+| 記憶診斷先把名字換成登記表裡相近的名字，會看到別的靈魂的資料大小與搜尋紀錄 | 只用已驗證的 ID。`test_diag_personal_drive.py` |
 
 殘餘：整份取代的設定匯入仍會換掉讀不懂的檔（這是救回的路），會警告哪些帶不回來。
 

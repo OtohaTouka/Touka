@@ -1,7 +1,7 @@
 """記憶管理核心服務 (Memory Manager).
 
 作為 ToukaMemory 的總調度中心, 負責管理事實庫、向量庫的生命週期,
-執行代理人身分歸一化 (Normalization) 並確保記憶操作的原子性與防撞檢查。
+並確保記憶操作的原子性與防撞檢查。
 """
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ from memory_server.config_utils import (
     get_current_epoch,
     get_embedding_model_name,
     get_resource_proxy,
-    get_workspace_root,
 )
 from memory_server.factual import ArchiveResult, FactualStore
 from memory_server.models.source_ref import describe_sources
@@ -88,8 +87,6 @@ class MemoryManager:
 
     def __init__(self) -> None:
         """初始化記憶管理器並設定快取機制."""
-        self._registry: dict[str, Any] | None = None
-        self._registry_last_loaded: float = 0
         self._legacy_sync_service: LegacySyncService | None = None
 
     def get_legacy_dir(self, identity: AgentIdentity, resource_proxy: Any = None) -> Path:
@@ -139,58 +136,6 @@ class MemoryManager:
             self._legacy_sync_service = LegacySyncService(self)
         return self._legacy_sync_service
 
-    def _load_registry(self, resource_proxy: Any = None) -> dict[str, Any]:
-        """從物理檔案載入代理人註冊表 (SSOT)."""
-        now = get_current_epoch()
-        if self._registry is not None and (now - self._registry_last_loaded < 60):
-            return self._registry
-
-        registry = {}
-        wr = get_workspace_root()
-
-        possible_paths: list[Path] = []
-        if wr:
-            # 優先使用 SSOT 提供的根目錄
-            possible_paths.append(Path(wr) / "ToukaProxy" / "config" / "agents_registry.json")
-
-        try:
-            # 備援：基於當前檔案結構的動態探測
-            repo_root = Path(__file__).resolve().parents[4]
-            possible_paths.append(repo_root / "ToukaProxy" / "config" / "agents_registry.json")
-        except IndexError:
-            pass
-
-        for path in possible_paths:
-            path_exists = False
-            if resource_proxy and hasattr(resource_proxy, "exists"):
-                path_exists = resource_proxy.exists(str(path))
-            else:
-                path_exists = path.exists()
-
-            if path_exists:
-                try:
-                    if resource_proxy and hasattr(resource_proxy, "read_json"):
-                        data = resource_proxy.read_json(str(path))
-                    else:
-                        import json
-
-                        data = json.loads(path.read_text(encoding="utf-8"))  # noqa: IO_PRISON_VIOLATION
-
-                    if data:
-                        registry = data
-                        self._registry = registry
-                        self._registry_last_loaded = now
-                        logger.debug("✅ [Manager] Registry loaded from %s", path)
-                        break
-                except Exception:
-                    logger.warning("Failed to load registry from %s", path)
-
-        if not registry and self._registry is None:
-            self._registry = {}
-            logger.error("🚨 [Manager] CRITICAL: agents_registry.json not found.")
-
-        return self._registry if self._registry is not None else registry
-
     def get_factual_store(self) -> FactualStore:
         """獲取事實庫實例：Proxy 啟動時建好的共用實例（FactualStore.shared）."""
         return MemoryManager._factual_store_singleton or FactualStore.shared()
@@ -224,34 +169,6 @@ class MemoryManager:
             "facts": self.get_factual_store().count_agent_facts(identity),
             "vectors": self.get_vector_store().agent_point_count(identity),
         }
-
-    def normalize_agent_id(self, identity: AgentIdentity) -> str:
-        """執行代理人身分歸一化 (Identity Normalization)."""
-        agent_id = identity.agent_id
-        if not agent_id:
-            return "Unknown"
-
-        clean_id = agent_id.strip()
-        lower_id = clean_id.lower()
-        if lower_id.startswith("toukasoul-"):
-            clean_id = clean_id[10:]
-        elif lower_id.startswith("toukasoul"):
-            clean_id = clean_id[9:]
-        elif lower_id.startswith("@"):
-            clean_id = clean_id[1:]
-
-        registry = self._load_registry()
-
-        for main_id in registry:
-            if clean_id.lower() == main_id.lower():
-                return main_id
-
-        for main_id, aliases in registry.items():
-            for alias in aliases:
-                if clean_id.lower() == alias.lower() or alias.lower() in clean_id.lower():
-                    return main_id
-
-        return clean_id
 
     async def save_memory(
         self,

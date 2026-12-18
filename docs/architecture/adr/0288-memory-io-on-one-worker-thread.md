@@ -3,6 +3,7 @@
 - 狀態：✅ 已實作（乙-3）。維護者 2026-10-25 核准修正計畫（「照建議：1～5 都選甲」）。
 - 日期：2026-10-27
 - 決策者：維護者
+- 修訂：`normalize_agent_id` 與搜尋紀錄那一段 2026-12-19 已刪（[ADR-0361](0361-settings-files-are-not-lost.md) 決定 12），下文提到它們的地方不再適用。
 - 相關：ADR-0103（測試等待一律有逾時）、ADR-0116（整合模式）、ADR-0207（Proxy 單一行程）、ADR-0251（測試沙盒釋放步驟）、ADR-0256（記憶庫是正本）、ADR-0267（無痕不記活動事件）、ADR-0270（清除與升級備份鎖）、ADR-0286（乙-1、乙-2）、ADR-0287（丙-4 刪除靈魂）。決策都不變。
 - 影響範圍：ToukaMemory 新 `utils/memory_worker.py`；`services/manager.py`、`vector.py`、`tools/__init__.py`、`tools/diag.py`、`tools/recall.py`、`tools/legacy_vault.py`；ToukaProxy `services/agent_reset/delete_guard.py`、`services/agent_reset/primitives.py`、`routers/souls.py`、`routers/stats.py`、`routers/setup.py`、`routers/observability.py`、`routers/config.py`、`config.py`、`services/embedding_service.py`、`services/setup_service.py`；`scripts/native_tool_contract_baseline.json`；tests 新 `test_memory_worker_thread.py`、`test_env_file_lock.py`，以及 `conftest.py`、`test_session_sandbox_cleanup.py`、`smoke/manual/memory_eval_probe.py`、`memory_eval/test_probe_bounds.py`、`test_memory_collection_collision_security.py`、`test_soul_delete_sandbox_home_security.py`、`test_soul_session_reuse_security.py`；MEMORY_INTERFACE、tests/README、HANDOVER。
 
