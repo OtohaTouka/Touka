@@ -290,6 +290,7 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 | 設定檔壞了一個字或當下讀不到時，存連線、機器人、群聊白名單、MCP 設定，靈魂裝技能，匯入設定，都會當成空的整份寫回：金鑰、其他 MCP 伺服器與它們停用的工具一起消失。MCP 有一台寫錯時，設定頁顯示空清單，接著存檔就刪掉全部；警告把整個條目（可能有金鑰）寫進紀錄檔。存檔寫到一半出錯會留下半截的檔 | 讀不出來就拒絕寫回並說出哪個檔、哪裡，不帶內容；寫錯的那台照原樣保留，點名才刪；存檔改成先寫好新檔再換過去。`tests/unit/test_config_files_not_lost_security.py`、`test_mcp_broken_entry_security.py`、`test_config_save_is_whole.py` |
 | 靈魂用 `edit_soul` 改自己的檔時，指名 `config.json`、局部替換、插入、復原都不查 JSON，漏掉靈魂的記號也照收，不分大小寫的寫法與短檔名還能繞過受保護的檔名（連刪除都行）：寫壞後它就不算靈魂，工具全部不見。接著在設定頁存檔會當成新建，舊對話全部失效 | 五個動作共用一套檔名與內容檢查；設定頁提醒後重建，不當成新建；設定壞掉的期間，別人不能把對話綁給它。`test_soul_self_edit_security.py`、`test_soul_primary_model_choice.py`、`test_soul_session_reuse_security.py` |
 | 記憶診斷先把名字換成登記表裡相近的名字，會看到別的靈魂的資料大小與搜尋紀錄 | 只用已驗證的 ID。`test_diag_personal_drive.py` |
+| 在 MCP 市集按「更新設定」時只看名稱就把舊金鑰帶過去：社群條目的名稱由發布者取，只差空白與連字號就是同一個鍵，裝過的金鑰會交給別人的程式或網址。停用的伺服器也會被更新打開 | 只有精選與官方的條目沿用，由後端判斷、畫面提示重填；停用與工具限制一律保留。`test_mcp_update_keys_security.py`、`ToukaChat/e2e-real/config-unreadable.spec.ts` |
 
 殘餘：整份取代的設定匯入仍會換掉讀不懂的檔（這是救回的路），會警告哪些帶不回來。
 
@@ -341,7 +342,7 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 | 弱點 | 修正與驗證 |
 |---|---|
 | `.env` 有兩個讀者：Proxy 的 python-dotenv 與 Docker compose 的 compose-go，讀法不同。三個寫入點都沒有擋會讓一個值變成多條設定的寫法：①`POST /admin/setup/apply` 用 `set_key(..., quote_mode="never")`，`dispatch_token`、`data_path`、`workspace_root`、`embedding_model` 都沒擋換行（容器模式連路徑存在都不檢查），送 `{"dispatch_token": "tok\nTOUKA_AUTH_SECRET=…"}` 會多一行、排在原本那行後面、讀到的就是它；值以引號開頭（`'tok' TOUKA_AUTH_SECRET=…`）時 compose-go 讀完引號接著讀出第二條設定；Unicode 行分隔（`U+2028`）在之後 `persist_generated_secrets` 用 `splitlines` 重寫時變成真的換行。②`POST /config/env` 的鍵與值有同樣的問題。③`POST /admin/setup/embedding/switch` 用 `set_key` 預設的單引號寫，模型名稱 `x\' TOUKA_CONFIG_DIR=/attacker/dir #` 在 compose-go 那邊多出一條設定，而且這個端點沒有帳號之間的檢查。結果：下次重啟換成送的人選的認證金鑰（能偽造任何人的登入卡），或改 `TOUKA_CONFIG_DIR` 這類路徑。以前管理員本來就能經 `/config/env` 寫任何鍵，所以①②不算越權；本人驗證讓寫 `.env` 要管理員自己打開之後，這些就成了繞過的路（對抗式審查兩輪實測成立） | 新的 `utils/env_line.py`：鍵只收一般變數名稱；值不能有 `str.splitlines` 會切的任何字元或 NUL、不能以引號開頭、要寫得成 UTF-8（設定頁先清空檔案再寫，孤立代理字元會讓 `.env` 變空檔）；嵌入模型只收模型名稱。三個入口都在請求模型擋（422），`SetupService.apply`、`apply_switch` 寫之前再擋一次；三個入口都套帳號之間的規則（setup 不論帶哪個欄位）。`tests/unit/test_env_line_break_security.py`（每種斷行字元、引號開頭、鍵名、模型名稱；精靈每個欄位檔案不變；三個端點的注入寫法被拒） |
-| `/ws/events`（系統事件的 WebSocket）沒有認證，WebSocket 也不受 CORS 限制：同一台電腦上其他埠的網頁連得上、讀得到系統事件 | ADR-0352 PR 2a：全 app 的驗證閘對 WebSocket 查來源（帶 Origin 而且不是 Touka 自己的網頁就以 1008 關閉；沒帶 Origin 照常，和 HTTP 的 `verify_origin` 一致）。`tests/unit/test_step_up_gate.py`（Touka 的來源與沒帶來源連得上；別的來源被關閉、關閉碼 1008） |
+| `/ws/events`（系統事件的 WebSocket）沒有認證，WebSocket 也不受 CORS 限制：同一台電腦上其他埠的網頁連得上、讀得到系統事件 | ADR-0352 PR 2a：全 app 的驗證閘對 WebSocket 查來源（帶 Origin 而且不是 Touka 自己的網頁就以 1008 關閉；沒帶 Origin 照常，和 HTTP 的 `verify_origin` 一致）。`tests/unit/test_step_up_gate.py`（Touka 的來源與沒帶來源連得上；別的來源被關閉、關閉碼 1008）。2026-12-19 起這個端點整個拿掉（ADR-0361 修訂） |
 
 殘餘風險：值裡的 `$`（compose 的變數代換）、空白加 `#`（compose 當成註解）還收，寫得進去的人已經過了帳號之間的規則；設定頁還是先清空再寫，寫到一半出錯（例如磁碟滿）會留下不完整的 `.env`，改成暫存檔加換上列在交班；值本身合不合理（路徑、模型名稱以外的欄位）照舊由各欄位的檢查負責。
 

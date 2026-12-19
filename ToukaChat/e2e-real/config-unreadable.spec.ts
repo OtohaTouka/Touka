@@ -146,8 +146,10 @@ test("自訂模型：勾得到工具；設定檔壞掉時提醒，存檔就重�
   const read = page.getByRole("button", { name: "read", exact: true });
 
   await openPage(page, "模型工坊");
-  await page.getByTitle("建立新模型").click();
-  await page.locator("input").first().fill(model);
+  // 還沒有自訂模型時，頁面給的就是一個還沒存的新模型
+  const name = page.getByText("模型名稱 (Model Name)").locator("..").getByRole("textbox");
+  await expect(name).toHaveValue("新模型");
+  await name.fill(model);
   await read.click();
   await expect(read).toHaveAttribute("aria-pressed", "true");
   await shot(page, info, "custom-model-tools");
