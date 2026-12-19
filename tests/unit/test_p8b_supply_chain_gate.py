@@ -413,7 +413,7 @@ def test_chat_production_image_uses_pinned_node_and_explicit_commands() -> None:
     build = text.index("npm run build --ignore-scripts")
     assert telemetry < generator < build
     assert "ENV NO_UPDATE_CHECK=1" in text[text.index(" AS runner") :]
-    assert 'CMD ["./node_modules/.bin/serve", "-s", "out", "-l", "3001"]' in text
+    assert 'CMD ["./node_modules/.bin/serve", "out", "-l", "3001"]' in text
 
 
 def test_chat_development_image_uses_same_pinned_node_and_lock_install() -> None:

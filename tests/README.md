@@ -94,6 +94,7 @@ tests/
 | `ToukaChat/e2e-real/regenerate-edit.spec.ts` | 實際驗證：送出、重新產生、刪掉新回覆再接著說、改 AI 的回覆、改自己的話，並核對沙盒資料庫裡的送出紀錄 |
 | `ToukaChat/e2e-real/cite-owner-message.spec.ts` | 實際驗證：在輸入框說過「以後都不用問」，之後靈魂引用那句、審查員看到完整原文並記下，聊天有提示、側欄看得到；Manual 與子代理看不到這個工具 |
 | `ToukaChat/e2e-real/review-grants.spec.ts` | 實際驗證：專案側欄看授權的原話、打開出處、刪掉一筆後重讀也不回來 |
+| `ToukaChat/e2e-real/login-page.spec.ts` | 實際驗證：登入頁與註冊頁重新整理後還在、表單在畫面中間；打錯網址會回到首頁或登入頁 |
 | `ToukaChat/e2e-real/tools-page.spec.ts` | 實際驗證：拿掉外掛後，工具頁照常列出內建與記憶工具，也搜尋得到（ADR-0362） |
 | `ToukaChat/src/hooks/__tests__/useProjectReviewGrants.test.ts`、`src/components/projects/__tests__/ProjectReviewGrants.test.tsx` | 授權清單的讀與刪、403 不當錯誤、讀不到要說、晚到的舊回應不蓋過；完整原話、看不見的字元標出來、刪之前確認 |
 | `ToukaChat/src/lib/__tests__/stream_tree.origin.test.ts` | 點擊送出在 user 節點寫 `touch`，打字送出的沒有這個欄位 |
