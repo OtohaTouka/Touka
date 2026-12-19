@@ -343,3 +343,58 @@ describe('ModelStudio：刪除送後端記著的 ID、失敗就留著（舊審�
     expect(toast.error).not.toHaveBeenCalled();
   });
 });
+
+describe('ModelStudio：工具勾選和靈魂頁用同一份清單（ADR-0361 修訂）', () => {
+  const STATS = {
+    builtin_schemas: [{ function: { name: 'read', description: '讀檔' } }],
+    memory_schemas: [{ function: { name: 'memory_tools', description: '記憶' } }],
+    mcp_schemas: [], tool_companions: {},
+  };
+  const base = (config: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
+    customModels = [{ id: 'mine', name: 'mine', description: '', systemPrompt: '', config, ...extra }];
+    const routes = mockFetchTouka.getMockImplementation()!;
+    mockFetchTouka.mockImplementation((url: string, path: string, opts?: RequestInit) =>
+      path === '/v1/tools_stats' ? ok(STATS) : routes(url, path, opts));
+  };
+
+  it('列得出工具，勾選後存得進去', async () => {
+    base({ enabled_tools: [] });
+    render(<ModelStudio />);
+    await waitForLoaded();
+    expect(screen.getByText(/不勾任何工具代表全部可用/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'read' }));
+    expect(screen.getByRole('button', { name: 'memory_tools' })).toHaveAttribute('aria-pressed', 'false');
+    expect((await saveAndReadConfig()).enabled_tools).toEqual(['read']);
+  });
+
+  it('設定檔壞了：提醒要重選；存檔用原本的 ID、不改名，存好提醒就消失', async () => {
+    base({}, { id: 'custom-123', name: 'custom-123', config_problem: 'broken' });
+    render(<ModelStudio />);
+    await waitForLoaded();
+    expect(screen.getByRole('alert')).toHaveTextContent('一個工具都不勾就存檔，會變成全部工具都能用');
+    // 選到第一個模型會再讀一次清單；等它讀完再存，後面就沒有別的重讀會把提醒拿掉
+    await waitFor(() => expect(
+      mockFetchTouka.mock.calls.filter(([, path]) => path === '/v1/ui/custom_models')).toHaveLength(2));
+    await act(async () => {});
+    await saveAndReadConfig();
+    const sent = mockFetchTouka.mock.calls.filter(([, , opts]) => opts?.method === 'POST').map(([, path]) => path);
+    expect(sent).toEqual(['/v1/ui/custom_models/custom-123']);
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
+  it('設定檔暫時打不開：不給存，不然原本的工具限制會不見', async () => {
+    base({}, { config_problem: 'locked' });
+    render(<ModelStudio />);
+    await waitForLoaded();
+    expect(screen.getByRole('alert')).toHaveTextContent('現在不能存檔');
+    expect(screen.getByRole('button', { name: /Save Config/ })).toBeDisabled();
+  });
+
+  it('設定檔正常時不提醒', async () => {
+    base({}, { config_problem: null });
+    render(<ModelStudio />);
+    await waitForLoaded();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: /Save Config/ })).toBeEnabled();
+  });
+});

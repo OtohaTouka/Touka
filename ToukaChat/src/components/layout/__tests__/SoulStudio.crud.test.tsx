@@ -640,6 +640,20 @@ describe('SoulStudio — 工具清單', () => {
     await waitFor(() => expect(screen.queryByText(/設定檔內容壞了/)).not.toBeInTheDocument());
   });
 
+  it('設定檔不見了：說明舊對話會留著、要重選模型與工具；仍然能存（ADR-0361 修訂）', async () => {
+    mockFetchTouka.mockImplementation((proxy: string, path: string, opts?: RequestInit) =>
+      path === '/v1/souls' && !opts?.method
+        ? Promise.resolve(Response.json({ souls: [{ ...SOUL, config: {}, config_problem: 'missing' }] }))
+        : baseImpl(proxy, path, opts));
+    render(<SoulStudio />);
+    await screen.findByRole('heading', { name: /MySoul/i });
+    expect(screen.getByText(/設定檔不見了/)).toHaveTextContent('以前的對話會留著');
+    expect(screen.getByText(/設定檔不見了/)).toHaveTextContent('一個工具都不勾就存檔，會變成全部工具都能用');
+
+    fireEvent.click(screen.getByTitle('編輯靈魂'));
+    expect(screen.getByRole('button', { name: /儲存變更/i })).toBeEnabled();
+  });
+
   it('設定檔暫時打不開：不給存，不然原本的工具限制會不見（ADR-0361）', async () => {
     mockFetchTouka.mockImplementation((proxy: string, path: string, opts?: RequestInit) =>
       path === '/v1/souls' && !opts?.method
