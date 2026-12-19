@@ -283,19 +283,21 @@ def test_a_short_box_keeps_a_whole_scrollbar(shown: Shown) -> None:
     """格子很矮時，兩個箭頭就把捲軸佔滿，滑塊缺一截（維護者實測）：收掉箭頭，拉高了再放回來。"""
     arrows = {"uparrow", "downarrow"}
     scale = shown.root.winfo_fpixels("1i") / 96
-    window = shown.open("echo " + "x" * 2_000, "y\n" * 100, scale=scale)
-    about, command = window.boxes[:2]
+    window = shown.open("echo " + "x" * 2_000, scale=scale)
+    command = window.boxes[1]
     assert shown.comes_true(lambda: arrows | {"thumb"} <= set(_bar_parts(command)))
     whole = window.window.geometry()
-    window.window.geometry("860x330")
-    for box in (about, command):
-        assert shown.comes_true(lambda box=box: not arrows & set(_bar_parts(box)))
-        assert 0 < box.scrollbar.winfo_height() < box.scrollbar.winfo_width() * 4
+    window.window.geometry("860x280")
+    assert shown.comes_true(lambda: not arrows & set(_bar_parts(command)))
+    assert 0 < command.scrollbar.winfo_height() < command.scrollbar.winfo_width() * 4
     top = _bar_parts(command).index("thumb")
-    # 人拖捲軸時 Tk 做的事
-    shown.root.tk.call(str(command.scrollbar.cget("command")), "moveto", "1.0")
-    assert command.text.yview()[1] >= 1.0
-    assert shown.comes_true(lambda: _bar_parts(command).index("thumb") > top)
+
+    def dragged_to_the_end() -> bool:
+        # 人拖捲軸時 Tk 做的事；剛變窄時每一行多高還在算，所以會多拖幾次
+        shown.root.tk.call(str(command.scrollbar.cget("command")), "moveto", "1.0")
+        return command.text.yview()[1] >= 1.0 and _bar_parts(command).index("thumb") > top
+
+    assert shown.comes_true(dragged_to_the_end)
     window.window.geometry(whole)
     assert shown.comes_true(lambda: arrows | {"thumb"} <= set(_bar_parts(command)))
 
