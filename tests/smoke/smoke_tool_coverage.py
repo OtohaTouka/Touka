@@ -172,7 +172,6 @@ async def main() -> None:
         protocol_manager=None,
         tool_registry=tool_registry,
         memory_tool_registry=memory_tool_registry,
-        plugin_registry={},
         enforce_advertised=False,
     )
 

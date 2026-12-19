@@ -54,12 +54,11 @@ class GuardService:
         self,
         tool_registry: dict[str, Any] | None,
         memory_tool_registry: dict[str, Any] | None,
-        plugin_registry: dict[str, Any] | None,
         protocol_manager: Any,
         *,
         extra_names: frozenset[str] | None = None,
     ) -> set[str]:
-        """幻覺偵測的「已知工具」全集（SSOT）：三個靜態 registry ＋ 動態 MCP ＋ ``extra_names``。
+        """幻覺偵測的「已知工具」全集（SSOT）：兩個靜態 registry ＋ 動態 MCP ＋ ``extra_names``。
 
         ``extra_names``：ToolLayer 這一輪為人在場的前景對話列出的使用者授權 MCP（ADR-0281 T1）；
         不收客戶端自帶的工具名，不擴大誤報。
@@ -72,7 +71,7 @@ class GuardService:
         （openai/gemini 過去用靜態三 registry ＝ MCP 盲區，即三份拷貝的漂移）。
         """
         names: set[str] = set()
-        for reg in (tool_registry, memory_tool_registry, plugin_registry):
+        for reg in (tool_registry, memory_tool_registry):
             if reg:
                 names.update(reg.keys())
         names.update(extra_names or ())

@@ -144,7 +144,7 @@ _MUTATING_DEV_TOOLS = frozenset({
 })
 
 class ToolLayer(ProxyLayer):
-    """負責動態裝配模型可使用的工具 (Builtin, Memory, Plugins) (SOLID - SRP)。
+    """負責動態裝配模型可使用的工具 (Builtin, Memory, MCP) (SOLID - SRP)。
 
     實作動態權限管理 (Tiered Permissions) 與分級授權 (AuthLevel)。
     """

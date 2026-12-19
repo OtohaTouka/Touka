@@ -189,8 +189,6 @@ BUSINESS_LAYER_CASES = [
     ("scripts/ToukaDispatch.py", False),
     # 含 .. 比對不了，照舊只看 /src/
     (str(Path("ToukaHeartbeat") / ".." / "tests" / "a.py"), False),
-    # 命令列工具刻意不掃（禁令 7）
-    ("ToukaProxy/plugin_manager.py", False),
 ]
 
 

@@ -223,7 +223,6 @@ class Settings(BaseSettings):
     # （native 與單一映像容器佈局適用同一條規則）
     DISPATCH_SERVER_PATH: str = ""
     # Tool & UI Settings
-    PLUGIN_DIR: Path | None = None
     TOOL_BASE_URL: str | None = None
     UI_DEFAULT_URL: str = "http://localhost:3001"
 
@@ -517,7 +516,6 @@ HOST_WORKSPACE_ROOT = settings.HOST_WORKSPACE_ROOT
 DEFAULT_WORKSPACE_ROOT = HOST_WORKSPACE_ROOT
 HEARTBEAT_EXTERNAL_URL = settings.HEARTBEAT_EXTERNAL_URL
 HEARTBEAT_TOKEN = settings.HEARTBEAT_TOKEN
-PLUGIN_DIR = settings.PLUGIN_DIR
 TOOL_BASE_URL = settings.TOOL_BASE_URL
 
 

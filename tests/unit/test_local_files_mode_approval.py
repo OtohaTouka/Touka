@@ -102,7 +102,6 @@ def _executor(handler: Any) -> ToolExecutor:
         protocol_manager=None,
         tool_registry={"local_files": handler},
         memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
 

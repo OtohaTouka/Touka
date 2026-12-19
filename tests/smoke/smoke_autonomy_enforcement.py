@@ -95,7 +95,6 @@ async def run_autonomy_enforcement_smoke_test():
             "custom_connection": False,  # 直接呼叫 handler：明寫不是自訂連線（R-3b ① L4）
             "tool_registry": {},
             "memory_tool_registry": {},
-            "plugin_registry": {},
             "request_id": "test-autonomy-req",
             "is_toukasoul": True
         }

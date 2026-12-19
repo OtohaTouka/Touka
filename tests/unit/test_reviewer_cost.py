@@ -196,7 +196,7 @@ def _executor(monkeypatch: pytest.MonkeyPatch, completer: CountingCompleter) -> 
     monkeypatch.setattr(permission_service, "evaluate_policy", _POLICY.evaluate)
     return ToolExecutor(
         protocol_manager=None, tool_registry={"execute_command": recorder},
-        memory_tool_registry={}, plugin_registry={}, enforce_advertised=False,
+        memory_tool_registry={}, enforce_advertised=False,
     )  # fmt: skip
 
 

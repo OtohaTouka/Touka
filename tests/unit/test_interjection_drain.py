@@ -69,7 +69,7 @@ def quiet(monkeypatch):
 
 def _ctx(rid: str, **extra: Any) -> dict:
     return {"protocol_manager": MagicMock(get_all_tools=AsyncMock(return_value=[])),
-            "tool_registry": {}, "memory_tool_registry": {}, "plugin_registry": {},
+            "tool_registry": {}, "memory_tool_registry": {},
             "request_id": rid, "t0": 0.0, "agent_id": "Sumi", "identity": _IDENTITY,
             "provider": "Grok", "url": "https://api.x.test/v1/chat/completions",
             "api_key": "fake-key", "custom_connection": False, "session_id": _SID,

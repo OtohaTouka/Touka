@@ -59,7 +59,6 @@ def _ctx(tag: str, **extra) -> dict:
         "protocol_manager": MagicMock(get_all_tools=AsyncMock(return_value=[])),
         "tool_registry": {},
         "memory_tool_registry": {},
-        "plugin_registry": {},
         "request_id": f"req-nocache-{tag}",
         "t0": 0.0,
         "agent_id": "Sumi",

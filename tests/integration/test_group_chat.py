@@ -61,7 +61,6 @@ async def test_toukagroup_alias_dispatch_flow(client, mock_identity_service):
     with patch("src.services.dispatchers.group.get_stream_generator", side_effect=mock_gen), \
          patch("src.services.dispatchers.group.get_active_brain", return_value="gemini-1.5-flash"), \
          patch("src.services.dispatchers.group.record_working_brain"), \
-         patch("src.services.models.manager.ModelManager.get_model_ids", return_value=["Alice"]), \
          patch("src.services.group_router.soul_service") as mock_souls, \
          patch("src.services.resource_manager.resource_manager.read_json") as mock_read:
         
@@ -90,8 +89,7 @@ async def test_toukagroup_invalid_alias_graceful_fail(client, mock_identity_serv
     mock_registry = {"Alice": ["Ember"]}
     mock_whitelist = {"ToukaSoul": {"Ember": "Alice"}}
 
-    with patch("src.services.models.manager.ModelManager.get_model_ids", return_value=["Alice"]), \
-         patch("src.services.resource_manager.resource_manager.read_json") as mock_read:
+    with patch("src.services.resource_manager.resource_manager.read_json") as mock_read:
         
         mock_read.side_effect = [mock_registry, mock_whitelist]
         

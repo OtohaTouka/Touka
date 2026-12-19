@@ -733,7 +733,6 @@ async def test_executor_refuses_a_fake_comment_without_running_it(monkeypatch, t
         protocol_manager=None,
         tool_registry={tool: _never_called},
         memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
     schemas = [s for s in builtin_tools_schema if s["function"]["name"] == tool]

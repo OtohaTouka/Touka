@@ -98,7 +98,7 @@ async def _execute(
     name: str, args: dict[str, Any], *, incognito: bool, listed: frozenset[str]
 ) -> str:
     """Run one call through the model-loop executor (real roles, real .example policy)."""
-    executor = ToolExecutor(None, {name: tool_registry[name]}, {}, {}, enforce_advertised=True)
+    executor = ToolExecutor(None, {name: tool_registry[name]}, {}, enforce_advertised=True)
     ctx = _context(
         incognito=incognito,
         auth_level="Manual",

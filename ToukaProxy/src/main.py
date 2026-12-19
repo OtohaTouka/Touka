@@ -143,7 +143,6 @@ from .services.subagent_results import prune_expired_results
 from .services.subagent_runs import prune_expired_runs
 from .services.zone_file_response import zone_file_response
 from .tools.builtin import builtin_tools_schema, tool_registry
-from .tools.plugin_loader import load_plugins
 from .utils.async_db import init_db_async, session_service
 from .utils.task_utils import cancel_all_background_tasks, spawn_logged
 from .utils.ui_origin import UI_ORIGIN_POLICY, log_ignored_settings
@@ -250,7 +249,6 @@ def _current_workload_policy_snapshot() -> dict[str, Any]:
 
 SYSTEM_DEGRADED = False
 DEGRADED_REASON = ""
-plugin_schemas, plugin_registry = [], {}
 memory_tools_schema, memory_tool_registry = [], {}
 
 
@@ -308,8 +306,7 @@ def build_base_context() -> dict:
 
     lifespan 存入 ``app.state.context``；計分卡 CLI（scripts/run_scorecard.py）亦呼叫此函式
     建構同一份 base context → 單一來源、與生產不漂移（ADR-0101）。含同步可得的部分
-    （記憶工具、內建工具、protocol_manager、註冊表、降級旗標）；plugins 由 lifespan 於啟動時
-    非同步載入後補上（CLI 無 plugins／未連線 MCP，當前計分卡情境不需要）。
+    （記憶工具、內建工具、protocol_manager、註冊表、降級旗標）。
     """
     return {
         "anthropic_client": anthropic_client,
@@ -318,8 +315,6 @@ def build_base_context() -> dict:
         "builtin_tools_schema": builtin_tools_schema,
         "memory_tool_registry": memory_tool_registry,
         "memory_tools_schema": memory_tools_schema,
-        "plugin_registry": plugin_registry,
-        "plugin_schemas": plugin_schemas,
         "system_degraded": SYSTEM_DEGRADED,
         "degraded_reason": DEGRADED_REASON,
     }
@@ -376,7 +371,6 @@ async def _lifespan_runtime(
     resources: _LifespanResources,
 ) -> AsyncIterator[None]:
     """管理應用程式生命週期 (Startup & Shutdown)。"""
-    global plugin_schemas, plugin_registry
     oauth_bundle = None
     workload_bundle = None
 
@@ -561,13 +555,6 @@ async def _lifespan_runtime(
             logger.warning(f"⚠️ [Skill-MCP] {_w}")
     except Exception as e:
         logger.error(f"⚠️ 技能↔MCP 接線健檢失敗（略過）：{e}", exc_info=True)
-    plugin_schemas, plugin_registry = await load_plugins(
-        os.environ.get("PLUGIN_DIR", "src/plugins")
-    )
-
-    # 更新 Plugin 資訊到 Context
-    app.state.context["plugin_schemas"] = plugin_schemas
-    app.state.context["plugin_registry"] = plugin_registry
 
     async def initialize_and_verify_models() -> None:
         """初始化並驗證所有啟用的模型連線。"""

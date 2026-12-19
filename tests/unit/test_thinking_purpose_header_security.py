@@ -318,7 +318,6 @@ async def _main_turn(rig: Any, header: str | None) -> _MainClient:
     ctx.update({
         "auth_level": "Auto", "is_toukasoul": True, "anthropic_client": client,
         "tool_registry": {"execute_command": rig.execute}, "memory_tool_registry": {},
-        "plugin_registry": {},
         "advertised_tools": AdvertisedTools(native=frozenset({"execute_command"})),
         "user_intent": chat_intent([{"role": "user", "content": "跑測試"}]),
     })

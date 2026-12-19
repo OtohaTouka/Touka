@@ -67,7 +67,6 @@ def _executor(registry: dict[str, Any]) -> ToolExecutor:
         protocol_manager=None,
         tool_registry=registry,
         memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
 

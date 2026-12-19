@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import itertools
 import json
 import logging
@@ -132,6 +131,7 @@ from src.utils.turn_notices import (
 )
 
 if TYPE_CHECKING:
+    import asyncio
     from collections.abc import Awaitable, Callable, Mapping
 
     from src.models.policy import PolicyDecision
@@ -326,7 +326,7 @@ def _card_fields(
 
 
 def _card_reserved(server: str | None) -> frozenset[str]:
-    """執行時系統會蓋掉的鍵：MCP 只補 ``agent_id``，原生與外掛工具是注入的中繼參數。"""
+    """執行時系統會蓋掉的鍵：MCP 只補 ``agent_id``，內建與記憶工具是注入的中繼參數。"""
     return approval_flow.MCP_CARD_RESERVED if server else approval_flow.NATIVE_CARD_RESERVED
 
 
@@ -541,7 +541,6 @@ class ToolExecutor:
         protocol_manager: Any,
         tool_registry: dict[str, Any],
         memory_tool_registry: dict[str, Any],
-        plugin_registry: dict[str, Any],
         *,
         enforce_advertised: bool = True,
     ) -> None:
@@ -551,14 +550,12 @@ class ToolExecutor:
             protocol_manager: MCP 協議管理者.
             tool_registry: 核心工具註冊表.
             memory_tool_registry: 記憶工具註冊表.
-            plugin_registry: 外掛工具註冊表.
             enforce_advertised: 只執行這一輪列給模型的工具；預設開（舊審查報告甲-3），
                 只有人按的 ``/debug/execute`` 明寫關；建立後不能改.
         """
         self.protocol_manager = protocol_manager
         self.tool_registry = tool_registry
         self.memory_tool_registry = memory_tool_registry
-        self.plugin_registry = plugin_registry
         self._enforce_advertised = enforce_advertised
 
     @property
@@ -574,7 +571,7 @@ class ToolExecutor:
         ``advertised`` 是 ``execute_to_queue`` 從 ctx 讀的那一份（只讀一次，審批卡也用它）。
         """
         available = isinstance(advertised, AdvertisedTools)
-        if handler is None:  # 不是 builtin／memory／plugin：MCP 核對 (伺服器, 裸工具名)
+        if handler is None:  # 不是 builtin／memory：MCP 核對 (伺服器, 裸工具名)
             if available and server and advertised.permits_mcp(server, tool or ""):
                 return None
             registry = getattr(self.protocol_manager, "registry", None)
@@ -933,8 +930,6 @@ class ToolExecutor:
             handler_source, resolved_handler = "builtin", self.tool_registry[name]
         elif name in self.memory_tool_registry:
             handler_source, resolved_handler = "memory", self.memory_tool_registry[name]
-        elif name in self.plugin_registry:
-            handler_source, resolved_handler = "plugin", self.plugin_registry[name]
         else:
             handler_source, resolved_handler = None, None
         is_native = handler_source in {"builtin", "memory"}
@@ -967,7 +962,6 @@ class ToolExecutor:
         if (
             name not in self.tool_registry
             and name not in self.memory_tool_registry
-            and name not in self.plugin_registry
             and self.protocol_manager
             and hasattr(self.protocol_manager, "resolve_tool")
         ):
@@ -1353,14 +1347,6 @@ class ToolExecutor:
             t0_monotonic = get_monotonic_ms()  # 單調時鐘：量測純執行耗時
             if is_native:
                 res_data = await resolved_handler(**call_kwargs)
-                result_text = str(res_data)
-            elif handler_source == "plugin":
-                func = resolved_handler
-                res_data = (
-                    await func(**call_kwargs)
-                    if asyncio.iscoroutinefunction(func)
-                    else func(**call_kwargs)
-                )
                 result_text = str(res_data)
             elif self.protocol_manager and hasattr(self.protocol_manager, "resolve_tool"):
                 server_id, actual_tool = mcp_server, mcp_tool_name

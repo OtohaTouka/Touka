@@ -154,7 +154,6 @@ def _mcp_executor(monkeypatch: pytest.MonkeyPatch, mcp: _FakeMcp) -> ToolExecuto
         protocol_manager=mcp,
         tool_registry={},
         memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
 
@@ -1117,13 +1116,7 @@ async def test_complete_calls_and_tools_outside_the_list_are_not_checked(monkeyp
     assert len(recorder.calls) == 2
 
 
-async def test_plugin_and_memory_tools_with_the_same_name_are_not_checked(monkeypatch, hooks):
-    plugin_calls: list[dict[str, Any]] = []
-
-    async def plugin(**kwargs: Any) -> str:
-        plugin_calls.append(kwargs)
-        return "ok"
-
+async def test_memory_tool_with_the_same_name_is_not_checked(monkeypatch, hooks):
     memory = Recorder()
     _decide(monkeypatch, "ALLOW")
     monkeypatch.setattr(
@@ -1135,13 +1128,10 @@ async def test_plugin_and_memory_tools_with_the_same_name_are_not_checked(monkey
         protocol_manager=None,
         tool_registry={},
         memory_tool_registry={"write": memory},
-        plugin_registry={"edit": plugin},
         enforce_advertised=False,
     )
     await run_tool(executor, "write", {"path": "a"}, mode="YOLO")
-    await run_tool(executor, "edit", {"path": "a"}, mode="YOLO")
     assert len(memory.calls) == 1
-    assert len(plugin_calls) == 1
 
 
 def test_missing_required_error_only_knows_the_advertised_tools():

@@ -144,7 +144,7 @@
 - `DELETE /v1/souls/{soul_id}`：放開鎖之後，綁著這個名字（兩種寫法、舊格式）的機器人在 `bots.json` 設 `enabled: false`（token 不動），正在跑的停掉，其他機器人不停、不重啟。設定讀不出來或寫不進去照常成功，`skipped` 多一個 `"bots"`；排程沒清成（名字還有人用、連不上、逾時）也多一個 `"schedules"`（PR 1 時只記警告）。回應最多約 25 秒。
 - `POST /v1/souls` 與 `POST /v1/souls/{soul_id}`（用編輯建立新資料夾）：名字不屬於任何代理人時，排程之後同樣停用；`bots.json` 讀不出來或寫不進去回 500 `SYSTEM_ERROR`，什麼都不建。
 - SNS：被停用（或整批重載換掉）的機器人轉來的訊息，閘道一律回 `SESSION_SCOPE_MISMATCH`（外人看到「內部錯誤」）。
-- `GET`／`POST /v1/bots`：行為不變；讀改寫和停用共用一把程序內鎖。存檔的整批重載每個舊機器人最多等 10 秒，舊機器人一開始就不再轉訊息。
+- `GET`／`POST /v1/bots`：讀不出 `bots.json` 時照 §1.6 的規則拒絕，不當成沒有機器人；讀改寫和停用共用一把程序內鎖。存檔的整批重載每個舊機器人最多等 10 秒，舊機器人一開始就不再轉訊息。
 - 沒有新端點、新錯誤碼；OpenAPI 只有 `DELETE /v1/souls/{soul_id}` 的說明文字改變。
 
 ## SNS 外人只叫得到機器人擁有者的靈魂；拿掉 Telegram `/switch`（2026-11-21，ADR-0327）
@@ -605,7 +605,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 
   | 情況 | `error_class` | `reason` |
   |---|---|---|
-  | 完全找不到（不是 builtin／memory／plugin，解析出的 MCP 伺服器不在 registry、清單上也沒有任何一對用這台） | `resource_not_found` | （無） |
+  | 完全找不到（不是 builtin／memory，解析出的 MCP 伺服器不在 registry、清單上也沒有任何一對用這台） | `resource_not_found` | （無） |
   | 這一輪的清單不可用（缺失或型別不對；接線問題，伺服器記 error log） | `internal_error` | `advertised_tools_unavailable` |
   | 這一輪沒列出 | `permission_denied` | `not_advertised` |
   | 列出了，但這是使用者各自授權（`oauth_user`）的 MCP，而這次不是人在場、和靈魂的前景對話（心跳、SNS、群聊成員、子代理、派工等；ADR-0281 T1 的第二層防線，排在審查員與審批卡之前、不寫同意紀錄） | `permission_denied` | `user_scoped_mcp_unavailable` |
@@ -614,7 +614,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - 舊名工具（`bash`、`vault_tools`、`project_tools`、`update_my_soul`、`sns_control` 與四個演化舊名）：它的後繼正式工具**全部**在這一輪清單上才放行，不看參數裡的 action（對應表 `tools/builtin/__init__.py` 的 `LEGACY_ADVERTISED_SUCCESSORS`）。舊名各自的角色權限照舊。
 - MCP：核對（伺服器, 裸工具名）這一對。`connect_mcp_server` 掛上的伺服器，下一輪對話才列出（背景執行是下一次脈衝），同一輪叫回 `not_advertised`。伺服器當下沒連上時同樣回 `not_advertised`，不會現場連線。
 - 使用者各自授權的 MCP（ADR-0281 T1）：只在人在場、和靈魂的前景對話時，ToolLayer 為 `oauth_user` 的伺服器帶身分列出（先做只讀的授權查詢，沒授權不連；第一次連線最多等 5 秒，逾時這一輪不列；連線還在跑或失敗後 60 秒內這一輪直接略過）；其他情況、`oauth_client_credentials` 與 enterprise 一律不列。還沒連線的共享 MCP 不列成工具，名字寫在每輪會變動的 `<mcp_unavailable>` 區塊。
-- 靈魂與自訂模型的工具清單（`enabled_tools`，ADR-0281 T2）：比對只用 `utils/soul_tool_selection.py`。內建與記憶工具比名稱；MCP 只認恰好一個斜線的 `伺服器/工具`，比（伺服器, 工具）這一對；舊長名 `伺服器__工具` 照舊比廣告名；舊短名、只寫伺服器名、含萬用字元、兩個以上斜線都不生效（舊短名只在靈魂自己的執行檢查，每個靈魂記一次警告）。外掛（plugin）照舊不列。`/v1/tools_stats` 的 MCP 條目附加 `server`、`tool` 欄位給畫面存檔用。
+- 靈魂與自訂模型的工具清單（`enabled_tools`，ADR-0281 T2）：比對只用 `utils/soul_tool_selection.py`。內建與記憶工具比名稱；MCP 只認恰好一個斜線的 `伺服器/工具`，比（伺服器, 工具）這一對；舊長名 `伺服器__工具` 照舊比廣告名；舊短名、只寫伺服器名、含萬用字元、兩個以上斜線都不生效（舊短名只在靈魂自己的執行檢查，每個靈魂記一次警告）。`/v1/tools_stats` 的 MCP 條目附加 `server`、`tool` 欄位給畫面存檔用。
 - 子代理：用自己組裝出的清單，不沿用父代理；`dispatch_subagent` 與 `dispatch_subagent_group` 從請求與清單都拿掉。
 - 成對的工具一起開：`execute_command` 的非同步流程會叫模型之後呼叫 `get_command_result` 取結果（`tools/terminal.py`）。工具清單勾了 `execute_command` 而且它真的列出時，`get_command_result`、`stop_command` 與 `cite_owner_message`（ADR-0357，還要符合它自己的列出條件）一起列出（ADR-0281 T2 的 `TOOL_COMPANIONS`）；它們照樣先經過政策與角色權限，舊名 `bash` 不帶。兩個派工工具同樣帶上 `read_subagent_output`（ADR-0359）。`/v1/tools_stats` 的 `tool_companions` 給畫面標示。
 - `/v1/debug/execute`：人按的執行，不核對清單（行為不變）。
@@ -718,7 +718,7 @@ ABI≥4 但 Fast Open 或 MPTCP 沒關時，上表前兩列改成 `none`（`net_
   另外：`kernel_outdated` 也表示 READY 的 kernel 和原始碼不同；`landlock_abi_too_old` 也表示執行器的 ABI 小於 3；`probe_pending` 也表示第一次健康檢查還沒完成。
 - `GET /isolation`（也有 `/v1/isolation`，`require_authenticated`；沒登入 401）：走 `ensure_ready`，回 `IsolationStatusResponse`：`level`、`expected`、`reason`、`detail`、`features`、`local`（`status`、`abi`、`reason`、`net`）、`local_issue`、`executor`（只有 `abi`、`net`，沒有可用執行器時是 null）、`block_ports_issue`、`repairs`（自癒計數：`attempted`、`repaired`、`refused_outside`、`refused_protected`、`refused_not_owner`、`nothing_changed`、`throttled`、`retried`、`retry_failed`、`permission_relock`、`denied_burst`、`window_resets_at`；不是 Linux 時是 null）。不帶路徑、roots、權杖、digest、`boot_id`、金鑰與代理人 ID。
 - `GET /health`、`GET /system_health`（含 `/v1`）多 `system_notices`：`[{"code", "level"}]`，目前的代碼是 `autonomy_config_unreadable`、`auth_policies_unreadable`（都是 `warning`），文字由前端翻譯。`autonomy.json` 讀不到時 `status` 也是 `degraded`（沒有另外的欄位），`GET /v1/autonomy` 回的是暫代的最嚴值，這時 `POST /v1/autonomy` 照收到的整份寫檔並清掉 `autonomy_config_unreadable`（原檔被蓋掉；前端沒有擋存檔）；啟動時讀不到 `auth_policies.json`（`OSError`）時政策維持未載入、所有工具都拒絕，`permission_config_degraded_reason` 是 `auth_policies_unreadable`。
-- MCP 設定（`server_config.json`、`mcp_hub.json`）存在卻讀不到時，安裝、同步與建立回 `PERSISTENCE_ERROR`、不改檔；設定資料夾列不出來時啟動健檢中止。
+- 設定檔存在卻讀不出來時，讀取與存檔照 §1.6 的規則拒絕、不改檔（ADR-0361）；設定資料夾列不出來時啟動健檢中止。
 - 封鎖埠多了從 Settings 的上游 URL、`connections.json` 全部條目、路由快照與 MCP registry 推得的非公網主機埠（80、443、53 除外；非公網只看字串、不查 DNS：IP 不是公網位址，或主機名是 `localhost`、單段名稱、`*.localhost`、`*.internal`、`*.local`、`*.home.arpa`，像 `nas.lan` 這類區網網域名不算），行程存活期間只增不減；`ModelManager.route_endpoints()`（唯讀）與 `reload_connections()`（設定快照匯入、啟動補檔、系統還原後呼叫）讓新連線立刻進名單。匯入含連線的設定快照後自訂模型路由先關閉，要重新掃描或重啟才恢復（同連線頁存檔）。系統還原失敗時（`routers/system.py` 的 except 分支，服務不重啟）也呼叫 `reload_connections()`，`connections.json` 沒變也一樣關閉自訂模型路由，要重新掃描或重啟。
 - 終端：隔離內（層級不是 `none`）的指令失敗、輸出有 Permission denied／EACCES 又出現封鎖埠時，給模型的輸出多一行 `[isolation] Port <埠> is blocked inside the sandbox …; use a different port.`。
 - 設定：`TOUKA_EXECUTOR_DIR`；執行器的資源上限 `TOUKA_EXECUTOR_MEM_LIMIT`、`TOUKA_EXECUTOR_PIDS_LIMIT`、`TOUKA_EXECUTOR_CPUS` 只給 compose 用（`.env.example` 有註解，預設 2g／512／2）。
@@ -789,7 +789,7 @@ ToolExecutor先依verified identity的RoleGrants核對實際native名稱（built
 模型指定identity/session/project/runtime值先移除，再採可信Context；runtime SSOT仍為EXECUTION_CONTEXT_KWARG_NAMES。
 只selected public入口拒絕未知/錯型別/非法日期，build_tool_error不回傳Pydantic原input或秘密。外部MCP與內部GDPR橋接保持原路徑。
 evolution timeout_override/max_storage_mb僅收緊驗證sandbox上限且只clamp一次；create_skill author僅metadata；ide_open_diff session自動注入。
-edit_soul沿既有0-based/min50/protected delete；dispatch_subagent_group每批最多8，同時最多4。
+edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與內容檢查（ADR-0361 決定 10）；dispatch_subagent_group每批最多8，同時最多4。
 研究工具三欄位與handler/schema不變；R2通用native角色grant執法適用其原角色權限。詳見[ADR-0228](adr/0228-native-tool-public-input-contracts.md)。
 
 本文件定義了 ToukaProxy 對外暴露的端點、資料結構以及單一事實來源 (SSOT)。本文件旨在作為系統整合參考，不包含內部實作細節。
@@ -832,8 +832,11 @@ edit_soul沿既有0-based/min50/protected delete；dispatch_subagent_group每批
 
 ### 1.6 MCP 配置端點安全 (M4/N3 fix) ⭐
 - **端點**: `GET/POST /mcp/ui/config`
-- **行為**：讀取磁碟上的 `server_config.json` 後**必須**經過 `MCPConfigResponse.model_validate()` 驗證。
-- **`MCPServerItem.command`** 加 `@field_validator` 拒絕 shell metachar (`; | & ` $ < > ( ) \n \r`)；惡意設定回傳空 `mcpServers: {}` 並記錄 WARNING。
+- **行為**：磁碟上的每一台都**必須**經過 `MCPServerItem.model_validate()` 驗證才回傳。
+- **`MCPServerItem.command`** 加 `@field_validator` 拒絕 shell metachar (`; | & ` $ < > ( ) \n \r`)；過不了的那台不回內容，只列在 `invalid_servers`（`name`、`where`、`kind`），其他台照常回。
+- **看不懂的條目（ADR-0361）**：POST 一律照原樣保留，`remove_invalid` 點名的才刪，`mcpServers` 裡同名的算修好；磁碟上要帶過去的欄位（工具限制、隔離、授權）自己寫錯時回 409，`where` 說是哪一個，不存檔。舊客戶端不送 `remove_invalid` 也會保留。
+- **設定檔讀不出來（ADR-0361；連線、機器人、群聊白名單、MCP 設定頁與 Hub 的安裝、創建、同步共用）**：內容讀不懂回 409 `CONFIG_UNREADABLE`（1313），`detail.file` 是檔名、`detail.where` 是位置；暫時讀不到回 `PERSISTENCE_ERROR`。都不改檔，也不帶檔案內容。
+- **靈魂的設定檔讀不出來（ADR-0361 決定 11）**：`GET /v1/souls` 那一筆 `config` 是 `{}`，`config_problem` 是 `broken`（內容壞了）或 `locked`（暫時打不開），正常是 `null`；`POST /v1/souls/{soul_id}` 內容壞掉時照送來的重建（壞檔留在 `.bak`、舊對話不失效），暫時打不開回 `PERSISTENCE_ERROR`、不寫。
 - **MCP 2026 合約（ADR-0198～0200／0221）**：現行 modern-only 的 runtime `ProtocolServerConfig` 與 wire `MCPServerItem` 只接受 `protocol_mode="2026-07-28"`；保留 `auth_mode`、`auth_profile_id`、`capability_policy`，移除 `sse_compat_enabled`。必須真送 `server/discover`，完整驗證 version／capabilities 後才 adopt；包含 `-32601 Method Not Found` 在內的 discovery 或 validation error 全部 fail-loud，不重連 legacy。
 - **舊 UI 防覆寫**：POST 只寫 client 明示欄位；舊版 UI 省略上述遷移欄位時，必須從磁碟既有條目 carry over，不得以 schema 預設把 OAuth／protocol policy 洗回預設值。帶 headers 的舊 remote runtime 條目保守推導 `auth_mode=static_headers`。
 - **`POST /mcp/hub/install` (N3 fix)**：必須帶有效 JWT；只接受 `Owner`、`admin` 角色安裝 MCP server。

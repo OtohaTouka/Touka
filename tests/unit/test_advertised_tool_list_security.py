@@ -385,13 +385,12 @@ async def test_a8_user_authorized_and_unconnected_servers_are_never_listed(tmp_p
     assert advertised.mcp == frozenset({("shared", "lookup")})
 
 
-async def test_a9_short_mcp_names_and_plugins_in_desired_tools_stay_unlisted():
-    """SoulStudio 存的是 MCP 短名、外掛名：Gate 1 比長名，從來不列（另開任務 T2）。"""
+async def test_a9_short_mcp_names_and_unknown_names_in_desired_tools_stay_unlisted():
+    """SoulStudio 存的是 MCP 短名、或已經沒有的工具（例如以前的外掛）：Gate 1 從來不列。"""
     protocols = _Protocols([_mcp("srv", "lookup")], ["srv"])
     ctx = _layer_ctx(
         protocol_manager=protocols,
         desired_tools=["read", "lookup", "my_plugin"],
-        plugin_schemas=[_native("my_plugin")],
     )
     advertised = await _assemble(_request(), ctx)
     assert advertised.mcp == frozenset()
@@ -549,11 +548,10 @@ def ordinary_bindings(monkeypatch):
 def _executor(
     tools: dict | None = None,
     *,
-    plugins: dict | None = None,
     protocols: Any = None,
     enforce: bool = True,
 ) -> ToolExecutor:
-    return ToolExecutor(protocols, tools or {}, {}, plugins or {}, enforce_advertised=enforce)
+    return ToolExecutor(protocols, tools or {}, {}, enforce_advertised=enforce)
 
 
 def _listed_ctx(
@@ -851,14 +849,6 @@ async def test_b11_model_arguments_cannot_supply_the_list(gates):
     result, events = await _call(_executor({"write": handler}), "write", _listed_ctx(), smuggled)
     _blocked(result, events, "permission_denied", "not_advertised")
     handler.assert_not_awaited()
-
-
-async def test_b12_plugin_is_blocked_even_in_yolo(gates):
-    plugin = AsyncMock(return_value="ran")
-    ctx = _listed_ctx({"read"}, auth="YOLO")
-    result, events = await _call(_executor(plugins={"my_plugin": plugin}), "my_plugin", ctx)
-    _blocked(result, events, "permission_denied", "not_advertised")
-    plugin.assert_not_awaited()
 
 
 async def test_b13_blocked_calls_still_count_as_attempted(gates):
@@ -1216,10 +1206,17 @@ def production_sources() -> dict[str, str]:
     return sources
 
 
+def test_tool_executor_takes_no_plugin_registry():
+    """外掛拿掉後只有內建與記憶兩個註冊表；舊呼叫多傳一個要直接出錯，不能默默錯位（ADR-0362）。"""
+    with pytest.raises(TypeError):
+        ToolExecutor(None, {}, {}, {})
+    with pytest.raises(TypeError):
+        ToolExecutor(None, {}, {}, plugin_registry={})
+
+
 def test_c2_c3_scan_covers_every_production_python_file(production_sources):
     """掃描範圍：ToukaProxy／ToukaMemory 底下所有正式 .py，不只 src。"""
     for rel in (
-        "ToukaProxy/plugin_manager.py",
         "ToukaProxy/scripts/__init__.py",
         "ToukaProxy/scripts/manage_backup.py",
         "ToukaMemory/scripts/reembed_memory.py",
@@ -1249,12 +1246,12 @@ def test_c2_switch_defaults_on_and_is_keyword_only():
     param = inspect.signature(ToolExecutor.__init__).parameters[_SWITCH]
     assert param.kind is inspect.Parameter.KEYWORD_ONLY
     assert param.default is True
-    assert ToolExecutor(None, {}, {}, {}).enforce_advertised is True
+    assert ToolExecutor(None, {}, {}).enforce_advertised is True
 
 
 async def test_c2_an_executor_built_without_the_switch_blocks_unlisted_tools(gates):
     handler = AsyncMock(return_value="ran")
-    executor = ToolExecutor(None, {"write": handler}, {}, {})
+    executor = ToolExecutor(None, {"write": handler}, {})
     result, events = await _call(executor, "write", _listed_ctx())
     _blocked(result, events, "permission_denied", "not_advertised")
     handler.assert_not_awaited()

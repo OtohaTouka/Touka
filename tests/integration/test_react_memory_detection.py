@@ -64,7 +64,6 @@ def _ctx(sid: str, rid: str):
         "protocol_manager": MagicMock(),
         "tool_registry": {},
         "memory_tool_registry": {},
-        "plugin_registry": {},
         "request_id": rid,
         "t0": 0.0,
         "agent_id": "MemAgent",

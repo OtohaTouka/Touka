@@ -25,7 +25,7 @@ from src.services.mcp_isolation_store import (
     origin_category,
 )
 from src.services.resource_manager import resource_manager
-from src.utils import mcp_tool_policy
+from src.utils import config_document, mcp_tool_policy
 from src.utils.mcp_official_map import official_hub_entry
 from src.utils.mcp_registry_entry import registry_item_to_hub_entry
 from src.utils.mcp_security import is_command_safe
@@ -48,21 +48,6 @@ _REGISTRY_PAGE_LIMIT = 100
 _REGISTRY_MAX_PAGES = 5
 
 # curated 條目 env 哨兵解析集中於 utils.mcp_sentinels（SSOT，install 與 connect 共用）。
-
-
-def _read_json_or_raise(path: str) -> dict | None:
-    """讀設定 JSON：不存在或壞檔回 None（同 read_json）；存在卻讀不到時拋 PERSISTENCE_ERROR。
-
-    讀不到時不可當成空的整份寫回：會刪掉其他條目，並清掉停用與工具政策（變寬）。
-    """
-    data = resource_manager.read_json(path)
-    if data is None and Path(path).exists():
-        try:
-            resource_manager.read_file_text(path)
-        except OSError as exc:
-            logger.warning("AUDIT: %s exists but cannot be read; refusing to rewrite it", path)
-            raise ToukaException(ErrorCode.PERSISTENCE_ERROR) from exc
-    return data
 
 
 def _claim_for_hub(
@@ -205,7 +190,9 @@ class MCPHubService:
             return {"status": "no_update", "synced": 0}
 
         # 保留本地策展 (first-party) 條目，使其不被外部清單覆寫
-        existing = _read_json_or_raise(self.hub_path) or {}
+        existing = config_document.read_for_update(
+            self.hub_path, lambda document: config_document.require_any_key(document, ("hub",))
+        )
         curated = [s for s in existing.get("hub", []) if s.get("source") == "curated"]
 
         # 策展優先合併 (以 name.lower() 為去重 key)；缺 name 的損毀條目跳過不中斷整批
@@ -258,13 +245,7 @@ class MCPHubService:
             return {"status": "invalid_entry", "hub_id": hub_id}
 
         # 3. 讀取現有伺服器配置
-        config: dict = {"mcpServers": {}}
-        data = _read_json_or_raise(self.config_path)
-        if data:
-            config = data
-
-        if "mcpServers" not in config:
-            config["mcpServers"] = {}
+        config = self._read_config()
 
         # 4. 組裝並寫入配置
         # Key 由 name 衍生（去空格），避免 ID 前綴污染（SSOT：derive_server_key）。
@@ -321,11 +302,13 @@ class MCPHubService:
 
     def get_server_names(self) -> set[str]:
         """回傳 server_config.json 目前已註冊的 server 名稱集合。"""
-        data = _read_json_or_raise(self.config_path)
-        if not data:
-            return set()
-        servers = data.get("mcpServers", {})
-        return set(servers.keys()) if isinstance(servers, dict) else set()
+        return set(self._read_config()["mcpServers"])
+
+    def _read_config(self) -> dict:
+        """要加一台再寫回的整份設定；讀不出來時丟例外，個別寫錯的條目照原樣留著（ADR-0361）。"""
+        config = config_document.read_for_update(self.config_path, config_document.mcp_servers)
+        config.setdefault("mcpServers", {})
+        return config
 
     def register_server(
         self,
@@ -346,12 +329,7 @@ class MCPHubService:
         if not is_command_safe(command):
             raise ToukaException(ErrorCode.VALIDATION_ERROR)
 
-        config: dict = {"mcpServers": {}}
-        data = _read_json_or_raise(self.config_path)
-        if data:
-            config = data
-        if "mcpServers" not in config:
-            config["mcpServers"] = {}
+        config = self._read_config()
 
         # 整條目重寫：同名重註冊不得抹掉該台既有的政策欄位（ADR-0195）。
         existing = config["mcpServers"].get(name)

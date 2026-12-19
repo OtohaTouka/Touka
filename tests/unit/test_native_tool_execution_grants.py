@@ -30,7 +30,7 @@ async def test_ungranted_native_never_reaches_handler_even_when_pac_allows(
     monkeypatch.setattr("src.services.tool_executor.permission_service", gate)
     monkeypatch.setattr("src.services.tool_executor.soul_service.is_toukasoul", lambda _: False)
     handler = AsyncMock(return_value="unexpected backend call")
-    executor = ToolExecutor(None, {"memory_tools": handler}, {}, {}, enforce_advertised=False)
+    executor = ToolExecutor(None, {"memory_tools": handler}, {}, enforce_advertised=False)
     result = await executor.execute_to_queue(
         "memory_tools",
         {"action": "query"},
@@ -71,7 +71,7 @@ async def test_native_owner_grants_aliases_and_duplicate_precedence(
         AsyncMock(return_value="wrong duplicate"),
     )
     protocol = MagicMock()
-    executor = ToolExecutor(protocol, {name: builtin}, {name: memory}, {}, enforce_advertised=False)
+    executor = ToolExecutor(protocol, {name: builtin}, {name: memory}, enforce_advertised=False)
     args = (
         {"action": "query"} if name == "memory_tools" else {"action": "list", "vault": "personal"}
     )
@@ -93,9 +93,8 @@ async def test_native_owner_grants_aliases_and_duplicate_precedence(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("branch", ["mcp", "plugin"])
 async def test_non_native_keeps_existing_authorization_path(
-    monkeypatch: pytest.MonkeyPatch, branch: str
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     gate = MagicMock()
     gate.get_tool_action_param.return_value = None
@@ -105,14 +104,7 @@ async def test_non_native_keeps_existing_authorization_path(
     protocol = MagicMock()
     protocol.resolve_tool.return_value = ("server", "remote")
     protocol.registry.get_server.return_value = None  # 不是 vault-jailed（ADR-0293 提早拒絕）
-    handler = AsyncMock()
-    executor = ToolExecutor(
-        protocol,
-        {},
-        {},
-        {"remote": handler} if branch == "plugin" else {},
-        enforce_advertised=False,
-    )
+    executor = ToolExecutor(protocol, {}, {}, enforce_advertised=False)
     result = await executor.execute_to_queue(
         "remote",
         {},
@@ -122,11 +114,8 @@ async def test_non_native_keeps_existing_authorization_path(
     )
     assert "permission_denied" in result
     gate.resolve_grants.assert_not_called()
-    handler.assert_not_called()
-    if branch == "mcp":
-        gate.is_mcp_tool_allowed.assert_called_once()
-    else:
-        gate.is_mcp_tool_allowed.assert_not_called()
+    protocol.call_tool_on_server.assert_not_called()
+    gate.is_mcp_tool_allowed.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -145,7 +134,7 @@ async def test_invalid_action_stays_safe_with_real_pac_model(
     gate.evaluate_policy.side_effect = policy.evaluate
     monkeypatch.setattr("src.services.tool_executor.permission_service", gate)
     handler = AsyncMock()
-    executor = ToolExecutor(None, {"memory_tools": handler}, {}, {}, enforce_advertised=False)
+    executor = ToolExecutor(None, {"memory_tools": handler}, {}, enforce_advertised=False)
     result = await executor.execute_to_queue(
         "memory_tools",
         {"action": action},

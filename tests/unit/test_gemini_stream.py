@@ -121,7 +121,7 @@ async def test_status_error_text_is_pinned(monkeypatch, stream, endpoint):
 
 def _loop_ctx(rid: str, **extra: Any) -> dict:
     return {**_CTX, "protocol_manager": MagicMock(get_all_tools=AsyncMock(return_value=[])),
-            "tool_registry": {}, "memory_tool_registry": {}, "plugin_registry": {},
+            "tool_registry": {}, "memory_tool_registry": {},
             "request_id": rid, "t0": 0.0, "identity": AgentIdentity.for_role("Sumi", "Owner"),
             **extra}
 

@@ -165,7 +165,7 @@ def _member_ctx(advertised: AdvertisedTools) -> PipelineContext:
 async def test_a_member_calling_a_builtin_tool_is_refused_by_its_missing_role() -> None:
     """就算清單上有（實際不會有），成員身分沒有角色，內建工具在角色檢查就被擋下。"""
     handler = AsyncMock(return_value="ran")
-    executor = ToolExecutor(None, {"read": handler}, {}, {}, enforce_advertised=True)
+    executor = ToolExecutor(None, {"read": handler}, {}, enforce_advertised=True)
     result = await _call(executor, "read", _member_ctx(AdvertisedTools(native=frozenset({"read"}))))
     assert result["error_class"] == tool_errors.PERMISSION_DENIED
     assert result["reason"] == "native_tool_rbac"
@@ -174,7 +174,7 @@ async def test_a_member_calling_a_builtin_tool_is_refused_by_its_missing_role() 
 
 async def test_a_member_calling_an_mcp_tool_is_refused_by_the_empty_list() -> None:
     protocols = _Protocols()
-    executor = ToolExecutor(protocols, {}, {}, {}, enforce_advertised=True)
+    executor = ToolExecutor(protocols, {}, {}, enforce_advertised=True)
     result = await _call(executor, "srv__lookup", _member_ctx(AdvertisedTools()))
     assert result["error_class"] == tool_errors.PERMISSION_DENIED
     assert result["reason"] == "not_advertised"

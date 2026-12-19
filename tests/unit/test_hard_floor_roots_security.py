@@ -23,7 +23,7 @@ from src.models.policy import PolicyContext
 from src.models.safety import AuthPoliciesConfig
 from src.services import resource_manager as rm_module
 from src.services.isolation.executor_session import PROJECT_ROOT_NAME
-from src.utils import hard_floor
+from src.utils import hard_floor, time_utils
 from src.utils.hard_floor import classify_hard_floor, mounts_separate
 
 from tests.support.zone_roots import point_zone_roots
@@ -185,9 +185,15 @@ def test_workspace_without_touka_only_guards_itself(layout, monkeypatch):
         f"rm -rf {ws}/src",
         f"grep -rn TODO {ws}",
         f"git -C {ws}/src checkout -- .",
+        f"find {ws} -exec ls {{}} + ; rm build/x",  # find 只是看，刪的是別的東西
     ):
         assert _floor(command) is None, command
-    for command in (f"rm -rf {ws}", f"mv {ws} {ws}-old", f"Remove-Item -Recurse -Force {ws}"):
+    for command in (
+        f"rm -rf {ws}",
+        f"mv {ws} {ws}-old",
+        f"Remove-Item -Recurse -Force {ws}",
+        f"find {ws} '(' -type f ')' -delete",
+    ):
         assert _floor(command) == "F4", command
 
 
@@ -251,6 +257,75 @@ def test_find_delete_under_protected_root_is_a_write(layout):
     assert _floor("find ToukaMemory -name *.py -delete") == "F4"
     assert _floor(layout.fill("find {ws}/src -name *.py -delete")) == "F4"
     assert _floor(layout.fill("find {ws}/src -exec shred {{}} +")) == "F4"
+
+
+# 括號、``{}``、``\\;`` 是 find 的參數：切成小段時，後面的 -delete 和起點不在同一段
+_FIND_SPLIT = [
+    ("find ~ '(' -type f ')' -delete", "F7"),
+    ('find . "(" -type f -o -type l ")" -delete', "F7"),
+    ("find . -type f -exec ls {{}} + -delete", "F7"),
+    ("find ~ \\( -type f \\) -delete", "F7"),
+    ("find ~ -exec ls {{}} \\; -exec rm {{}} +", "F7"),
+    # 反斜線接換行是同一行；heredoc 內文的撇號不是引號
+    ("find ~ '(' -type f ')' \\\n-delete", "F7"),
+    ("find ~ '(' -type f ')' \\\r\n  -delete", "F7"),
+    ("find ~ -exec ls {{}} + -exec \\\n rm {{}} +", "F7"),
+    ("cat > a.txt <<'EOF'\nIt's here\nEOF\nfind ~ '(' -type f ')' -delete", "F7"),
+    ("find ~ '!' '(' -type d ')' -exec rm {{}} ';'", "F7"),
+    ("cd x && (cd y; find . '(' -type f ')' -delete)", "F7"),
+    ("if true; then find ~ '(' -type f ')' -delete; fi", "F7"),
+    ("sudo -u root find ~ '(' -type f ')' -delete", "F7"),
+    ("bash -c \"find ~ '(' -type f ')' -delete\"", "F7"),
+    ("echo $(find ~ '(' -type f ')' -delete)", "F7"),
+    ("echo `find ~ '(' -type f ')' -delete`", "F7"),
+    ("find {ws} '(' -type f ')' -delete", "F4"),
+    ("find {ws} -exec ls {{}} \\; -delete", "F4"),
+    ("find {ws} -exec ls {{}} + -exec rm {{}} +", "F4"),
+    ("find {data}/x '(' -type f ')' -delete", "F1"),
+]
+
+
+@pytest.mark.parametrize(("template", "category"), _FIND_SPLIT)
+def test_find_is_read_as_one_command(layout, template: str, category: str):
+    command = layout.fill(template)
+    assert _floor(command) == category
+    decision = _yolo(command)
+    assert decision.effect in {"HUMAN_ONLY", "DENY"}
+    assert decision.metadata["hard_floor"] == category
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "find build '(' -type f ')' -delete",
+        "find D:\\proj\\build -type f -delete",
+        "find ./build -exec ls {} + -delete",
+        "find . '(' -name '*.pyc' -o -name '*.pyo' ')' -delete",
+        "find . -type f -exec grep -l x {} +",
+        "echo \"find ~ '(' -type f ')' -delete\"",
+    ],
+)
+def test_ordinary_find_commands_stay_allowed(command: str):
+    assert _floor(command) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "find ~ '(' " + "-name a -o " * 5000 + "-type f ')' -delete",
+        "find ~ " + "'(' " * 15000 + "-delete",
+        "echo " + "$(find ~ " * 6000 + "-delete" + ")" * 6000,
+        "find ~ -delete; " * 4000,
+        'bash -c "find ~ -delete" ' * 2500,
+        # 每個 -c 都指到同一段：同一段只拆一次
+        f"bash {'-c ' * 16}\"bash {'-c ' * 16}'find ~ -delete{' -name x' * 5000}'\"",
+    ],
+    ids=["options", "parens", "nested", "statements", "inline", "repeated-c"],
+)
+def test_reading_find_stays_fast(command: str):
+    started = time_utils.get_monotonic_ms()
+    assert _floor(command) is not None
+    assert time_utils.get_monotonic_ms() - started < 5000
 
 
 def test_powershell_with_file_script_is_not_expanded():

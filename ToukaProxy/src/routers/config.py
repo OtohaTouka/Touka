@@ -18,6 +18,7 @@ from src.services.hooks.lifecycle import notify_config_change
 from src.services.model_manager import model_manager
 from src.services.providers import registry
 from src.services.step_up_service import check_global_change
+from src.utils.atomic_file import replace_env_text
 from src.utils.env_line import safe_env_key, safe_env_value
 from src.utils.secrets import MASK as _MASK  # 遮罩 SSOT（向後相容別名）
 from src.utils.secrets import mask_value as _mask_value
@@ -170,8 +171,7 @@ async def update_env(
             current = _read_env_text(env_path)
             refused = _unchecked_model_change(current, update.settings, checked)
             if not refused:
-                with env_path.open("w", encoding="utf-8") as f:
-                    f.write(_merge_env_text(current, update.settings))
+                replace_env_text(env_path, _merge_env_text(current, update.settings))
     except Exception as e:
         # E#21：原始例外（含檔案系統路徑等內部細節）只進 server log（exception 附完整 traceback），
         # 不回傳給呼叫端。

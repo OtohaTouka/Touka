@@ -94,7 +94,6 @@ async def test_manage_dups_resolve_uses_distinct_public_operation(
 ) -> None:
     identity = AgentIdentity.for_role(agent_id="DebugAgent", role="Owner")
     manager = create_autospec(MemoryManager, instance=True)
-    manager.normalize_agent_id.return_value = identity.agent_id
     manager.find_duplicates.return_value = []
     manager.resolve_duplicate.return_value = "archived selected fact"
     monkeypatch.setattr(memory_gateway, "_global_manager", manager)

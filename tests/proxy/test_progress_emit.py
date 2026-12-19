@@ -99,7 +99,6 @@ async def test_claude_handler_emits_react_slots_progress():
         "protocol_manager": MagicMock(),
         "tool_registry": {"vault_tools": AsyncMock(return_value="ok")},
         "memory_tool_registry": {},
-        "plugin_registry": {},
         "request_id": request_id,
         "t0": 0.0,
         "agent_id": "Charlie",
@@ -173,7 +172,6 @@ async def test_tool_executor_emits_repair_progress(monkeypatch):
         protocol_manager=None,
         tool_registry={"bash": fake_bash},
         memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
     ctx = {
@@ -298,7 +296,6 @@ async def test_claude_handler_emits_token_usage():
         "protocol_manager": MagicMock(),
         "tool_registry": {},
         "memory_tool_registry": {},
-        "plugin_registry": {},
         "request_id": request_id,
         "t0": 0.0,
         "agent_id": "Charlie",
@@ -355,7 +352,6 @@ async def test_tool_executor_passes_emit_channel(monkeypatch):
         protocol_manager=None,
         tool_registry={"mytool": fake_tool},
         memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
     ctx = {

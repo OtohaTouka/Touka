@@ -9,6 +9,7 @@ from src.adapters.telegram_bot import TelegramAdapter
 from src.config import get_config_dir
 from src.services.resource_manager import resource_manager
 from src.utils.agent_spellings import legacy_spellings
+from src.utils.config_document import BadShapeError, place, read_for_update, require_any_key
 
 if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
@@ -22,6 +23,23 @@ BOT_STOP_SECONDS = 10.0
 # bots.json 的讀改寫（禁令 21；ADR-0326）：設定頁的讀取遷移、存檔與停用共用。讀與寫都是同步程式、
 # 中間沒有 await；Proxy 只跑單一程序（compose 不給 --workers），所以和 users.json 一樣用程序內鎖。
 _config_lock = threading.Lock()
+
+
+def _check_lists(document: dict[str, Any]) -> None:
+    """兩個平台有寫的話都要是清單；停用只改得到自己認得的條目，其他照原樣寫回，所以只查到這裡."""
+    for platform in _PLATFORMS:
+        if not isinstance(document.get(platform, []), list):
+            raise BadShapeError(platform)
+
+
+def _check_entries(document: dict[str, Any]) -> None:
+    """設定頁整份重寫：另外要認得每一筆，而且不能只有打錯字的平台。少幾個欄位照樣收."""
+    require_any_key(document, _PLATFORMS)
+    _check_lists(document)
+    for platform in _PLATFORMS:
+        for index, entry in enumerate(document.get(platform, [])):
+            if not isinstance(entry, dict):
+                raise BadShapeError(place((platform, index)))
 
 
 def flatten_agent_id(value: Any) -> str:
@@ -101,16 +119,9 @@ class BotService:
         resource_manager.make_dir(self.config_path.parent)
         resource_manager.write_json(self.config_path, config)
 
-    def _read_for_update(self) -> dict[str, Any] | None:
-        """停用用的嚴格讀取：沒有檔案回空設定；讀不出來或形狀不對回 None（不能當成沒有機器人）."""
-        if not resource_manager.exists(self.config_path):
-            return {"discord": [], "telegram": []}
-        data = resource_manager.read_json(self.config_path)
-        if not isinstance(data, dict):
-            return None
-        if any(not isinstance(data.get(p, []), list) for p in _PLATFORMS):
-            return None
-        return data
+    def read_for_page(self) -> dict[str, Any]:
+        """設定頁讀取與存檔用：沒有檔案回空設定；讀不出來或形狀不對就丟固定錯誤（ADR-0361）."""
+        return read_for_update(self.config_path, _check_entries)
 
     def disable_bots_for(self, identity: "AgentIdentity") -> BotsDisabled:
         """關掉綁著這個名字（兩種寫法）的機器人，正在跑的標停用、移出執行清單（不丟例外）.
@@ -123,15 +134,12 @@ class BotService:
         config_ok = True
         try:
             with _config_lock:
-                config = self._read_for_update()
-                if config is None:
-                    logger.error("bots.json is unreadable; bots of %s not disabled", spellings[0])
-                    config_ok = False
-                else:
-                    updated, count = disable_bound(config, spellings)
-                    if count:
-                        self.save_config(updated)
-                        logger.info("🔌 Disabled %d bot(s) bound to %s", count, spellings[0])
+                updated, count = disable_bound(
+                    read_for_update(self.config_path, _check_lists), spellings
+                )
+                if count:
+                    self.save_config(updated)
+                    logger.info("🔌 Disabled %d bot(s) bound to %s", count, spellings[0])
         except Exception:
             logger.exception("❌ Bots bound to %s were not disabled in bots.json", spellings[0])
             config_ok = False

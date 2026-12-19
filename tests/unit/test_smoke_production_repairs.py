@@ -27,10 +27,6 @@ class _SyncResolveManager:
     def __init__(self) -> None:
         self.calls: list[tuple[AgentIdentity, str]] = []
 
-    @staticmethod
-    def normalize_agent_id(identity: AgentIdentity) -> str:
-        return identity.agent_id
-
     def resolve_duplicate(
         self,
         identity: AgentIdentity,

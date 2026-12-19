@@ -28,9 +28,9 @@ ADR-0293 移除個人空間的備援 I/O：`MemoryManager.get_personal_drive_dir
 | `S603` | 32 | （+1 ADR-0353 PR 3b `tests/unit/local_helper/test_local_helper_real_windows.py` 用 icacls 改測試自己的暫存資料夾權限；+1 2026-11-09 `tests/lint/test_patrol_notify_workflow.py` 跑假的 gh）子進程調用安全性：固定 argv、`shell=False` 的受控子進程咽喉（測試 harness、CVE audit 守衛、ToukaIDE Marketplace 候選建置、offline npm gate 等；+1 ADR-0251 測試沙盒收尾的子程序 pytest；+1 ADR-0256 記憶庫升級測試寫一半就當掉的子程序；+1 ADR-0278 ruff 棘輪收集；+1 ADR-0278 tests/README 列表核對的 git ls-files；+1 映像授權檢查列出版控中的 Dockerfile 的 git ls-files）。 |
 | `SLF001` | 80 | 跨類別私有成員存取（+1 ADR-0352 `services/step_up_service.py` 的 `StepUpService._write` 呼叫 `AuthService._atomic_users_write`；+4 ADR-0326 PR 3a `tests/unit/test_samename_sessions_security.py`，見測試明細；+4 ADR-0326 `tests/unit/test_samename_takeover_security.py`，見測試明細；-2 ADR-0253 `services/legacy_sync.py` 改用公開的 `MemoryManager.get_legacy_dir`；P2 -3：刪除 `_get_effective_permissions` 私有測試接點；P5 +1：`PermissionService.reset_singleton()` 重設不可變 `_permission_config_health` 快照；+1 ADR-0195 tests/unit/test_mcp_server_tools_endpoint.py 注入 `_active_sessions` 建立「已連線」態以做 HTTP 級端點測試；+4 ADR-0195 tests/unit/test_mcp_tool_governance.py 直接注入 ProtocolManager 的 `_active_sessions`／`_circuit_breakers` 以建立不含真實子進程的受控連線態；-1 ADR-0146 test_mission_stop_gate 隨 nudge 退役刪除；+4 ADR-0148 test_skill_registry_rbac 注入/還原 skill_service._metadata 測試 seed；+5 P3 認證縫 test_auth_seam_hardening_p3 顯式建立/毒化沙箱 users.json（_atomic_users_write 清空／注入毒化／改水位／改密碼快照）＋user_service.create_user 單閉包呼叫 _atomic_users_write；+1 G03 test_ldh_cardless_no_type_flag 清空沙箱 users.json 設「未認領」LDH 前提；+1 G05 test_soul_stepup_audit 清空沙箱 users.json 建 admin 驗步升 AUDIT；+4 G07 test_soul_model_registration_cache 存取 model_manager._models_cache／_save_config 與 souls._update_models_config 源碼驗快取權威；+1 G13 test_env_persistence_anchor 讀 config._ENV_PERSISTENCE_PROBE_KEYS 驗 compose environment parity；+3 G20/G22 test_soul_model_registration_cache 讀 model_manager._models_cache 驗冪等/裸條目；-1 ADR-0208 connections status 改用 public diagnostics getter；+1 演化 MCP 驗證沿用 `EvolutionPathGuard._build_rlimit_preexec`，保持直接執行與啟動器的配額同源；+2 ADR-0254 H12 補記：`UserService.rename_owned_agent` 用一次 `_atomic_users_write` 把所有人清單裡的舊 ID 換成新 ID、`claim_owned_agent` 新建時一次換掉這個 ID 的擁有權） |
 | `PTH121` | 1 | 演化技能的實體別名判斷使用 `os.path.samefile`，可對不分大小寫的掛載注入一致的測試接點。 |
-| `ARG002` | 5 | 介面協議規定的未使用參數（+4 ADR-0137 NoopReviewer.review 實作 Reviewer Protocol 對稱簽名，哨兵無條件放行不使用參數） |
+| `ARG002` | 4 | 介面協議規定的未使用參數（+4 ADR-0137 NoopReviewer.review 實作 Reviewer Protocol 對稱簽名，哨兵無條件放行不使用參數） |
 | `TID251` | 4 | 物理路徑禁令 (Path Ban)／受控 `subprocess` 匯入／隔離啟動器組目標環境／小幫手的真實時間：僅限明細表所列的基礎建設與測試咽喉（+1 ADR-0275 `sandbox_kernel/launcher.py` `_exec`；+1 ADR-0353 PR 3b `ToukaLocal/touka_local/grants.py` 走訪時間）。 |
-| `IO_PRISON_VIOLATION` | 11 | I/O 監獄違規（備援實作、引導邏輯或獨立容器存取）；明細見下表（+3 ADR-0272 執行器伺服器；−2 ADR-0293 個人空間與任務鎖的備援建資料夾）。 |
+| `IO_PRISON_VIOLATION` | 10 | I/O 監獄違規（備援實作、引導邏輯或獨立容器存取）；明細見下表（+3 ADR-0272 執行器伺服器；−2 ADR-0293 個人空間與任務鎖的備援建資料夾；−1 ADR-0361 記憶診斷讀登記表的備援）。 |
 | `IDENTITY_SSOT` | 39 | 身分物件化違規（ADR-0325 −2：刪 `resource_manager`／`protocols` 的 `agent_drive_for(agent_id: str)`，看板路徑只看編號、不再跨身分查註冊身分；ADR-0315 +1：`memory_server/utils/collection_names.py` 的 `collection_name_for_agent_id(agent_id: str)`——事實庫列出有記憶的 agent 是 id 字串、ToukaMemory 不能建 `AgentIdentity`，只算向量 collection 名稱不做授權；獨立容器協約、路由層 URL 參數、回應模型欄位、鎖原語 key 或誤判；含 debug.py `_read_last_payload(agent_id)` 依 payload log 的 agent_id 字串比對；跨身分看板定址修復淨 +1：-1 mission_manager 移除硬編 role="Base" 的 `_PathIdentity`，+2 `resource_manager`/`protocols` 的 `get_vault_path_for_agent(agent_id: str)`——跨身分定址入口以 agent_id 字串為鍵，於函式內查真實註冊身分後才物件化；ADR-0142 soul CRUD 修復 +3：`routers/souls.py` 的 `delete_soul(soul_id)` 端點＋`_remove_from_all_owned_agents(soul_id)`／`_remove_identity_override(soul_id)` 清除輔助，soul_id 為攻擊者可控的 URL path 字串、於函式內過路徑監獄後才操作，同既有 `update_soul(soul_id)` 慣例；hitl-unification H2 +1：`services/approval_service.py` 的 `PendingApproval.agent_id`——待批快照的顯示／owned_agents 比對用字串，授權判定主體是解算端點的已驗證 `AgentIdentity`；ADR-0214 +1：execution context 的 legacy `agent_id` kwargs 是已驗證 identity 的字串投影，不是授權 principal；ADR-0304 +1：`services/identity_service.py` 的 `ldh_identity(target_id)` 把首裝卡上的 id 字串轉成身分物件，是建立 `AgentIdentity` 的入口） |
 | `TRY003` | 23 | 例外訊息過長或直接寫在 raise 中 (基礎建設底層 + Pydantic 模型驗證器 + setup_service.py 輸入驗證 + embedding_service.py apply_switch 空值檢查；+1 ADR-0137 test_reviewer 測試替身模擬傳輸失敗) |
 | `FETCH_SSOT` | 7 | 前端直接 fetch() 合法豁免（fetchTouka 核心定義、多供應商 SSE 串流、外部 URL 入參、認證續期直呼 refresh 避免遞迴、換網址前不帶憑證的探測） |
@@ -86,13 +86,13 @@ ADR-0293 移除個人空間的備援 I/O：`MemoryManager.get_personal_drive_dir
 |------|------|------|------|
 | (已刪除) | `IO_PRISON_VIOLATION` | 🟢 已修復 | ADR-0293：`get_personal_drive_dir` 改成回 ResourceManager 的區內路徑（`ZonePath`），不建資料夾、沒有備援路徑 |
 | L95 | `IO_PRISON_VIOLATION` | 🔴 不可修復 | `MemoryManager.get_legacy_dir()` 同上，MCP 模式備援 I/O |
-| L149 | `IO_PRISON_VIOLATION` | 🔴 不可修復 | `MemoryManager._load_registry()` 備援讀取：在 `resource_proxy` 不可用時，需直接讀取 registry JSON；此為 ToukaMemory 的底層引導邏輯 |
+| (已刪除) | `IO_PRISON_VIOLATION` | 🟢 已修復 | ADR-0361：`MemoryManager._load_registry()` 只給記憶診斷換名字用，一起刪掉 |
 
 ### `services/legacy_sync.py`
 
 | 行號 | 規則 | 狀態 | 原因 |
 |------|------|------|------|
-| L230 | `ARG002` | 🟡 可修復（低） | `export_session_to_json()` 是未來功能的 stub，`identity`、`session_id` 尚未使用；待實作完整邏輯後自然消除 |
+| (已刪除) | `ARG002` | 🟢 已修復 | ADR-0362：沒人用的 `export_session_to_json()` 一起刪掉 |
 
 ### `services/mission_lock.py`
 

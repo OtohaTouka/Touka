@@ -8,11 +8,10 @@ import {
     unlistedEntries,
 } from '../soul_tools';
 
-// ADR-0281 T2：靈魂工具清單存 `伺服器/工具`；舊長名照舊算勾了；外掛不列。
+// ADR-0281 T2：靈魂工具清單存 `伺服器/工具`；舊長名照舊算勾了。
 const STATS = {
     builtin_schemas: [{ function: { name: 'read', description: '讀檔' } }],
     memory_schemas: [{ function: { name: 'memory_tools', description: '記憶' } }],
-    plugin_schemas: [{ function: { name: 'my_plugin', description: '外掛' } }],
     mcp_schemas: [
         { function: { name: 'lookup', raw_name: 'srv__lookup', description: '查' }, server: 'srv', tool: 'lookup' },
         { function: { name: 'lookup', raw_name: 'other__lookup' }, server: 'other', tool: 'lookup' },
@@ -24,7 +23,7 @@ const STATS = {
 };
 
 describe('catalogFromToolsStats', () => {
-    it('keys MCP tools as server/tool, keeps builtin names and drops plugins', () => {
+    it('keys MCP tools as server/tool, and keeps builtin names', () => {
         const catalog = catalogFromToolsStats(STATS);
         expect(catalog.status).toBe('ready');
         expect(catalog.tools.map(entry => entry.key)).toEqual(['read', 'memory_tools', 'srv/lookup', 'other/lookup']);

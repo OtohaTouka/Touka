@@ -168,7 +168,6 @@ def _wire(monkeypatch: pytest.MonkeyPatch) -> tuple[ToolExecutor, _Completer, _T
         protocol_manager=None,
         tool_registry={"execute_command": tool},
         memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
     return executor, completer, tool

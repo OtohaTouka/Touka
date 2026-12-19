@@ -63,6 +63,16 @@ export async function getCollisionMessage(res: Response): Promise<string | undef
   return id ? i18n.t("error.agent_id.collection_collision_with", { id }) : undefined;
 }
 
+/** 設定檔讀不出來：說出哪個檔、哪裡要修；暫時讀不到也說清楚。其他錯誤回 undefined（交給一般訊息，ADR-0361）。 */
+export async function getConfigProblem(res: Response): Promise<string | undefined> {
+  const code = await getResponseErrorCode(res);
+  if (code === "PERSISTENCE_ERROR") return i18n.t("error.config.unavailable");
+  if (code !== "CONFIG_UNREADABLE") return undefined;
+  const file = await getResponseDetailString(res, "file");
+  const where = await getResponseDetailString(res, "where");
+  return file && where ? i18n.t("error.config.unreadable_at", { file, where }) : errorMsg(code);
+}
+
 /**
  * 取得錯誤碼的在地化顯示訊息。
  * 用全域 i18n 實例（非 React hook），可在元件 / hook / 純函式任意處呼叫；

@@ -612,7 +612,7 @@ def setup_test_environment(global_test_sandbox):
     if context_was_present:
         ctx = app.state.context
         original_context = dict(ctx)
-        for key in ["tool_registry", "plugin_registry", "memory_tool_registry"]:
+        for key in ["tool_registry", "memory_tool_registry"]:
             if key in ctx:
                 original_context[key] = copy.deepcopy(ctx[key])
 

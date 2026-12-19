@@ -160,6 +160,8 @@ export function SettingsView() {
     restartingKeys,
     fetchMcpData,
     fetchMcpListOnly,
+    invalidMcpServers,
+    mcpLoadProblem,
     saveMcpConfig,
     syncMcpHub,
     restartMcpServer,
@@ -461,6 +463,9 @@ export function SettingsView() {
                   <McpTab
                     mcpServers={mcpServers}
                     mcpConfig={mcpConfig}
+                    invalidServers={invalidMcpServers}
+                    loadProblem={mcpLoadProblem}
+                    onReload={fetchMcpData}
                     mcpHubServers={mcpHubServers}
                     saveMcpConfig={saveMcpConfig}
                     restartMcpServer={restartMcpServer}

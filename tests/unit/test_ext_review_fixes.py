@@ -296,7 +296,7 @@ def _allow_all(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _mcp_executor(mcp: _FakeMcp) -> ToolExecutor:
     return ToolExecutor(
-        protocol_manager=mcp, tool_registry={}, memory_tool_registry={}, plugin_registry={},
+        protocol_manager=mcp, tool_registry={}, memory_tool_registry={},
         enforce_advertised=False,
     )
 
@@ -408,7 +408,6 @@ async def test_memory_write_failure_still_counts_as_failed(
         protocol_manager=None,
         tool_registry={},
         memory_tool_registry={"memory_tools": _returning("❌ 記憶寫入失敗：向量庫忙碌")},
-        plugin_registry={},
         enforce_advertised=False,
     )
     _result, events = await run_tool(

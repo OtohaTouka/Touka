@@ -403,7 +403,7 @@ async def _execute(
         auth_level="YOLO",
         advertised_tools=AdvertisedTools(mcp=frozenset({("srv", tool)})),
     )
-    executor = ToolExecutor(manager, {}, {}, {}, enforce_advertised=enforce)
+    executor = ToolExecutor(manager, {}, {}, enforce_advertised=enforce)
     queue: asyncio.Queue = asyncio.Queue()
     result = await executor.execute_to_queue(
         f"srv__{tool}", arguments or {}, "req-catalog", ctx, queue, call_id="c1"

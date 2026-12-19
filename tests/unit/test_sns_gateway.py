@@ -146,7 +146,6 @@ def _base_patches(
         patch.dict("sys.modules", {
             "src.main": MagicMock(
                 memory_tool_registry={},
-                plugin_registry={},
                 tool_registry={},
             )
         }),
@@ -173,7 +172,7 @@ async def test_default_agent_routing_uses_adapter_agent_id() -> None:
               new_callable=AsyncMock, return_value=make_sse_response(["Hi"])),
         patch.dict("sys.modules", {
             "src.main": MagicMock(
-                memory_tool_registry={}, plugin_registry={}, tool_registry={}
+                memory_tool_registry={}, tool_registry={}
             )
         }),
     ):
@@ -201,7 +200,7 @@ async def test_alias_detection_overrides_adapter_agent_id() -> None:
               new_callable=AsyncMock, return_value=make_sse_response(["Sure"])),
         patch.dict("sys.modules", {
             "src.main": MagicMock(
-                memory_tool_registry={}, plugin_registry={}, tool_registry={}
+                memory_tool_registry={}, tool_registry={}
             )
         }),
     ):
@@ -227,7 +226,7 @@ async def test_session_id_independent_mode() -> None:
               new_callable=AsyncMock, return_value=make_sse_response(["Hi"])),
         patch.dict("sys.modules", {
             "src.main": MagicMock(
-                memory_tool_registry={}, plugin_registry={}, tool_registry={}
+                memory_tool_registry={}, tool_registry={}
             )
         }),
     ):
@@ -253,7 +252,7 @@ async def test_session_id_home_mode_uses_home_session() -> None:
               new_callable=AsyncMock, return_value=make_sse_response(["Hi"])),
         patch.dict("sys.modules", {
             "src.main": MagicMock(
-                memory_tool_registry={}, plugin_registry={}, tool_registry={}
+                memory_tool_registry={}, tool_registry={}
             )
         }),
     ):
@@ -280,7 +279,7 @@ async def test_sse_chunks_aggregated_correctly() -> None:
               return_value=make_sse_response(["Hello", " World", "!"])),
         patch.dict("sys.modules", {
             "src.main": MagicMock(
-                memory_tool_registry={}, plugin_registry={}, tool_registry={}
+                memory_tool_registry={}, tool_registry={}
             )
         }),
     ):
@@ -313,7 +312,7 @@ async def test_single_at_alias_routes_to_toukagroup() -> None:
               return_value=make_sse_response(["OK"])) as mock_proxy,
         patch.dict("sys.modules", {
             "src.main": MagicMock(
-                memory_tool_registry={}, plugin_registry={}, tool_registry={}
+                memory_tool_registry={}, tool_registry={}
             )
         }),
     ):
@@ -341,7 +340,7 @@ async def test_multiple_at_aliases_routes_to_toukagroup() -> None:
               return_value=make_sse_response(["OK"])) as mock_proxy,
         patch.dict("sys.modules", {
             "src.main": MagicMock(
-                memory_tool_registry={}, plugin_registry={}, tool_registry={}
+                memory_tool_registry={}, tool_registry={}
             )
         }),
     ):
@@ -369,7 +368,7 @@ async def test_no_alias_keeps_single_agent_route() -> None:
               return_value=make_sse_response(["Hi"])) as mock_proxy,
         patch.dict("sys.modules", {
             "src.main": MagicMock(
-                memory_tool_registry={}, plugin_registry={}, tool_registry={}
+                memory_tool_registry={}, tool_registry={}
             )
         }),
     ):
@@ -396,7 +395,7 @@ async def test_sns_message_is_stored_and_sent_with_the_external_prefix(mode: str
         patch("src.services.sns_gateway.process_proxy_request",
               new_callable=AsyncMock, return_value=make_sse_response(["OK"])) as mock_proxy,
         patch.dict("sys.modules", {
-            "src.main": MagicMock(memory_tool_registry={}, plugin_registry={}, tool_registry={})
+            "src.main": MagicMock(memory_tool_registry={}, tool_registry={})
         }),
     ):
         await gateway.on_event(MockAdapter(agent_id="Alice"), event, session_mode=mode)

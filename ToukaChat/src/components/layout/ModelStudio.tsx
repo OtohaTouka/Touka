@@ -336,7 +336,7 @@ export function ModelStudio() {
                             <Wrench className="w-4 h-4 text-primary" /> {t("layout.model_studio.section.capabilities")}
                         </h3>
                         <div className="space-y-4">
-                            {["native", "memory", "plugin"].map(cat => {
+                            {["native", "memory"].map(cat => {
                                 const catTools = dynamicTools.filter(t => t.category === cat).map(t => t.name);
                                 if (catTools.length === 0) return null;
                                 return (

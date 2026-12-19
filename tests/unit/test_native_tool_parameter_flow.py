@@ -261,7 +261,7 @@ async def _execute(
     monkeypatch.setattr(
         "src.utils.async_db.session_service.session_binding", AsyncMock(return_value=None)
     )
-    executor = ToolExecutor(None, {name: handler}, {}, {}, enforce_advertised=False)
+    executor = ToolExecutor(None, {name: handler}, {}, enforce_advertised=False)
     return await executor.execute_to_queue(
         name,
         args,
@@ -283,7 +283,6 @@ async def _memory_observation(
     manager.save_memory = AsyncMock(return_value="saved")
     manager.query_memory = AsyncMock(return_value="queried")
     manager.resolve_duplicate.return_value = "archived"
-    manager.normalize_agent_id.return_value = "DebugAgent"
     monkeypatch.setattr(memory_gateway, "_global_manager", manager)
     action = args["action"]
     leaf = AsyncMock(return_value="ok")
@@ -721,7 +720,6 @@ async def test_create_skill_author_omitted_or_empty_uses_identity_metadata(
 @pytest.mark.asyncio
 async def test_manage_duplicates_scan_reaches_read_backend(monkeypatch: pytest.MonkeyPatch) -> None:
     manager = create_autospec(MemoryManager, instance=True)
-    manager.normalize_agent_id.return_value = "DebugAgent"
     manager.find_duplicates.return_value = []
     monkeypatch.setattr(memory_gateway, "get_manager", lambda: manager)
     await _execute(

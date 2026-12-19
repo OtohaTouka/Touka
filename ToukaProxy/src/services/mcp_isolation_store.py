@@ -89,9 +89,11 @@ def origin_category(origin: str | None) -> McpClass | None:
 
 def bound_of(entry: Mapping[str, Any]) -> str:
     """條目「程式身分」的 sha256：command、args、url 的正規 JSON；不含 env（改 token 不失效）。"""
+    args = entry.get("args") or []
     identity = {
         "command": entry.get("command") or None,
-        "args": list(entry.get("args") or []),
+        # 手改成數字也要算得出來
+        "args": list(args) if isinstance(args, str | list | tuple) else args,
         "url": entry.get("url") or None,
     }
     text = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False)

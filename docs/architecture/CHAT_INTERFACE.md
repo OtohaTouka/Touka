@@ -117,6 +117,7 @@
 - 設定頁存檔算出的網址和目前不同時（改網址、新增、勾選、停用、刪除），`saveConnections` 回 `false` 並跳確認，確認後才走 `switchProxy`：探測新網址（`isProxyReachable`，不帶憑證，要符合 `validHealth`）→ 向舊後端登出所有地方（`logoutTouka(舊網址, signal, 'everywhere')`）→ `publishConnections` → AuthGuard 回登入頁。切換時不呼叫 `POST /v1/ui/connections`。探測失敗只顯示錯誤，清單與登入都不變。
 - 同網址存檔照舊 `POST /v1/ui/connections`；網址比對經 `normalizeProxyUrl`，尾斜線與 `/v1` 不算換網址，`localhost` 換 `127.0.0.1` 算。
 - `GET /v1/ui/connections` 的回應經 `keepActiveProxy`：算出的網址和目前不同時，Proxy 項目留本機的，其他連線用後端的。回應到達時網址已換就丟棄。
+- 設定檔讀不出來（ADR-0361）：連線、MCP、機器人三個設定 hook 最近一次讀取失敗時給 `loadProblem`（MCP 是 `mcpLoadProblem`），頁面用 `ConfigProblemNotice` 說明並可重讀，讀到之前不送存檔；換網址照常。群聊白名單頁（`useGroupSettings`）用提示說明，讀到之前同樣不送。訊息經 `error_handler.getConfigProblem`。靈魂頁看 `config_problem`，用自己的文字：`broken` 提醒存檔會重建，仍然可以存；`locked` 不給存。MCP 看不懂的幾台由 `InvalidMcpServers` 列出，按刪除才放進 `remove_invalid`。
 - `AuthContext` 在網址移動時（這個分頁的事件，或別的分頁改了清單、清掉 storage）向舊後端登出並清卡。
 - 換網址是真的登出：這個帳號在舊後端所有裝置都要重新登入（打 `/auth/logout/all`，舊版後端回 404 時改打 `/auth/logout`；ADR-0336）。成功時沒有提示（Toaster 隨登出卸載），登入與註冊頁顯示目前的網址（`app.login_page.connected_to`）。
 
@@ -168,7 +169,7 @@
 
 - SoulStudio 建立與編輯共用 `components/studio/SoulToolPicker.tsx`；清單由 `hooks/useSoulToolCatalog.ts` 讀 `/v1/tools_stats`，回讀取中／讀完／讀不到三種狀態（換連線就重讀，別的連線讀到的清單不給）。沒讀完時照原樣列出存的條目、不判斷「不在清單」、不給改。
 - 存檔格式與「勾了沒」由 `lib/soul_tools.ts` 決定：內建與記憶工具存名稱，MCP 存 `伺服器/工具`（用 tools_stats 的 `server`、`tool` 欄位）；舊長名 `伺服器__工具` 照舊算勾了，取消勾選時兩種寫法一起拿掉。比對規則以後端 `utils/soul_tool_selection.py` 為準。
-- 清單裡找不到的條目（斷線伺服器的工具、使用者個人授權的工具、舊短名）存檔時保留，標「目前不在清單」，要拿掉得自己按；對不到任何工具的純名稱另外提示可以移除或重新勾選。勾了 `execute_command` 或派工工具時，tools_stats 的 `tool_companions` 列的配套標「隨 X 一起開」、不能單獨取消。外掛與名稱含斜線的 MCP 工具不在清單裡。不勾任何工具代表全部可用（唯讀頁也寫明，編輯時用警告色）。
+- 清單裡找不到的條目（斷線伺服器的工具、使用者個人授權的工具、舊短名）存檔時保留，標「目前不在清單」，要拿掉得自己按；對不到任何工具的純名稱另外提示可以移除或重新勾選。勾了 `execute_command` 或派工工具時，tools_stats 的 `tool_companions` 列的配套標「隨 X 一起開」、不能單獨取消。名稱含斜線的 MCP 工具不在清單裡。不勾任何工具代表全部可用（唯讀頁也寫明，編輯時用警告色）。
 
 ## 對話換靈魂與家欄位（ADR-0276）
 

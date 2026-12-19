@@ -20,6 +20,7 @@ from src.models.system_restore import RestoreStatus
 from src.routers import souls, system
 from src.services.agent_service import agent_service
 from src.services.resource_manager import resource_manager
+from src.services.soul_service import soul_service
 from src.services.user_service import UserService
 from src.utils import async_db
 
@@ -49,12 +50,16 @@ def soul_lifecycle(conversation_db: ConversationDB, tmp_path: Path, monkeypatch)
         result = passport(value)
         if result["agent_id"] == A.agent_id:
             config = tmp_path / "soul" / A.agent_id / "config.json"
-            result["is_toukasoul"] = config.exists() and json.loads(config.read_text()).get(
-                "is_toukasoul", False
-            )
+            try:
+                result["is_toukasoul"] = json.loads(config.read_text())["is_toukasoul"]
+            except (OSError, ValueError, KeyError):
+                result["is_toukasoul"] = False
         return result
 
     monkeypatch.setattr(agent_service, "identify_agent", identify)
+    monkeypatch.setattr(
+        soul_service, "has_soul_folder", lambda who: (tmp_path / "soul" / who.agent_id).is_dir()
+    )
     monkeypatch.setattr(
         agent_service,
         "get_all_agents",
@@ -103,6 +108,58 @@ def released(row: dict) -> dict:
         "home_for_agent": None,
         "session_scope_version": 0,
     }
+
+
+async def test_repairing_a_broken_config_keeps_the_old_conversations(
+    conversation_db: ConversationDB, soul_lifecycle: Path
+) -> None:
+    """設定檔壞掉、在設定頁存檔重建：還是同一個靈魂，不能當成新建而看不到舊對話（ADR-0361）."""
+    await create()
+    await conversation_db.ui("old", "allowed-old")
+    (soul_lifecycle / "config.json").write_text("{half", encoding="utf-8")
+
+    await souls.update_soul(A.agent_id, SoulUpdateRequest(config=SoulConfig()), ADMIN)
+
+    result = await search(source="ui")
+    success(result, 1)
+    assert "allowed-old" in result
+
+
+@pytest.mark.parametrize("registered", [True, False])
+@pytest.mark.parametrize("alias", [False, True])
+async def test_nobody_can_plant_history_while_the_config_is_broken(
+    conversation_db: ConversationDB,
+    soul_lifecycle: Path,
+    monkeypatch,
+    alias: bool,
+    registered: bool,
+) -> None:
+    """設定壞掉時它暫時不算靈魂，但資料夾還在：不是擁有者的人照樣不能把對話綁給它."""
+    await create()
+    (soul_lifecycle / "config.json").write_text("{half", encoding="utf-8")
+    target = AgentIdentity(agent_id=f"ToukaSoul{A.agent_id}" if alias else A.agent_id)
+    known = agent_service.identify_agent
+    if not registered:  # 手動放進去的舊靈魂：登記表裡沒有它，壞掉時誰都認不出來
+
+        def only_souls(who):
+            found = known(who)
+            return found if found["is_toukasoul"] else None
+
+        monkeypatch.setattr(agent_service, "identify_agent", only_souls)
+
+    stranger = HUMAN.model_copy(update={"owned_agents": []})
+    refused = await ui_save(
+        "planted", caller=stranger, agent_id=target, messages=tree("forbidden-planted")
+    )
+    assert refused.persistence.status == "failed"
+    owner = HUMAN.model_copy(update={"owned_agents": [A.agent_id]})
+    saved = await ui_save("mine", caller=owner, agent_id=target, messages=tree("allowed-mine"))
+    assert saved.persistence.status == "saved"
+
+    await souls.update_soul(A.agent_id, SoulUpdateRequest(config=SoulConfig()), ADMIN)
+    result = await search(source="ui")
+    success(result, 1)
+    assert "allowed-mine" in result
 
 
 @pytest.mark.parametrize("alias", [False, True])

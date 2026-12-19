@@ -890,7 +890,6 @@ async def test_yolo_without_human_denies_f8(
         protocol_manager=None,
         tool_registry={"execute_command": _terminal},
         memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
     ctx = {"identity": _ACTOR, "auth_level": "YOLO", "session_id": "s-f8"}
