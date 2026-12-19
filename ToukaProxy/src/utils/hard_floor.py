@@ -1187,7 +1187,7 @@ def _runs_program(sub: str, args: list[str]) -> bool:
     shorts = {o[1] for o in options if len(o) == 2}
     names = [a.partition("=")[0] for a in args]
     return any(
-        len(n) > 3 and n not in GIT_PLAIN_OPTIONS and any(o.startswith(n) for o in options)
+        len(n) > 2 and n not in GIT_PLAIN_OPTIONS and any(o.startswith(n) for o in options)
         if n.startswith("--")
         else n.startswith("-") and not shorts.isdisjoint(n[1:])
         for n in names

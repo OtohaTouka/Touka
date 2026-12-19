@@ -125,10 +125,11 @@ def test_ancestors_of_protected_roots_are_floor(layout, template, category):
 
 
 def test_a_relative_env_folder_is_still_protected(layout, monkeypatch):
-    """``.env`` 的位置寫成相對路徑時，照目前資料夾算出真正的位置。"""
+    """``.env`` 的位置寫成相對路徑時，照目前資料夾算出真正的位置（沒有工作區就不另外 resolve）。"""
     folder = layout.base / "envs"
     folder.mkdir()
     monkeypatch.chdir(folder)
+    monkeypatch.setattr(hard_floor.resource_manager, "get_workspace_mount", lambda: None)
     monkeypatch.setattr(hard_floor, "resolve_env_file_path", lambda: Path(".env"))
     assert _floor(f"grep -r KEY {folder}") == "F2"
 

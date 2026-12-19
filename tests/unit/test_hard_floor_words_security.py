@@ -204,7 +204,8 @@ _GIT_LISTS: list[_Group] = [
     ("F8", "echo it's {} here", "git gh glab"),  # 引號不成對，拆不了時只看這三個
     (None, "echo it's {} here", "hub tea"),
     ("F8", "git grep {} x", "-O --open-files-in-pager --textconv"),
-    ("F8", "git cat-file {} x", "--textconv --filters"),
+    ("F8", "git cat-file {} x", "--textconv --filters --t"),  # --t 也是 --textconv 的縮寫
+    (None, "git {} -- x", "diff log"),  # 單獨的兩個減號不是任何選項的縮寫
     *(
         ("F8", f"git {sub} {{}}", "--ext-diff --textconv")
         for sub in ["diff", "log", "show", "reflog", "blame"]
