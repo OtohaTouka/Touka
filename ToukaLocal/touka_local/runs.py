@@ -599,8 +599,12 @@ class Runs:
 
     def _look_at(self, run: _Run, beat: float) -> None:
         """碰得到使用者的畫面就馬上停。資料夾讀不到可能只是一下子：不續，期限到了自己停。"""
-        assert run.launched is not None  # 啟動完才會來
-        fine = self._tools.launcher.look_again(run.launched) is None
+        # 看的時候，別的執行緒不能把它的權杖與桌面收掉
+        with self._launching:
+            with self._lock:
+                if run.launched is None or not run.running:
+                    return
+            fine = self._tools.launcher.look_again(run.launched) is None
         usable = fine and self._tools.usable(run.approved.folder)
         with self._lock:
             if usable:

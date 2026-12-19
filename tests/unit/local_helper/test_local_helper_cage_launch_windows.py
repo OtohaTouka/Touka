@@ -6,10 +6,11 @@
 from __future__ import annotations
 
 import ast
+import ctypes
 import inspect
-import textwrap
-
 import sys
+import textwrap
+from types import SimpleNamespace
 
 import pytest
 
@@ -96,6 +97,41 @@ def test_this_computer(api: WindowsLaunchApi) -> None:
     assert api.windows_folder().casefold().endswith("\\windows")
     assert all(name.startswith("\\Device\\") for name in api.drives().values())
     assert all(sid.startswith("S-1-15-2-") for sid in api.loopback_exempt())
+
+
+@pytest.mark.parametrize("readable", [True, False])
+def test_the_list_windows_hands_out_is_always_given_back(
+    api: WindowsLaunchApi, monkeypatch: pytest.MonkeyPatch, readable: bool
+) -> None:
+    """每 30 秒問一次：有一筆讀不懂也要全部還，不然會一直漏。"""
+    rows = (cage_launch_api._SidAndAttributes * 3)()
+    rows[0].Sid, rows[2].Sid = 0x1000, 0x2000
+    freed = []
+
+    def listing(count: object, listed: object) -> int:
+        ctypes.cast(count, ctypes.POINTER(ctypes.c_uint32))[0] = len(rows)  # type: ignore[arg-type]
+        ctypes.cast(listed, ctypes.POINTER(ctypes.c_void_p))[0] = ctypes.addressof(rows)  # type: ignore[arg-type]
+        return 0
+
+    def read(place: int) -> str:
+        if not readable and place == 0x2000:
+            raise OSError(5, "denied")
+        return hex(place)
+
+    heap = SimpleNamespace(
+        GetProcessHeap=lambda: 1,
+        HeapFree=lambda _heap, _flags, place: freed.append(getattr(place, "value", place)),
+    )
+    library = SimpleNamespace(NetworkIsolationGetAppContainerConfig=listing)
+    monkeypatch.setattr(ctypes, "WinDLL", lambda _name: library)
+    monkeypatch.setattr(cage_launch_api, "_sid_at", read)
+    monkeypatch.setattr(api, "kernel32", heap)
+    if readable:
+        assert api.loopback_exempt() == {"0x1000", "0x2000"}
+    else:
+        with pytest.raises(OSError, match="denied"):
+            api.loopback_exempt()
+    assert freed == [0x1000, 0x2000, ctypes.addressof(rows)]
 
 
 def test_an_empty_job_keeps_its_limits(api: WindowsLaunchApi) -> None:

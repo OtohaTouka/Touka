@@ -380,11 +380,13 @@ class Launcher:
             drives=self._api.drives(),
             patch=self._patch(),
         )
+        # Windows 規定照名稱排，不分大小寫
+        names = sorted(values, key=str.upper)
         return Program(
             path=path,
             line=start_line(path),
             folder=order.place,
-            environment="".join(f"{name}={values[name]}\0" for name in sorted(values)) + "\0",
+            environment="".join(f"{name}={values[name]}\0" for name in names) + "\0",
             desk=f"WinSta0\\{desk}",
             container=container,
             capabilities=CAPABILITIES,

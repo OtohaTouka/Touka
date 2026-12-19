@@ -258,6 +258,8 @@ def test_what_is_started(api: FakeApi, launcher: Launcher) -> None:
     assert program.line == start_line(program.path)
     values = dict(one.split("=", 1) for one in program.environment.split("\0") if one)
     assert values["TOUKA_COMMAND"] == ORDER.command
+    # Windows 規定要照名稱排，不分大小寫：不照的話，籠子裡改環境變數可能變成兩份
+    assert list(values) == sorted(values, key=str.upper)
     # 兩邊一樣，籠子裡才比得起來
     assert program.folder == values["TOUKA_PLACE"] == ORDER.place
     # 有這個名稱的話，!CD! 就不是現在的位置

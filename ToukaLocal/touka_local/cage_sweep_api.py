@@ -131,7 +131,8 @@ class WindowsSweepApi:
                 asked = advapi32.GetTokenInformation(
                     token, _TOKEN_CONTAINER, buffer, len(buffer), ctypes.byref(needed)
                 )
-                check(asked, "token")
+                if not asked:
+                    return None
                 place = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_void_p)).contents.value
                 return sid_text(ctypes.string_at(place, 68)) if place else ""
             finally:
@@ -170,9 +171,9 @@ class WindowsSweepApi:
         kernel32, session = self.kernel32, wintypes.DWORD()
         mine = kernel32.ProcessIdToSessionId(kernel32.GetCurrentProcessId(), ctypes.byref(session))
         check(mine, "session")
-        here = self._there(session.value, container)
         # 0 是服務的：由服務代開的程式可能在那裡
-        return here if here or self._there(0, container) is False else None
+        found = {self._there(where, container) for where in (session.value, 0)}
+        return True if True in found else None if None in found else False
 
     def _there(self, session: int, container: str) -> bool | None:
         ntdll, kernel32 = self.ntdll, self.kernel32

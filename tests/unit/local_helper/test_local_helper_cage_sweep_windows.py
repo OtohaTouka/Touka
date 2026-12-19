@@ -15,6 +15,7 @@ import pytest
 if sys.platform != "win32":
     pytest.skip("Windows only", allow_module_level=True)
 
+from touka_local import cage_sweep_api
 from touka_local.cage_sweep_api import WindowsSweepApi
 
 if TYPE_CHECKING:
@@ -77,6 +78,39 @@ def test_what_windows_cannot_answer_is_not_a_no(api: WindowsSweepApi) -> None:
     """名稱不對、上層不存在：不能當成「都沒了」。"""
     assert api.trace("no\\such\\place") is None
     assert api.trace("") is not False
+
+
+def test_one_that_cannot_be_read_does_not_stop_the_search(
+    api: WindowsSweepApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """看不到就跳過，別的照樣找；乾不乾淨由 ``trace`` 說。"""
+    me = _find(api, os.getpid())
+    monkeypatch.setattr(cage_sweep_api, "_TOKEN_CONTAINER", 0x7FFF)
+    assert api.container_of(me) is None
+
+
+@pytest.mark.parametrize(
+    ("here", "services", "answer"),
+    [
+        (False, False, False),
+        (True, False, True),
+        (False, True, True),
+        (None, True, True),
+        (True, None, True),
+        (False, None, None),
+        (None, False, None),
+    ],
+)
+def test_the_services_session_counts_too(
+    api: WindowsSweepApi,
+    monkeypatch: pytest.MonkeyPatch,
+    here: bool | None,
+    services: bool | None,
+    answer: bool | None,
+) -> None:
+    """兩邊有一邊還在就是還在；兩邊都說沒有，才是沒有。"""
+    monkeypatch.setattr(api, "_there", lambda session, _sid: here if session else services)
+    assert api.trace("S-1-15-2-1") is answer
 
 
 def test_a_cage_that_is_running_leaves_one(api: WindowsSweepApi) -> None:

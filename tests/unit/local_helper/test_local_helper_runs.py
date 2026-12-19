@@ -61,6 +61,8 @@ class FakeWindows:
         self.stiff = False
         self.objects = 8_000
         self.orders: list[Order] = []
+        # 重看一個程式的時候
+        self.looking: Callable[[int], None] = lambda _job: None
 
     def _handle(self, job: int) -> int:
         self.next += 1
@@ -83,6 +85,7 @@ class FakeWindows:
 
     def look_again(self, launched: Launched) -> str | None:
         assert launched.token in self.open
+        self.looking(self.open[launched.token])
         if self.open[launched.token] in self.broken:
             raise OSError(5, "denied")
         return self.problem
@@ -157,7 +160,7 @@ class World:
             cell.allow_for(1e9)
         self.until.cages.refresh(lambda: [ONE, TWO])
         self.until.changed.clear()
-        self.usable = True
+        self.usable: Callable[[], bool] = lambda: True
         # 要跑的位置現在在不在
         self.gone: set[str] = set()
         self.spawned: list[Callable[[], None]] = []
@@ -178,7 +181,7 @@ class World:
                 log=self.log,
                 until=self.until,
                 cages=lambda: [ONE, TWO],
-                usable=lambda _folder: self.usable,
+                usable=lambda _folder: self.usable(),
                 place=self.place,
             ),
             clock=self.clock,
@@ -493,7 +496,7 @@ def test_a_folder_that_cannot_be_read_for_a_moment_does_not_stop_it(world: World
     run = world.start()
     job = world.job(run)
     for usable in (False, True, False):
-        world.usable = usable
+        world.usable = lambda now=usable: now
         for _ in range(40):
             world.beat()
         world.runs.settle_once()
@@ -640,6 +643,50 @@ def test_one_that_cannot_be_looked_at_is_the_only_one_to_stop(world: World) -> N
         world.tick()
     assert bad.alive == set()
     assert good.alive
+
+
+def test_nothing_is_closed_while_it_is_being_looked_at(world: World) -> None:
+    """重看要用權杖與桌面：收乾淨的（也會在別的執行緒跑）這時候不能把它們關掉。讀磁碟的不占著。"""
+    held = []
+    world.windows.looking = lambda _job: held.append(world.runs._launching.locked())
+
+    def usable() -> bool:
+        held.append(world.runs._launching.locked())
+        return True
+
+    world.usable = usable
+    world.start()
+    world.runs.settle_once()
+    assert held == [True, False]
+
+
+def test_one_that_ended_meanwhile_is_not_looked_at(world: World) -> None:
+    """看第一個的時候第二個跑完了：它的權杖隨時會關，不能再拿來問。"""
+    world.start()
+    job = world.job(world.start(TWO))
+    looked: list[int] = []
+
+    def looking(which: int) -> None:
+        looked.append(which)
+        job.alive.clear()
+        world.step()
+
+    world.windows.looking = looking
+    world.runs.settle_once()
+    assert len(looked) == 1
+    assert world.runs.count() == 1
+
+
+def test_one_that_never_started_is_not_looked_at(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """開不起來的，到它收掉之前還算一個：什麼都還沒有，沒有東西可以看。"""
+    world.gone.add(FOLDER)
+    with pytest.raises(Refused, match="run_no_subfolder"):
+        world.start()
+    assert world.runs.count() == 1
+    world.runs.settle_once()
+    assert not caplog.records
 
 
 def test_stopping_never_fails_for_the_one_who_asks(

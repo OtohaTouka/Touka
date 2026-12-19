@@ -293,11 +293,11 @@ class WindowsLaunchApi:
         if not listed.value:
             return frozenset()
         rows = ctypes.cast(listed, ctypes.POINTER(_SidAndAttributes * count.value)).contents
-        names = frozenset(_sid_at(row.Sid) for row in rows if row.Sid)
-        for row in rows:
-            kernel32.HeapFree(heap, 0, row.Sid)
-        kernel32.HeapFree(heap, 0, listed)
-        return names
+        try:
+            return frozenset(_sid_at(row.Sid) for row in rows if row.Sid)
+        finally:
+            for place in (*(row.Sid for row in rows if row.Sid), listed):
+                kernel32.HeapFree(heap, 0, place)
 
     def memory(self) -> int:
         """實體記憶體有多少。"""
