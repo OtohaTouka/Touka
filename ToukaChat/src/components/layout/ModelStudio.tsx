@@ -15,7 +15,7 @@ import { isSelectableBaseModel } from "@/lib/default_model";
 import { SafetySettingsGrid } from "@/components/studio/SafetySettingsGrid";
 import { SoulToolPicker } from "@/components/studio/SoulToolPicker";
 import { SystemPromptEditor } from "@/components/studio/SystemPromptEditor";
-import { logSSOTError, getErrorMessage, getCollisionMessage } from "@/lib/error_handler";
+import { logSSOTError, errorMsg, getErrorMessage, getCollisionMessage } from "@/lib/error_handler";
 import { toast } from "sonner";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
 import { useSoulToolCatalog } from "@/hooks/useSoulToolCatalog";
@@ -24,6 +24,7 @@ import { useTranslation } from "react-i18next";
 interface CustomModel {
     id: string;
     originalId?: string; // 用於追蹤改名
+    savedName?: string; // 上次存檔時的名稱
     name: string;
     description: string;
     systemPrompt: string;
@@ -55,9 +56,10 @@ const DEFAULT_MODEL_CONFIG: CustomModel = {
     ]
 };
 
-function toModelId(name: string): string {
+/** 名稱轉 ID；沒有能用的字（只有假名、符號）時沿用原本的 ID。 */
+function toModelId(name: string, originalId?: string): string {
     const slug = name.trim().replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5]/g, '');
-    return slug || `custom-${getSystemEpoch()}`;
+    return slug || originalId || `custom-${getSystemEpoch()}`;
 }
 
 export function ModelStudio() {
@@ -94,6 +96,7 @@ export function ModelStudio() {
                 customModels = (customData.models || []).map((m: { id: string, name: string, description: string, systemPrompt: string, config: Record<string, unknown>, config_problem?: CustomModel["configProblem"] }) => ({
                     id: m.id,
                     originalId: m.id,
+                    savedName: m.name,
                     name: m.name,
                     description: m.description,
                     systemPrompt: m.systemPrompt,
@@ -108,18 +111,12 @@ export function ModelStudio() {
             }
 
             setModels(customModels.length > 0 ? customModels : [{ ...DEFAULT_MODEL_CONFIG, id: `custom-${getSystemEpoch()}` }]);
-
-            if (customModels.length > 0) {
-                if (!activeModelId || !customModels.find(m => m.id === activeModelId)) {
-                    setActiveModelId(customModels[0].id);
-                }
-            }
         } catch (err) {
             logSSOTError(err, "ModelStudio:loadModels");
             setModels([{ ...DEFAULT_MODEL_CONFIG, id: `fallback-${getSystemEpoch()}` }]);
         }
         setIsLoading(false);
-    }, [activeModelId, setActiveModelId]);
+    }, []); // 只在打開頁面時讀：再讀一次會洗掉還沒存的
 
     useEffect(() => {
         const timer = setTimeout(loadModels, 0);
@@ -147,8 +144,15 @@ export function ModelStudio() {
 
         try {
             // 職責邊界：ModelStudio 只儲存 Level 2 自訂模型 (/ui/custom_models)
-            // 設定檔壞了時名稱是預設值：照它改名會換掉 ID，舊對話就對不上了
-            const targetId = (activeModel.configProblem && activeModel.originalId) || toModelId(activeModel.name);
+            // 名稱沒改就不換 ID（ID 不一定是從名稱來的）；設定檔壞了時名稱是預設值，也不照它改。
+            // 換掉 ID，舊對話就對不上了
+            const keepsId = activeModel.configProblem || activeModel.name === activeModel.savedName;
+            const targetId = (keepsId && activeModel.originalId) || toModelId(activeModel.name, activeModel.originalId);
+            // 後端把同一個 ID 的存檔當成更新：和別的同名就停下，不蓋掉它
+            if (models.some(m => m !== activeModel && [m.id, m.originalId].includes(targetId))) {
+                toast.error(errorMsg("MODEL_ALREADY_EXISTS"));
+                return;
+            }
 
             // 如果有原始 ID 且與目標 ID 不同，先執行更名邏輯
             if (activeModel.originalId && activeModel.originalId !== targetId) {
@@ -167,9 +171,8 @@ export function ModelStudio() {
                     toast.error(await getErrorMessage(renameRes, "CONFIG_SAVE_FAILED"));
                     return;
                 }
-                // 改名成功就記下後端的新 ID：接下來的存檔失敗時，重試不會再送一次舊→新的改名。
-                // 不換畫面上的 ID：換了會重新載入清單，洗掉還沒存的修改（舊審查報告丙-2）
-                setModels(prev => prev.map(m => (m.id === activeModel.id ? { ...m, originalId: targetId } : m)));
+                // 改名成功就記下後端的新 ID：接下來的存檔失敗時，重試不會再送一次舊→新的改名（舊審查報告丙-2）
+                setModels(prev => prev.map(m => (m.id === activeModel.id ? { ...m, originalId: targetId, savedName: undefined } : m)));
             }
 
             const saveRes = await fetchTouka(proxyUrl, `/v1/ui/custom_models/${targetId}`, {
@@ -194,10 +197,9 @@ export function ModelStudio() {
                 return;
             }
 
-            setModels(prev => prev.map(m => (m.id === activeModel.id ? { ...m, configProblem: null } : m)));
-            if (targetId !== activeModel.id) {
-                setActiveModelId(targetId);
-            }
+            const stored = { id: targetId, originalId: targetId, savedName: activeModel.name, configProblem: null };
+            setModels(prev => prev.map(m => (m.id === activeModel.id ? { ...m, ...stored } : m)));
+            if (targetId !== activeModel.id) setActiveModelId(targetId);
 
             // 通知系統刷新模型列表
             window.dispatchEvent(new CustomEvent("touka_refresh_models"));
@@ -251,7 +253,7 @@ export function ModelStudio() {
                     <div className="flex items-center gap-2 px-3 py-1.5 bg-muted/50 rounded-lg border border-border shadow-sm transition-all focus-within:ring-2 focus-within:ring-primary/20">
                         <Box className="w-5 h-5 text-primary" />
                         <select 
-                            value={activeModelId || ""} 
+                            value={activeModel.id}
                             onChange={(e) => setActiveModelId(e.target.value)} 
                             className="bg-transparent border-none text-base font-bold focus:ring-0 cursor-pointer w-40 text-foreground appearance-none"
                         >

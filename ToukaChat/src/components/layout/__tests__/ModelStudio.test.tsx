@@ -238,7 +238,6 @@ describe('ModelStudio：改名成功後記下新 ID（舊審查報告丙-2）', 
       }
       return ok({});
     });
-    // 已經記住目前的模型：掛載後不會再載入一次清單，免得慢回來的那次蓋掉下面的輸入
     window.localStorage.setItem('touka_studio_active_id', JSON.stringify('mine'));
     render(<ModelStudio />);
     await waitForLoaded();
@@ -258,6 +257,145 @@ describe('ModelStudio：改名成功後記下新 ID（舊審查報告丙-2）', 
     const retried = mockFetchTouka.mock.calls.filter(([, path, opts]) =>
       path === '/v1/ui/custom_models/renamed' && opts?.method === 'POST').at(-1)!;
     expect(JSON.parse(retried[2].body as string).systemPrompt).toBe('new prompt');
+  });
+});
+
+/** 按存檔，等到第 times 次說存好了。 */
+async function save(times = 1) {
+  const { toast } = await import('sonner');
+  fireEvent.click(screen.getByRole('button', { name: /Save Config/ }));
+  await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(times));
+}
+
+const nameInput = () => document.querySelector('input')!;
+const typeName = (name: string) => fireEvent.change(nameInput(), { target: { value: name } });
+const picker = () => screen.getAllByRole('combobox')[0] as HTMLSelectElement;
+const listed = () => within(picker()).getAllByRole('option').map((o) => o.textContent);
+const addNew = () => fireEvent.click(screen.getByTitle('建立新模型'));
+/** 讓頁面把排隊中的重讀都跑完（有的話）。 */
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+
+describe('ModelStudio：還沒存的不會不見', () => {
+  const saved = (id: string, name = id) => ({ id, name, description: '', systemPrompt: `${id} prompt`, config: {} });
+
+  it.each([['沒有自訂模型時', []], ['已經有一個時', [saved('mine')]]])('%s，按「＋」的新模型還在', async (_when, models) => {
+    customModels = models;
+    render(<ModelStudio />);
+    await waitForLoaded();
+    await settle();
+    addNew();
+    await settle();
+    expect(nameInput()).toHaveValue('新建自定義模型');
+    expect(listed()).toContain('新建自定義模型');
+  });
+
+  it('改到一半切去別的模型再切回來，改的還在', async () => {
+    customModels = [saved('one'), saved('two')];
+    render(<ModelStudio />);
+    await waitForLoaded();
+    await settle();
+    fireEvent.change(screen.getByDisplayValue('one prompt'), { target: { value: 'half done' } });
+    fireEvent.change(picker(), { target: { value: 'two' } });
+    await settle();
+    expect(screen.getByDisplayValue('two prompt')).toBeInTheDocument();
+    fireEvent.change(picker(), { target: { value: 'one' } });
+    await settle();
+    expect(screen.getByDisplayValue('half done')).toBeInTheDocument();
+  });
+
+  it('存好新模型後停在它上面，別的模型沒存的修改還在', async () => {
+    customModels = [saved('one')];
+    render(<ModelStudio />);
+    await waitForLoaded();
+    await settle();
+    fireEvent.change(screen.getByDisplayValue('one prompt'), { target: { value: 'half done' } });
+    addNew();
+    typeName('fresh');
+    await save();
+    await settle();
+    expect(renameAndSaveCalls()).toEqual(['/v1/ui/custom_models/fresh']);
+    expect([picker().value, nameInput().value]).toEqual(['fresh', 'fresh']);
+    fireEvent.change(picker(), { target: { value: 'one' } });
+    await settle();
+    expect(screen.getByDisplayValue('half done')).toBeInTheDocument();
+  });
+});
+
+describe('ModelStudio：存檔不會把模型換成另一個', () => {
+  it('名稱只有假名的新模型：存幾次都是同一個 ID', async () => {
+    render(<ModelStudio />);
+    await waitForLoaded();
+    await settle();
+    typeName('さくら');
+    await save();
+    await new Promise((r) => setTimeout(r, 5)); // 時間往前走，重新編號的話 ID 會不同
+    await save(2);
+    const calls = renameAndSaveCalls();
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toMatch(/custom-/);
+    expect(calls[1]).toBe(calls[0]);
+  });
+
+  it.each([
+    ['名稱沒改', 'old-id', 'さくらAI', 'さくらAI', ['/v1/ui/custom_models/old-id']],
+    ['改成只有假名', 'mine', 'mine', 'さくら', ['/v1/ui/custom_models/mine']],
+    ['改成別的名稱', 'mine', 'mine', 'other', ['/v1/ui/custom_models/mine/rename -> other', '/v1/ui/custom_models/other']],
+  ])('%s', async (_case, id, name, typed, expected) => {
+    customModels = [{ id, name, description: '', systemPrompt: '', config: {} }];
+    render(<ModelStudio />);
+    await waitForLoaded();
+    await settle();
+    typeName(typed);
+    await save();
+    expect(renameAndSaveCalls()).toEqual(expected);
+  });
+
+  it('存檔時切去別的模型：存好後不會被拉回來', async () => {
+    customModels = ['one', 'two'].map((id) => ({ id, name: id, description: '', systemPrompt: '', config: {} }));
+    render(<ModelStudio />);
+    await waitForLoaded();
+    await settle();
+    fireEvent.click(screen.getByRole('button', { name: /Save Config/ }));
+    fireEvent.change(picker(), { target: { value: 'two' } });
+    await settle();
+    expect(renameAndSaveCalls()).toEqual(['/v1/ui/custom_models/one']);
+    expect(picker().value).toBe('two');
+  });
+
+  it('改名成功、存檔失敗後把名稱改回去：後端也改回原本的 ID', async () => {
+    const { toast } = await import('sonner');
+    customModels = [{ id: 'mine', name: 'mine', description: '', systemPrompt: '', config: {} }];
+    const routes = mockFetchTouka.getMockImplementation()!;
+    let failed = false;
+    mockFetchTouka.mockImplementation((url: string, path: string, opts?: RequestInit) => {
+      if (path !== '/v1/ui/custom_models/renamed' || failed) return routes(url, path, opts);
+      failed = true;
+      return Promise.resolve(Response.json({ detail: { code: 'SYSTEM_ERROR', id: 1000 } }, { status: 500 }));
+    });
+    render(<ModelStudio />);
+    await waitForLoaded();
+    await settle();
+    typeName('renamed');
+    fireEvent.click(screen.getByRole('button', { name: /Save Config/ }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    typeName('mine');
+    await save();
+    expect(renameAndSaveCalls().slice(2)).toEqual([
+      '/v1/ui/custom_models/renamed/rename -> mine', '/v1/ui/custom_models/mine',
+    ]);
+  });
+
+  it('新模型和別的同名：不存，說 ID 已經有了', async () => {
+    const { toast } = await import('sonner');
+    customModels = [{ id: 'mine', name: 'mine', description: '', systemPrompt: 'keep me', config: {} }];
+    render(<ModelStudio />);
+    await waitForLoaded();
+    await settle();
+    addNew();
+    typeName('mine');
+    fireEvent.click(screen.getByRole('button', { name: /Save Config/ }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    expect(renameAndSaveCalls()).toEqual([]);
   });
 });
 
@@ -372,14 +510,10 @@ describe('ModelStudio：工具勾選和靈魂頁用同一份清單（ADR-0361 �
     render(<ModelStudio />);
     await waitForLoaded();
     expect(screen.getByRole('alert')).toHaveTextContent('一個工具都不勾就存檔，會變成全部工具都能用');
-    // 選到第一個模型會再讀一次清單；等它讀完再存，後面就沒有別的重讀會把提醒拿掉
-    await waitFor(() => expect(
-      mockFetchTouka.mock.calls.filter(([, path]) => path === '/v1/ui/custom_models')).toHaveLength(2));
-    await act(async () => {});
-    await saveAndReadConfig();
-    const sent = mockFetchTouka.mock.calls.filter(([, , opts]) => opts?.method === 'POST').map(([, path]) => path);
-    expect(sent).toEqual(['/v1/ui/custom_models/custom-123']);
+    await save();
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    await save(2); // 再存一次也不改名：ID 不是從名稱來的
+    expect(renameAndSaveCalls()).toEqual(Array(2).fill('/v1/ui/custom_models/custom-123'));
   });
 
   it('設定檔暫時打不開：不給存，不然原本的工具限制會不見', async () => {
