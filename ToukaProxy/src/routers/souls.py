@@ -266,7 +266,7 @@ def _stored_config(soul_dir: Path) -> tuple[dict[str, Any], str | None]:
     path = soul_dir / "config.json"
     config, problem = config_document.read_for_page(path)
     gone = problem is None and soul_dir.is_dir() and not resource_manager.exists(path)
-    if gone and model_manager.has_soul_model(soul_dir.name):
+    if gone and model_manager.has_soul_model(AgentIdentity(agent_id=soul_dir.name)):
         problem = "missing"
     return config, problem
 

@@ -640,9 +640,9 @@ class ModelManager:
                 state=self._route_snapshot.state,
             )
 
-    def has_soul_model(self, soul_id: str) -> bool:  # noqa: IDENTITY_SSOT
+    def has_soul_model(self, soul: AgentIdentity) -> bool:
         """這個靈魂有沒有登記過；只有建立靈魂會登記、刪除時拿掉。"""
-        return any(m.get("id") == f"ToukaSoul{soul_id}" for m in self._models_cache)
+        return any(m.get("id") == f"ToukaSoul{soul.agent_id}" for m in self._models_cache)
 
     def register_soul_model(self, soul_id: str) -> None:  # noqa: IDENTITY_SSOT
         """註冊靈魂路由模型到快取＋磁碟 (SSOT：_models_cache 與 models.json 一致；ADR-0145)。
@@ -656,7 +656,8 @@ class ModelManager:
         讀取時補預設，此處不寫入以免行為漂移。已存在則為冪等 no-op（仍落盤保證一致）。
         """
         model_id = f"ToukaSoul{soul_id}"
-        new = [] if self.has_soul_model(soul_id) else [{"id": model_id, "owned_by": "touka"}]
+        known = any(m.get("id") == model_id for m in self._models_cache)
+        new = [] if known else [{"id": model_id, "owned_by": "touka"}]
         self._store([*new, *self._models_cache])
 
     def unregister_soul_model(self, soul_id: str) -> None:  # noqa: IDENTITY_SSOT
