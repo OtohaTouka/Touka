@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -31,6 +32,7 @@ TOP_LEVEL = "top level"
 """最外層就不對時的位置。"""
 MAX_PAGE_DEPTH = 64
 """設定頁送得出去的最大巢狀層數；真的設定只有幾層。"""
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")  # 半個字元：轉不成 UTF-8，回應送不出去
 
 
 class BadShapeError(ValueError):
@@ -121,8 +123,8 @@ def read_for_page(path: Path | str) -> tuple[dict[str, Any], str | None]:
         document = read_for_update(path)
     except ToukaException as exc:
         return {}, "broken" if exc.code is ErrorCode.CONFIG_UNREADABLE else "locked"
-    if _too_deep(document):
-        logger.warning("AUDIT: %s is nested too deeply to show", _label(path))
+    if _too_deep(document) or _LONE_SURROGATE.search(json.dumps(document, ensure_ascii=False)):
+        logger.warning("AUDIT: %s cannot be sent to the page", _label(path))
         return {}, "broken"
     return document, None
 

@@ -25,7 +25,11 @@ ADMIN = AgentIdentity.for_role(agent_id="SettingsAdmin", role="admin", is_human=
 MODEL = AgentIdentity(agent_id="custom-1700000000000", agent_role="Owner")
 OTHER = AgentIdentity(agent_id="custom-other", agent_role="Owner")
 _DEEP = '{"x": ' + "[" * 400 + "]" * 400 + "}"
-_BROKEN = {"half": '{"name": "Mi', "list": "[]", "text": '"x"', "empty": "", "deep": _DEEP}
+_HALF_CHARACTER = '{"name": "\\ud800"}'
+_BROKEN = {
+    "half": '{"name": "Mi', "list": "[]", "text": '"x"', "empty": "", "deep": _DEEP,
+    "half-character": _HALF_CHARACTER,
+}
 
 
 @pytest.fixture
@@ -81,6 +85,21 @@ def test_a_broken_one_is_marked_and_saving_rebuilds_it(
     saved = _rows(client)[MODEL.agent_id]
     assert (saved["name"], saved["config_problem"]) == ("Again", None)
     assert (folder / "config.json.bak").read_text(encoding="utf-8") == _BROKEN[how]
+
+
+def test_a_broken_one_without_a_prompt_can_still_be_opened(
+    client: TestClient, folder: Path
+) -> None:
+    (folder / "config.json").write_text("{", encoding="utf-8")
+    (folder / "system_prompt.md").unlink()
+    single = client.get(f"/ui/custom_models/{MODEL.agent_id}")
+    assert (single.status_code, single.json()["config_problem"]) == (200, "broken")
+
+
+def test_an_emoji_is_not_a_half_character(client: TestClient, folder: Path) -> None:
+    (folder / "config.json").write_text('{"name": "\\ud83c\\udf19 Touka"}', encoding="utf-8")
+    row = _rows(client)[MODEL.agent_id]
+    assert (row["name"], row["config_problem"]) == ("\U0001f319 Touka", None)
 
 
 def test_an_ordinary_save_leaves_no_backup(client: TestClient, folder: Path) -> None:

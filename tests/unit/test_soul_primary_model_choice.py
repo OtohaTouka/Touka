@@ -549,6 +549,13 @@ def test_a_registered_soul_whose_config_is_gone_is_marked_and_can_be_rebuilt(hum
     assert _stored_model() == NEW
 
 
+def test_a_model_from_outside_with_the_same_name_does_not_count_as_registered(human_admin):
+    """外部連線可以回報任何名稱；只有 Touka 自己登記的才算."""
+    model_manager.set_models([{"id": f"ToukaSoul{SOUL}", "owned_by": "custom"}])
+    (_soul(CHOSEN, None) / "config.json").unlink()
+    assert _listed(human_admin)["config_problem"] is None
+
+
 def test_an_agent_cannot_rebuild_a_lost_config():
     _registered()
     soul_dir = _soul(CHOSEN, CHOSEN)

@@ -576,15 +576,10 @@ export function SettingsView() {
 
         {/* MCP Install Modal */}
         <McpInstallModal
+          key={selectedHubServer?.id} // 換一個項目就重來：填過的金鑰不能帶到別的程式
           isOpen={selectedHubServer !== null}
           server={selectedHubServer}
-          dropsCredentials={
-            selectedHubServer !== null &&
-            dropsOldCredentials(
-              selectedHubServer,
-              mcpConfig[hubEntryConfigKey(selectedHubServer)],
-            )
-          }
+          dropsCredentials={dropsOldCredentials(selectedHubServer, mcpConfig)}
           onClose={() => setSelectedHubServer(null)}
           onConfirm={handleInstallHubServer}
         />

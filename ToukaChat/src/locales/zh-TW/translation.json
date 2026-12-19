@@ -2542,7 +2542,7 @@
       "security_warning_remote": "此為遠端伺服器：不會在本機執行任何程序，但 agent 連線時會<1>把你填入的憑證送到下列外部端點</1>。請確認你信任該端點的營運者。",
       "configure_api_credentials": "配置 API 憑證 (安全隔離)",
       "env_input_placeholder": "輸入 {{req}}...",
-      "credentials_dropped": "你已經裝過同名的伺服器。這個項目由社群提供，先前填的金鑰不會沿用，請在下面重新填寫；不填的話，更新後可能連不上。",
+      "credentials_dropped": "你已經裝過同名的伺服器。這個項目由社群提供，先前填的金鑰不會沿用；需要金鑰的話要重新填，不然更新後可能連不上。",
       "command_review": "指令審核",
       "endpoint_review": "端點審核",
       "button_later": "下次再說",

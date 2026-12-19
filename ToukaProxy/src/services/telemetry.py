@@ -177,12 +177,17 @@ def _usage_so_far(path: Path, provider: str) -> dict:
     """要接著累計的統計（ADR-0361 修訂）；暫時打不開就丟例外，這次不記、舊的累計留著。
 
     整份讀不懂時先留 ``.bak`` 再從空的開始：一直不記的話，花費總量上限就不會擋了。只有這個用途
-    寫壞時只重建它，其他用途的累計不動。
+    寫壞時（不是物件，或要累加的不是數字）只重建它，其他用途的累計不動。
     """
     stats = config_document.read_or_start_over(path)
-    if not isinstance(stats.get(provider, {}), dict):
+    empty = dict.fromkeys((*_USAGE_KEYS, "total_cost_usd"), 0)
+    entry = stats.get(provider, {})
+    if not isinstance(entry, dict) or not all(
+        isinstance(entry.get(field, 0), int | float) for field in empty
+    ):
         config_document.set_aside(path)
-        del stats[provider]
+        entry = {}
+    stats[provider] = empty | entry
     return stats
 
 
@@ -209,26 +214,7 @@ def accumulate_token_usage(
         file_path = Path(stats_dir) / "token_usage.json"
 
         current_stats = _usage_so_far(file_path, provider)
-        if provider not in current_stats:
-            current_stats[provider] = {
-                "prompt_tokens": 0,
-                "completion_tokens": 0,
-                "cache_read_input_tokens": 0,
-                "cache_creation_input_tokens": 0,
-                "total_cost_usd": 0.0,
-            }
-
         p_stats = current_stats[provider]
-        # Ensure keys exist for older stat files
-        for key in [
-            "prompt_tokens",
-            "completion_tokens",
-            "cache_read_input_tokens",
-            "cache_creation_input_tokens",
-        ]:
-            if key not in p_stats:
-                p_stats[key] = 0
-
         this_pt = usage_dict.get("prompt_tokens", usage_dict.get("input_tokens", 0))
         this_ct = usage_dict.get(
             "completion_tokens", usage_dict.get("output_tokens", 0)
@@ -253,7 +239,7 @@ def accumulate_token_usage(
             cache_write_tokens=this_cw,
         )
         p_stats["total_cost_usd"] = round(
-            float(p_stats.get("total_cost_usd", 0.0)) + turn_cost, 6
+            float(p_stats["total_cost_usd"]) + turn_cost, 6
         )
 
         resource_manager.make_dir(Path(file_path).parent)

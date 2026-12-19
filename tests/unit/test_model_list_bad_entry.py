@@ -58,6 +58,9 @@ def test_one_bad_entry_hides_only_itself(client: TestClient) -> None:
     assert {"ToukaGroup", "Listed", "claude-listed"} <= _ids(rows)
     assert all(isinstance(row["id"], str) and row["id"] for row in rows)
 
+    single = client.get("/models/claude-listed")
+    assert (single.status_code, single.json()["owned_by"]) == (200, "anthropic")
+
     found = client.get("/models/search", params={"q": "LISTED"})
     assert found.status_code == 200, found.text
     assert {"Listed", "claude-listed"} <= _ids(found.json()["models"])

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from src.models.identity import AgentIdentity
+from src.services.autonomy import autonomy_service
 from src.services.resource_manager import resource_manager
 from src.services.telemetry import accumulate_token_usage
 
@@ -73,8 +74,15 @@ def test_a_broken_record_is_kept_aside_before_starting_over(record: Path, text: 
     assert _read(record)["claude"]["prompt_tokens"] == 1
 
 
-def test_one_broken_entry_does_not_reset_the_others(record: Path) -> None:
-    document = {**OLD, "gemini": "not an object"}
+@pytest.mark.parametrize("broken", [
+    "not an object",
+    3,
+    {"prompt_tokens": None},
+    {"completion_tokens": "7"},
+    {"prompt_tokens": 7, "total_cost_usd": [1]},
+], ids=["text", "number", "null-count", "text-count", "list-cost"])
+def test_one_broken_entry_does_not_reset_the_others(record: Path, broken: object) -> None:
+    document = {**OLD, "gemini": broken}
     record.write_text(json.dumps(document), encoding="utf-8")
 
     _spend("gemini")
@@ -91,6 +99,21 @@ def test_a_broken_entry_nobody_uses_now_is_not_touched(record: Path) -> None:
 
     assert _read(record)["claude"]["prompt_tokens"] == 1001
     assert _read(record)["gemini"] == "not an object"
+    assert not _backup(record).exists()
+
+
+@pytest.mark.parametrize("cost", [None, "5", {}])
+def test_one_broken_cost_does_not_hide_what_the_others_spent(record: Path, cost: object) -> None:
+    """花費總量上限看的是加總：一個用途壞掉就當成沒花過，上限就不會擋了."""
+    document = {**OLD, "gemini": {"total_cost_usd": cost}, "grok": 3}
+    record.write_text(json.dumps(document), encoding="utf-8")
+    assert autonomy_service.get_total_cost_usd(SOUL) == 5.0
+
+
+def test_an_older_record_without_every_field_goes_on(record: Path) -> None:
+    record.write_text(json.dumps({"claude": {"prompt_tokens": 4}}), encoding="utf-8")
+    _spend()
+    assert _read(record)["claude"]["prompt_tokens"] == 5
     assert not _backup(record).exists()
 
 

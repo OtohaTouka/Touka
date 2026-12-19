@@ -112,7 +112,7 @@ def get_model_metadata(model_id: str) -> dict[str, Any]: # noqa: IDENTITY_SSOT
     # 2. 從配置文件中查找模型信息
     config = get_models_config()
     for model in config.get("models", []):
-        curr_id = model.get("id")
+        curr_id = model.get("id") if isinstance(model, dict) else None
         # 支援精確匹配或正規化後的匹配
         if curr_id in (model_id, normalized_id):
             return {**model, "id": normalized_id}  # 強制回傳正式 ID

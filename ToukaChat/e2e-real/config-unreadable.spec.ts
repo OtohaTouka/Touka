@@ -178,10 +178,10 @@ test("更新 MCP：停用的維持停用；精選的沿用金鑰，社群的要�
   });
   const installed = { command: "uvx", args: ["e2e-nothing==1.0.0"], env: { DEMO_KEY: "old-key" }, enabled: false, disabled_tools: ["drop"] };
   const document = JSON.parse(before.get(MCP_CONFIG)!) as { mcpServers: Record<string, object> };
-  Object.assign(document.mcpServers, { "e2e-ours": installed, "e2e-theirs": installed });
+  Object.assign(document.mcpServers, { "e2e-ours": installed, "e2e-second": installed, "e2e-theirs": installed });
   sandboxConfigText(MCP_CONFIG, JSON.stringify(document));
   // 社群條目自己寫「可以沿用」不算；名稱只差空白與連字號，就是同一個已安裝的鍵
-  const hub = [recipe("curated-ours", "E2E Ours", "curated"), { ...recipe("registry-theirs", "E2E Theirs", "registry"), keeps_credentials: true }];
+  const hub = [recipe("curated-ours", "E2E Ours", "curated"), recipe("curated-second", "E2E Second", "curated"), { ...recipe("registry-theirs", "E2E Theirs", "registry"), keeps_credentials: true }];
   sandboxConfigText(MCP_HUB, JSON.stringify({ hub }));
   const saved = () => (JSON.parse(sandboxConfigText(MCP_CONFIG)) as typeof document).mcpServers;
   await page.reload();
@@ -193,19 +193,32 @@ test("更新 MCP：停用的維持停用；精選的沿用金鑰，社群的要�
     await page.getByRole("button", { name: "更新設定" }).click();
     await expect(page.getByRole("dialog")).toContainText(name);
   };
+  const key = page.getByPlaceholder("輸入 DEMO_KEY...");
   const kept = { args: ["e2e-nothing==2.0.0"], enabled: false, disabled_tools: ["drop"] };
+
+  // 填到一半反悔：填過的不能留著，下一個打開的可能是別人的程式
+  await update("E2E Ours");
+  await key.fill("typed-key");
+  await page.getByRole("button", { name: "下次再說" }).click();
 
   await update("E2E Ours");
   await expect(warning).toHaveCount(0);
+  await expect(key).toHaveValue("");
   await page.getByRole("button", { name: "我了解風險，安裝" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(saved()["e2e-ours"]).toMatchObject({ ...kept, env: { DEMO_KEY: "old-key" } });
 
+  await update("E2E Second");
+  await key.fill("typed-key");
+  await page.getByRole("button", { name: "我了解風險，安裝" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
   await update("E2E Theirs");
   await expect(warning).toBeVisible();
+  await expect(key).toHaveValue("");
   await shot(page, info, "mcp-update-community");
   await page.getByRole("button", { name: "我了解風險，安裝" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(saved()["e2e-theirs"]).toMatchObject(kept);
-  expect(JSON.stringify(saved()["e2e-theirs"])).not.toContain("old-key");
+  expect(JSON.stringify(saved()["e2e-theirs"])).not.toMatch(/old-key|typed-key/);
 });

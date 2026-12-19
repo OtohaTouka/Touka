@@ -641,8 +641,9 @@ class ModelManager:
             )
 
     def has_soul_model(self, soul: AgentIdentity) -> bool:
-        """這個靈魂有沒有登記過；只有建立靈魂會登記、刪除時拿掉。"""
-        return any(m.get("id") == f"ToukaSoul{soul.agent_id}" for m in self._models_cache)
+        """這個靈魂有沒有登記過（外部連線回報的同名模型不算）。"""
+        entry = (f"ToukaSoul{soul.agent_id}", "touka")
+        return any((m.get("id"), m.get("owned_by")) == entry for m in self._models_cache)
 
     def register_soul_model(self, soul_id: str) -> None:  # noqa: IDENTITY_SSOT
         """註冊靈魂路由模型到快取＋磁碟 (SSOT：_models_cache 與 models.json 一致；ADR-0145)。
@@ -772,12 +773,8 @@ class ModelManager:
                 # 的 dead data → 不持久化。原生判準走 registry SSOT（與 NativeModelLayer 注入、
                 # ModelsTab `params_editable` 同源，杜絕定義漂移）。
                 is_native = registry.is_native_owner(m.get("owned_by", ""))
-                chosen = {
-                    key: settings[key]
-                    for key in allowed
-                    if key in settings and (is_native or key not in _sampling)
-                }
-                models[index] = {**m, **chosen}
+                fields = [key for key in allowed if is_native or key not in _sampling]
+                models[index] = {**m, **{key: settings[key] for key in fields if key in settings}}
                 self._store(models)
                 return True
         return False

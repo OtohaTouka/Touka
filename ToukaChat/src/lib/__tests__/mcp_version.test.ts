@@ -52,16 +52,17 @@ describe('hubEntryConfigKey／buildInstalledEntry（ADR-0192 補齊 ADR-0190 的
   it('後端說可以沿用時：保留既有 env、僅以新輸入覆蓋同名鍵', () => {
     const ours = { ...HUB, keeps_credentials: true };
     expect(buildInstalledEntry(ours, { DUP: 'fresh' }, KEYED).env).toEqual({ OLD: 'keep', DUP: 'fresh' });
-    expect(dropsOldCredentials(ours, KEYED)).toBe(false);
+    expect(dropsOldCredentials(ours, { fetch: KEYED })).toBe(false);
   });
 
   it.each([false, undefined])('後端沒說可以沿用（%s）：舊金鑰一個都不帶，要提示重填（ADR-0361 修訂）', (keeps) => {
     const theirs = { ...HUB, keeps_credentials: keeps };
     expect(buildInstalledEntry(theirs, { DUP: 'fresh' }, KEYED).env).toEqual({ DUP: 'fresh' });
     expect(buildInstalledEntry(theirs, {}, KEYED).env).toBeUndefined();
-    expect(dropsOldCredentials(theirs, KEYED)).toBe(true);
-    expect(dropsOldCredentials(theirs, undefined)).toBe(false);
-    expect(dropsOldCredentials(theirs, { command: 'uvx', env: {} })).toBe(false);
+    expect(dropsOldCredentials(theirs, { fetch: KEYED })).toBe(true);
+    expect(dropsOldCredentials(theirs, { other: KEYED })).toBe(false);
+    expect(dropsOldCredentials(theirs, { fetch: { command: 'uvx', env: {} } })).toBe(false);
+    expect(dropsOldCredentials(null, { fetch: KEYED })).toBe(false);
   });
 
   it.each([HUB, REMOTE_HUB])('更新不會把停用的打開；第一次安裝是啟用的', (server) => {

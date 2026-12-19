@@ -95,14 +95,15 @@ def test_settings_in_use_stay_as_they_were(site: Site, monkeypatch: pytest.Monke
 
 
 def _no_new_files(site: Site, monkeypatch: pytest.MonkeyPatch, code: int) -> None:
-    real = site.mod.tempfile.mkstemp
+    for name in ("mkstemp", "TemporaryFile"):
+        real = getattr(site.mod.tempfile, name)
 
-    def refuse(*args: Any, **kwargs: Any) -> tuple[int, str]:
-        if Path(kwargs["dir"]) == site.env.parent:
-            raise OSError(code, "no new file")
-        return real(*args, **kwargs)
+        def refuse(*args: Any, _real: Any = real, **kwargs: Any) -> Any:
+            if Path(kwargs["dir"]) == site.env.parent:
+                raise OSError(code, "no new file")
+            return _real(*args, **kwargs)
 
-    monkeypatch.setattr(site.mod.tempfile, "mkstemp", refuse)
+        monkeypatch.setattr(site.mod.tempfile, name, refuse)
 
 
 @pytest.mark.parametrize("code", [errno.EACCES, errno.EPERM, errno.EROFS])
@@ -113,6 +114,19 @@ def test_a_folder_without_room_for_a_new_file_still_restores(
     _no_new_files(site, monkeypatch, code)
     site.restore()
     assert site.env.read_bytes() == site.saved
+
+
+def test_a_linked_settings_file_stays_a_link(site: Site, tmp_path: Path) -> None:
+    """``.env`` 是連結時換掉它指到的檔，連結留著."""
+    real = tmp_path.resolve() / "elsewhere.env"
+    site.env.replace(real)
+    try:
+        site.env.symlink_to(real)
+    except OSError:
+        pytest.skip("this machine does not allow symbolic links")
+    site.restore()
+    assert site.env.is_symlink()
+    assert real.read_bytes() == site.saved
 
 
 def test_a_full_disk_is_an_error_not_an_empty_file(

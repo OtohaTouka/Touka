@@ -155,21 +155,20 @@ export function hubEntryConfigKey(hubSrv: McpHubServerView): string {
 
 /** 按「更新」後先前填的金鑰會不會不見；會的話安裝視窗要提示重填。 */
 export function dropsOldCredentials(
-  hubSrv: McpHubServerView,
-  existing: InstalledMcpConfig[string] | undefined,
+  hubSrv: McpHubServerView | null,
+  mcpConfig: InstalledMcpConfig,
 ): boolean {
-  return (
-    !hubSrv.keeps_credentials && Object.keys(existing?.env ?? {}).length > 0
-  );
+  if (!hubSrv || hubSrv.keeps_credentials) return false;
+  const existing = mcpConfig[hubEntryConfigKey(hubSrv)];
+  return Object.keys(existing?.env ?? {}).length > 0;
 }
 
 /**
  * 依 Hub 條目與使用者填入的憑證，組出要寫進 `server_config.json` 的條目。
  *
  * stdio 帶 command/args；remote（ADR-0192）帶 url/headers——headers 是 `${VAR}` 模板，
- * 憑證實值一律落在 env。既有 env 只有後端說可以沿用（`keeps_credentials`）時才帶，並以
- * 新輸入覆蓋同名 key：不同條目可能是同一個鍵，帶過去等於把金鑰交給別人的程式
- * （ADR-0361 修訂）。停用的更新後照樣停用。
+ * 憑證實值一律落在 env。既有 env 只有 `keeps_credentials` 時才帶，並以新輸入覆蓋同名 key：
+ * 不同條目可能是同一個鍵，帶過去等於把金鑰交給別人的程式（ADR-0361 修訂）。停用的照樣停用。
  *
  * 工具治理政策（ADR-0195 軸 A）亦自 `existing` 帶回：本函式重建整個條目，未列名的欄位
  * 一律消失，而 Hub「更新設定」會走這條路——不帶回等於按一次更新就把 `create_refund`

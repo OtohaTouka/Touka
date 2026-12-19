@@ -551,15 +551,13 @@ def _replace_env(env_path: Path, content: bytes) -> None:
     """
     target = env_path.resolve()
     try:
-        fd, probe = tempfile.mkstemp(prefix=f"{target.name}.", suffix=".tmp", dir=target.parent)
+        tempfile.TemporaryFile(dir=target.parent).close()
     except OSError as exc:
         if exc.errno not in {errno.EACCES, errno.EPERM, errno.EROFS}:
             raise
         target.write_bytes(content)
-        return
-    os.close(fd)
-    Path(probe).unlink()
-    _write_atomically(target, content)
+    else:
+        _write_atomically(target, content)
 
 
 def _users_member(member: str) -> bool:
