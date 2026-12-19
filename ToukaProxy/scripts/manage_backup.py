@@ -540,12 +540,8 @@ def _write_atomically(dst: Path, data: bytes) -> None:
 def _env_with_data_path(content: bytes, new_data_path: str) -> bytes:
     """``.env`` 的內容，資料路徑換成新的；其他位元照舊."""
     value = new_data_path.replace(os.sep, "/").encode("utf-8")
-    lines = content.splitlines(keepends=True)
-    for index, line in enumerate(lines):
-        key = line.partition(b"=")[0]
-        if key in (b"SANCTUARY_DATA_PATH", b"MEMORY_APP_DATA_DIR"):
-            lines[index] = key + b"=" + value + line[len(line.rstrip(b"\r\n")):]
-    return b"".join(lines)
+    keys = rb"^(SANCTUARY_DATA_PATH|MEMORY_APP_DATA_DIR)=[^\r\n]*"
+    return re.sub(keys, lambda line: line[1] + b"=" + value, content, flags=re.MULTILINE)
 
 
 def _replace_env(env_path: Path, content: bytes) -> None:
