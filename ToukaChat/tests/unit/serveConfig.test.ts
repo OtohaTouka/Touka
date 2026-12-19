@@ -50,15 +50,16 @@ describe('public/serve.json', () => {
 describe('正式網頁伺服器送的頁面', () => {
     const handler = fromServe('serve-handler');
     const command = /^CMD (\[.*\])$/m.exec(readFileSync(path.join(chatRoot, 'Dockerfile.prod'), 'utf8'))?.[1];
-    const single = (JSON.parse(command ?? '[]') as string[]).some((arg) => arg === '-s' || arg === '--single');
+    // 啟動指令換成認不得的寫法時，JSON.parse 直接丟錯，不當成「沒有 -s」
+    const single = (JSON.parse(command ?? '') as string[]).some((arg) => arg === '-s' || arg === '--single');
     const root = mkdtempSync(path.join(tmpdir(), 'touka-serve-'));
     let server: http.Server;
 
     beforeAll(async () => {
         for (const name of ['login', '_next']) mkdirSync(path.join(root, name)); // 匯出時每一頁都有同名資料夾
         for (const name of ['index', 'login', '404']) writeFileSync(path.join(root, `${name}.html`), `page:${name}`);
-        // serve 收到 `-s` 時就是加這一條
-        const rewrites = single ? [{ source: '**', destination: '/index.html' }] : [];
+        // serve 收到 `-s` 時就是把這一條加在 serve.json 自己的 rewrites 前面
+        const rewrites = [...(single ? [{ source: '**', destination: '/index.html' }] : []), ...(config.rewrites ?? [])];
         server = http.createServer((req, res) => handler(req, res, { ...config, rewrites, public: root }));
         await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
     });

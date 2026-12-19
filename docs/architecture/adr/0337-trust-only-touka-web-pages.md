@@ -1,10 +1,10 @@
 # ADR-0337：後端只信任 Touka 自己的網頁
 
-- 狀態：✅ 已實作（2026-12-08 修訂：頁面裡的框不能換到任何網址，`frame-src 'none'`，見文末「修訂」）
+- 狀態：✅ 已實作（2026-12-08 修訂：頁面裡的框不能換到任何網址，`frame-src 'none'`；2026-12-19 修訂：網頁伺服器拿掉 `-s`；都見文末「修訂」）
 - 日期：2026-11-30
 - 決策者：維護者（總覽板第 127 項「全部照建議」：ui-origin 一頁計畫第 3.1 版；最後審查加 2 位對抗式複審、合併後直接更新 Docker）
 - 相關：[ADR-0118](0118-setup-wizard-reliability-and-embedding-lifecycle.md)（E#17 放行本機與私網任意埠，本 ADR 收窄，已回指）、[ADR-0336](0336-logout-here-or-everywhere.md)（「代價與限制」記下的問題，已回指）、[ADR-0320](0320-ask-the-local-helper-to-open-a-folder.md)（`require_trusted_origin`，名單來源改成這裡，已回指）、[ADR-0297](0297-proxy-switch-credentials.md)（換後端）、`SECURITY.md`
-- 影響範圍：`ToukaProxy/src/utils/ui_origin.py`（新，名單）、`utils/ports.py`（新，埠的解析）、`middleware/ui_origin_cors.py`（新，CORS）、`main.py`（換掉舊的 CORS 名單與正規式、啟動記錄）、`utils/csrf_guard.py`（改用同一份名單）、`routers/auth.py`（login、refresh、logout、logout/all 先查來源）、`services/isolation/profiles.py`（改用 `utils/ports.py`）、`docker-compose.yml`、`docker-compose.ghcr.yml`（後端拿到 `CHAT_PORT`）、`ToukaChat/src/lib/framed.ts`、`components/security/FrameGuard.tsx`、`app/layout.tsx`、兩語翻譯、`ToukaChat/public/serve.json`、`tests/e2e/serve_real_backend.py`（`CHAT_PORT`）、`.env.example`
+- 影響範圍：`ToukaProxy/src/utils/ui_origin.py`（新，名單）、`utils/ports.py`（新，埠的解析）、`middleware/ui_origin_cors.py`（新，CORS）、`main.py`（換掉舊的 CORS 名單與正規式、啟動記錄）、`utils/csrf_guard.py`（改用同一份名單）、`routers/auth.py`（login、refresh、logout、logout/all 先查來源）、`services/isolation/profiles.py`（改用 `utils/ports.py`）、`docker-compose.yml`、`docker-compose.ghcr.yml`（後端拿到 `CHAT_PORT`）、`ToukaChat/src/lib/framed.ts`、`components/security/FrameGuard.tsx`、`app/layout.tsx`、兩語翻譯、`ToukaChat/public/serve.json`、`ToukaChat/Dockerfile.prod` 與 `app/not-found.tsx`（2026-12-19 修訂）、`tests/e2e/serve_real_backend.py`（`CHAT_PORT`）、`.env.example`
 
 ## 背景
 
@@ -69,5 +69,7 @@ E#17（ADR-0118）為了讓 `127.0.0.1` 與區網 IP 開的網頁能用，後端
 ### 2026-12-19：網頁伺服器不再把所有網址都給首頁（拿掉 `serve` 的 `-s`）
 
 - 背景：`-s` 讓每個網址都拿到首頁的檔案。還沒登入的人在 `/login` 按重新整理，看到的是空的聊天頁，一直停在「正在確認連線」；`/register` 也一樣。實際驗證沒抓到，因為它的網頁伺服器（`e2e-real/lib/static_web.ts`）本來就照網址送頁面。
-- 決定：`Dockerfile.prod` 改成 `serve out`，每個網址送自己的 `.html`。`public/serve.json` 加 `directoryListing: false`（沒有 `-s` 時 `serve` 預設會列出資料夾裡的檔名）。不認得的網址送 404 的網頁，由 `src/app/not-found.tsx` 帶回首頁，還沒登入的到登入頁。標頭不變，404 也帶。
-- 驗證：`tests/unit/serveConfig.test.ts` 用 `serve` 自己的程式、照 `Dockerfile.prod` 的啟動參數送頁面；`tests/unit/test_p8b_supply_chain_gate.py` 釘住啟動指令；`e2e-real/login-page.spec.ts`。
+- 決定：`Dockerfile.prod` 改成 `serve out`，每個網址送自己的 `.html`。`public/serve.json` 加 `directoryListing: false`（沒有 `-s` 時 `serve` 預設會列出資料夾裡的檔名）。不認得的網址送 404 的網頁，由 `src/app/not-found.tsx` 帶回首頁，還沒登入的到登入頁。標頭不變，404 的網頁也帶。
+- 驗證：`tests/unit/serveConfig.test.ts` 用 `serve` 自己的程式、照 `Dockerfile.prod` 的啟動參數送頁面；`tests/unit/test_p8b_supply_chain_gate.py` 釘住啟動指令；`-s` 加回去由這兩個擋。`e2e-real/login-page.spec.ts` 驗畫面（置中、打錯網址），它的網頁伺服器不讀 `Dockerfile.prod`。
+- 一起改變的：`/connections` 與 `/design-system` 以前直接打網址只拿得到首頁，現在登入後打得開；站內沒有連過去的連結，沒登入一樣到登入頁。
+- 修不到的：程式檔用相對路徑載入（`assetPrefix: "./"`），網址有兩層以上（`/a/b`）或結尾多一條斜線（`/login/`）時載不到，會停在載入畫面；帶 `-s` 時也一樣。
