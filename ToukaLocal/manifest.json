@@ -51,7 +51,7 @@
     "touka_local/run_until.py": "6da13ea124896359a894fd7bb1086e39cfb72e887cf3083130ddc88da50d82fb",
     "touka_local/run_window.py": "069b28f7a171b53ec83e5aa4dd8dc28c8b7a69e542a23a9d0f030ebe6df862dd",
     "touka_local/runs.py": "60b2db28c79315d903d78d7b06a15ea2940960fd4267d5e0609ce59466b224fc",
-    "touka_local/service.py": "bf5141f08b3e4b84550137910c25826be2288467cd056c55b9d05e6e087f7e1b",
+    "touka_local/service.py": "0ed940dbff6865f2bd0882f97820b703d57feb2f1d83698a5bf77127c23e3b94",
     "touka_local/settings.py": "7cb908082dd8daa1d128f9eeffb15f8b5888ca3266d7b4e46e94a7b23779453a",
     "touka_local/signing.py": "34ac34f26313290997273c638c87a15206473cdad83952e44a4a3ee26063495b",
     "touka_local/touka_folder.py": "db7070cd41320d5ea446fc0098d1c9170b2a63452939ea23e96483b143cdc697",

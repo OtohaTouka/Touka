@@ -517,9 +517,12 @@ class HelperService:
             changed = before is not None and before != after
             if changed:
                 self.stop_programs()
-                # 不把舊工作的事告訴新的 Touka
-                waiting = self._gate.current
-                if waiting is not None and self._gate.cancel(waiting.job_id, _is_run_request):
+                # 不把舊工作的事告訴新的 Touka。和 _ask_run 同一把鎖：正要打開的也收得到
+                with self._lock:
+                    waiting = self._gate.current
+                    if waiting is not None:
+                        waiting = self._gate.cancel(waiting.job_id, _is_run_request)
+                if waiting is not None:
                     self._say_run(_CUT_OFF, waiting.plan)
                 self._lease.end_for_pairing_change()
         with self._lock:
@@ -784,7 +787,8 @@ class HelperService:
         收掉的是開放請求或指令就算一次沒核准，Touka 才不能反覆讓視窗一閃就收（ADR-0320）。
         """
         self.stop_programs()
-        closed = self._gate.abandon()
+        with self._lock:
+            closed = self._gate.abandon()
         if closed is not None and _is_open_request(closed.plan):
             self._count_open_miss()
         elif closed is not None and _is_run_request(closed.plan):

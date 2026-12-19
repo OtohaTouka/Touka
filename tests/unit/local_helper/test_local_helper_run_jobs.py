@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import threading
+import time
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -1652,6 +1653,34 @@ def test_losing_the_pairing_closes_the_window_without_a_word(helper: _Helper, ho
     assert helper.gate.current is None
     assert helper.client.results == []
     assert helper.told() == ["run_cut_off"]
+
+
+@pytest.mark.parametrize("how", ["pairing", "abandoned"])
+def test_a_window_opened_at_that_very_moment_is_closed_too(
+    helper: _Helper, monkeypatch, how: str
+) -> None:
+    """停了、正要收窗時，另一條執行緒剛好打開：還是收得到，舊工作的事不會送給新的 Touka（外部審查）。"""
+    other = _Client(fingerprint="fp-2")
+    lose = {
+        "pairing": lambda: helper.service.replace_client(other),  # type: ignore[arg-type]
+        "abandoned": helper.service._abandon_work,
+    }[how]
+    losing, offer = threading.Thread(target=lose, daemon=True), helper.gate.offer
+
+    def late(*args: Any) -> None:
+        losing.start()
+        while not helper.runs.stops:
+            time.sleep(0.01)
+        time.sleep(0.2)
+        offer(*args)
+
+    monkeypatch.setattr(helper.gate, "offer", late)
+    helper.poll(job=helper.run("helper_prompt")["job"])
+    losing.join(10)
+    assert helper.gate.current is None
+    assert helper.told() == ["run_cut_off"]
+    helper.service.tick()
+    assert (other.results, helper.client.results) == ([], [])
 
 
 def _raise(exc: Exception) -> PollResponse:
