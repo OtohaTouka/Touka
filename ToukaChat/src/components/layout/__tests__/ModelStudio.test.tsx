@@ -311,6 +311,9 @@ describe('ModelStudio：還沒存的不會不見', () => {
     fireEvent.change(screen.getByDisplayValue('one prompt'), { target: { value: 'half done' } });
     addNew();
     typeName('fresh');
+    const unsaved = picker().value;
+    addNew(); // 再加一個：要存的就不是清單第一個，停對地方才看得出來
+    fireEvent.change(picker(), { target: { value: unsaved } });
     await save();
     await settle();
     expect(renameAndSaveCalls()).toEqual(['/v1/ui/custom_models/fresh']);
@@ -513,6 +516,17 @@ describe('ModelStudio：工具勾選和靈魂頁用同一份清單（ADR-0361 �
     await save();
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
     await save(2); // 再存一次也不改名：ID 不是從名稱來的
+    expect(renameAndSaveCalls()).toEqual(Array(2).fill('/v1/ui/custom_models/custom-123'));
+  });
+
+  it('設定檔壞了、重建時順便改名：之後再存也還是原本的 ID', async () => {
+    base({}, { id: 'custom-123', name: 'custom-123', config_problem: 'broken' });
+    render(<ModelStudio />);
+    await waitForLoaded();
+    await settle();
+    typeName('renamed');
+    await save();
+    await save(2);
     expect(renameAndSaveCalls()).toEqual(Array(2).fill('/v1/ui/custom_models/custom-123'));
   });
 
