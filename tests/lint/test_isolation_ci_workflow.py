@@ -557,6 +557,24 @@ def test_container_job_runs_the_end_to_end_assets_and_cannot_swallow_a_failure()
         assert "||" not in text and "set +e" not in text and "shell" not in each, each
 
 
+def test_container_job_starts_the_proxy_on_settings_left_by_an_older_release() -> None:
+    """換映像不會更新 proxy-config volume；0.1.6 發布前就差點讓升級的人起不來（錯誤碼清單）."""
+    job = _job("container")
+    index, step = _named_step(job, "Settings left by 0.1.5")
+    assert index > _named_step(job, "GHCR")[0]
+    proxy = _compose_doc("docker-compose.ghcr.yml")["services"]["touka-proxy"]
+    settings = next(v for v in proxy["volumes"] if str(v).startswith("proxy-config:"))
+    assert settings.removeprefix("proxy-config:") == "/app/ToukaProxy/config"
+    text = step["run"]
+    assert "archive" in text and "ToukaProxy/config" in text  # 真的用舊版出貨的檔，不是自己編的
+    seed = next(argv for argv in _commands(step) if argv[:2] == ["docker", "run"])
+    assert "touka-iso-old_proxy-config:/seed" in seed
+    up = next(line for line in text.splitlines() if " up " in line)
+    assert (
+        "-p touka-iso-old " in up and "--wait " in up and up.rstrip().endswith("touka-proxy; then")
+    )
+
+
 def test_container_job_runs_touka_init_on_a_real_kernel_with_the_image_it_built() -> None:
     """ADR-0279：checkout 裡的 permission_init.py 在真核心上跑（特殊項目略過、根目錄照舊嚴格）."""
     job = _job("container")

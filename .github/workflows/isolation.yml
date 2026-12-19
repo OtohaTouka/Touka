@@ -192,3 +192,22 @@ jobs:
             exit 1
           fi
           docker compose -p touka-iso-ghcr -f docker-compose.ghcr.yml $GHCR_MPTCP stop touka-executor
+      # 7. 升級：named volume 只在空的時候照映像播種，升級的人留著舊版的範本。用 0.1.5 出貨的設定資料夾
+      #    （映像不含活體 *.json）起這一版的 proxy，要等到 healthy；擁有者先設成容器的使用者（1001）。
+      - name: Settings left by 0.1.5 still start this version
+        working-directory: ${{ runner.temp }}/compose
+        env:
+          SANCTUARY_DATA_PATH: ${{ runner.temp }}/upgrade-data
+        run: |
+          mkdir "$SANCTUARY_DATA_PATH" "$RUNNER_TEMP/old"
+          git -C "$GITHUB_WORKSPACE" fetch --depth=1 origin a25f804dd61b69a75ca2297ef145ec95db434c33
+          git -C "$GITHUB_WORKSPACE" archive --output="$RUNNER_TEMP/old.tar" FETCH_HEAD ToukaProxy/config
+          tar -xf "$RUNNER_TEMP/old.tar" -C "$RUNNER_TEMP/old"
+          find "$RUNNER_TEMP/old/ToukaProxy/config" -maxdepth 1 -name '*.json' -delete
+          sudo chown -R 1001:1001 "$SANCTUARY_DATA_PATH" "$RUNNER_TEMP/old"
+          docker run --rm -u 0 -v touka-iso-old_proxy-config:/seed -v "$RUNNER_TEMP/old/ToukaProxy/config:/old:ro" ghcr.io/ci/touka-proxy:ci cp -a /old/. /seed/
+          if ! docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP up --no-deps -d --wait --wait-timeout 180 touka-proxy; then
+            docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP logs --tail 80 touka-proxy
+            exit 1
+          fi
+          docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP stop touka-proxy
