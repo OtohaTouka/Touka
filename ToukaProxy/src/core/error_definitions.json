@@ -1,0 +1,950 @@
+{
+  "SYSTEM_ERROR": {
+    "id": 1000,
+    "status": 500,
+    "msg": "Internal System Error",
+    "i18n": "error.system.internal"
+  },
+  "AUTH_INVALID_TOKEN": {
+    "id": 1101,
+    "status": 401,
+    "msg": "Invalid or expired authentication token",
+    "i18n": "error.auth.invalid_token"
+  },
+  "AUTH_INVALID_CREDENTIALS": {
+    "id": 1110,
+    "status": 401,
+    "msg": "Invalid credentials or password",
+    "i18n": "error.auth.invalid_credentials"
+  },
+  "AUTH_REFRESH_TOKEN_REUSE": {
+    "id": 1117,
+    "status": 401,
+    "msg": "Refresh token reuse detected — session revoked",
+    "i18n": "error.auth.refresh_token_reuse"
+  },
+  "AUTO_REVIEW_DENIED": {
+    "id": 1118,
+    "status": 403,
+    "msg": "The Auto reviewer refused this action",
+    "i18n": "error.auth.auto_review_denied"
+  },
+  "AUTO_REVIEW_HEADLESS_TERMINAL": {
+    "id": 1119,
+    "status": 403,
+    "msg": "Terminal commands do not run in Auto mode while no one is present",
+    "i18n": "error.auth.auto_review_headless_terminal"
+  },
+  "AUTO_REVIEW_UNAVAILABLE": {
+    "id": 1120,
+    "status": 403,
+    "msg": "This action needs a human decision and no one is present",
+    "i18n": "error.auth.auto_review_unavailable"
+  },
+  "AUTH_PERMISSION_DENIED": {
+    "id": 1102,
+    "status": 403,
+    "msg": "Permission denied for this resource",
+    "i18n": "error.auth.permission_denied"
+  },
+  "AUTH_UNAUTHORIZED_ACCESS": {
+    "id": 1103,
+    "status": 403,
+    "msg": "Unauthorized access to another agent's resources",
+    "i18n": "error.auth.unauthorized_access"
+  },
+  "AUTH_ADMIN_REQUIRED": {
+    "id": 1106,
+    "status": 403,
+    "msg": "Administrative privileges required",
+    "i18n": "error.auth.admin_required"
+  },
+  "AUTH_OWNER_REQUIRED": {
+    "id": 1107,
+    "status": 403,
+    "msg": "Owner privileges required",
+    "i18n": "error.auth.owner_required"
+  },
+  "AUTH_AGENT_ID_MISMATCH": {
+    "id": 1108,
+    "status": 403,
+    "msg": "Header Agent-ID does not match the token payload",
+    "i18n": "error.auth.agent_id_mismatch"
+  },
+  "AUTH_REAUTH_FAILED": {
+    "id": 1111,
+    "status": 403,
+    "msg": "Password re-authentication required for this action",
+    "i18n": "error.auth.reauth_failed"
+  },
+  "AUTH_STEP_UP_REQUIRED": {
+    "id": 1122,
+    "status": 403,
+    "msg": "Verify it's you to continue",
+    "i18n": "error.auth.step_up_required"
+  },
+  "AUTH_STEP_UP_FAILED": {
+    "id": 1123,
+    "status": 403,
+    "msg": "Verification failed",
+    "i18n": "error.auth.step_up_failed"
+  },
+  "AUTH_STEP_UP_LOCKED": {
+    "id": 1124,
+    "status": 429,
+    "msg": "Too many verification attempts. Please try again later.",
+    "i18n": "error.auth.step_up_locked"
+  },
+  "AUTH_STEP_UP_UNAVAILABLE": {
+    "id": 1125,
+    "status": 409,
+    "msg": "Verification is not available right now",
+    "i18n": "error.auth.step_up_unavailable"
+  },
+  "AUTH_STEP_UP_ENROLL_FIRST": {
+    "id": 1126,
+    "status": 403,
+    "msg": "Turn on your own step-up verification first",
+    "i18n": "error.auth.step_up_enroll_first"
+  },
+  "SOUL_ALREADY_EXISTS": {
+    "id": 1401,
+    "status": 409,
+    "msg": "Soul already exists",
+    "i18n": "error.soul.already_exists"
+  },
+  "SOUL_VAULT_ERROR": {
+    "id": 1402,
+    "status": 500,
+    "msg": "Failed to access soul vault",
+    "i18n": "error.soul.vault_error"
+  },
+  "SOUL_WRITE_FAILED": {
+    "id": 1407,
+    "status": 500,
+    "msg": "Failed to persist soul files",
+    "i18n": "error.soul.write_failed"
+  },
+  "SOUL_MEMORY_NOT_RESET": {
+    "id": 1408,
+    "status": 409,
+    "msg": "This soul still has memory; reset its memory before deleting it",
+    "i18n": "error.soul.memory_not_reset"
+  },
+  "SOUL_MEMORY_CHECK_FAILED": {
+    "id": 1409,
+    "status": 503,
+    "msg": "Could not confirm this soul has no memory left; the soul was not deleted",
+    "i18n": "error.soul.memory_check_failed"
+  },
+  "SOUL_SANDBOX_HOME_NOT_CLEARED": {
+    "id": 1418,
+    "status": 503,
+    "msg": "Could not clear this soul's sandbox home folders; the soul was not deleted",
+    "i18n": "error.soul.sandbox_home_not_cleared"
+  },
+  "SOUL_HEARTBEAT_RUNNING": {
+    "id": 1419,
+    "status": 409,
+    "msg": "This soul's heartbeat is running and has been asked to stop; reset the soul after it stops, then delete it",
+    "i18n": "error.soul.heartbeat_running"
+  },
+  "SOUL_UNREGISTER_INCOMPLETE": {
+    "id": 1420,
+    "status": 500,
+    "msg": "The soul's data was deleted but some registrations were not removed; delete it again to finish",
+    "i18n": "error.soul.unregister_incomplete"
+  },
+  "MEMORY_SCRUB_NOT_ACKNOWLEDGED": {
+    "id": 1410,
+    "status": 422,
+    "msg": "Clearing memory from backups needs the second confirmation",
+    "i18n": "error.memory_scrub.not_acknowledged"
+  },
+  "MEMORY_SCRUB_COLLECTION_SHARED": {
+    "id": 1411,
+    "status": 409,
+    "msg": "This soul shares its semantic index name with another ID; backups cannot be cleared for it",
+    "i18n": "error.memory_scrub.collection_shared"
+  },
+  "MEMORY_SCRUB_UNAVAILABLE": {
+    "id": 1412,
+    "status": 503,
+    "msg": "The memory system cannot clear backups right now; nothing was deleted",
+    "i18n": "error.memory_scrub.unavailable"
+  },
+  "MEMORY_SCRUB_IN_PROGRESS": {
+    "id": 1413,
+    "status": 409,
+    "msg": "Memory is being cleared from backups; try again when it finishes",
+    "i18n": "error.memory_scrub.in_progress"
+  },
+  "SYSTEM_RESTORE_IN_PROGRESS": {
+    "id": 1414,
+    "status": 409,
+    "msg": "A system restore is running; try again when it finishes",
+    "i18n": "error.system.restore_in_progress"
+  },
+  "AGENT_RESET_IN_PROGRESS": {
+    "id": 1415,
+    "status": 409,
+    "msg": "Another reset, memory scrub, or deletion or rename of an agent is running; try again when it finishes",
+    "i18n": "error.agent_reset.in_progress"
+  },
+  "AGENT_DRIVE_LINKED": {
+    "id": 1421,
+    "status": 409,
+    "msg": "This agent's personal folder is a link, and links are not followed; nothing was changed",
+    "i18n": "error.agent_reset.drive_linked"
+  },
+  "AGENT_ID_COLLECTION_COLLISION": {
+    "id": 1416,
+    "status": 409,
+    "msg": "This ID would share a semantic index with an existing ID; choose another ID",
+    "i18n": "error.agent_id.collection_collision"
+  },
+  "AGENT_ID_CHECK_FAILED": {
+    "id": 1417,
+    "status": 503,
+    "msg": "Could not confirm this ID will not share memory with an existing one; nothing was created",
+    "i18n": "error.agent_id.check_failed"
+  },
+  "CONFIG_LOAD_FAILED": {
+    "id": 1304,
+    "status": 500,
+    "msg": "Failed to load configuration",
+    "i18n": "error.config.load_failed"
+  },
+  "CONFIG_UNREADABLE": {
+    "id": 1313,
+    "status": 409,
+    "msg": "A settings file cannot be understood, so nothing was changed",
+    "i18n": "error.config.unreadable"
+  },
+  "EMBEDDING_MODEL_SWITCH_NEEDS_CONFIRMATION": {
+    "id": 1311,
+    "status": 409,
+    "msg": "This embedding model change would stop semantic search on existing memories; use the setup wizard (it asks first), or edit the settings file and restart",
+    "i18n": "error.config.embedding_switch_needs_confirmation"
+  },
+  "APPROVAL_STATS_UNAVAILABLE": {
+    "id": 1312,
+    "status": 503,
+    "msg": "Approval card statistics cannot be read right now; try again later",
+    "i18n": "error.system.approval_stats_unavailable"
+  },
+  "RESOURCE_NOT_FOUND": {
+    "id": 1201,
+    "status": 404,
+    "msg": "The requested resource was not found",
+    "i18n": "error.resource.not_found"
+  },
+  "MODEL_NOT_FOUND": {
+    "id": 1202,
+    "status": 404,
+    "msg": "The specified model was not found",
+    "i18n": "error.model.not_found"
+  },
+  "MODEL_ID_REQUIRED": {
+    "id": 1206,
+    "status": 400,
+    "msg": "Model ID is required",
+    "i18n": "error.model.id_required"
+  },
+  "AGENT_BRAIN_NOT_SET": {
+    "id": 1215,
+    "status": 409,
+    "msg": "This agent has no primary model set. Please choose one.",
+    "i18n": "error.model.agent_brain_not_set"
+  },
+  "MODEL_ALREADY_EXISTS": {
+    "id": 1403,
+    "status": 409,
+    "msg": "Model ID already exists",
+    "i18n": "error.model.already_exists"
+  },
+  "MODEL_DELETE_FAILED": {
+    "id": 1305,
+    "status": 500,
+    "msg": "Failed to delete model",
+    "i18n": "error.model.delete_failed"
+  },
+  "MODEL_METADATA_ERROR": {
+    "id": 1306,
+    "status": 500,
+    "msg": "Error processing model metadata",
+    "i18n": "error.model.metadata_error"
+  },
+  "CONFIG_SAVE_FAILED": {
+    "id": 1301,
+    "status": 500,
+    "msg": "Failed to save configuration",
+    "i18n": "error.config.save_failed"
+  },
+  "SESSION_NOT_FOUND": {
+    "id": 1207,
+    "status": 404,
+    "msg": "Session not found",
+    "i18n": "error.session.not_found"
+  },
+  "STREAM_NOT_FOUND": {
+    "id": 1212,
+    "status": 404,
+    "msg": "No resumable stream for this session (it may have expired)",
+    "i18n": "error.session.stream_not_found"
+  },
+  "INTERJECTION_QUEUE_FULL": {
+    "id": 1216,
+    "status": 429,
+    "msg": "Too many interjections for this response",
+    "i18n": "error.session.interjection_queue_full"
+  },
+  "INTERJECTION_TOO_LONG": {
+    "id": 1217,
+    "status": 422,
+    "msg": "Interjection text is too long",
+    "i18n": "error.session.interjection_too_long"
+  },
+  "INTERJECTION_NOT_FOUND": {
+    "id": 1218,
+    "status": 404,
+    "msg": "Interjection not found for this response",
+    "i18n": "error.session.interjection_not_found"
+  },
+  "INTERJECTION_NOT_RETRACTABLE": {
+    "id": 1219,
+    "status": 409,
+    "msg": "The interjection was already handed to the AI and cannot be retracted",
+    "i18n": "error.session.interjection_not_retractable"
+  },
+  "MODEL_NAME_AMBIGUOUS": {
+    "id": 1220,
+    "status": 409,
+    "msg": "Several models differ from this name only in letter case",
+    "i18n": "error.model.name_ambiguous"
+  },
+  "ROUTING_AGENT_REQUIRED": {
+    "id": 1405,
+    "status": 400,
+    "msg": "Cannot identify target agent and anonymous calls are not allowed. Please specify the target agent.",
+    "i18n": "error.routing.agent_required"
+  },
+  "SESSION_ID_MISMATCH": {
+    "id": 1404,
+    "status": 400,
+    "msg": "Session ID mismatch",
+    "i18n": "error.session.id_mismatch"
+  },
+  "SESSION_SAVE_FAILED": {
+    "id": 1307,
+    "status": 500,
+    "msg": "Failed to save session",
+    "i18n": "error.session.save_failed"
+  },
+  "SESSION_SCOPE_MISMATCH": {
+    "id": 1221,
+    "status": 403,
+    "msg": "This conversation cannot be used for the requested target",
+    "i18n": "error.session.scope_mismatch"
+  },
+  "PROMPT_STOPPED": {
+    "id": 1222,
+    "status": 409,
+    "msg": "The user stopped this reply before it started",
+    "i18n": "error.session.prompt_stopped"
+  },
+  "SESSION_OLD_HOME_READ_ONLY": {
+    "id": 1223,
+    "status": 409,
+    "msg": "This is a former home conversation; set it as home again to continue it",
+    "i18n": "error.session.old_home_read_only"
+  },
+  "SESSION_OLD_HOME_NOT_DELETABLE": {
+    "id": 1224,
+    "status": 409,
+    "msg": "A former home conversation cannot be deleted until its handover finishes",
+    "i18n": "error.session.old_home_not_deletable"
+  },
+  "PROJECT_FOLDER_TAKEN": {
+    "id": 1225,
+    "status": 409,
+    "msg": "這個資料夾已經登記成另一個專案；一個資料夾只能是一個專案",
+    "i18n": "error.project.folder_taken"
+  },
+  "PROJECT_FOLDER_MISSING": {
+    "id": 1226,
+    "status": 422,
+    "msg": "專用空間裡還沒有這個資料夾：請先把專案放進去再登記",
+    "i18n": "error.project.folder_missing"
+  },
+  "PROJECT_HOME_NOT_CLEARED": {
+    "id": 1227,
+    "status": 503,
+    "msg": "清不掉這個資料夾上次留下的暫存資料（執行器可能還沒準備好），請稍後再試",
+    "i18n": "error.project.home_not_cleared"
+  },
+  "PROJECT_DOWNLOAD_BUSY": {
+    "id": 1228,
+    "status": 429,
+    "msg": "另一個專案下載正在進行，請等它完成再試",
+    "i18n": "error.project.download_busy"
+  },
+  "PROJECT_RULES_FILE_MISSING": {
+    "id": 1229,
+    "status": 404,
+    "msg": "專案根目錄沒有 AGENTS.md，可以直接在欄位裡寫規則",
+    "i18n": "error.project.rules_file_missing"
+  },
+  "PROJECT_RULES_FILE_UNREADABLE": {
+    "id": 1230,
+    "status": 422,
+    "msg": "專案根目錄的 AGENTS.md 不是一般檔案（例如捷徑或資料夾），不匯入",
+    "i18n": "error.project.rules_file_unreadable"
+  },
+  "PROJECT_RULES_FILE_TOO_LARGE": {
+    "id": 1231,
+    "status": 413,
+    "msg": "AGENTS.md 超過 256 KB，請直接在欄位裡貼上要給審查員的部分",
+    "i18n": "error.project.rules_file_too_large"
+  },
+  "PROJECT_RULES_HIDDEN_CHARACTERS": {
+    "id": 1232,
+    "status": 422,
+    "msg": "規則裡有看不見的字元（例如零寬、改變文字方向或從網頁複製帶進來的軟連字號），請刪掉再存",
+    "i18n": "error.project.rules_hidden_characters"
+  },
+  "PROJECT_GIT_BUSY": {
+    "id": 1233,
+    "status": 429,
+    "msg": "同時讀 git 的請求太多，請稍後再重新整理",
+    "i18n": "error.project.git_busy"
+  },
+  "PROJECT_GIT_UNSUPPORTED": {
+    "id": 1234,
+    "status": 409,
+    "msg": "讀不了這個專案的 git（沒有 git、格式不支援、git 資料在專案外、太大或讀太久）",
+    "i18n": "error.project.git_unsupported"
+  },
+  "TERMINAL_APPROVAL_NOT_FOUND": {
+    "id": 1208,
+    "status": 404,
+    "msg": "Pending terminal approval not found",
+    "i18n": "error.terminal.approval_not_found"
+  },
+  "FILE_ACCESS_DENIED": {
+    "id": 1109,
+    "status": 403,
+    "msg": "File access denied",
+    "i18n": "error.file.access_denied"
+  },
+  "FILE_NOT_FOUND": {
+    "id": 1209,
+    "status": 404,
+    "msg": "File not found",
+    "i18n": "error.file.not_found"
+  },
+  "PERSISTENCE_ERROR": {
+    "id": 1302,
+    "status": 500,
+    "msg": "Error occurred during data persistence",
+    "i18n": "error.persistence.error"
+  },
+  "SYSTEM_BACKUP_FAILED": {
+    "id": 1303,
+    "status": 500,
+    "msg": "System backup failed",
+    "i18n": "error.system.backup_failed"
+  },
+  "SYSTEM_BACKUP_NOT_FOUND": {
+    "id": 1204,
+    "status": 404,
+    "msg": "Backup file not found",
+    "i18n": "error.system.backup_not_found"
+  },
+  "SCHEDULE_NOT_FOUND": {
+    "id": 1205,
+    "status": 404,
+    "msg": "Schedule not found",
+    "i18n": "error.schedule.not_found"
+  },
+  "HEARTBEAT_INVALID_TOKEN": {
+    "id": 1113,
+    "status": 403,
+    "msg": "無效的心跳服務金鑰",
+    "i18n": "error.heartbeat.invalid_token"
+  },
+  "HEARTBEAT_ORPHAN_AGENT": {
+    "id": 1104,
+    "status": 403,
+    "msg": "代理人處於孤兒狀態或擁有者的 Refresh Token 已過期",
+    "i18n": "error.heartbeat.orphan_agent"
+  },
+  "HEARTBEAT_UNAUTHORIZED_AGENT": {
+    "id": 1105,
+    "status": 403,
+    "msg": "代理人未獲得心跳喚醒授權",
+    "i18n": "error.heartbeat.unauthorized_agent"
+  },
+  "AUTONOMY_LIMIT_REACHED": {
+    "id": 1121,
+    "status": 429,
+    "msg": "This agent has used up today's autonomy quota or reached its cost cap; the heartbeat did not run",
+    "i18n": "error.heartbeat.autonomy_limit_reached"
+  },
+  "IDENTITY_NOT_FOUND": {
+    "id": 1203,
+    "status": 404,
+    "msg": "Target identity not found",
+    "i18n": "error.identity.not_found"
+  },
+  "VAULT_ACCESS_DENIED": {
+    "id": 2001,
+    "status": 403,
+    "msg": "Sandbox violation: Access to vault denied",
+    "i18n": "error.vault.access_denied"
+  },
+  "SYNC_FAILED": {
+    "id": 1200,
+    "status": 500,
+    "msg": "Data synchronization failed",
+    "i18n": "error.system.sync_failed"
+  },
+  "MODEL_CONFLICT": {
+    "id": 1310,
+    "status": 409,
+    "msg": "Model ID already exists",
+    "i18n": "error.model.conflict"
+  },
+  "IMPORT_FAILED": {
+    "id": 1400,
+    "status": 400,
+    "msg": "Failed to import settings or data",
+    "i18n": "error.system.import_failed"
+  },
+  "EXPORT_FAILED": {
+    "id": 1406,
+    "status": 400,
+    "msg": "Failed to export settings or data",
+    "i18n": "error.system.export_failed"
+  },
+  "VALIDATION_ERROR": {
+    "id": 3001,
+    "status": 422,
+    "msg": "Input validation failed",
+    "i18n": "error.validation.failed"
+  },
+  "AUTH_PROFILE_FETCH_FAILED": {
+    "id": 1114,
+    "status": 500,
+    "msg": "Failed to fetch user profile",
+    "i18n": "error.auth.profile_fetch_failed"
+  },
+  "AUTH_RATE_LIMITED": {
+    "id": 1116,
+    "status": 429,
+    "msg": "Too many authentication attempts. Please try again later.",
+    "i18n": "error.auth.rate_limited"
+  },
+  "AUTH_LOGOUT_FAILED": {
+    "id": 1115,
+    "status": 500,
+    "msg": "Logout failed",
+    "i18n": "error.auth.logout_failed"
+  },
+  "SCHEDULE_LOAD_FAILED": {
+    "id": 1210,
+    "status": 500,
+    "msg": "Failed to load schedules",
+    "i18n": "error.schedule.load_failed"
+  },
+  "DB_SAVE_FAILED": {
+    "id": 1308,
+    "status": 500,
+    "msg": "儲存失敗",
+    "i18n": "error.db.save_failed"
+  },
+  "DB_DELETE_FAILED": {
+    "id": 1309,
+    "status": 500,
+    "msg": "刪除失敗",
+    "i18n": "error.db.delete_failed"
+  },
+  "NETWORK_CONNECTION_ERROR": {
+    "id": 1001,
+    "status": 500,
+    "msg": "連線錯誤",
+    "i18n": "error.network.connection_error"
+  },
+  "USER_LIST_FETCH_FAILED": {
+    "id": 1211,
+    "status": 500,
+    "msg": "無法載入使用者清單",
+    "i18n": "error.user.list_fetch_failed"
+  },
+  "REQUEST_TOO_LARGE": {
+    "id": 4001,
+    "status": 413,
+    "msg": "Request body exceeds maximum allowed size",
+    "i18n": "error.request.too_large"
+  },
+  "AVATAR_INVALID_FORMAT": {
+    "id": 4002,
+    "status": 422,
+    "msg": "Unsupported image format (use JPEG, PNG, or WebP)",
+    "i18n": "error.avatar.invalid_format"
+  },
+  "AVATAR_TOO_LARGE": {
+    "id": 4003,
+    "status": 413,
+    "msg": "Avatar image exceeds the maximum allowed size",
+    "i18n": "error.avatar.too_large"
+  },
+  "AVATAR_WRITE_FAILED": {
+    "id": 1213,
+    "status": 500,
+    "msg": "Failed to save avatar image",
+    "i18n": "error.avatar.write_failed"
+  },
+  "AVATAR_SOURCE_NOT_SET": {
+    "id": 1422,
+    "status": 404,
+    "msg": "這個靈魂還沒有設定形象來源",
+    "i18n": "error.avatar_source.not_set"
+  },
+  "AVATAR_SOURCE_UNAVAILABLE": {
+    "id": 1423,
+    "status": 409,
+    "msg": "形象來源的專案現在讀不了（可能被刪除、換了主人、搬出專用空間，或形象資料夾有問題）",
+    "i18n": "error.avatar_source.unavailable"
+  },
+  "AVATAR_SOURCE_BUSY": {
+    "id": 1424,
+    "status": 429,
+    "msg": "同時讀形象的請求太多，請稍後再試",
+    "i18n": "error.avatar_source.busy"
+  },
+  "AVATAR_IMAGE_NOT_FOUND": {
+    "id": 1425,
+    "status": 404,
+    "msg": "形象清單裡沒有這張圖，或這張圖讀不了",
+    "i18n": "error.avatar_source.image_not_found"
+  },
+  "AVATAR_IMAGE_CHANGED": {
+    "id": 1426,
+    "status": 409,
+    "msg": "這張圖已經換了，請重新讀形象清單",
+    "i18n": "error.avatar_source.image_changed"
+  },
+  "UPLOAD_TOO_LARGE": {
+    "id": 4004,
+    "status": 413,
+    "msg": "Uploaded file exceeds the maximum allowed size",
+    "i18n": "error.upload.too_large"
+  },
+  "UPLOAD_UNSUPPORTED_TYPE": {
+    "id": 4005,
+    "status": 422,
+    "msg": "Unsupported file type",
+    "i18n": "error.upload.unsupported_type"
+  },
+  "UPLOAD_FAILED": {
+    "id": 1214,
+    "status": 500,
+    "msg": "Failed to save uploaded file",
+    "i18n": "error.upload.failed"
+  },
+  "MCP_OAUTH_DISABLED": {
+    "id": 5001,
+    "status": 503,
+    "msg": "Interactive MCP OAuth is disabled",
+    "i18n": "error.mcp_oauth.disabled"
+  },
+  "MCP_OAUTH_INTERACTIVE_REQUIRED": {
+    "id": 5002,
+    "status": 403,
+    "msg": "Interactive human authorization is required",
+    "i18n": "error.mcp_oauth.interactive_required"
+  },
+  "MCP_OAUTH_CALLBACK_METHOD": {
+    "id": 5003,
+    "status": 405,
+    "msg": "OAuth callback method does not match the authorization binding",
+    "i18n": "error.mcp_oauth.callback_method"
+  },
+  "MCP_OAUTH_CALLBACK_CONTENT_TYPE": {
+    "id": 5004,
+    "status": 415,
+    "msg": "OAuth callback content type is not supported",
+    "i18n": "error.mcp_oauth.callback_content_type"
+  },
+  "MCP_OAUTH_CALLBACK_TOO_LARGE": {
+    "id": 5005,
+    "status": 413,
+    "msg": "OAuth callback exceeds the configured bounds",
+    "i18n": "error.mcp_oauth.callback_too_large"
+  },
+  "MCP_OAUTH_CALLBACK_INVALID": {
+    "id": 5006,
+    "status": 400,
+    "msg": "OAuth callback is invalid or ambiguous",
+    "i18n": "error.mcp_oauth.callback_invalid"
+  },
+  "MCP_OAUTH_STATE_INVALID": {
+    "id": 5007,
+    "status": 400,
+    "msg": "OAuth authorization state is invalid or expired",
+    "i18n": "error.mcp_oauth.state_invalid"
+  },
+  "MCP_OAUTH_ISSUER_MISMATCH": {
+    "id": 5008,
+    "status": 400,
+    "msg": "OAuth authorization server binding does not match",
+    "i18n": "error.mcp_oauth.issuer_mismatch"
+  },
+  "MCP_OAUTH_STALE_AUTHORIZATION": {
+    "id": 5009,
+    "status": 409,
+    "msg": "OAuth authorization became stale before commit",
+    "i18n": "error.mcp_oauth.stale_authorization"
+  },
+  "MCP_OAUTH_UPSTREAM_ERROR": {
+    "id": 5010,
+    "status": 502,
+    "msg": "OAuth authorization server request failed",
+    "i18n": "error.mcp_oauth.upstream"
+  },
+  "MCP_OAUTH_RESTORE_CONFLICT": {
+    "id": 5011,
+    "status": 409,
+    "msg": "Restore conflicts with existing MCP OAuth credentials",
+    "i18n": "error.mcp_oauth.restore_conflict"
+  },
+  "MCP_OAUTH_KEY_ROTATION_UNAVAILABLE": {
+    "id": 5012,
+    "status": 409,
+    "msg": "Managed MCP OAuth key rotation is unavailable",
+    "i18n": "error.mcp_oauth.key_rotation_unavailable"
+  },
+  "MCP_OAUTH_KEY_ROTATION_CONFLICT": {
+    "id": 5013,
+    "status": 409,
+    "msg": "MCP OAuth key rotation cannot safely advance",
+    "i18n": "error.mcp_oauth.key_rotation_conflict"
+  },
+  "MCP_OAUTH_CALLBACK_AMBIGUOUS": {
+    "id": 5014,
+    "status": 400,
+    "msg": "OAuth callback contains an ambiguous outcome",
+    "i18n": "error.mcp_oauth.callback_ambiguous"
+  },
+  "MCP_OAUTH_CALLBACK_ROUTE": {
+    "id": 5015,
+    "status": 400,
+    "msg": "OAuth callback route does not match the authorization binding",
+    "i18n": "error.mcp_oauth.callback_route"
+  },
+  "MCP_OAUTH_CLOCK_ROLLBACK": {
+    "id": 5016,
+    "status": 503,
+    "msg": "MCP OAuth is frozen by the durable clock rollback fence",
+    "i18n": "error.mcp_oauth.clock_rollback"
+  },
+  "MCP_STDIO_PRINCIPAL_UNSUPPORTED": {
+    "id": 5017,
+    "status": 422,
+    "msg": "stdio 伺服器不支援個別使用者認證；請移除 auth_mode 或改用遠端 MCP。",
+    "i18n": "error.mcp.stdio_principal_unsupported"
+  },
+  "HEARTBEAT_CONFIG_READ_FAILED": {
+    "id": 5100,
+    "status": 503,
+    "msg": "無法讀取心跳設定；原件未重建",
+    "i18n": "error.heartbeat.config_read_failed"
+  },
+  "HEARTBEAT_CONFIG_PARSE_FAILED": {
+    "id": 5101,
+    "status": 503,
+    "msg": "心跳設定格式損毀；原件保留",
+    "i18n": "error.heartbeat.config_parse_failed"
+  },
+  "HEARTBEAT_CONFIG_INVALID": {
+    "id": 5102,
+    "status": 503,
+    "msg": "心跳設定結構無效；原件保留",
+    "i18n": "error.heartbeat.config_invalid"
+  },
+  "HEARTBEAT_CONFIG_WRITE_FAILED": {
+    "id": 5103,
+    "status": 503,
+    "msg": "心跳設定儲存未完成",
+    "i18n": "error.heartbeat.config_write_failed"
+  },
+  "HEARTBEAT_SCHEDULE_INVALID": {
+    "id": 5104,
+    "status": 422,
+    "msg": "心跳排程參數無效",
+    "i18n": "error.heartbeat.schedule_invalid"
+  },
+  "HEARTBEAT_SCHEDULE_APPLY_FAILED": {
+    "id": 5105,
+    "status": 503,
+    "msg": "心跳排程套用失敗；已還原原狀態",
+    "i18n": "error.heartbeat.schedule_apply_failed"
+  },
+  "HEARTBEAT_SCHEDULE_RECOVERY_REQUIRED": {
+    "id": 5106,
+    "status": 503,
+    "msg": "排程已停用；需要恢復",
+    "i18n": "error.heartbeat.schedule_recovery_required"
+  },
+  "HEARTBEAT_REVISION_CONFLICT": {
+    "id": 5107,
+    "status": 409,
+    "msg": "排程已被其他操作修改；請重新載入",
+    "i18n": "error.heartbeat.revision_conflict"
+  },
+  "HEARTBEAT_REVISION_REQUIRED": {
+    "id": 5108,
+    "status": 428,
+    "msg": "修改排程前必須取得目前版本",
+    "i18n": "error.heartbeat.revision_required"
+  },
+  "HEARTBEAT_SCHEDULE_NOT_FOUND": {
+    "id": 5109,
+    "status": 404,
+    "msg": "找不到可管理的心跳排程",
+    "i18n": "error.heartbeat.schedule_not_found"
+  },
+  "HEARTBEAT_UPSTREAM_FAILED": {
+    "id": 5110,
+    "status": 502,
+    "msg": "無法完成心跳服務請求",
+    "i18n": "error.heartbeat.upstream_failed"
+  },
+  "HEARTBEAT_OUTCOME_UNKNOWN": {
+    "id": 5111,
+    "status": 503,
+    "msg": "心跳操作結果未知；請重新載入確認，勿直接重送",
+    "i18n": "error.heartbeat.outcome_unknown"
+  },
+  "HEARTBEAT_SHARED_CREDENTIAL_NOT_READY": {
+    "id": 5112,
+    "status": 503,
+    "msg": "心跳共享憑證尚未就緒；請完成設定並重啟",
+    "i18n": "error.heartbeat.shared_credential_not_ready"
+  },
+  "HOOK_PROMPT_BLOCKED": {
+    "id": 6001,
+    "status": 403,
+    "msg": "這則訊息被管理員設定的 hook 擋下",
+    "i18n": "error.hooks.prompt_blocked"
+  },
+  "HOOK_CONFIG_CONFLICT": {
+    "id": 6002,
+    "status": 409,
+    "msg": "Hook 設定已被別人改過，請重新載入後再存",
+    "i18n": "error.hooks.config_conflict"
+  },
+  "HOOK_PATH_REJECTED": {
+    "id": 6003,
+    "status": 422,
+    "msg": "Hook 的程式或腳本放在代理人寫得到的地方，或路徑不合規則",
+    "i18n": "error.hooks.path_rejected"
+  },
+  "LOCAL_HELPER_INVALID_TOKEN": {
+    "id": 7001,
+    "status": 401,
+    "msg": "小幫手的配對已失效，請重新配對",
+    "i18n": "error.local_helper.invalid_token"
+  },
+  "LOCAL_HELPER_PROTOCOL_MISMATCH": {
+    "id": 7002,
+    "status": 409,
+    "msg": "小幫手和 Touka 的版本對不上：請在小幫手主視窗按「檢查更新」，有新版就更新；沒有這個按鈕的舊版，請到 GitHub 的 ToukaLocal 頁面複製安裝指令重新安裝，不要貼聊天裡給的指令。更新之後還是這樣，就是 Touka 要更新",
+    "i18n": "error.local_helper.protocol_mismatch"
+  },
+  "LOCAL_HELPER_JOB_GONE": {
+    "id": 7003,
+    "status": 410,
+    "msg": "這件工作已經不存在",
+    "i18n": "error.local_helper.job_gone"
+  },
+  "LOCAL_HELPER_RESULT_TOO_LARGE": {
+    "id": 7004,
+    "status": 413,
+    "msg": "小幫手回傳的結果太大",
+    "i18n": "error.local_helper.result_too_large"
+  },
+  "LOCAL_HELPER_NOT_PAIRED": {
+    "id": 7005,
+    "status": 409,
+    "msg": "還沒有配對小幫手",
+    "i18n": "error.local_helper.not_paired"
+  },
+  "LOCAL_HELPER_NOT_PAIRED_HUMAN": {
+    "id": 7006,
+    "status": 403,
+    "msg": "只有產生配對碼的人可以請小幫手開放資料夾",
+    "i18n": "error.local_helper.not_paired_human"
+  },
+  "LOCAL_HELPER_NEEDS_NEW_PAIRING": {
+    "id": 7007,
+    "status": 409,
+    "msg": "小幫手的配對是舊版的，沒有鑰匙：請到設定頁重新產生配對碼",
+    "i18n": "error.local_helper.needs_new_pairing"
+  },
+  "LOCAL_HELPER_BAD_REQUEST": {
+    "id": 7008,
+    "status": 400,
+    "msg": "小幫手送來的請求格式不對",
+    "i18n": "error.local_helper.bad_request"
+  },
+  "LOCAL_HELPER_PAIRING_CHANGED": {
+    "id": 7009,
+    "status": 409,
+    "msg": "小幫手的配對已經換過，請貼新的配對碼",
+    "i18n": "error.local_helper.pairing_changed"
+  },
+  "DEV_CHANNEL_INVALID_TOKEN": {
+    "id": 8001,
+    "status": 401,
+    "msg": "開發者通道憑證無效",
+    "i18n": "error.dev_channel.invalid_token"
+  },
+  "DEV_CHANNEL_OFF": {
+    "id": 8002,
+    "status": 404,
+    "msg": "開發者通道沒有打開",
+    "i18n": "error.dev_channel.off"
+  },
+  "DEV_CHANNEL_SWITCH_OFF": {
+    "id": 8003,
+    "status": 409,
+    "msg": "開發者通道沒有打開，不能產生憑證",
+    "i18n": "error.dev_channel.switch_off"
+  },
+  "DEV_CHANNEL_NOT_ENABLER": {
+    "id": 8004,
+    "status": 403,
+    "msg": "只有打開開發者通道的管理員可以產生憑證",
+    "i18n": "error.dev_channel.not_enabler"
+  },
+  "DEV_CHANNEL_REPORT_NOT_FOUND": {
+    "id": 8005,
+    "status": 404,
+    "msg": "找不到這則回報",
+    "i18n": "error.dev_channel.report_not_found"
+  },
+  "DEV_CHANNEL_STATUS_BACKWARDS": {
+    "id": 8006,
+    "status": 409,
+    "msg": "回報狀態只能往前（new → seen → handled）",
+    "i18n": "error.dev_channel.status_backwards"
+  },
+  "DEV_CHANNEL_BUSY": {
+    "id": 8007,
+    "status": 503,
+    "msg": "開發者通道正忙，請稍後再試",
+    "i18n": "error.dev_channel.busy"
+  }
+}
