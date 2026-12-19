@@ -936,9 +936,9 @@ def _time_left(seconds: int) -> str:
     return " ".join(f"{amount} {unit}" for amount, unit in parts if amount)
 
 
-def programs_text(running: int, unclean: list[tuple[str, tuple[str, ...]]]) -> str:
-    """靈魂的程式：正在跑幾個，與停不掉的在哪裡。沒有要說的是空的。"""
-    lines = [f"靈魂的程式正在跑：{running} 個。"] if running else []
+def programs_text(unclean: list[tuple[str, tuple[str, ...]]]) -> str:
+    """靈魂的程式停不掉的在哪裡。沒有要說的是空的。"""
+    lines = []
     for path, programs in unclean:
         # 名稱是籠子裡的程式自己取的：截短、框起來，才不會看起來像小幫手說的話
         names = "".join(f"「{shortened(name, _PROGRAM_NAME_CHARS)}」" for name in programs)

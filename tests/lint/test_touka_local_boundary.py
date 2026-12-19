@@ -1601,7 +1601,7 @@ _PROGRAM_STEPS = {
     "SharedFolder": {("app.py", "<module>"), ("app.py", "_make_runs")},
     "end_job": {("runs.py", "Runs._mark")},
     "last_look": {
-        ("run_jobs.py", "RunJobs._run"),
+        ("run_jobs.py", "RunJobs._start"),
         ("runs.py", "Runs._launch"),
         ("runs.py", "Runs._launch_when_clean"),
         ("runs.py", "Runs.start"),
@@ -1609,12 +1609,18 @@ _PROGRAM_STEPS = {
     # 交給 Runs 的只能是核對過的；誰能說「乾淨了」、誰能停一個
     "Approved": {
         ("run_jobs.py", "<module>"),
-        ("run_jobs.py", "RunJobs._run"),
+        ("run_jobs.py", "RunJobs._start"),
         ("runs.py", "_Run"),
         ("runs.py", "Runs.start"),
     },
     "settle": {("runs.py", "Runs._settle")},
-    "stop_one": {("run_jobs.py", "RunJobs.handle"), ("service.py", "HelperService._cancel")},
+    "stop_one": {
+        ("run_jobs.py", "RunJobs.handle"),
+        ("service.py", "HelperService._cancel"),
+        ("service.py", "HelperService.stop_program"),
+    },
+    # 主視窗那一列的「停止」（PR 4d）
+    "stop_program": {("app.py", "MainWindow.__init__")},
     "stop_programs": {
         ("service.py", "HelperService.replace_client"),
         ("service.py", "HelperService._abandon_work"),

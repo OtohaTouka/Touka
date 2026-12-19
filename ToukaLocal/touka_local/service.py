@@ -79,7 +79,7 @@ if TYPE_CHECKING:
     from touka_local.lease import LeaseSignal
     from touka_local.operations import Operations
     from touka_local.protocol import EndLease, Job, PollResponse
-    from touka_local.runs import Runs
+    from touka_local.runs import Running, Runs
 
 logger = logging.getLogger(__name__)
 
@@ -536,13 +536,21 @@ class HelperService:
         if self._runs is not None:
             self._runs.window_alive()
 
-    def programs(self) -> tuple[int, list[tuple[str, tuple[str, ...]]]]:
-        """給主視窗：正在跑幾個；還沒停乾淨的資料夾，與看得到的程式名稱。"""
+    def running_programs(self) -> list[Running]:
+        """給主視窗：靈魂正在跑的程式。"""
+        return self._runs.running() if self._runs is not None else []
+
+    def stop_program(self, run: str) -> None:
+        """人在主視窗停一個。"""
+        if self._runs is not None:
+            self._runs.stop_one(run=run)
+
+    def not_stopped(self) -> list[tuple[str, tuple[str, ...]]]:
+        """給主視窗：還沒停乾淨的資料夾，與看得到的程式名稱。"""
         if self._runs is None:
-            return 0, []
+            return []
         places = {cage.name: cage.path for cage in self._grants.cages()}
-        unclean = self._runs.unclean()
-        return self._runs.count(), [(places.get(u.cage, u.cage), u.programs) for u in unclean]
+        return [(places.get(u.cage, u.cage), u.programs) for u in self._runs.unclean()]
 
     def use_lease(self, lease: LeaseSignal) -> None:
         """之後每次 poll 回報它的狀況。"""

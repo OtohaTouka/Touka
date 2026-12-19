@@ -53,6 +53,7 @@ from touka_local.operations import ApplyLimits, Operations, Plan, PlanItem
 from touka_local.presence import REASON_TOUKA_FOLDER, AttentionTracker
 from touka_local.rollback import VersionBook
 from touka_local.run_until import RunUntil
+from touka_local.runs import Running
 from touka_local.service import CLOSE_BLOCKED, CLOSE_WAIT, STATE_UNPAIRED, HelperService
 from touka_local.settings import ModeSwitches, Settings, load_settings
 from touka_local.touka_folder import (
@@ -1021,10 +1022,26 @@ def test_every_round_says_that_stop_can_still_be_pressed(main_window) -> None:
     window, _switches, _helper = main_window
     said: list[bool] = []
     window._service._runs = SimpleNamespace(
-        window_alive=lambda: said.append(True), count=lambda: 0, unclean=list
+        window_alive=lambda: said.append(True), running=list, unclean=list
     )
     window._tick()
     assert said == [True]
+
+
+def test_the_main_window_lists_what_is_running_and_stops_the_one_pressed(main_window) -> None:
+    window, _switches, _helper = main_window
+    stopped: list[str] = []
+    window._service._runs = SimpleNamespace(
+        window_alive=lambda: None,
+        running=lambda: [Running("r1", "python a.py", "D:\\AI", 5, stopping=False)],
+        unclean=list,
+        stop_one=lambda *, run: stopped.append(run),
+    )
+    window._refresh()
+    slot = window._programs_panel.slots[0]
+    assert "python a.py" in slot.label.cget("text")
+    slot.button.invoke()
+    assert stopped == ["r1"]
 
 
 def test_the_switch_is_saved_when_ticked(main_window) -> None:
@@ -1367,7 +1384,7 @@ def test_stopping_everything_stops_the_programs_before_anything_else(
 def test_no_new_lease_while_something_is_not_stopped(main_window, monkeypatch) -> None:
     window, _switches, _helper = main_window
     assert window._look_before_a_lease() is None
-    monkeypatch.setattr(window._service, "programs", lambda: (0, [("D:\\AI", ())]))
+    monkeypatch.setattr(window._service, "not_stopped", lambda: [("D:\\AI", ())])
     assert window._look_before_a_lease() == "run_not_stopped"
 
 

@@ -377,10 +377,10 @@ tests/
 | `unit/local_helper/test_local_helper_mode_settings.py` | ADR-0317：鑰匙、開關、重新計算三個小檔，讀不懂與存不進去都往安全的那邊算 |
 | `unit/local_helper/test_local_helper_mode_decisions.py` | ADR-0317：章、號碼、指紋都對又在底線內才不跳視窗；冒充與重送改跳視窗，碰到底線人還按得了核准 |
 | `unit/local_helper/test_local_helper_open_request.py` | ADR-0320：開放請求驗章、能不能開放都跳視窗、人決定前不回報、不理會撤回與 Touka 給的時間、停收與現在恢復 |
-| `unit/local_helper/test_local_helper_run_jobs.py` | ADR-0353 PR 4c-1：跑程式的工作收得到、照順序核對，這一版最後一律拒絕 |
+| `unit/local_helper/test_local_helper_run_jobs.py` | ADR-0353 PR 4c-1：跑程式的工作照順序核對，對了才開始；要人按的放進核准視窗 |
 | `unit/local_helper/test_local_helper_run_signing.py` | ADR-0353 PR 4c-1：跑程式的章與固定測資；搬移檔案的章、網頁按的卡片都不能拿來跑程式 |
 | `unit/local_helper/test_local_helper_cage_boot.py` | ADR-0353 PR 4c-1：靈魂寫的指令與輸入內容哪些收、哪些不收（一行、長度、看不見的字元、名稱與 `%`），啟動的那一行 |
-| `unit/local_helper/test_local_helper_run_until.py` | ADR-0353 PR 4c-1：「可以跑到什麼時候」：租約、Touka 的消息、Touka 資料夾各寫一格，不會互相蓋掉；很短的暫停也看得出來 |
+| `unit/local_helper/test_local_helper_run_until.py` | ADR-0353 PR 4c-1、4d：「可以跑到什麼時候」：租約、Touka 的消息、Touka 資料夾各寫一格，不會互相蓋掉；很短的暫停也看得出來 |
 | `unit/local_helper/test_local_helper_acl.py` | ADR-0353 PR 4c-2：權限表與識別碼的位元組怎麼拆、怎麼組 |
 | `unit/local_helper/test_local_helper_cage_boot_windows.py` | ADR-0353 PR 4c-2：啟動的那一行在真的 cmd 上：指令一字不差、和直接交給一個 cmd 同一個意思，位置不對不跑、特殊名稱、UTF-8、輸入內容、同名的程式，與 Python 的補丁（只在 Windows、不用籠子） |
 | `unit/local_helper/test_local_helper_cage_launch.py` | ADR-0353 PR 4c-2：在籠子裡開程式的順序與核對、桌面與 WinSta0 的進出、環境變數（假的系統呼叫） |
@@ -389,6 +389,8 @@ tests/
 | `unit/local_helper/test_local_helper_cage_sweep_windows.py` | ADR-0353 PR 4c-2：列程序、看具名物件資料夾、只結束測試自己開的子程序（只在 Windows） |
 | `unit/local_helper/test_local_helper_run_records.py` | ADR-0353 PR 4c-2：還沒收乾淨的籠子與跑過什麼，先落盤才跑 |
 | `unit/local_helper/test_local_helper_runs.py` | ADR-0353 PR 4c-2：靈魂的程式怎麼開始、停止、收乾淨；別人卡住或出錯時照樣停得掉（程式與 Job 都是假的） |
+| `unit/local_helper/test_local_helper_run_text.py` | ADR-0353 PR 4d：靈魂寫的字怎麼給人看：容易看錯的塗底色或寫成編號，小幫手的記號假造不了，原文一個字不多不少 |
+| `unit/local_helper/test_local_helper_programs_panel.py` | ADR-0353 PR 4d：主視窗的「正在跑的程式」（真 Tk、只在 Windows）：一列從頭到尾只給同一個程式，停的是畫面上那一個 |
 | `unit/test_local_bridge_signing.py` | ADR-0317：Touka 蓋章、配對碼、誰決定的判斷，固定測資和小幫手相同 |
 | `unit/test_local_bridge_log.py` | 小幫手連線的日誌：連上、斷線、換版本、被拒、租約各記一次；有限次、不寫對方給的怪字 |
 | `unit/test_local_bridge_lease.py` | 協議第 5 版：小幫手回報的租約只供參考、過時就當沒有、Touka 只能要求結束且綁編號 |

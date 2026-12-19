@@ -10,7 +10,7 @@
   "files": {
     "touka_local/__init__.py": "370b6d4cd7719849c8fcb9b4533e0dd6afb1bd54382aea0710a1c05ad1754266",
     "touka_local/acl.py": "6badb14e0efa04e41b39bca6ae72335f7831dd237aae6b07ee9d7a76fb373fba",
-    "touka_local/app.py": "dadf40dca8da41f1ca7d4fa59ccf0a3606b74d78885757fad751c867a4163cdb",
+    "touka_local/app.py": "cd892ed49077f3759301b862136a80576b6b2c641ca9000bf015379d55c28df7",
     "touka_local/approval.py": "59aa42d9c8ee3bdfc621a592836966aefcd4fd0239f34c5373f90323a5eee2a8",
     "touka_local/cage_api.py": "7edbafe97251d3aab5339211747113f0550e2caff8c52edd64cd99a2169be008",
     "touka_local/cage_boot.py": "e194d42ecc03f0310316fdb3ce66c74e7e1cea8547a3d1e8387f8ca9a8781972",
@@ -38,6 +38,7 @@
     "touka_local/operations.py": "bdace03d7da86327bdaf568bc2810488042bdf384e7201761ab4d7d28f5bb815",
     "touka_local/paths.py": "e8fb0c9a6b6fc08e97aeda7c090219f224ce1d4f6dc20273199d3826513da950",
     "touka_local/presence.py": "cdf452a80a5410eabbf3c117838155f6a6ef115beb50dc0710452b51f95df773",
+    "touka_local/programs_panel.py": "552317bf214ad9f1507d2bf59b6d7a4eef42052e48ee5be2c2bc029930025a22",
     "touka_local/protocol.py": "49c2d2cb2f1abea5b028be6eacdd4f43f96725deff97b72c8208b97183dbc374",
     "touka_local/revoke.py": "9a379bba5f759c491c33ac6b3161d62fdc52f052b865d2a705515fea699ddcaf",
     "touka_local/rollback.py": "c4410b00ff2a55262ecf627635ed7229433c265ff6cc502c5ef7752d5d52898b",
@@ -46,9 +47,10 @@
     "touka_local/run_jobs.py": "e9a50011dc7ca28f792b9d14d66ee1df24343c5c316c42822854831661a01e47",
     "touka_local/run_records.py": "fe29f4d7723afff39928ebb9560ac2feaea45cfb25030c5d22dd958120e308d0",
     "touka_local/run_request.py": "16f6b0b174b9d1eddd1bb0461a7d19392bfc3e6bbc91726b57a2a3ab53ff44d5",
+    "touka_local/run_text.py": "3adad73297034ded8fa1bfd23aa80b79d7f8bce393b7489d7a6b0ac22d02aa1b",
     "touka_local/run_until.py": "6da13ea124896359a894fd7bb1086e39cfb72e887cf3083130ddc88da50d82fb",
-    "touka_local/runs.py": "2c47cb31a19a360c9389752b87f13387d925ece395dffb477c50e57bf6a26966",
-    "touka_local/service.py": "cff397ae4e9e0ca1b47a419f16c5dd8e3ea89f04f2b34be5ff444d6915f0cb64",
+    "touka_local/runs.py": "60b2db28c79315d903d78d7b06a15ea2940960fd4267d5e0609ce59466b224fc",
+    "touka_local/service.py": "ac4afbe560ce5dd82b9c6528739e9905a6e7362334b99dd02a49c5e69532cfb0",
     "touka_local/settings.py": "7cb908082dd8daa1d128f9eeffb15f8b5888ca3266d7b4e46e94a7b23779453a",
     "touka_local/signing.py": "34ac34f26313290997273c638c87a15206473cdad83952e44a4a3ee26063495b",
     "touka_local/touka_folder.py": "5b275a6863fc8ab15413cb60733fa13028ee41cd21f01f4f43e292234c076800",
@@ -59,7 +61,7 @@
     "touka_local/update_text.py": "8512cfb8855ba8ed22d25c1679d32d8085987b05f1db6dfe026de6cd314fd9c7",
     "touka_local/updater.py": "79a711d52a8ca0e52097795ee2a87d4285a8e8e8c2c699f7aad65136f2b6813b",
     "touka_local/versions.py": "9a1a8d8ca8ee37d9e6f36fcde5d2718de2744e1606434395ccd016acab4d29db",
-    "touka_local/view.py": "55d2cf2526c4c474557a0bf7a4b5e565c60a4fd8f0dca3ca30d229a92f75109a",
+    "touka_local/view.py": "e7c1494ed8c6e0fe78b0420a331e58c53a22f3848f786803690d2a8e57a75b8e",
     "touka_local/winapi.py": "e5ea896e75cb3254c6c28bdeab7456d82dd9b0f329037f97fceefbc5d98456ca"
   }
 }

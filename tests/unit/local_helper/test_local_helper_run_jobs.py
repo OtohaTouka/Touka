@@ -26,7 +26,7 @@ from touka_local.protocol import (
 )
 from touka_local.run_jobs import RunJobs
 from touka_local.run_until import RunUntil
-from touka_local.runs import Approved, Output, Unclean
+from touka_local.runs import Approved, Output, Running, Unclean
 from touka_local.service import (
     CLOSE_BLOCKED,
     CLOSE_NOW,
@@ -161,6 +161,9 @@ class _Runs:
 
     def at_rest(self) -> bool:
         return self.left == 0
+
+    def running(self) -> list[Running]:
+        return [Running("run-1", "python main.py", "D:\\ComfyUI", 1, stopping=False)]
 
     def unclean(self) -> list[Unclean]:
         return [Unclean("gone", ("evil.exe（7）",))]
@@ -1021,8 +1024,13 @@ def test_output_is_only_for_the_lease_it_ran_under(helper: _Helper) -> None:
 
 
 def test_the_window_is_told_where_something_is_not_stopped(helper: _Helper) -> None:
-    helper.runs.left = 2
-    assert helper.service.programs() == (2, [("gone", ("evil.exe（7）",))])
+    assert helper.service.not_stopped() == [("gone", ("evil.exe（7）",))]
+
+
+def test_the_window_stops_the_one_it_shows(helper: _Helper) -> None:
+    assert helper.service.running_programs() == helper.runs.running()
+    helper.service.stop_program("run-1")
+    assert helper.runs.stopped == [("run-1", "", "stopped")]
 
 
 @pytest.mark.parametrize("how", ["exposed", "pairing"])

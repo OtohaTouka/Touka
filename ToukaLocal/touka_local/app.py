@@ -56,6 +56,7 @@ from touka_local.presence import (
     wants_background,
     window_action,
 )
+from touka_local.programs_panel import ProgramsPanel
 from touka_local.rollback import VersionBook
 from touka_local.rollback_panel import RollbackPanel
 from touka_local.run_records import CAGE_RUNS_FILE, RUNS_FOLDER, CageRuns, RunLog
@@ -727,8 +728,17 @@ class MainWindow:
             folders=self._folders_that_run_programs,
             variables=_variable_names,
             stop=service.stop_programs,
-            programs=lambda: programs_text(*service.programs()),
+            programs=lambda: programs_text(service.not_stopped()),
             look_now=self._look_before_a_lease,
+            wrap=_MAIN_WRAP,
+        )
+        # 靈魂正在跑的程式，沒有的時候不見（ADR-0353 PR 4d）
+        self._programs_panel = ProgramsPanel(
+            frame,
+            display=display,
+            programs=service.running_programs,
+            stop=service.stop_program,
+            clock=time.monotonic,
             wrap=_MAIN_WRAP,
         )
         # 現在是哪一版、換回上一版、更新（ADR-0358）
@@ -1298,8 +1308,8 @@ class MainWindow:
 
     def _look_before_a_lease(self) -> str | None:
         """開租約之前當場再看一次；有問題回原因。"""
-        _running, unclean = self._service.programs()
-        return self._folder_watch.look_now() or ("run_not_stopped" if unclean else None)
+        left = self._service.not_stopped()
+        return self._folder_watch.look_now() or ("run_not_stopped" if left else None)
 
     def _folders_that_run_programs(self) -> list[tuple[str, bool]]:
         """開租約的確認框要列的：每個可以跑程式的資料夾，與現在能不能用。
@@ -1414,6 +1424,7 @@ class MainWindow:
                 self._say(text)
                 self._notify(text)
         self._lease_panel.tick()
+        self._programs_panel.tick()
 
     def _refresh_mode_hint(self) -> None:
         """配對碼是舊的、或有紀錄檔讀不懂時，常駐在主視窗。"""

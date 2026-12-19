@@ -17,7 +17,7 @@ from touka_local.cage_sweep import Swept
 from touka_local.errors import Refused
 from touka_local.run_records import CAGE_RUNS_FILE, RUNS_FOLDER, CageRuns, RunLog
 from touka_local.run_until import HOLD_SECONDS, RunUntil
-from touka_local.runs import Approved, Runs, RunTools
+from touka_local.runs import Approved, Running, Runs, RunTools
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -286,6 +286,20 @@ def test_a_program_runs_and_everything_is_put_away(world: World) -> None:
     assert world.windows.open == {}
     assert world.windows.desks[-1] == set()
     assert world.windows.ended == []
+
+
+def test_the_window_can_list_what_is_running(world: World) -> None:
+    first = world.start(command="python a.py", place="D:\\AI\\x")
+    world.clock.now += 65
+    world.runs.watch_once()
+    second = world.start(TWO)
+    world.runs.stop_one(run=second)
+    assert world.runs.running() == [
+        Running(first, "python a.py", "D:\\AI\\x", 65, stopping=False),
+        Running(second, "python -V", FOLDER, 0, stopping=True),
+    ]
+    world.step()
+    assert [one.id for one in world.runs.running()] == [first]
 
 
 def test_it_is_written_down_before_anything_starts(world: World) -> None:

@@ -130,6 +130,16 @@ class Unclean(NamedTuple):
     programs: tuple[str, ...]
 
 
+class Running(NamedTuple):
+    """給主視窗列出來的一個：跑了幾秒、是不是正在停。"""
+
+    id: str
+    command: str
+    place: str
+    seconds: float
+    stopping: bool
+
+
 class JobApi(Protocol):
     """對 Job 與開好的程式要用的系統呼叫。"""
 
@@ -181,6 +191,7 @@ class RunTools:
 class _Run:
     id: str
     approved: Approved
+    at: float
     # 建立還沒回來：只標記，不收尾
     starting: bool = True
     # 還在等同一個籠子的上一個收乾淨，什麼都還沒開
@@ -284,6 +295,20 @@ class Runs:
         with self._lock:
             return len(self._active())
 
+    def running(self) -> list[Running]:
+        """現在的每一個程式，先開始的在前面。"""
+        with self._lock:
+            return [
+                Running(
+                    run.id,
+                    run.approved.command,
+                    run.approved.place,
+                    self._clock() - run.at,
+                    bool(run.why),
+                )
+                for run in self._active()
+            ]
+
     def at_rest(self) -> bool:
         """沒有程式，也沒有要收的：現在結束小幫手，不會留東西給下次。"""
         return not (self.count() or self._records.unsettled or self._records.station)
@@ -318,10 +343,10 @@ class Runs:
 
     def start(self, approved: Approved, last_look: Callable[[], None]) -> str:
         """照核對過的開始，回執行編號。``last_look`` 在恢復執行前的鎖裡叫：只能讀記憶體。"""
-        run = _Run(secrets.token_urlsafe(16), approved)
+        run = _Run(secrets.token_urlsafe(16), approved, self._clock())
         with self._lock:
             self._check_room()
-            self._starts.append(self._clock())
+            self._starts.append(run.at)
             run.looked = self._beats
             self._runs[run.id] = run
         try:
