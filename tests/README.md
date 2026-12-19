@@ -94,6 +94,7 @@ tests/
 | `ToukaChat/e2e-real/regenerate-edit.spec.ts` | 實際驗證：送出、重新產生、刪掉新回覆再接著說、改 AI 的回覆、改自己的話，並核對沙盒資料庫裡的送出紀錄 |
 | `ToukaChat/e2e-real/cite-owner-message.spec.ts` | 實際驗證：在輸入框說過「以後都不用問」，之後靈魂引用那句、審查員看到完整原文並記下，聊天有提示、側欄看得到；Manual 與子代理看不到這個工具 |
 | `ToukaChat/e2e-real/review-grants.spec.ts` | 實際驗證：專案側欄看授權的原話、打開出處、刪掉一筆後重讀也不回來 |
+| `ToukaChat/e2e-real/login-page.spec.ts` | 實際驗證：登入頁與註冊頁重新整理後還在、表單在畫面中間；打錯網址會回到首頁或登入頁 |
 | `ToukaChat/e2e-real/tools-page.spec.ts` | 實際驗證：拿掉外掛後，工具頁照常列出內建與記憶工具，也搜尋得到（ADR-0362） |
 | `ToukaChat/src/hooks/__tests__/useProjectReviewGrants.test.ts`、`src/components/projects/__tests__/ProjectReviewGrants.test.tsx` | 授權清單的讀與刪、403 不當錯誤、讀不到要說、晚到的舊回應不蓋過；完整原話、看不見的字元標出來、刪之前確認 |
 | `ToukaChat/src/lib/__tests__/stream_tree.origin.test.ts` | 點擊送出在 user 節點寫 `touch`，打字送出的沒有這個欄位 |
@@ -1583,7 +1584,7 @@ python scripts/guard_all.py
 | `src/contexts/__tests__/AuthContext.logout-everywhere.test.tsx` | ADR-0336 `AuthContext.logoutEverywhere`：這次清了卡才回登入頁並留結果（`logoutNotice`）、失敗與不確定留在原畫面、送出中按了登出又開始登入時不中止那次登入、下一次登入與一般登出清掉結果 |
 | `auth/LoginLogoutNotice.test.tsx` | ADR-0336 登入頁顯示「登出所有地方」的結果：成功、這處本來就失效兩種說法（提示會隨 Toaster 卸載，ADR-0297 決定 8），沒有結果時不顯示 |
 | `src/components/security/__tests__/FrameGuard.test.tsx`、`src/lib/__tests__/framed.test.ts` | ADR-0337 不讓框住：被框（不分來源）時只顯示提示，底下不畫、不掛上（所以不續期；有沒有打後端由 `e2e-real/other-port.spec.ts` 比對續期卡證明）；沒被框時照常；`isFramed` 看自己是不是最上層 |
-| `tests/unit/serveConfig.test.ts` | ADR-0337 `public/serve.json`：用 `serve` 自己的 Ajv 與 schema、同樣的選項檢查格式（寫錯 `serve` 會結束、網頁容器一直重啟），並釘住所有回應帶 `X-Frame-Options: DENY` 與 `frame-ancestors 'none'; frame-src 'none'`（後者 2026-12-08 起，框不能換網址；實際驗證的網頁伺服器照這份加標頭） |
+| `tests/unit/serveConfig.test.ts` | ADR-0337 `public/serve.json`：用 `serve` 自己的 Ajv 與 schema、同樣的選項檢查格式（寫錯 `serve` 會結束、網頁容器一直重啟），並釘住所有回應帶 `X-Frame-Options: DENY` 與 `frame-ancestors 'none'; frame-src 'none'`（後者 2026-12-08 起，框不能換網址；實際驗證的網頁伺服器照這份加標頭）。2026-12-19 起另用 `serve` 自己的程式、照 `Dockerfile.prod` 的啟動參數送幾頁：每個網址拿到自己的頁面、不認得的是 404、不列出資料夾 |
 | `src/lib/__tests__/canonical_host.test.ts`、`src/contexts/__tests__/AuthContext.loopback-host.test.tsx` | login-refresh PR 1 **網頁換成後端的本機名字**：`localhost` 與 `127.0.0.1` 兩個方向都換，埠、路徑、查詢（不重新編碼）、`#` 原樣；名字一樣、後端同源、和建置預設不同、`[::1]`、區網、公開網域、`vscode-webview://`、http 對 https、帶記號、網址壞掉都不換；到了新網址只拿掉記號；拿掉記號時保留 history 原本的狀態；要換時 `AuthContext` 不打 `/auth/refresh`、保持載入中 |
 | `e2e-real/loopback-host.spec.ts` ⭐ | login-refresh PR 1 實際驗證：用 `localhost` 打開（後端在 `127.0.0.1`），網址換成 `127.0.0.1`、記號拿掉；登入後重新整理還在登入狀態 |
 | `e2e-real/session-tree.spec.ts` ⭐ | ADR-0295 實際驗證：資料夾與家對話、「還有 N 個」、點名字與箭頭、收合重新整理還在且換帳號不殘留、其他對話標模型、冒號格式、只有無痕的資料夾不寫瀏覽器、設為家只給靈魂且舊家回子對話、設家前送出的讀取晚到時家不退回（ADR-0301）、專案畫面、排序、只用鍵盤與從選單改名、關掉「⋯」後馬上去輸入框焦點不被拉回 |

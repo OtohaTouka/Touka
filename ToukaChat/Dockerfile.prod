@@ -45,7 +45,7 @@ COPY . .
 # compose 的 runtime environment 對靜態檔完全無效。必須以 build ARG 注入：
 # 本機 compose 預設 http://localhost:8000；雲端（nginx 反代/自訂網域）於 .env 設
 # NEXT_PUBLIC_PROXY_URL 覆寫。缺了它 PROXY_URL 內嵌為空字串 → 登入打到相對路徑
-# /v1/auth/login → serve -s 回 index.html → 前端報「Unexpected token '<'」。
+# /v1/auth/login → 打到網頁伺服器自己、拿到 404 的網頁 → 登不進去。
 ARG NEXT_PUBLIC_PROXY_URL=http://localhost:8000
 ARG NEXT_PUBLIC_HEARTBEAT_URL=http://localhost:8082
 ENV NEXT_PUBLIC_PROXY_URL=$NEXT_PUBLIC_PROXY_URL \
@@ -88,5 +88,5 @@ USER appuser
 # Next.js dev 跑在 3001；生產 serve 也使用相同埠號確保一致性
 EXPOSE 3001
 
-# 服務靜態檔案（-s 為 SPA 模式，所有路由回傳 index.html）
-CMD ["./node_modules/.bin/serve", "-s", "out", "-l", "3001"]
+# 每一頁都有自己的 .html。不要加 -s：那會讓所有網址都拿到首頁，重新整理登入頁就卡住（ADR-0337 2026-12-19 修訂）
+CMD ["./node_modules/.bin/serve", "out", "-l", "3001"]
