@@ -677,6 +677,16 @@ def test_one_that_ended_meanwhile_is_not_looked_at(world: World) -> None:
     assert world.runs.count() == 1
 
 
+def test_the_time_spent_waiting_does_not_count_as_looking_away(world: World) -> None:
+    """看一個要很久的話，下一個從真的開始看它的時候算起，不然會被誤停。"""
+    world.start()
+    second = world.start(TWO)
+    world.windows.looking = lambda _job: world.tick()
+    before = world.runs._beats
+    world.runs.settle_once()
+    assert world.runs._runs[second].looked > before
+
+
 def test_one_that_never_started_is_not_looked_at(
     world: World, caplog: pytest.LogCaptureFixture
 ) -> None:

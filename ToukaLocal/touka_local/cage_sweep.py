@@ -80,8 +80,8 @@ def sweep(api: SweepApi, cages: Iterable[str], members: Callable[[], frozenset[i
                 logger.warning("a program of a cage could not be ended")
     still = {}
     for name, container in wanted.items():
-        # 看不出來的，照還在算
-        if api.trace(container) is not False:
+        # 看不出來的，照還在算。這一輪找到過的也是：結束了沒、列完之後又開了沒，再找一輪才知道
+        if name in found or api.trace(container) is not False:
             left = [seen for seen in found.get(name, ()) if api.container_of(seen)]
             still[name] = tuple(f"{seen.name}（{seen.pid}）" for seen in left[:_MAX_NAMED])
     return Swept(still)

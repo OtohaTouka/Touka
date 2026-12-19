@@ -592,18 +592,18 @@ class Runs:
         """正在跑的再看一次：桌面、迴環豁免、資料夾還能不能用。"""
         with self._lock:
             running = [run for run in self._active() if not run.starting]
-            beat = self._beats
         for run in running:
             # 一個看不成，別的照樣看
-            self._guarded(f"looking at {run.id}", lambda one=run: self._look_at(one, beat))
+            self._guarded(f"looking at {run.id}", lambda one=run: self._look_at(one))
 
-    def _look_at(self, run: _Run, beat: float) -> None:
+    def _look_at(self, run: _Run) -> None:
         """碰得到使用者的畫面就馬上停。資料夾讀不到可能只是一下子：不續，期限到了自己停。"""
         # 看的時候，別的執行緒不能把它的權杖與桌面收掉
         with self._launching:
             with self._lock:
                 if run.launched is None or not run.running:
                     return
+                beat = self._beats
             fine = self._tools.launcher.look_again(run.launched) is None
         usable = fine and self._tools.usable(run.approved.folder)
         with self._lock:

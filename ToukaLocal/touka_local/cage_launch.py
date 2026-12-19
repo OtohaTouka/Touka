@@ -317,6 +317,7 @@ class Launcher:
                 problem = "job"
             held.append(self._api.asking_token(started.process))
             # 之後靠這個看它是不是都沒了：現在一定要真的看得到，不然以後永遠會說「乾淨」
+            # （服務的工作階段剛好有同一個籠子留下的也算數；那種要它也沒了才會說乾淨）
             if self._trace(container) is not True:
                 problem = "trace"
             problem = problem or self._reaches(held[-1], desk)

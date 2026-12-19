@@ -22,6 +22,8 @@ class FakeApi:
     asked: int = 0
     # Windows 說不出來的時候
     unsure: bool = False
+    # 子籠子算不算在原本那個籠子的記號裡：真的是哪一種還沒實測過，兩種都要擋得住
+    nested: bool = True
 
     def processes(self) -> list[Seen]:
         self.asked += 1
@@ -38,7 +40,9 @@ class FakeApi:
 
     def trace(self, container: str) -> bool | None:
         alive = [*self.containers.values(), *self.hidden.values()]
-        return None if self.unsure else any(belongs_to(sid, container) for sid in alive)
+        if self.unsure:
+            return None
+        return any(belongs_to(sid, container) if self.nested else sid == container for sid in alive)
 
 
 def _sweep(api: FakeApi, names: list[str], *, members: frozenset[int] = frozenset()) -> object:
@@ -47,8 +51,10 @@ def _sweep(api: FakeApi, names: list[str], *, members: frozenset[int] = frozense
 
 def test_a_program_outside_the_job_is_ended() -> None:
     api = FakeApi({7: cage_sid(ONE), 8: "S-1-15-2-1-2-3-4-5-6-7", 9: ""})
-    assert _sweep(api, [ONE]).still == {}
+    # 這一輪找到過就再找一輪：列完之後它可能又開了一個
+    assert _sweep(api, [ONE]).still == {ONE: ()}
     assert api.ended == [7]
+    assert _sweep(api, [ONE]).still == {}
 
 
 def test_a_cage_inside_the_cage_counts() -> None:
@@ -59,8 +65,25 @@ def test_a_cage_inside_the_cage_counts() -> None:
     assert not belongs_to(f"{mine}4", mine)
     assert not belongs_to("", mine)
     api = FakeApi({7: f"{mine}-1-2-3-4", 8: f"{mine}4"})
-    assert _sweep(api, [ONE]).still == {}
+    assert _sweep(api, [ONE]).still == {ONE: ()}
     assert api.ended == [7]
+    assert _sweep(api, [ONE]).still == {}
+
+
+def test_what_was_just_found_is_never_called_clean() -> None:
+    """子籠子的記號可能在別的名稱底下：結束不了的、一個接一個換的，也不能說乾淨（資安審查 M1）。"""
+    child = f"{cage_sid(ONE)}-1-2-3-4"
+    api = FakeApi({7: child}, stubborn={7}, nested=False)
+    assert _sweep(api, [ONE, TWO]).still == {ONE: ("p7.exe（7）",)}
+
+    class Replaced(FakeApi):
+        def end(self, seen: Seen) -> None:
+            super().end(seen)
+            self.containers[seen.pid + 1] = child
+
+    api = Replaced({7: child}, nested=False)
+    for _ in range(3):
+        assert _sweep(api, [ONE]).still == {ONE: ()}
 
 
 def test_a_program_still_in_a_job_is_left_alone() -> None:
@@ -98,6 +121,7 @@ def test_windows_programs_nobody_can_look_at_do_not_matter() -> None:
 
 def test_what_cannot_be_ended_is_named() -> None:
     api = FakeApi({7: cage_sid(ONE), 8: cage_sid(TWO)}, stubborn={7})
+    assert _sweep(api, [ONE, TWO]).still == {ONE: ("p7.exe（7）",), TWO: ()}
     assert _sweep(api, [ONE, TWO]).still == {ONE: ("p7.exe（7）",)}
 
 
