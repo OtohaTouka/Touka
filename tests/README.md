@@ -391,6 +391,7 @@ tests/
 | `unit/local_helper/test_local_helper_runs.py` | ADR-0353 PR 4c-2：靈魂的程式怎麼開始、停止、收乾淨；別人卡住或出錯時照樣停得掉（程式與 Job 都是假的） |
 | `unit/local_helper/test_local_helper_run_text.py` | ADR-0353 PR 4d：靈魂寫的字怎麼給人看：容易看錯的塗底色或寫成編號，小幫手的記號假造不了，原文一個字不多不少 |
 | `unit/local_helper/test_local_helper_programs_panel.py` | ADR-0353 PR 4d：主視窗的「正在跑的程式」（真 Tk、只在 Windows）：一列從頭到尾只給同一個程式，停的是畫面上那一個 |
+| `unit/local_helper/test_local_helper_run_window.py` | ADR-0353 PR 4d：要人按的指令的視窗（真 Tk、只在 Windows）：每一格看到最後才按得了，鍵盤與連點滑鼠按不到，螢幕再小按鈕都在 |
 | `unit/test_local_bridge_signing.py` | ADR-0317：Touka 蓋章、配對碼、誰決定的判斷，固定測資和小幫手相同 |
 | `unit/test_local_bridge_log.py` | 小幫手連線的日誌：連上、斷線、換版本、被拒、租約各記一次；有限次、不寫對方給的怪字 |
 | `unit/test_local_bridge_lease.py` | 協議第 5 版：小幫手回報的租約只供參考、過時就當沒有、Touka 只能要求結束且綁編號 |

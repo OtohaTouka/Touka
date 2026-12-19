@@ -63,6 +63,7 @@ from touka_local.protocol import (
 )
 from touka_local.revoke import revoke_data, verify_revoke
 from touka_local.run_jobs import RunJobs, RunSources
+from touka_local.run_request import RUN_ASKING, RUN_NOT_TOLD, RUN_STARTED, RunRequest
 from touka_local.run_until import RunUntil
 from touka_local.runs import WITHDRAWN
 from touka_local.signing import decision_signature_ok, text_fingerprint
@@ -92,8 +93,8 @@ MIN_POLL_INTERVAL_SECONDS: Final = 1.0
 CONTACT_LIMIT_SECONDS: Final = 600.0
 # 和 Touka 的佇列上限相同
 MAX_JOB_THREADS: Final = 8
-# 取消可能比工作先到；工作最多排 8 件，記 32 件夠了
-REMEMBERED_CANCELS: Final = 32
+# 取消可能比工作先到；等人按的視窗最久開 9 分鐘，這段時間撤回的都要記得
+REMEMBERED_CANCELS: Final = 256
 # 結束小幫手時，最多等靈魂的程式停下、收乾淨這麼久
 CLOSE_WAIT_SECONDS: Final = 5.0
 # 預覽的一次性號碼只在記憶體、只用一次；比 Touka 等決定的時間短（ADR-0317）
@@ -157,8 +158,8 @@ _MODEL_MESSAGES: Final = {
     "conflict": "Items in the list overlap each other.",
     "changed": "The files changed while this was being prepared.",
     "user_rejected": "The user rejected this list. Nothing was changed.",
-    "approval_busy": "Another list is waiting for the user. Wait for that answer first.",
-    "approval_cooldown": "A list was just closed. Do not send another one right away.",
+    "approval_busy": "Something else is waiting for the user. Wait for that answer first.",
+    "approval_cooldown": "A window was just closed. Do not send another request right away.",
     "helper_busy": "The local helper is handling too many requests.",
     "not_supported": "This version of the local helper does not do that yet.",
     "run_command_size": (
@@ -255,9 +256,19 @@ _MODEL_MESSAGES: Final = {
         "The user has to open the helper in the usual way."
     ),
     "run_needs_window": (
-        "The user has to approve this command in the local helper window, "
-        "and this version cannot ask yet."
+        "The user just turned off approving by Touka's mode. Send the command again: the local "
+        "helper will ask them."
     ),
+    "run_window_size": (
+        "The user has to read this command before it runs, and it is too long to read: at most "
+        "4,000 characters together with its input, and 120 lines of input. Split it up."
+    ),
+    "run_windows_paused": (
+        "The user turned down several commands in a row, so the local helper is not asking about "
+        "new ones for a while. Talk to the user first."
+    ),
+    "run_rejected": "The user rejected this command. Nothing was run.",
+    "run_no_answer": "The user did not answer in time. Nothing was run.",
     "bad_signature": "The local helper could not verify that this request came from Touka.",
     "needs_new_pairing": "The local helper has no key for this pairing. Pair again.",
     "open_paused": "The local helper is not taking folder requests for a while.",
@@ -368,6 +379,10 @@ def _contains_data(plan: object) -> dict[str, Any] | None:
     return None
 
 
+def _is_run_request(plan: object) -> bool:
+    return isinstance(plan, RunRequest)
+
+
 def _is_openable(plan: object) -> bool:
     return isinstance(plan, OpenRequest) and plan.openable
 
@@ -418,7 +433,8 @@ class HelperService:
                 closing=lambda: self._closing,
                 confirm=self._confirm_run,
                 withdrawn=lambda job_id: job_id in self._cancelled,
-                withdraw=self._remember_cancelled,
+                withdraw=self._withdraw_run,
+                ask=self._ask_run,
                 clock=clock,
                 runs=runs,
             )
@@ -435,6 +451,8 @@ class HelperService:
         # 都只在 self._lock 裡讀寫
         self._open_nonces: list[str] = []
         self._open_pause = OpenPause()
+        # 要人按的指令另外算（ADR-0353 PR 4d）：停收只擋跳視窗，照模式的照跑
+        self._run_pause = OpenPause()
         self.state = STATE_STARTING if client is not None else STATE_UNPAIRED
         # 收到的帳號標記，或為什麼不知道（原因代碼）。一次換掉整個值，Tk 執行緒讀不到一半
         self._account: _SeenAccount | str = LEASE_NO_CONTACT
@@ -446,6 +464,10 @@ class HelperService:
         # 最近一次名單的變動：開放請求核准後的結果，或 Touka 設定頁縮小名單（ADR-0330 2b）。
         # (代碼, 名稱)，主視窗顯示用；不含 Touka 送來的路徑
         self.open_outcome: tuple[str, str | None] | None = None
+        # 要人按的指令後來怎麼了（代碼、資料夾名稱），主視窗拿走顯示（ADR-0353 PR 4d）
+        self.run_notices: list[tuple[str, str]] = []
+        # 開不了執行緒、還沒告訴 Touka 的（那時的配對、工作、內容），輪詢的執行緒再送
+        self._unsent: list[tuple[str | None, str, dict[str, Any]]] = []
 
     @property
     def open_paused_until(self) -> float | None:
@@ -453,10 +475,17 @@ class HelperService:
         with self._lock:
             return self._open_pause.paused_until(self._clock())
 
-    def resume_open_requests(self) -> None:
+    @property
+    def run_paused_until(self) -> float | None:
+        """要人按的指令停收到什麼時候；沒有停收回 None。"""
+        with self._lock:
+            return self._run_pause.paused_until(self._clock())
+
+    def resume_requests(self) -> None:
         """人在主視窗按「現在恢復」。"""
         with self._lock:
             self._open_pause.resume()
+            self._run_pause.resume()
 
     def _count_open_miss(self) -> None:
         """開放請求沒核准一次。呼叫時不能持有 gate 的鎖或自己的鎖。"""
@@ -482,6 +511,10 @@ class HelperService:
             changed = before is not None and before != after
             if changed:
                 self.stop_programs()
+                # 不把舊工作的事告訴新的 Touka
+                waiting = self._gate.current
+                if waiting is not None:
+                    self._gate.cancel(waiting.job_id, _is_run_request)
                 self._lease.end_for_pairing_change()
         with self._lock:
             self._previews.clear()
@@ -665,6 +698,7 @@ class HelperService:
             self._reporter.connection_lost()
             return False
         self._report_folders(client)
+        self._send_late(pairing)
         return True
 
     def _end_lease_if_asked(self, end: EndLease | None, reported: tuple[str, int] | None) -> None:
@@ -755,6 +789,8 @@ class HelperService:
         # 先記下、放掉鎖才叫：還沒開始的，恢復執行之前會看到
         if self._runs is not None:
             self._runs.stop_one(job=job_id, why=WITHDRAWN)
+        if self._take_back_run(job_id):
+            return
         with self._lock:
             if self._gate.cancel(job_id, _is_plan) is not None:
                 return
@@ -774,30 +810,47 @@ class HelperService:
             self._job_slots.release()
 
     def _dispatch(self, job: Job) -> None:
-        self._answer(job.id, lambda: self._do(job))
+        payload = self._outcome(lambda: self._do(job))
+        if payload is not None:
+            self._deliver(job.id, payload)
 
-    def _answer(self, job_id: str, work: Callable[[], dict[str, Any] | None]) -> None:
-        """做一件事，把結果或為什麼不行告訴 Touka。回 None 的另外會回（等人按的、自己回了的）。"""
+    def _outcome(self, work: Callable[[], dict[str, Any] | None]) -> dict[str, Any] | None:
+        """做一件事，回要告訴 Touka 的：做好了，或為什麼不行。None 的另外會回（等人按的之類）。"""
         try:
             data = work()
-            if data is None:
-                return
-            payload = result_payload("ok", data=data)
         except Refused as exc:
-            payload = _refused_payload(exc)
+            return _refused_payload(exc)
         except OSError:
             logger.exception("file operation failed")
-            payload = result_payload(
+            return result_payload(
                 "error", code="io_error", message="The file could not be accessed."
             )
         except Exception:
             logger.exception("unexpected failure")
-            payload = result_payload("error", code="internal", message="The helper hit a problem.")
-        # 在外面送：送不出去不能說成沒有做
+            return result_payload("error", code="internal", message="The helper hit a problem.")
+        return None if data is None else result_payload("ok", data=data)
+
+    def _deliver(self, job_id: str, payload: dict[str, Any]) -> bool:
+        """告訴 Touka。和做事分開：送不出去不能說成沒有做。"""
         try:
-            self._send(job_id, payload)
+            return self._send(job_id, payload)
         except Exception:
             logger.exception("a result could not be sent")
+            return False
+
+    def _deliver_soon(self, job_id: str, payload: dict[str, Any]) -> None:
+        """在主視窗的執行緒上用：連線可能要等半分鐘，開不了執行緒就記著，不當場送。"""
+        try:
+            self._spawn(lambda: self._deliver(job_id, payload))
+        except RuntimeError:
+            logger.exception("a result has to wait")
+            self._unsent.append((self.pairing_fingerprint(), job_id, payload))
+
+    def _send_late(self, pairing: str) -> None:
+        while self._unsent:
+            owner, job_id, payload = self._unsent.pop(0)
+            if owner == pairing:
+                self._deliver(job_id, payload)
 
     def _do(self, job: Job) -> dict[str, Any] | None:
         _check_supported(job)
@@ -1002,6 +1055,91 @@ class HelperService:
                 if self._running is running:
                     self._running = None
 
+    # --- 要人按的指令（ADR-0353 PR 4d）：規則在 run_jobs.py，這裡只接視窗、執行緒與連線 ---
+
+    def _ask_run(self, request: RunRequest) -> None:
+        """打開視窗。收到工作之後停過、撤回過的不開：在同一把鎖裡看，兩邊一定有一邊看得到。"""
+        with self._lock:
+            if self._run_pause.paused_until(self._clock()) is not None:
+                raise Refused("run_windows_paused")
+            if self._runs is None or self._runs.stops != request.stops:
+                raise Refused("run_stopped")
+            if self._closing:
+                raise Refused("helper_closing")
+            if request.job.id in self._cancelled:
+                raise Refused("run_withdrawn")
+            self._gate.offer(request.job.id, request, request.job.decide_within)
+
+    def _say_run(self, kind: str, request: RunRequest) -> None:
+        self.run_notices.append((kind, request.args["folder"]))
+
+    def _count_run_miss(self) -> None:
+        with self._lock:
+            self._run_pause.missed(self._clock())
+
+    def _take_back_run(self, job_id: str) -> bool:
+        """Touka 不要了：等人按的視窗收掉。也算一次沒核准，不然送了就撤，視窗能一直閃。"""
+        closed = self._gate.cancel(job_id, _is_run_request)
+        if closed is None:
+            return False
+        self._count_run_miss()
+        self._say_run("run_withdrawn", closed.plan)
+        return True
+
+    def _withdraw_run(self, job_id: str) -> bool:
+        """``run_stop`` 用工作編號：記下，之後也不會開始；在等人按的收掉，也回覆那件工作。"""
+        self._remember_cancelled(job_id)
+        if not self._take_back_run(job_id):
+            return False
+        self._deliver(job_id, _refused_payload(Refused("run_withdrawn")))
+        return True
+
+    def _close_gone_run(self) -> None:
+        """已經不能跑了（停過、租約換了、資料夾收回……）：視窗自己關掉。"""
+        pending = self._gate.current
+        if pending is None or not _is_run_request(pending.plan):
+            return
+        code = self._run_jobs.gone(pending.plan)
+        if code is None or self._gate.cancel(pending.job_id, _is_run_request) is None:
+            return
+        self._say_run(code, pending.plan)
+        self._deliver_soon(pending.job_id, _refused_payload(Refused(code)))
+
+    def approve_run(self, job_id: str, digest: str) -> None:
+        """人在指令的視窗按了核准。只有主視窗的「核准」鍵叫得到。"""
+        pending = self._gate.current
+        if (
+            pending is not None
+            and _is_run_request(pending.plan)
+            and (self.state != STATE_ONLINE or not self.until.look().allowed)
+            and self._run_jobs.gone(pending.plan) is None
+        ):
+            # 一下子讀不到、斷線：人可能已經看了好幾分鐘，視窗留著，等一下再按就好
+            raise Refused("run_wait")
+        request: RunRequest = self._gate.approve(job_id, digest, _is_run_request)
+        with self._lock:
+            self._run_pause.resume()
+        self._say_run(RUN_ASKING, request)
+        pairing = self.pairing_fingerprint()
+        try:
+            self._spawn(lambda: self._start_run(request, pairing))
+        except RuntimeError:
+            logger.exception("could not start an approved command")
+            self._say_run("helper_busy", request)
+            payload = _refused_payload(Refused("helper_busy"))
+            self._unsent.append((pairing, job_id, payload))
+
+    def _start_run(self, request: RunRequest, pairing: str | None) -> None:
+        """說「沒有跑」以程式有沒有開始為準：開始之後才出錯的，只說沒有告訴 Touka。"""
+        payload = self._outcome(lambda: self._run_jobs.start(request))
+        assert payload is not None  # start 不回 None
+        started = payload["status"] == "ok"
+        self._say_run(RUN_STARTED if started else payload["code"], request)
+        # 途中換了配對：不把舊工作的事告訴新的 Touka
+        told = pairing == self.pairing_fingerprint() and self._deliver(request.job.id, payload)
+        if started and not told:
+            self._say_run(RUN_NOT_TOLD, request)
+
     def _send(self, job_id: str, payload: dict[str, Any]) -> bool:
         client = self._client
         return client is not None and client.result(job_id, payload)
@@ -1070,24 +1208,33 @@ class HelperService:
             self._count_open_miss()
             payload = _refused_payload(Refused("not_opened"))
             payload["data"] = _contains_data(closed.plan)
+        elif _is_run_request(closed.plan):
+            self._count_run_miss()
+            payload = _refused_payload(Refused("run_rejected"))
         else:
             payload = _refused_payload(Refused("user_rejected"))
-        self._spawn(lambda: self._send(job_id, payload))
+        self._deliver_soon(job_id, payload)
 
     def tick(self) -> None:
-        """時間到了自動拒絕。"""
+        """時間到了自動拒絕；已經不能跑的指令，視窗關掉。"""
+        self._close_gone_run()
         expired: PendingApproval | None = self._gate.expire_due()
-        if expired is not None:
+        if expired is None:
+            return
+        if _is_run_request(expired.plan):
+            # 人不在不算拒絕
+            self._say_run("run_no_answer", expired.plan)
+            payload = _refused_payload(Refused("run_no_answer"))
+        else:
             if _is_open_request(expired.plan):
                 self._count_open_miss()
-            job_id = expired.job_id
             payload = result_payload(
                 "refused", code="no_decision", data=_contains_data(expired.plan)
             )
-            self._spawn(lambda: self._send(job_id, payload))
+        self._deliver_soon(expired.job_id, payload)
 
     def close_blocked(self) -> bool:
-        """有清單在等人決定時不能關。只看不動，不會停掉執行中的批。"""
+        """有視窗在等人決定時不能關。只看不動，不會停掉執行中的批。"""
         return self._gate.current is not None
 
     def request_close(self) -> str:

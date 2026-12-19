@@ -15,7 +15,12 @@ from itertools import combinations
 import pytest
 from touka_local import tray, view
 from touka_local.lease import LEASE_NO_CONTACT, LeaseStatus
-from touka_local.presence import REASON_OPEN_PAUSED, REASON_RECORDS_UNREADABLE, attention_reasons
+from touka_local.presence import (
+    REASON_OPEN_PAUSED,
+    REASON_RECORDS_UNREADABLE,
+    REASON_RUNS_PAUSED,
+    attention_reasons,
+)
 from touka_local.service import (
     STATE_EXPOSED,
     STATE_NEEDS_NEW_PAIRING,
@@ -75,7 +80,11 @@ def _attention() -> tuple[str, ...]:
     found: set[str] = set()
     for state in STATES:
         found |= attention_reasons(
-            state=state, open_paused=True, records_readable=False, folder_problem=True
+            state=state,
+            open_paused=True,
+            runs_paused=True,
+            records_readable=False,
+            folder_problem=True,
         )
     return tuple(sorted(found))
 
@@ -315,7 +324,9 @@ def test_long_states_get_a_short_tooltip(state: str, short: str) -> None:
     assert tray_tooltip(state, frozenset({state})) == f"{TRAY_TITLE}：{short}"
 
 
-@pytest.mark.parametrize("reason", [REASON_OPEN_PAUSED, REASON_RECORDS_UNREADABLE])
+@pytest.mark.parametrize(
+    "reason", [REASON_OPEN_PAUSED, REASON_RECORDS_UNREADABLE, REASON_RUNS_PAUSED]
+)
 @pytest.mark.parametrize("state", [STATE_ONLINE, STATE_UPGRADE_NEEDED])
 def test_other_conditions_ask_for_a_look(state: str, reason: str) -> None:
     own = frozenset({state}) if state in ATTENTION else frozenset()

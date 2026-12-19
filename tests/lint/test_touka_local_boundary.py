@@ -1619,6 +1619,10 @@ _PROGRAM_STEPS = {
         ("service.py", "HelperService._cancel"),
         ("service.py", "HelperService.stop_program"),
     },
+    # 人按了核准：只有主視窗的「核准」鍵（PR 4d）。Touka 的工作、每一輪的更新都叫不到
+    "_approve_run": {("app.py", "MainWindow._sync_approval")},
+    "approve_run": {("app.py", "MainWindow._approve_run")},
+    "_start_run": {("service.py", "HelperService.approve_run")},
     # 主視窗那一列的「停止」（PR 4d）
     "stop_program": {("app.py", "MainWindow.__init__")},
     "stop_programs": {

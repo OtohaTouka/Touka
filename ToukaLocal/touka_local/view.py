@@ -25,6 +25,7 @@ from touka_local.lease import (
 )
 from touka_local.open_request import REASON_CONTAINS, STATE_CHECKING, OpenRequest
 from touka_local.paths import is_hidden_character, is_misleading_character
+from touka_local.run_request import RunRequest
 from touka_local.touka_folder import (
     FOLDER_DRIVE,
     FOLDER_NO_KEY,
@@ -116,12 +117,13 @@ _REFUSALS: Final = {
     "not_a_folder": "選的不是資料夾",
     "bad_port": "連接埠要是 1 到 65535 的數字",
     "bad_token": "配對碼格式不對，請從 Touka 的設定頁重新複製",
-    "approval_busy": "已經有一份清單在等你決定",
+    "approval_busy": "已經有別的在等你決定",
     "approval_cooldown": "剛拒絕過一份清單，請稍等幾秒",
-    "too_soon": "請先看過清單，再按核准",
-    "expired": "這份清單已經逾時",
-    "changed": "檔案有變動，請重新提出",
-    "no_pending": "這份清單已經不在等待中",
+    "too_soon": "請先看過內容，再按核准",
+    "expired": "已經逾時了",
+    "changed": "內容有變動，請重新提出",
+    "no_pending": "這一個已經不在等待中",
+    "run_wait": "現在暫停中，或暫時連不上 Touka。視窗先留著，等一下再按",
     "busy": "正在執行另一批，請等它做完",
     "not_supported": "這個版本的小幫手還不會做這件事",
     "recently_vacated": (
@@ -248,6 +250,10 @@ _UNDO_JOURNAL_WARNING: Final = "這次的紀錄沒有存好，同一批請不要
 _OPEN_PAUSED: Final = (
     "從 Touka 送來的開放請求連續 3 次沒有核准，暫停接收，約 {minutes} 分鐘後恢復。"
     "可以按「現在恢復」，或按「結束小幫手」再重新開啟。"
+)
+_RUNS_PAUSED: Final = (
+    "要你按的指令連續 3 次沒有核准，暫停跳視窗，約 {minutes} 分鐘後恢復；照模式核准的照跑。"
+    "可以按「現在恢復」。"
 )
 # 主視窗常駐的說明：按 × 收起來還是縮到工作列，看叫不叫得出來
 _CLOSE_HINT_HIDE: Final = (
@@ -724,6 +730,7 @@ _TRAY_SHORT: Final = {
     "upgrade_needed": "版本對不上",
     "exposed": "為了安全已停止服務",
     "open_paused": "開放請求暫停中",
+    "runs_paused": "要你按的指令暫停中",
     "records_unreadable": "有紀錄檔讀不懂",
     "touka_folder": "Touka 資料夾的權限要處理",
 }
@@ -736,6 +743,7 @@ _TRAY_ORDER: Final = (
     "upgrade_needed",
     "exposed",
     "open_paused",
+    "runs_paused",
     "records_unreadable",
     "touka_folder",
 )
@@ -774,12 +782,21 @@ def tray_notice(reasons: frozenset[str]) -> str:
 
 def open_paused_text(remaining_seconds: float) -> str:
     """開放請求停收中的提示。"""
-    minutes = max(1, int(-(-remaining_seconds // 60)))
-    return _OPEN_PAUSED.format(minutes=minutes)
+    return _OPEN_PAUSED.format(minutes=_minutes_left(remaining_seconds))
+
+
+def run_paused_text(remaining_seconds: float) -> str:
+    """要人按的指令停收中的提示。"""
+    return _RUNS_PAUSED.format(minutes=_minutes_left(remaining_seconds))
+
+
+def _minutes_left(seconds: float) -> int:
+    return max(1, int(-(-seconds // 60)))
 
 
 WINDOW_PLAN: Final = "plan"
 WINDOW_OPEN: Final = "open"
+WINDOW_RUN: Final = "run"
 
 
 def approval_window_kind(plan: Any) -> str | None:
@@ -789,7 +806,7 @@ def approval_window_kind(plan: Any) -> str | None:
     """
     if isinstance(plan, OpenRequest):
         return None if plan.state == STATE_CHECKING else WINDOW_OPEN
-    return WINDOW_PLAN
+    return WINDOW_RUN if isinstance(plan, RunRequest) else WINDOW_PLAN
 
 
 # --- 租約（ADR-0353 PR 3c-1、3c-2） ---

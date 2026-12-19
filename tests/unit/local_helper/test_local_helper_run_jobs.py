@@ -9,9 +9,15 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from touka_local import run_jobs
-from touka_local.approval import ApprovalGate
+from touka_local.approval import (
+    APPROVE_DELAY_SECONDS,
+    MAX_DECISION_SECONDS,
+    REJECT_COOLDOWN_SECONDS,
+    ApprovalGate,
+)
 from touka_local.cage_folder import new_cage_name
 from touka_local.cages import Cage
+from touka_local.connection import AuthLost
 from touka_local.errors import Refused
 from touka_local.exec_records import ExecRecords
 from touka_local.executable_scan import ScanResult
@@ -24,14 +30,25 @@ from touka_local.protocol import (
     ProtocolError,
     parse_poll_response,
 )
-from touka_local.run_jobs import RunJobs
-from touka_local.run_until import RunUntil
+from touka_local.run_jobs import START_SECONDS, RunJobs
+from touka_local.run_request import (
+    MAX_ASKED_CHARS,
+    MAX_ASKED_LINES,
+    MIN_ASK_SECONDS,
+    WHY_SWITCH,
+    WHY_TOUKA,
+    RunRequest,
+)
+from touka_local.run_until import HOLD_SECONDS, RunUntil
 from touka_local.runs import Approved, Output, Running, Unclean
 from touka_local.service import (
     CLOSE_BLOCKED,
     CLOSE_NOW,
     CLOSE_WAIT,
     CONTACT_LIMIT_SECONDS,
+    RUN_ASKING,
+    RUN_NOT_TOLD,
+    RUN_STARTED,
     HelperService,
     connect_lease,
 )
@@ -98,9 +115,12 @@ class _Client:
     # 向 Touka 確認 ``run``：問過哪些、怎麼回
     asked: list[tuple[str, str]] = field(default_factory=list)
     touka_says: Callable[[], bool] = lambda: True
+    fingerprint: str = "fp-1"
+    # 回報結果時連線出錯
+    lost: bool = False
 
     def pairing_fingerprint(self) -> str:
-        return "fp-1"
+        return self.fingerprint
 
     def poll(self, *, lease: tuple[str, int] | None) -> PollResponse:
         return self.replies.pop(0)
@@ -114,6 +134,8 @@ class _Client:
         return self.touka_says()
 
     def result(self, job_id: str, payload: dict[str, Any]) -> bool:
+        if self.lost:
+            raise ProtocolError
         self.results.append((job_id, payload))
         return True
 
@@ -188,6 +210,7 @@ class _Helper:
         self.made = 0
         self.pairing_key: bytes | None = KEY
         self.following = True
+        self.no_threads = False
         env = Environment(
             user_profile="C:\\Users\\Me",
             windows_dir="C:\\Windows",
@@ -238,7 +261,7 @@ class _Helper:
             gate=ApprovalGate(clock=clock),
             grants=self.grants,
             clock=clock,
-            spawn=lambda work: work(),
+            spawn=self._spawn,
             folder_problem=self.watch.problem,
             folder_now=self.watch.look_for_a_job,
             decision_key=lambda: self.pairing_key,
@@ -253,6 +276,36 @@ class _Helper:
         self.poll()
         self.watch.tick()
         self.start_lease()
+
+    def _spawn(self, work: Callable[[], None]) -> None:
+        if self.no_threads:
+            raise RuntimeError
+        work()
+
+    @property
+    def gate(self) -> ApprovalGate:
+        return self.service._gate
+
+    def ask(self, reply: dict[str, Any] | None = None, *, by: str = "helper_prompt") -> RunRequest:
+        """送一件要人按的，視窗要跳出來、還沒有回報。過了 1.5 秒，可以按。"""
+        payload = self.maybe_answer(self.run(by) if reply is None else reply)
+        assert payload is None, payload
+        pending = self.gate.current
+        assert pending is not None
+        assert isinstance(pending.plan, RunRequest)
+        self.clock.now += APPROVE_DELAY_SECONDS
+        return pending.plan
+
+    def press(self, request: RunRequest) -> None:
+        self.service.approve_run(request.job.id, request.digest)
+
+    def told(self) -> list[str]:
+        """說給人聽的，照順序。"""
+        return [kind for kind, _place in self.service.run_notices]
+
+    def codes(self) -> list[str | None]:
+        """回報給 Touka 的，照順序。"""
+        return [payload["code"] for _job_id, payload in self.client.results]
 
     def _look(self, _mounts: object) -> Verdict:
         self.looking()
@@ -294,11 +347,20 @@ class _Helper:
 
     def answer(self, reply: dict[str, Any]) -> dict[str, Any]:
         """送一件工作進去，拿它回報的結果。"""
+        payload = self.maybe_answer(reply)
+        assert payload is not None
+        return payload
+
+    def maybe_answer(self, reply: dict[str, Any]) -> dict[str, Any] | None:
+        """同上；還沒有回報的是 None。"""
+        before = len(self.client.results)
         reply = {**reply, "host_mount_roots": list(self.mounts)}
         self.client.replies.append(parse_poll_response(reply))
         self.service.poll_once()
+        if len(self.client.results) == before:
+            return None
         (job_id, payload) = self.client.results.pop()
-        assert job_id == "job-1"
+        assert job_id == reply["job"]["id"]
         return payload
 
 
@@ -364,6 +426,7 @@ def test_a_good_job_starts_with_exactly_what_was_checked(helper: _Helper) -> Non
             "command": "python main.py",
             "input": "1\n2",
             "decided_by": "auto_review",
+            "reasons": "",
             "soul": "soul",
             "conversation": "c-1",
         },
@@ -447,25 +510,28 @@ def test_the_command_is_checked_first(helper: _Helper) -> None:
     assert helper.refusal(_run(input="\u202e1")) == "run_command_text"
 
 
-def test_without_the_switch_every_command_needs_the_window(helper: _Helper) -> None:
-    """「照 Touka 的模式核准」沒勾：要人在小幫手的視窗按。沒有對的章，連這個都不說（PR 4d）。"""
+@pytest.mark.parametrize("odd", ["no stamp", "wrong key", "web card", "closed", "lease", "full"])
+def test_what_cannot_run_never_opens_the_window(helper: _Helper, odd: str) -> None:
+    """沒有對的章不能讓視窗跳出來；本來就不能跑的也不用煩人。"""
     helper.following = False
-    assert helper.refusal(_run()) == "run_needs_window"
-    assert helper.refusal(_run(key=bytes(32))) == "bad_signature"
+    reply = helper.run("user_card" if odd == "web card" else "helper_prompt")
+    if odd == "no stamp":
+        reply["job"]["decision"] = None
+    elif odd == "wrong key":
+        reply = helper.run("helper_prompt", key=bytes(32))
+    elif odd == "closed":
+        helper.grants.remove(ARGS["folder"])
+    elif odd == "lease":
+        helper.lease.end_now("stopped")
+    elif odd == "full":
+        helper.runs.full = "run_too_many"
+    assert helper.refusal(reply) != "started"
+    assert helper.gate.current is None
 
 
 @pytest.mark.parametrize("by", ["auto_review", "yolo"])
 def test_the_two_modes_are_taken(helper: _Helper, by: str) -> None:
     assert helper.refusal(helper.run(by)) == "started"
-
-
-def test_what_a_person_has_to_press_waits_for_the_window(helper: _Helper) -> None:
-    assert helper.refusal(_run("helper_prompt")) == "run_needs_window"
-    assert helper.refusal(_run("helper_prompt", reasons="first_use,long_text")) == (
-        "run_needs_window"
-    )
-    # 有要人按的原因，卻說是照模式決定的：照樣要人按
-    assert helper.refusal(_run("yolo", reasons="first_use")) == "run_needs_window"
 
 
 @pytest.mark.parametrize("by", ["user_card", "helper_window", "owner_request", ""])
@@ -681,7 +747,8 @@ def test_the_first_thing_wrong_is_the_answer(helper: _Helper) -> None:
     for fixed in ("", "soul", "subfolder", "command"):
         wrong.pop(fixed, None)
         codes.append(helper.refusal(helper.run(key=bytes(32), **wrong)))
-    codes.append(helper.refusal(helper.run(**wrong)))
+    long = {**wrong, "command": "x" * (MAX_ASKED_CHARS + 1)}
+    codes.append(helper.refusal(helper.run(**long)))
     helper.following = True
     for fixed in ("", "lease", "folder"):
         wrong.pop(fixed, None)
@@ -701,7 +768,7 @@ def test_the_first_thing_wrong_is_the_answer(helper: _Helper) -> None:
         "bad_path",
         "run_command_size",
         "bad_signature",
-        "run_needs_window",
+        "run_window_size",
         "run_other_lease",
         "not_open",
         "run_folder_paused",
@@ -1079,3 +1146,439 @@ def test_touka_can_end_the_lease_while_its_file_is_being_written(helper: _Helper
         assert helper.lease.write_problem() is not None
     assert done.wait(10)
     assert helper.lease.write_problem() is None
+
+
+# --- 要人在小幫手的視窗按（PR 4d） ---
+
+
+@pytest.mark.parametrize(
+    ("by", "reasons", "following", "why"),
+    [
+        ("helper_prompt", "", True, WHY_TOUKA),
+        ("helper_prompt", "first_use,long_text", False, WHY_TOUKA),
+        # 有要人按的原因，卻說是照模式決定的：照樣要人按
+        ("yolo", "first_use", True, WHY_TOUKA),
+        ("auto_review", "", False, WHY_SWITCH),
+        ("yolo", "", False, WHY_SWITCH),
+    ],
+)
+def test_a_person_presses_and_only_then_touka_is_asked(
+    helper: _Helper, by: str, reasons: str, following: bool, why: str
+) -> None:
+    helper.following = following
+    request = helper.ask(helper.run(by, reasons=reasons, subfolder="custom", input="1\n"))
+    assert request.why == why
+    assert request.place == "D:\\ComfyUI\\custom"
+    assert (helper.runs.started, helper.client.asked) == ([], [])
+    helper.press(request)
+    assert helper.client.results == [
+        (
+            "job-1",
+            {
+                "status": "ok",
+                "code": None,
+                "message": None,
+                "data": {"run": "run-1", "decided_by": "helper_window"},
+            },
+        )
+    ]
+    assert len(helper.client.asked) == 1
+    (approved,) = helper.runs.started
+    assert (approved.command, approved.given) == (ARGS["command"], "1\n")
+    assert approved.details["decided_by"] == "helper_window"
+    assert approved.details["reasons"] == reasons
+    assert helper.told() == [RUN_ASKING, RUN_STARTED]
+    assert helper.gate.current is None
+
+
+def test_by_the_mode_nothing_is_asked(helper: _Helper) -> None:
+    long = {"command": "x" * (MAX_ASKED_CHARS + 1), "input": "\n" * MAX_ASKED_LINES}
+    reply = helper.run("yolo", **long)
+    reply["job"]["decide_within"] = MIN_ASK_SECONDS - 1
+    assert helper.refusal(reply) == "started"
+    assert helper.gate.current is None
+    assert helper.runs.started[0].details["decided_by"] == "yolo"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"command": "x" * MAX_ASKED_CHARS, "input": "y"},
+        {"command": "x", "input": "\n" * MAX_ASKED_LINES},
+    ],
+)
+def test_more_than_a_person_can_read_is_turned_away(helper: _Helper, changes: Any) -> None:
+    assert helper.refusal(helper.run("helper_prompt", **changes)) == "run_window_size"
+
+
+def test_a_window_is_not_opened_for_a_moment(helper: _Helper) -> None:
+    """等的時間太短：視窗可以一直閃。"""
+    reply = helper.run("helper_prompt")
+    reply["job"]["decide_within"] = MIN_ASK_SECONDS - 1
+    assert helper.refusal(reply) == "bad_request"
+
+
+def test_the_same_stamp_opens_one_window(helper: _Helper) -> None:
+    reply = helper.run("helper_prompt")
+    request = helper.ask(reply)
+    assert helper.refusal(reply) == "run_repeated"
+    helper.service.reject(request.job.id)
+    helper.client.results.clear()
+    helper.clock.now += REJECT_COOLDOWN_SECONDS
+    assert helper.refusal(reply) == "run_repeated"
+
+
+@pytest.mark.parametrize(
+    ("happens", "code"),
+    [
+        (lambda h: h.service.stop_programs(), "run_stopped"),
+        (lambda h: h.service.request_close(), "helper_closing"),
+        (lambda h: h.poll(cancelled=["job-1"]), "run_withdrawn"),
+    ],
+)
+def test_what_happens_at_the_last_moment_opens_no_window(
+    helper: _Helper, happens: Callable[[_Helper], object], code: str
+) -> None:
+    """核對都過了、視窗還沒打開的那一刻。"""
+    if code == "helper_closing":
+        # 結束會順手停掉程式：只看「在關」這一項
+        helper.service.stop_programs = lambda: None  # type: ignore[method-assign]
+    helper.runs.check_room = lambda _place: happens(helper)  # type: ignore[method-assign]
+    assert helper.refusal(helper.run("helper_prompt")) == code
+    assert helper.gate.current is None
+
+
+@pytest.mark.parametrize("how", ["busy", "cooldown"])
+def test_a_number_that_got_no_window_can_be_used_again(helper: _Helper, how: str) -> None:
+    first = helper.ask()
+    if how == "cooldown":
+        helper.service.reject(first.job.id)
+    reply = helper.run("helper_prompt")
+    assert helper.refusal(reply) == f"approval_{how}"
+    if how == "busy":
+        helper.service.reject(first.job.id)
+    helper.client.results.clear()
+    helper.clock.now += REJECT_COOLDOWN_SECONDS
+    helper.ask(reply)
+
+
+def test_the_approval_is_for_the_whole_card(helper: _Helper) -> None:
+    request = helper.ask()
+    for name in ARGS:
+        other = replace(request, args={**request.args, name: "other"})
+        with pytest.raises(Refused) as caught:
+            helper.press(other)
+        assert caught.value.code == "changed", name
+    assert helper.gate.current is not None
+    helper.press(request)
+    assert helper.codes() == [None]
+
+
+def test_each_kind_of_window_has_its_own_button(helper: _Helper, fs) -> None:
+    request = helper.ask()
+    for press in (
+        lambda: helper.service.approve("job-1", request.digest),
+        lambda: helper.service.approve_open("job-1", request.digest, writable=True),
+    ):
+        with pytest.raises(Refused) as caught:
+            press()
+        assert caught.value.code == "wrong_window"
+    helper.service.reject("job-1")
+    helper.clock.now += REJECT_COOLDOWN_SECONDS
+    fs.add_file("D:\\Photos\\a.txt")
+    items = {"items": [{"op": "delete", "path": "Photos/a.txt"}], "reason": "整理"}
+    helper.poll(job=_reply("propose", items)["job"])
+    pending = helper.gate.current
+    assert pending is not None
+    helper.clock.now += APPROVE_DELAY_SECONDS
+    with pytest.raises(Refused) as caught:
+        helper.service.approve_run("job-1", pending.plan.digest)
+    assert caught.value.code == "wrong_window"
+
+
+_AFTER_THE_WINDOW_OPENED = {
+    "stop": (lambda h: h.service.stop_programs(), "run_stopped"),
+    "lease ended": (lambda h: h.lease.end_now("stopped"), "run_no_lease"),
+    "new lease": (lambda h: h.start_lease(), "run_other_lease"),
+    "folder": (lambda h: h.grants.remove(ARGS["folder"]), "run_folder_paused"),
+    "really stopped": (
+        lambda h: (h.service.until.contact.stop(), h.service.until.contact.allow_for(600)),
+        "run_paused",
+    ),
+}
+
+
+@pytest.mark.parametrize("what", sorted(_AFTER_THE_WINDOW_OPENED))
+def test_the_window_goes_away_when_it_can_no_longer_run(helper: _Helper, what: str) -> None:
+    happens, code = _AFTER_THE_WINDOW_OPENED[what]
+    helper.ask()
+    helper.service.tick()
+    assert helper.gate.current is not None
+    happens(helper)
+    helper.service.tick()
+    assert helper.gate.current is None
+    assert helper.codes() == [code]
+    assert helper.runs.started == []
+
+
+@pytest.mark.parametrize("what", sorted(_AFTER_THE_WINDOW_OPENED))
+def test_pressing_before_the_window_is_gone_does_not_run_it(helper: _Helper, what: str) -> None:
+    """主視窗每 0.3 秒才看一次：中間按下去的也不跑，也不去問 Touka。"""
+    happens, code = _AFTER_THE_WINDOW_OPENED[what]
+    request = helper.ask()
+    happens(helper)
+    helper.press(request)
+    assert helper.codes() == [code]
+    assert (helper.runs.started, helper.client.asked) == ([], [])
+    assert helper.told() == [RUN_ASKING, code]
+
+
+@pytest.mark.parametrize("what", sorted(_AFTER_THE_WINDOW_OPENED))
+def test_what_happens_while_touka_is_asked_counts_too(helper: _Helper, what: str) -> None:
+    happens, _code = _AFTER_THE_WINDOW_OPENED[what]
+    request = helper.ask()
+    helper.client.touka_says = lambda: (happens(helper), True)[1]
+    helper.press(request)
+    assert helper.runs.started == []
+    assert helper.codes() != [None]
+
+
+@pytest.mark.parametrize(
+    ("happens", "code"),
+    [
+        (lambda h: setattr(h, "folder_verdict", Verdict(FOLDER_OPEN)), "run_touka_folder"),
+        (lambda h: setattr(h, "cage_ready", False), "run_folder_paused"),
+        (lambda h: setattr(h.runs, "full", "run_too_many"), "run_too_many"),
+        (lambda h: setattr(h.service, "_closing", True), "helper_closing"),
+    ],
+)
+def test_everything_is_looked_at_again_after_the_press(
+    helper: _Helper, happens: Callable[[_Helper], object], code: str
+) -> None:
+    request = helper.ask()
+    happens(helper)
+    helper.press(request)
+    assert helper.codes() == [code]
+    assert helper.client.asked == []
+
+
+def test_a_stop_during_the_look_after_the_press_is_not_missed(helper: _Helper) -> None:
+    """交出去的還是收到工作那一刻的號碼，不是按下時重讀的。"""
+    request = helper.ask()
+    cage = helper.grants.cage_at(ARGS["path"])
+    assert cage is not None
+    before = helper.service.until.cages.number(cage)
+    helper.runs.during = helper.service.stop_programs
+    helper.press(request)
+    (approved,) = helper.runs.started
+    assert (approved.stops, approved.cage_number) == (0, before)
+    assert helper.runs.stops == 1
+
+
+def test_turning_the_switch_off_does_not_undo_what_a_person_pressed(helper: _Helper) -> None:
+    request = helper.ask()
+    helper.following = False
+    helper.press(request)
+    assert len(helper.runs.started) == 1
+
+
+def test_the_time_to_start_counts_from_the_press(helper: _Helper) -> None:
+    request = helper.ask()
+    helper.clock.now += 500
+    helper.service.until.contact.allow_for(600)
+    helper.watch.look_now()
+    helper.press(request)
+    assert helper.runs.started[0].deadline == helper.clock() + START_SECONDS
+
+
+def test_a_short_silence_keeps_the_window_open(helper: _Helper) -> None:
+    """人可能已經看了好幾分鐘：等一下再按就好。一直沒好才收掉。"""
+    request = helper.ask()
+    helper.service.until.contact.hold()
+    helper.service.tick()
+    for state in ("online", "offline"):
+        helper.service.state = state
+        with pytest.raises(Refused) as caught:
+            helper.press(request)
+        assert caught.value.code == "run_wait"
+        helper.service.until.contact.allow_for(600)
+    assert helper.gate.current is not None
+    helper.service.state = "online"
+    helper.press(request)
+    assert helper.codes() == [None]
+
+
+def test_a_silence_that_lasts_closes_the_window_then(helper: _Helper) -> None:
+    """期限過了就關，不是等 Touka 好了才突然關。"""
+    helper.ask()
+    helper.service.until.contact.hold()
+    helper.clock.now += HOLD_SECONDS
+    helper.service.tick()
+    assert helper.gate.current is None
+    assert helper.codes() == ["run_paused"]
+
+
+def test_touka_taking_it_back_closes_the_window(helper: _Helper) -> None:
+    helper.ask()
+    helper.poll(cancelled=["job-1"])
+    assert helper.gate.current is None
+    assert helper.client.results == []
+
+
+def test_stopping_the_job_closes_the_window_and_says_so(helper: _Helper) -> None:
+    helper.ask()
+    payload = helper.maybe_answer(
+        {**_reply("run_stop", {"run": "", "job": "job-1"}), "account": MARK}
+    )
+    assert payload is not None
+    assert payload["data"] == {"stopped": True}
+    assert helper.codes() == ["run_withdrawn"]
+    assert helper.gate.current is None
+
+
+def test_only_a_run_may_be_answered_later(helper: _Helper) -> None:
+    """別的動作回 None 的話，Touka 會一直等。"""
+    current = helper.lease.current()
+    assert current is not None
+    output = {"run": "run-1", "start": 0, "lease": current[0], "account": current[1]}
+    for action, args in (("run_output", output), ("run_stop", {"run": "", "job": "j"})):
+        assert helper.maybe_answer(_reply(action, args)) is not None
+
+
+def _say_no(helper: _Helper, how: str) -> None:
+    request = helper.ask()
+    if how == "reject":
+        helper.service.reject(request.job.id)
+    elif how == "taken back":
+        helper.poll(cancelled=[request.job.id])
+        helper.service._cancelled.clear()
+    else:
+        helper.clock.now += MAX_DECISION_SECONDS
+        helper.service.tick()
+        helper.service.until.contact.allow_for(600)
+        helper.watch.look_now()
+    helper.clock.now += REJECT_COOLDOWN_SECONDS
+
+
+@pytest.mark.parametrize("how", ["reject", "taken back"])
+def test_three_times_no_pauses_what_a_person_has_to_press(helper: _Helper, how: str) -> None:
+    for _ in range(3):
+        assert helper.service.run_paused_until is None
+        _say_no(helper, how)
+    assert helper.service.run_paused_until is not None
+    assert helper.service.open_paused_until is None
+    assert helper.refusal(helper.run("helper_prompt")) == "run_windows_paused"
+    assert helper.refusal(helper.run("yolo")) == "started", "照模式的照跑"
+    helper.service.resume_requests()
+    helper.ask()
+
+
+def test_nobody_there_is_not_a_no(helper: _Helper) -> None:
+    for _ in range(4):
+        _say_no(helper, "nobody")
+    assert helper.service.run_paused_until is None
+    assert helper.codes() == ["run_no_answer"] * 4
+
+
+def test_an_approval_starts_the_count_again(helper: _Helper) -> None:
+    for _ in range(2):
+        _say_no(helper, "reject")
+    helper.press(helper.ask())
+    for _ in range(2):
+        _say_no(helper, "reject")
+    assert helper.service.run_paused_until is None
+    assert helper.codes() == ["run_rejected"] * 2 + [None] + ["run_rejected"] * 2
+
+
+def test_trouble_after_the_press_is_told_to_both(helper: _Helper, monkeypatch) -> None:
+    for exc, code in ((OSError(5, "x"), "io_error"), (KeyError("x"), "internal")):
+
+        def broken(*_args: object, exc: Exception = exc) -> str:
+            raise exc
+
+        monkeypatch.setattr(helper.runs, "start", broken)
+        helper.press(helper.ask())
+        assert helper.codes()[-1] == code
+        assert helper.told()[-1] == code
+
+
+def test_without_a_thread_it_is_told_later(helper: _Helper) -> None:
+    """按核准是在主視窗的執行緒上：不當場送，主視窗會卡住。"""
+    request = helper.ask()
+    helper.no_threads = True
+    helper.press(request)
+    assert helper.client.results == []
+    assert helper.told()[-1] == "helper_busy"
+    helper.no_threads = False
+    helper.poll()
+    assert helper.codes() == ["helper_busy"]
+    helper.poll()
+    assert helper.codes() == ["helper_busy"]
+
+
+def test_started_but_not_told_is_not_called_a_failure(helper: _Helper) -> None:
+    request = helper.ask()
+    helper.client.lost = True
+    helper.press(request)
+    assert len(helper.runs.started) == 1
+    assert helper.told() == [RUN_ASKING, RUN_STARTED, RUN_NOT_TOLD]
+
+
+def test_another_pairing_hears_nothing_about_the_old_job(helper: _Helper) -> None:
+    request = helper.ask()
+    other = _Client(fingerprint="fp-2")
+
+    def change() -> bool:
+        helper.service.replace_client(other)  # type: ignore[arg-type]
+        return True
+
+    helper.client.touka_says = change
+    helper.press(request)
+    assert helper.runs.started == []
+    assert (other.results, helper.client.results) == ([], [])
+
+
+def test_another_pairing_does_not_get_what_had_to_wait(helper: _Helper) -> None:
+    request = helper.ask()
+    helper.no_threads = True
+    helper.press(request)
+    helper.no_threads = False
+    other = _Client(fingerprint="fp-2")
+    helper.service.replace_client(other)  # type: ignore[arg-type]
+    helper.client = other
+    helper.poll()
+    assert other.results == []
+
+
+def test_changing_the_pairing_leaves_the_others_waiting(helper: _Helper, fs) -> None:
+    """只收指令的視窗：搬移清單照舊留著。"""
+    fs.add_file("D:\\Photos\\a.txt")
+    items = {"items": [{"op": "delete", "path": "Photos/a.txt"}], "reason": "整理"}
+    helper.poll(job=_reply("propose", items)["job"])
+    helper.service.replace_client(_Client(fingerprint="fp-2"))  # type: ignore[arg-type]
+    assert helper.gate.current is not None
+
+
+@pytest.mark.parametrize("how", ["pairing", "turned away"])
+def test_losing_the_pairing_closes_the_window_without_a_word(helper: _Helper, how: str) -> None:
+    helper.ask()
+    if how == "pairing":
+        other = _Client(fingerprint="fp-2")
+        helper.service.replace_client(other)  # type: ignore[arg-type]
+        assert other.results == []
+    else:
+        helper.client.poll = lambda **_kwargs: _raise(AuthLost())  # type: ignore[method-assign]
+        helper.service.poll_once()
+    assert helper.gate.current is None
+    assert helper.client.results == []
+
+
+def _raise(exc: Exception) -> PollResponse:
+    raise exc
+
+
+def test_the_helper_does_not_close_while_a_command_waits(helper: _Helper) -> None:
+    request = helper.ask()
+    assert helper.service.request_close() == CLOSE_BLOCKED
+    helper.service.reject(request.job.id)
+    assert helper.service.request_close() == CLOSE_NOW
