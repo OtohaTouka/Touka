@@ -4,7 +4,6 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { cn } from "@/lib/utils";
 import {
     Save, Trash2, Box, Wrench,
     PlusCircle,
@@ -14,15 +13,18 @@ import { getSystemEpoch } from "@/lib/time_utils";
 import { Model } from "@/lib/types";
 import { isSelectableBaseModel } from "@/lib/default_model";
 import { SafetySettingsGrid } from "@/components/studio/SafetySettingsGrid";
+import { SoulToolPicker } from "@/components/studio/SoulToolPicker";
 import { SystemPromptEditor } from "@/components/studio/SystemPromptEditor";
 import { logSSOTError, getErrorMessage, getCollisionMessage } from "@/lib/error_handler";
 import { toast } from "sonner";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
+import { useSoulToolCatalog } from "@/hooks/useSoulToolCatalog";
 import { useTranslation } from "react-i18next";
 
 interface CustomModel {
     id: string;
     originalId?: string; // 用於追蹤改名
+    savedName?: string; // 上次存檔時的名稱
     name: string;
     description: string;
     systemPrompt: string;
@@ -32,6 +34,8 @@ interface CustomModel {
     topK: number;
     enabledTools: string[];
     safetySettings?: Array<{ category: string; threshold: string }>;
+    /** 設定檔讀不出來的原因（ADR-0361 修訂）；上面的值都是預設值 */
+    configProblem?: "broken" | "locked" | null;
 }
 
 const DEFAULT_MODEL_CONFIG: CustomModel = {
@@ -52,21 +56,22 @@ const DEFAULT_MODEL_CONFIG: CustomModel = {
     ]
 };
 
+/** 名稱轉 ID；沒有能用的字（只有假名、符號）時是空字串。 */
 function toModelId(name: string): string {
-    const slug = name.trim().replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5]/g, '');
-    return slug || `custom-${getSystemEpoch()}`;
+    return name.trim().replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5]/g, '');
 }
+
+const modelPath = (id: string) => `/v1/ui/custom_models/${encodeURIComponent(id)}`;
 
 export function ModelStudio() {
     const { t } = useTranslation();
     const [models, setModels] = useState<CustomModel[]>([]);
     const [activeModelId, setActiveModelId] = useLocalStorage<string | null>("touka_studio_active_id", null);
     const [availableBaseModels, setAvailableBaseModels] = useState<string[]>([]);
-    const [dynamicTools, setDynamicTools] = useState<{ name: string, desc: string, category: string }[]>([]);
-    const [, setIsLoading] = useState(false);
+    const toolCatalog = useSoulToolCatalog(getActiveProxyUrl());
+    const [isBusy, setIsBusy] = useState(false);
 
     const loadModels = useCallback(async () => {
-        setIsLoading(true);
         try {
             const proxyUrl = getActiveProxyUrl();
 
@@ -88,9 +93,10 @@ export function ModelStudio() {
             let customModels: CustomModel[] = [];
             if (customRes.ok) {
                 const customData = await customRes.json();
-                customModels = (customData.models || []).map((m: { id: string, name: string, description: string, systemPrompt: string, config: Record<string, unknown> }) => ({
+                customModels = (customData.models || []).map((m: { id: string, name: string, description: string, systemPrompt: string, config: Record<string, unknown>, config_problem?: CustomModel["configProblem"] }) => ({
                     id: m.id,
                     originalId: m.id,
+                    savedName: m.name,
                     name: m.name,
                     description: m.description,
                     systemPrompt: m.systemPrompt,
@@ -99,39 +105,20 @@ export function ModelStudio() {
                     topP: (m.config?.top_p as number) ?? 1.0,
                     topK: (m.config?.top_k as number) ?? 40,
                     enabledTools: (m.config?.enabled_tools as string[]) || [],
-                    safetySettings: (m.config?.safety_settings as Array<{ category: string; threshold: string }>) || [...DEFAULT_MODEL_CONFIG.safetySettings!]
+                    safetySettings: (m.config?.safety_settings as Array<{ category: string; threshold: string }>) || [...DEFAULT_MODEL_CONFIG.safetySettings!],
+                    configProblem: m.config_problem
                 }));
             }
 
             setModels(customModels.length > 0 ? customModels : [{ ...DEFAULT_MODEL_CONFIG, id: `custom-${getSystemEpoch()}` }]);
-
-            if (customModels.length > 0) {
-                if (!activeModelId || !customModels.find(m => m.id === activeModelId)) {
-                    setActiveModelId(customModels[0].id);
-                }
-            }
         } catch (err) {
             logSSOTError(err, "ModelStudio:loadModels");
             setModels([{ ...DEFAULT_MODEL_CONFIG, id: `fallback-${getSystemEpoch()}` }]);
         }
-        setIsLoading(false);
-    }, [activeModelId, setActiveModelId]);
+    }, []); // 只在打開頁面時讀：再讀一次會洗掉還沒存的
 
     useEffect(() => {
-        const timer = setTimeout(() => {
-            loadModels();
-            const fetchTools = async () => {
-                try {
-                    const proxyUrl = getActiveProxyUrl();
-                    const res = await fetchTouka(proxyUrl, "/v1/tools_stats");
-                    if (res.ok) {
-                        const data = await res.json();
-                        if (data.tools) setDynamicTools(data.tools);
-                    }
-                } catch { }
-            };
-            fetchTools();
-        }, 0);
+        const timer = setTimeout(loadModels, 0);
         return () => clearTimeout(timer);
     }, [loadModels]);
 
@@ -153,14 +140,28 @@ export function ModelStudio() {
     const saveModel = async () => {
         if (!activeModel) return;
         const proxyUrl = getActiveProxyUrl();
+        const { name } = activeModel; // 存檔途中還能打字：送出和記下的要是同一個
+        let shownId = activeModel.id;
+        /** 後端的 ID 定了，畫面跟著換；已經切去別的模型就不拉回來。 */
+        const adopt = (id: string, fields: Partial<CustomModel>) => {
+            const from = shownId;
+            shownId = id;
+            setModels(prev => prev.filter(m => m.id === from || m.id !== id)
+                .map(m => (m.id === from ? { ...m, ...fields, id, originalId: id } : m)));
+            setActiveModelId(current => (current === from ? id : current));
+        };
 
+        setIsBusy(true);
         try {
             // 職責邊界：ModelStudio 只儲存 Level 2 自訂模型 (/ui/custom_models)
-            const targetId = toModelId(activeModel.name);
+            // 名稱沒改就不換 ID（ID 不一定是從名稱來的）；設定檔壞了時名稱是預設值，也不照它改。
+            // 換掉 ID，舊對話就對不上了
+            const keepsId = activeModel.configProblem || name === activeModel.savedName;
+            const targetId = (!keepsId && toModelId(name)) || activeModel.originalId || activeModel.id;
 
             // 如果有原始 ID 且與目標 ID 不同，先執行更名邏輯
             if (activeModel.originalId && activeModel.originalId !== targetId) {
-                const renameRes = await fetchTouka(proxyUrl, `/v1/ui/custom_models/${activeModel.originalId}/rename`, {
+                const renameRes = await fetchTouka(proxyUrl, `${modelPath(activeModel.originalId)}/rename`, {
                     method: "POST",
                     body: JSON.stringify({ new_id: targetId })
                 });
@@ -175,15 +176,15 @@ export function ModelStudio() {
                     toast.error(await getErrorMessage(renameRes, "CONFIG_SAVE_FAILED"));
                     return;
                 }
-                // 改名成功就記下後端的新 ID：接下來的存檔失敗時，重試不會再送一次舊→新的改名。
-                // 不換畫面上的 ID：換了會重新載入清單，洗掉還沒存的修改（舊審查報告丙-2）
-                setModels(prev => prev.map(m => (m.id === activeModel.id ? { ...m, originalId: targetId } : m)));
+                // 改名成功就記下後端的新 ID：接下來的存檔失敗時，重試不會再送一次舊→新的改名（舊審查報告丙-2）
+                adopt(targetId, { savedName: undefined });
             }
 
-            const saveRes = await fetchTouka(proxyUrl, `/v1/ui/custom_models/${targetId}`, {
+            const saveRes = await fetchTouka(proxyUrl, modelPath(targetId), {
                 method: "POST",
                 body: JSON.stringify({
-                    name: activeModel.name,
+                    create_only: !activeModel.originalId, // 和既有的同名時由後端擋下，不蓋掉它
+                    name,
                     description: activeModel.description,
                     systemPrompt: activeModel.systemPrompt,
                     config: {
@@ -202,9 +203,7 @@ export function ModelStudio() {
                 return;
             }
 
-            if (targetId !== activeModel.id) {
-                setActiveModelId(targetId);
-            }
+            adopt(targetId, { savedName: name, configProblem: null });
 
             // 通知系統刷新模型列表
             window.dispatchEvent(new CustomEvent("touka_refresh_models"));
@@ -212,18 +211,21 @@ export function ModelStudio() {
         } catch (err) {
             logSSOTError(err, "ModelStudio:saveModel");
             toast.error(await getErrorMessage(err, "CONFIG_SAVE_FAILED"));
+        } finally {
+            setIsBusy(false);
         }
     };
 
     const deleteModel = async (id: string) => {
-        // 送後端記著的 ID（改名成功、存檔失敗後畫面上的 id 還是舊的）；還沒存過的新模型只在畫面上拿掉。
+        // 還沒存過的新模型（沒有 originalId）只在畫面上拿掉。
         // 後端沒刪成就顯示錯誤、不從清單拿掉（舊審查報告丙-2）
         const savedId = models.find(m => m.id === id)?.originalId;
+        setIsBusy(true);
         try {
             if (savedId) {
                 const proxyUrl = getActiveProxyUrl();
                 // 職責邊界：ModelStudio 只刪除 Level 2 自訂模型
-                const res = await fetchTouka(proxyUrl, `/v1/ui/custom_models/${savedId}`, { method: "DELETE" });
+                const res = await fetchTouka(proxyUrl, modelPath(savedId), { method: "DELETE" });
                 // 404：已經被刪掉了（例如別的分頁），照樣從畫面拿掉
                 if (!res.ok && res.status !== 404) {
                     toast.error(await getErrorMessage(res, "MODEL_DELETE_FAILED"));
@@ -235,17 +237,14 @@ export function ModelStudio() {
             logSSOTError(err, "ModelStudio:deleteModel");
             toast.error(await getErrorMessage(err, "MODEL_DELETE_FAILED"));
             return;
+        } finally {
+            setIsBusy(false);
         }
 
-        const filtered = models.filter(m => m.id !== id);
-        if (filtered.length === 0) {
-            const fallbackModel = { ...DEFAULT_MODEL_CONFIG, id: "model-" + getSystemEpoch() };
-            setModels([fallbackModel]);
-            setActiveModelId(fallbackModel.id);
-        } else {
-            setModels(filtered);
-            if (activeModelId === id) setActiveModelId(filtered[0].id);
-        }
+        setModels(prev => {
+            const rest = prev.filter(m => m.id !== id);
+            return rest.length > 0 ? rest : [{ ...DEFAULT_MODEL_CONFIG, id: `custom-${getSystemEpoch()}` }];
+        });
     };
 
     if (!activeModel) return null;
@@ -258,7 +257,7 @@ export function ModelStudio() {
                     <div className="flex items-center gap-2 px-3 py-1.5 bg-muted/50 rounded-lg border border-border shadow-sm transition-all focus-within:ring-2 focus-within:ring-primary/20">
                         <Box className="w-5 h-5 text-primary" />
                         <select 
-                            value={activeModelId || ""} 
+                            value={activeModel.id}
                             onChange={(e) => setActiveModelId(e.target.value)} 
                             className="bg-transparent border-none text-base font-bold focus:ring-0 cursor-pointer w-40 text-foreground appearance-none"
                         >
@@ -270,8 +269,8 @@ export function ModelStudio() {
                         </select>
                     </div>
                     <button onClick={() => {
-                        // 新建立時給予暫時的唯一 ID，儲存時會再依據名稱轉換
-                        const newId = `temp-${getSystemEpoch()}`;
+                        // 新建立時給予唯一 ID，儲存時會再依據名稱轉換；名稱轉不出來就用它
+                        const newId = `custom-${getSystemEpoch()}`;
                         const newM = { ...DEFAULT_MODEL_CONFIG, id: newId, name: t("layout.model_studio.new_custom_model_name") };
                         setModels([newM, ...models]);
                         setActiveModelId(newId);
@@ -279,13 +278,18 @@ export function ModelStudio() {
                 </div>
                 
                 <div className="flex items-center gap-3">
-                    <button onClick={saveModel} className="flex items-center gap-2 px-5 py-2 bg-primary-button text-primary-foreground rounded-xl text-xs font-black uppercase tracking-widest hover:opacity-90 shadow-lg shadow-primary/20 transition-all"><Save className="w-4 h-4" /> Save Config</button>
-                    <button onClick={() => deleteModel(activeModel.id)} className="p-2 text-muted-foreground hover:text-status-error hover:bg-status-error/10 rounded-xl transition-all"><Trash2 className="w-5 h-5" /></button>
+                    <button onClick={saveModel} disabled={isBusy || activeModel.configProblem === "locked"} className="flex items-center gap-2 px-5 py-2 bg-primary-button text-primary-foreground rounded-xl text-xs font-black uppercase tracking-widest hover:opacity-90 disabled:opacity-50 shadow-lg shadow-primary/20 transition-all"><Save className="w-4 h-4" /> Save Config</button>
+                    <button onClick={() => deleteModel(activeModel.id)} disabled={isBusy} className="p-2 text-muted-foreground hover:text-status-error hover:bg-status-error/10 disabled:opacity-50 rounded-xl transition-all"><Trash2 className="w-5 h-5" /></button>
                 </div>
             </header>
 
             {/* Content Area */}
             <div className="flex-1 overflow-y-auto p-6 space-y-8 custom-scrollbar bg-background">
+                {activeModel.configProblem && (
+                    <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm">
+                        {t(`layout.model_studio.config_${activeModel.configProblem}`)}
+                    </p>
+                )}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-start">
                     <div className="space-y-2">
                         <label className="text-xs font-black uppercase text-muted-foreground tracking-widest ml-1">{t("layout.model_studio.field.model_name")}</label>
@@ -335,34 +339,11 @@ export function ModelStudio() {
                         <h3 className="text-xs font-black flex items-center gap-2 border-b border-border pb-2 text-foreground uppercase tracking-widest text-muted-foreground">
                             <Wrench className="w-4 h-4 text-primary" /> {t("layout.model_studio.section.capabilities")}
                         </h3>
-                        <div className="space-y-4">
-                            {["native", "memory"].map(cat => {
-                                const catTools = dynamicTools.filter(t => t.category === cat).map(t => t.name);
-                                if (catTools.length === 0) return null;
-                                return (
-                                    <div key={cat} className="space-y-1.5">
-                                        <div className="text-xs text-muted-foreground uppercase font-black tracking-widest ml-1">{cat}</div>
-                                        <div className="flex flex-wrap gap-2">
-                                            {catTools.map(tool => (
-                                                <button key={tool} onClick={() => {
-                                                    const newModels = [...models];
-                                                    const idx = newModels.findIndex(m => m.id === activeModel.id);
-                                                    const tools = [...newModels[idx].enabledTools];
-                                                    if (tools.includes(tool)) newModels[idx].enabledTools = tools.filter(t => t !== tool);
-                                                    else newModels[idx].enabledTools = [...tools, tool];
-                                                    setModels(newModels);
-                                                }} className={cn(
-                                                    "px-3 py-1.5 rounded-xl text-xs font-bold border transition-all",
-                                                    activeModel.enabledTools.includes(tool)
-                                                        ? "border-primary bg-primary/10 text-primary"
-                                                        : "border-border bg-sidebar/50 text-muted-foreground hover:border-primary/30"
-                                                )}>{tool}</button>
-                                            ))}
-                                        </div>
-                                    </div>
-                                );
-                            })}
-                        </div>
+                        <SoulToolPicker
+                            catalog={toolCatalog}
+                            value={activeModel.enabledTools}
+                            onChange={next => setModels(models.map(m => (m.id === activeModel.id ? { ...m, enabledTools: next } : m)))}
+                        />
                     </div>
                 </div>
 

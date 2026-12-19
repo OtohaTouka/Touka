@@ -67,7 +67,7 @@ from src.services.isolation.consent import Consent
 from src.services.isolation.mcp_launch import manual_start_subject, origin_record
 from src.services.isolation.profiles import authorize_derived_path, current_layout
 from src.services.isolation.status import FallbackPlan
-from src.services.mcp_hub_service import MCPHubService, derive_server_key
+from src.services.mcp_hub_service import MCPHubService, derive_server_key, keeps_credentials
 from src.services.mcp_isolation_store import (
     ENTRY_CHANGED,
     McpIsolationStore,
@@ -276,6 +276,8 @@ class MCPHubServerItem(BaseModel):
     # 徽章比對鍵（ADR-0190）：install 落盤鍵＝derive_server_key(name)，hub.id 帶前綴恆對不上；
     # 由 /hub 端點投影、前端只消費（衍生規則不得在前端重刻）。
     server_key: str | None = None
+    # 更新時舊金鑰會不會沿用；同樣由後端投影（ADR-0361 修訂），條目自己寫的不算。
+    keeps_credentials: bool = False
 
 
 class MCPHubResponse(BaseModel):
@@ -1138,6 +1140,7 @@ async def get_mcp_hub(
     for item in hub_data:
         if item.get("name"):
             item["server_key"] = derive_server_key(item["name"])
+        item["keeps_credentials"] = keeps_credentials(item)
 
     # 排序：有真實下載量用下載量，無數據退回 popularity
     # （官方置頂權重 999999／registry 條目預設 0，僅作排序權重、不對外顯示為下載量）。

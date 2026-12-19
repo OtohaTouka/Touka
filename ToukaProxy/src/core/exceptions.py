@@ -2,23 +2,27 @@
 
 import json
 from enum import Enum
+from pathlib import Path
 from typing import Any, Never
 
 from fastapi import HTTPException
 
-from src.config import CONFIG_DIR, PROXY_ROOT
+from src.config import CONFIG_DIR
 
 # --- 錯誤碼主權 (Error SSOT) ---
 ERRORS_JSON_PATH = CONFIG_DIR / "errors.json"
-ERRORS_EXAMPLE_PATH = PROXY_ROOT / "config" / "errors.json.example"
+# 跟著程式出貨的清單，scripts/sync_errors.py 從 config/errors.json.example 產生。
+# 不讀設定資料夾裡的範本：GHCR 的設定資料夾是 named volume，換映像不會更新，
+# 升級的人會少掉新的碼而起不來（ADR-0140）。
+SHIPPED_ERRORS_PATH = Path(__file__).with_name("error_definitions.json")
 
 
 def load_error_definitions() -> dict[str, Any]:
     """從 SSOT 載入錯誤定義。
 
-    出貨範本補齊新增代碼；既有明確覆寫優先，僅在記憶體合併。
+    出貨清單補齊新增代碼；既有明確覆寫優先，僅在記憶體合併。
     """
-    with ERRORS_EXAMPLE_PATH.open(encoding="utf-8") as source:
+    with SHIPPED_ERRORS_PATH.open(encoding="utf-8") as source:
         definitions = json.load(source)
     path = ERRORS_JSON_PATH
     if not path.exists():

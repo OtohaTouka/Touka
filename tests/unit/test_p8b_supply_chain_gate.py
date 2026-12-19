@@ -17,7 +17,7 @@ NODE_VERSION = "24.22.3"
 NPM_VERSION = "11.19.1"
 # 映像自帶 npm 不保證符合 engine-strict 版本；唯一允許的 npm install 是此精確自我釘版。
 NPM_SELF_PIN = f"npm install -g --ignore-scripts --no-audit --no-fund npm@{NPM_VERSION}"
-NEXT_VERSION = "16.4.2"
+NEXT_VERSION = "16.4.6"
 NEXT_SHARP_RANGE = "^0.35.5"
 NODE_INDEX = "sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0"
 PYTHON_IMAGE = (
@@ -413,7 +413,7 @@ def test_chat_production_image_uses_pinned_node_and_explicit_commands() -> None:
     build = text.index("npm run build --ignore-scripts")
     assert telemetry < generator < build
     assert "ENV NO_UPDATE_CHECK=1" in text[text.index(" AS runner") :]
-    assert 'CMD ["./node_modules/.bin/serve", "-s", "out", "-l", "3001"]' in text
+    assert 'CMD ["./node_modules/.bin/serve", "out", "-l", "3001"]' in text
 
 
 def test_chat_development_image_uses_same_pinned_node_and_lock_install() -> None:

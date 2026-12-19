@@ -134,11 +134,11 @@ _PUBLIC = _levels(
     "dev_channel.set_report_status", "dev_channel.add_announcement",
     "dispatch_callback.receive_dispatch_callback",
     "mcp_oauth.complete_mcp_oauth_form_post", "mcp_oauth.complete_mcp_oauth_query",
-    # 公開的 GET 與 WebSocket
+    # 公開的 GET
     "observability.health_check", "observability.get_system_health",
     "observability.get_system_monitor_summary", "proxy.proxy_models_list",
     "models.search_models", "models.get_model", "src.main.get_user_avatar",
-    "src.main.root_identity", "observability.websocket_events",
+    "src.main.root_identity",
 )
 
 # ── /auth/step-up/*：要票的端點已掛 require_fresh_verification ──

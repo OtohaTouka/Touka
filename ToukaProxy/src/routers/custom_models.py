@@ -191,28 +191,36 @@ async def _assert_collection_free(model: AgentIdentity, *, renaming: str | None 
     await asyncio.to_thread(memory_collection_guard.assert_id_free, model, ignore=ignore)
 
 
+def _model_row(model: AgentIdentity) -> dict[str, Any]:
+    """設定頁的一筆；設定讀不出來時說原因、內容是預設值（ADR-0361 修訂）."""
+    config, problem = custom_model_service.read_config(model)
+    return {
+        "id": model.agent_id,
+        "name": config.get("name", model.agent_id),
+        "description": config.get("description", ""),
+        "systemPrompt": custom_io.read_custom_file(model, "system_prompt.md"),
+        "type": "custom",
+        "config": config,
+        "config_problem": problem,
+    }
+
+
 @router.get("")
 async def list_custom_models(
     _identity: AgentIdentity = Depends(_require_models_role),  # noqa: B008
 ) -> dict[str, Any]:
     """列出所有自定義模型 (Level 2)"""
     try:
-        models = custom_model_service.list_models()
-        full_models = []
-        for m in models:
-            temp_id = AgentIdentity(agent_id=m["id"], agent_role="Owner")
-            # IDOR fix: Only allow users to list custom models they own (or bypass for admin/Debugger)
-            if not resource_manager.is_owner(temp_id, _identity):
-                continue
-            prompt, config = custom_model_service.get_model_data(temp_id)
-            full_models.append({
-                "id": m["id"],
-                "name": config.get("name", m["id"]),
-                "description": config.get("description", ""),
-                "systemPrompt": prompt,
-                "type": "custom",
-                "config": config,
-            })
+        found = (
+            AgentIdentity(agent_id=name, agent_role="Owner") for name in custom_io.list_custom_ids()
+        )
+        # IDOR fix: Only allow users to list custom models they own (or bypass for admin/Debugger)
+        full_models = [
+            _model_row(model)
+            for model in found
+            if custom_io.custom_file_exists(model, "config.json")
+            and resource_manager.is_owner(model, _identity)
+        ]
     except Exception as e:
         logger.exception("Error listing custom models")
         raise ToukaException(ErrorCode.SYSTEM_ERROR, error_output=str(e)) from e
@@ -231,18 +239,10 @@ async def get_custom_model(
     _validate_model_access(temp_id, _identity)
     _assert_is_model(temp_id)
 
-    prompt, config = custom_model_service.get_model_data(temp_id)
-    if not prompt and not config:
+    row = _model_row(temp_id)
+    if not (row["systemPrompt"] or row["config"] or row["config_problem"]):
         raise ToukaException(ErrorCode.MODEL_NOT_FOUND)
-
-    return {
-        "id": model_id,
-        "name": config.get("name", model_id),
-        "description": config.get("description", ""),
-        "systemPrompt": prompt,
-        "type": "custom",
-        "config": config,
-    }
+    return row
 
 
 @router.post("/{model_id}")
@@ -261,6 +261,8 @@ async def update_custom_model(
         # IDOR fix: if the custom model already exists, verify that the caller owns it
         if exists:
             _validate_model_access(temp_id, _identity)
+            if data.create_only:
+                raise ToukaException(ErrorCode.MODEL_ALREADY_EXISTS, model_id=model_id)
         else:
             _validate_new_model_id(temp_id)
             await _assert_collection_free(temp_id)
@@ -280,6 +282,8 @@ async def update_custom_model(
                 user_service.claim_owned_agent(
                     temp_id, _identity.agent_id if _identity.is_human else None
                 )
+        except ToukaException:
+            raise
         except Exception as e:
             logger.exception("Error saving custom model %s", model_id)
             raise ToukaException(ErrorCode.SYSTEM_ERROR, error_output=str(e)) from e

@@ -2033,7 +2033,9 @@ async def test_first_local_selftest_result_notifies_even_when_the_level_stays_no
     await asyncio.sleep(0)
     assert monitor.snapshot().local.status == "pending" and seen == []
     probe.gate.set()
-    await asyncio.sleep(0.05)
+    async with asyncio.timeout(10):  # 等到通知出現；電腦忙的時候固定的 0.05 秒不夠
+        while not seen:
+            await asyncio.sleep(0)
     assert monitor.snapshot().level == "none"
     assert seen == ["fs_9p"]
 

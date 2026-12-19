@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import shutil
 import zipfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -19,6 +20,7 @@ from src.models.souls import SoulConfig, SoulCreateRequest, SoulDeleteRequest, S
 from src.models.system_restore import RestoreStatus
 from src.routers import souls, system
 from src.services.agent_service import agent_service
+from src.services.models import model_manager
 from src.services.resource_manager import resource_manager
 from src.services.soul_service import soul_service
 from src.services.user_service import UserService
@@ -160,6 +162,57 @@ async def test_nobody_can_plant_history_while_the_config_is_broken(
     result = await search(source="ui")
     success(result, 1)
     assert "allowed-mine" in result
+
+
+def register() -> None:
+    """模型清單裡有這個靈魂＝登記過；只有建立會登記、刪除時拿掉."""
+    model_manager.set_models([{"id": f"ToukaSoul{A.agent_id}", "owned_by": "touka"}])
+
+
+@pytest.mark.parametrize("registered", [True, False])
+async def test_a_lost_config_keeps_the_conversations_of_a_registered_soul(
+    conversation_db: ConversationDB, soul_lifecycle: Path, registered: bool
+) -> None:
+    """設定檔不見了：登記過的還是同一個靈魂；沒登記的分不出來，照舊當成新的."""
+    await create()
+    await conversation_db.ui("old", "said-before")
+    before = await raw_row("old")
+    (soul_lifecycle / "config.json").unlink()
+    if registered:
+        register()
+    await souls.update_soul(A.agent_id, SoulUpdateRequest(config=SoulConfig()), ADMIN)
+    assert (soul_lifecycle / "config.json").exists()
+    assert (await raw_row("old") == before) is registered
+    assert ("said-before" in await search(source="ui")) is registered
+
+
+async def test_nobody_can_plant_history_while_the_config_is_gone(
+    conversation_db: ConversationDB, soul_lifecycle: Path
+) -> None:
+    """舊對話會留著，所以這段時間不是擁有者的人一樣不能把對話綁給它."""
+    await create()
+    (soul_lifecycle / "config.json").unlink()
+    register()
+    stranger = HUMAN.model_copy(update={"owned_agents": []})
+    refused = await ui_save(
+        "planted", caller=stranger, agent_id=A, messages=tree("forbidden-planted")
+    )
+    assert refused.persistence.status == "failed"
+    await souls.update_soul(A.agent_id, SoulUpdateRequest(config=SoulConfig()), ADMIN)
+    assert "forbidden-planted" not in await search(source="ui")
+
+
+async def test_a_lost_folder_does_not_keep_the_conversations(
+    conversation_db: ConversationDB, soul_lifecycle: Path
+) -> None:
+    """資料夾整個不見：先只存人格、再存設定，也不能拿到舊對話."""
+    await create()
+    await conversation_db.ui("old", "said-before")
+    shutil.rmtree(soul_lifecycle)
+    register()
+    await souls.update_soul(A.agent_id, SoulUpdateRequest(persona="new"), ADMIN)
+    await souls.update_soul(A.agent_id, SoulUpdateRequest(config=SoulConfig()), ADMIN)
+    assert "said-before" not in await search(source="ui")
 
 
 @pytest.mark.parametrize("alias", [False, True])

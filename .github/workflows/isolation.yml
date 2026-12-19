@@ -101,6 +101,10 @@ jobs:
                 ToukaProxy/src/utils/ports.py) changed=true ;;
                 ToukaProxy/src/models/mcp_isolation.py) changed=true ;;
                 ToukaProxy/src/services/mcp_isolation_store.py) changed=true ;;
+                ToukaProxy/src/core/*) changed=true ;;
+                ToukaProxy/src/config.py) changed=true ;;
+                ToukaProxy/src/utils/bootstrap.py) changed=true ;;
+                ToukaProxy/config/*) changed=true ;;
                 ToukaProxy/Dockerfile) changed=true ;;
                 .dockerignore) changed=true ;;
                 uv.lock) changed=true ;;
@@ -192,3 +196,28 @@ jobs:
             exit 1
           fi
           docker compose -p touka-iso-ghcr -f docker-compose.ghcr.yml $GHCR_MPTCP stop touka-executor
+      # 7. 升級：named volume 只在空的時候照映像播種，升級的人留著舊版的範本。用 0.1.5 出貨的設定資料夾
+      #    （映像不含活體 *.json）起這一版的 proxy，要等到 healthy；擁有者先設成容器的使用者（1001）。
+      - name: Settings left by 0.1.5 still start this version
+        working-directory: ${{ runner.temp }}/compose
+        env:
+          SANCTUARY_DATA_PATH: ${{ runner.temp }}/upgrade-data
+        run: |
+          mkdir "$SANCTUARY_DATA_PATH" "$RUNNER_TEMP/old"
+          git -C "$GITHUB_WORKSPACE" fetch --depth=1 origin a25f804dd61b69a75ca2297ef145ec95db434c33
+          git -C "$GITHUB_WORKSPACE" archive --output="$RUNNER_TEMP/old.tar" FETCH_HEAD ToukaProxy/config
+          tar -xf "$RUNNER_TEMP/old.tar" -C "$RUNNER_TEMP/old"
+          find "$RUNNER_TEMP/old/ToukaProxy/config" -maxdepth 1 -name '*.json' -delete
+          sudo chown -R 1001:1001 "$SANCTUARY_DATA_PATH" "$RUNNER_TEMP/old"
+          docker run --rm -u 0 -v touka-iso-old_proxy-config:/seed -v "$RUNNER_TEMP/old/ToukaProxy/config:/old:ro" ghcr.io/ci/touka-proxy:ci cp -a /old/. /seed/
+          if ! docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP up --no-deps -d --wait --wait-timeout 180 touka-proxy; then
+            docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP logs --tail 80 touka-proxy
+            exit 1
+          fi
+          # 真的接到舊的 volume（接錯時 Docker 會播種一份新的）、沒有降級，README 第 4 節的指令照著做會成功
+          docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP exec -T touka-proxy python -c "import json; assert 'DEV_CHANNEL_OFF' not in json.load(open('config/errors.json.example', encoding='utf-8'))"
+          docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP exec -T touka-proxy python -c "import json; p='config/auth_policies.json'; d=json.load(open(p,encoding='utf-8')); d['tool_risk']['tools']['mission_tools']['actions'].update(add_tasks='safe',edit_task='safe',remove_task='safe'); json.dump(d,open(p,'w',encoding='utf-8'),ensure_ascii=False,indent=2)"
+          docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP restart touka-proxy
+          docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP up --no-deps -d --wait --wait-timeout 180 touka-proxy
+          docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP exec -T touka-proxy python -c "import json,urllib.request as u; r=json.load(u.urlopen('http://localhost:8000/health')); assert r['status'] == 'healthy', r"
+          docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP stop touka-proxy

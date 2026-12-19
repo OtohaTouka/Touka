@@ -133,6 +133,16 @@ class ModelManager:
             logger.exception("Error saving models.json")
             raise
 
+    def _store(self, models: list[dict[str, Any]]) -> None:
+        """換上新的清單並存檔；存不進去就換回原本的，正在用的和檔案裡的一致（ADR-0361 修訂）。"""
+        before = self._models_cache
+        self._models_cache = models
+        try:
+            self._save_config()
+        except Exception:
+            self._models_cache = before
+            raise
+
     def load_initial_config(self) -> None:
         """從 models.json 載入初始模型設定。"""
         filename = "models.json"
@@ -147,7 +157,9 @@ class ModelManager:
         sanitized_models: list[dict[str, Any]] = []
         legacy_pollution_found = False
         for model in models if isinstance(models, list) else []:
-            if not isinstance(model, dict):
+            model_id = model.get("id") if isinstance(model, dict) else None
+            if not model_id or not isinstance(model_id, str):
+                logger.warning("Skipping an entry without a usable id in %s", filename)
                 continue
             sanitized = _sanitize_model_descriptor(model)
             legacy_pollution_found = legacy_pollution_found or any(
@@ -628,6 +640,11 @@ class ModelManager:
                 state=self._route_snapshot.state,
             )
 
+    def has_soul_model(self, soul: AgentIdentity) -> bool:
+        """這個靈魂有沒有登記過；外部連線回報的同名模型不算，設定匯入後沒寫來源的仍然算。"""
+        entry = (f"ToukaSoul{soul.agent_id}", "touka")
+        return any((m["id"], m.get("owned_by", "touka")) == entry for m in self._models_cache)
+
     def register_soul_model(self, soul_id: str) -> None:  # noqa: IDENTITY_SSOT
         """註冊靈魂路由模型到快取＋磁碟 (SSOT：_models_cache 與 models.json 一致；ADR-0145)。
 
@@ -640,9 +657,9 @@ class ModelManager:
         讀取時補預設，此處不寫入以免行為漂移。已存在則為冪等 no-op（仍落盤保證一致）。
         """
         model_id = f"ToukaSoul{soul_id}"
-        if not any(m.get("id") == model_id for m in self._models_cache):
-            self._models_cache.insert(0, {"id": model_id, "owned_by": "touka"})
-        self._save_config()
+        known = any(m.get("id") == model_id for m in self._models_cache)
+        new = [] if known else [{"id": model_id, "owned_by": "touka"}]
+        self._store([*new, *self._models_cache])
 
     def unregister_soul_model(self, soul_id: str) -> None:  # noqa: IDENTITY_SSOT
         """自快取＋磁碟移除靈魂路由模型（冪等）。
@@ -650,14 +667,13 @@ class ModelManager:
         雙比對正式 ID 與 ToukaSoul 前綴 ID（對齊舊 remove 語意）；僅在確有變更時落盤，
         故 create 回滾／delete 對不存在項為零寫入的 no-op。
         """
-        before = len(self._models_cache)
-        self._models_cache = [
+        kept = [
             m
             for m in self._models_cache
             if m.get("id") != soul_id and m.get("id") != f"ToukaSoul{soul_id}"
         ]
-        if len(self._models_cache) != before:
-            self._save_config()
+        if len(kept) != len(self._models_cache):
+            self._store(kept)
 
     def get_models(self, _include_offline: bool = True) -> list[dict[str, Any]]:
         """獲取合併了代理人 (Agents) 的統一模型清單。
@@ -746,27 +762,21 @@ class ModelManager:
 
     def patch_model_settings(self, identity: AgentIdentity, settings: dict[str, Any]) -> bool:
         """更新模型的持久化設定 (Identity SSOT)"""
-        updated = False
         # ADR-0111：取樣參數一併持久化（顯式 None＝清除）。僅白名單欄位，杜絕任意鍵落地。
         allowed = ("enabled", "visibility", "temperature", "top_p", "top_k")
         _sampling = ("temperature", "top_p", "top_k")
-        for m in self._models_cache:
+        models = list(self._models_cache)
+        for index, m in enumerate(models):
             if m["id"] == identity.agent_id:
                 # ADR-0111：取樣參數僅對「原生」模型有效；custom/proxy/touka(soul) 與未知/推斷
                 # owned_by 的參數另由各自 config.json 管或不適用，存進 models.json 只會變成被忽略
                 # 的 dead data → 不持久化。原生判準走 registry SSOT（與 NativeModelLayer 注入、
                 # ModelsTab `params_editable` 同源，杜絕定義漂移）。
                 is_native = registry.is_native_owner(m.get("owned_by", ""))
-                for key in allowed:
-                    if key in settings:
-                        if key in _sampling and not is_native:
-                            continue
-                        m[key] = settings[key]
-                updated = True
-                break
-        if updated:
-            self._save_config()
-            return True
+                fields = [key for key in allowed if is_native or key not in _sampling]
+                models[index] = {**m, **{key: settings[key] for key in fields if key in settings}}
+                self._store(models)
+                return True
         return False
 
     def mark_model_seen(self, identity: AgentIdentity) -> None:
@@ -786,18 +796,16 @@ class ModelManager:
         deleted_any = False
         model_id = identity.agent_id
 
-        # 1. 嘗試從註冊表中移除 (Level 0)
+        # 1. 從基礎模型快取中移除；存不進去就整個不刪
+        kept = [m for m in self._models_cache if m["id"] != model_id]
+        if len(kept) < len(self._models_cache):
+            self._store(kept)
+            deleted_any = True
+
+        # 2. 嘗試從註冊表中移除 (Level 0)
         if agent_service.delete_agent_registration(identity):
             deleted_any = True
-            
-        # 2. 從基礎模型快取中移除
-        original_len = len(self._models_cache)
-        self._models_cache = [m for m in self._models_cache if m["id"] != model_id]
-        
-        if len(self._models_cache) < original_len:
-            self._save_config()
-            deleted_any = True
-            
+
         return deleted_any
 
 # 移除了全域實體以避免單例衝突，請透過 src.services.models.model_manager 存取

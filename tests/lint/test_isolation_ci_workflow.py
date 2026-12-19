@@ -41,7 +41,7 @@ PR_TYPES = {"opened", "reopened", "labeled", "synchronize"}
 SCOPE_JOB = "container-scope"
 # 容器 job 自己跑的條件：PR 改到下面任一路徑（bash case 的樣式，``*`` 也比對 ``/``）。
 # 隔離程式、執行器伺服器程式（EXECUTOR_CODE_FILES）、隔離用的 utils、映像的輸入（Dockerfile、
-# .dockerignore、uv.lock）、三份有執行器的 compose、端到端資產與它匯入的測試模組、CI 本身
+# .dockerignore、uv.lock）、啟動與設定（升級測試用得到）、三份有執行器的 compose、端到端資產與它匯入的測試模組、CI 本身
 # （第 4 輪 A1）
 ISOLATION_PATHS = (
     "ToukaProxy/src/sandbox_kernel/*",
@@ -62,6 +62,10 @@ ISOLATION_PATHS = (
     "ToukaProxy/src/utils/ports.py",
     "ToukaProxy/src/models/mcp_isolation.py",
     "ToukaProxy/src/services/mcp_isolation_store.py",
+    "ToukaProxy/src/core/*",
+    "ToukaProxy/src/config.py",
+    "ToukaProxy/src/utils/bootstrap.py",
+    "ToukaProxy/config/*",
     "ToukaProxy/Dockerfile",
     ".dockerignore",
     "uv.lock",
@@ -555,6 +559,29 @@ def test_container_job_runs_the_end_to_end_assets_and_cannot_swallow_a_failure()
     for each in job["steps"]:  # 失敗不能被吞掉（GitHub 的 bash 預設 -e）
         text = each.get("run", "")
         assert "||" not in text and "set +e" not in text and "shell" not in each, each
+
+
+def test_container_job_starts_the_proxy_on_settings_left_by_an_older_release() -> None:
+    """換映像不會更新 proxy-config volume；0.1.6 發布前就差點讓升級的人起不來（錯誤碼清單）."""
+    job = _job("container")
+    index, step = _named_step(job, "Settings left by 0.1.5")
+    assert index > _named_step(job, "GHCR")[0]
+    proxy = _compose_doc("docker-compose.ghcr.yml")["services"]["touka-proxy"]
+    settings = next(v for v in proxy["volumes"] if str(v).startswith("proxy-config:"))
+    assert PurePosixPath(settings.split(":", 1)[1]).parts[-2:] == ("ToukaProxy", "config")
+    text = step["run"]
+    assert "archive" in text and "ToukaProxy/config" in text  # 真的用舊版出貨的檔，不是自己編的
+    seed = next(argv for argv in _commands(step) if argv[:2] == ["docker", "run"])
+    assert "touka-iso-old_proxy-config:/seed" in seed
+    ups = [line.strip() for line in text.splitlines() if " up " in line]
+    assert len(ups) == 2 and all("-p touka-iso-old " in up and "--wait " in up for up in ups)
+    # 接錯 volume 時 Docker 會播種一份新的、測試照樣綠；所以另外查範本是舊的，也查沒有降級
+    assert "not in json.load(open('config/errors.json.example'" in text
+    assert "r['status'] == 'healthy'" in text
+    # README 第 4 節叫人照抄的指令，就是這裡真的跑過的那一條
+    command = re.search(r'exec -T touka-proxy (python -c "[^"]*auth_policies[^"]*")', text)
+    assert command is not None
+    assert command[1] in (ROOT / "README_QUICKSTART.md").read_text(encoding="utf-8")
 
 
 def test_container_job_runs_touka_init_on_a_real_kernel_with_the_image_it_built() -> None:

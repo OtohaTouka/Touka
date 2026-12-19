@@ -94,6 +94,7 @@ tests/
 | `ToukaChat/e2e-real/regenerate-edit.spec.ts` | 實際驗證：送出、重新產生、刪掉新回覆再接著說、改 AI 的回覆、改自己的話，並核對沙盒資料庫裡的送出紀錄 |
 | `ToukaChat/e2e-real/cite-owner-message.spec.ts` | 實際驗證：在輸入框說過「以後都不用問」，之後靈魂引用那句、審查員看到完整原文並記下，聊天有提示、側欄看得到；Manual 與子代理看不到這個工具 |
 | `ToukaChat/e2e-real/review-grants.spec.ts` | 實際驗證：專案側欄看授權的原話、打開出處、刪掉一筆後重讀也不回來 |
+| `ToukaChat/e2e-real/login-page.spec.ts` | 實際驗證：登入頁與註冊頁重新整理後還在、表單在畫面中間；打錯網址會回到首頁或登入頁 |
 | `ToukaChat/e2e-real/tools-page.spec.ts` | 實際驗證：拿掉外掛後，工具頁照常列出內建與記憶工具，也搜尋得到（ADR-0362） |
 | `ToukaChat/src/hooks/__tests__/useProjectReviewGrants.test.ts`、`src/components/projects/__tests__/ProjectReviewGrants.test.tsx` | 授權清單的讀與刪、403 不當錯誤、讀不到要說、晚到的舊回應不蓋過；完整原話、看不見的字元標出來、刪之前確認 |
 | `ToukaChat/src/lib/__tests__/stream_tree.origin.test.ts` | 點擊送出在 user 節點寫 `touch`，打字送出的沒有這個欄位 |
@@ -630,7 +631,7 @@ tests/
 
 C2-3 的來源、正式啟動、創建試跑與演化驗證也沿用這個沙盒；決策見 ADR-0275。下表列出測試索引；Linux 案例須在 Linux 收集及執行。
 
-Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過一次，不因新增案例增加平台跳過數。容器 CI 的觸發清單目前是 **29 個路徑模式**：含 `models/mcp_isolation.py`、`services/mcp_isolation_store.py` 與 `protocols/mcp/isolated_stdio.py`，由 `tests/lint/test_isolation_ci_workflow.py` 核對。先前待重跑的執行器突變已拆成 9 項，既有驗證紀錄皆因預期防線而失敗；這不代替整批 C2-3 的 Docker／突變／9p 驗證。
+Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過一次，不因新增案例增加平台跳過數。容器 CI 的觸發清單目前是 **34 個路徑模式**：含 `models/mcp_isolation.py`、`services/mcp_isolation_store.py` 與 `protocols/mcp/isolated_stdio.py`，由 `tests/lint/test_isolation_ci_workflow.py` 核對。先前待重跑的執行器突變已拆成 9 項，既有驗證紀錄皆因預期防線而失敗；這不代替整批 C2-3 的 Docker／突變／9p 驗證。
 
 | 檔案 | 說明 |
 |------|------|
@@ -687,6 +688,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_permission_repair_security.py` ⭐ | （假掛鉤、假 EACCES，Windows 也能跑）：重試與不重試、只處理 Linux 上帶 filename 的 EACCES、巢狀只處理最外層、白名單（原路徑與 resolve 後都要過）與保護層、兩種政策拒絕（errno 是 None）、頻率限制與時間窗、`permission_relock`、`denied_burst` 與彙總告警、掛鉤出錯時原例外照丟、系統快照與記憶庫升級備份（ADR-0270）在白名單外、多執行緒計數 |
 | `test_config_unreadable_fail_closed_security.py` ⭐ | （合併 ADR-0271 後 +2：autonomy 讀不到時送前最壞估算 `would_exceed` 也算超額、`complete_once` 不送出）：7 個設定載入器讀不到時不比檔案寬——auth_policies 啟動讀不到全部拒絕、autonomy 每一項最嚴（審查員逾時用模型預設）、MCP 寫入端讀不到不改檔、設定資料夾列不出來中止啟動、`/health` degraded；其他 5 個鎖住原本的行為；自癒不覆寫讀不到的檔 |
 | `test_config_files_not_lost_security.py` ⭐ | ADR-0361：連線、機器人、群聊白名單、MCP、Hub、裝技能、匯入設定、靈魂別名遇到讀不懂或暫時讀不到的設定檔時，原檔一個位元都不變、說出哪個檔哪裡、不帶內容；以前讀得進來的寫法照樣讀得進來 |
+| `test_mcp_update_keys_security.py` ⭐ | ADR-0361 決定 14：同名重裝 MCP 時舊金鑰只給精選與官方的條目；社群條目（含自己寫「精選」的、同配方的、換網址的）都不帶；停用與工具限制一律保留 |
 | `test_soul_self_edit_security.py` ⭐ | ADR-0361：靈魂用 `edit_soul` 改自己的檔，五種動作 × 受保護檔名的各種寫法都拒絕、不改檔；`config.json` 改完一定是 JSON 物件、靈魂的記號還在、工具清單是字串（含復原），`soul.md` 不能太短；平常的改法照舊。 |
 | `test_mcp_broken_entry_security.py` ⭐ | ADR-0361：MCP 一台寫錯時其他台照常載入與存檔，寫錯的那台只有點名才刪，紀錄與回應不帶內容 |
 | `test_config_save_is_whole.py` | ADR-0361：存設定寫到一半出錯時原檔不變、不留暫存檔；Windows 上被占用時重試；`.env` 的權限位元與就地寫的退路；靈魂選的模型存不了時說實話 |
@@ -696,7 +698,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `ToukaChat/src/hooks/settings/__tests__/useMcpSettings.test.ts` | **新增**：busy／waiting 翻譯提示、刷新清單並解除等待、完整同意且不沿用、三種隔離拒絕碼翻譯與刷新 |
 | `ToukaChat/src/components/sidebar/__tests__/IsolationBanner.test.tsx` | **新增**：四組 MCP 計數在隔離正常時仍顯示且不洩明細；五種無效計數不影響其他警告、保留有效計數與埠警告；預期為 none 時不計未隔離台數。來源只能往嚴與資料夾錯誤保留輸入沿用 `McpIsolationSection.test.tsx` 的案例 |
 | `test_executor_compose_security.py`、`test_executor_server_cli.py`、`test_executor_e2e_assets.py` | （第 3 輪 +1：README 建議的 `docker-compose.override.yml` 被 git 忽略）：三份 compose 的執行器（允許的鍵、禁止項目、只接 `touka-exec-net`、volume 只在該在的服務、sysctl 只有 Fast Open、command 和預期的 roots 一致、healthcheck 與 `start_period`、GHCR 的 long syntax 與 subpath、`.env.example` 的三個上限）、Dockerfile 預建目錄與 git 層；`python -m` 命令列在設定有錯時保持存活；`tests/docker` 的端到端 compose 和正式的執行器逐鍵相同 |
-| `test_isolation_junit_check.py`、`tests/lint/test_isolation_ci_workflow.py` | CI 的 junit checker（failed／error、skip 標籤、不安全分支必須 passed、拒收 PID 1、facts）與 workflow 形狀（types、REQUIRE、sysctl 步驟、兩個 pass、不可跳過、唯讀權限、容器 job 的步驟與 MPTCP 覆寫；容器 job 在 PR 改到隔離路徑時自動跑，帶 `isolation` 標籤或手動觸發強制跑；路徑清單含 `protocols/mcp/isolated_stdio.py`，與觸發條件都釘住；ADR-0279 起容器 job 在建好映像後跑 `tests/docker/permission_init_real.py`，路徑清單加 `ToukaHeartbeat/permission_init.py`） |
+| `test_isolation_junit_check.py`、`tests/lint/test_isolation_ci_workflow.py` | CI 的 junit checker（failed／error、skip 標籤、不安全分支必須 passed、拒收 PID 1、facts）與 workflow 形狀（types、REQUIRE、sysctl 步驟、兩個 pass、不可跳過、唯讀權限、容器 job 的步驟（含用 0.1.5 的設定資料夾起 proxy）與 MPTCP 覆寫；容器 job 在 PR 改到隔離路徑時自動跑，帶 `isolation` 標籤或手動觸發強制跑；路徑清單含 `protocols/mcp/isolated_stdio.py`，與觸發條件都釘住；ADR-0279 起容器 job 在建好映像後跑 `tests/docker/permission_init_real.py`，路徑清單加 `ToukaHeartbeat/permission_init.py`） |
 | `test_deployment_permissions.py` | GHCR `touka-init`（`ToukaHeartbeat/permission_init.py`）的契約，只用模擬中繼資料：帳號與權限能力、掛載重疊與別名、漂移、上限、描述元預算、只經描述元修改、輸出不含名稱；ADR-0279 的略過規則（符號連結、FIFO、socket、裝置、多連結檔、setid 檔不開啟；延伸屬性只讀不改；根目錄與兩個工作區根照舊失敗；只需改擁有者的 setgid 資料夾照常處理、還要補權限位元的在盤點時就拒絕；工具資料夾只在代理人或伺服器資料夾底下略過、只限資料夾、名單和 `SCAN_SKIP_NAMES` 相同；略過算進項目數、層數與清單位元組上限；無法解碼的檔名照常處理；略過的項目被換掉仍失敗）。真核心那一半在 `tests/docker/permission_init_real.py`（主機上用 docker 跑三種情況，資料只在 `touka-pinit-test-*` volume） |
 | `tests/lint/test_executor_server_imports.py`、`test_isolation_boundary_no_full_env.py` | 執行器伺服器只匯入允許的模組、匯入的專案模組都在 `EXECUTOR_CODE_FILES`、不用 `Any`／SimpleNamespace；隔離邊界（含 `protocols/mcp/isolated_stdio.py`）不碰 `child_python_env`／`get_full_env`／`get_clean_env`（含別名、相對匯入、字串取用） |
 | `tests/lint/test_resource_manager_permission_repair.py` | ResourceManager 每個碰檔案的公開方法都有自癒或豁免裝飾器（AST 遞移、兩份釘選清單、from-import 與帶 errno 例外的棘輪、自我測試）；ADR-0277 將外部 UI reader 委派列為讀取並登記既有 delegates 豁免，新增正反兩案，防漏標 |
@@ -746,7 +748,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_docker_deployment_collection.py` | **Docker明確執行邊界**：import不probe、未opt-in零Docker、opt-in可用／不可用、健康／不健康精確判斷。 |
 | `test_sandbox_env_restoration.py` ⭐ | 沙盒環境變數還原：`setup_test_environment` teardown 必須把 `TOUKA_CONFIG_DIR`/`MEMORY_APP_DATA_DIR` 還原到 session 沙盒，**且早於**單例重置——否則 `skill_service` 會快取住外來 config 路徑並外洩到下一個測試（歷史事故：字面相對路徑 `"dummy_sandbox_path"` 以 cwd 解析 → 技能檔寫進 repo 弄髒 git）。搭配 `conftest.py` session 級「repo 根目錄增量」哨兵 |
 | `test_app_context_isolation.py` ⭐ | **debug-escalation DBG-A**：直接驅動 function-autouse fixture，鎖定 `app.state.context` 的結構存在狀態與內容還原；防止首個 lifespan 在 fixture setup 後建立 context 時，把測試 fake `protocol_manager` 洩漏給不啟動 lifespan 的後續測試。 |
-| `test_error_definitions.py` | 驗證 `errors.json` 中所有定義的錯誤碼 ID 均唯一且不重複 |
+| `test_error_definitions.py` | 錯誤碼 ID 唯一；程式旁的出貨清單和範本相同、不在設定資料夾裡；舊版留下的設定資料夾照樣有全部的碼 |
 | `test_bcrypt_import_rule.py` | `BcryptImportRule`：封鎖非白名單 bcrypt/passlib 直接匯入 |
 | `test_sqlite3_import_rule.py` | `Sqlite3ImportRule`：封鎖非授權白名單的 sqlite3 直接匯入 |
 | `test_guard_python_cve.py` ⭐ | （實數；這次偶發修正 +13：pip-audit 的 stdout 是空的就重跑一次、兩次各留證據；兩次都空回報「掃描沒跑成」，仍判紅、和有漏洞與證據無效分開；有內容的輸出不重跑；啟動失敗或逾時也算沒跑成、不重跑）：ADR-0222／0223、Guard #22：runtime／build-test frozen exports、全部 marker query pairing、來源身分與 first-party coverage；保留原 parser／skip／timeout／raw evidence／無憑證 child 界線。缺列、錯配、skip、工具錯誤與 findings 均 fail-closed。 |
@@ -934,6 +936,10 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_route_family.py` | （ADR-0241）：路由家族矩陣（Human、自訂連線、claude／gemini、registry）與 factory 路由不變 |
 | `test_proxy_fallback_family.py` | （ADR-0241）：同家備援照舊、跨家族或判定不出時回原錯誤；使用者停止（`PROMPT_STOPPED`）不記成主要模型失敗、不換備援（ADR-0292） |
 | `test_soul_primary_model_choice.py` | （ADR-0250 A1／A4／L1；ADR-0254 H9 +9）：`should_set_active_brain` 真值表；`is_selectable_brain`（舊簡稱、靈魂、L2 自訂模型、human、舊靈魂路由、停用的自訂連線不可選，清單內官方 ID（大小寫不同也可）、啟用的自訂連線原名可選）；決策表第 1～8 列各有端點測試（人類改值才換、模型自己換的不被蓋回、沒有主要模型時救援、不可選回 404 且 `config.json` 與 `soul.md` 不變、代理人存檔不動主要模型）；`GET /v1/souls` 沒設或讀取出錯回 null；舊 `toukasoul` 主要模型當沒設、聊天回 409；建立靈魂（`POST /v1/souls`）不可選的模型 404、只差大小寫分不出 409，兩者都不建資料夾、不註冊、不加擁有權，可選的照舊建立並設成主要模型，沒指定照舊建立，空字串或只有空白當沒指定、前後有空白的去掉後再驗。模型清單用 `set_models` 種入，不 patch 掉驗證 |
+| `test_usage_record_not_lost.py` | ADR-0361 決定 13：用量紀錄打不開時不記、整份壞掉留備份再累計、一個用途壞掉不影響其他 |
+| `test_custom_model_broken_settings.py` | ADR-0361 決定 16：自訂模型的設定檔壞掉、太深、打不開時，清單照常、存檔重建留備份、打不開時不動它 |
+| `test_model_list_bad_entry.py` | ADR-0361 決定 18：模型清單有一筆寫壞時，靈魂、群聊與其他模型都還在；搜尋不會 500 |
+| `test_restore_env_whole.py` | ADR-0361 決定 15：還原備份時 `.env` 整份換上；被占用或磁碟滿時原檔不變，資料夾不讓建新檔時才就地寫 |
 | `test_model_name_case_lookup.py` | （ADR-0250 A5 保護 1）：`resolve_custom_route` 表格逐列（先找完全相同、不分大小寫只有一個才用並帶 `original_name`、兩個以上 409 `MODEL_NAME_AMBIGUOUS` 不挑、停用照舊）、`request_model_name`（自訂連線回原名、其他轉小寫）、`is_selectable_brain` 跟著查表；靈魂聊天、群聊、子代理、心跳脈衝都送原名；決策表第 9 列（模糊名存檔 409、都不寫）；大寫自訂連線存成主要模型後聊天送原名。自訂連線用假的路由快照 |
 | `test_custom_model_case_collision.py` | （ADR-0250 A5 保護 2、3）：建立或改名成只差大小寫的靈魂名（含 `@`、`toukasoul` 寫法）或其他自訂模型名回 409 `MODEL_ALREADY_EXISTS`；只改大小寫的自我改名不擋；更新既有自訂模型照常。存在判斷換成分大小寫（模擬 Linux），Windows 上改動前才紅得出來 |
 | `test_usage_thoughts_and_cache_hit.py` | （ADR-0250 A6／A7，修正 ADR-0244 剩餘風險）：Gemini 輸出＝`candidatesTokenCount`＋`thoughtsTokenCount`（含隱式快取、沒跑完那一輪、`gemini_to_openai` 的 `completion_tokens`），成本上限在同一次 run 更早觸發；DeepSeek 只有頂層 `prompt_cache_hit_tokens` 時照快取讀、兩種欄位都在只取 `prompt_tokens_details.cached_tokens` 不相加、照快取價記帳。全部 mock |
@@ -1108,8 +1114,8 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 
 | 檔案 | 說明 |
 |------|------|
-| `test_cve_2026_75604_nextjs_security.py` ⭐ | P11-NEXT：現行oracle要求manifest／lock root／resolved Next exact `16.4.2`（沿已接受修補版同步，原`CVE-2026-75604`覆蓋保留）；`eslint-config-next`與`@next/eslint-plugin-next`同版防split-brain；`GHSA-2xp9-vwfh-vxw4`要求root無Sharp override、Next上游range exact `^0.35.5`且resolved Sharp在`>=0.35.4,<0.36.0`。 |
-| `test_p8b_supply_chain_gate.py` ⭐ | ADR-0210 RED 1＋live audit remediation＋Node 24 LTS／P11-NEXT修訂：canonical六鍵policy／實際六bundled rows與forged parent／惡意child／壞shape拒絕、fixed telemetry，Debian與獨立npm11.19.1完整SRI、Chat兩OpenSSL套件only-upgrade與actual版本floor、兩fresh network-none replay契約；committed npm policy（含audit/fund/update notifier停用）、Chat exact engines/packageManager/devEngines、Next framework family與ESLint preset/plugin exact `16.4.2`、上游Sharp range與root override退場、IDE build-toolchain exact pin與Node 20 extension-host API floor、五個advisory package的exact safe version、official-registry＋SHA-512 lock（Chat 與 IDE）、npm 11 `inBundle` parent-integrity binding、兩個 `package.json` 都沒有 lifecycle hook 且 `install:controlled` 只是 `npm ci --ignore-scripts`（ADR-0282）、禁止build-time Google Font、Chat dev/builder/runtime explicit lifecycle（只有`node-pty`單套件rebuild）＋Next telemetry／`serve` update check停用＋local serve、Proxy pinned uv/Node/Python child、全部Node child單一digest、兩production images candidate-manifest label、repo-owned offline gate，以及`.dockerignore`排除host artifacts／`data/`／secrets。 |
+| `test_cve_2026_75604_nextjs_security.py` ⭐ | P11-NEXT：現行oracle要求manifest／lock root／resolved Next exact `16.4.6`（沿已接受修補版同步，原`CVE-2026-75604`覆蓋保留）；`eslint-config-next`與`@next/eslint-plugin-next`同版防split-brain；`GHSA-2xp9-vwfh-vxw4`要求root無Sharp override、Next上游range exact `^0.35.5`且resolved Sharp在`>=0.35.4,<0.36.0`。 |
+| `test_p8b_supply_chain_gate.py` ⭐ | ADR-0210 RED 1＋live audit remediation＋Node 24 LTS／P11-NEXT修訂：canonical六鍵policy／實際六bundled rows與forged parent／惡意child／壞shape拒絕、fixed telemetry，Debian與獨立npm11.19.1完整SRI、Chat兩OpenSSL套件only-upgrade與actual版本floor、兩fresh network-none replay契約；committed npm policy（含audit/fund/update notifier停用）、Chat exact engines/packageManager/devEngines、Next framework family與ESLint preset/plugin exact `16.4.6`、上游Sharp range與root override退場、IDE build-toolchain exact pin與Node 20 extension-host API floor、五個advisory package的exact safe version、official-registry＋SHA-512 lock（Chat 與 IDE）、npm 11 `inBundle` parent-integrity binding、兩個 `package.json` 都沒有 lifecycle hook 且 `install:controlled` 只是 `npm ci --ignore-scripts`（ADR-0282）、禁止build-time Google Font、Chat dev/builder/runtime explicit lifecycle（只有`node-pty`單套件rebuild）＋Next telemetry／`serve` update check停用＋local serve、Proxy pinned uv/Node/Python child、全部Node child單一digest、兩production images candidate-manifest label、repo-owned offline gate，以及`.dockerignore`排除host artifacts／`data/`／secrets。 |
 | `test_guard_all_frontend_runtime.py` ⭐ | ；Q38新增Guard17/34原生pytest argv；ADR-0210／0222 local-runner：`guard_all.py` 在任何守衛前以`package.json` exact engines驗證ambient Node/npm，版本正確後再驗`os.userInfo()` user-profile capability；drift／無profile均只回報一次並fail-fast。另鎖定44道總數及#22 Python／#23 Chat＋IDE Node aggregate的唯一接線，不得退回單一Chat runtime audit。 |
 
 ### 資料結構與序列化
@@ -1581,7 +1587,7 @@ python scripts/guard_all.py
 | `src/contexts/__tests__/AuthContext.logout-everywhere.test.tsx` | ADR-0336 `AuthContext.logoutEverywhere`：這次清了卡才回登入頁並留結果（`logoutNotice`）、失敗與不確定留在原畫面、送出中按了登出又開始登入時不中止那次登入、下一次登入與一般登出清掉結果 |
 | `auth/LoginLogoutNotice.test.tsx` | ADR-0336 登入頁顯示「登出所有地方」的結果：成功、這處本來就失效兩種說法（提示會隨 Toaster 卸載，ADR-0297 決定 8），沒有結果時不顯示 |
 | `src/components/security/__tests__/FrameGuard.test.tsx`、`src/lib/__tests__/framed.test.ts` | ADR-0337 不讓框住：被框（不分來源）時只顯示提示，底下不畫、不掛上（所以不續期；有沒有打後端由 `e2e-real/other-port.spec.ts` 比對續期卡證明）；沒被框時照常；`isFramed` 看自己是不是最上層 |
-| `tests/unit/serveConfig.test.ts` | ADR-0337 `public/serve.json`：用 `serve` 自己的 Ajv 與 schema、同樣的選項檢查格式（寫錯 `serve` 會結束、網頁容器一直重啟），並釘住所有回應帶 `X-Frame-Options: DENY` 與 `frame-ancestors 'none'; frame-src 'none'`（後者 2026-12-08 起，框不能換網址；實際驗證的網頁伺服器照這份加標頭） |
+| `tests/unit/serveConfig.test.ts` | ADR-0337 `public/serve.json`：用 `serve` 自己的 Ajv 與 schema、同樣的選項檢查格式（寫錯 `serve` 會結束、網頁容器一直重啟），並釘住所有回應帶 `X-Frame-Options: DENY` 與 `frame-ancestors 'none'; frame-src 'none'`（後者 2026-12-08 起，框不能換網址；實際驗證的網頁伺服器照這份加標頭）。2026-12-19 起另用 `serve` 自己的程式、照 `Dockerfile.prod` 的啟動參數送幾頁：每個網址拿到自己的頁面、不認得的是 404、不列出資料夾 |
 | `src/lib/__tests__/canonical_host.test.ts`、`src/contexts/__tests__/AuthContext.loopback-host.test.tsx` | login-refresh PR 1 **網頁換成後端的本機名字**：`localhost` 與 `127.0.0.1` 兩個方向都換，埠、路徑、查詢（不重新編碼）、`#` 原樣；名字一樣、後端同源、和建置預設不同、`[::1]`、區網、公開網域、`vscode-webview://`、http 對 https、帶記號、網址壞掉都不換；到了新網址只拿掉記號；拿掉記號時保留 history 原本的狀態；要換時 `AuthContext` 不打 `/auth/refresh`、保持載入中 |
 | `e2e-real/loopback-host.spec.ts` ⭐ | login-refresh PR 1 實際驗證：用 `localhost` 打開（後端在 `127.0.0.1`），網址換成 `127.0.0.1`、記號拿掉；登入後重新整理還在登入狀態 |
 | `e2e-real/session-tree.spec.ts` ⭐ | ADR-0295 實際驗證：資料夾與家對話、「還有 N 個」、點名字與箭頭、收合重新整理還在且換帳號不殘留、其他對話標模型、冒號格式、只有無痕的資料夾不寫瀏覽器、設為家只給靈魂且舊家回子對話、設家前送出的讀取晚到時家不退回（ADR-0301）、專案畫面、排序、只用鍵盤與從選單改名、關掉「⋯」後馬上去輸入框焦點不被拉回 |
@@ -1611,6 +1617,7 @@ python scripts/guard_all.py
 | `tests/auth/AuthPagesProxyUrl.test.tsx` | ADR-0297 登入與註冊頁顯示目前的網址，別的分頁改網址時跟著變，沒有設定時顯示前端來源 |
 | `e2e-real/connection-switch.spec.ts` ⭐ | ADR-0297 實際驗證：真瀏覽器、真後端、一支放行 CORS 的小伺服器當新後端。確認後兩個分頁都回登入頁、另一個瀏覽器也被登出（ADR-0336：換後端打登出所有地方），小伺服器沒收到憑證、預檢沒要求憑證、沒收到 refresh cookie（同主機換埠）、沒收到清單；連不上時不換、可以重試 |
 | `e2e-real/config-unreadable.spec.ts` ⭐ | ADR-0361 實際驗證：沙盒裡弄壞連線設定，頁面說出哪個檔哪裡、存不了也蓋不掉、修好後重讀就能用；MCP 一台寫錯時列出來、其他台照常、按刪除才刪 |
+| `e2e-real/custom-model-new.spec.ts` ⭐ | 自訂模型頁實際驗證：新增兩個、來回切換都還在；名稱只有假名時存幾次都是同一個；清單讀不到時新建同名的也蓋不掉既有的 |
 | `unit/LeftSidebar.switch.test.tsx` | 點對話：在其他畫面點開著的這段只回聊天、不重新載入；點另一段會切過去也回聊天；已經在聊天時照常切換 |
 | `e2e-real/hooks-baseline.spec.ts` ⭐ | ADR-0295 實際驗證（`npm run test:e2e:real`，不是 Vitest）：真前端、真後端（沙盒）、假模型走 Hook 現有四個事件：設定走畫面、hook 收到的內容鍵固定且不含設定值、執行紀錄看得到；hook 回放行時審批卡照樣跳；hook 失敗不擋動作；UserPromptSubmit 擋下時模型收不到；無痕紀錄只有時間、事件、結果。 |
 | `e2e-real/hooks-tool-events.spec.ts` ⭐ | ADR-0295 實際驗證：工具失敗、審批與通知四個事件走到底；hook 回放行時卡照樣跳、參數不被改；hook 拒絕不跳卡；工具缺參數回一般錯誤；無痕只記時間、事件、結果 |

@@ -13,9 +13,11 @@ from __future__ import annotations
 from unittest.mock import patch
 
 import pytest
-from src.core.exceptions import ToukaException
+from src.core.exceptions import ErrorCode, ToukaException
 from src.services.resource_manager import resource_manager
 from src.services.skill_service import skill_service
+
+from tests.support.locked_file import lock
 
 
 def _write_skill(skills_dir, sid, fm_lines, body, mcp_json=None):
@@ -389,3 +391,51 @@ def test_sync_dispatcher_read_error_is_logged_not_raised(svc, tmp_path, caplog):
         svc.sync_system_dispatcher()
     assert not resource_manager.exists(tmp_path / "skills" / "system-mcp-dispatcher")
     assert "Failed to sync system dispatcher" in caplog.text
+
+
+# --- 再存檔時 .mcp.json 的內容（ADR-0361 修訂）---
+
+_FULL = {"demo": {"command": "npx", "args": ["demo"]}, "gone": {"command": "old"}}
+
+
+def _save(svc, servers, description="new"):
+    svc.update_skill("kept", {
+        "name": "kept", "description": description, "system_prompt": "body",
+        "mcp_servers": servers,
+    })
+
+
+@pytest.fixture
+def kept(svc, tmp_path):
+    """一個 ``.mcp.json`` 有完整設定的技能（例如從目錄安裝的）。"""
+    folder = _write_skill(tmp_path / "skills", "kept", ["name: kept", "description: old"], "body",
+                          mcp_json=_FULL)
+    svc.load_config()
+    return folder
+
+
+def test_saving_a_skill_keeps_what_its_mcp_file_says(svc, kept):
+    _save(svc, ["demo", "extra"])
+    assert resource_manager.read_json(kept / ".mcp.json") == {"demo": _FULL["demo"], "extra": {}}
+    assert not (kept / ".mcp.json.bak").exists()
+
+
+def test_saving_a_skill_without_servers_leaves_its_mcp_file(svc, kept):
+    _save(svc, [])
+    assert resource_manager.read_json(kept / ".mcp.json") == _FULL
+
+
+def test_a_broken_mcp_file_is_kept_aside(svc, kept):
+    (kept / ".mcp.json").write_text('{"demo": {"command"', encoding="utf-8")
+    _save(svc, ["demo"])
+    assert resource_manager.read_json(kept / ".mcp.json") == {"demo": {}}
+    assert (kept / ".mcp.json.bak").read_text(encoding="utf-8") == '{"demo": {"command"'
+
+
+def test_an_mcp_file_that_cannot_be_opened_now_stops_the_whole_save(svc, kept, monkeypatch):
+    before = {p.name: p.read_bytes() for p in kept.iterdir()}
+    with monkeypatch.context() as patch_, pytest.raises(ToukaException) as caught:
+        lock(patch_, kept / ".mcp.json")
+        _save(svc, ["demo"])
+    assert caught.value.code is ErrorCode.PERSISTENCE_ERROR
+    assert {p.name: p.read_bytes() for p in kept.iterdir()} == before

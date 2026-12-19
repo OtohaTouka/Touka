@@ -112,7 +112,7 @@ def get_model_metadata(model_id: str) -> dict[str, Any]: # noqa: IDENTITY_SSOT
     # 2. 從配置文件中查找模型信息
     config = get_models_config()
     for model in config.get("models", []):
-        curr_id = model.get("id")
+        curr_id = model.get("id") if isinstance(model, dict) else None
         # 支援精確匹配或正規化後的匹配
         if curr_id in (model_id, normalized_id):
             return {**model, "id": normalized_id}  # 強制回傳正式 ID
@@ -155,27 +155,10 @@ async def search_models(q: str) -> dict:
 
     example: GET /models/search?q=claude
     """
-    try:
-        from src.services.model_manager import model_manager
-
-        all_models = model_manager.get_models()
-    except (ImportError, AttributeError):
-        config = get_models_config()
-        all_models = config.get("models", [])
-
+    listing = await list_all_models()
     query_lower = q.lower()
-    matching = [m for m in all_models if query_lower in m.get("id", "").lower()]
-
-    return {
-        "query": q,
-        "count": len(matching),
-        "models": [
-            ModelInfo(**m)
-            if all(k in m for k in ["id", "owned_by"])
-            else ModelInfo(id=m.get("id"), owned_by=m.get("owned_by", "unknown"))
-            for m in matching
-        ],
-    }
+    matching = [model for model in listing.data if query_lower in model.id.lower()]
+    return {"query": q, "count": len(matching), "models": matching}
 
 
 @router.get("", response_model=ModelsListResponse)

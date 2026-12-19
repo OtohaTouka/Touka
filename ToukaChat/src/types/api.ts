@@ -2365,26 +2365,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/events": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Recent Events
-         * @description 系統事件最近 100 筆。低敏感但非公開探針 → 需已驗證身分（角色不限）。
-         */
-        get: operations["get_recent_events_v1_events_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/logs/recent": {
         parameters: {
             query?: never;
@@ -2643,26 +2623,6 @@ export interface paths {
          * @description 工具詳情 (包含 MCP 動態工具)
          */
         get: operations["get_tools_stats_tools_stats_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/events": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Recent Events
-         * @description 系統事件最近 100 筆。低敏感但非公開探針 → 需已驗證身分（角色不限）。
-         */
-        get: operations["get_recent_events_events_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10119,6 +10079,12 @@ export interface components {
             config?: {
                 [key: string]: unknown;
             };
+            /**
+             * Create Only
+             * @description 只新建：已有同一個 ID 時回 409，不更新它
+             * @default false
+             */
+            create_only: boolean;
         };
         /**
          * DayCount
@@ -11778,6 +11744,11 @@ export interface components {
             source_url?: string | null;
             /** Server Key */
             server_key?: string | null;
+            /**
+             * Keeps Credentials
+             * @default false
+             */
+            keeps_credentials: boolean;
         };
         /**
          * MCPInstallRequest
@@ -19007,26 +18978,6 @@ export interface operations {
             };
         };
     };
-    get_recent_events_v1_events_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-        };
-    };
     get_recent_logs_v1_logs_recent_get: {
         parameters: {
             query?: {
@@ -19312,26 +19263,6 @@ export interface operations {
         };
     };
     get_tools_stats_tools_stats_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-        };
-    };
-    get_recent_events_events_get: {
         parameters: {
             query?: never;
             header?: never;

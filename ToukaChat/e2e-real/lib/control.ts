@@ -46,6 +46,17 @@ export function sandboxSoulText(soulId: string, fileName: string, text?: string)
   return sandboxText(["soul", soulId, fileName], text);
 }
 
+/** 自訂模型資料夾裡的檔（例如它的 ``config.json``）。 */
+export function sandboxCustomModelText(modelId: string, fileName: string, text?: string): string {
+  return sandboxText(["custom", modelId, fileName], text);
+}
+
+export function removeSandboxSoulFile(soulId: string, fileName: string): void {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  fs.rmSync(path.join(root, "soul", soulId, fileName));
+}
+
 export function removeSandboxConfig(fileName: string): void {
   const root = process.env[ENV_SANDBOX_ROOT];
   if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);

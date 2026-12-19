@@ -27,6 +27,7 @@ from src.config import get_config_dir
 from src.core.exceptions import ErrorCode, ToukaException
 from src.main import app
 from src.models.identity import AgentIdentity
+from src.services import settings_snapshot_service as snapshots
 from src.services.auth_service import AuthService
 from src.services.dispatchers.route_family import is_selectable_brain
 from src.services.identity_router import get_verified_identity
@@ -508,7 +509,7 @@ def _listed(identity: AgentIdentity) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("how", _BROKEN)
-def test_a_broken_config_is_marked_and_saving_rebuilds_it(human_admin, how):
+def test_a_broken_config_is_marked_and_saving_rebuilds_it(human_admin, caplog, how):
     soul_dir = _soul(CHOSEN, CHOSEN)
     assert _listed(human_admin)["config_problem"] is None
     (soul_dir / "config.json").write_bytes(_BROKEN[how])
@@ -516,6 +517,9 @@ def test_a_broken_config_is_marked_and_saving_rebuilds_it(human_admin, how):
     listed = _listed(human_admin)
     assert (listed["config"], listed["config_problem"]) == ({}, "broken")
     assert listed["persona"] == "舊人格"
+    # 紀錄說得出是哪一個靈魂，也不說「不會改寫」：存檔就會重建
+    assert f"{SOUL}/config.json" in caplog.text
+    assert "refusing to rewrite" not in caplog.text
 
     assert _save(human_admin, CHOSEN).status_code == 200
     assert _listed(human_admin)["config_problem"] is None
@@ -525,6 +529,94 @@ def test_a_broken_config_is_marked_and_saving_rebuilds_it(human_admin, how):
 def test_a_soul_folder_without_a_config_is_not_marked(human_admin):
     (_soul(CHOSEN, None) / "config.json").unlink()
     assert _listed(human_admin)["config_problem"] is None
+
+
+def _registered() -> None:
+    """登記過的靈魂：模型清單裡有它."""
+    known = [{"id": model, "owned_by": "anthropic"} for model in (CHOSEN, NEW)]
+    model_manager.set_models([*known, {"id": f"ToukaSoul{SOUL}", "owned_by": "touka"}])
+
+
+def test_a_registered_soul_whose_config_is_gone_is_marked_and_can_be_rebuilt(human_admin):
+    asyncio.run(init_db_async())
+    _registered()
+    soul_dir = _soul(CHOSEN, CHOSEN)
+    (soul_dir / "config.json").unlink()
+    listed = _listed(human_admin)
+    assert (listed["config"], listed["config_problem"]) == ({}, "missing")
+
+    assert _save(human_admin, NEW).status_code == 200
+    assert _listed(human_admin)["config_problem"] is None
+    assert _stored_model() == NEW
+
+
+def test_a_model_from_outside_with_the_same_name_does_not_count_as_registered(human_admin):
+    """外部連線可以回報任何名稱；只有 Touka 自己登記的才算."""
+    model_manager.set_models([{"id": f"ToukaSoul{SOUL}", "owned_by": "custom"}])
+    (_soul(CHOSEN, None) / "config.json").unlink()
+    assert _listed(human_admin)["config_problem"] is None
+
+
+def test_a_soul_is_still_registered_after_settings_are_replaced_by_an_import(human_admin):
+    """匯出的模型清單只有編號與設定，沒有 ``owned_by``；匯回自己的設定，靈魂不能變成沒登記."""
+    model_manager.register_soul_model(SOUL)
+    snapshot = snapshots.build_snapshot()
+    snapshots.apply_snapshot(snapshot, mode="replace", sections=["models"])
+    model_manager.load_initial_config()
+    (_soul(CHOSEN, None) / "config.json").unlink()
+    assert _listed(human_admin)["config_problem"] == "missing"
+
+
+def test_an_agent_cannot_rebuild_a_lost_config():
+    _registered()
+    soul_dir = _soul(CHOSEN, CHOSEN)
+    (soul_dir / "config.json").unlink()
+    agent = AgentIdentity.for_role(agent_id=SOUL, role="Owner", is_human=False)
+    assert _save(agent, CHOSEN).status_code == 403
+    assert not (soul_dir / "config.json").exists()
+
+
+_NAME_CHECKS = [
+    "soul_io.check_new_agent_name",
+    "memory_collection_guard.assert_id_free",
+    "_refuse_human_id",
+    "_refuse_custom_model_id",
+]
+
+
+@pytest.mark.parametrize("check", _NAME_CHECKS)
+def test_rebuilding_a_lost_config_still_passes_every_name_check(human_admin, monkeypatch, check):
+    """設定檔不見時，這個名字可能已經是別人的；少一個檢查就可能接手別人的東西."""
+    _registered()
+    soul_dir = _soul(CHOSEN, CHOSEN)
+    (soul_dir / "config.json").unlink()
+    refuse = MagicMock(side_effect=ToukaException(ErrorCode.MODEL_ALREADY_EXISTS))
+    monkeypatch.setattr(f"src.routers.souls.{check}", refuse)
+    reply = _save(human_admin, CHOSEN)
+    assert reply.json()["detail"]["code"] == "MODEL_ALREADY_EXISTS"
+    assert not (soul_dir / "config.json").exists()
+    assert _persona() == "舊人格"
+
+
+def _nested(levels: int) -> dict[str, Any]:
+    """巢狀剛好這麼多層的設定，物件與清單交錯."""
+    inner: Any = {}
+    for level in range(levels - 1):
+        inner = [inner] if level % 2 else {"x": inner}
+    return inner if isinstance(inner, dict) else {"x": inner[0]}
+
+
+def test_one_soul_nested_too_deeply_does_not_take_the_list_down(human_admin):
+    """回應轉不成 JSON 時整份清單都會 500；只有它該顯示壞了."""
+    soul_dir = _soul(CHOSEN, CHOSEN)
+    text = json.dumps({"is_toukasoul": True, "x": _nested(400)})
+    (soul_dir / "config.json").write_text(text, encoding="utf-8")
+    listed = _listed(human_admin)
+    assert (listed["config"], listed["config_problem"]) == ({}, "broken")
+
+    assert _save(human_admin, CHOSEN).status_code == 200
+    assert _listed(human_admin)["config_problem"] is None
+    assert (soul_dir / "config.json.bak").read_text(encoding="utf-8") == text
 
 
 def test_a_config_that_cannot_be_opened_right_now_is_never_rebuilt(human_admin, monkeypatch):

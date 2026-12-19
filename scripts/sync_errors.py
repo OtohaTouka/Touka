@@ -8,6 +8,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ERRORS_JSON = PROJECT_ROOT / "ToukaProxy" / "config" / "errors.json.example"
 TS_OUTPUT = PROJECT_ROOT / "ToukaChat" / "src" / "lib" / "error_codes.ts"
 HEARTBEAT_OUTPUT = PROJECT_ROOT / "ToukaHeartbeat" / "error_codes.py"
+PROXY_OUTPUT = PROJECT_ROOT / "ToukaProxy" / "src" / "core" / "error_definitions.json"
 
 
 def sync() -> None:
@@ -73,6 +74,8 @@ def sync() -> None:
     heartbeat_lines.extend(["}", ""])
     heartbeat_content = "\n".join(heartbeat_lines)
     HEARTBEAT_OUTPUT.write_text(heartbeat_content, encoding="utf-8")
+    shipped = json.dumps(errors, ensure_ascii=False, indent=2) + "\n"
+    PROXY_OUTPUT.write_text(shipped, encoding="utf-8")
 
     print(f"Synced {len(errors)} error codes to {TS_OUTPUT}")  # noqa: T201
 

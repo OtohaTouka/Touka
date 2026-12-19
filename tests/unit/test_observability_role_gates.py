@@ -3,10 +3,10 @@
 稽查發現：``/memory/list``（跨 agent 事實庫全量、記憶寶庫資料源）與四個日誌端點
 （``proxy_payload.log`` 含實際請求 payload）只要「任何已驗證身分」（含 Guest 級
 agent token）即可讀——繞過工具層 Gate-1 的 vault 範圍管制；``/events`` 連身分驗證
-都沒有。本檔釘死：
+都沒有（系統事件後來整個拿掉）。本檔釘死：
 (1) 五端點掛 Owner/Debugger/admin 三元組閘（與 debug.py 對齊），低權角色 403；
     人類 normal 角色一併拒絕（跨 agent 資料非成員面）；
-(2) ``/events`` 至少需已驗證身分（角色不限；無身分 403）。
+(2) ``/events`` 與 ``/ws/events`` 不存在。
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from src.main import app
 from src.models.identity import AgentIdentity
 from src.services.identity_router import get_verified_identity
+from starlette.routing import WebSocketRoute
 
 ADMIN = AgentIdentity.for_role(agent_id="AdminUser", role="admin", is_human=True)
 NORMAL = AgentIdentity.for_role(agent_id="NormalUser", role="normal", is_human=True)
@@ -54,15 +55,9 @@ def test_admin_allowed(path):
         assert c.get(path).status_code == 200
 
 
-def test_events_requires_verified_identity():
-    """/events 無已驗證身分 → 403（先前完全無驗證）。"""
-    with _client_for(None) as c:
-        assert c.get("/v1/events").status_code == 403
-
-
-def test_events_any_role_ok():
-    """/events 只要有已驗證身分即可（低敏感、角色不限）。"""
-    with _client_for(NORMAL) as c:
-        r = c.get("/v1/events")
-        assert r.status_code == 200
-        assert isinstance(r.json(), list)
+@pytest.mark.parametrize("path", ["/events", "/v1/events"])
+def test_the_system_events_are_gone(path):
+    """沒有人寫入、也沒有畫面在用的系統事件已拿掉，不用登入就能連的即時連線也一起。"""
+    with _client_for(ADMIN) as c:
+        assert c.get(path).status_code == 404
+    assert not [route for route in app.routes if isinstance(route, WebSocketRoute)]

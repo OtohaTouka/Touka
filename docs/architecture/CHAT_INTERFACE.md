@@ -51,7 +51,7 @@
 
 ## 網頁不能被其他網頁框住（ADR-0337）
 
-- 兩層：正式映像（`serve -s out`）由 `public/serve.json` 讓每個回應帶 `X-Frame-Options: DENY` 與 `Content-Security-Policy: frame-ancestors 'none'; frame-src 'none'`（後者 2026-12-08 起：頁面裡的框不能載入或換到任何網址，框不能靠換頁帶走資料；WebRTC 仍擋不住，見 ADR-0337 修訂；Touka 自己的框都是 `srcdoc`，不受影響；實際驗證的網頁伺服器 `e2e-real/lib/static_web.ts` 照這份加同樣的標頭）；`npm run dev` 等不經過 serve 的情況由網頁最外層（`AuthProvider` 外面）的 `components/security/FrameGuard.tsx` 擋。
+- 兩層：正式映像（`serve out`；不帶 `-s`，每個網址送自己的頁面，不認得的一層網址由 `src/app/not-found.tsx` 帶回首頁）由 `public/serve.json` 讓每個回應帶 `X-Frame-Options: DENY` 與 `Content-Security-Policy: frame-ancestors 'none'; frame-src 'none'`（後者 2026-12-08 起：頁面裡的框不能載入或換到任何網址，框不能靠換頁帶走資料；WebRTC 仍擋不住，見 ADR-0337 修訂；Touka 自己的框都是 `srcdoc`，不受影響；實際驗證的網頁伺服器 `e2e-real/lib/static_web.ts` 照這份加同樣的標頭）；`npm run dev` 等不經過 serve 的情況由網頁最外層（`AuthProvider` 外面）的 `components/security/FrameGuard.tsx` 擋。
 - `FrameGuard` 在模組載入時同步判斷（`lib/framed.ts` 的 `isFramed()`：`window.top !== window.self`，不分來源）。被框時只顯示一行提示（`app.frame_guard.open_directly`），`AuthProvider` 那一層從來不掛上、不續期、不打 API。主控台會出現一次 React 418（和預先產生的 HTML 不同），是預期的；**不能**把判斷移到 `useEffect` 或 `useSyncExternalStore`，那樣第一輪會照預先產生的 HTML 掛上 `AuthProvider`，被框的那份就會去續期換卡。
 - `serve` 啟動時用 Ajv 檢查 `serve.json`，格式不對網頁容器會一直重啟：`tests/unit/serveConfig.test.ts` 用 serve 自己的 schema 把關。Touka 自己的框（成品預覽、流程圖）用 `srcdoc`，不受影響。VS Code 內建的簡易瀏覽器把網頁放在框裡，開不了 Touka。實際驗證：`e2e-real/other-port.spec.ts`（正式標頭下被瀏覽器擋下；`serve-headers=off` 模擬開發模式時驗 `FrameGuard`）。
 
@@ -117,7 +117,7 @@
 - 設定頁存檔算出的網址和目前不同時（改網址、新增、勾選、停用、刪除），`saveConnections` 回 `false` 並跳確認，確認後才走 `switchProxy`：探測新網址（`isProxyReachable`，不帶憑證，要符合 `validHealth`）→ 向舊後端登出所有地方（`logoutTouka(舊網址, signal, 'everywhere')`）→ `publishConnections` → AuthGuard 回登入頁。切換時不呼叫 `POST /v1/ui/connections`。探測失敗只顯示錯誤，清單與登入都不變。
 - 同網址存檔照舊 `POST /v1/ui/connections`；網址比對經 `normalizeProxyUrl`，尾斜線與 `/v1` 不算換網址，`localhost` 換 `127.0.0.1` 算。
 - `GET /v1/ui/connections` 的回應經 `keepActiveProxy`：算出的網址和目前不同時，Proxy 項目留本機的，其他連線用後端的。回應到達時網址已換就丟棄。
-- 設定檔讀不出來（ADR-0361）：連線、MCP、機器人三個設定 hook 最近一次讀取失敗時給 `loadProblem`（MCP 是 `mcpLoadProblem`），頁面用 `ConfigProblemNotice` 說明並可重讀，讀到之前不送存檔；換網址照常。群聊白名單頁（`useGroupSettings`）用提示說明，讀到之前同樣不送。訊息經 `error_handler.getConfigProblem`。靈魂頁看 `config_problem`，用自己的文字：`broken` 提醒存檔會重建，仍然可以存；`locked` 不給存。MCP 看不懂的幾台由 `InvalidMcpServers` 列出，按刪除才放進 `remove_invalid`。
+- 設定檔讀不出來（ADR-0361）：連線、MCP、機器人三個設定 hook 最近一次讀取失敗時給 `loadProblem`（MCP 是 `mcpLoadProblem`），頁面用 `ConfigProblemNotice` 說明並可重讀，讀到之前不送存檔；換網址照常。群聊白名單頁（`useGroupSettings`）用提示說明，讀到之前同樣不送。訊息經 `error_handler.getConfigProblem`。靈魂頁看 `config_problem`，用自己的文字：`broken`、`missing` 提醒存檔會重建，仍然可以存；`locked` 不給存。模型工坊（`ModelStudio`）對自訂模型用同一套，工具勾選也改用 `useSoulToolCatalog` 與 `SoulToolPicker`。MCP 市集更新時，`mcp_version.ts` 只在 `keeps_credentials` 為真時沿用舊金鑰，否則安裝視窗提示重填。MCP 看不懂的幾台由 `InvalidMcpServers` 列出，按刪除才放進 `remove_invalid`。
 - `AuthContext` 在網址移動時（這個分頁的事件，或別的分頁改了清單、清掉 storage）向舊後端登出並清卡。
 - 換網址是真的登出：這個帳號在舊後端所有裝置都要重新登入（打 `/auth/logout/all`，舊版後端回 404 時改打 `/auth/logout`；ADR-0336）。成功時沒有提示（Toaster 隨登出卸載），登入與註冊頁顯示目前的網址（`app.login_page.connected_to`）。
 
@@ -250,7 +250,7 @@ MCP 設定的重啟回應為 `busy`／`waiting` 時，`useMcpSettings` 刷新清
   - 成功（伺服器重啟後回 `idle`）、查不到（重啟中連不上、未授權或其他非 2xx）：照舊重整頁面，不跳錯誤。
   - 對話框關掉或元件卸載時計時器清掉。
 - `ModelStudio` 的基礎引擎下拉和 `SoulStudio` 的主要模型下拉用同一個規則 `isSelectableBaseModel`（`src/lib/default_model.ts`）：不列 `is_agent`、`owned_by` 是 human 或 touka 的項目；預設仍是清單載入後第一個一般模型。`pickDefaultModel` 本身沒改（還沒排除 human／touka，列待排）。
-- `ModelStudio` 改名與刪除（ADR-0254 H12 補記，2026-10-25）：改名回任何非 2xx 都顯示錯誤並停下，不再對新 ID 存檔；改名成功就記下新 ID（`originalId`），接下來的存檔失敗時重試直接存到新 ID、不再送一次改名，表單上沒存的修改留著。改名可以用中文名字（後端 `new_id` 規則和建立時一致）。刪除送 `originalId`（後端記著的 ID），後端沒刪成就顯示錯誤、不從畫面拿掉，回 404（已經被刪掉了）照樣拿掉；還沒存過的新模型只在畫面上拿掉、不送請求。
+- `ModelStudio` 改名與刪除（ADR-0254 H12 補記，2026-10-25）：改名回任何非 2xx 都顯示錯誤並停下，不再對新 ID 存檔；改名成功就記下新 ID（`originalId`），接下來的存檔失敗時重試直接存到新 ID、不再送一次改名，表單上沒存的修改留著。改名可以用中文名字（後端 `new_id` 規則和建立時一致）。刪除送 `originalId`（後端記著的 ID），後端沒刪成就顯示錯誤、不從畫面拿掉，回 404（已經被刪掉了）照樣拿掉；還沒存過的新模型只在畫面上拿掉、不送請求。清單只在打開頁面時讀一次，按「＋」、切換模型與存檔都不重讀，沒存的修改才不會不見；名稱沒改、或改成沒有能用的字（只有假名、符號）時沿用原本的 ID；新模型存檔帶 `create_only`，和既有的同名由後端擋下，不看頁面上的清單（可能是舊的）。
 - 設定頁搜尋拿掉已不存在的「取樣參數（溫度／Top P／Top K）」條目，搜「溫度」「Top P」找不到；兩語翻譯 `settings.search.entries.model_params` 一起刪。
 - ToukaIDE 行內補全的請求不再帶 `temperature`（後端本來就不送取樣參數，ADR-0241）。
 - 已知限制：ToukaChat 與 ToukaIDE 選 anthropic 協定時自己寫死 `max_tokens: 4096`；後端的 Anthropic 形狀入口現在會把它帶給非 Claude 模型（ADR-0254 O20），所以這條路接非 Claude 模型時輸出上限是 4096（預設協定是 openai，不受影響；列待排）。

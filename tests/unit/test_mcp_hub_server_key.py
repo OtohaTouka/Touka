@@ -69,3 +69,18 @@ async def test_hub_response_model_declares_server_key(monkeypatch):
         "curated-mcp-docgen": "mcp-docgen",
         "official-fetch": "fetch",
     }, "宣告缺失＝欄位在線上被靜默剝除"
+
+
+@pytest.mark.asyncio
+async def test_hub_endpoint_says_which_entries_keep_the_old_keys(monkeypatch):
+    """更新時會不會沿用舊金鑰由後端決定；條目自己寫的 ``keeps_credentials`` 不算（ADR-0361 修訂）。"""
+    ours, theirs = (dict(e) for e in _HUB)
+    ours["source"] = "curated"
+    theirs |= {"source": "registry", "keeps_credentials": True}
+    _patch_hub(monkeypatch, [ours, theirs])
+    result = await mcp_router.get_mcp_hub(AgentIdentity.for_role(agent_id="admin1", role="admin"))
+    validated = mcp_router.MCPHubResponse.model_validate(result)
+    assert {i.id: i.keeps_credentials for i in validated.hub} == {
+        ours["id"]: True,
+        theirs["id"]: False,
+    }

@@ -8,8 +8,6 @@
 """
 from __future__ import annotations
 
-import inspect
-
 import pytest
 import src.routers.observability as _obs_module
 from fastapi.testclient import TestClient
@@ -17,7 +15,6 @@ from src.main import app
 from src.models.identity import AgentIdentity
 from src.models.user import User
 from src.routers.auth import get_current_user
-from src.routers.observability import websocket_events as _websocket_events
 from src.services.identity_router import get_verified_identity
 from src.services.identity_service import identity_service
 from src.services.permission_service import permission_service
@@ -333,21 +330,9 @@ def test_get_terminal_history_returns_200(human_admin_client):
 # ── observability.py Bug 修復驗證（TDD）────────────────────────────────────
 # 驗證 F821（time 未定義）與 datetime import 順序問題已修復
 
-def test_observability_module_has_asyncio():
-    """observability 模組必須在頂層 import asyncio（WebSocket handler 需要）"""
-    assert hasattr(_obs_module, "asyncio"), "asyncio 必須在模組頂層 import"
-
-
 def test_observability_module_has_datetime_at_module_level():
     """datetime 必須在模組頂層 import，不能在函式體內（避免 import 順序 bug）"""
     assert hasattr(_obs_module, "datetime"), "datetime 必須在模組頂層 import"
-
-
-def test_websocket_handler_uses_asyncio_sleep():
-    """websocket_events 應使用 asyncio.sleep 而非未定義的 time.sleep"""
-    source = inspect.getsource(_websocket_events)
-    assert "asyncio.sleep" in source, "WebSocket handler 必須使用 asyncio.sleep"
-    assert "time.sleep" not in source, "WebSocket handler 不能使用未定義的 time.sleep"
 
 
 def test_get_monitor_summary_not_500(auth_client):
