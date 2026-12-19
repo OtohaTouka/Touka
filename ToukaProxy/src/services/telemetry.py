@@ -9,7 +9,6 @@ import logging
 from pathlib import Path
 
 from src.config import get_app_data_dir  # noqa: TID251 - Whitelisted for legacy background tasks.
-from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.services.providers import pricing
 from src.services.resource_manager import ResourceManager, resource_manager
@@ -180,15 +179,10 @@ def _usage_so_far(path: Path, provider: str) -> dict:
     整份讀不懂時先留 ``.bak`` 再從空的開始：一直不記的話，花費總量上限就不會擋了。只有這個用途
     寫壞時只重建它，其他用途的累計不動。
     """
-    try:
-        stats = config_document.read_for_update(path)
-    except ToukaException as exc:
-        if exc.code is not ErrorCode.CONFIG_UNREADABLE:
-            raise
-        stats = None
-    if stats is None or not isinstance(stats.get(provider, {}), dict):
-        resource_manager.copy_file(path, path.with_name(f"{path.name}.bak"))
-        stats = {label: value for label, value in (stats or {}).items() if label != provider}
+    stats = config_document.read_or_start_over(path)
+    if not isinstance(stats.get(provider, {}), dict):
+        config_document.set_aside(path)
+        del stats[provider]
     return stats
 
 

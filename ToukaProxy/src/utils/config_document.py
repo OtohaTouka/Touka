@@ -90,6 +90,23 @@ def read_for_update(
     return document
 
 
+def set_aside(path: Path | str) -> None:
+    """要重建之前，先把壞掉的檔留成 ``<檔名>.bak``."""
+    broken = Path(path)
+    resource_manager.copy_file(broken, broken.with_name(f"{broken.name}.bak"))
+
+
+def read_or_start_over(path: Path | str) -> dict[str, Any]:
+    """給壞了也要能繼續用的檔：內容讀不懂時先留 ``.bak`` 再從空的開始；暫時讀不到照樣丟例外."""
+    try:
+        return read_for_update(path)
+    except ToukaException as exc:
+        if exc.code is not ErrorCode.CONFIG_UNREADABLE:
+            raise
+        set_aside(path)
+        return {}
+
+
 def require_any_key(document: dict[str, Any], keys: Sequence[str]) -> None:
     """有內容卻沒有任何一個主要欄位（多半是打錯字）：照空的存回去會蓋掉它."""
     if document and not any(key in document for key in keys):
