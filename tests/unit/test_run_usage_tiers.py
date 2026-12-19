@@ -98,8 +98,12 @@ def test_untiered_models_keep_the_old_run_total(model):
 
 def test_log_usage_audit_writes_the_given_cost(monkeypatch):
     rows: list[list] = []
-    monkeypatch.setattr(resource_manager, "append_csv_row",
-                        lambda _path, row, headers=None: rows.append(row))
+
+    def keep(path, row, headers=None):  # 背景執行緒也會寫決策紀錄，只收用量那個檔
+        if path.name == "usage_audit.csv":
+            rows.append(row)
+
+    monkeypatch.setattr(resource_manager, "append_csv_row", keep)
     identity = AgentIdentity.for_role(agent_id="TierAudit", role="Owner")
     totals = _usage(120_000)
 
