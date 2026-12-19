@@ -61,8 +61,9 @@ _BLANK_LINES: Final = 3
 _LISTED: Final = 10
 _MINUTE: Final = 60
 _HOUR: Final = 3600
-# 比對之前先拿掉 ``^`` 與 ``"``：``c^all`` 就是 ``call``，``c""md`` 就是 ``cmd``；行首的這些會被略過
-_SKIPPED_AT_START: Final = " \t@(;,="
+# 比對之前先拿掉 ``^`` 與 ``"``：``c^all`` 就是 ``call``，``c""md`` 就是 ``cmd``。
+# 註解那一條留著中間的 ``"``：``rem"a" & b`` 後面照跑，拿掉就認不出來。行首的這些會被略過
+_SKIPPED_AT_START: Final = ' \t@(;,="'
 _QUOTES_THAT_ARE_NOT: Final = re.compile("['‘’“”]")
 _RUNS_AGAIN: Final = re.compile(r"\b(?:for|call|start|cmd)\b")
 _COMMENT: Final = re.compile(r":|rem(?![a-z0-9_])")
@@ -313,8 +314,9 @@ def _cautions(lines: list[str]) -> list[str]:
         ),
         (
             any(
-                _COMMENT.match(line.lstrip(_SKIPPED_AT_START)) or line.count(")") > line.count("(")
-                for line in words
+                _COMMENT.match(line.replace("^", "").casefold().lstrip(_SKIPPED_AT_START))
+                or line.count(")") > line.count("(")
+                for line in lines
             ),
             "看起來像註解，或多了括號：後面還是可能會跑，請當成全部都會跑來看。",
         ),
