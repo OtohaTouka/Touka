@@ -5,14 +5,13 @@
 
 - 範圍：``hard_floor.py`` 的清單與設定檔名，加上 ``git_command.py`` 裡底線用的那幾份。
 - 例外：拿掉結果也一樣、或只會多擋的沒有單獨測（``-command`` 另有縮寫規則、標準輸入的 ``-`` 本來就算
-  選項、``--exec-path=`` 先被「改設定的選項」擋住、``uv run`` 這類包裝指令少了第二個詞、
-  內建指令裡的 ``send-pack`` 等六個也在推送的名單）；Docker volume 的佈局由
-  ``test_hard_floor_roots_security.py`` 測。
+  選項、``--exec-path=`` 先被「改設定的選項」擋住、內建指令裡的 ``send-pack`` 等六個也在推送的
+  名單）；Docker volume 的佈局由 ``test_hard_floor_roots_security.py`` 測。
 - 同一個字在兩份清單時，各用一條只會碰到那一份的指令；不然兩份互相掩護。
 - 期望值寫死，不從產品的清單產生：從產品產生的話，字拿掉時測試也跟著少一條，不會變紅。
 - 加新的字時在這裡加一個詞就好。
-- 沒有換字的那幾條看的是判斷步驟的邊界（同一天把 ``hard_floor.py`` 逐步改壞 872 種後補的）；改了
-  結果一樣或只會多擋的沒有補。
+- 沒有換字的那幾條看的是判斷步驟的邊界（同一天把 ``hard_floor.py`` 逐步改壞 872 種後補的）；結果
+  一樣、只會多擋，或只差在剛好 65,536 字與整條只有一個詞這類邊界的沒有補。
 """
 
 from __future__ import annotations
@@ -323,12 +322,27 @@ _CASES += [
     # 建立封存算遞迴讀取：模式寫在第一個參數，或減號開頭的旗標
     ("F2", "tar cf out.tar .."),
     ("F2", "tar -v -cf out.tar .."),
-    ("F1", "tar -tf a.tar src .."),
+    ("F1", "tar -xf a.tar src .."),
     # Windows 路徑的 git：照 bash 規則拆，反斜線會不見
     ("F8", "tools\\git.exe branch -D x"),
     ("F8", ".\\bin\\git branch -D x"),
     ("F8", "bash -c --norc gh"),  # 長選項裡的 o 不會吃掉後面的字
     ("F8", "uvx -a -b -d -e git branch -D x"),  # 只有不是選項的詞算進試的次數
+    # 包裝指令的第二個詞（run、exec）也不算，後面才有足夠的次數試到 git
+    *(
+        ("F8", f"{runner} -a b -c d -e f git branch -D x")
+        for runner in (
+            "uv run",
+            "uv tool run",
+            "poetry run",
+            "pipx run",
+            "npm exec",
+            "pnpm exec",
+            "yarn exec",
+        )
+    ),
+    # 內嵌到拆不下去的那一層，Windows 路徑的 git 看原文才認得出來
+    ("F8", r'''cmd /c "cmd /c \"cmd /c \\\"cmd /c '.\bin\git branch -D x'\\\"\""'''),
     ("F8", "git reset>out"),  # 緊接著重導向的詞還是詞
     ("F8", "parallel ::: 'echo git'"),
     ("F8", "echo it's git-foo"),  # 拆不了時，git- 開頭的也算
