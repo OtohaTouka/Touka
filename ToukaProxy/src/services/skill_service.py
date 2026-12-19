@@ -32,6 +32,7 @@ from src.services.skill_catalog_service import (
     SkillCatalogEntry,
     SkillCatalogService,
 )
+from src.utils import config_document
 from src.utils.isolation_policy import is_skill_segment
 from src.utils.time_utils import get_current_epoch
 
@@ -430,16 +431,19 @@ class SkillService:
             allowed_tools=skill_data.get("required_tools") or None,
         )
 
+        # 先讀舊的 .mcp.json：暫時打不開就整個不存（ADR-0361 修訂）
+        mcp_servers = skill_data.get("mcp_servers") or []
+        mcp_path = skill_dir / _MCP_FILE
+        mcp_before = config_document.read_or_start_over(mcp_path) if mcp_servers else {}
+
         body = skill_data.get("system_prompt", "")
         content = skill_parser.serialize_skill_md(frontmatter, body)
         md_path = skill_dir / _SKILL_FILE
         resource_manager.write_file_text(md_path, content, make_parents=True)
 
-        # 選填：從 mcp_servers 清單反向產生最小 .mcp.json 設定。
-        mcp_servers = skill_data.get("mcp_servers") or []
+        # 選填：照 mcp_servers 清單寫 .mcp.json；已經有的設定照原樣留著。
         if mcp_servers:
-            mcp_config = {name: {} for name in mcp_servers}
-            mcp_path = skill_dir / _MCP_FILE
+            mcp_config = {name: mcp_before.get(name, {}) for name in mcp_servers}
             resource_manager.write_json(mcp_path, mcp_config, indent=2)
 
         # reload 第 1 層 metadata (與 load 解析結果等價，round-trip 已驗證)。

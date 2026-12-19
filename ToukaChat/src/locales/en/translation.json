@@ -2382,6 +2382,7 @@
     "soul_studio": {
       "config_broken": "This Soul's settings file is damaged, so the values below are defaults. Saving rebuilds the settings from what is shown, so choose the model and select the tools again first: with no tools selected, every tool becomes available.",
       "config_locked": "This Soul's settings file cannot be opened right now (another program may be using it), so the values below are defaults and saving is off. Reload the page in a moment.",
+      "config_missing": "This Soul's settings file is missing, so the values below are defaults. Saving rebuilds the settings and keeps its earlier conversations. Choose the model and select the tools again first: with no tools selected, every tool becomes available.",
       "not_configured": "Not configured",
       "no_core_soul_detected_short": "No system core Soul detected...",
       "add_core": "Add Core",
@@ -2459,6 +2460,8 @@
       "loading": "Loading Model Studio...",
       "create_new_model": "Create New Model",
       "new_custom_model_name": "New custom model",
+      "config_broken": "This custom model's settings file is damaged, so its name and the values below are defaults. Saving rebuilds the settings from what is shown and keeps a copy of the damaged file. Choose the base brain and select the tools again first: with no tools selected, every tool becomes available.",
+      "config_locked": "This custom model's settings file cannot be opened right now (another program may be using it), so the values below are defaults and saving is off. Reload the page in a moment.",
       "toast": {
         "save_success": "Config saved to server (SSOT)"
       },
@@ -2549,6 +2552,7 @@
       "security_warning_remote": "This is a remote server: nothing runs locally, but when an agent connects it <1>sends the credentials you enter to the external endpoint below</1>. Make sure you trust whoever operates it.",
       "configure_api_credentials": "Configure API Credentials (isolated)",
       "env_input_placeholder": "Enter {{req}}...",
+      "credentials_dropped": "A server with this name is already installed. This entry comes from the community, so the keys you entered before are not carried over. If it needs keys, enter them again, or it may not connect after the update.",
       "command_review": "Command Review",
       "endpoint_review": "Endpoint Review",
       "button_later": "Maybe Later",

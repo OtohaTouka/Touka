@@ -515,7 +515,6 @@ LOOSE_ON_PURPOSE = {
     "routers/souls.py:_update_agents_registry": "讀不出來就不寫",
     "services/autonomy.py:scan_and_clear_interrupted": "讀不出來就跳過那個代理人",
     "services/mcp_hub_service.py:install": "寬鬆讀的是 Hub 清單，寫的是另一個檔",
-    "services/telemetry.py:accumulate_token_usage": "用量統計，不是設定（ADR-0361 已知限制）",
     "utils/skill_mcp_wiring.py:migrate_stale_server_keys": "讀不出來就沒有東西要改名，不寫",
 }
 

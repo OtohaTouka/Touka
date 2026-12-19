@@ -238,9 +238,9 @@ class AutonomyService:
                 return 0.0
             return round(
                 sum(
-                    p.get("total_cost_usd", 0.0)
+                    p["total_cost_usd"]
                     for p in data.values()
-                    if isinstance(p, dict)
+                    if isinstance(p, dict) and isinstance(p.get("total_cost_usd"), int | float)
                 ),
                 6,
             )

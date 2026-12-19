@@ -4,7 +4,6 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { cn } from "@/lib/utils";
 import {
     Save, Trash2, Box, Wrench,
     PlusCircle,
@@ -14,10 +13,12 @@ import { getSystemEpoch } from "@/lib/time_utils";
 import { Model } from "@/lib/types";
 import { isSelectableBaseModel } from "@/lib/default_model";
 import { SafetySettingsGrid } from "@/components/studio/SafetySettingsGrid";
+import { SoulToolPicker } from "@/components/studio/SoulToolPicker";
 import { SystemPromptEditor } from "@/components/studio/SystemPromptEditor";
 import { logSSOTError, getErrorMessage, getCollisionMessage } from "@/lib/error_handler";
 import { toast } from "sonner";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
+import { useSoulToolCatalog } from "@/hooks/useSoulToolCatalog";
 import { useTranslation } from "react-i18next";
 
 interface CustomModel {
@@ -32,6 +33,8 @@ interface CustomModel {
     topK: number;
     enabledTools: string[];
     safetySettings?: Array<{ category: string; threshold: string }>;
+    /** 設定檔讀不出來的原因（ADR-0361 修訂）；上面的值都是預設值 */
+    configProblem?: "broken" | "locked" | null;
 }
 
 const DEFAULT_MODEL_CONFIG: CustomModel = {
@@ -62,7 +65,7 @@ export function ModelStudio() {
     const [models, setModels] = useState<CustomModel[]>([]);
     const [activeModelId, setActiveModelId] = useLocalStorage<string | null>("touka_studio_active_id", null);
     const [availableBaseModels, setAvailableBaseModels] = useState<string[]>([]);
-    const [dynamicTools, setDynamicTools] = useState<{ name: string, desc: string, category: string }[]>([]);
+    const toolCatalog = useSoulToolCatalog(getActiveProxyUrl());
     const [, setIsLoading] = useState(false);
 
     const loadModels = useCallback(async () => {
@@ -88,7 +91,7 @@ export function ModelStudio() {
             let customModels: CustomModel[] = [];
             if (customRes.ok) {
                 const customData = await customRes.json();
-                customModels = (customData.models || []).map((m: { id: string, name: string, description: string, systemPrompt: string, config: Record<string, unknown> }) => ({
+                customModels = (customData.models || []).map((m: { id: string, name: string, description: string, systemPrompt: string, config: Record<string, unknown>, config_problem?: CustomModel["configProblem"] }) => ({
                     id: m.id,
                     originalId: m.id,
                     name: m.name,
@@ -99,7 +102,8 @@ export function ModelStudio() {
                     topP: (m.config?.top_p as number) ?? 1.0,
                     topK: (m.config?.top_k as number) ?? 40,
                     enabledTools: (m.config?.enabled_tools as string[]) || [],
-                    safetySettings: (m.config?.safety_settings as Array<{ category: string; threshold: string }>) || [...DEFAULT_MODEL_CONFIG.safetySettings!]
+                    safetySettings: (m.config?.safety_settings as Array<{ category: string; threshold: string }>) || [...DEFAULT_MODEL_CONFIG.safetySettings!],
+                    configProblem: m.config_problem
                 }));
             }
 
@@ -118,20 +122,7 @@ export function ModelStudio() {
     }, [activeModelId, setActiveModelId]);
 
     useEffect(() => {
-        const timer = setTimeout(() => {
-            loadModels();
-            const fetchTools = async () => {
-                try {
-                    const proxyUrl = getActiveProxyUrl();
-                    const res = await fetchTouka(proxyUrl, "/v1/tools_stats");
-                    if (res.ok) {
-                        const data = await res.json();
-                        if (data.tools) setDynamicTools(data.tools);
-                    }
-                } catch { }
-            };
-            fetchTools();
-        }, 0);
+        const timer = setTimeout(loadModels, 0);
         return () => clearTimeout(timer);
     }, [loadModels]);
 
@@ -156,7 +147,8 @@ export function ModelStudio() {
 
         try {
             // 職責邊界：ModelStudio 只儲存 Level 2 自訂模型 (/ui/custom_models)
-            const targetId = toModelId(activeModel.name);
+            // 設定檔壞了時名稱是預設值：照它改名會換掉 ID，舊對話就對不上了
+            const targetId = (activeModel.configProblem && activeModel.originalId) || toModelId(activeModel.name);
 
             // 如果有原始 ID 且與目標 ID 不同，先執行更名邏輯
             if (activeModel.originalId && activeModel.originalId !== targetId) {
@@ -202,6 +194,7 @@ export function ModelStudio() {
                 return;
             }
 
+            setModels(prev => prev.map(m => (m.id === activeModel.id ? { ...m, configProblem: null } : m)));
             if (targetId !== activeModel.id) {
                 setActiveModelId(targetId);
             }
@@ -279,13 +272,18 @@ export function ModelStudio() {
                 </div>
                 
                 <div className="flex items-center gap-3">
-                    <button onClick={saveModel} className="flex items-center gap-2 px-5 py-2 bg-primary-button text-primary-foreground rounded-xl text-xs font-black uppercase tracking-widest hover:opacity-90 shadow-lg shadow-primary/20 transition-all"><Save className="w-4 h-4" /> Save Config</button>
+                    <button onClick={saveModel} disabled={activeModel.configProblem === "locked"} className="flex items-center gap-2 px-5 py-2 bg-primary-button text-primary-foreground rounded-xl text-xs font-black uppercase tracking-widest hover:opacity-90 disabled:opacity-50 shadow-lg shadow-primary/20 transition-all"><Save className="w-4 h-4" /> Save Config</button>
                     <button onClick={() => deleteModel(activeModel.id)} className="p-2 text-muted-foreground hover:text-status-error hover:bg-status-error/10 rounded-xl transition-all"><Trash2 className="w-5 h-5" /></button>
                 </div>
             </header>
 
             {/* Content Area */}
             <div className="flex-1 overflow-y-auto p-6 space-y-8 custom-scrollbar bg-background">
+                {activeModel.configProblem && (
+                    <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm">
+                        {t(`layout.model_studio.config_${activeModel.configProblem}`)}
+                    </p>
+                )}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-start">
                     <div className="space-y-2">
                         <label className="text-xs font-black uppercase text-muted-foreground tracking-widest ml-1">{t("layout.model_studio.field.model_name")}</label>
@@ -335,34 +333,11 @@ export function ModelStudio() {
                         <h3 className="text-xs font-black flex items-center gap-2 border-b border-border pb-2 text-foreground uppercase tracking-widest text-muted-foreground">
                             <Wrench className="w-4 h-4 text-primary" /> {t("layout.model_studio.section.capabilities")}
                         </h3>
-                        <div className="space-y-4">
-                            {["native", "memory"].map(cat => {
-                                const catTools = dynamicTools.filter(t => t.category === cat).map(t => t.name);
-                                if (catTools.length === 0) return null;
-                                return (
-                                    <div key={cat} className="space-y-1.5">
-                                        <div className="text-xs text-muted-foreground uppercase font-black tracking-widest ml-1">{cat}</div>
-                                        <div className="flex flex-wrap gap-2">
-                                            {catTools.map(tool => (
-                                                <button key={tool} onClick={() => {
-                                                    const newModels = [...models];
-                                                    const idx = newModels.findIndex(m => m.id === activeModel.id);
-                                                    const tools = [...newModels[idx].enabledTools];
-                                                    if (tools.includes(tool)) newModels[idx].enabledTools = tools.filter(t => t !== tool);
-                                                    else newModels[idx].enabledTools = [...tools, tool];
-                                                    setModels(newModels);
-                                                }} className={cn(
-                                                    "px-3 py-1.5 rounded-xl text-xs font-bold border transition-all",
-                                                    activeModel.enabledTools.includes(tool)
-                                                        ? "border-primary bg-primary/10 text-primary"
-                                                        : "border-border bg-sidebar/50 text-muted-foreground hover:border-primary/30"
-                                                )}>{tool}</button>
-                                            ))}
-                                        </div>
-                                    </div>
-                                );
-                            })}
-                        </div>
+                        <SoulToolPicker
+                            catalog={toolCatalog}
+                            value={activeModel.enabledTools}
+                            onChange={next => setModels(models.map(m => (m.id === activeModel.id ? { ...m, enabledTools: next } : m)))}
+                        />
                     </div>
                 </div>
 

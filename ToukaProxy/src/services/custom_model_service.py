@@ -8,8 +8,9 @@ import json
 import logging
 from typing import Any
 
+from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
-from src.utils import custom_io
+from src.utils import config_document, custom_io
 
 logger = logging.getLogger(__name__)
 
@@ -38,8 +39,14 @@ class CustomModelService:
                 logger.exception(f"Error parsing config.json for {identity.agent_id}")
             if not isinstance(config, dict):
                 logger.error("config.json of %s is not a JSON object", identity.agent_id)
+                config = {}
 
         return system_prompt, config
+
+    def read_config(self, identity: AgentIdentity) -> tuple[dict[str, Any], str | None]:
+        """設定頁用：設定內容，和讀不出來的原因（和靈魂相同，ADR-0361 修訂）."""
+        path = custom_io.custom_file_path(identity, "config.json")
+        return config_document.read_for_page(path) if path else ({}, None)
 
     def save_model(
         self,
@@ -49,7 +56,14 @@ class CustomModelService:
         system_prompt: str,
         config: dict[str, Any],
     ) -> bool:
-        """保存自定義模型到物理目錄 (Identity SSOT)."""
+        """保存自定義模型到物理目錄 (Identity SSOT)；舊設定壞了先留 ``.bak``，暫時打不開就不存."""
+        path = custom_io.custom_file_path(identity, "config.json")
+        problem = self.read_config(identity)[1]
+        if problem == "locked":
+            raise ToukaException(ErrorCode.PERSISTENCE_ERROR)
+        if path and problem:
+            config_document.set_aside(path)
+
         # 1. 保存 System Prompt
         if not custom_io.write_custom_file(identity, "system_prompt.md", system_prompt):
             return False
@@ -72,35 +86,6 @@ class CustomModelService:
     def delete_model(self, identity: AgentIdentity) -> bool:
         """刪除自定義模型目錄 (Identity SSOT)."""
         return custom_io.delete_custom_dir(identity)
-
-    def list_models(self) -> list[dict[str, Any]]:
-        """掃描目錄並回傳所有自定義模型的概要資訊."""
-        models = []
-        model_ids = custom_io.list_custom_ids()
-        
-        for mid in model_ids:
-            temp_identity = AgentIdentity(agent_id=mid, agent_role="Base")
-            config_raw = custom_io.read_custom_file(temp_identity, "config.json")
-            
-            if config_raw:
-                try:
-                    data = json.loads(config_raw)
-                    models.append({
-                        "id": mid,
-                        "name": data.get("name", mid),
-                        "description": data.get("description", ""),
-                        "owned_by": "custom",
-                        "type": "custom",
-                        "base_model": data.get("base_model"),
-                    })
-                except Exception:
-                    models.append({
-                        "id": mid,
-                        "name": mid,
-                        "owned_by": "custom",
-                        "type": "custom",
-                    })
-        return models
 
     def rename_model(self, old_identity: AgentIdentity, new_id: str) -> None:
         """重命名自定義模型的 ID (Identity SSOT).

@@ -2,9 +2,9 @@
 
 - 狀態：✅ 已實作
 - 日期：2026-12-19
-- 決策者：維護者（總覽板第 253、256 項）
+- 決策者：維護者（總覽板第 253、256、265 項）
 - 相關：[ADR-0096](0096-live-config-boot-validation.md)（啟動健檢）、[ADR-0326](0326-deleted-soul-leftovers-not-inherited.md)（停用機器人）、[ADR-0352](0352-step-up-verification.md)（`.env` 的寫入）、[ADR-0275](0275-mcp-server-and-creation-trial-isolation.md)（隔離紀錄）、[ADR-0288](0288-memory-io-on-one-worker-thread.md)（記憶診斷）。
-- 影響範圍：新 `utils/config_document.py`、`utils/atomic_file.py`；連線、機器人、群聊白名單、MCP、MCP Hub、靈魂裝技能、設定匯入、靈魂別名、靈魂選的模型與 `.env` 的讀寫；這四個設定頁。第二個 PR：靈魂改自己的檔（`tools/builtin/system.py`）、靈魂設定頁、記憶診斷（`tools/diag.py`）。
+- 影響範圍：新 `utils/config_document.py`、`utils/atomic_file.py`；連線、機器人、群聊白名單、MCP、MCP Hub、靈魂裝技能、設定匯入、靈魂別名、靈魂選的模型與 `.env` 的讀寫；這四個設定頁。第二個 PR：靈魂改自己的檔（`tools/builtin/system.py`）、靈魂設定頁、記憶診斷（`tools/diag.py`）。第三個 PR（決定 13～18）：用量統計、Hub 安裝與網頁更新、技能存檔、還原腳本的 `.env`、自訂模型頁、模型清單；拿掉系統事件。
 
 ## 背景
 
@@ -19,11 +19,20 @@
 5. **設定匯入**：合併時略過讀不出來的那一區並警告。整份取代是壞檔的救回路：照樣寫，用讀得懂的舊條目補回金鑰，並警告帶不回來的東西；暫時讀不到時兩種都不寫。
 6. **存檔先寫暫存檔再換過去**（`resource_manager.write_json`／`write_file_text`）。換檔那一步只在 Windows 遇到「被占用」時短暫重試；Linux 上那就是沒有權限。`.env` 另走 `atomic_file.replace_env_text`：保留原檔的權限位元（compose 用主機的使用者讀它），資料夾不讓人建新檔時就地寫並警告（只限沒有權限或唯讀；磁碟滿了就報錯，就地寫會先清空）。
 7. **例外：`brain_settings.json` 壞掉時照舊從空的開始**，不然永遠選不了模型、靈魂不能聊天；暫時讀不到仍然不寫。`set_active_brain` 失敗會讓呼叫端知道，存靈魂時先換模型再寫 `config.json`，失敗後再存一次才會真的再換；`record_working_brain` 只記錄、不丟錯，它在回覆成功後才呼叫，丟錯會被當成模型失敗而改用備援。
-8. **不再長出新的**：同一個函式裡用 `read_json`／`read_config_json` 讀、又整份寫回 JSON 的，只准名單上的 5 處，各寫了不會蓋掉的理由；名單在 `test_config_files_not_lost_security.py`。分在兩個函式裡的抓不到。
+8. **不再長出新的**：同一個函式裡用 `read_json`／`read_config_json` 讀、又整份寫回 JSON 的，只准名單上的 4 處，各寫了不會蓋掉的理由；名單在 `test_config_files_not_lost_security.py`。分在兩個函式裡的抓不到。
 9. **頁面**：讀取失敗時說明原因、可以重讀，讀到之前不能存檔；換 Touka 網址照常。
 10. **靈魂不能把自己改壞**：`edit_soul` 的寫入、替換、插入、復原、刪除共用一套檢查。`config.json` 的結果要是 JSON 物件、`enabled_tools` 是名稱清單，原本有靈魂的記號（`is_toukasoul`）就不能拿掉：格式合法、後果卻一樣，而且設定頁看不出來；`soul.md` 不能太短（復原不查長度，短的可能是人類存的）。兩個檔只收原本的寫法：不分大小寫的檔案系統上 `SOUL.MD`、短檔名 `SOUL~1.MD` 指的是同一個檔，會繞過檢查。備份與暫存檔不能直接動。檢查放在工具層，不放進 `soul_io`：人類在設定頁存檔沒有長度下限。
 11. **靈魂的 `config.json` 讀不出來時還救得回來**：清單的 `config_problem` 分兩種。`broken`（內容壞了）：頁面提醒存檔會重建、要重新勾選工具（一個都不勾代表全部可用），仍然可以存，壞檔留在 `.bak`；不當成新建，舊對話照樣是它的，以前會讓它們全部失效。`locked`（暫時打不開）：頁面不給存，伺服器端也拒絕，不然原本的工具限制會被預設值換掉。壞掉的期間它不算靈魂，但資料夾還在，存對話時照樣查擁有者，別人不能趁機把對話綁給它。
 12. **記憶診斷只看呼叫者自己**：以前先把名字換成登記表裡相近的名字（別名只要包含在名字裡就算），會看到別的靈魂的資料大小與搜尋紀錄。換名字的函式只有它在用，一起刪；搜尋紀錄檔早就沒有程式會寫，那一段也刪。
+
+13. **用量統計也照決定 1**：暫時打不開時這一次不記，舊的累計留著；整份壞掉時留 `.bak` 再從空的開始，只有一個用途寫壞（不是物件，或要累加的不是數字）時只丟掉壞的那幾欄；加總花費時，壞的那一筆不算，其他照加。不能「壞了就不再記」：花費總量上限靠這份累計。
+14. **更新 MCP 時，舊金鑰只沿用給精選與官方的條目**：條目的 `source` 由程式決定（精選來自出廠範本，官方走自己的配方表，社群寫死 `registry`）。名稱由發布者取，`derive_server_key` 會讓相近的名稱變成同一個鍵，以前網頁「更新設定」照樣把舊金鑰帶過去。**不判斷「是不是同一個程式」**：橋接套件後面的網址、共用主機、npm 別名、`--from`、`--registry` 都能讓別人的程式看起來一樣。判斷只寫在 `mcp_hub_service.keeps_credentials`，`/hub` 投影成 `keeps_credentials`，缺席當不沿用；安裝視窗會說要重填；換一個項目視窗就重來，上一個項目填到一半的金鑰不會留著。工具限制與停用一律帶過去，更新不會把關掉的打開。在設定頁自己改網址仍保留金鑰：那是人改的。`mcp_hub.json` 從此影響金鑰去向；代理人改設定資料夾要人核准（底線 F3）。
+15. **技能存檔保留 `.mcp.json` 原本的設定**，只照名單加減；還原腳本先在記憶體算好 `.env` 再整份換過去，資料夾不讓人建新檔時才就地寫，換檔被占用就報錯、原檔不變。
+16. **設定頁的兩種狀態共用 `config_document.read_for_page`**：自訂模型也有 `config_problem`，規則和靈魂相同；重建時沿用原本的 ID，不照預設名稱改名。巢狀超過 64 層、或含半個字元（落單的代理字元）也算 `broken`：回應送不出去時，整份清單都會 500。
+17. **靈魂的設定檔不見（`missing`）**：登記過（模型清單有 Touka 自己登記的 `ToukaSoul<id>`，外部連線回報的同名模型不算）而且資料夾還在時，還是同一個靈魂，存檔重建、舊對話留著。同名的檢查照樣全部要過，非人類照樣不行；只跳過讓舊對話失效。沒登記過的分不出來，照舊當成新的。資料夾整個不見時一律讓舊對話失效，先只存人格也一樣。
+18. **一筆壞掉只影響那一筆**：`models.json` 沒有可用 `id` 的條目載入時略過並記警告，下次存檔時消失；搜尋從清單的結果篩，看單筆時也略過它。模型設定存檔失敗時，記憶體裡正在用的也換回原本的。
+
+「系統事件」（`GET /events`、`WebSocket /ws/events`、`log_event`、`/monitor/summary` 的 `active_events_count`）沒有人寫入、也沒有畫面在用，一起拿掉；驗證閘對 WebSocket 的檢查留著。
 
 ## 沒選的做法
 
@@ -33,16 +42,18 @@
 ## 後果與限制
 
 - 啟動健檢照舊：重開時 `config/*.json` 讀不懂就不啟動，所以要在重開前修好或移走。訊息不建議還原備份：還原會連對話與記憶一起退回。
-- 滑動視窗與備份排程讀不出來時仍回預設值，存檔會整份換掉：只有幾個數值，沒有金鑰。還原備份的腳本寫 `.env` 仍是先清空再寫，它有自己的備份檔可以救。
+- 滑動視窗與備份排程讀不出來時仍回預設值，存檔會整份換掉：只有幾個數值，沒有金鑰。
 - 用編輯建立靈魂、最後讓舊對話失效時失敗而退回，資料夾會刪掉，`brain_settings.json` 裡選好的模型會留著，之後同名建立又不指定模型就沿用它。不直接清掉，是因為修復資料夾不見的既有靈魂也走同一段。
-- 靈魂的 `config.json` 整個不見時沒有提醒，存檔仍當成新建，舊對話失效：分不出是檔案被拿走，還是本來就不是靈魂的資料夾。自訂模型的 `config.json` 讀不出來時也還沒有提醒。
+- 靈魂的設定檔不見或壞掉時，救回來的是舊對話；模型、工具限制與安全設定要重選。資料夾被手動刪掉後，正在跑的靈魂用 `edit_soul` 寫人格會把它建回來，之後存設定就不會讓舊對話失效。
+- 自訂模型的設定檔打不開的期間，它暫時不在模型清單裡。
+- 社群的 MCP 每次更新都要重填金鑰。`/hub/install` 重裝時，快取、圖示與遙測的開關會回到預設值；網頁的更新會保留。
 - `.env` 的擁有者會變成容器的使用者，和 `set_key` 一直以來相同。
-- `models.json` 載入失敗後的行為沒有改。
-- 不是設定的檔不在這次範圍：用量統計 `token_usage.json` 讀不到時仍會從零開始累計。
+- `models.json` 整份載入失敗後的行為沒有改。
+- 用量統計打不開的期間不記帳，花費總量上限也看不到新的花費；長期沒有權限會一直這樣，每次都記錯誤。
 
 ## 驗證
 
-`tests/unit/test_config_files_not_lost_security.py`、`test_mcp_broken_entry_security.py`、`test_config_save_is_whole.py`；`test_soul_self_edit_security.py`、`test_soul_primary_model_choice.py`、`test_diag_personal_drive.py`；`ToukaChat` 四個設定 hook 與靈魂頁的測試；改壞驗證後端、前端都全部變紅。`ToukaChat/e2e-real/config-unreadable.spec.ts`。
+`tests/unit/test_config_files_not_lost_security.py`、`test_mcp_broken_entry_security.py`、`test_config_save_is_whole.py`；`test_soul_self_edit_security.py`、`test_soul_primary_model_choice.py`、`test_diag_personal_drive.py`；`ToukaChat` 四個設定 hook 與靈魂頁的測試；改壞驗證後端、前端都全部變紅。`ToukaChat/e2e-real/config-unreadable.spec.ts`。第三個 PR：`test_usage_record_not_lost.py`、`test_mcp_update_keys_security.py`、`test_skill_service_dir.py`、`test_restore_env_whole.py`、`test_custom_model_broken_settings.py`、`test_soul_session_reuse_security.py`、`test_model_list_bad_entry.py`、`test_model_delete_persist.py`。
 
 ## 回復
 

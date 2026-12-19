@@ -20,11 +20,12 @@ const REMOTE_SERVER = {
   env_requirements: ['MCP_AUTHORIZATION'],
 } as never;
 
-function renderModal(server: never) {
+function renderModal(server: never, dropsCredentials = false) {
   return render(
     <McpInstallModal
       isOpen
       server={server}
+      dropsCredentials={dropsCredentials}
       onClose={vi.fn()}
       onConfirm={vi.fn(() => Promise.resolve())}
     />,
@@ -42,6 +43,16 @@ describe('McpInstallModal 安全警示對等', () => {
     renderModal(SERVER);
     expect(screen.queryByRole('button', { name: /安全掃描/ })).toBeNull();
     expect(screen.getByText(/@modelcontextprotocol\/server-fetch/)).toBeDefined();
+  });
+});
+
+describe('McpInstallModal：舊金鑰不會沿用時要說（ADR-0361 修訂）', () => {
+  it('只在真的不會沿用時提示', () => {
+    const { unmount } = renderModal(REMOTE_SERVER, true);
+    expect(screen.getByRole('note')).toHaveTextContent('先前填的金鑰不會沿用');
+    unmount();
+    renderModal(REMOTE_SERVER);
+    expect(screen.queryByRole('note')).toBeNull();
   });
 });
 

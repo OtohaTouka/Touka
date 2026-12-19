@@ -44,7 +44,7 @@ interface SoulConfig {
     safetySettings?: Array<{ category: string, threshold: string }>;
     enabledTools: string[];
     /** 設定檔讀不出來，上面是預設值。broken：存檔會重建；locked：暫時打不開，不給存（ADR-0361） */
-    configProblem?: "broken" | "locked" | null;
+    configProblem?: "broken" | "locked" | "missing" | null;
 }
 
 const DEFAULT_SOUL_CONFIG: SoulConfig = {
@@ -144,7 +144,7 @@ export function SoulStudio() {
                         : soulData.souls;
 
                     const filteredSouls: SoulConfig[] = soulsToMap
-                        .map((s: { id: string, description?: string, persona?: string, active_brain?: string | null, config_problem?: "broken" | "locked" | null, config?: { base_model?: string | null, temperature?: number, top_p?: number, top_k?: number, safety_settings?: unknown[], enabled_tools?: string[] } }) => ({
+                        .map((s: { id: string, description?: string, persona?: string, active_brain?: string | null, config_problem?: SoulConfig["configProblem"], config?: { base_model?: string | null, temperature?: number, top_p?: number, top_k?: number, safety_settings?: unknown[], enabled_tools?: string[] } }) => ({
                             id: s.id,
                             name: s.id,
                             description: s.description || "",

@@ -180,8 +180,9 @@ def test_patch_skips_sampling_for_non_native(monkeypatch):
     model_manager.patch_model_settings(
         AgentIdentity(agent_id="Alice"), {"temperature": 0.3, "enabled": False},
     )
-    assert "temperature" not in cache[0]  # 取樣參數被略過
-    assert cache[0]["enabled"] is False  # enabled 仍生效
+    saved = model_manager._models_cache[0]
+    assert "temperature" not in saved  # 取樣參數被略過
+    assert saved["enabled"] is False  # enabled 仍生效
 
 
 # ── Phase 2：Registry 衍生取樣參數能力（provider-aware UI 用） ──────────────────
@@ -226,7 +227,7 @@ def test_patch_and_layer_agree_on_non_spec_owner(monkeypatch):
     monkeypatch.setattr(model_manager, "_save_config", lambda: None)
     monkeypatch.setattr(model_manager, "_models_cache", cache)
     model_manager.patch_model_settings(AgentIdentity(agent_id="or-x"), {"temperature": 0.3})
-    assert "temperature" not in cache[0]
+    assert "temperature" not in model_manager._models_cache[0]
 
 
 async def test_native_layer_skips_non_spec_owner(monkeypatch):
@@ -272,8 +273,9 @@ async def test_saving_model_settings_stores_only_what_was_sent_and_tells(setting
         "gpt-4o", ModelSettingsUpdate(enabled=False, top_p=None), ADMIN
     )
 
-    assert models[0].get("top_p") is None
-    assert {key: value for key, value in models[0].items() if key != "top_p"} == {
+    saved = models_router._model_manager._models_cache[0]
+    assert saved.get("top_p") is None
+    assert {key: value for key, value in saved.items() if key != "top_p"} == {
         "id": "gpt-4o", "owned_by": "openai", "enabled": False, "temperature": 0.4
     }
     assert (told, saves) == (["models"], [1])
@@ -305,7 +307,7 @@ async def test_model_settings_that_could_not_be_saved_are_an_error(settings_page
 
 @pytest.mark.parametrize("role", ["normal", "admin"])
 def test_only_model_managers_can_change_settings(settings_page, role: str):
-    models, told, _saves = settings_page
+    _models, told, _saves = settings_page
     caller = AgentIdentity.for_role(agent_id="someone", role=role, is_human=True)
     app.dependency_overrides[get_verified_identity] = lambda: caller
     try:
@@ -315,7 +317,7 @@ def test_only_model_managers_can_change_settings(settings_page, role: str):
 
     allowed = role == "admin"
     assert response.status_code == (200 if allowed else 403)
-    assert models[0]["enabled"] is not allowed
+    assert models_router._model_manager._models_cache[0]["enabled"] is not allowed
     assert told == (["models"] if allowed else [])
 
 

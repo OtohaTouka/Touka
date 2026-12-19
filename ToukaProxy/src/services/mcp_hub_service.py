@@ -69,6 +69,15 @@ def _claim_for_hub(
     return apply
 
 
+def keeps_credentials(recipe: dict) -> bool:
+    """同名重裝時能不能沿用舊金鑰：只有配方由 Touka 決定的精選與官方條目（ADR-0361 修訂）。
+
+    社群條目的名稱由發布者取，``derive_server_key`` 會讓相近的名稱變成同一個鍵。不比對「是不是
+    同一個程式」：橋接套件、共用主機、``--from`` 這類參數都能讓別人的程式看起來一樣。
+    """
+    return recipe.get("source") in ("curated", "official")
+
+
 def derive_server_key(name: str) -> str:
     """從 Hub 條目 name 衍生 server_config 的 key（安裝命名 SSOT）。
 
@@ -252,23 +261,20 @@ class MCPHubService:
         server_name = derive_server_key(target["name"])
         replacing = server_name in config["mcpServers"]
 
-        env_config: dict[str, str] = {}
-        for ev in target.get("env_requirements", []):
-            env_config[ev] = env_vars.get(ev, f"FILL_ME_IN_{ev}")
-        # curated 條目可帶預設 env（如 mcp-docgen 輸出夾），含哨兵解析
-        for key, value in (target.get("env") or {}).items():
-            env_config[key] = self._resolve_env_sentinel(value)
+        existing = config["mcpServers"].get(server_name)
+        old = existing if isinstance(existing, dict) else {}
+        env_config = self._env_for(target, env_vars, old)
 
         if is_remote:
             # remote（ADR-0192）：url＋header 模板落盤；憑證實值留在 env，由 connect
             # 端以 ${VAR} 解析——與 stdio 條目共用同一套 env 遮罩保護。
-            config["mcpServers"][server_name] = {
+            entry = {
                 "url": target["url"],
                 "headers": dict(target.get("headers") or {}),
                 "env": env_config,
             }
         else:
-            config["mcpServers"][server_name] = {
+            entry = {
                 "command": target["command"],
                 # args 哨兵與 env 同語意（ADR-0186）：install 時解析落盤絕對路徑；
                 # connect 端亦會再解析（磁碟手寫哨兵同樣還原）。
@@ -277,17 +283,33 @@ class MCPHubService:
             }
         # vault-jail 政策（per-agent 隔離）隨 curated 條目傳遞，重裝不致靜默關閉隔離。
         if target.get("vault_jail_arg"):
-            config["mcpServers"][server_name]["vault_jail_arg"] = target["vault_jail_arg"]
+            entry["vault_jail_arg"] = target["vault_jail_arg"]
+        # 工具限制與停用照舊：重裝不能把關掉的打開（ADR-0195、ADR-0361 修訂）
+        entry = mcp_tool_policy.carry_over_policy(entry, old)
+        if "enabled" in old:
+            entry["enabled"] = old["enabled"]
 
         # 先寫隔離設定檔（hub＋新條目的 bound）再寫設定（ADR-0275）
-        claim = _claim_for_hub(
-            server_name, bound_of(config["mcpServers"][server_name]), replacing=replacing
-        )
+        claim = _claim_for_hub(server_name, bound_of(entry), replacing=replacing)
         await self._isolation.amutate(claim)
+        config["mcpServers"][server_name] = entry
         resource_manager.write_json(self.config_path, config)
 
         logger.info(f"Installed MCP server: {server_name}")
         return {"status": "success", "server_name": server_name}
+
+    def _env_for(self, recipe: dict, given: dict[str, str], old: dict) -> dict[str, str]:
+        """條目的環境變數：配方預設（含哨兵解析）→ 可沿用的舊值 → 這次填的；都沒有就放提示。"""
+        env = {
+            key: self._resolve_env_sentinel(value)
+            for key, value in (recipe.get("env") or {}).items()
+        }
+        kept = old.get("env")
+        if keeps_credentials(recipe) and isinstance(kept, dict):
+            env |= kept
+        for name in recipe.get("env_requirements") or []:
+            env[name] = given.get(name) or env.get(name) or f"FILL_ME_IN_{name}"
+        return env
 
     def _resolve_env_sentinel(self, value: str) -> str:
         """解析 curated env 哨兵（委派 SSOT ``resolve_env_sentinel``）；輸出夾另確保存在。"""

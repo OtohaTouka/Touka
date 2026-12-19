@@ -41,7 +41,6 @@
   "ToukaProxy/src/protocols/mcp/oauth/workload/store.py:method:get_active_credential": 1,
   "ToukaProxy/src/protocols/mcp/oauth/workload/store.py:method:get_revocation_status": 1,
   "ToukaProxy/src/protocols/mcp/oauth/workload/store.py:method:sqlite_durability_settings": 1,
-  "ToukaProxy/src/routers/observability.py:function:log_event": 1,
   "ToukaProxy/src/sandbox_kernel/landlock.py:function:handled_net": 1,
   "ToukaProxy/src/services/ask_user_store.py:function:_reset_ask_user_store": 1,
   "ToukaProxy/src/services/autonomy.py:method:reset_quota": 1,

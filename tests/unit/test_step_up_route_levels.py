@@ -176,7 +176,6 @@ def _key_for(method: str, path: str) -> str:
         ("GET", "/v1/system/restore/status", StepUpLevel.NONE),
         ("GET", "/models", StepUpLevel.PUBLIC),
         ("GET", "/v1/users/{user_id}/avatar", StepUpLevel.PUBLIC),
-        ("WS", "/ws/events", StepUpLevel.PUBLIC),
         ("POST", "/v1/internal/dispatch/callback", StepUpLevel.PUBLIC),
         ("GET", "/auth/step-up/status", StepUpLevel.SELF),
         ("POST", "/ui/sessions/{session_id}", StepUpLevel.ACTION),
@@ -186,7 +185,7 @@ def _key_for(method: str, path: str) -> str:
     ],
 )
 def test_real_app_paths_map_to_the_expected_level(method, path, level):
-    assert level_for(method if method != "WS" else "GET", _key_for(method, path)) is level
+    assert level_for(method, _key_for(method, path)) is level
 
 
 def test_unlisted_get_is_view_and_unlisted_mutation_is_none():

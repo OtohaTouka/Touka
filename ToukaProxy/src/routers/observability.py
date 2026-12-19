@@ -9,7 +9,7 @@ from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
 import psutil
-from fastapi import APIRouter, Depends, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, Request
 from memory_server.factual import FactsSchemaStatus, FactualStore, find_unmigrated_jsonl_agents
 from memory_server.utils.embedding_index import (
     IndexStatus,
@@ -46,9 +46,6 @@ from src.utils.time_utils import get_current_epoch, get_current_taipei_iso
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="", tags=["observability"])
-
-# 存放最近的系統事件，供前端即時顯示
-system_events = []
 
 # 記憶寶庫跨 agent 列示上限（有界高上限；遠高於舊的 200，避免把 Alice/Bob
 # 等較舊的記憶截斷掉）。未來資料量更大時可改為分頁。
@@ -194,20 +191,6 @@ def _fact_to_memory_dto(fact: dict[str, Any]) -> dict[str, Any]:
         "tags": fact.get("tags"),
         "agent_id": fact.get("agent_id"),
     }
-
-
-def log_event(level: str, message: str, source: str = "System"):
-    """記錄系統事件並保留最近 100 筆。"""
-    event = {
-        "timestamp": get_current_taipei_iso(),
-        "level": level,
-        "source": source,
-        "message": message,
-    }
-    system_events.append(event)
-    # 只保留最近 100 筆
-    if len(system_events) > 100:
-        system_events.pop(0)
 
 
 # 通用提示（/health 的 system_notices）：功能被停掉的設定問題，只放代碼與等級，文字由前端
@@ -543,16 +526,6 @@ async def get_tools_stats(
     }
 
 
-@router.get("/events")
-async def get_recent_events(
-    identity: AgentIdentity = Depends(get_verified_identity),  # noqa: B008
-):
-    """系統事件最近 100 筆。低敏感但非公開探針 → 需已驗證身分（角色不限）。"""
-    if not identity:
-        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
-    return system_events
-
-
 @router.get("/logs/recent")
 async def get_recent_logs(
     lines: int = 50,
@@ -607,23 +580,4 @@ async def get_system_monitor_summary():
         "status": "healthy",
         "requests_last_hour": requests_last_hour,
         "uptime_seconds": int(get_current_epoch()),  # 簡化，實際應記錄啟動時間
-        "active_events_count": len(system_events),
     }
-
-
-@router.websocket("/ws/events")
-async def websocket_events(websocket: WebSocket):
-    await websocket.accept()
-    try:
-        last_count = len(system_events)
-        while True:
-            if len(system_events) > last_count:
-                new_events = system_events[last_count:]
-                for ev in new_events:
-                    await websocket.send_json(ev)
-                last_count = len(system_events)
-            await asyncio.sleep(1)
-    except WebSocketDisconnect:
-        pass
-    except Exception as e:
-        logger.error(f"WebSocket error: {e}")
