@@ -18,6 +18,10 @@
 - **瀏覽器代試（2026-12-04，ADR-0344）**：更新維護者的 Docker 後，継初、継燈用測試帳號（一般使用者、只能用 ToukaTester；帳號名稱在本機紀錄）在網頁上代試。每批都要維護者核准，並照禁令 61 寫明帳號、模型、訊息、上限與寫入範圍；沒有常設同意。兩人共用一個帳號、輪流用，同時用會把彼此登出。密碼只存在建帳號那台電腦的本機，不給子代理或外部工人。每次開新對話（ToukaTester 的記憶是共用的）。
 - **CI 的完整後端測試分 4 份同時跑（2026-12-18，ADR-0360）**：失敗要看 `pytest (1)`～`pytest (4)` 或 `lint`，`contracts` 只寫兩個結果。本機重現某一份：`python -m pytest tests/ -q --shard 2/4`。每份上限 60 分鐘。跨份的檔案互相影響在 CI 看不到，本機跑整套才看得到。慢測試還沒查（2026-12-02 git 讀取測試 #205 合進來後變慢很多）：先看 pytest 內建的 `--durations`，優先看 ADR-0341 git 讀取那一組，不要只加份數或上限。
 - **測試覆蓋率（2026-12-18，ADR-0360 決定 7）**：`python scripts/measure_coverage.py` 在本機量，只供參考。改到後端產品程式的 PR，交付時附 `--changed origin/dev <相關測試>` 的結果（下限即可，不必每次跑全部），沒跑到的行說明原因。在量的時候會出錯、不量就會過的有兩條，測試本身都過，是收尾時的區絆線檢查（ADR-0293 Z9）多記一筆：`test_heartbeat_env_selection.py` 的 `test_explicit_does_not_probe_default_env`（把 `Path.exists` 換成一碰就報錯，coverage 找檔時碰到）、`test_subagent_runs.py` 的 `test_a_step_that_cannot_be_recorded_does_not_stop_the_subagent`（故意撞遞迴上限，絆線也跟著撞到）。不是產品問題，先不改測試。
+- **每月體檢（2026-12-19）**：`scripts/health_snapshot.py` 看一整個月的變化、和上個月比；守衛只看單次改動，慢慢累積的看不到。只讀不改、不進 CI、不呼叫模型，也不是守衛：超過門檻只是提醒。
+  - 一個月一次：先 `git fetch origin`，把工作資料夾切到 `origin/dev` 現在的 commit 並記下編號，之後都用這個編號。跑 `python scripts/measure_coverage.py`（約 25 分鐘，結果放在它印出的資料夾裡的 `coverage.json`；上一點寫的兩條會失敗、結束碼是 1，照樣往下做），再跑 `python scripts/health_snapshot.py --commit <編號> --out <資料夾> --previous <上一份.json> --coverage <coverage.json>`。結果放在版控外。上一份要隔四週以上，太近的會拒絕比較。
+  - 沒給 `--coverage` 就沿用上次的數字並標日期。失敗比例看重跑後的結果。拆檔會算成新檔長大。
+  - 門檻和理由在腳本開頭。連續幾個月都響、看了也不用做事，就調門檻，不要習慣略過。
 - **審查員的測試用共用工具（2026-12-18，ADR-0360 決定 8）**：審查請求、互審接縫、假模型都從 `tests/support/review.py` 拿，不要在各檔自己組。要特別的行為就繼承 `FakeCompleter` 覆寫 `reply`。
 - **維護流程的本機紀錄資料夾 `.toukadev/`（2026-10-10）**：開發流程本身（不是產品功能）的變更。
   - AGENTS.md「文件協議」加上一行：流程或規則出問題時，記到主要專案資料夾的本機 `.toukadev/lessons/`（不進版控）。
