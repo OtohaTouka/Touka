@@ -27,6 +27,7 @@ from src.config import get_config_dir
 from src.core.exceptions import ErrorCode, ToukaException
 from src.main import app
 from src.models.identity import AgentIdentity
+from src.services import settings_snapshot_service as snapshots
 from src.services.auth_service import AuthService
 from src.services.dispatchers.route_family import is_selectable_brain
 from src.services.identity_router import get_verified_identity
@@ -554,6 +555,16 @@ def test_a_model_from_outside_with_the_same_name_does_not_count_as_registered(hu
     model_manager.set_models([{"id": f"ToukaSoul{SOUL}", "owned_by": "custom"}])
     (_soul(CHOSEN, None) / "config.json").unlink()
     assert _listed(human_admin)["config_problem"] is None
+
+
+def test_a_soul_is_still_registered_after_settings_are_replaced_by_an_import(human_admin):
+    """匯出的模型清單只有編號與設定，沒有 ``owned_by``；匯回自己的設定，靈魂不能變成沒登記."""
+    model_manager.register_soul_model(SOUL)
+    snapshot = snapshots.build_snapshot()
+    snapshots.apply_snapshot(snapshot, mode="replace", sections=["models"])
+    model_manager.load_initial_config()
+    (_soul(CHOSEN, None) / "config.json").unlink()
+    assert _listed(human_admin)["config_problem"] == "missing"
 
 
 def test_an_agent_cannot_rebuild_a_lost_config():

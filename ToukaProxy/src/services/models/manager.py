@@ -641,9 +641,9 @@ class ModelManager:
             )
 
     def has_soul_model(self, soul: AgentIdentity) -> bool:
-        """這個靈魂有沒有登記過（外部連線回報的同名模型不算）。"""
+        """這個靈魂有沒有登記過；外部連線回報的同名模型不算，設定匯入後沒寫來源的仍然算。"""
         entry = (f"ToukaSoul{soul.agent_id}", "touka")
-        return any((m.get("id"), m.get("owned_by")) == entry for m in self._models_cache)
+        return any((m["id"], m.get("owned_by", "touka")) == entry for m in self._models_cache)
 
     def register_soul_model(self, soul_id: str) -> None:  # noqa: IDENTITY_SSOT
         """註冊靈魂路由模型到快取＋磁碟 (SSOT：_models_cache 與 models.json 一致；ADR-0145)。

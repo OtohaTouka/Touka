@@ -89,7 +89,22 @@ def test_one_broken_entry_does_not_reset_the_others(record: Path, broken: object
 
     assert _read(_backup(record)) == document
     assert _read(record)["claude"] == OLD["claude"]
-    assert _read(record)["gemini"]["prompt_tokens"] == 1
+    rebuilt = _read(record)["gemini"]
+    assert isinstance(rebuilt["prompt_tokens"], int)
+    assert isinstance(rebuilt["completion_tokens"], int)
+    assert isinstance(rebuilt["total_cost_usd"], float)
+
+
+def test_a_broken_count_does_not_take_the_cost_with_it(record: Path) -> None:
+    """同一個用途裡只丟壞的那一欄：花費一起歸零，總量上限就多放行一段."""
+    spent = {"prompt_tokens": None, "completion_tokens": 4, "total_cost_usd": 5.0, "note": "kept"}
+    record.write_text(json.dumps({"claude": spent}), encoding="utf-8")
+
+    _spend()
+
+    entry = _read(record)["claude"]
+    assert (entry["prompt_tokens"], entry["completion_tokens"], entry["note"]) == (1, 4, "kept")
+    assert entry["total_cost_usd"] >= 5.0
 
 
 def test_a_broken_entry_nobody_uses_now_is_not_touched(record: Path) -> None:

@@ -177,17 +177,18 @@ def _usage_so_far(path: Path, provider: str) -> dict:
     """要接著累計的統計（ADR-0361 修訂）；暫時打不開就丟例外，這次不記、舊的累計留著。
 
     整份讀不懂時先留 ``.bak`` 再從空的開始：一直不記的話，花費總量上限就不會擋了。只有這個用途
-    寫壞時（不是物件，或要累加的不是數字）只重建它，其他用途的累計不動。
+    寫壞時（不是物件，或要累加的不是數字）只丟掉壞的那幾欄，其他的累計不動。
     """
     stats = config_document.read_or_start_over(path)
     empty = dict.fromkeys((*_USAGE_KEYS, "total_cost_usd"), 0)
     entry = stats.get(provider, {})
-    if not isinstance(entry, dict) or not all(
-        isinstance(entry.get(field, 0), int | float) for field in empty
-    ):
+    good = {
+        field: value for field, value in (entry.items() if isinstance(entry, dict) else ())
+        if field not in empty or isinstance(value, int | float)
+    }
+    if good != entry:
         config_document.set_aside(path)
-        entry = {}
-    stats[provider] = empty | entry
+    stats[provider] = empty | good
     return stats
 
 
