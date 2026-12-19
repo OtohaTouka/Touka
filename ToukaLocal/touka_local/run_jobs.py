@@ -1,4 +1,4 @@
-"""跑程式的工作（ADR-0353 PR 4c-1、4c-2）：看得懂、照固定的順序核對，對了才交給 ``runs.py`` 開始。
+"""跑程式的工作（ADR-0353 PR 4c、4d）：看得懂、照固定的順序核對，對了才交給 ``runs.py`` 開始。
 
 順序不能換：第一個不過的就是回給 Touka 的原因。只有照模式決定的（審查員、YOLO）才往下走；
 網頁上按的卡片、沒有決定、格式不對都拒絕，不會退成跳視窗。要人按的等 PR 4d 的視窗，先拒絕。
@@ -28,14 +28,15 @@ from touka_local.protocol import (
     RUN_FIELDS,
     is_reportable_text,
 )
+from touka_local.run_request import RunRequest
 from touka_local.runs import Approved
 from touka_local.signing import run_signature_ok
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     from touka_local.grants import Grant, GrantBook
-    from touka_local.protocol import Job
+    from touka_local.protocol import Decision, Job
     from touka_local.run_until import RunUntil, RunWindow
     from touka_local.runs import Runs
 
@@ -125,45 +126,56 @@ class RunJobs:
         deadline = self._from.clock() + min(job.decide_within, MAX_DECISION_SECONDS)
         args = _texts(job.args)
         check_command(args["command"], args["input"])
+        # 這兩個最先記：之後停過、收回過，號碼就不一樣了。還沒有籠子的，下面會說原因
+        stops, cage = runs.stops, self._from.grants.cage_at(args["path"]) or ""
+        cage_number = self._from.until.cages.number(cage)
+        decision = self._check_stamp(job, args)
+        request = RunRequest(job, args, decision, stops, cage, cage_number)
         self._check_switch()
-        number = self._check_stamp(job, args)
+        number = decision.nonce
         self._take(number)
         asked = False
         try:
-            # 這兩個最先記：之後停過、收回過，號碼就不一樣了。還沒有籠子的，下面會說原因
-            stops, cage = runs.stops, self._from.grants.cage_at(args["path"]) or ""
-            cage_number = self._from.until.cages.number(cage)
-            window = self._check_lease(args)
-            grant = self._check_folder(args)
-            place = join(grant.path, *filter(None, args["subfolder"].split("/")))
-            check_names(args["command"], place)
-            self._check_closing()
-            runs.check_room(place)
+            window = self._check(request, runs)
             asked = True
-            if not self._from.confirm(job.id, number):
-                raise Refused("run_not_confirmed")
-            # 等 Touka 回答可能要半分鐘，人在這段時間做的事都算。要讀磁碟的先看；其他只讀
-            # 記憶體的，恢復執行之前在鎖裡再看一次
-            grant = self._check_folder(args)
-            self._check_switch()
-            self._check_closing()
-            if self._check_lease(args) != window:
-                raise Refused("run_paused")
-            if cage_number is None:
-                raise Refused("run_folder_paused")
+            return self._start(request, window, runs, deadline=deadline)
         finally:
             self._let_go(number, spent=asked)
-        assert job.decision is not None  # 驗章時已確認
+
+    def _check(self, request: RunRequest, runs: Runs) -> RunWindow:
+        """現在能不能跑。要讀磁碟的也看；不問 Touka。"""
+        args = request.args
+        window = self._check_lease(args)
+        place = self._place(self._check_folder(args), args)
+        check_names(args["command"], place)
+        self._check_closing()
+        runs.check_room(place)
+        return window
+
+    def _start(self, request: RunRequest, window: RunWindow, runs: Runs, *, deadline: float) -> str:
+        """向 Touka 確認，再看一次，開始。``window`` 是問之前看到的。"""
+        job, args = request.job, request.args
+        if not self._from.confirm(job.id, request.decision.nonce):
+            raise Refused("run_not_confirmed")
+        # 等 Touka 回答可能要半分鐘，人在這段時間做的事都算。要讀磁碟的先看；其他只讀
+        # 記憶體的，恢復執行之前在鎖裡再看一次
+        grant = self._check_folder(args)
+        self._check_switch()
+        self._check_closing()
+        if self._check_lease(args) != window:
+            raise Refused("run_paused")
+        if request.cage_number is None:
+            raise Refused("run_folder_paused")
         approved = Approved(
             job=job.id,
             lease=args["lease"],
-            number=number,
-            cage=cage,
-            cage_number=cage_number,
+            number=request.decision.nonce,
+            cage=request.cage,
+            cage_number=request.cage_number,
             window=window,
-            stops=stops,
+            stops=request.stops,
             folder=grant.path,
-            place=place,
+            place=self._place(grant, args),
             command=args["command"],
             given=args["input"],
             deadline=deadline,
@@ -173,7 +185,7 @@ class RunJobs:
                 "subfolder": args["subfolder"],
                 "command": args["command"],
                 "input": args["input"],
-                "decided_by": job.decision.decided_by,
+                "decided_by": request.decision.decided_by,
                 "soul": args["soul"],
                 "conversation": args["conversation"],
             },
@@ -186,6 +198,10 @@ class RunJobs:
                 raise Refused("run_withdrawn")
 
         return runs.start(approved, last_look)
+
+    def _place(self, grant: Grant, args: Mapping[str, str]) -> str:
+        """要跑的位置：名單上那一筆的寫法，不是 Touka 送來的。"""
+        return join(grant.path, *filter(None, args["subfolder"].split("/")))
 
     def _take(self, number: str) -> None:
         """號碼當場佔住：同一張章同時送兩次，也只有一件往下走。"""
@@ -211,8 +227,8 @@ class RunJobs:
         if self._from.closing():
             raise Refused("helper_closing")
 
-    def _check_stamp(self, job: Job, args: dict[str, str]) -> str:
-        """章與誰決定的都對，回一次性號碼。"""
+    def _check_stamp(self, job: Job, args: dict[str, str]) -> Decision:
+        """章與誰決定的都對。"""
         key = self._from.key()
         if key is None:
             raise Refused("needs_new_pairing")
@@ -220,9 +236,9 @@ class RunJobs:
             raise Refused("bad_signature")
         if job.decision.decided_by == DECIDED_BY_HELPER_PROMPT or args["reasons"]:
             raise Refused("run_needs_window")
-        return job.decision.nonce
+        return job.decision
 
-    def _check_lease(self, args: dict[str, str]) -> RunWindow:
+    def _check_lease(self, args: Mapping[str, str]) -> RunWindow:
         # 先看能不能跑、再看是哪一個租約：中間換了租約，次數一定不同
         window = self._from.until.look()
         self._check_whose(args)
@@ -230,14 +246,14 @@ class RunJobs:
             raise Refused("run_paused")
         return window
 
-    def _check_whose(self, args: dict[str, Any]) -> None:
+    def _check_whose(self, args: Mapping[str, Any]) -> None:
         lease = self._from.lease()
         if lease is None:
             raise Refused("run_no_lease")
         if lease != (args["lease"], args["account"]):
             raise Refused("run_other_lease")
 
-    def _check_folder(self, args: dict[str, str]) -> Grant:
+    def _check_folder(self, args: Mapping[str, str]) -> Grant:
         grants, name = self._from.grants, args["folder"].casefold()
         grant = next(
             (

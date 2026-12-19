@@ -766,48 +766,52 @@ class HelperService:
             self._job_slots.release()
 
     def _dispatch(self, job: Job) -> None:
+        self._answer(job.id, lambda: self._do(job))
+
+    def _answer(self, job_id: str, work: Callable[[], dict[str, Any] | None]) -> None:
+        """做一件事，把結果或為什麼不行告訴 Touka。回 None 的另外會回（等人按的、自己回了的）。"""
         try:
-            _check_supported(job)
-            if job.action == "preview":
-                self._send(job.id, result_payload("ok", data=self._preview(job)))
+            data = work()
+            if data is None:
                 return
-            if job.action == "propose":
-                if job.decision is None:
-                    self._offer(job)
-                else:
-                    self._decide(job)
-                return
-            if job.action == "request_open":
-                self._request_open(job)
-                return
-            if job.action == "revoke":
-                self._send(job.id, result_payload("ok", data=self._revoke(job)))
-                return
-            if job.action in RUN_ACTIONS:
-                self._send(job.id, result_payload("ok", data=self._run_jobs.handle(job)))
-                return
-            operations = self._operations
-            handlers = {
-                "list": operations.list,
-                "read": operations.read,
-                "create_folder": operations.create_folder,
-                "create_file": operations.create_file,
-            }
-            self._send(job.id, result_payload("ok", data=handlers[job.action](job.args)))
+            payload = result_payload("ok", data=data)
         except Refused as exc:
-            self._send(job.id, _refused_payload(exc))
+            payload = _refused_payload(exc)
         except OSError:
             logger.exception("file operation failed")
-            self._send(
-                job.id,
-                result_payload("error", code="io_error", message="The file could not be accessed."),
+            payload = result_payload(
+                "error", code="io_error", message="The file could not be accessed."
             )
         except Exception:
             logger.exception("unexpected failure")
-            self._send(
-                job.id,
-                result_payload("error", code="internal", message="The helper hit a problem."),
-            )
+            payload = result_payload("error", code="internal", message="The helper hit a problem.")
+        # 在外面送：送不出去不能說成沒有做
+        try:
+            self._send(job_id, payload)
+        except Exception:
+            logger.exception("a result could not be sent")
+
+    def _do(self, job: Job) -> dict[str, Any] | None:
+        _check_supported(job)
+        waits: dict[str, Callable[[Job], None]] = {
+            "propose": self._offer if job.decision is None else self._decide,
+            "request_open": self._request_open,
+        }
+        if job.action in waits:
+            waits[job.action](job)
+            return None
+        if job.action in RUN_ACTIONS:
+            return self._run_jobs.handle(job)
+        operations = self._operations
+        handlers = {
+            "list": operations.list,
+            "read": operations.read,
+            "create_folder": operations.create_folder,
+            "create_file": operations.create_file,
+            "preview": lambda _args: self._preview(job),
+            "revoke": lambda _args: self._revoke(job),
+        }
+        return handlers[job.action](job.args)
 
     def _use_nonce(self, job: Job) -> None:
         """開放請求與縮小名單的一次性號碼只能用一次。呼叫前要先驗過章。"""

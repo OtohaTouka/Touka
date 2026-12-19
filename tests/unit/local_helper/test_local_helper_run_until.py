@@ -59,9 +59,7 @@ def clocks() -> Clocks:
 
 @pytest.fixture
 def until(clocks: Clocks) -> RunUntil:
-    return RunUntil(
-        mono=lambda: clocks.mono, wall=lambda: clocks.wall, awake=lambda: clocks.awake
-    )
+    return RunUntil(mono=lambda: clocks.mono, wall=lambda: clocks.wall, awake=lambda: clocks.awake)
 
 
 def _all_fine(until: RunUntil, seconds: float = 600) -> None:

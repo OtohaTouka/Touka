@@ -445,9 +445,10 @@ def test_the_command_is_checked_first(helper: _Helper) -> None:
 
 
 def test_without_the_switch_every_command_needs_the_window(helper: _Helper) -> None:
-    """「照 Touka 的模式核准」沒勾：要人在小幫手的視窗按，PR 4d 才有那個視窗。"""
+    """「照 Touka 的模式核准」沒勾：要人在小幫手的視窗按。沒有對的章，連這個都不說（PR 4d）。"""
     helper.following = False
     assert helper.refusal(_run()) == "run_needs_window"
+    assert helper.refusal(_run(key=bytes(32))) == "bad_signature"
 
 
 @pytest.mark.parametrize("by", ["auto_review", "yolo"])
@@ -677,8 +678,8 @@ def test_the_first_thing_wrong_is_the_answer(helper: _Helper) -> None:
     for fixed in ("", "soul", "subfolder", "command"):
         wrong.pop(fixed, None)
         codes.append(helper.refusal(helper.run(key=bytes(32), **wrong)))
+    codes.append(helper.refusal(helper.run(**wrong)))
     helper.following = True
-    codes.append(helper.refusal(helper.run(key=bytes(32), **wrong)))
     for fixed in ("", "lease", "folder"):
         wrong.pop(fixed, None)
         codes.append(helper.refusal(helper.run(**wrong)))
@@ -696,8 +697,8 @@ def test_the_first_thing_wrong_is_the_answer(helper: _Helper) -> None:
         "bad_request",
         "bad_path",
         "run_command_size",
-        "run_needs_window",
         "bad_signature",
+        "run_needs_window",
         "run_other_lease",
         "not_open",
         "run_folder_paused",
@@ -891,6 +892,20 @@ def test_the_numbers_are_those_from_before_the_lease_was_looked_at(
     assert approved.stops == 1
     assert approved.cage_number == before
     assert (helper.runs.stops, cages.number(cage)) != (1, before)
+
+
+def test_a_stop_during_the_very_first_checks_still_counts(helper: _Helper) -> None:
+    """號碼在驗章之前就記下：之後哪一步慢，中間按的停止都看得出來（PR 4d）。"""
+
+    def slow_key() -> bytes:
+        helper.service.stop_programs()
+        return KEY
+
+    sources = replace(helper.service._run_jobs._from, key=slow_key)
+    helper.service._run_jobs = RunJobs(sources)
+    assert helper.refusal(helper.run()) == "started"
+    assert helper.runs.stops == 1
+    assert helper.runs.started[0].stops == 0
 
 
 def test_a_folder_that_was_paused_when_it_was_asked_does_not_run(helper: _Helper) -> None:

@@ -101,6 +101,14 @@ def _response(
     return PollResponse(job=job, cancelled=cancelled, host_mount_roots=mounts)
 
 
+class _CannotTell(_Client):
+    """回報結果時連線出錯。"""
+
+    def result(self, job_id: str, payload: dict[str, Any]) -> bool:
+        super().result(job_id, payload)
+        raise ProtocolError
+
+
 @pytest.fixture
 def client() -> _Client:
     return _Client()
@@ -203,6 +211,15 @@ def test_os_error_is_reported_without_the_path(service, client, fs, monkeypatch)
     assert payload["status"] == "error"
     assert payload["code"] == "io_error"
     assert "D:\\" not in payload["message"]
+
+
+def test_a_result_that_cannot_be_sent_is_not_called_a_failure(service, client, fs) -> None:
+    """已經做了，只是送不出去：不能再告訴 Touka「出錯了」，靈魂會再做一次（PR 4d）。"""
+    lost = _CannotTell()
+    service.replace_client(lost)
+    _run(service, lost, _response(_job("create_folder", {"path": "Open/New"})))
+    assert fs.exists("D:\\Open\\New")
+    assert [payload["status"] for _job_id, payload in lost.results] == ["ok"]
 
 
 def test_unexpected_error_is_reported_and_loop_survives(service, client, monkeypatch) -> None:
