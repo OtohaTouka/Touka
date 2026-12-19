@@ -627,7 +627,7 @@ tests/
 
 C2-3 的來源、正式啟動、創建試跑與演化驗證也沿用這個沙盒；決策見 ADR-0275。下表列出測試索引；Linux 案例須在 Linux 收集及執行。
 
-Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過一次，不因新增案例增加平台跳過數。容器 CI 的觸發清單目前是 **29 個路徑模式**：含 `models/mcp_isolation.py`、`services/mcp_isolation_store.py` 與 `protocols/mcp/isolated_stdio.py`，由 `tests/lint/test_isolation_ci_workflow.py` 核對。先前待重跑的執行器突變已拆成 9 項，既有驗證紀錄皆因預期防線而失敗；這不代替整批 C2-3 的 Docker／突變／9p 驗證。
+Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過一次，不因新增案例增加平台跳過數。容器 CI 的觸發清單目前是 **34 個路徑模式**：含 `models/mcp_isolation.py`、`services/mcp_isolation_store.py` 與 `protocols/mcp/isolated_stdio.py`，由 `tests/lint/test_isolation_ci_workflow.py` 核對。先前待重跑的執行器突變已拆成 9 項，既有驗證紀錄皆因預期防線而失敗；這不代替整批 C2-3 的 Docker／突變／9p 驗證。
 
 | 檔案 | 說明 |
 |------|------|

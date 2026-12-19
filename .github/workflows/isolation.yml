@@ -101,6 +101,10 @@ jobs:
                 ToukaProxy/src/utils/ports.py) changed=true ;;
                 ToukaProxy/src/models/mcp_isolation.py) changed=true ;;
                 ToukaProxy/src/services/mcp_isolation_store.py) changed=true ;;
+                ToukaProxy/src/core/*) changed=true ;;
+                ToukaProxy/src/config.py) changed=true ;;
+                ToukaProxy/src/utils/bootstrap.py) changed=true ;;
+                ToukaProxy/config/*) changed=true ;;
                 ToukaProxy/Dockerfile) changed=true ;;
                 .dockerignore) changed=true ;;
                 uv.lock) changed=true ;;
@@ -210,4 +214,10 @@ jobs:
             docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP logs --tail 80 touka-proxy
             exit 1
           fi
+          # 真的接到舊的 volume（接錯時 Docker 會播種一份新的）、沒有降級，README 第 4 節的指令照著做會成功
+          docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP exec -T touka-proxy python -c "import json; assert 'DEV_CHANNEL_OFF' not in json.load(open('config/errors.json.example', encoding='utf-8'))"
+          docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP exec -T touka-proxy python -c "import json; p='config/auth_policies.json'; d=json.load(open(p,encoding='utf-8')); d['tool_risk']['tools']['mission_tools']['actions'].update(add_tasks='safe',edit_task='safe',remove_task='safe'); json.dump(d,open(p,'w',encoding='utf-8'),ensure_ascii=False,indent=2)"
+          docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP restart touka-proxy
+          docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP up --no-deps -d --wait --wait-timeout 180 touka-proxy
+          docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP exec -T touka-proxy python -c "import json,urllib.request as u; r=json.load(u.urlopen('http://localhost:8000/health')); assert r['status'] == 'healthy', r"
           docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP stop touka-proxy
