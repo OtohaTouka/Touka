@@ -6,7 +6,11 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { McpInstallModal } from "@/components/modals/McpInstallModal";
 import { useModels } from "@/lib/providers/ModelProvider";
-import { buildInstalledEntry, hubEntryConfigKey } from "@/lib/mcp_version";
+import {
+  buildInstalledEntry,
+  dropsOldCredentials,
+  hubEntryConfigKey,
+} from "@/lib/mcp_version";
 import { McpHubServer } from "@/lib/types";
 import { EnvSettings } from "@/components/dashboard/EnvSettings";
 import {
@@ -574,6 +578,13 @@ export function SettingsView() {
         <McpInstallModal
           isOpen={selectedHubServer !== null}
           server={selectedHubServer}
+          dropsCredentials={
+            selectedHubServer !== null &&
+            dropsOldCredentials(
+              selectedHubServer,
+              mcpConfig[hubEntryConfigKey(selectedHubServer)],
+            )
+          }
           onClose={() => setSelectedHubServer(null)}
           onConfirm={handleInstallHubServer}
         />
