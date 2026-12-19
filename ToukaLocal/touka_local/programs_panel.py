@@ -84,6 +84,8 @@ class ProgramsPanel:
         area = ttk.Frame(parent)
         area.pack(fill="x")
         area.columnconfigure(0, weight=1)
+        # 一直留著一列看不見的：全部收掉的話，Tk 不會把外框縮回去，會剩一塊空白
+        ttk.Frame(area, height=1).grid(row=MAX_RUNNING + 1, column=0)
         self.title = ttk.Label(area, text=_TITLE)
         self.slots = [
             _Slot(area, at, stop, display.px(wrap - 110)) for at in range(1, MAX_RUNNING + 1)

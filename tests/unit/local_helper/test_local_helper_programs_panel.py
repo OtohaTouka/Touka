@@ -103,6 +103,18 @@ def test_lines_at_the_end_go_away(panel: Panel) -> None:
     assert panel.tick("a") == ["「run a」"]
 
 
+def test_the_whole_area_goes_away_afterwards(panel: Panel) -> None:
+    """跑完之後不能留一塊空白，把下面的一直往下推（DEV-B）。"""
+    panel.tick("a", "b")
+    area = panel.panel.title.master
+    assert area.winfo_height() > 40
+    panel.tick()
+    panel.now += EMPTY_SECONDS
+    assert panel.tick() == []
+    panel.root.update()
+    assert area.winfo_height() <= 1
+
+
 def test_one_that_is_being_stopped_says_so(panel: Panel) -> None:
     panel.tick("a")
     panel.programs = [Running("a", "run a", "ComfyUI", 5, stopping=True)]

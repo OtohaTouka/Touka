@@ -1115,6 +1115,7 @@ def test_a_press_that_has_to_wait_says_so_and_keeps_the_window(main_window) -> N
     window._approval.approve.configure(state="normal")
     window._approval.approve.invoke()
     assert "等一下再按" in window._notice.cget("text")
+    assert "等一下再按" in window._approval.hint.cget("text")
     window._sync_approval()
     assert window._approval is not None
 
@@ -1122,7 +1123,13 @@ def test_a_press_that_has_to_wait_says_so_and_keeps_the_window(main_window) -> N
 def test_what_became_of_a_command_is_said_and_only_bad_news_is_notified(main_window) -> None:
     window, _switches, _helper = main_window
     before = len(window._tray.notices)
-    for kind, loud in ((RUN_ASKING, 0), (RUN_STARTED, 0), ("run_stopped", 1), (RUN_NOT_TOLD, 2)):
+    for kind, loud in (
+        (RUN_ASKING, 0),
+        (RUN_STARTED, 0),
+        ("run_stopped", 1),
+        (RUN_NOT_TOLD, 2),
+        ("run_no_answer", 3),
+    ):
         window._service.run_notices.append((kind, "AI"))
         window._refresh_runs()
         assert window._notice.cget("text") == run_notice_text(kind, "AI")

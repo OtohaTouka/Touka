@@ -1563,7 +1563,10 @@ class MainWindow:
         try:
             self._service.approve_run(pending.job_id, pending.plan.digest)
         except Refused as exc:
-            self._say(refusal_text(exc.code))
+            text = refusal_text(exc.code)
+            self._say(text)
+            if isinstance(self._approval, RunRequestWindow):
+                self._approval.tell(text)
 
     def _approve_open(self, pending: PendingApproval) -> None:
         window = self._approval

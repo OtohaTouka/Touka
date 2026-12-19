@@ -270,8 +270,8 @@ _MODEL_MESSAGES: Final = {
         "4,000 characters together with its input, and 120 lines of input. Split it up."
     ),
     "run_windows_paused": (
-        "The user turned down several commands in a row, so the local helper is not asking about "
-        "new ones for a while. Talk to the user first."
+        "Several commands in a row were turned down or taken back, so the local helper is not "
+        "asking about new ones for a while. Talk to the user first."
     ),
     "run_rejected": "The user rejected this command. Nothing was run.",
     "run_no_answer": "The user did not answer in time. Nothing was run.",

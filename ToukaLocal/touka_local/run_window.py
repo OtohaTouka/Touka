@@ -1,7 +1,7 @@
 """要人按的指令的視窗（ADR-0353 PR 4d）。字怎麼顯示、要小心什麼在 ``run_text.py``。
 
-- 每一格都看到最後一行，「核准」才變成可以按。只看捲軸不夠：很長的一行剛畫出來時，Tk 會說已經到底。
-  格子沒有空間時看不到最後一行，就按不了。
+- 每一格都看到最後一行，「核准」才變成可以按。只看捲軸不夠：很長的一行剛畫出來時，Tk 會說已經到底；
+  視窗拉得太小時，格子會被外框切掉，它自己卻不知道。
 - 「核准」只能用滑鼠按。要變成可以按的那一刻游標已經在上面的話先不變：正在連點滑鼠時視窗跳出來，
   按下去的不是要按它。
 """
@@ -45,7 +45,7 @@ _TITLE: Final = "靈魂想在你的電腦上跑一個指令"
 _COMMAND: Final = "整個指令，交給 Windows 的命令列（cmd）跑："
 _INPUT: Final = "輸入內容，會交給這個指令；指令是 python、cmd 這類的話，這些就是要跑的程式碼："
 _NO_INPUT: Final = "沒有輸入內容。"
-_SEE_ALL: Final = "先把上面每一格看到最後，才能按「核准」。"
+_SEE_ALL: Final = "先把上面每一格看到最後，才能按「核准」。看不到的話，把視窗拉大。"
 _MOVE_AWAY: Final = "把滑鼠從「核准」上移開，再回來按。"
 _MONO: Final = "Consolas"
 _MONO_SIZE: Final = 10
@@ -98,15 +98,15 @@ class _Box:
         # 字型沒有人留著的話，Tk 會把它收掉
         self._fonts = (mono, bold)
         self.seen = False
+        self.area = area
         area.rowconfigure(row, weight=lines, minsize=mono.metrics("linespace") * _LEAST_LINES)
 
     def look(self) -> bool:
         """最後一行有沒有畫在畫面上過；看過就算數。"""
-        self.seen = self.seen or bool(
-            self.text.winfo_viewable()
-            and self.text.dlineinfo("end-1c") is not None
-            and self.text.yview()[1] >= 1.0
-        )
+        line = self.text.dlineinfo("end-1c") if self.text.winfo_viewable() else None
+        if line is not None and self.text.yview()[1] >= 1.0:
+            end = self.text.winfo_rooty() + line[1] + line[3]
+            self.seen |= end <= self.area.winfo_rooty() + self.area.winfo_height()
         return self.seen
 
 
@@ -198,6 +198,10 @@ class RunRequestWindow:
             self._can_press = True
             self.hint.configure(text="")
             self.approve.configure(state="normal")
+
+    def tell(self, text: str) -> None:
+        """按了卻沒有反應的原因。主視窗多半收著，只寫在那裡看不到。"""
+        self.hint.configure(text=text)
 
     def close(self) -> None:
         """關掉視窗。"""

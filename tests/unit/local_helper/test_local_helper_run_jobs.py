@@ -1318,6 +1318,7 @@ def test_the_window_goes_away_when_it_can_no_longer_run(helper: _Helper, what: s
     helper.service.tick()
     assert helper.gate.current is None
     assert helper.codes() == [code]
+    assert helper.told() == [code]
     assert helper.runs.started == []
 
 
@@ -1423,6 +1424,7 @@ def test_touka_taking_it_back_closes_the_window(helper: _Helper) -> None:
     helper.poll(cancelled=["job-1"])
     assert helper.gate.current is None
     assert helper.client.results == []
+    assert helper.told() == ["run_withdrawn"]
 
 
 def test_stopping_the_job_closes_the_window_and_says_so(helper: _Helper) -> None:
@@ -1525,6 +1527,37 @@ def test_nobody_there_is_not_a_no(helper: _Helper) -> None:
         _say_no(helper, "nobody")
     assert helper.service.run_paused_until is None
     assert helper.codes() == ["run_no_answer"] * 4
+    assert helper.told() == ["run_no_answer"] * 4
+
+
+def test_the_window_is_open_as_long_as_touka_waits(helper: _Helper) -> None:
+    reply = helper.run("helper_prompt")
+    reply["job"]["decide_within"] = 100.0
+    helper.ask(reply)
+    helper.clock.now += 100 - APPROVE_DELAY_SECONDS - 0.1
+    helper.service.tick()
+    assert helper.gate.current is not None
+    helper.clock.now += 0.1
+    helper.service.tick()
+    assert helper.codes() == ["run_no_answer"]
+
+
+@pytest.mark.parametrize("how", ["reject", "no answer", "gone"])
+def test_the_main_window_never_waits_for_touka(helper: _Helper, how: str) -> None:
+    """開不了執行緒也不在主視窗的執行緒上送：會卡住半分鐘，人按不到停止。"""
+    request = helper.ask()
+    helper.no_threads = True
+    if how == "reject":
+        helper.service.reject(request.job.id)
+    elif how == "gone":
+        helper.service.stop_programs()
+    else:
+        helper.clock.now += MAX_DECISION_SECONDS
+    helper.service.tick()
+    assert helper.client.results == []
+    helper.no_threads = False
+    helper.poll()
+    assert len(helper.codes()) == 1
 
 
 def test_an_approval_starts_the_count_again(helper: _Helper) -> None:

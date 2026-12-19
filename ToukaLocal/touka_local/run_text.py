@@ -76,7 +76,7 @@ READ_FIRST: Final = (
 )
 # 按了核准之後可能的原因（ADR-0353 PR 4d）
 _NOT_RUN: Final = (
-    (("run_stopped",), "你按了停止"),
+    (("run_stopped",), "你按了停止，或配對剛剛換了、失效了"),
     (("run_no_lease", "run_other_lease"), "租約結束了，或換過了"),
     (("run_paused",), "租約暫停中，或剛剛停過一下。原因在主視窗的租約那一列"),
     (
@@ -246,7 +246,7 @@ def odd_text(found: list[Piece]) -> str:
     if names:
         more = f"，還有 {len(counts) - _LISTED} 種" if len(counts) > _LISTED else ""
         lines.append(
-            "有底色的字不是鍵盤上的那個符號，有些程式會自己把它換成像的那個："
+            "黃底或紅底的字不是鍵盤上的那個符號，有些程式會自己把它換成像的那個："
             f"{'、'.join(names)}{more}。"
         )
     quiet = sum(len(piece.given) for piece in found if piece.tag == QUIET)

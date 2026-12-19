@@ -235,6 +235,13 @@ def test_the_odd_ones_are_listed_symbols_first_and_not_all() -> None:
     assert "還有 6 種" in many
 
 
+def test_a_symbol_that_acts_is_not_called_a_lookalike() -> None:
+    """藍底的就是鍵盤上的符號：說「有底色的都不是」，人會以為真的 & 沒有作用（DEV-B）。"""
+    text = odd_text(command_pieces("a & “b”"))
+    assert text.startswith("黃底或紅底的字不是鍵盤上的那個符號")
+    assert "U+0026" not in text
+
+
 def test_the_size_is_told() -> None:
     assert size_text("abc", "") == "指令 3 個字，沒有輸入內容"
     assert size_text("abc", "1\r\n2") == "指令 3 個字，輸入內容 2 行、4 個字"

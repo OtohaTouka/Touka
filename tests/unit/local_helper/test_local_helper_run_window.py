@@ -179,24 +179,33 @@ def test_every_box_has_to_be_read_to_the_end(shown: Shown, command: str, given: 
     assert shown.ready()
 
 
+_LAST = (0, 20, 9, 9, 7)
+
+
 @pytest.mark.parametrize(
-    ("viewable", "last_line", "bottom"),
-    [(0, (0, 0, 9, 9, 9), 1.0), (1, None, 1.0), (1, (0, 0, 9, 9, 9), 0.98)],
+    ("viewable", "last_line", "bottom", "top"),
+    [(0, _LAST, 1.0, 0), (1, None, 1.0, 0), (1, _LAST, 0.98, 0), (1, _LAST, 1.0, 72)],
 )
 def test_each_sign_alone_is_not_enough(
-    shown: Shown, viewable: int, last_line: tuple[int, ...] | None, bottom: float
+    shown: Shown, viewable: int, last_line: tuple[int, ...] | None, bottom: float, top: int
 ) -> None:
-    """很長的一行剛畫出來時，捲軸說已經到底；最後一行只露出一點點時，Tk 說它在畫面上。"""
+    """很長的一行剛畫出來時，捲軸說已經到底；最後一行只露出一點點時，Tk 說它在畫面上；
+
+    視窗太矮時，格子自己什麼都好，其實被外框切掉了（DEV-B）。
+    """
     box = shown.open("python a.py").boxes[0]
     box.text = SimpleNamespace(
         winfo_viewable=lambda: viewable,
         dlineinfo=lambda _index: last_line,
         yview=lambda: (0.0, bottom),
+        winfo_rooty=lambda: top,
     )
+    box.area = SimpleNamespace(winfo_rooty=lambda: 0, winfo_height=lambda: 100)
     assert not box.look()
     box.text.winfo_viewable = lambda: 1
-    box.text.dlineinfo = lambda _index: (0, 0, 9, 9, 9)
+    box.text.dlineinfo = lambda _index: _LAST
     box.text.yview = lambda: (0.0, 1.0)
+    box.text.winfo_rooty = lambda: 71
     assert box.look()
 
 
@@ -207,6 +216,37 @@ def test_a_box_without_room_is_not_seen(shown: Shown) -> None:
     assert not shown.ready()
     window.window.geometry("860x700")
     assert shown.becomes_ready()
+
+
+def test_a_box_cut_off_by_the_window_is_not_seen(shown: Shown) -> None:
+    """第一格看完了、輸入內容那格整個在外框下面：不能按，拉大才行（DEV-B 實測）。"""
+    window = shown.open("python a.py", "print(1)")
+    window.window.geometry("860x230")
+    shown.settle(0.2)
+    window.boxes[0].text.see("end")
+    window.boxes[1].text.see("end")
+    shown.settle(0.3)
+    assert not window.boxes[2].seen
+    assert not shown.ready()
+    assert "拉大" in window.hint.cget("text")
+    window.window.geometry("860x700")
+    assert shown.becomes_ready()
+
+
+def test_why_a_press_did_nothing_is_said_on_the_window(shown: Shown) -> None:
+    """主視窗多半收著：只寫在那裡的話，人會一直按，不知道為什麼沒反應（DEV-B）。"""
+    window = shown.open("python a.py")
+    assert shown.becomes_ready()
+    window.tell("等一下再按")
+    shown.settle(0.1)
+    assert window.hint.cget("text") == "等一下再按"
+
+
+def test_it_stays_on_top_with_the_focus_on_no(shown: Shown) -> None:
+    window = shown.open("python a.py")
+    shown.settle(0.1)
+    assert window.window.attributes("-topmost")
+    assert str(window.window.focus_lastfor()) == str(window.reject)
 
 
 def test_the_buttons_stay_when_the_window_is_small(shown: Shown) -> None:
