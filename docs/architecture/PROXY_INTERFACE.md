@@ -17,7 +17,7 @@
 - 端點裡升級成 `fresh`（表裡是 `action`）：`POST /ui/sessions/{id}` 把模式往上切（Manual < Auto < YOLO）、`POST /system/settings/import` 不是 `dry_run`、`POST /ui/projects/save` 新建或改 `root_path`、`POST /mcp/{name}/restart` 帶 `isolation_ack`。
 - 新端點 `POST /ui/sessions/{id}/manual`（不用驗證）：把對話切回 Manual，回 `SessionSaveResponse`（`persistence.revision` 是新版本；本來就是 Manual 不寫、回目前版本）；對話不存在 404 `SESSION_NOT_FOUND`，沒權限 403。
 - `GET /auth/step-up/status` 多 `temp_password_pending`（主機重設帶了暫時密碼、還沒改）。`/totp/begin`、`/webauthn/register/begin`、`/recovery`、`/recovery/webauthn` 也算進每處的限速（超過 429 `AUTH_STEP_UP_LOCKED`）。
-- `/ws/events` 帶 Origin 而且不是 Touka 自己的網頁就以 1008 關閉。
+- WebSocket 帶 Origin 而且不是 Touka 自己的網頁就以 1008 關閉；`/ws/events` 已拿掉（2026-12-19，ADR-0361 修訂），現在沒有 WebSocket 端點。
 - 有人打開本人驗證時，首裝流程（沒帶 Authorization 的本機請求）不發卡；帶首裝卡的請求一律 401。
 - 新錯誤碼 1126 `AUTH_STEP_UP_ENROLL_FIRST`（403）；1122～1126 有前端翻譯（`error.auth.step_up_*`）。
 
@@ -1009,7 +1009,7 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 
 ### 1.10 觀測端點認證 (P22 fix) ⭐
 - `/logs`、`/logs/recent`、`/logs/proxy`、`/memory`、`/memory/list`、`/memory/health`、`/tools`、`/tools_stats`、`/system_logs` 均需帶有效 `Depends(get_verified_identity)`。
-- 僅 `/health`、`/system_health`、`/events`、`/monitor` 列為公開（allowlist）。
+- 僅 `/health`、`/system_health`、`/monitor` 列為公開（allowlist）。
 
 ### 1.10b 韌性可觀察性 (Resilience Observability) — ADR-0078 ⭐
 - **`GET /v1/stats` 折入 `interrupted_runs`**：ToukaProxy 啟動時 `autonomy_service.scan_and_clear_interrupted()` 掃描各 agent `autonomy_log.json` 殘留的 `heartbeat_in_flight` 標記（上次當機/被關時未跑完的背景脈衝），供前端「⚠️ 上次有 N 個未完成的背景任務」通知（沿用 `daily_quota`/`background_activity` 的 fold 技巧，免改 openapi/api.ts）。

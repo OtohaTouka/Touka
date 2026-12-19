@@ -5810,31 +5810,6 @@
         ]
       }
     },
-    "/v1/events": {
-      "get": {
-        "tags": [
-          "observability"
-        ],
-        "summary": "Get Recent Events",
-        "description": "系統事件最近 100 筆。低敏感但非公開探針 → 需已驗證身分（角色不限）。",
-        "operationId": "get_recent_events_v1_events_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
     "/v1/logs/recent": {
       "get": {
         "tags": [
@@ -6222,31 +6197,6 @@
         "summary": "Get Tools Stats",
         "description": "工具詳情 (包含 MCP 動態工具)",
         "operationId": "get_tools_stats_tools_stats_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
-    "/events": {
-      "get": {
-        "tags": [
-          "observability"
-        ],
-        "summary": "Get Recent Events",
-        "description": "系統事件最近 100 筆。低敏感但非公開探針 → 需已驗證身分（角色不限）。",
-        "operationId": "get_recent_events_events_get",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -27786,6 +27736,11 @@
               }
             ],
             "title": "Server Key"
+          },
+          "keeps_credentials": {
+            "type": "boolean",
+            "title": "Keeps Credentials",
+            "default": false
           }
         },
         "type": "object",

@@ -38,8 +38,6 @@ ALLOWLIST: list[dict[str, str]] = [
     {"method": "get", "path_prefix": "/health"},
     {"method": "get", "path_prefix": "/system_health"},
     {"method": "get", "path_prefix": "/monitor"},
-    {"method": "get", "path_prefix": "/events"},
-    {"method": "websocket", "path_prefix": "/ws"},
 
     # ── 模型探索（OpenAI 相容性要求公開）───────────────────────────────────
     {"method": "get", "path_prefix": "/models"},
