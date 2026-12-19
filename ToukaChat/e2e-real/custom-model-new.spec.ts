@@ -42,13 +42,18 @@ test("新增兩個自訂模型，來回切換都還在；名稱只有假名也�
   expect(await save()).toBe("e2e_second");
   const before = sandboxCustomModelText("e2e_second", "config.json");
 
-  await add.click();
+  // 清單讀不到時頁面上沒有它，照樣蓋不掉
+  await page.route("**/ui/custom_models", (route) => route.fulfill({ status: 500, json: {} }));
+  await page.reload();
+  await open();
+  await expect(name).toHaveValue("新模型");
   await name.fill("e2e_second");
   await page.getByRole("button", { name: "Save Config" }).click();
   await expect(page.getByText("模型 ID 已存在")).toBeVisible();
   await shot(page, info, "custom-model-same-name");
   expect(sandboxCustomModelText("e2e_second", "config.json")).toBe(before);
 
+  await page.unroute("**/ui/custom_models");
   await page.reload();
   await open();
   for (const label of ["さくら", "e2e_second"]) {

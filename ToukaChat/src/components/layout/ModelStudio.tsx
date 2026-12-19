@@ -15,7 +15,7 @@ import { isSelectableBaseModel } from "@/lib/default_model";
 import { SafetySettingsGrid } from "@/components/studio/SafetySettingsGrid";
 import { SoulToolPicker } from "@/components/studio/SoulToolPicker";
 import { SystemPromptEditor } from "@/components/studio/SystemPromptEditor";
-import { logSSOTError, errorMsg, getErrorMessage, getCollisionMessage } from "@/lib/error_handler";
+import { logSSOTError, getErrorMessage, getCollisionMessage } from "@/lib/error_handler";
 import { toast } from "sonner";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
 import { useSoulToolCatalog } from "@/hooks/useSoulToolCatalog";
@@ -56,11 +56,12 @@ const DEFAULT_MODEL_CONFIG: CustomModel = {
     ]
 };
 
-/** 名稱轉 ID；沒有能用的字（只有假名、符號）時沿用原本的 ID。 */
-function toModelId(name: string, originalId?: string): string {
-    const slug = name.trim().replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5]/g, '');
-    return slug || originalId || `custom-${getSystemEpoch()}`;
+/** 名稱轉 ID；沒有能用的字（只有假名、符號）時是空字串。 */
+function toModelId(name: string): string {
+    return name.trim().replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5]/g, '');
 }
+
+const modelPath = (id: string) => `/v1/ui/custom_models/${encodeURIComponent(id)}`;
 
 export function ModelStudio() {
     const { t } = useTranslation();
@@ -68,10 +69,9 @@ export function ModelStudio() {
     const [activeModelId, setActiveModelId] = useLocalStorage<string | null>("touka_studio_active_id", null);
     const [availableBaseModels, setAvailableBaseModels] = useState<string[]>([]);
     const toolCatalog = useSoulToolCatalog(getActiveProxyUrl());
-    const [, setIsLoading] = useState(false);
+    const [isSaving, setIsSaving] = useState(false);
 
     const loadModels = useCallback(async () => {
-        setIsLoading(true);
         try {
             const proxyUrl = getActiveProxyUrl();
 
@@ -115,7 +115,6 @@ export function ModelStudio() {
             logSSOTError(err, "ModelStudio:loadModels");
             setModels([{ ...DEFAULT_MODEL_CONFIG, id: `fallback-${getSystemEpoch()}` }]);
         }
-        setIsLoading(false);
     }, []); // 只在打開頁面時讀：再讀一次會洗掉還沒存的
 
     useEffect(() => {
@@ -141,22 +140,28 @@ export function ModelStudio() {
     const saveModel = async () => {
         if (!activeModel) return;
         const proxyUrl = getActiveProxyUrl();
+        const { name } = activeModel; // 存檔途中還能打字：送出和記下的要是同一個
+        let shownId = activeModel.id;
+        /** 後端的 ID 定了，畫面跟著換；已經切去別的模型就不拉回來。 */
+        const adopt = (id: string, fields: Partial<CustomModel>) => {
+            const from = shownId;
+            shownId = id;
+            setModels(prev => prev.filter(m => m.id === from || m.id !== id)
+                .map(m => (m.id === from ? { ...m, ...fields, id, originalId: id } : m)));
+            setActiveModelId(current => (current === from ? id : current));
+        };
 
+        setIsSaving(true);
         try {
             // 職責邊界：ModelStudio 只儲存 Level 2 自訂模型 (/ui/custom_models)
             // 名稱沒改就不換 ID（ID 不一定是從名稱來的）；設定檔壞了時名稱是預設值，也不照它改。
             // 換掉 ID，舊對話就對不上了
-            const keepsId = activeModel.configProblem || activeModel.name === activeModel.savedName;
-            const targetId = (keepsId && activeModel.originalId) || toModelId(activeModel.name, activeModel.originalId);
-            // 後端把同一個 ID 的存檔當成更新：和別的同名就停下，不蓋掉它
-            if (models.some(m => m !== activeModel && [m.id, m.originalId].includes(targetId))) {
-                toast.error(errorMsg("MODEL_ALREADY_EXISTS"));
-                return;
-            }
+            const keepsId = activeModel.configProblem || name === activeModel.savedName;
+            const targetId = (!keepsId && toModelId(name)) || activeModel.originalId || activeModel.id;
 
             // 如果有原始 ID 且與目標 ID 不同，先執行更名邏輯
             if (activeModel.originalId && activeModel.originalId !== targetId) {
-                const renameRes = await fetchTouka(proxyUrl, `/v1/ui/custom_models/${activeModel.originalId}/rename`, {
+                const renameRes = await fetchTouka(proxyUrl, `${modelPath(activeModel.originalId)}/rename`, {
                     method: "POST",
                     body: JSON.stringify({ new_id: targetId })
                 });
@@ -172,13 +177,14 @@ export function ModelStudio() {
                     return;
                 }
                 // 改名成功就記下後端的新 ID：接下來的存檔失敗時，重試不會再送一次舊→新的改名（舊審查報告丙-2）
-                setModels(prev => prev.map(m => (m.id === activeModel.id ? { ...m, originalId: targetId, savedName: undefined } : m)));
+                adopt(targetId, { savedName: undefined });
             }
 
-            const saveRes = await fetchTouka(proxyUrl, `/v1/ui/custom_models/${targetId}`, {
+            const saveRes = await fetchTouka(proxyUrl, modelPath(targetId), {
                 method: "POST",
                 body: JSON.stringify({
-                    name: activeModel.name,
+                    create_only: !activeModel.originalId, // 和既有的同名時由後端擋下，不蓋掉它
+                    name,
                     description: activeModel.description,
                     systemPrompt: activeModel.systemPrompt,
                     config: {
@@ -197,9 +203,7 @@ export function ModelStudio() {
                 return;
             }
 
-            const stored = { id: targetId, originalId: targetId, savedName: activeModel.name, configProblem: null };
-            setModels(prev => prev.map(m => (m.id === activeModel.id ? { ...m, ...stored } : m)));
-            if (targetId !== activeModel.id) setActiveModelId(targetId);
+            adopt(targetId, { savedName: name, configProblem: null });
 
             // 通知系統刷新模型列表
             window.dispatchEvent(new CustomEvent("touka_refresh_models"));
@@ -207,6 +211,8 @@ export function ModelStudio() {
         } catch (err) {
             logSSOTError(err, "ModelStudio:saveModel");
             toast.error(await getErrorMessage(err, "CONFIG_SAVE_FAILED"));
+        } finally {
+            setIsSaving(false);
         }
     };
 
@@ -218,7 +224,7 @@ export function ModelStudio() {
             if (savedId) {
                 const proxyUrl = getActiveProxyUrl();
                 // 職責邊界：ModelStudio 只刪除 Level 2 自訂模型
-                const res = await fetchTouka(proxyUrl, `/v1/ui/custom_models/${savedId}`, { method: "DELETE" });
+                const res = await fetchTouka(proxyUrl, modelPath(savedId), { method: "DELETE" });
                 // 404：已經被刪掉了（例如別的分頁），照樣從畫面拿掉
                 if (!res.ok && res.status !== 404) {
                     toast.error(await getErrorMessage(res, "MODEL_DELETE_FAILED"));
@@ -232,15 +238,10 @@ export function ModelStudio() {
             return;
         }
 
-        const filtered = models.filter(m => m.id !== id);
-        if (filtered.length === 0) {
-            const fallbackModel = { ...DEFAULT_MODEL_CONFIG, id: "model-" + getSystemEpoch() };
-            setModels([fallbackModel]);
-            setActiveModelId(fallbackModel.id);
-        } else {
-            setModels(filtered);
-            if (activeModelId === id) setActiveModelId(filtered[0].id);
-        }
+        setModels(prev => {
+            const rest = prev.filter(m => m.id !== id);
+            return rest.length > 0 ? rest : [{ ...DEFAULT_MODEL_CONFIG, id: `custom-${getSystemEpoch()}` }];
+        });
     };
 
     if (!activeModel) return null;
@@ -265,8 +266,8 @@ export function ModelStudio() {
                         </select>
                     </div>
                     <button onClick={() => {
-                        // 新建立時給予暫時的唯一 ID，儲存時會再依據名稱轉換
-                        const newId = `temp-${getSystemEpoch()}`;
+                        // 新建立時給予唯一 ID，儲存時會再依據名稱轉換；名稱轉不出來就用它
+                        const newId = `custom-${getSystemEpoch()}`;
                         const newM = { ...DEFAULT_MODEL_CONFIG, id: newId, name: t("layout.model_studio.new_custom_model_name") };
                         setModels([newM, ...models]);
                         setActiveModelId(newId);
@@ -274,7 +275,7 @@ export function ModelStudio() {
                 </div>
                 
                 <div className="flex items-center gap-3">
-                    <button onClick={saveModel} disabled={activeModel.configProblem === "locked"} className="flex items-center gap-2 px-5 py-2 bg-primary-button text-primary-foreground rounded-xl text-xs font-black uppercase tracking-widest hover:opacity-90 disabled:opacity-50 shadow-lg shadow-primary/20 transition-all"><Save className="w-4 h-4" /> Save Config</button>
+                    <button onClick={saveModel} disabled={isSaving || activeModel.configProblem === "locked"} className="flex items-center gap-2 px-5 py-2 bg-primary-button text-primary-foreground rounded-xl text-xs font-black uppercase tracking-widest hover:opacity-90 disabled:opacity-50 shadow-lg shadow-primary/20 transition-all"><Save className="w-4 h-4" /> Save Config</button>
                     <button onClick={() => deleteModel(activeModel.id)} className="p-2 text-muted-foreground hover:text-status-error hover:bg-status-error/10 rounded-xl transition-all"><Trash2 className="w-5 h-5" /></button>
                 </div>
             </header>
