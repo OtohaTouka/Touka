@@ -508,7 +508,7 @@ def _listed(identity: AgentIdentity) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("how", _BROKEN)
-def test_a_broken_config_is_marked_and_saving_rebuilds_it(human_admin, how):
+def test_a_broken_config_is_marked_and_saving_rebuilds_it(human_admin, caplog, how):
     soul_dir = _soul(CHOSEN, CHOSEN)
     assert _listed(human_admin)["config_problem"] is None
     (soul_dir / "config.json").write_bytes(_BROKEN[how])
@@ -516,6 +516,9 @@ def test_a_broken_config_is_marked_and_saving_rebuilds_it(human_admin, how):
     listed = _listed(human_admin)
     assert (listed["config"], listed["config_problem"]) == ({}, "broken")
     assert listed["persona"] == "舊人格"
+    # 紀錄說得出是哪一個靈魂，也不說「不會改寫」：存檔就會重建
+    assert f"{SOUL}/config.json" in caplog.text
+    assert "refusing to rewrite" not in caplog.text
 
     assert _save(human_admin, CHOSEN).status_code == 200
     assert _listed(human_admin)["config_problem"] is None

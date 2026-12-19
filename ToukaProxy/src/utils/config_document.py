@@ -55,11 +55,15 @@ def first_problem(error: ValidationError) -> tuple[str, str]:
     return place(found["loc"]), found["type"]
 
 
+def _label(path: Path | str) -> str:
+    """紀錄裡怎麼稱呼一個檔：帶上一層資料夾，才看得出是哪一個靈魂或模型的 ``config.json``."""
+    return "/".join(Path(path).parts[-2:])
+
+
 def unreadable(path: Path | str, where: str) -> ToukaException:
     """固定的「這個檔的內容讀不懂」錯誤."""
-    name = Path(path).name
-    logger.warning("AUDIT: %s cannot be understood (%s); refusing to rewrite it", name, where)
-    return ToukaException(ErrorCode.CONFIG_UNREADABLE, file=name, where=where)
+    logger.warning("AUDIT: %s cannot be understood (%s)", _label(path), where)
+    return ToukaException(ErrorCode.CONFIG_UNREADABLE, file=Path(path).name, where=where)
 
 
 def read_for_update(
@@ -73,8 +77,7 @@ def read_for_update(
     except UnicodeDecodeError:
         raise unreadable(path, TOP_LEVEL) from None
     except OSError as exc:
-        name = Path(path).name
-        logger.warning("AUDIT: %s exists but cannot be read; refusing to rewrite it", name)
+        logger.warning("AUDIT: %s exists but cannot be read; leaving it alone", _label(path))
         raise ToukaException(ErrorCode.PERSISTENCE_ERROR) from exc
     try:
         document = json.loads(text)
@@ -118,7 +121,10 @@ def read_for_page(path: Path | str) -> tuple[dict[str, Any], str | None]:
         document = read_for_update(path)
     except ToukaException as exc:
         return {}, "broken" if exc.code is ErrorCode.CONFIG_UNREADABLE else "locked"
-    return ({}, "broken") if _too_deep(document) else (document, None)
+    if _too_deep(document):
+        logger.warning("AUDIT: %s is nested too deeply to show", _label(path))
+        return {}, "broken"
+    return document, None
 
 
 def _too_deep(document: dict[str, Any]) -> bool:
