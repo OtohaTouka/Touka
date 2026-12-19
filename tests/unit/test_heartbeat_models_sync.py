@@ -96,6 +96,7 @@ def test_error_generator_uses_shipped_source_and_owned_outputs(
     monkeypatch.setattr(sync_errors, "ERRORS_JSON", source)
     monkeypatch.setattr(sync_errors, "TS_OUTPUT", tmp_path / "errors.ts")
     monkeypatch.setattr(sync_errors, "HEARTBEAT_OUTPUT", tmp_path / "error_codes.py")
+    monkeypatch.setattr(sync_errors, "PROXY_OUTPUT", tmp_path / "error_definitions.json")
     monkeypatch.setattr(Path, "open", guarded_open)
     sync_errors.sync()
     assert (tmp_path / "errors.ts").read_bytes() == (
@@ -104,6 +105,9 @@ def test_error_generator_uses_shipped_source_and_owned_outputs(
     assert (tmp_path / "error_codes.py").read_bytes() == (
         ROOT / "ToukaHeartbeat/error_codes.py"
     ).read_bytes()
+    assert (tmp_path / "error_definitions.json").read_bytes() == (
+        exceptions.SHIPPED_ERRORS_PATH.read_bytes()
+    )
 
 
 def test_existing_registry_receives_missing_shipped_codes_only_in_memory(
@@ -116,7 +120,7 @@ def test_existing_registry_receives_missing_shipped_codes_only_in_memory(
     example = tmp_path / "errors.json.example"
     example.write_bytes((ROOT / "ToukaProxy/config/errors.json.example").read_bytes())
     monkeypatch.setattr(exceptions, "ERRORS_JSON_PATH", existing)
-    monkeypatch.setattr(exceptions, "ERRORS_EXAMPLE_PATH", example, raising=False)
+    monkeypatch.setattr(exceptions, "SHIPPED_ERRORS_PATH", example)
     loaded = exceptions.load_error_definitions()
     assert loaded["SYSTEM_ERROR"] == override
     assert loaded.get("HEARTBEAT_REVISION_CONFLICT") == ERRORS["HEARTBEAT_REVISION_CONFLICT"]
@@ -138,8 +142,7 @@ def test_missing_selected_registry_never_probes_default_private_config(
         return real_exists(path)
 
     monkeypatch.setattr(exceptions, "ERRORS_JSON_PATH", selected)
-    monkeypatch.setattr(exceptions, "ERRORS_EXAMPLE_PATH", example)
-    monkeypatch.setattr(exceptions, "PROXY_ROOT", tmp_path / "default")
+    monkeypatch.setattr(exceptions, "SHIPPED_ERRORS_PATH", example)
     monkeypatch.setattr(Path, "exists", guarded_exists)
     assert exceptions.load_error_definitions() == json.loads(example.read_bytes())
 

@@ -492,7 +492,7 @@
 | revision／jobs協調 | `ToukaHeartbeat/schedule_service.py` | 同一transaction lock、precise job snapshot／補償 |
 | token解析 | `ToukaHeartbeat/token_provider.py` | 管理／trigger／client共用；不宣稱遠端ready |
 | 真人排程權限與上游 | `ToukaProxy/src/services/heartbeat_schedule_bridge.py` | human route／old-new owner／If-Match CAS；系統清理 `delete_for_agent`（刪、建靈魂時用，ADR-0326） |
-| 出貨錯誤定義 | `ToukaProxy/config/errors.json.example` | sync_errors生成HB／Chat；Proxy既有registry缺項in-memory補齊 |
+| 出貨錯誤定義 | `ToukaProxy/config/errors.json.example` | sync_errors 生成 HB、Chat 與 Proxy 的 `src/core/error_definitions.json`（不讀設定資料夾的範本，ADR-0140）；Proxy 既有 registry 缺項 in-memory 補齊 |
 | 安全設定來源驗證 | Guard32的required examples＋fallback | 不讀取私有現場設定 |
 | 出貨技能MCP宣告 | Guard37的SHIPPED_MCP_DECLARATIONS | required hub example；不glob未列宣告 |
 | 前端 CI | `.github/workflows/native-tool-contracts.yml` 的 `frontend` job；最後一步從 repo 根目錄跑 ESLint 棘輪 Guard #35（ADR-0278） | 每次 PR／push 都跑，不做影響判斷；`tests/lint/test_ci_pr_checks.py` 釘住 Guard #35 那一步 |
