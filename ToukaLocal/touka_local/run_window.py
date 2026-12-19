@@ -53,6 +53,11 @@ _MONO_SIZE: Final = 10
 _FOLD_CHARS: Final = "00000"
 # 一格最少留幾行的高度
 _LEAST_LINES: Final = 2
+# 高度不到寬度的這麼多倍時，兩個箭頭就快把捲軸佔滿，滑塊會缺一截：收掉箭頭
+_SHORT_BAR_SQUARES: Final = 4
+_SHORT_BAR: Final = "Short.Vertical.TScrollbar"
+_THUMB: Final = ("Vertical.Scrollbar.thumb", {"expand": 1, "sticky": "nswe"})
+_SHORT_BAR_PARTS: Final = [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [_THUMB]})]
 # 字色和底色一起設：高對比的佈景也看得到
 _LOOKS: Final = {
     ACTS: {"foreground": "#000000", "background": "#bcd8ff"},
@@ -69,8 +74,10 @@ class _Box:
     def __init__(self, area: ttk.Frame, row: int, found: list[Piece], lines: int) -> None:
         holder = ttk.Frame(area)
         holder.grid(row=row, column=0, sticky="nsew", pady=(0, 6))
-        scrollbar = ttk.Scrollbar(holder, orient="vertical")
-        scrollbar.pack(side="right", fill="y")
+        ttk.Style(area).layout(_SHORT_BAR, _SHORT_BAR_PARTS)
+        self.scrollbar = ttk.Scrollbar(holder, orient="vertical")
+        self.scrollbar.pack(side="right", fill="y")
+        self.scrollbar.bind("<Configure>", self._fit_bar)
         mono = _mono_font(area)
         self.text = tk.Text(
             holder,
@@ -80,9 +87,9 @@ class _Box:
             font=mono,
             foreground="#000000",
             background="#ffffff",
-            yscrollcommand=scrollbar.set,
+            yscrollcommand=self.scrollbar.set,
         )
-        scrollbar.configure(command=self.text.yview)
+        self.scrollbar.configure(command=self.text.yview)
         self.text.pack(side="left", fill="both", expand=True)
         bold = mono.copy()
         bold.configure(weight="bold")
@@ -100,6 +107,10 @@ class _Box:
         self.seen = False
         self.area = area
         area.rowconfigure(row, weight=lines, minsize=mono.metrics("linespace") * _LEAST_LINES)
+
+    def _fit_bar(self, event: tk.Event[ttk.Scrollbar]) -> None:
+        short = event.height < event.width * _SHORT_BAR_SQUARES
+        self.scrollbar.configure(style=_SHORT_BAR if short else "")
 
     def look(self) -> bool:
         """最後一行有沒有畫在畫面上過；看過就算數。"""
