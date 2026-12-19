@@ -248,6 +248,23 @@ def test_without_a_key_or_switched_off_the_window_opens(
     assert gate.current is not None and gate.current.reason == "not_following"
 
 
+def test_while_windows_are_paused_only_the_mode_still_moves_files(
+    service, client, fs, gate, switches: _Switches, trash
+) -> None:
+    """停收只擋跳視窗：改成要人按的回「先不問」，執行的位置要放掉；照模式的照做。"""
+    for _ in range(3):
+        service._count_ask_miss()
+    fs.add_file("D:\\Open\\a.txt")
+    switches.following = False
+    payload = _decide(service, client, _signed(_preview(service, client)))
+    assert payload["code"] == "asks_paused"
+    assert (gate.current, service.running, trash.sent) == (None, False, [])
+    switches.following = True
+    payload = _decide(service, client, _signed(_preview(service, client), job_id="d2"), "d2")
+    assert payload["status"] == "ok"
+    assert len(trash.sent) == 1
+
+
 def test_a_floor_opens_the_window_and_a_person_can_still_approve(
     service, client, fs, gate, clock, trash
 ) -> None:

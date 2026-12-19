@@ -16,9 +16,9 @@ import pytest
 from touka_local import tray, view
 from touka_local.lease import LEASE_NO_CONTACT, LeaseStatus
 from touka_local.presence import (
+    REASON_ASKS_PAUSED,
     REASON_OPEN_PAUSED,
     REASON_RECORDS_UNREADABLE,
-    REASON_RUNS_PAUSED,
     attention_reasons,
 )
 from touka_local.service import (
@@ -82,7 +82,7 @@ def _attention() -> tuple[str, ...]:
         found |= attention_reasons(
             state=state,
             open_paused=True,
-            runs_paused=True,
+            asks_paused=True,
             records_readable=False,
             folder_problem=True,
         )
@@ -325,7 +325,7 @@ def test_long_states_get_a_short_tooltip(state: str, short: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "reason", [REASON_OPEN_PAUSED, REASON_RECORDS_UNREADABLE, REASON_RUNS_PAUSED]
+    "reason", [REASON_OPEN_PAUSED, REASON_RECORDS_UNREADABLE, REASON_ASKS_PAUSED]
 )
 @pytest.mark.parametrize("state", [STATE_ONLINE, STATE_UPGRADE_NEEDED])
 def test_other_conditions_ask_for_a_look(state: str, reason: str) -> None:

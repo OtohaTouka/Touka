@@ -1139,24 +1139,24 @@ def test_what_became_of_a_command_is_said_and_only_bad_news_is_notified(main_win
 
 def test_one_button_resumes_both_kinds(main_window) -> None:
     window, _switches, _helper = main_window
-    for pause in (window._service._open_pause, window._service._run_pause):
+    for pause in (window._service._open_pause, window._service._ask_pause):
         for _ in range(3):
             pause.missed(time.monotonic())
     window._refresh_open_requests()
     text = window._pause_label.cget("text")
     assert "開放請求" in text
-    assert "照模式核准的照跑" in text
+    assert "照模式核准的照做" in text
     assert window._resume.winfo_manager() == "pack"
     window._resume.invoke()
     assert window._pause_label.cget("text") == ""
-    assert window._service.run_paused_until is None
+    assert window._service.asks_paused_until is None
     assert window._resume.winfo_manager() == ""
 
 
 def test_the_stop_buttons_are_never_pushed_out(shown_window, monkeypatch) -> None:
     """提醒全部都在、四個程式都在跑：每一個「停止」都還按得到。"""
     window, _requests = shown_window
-    for name in ("open_paused_until", "run_paused_until"):
+    for name in ("open_paused_until", "asks_paused_until"):
         later = property(lambda _self: time.monotonic() + 300)
         monkeypatch.setattr(HelperService, name, later)
     window._service.state = "touka_older"
