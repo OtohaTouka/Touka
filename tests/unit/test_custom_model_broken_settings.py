@@ -102,6 +102,20 @@ def test_an_emoji_is_not_a_half_character(client: TestClient, folder: Path) -> N
     assert (row["name"], row["config_problem"]) == ("\U0001f319 Touka", None)
 
 
+def test_a_new_model_does_not_replace_one_that_exists(client: TestClient, folder: Path) -> None:
+    """頁面的清單可能是舊的：說是新建的就由後端擋，不能蓋掉既有的."""
+    before = (folder / "config.json").read_bytes()
+    body = {"name": "Again", "systemPrompt": "new prompt", "config": {}}
+
+    refused = client.post(f"/ui/custom_models/{MODEL.agent_id}", json={**body, "create_only": True})
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (409, "MODEL_ALREADY_EXISTS")
+    assert (folder / "config.json").read_bytes() == before
+
+    updated = client.post(f"/ui/custom_models/{MODEL.agent_id}", json=body)
+    assert updated.status_code == 200, updated.text
+    assert _rows(client)[MODEL.agent_id]["name"] == "Again"
+
+
 def test_an_ordinary_save_leaves_no_backup(client: TestClient, folder: Path) -> None:
     assert _save(client).status_code == 200
     assert not (folder / "config.json.bak").exists()
