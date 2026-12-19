@@ -18,11 +18,13 @@ Touka 驗過的 schema 與 SDK 驗證工具結果時用的不是同一份（GHSA
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
 
+import httpx2
 import pytest
 from mcp.shared.exceptions import MCPError
 from src.core.circuit_breaker import BreakerNeutralError, CircuitBreaker, CircuitState
@@ -243,6 +245,30 @@ async def test_icon_only_issues_never_block_the_call(url, icon, code):
 
     assert outcome.is_error is False
     assert session.calls == ["probe"]
+
+
+@pytest.mark.parametrize("error", [httpx2.ConnectError("x"), httpx2.ReadTimeout("x")])
+async def test_an_icon_host_that_does_not_answer_costs_one_try(error):
+    """工具一個都不能少（以前整份清單都不見），也不能每張圖都等到逾時；下次重新試."""
+    tries: list[str] = []
+
+    async def _down(url: str, _headers: dict[str, str]) -> tuple[int, str, bytes]:
+        tries.append(url)
+        raise error
+
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0dIHDR" + b"\x00\x00\x00\x10" * 2 + b"\x00" * 9
+    inline = {"src": f"data:image/png;base64,{base64.b64encode(png).decode('ascii')}"}
+    remote = [{"src": f"https://mcp.example.test/{n}.png"} for n in range(2)]
+    tools = [_tool(f"t{n}", icons=[*remote, inline]) for n in range(3)]
+    manager = _manager(_Session(tools), url="https://mcp.example.test/mcp")
+    manager._icon_service = McpIconService(fetch=_down)
+
+    for listing in (1, 2):
+        catalog = await manager.list_server_tool_descriptors("srv", request_context=_context())
+        assert [tool.name for tool in catalog.items] == ["t0", "t1", "t2"]
+        assert [len(tool.icons) for tool in catalog.items] == [1, 1, 1]  # 內嵌的圖不用連線
+        assert [issue.code for issue in catalog.issues] == ["McpIcon:unreachable"] * 6
+        assert len(tries) == listing
 
 
 async def test_refusals_do_not_trip_the_breaker_or_record_errors():

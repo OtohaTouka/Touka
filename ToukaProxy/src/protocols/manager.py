@@ -59,7 +59,7 @@ from src.protocols.mcp.header_policy import (
     inspect_tool_header_policy,
     validate_header_arguments,
 )
-from src.protocols.mcp.icons import McpIconService
+from src.protocols.mcp.icons import ICON_HOST_UNREACHABLE, McpIconService
 from src.protocols.mcp.interaction import InProcessMcpInteractionBroker
 from src.protocols.mcp.mrtr import (
     McpMrtrAuthorizationError,
@@ -886,6 +886,7 @@ class ProtocolManager:
         icons, icon_issues = await self._icon_service.sanitize_icons(
             descriptor.icons,
             server_url=config.url,
+            host_down=any(i.code == f"McpIcon:{ICON_HOST_UNREACHABLE}" for i in issues),
         )
         issues.extend(
             McpCatalogIssue(

@@ -962,3 +962,200 @@ async def test_admin_can_explicitly_reconcile_exact_present_profile_rollback(
         expires_at=110.0,
     )
     await permits.release(permit.permit_id)
+
+
+# ── 寫到一半出錯後，由管理員確認「到底做完了沒」：只有真的是那個狀態才能結案 ────────
+# 這裡的出錯是程式內丟例外；程序整個被砍是另一回事，鎖沒人放（還沒處理，ADR-0207 的功能關著）。
+
+
+class _Broken(Exception):
+    """寫到一半出錯."""
+
+
+async def _break(*_args: Any, **_kwargs: Any) -> None:
+    raise _Broken
+
+
+async def _confirm(control: WorkloadOAuthControlService, resolution: str) -> Any:
+    [blocker] = await control.recovery_status()
+    return await control.reconcile_transition(
+        operation_id=blocker.recovery_id,
+        resolution=resolution,
+        actor_id="admin-2",
+        request_id="reconcile",
+    )
+
+
+async def _refused(control: WorkloadOAuthControlService, *resolutions: str) -> None:
+    for resolution in resolutions:
+        with pytest.raises(WorkloadControlDenied):
+            await _confirm(control, resolution)
+        assert len(await control.recovery_status()) == 1, "被拒絕的確認不能順便結案"
+
+
+async def _profile_deletion_that_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    control, _store, _permits, _runtime = await _control_with_real_permits(
+        tmp_path, release_on_cancel=False
+    )
+    await control.put_profile(_profile(), actor_id="admin-1", request_id="create")
+    with monkeypatch.context() as patch:
+        patch.setattr(control._profiles, "delete", _break)
+        with pytest.raises(_Broken):
+            await control.delete_profile(
+                profile_id="calendar-workload",
+                expected_generation=1,
+                actor_id="admin-1",
+                request_id="delete",
+            )
+    return control
+
+
+async def test_a_deletion_that_did_not_happen_cannot_be_confirmed_as_done(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """設定還在，就不能說「已經刪掉了」；看不懂的選項也不算數."""
+    control = await _profile_deletion_that_failed(tmp_path, monkeypatch)
+
+    await _refused(control, "confirm_absent", "confirm_whatever", "")
+
+    assert [p.profile_id for p in await control.list_profiles()] == ["calendar-workload"]
+
+
+async def test_a_deletion_that_did_happen_can_be_confirmed_and_not_undone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    control = await _profile_deletion_that_failed(tmp_path, monkeypatch)
+    await control._profiles.delete(
+        "calendar-workload", expected_generation=1, version="1.0.0", author="admin-1"
+    )
+
+    await _refused(control, "confirm_present")
+    result = await _confirm(control, "confirm_absent")
+
+    assert (result.status, await control.recovery_status()) == ("completed", [])
+
+
+async def test_a_profile_that_changed_since_the_failure_is_not_the_one_to_confirm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """名字一樣、內容或版本不同：不是當時那一份，不能拿來結案."""
+    control = await _profile_deletion_that_failed(tmp_path, monkeypatch)
+    real = await control._profiles.get("calendar-workload")
+    for other in (
+        real.model_copy(update={"generation": real.generation + 1}),
+        real.model_copy(update={"requested_scopes": frozenset({"calendar.write"})}),
+    ):
+
+        async def _get(_profile_id: str, found: Any = other) -> Any:
+            return found
+
+        with monkeypatch.context() as patch:
+            patch.setattr(control._profiles, "get", _get)
+            await _refused(control, "confirm_present")
+
+
+@pytest.mark.parametrize("failed_at", ["document", "mirror"])
+async def test_a_delegation_that_is_only_half_written_cannot_be_confirmed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failed_at: str
+) -> None:
+    """建立委託要寫兩處：少任何一處都不能說「在」.
+
+    兩處都沒寫成時，確認「不在」現在也會被拒、沒有出路；那是已知缺口，不在這裡釘住。
+    """
+    control, store = await _control(tmp_path)
+    where = {"document": (control._delegations, "put"), "mirror": (store, "activate_delegation")}
+    with monkeypatch.context() as patch:
+        patch.setattr(*where[failed_at], _break)
+        with pytest.raises(_Broken):
+            await _put_delegation(control)
+
+    await _refused(control, "confirm_present")
+    if failed_at == "mirror":  # 文件已經寫了，不能說「不在」
+        await _refused(control, "confirm_absent")
+
+
+async def test_a_replacement_that_failed_leaves_the_old_delegation_neither_gone_nor_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """換成新的委託時出錯，舊的還在：不能說「不在」，也不能把舊的當成新的."""
+    control, _store = await _control(tmp_path)
+    old = await _put_delegation(control)
+    with monkeypatch.context() as patch:
+        patch.setattr(control._delegations, "put", _break)
+        with pytest.raises(_Broken):
+            await _put_delegation(control)
+
+    await _refused(control, "confirm_absent", "confirm_present")
+
+    assert await control._delegations.get("delegation-1") == old
+
+
+async def test_a_delegation_with_other_contents_is_not_the_one_to_confirm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """兩處都對得上，但內容不是當時要寫的那一份：不能拿來結案."""
+    control, store = await _control(tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "confirm_authority_transition", _break)
+        with pytest.raises(_Broken):
+            await _put_delegation(control)
+    real = await control._delegations.get("delegation-1")
+    other = real.model_copy(update={"raw_tool_name": "calendar.write"})
+
+    async def _other(_delegation_id: str) -> Any:
+        return other
+
+    async def _same(record: Any) -> bool:
+        return record is other
+
+    with monkeypatch.context() as patch:
+        patch.setattr(control._delegations, "get", _other)
+        patch.setattr(store, "delegation_mirror_matches", _same)
+        await _refused(control, "confirm_present")
+
+
+async def test_a_confirmation_that_failed_can_be_tried_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """結案時存不進去：鎖要放掉，再按一次就能完成."""
+    control = await _profile_deletion_that_failed(tmp_path, monkeypatch)
+    await control._profiles.delete(
+        "calendar-workload", expected_generation=1, version="1.0.0", author="admin-1"
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(control._store, "reconcile_authority_transition", _break)
+        with pytest.raises(_Broken):
+            await _confirm(control, "confirm_absent")
+    assert control._mutation_coordinator.pending_fence_id is None
+
+    result = await _confirm(control, "confirm_absent")
+
+    assert (result.status, await control.recovery_status()) == ("completed", [])
+
+
+async def test_a_delegation_written_in_both_places_can_be_confirmed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    control, store = await _control(tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "confirm_authority_transition", _break)
+        with pytest.raises(_Broken):
+            await _put_delegation(control)
+
+    result = await _confirm(control, "confirm_present")
+
+    assert (result.status, await control.recovery_status()) == ("active", [])
+
+
+async def _put_delegation(control: WorkloadOAuthControlService) -> Any:
+    return await control.put_delegation(
+        delegation_id="delegation-1",
+        owner_user_id="owner-1",
+        execution_agent_id="Alice",
+        installation_id="calendar",
+        installation_generation=4,
+        raw_tool_name="calendar.read",
+        required_scopes=frozenset({"calendar.read"}),
+        expires_at=200.0,
+        request_id="delegation-request",
+    )

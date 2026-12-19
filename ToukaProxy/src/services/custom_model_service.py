@@ -36,6 +36,8 @@ class CustomModelService:
                 config = json.loads(config_raw)
             except Exception:
                 logger.exception(f"Error parsing config.json for {identity.agent_id}")
+            if not isinstance(config, dict):
+                logger.error("config.json of %s is not a JSON object", identity.agent_id)
 
         return system_prompt, config
 
