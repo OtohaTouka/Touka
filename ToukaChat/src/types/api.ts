@@ -10079,6 +10079,12 @@ export interface components {
             config?: {
                 [key: string]: unknown;
             };
+            /**
+             * Create Only
+             * @description 只新建：已有同一個 ID 時回 409，不更新它
+             * @default false
+             */
+            create_only: boolean;
         };
         /**
          * DayCount

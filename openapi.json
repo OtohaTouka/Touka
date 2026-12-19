@@ -23942,6 +23942,12 @@
             "type": "object",
             "title": "Config",
             "description": "底層配置"
+          },
+          "create_only": {
+            "type": "boolean",
+            "title": "Create Only",
+            "description": "只新建：已有同一個 ID 時回 409，不更新它",
+            "default": false
           }
         },
         "type": "object",

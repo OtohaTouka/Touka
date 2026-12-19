@@ -21,6 +21,7 @@ class CustomModelUpdateRequest(BaseModel):
     description: str | None = ""
     systemPrompt: str = Field(..., description="自定義系統指令 (Persona)")
     config: dict[str, Any] = Field(default_factory=dict, description="底層配置")
+    create_only: bool = Field(False, description="只新建：已有同一個 ID 時回 409，不更新它")
 
 class CustomModelRenameRequest(BaseModel):
     """自定義模型重命名的請求模型"""

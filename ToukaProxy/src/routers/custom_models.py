@@ -261,6 +261,8 @@ async def update_custom_model(
         # IDOR fix: if the custom model already exists, verify that the caller owns it
         if exists:
             _validate_model_access(temp_id, _identity)
+            if data.create_only:
+                raise ToukaException(ErrorCode.MODEL_ALREADY_EXISTS, model_id=model_id)
         else:
             _validate_new_model_id(temp_id)
             await _assert_collection_free(temp_id)
