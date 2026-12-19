@@ -304,9 +304,8 @@ class AgentService:
         if models_data:
             try:
                 for model in models_data.get("models", []):
-                    m_id = model.get("id") if isinstance(model, dict) else None
-                    if not isinstance(m_id, str):  # 一筆寫壞，不能連後面的都不處理
-                        continue
+                    # 一筆寫壞時編號是空的，下面都對不上；後面的照樣處理
+                    m_id = str(model.get("id") or "") if isinstance(model, dict) else ""
                     if m_id == "ToukaGroup":
                         agents_map[m_id] = {
                             "id": m_id,
