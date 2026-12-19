@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -22,11 +23,13 @@ from touka_local.cage_folder import (
     CHECK,
     HOLD,
     Progress,
+    SharedFolder,
     cage_sid,
     item_check,
     lock_folder,
     new_cage_name,
     permission_table,
+    place_to_run,
     tidy_folder,
 )
 from touka_local.cages import WHOLE_FOLDER, CageKeeper, OpenStopped, cage_is_ready
@@ -404,6 +407,57 @@ def test_in_use_is_told_apart_from_unreadable(place) -> None:
     with pytest.raises(OSError) as caught, place.api.open_item(str(place.root / "none"), CHECK):
         pass
     assert not isinstance(caught.value, InUse)
+
+
+def test_only_the_shared_folder_is_opened_to_the_cages(place) -> None:
+    """設錯一層，配對的權杖就開放出去了：上一層與隔壁一個字都不能變。"""
+    home = place.root
+    secret = home / "pairing.json"
+    secret.write_text("secret", encoding="utf-8")
+    place.put(home, place.closed.root)
+    untouched = [home.parent, home, secret, home / "sub", home / "sub" / "b.txt"]
+    before = [place.text(path) for path in untouched]
+    folder, file = home / "cage-python", home / "cage-python" / "one.py"
+    for _ in range(2):
+        shared = SharedFolder(place.api, folder, place.user, {"one.py": b"1"})
+        assert shared.ready() == str(folder)
+        try:
+            assert [path.name for path in folder.iterdir()] == ["one.py"]
+            assert [place.text(path) for path in untouched] == before
+            for path in (folder, file):
+                text = place.text(path)
+                # 讀與執行；不能寫、不能刪、不能改權限
+                assert text.count("S-1-15-2-2") == 1
+                assert re.search(r";(0x1200a9|FRFX);;;S-1-15-2-2\)", text)
+                assert text.startswith(f"O:{place.user}")
+            # 開著的時候：讀得到，但不能改寫，也不能不分享地占住
+            assert file.read_bytes() == b"1"
+            with pytest.raises(PermissionError):
+                file.open("r+b")
+            for path in (folder, file):
+                with pytest.raises(OSError, match="WinError 32"):
+                    _winapi.CreateFile(str(path), 0x80000000, 0, _winapi.NULL, 3, 0x02000000, 0)
+            with pytest.raises(OSError, match=r"WinError (32|5)\b"):
+                folder.rename(home / "elsewhere")
+        finally:
+            shared._held.close()
+        # 第二次：有人放了連結與多的檔
+        _winapi.CreateJunction(str(home / "sub"), str(folder / "j"))
+        (folder / "os.py").write_text("x", encoding="utf-8")
+    assert (home / "sub" / "b.txt").read_text(encoding="utf-8") == "b"
+
+
+def test_the_place_is_spelled_as_it_is_on_the_disk(place) -> None:
+    inside = place.root / "sub"
+    assert place_to_run(place.api, str(inside).upper()) == str(inside)
+    _winapi.CreateJunction(str(inside), str(place.root / "j"))
+    (inside / "deep").mkdir()
+    # 連結本身、經過連結的、檔案、沒有的
+    for wrong in ("j", "j\\deep", "a.txt", "gone"):
+        with pytest.raises(Refused) as caught:
+            place_to_run(place.api, f"{place.root}\\{wrong}")
+        assert caught.value.code == "run_no_subfolder"
+    (place.root / "j").rmdir()
 
 
 # --- 整條走一遍：真的檔案系統與權限，只有建刪身分是假的 ---

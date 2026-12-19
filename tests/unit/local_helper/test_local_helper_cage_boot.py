@@ -1,20 +1,26 @@
-"""靈魂寫的指令能不能收（ADR-0353 PR 4c-1）：PR 4c-2 的開頭那段在籠子裡用同一組測資再檢查一次。"""
+"""靈魂寫的指令能不能收，與籠子裡固定的那一行（ADR-0353 PR 4c-1、4c-2）。"""
 
 from __future__ import annotations
 
 import pytest
-from touka_local.cage_boot import MAX_COMMAND_BYTES, check_command
+from touka_local.cage_boot import (
+    MAX_COMMAND_BYTES,
+    MAX_COMMAND_CHARS,
+    check_command,
+    check_names,
+    start_line,
+)
 from touka_local.errors import Refused
 
 GOOD = [
     "python main.py",
-    "echo 1\necho 2\n",
-    "echo 1\r\necho 2\r\n",
-    "if ($x) {\n\tpython a.py\n}",
-    "Write-Output '中文、ｆｕｌｌ　ｗｉｄｔｈ、😀'",
-    "Write-Output “彎引號” — `",
-    "x" * MAX_COMMAND_BYTES,
-    "中" * (MAX_COMMAND_BYTES // 3) + "x",
+    'cd a && python b.py | findstr "x" > c.txt',
+    "echo\t1",
+    "echo 中文、ｆｕｌｌ　ｗｉｄｔｈ、😀",
+    "echo “彎引號” — `",
+    "x" * MAX_COMMAND_CHARS,
+    "中" * 5_461,
+    "😀" * 3_500,
 ]
 # 名稱 → 夾在指令中間的字元
 HIDDEN = {
@@ -53,8 +59,6 @@ HIDDEN = {
     "tag letter": "\U000e0041",
     "extra selector": "\U000e0100",
     "empty braille": "\u2800",
-    "lone carriage return": "\r",
-    "carriage return twice": "\r\r\n",
     "lone high surrogate": "\ud83d",
     "lone low surrogate": "\ude00",
 }
@@ -62,23 +66,84 @@ HIDDEN = {
 
 @pytest.mark.parametrize("text", GOOD, ids=range(len(GOOD)))
 def test_ordinary_commands_are_taken(text: str) -> None:
-    check_command(text)
+    check_command(text, "")
+
+
+@pytest.mark.parametrize(
+    "given",
+    ["a\n\tb\n", "a\r\nb", "\n", " ", "中文", "x" * (MAX_COMMAND_BYTES - 1)],
+    ids=["lines", "windows lines", "empty line", "space", "chinese", "longest"],
+)
+def test_the_input_can_have_many_lines(given: str) -> None:
+    check_command("x", given)
 
 
 @pytest.mark.parametrize("hidden", HIDDEN.values(), ids=HIDDEN.keys())
 @pytest.mark.parametrize("place", ["{0}echo 1", "echo {0}1", "echo 1{0}"])
 def test_characters_a_person_cannot_see_are_not(hidden: str, place: str) -> None:
+    assert _refused(place.format(hidden)) == "run_command_text"
+    # 輸入內容也是
+    assert _refused("x", f"a\n{place.format(hidden)}\n") == "run_command_text"
+
+
+def _refused(text: str, given: str = "") -> str:
     with pytest.raises(Refused) as refused:
-        check_command(place.format(hidden))
-    assert refused.value.code == "run_command_text"
+        check_command(text, given)
+    return refused.value.code
 
 
 @pytest.mark.parametrize(
     "text",
-    ["", " ", "\n\t \r\n", "x" * (MAX_COMMAND_BYTES + 1), "中" * (MAX_COMMAND_BYTES // 3 + 1)],
-    ids=["empty", "space", "only blank lines", "one byte too many", "counted in bytes"],
+    [
+        "",
+        " ",
+        "\t \t",
+        "x" * (MAX_COMMAND_CHARS + 1),
+        "😀" * 3_501,
+        "中" * 5_462,
+    ],
+    ids=["empty", "space", "only blanks", "one too many", "emoji count as two", "in bytes"],
 )
-def test_the_length_is_counted_in_bytes(text: str) -> None:
+def test_how_long_a_command_can_be(text: str) -> None:
+    """超過 cmd 的上限時什麼都不跑、還回 0（2026-12-19 量過）：一定要先擋。"""
+    assert _refused(text) == "run_command_size"
+
+
+def test_the_command_and_the_input_share_the_bytes() -> None:
+    check_command("中", "x" * (MAX_COMMAND_BYTES - 3))
+    assert _refused("中", "x" * (MAX_COMMAND_BYTES - 2)) == "run_command_size"
+
+
+@pytest.mark.parametrize("given", ["a\rb", "a\r\r\n", "a\r"])
+def test_a_lone_carriage_return_in_the_input_is_not_taken(given: str) -> None:
+    """印出來會蓋掉同一行前面的字。"""
+    assert _refused("x", given) == "run_command_text"
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n", "\r", "\r\r\n"])
+@pytest.mark.parametrize("place", ["echo 1{0}echo 2", "echo 1{0}", "{0}echo 1"])
+def test_a_command_is_one_line(end: str, place: str) -> None:
+    """cmd 只跑第一行，後面的不見了也不報錯。"""
+    assert _refused(place.format(end)) == "run_command_lines"
+
+
+@pytest.mark.parametrize("symbol", "&^()%")
+def test_a_name_with_symbols_and_a_percent_sign(symbol: str) -> None:
+    """``echo %CD%`` 會把名稱的後半段當成指令：整條路徑都要看，不只最後一段。"""
+    place = f"AI/a{symbol}b/games"
     with pytest.raises(Refused) as refused:
-        check_command(text)
-    assert refused.value.code == "run_command_size"
+        check_names("echo %CD%", place)
+    assert refused.value.code == "run_command_names"
+    check_names("echo 1", place)
+    check_names("echo %CD%", "AI/AI's ’n 中文!/games")
+
+
+def test_the_line_is_always_the_same() -> None:
+    """沒有指令，也沒有資料夾的名稱：值都等整行的結構看完才換進來。"""
+    assert start_line("Windows/cmd.exe") == (
+        '"Windows/cmd.exe" /d /s /e:on /v:on /c "'
+        '(if /i not "!CD!"=="!TOUKA_PLACE!" '
+        "(echo touka: this is not the folder to run in&exit 190))"
+        "&chcp.com 65001|findstr.exe /c:touka"
+        '&"!ComSpec!" /d /s /e:on /v:off /c "!TOUKA_COMMAND!""'
+    )

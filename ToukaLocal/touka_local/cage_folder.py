@@ -7,17 +7,24 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import logging
 import re
 import secrets
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol
 
 from touka_local.errors import InUse, Refused
+from touka_local.fsops import clear, place_files, previous_path
+from touka_local.paths import is_too_long, same_path
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
     from contextlib import AbstractContextManager
+
+logger = logging.getLogger(__name__)
 
 # 打開一項的四種方式（要求哪些權限在 cage_api.py）
 LOOK: Final = "look"
@@ -33,6 +40,9 @@ _NAME: Final = re.compile(re.escape(_NAME_PREFIX) + r"[0-9a-f]{32}")
 # 修改，不含改權限、改擁有者、刪子項；根目錄另外少了刪除，籠子刪不掉也改不了它的名字
 _MODIFY: Final = "0x1301bf"
 _MODIFY_ROOT: Final = "0x1201bf"
+# 讀與執行；「受限的應用程式套件」：籠子這種更緊的 AppContainer 都算
+_READ: Final = "0x1200a9"
+_RESTRICTED: Final = "S-1-15-2-2"
 # 權限表裡的一條「允許」或「拒絕」：給誰
 _ENTRY: Final = re.compile(r"\([AD];[^;()]*;[^;()]*;;;([^;()]+)\)")
 
@@ -307,3 +317,99 @@ def tidy_folder(
         # 第二次沒有走到的：名稱不知道搬去哪了
         tidy.count += sum(seen > 0 for seen in tidy.linked.values())
     return tuple(tidy.names), tidy.count
+
+
+def place_to_run(api: CageApi, path: str) -> str:
+    """要跑的位置現在真的是資料夾、不是連結，就在那裡；回磁碟上真的那個寫法。"""
+    with contextlib.suppress(OSError):
+        if not is_too_long(path):
+            with api.open_item(path, LOOK) as item:
+                if item.is_dir and not item.tag and same_path(item.final, path):
+                    return item.final
+    raise Refused("run_no_subfolder")
+
+
+class SharedFolder:
+    """全部的籠子都只能讀的資料夾，裡面剛好只有這幾個檔（ADR-0353 PR 4c-2）。
+
+    放的是公開的程式碼，沒有秘密。多一個檔都不行：Python 會先載入這裡的，蓋過標準的模組。
+    核對過就一直開著，到小幫手結束：籠子不能改寫，也不能「不分享」地占住它。每次重新打開的話，籠子
+    裡的程式可以讓那一步一直等，別的籠子跟著停擺。
+    """
+
+    def __init__(self, api: CageApi, folder: Path, user: str, files: Mapping[str, bytes]) -> None:
+        """``files`` 是檔名與內容。"""
+        self._api, self._folder, self._user, self._files = api, folder, user, files
+        self._held = contextlib.ExitStack()
+        self._where = ""
+
+    def ready(self) -> str:
+        """核對過的位置；要跑之前叫，一次一個。不對就整個重放，還是不對就不跑。"""
+        if not self._where:
+            try:
+                self._where = self._hold()
+            except (OSError, Refused) as exc:
+                # 第一次要跑時本來就還沒有
+                if self._folder.exists():
+                    logger.warning(
+                        "putting back the files every caged program reads: %s", _why(exc)
+                    )
+                self._where = self._put_back()
+        return self._where
+
+    def _put_back(self) -> str:
+        try:
+            place_files(self._folder, self._files)
+            # 剛放好的沿用上一層的權限，籠子還讀不到；設好才讀得到
+            with self._api.open_item(str(self._folder), LOOK) as item:
+                final = item.final
+            lock_folder(self._api, final, self._table(), Progress(lambda _rel: None))
+            where = self._hold()
+        except (OSError, Refused) as exc:
+            logger.warning("the files every caged program reads are not in place: %s", _why(exc))
+            raise Refused("run_patch_folder") from exc
+        # 換下來的籠子還讀得到；刪不掉就等下次重放
+        with contextlib.suppress(OSError):
+            clear(previous_path(self._folder))
+        return where
+
+    def _table(self) -> Table:
+        people = (("FA", self._user), ("FA", "SY"), ("FA", "BA"), (_READ, _RESTRICTED))
+
+        def text(kind: str, flags: str) -> str:
+            listed = "".join(f"(A;{flags};{rights};;;{who})" for rights, who in people)
+            return self._api.canonical(f"O:{self._user}D:{kind}{listed}")
+
+        # 裡面只有檔案，沒有資料夾
+        inside = text("AI", "ID")
+        return Table(root=text("PAI", "OICI"), folder=inside, file=inside)
+
+    def _hold(self) -> str:
+        """每一項先開著再看；全部對才留著。"""
+        table = self._table()
+
+        def wrong(item: Item, path: str, wanted: str) -> str:
+            if item.permissions() != wanted or item.final != path:
+                return "permissions"
+            return _problem(item, table.owner) or ""
+
+        with contextlib.ExitStack() as held:
+            root = held.enter_context(self._api.open_item(str(self._folder), HOLD))
+            why = wrong(root, root.final, table.root)
+            for name, data in self._files.items():
+                path = f"{root.final}\\{name}"
+                item = held.enter_context(self._api.open_item(path, CHECK))
+                why = why or wrong(item, path, table.file)
+                if not why and Path(root.final, name).read_bytes() != data:
+                    why = "content"
+            if not why and sorted(self._api.children(root.final)) != sorted(self._files):
+                why = "more files"
+            if why:
+                raise Refused("scan_changed", why)
+            self._held = held.pop_all()
+            return root.final
+
+
+def _why(exc: OSError | Refused) -> str:
+    """寫進紀錄檔的原因：不帶路徑與內容。"""
+    return f"{exc.code} {exc.detail}" if isinstance(exc, Refused) else type(exc).__name__

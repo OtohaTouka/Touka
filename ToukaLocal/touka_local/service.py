@@ -64,6 +64,7 @@ from touka_local.protocol import (
 from touka_local.revoke import revoke_data, verify_revoke
 from touka_local.run_jobs import RunJobs, RunSources
 from touka_local.run_until import RunUntil
+from touka_local.runs import WITHDRAWN
 from touka_local.signing import decision_signature_ok, text_fingerprint
 from touka_local.touka_folder import FOLDER_UNCHECKED
 from touka_local.view import preview_text
@@ -78,6 +79,7 @@ if TYPE_CHECKING:
     from touka_local.lease import LeaseSignal
     from touka_local.operations import Operations
     from touka_local.protocol import EndLease, Job, PollResponse
+    from touka_local.runs import Runs
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +94,8 @@ CONTACT_LIMIT_SECONDS: Final = 600.0
 MAX_JOB_THREADS: Final = 8
 # 取消可能比工作先到；工作最多排 8 件，記 32 件夠了
 REMEMBERED_CANCELS: Final = 32
+# 結束小幫手時，最多等靈魂的程式停下、收乾淨這麼久
+CLOSE_WAIT_SECONDS: Final = 5.0
 # 預覽的一次性號碼只在記憶體、只用一次；比 Touka 等決定的時間短（ADR-0317）
 PREVIEW_LIFETIME_SECONDS: Final = 540.0
 MAX_PREVIEWS: Final = 8
@@ -157,11 +161,27 @@ _MODEL_MESSAGES: Final = {
     "approval_cooldown": "A list was just closed. Do not send another one right away.",
     "helper_busy": "The local helper is handling too many requests.",
     "not_supported": "This version of the local helper does not do that yet.",
-    "run_command_size": "The command is empty or longer than 16 KiB.",
+    "run_command_size": (
+        "The command is empty or too long: at most 7,000 characters, and 16 KiB in UTF-8 together "
+        "with its input."
+    ),
+    "run_command_lines": (
+        "A command is one line, without a line break at the end either. Join steps with &&, and "
+        "put longer text in the input."
+    ),
+    "run_command_names": (
+        "The path of that folder has & ^ ( ) or % in it, so a command with % could run part of the "
+        "name. Use relative paths instead of %CD% and the like, or put the text in the input."
+    ),
+    "run_no_subfolder": "There is no such subfolder, it is a link, or its path is too long.",
+    "run_patch_folder": (
+        "The files every command needs could not be put in place. Something on the computer may be "
+        "holding them: try again. If it keeps happening, the user can find why in the helper log."
+    ),
     "run_command_text": (
-        "The command has characters a person cannot see, such as control characters, "
+        "The command or its input has characters a person cannot see, such as control characters, "
         "zero-width or right-to-left marks, or the invisible part of some emoji. "
-        "Only visible text, spaces, tabs and line breaks are taken."
+        "Only visible text, spaces and tabs are taken, and line breaks in the input."
     ),
     "run_no_lease": (
         "The user has not started a lease, so programs cannot run on their computer. "
@@ -185,6 +205,54 @@ _MODEL_MESSAGES: Final = {
     "run_paused": (
         "The lease is paused, so nothing can run right now. "
         "The reason is shown in the local helper window."
+    ),
+    "run_not_stopped": (
+        "Something an earlier command started is still running and could not be stopped, so "
+        "nothing new can start. Tell the user to look at the local helper window."
+    ),
+    "run_settling": (
+        "What the last command in that folder started is still being cleaned up. "
+        "Wait a few seconds and try again."
+    ),
+    "run_too_many": "Four programs are already running. Wait for one to end or stop one.",
+    "run_too_often": "Too many commands were started in the last hour. Try again later.",
+    "run_stopped": "The user stopped everything while this command was starting.",
+    "run_withdrawn": "Touka took this command back.",
+    "run_crowded": (
+        "Programs on this computer are using almost all the window resources Windows has, so "
+        "nothing new starts. Close some programs and try again."
+    ),
+    "run_late": "The command took too long to start, so it was not run.",
+    "run_failed": (
+        "Windows could not start the program, or the helper could not write it down. The user can "
+        "find the details in the helper log."
+    ),
+    "run_log_write": "The helper could not write the command to its log, so it was not run.",
+    "run_log_broken": (
+        "The log of this lease cannot be read. The user has to start a new lease in the helper."
+    ),
+    "run_log_full": (
+        "The log of this lease is full. The user has to start a new lease in the helper."
+    ),
+    "run_unknown": (
+        "The helper has no such run under this lease: it never started, was started before the "
+        "helper was restarted, or is too old and its output is gone."
+    ),
+    "run_not_caged": (
+        "The program was not shut in the way it has to be, so it was ended before it ran."
+    ),
+    "run_desktop": "The separate desktop for the program could not be made, so it was not run.",
+    "run_elevated": (
+        "The helper is running as administrator, so it does not start programs. The user has to "
+        "open it normally."
+    ),
+    "run_loopback": (
+        "A tool on this computer lets this folder reach local services (a loopback exemption), so "
+        "nothing runs in it. The user has to remove that exemption."
+    ),
+    "run_no_job": (
+        "Programs could not be started so that they can always be stopped, so nothing was run. "
+        "The user has to open the helper in the usual way."
     ),
     "run_needs_window": (
         "The user has to approve this command in the local helper window, "
@@ -322,6 +390,7 @@ class HelperService:
         mode_reset: Callable[[], float | None] = lambda: None,
         until: RunUntil | None = None,
         folder_now: Callable[[], str | None] = lambda: FOLDER_UNCHECKED,
+        runs: Runs | None = None,
     ) -> None:
         self._client = client
         self._lease: LeaseSignal | None = None
@@ -337,6 +406,7 @@ class HelperService:
         self._mode_reset = mode_reset
         # 可以跑到什麼時候（ADR-0353 PR 4c-1）：這裡寫「Touka 的消息」那一格
         self.until = until or RunUntil(mono=clock, wall=operations.wall_time)
+        self._runs = runs
         self._run_jobs = RunJobs(
             RunSources(
                 key=decision_key,
@@ -347,10 +417,15 @@ class HelperService:
                 folder_now=folder_now,
                 closing=lambda: self._closing,
                 confirm=self._confirm_run,
+                withdrawn=lambda job_id: job_id in self._cancelled,
+                withdraw=self._remember_cancelled,
+                clock=clock,
+                runs=runs,
             )
         )
         # 人按了「結束小幫手」：從這一刻起不收新的程式
         self._closing = False
+        self._closing_since = 0.0
         self._previews: dict[str, _Preview] = {}
         self._lock = threading.Lock()
         self._job_slots = threading.BoundedSemaphore(MAX_JOB_THREADS)
@@ -406,6 +481,7 @@ class HelperService:
             after = client.pairing_fingerprint() if client is not None else None
             changed = before is not None and before != after
             if changed:
+                self.stop_programs()
                 self._lease.end_for_pairing_change()
         with self._lock:
             self._previews.clear()
@@ -449,6 +525,24 @@ class HelperService:
         if not self._grants.mounts_known():
             return LEASE_NO_CONTACT
         return self._folder_problem()
+
+    def stop_programs(self) -> None:
+        """當場停掉靈魂的每一個程式。結束租約、存檔都在這之後：它們可能要等磁碟。"""
+        if self._runs is not None:
+            self._runs.stop_all()
+
+    def window_alive(self) -> None:
+        """主視窗每一輪叫：卡住時人按不到停止，靈魂的程式過一下就停。"""
+        if self._runs is not None:
+            self._runs.window_alive()
+
+    def programs(self) -> tuple[int, list[tuple[str, tuple[str, ...]]]]:
+        """給主視窗：正在跑幾個；還沒停乾淨的資料夾，與看得到的程式名稱。"""
+        if self._runs is None:
+            return 0, []
+        places = {cage.name: cage.path for cage in self._grants.cages()}
+        unclean = self._runs.unclean()
+        return self._runs.count(), [(places.get(u.cage, u.cage), u.programs) for u in unclean]
 
     def use_lease(self, lease: LeaseSignal) -> None:
         """之後每次 poll 回報它的狀況。"""
@@ -599,6 +693,9 @@ class HelperService:
         self._reporter.record(revision, exposed=exposed, ok=ok)
 
     def _handle(self, response: PollResponse, reported: tuple[str, int] | None = None) -> None:
+        # 撤回不用等寫檔，排最前面
+        for job_id in response.cancelled:
+            self._cancel(job_id)
         # 先結束租約再處理工作：同一個回覆裡的工作不能用到帳號剛變了、或 Touka 剛要求結束的租約
         if self._lease is not None:
             self._lease.recheck()
@@ -611,8 +708,6 @@ class HelperService:
         self.state = STATE_EXPOSED if exposed else STATE_ONLINE
         if exposed:
             self._abandon_work()
-        for job_id in response.cancelled:
-            self._cancel(job_id)
         if response.job is None:
             return
         self._last_had_job = True
@@ -636,6 +731,7 @@ class HelperService:
 
         收掉的是開放請求就算一次沒核准，Touka 才不能反覆讓視窗一閃就收（ADR-0320）。
         """
+        self.stop_programs()
         closed = self._gate.abandon()
         if closed is not None and _is_open_request(closed.plan):
             self._count_open_miss()
@@ -643,12 +739,19 @@ class HelperService:
 
     def _cancel(self, job_id: str) -> None:
         """Touka 撤回。開放請求不理會撤回，視窗留到人決定或時間到（ADR-0320）。"""
+        self._remember_cancelled(job_id)
+        # 先記下、放掉鎖才叫：還沒開始的，恢復執行之前會看到
+        if self._runs is not None:
+            self._runs.stop_one(job=job_id, why=WITHDRAWN)
         with self._lock:
-            self._cancelled = [*self._cancelled, job_id][-REMEMBERED_CANCELS:]
             if self._gate.cancel(job_id, _is_plan) is not None:
                 return
             if self._running is not None and self._running.job_id == job_id:
                 self._running.stop.set()
+
+    def _remember_cancelled(self, job_id: str) -> None:
+        with self._lock:
+            self._cancelled = [*self._cancelled, job_id][-REMEMBERED_CANCELS:]
 
     # --- 工作 ---
 
@@ -677,7 +780,8 @@ class HelperService:
                 self._send(job.id, result_payload("ok", data=self._revoke(job)))
                 return
             if job.action in RUN_ACTIONS:
-                self._run_jobs.handle(job)
+                self._send(job.id, result_payload("ok", data=self._run_jobs.handle(job)))
+                return
             operations = self._operations
             handlers = {
                 "list": operations.list,
@@ -972,11 +1076,18 @@ class HelperService:
 
     def request_close(self) -> str:
         """人要關視窗。等人決定的清單不能默默丟掉，執行中的要先停。"""
-        self._closing = self._gate.current is None
+        before, self._closing = self._closing, self._gate.current is None
         if not self._closing:
             return CLOSE_BLOCKED
+        if not before:
+            self._closing_since = self._clock()
+            self.stop_programs()
         if self.running:
             self.stop_running()
+            return CLOSE_WAIT
+        # 停不掉的不等：小幫手一結束，Job 的把手關掉，裡面的程式也會結束；其他的下次啟動再找
+        waited = self._clock() - self._closing_since
+        if self._runs is not None and not self._runs.at_rest() and waited < CLOSE_WAIT_SECONDS:
             return CLOSE_WAIT
         return CLOSE_NOW
 

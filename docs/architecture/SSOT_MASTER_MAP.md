@@ -737,8 +737,12 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | Touka 資料夾的權限怎樣算太寬、收緊的指令、多久看一次（ADR-0353 PR 4a） | `ToukaLocal/touka_local/touka_folder.py` 的 `FolderCheck`、`tighten_command`、`FolderWatch`；原始資料由 `winapi.file_access` 讀；租約從 `HelperService.lease_problem` 問 |
 | 籠子的資料夾權限表、識別碼怎麼算（ADR-0353 PR 4b） | `ToukaLocal/touka_local/cage_folder.py` 的 `permission_table`、`cage_sid`；系統呼叫只在 `cage_api.py` |
 | 籠子的紀錄、開放與收回的順序（ADR-0353 PR 4b） | `ToukaLocal/touka_local/cages.py` 的 `Cage`、`CageKeeper`；和開放名單一起存，只由 `GrantBook._save` 寫（`grants.json` 的 `cages`） |
-| 跑程式的工作怎麼核對、順序（ADR-0353 PR 4c-1） | `ToukaLocal/touka_local/run_jobs.py` 的 `RunJobs`；指令收不收在 `cage_boot.py` 的 `check_command`；欄位與誰決定的在 `protocol.py` 的 `RUN_FIELDS`、`DECIDED_BY_RUN`；章在 `signing.py` 的 `sign_run`、`sign_run_confirm`（固定測資在 `test_local_helper_run_signing.py`，Touka 端 PR 6 用同一組） |
-| 可以跑到什麼時候（ADR-0353 PR 4c-1） | `ToukaLocal/touka_local/run_until.py` 的 `RunUntil`；三格各由 `LeaseBook`、`HelperService`、`FolderWatch` 寫 |
+| 跑程式的工作怎麼核對、順序（ADR-0353 PR 4c-1） | `ToukaLocal/touka_local/run_jobs.py` 的 `RunJobs`；指令與輸入內容收不收在 `cage_boot.py` 的 `check_command`、`check_names`；欄位與誰決定的在 `protocol.py` 的 `RUN_FIELDS`、`DECIDED_BY_RUN`；章在 `signing.py` 的 `sign_run`、`sign_run_confirm`（固定測資在 `test_local_helper_run_signing.py`，Touka 端 PR 6 用同一組） |
+| 可以跑到什麼時候（ADR-0353 PR 4c-1） | `ToukaLocal/touka_local/run_until.py` 的 `RunUntil`；三格各由 `LeaseBook`、`HelperService`、`FolderWatch` 寫；哪些籠子現在能跑（`RunCages`）只由 `GrantBook` 寫 |
+| 靈魂的程式：開始、停止、輸出、收乾淨（ADR-0353 PR 4c-2） | `ToukaLocal/touka_local/runs.py` 的 `Runs`；名額、保留多少、多久看一次的數字都在這裡。結束 Job、恢復執行各只有一處，`tests/lint/test_touka_local_boundary.py` 釘住 |
+| 籠子程式怎麼開（ADR-0353 PR 4c-2） | `ToukaLocal/touka_local/cage_launch.py` 的 `Launcher`、`Desks`、`CAPABILITIES`、`environment`；啟動的那一行與 Python 的補丁在 `cage_boot.py` 的 `start_line`、`PYTHON_PATCH`；籠子只能讀的資料夾、要跑的位置在 `cage_folder.py` 的 `SharedFolder`、`place_to_run`；權限表的位元組在 `acl.py`；系統呼叫只在 `cage_launch_api.py` |
+| 籠子停乾淨了沒（ADR-0353 PR 4c-2） | `ToukaLocal/touka_local/cage_sweep.py` 的 `sweep`；系統呼叫只在 `cage_sweep_api.py`（只有它能結束 Job 以外的程式） |
+| 跑程式的紀錄（ADR-0353 PR 4c-2） | `ToukaLocal/touka_local/run_records.py` 的 `CageRuns`（`cage_runs.json`）與 `RunLog`（`runs` 資料夾） |
 | 小幫手能呼叫的 Win32 函式與 DLL（ADR-0353 PR 3b、4b） | `tests/lint/test_touka_local_win32_allowlist.py` 的 `ALLOWED`（`winapi.py`、`cage_api.py` 各一份） |
 | 核准前的預覽 | `ToukaProxy/src/services/tool_previews.py`（註冊表 `PREVIEWERS`） |
 | 小幫手沒做成時的說法 | `ToukaProxy/src/services/local_bridge_results.py` |

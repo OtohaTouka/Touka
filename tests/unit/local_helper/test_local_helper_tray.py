@@ -381,7 +381,14 @@ def test_the_lease_confirm_names_paused_folders_too() -> None:
 def test_the_lease_confirm_says_what_is_not_stopped() -> None:
     """隔離環境擋不住的，人按確定之前就要看到（ADR-0353 PR 4c-1）。"""
     text = lease_confirm_text([], [], replacing=False)
-    for said in ("上網", "顯示卡", "環境變數", "你裝的程式", "最多還會跑 10 分鐘"):
+    for said in (
+        "上網",
+        "顯示卡",
+        "環境變數",
+        "你裝的程式",
+        "最近開過的檔案",
+        "最多還會跑 10 分鐘",
+    ):
         assert said in text
     assert "像金鑰" not in text
 

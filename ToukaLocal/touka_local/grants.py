@@ -34,9 +34,10 @@ from touka_local.paths import (
 )
 from touka_local.revoke import CHANGE_REMOVE, REVOKE_CHANGES
 from touka_local.rules import GIT_FOLDER, is_protected_name
+from touka_local.run_until import RunCages
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Sequence
     from pathlib import Path
 
     from touka_local.cages import Cage
@@ -83,6 +84,24 @@ class Grant:
     writable: bool
     # 可以跑程式（ADR-0353 PR 3b）：一定可以改；只能在主視窗開，收回就整筆拿掉
     executable: bool = False
+
+
+@dataclass(frozen=True)
+class _List:
+    """名單、籠子與改過幾次：一次整個換掉，讀的不拿鎖（別人在存檔時，停止與畫面不能等）。"""
+
+    grants: list[Grant]
+    cages: list[Cage]
+    # 這次啟動以來改過幾次；回報給 Touka 時用來判斷新舊（ADR-0330）
+    revision: int = 0
+
+
+@dataclass(frozen=True)
+class _Mounts:
+    """Touka 回報的掛載來源：換成本機路徑的，與給人看的（換不成的照原樣）。"""
+
+    roots: tuple[str, ...]
+    places: tuple[str, ...]
 
 
 def resolve_mount_root(value: str, touka_folder: str, user_profile: str) -> str | None:
@@ -171,6 +190,9 @@ class GrantBook:
         exec_locations: Callable[[str, Sequence[str]], None] | None = None,
         exec_records: ExecRecords | None = None,
         cage_ready: Callable[[Cage], bool] = lambda _cage: False,
+        # 還沒收乾淨的籠子（run_records.CageRuns），與「哪些籠子可以跑」那一格
+        unsettled: Callable[[], frozenset[str]] = frozenset,
+        running: RunCages | None = None,
     ) -> None:
         self._file = file
         self._fs = fs
@@ -180,21 +202,28 @@ class GrantBook:
         # 可以跑程式的位置規則（exec_locations.py）與紀錄；任一個沒有就不能開放成可以跑程式
         self._exec_locations = exec_locations
         self._exec_records = exec_records
+        # 改名單的拿著（含存檔）；讀的不拿
         self._lock = threading.RLock()
-        self._mounts: tuple[str, ...] = ()
-        # 收到 Touka 回報的掛載位置之前，不知道哪裡會被容器碰到：不能開放成可以跑程式
-        self._mounts_known = False
+        # 收到 Touka 回報的掛載位置之前是 None：不知道哪裡會被容器碰到，不能開放成可以跑程式
+        self._mounts: _Mounts | None = None
         self._cage_ready = cage_ready
-        self._grants: list[Grant] = []
-        self._cages: list[Cage] = []
+        self._unsettled = unsettled
+        self._running = running or RunCages(lambda: None)
+        self._list = _List([], [])
         # 名單檔的問題（畫面說一次），與上次開放到一半就結束的資料夾
         self.load_problem: str | None = None
         self.interrupted: tuple[str, ...] = ()
         self._load()
         # 有一次沒存進去：``CageKeeper.tick`` 會再存
         self.unsaved = False
-        # 這次啟動以來存檔成功的次數；回報給 Touka 時用來判斷新舊（ADR-0330）
-        self._revision = 0
+
+    @property
+    def _grants(self) -> list[Grant]:
+        return self._list.grants
+
+    @property
+    def _cages(self) -> list[Cage]:
+        return self._list.cages
 
     def _load(self) -> None:
         text, self.load_problem = _read(self._file)
@@ -206,33 +235,32 @@ class GrantBook:
                 set_aside(self._file)
         if parsed is None:
             return
-        self._grants, cages = parsed
+        grants, cages = parsed
         self.interrupted = tuple(cage.path for cage in cages if cage.state == MAKING)
-        listed = [grant.path for grant in self._grants if grant.executable]
+        listed = [grant.path for grant in grants if grant.executable]
+        loaded = []
         for cage in cages:
             state = cage.state
             if state == MAKING:
                 state = SPENT
             elif state == READY and not any(same_path(cage.path, path) for path in listed):
                 state = CLOSING
-            self._cages.append(replace(cage, state=state))
+            loaded.append(replace(cage, state=state))
+        self._list = _List(grants, loaded)
 
     @property
     def revision(self) -> int:
         """名單改過幾次（這次啟動以來）。"""
-        with self._lock:
-            return self._revision
+        return self._list.revision
 
     def grants(self) -> list[Grant]:
         """名單上的全部，包含暫停的。"""
-        with self._lock:
-            return list(self._grants)
+        return list(self._grants)
 
     def snapshot(self) -> tuple[int, list[tuple[Grant, bool]]]:
-        """修改次數和名單一起取（同一把鎖），再算每一個現在能不能用（讀磁碟，不拿鎖）。"""
-        with self._lock:
-            revision, grants = self._revision, list(self._grants)
-        return revision, [(grant, self._is_usable(grant)) for grant in grants]
+        """修改次數和名單一起取（同一個值），再算每一個現在能不能用（讀磁碟）。"""
+        now = self._list
+        return now.revision, [(grant, self._is_usable(grant)) for grant in now.grants]
 
     def usable(self) -> list[Grant]:
         """檔案工具現在可以用的；可以跑程式的資料夾不給檔案工具（ADR-0353 PR 3b）。"""
@@ -254,13 +282,11 @@ class GrantBook:
     def check_can_add(self, path: str) -> str:
         """能不能開放：和 ``add`` 同一套規則，只是不存檔。回傳正規化後的路徑。
 
-        讀磁碟的檢查不拿名單的鎖：磁碟慢時輪詢與主視窗不會被卡住，
-        Touka 也就量不到檢查花多久（ADR-0320）。
+        不拿名單的鎖：磁碟慢時輪詢與主視窗不會被卡住，Touka 也就量不到檢查花多久（ADR-0320）。
         """
         normalized = normalize_folder(path)
         self._check_folder(normalized)
-        with self._lock:
-            self._check_free(normalized, self._grants)
+        self._check_free(normalized, self._grants)
         return normalized
 
     def check_can_request(self, path: str) -> str:
@@ -395,8 +421,7 @@ class GrantBook:
 
     def cages(self) -> list[Cage]:
         """全部的籠子紀錄。"""
-        with self._lock:
-            return list(self._cages)
+        return list(self._cages)
 
     def cage(self, name: str) -> Cage | None:
         """用名稱找；不用路徑，同一個位置可能有舊的還沒刪完。"""
@@ -431,30 +456,56 @@ class GrantBook:
         # 基準刪掉了就是收回過：名單沒存進去、根目錄又一直換不掉時重開，也不會又能用
         if self._exec_records is None or not self._exec_records.has_baseline(path):
             return False
-        with self._lock:
-            found = [c for c in self._cages if c.state == READY and same_path(c.path, path)]
-        return any(self._cage_ready(cage) for cage in found)
+        return any(self._cage_ready(cage) for cage in self._open_at(path))
 
-    def _closing(self, path: str) -> list[Cage]:
-        """這個位置能用的籠子改成要收回。"""
+    def _open_at(self, path: str) -> list[Cage]:
+        return [c for c in self._cages if c.state == READY and same_path(c.path, path)]
+
+    def cage_at(self, path: str) -> str | None:
+        """這個可以跑程式的資料夾現在用的籠子（名稱）。"""
+        return next((cage.name for cage in self._open_at(path)), None)
+
+    def _may_run(self) -> list[str]:
+        """可以跑的籠子：名單上有、能用，而且不在容器碰得到的地方。只看記憶體。"""
+        now, mounts = self._list, self._mounts
+        listed = [grant.path for grant in now.grants if grant.executable]
+        if mounts is None:
+            return []
         return [
-            replace(c, state=CLOSING) if c.state == READY and same_path(c.path, path) else c
-            for c in self._cages
+            cage.name
+            for cage in now.cages
+            if cage.state == READY
+            and any(same_path(cage.path, path) for path in listed)
+            and not any(related(cage.path, root) for root in mounts.roots)
         ]
+
+    def _closing(self, *paths: str) -> list[Cage]:
+        """這些位置能用的籠子改成要收回。"""
+        mine = [cage for path in paths for cage in self._open_at(path)]
+        return [replace(c, state=CLOSING) if c in mine else c for c in self._cages]
+
+    @contextlib.contextmanager
+    def _withdrawing(self, grants: Iterable[Grant]) -> Iterator[None]:
+        """收回：先停裡面的程式，才去等名單的鎖。做不成的話照名單重算，還在名單上的又能跑。"""
+        cages = [c.name for g in grants if g.executable for c in self._open_at(g.path)]
+        self._running.withdraw(cages)
+        try:
+            with self._lock:
+                yield
+        finally:
+            self._running.refresh(self._may_run, cages)
 
     def check_can_add_executable(self, path: str) -> str:
         """能不能開放成可以跑程式（主視窗走訪之前先看；確認時再看一次）。回傳正規化後的路徑。
 
-        讀磁碟與登錄的檢查不拿名單的鎖，和 ``check_can_add`` 一樣。同一個路徑已經是一般開放的
-        不算重疊（就地改）。
+        不拿名單的鎖，和 ``check_can_add`` 一樣。同一個路徑已經是一般開放的不算重疊（就地改）。
         """
         normalized = normalize_folder(path)
         self._check_records(normalized)
         self._check_folder(normalized, git_inside_ok=True)
         self._check_exec_location(normalized)
-        with self._lock:
-            others = [g for g in self._grants if not same_path(g.path, normalized)]
-            self._check_free(normalized, others)
+        others = [g for g in self._grants if not same_path(g.path, normalized)]
+        self._check_free(normalized, others)
         return normalized
 
     def _check_records(self, path: str) -> None:
@@ -493,11 +544,11 @@ class GrantBook:
         if not running:
             self._commit(kept)
             return
-        cages = self._cages
+        paths = [grant.path for grant in running]
+        self._put(self._grants, self._closing(*paths))
         for grant in running:
             self._take_back(grant)
-            self._cages = cages = self._closing(grant.path)
-        saved = self._commit_anyway(kept, cages)
+        saved = self._commit_anyway(kept, self._cages)
         for grant in running:
             if self._exec_records is not None:
                 self._exec_records.drop_baseline(grant.path)
@@ -514,11 +565,12 @@ class GrantBook:
         if change not in REVOKE_CHANGES:
             raise Refused("bad_request")
         key = name.casefold()
-        with self._lock:
-            found = next(
-                (g for g in self._grants if g.name.casefold() == key and same_path(g.path, path)),
-                None,
-            )
+
+        def mine() -> list[Grant]:
+            return [g for g in self._grants if g.name.casefold() == key and same_path(g.path, path)]
+
+        with self._withdrawing(mine()):
+            found = next(iter(mine()), None)
             if found is None:
                 raise Refused("not_found")
             removed = change == CHANGE_REMOVE or found.executable
@@ -531,7 +583,7 @@ class GrantBook:
                         for g in self._grants
                     ]
                 )
-            return found, self._revision, removed
+            return found, self.revision, removed
 
     def is_usable(self, grant: Grant) -> bool:
         """這一筆現在能不能用（讀磁碟：它本身與每一層上層）。"""
@@ -540,7 +592,7 @@ class GrantBook:
     def remove(self, name: str) -> None:
         """從名單拿掉；可以跑程式的先確定記著這個位置、拿掉後刪基準。"""
         key = name.casefold()
-        with self._lock:
+        with self._withdrawing(g for g in self._grants if g.name.casefold() == key):
             self._take_out([g for g in self._grants if g.name.casefold() == key])
 
     def set_writable(self, name: str, *, writable: bool) -> None:
@@ -570,10 +622,9 @@ class GrantBook:
         self._check_records(made)
         self._check_place(made)
         self._check_chain(base)
-        with self._lock:
-            if not self._mounts_known:
-                raise Refused("mounts_unknown")
-            self._check_free(made, self._grants)
+        if self._mounts is None:
+            raise Refused("mounts_unknown")
+        self._check_free(made, self._grants)
         self._check_exec_location(made)
         try:
             self._fs.mkdir(made)
@@ -611,31 +662,33 @@ class GrantBook:
         env = self._env
         named = tuple(value for value in values if value.strip())
         resolved = tuple(resolve_mount_root(v, env.touka_folder, env.user_profile) for v in named)
-        with self._lock:
-            self._mounts = tuple(r for r in resolved if r is not None)
-            self._places = tuple(r or v for r, v in zip(resolved, named, strict=True))
-            self._mounts_known = True
+        self._mounts = _Mounts(
+            tuple(r for r in resolved if r is not None),
+            tuple(r or v for r, v in zip(resolved, named, strict=True)),
+        )
+        self._running.refresh(self._may_run)
 
     def mount_roots(self) -> tuple[str, ...] | None:
         """Touka 回報的掛載來源；還沒收到過是 None。換不成本機路徑的（網路路徑）照原樣留著。"""
-        with self._lock:
-            return self._places if self._mounts_known else None
+        mounts = self._mounts
+        return None if mounts is None else mounts.places
 
     def mounts_known(self) -> bool:
         """收到過 Touka 回報的掛載來源了沒（小幫手一啟動是還沒）。"""
-        with self._lock:
-            return self._mounts_known
+        return self._mounts is not None
 
     def helper_is_exposed(self) -> bool:
         """小幫手啟動時會載入的東西在容器碰得到的地方：代理人改得到，下次啟動就是在這台電腦上跑它的程式。"""
         env = self._env
-        with self._lock:
-            mounts = self._mounts
         own_code = (env.helper_dir, *env.code_paths)
         # 掛載來源是使用者設的，上下層都算；Touka 資料夾掛進去的只有它自己
         return any(is_same_or_inside(own, env.touka_folder) for own in own_code) or any(
-            related(own, mount) for own in own_code for mount in mounts
+            related(own, mount) for own in own_code for mount in self._mount_roots()
         )
+
+    def _mount_roots(self) -> tuple[str, ...]:
+        mounts = self._mounts
+        return () if mounts is None else mounts.roots
 
     def needs_onedrive_hint(self, grant: Grant) -> bool:
         """OneDrive 接管的資料夾，裡面的雲端佔位檔都會被擋。"""
@@ -645,13 +698,16 @@ class GrantBook:
         """先存檔，存成功才算數；視窗上看到的永遠是檔案裡的內容。"""
         cages = self._cages if cages is None else cages
         self._save(grants, cages)
-        self._grants, self._cages = grants, cages
-        self._revision += 1
+        self._put(grants, cages)
+
+    def _put(self, grants: list[Grant], cages: list[Cage]) -> None:
+        """換掉記憶體裡的那一份，可以跑的籠子跟著重算。"""
+        self._list = _List(grants, cages, self._list.revision + 1)
+        self._running.refresh(self._may_run)
 
     def _commit_anyway(self, grants: list[Grant], cages: list[Cage]) -> bool:
         """收回用：存不進去也算數，之後再存。回傳存進去了沒。"""
-        self._grants, self._cages = grants, cages
-        self._revision += 1
+        self._put(grants, cages)
         try:
             self._save(grants, cages)
         except OSError:
@@ -687,9 +743,7 @@ class GrantBook:
             self._check_folder(grant.path, git_inside_ok=grant.executable)
             if grant.executable:
                 self._check_exec_location(grant.path)
-            with self._lock:
-                others = [g for g in self._grants if g.name != grant.name]
-                self._check_free(grant.path, others)
+            self._check_free(grant.path, [g for g in self._grants if g.name != grant.name])
         except (Refused, OSError):
             return False
         return True
@@ -697,8 +751,6 @@ class GrantBook:
     def _blocked_folders(self, *, mounts: bool = True) -> list[str]:
         """這些資料夾本身、裡面和上層都不能開放；使用者資料夾本身是 AppData 的上層。"""
         env = self._env
-        with self._lock:
-            mounted = self._mounts if mounts else ()
         return [
             env.windows_dir,
             *env.program_files,
@@ -711,16 +763,14 @@ class GrantBook:
             join(env.user_profile, ".gnupg"),
             env.helper_dir,
             env.touka_folder,
-            *mounted,
+            *(self._mount_roots() if mounts else ()),
         ]
 
     def _check_exec_location(self, path: str) -> None:
         """可以跑程式的位置規則；每次判斷能不能用都重跑（PATH 之類會變）。"""
-        with self._lock:
-            known = self._mounts_known
         if self._exec_locations is None:
             raise Refused("exec_unavailable")
-        if not known:
+        if self._mounts is None:
             raise Refused("mounts_unknown")
         self._exec_locations(path, [*self._blocked_folders(), *self._env.code_paths])
 
@@ -762,8 +812,11 @@ class GrantBook:
             raise Refused("not_a_folder")
 
     def _check_free(self, path: str, others: Iterable[Grant]) -> None:
-        """和別的開放資料夾、正在開放或還沒整理完的位置都不能重疊（拿著名單的鎖叫）。"""
+        """和別的開放資料夾、正在開放或還沒整理完、裡面的程式還沒收乾淨的位置都不能重疊。"""
         if any(related(path, other.path) for other in others):
             raise Refused("overlap")
-        if any(c.occupies and related(path, c.path) for c in self._cages):
+        # 正在跑的（ready）不算：不然它會把自己擋掉
+        unsettled = self._unsettled()
+        taken = (c for c in self._cages if c.occupies or (c.state == SPENT and c.name in unsettled))
+        if any(related(path, cage.path) for cage in taken):
             raise Refused("cage_busy")

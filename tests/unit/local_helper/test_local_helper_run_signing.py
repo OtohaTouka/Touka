@@ -21,7 +21,8 @@ from touka_local.signing import (
 KEY = bytes(range(32))
 NONCE = "n" * 22
 ARGS = {
-    "command": 'python main.py\nWrite-Output "完成"',
+    "command": "python -",
+    "input": 'print("完成")\n',
     "folder": "ComfyUI",
     "path": "相片/家 2026",
     "subfolder": "",
@@ -31,8 +32,8 @@ ARGS = {
     "conversation": "c-1",
     "reasons": "",
 }
-DIGEST = "e7eaf03ceb5f85830e14daf03a8cf6cb1ef8e5da71a3e6c79b45883cf0718f05"
-SIGNATURE = "38501dd9381006f1460bb3e98a284235d435f81da8b2ea753dcd947dd1361dae"
+DIGEST = "26c8a67aa990cd3e9d33f8485566b8c9266bba3fc1e4582b2dce2dac29a3b29b"
+SIGNATURE = "81e71841abb423a35a224b82e67f81957ca91f1e73d40de56c38ea201e9a752d"
 
 
 def _decision(**overrides: str) -> Decision:

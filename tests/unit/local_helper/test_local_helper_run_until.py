@@ -176,6 +176,53 @@ def test_stops_from_several_sources_are_all_counted(until: RunUntil) -> None:
     assert 1500 <= stops <= 3000
 
 
+def test_a_stop_wakes_whoever_stops_the_programs(until: RunUntil) -> None:
+    """不用等下一秒。沒有東西停下來就不叫。"""
+    _all_fine(until)
+    assert not until.changed.is_set()
+    for cell in (until.lease, until.contact, until.folder):
+        cell.stop()
+        assert until.changed.is_set()
+        until.changed.clear()
+        cell.stop()
+        assert not until.changed.is_set()
+    until.cages.refresh(lambda: ["a"])
+    assert not until.changed.is_set()
+    until.cages.withdraw(["a"])
+    assert until.changed.is_set()
+
+
+# --- 哪些籠子可以跑 ---
+
+
+def test_a_cage_keeps_its_number_until_it_stops(until: RunUntil) -> None:
+    cages = until.cages
+    assert cages.number("a") is None
+    cages.refresh(lambda: ["a", "b"])
+    first = cages.number("a")
+    assert first is not None
+    assert first != cages.number("b")
+    cages.refresh(lambda: ["a", "b", "c"])
+    assert cages.number("a") == first
+    cages.refresh(lambda: ["b"])
+    assert cages.number("a") is None
+    cages.refresh(lambda: ["a", "b"])
+    assert cages.number("a") not in {None, first}
+
+
+def test_one_being_taken_back_gets_no_new_number(until: RunUntil) -> None:
+    """名單還沒改好：每次輪詢都會重算，不能又把它加回來。"""
+    cages = until.cages
+    cages.refresh(lambda: ["a", "b"])
+    cages.withdraw(["a"])
+    cages.refresh(lambda: ["a", "b"])
+    assert cages.number("a") is None
+    assert cages.number("b") is not None
+    # 沒收回成：還在名單上，換一個號碼
+    cages.refresh(lambda: ["a", "b"], ["a"])
+    assert cages.number("a") is not None
+
+
 # --- 租約那一格 ---
 
 
@@ -293,6 +340,43 @@ def test_it_does_not_wait_for_someone_else_writing(
         go_on.set()
         writer.join(10)
         stopper.join(10)
+
+
+def test_the_window_and_the_poll_do_not_wait_for_a_write(
+    lease: Lease, clocks: Clocks, monkeypatch
+) -> None:
+    """寫租約檔卡住：主視窗每一輪與輪詢照樣動，人才按得到停止；下一輪再寫（PR 4c-2）。"""
+    lease.start()
+    writing, go_on, done = threading.Event(), threading.Event(), threading.Event()
+    texts: list[str] = []
+
+    def slow(_file: object, text: str) -> None:
+        texts.append(text)
+        writing.set()
+        assert go_on.wait(20)
+
+    monkeypatch.setattr("touka_local.lease.durable_write_text", slow)
+    clocks.after(SEEN_EVERY_SECONDS)
+    writer = threading.Thread(target=lease.book.tick)
+    writer.start()
+    assert writing.wait(10)
+
+    def rounds() -> None:
+        lease.book.tick()
+        assert lease.book.status() is not None
+        assert lease.book.report() is not None
+        done.set()
+
+    other = threading.Thread(target=rounds, daemon=True)
+    other.start()
+    try:
+        assert done.wait(10), "主視窗在等別人寫檔"
+    finally:
+        go_on.set()
+        writer.join(10)
+    clocks.after(SEEN_EVERY_SECONDS)
+    lease.book.tick()
+    assert len(texts) == 2
 
 
 def test_a_new_lease_is_a_stop_for_the_old_one(lease: Lease) -> None:

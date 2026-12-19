@@ -11,12 +11,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterator, Mapping
 
 Clock = Callable[[], float]
 
 TEMPORARY_SUFFIX: Final = ".new"
 _PREVIOUS_SUFFIX: Final = ".old"
+_INVALID: Final = 22
+# 附加的紀錄一行最長多少：指令與輸入內容 16 KiB，跳脫後最多三倍，加上路徑
+_LONGEST_LINE: Final = 256 * 1024
 # 雲端佔位檔：內容不在這台電腦上，一碰就開始下載
 _PLACEHOLDER_ATTRIBUTES: Final = stat.FILE_ATTRIBUTE_OFFLINE | 0x40000 | 0x400000
 
@@ -181,6 +184,45 @@ def read_durable_text(path: Path) -> str:
         return temporary_path(path).read_text(encoding="utf-8")
 
 
+def append_line(path: Path, line: bytes) -> None:
+    """接一行、落盤（跑過什麼的紀錄，ADR-0353 PR 4c-2）。
+
+    上次寫到一半、沒有換行的那一截先切掉：留著的話，這一行會接在它後面，兩行都讀不懂。
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("ab+") as handle:
+        size = handle.seek(0, os.SEEK_END)
+        start = max(0, size - _LONGEST_LINE)
+        handle.seek(start)
+        last = handle.read().rfind(b"\n")
+        if last < 0 and start:
+            raise OSError(_INVALID, "no line end", str(path))
+        handle.truncate(start + last + 1)
+        handle.write(line + b"\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def whole_lines(path: Path) -> Iterator[bytes]:
+    """一行一行讀，不含換行；結尾寫到一半的不算。沒有這個檔就是沒有。"""
+    if not path.exists():
+        return
+    with path.open("rb") as handle:
+        for line in handle:
+            if line.endswith(b"\n"):
+                yield line[:-1]
+
+
+def keep_newest(folder: Path, count: int, *, besides: Path) -> None:
+    """``besides`` 以外，資料夾裡只留最近改過的幾個檔；刪不掉的下次再刪。"""
+    if folder.exists():
+        others = [file for file in folder.iterdir() if file != besides]
+        others.sort(key=lambda file: file.stat().st_mtime, reverse=True)
+        for old in others[count:]:
+            with contextlib.suppress(OSError):
+                old.unlink()
+
+
 def set_aside(path: Path) -> None:
     """讀不懂的檔改名留著（``.broken``，只留最近一份），之後存檔才不會蓋掉。"""
     kept = path.with_name(f"{path.name}.broken")
@@ -259,7 +301,7 @@ def _put_back(old: Path, folder: Path) -> None:
 
 
 def place_files(folder: Path, files: Mapping[str, bytes]) -> None:
-    """寫好整份才換上，舊的先改名留著（``clean_up`` 才刪）；還沒換上就中斷時，舊的改回來。"""
+    """寫好整份才換上，舊的先改名留著（叫的人或 ``clean_up`` 刪）；沒換上就中斷時改回來。"""
     staged, old = temporary_path(folder), previous_path(folder)
     # 上次斷在兩次改名之間的話，那是唯一的一份，不能刪
     _put_back(old, folder)

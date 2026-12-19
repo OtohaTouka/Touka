@@ -4,8 +4,11 @@
 
 - ``making``：正在開放。當機、失敗、取消都只刪身分，不碰還沒處理的項目（它沒跑過程式）。
 - ``ready``：可以用。只有它會變成 ``closing``。
-- ``closing``：要收回。換掉根目錄的權限（之後就算名單沒存進去也不會再能用）再整理；同時刪身分。
+- ``closing``：要收回。換掉根目錄的權限（之後就算名單沒存進去也不會再能用）再整理。裡面的程式還沒
+  收乾淨（PR 4c-2）的，這一遍照樣馬上做：真正讓它讀寫不了的是逐項整理；收乾淨之後再整理一遍。
 - ``spent``：資料夾的事做完了，只剩刪身分，或有要人留意的。不佔位置。
+
+身分要等裡面的程式都收乾淨才刪：Windows 靠它認出還活著的是誰的。
 
 每一筆收回、每一次刪身分各跑各的執行緒：別的程式拿著資料夾不放，就能讓改權限的那一步一直等，
 不能因此連身分都刪不掉，或讓別的籠子收不回來。
@@ -56,6 +59,8 @@ _STATES: Final = frozenset({MAKING, READY, CLOSING, SPENT})
 WHOLE_FOLDER: Final = -1
 RETRY_SECONDS: Final = 30.0
 _WAIT_SECONDS: Final = 0.2
+# 重新開放時，等上一個籠子的程式收乾淨最多這麼久；正常一兩秒。比「還沒停乾淨」的期限（30 秒）長一點
+_SETTLE_SECONDS: Final = 35.0
 
 
 @dataclass(frozen=True)
@@ -131,6 +136,7 @@ class CageKeeper:
         user: str,
         clock: Callable[[], float],
         spawn: Callable[[Callable[[], None]], None],
+        unsettled: Callable[[], frozenset[str]] = frozenset,
     ) -> None:
         self._grants = grants
         self._records = records
@@ -138,6 +144,10 @@ class CageKeeper:
         self._user = user
         self._clock = clock
         self._spawn = spawn
+        # 裡面的程式還沒收乾淨的（run_records.CageRuns）
+        self._unsettled = unsettled
+        # 第一遍整理過、在等程式收乾淨的；只放記憶體，重開就再整理一次
+        self._tidied: set[str] = set()
         self._closed = permission_table(user, None, api.canonical)
         self._lock = threading.Lock()
         # 正在做的（工作、籠子名稱）與做不成的下次什麼時候再試
@@ -172,14 +182,7 @@ class CageKeeper:
         path = self._grants.check_can_add_executable(scan.path)
         before, spent = self._grants.start_reopening(path)
         for old in spent:
-            # 上一個籠子留下的東西先整理好；之後開放失敗就只要刪身分。``tick`` 先做了就等它
-            while not self._claim("close", old):
-                if cancelled():
-                    raise Refused("cancelled")
-                time.sleep(_WAIT_SECONDS)
-            self._run("close", old, self._close)
-            if cancelled():
-                raise Refused("cancelled")
+            self._finish(old, cancelled)
         cage = Cage(new_cage_name(), path, *scan.identity)
         self._grants.begin_executable(cage, scan, before)
 
@@ -204,6 +207,22 @@ class CageKeeper:
             self._now_at = ""
             # 沒做完的只剩刪身分，下一次 tick 就做
             self._grants.give_up(cage.name)
+
+    def _finish(self, old: str, cancelled: Callable[[], bool]) -> None:
+        """上一個籠子留下的東西先整理好；之後開放失敗就只要刪身分。``tick`` 先做了就等它。"""
+        deadline = self._clock() + _SETTLE_SECONDS
+        while True:
+            settled = old not in self._unsettled()
+            claimed = self._claim("close", old)
+            if claimed:
+                self._run("close", old, self._close)
+            if cancelled():
+                raise Refused("cancelled")
+            if claimed and settled:
+                return
+            if not settled and self._clock() >= deadline:
+                raise Refused("cage_not_stopped")
+            time.sleep(_WAIT_SECONDS)
 
     def _make(
         self,
@@ -288,12 +307,16 @@ class CageKeeper:
             self._busy.discard((kind, name))
 
     def _delete_identity(self, name: str) -> None:
+        if name in self._unsettled():
+            return
         self._api.delete_identity(name)
         self._grants.change_cage(name, identity=False)
 
     def _close(self, name: str) -> None:
         cage = self._grants.cage(name)
-        if cage is None or cage.state != CLOSING:
+        # 先看收乾淨了沒再動手：整理到一半才收乾淨的，還要再一遍
+        settled = name not in self._unsettled()
+        if cage is None or cage.state != CLOSING or (name in self._tidied and not settled):
             return
         left: tuple[str, ...] = ()
         count = WHOLE_FOLDER
@@ -303,7 +326,14 @@ class CageKeeper:
                 if _same_folder(root, cage):
                     opened = self._opened(cage)
                     left, count = tidy_folder(self._api, root.final, opened, self._closed)
-        self._grants.change_cage(name, state=SPENT, left=left, left_count=count)
+        if cage.left_count > 0 and count != WHOLE_FOLDER:
+            # 上一遍改好的，這一遍看不出來；兩遍都看到的只算一次
+            new = tuple(item for item in left if item not in cage.left)
+            count += cage.left_count - (len(left) - len(new))
+            left = (*cage.left, *new)[:MAX_LEFT_NAMES]
+        state = SPENT if settled else CLOSING
+        self._grants.change_cage(name, state=state, left=left, left_count=count)
+        (self._tidied.discard if settled else self._tidied.add)(name)
 
     def _release(self, cage: Cage) -> bool:
         """換掉根目錄的權限；找不到，或不是這個籠子的資料夾就不碰，回 False。"""

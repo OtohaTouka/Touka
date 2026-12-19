@@ -1016,6 +1016,17 @@ def test_a_cancelled_quit_says_why(shown_window, monkeypatch) -> None:
     assert "先不關" in window._notice.cget("text")
 
 
+def test_every_round_says_that_stop_can_still_be_pressed(main_window) -> None:
+    """主視窗卡住、人按不到停止的話，程式最多再跑兩分鐘（ADR-0353 PR 4c-2）。"""
+    window, _switches, _helper = main_window
+    said: list[bool] = []
+    window._service._runs = SimpleNamespace(
+        window_alive=lambda: said.append(True), count=lambda: 0, unclean=list
+    )
+    window._tick()
+    assert said == [True]
+
+
 def test_the_switch_is_saved_when_ticked(main_window) -> None:
     window, switches, helper = main_window
     window._following.set(True)
@@ -1339,6 +1350,25 @@ def test_quitting_with_an_unwritten_lease_end_warns_first(main_window, monkeypat
     window._close()
     assert len(asked) == 1
     assert asked[0].endswith(lease_close_warning("where-the-lease-file-is"))
+
+
+def test_stopping_everything_stops_the_programs_before_anything_else(
+    main_window, monkeypatch
+) -> None:
+    """收回租約要等磁碟、等別人放掉鎖；停程式排在它前面（ADR-0353 PR 4c-2）。"""
+    window, _switches, _helper = main_window
+    order: list[str] = []
+    monkeypatch.setattr(window._service, "stop_programs", lambda: order.append("programs"))
+    monkeypatch.setattr(window._lease, "end_now", lambda _reason: order.append("lease"))
+    window._stop_all()
+    assert order == ["programs", "lease"]
+
+
+def test_no_new_lease_while_something_is_not_stopped(main_window, monkeypatch) -> None:
+    window, _switches, _helper = main_window
+    assert window._look_before_a_lease() is None
+    monkeypatch.setattr(window._service, "programs", lambda: (0, [("D:\\AI", ())]))
+    assert window._look_before_a_lease() == "run_not_stopped"
 
 
 def test_stopping_everything_ends_the_lease_and_the_batch(main_window, monkeypatch) -> None:
@@ -1687,7 +1717,7 @@ def test_one_without_a_cage_has_to_be_opened_again(main_window, monkeypatch) -> 
 
 def _with_cages(window, *cages: Cage) -> None:
     with window._grants._lock:
-        window._grants._cages = list(cages)
+        window._grants._put(window._grants.grants(), list(cages))
 
 
 def test_what_was_not_tidied_stays_on_the_list_until_you_have_seen_it(
@@ -1736,7 +1766,7 @@ def test_one_that_was_stopped_but_not_saved_leaves_the_list_at_once(
 
     def gone(_name: str) -> None:
         with book._lock:
-            book._grants = []
+            book._put([], book.cages())
         raise Refused("stopped_not_saved")
 
     monkeypatch.setattr(book, "remove", gone)

@@ -172,6 +172,10 @@ _REFUSALS: Final = {
     ),
     "cage_busy": "這個位置（含上層與裡面）正在開放，或拿掉之後還沒整理完，請等它做完",
     "cage_failed": "Windows 建不了籠子，或改不了權限，細節在紀錄檔",
+    "cage_not_stopped": (
+        "這個資料夾裡上次的程式還沒停乾淨，等一下再試；一直這樣就登出 Windows 再登入"
+    ),
+    "run_not_stopped": "有靈魂的程式還沒停乾淨，看主視窗的說明",
     "stopped_not_saved": "已經停用了，但名單存不進去（磁碟可能滿了），會再試",
     "list_unreadable": "開放名單現在讀不到，請重開小幫手；在那之前不能改名單",
     "list_broken": "開放名單讀不懂，當成空的（原本的檔改名留著），請重新開放",
@@ -798,7 +802,8 @@ _LEASE_CONFIRM: Final = (
     "那些程式在隔離環境裡跑，改不到你其他的資料夾，但擋不住：\n"
     "・上網，包括把那個資料夾裡的東西傳出去\n"
     "・佔用處理器、顯示卡和磁碟空間\n"
-    "・讀環境變數，以及 Windows 和你裝的程式存在登錄檔裡的設定\n"
+    "・讀環境變數，以及 Windows 和你裝的程式存在登錄檔裡的設定與使用紀錄"
+    "（例如最近開過的檔案、「執行」打過的指令）\n"
     "・解除配對之後，正在跑的最多還會跑 10 分鐘{variables}\n\n"
     "7 天後自動結束，隨時可以從系統匣收回。"
 )
@@ -818,7 +823,12 @@ _LEASE_CONFIRM_REPLACES: Final = "\n\n現在開著的租約會換成新的，重
 _LEASE_CONFIRM_LINES: Final = 5
 _LEASE_CONFIRM_PAUSED: Final = "（現在暫停）"
 _LEASE_CONFIRM_PATH_CHARS: Final = 80
-LEASE_STOPPED_TEXT: Final = "已全部停止：租約收回了，正在做的這批也停下了。"
+_PROGRAM_NAME_CHARS: Final = 40
+_NOT_STOPPED: Final = (
+    "{path} 裡的程式還沒停乾淨{names}。先不跑新的，也不能開租約。小幫手會一直再試；"
+    "一直停不掉就登出 Windows 再登入，還是不行就重開機。"
+)
+LEASE_STOPPED_TEXT: Final = "已全部停止：租約收回了，靈魂的程式和正在做的這批也停下了。"
 _LEASE_EVENTS: Final = {
     EVENT_ENDING_SOON: "租約不到 1 天就到期。要繼續，請從系統匣選「開始租約」。",
     REASON_EXPIRED: "租約到期了。",
@@ -924,6 +934,16 @@ def _time_left(seconds: int) -> str:
     else:
         parts = ((minutes // 60, "小時"), (minutes % 60, "分"))
     return " ".join(f"{amount} {unit}" for amount, unit in parts if amount)
+
+
+def programs_text(running: int, unclean: list[tuple[str, tuple[str, ...]]]) -> str:
+    """靈魂的程式：正在跑幾個，與停不掉的在哪裡。沒有要說的是空的。"""
+    lines = [f"靈魂的程式正在跑：{running} 個。"] if running else []
+    for path, programs in unclean:
+        # 名稱是籠子裡的程式自己取的：截短、框起來，才不會看起來像小幫手說的話
+        names = "".join(f"「{shortened(name, _PROGRAM_NAME_CHARS)}」" for name in programs)
+        lines.append(_NOT_STOPPED.format(path=shortened(path), names=names))
+    return "\n".join(lines)
 
 
 def lease_status_text(status: LeaseStatus | None) -> str:

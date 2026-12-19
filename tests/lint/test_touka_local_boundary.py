@@ -48,10 +48,13 @@ GUARDED_NAMES = frozenset({COMMAND_CHECK, PATTERN_NAME, "re"})
 WINDOWS_ONLY_FILE = "winapi.py"
 # 只管籠子：建刪身分、資料夾的權限（ADR-0353 PR 4b）
 CAGE_ONLY_FILE = "cage_api.py"
+# 只開籠子程式、只找與結束籠子程式（ADR-0353 PR 4c-2）
+LAUNCH_ONLY_FILE = "cage_launch_api.py"
+SWEEP_ONLY_FILE = "cage_sweep_api.py"
 # 只有這幾個檔能匯入的模組；從別的模組身上拿（winapi.ctypes、connection.http）也不行。
 # 連出去的路只有兩條：connection.py 連本機的 Touka，updater.py 連 GitHub 官方頁面（ADR-0358）
 FILE_ONLY_MODULES = {
-    "ctypes": frozenset({WINDOWS_ONLY_FILE, CAGE_ONLY_FILE}),
+    "ctypes": frozenset({WINDOWS_ONLY_FILE, CAGE_ONLY_FILE, LAUNCH_ONLY_FILE, SWEEP_ONLY_FILE}),
     "http": frozenset({"connection.py", "updater.py"}),
     "ssl": frozenset({"updater.py"}),
     "urllib": frozenset({"connection.py"}),
@@ -1565,7 +1568,11 @@ _CAGE_STEPS = {
     "finish_executable": {("cages.py", "CageKeeper._make")},
     "create_identity": {("cages.py", "CageKeeper._make")},
     "delete_identity": {("cages.py", "CageKeeper._delete_identity")},
-    "lock_folder": {("cages.py", "<module>"), ("cages.py", "CageKeeper._make")},
+    "lock_folder": {
+        ("cage_folder.py", "SharedFolder._put_back"),
+        ("cages.py", "<module>"),
+        ("cages.py", "CageKeeper._make"),
+    },
     "tidy_folder": {("cages.py", "<module>"), ("cages.py", "CageKeeper._close")},
     "set_permissions": {
         ("cage_folder.py", "lock_folder.visit"),
@@ -1578,6 +1585,73 @@ _CAGE_STEPS = {
         ("cage_api.py", "WindowsItem.__init__"),
     },
 }
+
+
+# 開籠子程式、停止、改 WinSta0 各只有一處（ADR-0353 PR 4c-2）：核對與紀錄都在那條路上
+_PROGRAM_STEPS = {
+    "make_job": {("cage_launch.py", "Launcher.create")},
+    "make_desk": {("cage_launch.py", "Desks.enter")},
+    "set_station_security": {
+        ("cage_launch.py", "Desks.leave"),
+        ("cage_launch.py", "Desks._let_in"),
+    },
+    "resume_thread": {("runs.py", "Runs._launch")},
+    # 指令只進籠子的環境變數；籠子只能讀的資料夾只有補丁那一個
+    "start_line": {("cage_launch.py", "<module>"), ("cage_launch.py", "Launcher._program")},
+    "SharedFolder": {("app.py", "<module>"), ("app.py", "_make_runs")},
+    "end_job": {("runs.py", "Runs._mark")},
+    "last_look": {
+        ("run_jobs.py", "RunJobs._run"),
+        ("runs.py", "Runs._launch"),
+        ("runs.py", "Runs._launch_when_clean"),
+        ("runs.py", "Runs.start"),
+    },
+    # 交給 Runs 的只能是核對過的；誰能說「乾淨了」、誰能停一個
+    "Approved": {
+        ("run_jobs.py", "<module>"),
+        ("run_jobs.py", "RunJobs._run"),
+        ("runs.py", "_Run"),
+        ("runs.py", "Runs.start"),
+    },
+    "settle": {("runs.py", "Runs._settle")},
+    "stop_one": {("run_jobs.py", "RunJobs.handle"), ("service.py", "HelperService._cancel")},
+    "stop_programs": {
+        ("service.py", "HelperService.replace_client"),
+        ("service.py", "HelperService._abandon_work"),
+        ("service.py", "HelperService.request_close"),
+        ("app.py", "MainWindow.__init__"),
+        ("app.py", "MainWindow._stop_all"),
+    },
+    "Launcher": {
+        ("app.py", "<module>"),
+        ("app.py", "_make_runs"),
+        ("runs.py", "<module>"),
+        ("runs.py", "RunTools"),
+    },
+    "WindowsLaunchApi": {("app.py", "<module>"), ("app.py", "_make_runs")},
+    "WindowsSweepApi": {("app.py", "<module>"), ("app.py", "_make_runs")},
+}
+
+
+@pytest.mark.parametrize("name", sorted(_PROGRAM_STEPS))
+def test_each_step_of_a_program_has_one_caller(name: str) -> None:
+    places = {
+        (path.name, where)
+        for path in _sources()
+        for where in _uses_of(ast.parse(path.read_text(encoding="utf-8")), name)
+    }
+    assert places == _PROGRAM_STEPS[name]
+
+
+def test_only_one_folder_of_the_helper_is_shared_with_the_cages() -> None:
+    """指到小幫手資料夾本身的話，配對的權杖就開放出去，整個資料夾還會被換掉。"""
+    (app,) = (path for path in _sources() if path.name == "app.py")
+    source = app.read_text(encoding="utf-8")
+    calls = [node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call)]
+    shared = [call for call in calls if ast.unparse(call.func) == "SharedFolder"]
+    assert [ast.unparse(call.args[1]) for call in shared] == ["helper_dir / 'cage-python'"]
+    # 要跑的位置每次都看磁碟
+    assert source.count("place=lambda path: place_to_run(cage_api, path),") == 1
 
 
 @pytest.mark.parametrize("name", sorted(_CAGE_STEPS))
@@ -1829,8 +1903,10 @@ _SWITCH_STEPS = {
     "fetch": {("update_desk.py", "bring")},
     "_brought": {("update_desk.py", "UpdateDesk.tick")},
     "adopt": {("update_desk.py", "UpdateDesk._brought")},
-    # 版本資料夾只有安裝程式與更新放、只有換上新版之後刪
+    # 版本資料夾只有安裝程式與更新放、只有換上新版之後刪；另一個是給籠子讀的補丁
     "place_files": {
+        ("cage_folder.py", "<module>"),
+        ("cage_folder.py", "SharedFolder._put_back"),
         ("install.py", "install_version"),
         ("update_desk.py", "<module>"),
         ("update_desk.py", "bring"),
