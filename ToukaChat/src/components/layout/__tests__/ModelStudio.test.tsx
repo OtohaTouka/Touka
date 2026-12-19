@@ -16,6 +16,7 @@ vi.mock('@/lib/connections', () => ({
 }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
+import { errorMsg } from '@/lib/error_handler';
 import { ModelStudio } from '../ModelStudio';
 
 const MODEL_LIST = [
@@ -325,6 +326,22 @@ describe('ModelStudio：還沒存的不會不見', () => {
 });
 
 describe('ModelStudio：刪除時新增的', () => {
+  it('存檔和刪除還沒回來時，兩顆按鈕都先不能按', async () => {
+    customModels = [{ id: 'mine', name: 'mine', description: '', systemPrompt: '', config: {} }];
+    render(<ModelStudio />);
+    await waitForLoaded();
+    await settle();
+    const saveButton = screen.getByRole('button', { name: /Save Config/ });
+    for (const pressed of [saveButton, deleteButton()]) {
+      fireEvent.click(pressed);
+      expect(saveButton).toBeDisabled();
+      expect(deleteButton()).toBeDisabled();
+      await settle();
+      expect(saveButton).toBeEnabled();
+      expect(deleteButton()).toBeEnabled();
+    }
+  });
+
   it('刪除還沒回來就按「＋」：新模型還在', async () => {
     customModels = [{ id: 'mine', name: 'mine', description: '', systemPrompt: '', config: {} }];
     render(<ModelStudio />);
@@ -350,6 +367,9 @@ describe('ModelStudio：存檔不會把模型換成另一個', () => {
     expect(calls).toHaveLength(2);
     expect(calls[0]).toMatch(/custom-/);
     expect(calls[1]).toBe(calls[0]);
+    const created = mockFetchTouka.mock.calls.filter(([, , opts]) => opts?.method === 'POST')
+      .map(([, , opts]) => JSON.parse(opts.body as string).create_only);
+    expect(created).toEqual([true, false]); // 第二次是更新，不然後端會說已經有了
   });
 
   it.each([
@@ -462,7 +482,7 @@ describe('ModelStudio：存檔不會把模型換成另一個', () => {
     addNew();
     typeName('mine');
     clickSave();
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('模型 ID 已存在'));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(errorMsg('MODEL_ALREADY_EXISTS')));
     expect(toast.success).toHaveBeenCalledTimes(1);
     expect(listed()).toEqual(['mine', 'mine']);
     expect(renameAndSaveCalls()).toHaveLength(2);

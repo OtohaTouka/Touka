@@ -69,7 +69,7 @@ export function ModelStudio() {
     const [activeModelId, setActiveModelId] = useLocalStorage<string | null>("touka_studio_active_id", null);
     const [availableBaseModels, setAvailableBaseModels] = useState<string[]>([]);
     const toolCatalog = useSoulToolCatalog(getActiveProxyUrl());
-    const [isSaving, setIsSaving] = useState(false);
+    const [isBusy, setIsBusy] = useState(false);
 
     const loadModels = useCallback(async () => {
         try {
@@ -151,7 +151,7 @@ export function ModelStudio() {
             setActiveModelId(current => (current === from ? id : current));
         };
 
-        setIsSaving(true);
+        setIsBusy(true);
         try {
             // 職責邊界：ModelStudio 只儲存 Level 2 自訂模型 (/ui/custom_models)
             // 名稱沒改就不換 ID（ID 不一定是從名稱來的）；設定檔壞了時名稱是預設值，也不照它改。
@@ -212,14 +212,15 @@ export function ModelStudio() {
             logSSOTError(err, "ModelStudio:saveModel");
             toast.error(await getErrorMessage(err, "CONFIG_SAVE_FAILED"));
         } finally {
-            setIsSaving(false);
+            setIsBusy(false);
         }
     };
 
     const deleteModel = async (id: string) => {
-        // 送後端記著的 ID（改名成功、存檔失敗後畫面上的 id 還是舊的）；還沒存過的新模型只在畫面上拿掉。
+        // 還沒存過的新模型（沒有 originalId）只在畫面上拿掉。
         // 後端沒刪成就顯示錯誤、不從清單拿掉（舊審查報告丙-2）
         const savedId = models.find(m => m.id === id)?.originalId;
+        setIsBusy(true);
         try {
             if (savedId) {
                 const proxyUrl = getActiveProxyUrl();
@@ -236,6 +237,8 @@ export function ModelStudio() {
             logSSOTError(err, "ModelStudio:deleteModel");
             toast.error(await getErrorMessage(err, "MODEL_DELETE_FAILED"));
             return;
+        } finally {
+            setIsBusy(false);
         }
 
         setModels(prev => {
@@ -275,8 +278,8 @@ export function ModelStudio() {
                 </div>
                 
                 <div className="flex items-center gap-3">
-                    <button onClick={saveModel} disabled={isSaving || activeModel.configProblem === "locked"} className="flex items-center gap-2 px-5 py-2 bg-primary-button text-primary-foreground rounded-xl text-xs font-black uppercase tracking-widest hover:opacity-90 disabled:opacity-50 shadow-lg shadow-primary/20 transition-all"><Save className="w-4 h-4" /> Save Config</button>
-                    <button onClick={() => deleteModel(activeModel.id)} className="p-2 text-muted-foreground hover:text-status-error hover:bg-status-error/10 rounded-xl transition-all"><Trash2 className="w-5 h-5" /></button>
+                    <button onClick={saveModel} disabled={isBusy || activeModel.configProblem === "locked"} className="flex items-center gap-2 px-5 py-2 bg-primary-button text-primary-foreground rounded-xl text-xs font-black uppercase tracking-widest hover:opacity-90 disabled:opacity-50 shadow-lg shadow-primary/20 transition-all"><Save className="w-4 h-4" /> Save Config</button>
+                    <button onClick={() => deleteModel(activeModel.id)} disabled={isBusy} className="p-2 text-muted-foreground hover:text-status-error hover:bg-status-error/10 disabled:opacity-50 rounded-xl transition-all"><Trash2 className="w-5 h-5" /></button>
                 </div>
             </header>
 
