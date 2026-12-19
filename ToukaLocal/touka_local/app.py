@@ -56,10 +56,14 @@ from touka_local.presence import (
     wants_background,
     window_action,
 )
+from touka_local.programs_panel import ProgramsPanel
 from touka_local.rollback import VersionBook
 from touka_local.rollback_panel import RollbackPanel
 from touka_local.run_records import CAGE_RUNS_FILE, RUNS_FOLDER, CageRuns, RunLog
+from touka_local.run_request import RUN_ASKING, RUN_STARTED
+from touka_local.run_text import run_notice_text
 from touka_local.run_until import RunUntil
+from touka_local.run_window import RunRequestWindow
 from touka_local.runs import Runs, RunTools
 from touka_local.service import (
     CLOSE_BLOCKED,
@@ -116,6 +120,7 @@ from touka_local.view import (
     QUIT_LABEL,
     TRAY_TITLE,
     WINDOW_OPEN,
+    WINDOW_RUN,
     all_paths_text,
     approval_counts,
     approval_rows,
@@ -145,6 +150,7 @@ from touka_local.view import (
     report_text,
     requester_text,
     row_values,
+    run_paused_text,
     scan_refused_text,
     tray_notice,
     tray_tooltip,
@@ -186,14 +192,15 @@ _FRAME_PADDING: Final = 12
 _NAMED_FONTS: Final = ("TkDefaultFont", "TkTextFont", "TkHeadingFont", "TkMenuFont")
 _CLOSE_CONFIRM_TITLE: Final = "結束小幫手"
 _CLOSE_CONFIRM_TEXT: Final = "結束之後，靈魂就不能用你電腦上的檔案。確定要結束嗎？"
-_CLOSE_CANCELLED: Final = "有一份清單在等你決定，小幫手先不關。"
+_CLOSE_CANCELLED: Final = "有視窗在等你決定，小幫手先不關。"
+_CLOSE_BLOCKED_TEXT: Final = "有視窗在等你決定，請先核准或拒絕。"
 _PATHS_PANEL_LINES: Final = 6
 _OPEN_WINDOW_SIZE: Final = (640, 380)
 _OPEN_WRAP: Final = 600
 _OPEN_PATH_LINES: Final = 3
 _RESUME_OPEN: Final = "現在恢復"
 _WARNING_COLOR: Final = "#b00020"
-_FOLLOWING_LABEL: Final = "照 Touka 的模式核准（關掉就每份都在這裡按）"
+_FOLLOWING_LABEL: Final = "照 Touka 的模式核准清單與靈魂的指令（關掉就每一個都在這裡按）"
 _RESET_TITLE: Final = "重新計算"
 _RESET_TEXT: Final = (
     "最近一小時照 Touka 的模式做掉的清單，之後不再算進上限。"
@@ -267,7 +274,6 @@ class ApprovalWindow:
         on_reject: Callable[[], None],
         display: DisplayScale,
     ) -> None:
-        self.job_id = pending.job_id
         self._display = display
         self._window = tk.Toplevel(parent)
         self._window.title("Touka 想更動你的檔案")
@@ -388,7 +394,6 @@ class OpenRequestWindow:
         display: DisplayScale,
     ) -> None:
         request: OpenRequest = pending.plan
-        self.job_id = pending.job_id
         self._writable = tk.BooleanVar(value=OPEN_DEFAULT_WRITABLE)
         self._window = tk.Toplevel(parent)
         title = OPEN_TITLE if request.openable else OPEN_NOT_OPENABLE_TITLE
@@ -685,7 +690,9 @@ class MainWindow:
         self._show_requested = show_requested
         self._show_ready = show_ready
         self._tracker = tracker
-        self._approval: ApprovalWindow | OpenRequestWindow | None = None
+        self._approval: ApprovalWindow | OpenRequestWindow | RunRequestWindow | None = None
+        # 視窗畫的是哪一件。編號相同也可能是另一件：留著舊視窗的話，它已經可以按了
+        self._shown: PendingApproval | None = None
         self._pause_shown = False
         self._last_batches = 0.0
         self._last_hint = 0.0
@@ -727,8 +734,17 @@ class MainWindow:
             folders=self._folders_that_run_programs,
             variables=_variable_names,
             stop=service.stop_programs,
-            programs=lambda: programs_text(*service.programs()),
+            programs=lambda: programs_text(service.not_stopped()),
             look_now=self._look_before_a_lease,
+            wrap=_MAIN_WRAP,
+        )
+        # 靈魂正在跑的程式，沒有的時候不見（ADR-0353 PR 4d）
+        self._programs_panel = ProgramsPanel(
+            frame,
+            display=display,
+            programs=service.running_programs,
+            stop=service.stop_program,
+            clock=time.monotonic,
             wrap=_MAIN_WRAP,
         )
         # 現在是哪一版、換回上一版、更新（ADR-0358）
@@ -950,9 +966,9 @@ class MainWindow:
             self._say("開關存不進去，先當作關掉：每份清單都在這裡按。")
             return
         self._say(
-            "已打開：Touka 核准過、又在底線以內的清單不用再按。"
+            "已打開：Touka 核准過、又在底線以內的清單不用再按，靈魂的指令也不用再按。"
             if enabled
-            else "已關掉：每份清單都在這裡按。"
+            else "已關掉：每份清單、每個指令都在這裡按。"
         )
 
     def _reset_hourly(self) -> None:
@@ -1298,8 +1314,8 @@ class MainWindow:
 
     def _look_before_a_lease(self) -> str | None:
         """開租約之前當場再看一次；有問題回原因。"""
-        _running, unclean = self._service.programs()
-        return self._folder_watch.look_now() or ("run_not_stopped" if unclean else None)
+        left = self._service.not_stopped()
+        return self._folder_watch.look_now() or ("run_not_stopped" if left else None)
 
     def _folders_that_run_programs(self) -> list[tuple[str, bool]]:
         """開租約的確認框要列的：每個可以跑程式的資料夾，與現在能不能用。
@@ -1327,7 +1343,7 @@ class MainWindow:
             # 確認框或選資料夾開著時又從系統匣按了「結束」：主視窗已經拉到前面，不再疊一個
             return
         if self._service.close_blocked():
-            self._say("有一份清單在等你決定，請先核准或拒絕。")
+            self._say(_CLOSE_BLOCKED_TEXT)
             return
         # 租約的結束紀錄還沒寫進去時先提醒：這時結束，重開可能讓租約回來
         self._lease.tick()
@@ -1349,7 +1365,7 @@ class MainWindow:
             self._closing = True
             self._say("做完手上這項就會關閉。")
         else:
-            self._say("有一份清單在等你決定，請先核准或拒絕。")
+            self._say(_CLOSE_BLOCKED_TEXT)
 
     def _tick(self) -> None:
         self._service.window_alive()
@@ -1374,6 +1390,7 @@ class MainWindow:
         self._stop.configure(state="normal" if self._service.running else "disabled")
         self._sync_approval()
         self._refresh_open_requests()
+        self._refresh_runs()
         notice = _NOTICE_TEXT.get(self._service.notice)
         if notice is not None:
             report = self._service.last_report
@@ -1414,6 +1431,7 @@ class MainWindow:
                 self._say(text)
                 self._notify(text)
         self._lease_panel.tick()
+        self._programs_panel.tick()
 
     def _refresh_mode_hint(self) -> None:
         """配對碼是舊的、或有紀錄檔讀不懂時，常駐在主視窗。"""
@@ -1434,6 +1452,7 @@ class MainWindow:
         reasons = attention_reasons(
             state=self._service.state,
             open_paused=self._service.open_paused_until is not None,
+            runs_paused=self._service.run_paused_until is not None,
             records_readable=self._records_readable,
             folder_problem=self._folder_alert(),
         )
@@ -1465,10 +1484,15 @@ class MainWindow:
             self._service.open_outcome = None
             self._say(open_outcome_text(*outcome))
             self._refresh_grants_status()
-        until = self._service.open_paused_until
-        paused = until is not None
+        waits = (
+            (self._service.open_paused_until, open_paused_text),
+            (self._service.run_paused_until, run_paused_text),
+        )
+        now = time.monotonic()
+        text = "\n".join(words(until - now) for until, words in waits if until is not None)
+        paused = bool(text)
         if paused:
-            self._pause_label.configure(text=open_paused_text(until - time.monotonic()))
+            self._pause_label.configure(text=text)
         if paused != self._pause_shown:
             self._pause_shown = paused
             if paused:
@@ -1478,14 +1502,22 @@ class MainWindow:
                 self._resume.pack_forget()
 
     def _resume_open(self) -> None:
-        self._service.resume_open_requests()
+        self._service.resume_requests()
         self._refresh_open_requests()
+
+    def _refresh_runs(self) -> None:
+        """要人按的指令後來怎麼了：按下之後開始沒有，或視窗為什麼自己關掉（ADR-0353 PR 4d）。"""
+        while self._service.run_notices:
+            kind, folder = self._service.run_notices.pop(0)
+            text = run_notice_text(kind, folder)
+            self._say(text)
+            # 沒有跑的另外通知：人按完多半就去看別的了
+            if kind not in (RUN_ASKING, RUN_STARTED):
+                self._notify(text)
 
     def _sync_approval(self) -> None:
         pending = self._gate.current
-        if self._approval is not None and (
-            pending is None or pending.job_id != self._approval.job_id
-        ):
+        if self._approval is not None and pending is not self._shown:
             self._approval.close()
             self._approval = None
         if pending is None:
@@ -1494,11 +1526,20 @@ class MainWindow:
         if kind is None:
             return
         if self._approval is None:
+            self._shown = pending
             if kind == WINDOW_OPEN:
                 self._approval = OpenRequestWindow(
                     self._root,
                     pending,
                     on_approve=lambda: self._approve_open(pending),
+                    on_reject=lambda: self._service.reject(pending.job_id),
+                    display=self._display,
+                )
+            elif kind == WINDOW_RUN:
+                self._approval = RunRequestWindow(
+                    self._root,
+                    pending,
+                    on_approve=lambda: self._approve_run(pending),
                     on_reject=lambda: self._service.reject(pending.job_id),
                     display=self._display,
                 )
@@ -1517,6 +1558,15 @@ class MainWindow:
             self._service.approve(pending.job_id, pending.plan.digest)
         except Refused as exc:
             self._say(refusal_text(exc.code))
+
+    def _approve_run(self, pending: PendingApproval) -> None:
+        try:
+            self._service.approve_run(pending.job_id, pending.plan.digest)
+        except Refused as exc:
+            text = refusal_text(exc.code)
+            self._say(text)
+            if isinstance(self._approval, RunRequestWindow):
+                self._approval.tell(text)
 
     def _approve_open(self, pending: PendingApproval) -> None:
         window = self._approval
@@ -1707,7 +1757,7 @@ def main() -> int:
     fs = RealFs()
     cage_api, user = WindowsCageApi(), winapi.current_user_sid()
     exec_records = ExecRecords(helper_dir / EXEC_RECORDS_FOLDER)
-    until = RunUntil(mono=time.monotonic, wall=time.time)
+    until = RunUntil(mono=time.monotonic, wall=time.time, awake=winapi.awake_seconds)
     grants = GrantBook(
         helper_dir / "grants.json",
         fs=fs,

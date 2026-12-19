@@ -1601,7 +1601,7 @@ _PROGRAM_STEPS = {
     "SharedFolder": {("app.py", "<module>"), ("app.py", "_make_runs")},
     "end_job": {("runs.py", "Runs._mark")},
     "last_look": {
-        ("run_jobs.py", "RunJobs._run"),
+        ("run_jobs.py", "RunJobs._start"),
         ("runs.py", "Runs._launch"),
         ("runs.py", "Runs._launch_when_clean"),
         ("runs.py", "Runs.start"),
@@ -1609,12 +1609,22 @@ _PROGRAM_STEPS = {
     # 交給 Runs 的只能是核對過的；誰能說「乾淨了」、誰能停一個
     "Approved": {
         ("run_jobs.py", "<module>"),
-        ("run_jobs.py", "RunJobs._run"),
+        ("run_jobs.py", "RunJobs._start"),
         ("runs.py", "_Run"),
         ("runs.py", "Runs.start"),
     },
     "settle": {("runs.py", "Runs._settle")},
-    "stop_one": {("run_jobs.py", "RunJobs.handle"), ("service.py", "HelperService._cancel")},
+    "stop_one": {
+        ("run_jobs.py", "RunJobs.handle"),
+        ("service.py", "HelperService._cancel"),
+        ("service.py", "HelperService.stop_program"),
+    },
+    # 人按了核准：只有主視窗的「核准」鍵（PR 4d）。Touka 的工作、每一輪的更新都叫不到
+    "_approve_run": {("app.py", "MainWindow._sync_approval")},
+    "approve_run": {("app.py", "MainWindow._approve_run")},
+    "_start_run": {("service.py", "HelperService.approve_run")},
+    # 主視窗那一列的「停止」（PR 4d）
+    "stop_program": {("app.py", "MainWindow.__init__")},
     "stop_programs": {
         ("service.py", "HelperService.replace_client"),
         ("service.py", "HelperService._abandon_work"),
@@ -1641,6 +1651,19 @@ def test_each_step_of_a_program_has_one_caller(name: str) -> None:
         for where in _uses_of(ast.parse(path.read_text(encoding="utf-8")), name)
     }
     assert places == _PROGRAM_STEPS[name]
+
+
+def test_the_real_helper_does_not_count_sleep() -> None:
+    """沒有接上醒著的時鐘的話，會安靜地退回一般時鐘：睡醒就全部停掉（ADR-0353 PR 4d）。"""
+    (app,) = (path for path in _sources() if path.name == "app.py")
+    calls = [
+        node
+        for node in ast.walk(ast.parse(app.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "RunUntil"
+    ]
+    (made,) = calls
+    given = {keyword.arg: ast.unparse(keyword.value) for keyword in made.keywords}
+    assert given["awake"] == "winapi.awake_seconds"
 
 
 def test_only_one_folder_of_the_helper_is_shared_with_the_cages() -> None:

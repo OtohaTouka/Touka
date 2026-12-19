@@ -754,7 +754,7 @@ def test_the_pause_ends_by_itself(service, client, gate, clock) -> None:
 
 def test_the_person_can_resume_now(service, client, gate, clock) -> None:
     _refuse_three_times(service, client, gate, clock)
-    service.resume_open_requests()
+    service.resume_requests()
     assert service.open_paused_until is None
     client.results.clear()
     _poll(service, client, _open_job(job_id="later"))

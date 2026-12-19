@@ -17,6 +17,7 @@ from touka_local.presence import (
     QUIET,
     REASON_OPEN_PAUSED,
     REASON_RECORDS_UNREADABLE,
+    REASON_RUNS_PAUSED,
     REASON_TOUKA_FOLDER,
     SHOW,
     SHOWN,
@@ -38,7 +39,7 @@ from touka_local.service import (
     STATE_UNPAIRED,
     STATE_UPGRADE_NEEDED,
 )
-from touka_local.view import close_hint_text, open_paused_text
+from touka_local.view import close_hint_text, open_paused_text, run_paused_text
 
 
 class _Clock:
@@ -122,7 +123,11 @@ def test_a_second_copy_shows_the_first_or_says_it_is_open(
 )
 def test_service_states_that_need_a_person(state: str, reason: str) -> None:
     assert attention_reasons(
-        state=state, open_paused=False, records_readable=True, folder_problem=False
+        state=state,
+        open_paused=False,
+        runs_paused=False,
+        records_readable=True,
+        folder_problem=False,
     ) == {reason}
 
 
@@ -131,7 +136,11 @@ def test_normal_states_need_nobody(state: str) -> None:
     # Touka 沒開（連不上）是平常的事，不叫人
     assert (
         attention_reasons(
-            state=state, open_paused=False, records_readable=True, folder_problem=False
+            state=state,
+            open_paused=False,
+            runs_paused=False,
+            records_readable=True,
+            folder_problem=False,
         )
         == set()
     )
@@ -139,14 +148,33 @@ def test_normal_states_need_nobody(state: str) -> None:
 
 def test_paused_open_requests_and_unreadable_records_need_a_person() -> None:
     reasons = attention_reasons(
-        state=STATE_ONLINE, open_paused=True, records_readable=False, folder_problem=False
+        state=STATE_ONLINE,
+        open_paused=True,
+        runs_paused=False,
+        records_readable=False,
+        folder_problem=False,
     )
     assert reasons == {REASON_OPEN_PAUSED, REASON_RECORDS_UNREADABLE}
 
 
+def test_commands_that_are_not_asked_about_need_a_person() -> None:
+    reasons = attention_reasons(
+        state=STATE_ONLINE,
+        open_paused=False,
+        runs_paused=True,
+        records_readable=True,
+        folder_problem=False,
+    )
+    assert reasons == {REASON_RUNS_PAUSED}
+
+
 def test_an_open_touka_folder_needs_a_person() -> None:
     assert attention_reasons(
-        state=STATE_ONLINE, open_paused=False, records_readable=True, folder_problem=True
+        state=STATE_ONLINE,
+        open_paused=False,
+        runs_paused=False,
+        records_readable=True,
+        folder_problem=True,
     ) == {REASON_TOUKA_FOLDER}
 
 
@@ -264,6 +292,13 @@ def test_the_paused_notice_does_not_say_open_it_again() -> None:
     text = open_paused_text(600)
     assert "重開小幫手" not in text
     assert "結束小幫手" in text
+
+
+def test_the_paused_commands_say_for_how_long_and_what_still_runs() -> None:
+    text = run_paused_text(541)
+    assert "約 10 分鐘" in text
+    assert "照模式核准的照跑" in text
+    assert "現在恢復" in text
 
 
 # --- 原生對話框開著時（ADR-0338）：系統匣的回呼照樣會跑 ---

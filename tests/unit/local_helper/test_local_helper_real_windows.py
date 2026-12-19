@@ -18,6 +18,7 @@ if sys.platform == "win32":
     # 視窗程式會載入 tkinter，CI 的 Linux 上不一定有，不能在收集測試時就載入
     from touka_local import app as app_module
     from touka_local.app import ApprovalWindow, MainWindow, OpenRequestWindow, _setup_display
+    from touka_local.run_window import RunRequestWindow
 
 import base64
 import logging
@@ -51,8 +52,18 @@ from touka_local.lease import (
 from touka_local.open_request import STATE_NOT_OPENABLE, STATE_OPENABLE, checking
 from touka_local.operations import ApplyLimits, Operations, Plan, PlanItem
 from touka_local.presence import REASON_TOUKA_FOLDER, AttentionTracker
+from touka_local.protocol import RUN_FIELDS, Decision, Job
 from touka_local.rollback import VersionBook
-from touka_local.run_until import RunUntil
+from touka_local.run_request import (
+    RUN_ASKING,
+    RUN_NOT_TOLD,
+    RUN_STARTED,
+    WHY_SWITCH,
+    RunRequest,
+)
+from touka_local.run_text import run_notice_text
+from touka_local.run_until import RunUntil, RunWindow
+from touka_local.runs import Running
 from touka_local.service import CLOSE_BLOCKED, CLOSE_WAIT, STATE_UNPAIRED, HelperService
 from touka_local.settings import ModeSwitches, Settings, load_settings
 from touka_local.touka_folder import (
@@ -1021,10 +1032,146 @@ def test_every_round_says_that_stop_can_still_be_pressed(main_window) -> None:
     window, _switches, _helper = main_window
     said: list[bool] = []
     window._service._runs = SimpleNamespace(
-        window_alive=lambda: said.append(True), count=lambda: 0, unclean=list
+        window_alive=lambda: said.append(True), running=list, unclean=list
     )
     window._tick()
     assert said == [True]
+
+
+def test_the_main_window_lists_what_is_running_and_stops_the_one_pressed(main_window) -> None:
+    window, _switches, _helper = main_window
+    stopped: list[str] = []
+    window._service._runs = SimpleNamespace(
+        window_alive=lambda: None,
+        running=lambda: [Running("r1", "python a.py", "D:\\AI", 5, stopping=False)],
+        unclean=list,
+        stop_one=lambda *, run: stopped.append(run),
+    )
+    window._refresh()
+    slot = window._programs_panel.slots[0]
+    assert "python a.py" in slot.label.cget("text")
+    slot.button.invoke()
+    assert stopped == ["r1"]
+
+
+def _run_waits(window) -> RunRequest:
+    """一個要人按的指令在等。"""
+    request = RunRequest(
+        job=Job(id="r1", action="run", args={}, requester="", decide_within=540.0),
+        args={**dict.fromkeys(RUN_FIELDS, ""), "command": "python a.py", "folder": "AI"},
+        decision=Decision(nonce="n", digest="d", shown="", decided_by="yolo", signature="s"),
+        why=WHY_SWITCH,
+        place="D:\\AI",
+        window=RunWindow(allowed=True, stops=0, going=True, cuts=0),
+        stops=0,
+        cage="c",
+        cage_number=1,
+    )
+    window._gate.offer("r1", request, 540)
+    return request
+
+
+def test_a_command_gets_its_own_window_and_button(main_window, monkeypatch) -> None:
+    window, _switches, _helper = main_window
+    pressed: list[tuple[str, str]] = []
+    monkeypatch.setattr(window._service, "approve_run", lambda *args: pressed.append(args))
+    request = _run_waits(window)
+    window._sync_approval()
+    shown = window._approval
+    assert isinstance(shown, RunRequestWindow)
+    shown.approve.configure(state="normal")
+    for _round in range(3):
+        window._sync_approval()
+    assert pressed == []
+    shown.approve.invoke()
+    assert pressed == [("r1", request.digest)]
+    window._gate.reject("r1")
+    window._sync_approval()
+    assert window._approval is None
+    assert not shown.window.winfo_exists()
+
+
+def test_the_same_job_again_gets_a_new_window(main_window) -> None:
+    """編號、內容都一樣也是另一件：留著舊的話，「核准」已經可以按，按了會再跑一次（DEV-B）。"""
+    window, _switches, _helper = main_window
+    _run_waits(window)
+    window._sync_approval()
+    old = window._approval
+    old.approve.configure(state="normal")
+    # 一按核准，關卡就空了；主視窗下一輪之前，同一件又來
+    window._gate._pending = None
+    _run_waits(window)
+    window._sync_approval()
+    assert window._approval is not old
+    assert not old.window.winfo_exists()
+    assert str(window._approval.approve.cget("state")) == "disabled"
+
+
+def test_a_press_that_has_to_wait_says_so_and_keeps_the_window(main_window) -> None:
+    window, _switches, _helper = main_window
+    _run_waits(window)
+    window._sync_approval()
+    window._service._run_jobs.gone = lambda _request: None
+    window._approval.approve.configure(state="normal")
+    window._approval.approve.invoke()
+    assert "等一下再按" in window._notice.cget("text")
+    assert "等一下再按" in window._approval.hint.cget("text")
+    window._sync_approval()
+    assert window._approval is not None
+
+
+def test_what_became_of_a_command_is_said_and_only_bad_news_is_notified(main_window) -> None:
+    window, _switches, _helper = main_window
+    before = len(window._tray.notices)
+    for kind, loud in (
+        (RUN_ASKING, 0),
+        (RUN_STARTED, 0),
+        ("run_stopped", 1),
+        (RUN_NOT_TOLD, 2),
+        ("run_no_answer", 3),
+    ):
+        window._service.run_notices.append((kind, "AI"))
+        window._refresh_runs()
+        assert window._notice.cget("text") == run_notice_text(kind, "AI")
+        assert len(window._tray.notices) - before == loud
+    assert not window._service.run_notices
+
+
+def test_one_button_resumes_both_kinds(main_window) -> None:
+    window, _switches, _helper = main_window
+    for pause in (window._service._open_pause, window._service._run_pause):
+        for _ in range(3):
+            pause.missed(time.monotonic())
+    window._refresh_open_requests()
+    text = window._pause_label.cget("text")
+    assert "開放請求" in text
+    assert "照模式核准的照跑" in text
+    assert window._resume.winfo_manager() == "pack"
+    window._resume.invoke()
+    assert window._pause_label.cget("text") == ""
+    assert window._service.run_paused_until is None
+    assert window._resume.winfo_manager() == ""
+
+
+def test_the_stop_buttons_are_never_pushed_out(shown_window, monkeypatch) -> None:
+    """提醒全部都在、四個程式都在跑：每一個「停止」都還按得到。"""
+    window, _requests = shown_window
+    for name in ("open_paused_until", "run_paused_until"):
+        later = property(lambda _self: time.monotonic() + 300)
+        monkeypatch.setattr(HelperService, name, later)
+    window._service.state = "touka_older"
+    running = [
+        Running(f"r{n}", "python a.py " * 9, "D:\\AI\\" + "x" * 90, 5, stopping=False)
+        for n in range(4)
+    ]
+    monkeypatch.setattr(window._service, "running_programs", lambda: running)
+    monkeypatch.setattr(window._programs_panel, "_programs", lambda: running)
+    window._refresh()
+    window._root.update()
+    bottom = window._root.winfo_rooty() + window._root.winfo_height()
+    for slot in window._programs_panel.slots:
+        assert slot.button.winfo_ismapped()
+        assert slot.button.winfo_rooty() + slot.button.winfo_height() <= bottom
 
 
 def test_the_switch_is_saved_when_ticked(main_window) -> None:
@@ -1367,7 +1514,7 @@ def test_stopping_everything_stops_the_programs_before_anything_else(
 def test_no_new_lease_while_something_is_not_stopped(main_window, monkeypatch) -> None:
     window, _switches, _helper = main_window
     assert window._look_before_a_lease() is None
-    monkeypatch.setattr(window._service, "programs", lambda: (0, [("D:\\AI", ())]))
+    monkeypatch.setattr(window._service, "not_stopped", lambda: [("D:\\AI", ())])
     assert window._look_before_a_lease() == "run_not_stopped"
 
 

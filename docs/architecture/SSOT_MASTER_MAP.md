@@ -738,7 +738,9 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | 籠子的資料夾權限表、識別碼怎麼算（ADR-0353 PR 4b） | `ToukaLocal/touka_local/cage_folder.py` 的 `permission_table`、`cage_sid`；系統呼叫只在 `cage_api.py` |
 | 籠子的紀錄、開放與收回的順序（ADR-0353 PR 4b） | `ToukaLocal/touka_local/cages.py` 的 `Cage`、`CageKeeper`；和開放名單一起存，只由 `GrantBook._save` 寫（`grants.json` 的 `cages`） |
 | 跑程式的工作怎麼核對、順序（ADR-0353 PR 4c-1） | `ToukaLocal/touka_local/run_jobs.py` 的 `RunJobs`；指令與輸入內容收不收在 `cage_boot.py` 的 `check_command`、`check_names`；欄位與誰決定的在 `protocol.py` 的 `RUN_FIELDS`、`DECIDED_BY_RUN`；章在 `signing.py` 的 `sign_run`、`sign_run_confirm`（固定測資在 `test_local_helper_run_signing.py`，Touka 端 PR 6 用同一組） |
-| 可以跑到什麼時候（ADR-0353 PR 4c-1） | `ToukaLocal/touka_local/run_until.py` 的 `RunUntil`；三格各由 `LeaseBook`、`HelperService`、`FolderWatch` 寫；哪些籠子現在能跑（`RunCages`）只由 `GrantBook` 寫 |
+| 可以跑到什麼時候（ADR-0353 PR 4c-1、4d） | `ToukaLocal/touka_local/run_until.py` 的 `RunUntil`（新的與正在跑的各一個期限，`HOLD_SECONDS`）；三格各由 `LeaseBook`、`HelperService`、`FolderWatch` 寫；哪些籠子現在能跑（`RunCages`）只由 `GrantBook` 寫 |
+| 要人按的指令：等著的內容、長度上限、視窗什麼時候自己關（ADR-0353 PR 4d） | `ToukaLocal/touka_local/run_request.py` 的 `RunRequest`、`check_askable`；`run_jobs.py` 的 `RunJobs.gone`、`RunJobs.start`。核准只有 `run_window.py` 的「核准」鍵叫得到，`tests/lint/test_touka_local_boundary.py` 釘住 |
+| 靈魂寫的字怎麼給人看、要小心的地方、沒有跑的原因（ADR-0353 PR 4d） | `ToukaLocal/touka_local/run_text.py`；視窗、清單都用這一份 |
 | 靈魂的程式：開始、停止、輸出、收乾淨（ADR-0353 PR 4c-2） | `ToukaLocal/touka_local/runs.py` 的 `Runs`；名額、保留多少、多久看一次的數字都在這裡。結束 Job、恢復執行各只有一處，`tests/lint/test_touka_local_boundary.py` 釘住 |
 | 籠子程式怎麼開（ADR-0353 PR 4c-2） | `ToukaLocal/touka_local/cage_launch.py` 的 `Launcher`、`Desks`、`CAPABILITIES`、`environment`；啟動的那一行與 Python 的補丁在 `cage_boot.py` 的 `start_line`、`PYTHON_PATCH`；籠子只能讀的資料夾、要跑的位置在 `cage_folder.py` 的 `SharedFolder`、`place_to_run`；權限表的位元組在 `acl.py`；系統呼叫只在 `cage_launch_api.py` |
 | 籠子停乾淨了沒（ADR-0353 PR 4c-2） | `ToukaLocal/touka_local/cage_sweep.py` 的 `sweep`；系統呼叫只在 `cage_sweep_api.py`（只有它能結束 Job 以外的程式） |
