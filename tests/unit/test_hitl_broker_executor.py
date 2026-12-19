@@ -381,6 +381,101 @@ async def test_request_approval_emits_to_chat_stream_and_resolves():
     assert approved is True
 
 
+@pytest.fixture
+def _terminal_queue(monkeypatch):
+    """終端核准的等待清單換成空的；不碰別的測試留下的東西。"""
+    for name in ("pending_approvals", "approval_results", "approval_payloads"):
+        monkeypatch.setattr(terminal_router, name, {})
+
+
+@pytest.mark.usefixtures("_terminal_queue")
+async def test_a_full_approval_queue_refuses_at_once_and_keeps_the_others():
+    """等待清單滿了：新的立刻拒絕、不送卡，正在等的那些不受影響."""
+    waiting = {f"w-{n}": asyncio.Event() for n in range(terminal_router.MAX_PENDING_APPROVALS)}
+    terminal_router.pending_approvals.update(waiting)
+    sent: list[dict[str, Any]] = []
+
+    async def _emit(event: dict[str, Any]) -> None:
+        sent.append(event)
+
+    answer = await asyncio.wait_for(
+        terminal_router.request_approval("one-more", _IDENTITY, "ls", emit=_emit), 2
+    )
+
+    assert answer == (False, {})
+    assert sent == []
+    assert terminal_router.pending_approvals == waiting
+
+
+@pytest.mark.usefixtures("_terminal_queue")
+async def test_an_unanswered_request_is_sent_again_then_withdrawn(monkeypatch):
+    """沒人理：重送到次數用完就當成拒絕，申請收掉，之後才按的核准不算數."""
+    monkeypatch.setattr(terminal_router, "APPROVAL_TIMEOUT", 0.01)
+    pushed: list[dict[str, Any]] = []
+    monkeypatch.setattr(terminal_router, "_push_event", pushed.append)
+    sent: list[dict[str, Any]] = []
+
+    async def _emit(event: dict[str, Any]) -> None:
+        sent.append(event)
+
+    answer = await terminal_router.request_approval("slow", _IDENTITY, "ls", emit=_emit)
+
+    assert answer == (False, {})
+    assert [event["attempt"] for event in sent] == [1, 2, 3]
+    assert pushed[-1]["type"] == "bash_approval_timeout"
+    assert terminal_router.pending_approvals == {}
+
+
+@pytest.mark.usefixtures("_terminal_queue")
+@pytest.mark.parametrize("order", [1, -1], ids=["same-order", "reversed"])
+async def test_each_card_gets_its_own_answer(order: int):
+    """同時三張卡：核准、拒絕、被叫醒卻沒有答案，不管回答的順序都各拿各的；沒答案就是拒絕."""
+    answers = {"yes": "approved", "no": "rejected", "blank": None}
+
+    async def _emit(_event: dict[str, Any]) -> None:
+        """送出卡片就好."""
+
+    waiting = [
+        asyncio.create_task(terminal_router.request_approval(card, _IDENTITY, "ls", emit=_emit))
+        for card in answers
+    ]
+    async with asyncio.timeout(5):
+        while len(terminal_router.pending_approvals) < len(answers):
+            await asyncio.sleep(0)
+    for card, decision in list(answers.items())[::order]:
+        terminal_router.approval_payloads[card] = {"card": card}
+        if decision:
+            terminal_router.approval_results[card] = decision
+    for card in answers:
+        terminal_router.pending_approvals[card].set()
+
+    assert await asyncio.wait_for(asyncio.gather(*waiting), 5) == [
+        (True, {"card": "yes"}), (False, {"card": "no"}), (False, {"card": "blank"})
+    ]  # fmt: skip
+
+
+@pytest.mark.usefixtures("_terminal_queue")
+@pytest.mark.parametrize("decision", ["approved", "rejected"])
+async def test_an_answer_to_a_later_card_counts_even_when_the_chat_is_gone(monkeypatch, decision):
+    """第二張卡才回答也算；推不進聊天只記紀錄，不會讓申請失敗，也不會變成核准."""
+    monkeypatch.setattr(terminal_router, "APPROVAL_TIMEOUT", 0.05)
+    attempts: list[int] = []
+
+    async def _emit(event: dict[str, Any]) -> None:
+        attempts.append(event["attempt"])
+        if event["attempt"] == 2:
+            terminal_router.approval_results["late"] = decision
+            terminal_router.approval_payloads["late"] = {"note": "ok"}
+            terminal_router.pending_approvals["late"].set()
+        raise ConnectionResetError
+
+    answer = await terminal_router.request_approval("late", _IDENTITY, "ls", emit=_emit)
+
+    assert answer == (decision == "approved", {"note": "ok"})
+    assert attempts == [1, 2]
+    assert terminal_router.pending_approvals == {}
+
+
 def test_card_preview_truncates_large_values():
     preview = card_arguments(
         {"scope": "vault", "content": "x" * 5000, "count": 3, "flag": True}

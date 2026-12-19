@@ -290,7 +290,7 @@ class AgentService:
         for c_id in custom_ids:
             temp_c_identity = AgentIdentity(agent_id=c_id, agent_role="System")
             _, config = custom_model_service.get_model_data(temp_c_identity)
-            if config:
+            if config and isinstance(config, dict):  # 一個寫壞，不能讓靈魂全部從清單消失
                 agents_map[c_id] = {
                     "id": c_id,
                     "name": config.get("name", c_id),

@@ -16,6 +16,7 @@ MAX_ICON_COUNT = 8
 MAX_ICON_BYTES = 256 * 1024
 MAX_ICON_DIMENSION = 1024
 MAX_ICON_PIXELS = 1024 * 1024
+ICON_HOST_UNREACHABLE = "unreachable"
 _ICON_ACCEPT = "image/png, image/jpeg"
 _ALLOWED_MIME = frozenset({"image/png", "image/jpeg"})
 
@@ -44,8 +45,12 @@ class McpIconService:
         icons: list[dict[str, Any]],
         *,
         server_url: str | None,
+        host_down: bool = False,
     ) -> tuple[list[dict[str, Any]], list[McpIconIssue]]:
-        """Validate, fetch and rewrite icons as bounded verified data URIs."""
+        """Validate, fetch and rewrite icons as bounded verified data URIs.
+
+        ``host_down`` skips fetching: the icon host did not answer a moment ago.
+        """
         accepted: list[dict[str, Any]] = []
         issues: list[McpIconIssue] = []
         for icon in icons[:MAX_ICON_COUNT]:
@@ -54,10 +59,19 @@ class McpIconService:
                 issues.append(McpIconIssue("invalid_src", "icon src must be a string"))
                 continue
             try:
-                mime, payload = await self._load_icon(src, server_url=server_url)
+                mime, payload = await self._load_icon(
+                    src, server_url=server_url, host_down=host_down
+                )
                 width, height = _validate_image(payload, mime)
             except _IconRejected as exc:
                 issues.append(McpIconIssue(exc.code, str(exc)))
+                continue
+            except (httpx2.TimeoutException, httpx2.NetworkError):
+                host_down = True  # 圖示都在同一台，不讓每一張都等到逾時
+                issues.append(McpIconIssue(ICON_HOST_UNREACHABLE, "icon host did not answer"))
+                continue
+            except (httpx2.HTTPError, httpx2.InvalidURL, ValueError):  # 網址或回應寫壞：少一張圖
+                issues.append(McpIconIssue("fetch_failed", "icon could not be fetched"))
                 continue
             safe: dict[str, Any] = {
                 "src": f"data:{mime};base64,{base64.b64encode(payload).decode('ascii')}",
@@ -82,6 +96,7 @@ class McpIconService:
         src: str,
         *,
         server_url: str | None,
+        host_down: bool,
     ) -> tuple[str, bytes]:
         if src.startswith("data:"):
             return _decode_data_uri(src)
@@ -95,6 +110,8 @@ class McpIconService:
             )
         if server_url is None or _origin(src) != _origin(server_url):
             raise _IconRejected("cross_origin", "icon URL must be same-origin")
+        if host_down:
+            raise _IconRejected(ICON_HOST_UNREACHABLE, "icon host did not answer")
         status, content_type, payload = await self._fetch(
             src,
             {"Accept": _ICON_ACCEPT},

@@ -31,6 +31,23 @@ def test_credential_endpoint_requires_unambiguous_https_default_port(url):
         module.validate_oauth_endpoint(url)
 
 
+def _never_resolve():
+    class _Resolver:
+        async def resolve(self, host, port):
+            raise AssertionError((host, port))  # 被拒絕的請求不該走到查網址
+
+    return _Resolver()
+
+
+def _request_with_ranges(raw):
+    return httpx.Request(
+        "POST",
+        "https://issuer.example/token",
+        content=b"",
+        extensions={"touka_oauth_private_cidrs": raw} if raw else {},
+    )
+
+
 def test_dns_answer_is_rejected_if_any_address_is_non_public():
     module = _outbound()
     with pytest.raises(module.OAuthOutboundPolicyError):
@@ -348,3 +365,81 @@ async def test_metadata_discovery_rejects_resource_or_issuer_mismatch():
                 profile=SimpleNamespace(trusted_issuers=("https://issuer.example.test",)),
                 selected_issuer="https://issuer.example.test",
             )
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        ("not-a-network",),
+        ("10.0.0.5/8",),  # 不是網段的開頭：多半是打錯，不能猜
+        ("0.0.0.0/0",),
+        ("::/0",),
+        (10,),
+        ["10.0.0.0/8"],
+        "10.0.0.0/8",
+        ("10.0.0.0/8", "0.0.0.0/0"),
+    ],
+)
+async def test_request_scoped_private_ranges_must_be_exact(raw) -> None:
+    """單次請求放行的內網網段：寫錯、整個網路、形狀不對都拒絕，而且還沒連線."""
+    outbound = _outbound()
+    transport = outbound.PinnedOAuthTransport(resolver=_never_resolve())
+    with pytest.raises(outbound.OAuthOutboundPolicyError):
+        await transport.handle_async_request(_request_with_ranges(raw))
+
+
+async def test_request_scoped_ranges_cannot_widen_a_fixed_transport() -> None:
+    """已經固定網段的連線，請求不能再帶自己的：兩邊都給就拒絕，不合併也不覆蓋."""
+    outbound = _outbound()
+    fixed = (ipaddress.ip_network("10.1.0.0/16"),)
+    transport = outbound.PinnedOAuthTransport(
+        resolver=_never_resolve(), allowed_private_cidrs=fixed
+    )
+    with pytest.raises(outbound.OAuthOutboundPolicyError):
+        await transport.handle_async_request(_request_with_ranges(("10.0.0.0/8",)))
+    assert transport._request_private_cidrs(_request_with_ranges(())) == fixed
+
+
+def test_request_scoped_ranges_are_used_as_given() -> None:
+    outbound = _outbound()
+    transport = outbound.PinnedOAuthTransport(resolver=_never_resolve())
+    asked = _request_with_ranges(("10.2.0.0/16", "fd00::/8"))
+    assert [str(n) for n in transport._request_private_cidrs(asked)] == ["10.2.0.0/16", "fd00::/8"]
+    assert transport._request_private_cidrs(_request_with_ranges(())) == ()
+
+
+@pytest.mark.parametrize(
+    ("method", "secret", "form"),
+    [
+        ("none", "s3cret", {"client_id": "c"}),  # 說不用密鑰卻給了：不能默默丟掉
+        ("client_secret_basic", None, {"client_id": "c"}),
+        ("client_secret_post", None, {"client_id": "c"}),
+        ("client_secret_basic", "s3cret", {}),
+        ("private_key_jwt", "s3cret", {"client_id": "c"}),
+    ],
+)
+def test_client_auth_that_does_not_fit_is_refused(method, secret, form) -> None:
+    outbound = _outbound()
+    with pytest.raises(outbound.OAuthUpstreamError):
+        outbound.OAuthHttpClient._bind_client_auth(
+            form, client_secret=secret, token_endpoint_auth_method=method
+        )
+    assert "client_secret" not in form
+
+
+def test_client_secret_goes_to_one_place_only() -> None:
+    """Basic 放在標頭、表單裡不留編號和密鑰；post 只放在表單，沒有標頭."""
+    outbound = _outbound()
+    bind = outbound.OAuthHttpClient._bind_client_auth
+    basic_form, post_form = {"client_id": "c"}, {"client_id": "c"}
+
+    basic = {"client_secret": "s3cret", "token_endpoint_auth_method": "client_secret_basic"}
+    auth = bind(basic_form, **basic)
+    request = next(auth.auth_flow(httpx.Request("POST", "https://issuer.example/token")))
+    assert request.headers["Authorization"].startswith("Basic ")
+    assert basic_form == {}
+
+    post = {"client_secret": "s3cret", "token_endpoint_auth_method": "client_secret_post"}
+    assert bind(post_form, **post) is None
+    assert post_form == {"client_id": "c", "client_secret": "s3cret"}
+    assert bind({}, client_secret=None, token_endpoint_auth_method="none") is None

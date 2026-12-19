@@ -16,6 +16,7 @@ from src.protocols.mcp.oauth.workload.models import (
 from src.protocols.mcp.oauth.workload.store import (
     WorkloadAuthorityConflictError,
     WorkloadOAuthStore,
+    WorkloadStoreCorruptionError,
 )
 
 if TYPE_CHECKING:
@@ -227,3 +228,50 @@ async def test_provable_legacy_source_revocation_is_backfilled(
     assert blockers[0].source_slot_digest == (
         f"sha256:{hashlib.sha256(record.source_slot.canonical_bytes()).hexdigest()}"
     )
+
+
+async def test_the_mirror_only_matches_the_very_same_active_record(tmp_path: Path) -> None:
+    """同一個編號不夠：版本、內容要一樣而且還有效；過期不算數在別處判斷，這裡不看時間."""
+    db_path = tmp_path / "mcp_oauth_workload.sqlite3"
+    store = _store(db_path)
+    await store.prepare_schema()
+    record = _record()
+    assert await store.delegation_mirror_matches(record) is False
+
+    await store.activate_delegation(record, event=_event(record, "activate"))
+
+    assert await store.delegation_mirror_matches(record) is True
+    for changes in (
+        {"generation": 2},
+        {"required_scopes": frozenset({"calendar.read", "calendar.write"})},
+        {"expires_at": 900.0},
+    ):
+        assert await store.delegation_mirror_matches(_record(**changes)) is False
+
+    async with aiosqlite.connect(db_path) as db:
+        await db.execute("UPDATE workload_delegations SET status = 'tombstoned'")
+        await db.commit()
+    assert await store.delegation_mirror_matches(record) is False
+
+
+@pytest.mark.parametrize("stored", ["{}", "not json", "other"])
+async def test_a_mirror_that_was_tampered_with_never_matches(tmp_path: Path, stored: str) -> None:
+    """索引欄位對、內容被改過：看不懂就報損毀，看得懂但不同就是不符."""
+    db_path = tmp_path / "mcp_oauth_workload.sqlite3"
+    store = _store(db_path)
+    await store.prepare_schema()
+    record = _record()
+    await store.activate_delegation(record, event=_event(record, "activate"))
+    changed = _record(raw_tool_name="calendar.delete").model_dump_json()
+    async with aiosqlite.connect(db_path) as db:
+        await db.execute(
+            "UPDATE workload_delegations SET record_json = ?",
+            (changed if stored == "other" else stored,),
+        )
+        await db.commit()
+
+    if stored == "other":
+        assert await store.delegation_mirror_matches(record) is False
+    else:
+        with pytest.raises(WorkloadStoreCorruptionError):
+            await store.delegation_mirror_matches(record)
