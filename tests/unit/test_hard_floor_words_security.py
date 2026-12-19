@@ -325,7 +325,7 @@ _CASES += [
     ("F2", "tar -v -cf out.tar .."),
     ("F1", "tar -tf a.tar src .."),
     # Windows 路徑的 git：照 bash 規則拆，反斜線會不見
-    ("F8", "C:\\Git\\bin\\git.exe branch -D x"),
+    ("F8", "tools\\git.exe branch -D x"),
     ("F8", ".\\bin\\git branch -D x"),
     ("F8", "bash -c --norc gh"),  # 長選項裡的 o 不會吃掉後面的字
     ("F8", "uvx -a -b -d -e git branch -D x"),  # 只有不是選項的詞算進試的次數
