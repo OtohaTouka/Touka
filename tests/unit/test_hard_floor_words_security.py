@@ -5,12 +5,13 @@
 
 - 範圍：``hard_floor.py`` 的清單與設定檔名，加上 ``git_command.py`` 裡底線用的那幾份。
 - 例外：拿掉結果也一樣、或只會多擋的沒有單獨測（``-command`` 另有縮寫規則、標準輸入的 ``-`` 本來就算
-  選項、``--exec-path=`` 先被「改設定的選項」擋住、``uv run`` 這類包裝指令少了第二個詞、
-  內建指令裡的 ``send-pack`` 等六個也在推送的名單）；Docker volume 的佈局由
-  ``test_hard_floor_roots_security.py`` 測。
+  選項、``--exec-path=`` 先被「改設定的選項」擋住、內建指令裡的 ``send-pack`` 等六個也在推送的
+  名單）；Docker volume 的佈局由 ``test_hard_floor_roots_security.py`` 測。
 - 同一個字在兩份清單時，各用一條只會碰到那一份的指令；不然兩份互相掩護。
 - 期望值寫死，不從產品的清單產生：從產品產生的話，字拿掉時測試也跟著少一條，不會變紅。
 - 加新的字時在這裡加一個詞就好。
+- 沒有換字的那幾條看的是判斷步驟的邊界（同一天把 ``hard_floor.py`` 逐步改壞 872 種後補的）；結果
+  一樣、只會多擋，或只差在剛好 65,536 字與整條只有一個詞這類邊界的沒有補。
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from src.utils.hard_floor import (
     FLOOR_LABELS,
     HUMAN_ONLY_CATEGORIES,
     classify_hard_floor,
+    floor_tool_action,
 )
 
 from tests.support.zone_roots import point_zone_roots
@@ -201,7 +203,8 @@ _GIT_LISTS: list[_Group] = [
     ("F8", "echo it's {} here", "git gh glab"),  # 引號不成對，拆不了時只看這三個
     (None, "echo it's {} here", "hub tea"),
     ("F8", "git grep {} x", "-O --open-files-in-pager --textconv"),
-    ("F8", "git cat-file {} x", "--textconv --filters"),
+    ("F8", "git cat-file {} x", "--textconv --filters --t"),  # --t 也是 --textconv 的縮寫
+    (None, "git {} -- x", "diff log"),  # 單獨的兩個減號不是任何選項的縮寫
     *(
         ("F8", f"git {sub} {{}}", "--ext-diff --textconv")
         for sub in ["diff", "log", "show", "reflog", "blame"]
@@ -299,9 +302,61 @@ _CASES += [
     ("F7", "find -delete"),  # 沒寫起點就是目前資料夾
     ("F7", "find ! -type d -delete"),
     ("F7", "find '(' -type f ')' -delete"),
+    ("F7", "find / -name x -delete"),  # 有檔名篩選，從根目錄找還是算
+    (None, "find * -name x -delete"),
     (None, "rm -r ./build"),  # ./ 不能變成根目錄
     ("F8", "> out git branch -D x"),  # 重導向的目標不是指令
     ("F8", ">\tout git branch -D x"),
+    (None, 'git s"tatus" x'),  # 引號前面的字也是這個詞的一部分
+    # 帶值選項後面那個字也當指令試（選項表可能不準）
+    ("F7", "sudo -u rm -rf /"),
+    ("F7", "pwsh -No x rm -rf /"),  # 縮得太短，分不出是不是帶值的選項
+    ("F7", "$(echo $(echo $(find '(' / ')' -delete)))"),  # 拆得到的最深一層
+    # 經過管線刪除：只有 find 不必加遞迴選項
+    ("F7", "find / | xargs rm"),
+    (None, "echo / | xargs rm"),
+    (None, "format report.txt"),  # 不是磁碟代號
+    (None, "format"),
+    (None, "findstr KEY .."),  # 沒有 /s，不是遞迴讀取
+    (None, "bash x.sh -co rm -rf /"),  # -Command 的縮寫只有 PowerShell 認得
+    # 建立封存算遞迴讀取：模式寫在第一個參數，或減號開頭的旗標
+    ("F2", "tar cf out.tar .."),
+    ("F2", "tar -v -cf out.tar .."),
+    ("F1", "tar -xf a.tar src .."),
+    # Windows 路徑的 git：照 bash 規則拆，反斜線會不見
+    ("F8", "tools\\git.exe branch -D x"),
+    ("F8", ".\\bin\\git branch -D x"),
+    ("F8", "bash -c --norc gh"),  # 長選項裡的 o 不會吃掉後面的字
+    ("F8", "uvx -a -b -d -e git branch -D x"),  # 只有不是選項的詞算進試的次數
+    # 包裝指令的第二個詞（run、exec）也不算，後面才有足夠的次數試到 git
+    *(
+        ("F8", f"{runner} -a b -c d -e f git branch -D x")
+        for runner in (
+            "uv run",
+            "uv tool run",
+            "poetry run",
+            "pipx run",
+            "npm exec",
+            "pnpm exec",
+            "yarn exec",
+        )
+    ),
+    # 內嵌到拆不下去的那一層，Windows 路徑的 git 看原文才認得出來
+    ("F8", r'''cmd /c "cmd /c \"cmd /c \\\"cmd /c '.\bin\git branch -D x'\\\"\""'''),
+    ("F8", "git reset>out"),  # 緊接著重導向的詞還是詞
+    ("F8", "parallel ::: 'echo git'"),
+    ("F8", "echo it's git-foo"),  # 拆不了時，git- 開頭的也算
+    # 以下只是提到 git，或沒有會擋的動作
+    (None, "echo gh --help"),
+    (None, "echo git-lfs"),
+    (None, "xargs grep git"),
+    (None, "git status | xargs"),
+    (None, "sh - gh"),  # 單獨的減號不是 -Command 的縮寫
+    (None, "git show HEAD@{1}"),  # 大括號裡沒有逗號或兩個點，不會展開
+    (None, "if git status; then\ngit diff; fi"),  # 整句只有保留字
+    # heredoc 的內文是資料
+    (None, "cat <<EOF\ngit branch -D x\nEOF"),
+    (None, "cat <<'EOF'\n$(git branch -D x)\nEOF"),
 ]
 
 
@@ -332,6 +387,14 @@ def test_each_tool_is_on_its_list(category: str, tool: str):
 def test_only_switching_the_brain_is_on_the_list_for_agent_control():
     for verb, expected in (("switch_brain", "F5"), ("status", None), (None, None)):
         assert classify_hard_floor("tool_execute", "agent_control", tool_action=verb) == expected
+
+
+def test_the_verb_comes_from_the_arguments_of_agent_control_only():
+    """讀不到動詞時，上面那條「換大腦」的底線就不會生效。"""
+    assert floor_tool_action("agent_control", {"action": "switch_brain"}) == "switch_brain"
+    assert floor_tool_action("agent_control", {"action": ["switch_brain"]}) is None
+    assert floor_tool_action("agent_control", {}) is None
+    assert floor_tool_action("send_message", {"action": "switch_brain"}) is None
 
 
 def test_every_category_has_a_label_and_a_rule():
@@ -395,7 +458,10 @@ def test_removing_the_workspace_itself_is_floor(workspace: Path, form: str):
     assert classify_hard_floor("terminal_execute", form.format(workspace)) == "F4"
 
 
-@pytest.mark.parametrize("form", ["cp -r {} away", "robocopy empty {}", "tar -xf a.tar -C {}"])
+@pytest.mark.parametrize(
+    "form",
+    ["cp -r {} away", "robocopy empty {}", "tar -xf a.tar -C {}", "rsync -a new/ {}"],
+)
 def test_other_writes_to_the_workspace_are_not_floor(workspace: Path, form: str):
     """對照組：沒有上面那些動詞就不是底線，所以上面的紅綠真的是動詞決定的。"""
     assert classify_hard_floor("terminal_execute", form.format(workspace)) is None
