@@ -258,23 +258,25 @@ async def create_soul(
     return {"status": "success", "agent_id": agent_id}
 
 
-def _stored_config(path: Path) -> tuple[dict[str, Any], str | None]:
-    """靈魂已存的設定，和讀不出來的原因（ADR-0361）。
+def _stored_config(soul_dir: Path) -> tuple[dict[str, Any], str | None]:
+    """靈魂已存的設定，和讀不出來的原因（ADR-0361）：``broken``、``locked`` 見 ``read_for_page``。
 
-    ``broken``：內容壞了，頁面提醒後存檔就重建。``locked``：暫時打不開，檔案可能好好的，不給存。
+    ``missing``：登記過的靈魂，資料夾還在、設定檔不見了；沒登記的分不出來，照舊當成還不是靈魂。
     """
-    try:
-        return config_document.read_for_update(path), None
-    except ToukaException as exc:
-        return {}, "broken" if exc.code == ErrorCode.CONFIG_UNREADABLE else "locked"
+    path = soul_dir / "config.json"
+    config, problem = config_document.read_for_page(path)
+    gone = problem is None and soul_dir.is_dir() and not resource_manager.exists(path)
+    if gone and model_manager.has_soul_model(soul_dir.name):
+        problem = "missing"
+    return config, problem
 
 
-def _config_before_save(path: Path) -> tuple[dict[str, Any], bool]:
-    """存檔前的設定，和「這次是重建」；暫時打不開就不存。"""
-    stored, problem = _stored_config(path)
+def _config_before_save(soul_dir: Path) -> tuple[dict[str, Any], str | None]:
+    """存檔前的設定，和讀不出來的原因；暫時打不開就不存。"""
+    stored, problem = _stored_config(soul_dir)
     if problem == "locked":
         raise ToukaException(ErrorCode.PERSISTENCE_ERROR)
-    return stored, problem == "broken"
+    return stored, problem
 
 
 @router.get("")
@@ -316,7 +318,7 @@ async def list_souls(
             except Exception:
                 logger.exception("Error reading persona for %s", folder)
 
-            config, config_problem = _stored_config(folder_path / "config.json")
+            config, config_problem = _stored_config(folder_path)
 
             # 沒設或讀取出錯都回 null，畫面自己翻譯「未配置」（ADR-0250 A4）
             try:
@@ -403,17 +405,19 @@ async def update_soul(
 
     # 主要模型兩欄（ADR-0250 A1）：寫入前先讀出已存的「你指定的」與目前在用的主要模型；
     # 要換時先驗證，不能用就 404，config.json 與 soul.md 都不寫。
-    stored, repairing = _config_before_save(agent_dir / "config.json")
+    stored, problem = _config_before_save(agent_dir)
     old_model = stored.get("base_model")
     config_data = data.config.model_dump() if data.config is not None else None
 
     was_soul = stored.get("is_toukasoul", stored.get("is_soul", False))
     # 設定壞了但資料夾還在：是在修同一個靈魂，不是新建；舊對話照樣是它的（ADR-0361）
     creating_soul = bool(
-        config_data and config_data["is_toukasoul"] and not was_soul and not repairing
+        config_data and config_data["is_toukasoul"] and not was_soul and problem != "broken"
     )
     # 名稱已確認不是別名，exists() 就是逐字的結果
     new_dir = not agent_dir.exists()
+    # 舊對話失效：新的資料夾，或把不是靈魂的資料夾變成靈魂。只是設定檔不見的，還是同一個靈魂
+    drops_sessions = new_dir or (creating_soul and problem != "missing")
     # ADR-0303：非人類只能編輯逐字存在、已標成靈魂的資料夾；建立、轉換只有重新輸入密碼的管理員能做。
     # 先於模型驗證：被拒的請求不會因為模型不能用先回 404
     if not verified.is_human and (new_dir or not was_soul or creating_soul):
@@ -453,7 +457,7 @@ async def update_soul(
         if unclaimed:
             await agent_leftovers.clear_for_new_soul(identity)
         await mission_boards.prepare_new_board(identity, refuse_claimed=False, unclaimed=unclaimed)
-    if creating_soul:
+    if drops_sessions:
         await session_service.invalidate_agent_sessions(identity)
     # 先換模型再建資料夾、寫設定檔：換不成時「你指定的」還是舊值，再存一次才會真的再換（ADR-0361）。
     if switch_to is not None:
@@ -466,7 +470,7 @@ async def update_soul(
         config_data["base_model"] = new_model
         if not soul_io.write_soul_json(identity, "config.json", config_data):
             raise ToukaException(ErrorCode.SOUL_WRITE_FAILED)
-        if creating_soul:
+        if creating_soul and drops_sessions:
             try:
                 await session_service.invalidate_agent_sessions(identity)
             except Exception:

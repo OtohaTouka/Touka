@@ -628,6 +628,10 @@ class ModelManager:
                 state=self._route_snapshot.state,
             )
 
+    def has_soul_model(self, soul_id: str) -> bool:  # noqa: IDENTITY_SSOT
+        """這個靈魂有沒有登記過；只有建立靈魂會登記、刪除時拿掉。"""
+        return any(m.get("id") == f"ToukaSoul{soul_id}" for m in self._models_cache)
+
     def register_soul_model(self, soul_id: str) -> None:  # noqa: IDENTITY_SSOT
         """註冊靈魂路由模型到快取＋磁碟 (SSOT：_models_cache 與 models.json 一致；ADR-0145)。
 
