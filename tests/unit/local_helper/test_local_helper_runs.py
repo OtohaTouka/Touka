@@ -16,7 +16,7 @@ from touka_local.cage_launch import Launched, Order, Started
 from touka_local.cage_sweep import Swept
 from touka_local.errors import Refused
 from touka_local.run_records import CAGE_RUNS_FILE, RUNS_FOLDER, CageRuns, RunLog
-from touka_local.run_until import RunUntil
+from touka_local.run_until import HOLD_SECONDS, RunUntil
 from touka_local.runs import Approved, Runs, RunTools
 
 if TYPE_CHECKING:
@@ -363,6 +363,38 @@ def test_either_thread_alone_notices(
     assert job.alive == set()
     world.step()
     assert world.ends() == [(why, 1)]
+
+
+@pytest.mark.parametrize("who", ["stopper", "follower"])
+def test_a_hold_does_not_stop_what_is_already_running(world: World, who: str) -> None:
+    """Touka 剛重開、資料夾正在重看（PR 4d）：等它連回來；兩分鐘沒恢復才停。"""
+    look = world.runs.watch_once if who == "stopper" else world.step
+    run = world.start()
+    job = world.job(run)
+    world.until.contact.hold()
+    look()
+    assert job.alive
+    assert _refused(world.start) == "run_paused"
+    world.until.contact.allow_for(600)
+    look()
+    assert job.alive
+    world.until.folder.hold()
+    world.clock.now += HOLD_SECONDS
+    look()
+    assert job.alive == set()
+    world.step()
+    assert ("paused", 1) in world.ends()
+
+
+def test_a_hold_that_is_already_over_still_stops_one_about_to_start(world: World) -> None:
+    """還沒恢復執行的照舊嚴格：核對與恢復之間暫停過又好了，也不跑。"""
+
+    def blink() -> None:
+        world.until.contact.hold()
+        world.until.contact.allow_for(600)
+
+    world.windows.during = blink
+    assert _refused(world.start) == "run_paused"
 
 
 def test_the_first_reason_is_the_one_that_is_told(world: World) -> None:

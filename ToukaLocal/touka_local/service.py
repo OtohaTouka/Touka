@@ -558,7 +558,9 @@ class HelperService:
     def _contact_changed(self, *, exposed: bool) -> None:
         """更新「Touka 的消息」那一格：標記能用、小幫手沒被看見，從收到那時起算 10 分鐘。"""
         seen = self._account
-        if (
+        if seen == LEASE_ACCOUNT_UNREAD and not exposed:
+            self.until.contact.hold()
+        elif (
             exposed
             or isinstance(seen, str)
             or seen.mark is None
@@ -577,8 +579,10 @@ class HelperService:
         else:
             mark = None if account == ACCOUNT_BLOCKED else account
             self._account = _SeenAccount(mark, pairing, self._clock())
-        if account in (None, ACCOUNT_UNKNOWN, ACCOUNT_BLOCKED):
-            # 馬上停：處理這次回覆的途中可能要等寫檔，也可能先出錯
+        # 馬上做：處理這次回覆的途中可能要等寫檔，也可能先出錯
+        if account == ACCOUNT_UNKNOWN:
+            self.until.contact.hold()
+        elif account in (None, ACCOUNT_BLOCKED):
             self.until.contact.stop()
 
     # --- 輪詢 ---

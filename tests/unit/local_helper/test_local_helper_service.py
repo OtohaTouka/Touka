@@ -38,6 +38,7 @@ from touka_local.protocol import (
     PollResponse,
     ProtocolError,
 )
+from touka_local.run_until import HOLD_SECONDS
 from touka_local.service import (
     CONTACT_LIMIT_SECONDS,
     MAX_JOB_THREADS,
@@ -647,6 +648,42 @@ def test_a_reply_without_a_usable_mark_stops_programs(service, client, account) 
     _run(service, client, _marked())
     assert _may_run(service)
     assert service.until.contact.look().stops == 1
+
+
+@pytest.mark.parametrize("account", [None, ACCOUNT_BLOCKED])
+def test_an_old_touka_or_a_blocked_account_stops_what_is_running(service, client, account) -> None:
+    _run(service, client, _marked())
+    _run(service, client, replace(_response(), account=account))
+    assert not service.until.contact.look().going
+
+
+def test_what_is_running_waits_two_minutes_for_the_account(service, client, clock) -> None:
+    """Touka 剛重開、正在還原備份：說暫時讀不到帳號。"""
+    _run(service, client, _marked())
+    before = service.until.contact.look()
+    for _ in range(3):
+        _run(service, client, replace(_response(), account=ACCOUNT_UNKNOWN))
+        assert service.until.contact.look().going
+        clock.now += HOLD_SECONDS / 3
+    assert not service.until.contact.look().going
+    _run(service, client, _marked())
+    assert service.until.contact.look().cuts == before.cuts + 1
+
+
+@pytest.mark.parametrize("how", ["old", "turned away", "exposed"])
+def test_something_worse_after_an_unread_account_stops_at_once(
+    service, client, book, monkeypatch, how: str
+) -> None:
+    _run(service, client, _marked())
+    _run(service, client, replace(_response(), account=ACCOUNT_UNKNOWN))
+    if how == "old":
+        _run(service, client, _response())
+    elif how == "turned away":
+        _run(service, client, LeaseNotAccepted())
+    else:
+        monkeypatch.setattr(book, "helper_is_exposed", lambda: True)
+        _run(service, client, replace(_response(), account=ACCOUNT_UNKNOWN))
+    assert not service.until.contact.look().going
 
 
 @pytest.mark.parametrize("account", [None, ACCOUNT_UNKNOWN, ACCOUNT_BLOCKED])

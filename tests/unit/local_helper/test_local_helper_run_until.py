@@ -1,4 +1,7 @@
-"""「可以跑到什麼時候」（ADR-0353 PR 4c-1）：三個來源各寫一格，任何一格停著就不能跑。"""
+"""「可以跑到什麼時候」（ADR-0353 PR 4c-1、4d）：三個來源各寫一格，任何一格停著就不能跑。
+
+新的照舊嚴格；正在跑的寬一點：讀不到一下、電腦睡著，不會馬上被停（PR 4d）。
+"""
 
 from __future__ import annotations
 
@@ -17,7 +20,7 @@ from touka_local.lease import (
     LeaseSources,
 )
 from touka_local.protocol import MAX_LEASE_SECONDS
-from touka_local.run_until import RunCell, RunUntil, RunWindow
+from touka_local.run_until import HOLD_SECONDS, RunCell, RunUntil, RunWindow
 from touka_local.touka_folder import (
     ANSWER_LASTS_SECONDS,
     FOLDER_OPEN,
@@ -33,12 +36,18 @@ MARK = "a" * 64
 
 
 class Clocks:
-    """兩種時鐘，可以只動其中一種。"""
+    """三種時鐘，可以只動其中一種。睡著時只有 ``awake`` 不走；讀不到是 None。"""
 
     def __init__(self) -> None:
         self.mono, self.wall = 1000.0, 1.8e9
+        self.awake: float | None = 50.0
 
     def after(self, seconds: float) -> None:
+        self.asleep(seconds)
+        if self.awake is not None:
+            self.awake += seconds
+
+    def asleep(self, seconds: float) -> None:
         self.mono += seconds
         self.wall += seconds
 
@@ -50,7 +59,9 @@ def clocks() -> Clocks:
 
 @pytest.fixture
 def until(clocks: Clocks) -> RunUntil:
-    return RunUntil(mono=lambda: clocks.mono, wall=lambda: clocks.wall)
+    return RunUntil(
+        mono=lambda: clocks.mono, wall=lambda: clocks.wall, awake=lambda: clocks.awake
+    )
 
 
 def _all_fine(until: RunUntil, seconds: float = 600) -> None:
@@ -151,7 +162,7 @@ def test_a_stop_in_the_middle_of_a_renewal_is_not_lost(clocks: Clocks) -> None:
     waiting.append(stopper)
     cell.allow_for(600)
     stopper.join(5)
-    assert cell.look() == RunWindow(allowed=False, stops=1)
+    assert cell.look() == RunWindow(allowed=False, stops=1, going=False, cuts=1)
 
 
 def test_stops_from_several_sources_are_all_counted(until: RunUntil) -> None:
@@ -451,6 +462,152 @@ def test_the_reason_it_ended_is_not_mixed_up(lease: Lease) -> None:
     assert not lease.allowed
 
 
+# --- 正在跑的寬一點（PR 4d） ---
+
+
+def _going_on(until: RunUntil, before: RunWindow) -> bool:
+    """``before`` 那時開始的，現在還能不能跑下去（和 ``Runs`` 比的一樣）。"""
+    now = until.look()
+    return now.going and now.cuts == before.cuts
+
+
+@pytest.mark.parametrize("name", ["contact", "folder"])
+def test_a_hold_turns_new_ones_away_and_lets_the_others_go_on(
+    until: RunUntil, clocks: Clocks, name: str
+) -> None:
+    _all_fine(until)
+    before = until.look()
+    getattr(until, name).hold()
+    assert not until.look().allowed
+    clocks.after(HOLD_SECONDS - 1)
+    assert _going_on(until, before)
+    clocks.after(1)
+    assert not _going_on(until, before)
+
+
+def test_holding_again_and_again_does_not_last_longer(until: RunUntil, clocks: Clocks) -> None:
+    _all_fine(until)
+    before = until.look()
+    for _ in range(4):
+        until.contact.hold()
+        clocks.after(HOLD_SECONDS / 4)
+    assert not _going_on(until, before)
+
+
+def test_a_hold_never_gives_more_than_there_was(until: RunUntil, clocks: Clocks) -> None:
+    _all_fine(until)
+    until.contact.allow_for(10)
+    before = until.look()
+    until.contact.hold()
+    clocks.after(10)
+    assert not _going_on(until, before)
+
+
+def test_what_was_stopped_is_not_opened_by_a_hold(until: RunUntil) -> None:
+    until.contact.hold()
+    assert until.contact.look() == RunWindow(allowed=False, stops=0, going=False, cuts=0)
+
+
+def test_after_a_hold_the_old_ones_go_on_and_the_waiting_ones_do_not(
+    until: RunUntil, clocks: Clocks
+) -> None:
+    """還沒恢復執行的照舊嚴格：很短的暫停也看得出來。"""
+    _all_fine(until)
+    before = until.look()
+    until.contact.hold()
+    clocks.after(HOLD_SECONDS - 1)
+    until.contact.allow_for(600)
+    assert _going_on(until, before)
+    after = until.look()
+    assert after.allowed
+    assert after.stops == before.stops + 1
+
+
+def test_coming_back_too_late_is_a_real_stop(until: RunUntil, clocks: Clocks) -> None:
+    _all_fine(until)
+    before = until.look()
+    until.contact.hold()
+    clocks.after(HOLD_SECONDS)
+    until.contact.allow_for(600)
+    assert until.look().allowed
+    assert not _going_on(until, before)
+
+
+def test_a_stop_after_a_hold_stops_at_once(until: RunUntil) -> None:
+    """先說讀不到帳號、再變成 Touka 太舊：新的早就不收了，正在跑的也要馬上停。"""
+    _all_fine(until)
+    before = until.look()
+    until.contact.hold()
+    until.changed.clear()
+    until.contact.stop()
+    assert until.changed.is_set()
+    assert not until.look().going
+    until.contact.allow_for(600)
+    assert not _going_on(until, before)
+
+
+def test_sleeping_does_not_use_up_the_time_of_what_is_running(
+    until: RunUntil, clocks: Clocks
+) -> None:
+    _all_fine(until, 600)
+    until.lease.allow_for(7 * 86_400)
+    before = until.look()
+    clocks.after(100)
+    clocks.asleep(8 * 3600)
+    assert not until.look().allowed, "新的：睡著的時間照樣算"
+    assert _going_on(until, before)
+    clocks.after(499)
+    assert _going_on(until, before)
+    clocks.after(1)
+    assert not _going_on(until, before), "沒有消息時，醒著的時間一共 10 分鐘"
+
+
+def test_touka_coming_back_after_a_sleep_lets_it_go_on(until: RunUntil, clocks: Clocks) -> None:
+    _all_fine(until)
+    until.lease.allow_for(7 * 86_400)
+    before = until.look()
+    clocks.asleep(8 * 3600)
+    until.contact.allow_for(600)
+    until.folder.allow_for(600)
+    assert _going_on(until, before)
+    assert until.look().allowed
+
+
+@pytest.mark.parametrize("which", ["mono", "wall"])
+def test_a_lease_that_ended_during_a_sleep_stops_at_once(
+    until: RunUntil, clocks: Clocks, which: str
+) -> None:
+    """租約不看醒著的時鐘：哪一種先到都算到期，睡著時也一樣。"""
+    _all_fine(until)
+    before = until.look()
+    setattr(clocks, which, getattr(clocks, which) + 600)
+    assert not _going_on(until, before)
+
+
+def test_without_a_clock_to_read_nothing_goes_on(until: RunUntil, clocks: Clocks) -> None:
+    _all_fine(until)
+    before = until.look()
+    clocks.awake = None
+    assert not _going_on(until, before)
+
+
+@pytest.mark.parametrize("how", ["allow", "hold"])
+def test_a_deadline_written_without_a_clock_is_a_stop(
+    until: RunUntil, clocks: Clocks, how: str
+) -> None:
+    """寫期限的那一刻讀不到：不能寫成永遠不過期。"""
+    _all_fine(until)
+    before = until.look()
+    clocks.awake = None
+    if how == "allow":
+        until.contact.allow_for(600)
+    else:
+        until.contact.hold()
+    clocks.awake = 60.0
+    assert not until.look().allowed
+    assert not _going_on(until, before)
+
+
 # --- Touka 資料夾那一格 ---
 
 
@@ -488,9 +645,29 @@ def test_a_folder_others_can_change_stops_everything(folder: Folder, code: str) 
     folder.verdict = Verdict(code)
     folder.watch.look_now()
     folder.watch.look_now()
-    # 看到的那一刻就停，不等下一個人來問
+    # 看到的那一刻就不收新的，不等下一個人來問
     assert not folder.cell.look().allowed
     assert folder.watch.problem() == code
+
+
+@pytest.mark.parametrize("how", ["open", "mounts"])
+def test_what_is_running_gets_two_minutes_when_the_folder_is_not_fine(
+    folder: Folder, clocks: Clocks, how: str
+) -> None:
+    folder.watch.look_now()
+    before = folder.cell.look()
+    if how == "open":
+        folder.verdict = Verdict(FOLDER_OPEN)
+        folder.watch.look_now()
+    else:
+        folder.mounts = ("work-2",)
+    for _ in range(3):
+        # 主視窗每一輪都會問，問幾次都一樣
+        folder.watch.problem()
+        assert folder.cell.look().going
+        clocks.after(HOLD_SECONDS / 3)
+    assert not folder.cell.look().going
+    assert folder.cell.look().cuts == before.cuts
 
 
 def test_moving_the_mounts_stops_until_it_is_looked_at_again(folder: Folder) -> None:

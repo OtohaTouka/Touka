@@ -514,6 +514,18 @@ def keeps_permissions(anchor: str) -> bool:
     return bool(flags.value & FILE_PERSISTENT_ACLS)
 
 
+def awake_seconds() -> float | None:
+    """這台電腦醒著多久了，睡眠與休眠不算；問不到是 None（ADR-0353 PR 4d）。"""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.QueryUnbiasedInterruptTime.argtypes = [ctypes.POINTER(ctypes.c_ulonglong)]
+    kernel32.QueryUnbiasedInterruptTime.restype = ctypes.c_int
+    # 一格是 100 奈秒
+    ticks = ctypes.c_ulonglong()
+    if not kernel32.QueryUnbiasedInterruptTime(ctypes.byref(ticks)):
+        return None
+    return ticks.value / 10_000_000
+
+
 def drive_type(anchor: str) -> str:
     """磁碟的種類。"""
     kernel32 = ctypes.WinDLL("kernel32")

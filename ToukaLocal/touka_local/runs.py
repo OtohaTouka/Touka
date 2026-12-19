@@ -460,8 +460,13 @@ class Runs:
         approved = run.approved
         if self._stops != approved.stops:
             return STOPPED
-        stuck = self._beats - self._window > _WINDOW_LASTS_BEATS
-        if stuck or self._until.look() != approved.window:
+        now, then = self._until.look(), approved.window
+        if run.starting:
+            # 還沒恢復執行：很短的暫停也算，重新送一次就好
+            fine = now.allowed and now.stops == then.stops
+        else:
+            fine = now.going and now.cuts == then.cuts
+        if not fine or self._beats - self._window > _WINDOW_LASTS_BEATS:
             return PAUSED
         if self._until.cages.number(approved.cage) != approved.cage_number:
             return FOLDER

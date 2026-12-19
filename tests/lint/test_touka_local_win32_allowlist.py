@@ -59,6 +59,8 @@ ALLOWED_FUNCTIONS = frozenset(
         "RegOpenKeyExW",
         "RegEnumValueW",
         "RegCloseKey",
+        # ADR-0353 PR 4d：只讀（醒著的時間，睡眠不算）
+        "QueryUnbiasedInterruptTime",
     }
 )
 CAGE_DLLS = frozenset({"kernel32", "advapi32", "userenv", "ntdll"})

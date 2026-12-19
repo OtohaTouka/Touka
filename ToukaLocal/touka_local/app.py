@@ -1707,7 +1707,7 @@ def main() -> int:
     fs = RealFs()
     cage_api, user = WindowsCageApi(), winapi.current_user_sid()
     exec_records = ExecRecords(helper_dir / EXEC_RECORDS_FOLDER)
-    until = RunUntil(mono=time.monotonic, wall=time.time)
+    until = RunUntil(mono=time.monotonic, wall=time.time, awake=winapi.awake_seconds)
     grants = GrantBook(
         helper_dir / "grants.json",
         fs=fs,

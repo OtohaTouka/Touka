@@ -385,7 +385,7 @@ class FolderWatch:
         if code is None:
             self._until.allow_for(left)
         else:
-            self._until.stop()
+            self._until.hold()
         return code
 
     @property
