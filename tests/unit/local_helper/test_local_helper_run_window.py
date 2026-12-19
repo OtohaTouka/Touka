@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import sys
 import time
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -83,6 +84,13 @@ class Shown:
         assert self.window is not None
         return str(self.window.approve.cget("state")) == "normal"
 
+    def becomes_ready(self, seconds: float = 10.0) -> bool:
+        """等到可以按；電腦很忙時畫得慢。"""
+        end = time.monotonic() + seconds
+        while not self.ready() and time.monotonic() < end:
+            self.settle(0.05)
+        return self.ready()
+
     def read_all(self) -> None:
         assert self.window is not None
         for box in self.window.boxes:
@@ -116,8 +124,7 @@ def _everything(window: RunRequestWindow) -> str:
 
 def test_a_short_command_can_be_pressed_without_scrolling(shown: Shown) -> None:
     window = shown.open("python a.py", "x = 1\nprint(x)\n")
-    shown.settle(0.3)
-    assert shown.ready()
+    assert shown.becomes_ready()
     window.approve.invoke()
     assert shown.pressed == ["approve"]
 
@@ -129,8 +136,7 @@ def test_it_waits_before_it_can_be_pressed(shown: Shown, monkeypatch) -> None:
     assert not shown.ready()
     window.approve.invoke()
     assert shown.pressed == []
-    shown.settle(1.2)
-    assert shown.ready()
+    assert shown.becomes_ready()
 
 
 def test_what_a_person_needs_is_on_it(shown: Shown) -> None:
@@ -150,6 +156,7 @@ def test_what_a_person_needs_is_on_it(shown: Shown) -> None:
         ("echo " + "x" * (MAX_ASKED_CHARS - 5), ""),
         ("echo " + "x" * 2_000, "\n".join("y" * 18 for _ in range(100))),
     ],
+    ids=["long input", "long line", "both"],
 )
 def test_every_box_has_to_be_read_to_the_end(shown: Shown, command: str, given: str) -> None:
     window = shown.open(command, given)
@@ -165,11 +172,32 @@ def test_every_box_has_to_be_read_to_the_end(shown: Shown, command: str, given: 
         assert not shown.ready()
         box.text.see("end")
         shown.settle(0.2)
-    assert shown.ready()
+    assert shown.becomes_ready()
     # 看過就算數：捲回去不會又按不了
     long[0].text.see("1.0")
     shown.settle(0.1)
     assert shown.ready()
+
+
+@pytest.mark.parametrize(
+    ("viewable", "last_line", "bottom"),
+    [(0, (0, 0, 9, 9, 9), 1.0), (1, None, 1.0), (1, (0, 0, 9, 9, 9), 0.98)],
+)
+def test_each_sign_alone_is_not_enough(
+    shown: Shown, viewable: int, last_line: tuple[int, ...] | None, bottom: float
+) -> None:
+    """很長的一行剛畫出來時，捲軸說已經到底；最後一行只露出一點點時，Tk 說它在畫面上。"""
+    box = shown.open("python a.py").boxes[0]
+    box.text = SimpleNamespace(
+        winfo_viewable=lambda: viewable,
+        dlineinfo=lambda _index: last_line,
+        yview=lambda: (0.0, bottom),
+    )
+    assert not box.look()
+    box.text.winfo_viewable = lambda: 1
+    box.text.dlineinfo = lambda _index: (0, 0, 9, 9, 9)
+    box.text.yview = lambda: (0.0, 1.0)
+    assert box.look()
 
 
 def test_a_box_without_room_is_not_seen(shown: Shown) -> None:
@@ -178,8 +206,7 @@ def test_a_box_without_room_is_not_seen(shown: Shown) -> None:
     shown.settle(0.4)
     assert not shown.ready()
     window.window.geometry("860x700")
-    shown.settle(0.3)
-    assert shown.ready()
+    assert shown.becomes_ready()
 
 
 def test_the_buttons_stay_when_the_window_is_small(shown: Shown) -> None:
@@ -199,7 +226,7 @@ def test_it_fits_the_screen_and_can_still_be_read(shown: Shown, scale: float) ->
     assert window.window.winfo_height() <= window.window.winfo_screenheight()
     assert window.window.winfo_width() <= window.window.winfo_screenwidth()
     shown.read_all()
-    assert shown.ready()
+    assert shown.becomes_ready()
 
 
 def test_it_does_not_become_ready_under_the_pointer(shown: Shown, monkeypatch) -> None:
@@ -212,8 +239,7 @@ def test_it_does_not_become_ready_under_the_pointer(shown: Shown, monkeypatch) -
     assert not shown.ready()
     assert "移開" in window.hint.cget("text")
     shown.pointer = (-1, -1)
-    shown.settle(0.1)
-    assert shown.ready()
+    assert shown.becomes_ready()
     # 可以按了之後，移回來當然還是可以按
     shown.pointer = (window.approve.winfo_rootx() + 3, window.approve.winfo_rooty() + 3)
     shown.settle(0.1)
@@ -222,8 +248,7 @@ def test_it_does_not_become_ready_under_the_pointer(shown: Shown, monkeypatch) -
 
 def test_the_keyboard_cannot_reach_the_button(shown: Shown) -> None:
     window = shown.open("python a.py")
-    shown.settle(0.3)
-    assert shown.ready()
+    assert shown.becomes_ready()
     reached, widget = set(), window.reject
     for _ in range(12):
         widget = widget.tk_focusNext()
@@ -254,6 +279,13 @@ def test_the_colours_are_on_the_right_letters(shown: Shown) -> None:
     assert "另有中文標點 1 個" in _everything(window)
 
 
+def test_input_for_cmd_is_coloured_like_a_command(shown: Shown) -> None:
+    window = shown.open("cmd /q", "rem: a & b")
+    shown.settle(0.1)
+    assert _tagged(window, ACTS) == ["&"]
+    assert "輸入內容看起來像註解" in _everything(window)
+
+
 def test_the_longest_names_have_to_be_read_too(shown: Shown) -> None:
     """全部要寫成編號的位置與名稱：整段看得到，看到最後才按得了。"""
     odd = "a\u05d0\u00a0" * 80
@@ -262,7 +294,7 @@ def test_the_longest_names_have_to_be_read_too(shown: Shown) -> None:
     assert not shown.ready()
     assert "\u05d0" not in window.boxes[0].text.get("1.0", "end")
     shown.read_all()
-    assert shown.ready()
+    assert shown.becomes_ready()
 
 
 def test_without_input_it_says_so(shown: Shown) -> None:

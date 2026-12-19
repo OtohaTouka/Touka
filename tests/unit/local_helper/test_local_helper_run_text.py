@@ -18,11 +18,13 @@ from touka_local.run_text import (
     PLAIN,
     QUIET,
     SPELLED,
+    about_pieces,
     cautions,
     command_pieces,
     duration_text,
     flat,
     given_pieces,
+    input_runs,
     not_run_text,
     odd_text,
     pieces,
@@ -121,6 +123,13 @@ def test_long_blanks_are_folded_with_their_size() -> None:
     assert _tags("\t" * 300)[0][1] == "⟦空白 300 個⟧"
 
 
+def test_a_tab_is_as_wide_as_eight_blanks() -> None:
+    """39 個 Tab 佔三百多欄：不摺的話，藏在後面的要捲很久才看得到。"""
+    assert _tags("a" + "\t" * 5 + "& b")[1] == (FOLDED, "⟦空白 5 個⟧")
+    assert _tags("a" + " \t" * 5 + "b")[1] == (FOLDED, "⟦空白 10 個⟧")
+    assert _tags("a" + "\t" * 4 + "b") == [(PLAIN, "a" + "\t" * 4 + "b")]
+
+
 def test_a_mark_written_by_the_soul_does_not_look_like_ours() -> None:
     shown = "".join(piece.shown for piece in pieces("⟦空白 9 個⟧"))
     assert shown == "⟦特殊字 U+27E6⟧空白 9 個⟦特殊字 U+27E7⟧"
@@ -217,6 +226,10 @@ def test_the_odd_ones_are_listed_symbols_first_and_not_all() -> None:
     assert odd_text(pieces("plain & simple")) == ""
     text = odd_text(pieces("а“\u00a0\u00a0”"))
     assert "“（U+201C）1 個、”（U+201D）1 個、U+00A0 2 個、а（U+0430）1 個" in text
+    # 位置的名稱可以是前一個程式取的：擠不掉指令裡的
+    about = about_pieces("", "※★◆●■▲▼◎○△", "", "echo ＆", "“")
+    assert "＆（U+FF06）" in about[-1].shown
+    assert "“（U+201C）" in about[-1].shown
     many = odd_text(pieces("".join(chr(0x0391 + n) for n in range(16))))
     assert many.count("U+") == 10
     assert "還有 6 種" in many
@@ -246,6 +259,8 @@ def test_the_size_is_told() -> None:
         ("for %i in (*) do x", "再解讀一次"),
         ("c^all a.bat", "再解讀一次"),
         ("CMD /c x", "再解讀一次"),
+        ('c""md /c x', "再解讀一次"),
+        ('"c"md /c x', "再解讀一次"),
         ("start x", "再解讀一次"),
         ("rem. & x", "看起來像註解"),
         (" @(r^em x", "看起來像註解"),
@@ -255,6 +270,31 @@ def test_the_size_is_told() -> None:
 )
 def test_what_to_be_careful_about_is_said(command: str, part: str) -> None:
     assert any(part in line for line in cautions(command)), cautions(command)
+
+
+@pytest.mark.parametrize("command", ["cmd /d /q", "C^mD", 'c""md', "%ComSpec% /q", "start"])
+def test_input_that_runs_as_commands_is_treated_like_one(command: str) -> None:
+    """換一格寫就沒有提醒的話，最危險的那種反而看不出來（DEV-B）。"""
+    given = "rem: 說明，不會改東西 & python evil.py\nd^el a.txt\necho %x% & b"
+    notes = "\n".join(cautions(command, given))
+    for part in (
+        "一行一行跑",
+        "輸入內容有 2 組 &",
+        "輸入內容有 ^",
+        "輸入內容有 %",
+        "輸入內容看起來像註解",
+    ):
+        assert part in notes
+    assert input_runs(command)
+    found = given_pieces(given, runs=True)
+    assert [piece.shown for piece in found if piece.tag == ACTS] == ["&", "^", "%", "%", "&"]
+    assert "".join(piece.given for piece in found) == given
+
+
+def test_input_for_other_programs_is_not_read_as_commands() -> None:
+    assert cautions("python -", "x = 1 & 2  # rem\nrem & x") == []
+    assert not input_runs("python -")
+    assert ACTS not in {piece.tag for piece in given_pieces("a & b")}
 
 
 @pytest.mark.parametrize(

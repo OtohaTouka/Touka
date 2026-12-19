@@ -1473,6 +1473,53 @@ def test_three_times_no_pauses_what_a_person_has_to_press(helper: _Helper, how: 
     helper.ask()
 
 
+def _flash(helper: _Helper, how: str) -> None:
+    """Touka 自己讓視窗關掉，然後馬上又好了。"""
+    helper.ask()
+    if how == "401":
+        good = helper.client.poll
+        helper.client.poll = lambda **_kwargs: _raise(AuthLost())  # type: ignore[method-assign]
+        helper.service.poll_once()
+        helper.client.poll = good  # type: ignore[method-assign]
+    elif how == "seen":
+        helper.poll(host_mount_roots=["C:\\Users\\Me\\AppData\\Local"])
+    elif how == "no mark":
+        quiet = {**_reply("run", {}), "job": None, "host_mount_roots": list(helper.mounts)}
+        del quiet["account"]
+        helper.client.replies.append(parse_poll_response(quiet))
+        helper.service.poll_once()
+    else:
+        helper.poll(host_mount_roots=["D:\\ComfyUI"])
+    helper.service.tick()
+    assert helper.gate.current is None
+    helper.poll()
+    helper.watch.look_now()
+    helper.clock.now += REJECT_COOLDOWN_SECONDS
+
+
+@pytest.mark.parametrize("how", ["401", "seen", "no mark", "mounted"])
+def test_touka_cannot_keep_the_window_flashing(helper: _Helper, how: str) -> None:
+    """不計次的話，置頂的視窗每 5 秒跳一次，也一直佔住關卡；關掉一定說一聲（DEV-B）。"""
+    for times in range(3):
+        assert helper.service.run_paused_until is None
+        _flash(helper, how)
+        assert len(helper.told()) == times + 1
+    assert helper.service.run_paused_until is not None
+
+
+@pytest.mark.parametrize("what", ["stop", "lease ended", "new lease"])
+def test_what_a_person_did_is_not_counted(helper: _Helper, what: str) -> None:
+    happens, _code = _AFTER_THE_WINDOW_OPENED[what]
+    for _ in range(3):
+        helper.ask()
+        happens(helper)
+        helper.service.tick()
+        if helper.lease.current() is None:
+            helper.start_lease()
+        helper.clock.now += REJECT_COOLDOWN_SECONDS
+    assert helper.service.run_paused_until is None
+
+
 def test_nobody_there_is_not_a_no(helper: _Helper) -> None:
     for _ in range(4):
         _say_no(helper, "nobody")
@@ -1571,6 +1618,7 @@ def test_losing_the_pairing_closes_the_window_without_a_word(helper: _Helper, ho
         helper.service.poll_once()
     assert helper.gate.current is None
     assert helper.client.results == []
+    assert helper.told() == ["run_cut_off"]
 
 
 def _raise(exc: Exception) -> PollResponse:

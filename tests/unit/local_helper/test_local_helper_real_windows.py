@@ -1080,12 +1080,31 @@ def test_a_command_gets_its_own_window_and_button(main_window, monkeypatch) -> N
     shown = window._approval
     assert isinstance(shown, RunRequestWindow)
     shown.approve.configure(state="normal")
+    for _round in range(3):
+        window._sync_approval()
+    assert pressed == []
     shown.approve.invoke()
     assert pressed == [("r1", request.digest)]
     window._gate.reject("r1")
     window._sync_approval()
     assert window._approval is None
     assert not shown.window.winfo_exists()
+
+
+def test_the_same_job_again_gets_a_new_window(main_window) -> None:
+    """編號、內容都一樣也是另一件：留著舊的話，「核准」已經可以按，按了會再跑一次（DEV-B）。"""
+    window, _switches, _helper = main_window
+    _run_waits(window)
+    window._sync_approval()
+    old = window._approval
+    old.approve.configure(state="normal")
+    # 一按核准，關卡就空了；主視窗下一輪之前，同一件又來
+    window._gate._pending = None
+    _run_waits(window)
+    window._sync_approval()
+    assert window._approval is not old
+    assert not old.window.winfo_exists()
+    assert str(window._approval.approve.cget("state")) == "disabled"
 
 
 def test_a_press_that_has_to_wait_says_so_and_keeps_the_window(main_window) -> None:

@@ -25,6 +25,7 @@ from touka_local.run_text import (
     about_pieces,
     command_pieces,
     given_pieces,
+    input_runs,
     size_text,
 )
 
@@ -123,7 +124,6 @@ class RunRequestWindow:
     ) -> None:
         request: RunRequest = pending.plan
         command, given = request.args["command"], request.args["input"]
-        self.job_id = pending.job_id
         self._waited = False
         self._can_press = False
         self.window = tk.Toplevel(parent)
@@ -166,7 +166,7 @@ class RunRequestWindow:
         about = about_pieces(request.why or "", request.place, request.args["soul"], command, given)
         self.boxes = [_Box(area, 2, about, 8), _Box(area, 4, command_pieces(command), 5)]
         if given:
-            self.boxes.append(_Box(area, 6, given_pieces(given), 12))
+            self.boxes.append(_Box(area, 6, given_pieces(given, runs=input_runs(command)), 12))
         self.reject.focus_set()
         self.window.after(int(APPROVE_DELAY_SECONDS * 1000), self._wait_over)
 

@@ -515,8 +515,14 @@ def keeps_permissions(anchor: str) -> bool:
 
 
 def awake_seconds() -> float | None:
-    """這台電腦醒著多久了，睡眠與休眠不算；問不到是 None（ADR-0353 PR 4d）。"""
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    """這台電腦醒著多久了，睡眠與休眠不算；問不到是 None（ADR-0353 PR 4d）。
+
+    不往外丟：停止程式那條執行緒每一圈都問，丟出去的話別的停止條件那一圈也不看了。
+    """
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    except (OSError, MemoryError):
+        return None
     kernel32.QueryUnbiasedInterruptTime.argtypes = [ctypes.POINTER(ctypes.c_ulonglong)]
     kernel32.QueryUnbiasedInterruptTime.restype = ctypes.c_int
     # 一格是 100 奈秒

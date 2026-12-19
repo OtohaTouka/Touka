@@ -119,9 +119,15 @@ NOTICE_FINISHED: Final = "finished"
 NOTICE_APPLY_FAILED: Final = "apply_failed"
 NOTICE_PARTLY_DONE: Final = "partly_done"
 
+# 配對失效、換了，或小幫手被看見：等人按的指令收掉，不告訴 Touka，只告訴人
+_CUT_OFF: Final = "run_cut_off"
+
 CLOSE_NOW: Final = "now"
 CLOSE_WAIT: Final = "wait"
 CLOSE_BLOCKED: Final = "blocked"
+
+# 等人按的指令自己關掉時，這幾種是人做的（停止、收回、換租約），不算 Touka 讓視窗關掉
+_CLOSED_BY_PERSON: Final = frozenset({"run_stopped", "run_no_lease", "run_other_lease"})
 
 _ACTIONS_WITH_DECISION: Final = frozenset({"propose", "request_open", "revoke", "run"})
 
@@ -513,8 +519,8 @@ class HelperService:
                 self.stop_programs()
                 # 不把舊工作的事告訴新的 Touka
                 waiting = self._gate.current
-                if waiting is not None:
-                    self._gate.cancel(waiting.job_id, _is_run_request)
+                if waiting is not None and self._gate.cancel(waiting.job_id, _is_run_request):
+                    self._say_run(_CUT_OFF, waiting.plan)
                 self._lease.end_for_pairing_change()
         with self._lock:
             self._previews.clear()
@@ -775,12 +781,15 @@ class HelperService:
     def _abandon_work(self) -> None:
         """配對失效或小幫手被看見：等待中的視窗收掉、不回報，執行中的停下來。
 
-        收掉的是開放請求就算一次沒核准，Touka 才不能反覆讓視窗一閃就收（ADR-0320）。
+        收掉的是開放請求或指令就算一次沒核准，Touka 才不能反覆讓視窗一閃就收（ADR-0320）。
         """
         self.stop_programs()
         closed = self._gate.abandon()
         if closed is not None and _is_open_request(closed.plan):
             self._count_open_miss()
+        elif closed is not None and _is_run_request(closed.plan):
+            self._count_run_miss()
+            self._say_run(_CUT_OFF, closed.plan)
         self.stop_running()
 
     def _cancel(self, job_id: str) -> None:
@@ -1102,6 +1111,9 @@ class HelperService:
         code = self._run_jobs.gone(pending.plan)
         if code is None or self._gate.cancel(pending.job_id, _is_run_request) is None:
             return
+        if code not in _CLOSED_BY_PERSON:
+            # Touka 的一句回覆就能讓它關掉：不算的話，視窗能一直閃
+            self._count_run_miss()
         self._say_run(code, pending.plan)
         self._deliver_soon(pending.job_id, _refused_payload(Refused(code)))
 

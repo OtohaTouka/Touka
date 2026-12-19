@@ -10,10 +10,13 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from touka_local.paths import is_hidden_character
 from touka_local.run_request import RUN_ASKING, RUN_NOT_TOLD, RUN_STARTED
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 # 怎麼顯示：照原樣、命令列裡有作用的符號、要看清楚的字、寫成編號的、摺起來的空白；輸入內容的中文
 # 標點照原樣只算個數；小幫手加的行號與標題
@@ -48,20 +51,24 @@ _EMPTY_BRAILLE: Final = "\u2800"
 # 這幾種方向的字會讓旁邊的符號左右對調
 _RIGHT_TO_LEFT: Final = frozenset({"R", "AL", "AN"})
 _LAST_OF_THE_FIRST_PLANE: Final = 0xFFFF
-# 連續的空白到這麼多都照原樣，再多就摺起來
+# 連續的空白到這麼寬都照原樣，再寬就摺起來；Tab 當 8 格
 BLANK_SHOWN: Final = 39
-_LONG_BLANK: Final = re.compile(rf"([ \t]{{{BLANK_SHOWN + 1},}})")
+_TAB_WIDTH: Final = 8
+_BLANK: Final = re.compile(r"[ \t]+")
 # 輸入內容連續這麼多行空白就摺起來
 _BLANK_LINES: Final = 3
 # 有底色的字最多列這麼多種
 _LISTED: Final = 10
 _MINUTE: Final = 60
 _HOUR: Final = 3600
-# 比對之前先拿掉的：``c^all`` 就是 ``call``，行首的這些會被略過
+# 比對之前先拿掉 ``^`` 與 ``"``：``c^all`` 就是 ``call``，``c""md`` 就是 ``cmd``；行首的這些會被略過
 _SKIPPED_AT_START: Final = " \t@(;,="
 _QUOTES_THAT_ARE_NOT: Final = re.compile("['‘’“”]")
 _RUNS_AGAIN: Final = re.compile(r"\b(?:for|call|start|cmd)\b")
 _COMMENT: Final = re.compile(r":|rem(?![a-z0-9_])")
+# 這些會開另一個命令列：輸入內容會被它當成指令。% 換成什麼看不到，也算
+_READS_COMMANDS: Final = re.compile(r"\b(?:cmd|start)\b|comspec|%")
+_INPUT_RUNS: Final = "指令可能會開另一個命令列：那時輸入內容會被當成指令，一行一行跑。"
 
 READ_FIRST: Final = (
     "看不懂就按「拒絕」，請靈魂說明或換個寫法。"
@@ -79,6 +86,7 @@ _NOT_RUN: Final = (
     (("run_no_subfolder",), "找不到要跑的位置"),
     (("run_command_names",), "資料夾的路徑裡有符號，指令裡的 % 會出錯"),
     (("run_not_confirmed", "run_withdrawn", "run_repeated"), "Touka 不要了，或現在問不到"),
+    (("run_cut_off",), "配對換了、失效了，或小幫手為了安全停止服務。看主視窗最上面那一行"),
     (("run_no_answer",), "時間到了，沒有人按"),
     (("run_needs_window",), "你關掉了「照 Touka 的模式核准」"),
     (("run_too_many", "run_too_often"), "跑太多了，等一下再試"),
@@ -157,11 +165,22 @@ def _piece(tag: str, name: str, given: str) -> Piece:
     return Piece(tag, given, f"⟦{name} {what}⟧")
 
 
+def _split(text: str) -> Iterator[str]:
+    """單數段是太寬的空白，其他照原樣。"""
+    start = 0
+    for blank in _BLANK.finditer(text):
+        if len(blank[0]) + blank[0].count("\t") * (_TAB_WIDTH - 1) > BLANK_SHOWN:
+            yield text[start : blank.start()]
+            yield blank[0]
+            start = blank.end()
+    yield text[start:]
+
+
 def pieces(text: str, acting: frozenset[str] = frozenset(), *, quiet: bool = False) -> list[Piece]:
     """切成一段一段，同一種的連在一起。``given`` 接起來就是原文。"""
     found: list[Piece] = []
-    for part in _LONG_BLANK.split(text):
-        if _LONG_BLANK.fullmatch(part):
+    for turn, part in enumerate(_split(text)):
+        if turn % 2:
             found.append(Piece(FOLDED, part, f"⟦空白 {len(part)} 個⟧"))
             continue
         kind, start = ("", ""), 0
@@ -181,8 +200,12 @@ def command_pieces(text: str) -> list[Piece]:
     return pieces(text, _ACTING)
 
 
-def given_pieces(text: str) -> list[Piece]:
-    """輸入內容：每一行前面有行號，不然分不出「換行」和「折到下一列」。Windows 的換行也算一個。"""
+def given_pieces(text: str, *, runs: bool = False) -> list[Piece]:
+    """輸入內容：每一行前面有行號，不然分不出「換行」和「折到下一列」。Windows 的換行也算一個。
+
+    ``runs`` 是會被當成指令跑的（``input_runs``）：有作用的符號也標出來。
+    """
+    acting = _ACTING if runs else frozenset()
     lines = text.replace("\r\n", "\n").split("\n")
     found: list[Piece] = []
     at = 0
@@ -198,7 +221,7 @@ def given_pieces(text: str) -> list[Piece]:
         else:
             found.append(Piece(LINE, "", f"{at + 1:>4} "))
             line, at = lines[at], at + 1
-        found += pieces(line + "\n" if at < len(lines) else line, quiet=True)
+        found += pieces(line + "\n" if at < len(lines) else line, acting, quiet=True)
     return found
 
 
@@ -232,14 +255,30 @@ def odd_text(found: list[Piece]) -> str:
     return "".join(lines)
 
 
-def cautions(command: str) -> list[str]:
-    """這個指令要小心的地方。
+def _plain_words(text: str) -> str:
+    return text.replace("^", "").replace('"', "").casefold()
 
-    只看字有沒有出現，不解讀命令列的規則：寧可多說。只說可能會發生什麼，絕不說哪一段不會發生：
-    看起來像註解的，後面照樣可能會跑（2026-12-19 實測）。
+
+def input_runs(command: str) -> bool:
+    """輸入內容會不會被當成指令跑。"""
+    return _READS_COMMANDS.search(_plain_words(command)) is not None
+
+
+def cautions(command: str, given: str = "") -> list[str]:
+    """要小心的地方。輸入內容也會被當成指令的，一樣看它。"""
+    found = _cautions([command])
+    if given and input_runs(command):
+        found += [_INPUT_RUNS, *(f"輸入內容{text}" for text in _cautions(given.split("\n")))]
+    return found
+
+
+def _cautions(lines: list[str]) -> list[str]:
+    """只看字有沒有出現，不解讀命令列的規則：寧可多說。
+
+    只說可能會發生什麼，絕不說哪一段不會發生：看起來像註解的，後面照樣可能會跑（2026-12-19 實測）。
     """
-    words = command.replace("^", "").casefold()
-    start = words.lstrip(_SKIPPED_AT_START)
+    command = "\n".join(lines)
+    words = [_plain_words(line) for line in lines]
     groups = len(re.findall(r"&&?|\|\|", command))
     acts = any(symbol in command for symbol in "&|<>")
     checks = (
@@ -269,11 +308,14 @@ def cautions(command: str) -> list[str]:
             "有單引號或彎引號：它們都不是引號，裡面的 & | < > 照樣有作用。",
         ),
         (
-            _RUNS_AGAIN.search(words),
+            any(_RUNS_AGAIN.search(line) for line in words),
             "有 for、call、start 或 cmd：會再解讀一次，或跑檔案、檔名裡的內容。",
         ),
         (
-            _COMMENT.match(start) or words.count(")") > words.count("("),
+            any(
+                _COMMENT.match(line.lstrip(_SKIPPED_AT_START)) or line.count(")") > line.count("(")
+                for line in words
+            ),
             "看起來像註解，或多了括號：後面還是可能會跑，請當成全部都會跑來看。",
         ),
     )
@@ -296,7 +338,8 @@ def about_pieces(why: str, place: str, soul: str, command: str, given: str) -> l
         command_pieces(command),
         given_pieces(given),
     )
-    notes = [*cautions(command), odd_text([*where, *who, *line, *inside])]
+    # 指令與輸入內容排前面：位置的名稱可以是前一個程式取的，不能把它們擠出清單
+    notes = [*cautions(command, given), odd_text([*line, *inside, *where, *who])]
     return [
         Piece(LABEL, "", "為什麼要你按："),
         Piece(PLAIN, "", f"{why}\n"),

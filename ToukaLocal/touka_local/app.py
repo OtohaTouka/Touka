@@ -200,7 +200,7 @@ _OPEN_WRAP: Final = 600
 _OPEN_PATH_LINES: Final = 3
 _RESUME_OPEN: Final = "現在恢復"
 _WARNING_COLOR: Final = "#b00020"
-_FOLLOWING_LABEL: Final = "照 Touka 的模式核准（關掉就每份都在這裡按）"
+_FOLLOWING_LABEL: Final = "照 Touka 的模式核准清單與靈魂的指令（關掉就每一個都在這裡按）"
 _RESET_TITLE: Final = "重新計算"
 _RESET_TEXT: Final = (
     "最近一小時照 Touka 的模式做掉的清單，之後不再算進上限。"
@@ -274,7 +274,6 @@ class ApprovalWindow:
         on_reject: Callable[[], None],
         display: DisplayScale,
     ) -> None:
-        self.job_id = pending.job_id
         self._display = display
         self._window = tk.Toplevel(parent)
         self._window.title("Touka 想更動你的檔案")
@@ -395,7 +394,6 @@ class OpenRequestWindow:
         display: DisplayScale,
     ) -> None:
         request: OpenRequest = pending.plan
-        self.job_id = pending.job_id
         self._writable = tk.BooleanVar(value=OPEN_DEFAULT_WRITABLE)
         self._window = tk.Toplevel(parent)
         title = OPEN_TITLE if request.openable else OPEN_NOT_OPENABLE_TITLE
@@ -693,6 +691,8 @@ class MainWindow:
         self._show_ready = show_ready
         self._tracker = tracker
         self._approval: ApprovalWindow | OpenRequestWindow | RunRequestWindow | None = None
+        # 視窗畫的是哪一件。編號相同也可能是另一件：留著舊視窗的話，它已經可以按了
+        self._shown: PendingApproval | None = None
         self._pause_shown = False
         self._last_batches = 0.0
         self._last_hint = 0.0
@@ -1517,9 +1517,7 @@ class MainWindow:
 
     def _sync_approval(self) -> None:
         pending = self._gate.current
-        if self._approval is not None and (
-            pending is None or pending.job_id != self._approval.job_id
-        ):
+        if self._approval is not None and pending is not self._shown:
             self._approval.close()
             self._approval = None
         if pending is None:
@@ -1528,6 +1526,7 @@ class MainWindow:
         if kind is None:
             return
         if self._approval is None:
+            self._shown = pending
             if kind == WINDOW_OPEN:
                 self._approval = OpenRequestWindow(
                     self._root,
