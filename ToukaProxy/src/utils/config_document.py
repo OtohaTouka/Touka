@@ -29,6 +29,8 @@ logger = logging.getLogger(__name__)
 
 TOP_LEVEL = "top level"
 """最外層就不對時的位置。"""
+MAX_PAGE_DEPTH = 64
+"""設定頁送得出去的最大巢狀層數；真的設定只有幾層。"""
 
 
 class BadShapeError(ValueError):
@@ -105,6 +107,29 @@ def read_or_start_over(path: Path | str) -> dict[str, Any]:
             raise
         set_aside(path)
         return {}
+
+
+def read_for_page(path: Path | str) -> tuple[dict[str, Any], str | None]:
+    """設定頁用：內容，和讀不出來的原因（靈魂與自訂模型共用）.
+
+    ``broken``：內容壞了，頁面提醒後存檔就重建。``locked``：暫時打不開，檔案可能好好的，不給存。
+    """
+    try:
+        document = read_for_update(path)
+    except ToukaException as exc:
+        return {}, "broken" if exc.code is ErrorCode.CONFIG_UNREADABLE else "locked"
+    return ({}, "broken") if _too_deep(document) else (document, None)
+
+
+def _too_deep(document: dict[str, Any]) -> bool:
+    """巢狀深到回應轉不成 JSON：一份太深，整份清單都會送不出去."""
+    level: list[Any] = [document]
+    for _ in range(MAX_PAGE_DEPTH):
+        inner = (item.values() if isinstance(item, dict) else item for item in level)
+        level = [child for items in inner for child in items if isinstance(child, dict | list)]
+        if not level:
+            return False
+    return True
 
 
 def require_any_key(document: dict[str, Any], keys: Sequence[str]) -> None:
