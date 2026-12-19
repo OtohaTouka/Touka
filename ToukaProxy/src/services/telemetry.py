@@ -7,15 +7,14 @@
 import csv
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from src.config import get_app_data_dir  # noqa: TID251 - Whitelisted for legacy background tasks.
+from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.services.providers import pricing
+from src.services.resource_manager import ResourceManager, resource_manager
+from src.utils import config_document
 from src.utils.time_utils import format_epoch_to_taipei, get_current_epoch
-
-if TYPE_CHECKING:
-    from src.services.resource_manager import ResourceManager
 
 logger = logging.getLogger(__name__)
 
@@ -175,6 +174,24 @@ def cache_hit_rates(usage: object) -> dict[str, float | None]:
     return rates
 
 
+def _usage_so_far(path: Path, provider: str) -> dict:
+    """要接著累計的統計（ADR-0361 修訂）；暫時打不開就丟例外，這次不記、舊的累計留著。
+
+    整份讀不懂時先留 ``.bak`` 再從空的開始：一直不記的話，花費總量上限就不會擋了。只有這個用途
+    寫壞時只重建它，其他用途的累計不動。
+    """
+    try:
+        stats = config_document.read_for_update(path)
+    except ToukaException as exc:
+        if exc.code is not ErrorCode.CONFIG_UNREADABLE:
+            raise
+        stats = None
+    if stats is None or not isinstance(stats.get(provider, {}), dict):
+        resource_manager.copy_file(path, path.with_name(f"{path.name}.bak"))
+        stats = {label: value for label, value in (stats or {}).items() if label != provider}
+    return stats
+
+
 def accumulate_token_usage(
     identity: AgentIdentity | str,
     provider: str,
@@ -188,7 +205,6 @@ def accumulate_token_usage(
     """
     agent_id = identity.agent_id if isinstance(identity, AgentIdentity) else identity
     try:
-        from src.services.resource_manager import resource_manager
         stats_dir = resource_manager.get_stats_path(identity) if isinstance(identity, AgentIdentity) else None
         
         if not stats_dir:
@@ -198,14 +214,7 @@ def accumulate_token_usage(
 
         file_path = Path(stats_dir) / "token_usage.json"
 
-        current_stats = {}
-        try:
-            data = resource_manager.read_json(file_path)
-            if data:
-                current_stats = data
-        except Exception:
-            current_stats = {}
-
+        current_stats = _usage_so_far(file_path, provider)
         if provider not in current_stats:
             current_stats[provider] = {
                 "prompt_tokens": 0,
@@ -275,7 +284,6 @@ def log_usage_audit(
     """
     agent_id = identity.agent_id if isinstance(identity, AgentIdentity) else identity
     try:
-        from src.services.resource_manager import resource_manager
         stats_dir = resource_manager.get_stats_path(identity) if isinstance(identity, AgentIdentity) else None
         
         if not stats_dir:
@@ -310,7 +318,7 @@ def log_usage_audit(
         logger.error(f"Failed to write usage audit: {e}")
 
 
-def _existing_audit_header(resource_manager: "ResourceManager", csv_file: Path) -> list[str]:
+def _existing_audit_header(resource_manager: ResourceManager, csv_file: Path) -> list[str]:
     """既有稽核檔的表頭，只讀開頭幾 KB；檔案不存在或沒有表頭時回空清單。"""
     if not resource_manager.exists(csv_file):
         return []

@@ -1,0 +1,101 @@
+"""用量紀錄讀不出來時，舊的累計不會被蓋掉（ADR-0361 修訂）.
+
+花費總量上限靠這份累計：暫時打不開就先不記；整份壞掉留備份再重新累計；只有一個用途壞掉時，
+其他用途的累計不動。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from src.models.identity import AgentIdentity
+from src.services.resource_manager import resource_manager
+from src.services.telemetry import accumulate_token_usage
+
+from tests.support.locked_file import lock
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+SOUL = AgentIdentity.for_role(agent_id="UsageKeeper", role="Owner")
+OLD = {"claude": {"prompt_tokens": 1000, "completion_tokens": 10, "total_cost_usd": 5.0}}
+
+
+@pytest.fixture
+def record() -> Iterator[Path]:
+    """這個靈魂的用量紀錄；測完連備份一起拿掉."""
+    path = Path(resource_manager.get_stats_path(SOUL)) / "token_usage.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    yield path
+    for name in (path, _backup(path)):
+        name.unlink(missing_ok=True)
+
+
+def _backup(path: Path) -> Path:
+    return path.with_name("token_usage.json.bak")
+
+
+def _spend(provider: str = "claude") -> None:
+    accumulate_token_usage(SOUL, provider, {"prompt_tokens": 1}, model="m")
+
+
+def _read(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_a_record_that_cannot_be_opened_right_now_is_left_alone(
+    record: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    record.write_text(json.dumps(OLD), encoding="utf-8")
+    before = record.read_bytes()
+
+    with monkeypatch.context() as patch:
+        lock(patch, record)
+        _spend()
+
+    assert record.read_bytes() == before
+    assert not _backup(record).exists()
+    assert "UsageKeeper" in caplog.text
+    _spend()
+    assert _read(record)["claude"]["prompt_tokens"] == 1001
+
+
+@pytest.mark.parametrize("text", [json.dumps(OLD)[:-3], "[]", ""], ids=["half", "list", "empty"])
+def test_a_broken_record_is_kept_aside_before_starting_over(record: Path, text: str) -> None:
+    record.write_text(text, encoding="utf-8")
+
+    _spend()
+
+    assert _backup(record).read_text(encoding="utf-8") == text
+    assert _read(record)["claude"]["prompt_tokens"] == 1
+
+
+def test_one_broken_entry_does_not_reset_the_others(record: Path) -> None:
+    document = {**OLD, "gemini": "not an object"}
+    record.write_text(json.dumps(document), encoding="utf-8")
+
+    _spend("gemini")
+
+    assert _read(_backup(record)) == document
+    assert _read(record)["claude"] == OLD["claude"]
+    assert _read(record)["gemini"]["prompt_tokens"] == 1
+
+
+def test_a_broken_entry_nobody_uses_now_is_not_touched(record: Path) -> None:
+    record.write_text(json.dumps({**OLD, "gemini": "not an object"}), encoding="utf-8")
+
+    _spend()
+
+    assert _read(record)["claude"]["prompt_tokens"] == 1001
+    assert _read(record)["gemini"] == "not an object"
+    assert not _backup(record).exists()
+
+
+def test_a_soul_without_a_record_starts_from_nothing(record: Path) -> None:
+    _spend()
+
+    assert _read(record)["claude"]["prompt_tokens"] == 1
+    assert not _backup(record).exists()
