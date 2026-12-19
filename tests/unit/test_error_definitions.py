@@ -1,9 +1,13 @@
 """Unit tests for verifying system error configurations."""
 
+import importlib.util
 import json
 from pathlib import Path
 
 import pytest
+from src import config
+from src.config import PROXY_ROOT
+from src.core import exceptions
 
 
 def test_errors_json_ids_are_unique():
@@ -41,3 +45,33 @@ def test_duplicate_error_ids_still_fail(monkeypatch):
     monkeypatch.setattr(json, "load", lambda _stream: {"FIRST": {"id": 7}, "SECOND": {"id": 7}})
     with pytest.raises(AssertionError, match="重複的錯誤碼 ID"):
         test_errors_json_ids_are_unique()
+
+
+_EXAMPLE = PROXY_ROOT / "config" / "errors.json.example"
+
+
+def test_shipped_list_is_the_same_as_the_template():
+    """程式旁邊那份由 sync_errors.py 從範本產生；忘了重跑會紅。"""
+    shipped = exceptions.SHIPPED_ERRORS_PATH.read_text(encoding="utf-8")
+    assert json.loads(shipped) == json.loads(_EXAMPLE.read_text(encoding="utf-8"))
+
+
+def test_shipped_list_is_not_in_the_settings_folder():
+    """GHCR 的設定資料夾是 volume，換映像不會更新；放在裡面就會讀到舊版的清單。"""
+    assert not exceptions.SHIPPED_ERRORS_PATH.is_relative_to(PROXY_ROOT / "config")
+
+
+def test_settings_from_an_older_version_still_have_every_new_code(tmp_path, monkeypatch):
+    """0.1.5 的設定資料夾少了 40 個碼；新版載入時就要用到，少一個就整個起不來。"""
+    template = json.loads(_EXAMPLE.read_text(encoding="utf-8"))
+    settings = tmp_path / "config"
+    settings.mkdir()
+    for name in ("errors.json", "errors.json.example"):
+        older = json.dumps({"SYSTEM_ERROR": template["SYSTEM_ERROR"]})
+        (settings / name).write_text(older, encoding="utf-8")
+    monkeypatch.setattr(config, "PROXY_ROOT", tmp_path)
+    monkeypatch.setattr(config, "CONFIG_DIR", settings)
+    spec = importlib.util.spec_from_file_location("upgraded_exceptions", exceptions.__file__)
+    upgraded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(upgraded)
+    assert {code.value for code in upgraded.ErrorCode} == set(template)

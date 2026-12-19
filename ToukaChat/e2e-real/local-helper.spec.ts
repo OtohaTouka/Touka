@@ -171,10 +171,12 @@ async function pairAndConnect(page: Page, request: APIRequestContext): Promise<{
   await loginInBrowser(page);
   await openLocalHelperTab(page);
   const pair = page.getByRole("button", { name: "產生配對碼" });
+  const replace = page.getByRole("button", { name: "換一組配對碼" });
+  await expect(pair.or(replace)).toBeVisible(); // 還沒載入完就判斷會走錯邊
   if (await pair.isVisible()) {
     await pair.click();
   } else {
-    await page.getByRole("button", { name: "換一組配對碼" }).click();
+    await replace.click();
     await page.getByRole("button", { name: "確定", exact: true }).click();
   }
   const title = page.getByText("配對碼（只顯示這一次）");
