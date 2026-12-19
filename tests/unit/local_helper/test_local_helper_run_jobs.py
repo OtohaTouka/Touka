@@ -1669,7 +1669,8 @@ def test_a_window_opened_at_that_very_moment_is_closed_too(
 
     def late(*args: Any) -> None:
         losing.start()
-        while not helper.runs.stops:
+        end = time.monotonic() + 10
+        while not helper.runs.stops and time.monotonic() < end:
             time.sleep(0.01)
         time.sleep(0.2)
         offer(*args)
